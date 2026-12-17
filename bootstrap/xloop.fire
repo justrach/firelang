@@ -138,6 +138,14 @@ partial def xlExpr(e: u64, i: u64) : u64 :=
   if op = 1 then (let v := xImmReg(dst, wordValue(cell(e + 1))); dst) else
   if op = 6 && cell(e + 7) = 0 && systemMode() then xlMemory(e, i) else
   if op = 14 && cell(4) = 0 then xlRemainder(e, i) else
+  if op = 13 && cell(cell(e + 3)) = 1 && cell(cell(e + 3) + 6) != 3 then (
+    let k := scalarShift(wordValue(cell(cell(e + 3) + 1)), 0);
+    if k = 64 then 32 else
+    let lhsDiv := xlExpr(cell(e + 2), i);
+    if lhsDiv = 32 then 32 else
+    let mvDiv := xlMove(dst, lhsDiv);
+    let sh := if k = 0 then 0 else (let ins := xThree(72 + dst / 8, 193, 232 + dst % 8); xByte(k));
+    dst) else
   if op < 10 || op > 12 then 32 else
   let lhs := leafBase(e);
   let other := cell(e + (if leafFlip(e) then 2 else 3));
