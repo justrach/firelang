@@ -38,7 +38,7 @@ partial def xFunction(d: u64) : u64 :=
   let mainEntry := systemMode() && !eval && isTok(cell(d + 1), "main");
   let exported := if mainEntry then entry(start) else 0;
   let needsIO := mainEntry && xWindows() && cell(258) = 0;
-  if !eval && !needsIO && (wordIntervals(d) || xWordLoop(d) || xScalarFunction(d)) then 0 else
+  if !eval && !needsIO && (wordIntervals(d) || xF32Argmax(d) || xWordLoop(d) || xScalarFunction(d)) then 0 else
   -- Up to eight arguments plus a hidden nat result pointer.
   let reset := put(200, if xWindows() then 72 else 24);
   let list := put(201, 0);

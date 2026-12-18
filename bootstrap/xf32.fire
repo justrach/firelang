@@ -1,0 +1,301 @@
+-- SysV x86-64 baseline SSE2 16-lane FP32 argmax scan + NaN/Inf rejection.
+-- Matches both checked Words (arity 4) and --system pointer (arity 5) forms.
+
+partial def xfXmm(pref: u64, op: u64, dst: u64, srcReg: u64) : u64 :=
+  let p := if pref = 0 then 0 else xByte(pref);
+  let rex := 64 + dst / 8 * 4 + srcReg / 8;
+  let r := if rex = 64 then 0 else xByte(rex);
+  let esc := xByte(15);
+  let ins := xByte(op);
+  xByte(192 + dst % 8 * 8 + srcReg % 8)
+
+partial def xfMovqToXmm(dst: u64, srcGpr: u64) : u64 :=
+  let p := xByte(102);
+  let r := xByte(72 + dst / 8 * 4 + srcGpr / 8);
+  let esc := xTwo(15, 110);
+  xByte(192 + dst % 8 * 8 + srcGpr % 8)
+
+partial def xfMovqFromXmm(dstGpr: u64, srcXmm: u64) : u64 :=
+  let p := xByte(102);
+  let r := xByte(72 + srcXmm / 8 * 4 + dstGpr / 8);
+  let esc := xTwo(15, 126);
+  xByte(192 + srcXmm % 8 * 8 + dstGpr % 8)
+
+partial def xfMovdFromEax(dstXmm: u64, srcGpr: u64) : u64 :=
+  let p := xByte(102);
+  let rex := 64 + dstXmm / 8 * 4 + srcGpr / 8;
+  let r := if rex = 64 then 0 else xByte(rex);
+  let esc := xTwo(15, 110);
+  xByte(192 + dstXmm % 8 * 8 + srcGpr % 8)
+
+partial def xfLoadBlockLane(base: u64, idx: u64) : u64 :=
+  let rex := 64 + base / 8 + idx / 8 * 2;
+  let r := if rex = 64 then 0 else xByte(rex);
+  let op := xByte(139); -- mov edx, [base + idx*4]
+  let mod := xByte(20);
+  xByte(128 + idx % 8 * 8 + base % 8)
+
+partial def xfCheckFiniteAndKey(tmpXmm: u64, vXmm: u64) : u64 :=
+  let mv := xfXmm(102, 111, tmpXmm, vXmm);
+  let andMask := xfXmm(102, 219, tmpXmm, 6);
+  xfXmm(102, 118, tmpXmm, 6) -- pcmpeqd tmp, 0x7F800000
+
+partial def xfCmpltps(tmpXmm: u64, vXmm: u64) : u64 :=
+  -- movaps tmp, xmm0 then cmpltps tmp, vXmm (imm8 = 1)
+  let ov := xfXmm(0, 40, tmpXmm, 0);
+  let cmp := xfXmm(0, 194, tmpXmm, vXmm);
+  xByte(1)
+
+partial def xfBitsToKeyInRcx() : u64 :=
+  let tst := xTwo(133, 210); -- test edx, edx
+  let brNeg := xBranch(136); -- js .neg
+  let basePos := xImmReg(1, 2147483648);
+  let addPos := xlReg(3, 1, 2); -- add rcx, rdx
+  let skipNeg := xBranch(233);
+  let negAt := xHere(brNeg);
+  let baseNeg := xImmReg(1, 4294967296);
+  let subNeg := xlReg(43, 1, 2); -- sub rcx, rdx
+  xHere(skipNeg)
+
+partial def xfMatchRegs(d: u64, e: u64) : u64 :=
+  let arity := cell(d + 8);
+  if arity != 4 && arity != 5 then 0 else
+  let guard := cell(e + 2);
+  let gop := cell(guard);
+  let gl := cell(guard + 2);
+  let gr := cell(guard + 3);
+  if (gop != 20 && gop != 18) || !neonIsParam(cell(e + 3)) then 0 else
+  let iNode := if gop = 20 then gl else gr;
+  let nNode := if gop = 20 then gr else gl;
+  if !neonIsParam(iNode) then 0 else
+  let nEnc := neonMatchBound(nNode, 32);
+  if (arity = 5 && nEnc >= 5) || (arity = 4 && nEnc < 64) then 0 else
+  let iReg := loopRef(iNode);
+  let nReg := nEnc % 64;
+  let idxReg := loopRef(cell(e + 3));
+  if iReg >= arity || idxReg >= arity || iReg = idxReg || (arity = 5 && (iReg = nReg || nReg = idxReg)) then 0 else
+  let b0 := cell(e + 4);
+  if cell(b0) != 7 then 0 else
+  let pEnc := neonMatchWordLoad(cell(b0 + 2), iReg, false);
+  let pReg := pEnc % 64;
+  if arity = 4 && (pEnc < 64 || pReg != nReg) then 0 else
+  if pReg >= arity || (arity = 5 && (pEnc >= 64 || pReg = nReg)) || pReg = idxReg then 0 else
+  let b1 := cell(b0 + 3);
+  if cell(b1) != 8 || !neonCheckFiniteExpr(cell(b1 + 2), b0) || !neonConst(cell(b1 + 3), 18446744073709551615) then 0 else
+  let b2 := cell(b1 + 4);
+  if cell(b2) != 7 || !neonIsKeyTransform(cell(b2 + 2), b0) then 0 else
+  let b3 := cell(b2 + 3);
+  let hasWin := cell(b3) = 7;
+  let call := if hasWin then cell(b3 + 3) else b3;
+  let keyReg := if arity = 5 then 10 - pReg - iReg - nReg - idxReg else 6 - pReg - iReg - idxReg;
+  if keyReg >= arity || keyReg = pReg || keyReg = iReg || keyReg = idxReg || (arity = 5 && keyReg = nReg) then 0 else
+  let regs := pReg + iReg * 8 + (if arity = 5 then nReg else 7) * 64 + keyReg * 512 + idxReg * 4096;
+  let winOk := if !hasWin then true else neonIsGt(cell(b3 + 2), b2, keyReg);
+  if !winOk || !neonMatchArgmaxCall(call, d, regs, b2, if hasWin then b3 else 0) then 0 else
+  1 + regs + (if arity = 4 then 32768 else 0)
+
+partial def xfStoreIncoming(k: u64, n: u64) : u64 :=
+  if k = n then 0 else
+  let s := xStore(xArgReg(k), k * 8);
+  xfStoreIncoming(k + 1, n)
+
+partial def xfLoadState(packed: u64) : u64 :=
+  let info := packed - 1;
+  let isSlice := info >= 32768;
+  let regs := info % 32768;
+  let pReg := regs % 8;
+  let iReg := (regs / 8) % 8;
+  let nReg := (regs / 64) % 8;
+  let keyReg := (regs / 512) % 8;
+  let idxReg := (regs / 4096) % 8;
+  let subRsp := xThree(72, 131, 236);
+  let subAmt := xByte(48);
+  let st := xfStoreIncoming(0, if isSlice then 4 else 5);
+  let sliceOrPtr := if isSlice then (
+    let ldSlice := xLoad(0, pReg * 8);
+    let ldPtr := xThree(76, 139, 0); -- mov r8, [rax]
+    let ldLen := xThree(76, 139, 80); -- mov r10, [rax + 8]
+    xByte(8)
+  ) else (
+    let ldP := xLoad(8, pReg * 8);
+    xLoad(10, nReg * 8)
+  );
+  let ldI := xLoad(9, iReg * 8);
+  let ldK := xLoad(11, keyReg * 8);
+  let ldIdx := xLoad(6, idxReg * 8);
+  let addRsp := xThree(72, 131, 196);
+  xByte(48)
+
+partial def xfEmitInitXmm(initFix: u64) : u64 :=
+  -- Returns head of tailJumpChain? No: caller stores tail jump offsets.
+  -- Here r11 holds bestKey. Set eax to initial float bits (or -Inf if r11=0).
+  let s0 := xfMovdFromEax(0, 0); -- movd xmm0, eax
+  let b0 := xfXmm(102, 112, 0, 0);
+  let b1 := xByte(0); -- pshufd xmm0, xmm0, 0
+  let m0 := xImm(2139095040); -- 0x7F800000
+  let m1 := xfMovdFromEax(6, 0); -- movd xmm6, eax
+  let m2 := xfXmm(102, 112, 6, 6);
+  let m3 := xByte(0); -- pshufd xmm6, xmm6, 0
+  let pz := xfXmm(102, 239, 5, 5); -- pxor xmm5, xmm5
+  initFix
+
+partial def xfVecBody() : u64 :=
+  let l0 := xThree(15, 16, 15); -- movups xmm1, [rdi]
+  let l1 := xThree(15, 16, 87);
+  let d1 := xByte(16);
+  let l2 := xThree(15, 16, 95);
+  let d2 := xByte(32);
+  let l3 := xThree(15, 16, 103);
+  let d3 := xByte(48);
+  let f1 := xfCheckFiniteAndKey(7, 1);
+  let f2 := xfCheckFiniteAndKey(8, 2);
+  let f3 := xfCheckFiniteAndKey(9, 3);
+  let f4 := xfCheckFiniteAndKey(10, 4);
+  let o1 := xfXmm(102, 235, 7, 8);
+  let o2 := xfXmm(102, 235, 9, 10);
+  let o3 := xfXmm(102, 235, 7, 9);
+  let o4 := xfXmm(102, 235, 5, 7);
+  let c1 := xfCmpltps(7, 1);
+  let c2 := xfCmpltps(8, 2);
+  let c3 := xfCmpltps(9, 3);
+  let c4 := xfCmpltps(10, 4);
+  let k1 := xfXmm(0, 86, 7, 8);
+  let k2 := xfXmm(0, 86, 9, 10);
+  let k3 := xfXmm(0, 86, 7, 9);
+  let msk := xfXmm(0, 80, 0, 7); -- movmskps eax, xmm7
+  let tst := xTwo(133, 192); -- test eax, eax
+  xBranch(133) -- jnz .update_block
+
+partial def xfTailCode() : u64 :=
+  -- .scalar_tail: r8=p, r9=i, r10=n, r11=bestKey, rsi=bestIdx
+  let top := xPc();
+  let cmp := xlReg(59, 9, 10); -- cmp r9, r10
+  let done := xBranch(131); -- jae .tail_done
+  let ld := xfLoadBlockLane(8, 9); -- mov edx, [r8 + r9*4]
+  let sv := xTwo(137, 209); -- mov ecx, edx
+  let m0 := xTwo(129, 225);
+  let m1 := xDword(2139095040);
+  let c0 := xTwo(129, 249);
+  let c1 := xDword(2139095040);
+  let badBr := xBranch(132); -- je .ret_nonfinite
+  let key := xfBitsToKeyInRcx();
+  let cmpK := xlReg(59, 1, 11); -- cmp rcx, r11
+  let skipU := xBranch(134); -- jbe .tail_next
+  let stK := xlMove(11, 1); -- mov r11, rcx
+  let stIdx := xlMove(6, 9); -- mov rsi, r9
+  let nxt := xHere(skipU);
+  let incI := xlImm(10, 9, 1); -- add r9, 1
+  let back := xPatch(xBranch(233), top);
+  let doneAt := xHere(done);
+  let mvRet := xlMove(0, 6); -- mov rax, rsi
+  let retOp := xByte(195);
+  badBr
+
+partial def xfUpdateCode(vecNextAt: u64) : u64 :=
+  -- .update_block: r8=p, r10=n, r11=bestKey, rsi=bestIdx, rdi=cur_ptr, rcx=end_ptr
+  let saveEnd := xfMovqToXmm(15, 1); -- movq xmm15, rcx
+  let baseIdx0 := xlMove(9, 7); -- mov r9, rdi
+  let baseIdx1 := xlReg(43, 9, 8); -- sub r9, r8
+  let baseIdx2 := xThree(73, 193, 233);
+  let baseIdx3 := xByte(2); -- shr r9, 2
+  let initK := xTwo(49, 192); -- xor eax, eax
+  let laneTop := xPc();
+  let ld := xfLoadBlockLane(7, 0); -- mov edx, [rdi + rax*4]
+  let sv := xTwo(137, 209); -- mov ecx, edx
+  let m0 := xTwo(129, 225);
+  let m1 := xDword(2139095040);
+  let c0 := xTwo(129, 249);
+  let c1 := xDword(2139095040);
+  let badBr := xBranch(132); -- je .ret_nonfinite
+  let key := xfBitsToKeyInRcx();
+  let cmpK := xlReg(59, 1, 11); -- cmp rcx, r11
+  let skipU := xBranch(134); -- jbe .lane_next
+  let stK := xlMove(11, 1); -- mov r11, rcx
+  let stIdx := xlLea(6, 9, 0, 0, true); -- lea rsi, [r9 + rax]
+  let stXmm := xfMovdFromEax(0, 2); -- movd xmm0, edx
+  let nxt := xHere(skipU);
+  let incK := xlImm(10, 0, 1); -- add rax, 1
+  let cmpK16 := xlImm(17, 0, 16); -- cmp rax, 16
+  let back := xPatch(xBranch(130), laneTop); -- jb laneTop
+  let bcast := xfXmm(102, 112, 0, 0);
+  let bcastImm := xByte(0); -- pshufd xmm0, xmm0, 0
+  let restEnd := xfMovqFromXmm(1, 15); -- movq rcx, xmm15
+  let jmpVecNext := xPatch(xBranch(233), vecNextAt);
+  badBr
+
+partial def xfEmitFn(d: u64, packed: u64) : bool :=
+  let args := xfLoadState(packed);
+  let mvRem := xlMove(1, 10); -- mov rcx, r10
+  let subRem := xlReg(43, 1, 9); -- sub rcx, r9
+  let jEmpty := xBranch(134); -- jbe .scalar_tail
+  let cmpMin := xlImm(17, 1, 16); -- cmp rcx, 16
+  let jSmall := xBranch(130); -- jb .scalar_tail
+  let maxLim := xImmReg(0, 17592186044416);
+  let cmpMax := xlReg(59, 1, 0); -- cmp rcx, rax
+  let jHuge := xBranch(135); -- ja .scalar_tail
+  let tstKey := xThree(77, 133, 219); -- test r11, r11
+  let jZeroK := xBranch(132); -- je .init_neginf
+  let cLo := xImmReg(0, 8388609);
+  let cmpLo := xlReg(59, 11, 0); -- cmp r11, rax
+  let jBadLo := xBranch(130); -- jb .scalar_tail
+  let cHi := xImmReg(0, 4286578687);
+  let cmpHi := xlReg(59, 11, 0); -- cmp r11, rax
+  let jBadHi := xBranch(135); -- ja .scalar_tail
+  let kBias := xImmReg(7, 2147483648);
+  let posB := xlMove(2, 11);
+  let subPos := xlReg(43, 2, 7);
+  let negLim := xImmReg(0, 4294967296);
+  let subNeg := xlReg(43, 0, 11);
+  let cmpSign := xlReg(59, 11, 7);
+  let selPos := xlReg(67, 0, 2); -- cmovae rax, rdx
+  let jReady := xBranch(233);
+  let negAt := xHere(jZeroK);
+  let loadNegInf := xImm(4286578688);
+  let rdyAt := xHere(jReady);
+  let initX := xfEmitInitXmm(0);
+  let maskC := xThree(72, 131, 225);
+  let maskImm := xByte(240); -- and rcx, -16
+  let leaEndIdx := xlLea(2, 9, 1, 0, true); -- lea rdx, [r9 + rcx]
+  let leaCur := xlLea(7, 8, 9, 2, true); -- lea rdi, [r8 + r9*4]
+  let leaEnd := xlLea(1, 8, 2, 2, true); -- lea rcx, [r8 + rdx*4]
+  let vecLoop := xPc();
+  let jUpd := xfVecBody();
+  let vecNext := xPc();
+  let advPtr := xlImm(10, 7, 64); -- add rdi, 64
+  let cmpPtr := xlReg(59, 7, 1); -- cmp rdi, rcx
+  let jAgain := xPatch(xBranch(130), vecLoop); -- jb vecLoop
+  let updI0 := xlMove(9, 7); -- mov r9, rdi
+  let updI1 := xlReg(43, 9, 8); -- sub r9, r8
+  let updI2 := xThree(73, 193, 233);
+  let updI3 := xByte(2); -- shr r9, 2
+  let mskNf := xfXmm(102, 215, 0, 5); -- pmovmskb eax, xmm5
+  let tstNf := xTwo(133, 192);
+  let jBadVec := xBranch(133); -- jnz .ret_nonfinite
+  let tailStart := xPc();
+  let p0 := xPatch(jEmpty, tailStart);
+  let p1 := xPatch(jSmall, tailStart);
+  let p2 := xPatch(jHuge, tailStart);
+  let p3 := xPatch(jBadLo, tailStart);
+  let p4 := xPatch(jBadHi, tailStart);
+  let badTail := xfTailCode();
+  let updStart := xHere(jUpd);
+  let badUpd := xfUpdateCode(vecNext);
+  let nfAt := xPc();
+  let pNf0 := xPatch(jBadVec, nfAt);
+  let pNf1 := xPatch(badTail, nfAt);
+  let pNf2 := xPatch(badUpd, nfAt);
+  let neg1 := xImmReg(0, 18446744073709551615);
+  let nfRet := xByte(195);
+  true
+
+partial def xF32Argmax(d: u64) : bool :=
+  let e := cell(d + 6);
+  if cell(4) > 1 || xWindows() || cell(d) != 2 || cell(d + 3) != 1 ||
+     cell(e) != 8 || cell(d + 13) != 0 || cell(d + 15) != 0 then false else
+  let bind := leafParams(cell(d + 2), 0);
+  let packed := xfMatchRegs(d, e);
+  if packed = 0 then false else
+  let start := xPc();
+  if xfEmitFn(d, packed) then true else
+  let undo := put(250, start);
+  false
