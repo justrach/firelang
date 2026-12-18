@@ -1,8 +1,24 @@
+-- Bitwise intrinsics are pure word operations. A shift count is a literal below 64.
+partial def xBitName(t: u64) : u64 :=
+  if isTok(t, "rtAnd") then 1 else if isTok(t, "rtOr") then 2 else if isTok(t, "rtXor") then 3 else
+  if isTok(t, "rtShl") then 4 else if isTok(t, "rtShr") then 5 else 0
+
+partial def xBitFits(e: u64, r: u64, leaf: bool) : bool :=
+  let kind := if systemMode() && cell(e + 7) = 0 then xBitName(cell(e + 1)) else 0;
+  if kind = 0 then false else
+  let a := cell(e + 2);
+  let b := cell(a + 5);
+  if kind >= 4 then cell(b) = 1 && cell(b + 6) != 3 && loopSmall(b) < 64 && xScalarFits(a, r, leaf) else
+  xScalarFits(a, r, leaf) &&
+    ((cell(b) = 1 && cell(b + 6) != 3 && (loopSmall(b) < 2147483648 || (kind = 3 && loopSmall(b) = 18446744073709551615))) ||
+     (leaf && cell(b) = 5 && cell(b + 6) <= 2) || (r < 11 && xScalarFits(b, r + 1, leaf)))
+
 -- Pure word trees use RAX as an accumulator. R8..R10 above the incoming
 -- arguments hold immutable lets and saved left operands. RDX:RAX is DIV's
 -- implicit operand, so a live RDX parameter moves to R11 at entry.
 partial def xScalarFits(e: u64, r: u64, leaf: bool) : bool :=
   let op := cell(e);
+  if op = 6 && cell(e + 6) <= 2 then xBitFits(e, r, leaf) else
   if cell(e + 6) > 2 then false else
   if op <= 5 then leafAtom(e) else
   let a := cell(e + 2);
@@ -49,6 +65,25 @@ partial def xDifference(test: u64, kind: u64) : u64 :=
   let rex := xByte(72);
   xThree(15, 66, 194) -- cmovb rax, rdx
 
+partial def xBits(e: u64, r: u64, leaf: bool) : u64 :=
+  let kind := xBitName(cell(e + 1));
+  let a := cell(e + 2);
+  let b := cell(a + 5);
+  let left := xScalar(a, r, leaf);
+  let v := loopSmall(b);
+  if kind = 4 || kind = 5 then (let ins := xThree(72, 193, if kind = 4 then 224 else 232); xByte(v)) else
+  if cell(b) = 1 && kind = 3 && v = 18446744073709551615 then xThree(72, 247, 208) else
+  if cell(b) = 1 && v < 2147483648 then (
+    let ins := xThree(72, 129, if kind = 1 then 224 else if kind = 2 then 200 else 240);
+    xDword(v)) else
+  let opcode := if kind = 1 then 35 else if kind = 2 then 11 else 51;
+  if leaf && cell(b) = 5 then (let reg := loopRef(b); xThree(72 + reg / 8, opcode, 192 + reg % 8)) else
+  let rhs := if cell(b) = 5 then xLoad(r, cgSlotOf(b)) else (
+    let save := xThree(73, 137, 192 + r % 8);
+    let value := xScalar(b, r + 1, leaf);
+    xTwo(73, 144 + r % 8)); -- xchg rax, saved
+  xThree(72 + r / 8, opcode, 192 + r % 8)
+
 partial def xScalar(e: u64, r: u64, leaf: bool) : u64 :=
   let op := cell(e);
   if op <= 3 then xImm(if op = 1 then wordValue(cell(e + 1)) else if op = 2 then 1 else 0) else
@@ -56,6 +91,7 @@ partial def xScalar(e: u64, r: u64, leaf: bool) : u64 :=
     if !leaf then xLoad(0, cgSlotOf(e)) else
     let reg := loopRef(e);
     xThree(72 + reg / 8, 139, 192 + reg % 8)) else
+  if op = 6 then xBits(e, r, leaf) else
   let a := cell(e + 2);
   let b := cell(e + 3);
   let diff := if op = 8 then wordDifference(a, b, cell(e + 4)) else 0;

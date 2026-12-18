@@ -84,6 +84,11 @@ partial def cgIntrinsic(t: u64) : u64 :=
   if isTok(t, "rtByte") then emit(960495616) else
   if isTok(t, "rtHalf") then emit(2034237440) else
   if isTok(t, "rtWord") then emit(3107979264) else
+  if isTok(t, "rtAnd") then emit(2315321344) else -- and x0, x0, x1
+  if isTok(t, "rtOr") then emit(2852192256) else -- orr x0, x0, x1
+  if isTok(t, "rtXor") then emit(3389063168) else -- eor x0, x0, x1
+  if isTok(t, "rtShl") then emit(2596347904) else -- lsl x0, x0, x1
+  if isTok(t, "rtShr") then emit(2596348928) else -- lsr x0, x0, x1
   if isTok(t, "rtStore") || isTok(t, "rtSetByte") || isTok(t, "rtSetHalf") || isTok(t, "rtSetWord") then
     let save := emit(if isTok(t, "rtStore") then 4177526785 else if isTok(t, "rtSetWord") then 3103784961 else if isTok(t, "rtSetHalf") then 2030043137 else 956301313);
     movReg(0, 1)

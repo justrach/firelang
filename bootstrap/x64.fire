@@ -93,6 +93,11 @@ partial def xIntrinsic(t: u64, args: u64) : u64 :=
   if isTok(t, "rtWord") then xTwo(139, 0) else
   if isTok(t, "rtByte") || isTok(t, "rtHalf") then xThree(15, if isTok(t, "rtByte") then 182 else 183, 0) else
   let value := xLoad(1, cgSlotOf(cell(args + 5)));
+  if isTok(t, "rtAnd") then xThree(72, 33, 200) else -- and rax, rcx
+  if isTok(t, "rtOr") then xThree(72, 9, 200) else -- or rax, rcx
+  if isTok(t, "rtXor") then xThree(72, 49, 200) else -- xor rax, rcx
+  if isTok(t, "rtShl") then xThree(72, 211, 224) else -- shl rax, cl
+  if isTok(t, "rtShr") then xThree(72, 211, 232) else -- shr rax, cl
   let save := if isTok(t, "rtStore") then xThree(72, 137, 8) else
               if isTok(t, "rtSetWord") then xTwo(137, 8) else
               if isTok(t, "rtSetHalf") then xThree(102, 137, 8) else

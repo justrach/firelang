@@ -90,7 +90,8 @@ partial def tyIntrinsic(t: u64) : u64 :=
   if cell(t + 1) > 4 && matchText(pos(t), 4, "sys_") then 9
   else if isTok(t, "rtRoot") || isTok(t, "rtTarget") then 0
   else if isTok(t, "rtSetRoot") || isTok(t, "rtLoad") || isTok(t, "rtByte") || isTok(t, "rtHalf") || isTok(t, "rtWord") then 1
-  else if isTok(t, "rtStore") || isTok(t, "rtSetByte") || isTok(t, "rtSetHalf") || isTok(t, "rtSetWord") then 2
+  else if isTok(t, "rtStore") || isTok(t, "rtSetByte") || isTok(t, "rtSetHalf") || isTok(t, "rtSetWord") ||
+          isTok(t, "rtAnd") || isTok(t, "rtOr") || isTok(t, "rtXor") || isTok(t, "rtShl") || isTok(t, "rtShr") then 2
   else fail(pos(t), "unknown function")
 
 partial def tyArgs(t: u64, a: u64, p: u64, env: u64, arity: u64, n: u64) : u64 :=

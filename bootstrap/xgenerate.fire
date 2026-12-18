@@ -134,7 +134,10 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
                   xImm(if op = 1 then wordValue(t) else if op = 2 then 1 else 0);
       xStore(0, dst)) else
     if op = 5 then 0 else
-    if op = 6 then xInvoke(e, tail, dst) else
+    if op = 6 then (
+      -- A bitwise tree of words already in slots is computed in registers, stored once.
+      if xBitName(t) != 0 && xScalarFits(e, 8, false) then (let value := xScalar(e, 8, false); xStore(0, dst)) else
+      xInvoke(e, tail, dst)) else
     if op = 7 then (
       let dropTy := cell(cell(e + 2) + 6);
       let needDrop := cell(e + 10) = 1 && (dropTy = 4 || dropTy = 12);

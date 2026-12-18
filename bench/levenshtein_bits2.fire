@@ -1,0 +1,214 @@
+-- Benchmark-only system Fire: Myers' bit-parallel edit distance for two texts at once. Each word is the
+-- pattern against every text, with the texts taken two at a time in order of length so that a pair is
+-- about equally long. The two updates are independent, so one loop advances both and the processor
+-- overlaps their dependency chains. Exports main(words, count, ordered) like pairs.fire.
+--
+-- The loops over one block hold both texts' bit vectors in registers. Between blocks, each text
+-- character keeps a slot of 32 bytes in a work array: the peq word and the horizontal delta entering the
+-- block (bit 0 plus, bit 1 minus), for text A and then text B. The last block leaves two masks per text
+-- instead, and a short loop counts them. The shorter text of a pair runs on past its end against
+-- empty slots; its score only counts its own characters.
+
+-- peq[c * blocks + w] has bit q set when pattern character 64 * w + q equals c.
+partial def mark(a: u64, m: u64, peq: u64, blocks: u64, q: u64) : u64 :=
+  if q = m then 0 else
+  let at := peq + (rtByte(a + q) * blocks + q / 64) * 8;
+  let saved := rtStore(at, rtOr(rtLoad(at), rtShl(1, q % 64)));
+  mark(a, m, peq, blocks, q + 1)
+
+-- The first block enters each row with a delta of plus one.
+partial def gatherFirst(pa: u64, pb: u64, enda: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if pa = enda then 0 else
+  let ea := rtStore(slot, rtLoad(row + rtByte(pa) * stride));
+  let ca := rtStore(slot + 8, 1);
+  let eb := rtStore(slot + 16, rtLoad(row + rtByte(pb) * stride));
+  let cb := rtStore(slot + 24, 1);
+  gatherFirst(pa + 1, pb + 1, enda, row, stride, slot + 32)
+
+partial def gather(pa: u64, pb: u64, enda: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if pa = enda then 0 else
+  let ea := rtStore(slot, rtLoad(row + rtByte(pa) * stride));
+  let eb := rtStore(slot + 16, rtLoad(row + rtByte(pb) * stride));
+  gather(pa + 1, pb + 1, enda, row, stride, slot + 32)
+
+-- Past the end of text A only text B has characters.
+partial def tailFirst(pb: u64, endb: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if pb = endb then 0 else
+  let ea := rtStore(slot, 0);
+  let ca := rtStore(slot + 8, 1);
+  let eb := rtStore(slot + 16, rtLoad(row + rtByte(pb) * stride));
+  let cb := rtStore(slot + 24, 1);
+  tailFirst(pb + 1, endb, row, stride, slot + 32)
+
+partial def tail(pb: u64, endb: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if pb = endb then 0 else
+  let ea := rtStore(slot, 0);
+  let eb := rtStore(slot + 16, rtLoad(row + rtByte(pb) * stride));
+  tail(pb + 1, endb, row, stride, slot + 32)
+
+-- One block over the whole text, for both texts. Each delta out replaces the delta in.
+partial def block(slot: u64, end: u64, pva: u64, mva: u64, pvb: u64, mvb: u64) : u64 :=
+  if slot = end then 0 else
+  let eqa := rtLoad(slot);
+  let ca := rtLoad(slot + 8);
+  let xha := rtOr(rtXor(rtAnd(rtOr(eqa, rtShr(ca, 1)), pva) + pva, pva), rtOr(eqa, rtShr(ca, 1)));
+  let ph2a := rtOr(rtShl(rtOr(mva, rtXor(rtOr(xha, pva), 18446744073709551615)), 1), rtAnd(ca, 1));
+  let outa := rtStore(slot + 8, rtOr(rtShr(rtOr(mva, rtXor(rtOr(xha, pva), 18446744073709551615)), 63), rtShl(rtShr(rtAnd(pva, xha), 63), 1)));
+  let npa := rtOr(rtOr(rtShl(rtAnd(pva, xha), 1), rtShr(ca, 1)), rtXor(rtOr(rtOr(eqa, mva), ph2a), 18446744073709551615));
+  let nma := rtAnd(ph2a, rtOr(eqa, mva));
+  let eqb := rtLoad(slot + 16);
+  let cb := rtLoad(slot + 24);
+  let xhb := rtOr(rtXor(rtAnd(rtOr(eqb, rtShr(cb, 1)), pvb) + pvb, pvb), rtOr(eqb, rtShr(cb, 1)));
+  let ph2b := rtOr(rtShl(rtOr(mvb, rtXor(rtOr(xhb, pvb), 18446744073709551615)), 1), rtAnd(cb, 1));
+  let outb := rtStore(slot + 24, rtOr(rtShr(rtOr(mvb, rtXor(rtOr(xhb, pvb), 18446744073709551615)), 63), rtShl(rtShr(rtAnd(pvb, xhb), 63), 1)));
+  let npb := rtOr(rtOr(rtShl(rtAnd(pvb, xhb), 1), rtShr(cb, 1)), rtXor(rtOr(rtOr(eqb, mvb), ph2b), 18446744073709551615));
+  let nmb := rtAnd(ph2b, rtOr(eqb, mvb));
+  block(slot + 32, end, npa, nma, npb, nmb)
+
+-- The last block keeps, per text, the plus mask at slot + 8 and the minus mask at slot, both at the
+-- bit of the pattern's last row. That bit sits in the word at `end`.
+partial def lastBlock(slot: u64, end: u64, pva: u64, mva: u64, pvb: u64, mvb: u64) : u64 :=
+  if slot = end then 0 else
+  let eqa := rtLoad(slot);
+  let ca := rtLoad(slot + 8);
+  let xha := rtOr(rtXor(rtAnd(rtOr(eqa, rtShr(ca, 1)), pva) + pva, pva), rtOr(eqa, rtShr(ca, 1)));
+  let ph2a := rtOr(rtShl(rtOr(mva, rtXor(rtOr(xha, pva), 18446744073709551615)), 1), rtAnd(ca, 1));
+  let plusa := rtStore(slot + 8, rtAnd(rtOr(mva, rtXor(rtOr(xha, pva), 18446744073709551615)), rtLoad(end)));
+  let minusa := rtStore(slot, rtAnd(rtAnd(pva, xha), rtLoad(end)));
+  let npa := rtOr(rtOr(rtShl(rtAnd(pva, xha), 1), rtShr(ca, 1)), rtXor(rtOr(rtOr(eqa, mva), ph2a), 18446744073709551615));
+  let nma := rtAnd(ph2a, rtOr(eqa, mva));
+  let eqb := rtLoad(slot + 16);
+  let cb := rtLoad(slot + 24);
+  let xhb := rtOr(rtXor(rtAnd(rtOr(eqb, rtShr(cb, 1)), pvb) + pvb, pvb), rtOr(eqb, rtShr(cb, 1)));
+  let ph2b := rtOr(rtShl(rtOr(mvb, rtXor(rtOr(xhb, pvb), 18446744073709551615)), 1), rtAnd(cb, 1));
+  let plusb := rtStore(slot + 24, rtAnd(rtOr(mvb, rtXor(rtOr(xhb, pvb), 18446744073709551615)), rtLoad(end)));
+  let minusb := rtStore(slot + 16, rtAnd(rtAnd(pvb, xhb), rtLoad(end)));
+  let npb := rtOr(rtOr(rtShl(rtAnd(pvb, xhb), 1), rtShr(cb, 1)), rtXor(rtOr(rtOr(eqb, mvb), ph2b), 18446744073709551615));
+  let nmb := rtAnd(ph2b, rtOr(eqb, mvb));
+  lastBlock(slot + 32, end, npa, nma, npb, nmb)
+
+-- Rows where the delta is plus one, and where it is not minus one. The score is the pattern length,
+-- plus this count, less the text length. `off` picks the text, 0 for A and 16 for B.
+partial def tally(slot: u64, end: u64, off: u64, plus: u64, clear: u64) : u64 :=
+  if slot = end then plus + clear else
+  tally(slot + 32, end, off,
+        plus + (if rtLoad(slot + off + 8) != 0 then 1 else 0),
+        clear + (if rtLoad(slot + off) = 0 then 1 else 0))
+
+-- Per-pair state lives in a context of words. 0 peq, 8 stride, 16 blocks, 24 bit, 32 pa, 40 na, 48 pb,
+-- 56 nb, 64 work, 72 i, 80 count, 88 ordered, 96 out, 104 texts, 112 number of texts, 120 words, 128 m.
+partial def pairRun(ctx: u64, w: u64) : u64 :=
+  let stride := rtLoad(ctx + 8);
+  let row := rtLoad(ctx) + w * 8;
+  let pa := rtLoad(ctx + 32);
+  let na := rtLoad(ctx + 40);
+  let pb := rtLoad(ctx + 48);
+  let nb := rtLoad(ctx + 56);
+  let work := rtLoad(ctx + 64);
+  let end := work + nb * 32;
+  let common := if w = 0 then gatherFirst(pa, pb, pa + na, row, stride, work) else gather(pa, pb, pa + na, row, stride, work);
+  let rest := if w = 0 then tailFirst(pb + na, pb + nb, row, stride, work + na * 32) else tail(pb + na, pb + nb, row, stride, work + na * 32);
+  if w + 1 = rtLoad(ctx + 16) then (
+    let bit := rtStore(end, rtLoad(ctx + 24));
+    lastBlock(work, end, 18446744073709551615, 0, 18446744073709551615, 0)) else
+  let done := block(work, end, 18446744073709551615, 0, 18446744073709551615, 0);
+  pairRun(ctx, w + 1)
+
+-- Where the distance of pattern i and text j goes in the result.
+partial def place(i: u64, j: u64, count: u64, ordered: u64) : u64 :=
+  if ordered != 0 then i * (count - 1) + j - (if j > i then 1 else 0)
+  else i * (count - 1) - (i * i - i) / 2 + (j - i - 1)
+
+partial def lengthOf(words: u64, j: u64) : u64 := rtLoad(words + j * 16 + 8)
+
+partial def pairsLoop(ctx: u64, t: u64) : u64 :=
+  let total := rtLoad(ctx + 112);
+  if t >= total then 0 else
+  let texts := rtLoad(ctx + 104);
+  let words := rtLoad(ctx + 120);
+  let ja := rtLoad(texts + t * 8);
+  let jb := if t + 1 < total then rtLoad(texts + (t + 1) * 8) else ja;
+  let s1 := rtStore(ctx + 32, rtLoad(words + ja * 16));
+  let s2 := rtStore(ctx + 40, lengthOf(words, ja));
+  let s3 := rtStore(ctx + 48, rtLoad(words + jb * 16));
+  let s4 := rtStore(ctx + 56, lengthOf(words, jb));
+  let ran := pairRun(ctx, 0);
+  let work := rtLoad(ctx + 64);
+  let na := rtLoad(ctx + 40);
+  let nb := rtLoad(ctx + 56);
+  let m := rtLoad(ctx + 128);
+  let out := rtLoad(ctx + 96);
+  let i := rtLoad(ctx + 72);
+  let count := rtLoad(ctx + 80);
+  let ordered := rtLoad(ctx + 88);
+  let sa := rtStore(out + place(i, ja, count, ordered) * 8, m + tally(work, work + na * 32, 0, 0, 0) - na);
+  let sb := if jb = ja then 0 else rtStore(out + place(i, jb, count, ordered) * 8, m + tally(work, work + nb * 32, 16, 0, 0) - nb);
+  pairsLoop(ctx, t + 2)
+
+-- The texts for pattern i in order of length: every other word, or the later ones when unordered.
+partial def collect(order: u64, count: u64, ordered: u64, i: u64, s: u64, texts: u64, t: u64) : u64 :=
+  if s = count then t else
+  let j := rtLoad(order + s * 8);
+  if j = i || (ordered = 0 && j < i) then collect(order, count, ordered, i, s + 1, texts, t) else
+  let saved := rtStore(texts + t * 8, j);
+  collect(order, count, ordered, i, s + 1, texts, t + 1)
+
+-- An empty pattern is as far from a text as the text is long.
+partial def emptyRow(ctx: u64, t: u64) : u64 :=
+  if t = rtLoad(ctx + 112) then 0 else
+  let j := rtLoad(rtLoad(ctx + 104) + t * 8);
+  let saved := rtStore(rtLoad(ctx + 96) + place(rtLoad(ctx + 72), j, rtLoad(ctx + 80), rtLoad(ctx + 88)) * 8, lengthOf(rtLoad(ctx + 120), j));
+  emptyRow(ctx, t + 1)
+
+partial def row(ctx: u64, order: u64, i: u64) : u64 :=
+  let count := rtLoad(ctx + 80);
+  if i = count then 0 else
+  let words := rtLoad(ctx + 120);
+  let m := lengthOf(words, i);
+  let counted := rtStore(ctx + 112, collect(order, count, rtLoad(ctx + 88), i, 0, rtLoad(ctx + 104), 0));
+  let at := rtStore(ctx + 72, i);
+  let size := rtStore(ctx + 128, m);
+  let blocks := (m + 63) / 64;
+  let peq := sys_calloc(256 * blocks + 1, 8);
+  let marked := mark(rtLoad(words + i * 16), m, peq, blocks, 0);
+  let c1 := rtStore(ctx, peq);
+  let c2 := rtStore(ctx + 8, blocks * 8);
+  let c3 := rtStore(ctx + 16, blocks);
+  let c4 := rtStore(ctx + 24, rtShl(1, (m + 63) % 64));
+  let ran := if m = 0 then emptyRow(ctx, 0) else pairsLoop(ctx, 0);
+  let release := sys_free(peq);
+  row(ctx, order, i + 1)
+
+-- A word's place in the order of length, ties by index.
+partial def rankOf(words: u64, count: u64, j: u64, t: u64, before: u64) : u64 :=
+  if t = count then before else
+  let lj := lengthOf(words, j);
+  let lt := lengthOf(words, t);
+  rankOf(words, count, j, t + 1, before + (if lt < lj || (lt = lj && t < j) then 1 else 0))
+
+partial def sortAll(words: u64, count: u64, order: u64, j: u64) : u64 :=
+  if j = count then 0 else
+  let saved := rtStore(order + rankOf(words, count, j, 0, 0) * 8, j);
+  sortAll(words, count, order, j + 1)
+
+partial def main(words: u64, count: u64, ordered: u64) : u64 :=
+  let total := count * (count - 1);
+  let out := sys_malloc(if ordered = 0 then total * 4 else total * 8);
+  let order := sys_malloc(count * 8);
+  let texts := sys_malloc(count * 8);
+  let work := sys_malloc(751 * 32 + 64);
+  let ctx := sys_calloc(32, 8);
+  if out = 0 || order = 0 || texts = 0 || work = 0 || ctx = 0 then 0 else
+  let sorted := sortAll(words, count, order, 0);
+  let c1 := rtStore(ctx + 64, work);
+  let c2 := rtStore(ctx + 80, count);
+  let c3 := rtStore(ctx + 88, ordered);
+  let c4 := rtStore(ctx + 96, out);
+  let c5 := rtStore(ctx + 104, texts);
+  let c6 := rtStore(ctx + 120, words);
+  let rows := row(ctx, order, 0);
+  let f1 := sys_free(order);
+  let f2 := sys_free(texts);
+  let f3 := sys_free(work);
+  let f4 := sys_free(ctx);
+  out

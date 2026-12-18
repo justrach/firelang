@@ -1,0 +1,74 @@
+-- Benchmark-only system Fire: Myers' bit-parallel edit distance (Hyyro's block form), the same
+-- interface as levenshtein.fire. The shorter word is the pattern, 64 of its characters to a word.
+-- Each text character updates a block with a few word operations instead of one cell at a time.
+-- The vertical delta of a block is a pair of bit vectors, plus and minus.
+--
+-- Blocks are processed one at a time over the whole text, so a block's two vectors live in
+-- registers across the text loop. Between blocks, each text character keeps a slot of two words in
+-- a work array: the peq word for the block, and the horizontal delta leaving the previous block
+-- (bit 0 plus, bit 1 minus). Only the last block's loop adds up the score.
+
+-- peq[c * blocks + w] has bit q set when pattern character 64 * w + q equals c.
+partial def mark(a: u64, m: u64, peq: u64, blocks: u64, q: u64) : u64 :=
+  if q = m then 0 else
+  let at := peq + (rtByte(a + q) * blocks + q / 64) * 8;
+  let saved := rtStore(at, rtOr(rtLoad(at), rtShl(1, q % 64)));
+  mark(a, m, peq, blocks, q + 1)
+
+-- The first block enters each row with a delta of plus one.
+partial def gatherFirst(p: u64, end: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if p = end then 0 else
+  let eq := rtStore(slot, rtLoad(row + rtByte(p) * stride));
+  let carry := rtStore(slot + 8, 1);
+  gatherFirst(p + 1, end, row, stride, slot + 16)
+
+partial def gather(p: u64, end: u64, row: u64, stride: u64, slot: u64) : u64 :=
+  if p = end then 0 else
+  let eq := rtStore(slot, rtLoad(row + rtByte(p) * stride));
+  gather(p + 1, end, row, stride, slot + 16)
+
+-- One block over the whole text. Its delta out of each row replaces the delta in.
+partial def block(slot: u64, end: u64, pv: u64, mv: u64) : u64 :=
+  if slot = end then 0 else
+  let eq := rtLoad(slot);
+  let c := rtLoad(slot + 8);
+  let xh := rtOr(rtXor(rtAnd(rtOr(eq, rtShr(c, 1)), pv) + pv, pv), rtOr(eq, rtShr(c, 1)));
+  let ph2 := rtOr(rtShl(rtOr(mv, rtXor(rtOr(xh, pv), 18446744073709551615)), 1), rtAnd(c, 1));
+  let out := rtStore(slot + 8, rtOr(rtShr(rtOr(mv, rtXor(rtOr(xh, pv), 18446744073709551615)), 63), rtShl(rtShr(rtAnd(pv, xh), 63), 1)));
+  block(slot + 16, end,
+        rtOr(rtOr(rtShl(rtAnd(pv, xh), 1), rtShr(c, 1)), rtXor(rtOr(rtOr(eq, mv), ph2), 18446744073709551615)),
+        rtAnd(ph2, rtOr(eq, mv)))
+
+-- The last block also counts the rows where the delta at `bit` is plus one, and where it is not
+-- minus one. The score is the pattern length, plus that count, less the text length.
+partial def lastBlock(slot: u64, end: u64, pv: u64, mv: u64, bit: u64, count: u64) : u64 :=
+  if slot = end then count else
+  let eq := rtLoad(slot);
+  let c := rtLoad(slot + 8);
+  let xh := rtOr(rtXor(rtAnd(rtOr(eq, rtShr(c, 1)), pv) + pv, pv), rtOr(eq, rtShr(c, 1)));
+  let ph := rtOr(mv, rtXor(rtOr(xh, pv), 18446744073709551615));
+  let ph2 := rtOr(rtShl(ph, 1), rtAnd(c, 1));
+  lastBlock(slot + 16, end,
+            rtOr(rtOr(rtShl(rtAnd(pv, xh), 1), rtShr(c, 1)), rtXor(rtOr(rtOr(eq, mv), ph2), 18446744073709551615)),
+            rtAnd(ph2, rtOr(eq, mv)), bit,
+            count + (if rtAnd(ph, bit) != 0 then 1 else 0) + (if rtAnd(rtAnd(pv, xh), bit) = 0 then 1 else 0))
+
+partial def pass(peq: u64, stride: u64, b: u64, n: u64, work: u64, w: u64, blocks: u64, bit: u64) : u64 :=
+  let end := work + n * 16;
+  let gathered := if w = 0 then gatherFirst(b, b + n, peq, stride, work) else gather(b, b + n, peq + w * 8, stride, work);
+  if w + 1 = blocks then lastBlock(work, end, 18446744073709551615, 0, bit, 0) else
+  let done := block(work, end, 18446744073709551615, 0);
+  pass(peq, stride, b, n, work, w + 1, blocks, bit)
+
+partial def distance(a: u64, m: u64, b: u64, n: u64) : u64 :=
+  if m > n then distance(b, n, a, m) else
+  if m = 0 then n else
+  let blocks := (m + 63) / 64;
+  let peq := sys_calloc(256 * blocks, 8);
+  let work := sys_malloc(n * 16);
+  if peq = 0 || work = 0 then 751 else
+  let marked := mark(a, m, peq, blocks, 0);
+  let count := pass(peq, blocks * 8, b, n, work, 0, blocks, rtShl(1, (m - 1) % 64));
+  let release := sys_free(peq);
+  let free := sys_free(work);
+  m + count - n

@@ -1,10 +1,15 @@
 -- Register loops for u64 code, including trusted memory intrinsics. Keep the
 -- incoming ABI registers live, loading any stack arguments once. Preserve
 -- r15 (the runtime root). Try just rax/r10/r11 for register-only inputs
--- (indices 8..10); larger loops get rbx, rbp, r12..14 and rax (0..5).
+-- (indices 16..18); larger loops get rbx, rbp, r12..14 and rax (0..5).
+-- Cell 248 counts the volatile registers a large loop may add as temporaries after rax: r10, r11,
+-- then r9 and r8 when the loop has too few parameters to use them. None on Windows.
+partial def xlSpare(j: u64) : u64 :=
+  if j >= cell(248) then 32 else if j < 2 then j + 10 else 11 - j
+
 partial def xlTemp(i: u64) : u64 :=
-  if i >= 8 then (if i = 8 then 0 else if i < 11 then i + 1 else 32) else
-  if i = 0 then 3 else if i = 1 then 5 else if i < 5 then i + 10 else if i = 5 then 0 else 32
+  if i >= 16 then (if i = 16 then 0 else if i < 19 then i - 7 else 32) else
+  if i = 0 then 3 else if i = 1 then 5 else if i < 5 then i + 10 else if i = 5 then 0 else xlSpare(i - 6)
 
 partial def xlNext(i: u64, reg: u64) : u64 := if xlTemp(i) = reg then i + 1 else i
 
@@ -38,12 +43,50 @@ partial def xlImm(op: u64, dst: u64, v: u64) : u64 :=
   let ins := xThree(rex, (if mul then 105 else 129) + (if v < 128 then 2 else 0), 192 + ext + dst % 8);
   if v < 128 then xByte(v) else xDword(v)
 
+-- Bitwise intrinsics. A shift count must be a literal below 64, so that rcx
+-- stays free for incoming arguments. XOR with all ones is NOT. Other literals
+-- below 2^31 use the sign-extended 32-bit immediate form.
+partial def xlBits(e: u64, i: u64) : u64 :=
+  let t := cell(e + 1);
+  let shift := isTok(t, "rtShl") || isTok(t, "rtShr");
+  if !shift && !isTok(t, "rtAnd") && !isTok(t, "rtOr") && !isTok(t, "rtXor") then 32 else
+  let args := cell(e + 2);
+  let rhs := cell(args + 5);
+  let dst := xlTemp(i);
+  let literal := cell(rhs) = 1 && cell(rhs + 6) != 3;
+  let v := loopSmall(rhs);
+  if dst = 32 || (shift && (!literal || v >= 64)) then 32 else
+  let a := xlExpr(args, i);
+  if a = 32 then 32 else
+  if shift then (
+    let copy := xlMove(dst, a);
+    let rex := xByte(72 + dst / 8);
+    let ins := xTwo(193, 192 + (if isTok(t, "rtShl") then 32 else 40) + dst % 8);
+    let count := xByte(v);
+    dst) else
+  if literal && isTok(t, "rtXor") && v = 18446744073709551615 then (
+    let copy := xlMove(dst, a);
+    let not := xThree(72 + dst / 8, 247, 208 + dst % 8);
+    dst) else
+  if literal && v < 2147483648 then (
+    let copy := xlMove(dst, a);
+    let rex := xByte(72 + dst / 8);
+    let ins := xTwo(129, 192 + (if isTok(t, "rtAnd") then 32 else if isTok(t, "rtOr") then 8 else 48) + dst % 8);
+    let imm := xDword(v);
+    dst) else
+  let b := xlExpr(rhs, xlNext(i, a));
+  if b = 32 then 32 else
+  let flip := b = dst && a != dst;
+  let copy := xlMove(dst, if flip then b else a);
+  let calc := xlReg(if isTok(t, "rtAnd") then 35 else if isTok(t, "rtOr") then 11 else 51, dst, if flip then a else b);
+  dst
+
 -- Fold only positive disp8. Always encode a displacement for rbp/r13,
 -- and the no-index SIB for r12. Byte and halfword stores return all bits.
 partial def xlMemory(e: u64, i: u64) : u64 :=
   let t := cell(e + 1);
   let load := isTok(t, "rtByte") || isTok(t, "rtHalf") || isTok(t, "rtWord") || isTok(t, "rtLoad");
-  if !load && !isTok(t, "rtSetByte") && !isTok(t, "rtSetHalf") && !isTok(t, "rtSetWord") && !isTok(t, "rtStore") then 32 else
+  if !load && !isTok(t, "rtSetByte") && !isTok(t, "rtSetHalf") && !isTok(t, "rtSetWord") && !isTok(t, "rtStore") then xlBits(e, i) else
   let word := isTok(t, "rtLoad") || isTok(t, "rtStore");
   let dword := isTok(t, "rtWord") || isTok(t, "rtSetWord");
   let half := isTok(t, "rtHalf") || isTok(t, "rtSetHalf");
@@ -181,7 +224,7 @@ partial def xlStage(e: u64, p: u64, i: u64) : bool :=
               loopRef(cell(e + 2)) = dst && loopSmall(cell(e + 3)) < 128;
   let v := if bump then dst else xlExpr(e, i);
   if v = 32 then false else
-  let copy := v != dst && (v = 1 || v = 2 || (v >= 6 && v <= (if i >= 8 then 9 else 11)));
+  let copy := v != dst && (v = 1 || v = 2 || (v >= 6 && v <= (if i >= 16 || cell(248) > 0 then 9 else 11)));
   let reg := if copy then xlTemp(i) else v;
   if reg = 32 then false else
   let save := xlMove(reg, v);
@@ -195,16 +238,61 @@ partial def xlCommit(e: u64, p: u64) : u64 :=
   let move := if reg = 32 then xlImm(cell(e), dst, loopSmall(cell(e + 3))) else xlMove(dst, reg);
   xlCommit(cell(e + 5), cell(p + 2))
 
+-- A let-bound temporary is dead once no later expression refers to it. Variables
+-- resolve through their let node, so a live value can be moved to a lower free
+-- register by rebinding that node. Operations above 22 never reach this far:
+-- xlExpr rejects them and the whole loop is rewound.
+partial def xlUsesList(a: u64, reg: u64) : bool :=
+  if a = 0 then false else xlUses(a, reg) || xlUsesList(cell(a + 5), reg)
+
+partial def xlUses(e: u64, reg: u64) : bool :=
+  if e = 0 then false else
+  let op := cell(e);
+  if op = 5 then cell(cell(e + 7)) = 7 && cell(cell(e + 7) + 13) = reg else
+  if op <= 4 then false else
+  if op = 6 then xlUsesList(cell(e + 2), reg) else
+  if op = 7 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) else
+  if op = 8 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) || xlUses(cell(e + 4), reg) else
+  if op = 9 then xlUses(cell(e + 2), reg) else
+  if op < 23 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) else true
+
+partial def xlRebindList(a: u64, old: u64, new: u64) : u64 :=
+  if a = 0 then 0 else
+  let here := xlRebind(a, old, new);
+  xlRebindList(cell(a + 5), old, new)
+
+partial def xlRebind(e: u64, old: u64, new: u64) : u64 :=
+  if e = 0 then 0 else
+  let op := cell(e);
+  if op = 5 then (if cell(cell(e + 7)) = 7 && cell(cell(e + 7) + 13) = old then put(cell(e + 7) + 13, new) else 0) else
+  if op <= 4 then 0 else
+  if op = 6 then xlRebindList(cell(e + 2), old, new) else
+  if op = 9 then xlRebind(cell(e + 2), old, new) else
+  if op >= 23 then 0 else
+  let first := xlRebind(cell(e + 2), old, new);
+  let second := xlRebind(cell(e + 3), old, new);
+  if op = 8 then xlRebind(cell(e + 4), old, new) else 0
+
+-- Slide the live temporaries (slots s) down over the dead ones; returns the new top.
+partial def xlCompact(e: u64, s: u64, p: u64, i: u64) : u64 :=
+  if s = i then p else
+  let reg := xlTemp(s);
+  if !xlUses(e, reg) then xlCompact(e, s + 1, p, i) else
+  let slide := if p = s then 0 else (let move := xlMove(xlTemp(p), reg); xlRebind(e, reg, xlTemp(p)));
+  xlCompact(e, s + 1, p + 1, i)
+
 partial def xlBody(e: u64, d: u64, i: u64) : bool :=
+  let base := if i >= 16 then 16 else 0;
+  let top := if i >= base + 5 then xlCompact(e, base, base, i) else i;
   if cell(e) = 7 then (
-    let v := xlExpr(cell(e + 2), i);
+    let v := xlExpr(cell(e + 2), top);
     if v = 32 then false else
     let bind := put(e + 13, v);
-    xlBody(cell(e + 3), d, xlNext(i, v))) else
+    xlBody(cell(e + 3), d, xlNext(top, v))) else
   if cell(e) != 6 || cell(e + 7) != d then false else
   let args := cell(e + 2);
   let params := cell(d + 2);
-  if !xlStage(args, params, i) then false else
+  if !xlStage(args, params, top) then false else
   let commit := xlCommit(args, params);
   true
 
@@ -229,6 +317,7 @@ partial def xlParams(p: u64, i: u64) : bool :=
   xlParams(cell(p + 2), i + 1)
 
 partial def xlEmit(d: u64, e: u64, i: u64) : bool :=
+  let spare := put(248, if i != 0 || xWindows() || cell(d + 8) > 6 then 0 else 2 + (if cell(d + 8) <= 5 then 1 else 0) + (if cell(d + 8) <= 4 then 1 else 0));
   let save := if i = 0 then xlPreserve(0, false) else 0;
   if !xlParams(cell(d + 2), 0) then false else
   let lanes := if xWindows() then 0 else byteReduction(d, e);
@@ -254,7 +343,7 @@ partial def xWordLoop(d: u64) : bool :=
   if cell(4) > 1 || cell(d) != 2 || cell(d + 3) != 1 || cell(e) != 8 ||
      cell(d + 13) != 0 || cell(d + 15) != 0 then false else
   let start := xPc();
-  if cell(d + 8) <= (if xWindows() then 4 else 6) && xlEmit(d, e, 8) then true else
+  if cell(d + 8) <= (if xWindows() then 4 else 6) && xlEmit(d, e, 16) then true else
   let retry := put(250, start);
   if xlEmit(d, e, 0) then true else
   let undo := put(250, start);
