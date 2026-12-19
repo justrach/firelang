@@ -9,7 +9,7 @@ partial def scalarShift(n: u64,k: u64):u64 :=
 -- Lowest set bit, or 0.
 partial def lowestBit(v: u64):u64 :=
  if v=0 then 0 else if v%2=1 then 1 else lowestBit(v/2)*2
--- v = 2^a - 2^b → a*256+b; else 64. Covers 56=64-8, 24=32-8, 12=16-4.
+-- v=2^a-2^b → a*256+b; else 64. Covers 56=64-8, 24=32-8, 12=16-4.
 partial def loopMulDiff(v: u64):u64 :=
  if v < 3||v>=9223372036854775808 then 64 else
  let c:=lowestBit(v);
@@ -25,7 +25,7 @@ partial def loopMulDiffEmit(packed: u64,rd: u64,src: u64):u64 :=
  let sh:=scalarScale(12,hi,rd,src);
  let sb:=leafShifted(11,1+lo*1024,rd,rd,src);
  0
--- 64 = not a 2^a-2^b immediate; 32 = pressure; else dest register.
+-- 64=not a 2^a-2^b immediate; 32=pressure; else dest register.
 -- With extra temps, park param*k in x16/x17 (loopNext skips them) so later
 -- writes of the dest temp cannot reuse a stale product.
 partial def loopPackedMul(k: u64,r: u64,a: u64):u64 :=
@@ -52,7 +52,7 @@ partial def loopPackedMul(k: u64,r: u64,a: u64):u64 :=
  let p1:=put(g+1,k);
  d
 partial def scalarScale(op: u64,shift: u64,rd: u64,a: u64):u64 :=
-  -- LSL is UBFM with immr = -shift mod 64 and imms = 63 - shift.
+  -- LSL is UBFM with immr=-shift mod 64 and imms=63-shift.
  if op=12 then emit(3544186880+(64-shift)%64*65536+(63-shift)*1024+a*32+rd) else
  if op=13 then emit(3544251392+shift*65536+a*32+rd) else
  if shift=0 then imm(rd,0) else emit(2453667840+(shift-1)*1024+a*32+rd)

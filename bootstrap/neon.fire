@@ -78,7 +78,7 @@ partial def neonBody(body: u64,arg: u64,i: u64,count: u64):bool :=
 partial def neonExit(at: u64):u64:=patch(at,1409286147+(pc()-at)*32)
 -- Require destination disjoint from every input; inputs may overlap each
 -- other. Conservatively assume two bytes per lane even for byte sources.
--- Ignore top-byte tags. For n < 2^54 the scaled range fits in 63 bits.
+-- Ignore top-byte tags. For n<2^54 the scaled range fits in 63 bits.
 partial def neonGuard(body: u64,args: u64,i: u64,count: u64):bool :=
  if i<count then (
   let a:=emit(3405774856+i*32);
@@ -191,7 +191,7 @@ partial def neonSearchMatch(e: u64,d: u64,pEnc: u64,iReg: u64,tReg: u64,forward:
  let g:=cell(e+4);
  cell(g)=6&&cell(g+7)=d&&neonArgsKeep(cell(d+2),cell(g+2),iReg,forward)
 partial def neonSearchInfo(body: u64,d: u64,iReg: u64,forward: bool):u64 :=
-  -- Pack sliceFlag*32768 + f*32 + c + 1024 on match, or 0 on mismatch.
+  -- Pack sliceFlag*32768+f*32+c+1024 on match, or 0 on mismatch.
  let a:=if cell(body)=7 then cell(cell(body+3)+2) else cell(body+2);
  if cell(a)!=15 then 0 else
  let cl:=cell(a+2);
@@ -329,9 +329,9 @@ partial def neonWordSearch(d: u64,e: u64):bool :=
  neonEmitWordSearch(j,k,r,h,true)
 -- Recognize greedy FP32 argmax scan:
 -- (p, i, n, bestKey, bestIdx):
---   if i >= n then bestIdx else
---   let s := rtWord(p + i * 4);
---   if (s / 8388608) % 256 = 255 then 18446744073709551615 else ...
+--   if i>=n then bestIdx else
+--   let s := rtWord(p+i*4);
+--   if (s / 8388608) % 256=255 then 18446744073709551615 else ...
 partial def neonCheckFiniteExpr(e: u64,bitsLet: u64):bool :=
  if cell(e)!=15 then false else
  let l:=cell(e+2);
@@ -514,7 +514,7 @@ partial def neonF32Argmax(d: u64,e: u64):bool :=
  let b3:=cell(b2+3);
  let n:=cell(b3)=7;
  let o:=if n then cell(b3+3) else b3;
-  -- Discover p: sum 0..4 = 10 (--system), sum 0..3 = 6 (checked).
+  -- Discover p: sum 0..4=10 (--system), sum 0..3=6 (checked).
  let p:=if a=5 then 10-m-h-i-j else 6-m-h-j;
  if p>=a||p=m||p=h||p=j||(a=5&&p=i) then false else
  let q:=m+h*8+(if a=5 then i else 7)*64+p*512+j*4096;
@@ -763,8 +763,8 @@ partial def neonF32GeScan(d: u64,e: u64):bool :=
  let j:=if a=3 then (let i:=emit(2839561232+pR*32); 16) else pR;
  let k:=if a=3 then 17 else nR;
  neonEmitF32GeScan(j,iR,k,tR)
--- Stride-8 f64 axpy: dst[i] += scale * src[i] with i stepping by 1, offsets by 8.
--- Emits fmla.2d + ldr/str q for pairs, then falls through to the scalar tail.
+-- Stride-8 f64 axpy: dst[i] += scale*src[i] with i stepping by 1, offsets by 8.
+-- Emits fmla.2d+ldr/str q for pairs, then falls through to the scalar tail.
 partial def neonOffStep(e: u64,reg: u64,k: u64):bool :=
  if cell(e)=142 then (
   let a:=cell(e+2);
@@ -812,7 +812,7 @@ partial def neonEmitF64Axpy():bool :=
  let q:=loopPHome(sc);
  let r:=if q<32 then q else (let mv:=emit(2657550336+sc*32+16); 16);
  let e:=if m<8 then 0 else imm(10,m);
-  -- Running dst/src pointers and end = pin+lim-48. Inner ldp/stp
+  -- Running dst/src pointers and end=pin+lim-48. Inner ldp/stp
   -- post-index #64; recover byte offsets from the pointers after the loop.
  let eD:=if m<8 then 0 else emit(2332033024+10*65536+c*32+16);
  let eS:=if m<8 then 0 else emit(2332033024+10*65536+d*32+17);
@@ -876,7 +876,7 @@ partial def neonF64Axpy(d: u64,e: u64):bool :=
  let w:=cell(i+5);
  if !neonIsParam(sa)||!neonIsParam(i) then false else
  let j:=loopRef(i);
-  -- Discover src/scale from the FMA value; require dst[j] += scale * src[r].
+  -- Discover src/scale from the FMA value; require dst[j] += scale*src[r].
  if cell(w)!=127||cell(w+8)!=4 then false else
  let k:=cell(w+2);
  let l:=cell(k+5);
