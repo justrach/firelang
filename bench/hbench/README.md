@@ -76,7 +76,9 @@ Round 4 compiler (general x64 register loops only): 4-wide `f64x2` axpy, `ucomis
 
 Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
 
-Round 4 keeps the Round 3 Win64 loop path and adds general x64 tightening: 4-wide checked `f64x2` axpy (two `movupd`/`mulpd`/`addpd` pairs), bound-only header probe so bound-only loops skip per-iter oob, `Float.mul(x,x)` as `mulsd dest, dest`, `bitAdd(x,0)` as a copy, and three-operand `imul dst, src, imm` (lea/shl for `k=2,3,4,5,8,9`; not `k=7`, which was slower than `imul` on this Xeon). Restacked onto `main` after Linux Round 5 (`73a52ca`): Linux R4/R5 xloop cells stay 236–249 (BTS, `r12`/`r13`/`r14` pin, MutBytes/`Bytes` in `xWordLoop`, header peel); Windows grafts `xlImulK`, add-0, dest-dest `mulsd`, and bound-only back-edges without stealing those cells. Win64 extra temps use `rsi`/`rdi` instead of arg regs `r8`/`r9`. Kernels are `main`’s MutBytes/`Bytes` forms. `bitMul` is opcode 144.
+Round 4 keeps the Round 3 Win64 loop path and adds general x64 tightening: 4-wide checked `f64x2` axpy (two `movupd`/`mulpd`/`addpd` pairs), bound-only header probe so bound-only loops skip per-iter oob, `Float.mul(x,x)` as `mulsd dest, dest`, `bitAdd(x,0)` as a copy, and three-operand `imul dst, src, imm` (lea/shl for `k=2,3,4,5,8,9`; not `k=7`, which was slower than `imul` on this Xeon).
+
+ByteBuf-kernel Round 4 (before the Linux R5 restack; same protocol):
 
 | Bench | C ms | Fire Round 3 | Fire Round 4 | vs C | vs Round 3 Fire |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -85,6 +87,18 @@ Round 4 keeps the Round 3 Win64 loop path and adds general x64 tightening: 4-wid
 | `03_matmul` | 49.84 | 89.48 | 66.98 | 1.34× | 0.748× |
 | `04_mandelbrot` | 1338.09 | 1768.26 | 1716.95 | 1.28× | 0.971× |
 | `05_quicksort` | 170.08 | 539.94 | 539.07 | 3.17× | 0.998× |
+
+Restacked onto `main` after Linux Round 5 (`73a52ca`). Linux R4/R5 xloop cells stay 236–249 (BTS, `r12`/`r13`/`r14` pin, MutBytes/`Bytes` in `xWordLoop`, header peel). Windows grafts use disjoint cells 220–221 (`p1` data in `r11`, original header node): `xlImulK`, add-0, dest-dest `mulsd`, bound-only back-edges, scale-1 `xSd1`/`xPd1`/`xIdx1` for `byteGet64`/`byteSet64` (opcodes 132/133), and nested MutBytes zip-axpy (4-wide `movupd` with disp 0/16). Win64 extra temps use `rsi`/`rdi` instead of arg regs `r8`/`r9`. Kernels are `main`’s MutBytes/`Bytes` forms. `bitMul` is opcode 144. Comment-stripped bootstrap is 512,308 / 524,288 bytes. Stage 2 = stage 3. Exact `RESULT=` parity held on all five.
+
+| Bench | C ms | Fire (R5 restack) | vs C |
+| --- | ---: | ---: | ---: |
+| `01_sieve` | 155.2 | 560.7 | 3.61× |
+| `02_nbody` | 1053.6 | 7546.0 | 7.16× |
+| `03_matmul` | 48.2 | 81.9 | 1.70× |
+| `04_mandelbrot` | 1313.9 | 1432.3 | 1.09× |
+| `05_quicksort` | 167.0 | 949.9 | 5.69× |
+
+Mandelbrot beats the ≤1.34× gate. Matmul’s 4-wide axpy is live (9 `movupd`) but 1.70× is still above ≤1.35×. Sieve `BTS` is live and matches Linux R5’s MutBytes band (~3.5×), not the older ByteBuf 1.91×. `pairs`/`tally` both-self tails still miss `xWordLoop` (nbody 7.16×, qsort 5.69×); that is the Round 5 target.
 
 Round 3 restacks onto main after Linux PR #34 (two-version bounds, checked `f64x2` axpy, XMM occupancy) and adds Win64-only loop gaps: both-self occupied splits, `get64` dest≠index copy, invariant-header peel, const compares, and `len>>3` in `rsi` for arity≤4 ByteBuf loops.
 
