@@ -1033,13 +1033,15 @@ partial def xlPN(n:u64,at:u64):u64:=
  let a:=put(c+1,cell(n));
  let b:=put(c,at);
  put(n,c)
--- Fall-through JMP rel32 (disp=0) is rewritten away by rewinding pc.
+-- Fall-through JMP rel32: opcode E9 immediately before pc. Never rewind a
+-- jcc — InvTr may move a pending patch onto the jcc disp, and at-1 is 8x.
+partial def xlFall(at:u64,pc:u64):bool:=at+4=pc&&byte(cell(251),at-1)=233
 partial def xlHN(n:u64):u64:=
  if cell(n)=0 then 0 else
  let rec:=cell(n);
  let b:=put(n,cell(rec+1));
  let at:=cell(rec);
- let p:=if at+4=xPc() then put(250,at-1) else xHere(at);
+ let p:=if xlFall(at,xPc()) then put(250,at-1) else xHere(at);
  xlHN(n)
 partial def xlRetL(p:u64,a:u64,b:u64):u64:=
  if p=0 then 0 else (if cell(p)=a then put(p,b) else 0)+xlRetL(cell(p+1),a,b)
@@ -1382,8 +1384,9 @@ partial def xlTF(p:u64,v:u64,rec:u64):u64:=
 partial def xlTP(link:u64,pc:u64):u64:=
  if link=0 then 0 else
  let at:=cell(link);
- let a:=if at+4=pc then put(250,at-1) else xPatch(at,pc);
- xlTP(cell(link+1),pc)
+ let f:=xlFall(at,pc);
+ let a:=if f then put(250,at-1) else xPatch(at,pc);
+ xlTP(cell(link+1),if f then at-1 else pc)
 -- Create a pc=0 rec so later Bind can patch forward jump-threads.
 partial def xlThRec(p:u64,v:u64):u64:=
  let r:=xlTF(p,v,cell(233));
@@ -1399,10 +1402,12 @@ partial def xlTR(e:u64):u64:=
  if e=0||cell(e)!=8 then 0 else
  let p:=xlEqP(cell(e+2));
  if p=0 then 0 else (let a:=xlThRec(p,xlEqV(cell(e+2))); xlTR(cell(e+4)))
+-- Bind after rewind so a catch-all label is the E9 that later code overwrites,
+-- not 5 bytes into the new instruction stream (tInner i+1 into `sub rbx,8`).
 partial def xlThBind(p:u64,v:u64,pc:u64):u64:=
  let r:=xlThRec(p,v);
- let g:=put(r+2,pc);
- xlTP(cell(r+3),pc)
+ let t:=xlTP(cell(r+3),pc);
+ put(r+2,xPc())
 partial def xlTL(r:u64,at:u64):u64:=
  if cell(r+2)!=0 then xPatch(at,cell(r+2)) else
  let p:=alloc(2);
