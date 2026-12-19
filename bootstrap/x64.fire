@@ -158,11 +158,13 @@ partial def xSaveCS() : u64 :=
   let a := xStore(3, 24);
   let b := xStore(12, 32);
   let c := xStore(13, 40);
-  xStore(14, 48)
+  let d := xStore(14, 48);
+  if !xWindows() then 0 else (let e := xStore(6, 56); xStore(7, 64))
 partial def xLoadCS() : u64 :=
-  let a := xLoad(14, 48);
-  let b := xLoad(13, 40);
-  let c := xLoad(12, 32);
+  let a := if xWindows() then (let b := xLoad(7, 64); xLoad(6, 56)) else 0;
+  let c := xLoad(14, 48);
+  let d := xLoad(13, 40);
+  let e := xLoad(12, 32);
   xLoad(3, 24)
 
 partial def xArgReg(i: u64) : u64 :=

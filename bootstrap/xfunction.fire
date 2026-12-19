@@ -32,6 +32,20 @@ partial def xBinaryIO(fd: u64) : u64 :=
   let d := xDword(32768);
   xExternal("_setmode")
 
+-- Win64 8-param framed self-tails: home args in callee-saved GPRs
+-- (rbx/r12-r14/rsi/rdi) plus r10/r11. Lets stay on the stack so they
+-- cannot alias those homes. SysV keeps Linux R8 let-homes instead.
+partial def xHomeP(p: u64, i: u64) : u64 :=
+  if p = 0 then i else
+  let rh := if i = 0 then 3 else if i = 1 then 12 else if i = 2 then 13 else if i = 3 then 14 else
+    if i = 4 then 6 else if i = 5 then 7 else if i = 6 then 11 else 10;
+  let ty := cell(p + 1);
+  let h := 16384 + rh;
+  let b := put(p + 5, h);
+  let c := put(p + 3, h);
+  let d := put(p + 4, cgSlot(ty));
+  xHomeP(cell(p + 2), i + 1)
+
 partial def xFunction(d: u64) : u64 :=
   let b := put(d + 10, xPc());
   let c := cell(d) = 4;
@@ -43,7 +57,7 @@ partial def xFunction(d: u64) : u64 :=
   let a := put(233, 0);
   let k0 := cell(d) = 2 && cgRebinds(cell(d + 6), d);
   let a0 := k0 && cell(d + 8) >= 8;
-  let xr := put(212, if a0 then 1 else 0);
+  let xr := put(212, if a0 && !xWindows() then 1 else 0);
   let b0 := put(211, 0);
   let h := put(200, if xWindows() then 72 else if a0 then 56 else 24);
   let i := put(201, 0);
@@ -51,7 +65,7 @@ partial def xFunction(d: u64) : u64 :=
   let j := !c && cell(d + 3) = 3;
   let d0 := if j then cgSlot(1) else 0;
   let k := k0;
-  let l := cgParams(cell(d + 2), k);
+  let l := if a0 && xWindows() then xHomeP(cell(d + 2), 0) else cgParams(cell(d + 2), k);
   let m := cgPlan(cell(d + 6));
   let n := xEnter(cell(200));
   let e0 := if a0 then xSaveCS() else 0;

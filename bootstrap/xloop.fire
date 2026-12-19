@@ -18,8 +18,8 @@ partial def xlRaw(i: u64) : u64 :=
   if cell(247)!=32 then (
     if i=3 then (if n<=7 then 0 else if cell(234)=32&&cell(235)=0&&cell(236)!=14 then 14 else 32) else
     if i=4 then (if n>=8&&cell(236)!=13 then 13 else if n<=6 then 10 else 32) else
-    if i=5&&n<=4 then 8 else
-    if i=6&&n<=5 then 9 else 32) else
+    if i=5&&n<=4 then (if xWindows() then 6 else 8) else
+    if i=6&&n<=5 then (if xWindows() then 7 else 9) else 32) else
   if i=3 then 12 else if i=4 then 13 else if i=5 then 14 else
   if i=6&&n<=7 then 0 else if i=7&&n<=6 then 10 else 32
 -- First physical temp not held by a live let. Used only when xlRaw overflows.
@@ -219,6 +219,8 @@ partial def xlCompare(e: u64,i: u64) : u64 :=
     if ir=32 then 32 else
     let f:=xlReg(59,ir,13);
     xCondition(19,false)) else
+  let bc:=xlBtCmp(e,i);
+  if bc!=0 then bc else
   -- RHS first; hold b so the LHS load cannot reuse that GPR.
   let b:=if cell(d)=1&&loopSmall(d)<2147483648 then 33 else xlAsGpr(xlExpr(d,i),i);
   if b=32 then 32 else
@@ -363,18 +365,36 @@ partial def xlShr3(e: u64) : u64 :=
 partial def xlAnd7(e: u64) : u64 :=
   let u:=xlUnfold(e);
   if cell(u)=136&&loopSmall(cell(cell(u+2)+5))=7 then cell(u+2) else 0
--- and(shr(byteGet(s, shr(j,3)), and(j,7)), 1) on pinned p0 → bit index j (BT).
-partial def xlBtJ(e: u64) : u64 :=
+-- (len-8)/8, as `/ 8` or `>> 3`.
+partial def xlLenSub8(e: u64) : bool :=
   let u:=xlUnfold(e);
-  if cell(u)!=136||loopSmall(cell(cell(u+2)+5))!=1 then 0 else
-  let sh:=xlUnfold(cell(u+2));
-  if cell(sh)!=140 then 0 else
-  let a0:=cell(sh+2);
-  let g:=xlUnfold(a0);
-  let c:=xlAnd7(cell(a0+5));
-  if c=0||(cell(g)!=82&&cell(g)!=88)||!xlPinned(cell(g+2)) then 0 else
-  let js:=xlShr3(cell(cell(g+2)+5));
-  if js=0 then 0 else if xlSameR(c,js)||c=js then c else 0
+  if cell(u)=11 then xlIsLen(cell(u+2))&&loopSmall(cell(u+3))=8 else
+  if cell(u)!=143 then false else
+  let a:=cell(u+2);
+  let b:=cell(a+5);
+  (xlIsLen(a)&&loopSmall(b)=8)||(xlIsLen(b)&&loopSmall(a)=8)
+-- and(shr(byteGet(s, shr(j,3)), and(j,7)), 1) → bit index j (BT).
+-- Index is the byteGet offset (cell(g+5)), not the buffer sibling.
+partial def xlBtJ(e: u64) : u64 :=
+  let v:=xlUnfold(e);
+  if (cell(v)!=136&&cell(v)!=21)||loopSmall(cell(cell(v+2)+5))!=1 then 0 else
+  let sh:=xlUnfold(cell(v+2));
+  if cell(sh)!=140&&cell(sh)!=11 then 0 else
+  let g:=xlUnfold(cell(sh+2));
+  let amt:=xlAnd7(cell(cell(sh+2)+5));
+  if (cell(g)!=82&&cell(g)!=88)||amt=0||!xlPinned(cell(g+2)) then 0 else
+  let js:=xlShr3(cell(g+5));
+  if js=0||!(xlSameR(amt,js)||amt=js) then 0 else amt
+-- BT `= 0` / `!= 0` against pinned p0. 0 means no match (fall through).
+partial def xlBtCmp(e: u64,i: u64) : u64 :=
+  let op:=cell(e);
+  let d:=cell(e+3);
+  let bt:=if (op=15||op=16)&&xlKnown(d)&&xlKnownVal(d)=0&&cell(247)!=32 then xlBtJ(cell(e+2)) else 0;
+  if bt=0 then 0 else
+  let jr:=xlAsGpr(xlExpr(bt,i),i);
+  if jr=32 then 32 else
+  let t:=xBtMem(false,12,jr);
+  xCondition(if op=15 then 20 else 17,false)
 -- or(byteGet(s, shr(j,3)), shl(1, and(j,7))) → bit index j (BTS).
 partial def xlBtsIdx(val: u64,sl: u64,idx: u64) : u64 :=
   let v:=xlUnfold(val);
@@ -641,6 +661,21 @@ partial def xlFloat(e: u64,i: u64) : u64 :=
   if x=32 then 32 else
   let ok:=xlEvalInto(e,i,x-16,0);
   if ok=32 then 32 else x
+-- `if x=0 then 0 else x-1` → TEST + DEC + CMOVZ. 0 means no match.
+partial def xlSatDec(e: u64,l: u64) : u64 :=
+  let m:=cell(e+3);
+  let no:=cell(e+4);
+  let cond:=cell(e+2);
+  let dec:=if cell(no)=11&&cell(cell(no+2))=5&&loopSmall(cell(no+3))=1 then cell(no+2) else
+    if cell(no)=143&&cell(cell(no+2))=5&&loopSmall(cell(cell(no+2)+5))=1 then cell(no+2) else 0;
+  if !(cell(m)=1&&loopSmall(m)=0&&cell(cond)=15&&cell(cell(cond+2))=5 &&
+       loopSmall(cell(cond+3))=0&&dec!=0&&loopRef(dec)=loopRef(cell(cond+2))) then 0 else
+  let xr:=loopRef(cell(cond+2));
+  let d0:=xlMove(l,xr);
+  let t:=xlReg(133,xr,xr);
+  let s:=xlImm(11,l,1);
+  let cm:=xlReg(68,l,xr);
+  l
 partial def xlExpr(e: u64,i: u64) : u64 :=
   let op:=cell(e);
   let ty:=cell(e+6);
@@ -659,6 +694,8 @@ partial def xlExpr(e: u64,i: u64) : u64 :=
   if op=8 then (
     let m:=cell(e+3);
     let no:=cell(e+4);
+    let sd:=xlSatDec(e,l);
+    if sd!=0 then sd else
     if leafAtom(m)&&leafAtom(no) then (
       let nr:=xlAsGpr(xlExpr(no,i),i);
       if nr=32 then 32 else
@@ -777,11 +814,13 @@ partial def xlPushN(n: u64,at: u64) : u64 :=
   let a:=put(c+1,cell(n));
   let b:=put(c,at);
   put(n,c)
+-- Fall-through JMP rel32 (disp=0) is rewritten away by rewinding pc.
 partial def xlHereN(n: u64) : u64 :=
   if cell(n)=0 then 0 else
-  let a:=cell(n);
-  let b:=put(n,cell(a+1));
-  let p:=xHere(cell(a));
+  let rec:=cell(n);
+  let b:=put(n,cell(rec+1));
+  let at:=cell(rec);
+  let p:=if at+4=xPc() then put(250,at-1) else xHere(at);
   xlHereN(n)
 -- jcc-true for a compare, or for every compare in an || tree (op 22).
 partial def xlEmitTrue(e: u64,i: u64) : bool :=
@@ -885,13 +924,17 @@ partial def xlFormB(e: u64) : u64 :=
   let m:=xlUnfold(cell(q+2));
   if cell(m)!=11||loopSmall(cell(m+3))!=8||!xlIsLen(cell(m+2)) then 0 else
   if xlPinned(cell(cell(m+2)+2)) then cell(e+2) else 0
--- wordOob is `i > 2^41-1 || 8*i+8 > len` (ops 19 `>` / 20 `>=`).
+-- wordOob, `i > K` literal, len vs K, `K > (len-8)`, or `x*8 > (len-8)`.
 partial def xlBoundAtom(e: u64) : bool :=
   let op:=cell(e);
   if op<17||op>20 then false else
   let a:=cell(e+3);
-  (op=19&&xlIsK(a))||((op=19||op=20)&&xlIsLen(a)) ||
-    (op=19&&xlIsWordOff(cell(e+2))&&xlIsLen(a))
+  let b:=cell(e+2);
+  (op=19&&cell(a)=1)||((op=19||op=20)&&xlIsLen(a)) ||
+    (op=19&&xlIsWordOff(b)&&xlIsLen(a)) ||
+    (op=19&&cell(b)=1&&xlLenSub8(a)) ||
+    ((op=17||op=18)&&xlIsLen(b)&&cell(a)=1) ||
+    (op=19&&xlTimes8(b)!=0&&xlLenSub8(a))
 partial def xlBoundCond(e: u64) : bool :=
   if cell(e)=22 then xlBoundCond(cell(e+2))&&xlBoundCond(cell(e+3)) else xlBoundAtom(e)
 partial def xlBoundExit(e: u64,d: u64) : bool :=

@@ -44,7 +44,7 @@ partial def cgPlan(e: u64):u64 :=
   let d:=cell(e + 2);
   let f:=cell(e + 3);
   let a:=cgPlan(d);
-  let nx:=if targetX64() then 4 else 8;
+  let nx:=if targetX64() then (if targetWindows() then 6 else 4) else 8;
   let g:=cell(212) != 0 && cell(211) < nx && cell(e + 10) = 0 &&
         cell(d) != 5 && cell(d) != 7 && cell(d) != 30 &&
         cell(d) != 94 && cell(d) != 95 && cell(d) != 98 && cell(d) != 126 &&
@@ -54,7 +54,8 @@ partial def cgPlan(e: u64):u64 :=
    let j:=if i < 4096 && i + 8 = cell(200) then put(200,i) else 0;
    let rh:=if targetX64() then
     (if cell(211) = 0 then 3 else if cell(211) = 1 then 12 else
-    if cell(211) = 2 then 13 else 14) else 19 + cell(211);
+    if cell(211) = 2 then 13 else if cell(211) = 3 then 14 else
+    if cell(211) = 4 then 6 else 7) else 19 + cell(211);
    let k:=put(d + 9,16384 + rh);
    put(211,cell(211) + 1)) else 0;
   let b:=cgPlan(f);
