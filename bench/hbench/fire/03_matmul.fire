@@ -1,0 +1,125 @@
+-- 512x512 f64 matmul, i-k-j order. Matches hbench 03_matmul/bench.c.
+-- One ByteBuf: A[0,nn), B[nn,2nn), C[2nn,3nn), then trace and sample words.
+
+partial def pushByte(b: ByteBuf, c: u64) : ByteBuf :=
+  if byteBufLen(b) < 17592186044416 then byteBufPush(b, c) else b
+
+partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appendU64(b, n / 10) else b;
+  pushByte(b1, 48 + (n % 10))
+
+def neg64(x: u64) : u64 := bitAdd(bitXor(x, 18446744073709551615), 1)
+
+partial def appendI64(b: ByteBuf, x: u64) : ByteBuf :=
+  if x >= 9223372036854775808 then appendU64(pushByte(b, 45), neg64(x))
+  else appendU64(b, x)
+
+partial def writeOut(s: Bytes) : u64 uses [Io] :=
+  let wr := try Io.write(Io.stdout, s)
+            catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
+  0
+
+def n512() : u64 := 512
+def f512() : u64 := Float.fromU64(512)
+def million() : u64 := Float.fromU64(1000000)
+def fHalf() : u64 := Float.div(Float.fromU64(1), Float.fromU64(2))
+
+def roundNearest(x: u64) : u64 :=
+  let adj := if Float.cmp(x, 0) = 0 then Float.neg(fHalf()) else fHalf();
+  Float.toI64(Float.add(x, adj))
+
+def cellA(i: u64, j: u64) : u64 :=
+  let t := bitAnd(bitAdd(bitMul(i, 131), bitMul(j, 17)), 1023);
+  Float.div(Float.sub(Float.fromU64(t), f512()), f512())
+
+def cellB(i: u64, j: u64) : u64 :=
+  let t := bitAnd(bitAdd(bitMul(i, 37), bitMul(j, 97)), 1023);
+  Float.div(Float.sub(Float.fromU64(t), f512()), f512())
+
+partial def fillRow(m: ByteBuf, i: u64, j: u64, n: u64, off: u64, kind: u64) : ByteBuf :=
+  if j >= n then m
+  else
+    let ix := bitAdd(bitAdd(off, bitMul(i, n)), j);
+    if ix > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) then m
+    else
+      let v := if kind = 0 then cellA(i, j) else cellB(i, j);
+      fillRow(byteBufSet64(m, ix, v), i, bitAdd(j, 1), n, off, kind)
+
+partial def fillMat(m: ByteBuf, i: u64, n: u64, off: u64, kind: u64) : ByteBuf :=
+  if i >= n then m
+  else fillMat(fillRow(m, i, 0, n, off, kind), bitAdd(i, 1), n, off, kind)
+
+partial def jacc(m: ByteBuf, aik: u64, row: u64, brow: u64, j: u64, n: u64, nn: u64) : ByteBuf :=
+  if j >= n then m
+  else
+    let cj := bitAdd(bitAdd(bitAdd(nn, nn), row), j);
+    let bj := bitAdd(bitAdd(nn, brow), j);
+    if cj > 2199023255551 || bj > 2199023255551 || bitAdd(bitMul(cj, 8), 8) > byteBufLen(m) || bitAdd(bitMul(bj, 8), 8) > byteBufLen(m) then m
+    else
+      let old := byteBufGet64(m, cj);
+      let bv := byteBufGet64(m, bj);
+      jacc(byteBufSet64(m, cj, Float.add(old, Float.mul(aik, bv))), aik, row, brow, bitAdd(j, 1), n, nn)
+
+partial def kacc(m: ByteBuf, i: u64, k: u64, n: u64, nn: u64) : ByteBuf :=
+  if k >= n || i >= n then m
+  else
+    let row := bitMul(i, n);
+    let aikIx := bitAdd(row, k);
+    if aikIx > 2199023255551 || bitAdd(bitMul(aikIx, 8), 8) > byteBufLen(m) then m
+    else
+      let aik := byteBufGet64(m, aikIx);
+      kacc(jacc(m, aik, row, bitMul(k, n), 0, n, nn), i, bitAdd(k, 1), n, nn)
+
+partial def iacc(m: ByteBuf, i: u64, n: u64, nn: u64) : ByteBuf :=
+  if i >= n then m
+  else iacc(kacc(m, i, 0, n, nn), bitAdd(i, 1), n, nn)
+
+partial def traceLoop(m: ByteBuf, i: u64, n: u64, nn: u64) : ByteBuf :=
+  if i >= n then m
+  else
+    let ix := bitAdd(bitAdd(bitAdd(nn, nn), bitMul(i, n)), i);
+    let accIx := bitAdd(bitAdd(nn, nn), nn);
+    if ix > 2199023255551 || accIx > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) || bitAdd(bitMul(accIx, 8), 8) > byteBufLen(m) then m
+    else
+    let v := byteBufGet64(m, ix);
+    let acc := byteBufGet64(m, accIx);
+    let m2 := byteBufSet64(m, accIx, Float.add(acc, v));
+    traceLoop(m2, bitAdd(i, 1), n, nn)
+
+partial def sampleLoop(m: ByteBuf, idx: u64, nn: u64) : ByteBuf :=
+  if idx >= nn then m
+  else
+    let ix := bitAdd(bitAdd(nn, nn), idx);
+    let accIx := bitAdd(bitAdd(bitAdd(nn, nn), nn), 1);
+    if ix > 2199023255551 || accIx > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) || bitAdd(bitMul(accIx, 8), 8) > byteBufLen(m) then m
+    else
+      let v := byteBufGet64(m, ix);
+      let acc := byteBufGet64(m, accIx);
+      sampleLoop(byteBufSet64(m, accIx, Float.add(acc, v)), bitAdd(idx, 7), nn)
+
+partial def main() : u64 uses [Io] :=
+  let n := n512();
+  let nn := bitMul(n, n);
+  let words := bitAdd(bitAdd(bitAdd(nn, nn), nn), 2);
+  let m0 := byteBuf(6291472);
+  let m1 := fillMat(m0, 0, n, 0, 0);
+  let m2 := fillMat(m1, 0, n, nn, 1);
+  let m3 := iacc(m2, 0, n, nn);
+  let m4 := traceLoop(m3, 0, n, nn);
+  let m5 := sampleLoop(m4, 0, nn);
+  let trIx := bitAdd(bitAdd(nn, nn), nn);
+  let spIx := bitAdd(trIx, 1);
+  if trIx > 2199023255551 || spIx > 2199023255551 || bitAdd(bitMul(trIx, 8), 8) > byteBufLen(m5) || bitAdd(bitMul(spIx, 8), 8) > byteBufLen(m5) then
+    (let d0 := byteBufDrop(m5); 0)
+  else
+  let tr := roundNearest(Float.mul(byteBufGet64(m5, trIx), million()));
+  let sp := roundNearest(Float.mul(byteBufGet64(m5, spIx), million()));
+  let dropped := byteBufDrop(m5);
+  let o0 := byteBufCopy(byteBuf(7), 0, lit("RESULT="), 0, 7);
+  let o1 := appendI64(o0, tr);
+  let o2 := pushByte(o1, 58);
+  let o3 := appendI64(o2, sp);
+  let o4 := pushByte(o3, 10);
+  let wr := writeOut(byteBufBytes(o4));
+  let d := byteBufDrop(o4);
+  0

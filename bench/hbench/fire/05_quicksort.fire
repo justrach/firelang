@@ -1,0 +1,205 @@
+-- Hoare quicksort of 2,000,000 SplitMix64 u64s. Matches hbench 05_quicksort/bench.c.
+-- Words: [0, n) data, n=i, n+1=j, n+2..n+129 stackLo, n+130..n+257 stackHi, n+258=sorted-flag.
+
+partial def pushByte(b: ByteBuf, c: u64) : ByteBuf :=
+  if byteBufLen(b) < 17592186044416 then byteBufPush(b, c) else b
+
+partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appendU64(b, n / 10) else b;
+  pushByte(b1, 48 + (n % 10))
+
+partial def writeOut(s: Bytes) : u64 uses [Io] :=
+  let wr := try Io.write(Io.stdout, s)
+            catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
+  0
+
+def nElems() : u64 := 2000000
+def golden() : u64 := 11400714819323198485
+def mixA() : u64 := 13787848793156543929
+def mixB() : u64 := 10723151780598845931
+def seed0() : u64 := 1311768467463790320
+def slotI() : u64 := 2000000
+def slotJ() : u64 := 2000001
+def stackBase() : u64 := 2000002
+def stackHiBase() : u64 := 2000130
+def slotOk() : u64 := 2000258
+
+def wrapSub(a: u64, b: u64) : u64 := bitAdd(a, bitAdd(bitXor(b, 18446744073709551615), 1))
+
+def wordOob(i: u64, len: u64) : bool :=
+  i > 2199023255551 || bitAdd(bitMul(i, 8), 8) > len
+
+partial def splitmix(a: ByteBuf, i: u64, n: u64, s: u64) : ByteBuf :=
+  if i >= n || wordOob(i, byteBufLen(a)) then a
+  else
+    let s1 := bitAdd(s, golden());
+    let z1 := bitMul(bitXor(s1, bitShr(s1, 30)), mixA());
+    let z2 := bitMul(bitXor(z1, bitShr(z1, 27)), mixB());
+    let v := bitXor(z2, bitShr(z2, 31));
+    let a2 := byteBufSet64(a, i, v);
+    splitmix(a2, bitAdd(i, 1), n, s1)
+
+partial def swap(a: ByteBuf, i: u64, j: u64) : ByteBuf :=
+  if wordOob(i, byteBufLen(a)) || wordOob(j, byteBufLen(a)) then a
+  else
+  let t := byteBufGet64(a, i);
+  let uj := byteBufGet64(a, j);
+  byteBufSet64(byteBufSet64(a, i, uj), j, t)
+
+partial def insJ(a: ByteBuf, j: u64, lo: u64, key: u64) : ByteBuf :=
+  if wordOob(j, byteBufLen(a)) then a
+  else if j <= lo then byteBufSet64(a, j, key)
+  else if j = 0 || wordOob(j - 1, byteBufLen(a)) then a
+  else
+    let prev := byteBufGet64(a, j - 1);
+    if prev <= key then byteBufSet64(a, j, key)
+    else insJ(byteBufSet64(a, j, prev), j - 1, lo, key)
+
+partial def insI(a: ByteBuf, i: u64, lo: u64, hi: u64) : ByteBuf :=
+  if i > hi || wordOob(i, byteBufLen(a)) then a
+  else
+    let key := byteBufGet64(a, i);
+    insI(insJ(a, i, lo, key), bitAdd(i, 1), lo, hi)
+
+partial def scanI(a: ByteBuf, i: u64, pivot: u64, n: u64) : ByteBuf :=
+  if wordOob(slotI(), byteBufLen(a)) then a
+  else if i >= n then byteBufSet64(a, slotI(), i)
+  else if wordOob(i, byteBufLen(a)) then byteBufSet64(a, slotI(), i)
+  else
+    let v := byteBufGet64(a, i);
+    if v >= pivot then byteBufSet64(a, slotI(), i)
+    else scanI(a, bitAdd(i, 1), pivot, n)
+
+partial def scanJ(a: ByteBuf, j: u64, pivot: u64) : ByteBuf :=
+  if wordOob(slotJ(), byteBufLen(a)) then a
+  else if wordOob(j, byteBufLen(a)) then byteBufSet64(a, slotJ(), j)
+  else
+  let v := byteBufGet64(a, j);
+  if v <= pivot then byteBufSet64(a, slotJ(), j)
+  else if j = 0 then byteBufSet64(a, slotJ(), j)
+  else scanJ(a, j - 1, pivot)
+
+partial def part(a: ByteBuf, pivot: u64, n: u64) : ByteBuf :=
+  if wordOob(slotI(), byteBufLen(a)) || wordOob(slotJ(), byteBufLen(a)) then a
+  else
+  let iCur := byteBufGet64(a, slotI());
+  let a1 := scanI(a, iCur, pivot, n);
+  if wordOob(slotI(), byteBufLen(a1)) || wordOob(slotJ(), byteBufLen(a1)) then a1
+  else
+  let i0 := byteBufGet64(a1, slotI());
+  let jCur := byteBufGet64(a1, slotJ());
+  let a2 := scanJ(a1, jCur, pivot);
+  if wordOob(slotJ(), byteBufLen(a2)) || wordOob(slotI(), byteBufLen(a2)) then a2
+  else
+  let j0 := byteBufGet64(a2, slotJ());
+  if i0 >= j0 then a2
+  else
+    let a3 := swap(a2, i0, j0);
+    let i1 := bitAdd(i0, 1);
+    let j1 := if j0 = 0 then j0 else j0 - 1;
+    if wordOob(slotI(), byteBufLen(a3)) || wordOob(slotJ(), byteBufLen(a3)) then a3
+    else part(byteBufSet64(byteBufSet64(a3, slotI(), i1), slotJ(), j1), pivot, n)
+
+partial def med3(a: ByteBuf, lo: u64, hi: u64) : ByteBuf :=
+  if lo > hi || wordOob(lo, byteBufLen(a)) || wordOob(hi, byteBufLen(a)) then a
+  else
+  let mid := bitAdd(lo, bitShr(hi - lo, 1));
+  if wordOob(mid, byteBufLen(a)) then a
+  else
+  let vlo := byteBufGet64(a, lo);
+  let vmid := byteBufGet64(a, mid);
+  let a1 := if vmid < vlo then swap(a, lo, mid) else a;
+  if wordOob(lo, byteBufLen(a1)) || wordOob(hi, byteBufLen(a1)) || wordOob(mid, byteBufLen(a1)) then a1
+  else
+  let vlo2 := byteBufGet64(a1, lo);
+  let vhi := byteBufGet64(a1, hi);
+  let a2 := if vhi < vlo2 then swap(a1, lo, hi) else a1;
+  if wordOob(mid, byteBufLen(a2)) || wordOob(hi, byteBufLen(a2)) then a2
+  else
+  let vmid2 := byteBufGet64(a2, mid);
+  let vhi2 := byteBufGet64(a2, hi);
+  if vhi2 < vmid2 then swap(a2, mid, hi) else a2
+
+partial def qsRange(a: ByteBuf, lo: u64, hi: u64, sp: u64, n: u64) : ByteBuf :=
+  if wordOob(slotI(), byteBufLen(a)) || wordOob(slotJ(), byteBufLen(a)) then a
+  else if hi <= lo then
+    if sp = 0 then a
+    else
+      let sp1 := sp - 1;
+      let slo := bitAdd(stackBase(), sp1);
+      let shi := bitAdd(stackHiBase(), sp1);
+      if wordOob(slo, byteBufLen(a)) || wordOob(shi, byteBufLen(a)) then a
+      else
+      let nlo := byteBufGet64(a, slo);
+      let nhi := byteBufGet64(a, shi);
+      qsRange(a, nlo, nhi, sp1, n)
+  else if hi - lo <= 16 then qsRange(insI(a, bitAdd(lo, 1), lo, hi), 1, 0, sp, n)
+  else
+    let a1 := med3(a, lo, hi);
+    let mid := bitAdd(lo, bitShr(hi - lo, 1));
+    if wordOob(mid, byteBufLen(a1)) || wordOob(slotI(), byteBufLen(a1)) || wordOob(slotJ(), byteBufLen(a1)) then a1
+    else
+    let pivot := byteBufGet64(a1, mid);
+    let a2 := part(byteBufSet64(byteBufSet64(a1, slotI(), lo), slotJ(), hi), pivot, n);
+    if wordOob(slotJ(), byteBufLen(a2)) then a2
+    else
+    let j := byteBufGet64(a2, slotJ());
+    let left := wrapSub(j, lo);
+    let right := wrapSub(hi, bitAdd(j, 1));
+    if left < right then
+      if bitAdd(j, 1) < hi && sp < 128 then
+        let s0 := bitAdd(stackBase(), sp);
+        let s1 := bitAdd(stackHiBase(), sp);
+        if wordOob(s0, byteBufLen(a2)) || wordOob(s1, byteBufLen(a2)) then a2
+        else
+        let a3 := byteBufSet64(byteBufSet64(a2, s0, bitAdd(j, 1)), s1, hi);
+        qsRange(a3, lo, j, bitAdd(sp, 1), n)
+      else qsRange(a2, lo, j, sp, n)
+    else
+      let lo2 := bitAdd(j, 1);
+      if lo < j && sp < 128 then
+        let s0 := bitAdd(stackBase(), sp);
+        let s1 := bitAdd(stackHiBase(), sp);
+        if wordOob(s0, byteBufLen(a2)) || wordOob(s1, byteBufLen(a2)) then a2
+        else
+        let a3 := byteBufSet64(byteBufSet64(a2, s0, lo), s1, j);
+        qsRange(a3, lo2, hi, bitAdd(sp, 1), n)
+      else qsRange(a2, lo2, hi, sp, n)
+
+partial def sortedOk(a: ByteBuf, i: u64, n: u64) : ByteBuf :=
+  if i >= n || i = 0 || wordOob(i, byteBufLen(a)) || wordOob(slotOk(), byteBufLen(a)) then a
+  else
+    let prev := byteBufGet64(a, i - 1);
+    let cur := byteBufGet64(a, i);
+    if prev > cur then byteBufSet64(a, slotOk(), 0)
+    else sortedOk(a, bitAdd(i, 1), n)
+
+partial def main() : u64 uses [Io] :=
+  let n := nElems();
+  let raw := byteBuf(16002072);
+  if byteBufLen(raw) < 16002072 then (let d0 := byteBufDrop(raw); 0)
+  else
+  let a0 := byteBufSet64(raw, slotOk(), 1);
+  let a1 := splitmix(a0, 0, n, seed0());
+  let a2 := qsRange(a1, 0, n - 1, 0, n);
+  let a3 := sortedOk(a2, 1, n);
+  if wordOob(slotOk(), byteBufLen(a3)) || wordOob(0, byteBufLen(a3)) || wordOob(bitShr(n, 1), byteBufLen(a3)) || wordOob(n - 1, byteBufLen(a3)) then
+    (let d1 := byteBufDrop(a3); 0)
+  else
+  let ok := byteBufGet64(a3, slotOk());
+  let first := byteBufGet64(a3, 0);
+  let mid := byteBufGet64(a3, bitShr(n, 1));
+  let last := byteBufGet64(a3, n - 1);
+  let dropped := byteBufDrop(a3);
+  let o0 := byteBufCopy(byteBuf(7), 0, lit("RESULT="), 0, 7);
+  let o1 := appendU64(o0, ok);
+  let o2 := pushByte(o1, 58);
+  let o3 := appendU64(o2, first);
+  let o4 := pushByte(o3, 58);
+  let o5 := appendU64(o4, mid);
+  let o6 := pushByte(o5, 58);
+  let o7 := appendU64(o6, last);
+  let o8 := pushByte(o7, 10);
+  let wr := writeOut(byteBufBytes(o8));
+  let d := byteBufDrop(o8);
+  0

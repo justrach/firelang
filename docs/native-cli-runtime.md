@@ -132,7 +132,7 @@ Exact `ByteBuf`, `Stat`, and `lit` operations:
 
 ### 4.4 Pure IEEE-754 `Float.*` Operations (`runtime/float.h`, `runtime/float.c`)
 
-All `Float.*` values are `u64` IEEE-754 binary64 bit patterns and require no capability. Hardware-inlined on ARM64 (both `bbEmit` and frame-free `loopExpr`: `fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp`) and on x64 (`fromI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `cmp` via SSE2); remaining ops call `runtime/float.c`:
+All `Float.*` values are `u64` IEEE-754 binary64 bit patterns and require no capability. Hardware-inlined on ARM64 (both `bbEmit` and frame-free `loopExpr`: `fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp`) and on x64 (`fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp` via SSE2); remaining ops call `runtime/float.c`:
 - `Float.fromI64(x: u64) : u64`, `Float.fromU64(x: u64) : u64`, `Float.toI64(bits: u64) : u64` (NaN -> `0`, saturates to `[INT64_MIN, INT64_MAX]`)
 - `Float.add(a: u64, b: u64) : u64`, `Float.sub(a, b)`, `Float.mul(a, b)`, `Float.div(a, b)`, `Float.mod(a, b)`, `Float.pow(a, b)`
 - `Float.neg(a: u64) : u64`, `Float.sqrt(a: u64) : u64`, `Float.floor(a: u64) : u64`
@@ -140,7 +140,11 @@ All `Float.*` values are `u64` IEEE-754 binary64 bit patterns and require no cap
 - `Float.parse(s: Bytes) : u64` — exact fast path for up to 15 decimal digits with optional sign/whitespace/`.` (no `e`/`E`/`x`/`X`), falling back to `strtod` (`0.0` if non-numeric)
 - `Float.format(bits: u64, fmt: Bytes, dst: MutByteBuf) : u64` — appends formatted output into `dst` (at `dst.len`) using a validated single printf float/int specifier (`%[flags][width][.prec][l|ll]{e,E,f,F,g,G,a,A,d,i,u,o,x,X}`) or `%.6g` when `fmt` is empty; returns `0` on success or `1` on invalid format (leaving `dst` unchanged). Forbidden in contracts/theorems.
 
-### 4.5 `parFor` Worker Capabilities (`bootstrap/atomics.fire`)
+### 4.5 Wrapping `Bit.*` (`bootstrap/slice.fire`, `bootstrap/loop.fire`)
+
+Checked `+`/`*` must prove they fit in `u64`. Ops `136`–`144` are wrapping/bitwise and require no capability: `Bit.and`/`or`/`xor`/`shl`/`shr`, `ctz`, `Bit.add`/`sub`/`mul`. ARM64 `loopBit`/`cgBitEmit` emit `AND`/`ORR`/`EOR`/`ADD`/`SUB`/`MUL`/`LSLV`/`LSRV`; x64 uses `and`/`or`/`xor`/`add`/`sub`/`imul`/`shl`/`shr`. Immediate shifts below 64 become UBFM. The x64 scalar `IMUL` path uses REX.B so the saved right-hand register is the RM operand.
+
+### 4.6 `parFor` Worker Capabilities (`bootstrap/atomics.fire`)
 
 `atomWorker` and `atomFor` accept `(u64, Atomics) -> u64` workers declaring any subset of `[Atomic, Files.Read, Io, Dir]` (bitmask `864`) when the caller holds every capability bit used by the worker.
 
