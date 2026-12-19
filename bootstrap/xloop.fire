@@ -7,7 +7,7 @@
 -- cell(233) jump-thread labels. cell(268)=HoldC gpr, (269)=base+off*16.
 -- cell(270)=stack off of rematerialized arg 7 (0=pinned in r11).
 -- cell(271)=pc after FormB jcc (load), (272)=FormB iv gpr, (273)=±1 bump dest.
--- cell(275)=FormB check pc, (276)=invert fail-jmp list.
+-- cell(274)=param def proved ≠0 by unsigned >. (275)=FormB check pc, (276)=invert fail-jmp list.
 partial def xlPi(sl:u64):bool:=
  cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
 partial def xlPinB(sl:u64):u64:=
@@ -270,7 +270,7 @@ partial def xlHF(e:u64):u64:=
  xlHF(cell(e+5))
 -- 64 = always-true, 65 = always-false. cell(236) is pinned len>>3.
 partial def xlCmp(e:u64,i:u64):u64:=
- if xlSB(e) then 65 else
+ if xlSB(e)||xlSZ(e) then 65 else
  let op:=cell(e);
  if op<15||op>20 then 32 else
  let c:=cell(e+2);
@@ -1189,6 +1189,14 @@ partial def xlBA(e:u64):bool:=
   (op=19&&cell(b)=1&&xlL8(a)) ||
   ((op=17||op=18)&&xlIL(b)&&cell(a)=1) ||
   (op=19&&xlTimes8(b)!=0&&xlL8(a))
+-- Unsigned p>q proves p≠0; p=0 and p<=0 are then dead (ARM loopSZ).
+partial def xlSZ(e:u64):bool:=
+ (cell(e)=15||cell(e)=18)&&loopSmall(cell(e+3))=0&&cell(cell(e+2))=5&&cell(274)=cell(cell(e+2)+7)
+-- Operand type only (2=bool, 3=float). Compare field+6 is the bool result.
+partial def xlNZ(c:u64):u64:=
+ if cell(c)!=19||cell(cell(c+2))!=5 then 0 else
+ let t:=cell(cell(c+2)+6);
+ if t=2||t=3 then 0 else put(274,cell(cell(c+2)+7))
 -- After a len-only peel, skip those atoms and `x*8 > (len-8)` (implied by FormB).
 partial def xlSB(e:u64):bool:=
  if cell(225)!=2 then false else
@@ -1473,11 +1481,14 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
    xlTH(cell(no+2),cell(d+2)) else 0;
   let s0:=cell(240);
   let s1:=cell(241);
+  let nz0:=cell(274);
+  let nz1:=xlNZ(cell(e+2));
   let pre:=if hasC=0 then 0 else xlFill(ep,0,0);
-  if !xlBody(k,d,i) then (let z:=put(225,s225); false) else
+  if !xlBody(k,d,i) then (let z:=put(225,s225); let n:=put(274,nz0); false) else
   let r0:=put(240,s0);
   let r1:=put(241,s1);
   let z:=put(225,s225);
+  let n2:=put(274,nz0);
   if rec!=0 then (if c=0 then true else (let ln:=xlTL(rec,c); true)) else
   let l:=if c=0||xlInvTr(c)!=0 then 0 else xHere(c);
   let pn2:=if hasC=0 then 0 else xlPP(no,i,d);
@@ -2192,6 +2203,7 @@ partial def xlEmit(d:u64,e0:u64,i:u64):bool:=
  let fB:=put(271,0);
  let fI:=put(272,32);
  let fU:=put(273,32);
+ let nz:=put(274,0);
  let fC:=put(275,0);
  let fL:=put(276,0);
  let bi:=put(264,32);
@@ -2293,6 +2305,7 @@ partial def xlRw(a:u64,lk:u64):u64:=
  let fB:=put(271,0);
  let fI:=put(272,32);
  let fU:=put(273,32);
+ let nz:=put(274,0);
  let fC:=put(275,0);
  let fL:=put(276,0);
  put(249,0)
