@@ -36,9 +36,9 @@ partial def xlParamR(i: u64,r: u64) : bool :=
 partial def xlPinR(r: u64) : bool :=
   (r=12&&cell(247)!=32)||(r=13&&(cell(236)=13||cell(247)!=32&&cell(245)<8))||
     (r=14&&(cell(234)!=32||cell(235)!=0||cell(236)=14))
--- rsp, r15, pins, param homes, live lets, and cell(259) held sibling dest.
+-- rsp, r15, pins, param homes, live lets, cell(259) sibling dest, ScaleC gpr.
 partial def xlBusy(r: u64) : bool :=
-  r=4||r=15||(r<16&&r=cell(259))||xlPinR(r)||xlParamR(0,r)||xlLiveR(cell(241),r)
+  r=4||r=15||(r<16&&r=cell(259))||(r<16&&r=cell(265))||xlPinR(r)||xlParamR(0,r)||xlLiveR(cell(241),r)
 -- Skip holes (xlRaw=32), live lets, pins, params, and up to two in-use operands.
 partial def xlFreeX(j: u64,s0: u64,s1: u64) : u64 :=
   if j>12 then 32 else
@@ -68,7 +68,7 @@ partial def xlSpill1(live: u64) : u64 :=
 -- High-arity loops skip live dests; smaller loops still dest-coalesce.
 partial def xlTemp(i: u64) : u64 :=
   let r:=xlRaw(i);
-  if r!=32&&r!=4&&r!=15&&!xlPinR(r)&&!xlParamR(0,r)&&r!=cell(259)&&((cell(245)<8&&cell(260)=0)||!xlLiveR(cell(241),r)) then r else
+  if r!=32&&r!=4&&r!=15&&!xlPinR(r)&&!xlParamR(0,r)&&r!=cell(259)&&r!=cell(265)&&((cell(245)<8&&cell(260)=0)||!xlLiveR(cell(241),r)) then r else
   if i>=8 then 32 else
   let g:=xlFreeR(0);
   if g!=32 then g else xlSpill1(cell(241))
@@ -511,6 +511,36 @@ partial def xlMulP(e: u64) : u64 :=
     let k:=put(232,loopSmall(b)); a) else
   if cell(b)=5&&cell(cell(b+7))!=7&&cell(a)=1&&loopSmall(a)<4096 then (
     let k:=put(232,loopSmall(a)); b) else 0
+-- CSE param*k into one pinned GPR (cell 265=gpr, 266=param, 267=k).
+-- Skip 8-arg frames (temps are scarce) and SIB scales 2/4/8.
+partial def xlScaleC(mp: u64,k: u64) : u64 :=
+  let p:=cell(mp+7);
+  if cell(245)>=8||p=0||k=0||k=2||k=4||k=8 then 32 else
+  if cell(265)<16&&cell(266)=p&&cell(267)=k then cell(265) else
+  let src:=cell(p+3);
+  if src>=16 then 32 else
+  let g:=if cell(265)<16 then cell(265) else xlFreeX(0,src,32);
+  if g=32||g%8=4 then 32 else
+  let mv:=xlMove(g,src);
+  let m:=xlImm(12,g,k);
+  let a:=put(265,g);
+  let b:=put(266,p);
+  let c:=put(267,k);
+  g
+-- Preheader: materialize the first eligible param*k so the body hits ScaleC.
+partial def xlPinScale(e: u64) : u64 :=
+  if e=0||cell(265)<16 then 0 else
+  let g:=if cell(e)!=132&&cell(e)!=133 then 0 else
+    let ib:=xlDispBase(cell(cell(e+2)+5));
+    let mp:=xlMulP(ib);
+    if mp=0||xlP8(ib)!=0 then 0 else
+    if cell(235)!=0&&cell(cell(235))=cell(mp+7) then 0 else
+    xlScaleC(mp,cell(232));
+  if cell(265)<16 then g else
+  let a:=xlPinScale(cell(e+2));
+  let b:=xlPinScale(cell(e+3));
+  let c:=xlPinScale(cell(e+4));
+  xlPinScale(cell(e+5))
 -- ByteBuf {data*,len} and Bytes/MutBytes slices. Pinned p0: r12=data, r13=len.
 -- Stores return the incoming buffer register; set64 of an XMM value uses MOVSD.
 partial def xlBuf(e: u64,i: u64) : u64 :=
@@ -535,6 +565,7 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
   let g:=if f then xlDispOf(c) else 0;
   let ib:=if f then xlDispBase(c) else c;
   let mp:=if f then xlMulP(ib) else 0;
+  let ks:=if mp!=0 then cell(232) else 0;
   let h:=if f&&(op=132||op=133) then xlP8(ib) else 0;
   if mp!=0&&cell(235)!=0&&cell(cell(235))=cell(mp+7)&&xlPinned(a) then (
     let j:=if op=132||op=134 then xlTemp(i) else 32;
@@ -550,7 +581,8 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
       xOff(if op=135 then 1 else 0,true,l,14,g);
     br) else
   let kn:=f&&xlKnown(ib)&&h=0&&mp=0;
-  let ir:=if kn then 0 else xlIdx(xlAsGpr(xlExpr(if h!=0 then h else if cell(c)=5 then c else ib,xlNext(i,br)),xlNext(i,br)));
+  let cr:=if mp!=0&&h=0 then xlScaleC(mp,ks) else 32;
+  let ir:=if kn then 0 else if cr!=32 then cr else xlIdx(xlAsGpr(xlExpr(if h!=0 then h else if cell(c)=5 then c else ib,xlNext(i,br)),xlNext(i,br)));
   if !kn&&(ir=32||xlIsXmm(ir)) then 32 else
   if op=82||op=88||op=121||op=132||op=134 then (
     let t:=xlTemp(i);
@@ -643,12 +675,14 @@ partial def xlXmmMem(e: u64,i: u64,dest: u64,kind: u64) : u64 :=
   let g:=if op=132 then xlDispOf(f) else 0;
   let ib:=if op=132 then xlDispBase(f) else f;
   let mp:=if op=132 then xlMulP(ib) else 0;
+  let ks:=if mp!=0 then cell(232) else 0;
   let sc:=if op=132 then xlP8(ib) else 0;
   if mp!=0&&cell(235)!=0&&cell(cell(235))=cell(mp+7)&&j=12 then (
     let ld:=xOff(kind,false,dest,14,g); 0) else
   let kn:=xlLitOff(f,if op=121 then 8 else 1);
   if kn!=32 then (let ld:=xOff(kind,false,dest,j,kn); 0) else
-  let ir:=xlAsGpr(xlExpr(if sc!=0 then sc else ib,i),i);
+  let cr:=if mp!=0&&sc=0 then xlScaleC(mp,ks) else 32;
+  let ir:=if cr!=32 then cr else xlAsGpr(xlExpr(if sc!=0 then sc else ib,i),i);
   if ir=32 then 32 else
   let ld:=xSib(kind,false,dest,j,ir,g,if op=121||sc!=0 then 1 else 0);
   0
@@ -877,6 +911,16 @@ partial def xlBumpScale(p: u64,e: u64,dst: u64) : u64 :=
   let a:=xlMove(14,dst);
   let m:=xlImm(12,14,k);
   xlReg(3,14,12)
+-- Keep ScaleC live across +1 IV bumps; otherwise recompute param*k.
+partial def xlBumpC(p: u64,e: u64) : u64 :=
+  if cell(265)>=16||cell(266)!=p then 0 else
+  let k:=cell(267);
+  let b:=loopStepRhs(e);
+  if (cell(e)=10||cell(e)=142)&&loopSmall(b)=1 then xlImm(10,cell(265),k) else
+  let src:=cell(p+3);
+  if src>=16 then 0 else
+  let mv:=xlMove(cell(265),src);
+  xlImm(12,cell(265),k)
 partial def xlCommit(e: u64,p: u64,sk: u64) : u64 :=
   if e=0 then 0 else
   if p=sk then xlCommit(cell(e+5),cell(p+2),sk) else
@@ -888,6 +932,7 @@ partial def xlCommit(e: u64,p: u64,sk: u64) : u64 :=
     if cell(e)=142&&cell(f)=5 then xlReg(3,c,loopRef(f)) else
     xlImm(loopWordOp(cell(e)),c,loopSmall(f))) else xlMove(c,d);
   let b:=xlBumpScale(p,e,c);
+  let u:=xlBumpC(p,e);
   xlCommit(cell(e+5),cell(p+2),sk)
 partial def xlPushN(n: u64,at: u64) : u64 :=
   let c:=alloc(2);
@@ -1926,9 +1971,19 @@ partial def xlBitEmit(kr: u64,mr: u64,cntR: u64,xorR: u64) : bool :=
   let pk:=xHere(ja);
   true
 -- Bind invariant lets into registers/XMM; next temp index in cell 228.
+-- Float-bit-only integer literals stay in a hoisted XMM flit (no per-iter MOVQ).
 partial def xlPrepLet(e: u64,d: u64,i: u64) : u64 :=
   if !xlLetInv(e,d) then (let s:=put(228,i); e) else
-  let v:=xlExpr(cell(e+2),i);
+  let rhs:=cell(e+2);
+  let xf:=if cell(rhs)=1&&xlRole(cell(e+3),e,d,false)=1 then (
+    let bits:=wordValue(cell(rhs+1));
+    let a:=xlAddFlit(bits);
+    xlFindFlit(bits,cell(239))) else 32;
+  if xf!=32 then (
+    let c:=put(e+13,xf);
+    let g:=xlBind(e,xf,cell(e+3));
+    xlPrepLet(cell(e+3),d,i)) else
+  let v:=xlExpr(rhs,i);
   if v=32 then 0 else
   let c:=put(e+13,v);
   let g:=xlBind(e,v,cell(e+3));
@@ -1948,6 +2003,7 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let bb:=put(261,0);
   let br:=put(262,32);
   let bi:=put(264,32);
+  let sc0:=put(265,32);
   let j:=put(244,0);
   let k:=put(249,0);
   let c0:=put(248,0);
@@ -1961,6 +2017,7 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let r:=if q=0 then 0 else xByteLoop(q,cell(d+8)=q+3);
   let eP:=xlPrepLet(e0,d,i);
   if eP=0 then false else
+  let ps:=xlPinScale(e0);
   let f0:=put(242,cell(240));
   let ti:=cell(228);
   let g0:=cell(eP+4);
@@ -2026,6 +2083,7 @@ partial def xlRewind(a: u64,lk: u64) : u64 :=
   let f:=put(250,a);
   let g:=put(204,lk);
   let b:=put(261,0);
+  let s:=put(265,32);
   put(249,0)
 -- ByteBuf and Bytes/MutBytes loops try the callee-saved path first so r12
 -- can hoist data*. Compact (i=8) is first for register-only word loops.
