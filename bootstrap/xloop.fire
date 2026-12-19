@@ -16,7 +16,7 @@ partial def xlRaw(i: u64) : u64 :=
   if i=0 then 3 else if i=1 then 5 else
   if i=2 then (if n<=7 then 11 else 0) else
   if cell(247)!=32 then (
-    if i=3 then (if n<=7 then 0 else 32) else
+    if i=3 then (if n<=7 then 0 else if cell(234)=32&&cell(235)=0&&cell(236)=0 then 14 else 32) else
     if i=4&&n<=6 then 10 else
     if i=5&&n<=4 then 8 else
     if i=6&&n<=5 then 9 else 32) else
@@ -25,11 +25,22 @@ partial def xlRaw(i: u64) : u64 :=
 -- First physical temp not held by a live let. Used only when xlRaw overflows.
 partial def xlLiveR(n: u64,r: u64) : bool :=
   n!=0&&(cell(cell(n)+13)=r||xlLiveR(cell(n+1),r))
--- Skip live lets and up to two in-use operand registers (index/value).
+-- SysV/Win64 home of positional argument i (stack args load into r10/r11).
+partial def xlHome(i: u64) : u64 :=
+  let a:=xArgReg(i);
+  if a!=0 then a else if i<6 then i+2 else i+4
+partial def xlParamR(i: u64,r: u64) : bool :=
+  i<8&&i<cell(245)&&(xlHome(i)=r||xlParamR(i+1,r))
+partial def xlPinR(r: u64) : bool :=
+  ((r=12||r=13)&&cell(247)!=32)||(r=14&&(cell(234)!=32||cell(235)!=0||cell(236)!=0))
+-- rsp, r15, pins, param homes, live lets, and cell(259) held sibling dest.
+partial def xlBusy(r: u64) : bool :=
+  r=4||r=15||(r<16&&r=cell(259))||xlPinR(r)||xlParamR(0,r)||xlLiveR(cell(241),r)
+-- Skip holes (xlRaw=32), live lets, pins, params, and up to two in-use operands.
 partial def xlFreeX(j: u64,s0: u64,s1: u64) : u64 :=
+  if j>12 then 32 else
   let r:=xlRaw(j);
-  if r=32 then 32 else
-  if r=s0||r=s1||xlLiveR(cell(241),r) then xlFreeX(j+1,s0,s1) else r
+  if r=32||r=s0||r=s1||xlBusy(r) then xlFreeX(j+1,s0,s1) else r
 partial def xlFreeR(j: u64) : u64 := xlFreeX(j,32,32)
 -- SIB index cannot encode rsp/r12 (ModRM index field 4).
 partial def xlIdx(r: u64) : u64 :=
@@ -37,22 +48,25 @@ partial def xlIdx(r: u64) : u64 :=
   if r%8!=4 then r else
   let t:=xlFreeX(0,r,32);
   if t=32 then 32 else (let mv:=xlMove(t,r); t)
--- Spill the oldest live GPR let into an XMM so overflow can reuse the GPR.
+-- Spill the oldest live GPR let into XMM8-15 so float temps in 0-7 stay.
 partial def xlSpill1(live: u64) : u64 :=
   if live=0 then 32 else
   let e:=cell(live);
   let r:=cell(e+13);
   if r>=16 then xlSpill1(cell(live+1)) else
-  let x:=xlAllocXmm();
-  if x=32 then 32 else
+  let n:=xlFreeBit(cell(240),8);
+  if n=32 then 32 else
+  let a:=put(240,cell(240)+xlPow2(n));
+  let x:=n+16;
   let mv:=xlMove(x,r);
   let b:=put(e+13,x);
   r
--- Overflow reuses a dead GPR, else spills one live GPR let into XMM.
+-- Overflow reuses a dead GPR, else spills one live GPR let into XMM8-15.
+-- High-arity loops skip live dests; smaller loops still dest-coalesce.
 partial def xlTemp(i: u64) : u64 :=
-  if i>=8 then xlRaw(i) else
   let r:=xlRaw(i);
-  if r!=32 then r else
+  if r!=32&&r!=4&&r!=15&&!xlPinR(r)&&!xlParamR(0,r)&&r!=cell(259)&&((cell(245)<8&&cell(260)=0)||!xlLiveR(cell(241),r)) then r else
+  if i>=8 then 32 else
   let g:=xlFreeR(0);
   if g!=32 then g else xlSpill1(cell(241))
 partial def xlNext(i: u64,reg: u64) : u64:=if xlTemp(i)=reg then i+1 else i
@@ -198,10 +212,14 @@ partial def xlCompare(e: u64,i: u64) : u64 :=
     if ir=32 then 32 else
     let f:=xlReg(59,ir,cell(236));
     xCondition(20,false)) else
-  let a:=xlAsGpr(xlExpr(c,i),i);
-  if a=32 then 32 else
-  let b:=if cell(d)=1&&loopSmall(d)<2147483648 then 33 else xlAsGpr(xlExpr(d,xlNext(i,a)),xlNext(i,a));
+  -- RHS first; hold b so the LHS load cannot reuse that GPR.
+  let b:=if cell(d)=1&&loopSmall(d)<2147483648 then 33 else xlAsGpr(xlExpr(d,i),i);
   if b=32 then 32 else
+  let s:=cell(259);
+  let h:=put(259,b);
+  let a:=if b=33 then xlAsGpr(xlExpr(c,i),i) else xlAsGpr(xlExpr(c,xlNext(i,b)),xlNext(i,b));
+  let z:=put(259,s);
+  if a=32 then 32 else
   let f:=if b=33 then xlImm(op,a,loopSmall(d)) else xlReg(59,a,b);
   xCondition(op,false)
 -- Compute base+1 once and restore base for each failed comparison. Only
@@ -713,13 +731,15 @@ partial def xlStage(e: u64,p: u64,i: u64) : bool :=
                  cell(cell(j+7))!=7;
   let b:=((op=10||op=11||op=142||op=143) &&
                cell(h)=5&&loopRef(h)=g&&loopSmall(j)<128)||a;
-  let v:=if b then g else xlExpr(e,i);
+  let lit:=op=1;
+  let v:=if b||lit then g else xlExpr(e,i);
   if v=32 then false else
   let c:=v!=g&&(v=1||v=2||(v>=6&&v<=(if i>=8 then 9 else 11)));
   let k:=if c then xlTemp(i) else v;
   if k=32 then false else
   let d:=xlMove(k,v);
-  let f:=put(e+13,if b then 32 else k);
+  let f:=put(e+13,if b||lit then 32 else k);
+  let lv:=if b||lit then 0 else xlPushLive(e);
   xlStage(cell(e+5),cell(p+2),xlNext(i,k))
 partial def xlBumpScale(p: u64,e: u64,dst: u64) : u64 :=
   if cell(235)=0||p!=cell(cell(235))||(cell(e)=5&&cell(e+7)=p) then 0 else
@@ -734,6 +754,7 @@ partial def xlCommit(e: u64,p: u64) : u64 :=
   let c:=cell(p+3);
   let d:=cell(e+13);
   let a:=if d=32 then (
+    if cell(e)=1 then xImmReg(c,wordValue(cell(e+1))) else
     let f:=loopStepRhs(e);
     if cell(e)=142&&cell(f)=5 then xlReg(3,c,loopRef(f)) else
     xlImm(loopWordOp(cell(e)),c,loopSmall(f))) else xlMove(c,d);
@@ -1079,6 +1100,45 @@ partial def xlBodyIf(e: u64,d: u64,i: u64) : bool :=
   let f:=if cell(246)=1 then xlPushN(249,xBranch(233)) else xByte(195);
   let j:=xHere(go);
   xlBody(k,d,i)
+-- Linux SysV caller-saved rax,rcx,rdx,rsi,rdi,r8-r11 around a user call.
+partial def xlCsR(i: u64) : u64 := if i>8 then 32 else if i<3 then i else i+3
+partial def xlCsPR(i: u64,p: bool) : u64 :=
+  if i=9 then 0 else
+  let r:=xlCsR(i);
+  let a:=if p then xlCsPR(i+1,p) else 0;
+  let h:=if r>=8 then xByte(65) else 0;
+  let b:=xByte((if p then 88 else 80)+r%8);
+  if p then 0 else xlCsPR(i+1,p)
+partial def xlEvArg(e: u64,i: u64,n: u64) : bool :=
+  if e=0 then true else
+  if n>=6 then false else
+  let v:=xlAsGpr(xlExpr(e,i),i);
+  if v=32 then false else
+  let a:=put(e+13,v);
+  let lv:=xlPushLive(e);
+  xlEvArg(cell(e+5),xlNext(i,v),n+1)
+partial def xlToAbi(e: u64,n: u64) : bool :=
+  if e=0 then true else
+  let mv:=xlMove(xArgReg(n),cell(e+13));
+  xlToAbi(cell(e+5),n+1)
+partial def xlCall(e: u64,i: u64) : u64 :=
+  if xWindows()||cell(246)!=1||cell(240)!=0||cell(e+7)=0 then 32 else
+  let live0:=cell(241);
+  let sk0:=cell(260);
+  let sk:=put(260,1);
+  let ok:=xlEvArg(cell(e+2),i,0);
+  let sk2:=put(260,sk0);
+  if !ok then (let z:=put(241,live0); 32) else
+  let sv:=xlCsPR(0,false);
+  let p:=xlToAbi(cell(e+2),0);
+  let c:=xCall(cell(e+7));
+  let x:=xlMovqX(true,8,0);
+  let rs:=xlCsPR(0,true);
+  let z:=put(241,live0);
+  let k:=xlTemp(i);
+  if k=32||xlIsXmm(k) then 32 else
+  let b:=xlMovqX(false,8,k);
+  k
 -- Lets/stores with no self-tail. Unused `let _ := if c then store else 0`.
 partial def xlStmt(e: u64,i: u64) : bool :=
   if cell(e)=7 then (
@@ -1095,6 +1155,7 @@ partial def xlStmt(e: u64,i: u64) : bool :=
     if !xlStmt(cell(e+4),i) then false else
     let j:=xHere(go);
     true) else
+  if cell(e)=6&&cell(e+7)!=0 then xlCall(e,i)!=32 else
   xlExpr(e,i)!=32
 partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   let b:=xlDropDead(e);
@@ -1112,8 +1173,10 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   if cell(e)!=6||cell(e+7)!=d then false else
   let h:=cell(e+2);
   let j:=cell(d+2);
-  if !xlStage(h,j,i) then false else
+  let live0:=cell(241);
+  if !xlStage(h,j,i) then (let z:=put(241,live0); false) else
   let k:=xlCommit(h,j);
+  let z:=put(241,live0);
   if xlThTry(h,j) then true else (let a:=xlPushN(237,xBranch(233)); true)
 -- Save rbx, rbp, r11, r13, r14, r12 and (on Windows) rsi, rdi. r12 holds a
 -- hoisted data pointer; r13=len, r14=len>>3. Fixed list (not xlTemp) so
@@ -1175,6 +1238,8 @@ partial def xlHoist(d: u64,i: u64) : u64 :=
   let a:=put(247,p0);
   let p1:=cell(p0+2);
   let g:=if p1=0 then 0 else cell(p1+1);
+  -- Arity >=8 keeps r14 as a temp instead of p1 / body / len>>3.
+  if cell(245)>=8 then put(236,0) else
   if g=9||g=10||g=12 then (
     let p:=xLoadMem(14,cell(p1+3));
     let wc:=put(236,0);
@@ -1366,6 +1431,23 @@ partial def xlSkipLet(e: u64,d: u64) : u64 :=
   let a:=xlSkipLet(cell(e+3),d);
   if cell(a)!=8 then e else
   if cell(cell(a+3))!=1 then e else a
+partial def xlAfterLets(e: u64) : u64 :=
+  if cell(e)=7 then xlAfterLets(cell(e+3)) else e
+-- Assign homes for param-dependent leading lets so the header can fill them.
+partial def xlHomeLets(e: u64,stop: u64,i: u64) : u64 :=
+  if e=stop then i else
+  if cell(e)!=7 then 32 else
+  let r:=xlTemp(i);
+  if r=32 then 32 else
+  let c:=put(e+13,r);
+  let g:=xlBind(e,r,cell(e+3));
+  xlHomeLets(cell(e+3),stop,if r=xlTemp(i) then xlNext(i,r) else i)
+partial def xlFillLets(e: u64,stop: u64,i: u64) : u64 :=
+  if e=stop then 0 else
+  let v:=xlAsGpr(xlExpr(cell(e+2),i),i);
+  if v=32 then 32 else
+  let mv:=xlMove(cell(e+13),v);
+  xlFillLets(cell(e+3),stop,if v=xlTemp(i) then xlNext(i,v) else i)
 -- Bind invariant lets into registers/XMM; next temp index in cell 228.
 partial def xlPrepLet(e: u64,d: u64,i: u64) : u64 :=
   if !xlLetInv(e,d) then (let s:=put(228,i); e) else
@@ -1378,6 +1460,8 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let a:=put(245,cell(d+8));
   let b:=put(240,0);
   let c:=put(241,0);
+  let hd:=put(259,32);
+  let hs:=put(260,0);
   let f:=put(242,0);
   let g:=put(243,0);
   let h:=put(239,0);
@@ -1414,7 +1498,8 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
     let n0:=xHere(i0);
     0) else 0;
   if j0=32 then false else
-  let e:=if h0&&i0!=0 then g0 else eP;
+  let e:=if h0&&i0!=0 then g0 else xlAfterLets(eP);
+  if cell(e)!=8 then false else
   let st:=xlSelfTail(cell(e+4),d);
   let s:=put(238,if st=0 then 0 else (
     let hb:=xlBumpHdr(cell(st+2),cell(d+2),cell(e+2));
@@ -1439,26 +1524,35 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let D:=put(244,0);
   let E:=put(240,cell(242));
   let F:=put(241,0);
+  let tiL:=if cell(eP)=7 then xlHomeLets(eP,e,ti) else ti;
+  if tiL=32 then false else
   let k0:=cell(238);
   if k0!=0&&xlAxpyOk(d,e,k0) then (
-    if !xlAxpyLoop(d,e,ti,k0,xlHdrLimit(cell(e+2),k0)) then false else
-    xlEpilogue(e,ti)) else
+    if !xlAxpyLoop(d,e,tiL,k0,xlHdrLimit(cell(e+2),k0)) then false else
+    xlEpilogue(e,tiL)) else
   let G:=xBranch(233);
   let H:=xPc();
-  if !xlBody(cell(e+4),d,ti) then false else
+  if !xlBody(cell(e+4),d,tiL) then false else
   let l0:=xlHereN(237);
   let I:=xHere(G);
-  if xlJumpFalse(cell(e+2),ti,H)=32 then false else
-  xlEpilogue(e,ti)
+  let fl:=if cell(eP)=7 then xlFillLets(eP,e,ti) else 0;
+  if fl=32||xlJumpFalse(cell(e+2),tiL,H)=32 then false else
+  xlEpilogue(e,tiL)
+-- Rewind text and call-fixups after a failed register-loop attempt.
+partial def xlRewind(a: u64,lk: u64) : u64 :=
+  let f:=put(250,a);
+  let g:=put(204,lk);
+  put(249,0)
 -- ByteBuf and Bytes/MutBytes loops try the callee-saved path first so r12
 -- can hoist data*. Compact (i=8) is first for register-only word loops.
 partial def xWordLoop(d: u64) : bool :=
   let e0:=cell(d+6);
-  let e:=xlSkipLet(e0,d);
+  let e:=xlAfterLets(e0);
   if cell(4)>1||cell(d)!=2 ||
      (cell(d+3)!=1&&cell(d+3)!=4&&cell(d+3)!=12)||cell(e)!=8 ||
      cell(d+13)!=0||cell(d+15)!=0 then false else
   let a:=xPc();
+  let lk:=cell(204);
   let b:=put(247,32);
   let j:=put(225,0);
   let p0:=cell(d+2);
@@ -1467,21 +1561,18 @@ partial def xWordLoop(d: u64) : bool :=
   let c:=if xWindows() then 4 else 6;
   if l then (
     if xlEmit(d,e0,0) then true else
-    let f:=put(250,a);
-    let g:=put(249,0);
+    let f:=xlRewind(a,lk);
     let m:=put(225,1);
     if xlEmit(d,e0,0) then true else
-    let f2:=put(250,a);
-    let g2:=put(249,0);
+    let f2:=xlRewind(a,lk);
     let n:=put(225,0);
     if cell(d+8)<=c&&xlEmit(d,e0,8) then true else
-    let h:=put(250,a);
+    let h:=xlRewind(a,lk);
     let i:=xlBindArgs(p0,0);
     false) else
   if cell(d+8)<=c&&xlEmit(d,e0,8) then true else
-  let f:=put(250,a);
-  let g:=put(249,0);
+  let f:=xlRewind(a,lk);
   if xlEmit(d,e0,0) then true else
-  let h:=put(250,a);
+  let h:=xlRewind(a,lk);
   let i:=xlBindArgs(cell(d+2),0);
   false
