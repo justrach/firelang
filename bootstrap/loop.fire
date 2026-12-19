@@ -287,6 +287,48 @@ partial def loopMemory(e: u64, r: u64) : u64 :=
   let write := emit(op + mode + b);
   if b <= r then b else (let move := movReg(r, b); r)
 
+-- Second argument of a Bit.* call (tyArgs chains through field 5).
+partial def loopBitRhs(e: u64) : u64 := cell(cell(e + 2) + 5)
+
+-- ADD/SUB immediate (0x91000000 / 0xD1000000). wrapping Bit.add/sub share
+-- the checked +/− encodings; wordOp only knows ops 10 and 11.
+partial def loopAddImm(op: u64) : bool := op = 10 || op = 142
+partial def loopSubImm(op: u64) : bool := op = 11 || op = 143
+partial def loopStepRhs(e: u64) : u64 :=
+  if cell(e) = 142 || cell(e) = 143 then loopBitRhs(e) else cell(e + 3)
+partial def loopWordOp(op: u64) : u64 :=
+  if op = 142 then 10 else if op = 143 then 11 else op
+
+-- Data-pointer pins live in unused argument registers x[arity]..x7 and
+-- in param field 4 (32 = none). Mutating a slice does not move its buffer.
+partial def loopFillPins(p: u64, v: u64) : u64 :=
+  if p = 0 then 0 else
+  let clr := put(p + 4, v);
+  loopFillPins(cell(p + 2), v)
+
+partial def loopClearPins(p: u64) : u64 := loopFillPins(p, 32)
+
+partial def loopPinSlices(p: u64, slot: u64) : u64 :=
+  if p = 0 || slot >= 8 then 0 else
+  if sliceIsAny(cell(p + 1)) then (
+    let ld := emit(4181721088 + cell(p + 3) * 32 + slot);
+    let pin := put(p + 4, slot);
+    loopPinSlices(cell(p + 2), slot + 1))
+  else loopPinSlices(cell(p + 2), slot)
+
+partial def loopPrologue(d: u64) : u64 :=
+  let clr := loopClearPins(cell(d + 2));
+  if cell(d + 8) >= 8 then 0 else loopPinSlices(cell(d + 2), cell(d + 8))
+
+-- Slice data pointer: a pinned param is already in xPin; otherwise ldr x11.
+-- 0 and 32+ mean unpinned (alloc zeros field 4; x0 is the slice header itself).
+partial def loopSlicePtr(slice: u64, sr: u64) : u64 :=
+  if cell(slice) != 5 then (let ld := emit(4181721088 + sr * 32 + 11); 11) else
+  let ref := cell(slice + 7);
+  let pin := cell(ref + 4);
+  if cell(ref) = 7 || pin = 0 || pin >= 8 then (let ld := emit(4181721088 + sr * 32 + 11); 11)
+  else pin
+
 partial def loopBit(e: u64, r: u64) : u64 :=
   let op := cell(e);
   let a := cell(e + 2);
@@ -303,6 +345,10 @@ partial def loopBit(e: u64, r: u64) : u64 :=
     let sh := if k = 0 then movReg(r, ar) else
               emit((if op = 139 then 3544186880 + (64 - k) * 65536 + (63 - k) * 1024
                     else 3544251392 + k * 65536) + ar * 32 + r);
+    r
+  ) else
+  if (op = 142 || op = 143) && k < 4096 then (
+    let add := emit((if op = 142 then 2432696320 else 3506438144) + k * 1024 + ar * 32 + r);
     r
   ) else
   let br := loopExpr(b, loopFree(r, ar));
@@ -343,9 +389,9 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     if sr = 32 then 32 else
     let ir := loopExpr(cell(a + 5), loopFree(r, sr));
     if ir = 32 then 32 else
-    let ptr := emit(4181721088 + sr * 32 + 11);
+    let base := loopSlicePtr(a, sr);
     let opc := if op = 44 || op = 134 then 3093325824 else if op = 132 then 4167067648 else 945842176;
-    let ld := emit((if op = 44 then 3093329920 else opc) + ir * 65536 + 11 * 32 + r);
+    let ld := emit((if op = 44 then 3093329920 else opc) + ir * 65536 + base * 32 + r);
     r
   ) else if op = 45 || op = 83 || op = 133 || op = 135 then (
     let a := cell(e + 2);
@@ -354,14 +400,23 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     if sr = 32 then 32 else
     let ir := loopExpr(idx, loopFree(r, sr));
     if ir = 32 then 32 else
-    let vr := loopExpr(cell(idx + 5), loopFree(loopFree(r, sr), ir));
+    let val := cell(idx + 5);
+    if op = 133 && cell(val) = 127 then (
+      let d := loopFloatD(val, 0, loopFree(loopFree(r, sr), ir));
+      if d = 32 then 32 else
+      let base := loopSlicePtr(a, sr);
+      let st := emit(4229982208 + ir * 65536 + base * 32);
+      let mv := emit(2657484800 + r);
+      r)
+    else (
+    let vr := loopExpr(val, loopFree(loopFree(r, sr), ir));
     if vr = 32 then 32 else
-    let ptr := emit(4181721088 + sr * 32 + 11);
+    let base := loopSlicePtr(a, sr);
     let opc := if op = 45 || op = 135 then 3089131520 else if op = 133 then 4162873344 else 941647872;
-    let st := emit((if op = 45 then 3089135616 else opc) + ir * 65536 + 11 * 32 + vr);
+    let st := emit((if op = 45 then 3089135616 else opc) + ir * 65536 + base * 32 + vr);
     let mv := if op = 45 || op = 135 then emit(704644064 + vr * 65536 + r)
               else if op = 133 then movReg(r, vr) else emit(2453675008 + vr * 32 + r);
-    r
+    r)
   ) else
   if op = 7 then scalarLet(e, r) else
   if op = 8 then loopSelect(e, r) else
@@ -378,9 +433,10 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
 -- Encode deferred self-updates as 32 for an immediate or 32 + register.
 partial def loopStage(e: u64, i: u64, r: u64) : bool :=
   if e = 0 then true else
-  let selfStep := loopOn(4) && (cell(e) = 10 || cell(e) = 11) && cell(cell(e + 2)) = 5 &&
+  let op := cell(e);
+  let selfStep := loopOn(4) && (loopAddImm(op) || loopSubImm(op)) && cell(cell(e + 2)) = 5 &&
                   loopRef(cell(e + 2)) = i;
-  let rhs := cell(e + 3);
+  let rhs := loopStepRhs(e);
   let stride := if selfStep && cell(e + 6) <= 2 && cell(rhs) = 5 then loopRef(rhs) else 0;
   let bump := selfStep && (loopSmall(rhs) < 4096 || (stride > i && stride < 8));
   let v := if bump then i else loopExpr(e, r);
@@ -396,8 +452,9 @@ partial def loopCommit(e: u64, i: u64) : u64 :=
   if e = 0 then 0 else
   let reg := cell(e + 13);
   let move := if reg < 32 then movReg(i, reg) else
-    if reg > 32 then wordOp(cell(e), 0, i, i, reg - 32) else
-    emit((if cell(e) = 10 then 2432696320 else 3506438144) + loopSmall(cell(e + 3)) * 1024 + i * 33);
+    if reg > 32 then wordOp(loopWordOp(cell(e)), 0, i, i, reg - 32) else
+    emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
+         loopSmall(loopStepRhs(e)) * 1024 + i * 33);
   loopCommit(cell(e + 5), i + 1)
 
 partial def loopHasSelf(e: u64, d: u64) : bool :=
@@ -540,9 +597,12 @@ partial def loopFunction(d: u64) : bool :=
   if (cell(e) != 7 && cell(e) != 8) || cell(d + 3) = 3 || cell(d + 8) > 8 || cgHasNat(cell(d + 2)) then false else
   let bind := leafParams(cell(d + 2), 0);
   let start := put(d + 10, pc());
+  let pins := loopPrologue(d);
+  -- neonTry rewinds to its start on failure; keep pin loads outside that window.
+  let afterPins := pc();
   let rotated := if cell(e) = 8 then (
     -- The original scalar loop handles short counts, aliasing and the tail.
-    let vector := if cell(4) <= 1 then neonTry(d, e, start) else false;
+    let vector := if cell(4) <= 1 then neonTry(d, e, afterPins) else false;
     let answer := if loopEmit(d, e) then loopExpr(cell(e + 3), 8) else 32;
     if answer = 32 then false else
     let move := movReg(0, answer);
@@ -550,8 +610,11 @@ partial def loopFunction(d: u64) : bool :=
     true) else false;
   if rotated then true else
   let undo := put(250, start);
+  let pins2 := loopPrologue(d);
   if loopHasSelf(e, d) && loopStateStart(e, d, 8) then true else
   let undo2 := put(250, start);
+  let pins3 := loopPrologue(d);
   if loopHasSelf(e, d) && loopStateBody(e, d, 8, start) then true else
   let undo3 := put(250, start);
+  let clr := loopClearPins(cell(d + 2));
   false

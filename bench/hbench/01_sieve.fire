@@ -15,15 +15,18 @@ partial def wr(s: Bytes) : u64 uses [Io] :=
   catch Io.Invalid then 0
   catch Io.Failure then 0
 
-partial def mark(bits: MutBytes, j: u64, maxK: u64, p: u64) : u64 :=
+partial def mark(bits: MutBytes, j: u64, maxK: u64, p: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
   if j > maxK then 0 else
   let i := Bit.shr(j, 3);
-  if i >= byteLen(bits) then 0 else
   let w := byteSet(bits, i, Bit.or(byteGet(bits, i), Bit.shl(1, Bit.and(j, 7))));
   let n := Bit.add(j, p);
   if n < j then 0 else mark(bits, n, maxK, p)
 
-partial def outer(bits: MutBytes, k: u64, maxK: u64, limit: u64) : u64 :=
+partial def outer(bits: MutBytes, k: u64, maxK: u64, limit: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
   let p := Bit.add(Bit.shl(k, 1), 1);
   if p > 65535 then 0 else
   if Bit.mul(p, p) > limit then 0 else

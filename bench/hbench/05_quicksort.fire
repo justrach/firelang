@@ -19,9 +19,10 @@ partial def wr(s: Bytes) : u64 uses [Io] :=
 
 -- Mix constants are parameters so they stay in registers. Materializing
 -- a 64-bit immediate into x12 inside a frame-free loop currently corrupts it.
-partial def fill(a: MutBytes, i: u64, n: u64, s: u64, m1: u64, m2: u64, golden: u64) : u64 :=
+partial def fill(a: MutBytes, i: u64, n: u64, s: u64, m1: u64, m2: u64, golden: u64) : u64
+  requires n <= 2000000 && byteLen(a) >= n * 8
+:=
   if i >= n then 0 else
-  if byteLen(a) < 8 || i > (byteLen(a) - 8) / 8 then 0 else
   let s2 := Bit.add(s, golden);
   let z1 := Bit.mul(Bit.xor(s2, Bit.shr(s2, 30)), m1);
   let z2 := Bit.mul(Bit.xor(z1, Bit.shr(z1, 27)), m2);

@@ -693,7 +693,23 @@ partial def f64Bin(fk: u64) : u64 :=
 -- at r..; the result lives in d[fd] only. 32 = unsupported / pressure.
 partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
   if fd >= 8 || r >= 18 then 32 else
-  if cell(e) != 127 then (
+  if cell(e) = 132 then (
+    let a := cell(e + 2);
+    let sr := loopExpr(a, r);
+    if sr = 32 then 32 else
+    let off := cell(a + 5);
+    let k := loopSmall(off);
+    if k != 4096 && k % 8 = 0 && k / 8 < 4096 then (
+      let base := loopSlicePtr(a, sr);
+      let ld := emit(4248829952 + k / 8 * 1024 + base * 32 + fd);
+      sr)
+    else (
+      let ir := loopExpr(off, loopFree(r, sr));
+      if ir = 32 then 32 else
+      let base := loopSlicePtr(a, sr);
+      let ld := emit(4234176512 + ir * 65536 + base * 32 + fd);
+      ir))
+  else if cell(e) != 127 then (
     let g := loopExpr(e, r);
     if g = 32 then 32 else
     let mv := emit(2657550336 + g * 32 + fd);
@@ -748,6 +764,12 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     -- FMSUB Dd=Da-Dn*Dm (0x1F408000); FNMSUB Dd=Dn*Dm-Da (0x1F608000).
     let f := emit((if subL then 526417920 else 524320768) + (fd + 1) * 65536 + (fd + 2) * 1024 + fd * 33);
     t2) else
+  -- x*x (and x+x, x-x) reuses the leaf in one d-register.
+  if cell(l) = 5 && cell(rr) = 5 && cell(l + 7) = cell(rr + 7) then (
+    let t0 := loopFloatD(l, fd, r);
+    if t0 = 32 then 32 else
+    let f := emit(f64Bin(fk) + fd * 65536 + fd * 33);
+    t0) else
   let t0 := loopFloatD(l, fd, r);
   if t0 = 32 || fd + 1 >= 8 then 32 else
   let t1 := loopFloatD(rr, fd + 1, loopFree(r, t0));

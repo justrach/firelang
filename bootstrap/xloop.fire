@@ -138,6 +138,14 @@ partial def xlExpr(e: u64, i: u64) : u64 :=
   if op = 1 then (let v := xImmReg(dst, wordValue(cell(e + 1))); dst) else
   if op = 6 && cell(e + 7) = 0 && systemMode() then xlMemory(e, i) else
   if op = 14 && cell(4) = 0 then xlRemainder(e, i) else
+  if op = 142 || op = 143 then (
+    let a := xlExpr(cell(e + 2), i);
+    if a = 32 then 32 else
+    let k := loopSmall(loopBitRhs(e));
+    if k >= 2147483648 then 32 else
+    let copy := xlMove(dst, a);
+    let calc := xlImm(if op = 142 then 10 else 11, dst, k);
+    dst) else
   if op < 10 || op > 12 then 32 else
   let lhs := leafBase(e);
   let other := cell(e + (if leafFlip(e) then 2 else 3));
@@ -177,8 +185,9 @@ partial def xlExpr(e: u64, i: u64) : u64 :=
 partial def xlStage(e: u64, p: u64, i: u64) : bool :=
   if e = 0 then p = 0 else if p = 0 then false else
   let dst := cell(p + 3);
-  let bump := (cell(e) = 10 || cell(e) = 11) && cell(cell(e + 2)) = 5 &&
-              loopRef(cell(e + 2)) = dst && loopSmall(cell(e + 3)) < 128;
+  let bump := (cell(e) = 10 || cell(e) = 11 || cell(e) = 142 || cell(e) = 143) &&
+              cell(cell(e + 2)) = 5 && loopRef(cell(e + 2)) = dst &&
+              loopSmall(loopStepRhs(e)) < 128;
   let v := if bump then dst else xlExpr(e, i);
   if v = 32 then false else
   let copy := v != dst && (v = 1 || v = 2 || (v >= 6 && v <= (if i >= 8 then 9 else 11)));
@@ -192,7 +201,7 @@ partial def xlCommit(e: u64, p: u64) : u64 :=
   if e = 0 then 0 else
   let dst := cell(p + 3);
   let reg := cell(e + 13);
-  let move := if reg = 32 then xlImm(cell(e), dst, loopSmall(cell(e + 3))) else xlMove(dst, reg);
+  let move := if reg = 32 then xlImm(loopWordOp(cell(e)), dst, loopSmall(loopStepRhs(e))) else xlMove(dst, reg);
   xlCommit(cell(e + 5), cell(p + 2))
 
 partial def xlBody(e: u64, d: u64, i: u64) : bool :=

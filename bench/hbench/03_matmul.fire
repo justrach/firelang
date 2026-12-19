@@ -41,24 +41,30 @@ partial def fillAB(a: MutBytes, b: MutBytes, i: u64, j: u64) : u64 :=
   fillAB(a, b, i, Bit.add(j, 1))
 
 -- Inner j-loop: coff/boff step by 8. Kept small so it lowers frame-free.
-partial def mmj(c: MutBytes, b: MutBytes, coff: u64, boff: u64, j: u64, aik: u64) : u64 :=
+-- Buffers are the 512×512 f64 allocation (2 MiB). A register compare against
+-- 2MiB-8 replaces per-iteration byteLen loads; the contract proves the store.
+partial def mmj(c: MutBytes, b: MutBytes, coff: u64, boff: u64, j: u64, aik: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(b) >= 2097152
+:=
   if j >= 512 then 0 else
-  if byteLen(c) < 8 || byteLen(b) < 8 then 0 else
-  if coff > byteLen(c) - 8 || boff > byteLen(b) - 8 then 0 else
+  if coff > 2097144 || boff > 2097144 then 0 else
   let w := byteSet64(c, coff, Float.add(byteGet64(c, coff), Float.mul(aik, byteGet64(b, boff))));
   mmj(c, b, Bit.add(coff, 8), Bit.add(boff, 8), Bit.add(j, 1), aik)
 
-partial def mmk(c: MutBytes, a: MutBytes, b: MutBytes, i: u64, k: u64) : u64 :=
+partial def mmk(c: MutBytes, a: MutBytes, b: MutBytes, i: u64, k: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(a) >= 2097152 && byteLen(b) >= 2097152
+:=
   if k >= 512 then 0 else
-  if byteLen(a) < 8 then 0 else
   let aoff := Bit.shl(Bit.add(Bit.mul(i, 512), k), 3);
-  if aoff > byteLen(a) - 8 then 0 else
+  if aoff > 2097144 then 0 else
   let coff := Bit.shl(Bit.mul(i, 512), 3);
   let boff := Bit.shl(Bit.mul(k, 512), 3);
   let _j := mmj(c, b, coff, boff, 0, byteGet64(a, aoff));
   mmk(c, a, b, i, Bit.add(k, 1))
 
-partial def mm(c: MutBytes, a: MutBytes, b: MutBytes, i: u64) : u64 :=
+partial def mm(c: MutBytes, a: MutBytes, b: MutBytes, i: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(a) >= 2097152 && byteLen(b) >= 2097152
+:=
   if i >= 512 then 0 else
   let _k := mmk(c, a, b, i, 0);
   mm(c, a, b, Bit.add(i, 1))
