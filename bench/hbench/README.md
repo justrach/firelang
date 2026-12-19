@@ -28,14 +28,14 @@ python3 -B bench/hbench/run.py
 
 ## macOS M4 Pro (this PR)
 
-Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-2 Fire times are the previous pass on this VM.
+Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-3 Fire times are the previous pass on this VM.
 
-| Kernel | Fire (round 2) | Fire (now) | C | vs C (now) |
+| Kernel | Fire (round 3) | Fire (now) | C | vs C (now) |
 |---|---:|---:|---:|---:|
-| `01_sieve` | 135.6 ms | 125.4 ms | 74.8 ms | 1.68x |
-| `02_nbody` | 1309.4 ms | 917.0 ms | 377.5 ms | 2.43x |
-| `03_matmul` | 72.1 ms | 30.7 ms | 17.5 ms | 1.75x |
-| `04_mandelbrot` | 3032.6 ms | 1528.3 ms | 762.9 ms | 2.00x |
-| `05_quicksort` | 342.7 ms | 337.2 ms | 96.6 ms | 3.49x |
+| `01_sieve` | 125.4 ms | 127.8 ms | 75.9 ms | 1.68x |
+| `02_nbody` | 917.0 ms | 844.5 ms | 374.4 ms | 2.26x |
+| `03_matmul` | 30.7 ms | 23.0 ms | 17.6 ms | 1.31x |
+| `04_mandelbrot` | 1528.3 ms | 1061.8 ms | 759.3 ms | 1.40x |
+| `05_quicksort` | 337.2 ms | 201.4 ms | 94.5 ms | 2.13x |
 
-Round-3 compiler work (not kernel matchers): Float-only `u64` params and `Float` lets live in caller-saved `d16..d31` so trees use `fmul d0, d16, d16` / `fmadd` from homes instead of GPR↔FPR shuttles; a general stride-8 f64 axpy (`dst[i] += scale * src[i]`) emits `ldr q` / `fmla.2d` / `str q` with a scalar tail; 8-arg loops pin slice data in saved `x19`/`x20` when the self-call forwards that argument in the same slot. Inner `03_matmul` is now `fmla.2d v0, v1, v16[0]` over pairs of f64 lanes. Merged `main`'s deferred literals, `bitAnd` immediates, folded byte offsets, and read-only `Bytes` pointer hoist (WAVE3D). Remaining gap vs clang is mostly `05_quicksort` still taking the framed backend, plus sieve bit-set overhead.
+Round-4 compiler work (not kernel matchers): 8-arg tail-recursive state machines save `x19..x28` once and allocate temps there so `qs` is frame-free with pinned `MutBytes` data in `x19`/`x20`; float lets write `fmul d20, d16, d16` / `fmadd d23, …` into d-homes (no d0 shuttle) and `Float.cmp(x, k) = 2` is `fcmp` + `b.gt`; the general stride-8 f64 axpy emits four `ldr q` / `fmla.2d` / `str q` steps per trip. Remaining gap vs clang is mostly `05_quicksort` partition/insertion vs C’s pointer Hoare loops, nbody offset rematerialization, and sieve wrap/`uxtb` on the bit-set.

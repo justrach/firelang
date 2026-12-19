@@ -692,7 +692,7 @@ partial def f64Bin(fk: u64) : u64 :=
 -- Evaluate a Float.* tree into d-register fd (0..7). Homed leaves in d16..d23
 -- are used in place; other leaves fmov from GPRs. 32 = unsupported / pressure.
 partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
-  if fd >= 8 || r >= 18 then 32 else
+  if fd >= 32 || loopFull(r) then 32 else
   if cell(e) = 5 then (
     let h := loopFHome(e);
     if h < 32 then (let mv := loopFMovD(fd, h); r) else
@@ -738,10 +738,10 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     a) else
   let l := args;
   let rr := cell(args + 5);
-  let mulL := fk = 4 && cell(l) = 127 && cell(l + 8) = 6 && fd < 6;
-  let mulR := fk = 4 && cell(rr) = 127 && cell(rr + 8) = 6 && fd < 6;
-  let subR := fk = 5 && cell(rr) = 127 && cell(rr + 8) = 6 && fd < 6;
-  let subL := fk = 5 && cell(l) = 127 && cell(l + 8) = 6 && fd < 6;
+  let mulL := fk = 4 && cell(l) = 127 && cell(l + 8) = 6 && fd + 2 < 32;
+  let mulR := fk = 4 && cell(rr) = 127 && cell(rr + 8) = 6 && fd + 2 < 32;
+  let subR := fk = 5 && cell(rr) = 127 && cell(rr + 8) = 6 && fd + 2 < 32;
+  let subL := fk = 5 && cell(l) = 127 && cell(l + 8) = 6 && fd + 2 < 32;
   if mulL || mulR then (
     let m := if mulL then l else rr;
     let c := if mulL then rr else l;
@@ -808,7 +808,7 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     t0)
   else
   let t0 := loopFloatD(l, fd, r);
-  if t0 = 32 || fd + 1 >= 8 then 32 else
+  if t0 = 32 || fd + 1 >= 32 then 32 else
   let t1 := loopFloatD(rr, fd + 1, loopFree(r, t0));
   if t1 = 32 then 32 else
   let f := emit(f64Bin(fk) + (fd + 1) * 65536 + fd * 33);
