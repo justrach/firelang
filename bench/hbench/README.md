@@ -47,6 +47,16 @@ Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `
 
 Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
 
+Round 4 keeps the Round 3 Win64 loop path and adds general x64 tightening: 4-wide checked `f64x2` axpy (two `movupd`/`mulpd`/`addpd` pairs), bound-only header probe so `scanJ`-style loops skip per-iter oob, `Float.mul(x,x)` as `mulsd dest, dest`, `bitAdd(x,0)` as a copy, and three-operand `imul dst, src, imm` (lea/shl for `k=2,3,4,5,8,9`; not `k=7`, which was slower than `imul` on this Xeon). Comment-stripped `bootstrap/*.fire` is 499,167 / 524,288 bytes. `k=7` as `shl 3; sub` was measured and reverted.
+
+| Bench | C ms | Fire Round 3 | Fire Round 4 | vs C | vs Round 3 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 156.41 | 293.71 | 299.17 | 1.91× | 1.019× |
+| `02_nbody` | 1107.62 | 2340.58 | 2125.98 | 1.92× | 0.908× |
+| `03_matmul` | 49.84 | 89.48 | 66.98 | 1.34× | 0.748× |
+| `04_mandelbrot` | 1338.09 | 1768.26 | 1716.95 | 1.28× | 0.971× |
+| `05_quicksort` | 170.08 | 539.94 | 539.07 | 3.17× | 0.998× |
+
 Round 3 restacks onto main after Linux PR #34 (two-version bounds, checked `f64x2` axpy, XMM occupancy) and adds Win64-only loop gaps: both-self occupied splits, `get64` dest≠index copy, invariant-header peel, const compares, and `len>>3` in `rsi` for arity≤4 ByteBuf loops.
 
 | Bench | C ms | Fire Round 2 | Fire Round 3 | vs C | vs Round 2 Fire |
