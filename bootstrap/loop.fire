@@ -6,7 +6,7 @@
 -- Return 32 on an unsupported expression or register exhaustion. No calls,
 -- literals, relocations or fixup lists are emitted, so rollback only rewinds pc.
 -- bench/climb.py varies: 1 fused add, 2 rotation, 4 in-place bump, 8 offset, 16 CCMP.
--- Globals: 180 (len-8)>>3 length, 216/217 2nd body ptr,
+-- Globals: 180 first hoisted length, 216/217 2nd body ptr,
 -- 218 saved pair count, 219 extra-temp mode (0 none, 1 x19-28, 2 skip pins),
 -- 229 next d-home, 230..237 param d-homes.
 partial def loopPolicy() : u64:=31
@@ -158,14 +158,31 @@ partial def loopCompare(e: u64, r: u64) : u64 :=
     let gt:=if k=2 then 12 else if k=0 then 11 else 0;
     if cell(e)=15 then gt else armInverse(gt)) else
   let swap:=cell(cell(e+2))=1;
-  let a:=loopExpr(cell(e+(if swap then 3 else 2)), r);
+  let lhsE:=cell(e+(if swap then 3 else 2));
+  let rhsE:=cell(e+(if swap then 2 else 3));
+  let n0:=loopSmall(rhsE);
+  -- c > byteLen(s)-k  ≡  len < c+k. cmp xLen, #(c+k); LO.
+  let ksub0:=if (cell(lhsE)=11||cell(lhsE)=143)&&n0<4096 then loopSmall(loopStepRhs(lhsE)) else 4096;
+  let ln0:=if ksub0<4096 then cell(lhsE+2) else 0;
+  let sl0:=if ksub0<4096&&(cell(ln0)=43||cell(ln0)=81||cell(ln0)=84) then cell(ln0+2) else 0;
+  let lr0:=if cell(sl0)=5 then loopLenHit(loopRef(sl0)) else 32;
+  if cell(e)=19&&n0<4096&&ksub0<4096&&n0+ksub0<4096&&lr0!=32 then (
+    let cmp:=emit(4043309087+(n0+ksub0)*1024+lr0*32);
+    3) else
+  let a:=loopExpr(lhsE, r);
   if a=32 then 32 else
-  let rhs:=cell(e+(if swap then 2 else 3));
-  let n:=loopSmall(rhs);
+  let n:=loopSmall(rhsE);
   if n < 4096 then (
     let cmp:=emit(4043309087+n*1024+a*32);
     armCondition(splitRelation(e), false)) else
-  let b:=loopExpr(rhs, loopFree(r, a));
+  -- i > (byteLen-2^k)/2^k  ≡  i >= (len>>k). cmp i, xLen, lsr #k; HS.
+  let w:=if cell(rhsE)=13 then loopSmall(cell(rhsE+3)) else 0;
+  let sh:=if w=8 then 3 else if w=16 then 4 else 0;
+  let br:=if swap||cell(e)!=19||sh=0 then 32 else loopBoundLenW(rhsE, w);
+  if br!=32 then (
+    let cmp:=emit(3946840095+sh*1024+br*65536+a*32);
+    2) else
+  let b:=loopExpr(rhsE, loopFree(r, a));
   if b=32 then 32 else
   let flags:=emit(3942645791+b*65536+a*32);
   armCondition(splitRelation(e), false)
@@ -716,7 +733,20 @@ partial def loopStore(e: u64, r: u64) : u64 :=
             else if op=133 then movReg(r, vr) else emit(2453675008+vr*32+r);
   r)
 
--- (byteLen(s)-8)/8 from a hoisted length (cell 180), no byteLen reload.
+-- Hoisted length of (byteLen(s)-w)/w, or 32.
+partial def loopBoundLenW(e: u64, w: u64) : u64 :=
+  if cell(e)!=13||loopSmall(cell(e+3))!=w then 32 else
+  let inner:=cell(e+2);
+  if cell(inner)!=11&&cell(inner)!=143 then 32 else
+  let subr:=if cell(inner)=143 then loopBitRhs(inner) else cell(inner+3);
+  if loopSmall(subr)!=w then 32 else
+  let ln:=cell(inner+2);
+  if cell(ln)!=43&&cell(ln)!=81&&cell(ln)!=84 then 32 else
+  let sl:=cell(ln+2);
+  if cell(sl)!=5 then 32 else
+  loopLenHit(loopRef(sl))
+
+-- (byteLen(s)-8)/8 from a hoisted length as a value (lsr of len-8).
 partial def loopBoundHit(e: u64, r: u64) : u64 :=
   if cell(e)!=13||loopSmall(cell(e+3))!=8 then 32 else
   let inner:=cell(e+2);
@@ -730,7 +760,7 @@ partial def loopBoundHit(e: u64, r: u64) : u64 :=
   let lr:=loopLenHit(sr);
   if lr=32||cell(180)!=lr+1||loopFull(r) then 32 else
   let s:=emit(3506438144+8192+lr*32+r);
-  let l:=emit(3544251392+196608+r*33);
+  let l:=emit(3544251392+196608+64512+r*33);
   r
 
 partial def loopExpr(e: u64, r: u64) : u64 :=
@@ -880,18 +910,60 @@ partial def loopBindF64Lit(e: u64, r: u64, fd: u64) : u64 :=
   let bump:=put(229, fd+1);
   r
 
+-- Param node at index i (x0 is 0).
+partial def loopParamI(p: u64, i: u64) : u64 :=
+  if p=0 then 0 else if i=0 then p else loopParamI(cell(p+2), i-1)
+
+-- FMADD/FMSUB tree whose three leaves already live in d-regs. Dest may
+-- overlap a source, so a param that is an input can still be the dest.
+partial def loopFmaHomed(e: u64) : bool :=
+  if cell(e)!=127 then false else
+  let fk:=cell(e+8);
+  if fk!=4&&fk!=5 then false else
+  let l:=cell(e+2);
+  let rr:=cell(l+5);
+  if cell(l)=127&&cell(l+8)=6 then
+    loopFHome(cell(l+2))<32&&loopFHome(cell(cell(l+2)+5))<32&&loopFHome(rr)<32
+  else if cell(rr)=127&&cell(rr+8)=6 then
+    loopFHome(cell(rr+2))<32&&loopFHome(cell(cell(rr+2)+5))<32&&loopFHome(l)<32
+  else false
+
+-- If letn is only self-tail arg i and that param is not an input of val
+-- (or val is an all-homed FMA), reuse the param d-home (no back-edge fmov).
+partial def loopArgHome(a: u64, i: u64, letn: u64, d: u64, val: u64) : u64 :=
+  if a=0 then 32 else
+  if cell(a)=5&&cell(a+7)=letn then (
+    let h:=loopPHome(i);
+    let p:=loopParamI(cell(d+2), i);
+    if h>=32||p=0||loopArgsUseRef(cell(a+5), letn) then 32 else
+    if loopUsesRef(val, p)&&!loopFmaHomed(val) then 32 else h)
+  else if loopUsesRef(a, letn) then 32 else
+  loopArgHome(cell(a+5), i+1, letn, d, val)
+
+partial def loopTailHome(e: u64, d: u64, letn: u64, val: u64) : u64 :=
+  if e=0 then 32 else
+  let op:=cell(e);
+  if op=7 then loopTailHome(cell(e+3), d, letn, val) else
+  if op=8 then (
+    let y:=loopTailHome(cell(e+3), d, letn, val);
+    let n:=loopTailHome(cell(e+4), d, letn, val);
+    if y=n then y else if y=32 then n else if n=32 then y else 32)
+  else if op=6&&cell(e+7)=d then loopArgHome(cell(e+2), 0, letn, d, val)
+  else 32
+
 -- Bind a let: Float trees park in d16..d23; a u64 used only as float does too.
 partial def loopBindLet(e: u64, r: u64, d: u64) : u64 :=
   let val:=cell(e+2);
   let fk:=if cell(val)=127 then cell(val+8) else 0;
-  let fd:=cell(229);
+  let reuse:=loopTailHome(cell(e+3), d, e, val);
+  let fd:=if reuse < 32 then reuse else cell(229);
   let asF:=loopFloatKind(cell(e+3), e, false, d);
   if fk>=4&&fk<=12&&fk!=8&&fk!=9&&fd < 32&&asF!=0 then (
     let start:=pc();
     let g:=loopFloatD(val, fd, r);
     if g!=32 then (
       let bind:=put(e+13, 64+fd);
-      let bump:=put(229, fd+1);
+      let bump:=if reuse < 32 then 0 else put(229, fd+1);
       r)
     else (let undo:=put(250, start); 32))
   else if cell(val)=1&&fd < 32&&asF=2 then loopBindF64Lit(e, r, fd)
@@ -902,6 +974,16 @@ partial def loopBody(e: u64, d: u64, r: u64) : bool :=
     let parked:=loopBindLet(e, r, d);
     if parked!=32 then loopBody(cell(e+3), d, parked) else
     let next:=cell(e+3);
+    let ov:=loopOvAdds(cell(e+2), e, next, r);
+    if ov!=32 then (
+      let skip:=emit(0);
+      let ans:=loopExpr(cell(next+3), loopNext(r));
+      if ans=32||pc()-skip>=262144 then false else
+      let move:=movReg(0, ans);
+      let ret:=loopRet();
+      let patched:=patch(skip, 1409286144+(pc()-skip)*32+armInverse(ov));
+      loopBody(cell(next+4), d, loopNext(r)))
+    else
     let old:=cell(215);
     let hint:=put(215, if loopUsesRef(next, e) then 0 else 1);
     let v:=loopExpr(cell(e+2), r);
@@ -966,6 +1048,26 @@ partial def loopArmPop() : u64 :=
   let p2:=put(222, cell(225));
   0
 
+-- Unsigned wrapping add `n = a+b` followed by `if n < a` (or n < b):
+-- ADDS into r and return HS. 32 if the pattern does not match.
+partial def loopOvAdds(val: u64, letn: u64, next: u64, r: u64) : u64 :=
+  if loopFull(r)||(cell(val)!=10&&cell(val)!=142)||cell(next)!=8 then 32 else
+  let cond:=cell(next+2);
+  if cell(cond)!=17 then 32 else
+  let lhs:=cell(cond+2);
+  let rhs:=cell(cond+3);
+  if cell(lhs)!=5||cell(lhs+7)!=letn||cell(rhs)!=5 then 32 else
+  let addL:=cell(val+2);
+  let addR:=if cell(val)=142 then cell(addL+5) else cell(val+3);
+  if cell(addL)!=5||cell(addR)!=5 then 32 else
+  let rl:=loopRef(addL);
+  let rr:=loopRef(addR);
+  let rv:=loopRef(rhs);
+  if rv!=rl&&rv!=rr then 32 else
+  let ad:=emit(2868903936+rr*65536+rl*32+r);
+  let bind:=put(letn+13, r);
+  2
+
 -- Multi-branch frame-free tail-recursive state-machine lowering. Mutually
 -- exclusive arms reuse r; every branch exits via ret or jumps to loopTop.
 partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
@@ -974,6 +1076,14 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
     let parked:=loopBindLet(e, r, d);
     if parked!=32 then loopStateBody(cell(e+3), d, parked, loopTop) else
     let next:=cell(e+3);
+    let ov:=loopOvAdds(cell(e+2), e, next, r);
+    if ov!=32 then (
+      let skip:=emit(0);
+      let thenAt:=pc();
+      if !loopStateBody(cell(next+3), d, loopNext(r), loopTop)||pc()-skip>=262144 then false else
+      let patched:=patch(skip, 1409286144+(pc()-skip)*32+armInverse(ov));
+      loopStateBody(cell(next+4), d, loopNext(r), loopTop))
+    else
     let old:=cell(215);
     let hint:=put(215, if loopUsesRef(next, e) then 0 else 1);
     let v:=loopExpr(cell(e+2), r);
@@ -983,6 +1093,24 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
     loopStateBody(next, d, if v=r&&loopUsesRef(next, e) then loopNext(r) else r, loopTop)) else
   if op=8 then (
     let cond:=cell(e+2);
+    let orA:=if cell(cond)=22 then cell(cond+2) else 0;
+    let orB:=if cell(cond)=22 then cell(cond+3) else 0;
+    let orOk:=cell(cond)=22&&orA!=0&&cell(orA)>=15&&cell(orA)<=20&&cell(orB)>=15&&cell(orB)<=20;
+    if orOk then (
+      let ccA:=loopCompare(orA, r);
+      if ccA=32 then false else
+      let toThen:=emit(0);
+      let ccB:=loopCompare(orB, r);
+      if ccB=32 then false else
+      let skip:=emit(0);
+      let thenAt:=pc();
+      let pThen:=patch(toThen, 1409286144+(thenAt-toThen)*32+ccA);
+      let pushed:=loopArmPush(thenAt, cond, d);
+      if !loopStateBody(cell(e+3), d, r, loopTop)||pc()-skip>=262144 then false else
+      let pop:=if pushed!=0 then loopArmPop() else 0;
+      let patched:=patch(skip, 1409286144+(pc()-skip)*32+armInverse(ccB));
+      loopStateBody(cell(e+4), d, r, loopTop))
+    else
     let flag:=cell(cond)=5;
     let negFlag:=cell(cond)=9&&cell(cell(cond+2))=5;
     let zero:=(cell(cond)=15||cell(cond)=16)&&cell(cell(cond+2))=5&&loopSmall(cell(cond+3))=0;

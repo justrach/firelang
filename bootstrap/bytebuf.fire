@@ -777,11 +777,13 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     let cv:=emit((if fk=1 then 2657222656 else 2657288192)+g*32+fd);
     g) else
   if fk=10||fk=11||fk=12 then (
-    let a:=loopFloatD(args, fd, r);
-    if a=32 then 32 else
-    -- FNEG/FSQRT/FRINTM Dd, Dd (0x1E614000 / 0x1E61C000 / 0x1E654000).
+    let h:=loopFHome(args);
+    let src:=if h < 32 then h else fd;
+    let a:=if h < 32 then r else loopFloatD(args, fd, r);
+    if h>=32&&a=32 then 32 else
+    -- FNEG/FSQRT/FRINTM Dd, Dn (0x1E614000 / 0x1E61C000 / 0x1E654000).
     -- Bits 20-16 are the 1-source opcode and must stay 0 for the Rm field.
-    let op:=emit((if fk=10 then 509689856 else if fk=11 then 509722624 else 509952000)+fd*33);
+    let op:=emit((if fk=10 then 509689856 else if fk=11 then 509722624 else 509952000)+src*32+fd);
     a) else
   let l:=args;
   let rr:=cell(args+5);

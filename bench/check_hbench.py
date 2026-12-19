@@ -42,6 +42,9 @@ LDR_X_UOFF_MASK = 0xFFC00000
 # csel Xd, xzr, Xm, eq  (if x=0 then 0 else x-1)
 CSEL_XZR_EQ = 0x9A8003E0
 CSEL_XZR_EQ_MASK = 0xFFE00FE0
+# cmp Xn, Xm, lsr #3  (i > (len-8)/8 ≡ i >= len>>3)
+CMP_LSR3 = 0xEB400C1F
+CMP_LSR3_MASK = 0xFFE0FC1F
 # fcmp d0, d15  (hoisted f64 compare immediate)
 FCMP_D0_D15 = 0x1E6F2000
 
@@ -145,6 +148,8 @@ def main():
             raise AssertionError('05_quicksort missing unsigned ldr xN, [xN, #imm>=256]')
         if not any((w & CSEL_XZR_EQ_MASK) == CSEL_XZR_EQ for w in qw):
             raise AssertionError('05_quicksort missing csel xN, xzr, xN, eq')
+        if not any((w & CMP_LSR3_MASK) == CMP_LSR3 for w in qw):
+            raise AssertionError('05_quicksort missing cmp xN, xN, lsr #3')
         mandel = fire_exes['04_mandelbrot'].read_bytes()
         mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
         if not any((w & FMOV_D_4_MASK) == FMOV_D_4 for w in mw):
