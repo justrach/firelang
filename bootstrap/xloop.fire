@@ -411,7 +411,7 @@ partial def xlBtLoad(jr: u64,i: u64) : u64 :=
 partial def xlOrBit(jr: u64,i: u64) : u64 :=
   let t0:=xlTemp(i);
   let t1:=xlTemp(if t0=32 then i else xlNext(i,t0));
-  if t0=32||t1=32||t0=jr||t1=jr then 32 else
+  if t0=32||t1=32||t0=jr||t1=jr||t0=t1 then 32 else
   let z:=xlReg(51,t0,t0);
   let c:=xlMove(t1,jr);
   let m:=xlImm(136,t1,7);
@@ -1285,6 +1285,42 @@ partial def xlWrap(n: u64,a: u64,f: u64) : u64 :=
   let x:=cell(a+2);
   let y:=cell(x+5);
   if xlSameR(r,x)||r=x then y else if xlSameR(r,y)||r=y then x else 0
+-- Header `param > param` / `param >= param`. Independent of cell(238): wrap
+-- IVs are often a wrap-let, so bump-walk does not see Bit.add(j, p).
+partial def xlHdrBound(e: u64) : u64 :=
+  if cell(e)=22 then (
+    let a:=xlHdrBound(cell(e+2));
+    if a!=0 then a else xlHdrBound(cell(e+3))) else
+  let op:=cell(e);
+  if op!=19&&op!=20 then 0 else
+  let l:=cell(e+2);
+  let r:=cell(e+3);
+  if cell(l)!=5||cell(cell(l+7))=7||cell(r)!=5||cell(cell(r+7))=7 then 0 else e
+-- cell(261)=body pc, cell(262)=bound gpr, cell(263)=1 iff `>=`, cell(264)=iv gpr.
+-- Inverted wrap: ADD already done; CMP+JBE/JB backward to the body. Unsigned
+-- wrap of j+p with j<=n is impossible when n,p < 2^63 (header `j > n` /
+-- `j >= n` on params). Else fall back to JNC-to-header.
+partial def xlBindBound(e: u64) : u64 :=
+  let c:=xlHdrBound(cell(e+2));
+  if c=0 then (let b:=put(262,32); put(264,32)) else
+  let lr:=loopRef(cell(c+2));
+  let rr:=loopRef(cell(c+3));
+  if lr=32||rr=32||lr>=16||rr>=16||lr=4||rr=4||lr=rr then (
+    let b:=put(262,32); put(264,32)) else
+  let g:=put(263,if cell(c)=20 then 1 else 0);
+  let iv:=put(264,lr);
+  put(262,rr)
+partial def xlOpenB(e: u64,body: u64) : u64 :=
+  let a:=put(261,body);
+  xlBindBound(e)
+partial def xlWrapInv(dst: u64) : bool :=
+  let b:=cell(262);
+  if cell(261)=0||b=32||b=dst||cell(264)!=dst then false else
+  let cmp:=xlReg(59,dst,b);
+  let back:=xPatch(xBranch(if cell(263)=1 then 130 else 134),cell(261));
+  let z:=xlReg(51,0,0);
+  let q:=if cell(246)=1 then xlPushN(249,xBranch(233)) else xByte(195);
+  true
 partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   let b:=xlDropDead(e);
   if cell(e)=7 then (
@@ -1306,8 +1342,10 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
       let f:=cell(cell(e+3)+4);
       let c:=put(e+13,dst);
       let g:=xlBind(e,dst,f);
-      -- JC wrap; header Jcc to body.
+      -- CMP+JBE to body when bound gpr is live; else JC + header Jcc to body;
+      -- else JNC to header. Wrap (CF) falls into xor/ret.
       if dst=jr&&cell(f)=6&&cell(f+7)=d then (
+        if xlWrapInv(dst) then true else
         let hdr:=xlAfterLets(cell(d+6));
         if cell(261)!=0&&cell(hdr)=8 then (
           let jc:=xBranch(130);
@@ -1531,7 +1569,7 @@ partial def xlRotated(d: u64,e: u64,i: u64) : bool :=
   let k:=put(237,0);
   let f:=xBranch(233);
   let g:=xPc();
-  let bp:=put(261,g);
+  let mb:=xlOpenB(e,g);
   if !xlBody(cell(e+4),d,i) then false else
   let l:=xlHereN(237);
   let h:=xHere(f);
@@ -1775,9 +1813,11 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let p:=put(237,0);
   let a0:=put(233,0);
   let b0:=put(238,0);
+  let bb:=put(261,0);
+  let br:=put(262,32);
+  let bi:=put(264,32);
   let j:=put(244,0);
   let k:=put(249,0);
-  let bp0:=put(261,0);
   let c0:=put(248,0);
   let l:=put(246,if i=0 then 1 else 0);
   let m:=if i=0 then xlPreserve(0,false) else 0;
@@ -1841,7 +1881,7 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   if xlBitWord(e,d) then xlEpilogue(e,tiL) else
   let G:=xBranch(233);
   let H:=xPc();
-  let bp:=put(261,H);
+  let mb:=xlOpenB(e,H);
   if !xlBody(cell(e+4),d,tiL) then false else
   let l0:=xlHereN(237);
   let I:=xHere(G);
