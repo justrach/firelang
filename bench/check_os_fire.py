@@ -1139,6 +1139,37 @@ partial def swarFindDelim(buf: Bytes, i: u64, n: u64, sp0: u64, sp1: u64) : u64
   if hit != 0 then i + bitShr(ctz(hit), 3)
   else swarFindDelim(buf, i + 8, n, sp0, sp1)
 
+partial def nestEsc(i: u64, n: u64, lim: u64, acc: u64) : u64 :=
+  if i >= n then acc
+  else if acc >= lim then acc
+  else nestEsc(bitAdd(i, 1), n, lim, bitAdd(acc, i))
+
+partial def orEsc(i: u64, n: u64, lim: u64, acc: u64) : u64 :=
+  if i >= n || acc >= lim then acc
+  else orEsc(bitAdd(i, 1), n, lim, bitAdd(acc, i))
+
+partial def shlWalk(x: u64, s: u64, n: u64, i: u64) : u64 :=
+  if i >= n || s >= 64 then x
+  else shlWalk(bitShl(x, s), s, n, bitAdd(i, 1))
+
+partial def spin(z: u64, it: u64, max: u64) : u64 :=
+  if it >= max then it
+  else
+    let z2 := Float.mul(z, z);
+    if Float.cmp(z2, 4616189618054758400) = 2 then it
+    else spin(Float.add(z2, z), bitAdd(it, 1), max)
+
+partial def mulWalk(acc: u64, x: u64, n: u64, i: u64) : u64 :=
+  if i >= n then acc
+  else mulWalk(bitAdd(acc, bitMul(i, x)), x, n, bitAdd(i, 1))
+
+partial def addWords(b: ByteBuf, i: u64, n: u64) : ByteBuf :=
+  if i >= n then b
+  else if i > 2199023255551 || bitAdd(bitMul(i, 8), 8) > byteBufLen(b) then b
+  else
+    let old := byteBufGet64(b, i);
+    addWords(byteBufSet64(b, i, bitAdd(old, 1)), bitAdd(i, 1), n)
+
 def checkBits() : bool :=
   bitAnd(240, 60) = 48 &&
   bitOr(240, 60) = 252 &&
@@ -1175,7 +1206,24 @@ partial def main() : u64 :=
   let p2 := swarFindDelim(s, 0, byteLen(s), spS, spC);
   let p3 := swarFindDelim(s, 17, byteLen(s), spS, spC);
   let p4 := swarFindDelim(s, 0, 10, spC, spS);
-  if p0 = 16 && p1 = 32 && p2 = 16 && p3 = 20 && p4 = 10 then 0 else 20
+  if p0 != 16 || p1 != 32 || p2 != 16 || p3 != 20 || p4 != 10 then 20 else
+  if nestEsc(0, 10, 100, 0) != 45 then 30 else
+  if nestEsc(0, 10, 10, 0) != 10 then 31 else
+  if orEsc(0, 10, 100, 0) != 45 then 32 else
+  if orEsc(0, 10, 10, 0) != 10 then 33 else
+  if shlWalk(1, 1, 5, 0) != 32 then 34 else
+  if spin(0, 0, 5) != 5 then 35 else
+  if mulWalk(0, 3, 5, 0) != 30 then 39 else
+  if mulWalk(0, 7, 4, 0) != 42 then 40 else
+  let raw := byteBuf(24);
+  if byteBufLen(raw) < 24 then (let d0 := byteBufDrop(raw); 36) else
+  let b1 := byteBufSet64(byteBufSet64(raw, 0, 10), 1, 20);
+  let b2 := addWords(b1, 0, 2);
+  if byteBufLen(b2) < 16 then (let d1 := byteBufDrop(b2); 37) else
+  let w0 := byteBufGet64(b2, 0);
+  let w1 := byteBufGet64(b2, 1);
+  let d := byteBufDrop(b2);
+  if w0 = 11 && w1 = 21 then 0 else 38
 '''
 
 

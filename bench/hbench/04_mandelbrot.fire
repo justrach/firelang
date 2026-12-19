@@ -30,9 +30,9 @@ partial def iterate(zr: u64, zi: u64, cr: u64, ci: u64, it: u64, max: u64) : u64
   else
     let zr2 := Float.mul(zr, zr);
     let zi2 := Float.mul(zi, zi);
-    if Float.cmp(Float.add(zr2, zi2), f4()) = 2 then it
+    if Float.cmp(Float.add(zr2, zi2), 4616189618054758400) = 2 then it
     else
-      let ziN := Float.add(Float.mul(Float.mul(f2(), zr), zi), ci);
+      let ziN := Float.add(Float.mul(Float.mul(4611686018427387904, zr), zi), ci);
       let zrN := Float.add(Float.sub(zr2, zi2), cr);
       iterate(zrN, ziN, cr, ci, bitAdd(it, 1), max)
 
