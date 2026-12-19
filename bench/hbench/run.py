@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Cold-process hbench 5-suite: Fire vs C gcc -O3 with exact RESULT= parity.
+"""Cold-process hbench 5-suite: Fire vs C -O3 with exact RESULT= parity.
 
 Protocol matches the H-language chart: 1 warmup process + 2 timed processes,
 wall time, median of the timed passes. Lower is faster.
+
+Every process has a per-run timeout so a bad Fire binary cannot hang the host.
 """
 from __future__ import annotations
 
@@ -20,15 +22,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BUILD = ROOT / ".fire-build" / "hbench"
-FIREC = ROOT / "firec"
-CC = os.environ.get("CC", "cc")
 
 BENCHES = (
-    ("01_sieve", ["-O3"]),
-    ("02_nbody", ["-O3", "-lm"]),
-    ("03_matmul", ["-O3"]),
-    ("04_mandelbrot", ["-O3"]),
-    ("05_quicksort", ["-O3"]),
+    ("01_sieve", "odd-only bit sieve, 100M"),
+    ("02_nbody", "5-body f64, 20M steps"),
+    ("03_matmul", "512x512 f64, i-k-j"),
+    ("04_mandelbrot", "2048x2048, 256 iter"),
+    ("05_quicksort", "Hoare u64, 2M elems"),
 )
 
 # Fire 0.0.3.6 numbers from the H chart (Linux x86_64, Ryzen 9 7950X).
@@ -47,56 +47,109 @@ BASELINE_C_MS = {
     "05_quicksort": 88.09,
 }
 
+# Generous per-process cap. A hung Hoare split must not pin the VM.
+DEFAULT_TIMEOUT_S = {
+    "01_sieve": 60,
+    "02_nbody": 180,
+    "03_matmul": 120,
+    "04_mandelbrot": 180,
+    "05_quicksort": 90,
+}
 
-def run(cmd, **kw):
-    return subprocess.run(cmd, check=True, **kw)
+
+def fire_cmd() -> list[str]:
+    if os.name == "nt":
+        return [str(ROOT / "firec.cmd")]
+    cli = ROOT / "firec"
+    if cli.is_file():
+        return [str(cli)]
+    return [str(ROOT / "fire")]
 
 
-def compile_c(name: str, extra: list[str]) -> Path:
+def which_zig() -> str | None:
+    zig = shutil.which("zig")
+    if zig:
+        return zig
+    for cand in (
+        Path(r"C:\Users\Docker\tools\zig-x86_64-windows-0.17.1\zig.exe"),
+        Path(r"C:\Users\Docker\tools\fire-tools\ziglang\zig.exe"),
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def exe_name(stem: str) -> str:
+    return stem + (".exe" if os.name == "nt" else "")
+
+
+def compile_c(name: str, out: Path) -> None:
     src = HERE / f"{name}.c"
-    out = BUILD / f"{name}_c"
-    run([CC, "-std=c11", *extra, str(src), "-o", str(out)])
-    return out
+    zig = which_zig()
+    if zig:
+        cmd = [zig, "cc", "-O3", "-ffp-contract=off", str(src), "-o", str(out)]
+        if name.startswith("02_"):
+            cmd.insert(-2, "-lm")
+    else:
+        cc = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+        if not cc:
+            raise SystemExit("no C compiler (zig cc / clang / gcc)")
+        cmd = [cc, "-std=c11", "-O3", str(src), "-o", str(out)]
+        if name.startswith("02_"):
+            cmd.append("-lm")
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"C build failed {src.name}:\n{r.stderr}\n{r.stdout}")
 
 
-def compile_fire(name: str) -> Path:
+def compile_fire(name: str, out: Path) -> None:
     src = HERE / f"{name}.fire"
-    out = BUILD / f"{name}_fire"
-    run([str(FIREC), "build", "--release", str(src), "-o", str(out)], cwd=ROOT)
-    return out
+    cmd = fire_cmd() + ["build", "--release", str(src), "-o", str(out)]
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"Fire build failed {src.name}:\n{r.stderr}\n{r.stdout}")
 
 
-def one_shot(exe: Path) -> tuple[float, str]:
+def one_shot(exe: Path, timeout_s: float) -> tuple[float, str]:
     t0 = time.perf_counter()
-    proc = subprocess.run(
-        [str(exe)],
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    try:
+        proc = subprocess.run(
+            [str(exe)],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(
+            f"{exe.name}: timed out after {timeout_s:.0f}s (hung or too slow)"
+        ) from exc
     ms = (time.perf_counter() - t0) * 1000.0
+    if proc.returncode != 0:
+        raise SystemExit(
+            f"{exe.name} exited {proc.returncode}:\n{proc.stderr}\n{proc.stdout}"
+        )
     line = ""
     for raw in proc.stdout.splitlines():
         if raw.startswith("RESULT="):
             line = raw.strip()
+            break
     if not line:
-        raise SystemExit(f"{exe.name}: missing RESULT= in stdout:\n{proc.stdout}\n{proc.stderr}")
+        raise SystemExit(f"{exe.name}: missing RESULT= in stdout:\n{proc.stdout!r}")
     return ms, line
 
 
-def measure(exe: Path, warmups: int, timed: int) -> tuple[float, str, list[float]]:
+def measure(exe: Path, timeout_s: float, warmups: int, timed: int) -> tuple[float, str, list[float]]:
     result = None
-    samples = []
+    samples: list[float] = []
     for i in range(warmups + timed):
-        ms, line = one_shot(exe)
+        ms, line = one_shot(exe, timeout_s)
         if result is None:
             result = line
         elif line != result:
             raise SystemExit(f"{exe.name}: RESULT changed {result!r} -> {line!r}")
         if i >= warmups:
             samples.append(ms)
-    return statistics.median(samples), result, samples
+    return statistics.median(samples), result, samples  # type: ignore[arg-type]
 
 
 def cpu_label() -> str:
@@ -114,6 +167,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--timed", type=int, default=2)
+    parser.add_argument("--timeout", type=float, default=0, help="override per-run timeout seconds")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--only", action="append")
     parser.add_argument("--skip-fire", action="store_true")
@@ -132,24 +186,27 @@ def main() -> int:
     else:
         benches = list(BENCHES)
 
-    rows = []
     print(f"host: {platform.system()} {platform.machine()}  cpu: {cpu_label()}")
-    print(f"cc: {CC}  protocol: {args.warmups} warmup + {args.timed} timed cold processes")
+    print(f"protocol: {args.warmups} warmup + {args.timed} timed cold processes (timeout per run)")
     print()
     hdr = f"{'bench':<16} {'C ms':>10} {'Fire ms':>10} {'vs C':>8} {'vs 0.0.3.6':>10}  RESULT"
     print(hdr)
     print("-" * len(hdr))
 
-    for name, extra in benches:
-        c_exe = compile_c(name, extra)
-        c_ms, c_res, c_samples = measure(c_exe, args.warmups, args.timed)
+    rows = []
+    for name, _desc in benches:
+        timeout_s = args.timeout if args.timeout > 0 else DEFAULT_TIMEOUT_S[name]
+        c_exe = BUILD / exe_name(f"{name}_c")
+        compile_c(name, c_exe)
+        c_ms, c_res, c_samples = measure(c_exe, timeout_s, args.warmups, args.timed)
         if args.skip_fire:
             fire_ms, fire_res, fire_samples = float("nan"), c_res, []
             ratio = float("nan")
             vs_old = float("nan")
         else:
-            fire_exe = compile_fire(name)
-            fire_ms, fire_res, fire_samples = measure(fire_exe, args.warmups, args.timed)
+            f_exe = BUILD / exe_name(f"{name}_fire")
+            compile_fire(name, f_exe)
+            fire_ms, fire_res, fire_samples = measure(f_exe, timeout_s, args.warmups, args.timed)
             if fire_res != c_res:
                 raise SystemExit(
                     f"{name}: RESULT mismatch\n  C:    {c_res}\n  Fire: {fire_res}"
@@ -179,12 +236,12 @@ def main() -> int:
             "warmups": args.warmups,
             "timed": args.timed,
             "kind": "cold-process wall time",
+            "timeout_s": args.timeout or DEFAULT_TIMEOUT_S,
         },
         "host": {
             "system": platform.system(),
             "machine": platform.machine(),
             "cpu": cpu_label(),
-            "cc": CC,
         },
         "benchmarks": rows,
     }

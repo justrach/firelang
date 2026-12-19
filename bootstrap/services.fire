@@ -276,7 +276,9 @@ partial def serviceSymbol(op: u64) : u64 :=
     if (op = 267 || (op >= 272 && op <= 302)) && !targetMac() then
       fail(0, "Metal services require macOS") else
     serviceSymbolSys(op)) else
-  if osAnyOp(op) then (if targetWindows() then fail(0, "Cli, Io, and Dir services require POSIX") else osSymbol(op)) else
+  if osAnyOp(op) then (
+    if targetWindows() && op != 100 && op != 101 && op != 102 && op != 103 && op != 109 then
+      fail(0, "Cli, Io, and Dir services require POSIX") else osSymbol(op)) else
   if filesOp(op) then (
     if !targetFiles() then fail(0, "Files operations require macOS arm64 or Linux (x64/arm64)") else
     if op = 70 then "fire_tools_lines" else if op = 73 then "fire_tools_size" else
