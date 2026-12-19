@@ -86,6 +86,10 @@ partial def xBtMem(set: bool, base: u64, idx: u64) : u64 :=
   if base % 8 = 4 then (let rm := xByte(idx % 8 * 8 + 4); xByte(36)) else
   if base % 8 = 5 then (let rm := xByte(64 + idx % 8 * 8 + 5); xByte(0)) else
   xByte(idx % 8 * 8 + base % 8)
+partial def xCnt(dst: u64, src: u64, op: u64) : u64 :=
+  let a:=xByte(243);
+  let b:=xByte(72+dst/8*4+src/8);
+  xThree(15,op,192+dst%8*8+src%8)
 
 -- BT/BTS dst, idx (register form; bit number is idx mod operand width).
 partial def xBtReg(set: bool, dst: u64, idx: u64) : u64 :=
