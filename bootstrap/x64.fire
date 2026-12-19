@@ -96,6 +96,33 @@ partial def xBtMem(set: bool, base: u64, idx: u64) : u64 :=
   if base % 8 = 5 then (let rm := xByte(64 + idx % 8 * 8 + 5); xByte(0)) else
   xByte(idx % 8 * 8 + base % 8)
 
+-- Scale-1 [base+idx+disp8]. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD.
+partial def xSib1(kind: u64, store: bool, reg: u64, base: u64, idx: u64, disp: u64) : u64 :=
+  let sse := kind >= 2;
+  let pfx := if sse then xByte(if kind = 2 then 242 else 102) else 0;
+  let rb := reg / 8 * 4 + idx / 8 * 2 + base / 8;
+  let rex := if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
+  let op := if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
+  let d := disp != 0 || base % 8 = 5;
+  let rm := xByte((if d then 64 else 0) + reg % 8 * 8 + 4);
+  let sib := xByte(idx % 8 * 8 + base % 8);
+  if d then xByte(disp) else 0
+
+-- [base+off] with disp8 or disp32. kind as xSib1.
+partial def xOff(kind: u64, store: bool, reg: u64, base: u64, off: u64) : u64 :=
+  let sse := kind >= 2;
+  let pfx := if sse then xByte(if kind = 2 then 242 else 102) else 0;
+  let rb := reg / 8 * 4 + base / 8;
+  let rex := if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
+  let op := if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
+  let sib := base % 8 = 4;
+  let none := off = 0 && base % 8 != 5 && !sib;
+  let big := off >= 128;
+  let rm := xByte((if none then 0 else if big then 128 else 64) + reg % 8 * 8 +
+    (if sib then 4 else base % 8));
+  let s := if sib then xByte(36) else 0;
+  if none then 0 else if big then xDword(off) else xByte(off)
+
 partial def xBranch(op: u64) : u64 :=
   let a := if op < 160 then xByte(15) else 0;
   let b := xByte(op);

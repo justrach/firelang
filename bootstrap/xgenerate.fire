@@ -30,8 +30,10 @@ partial def xMove(dst: u64, srcSlot: u64) : u64 :=
   xStore(0, dst)
 
 -- All self-tail arguments, including stack arguments, are simultaneous.
+-- A forwarded parameter keeps its slot and is not copied through a temp.
 partial def xSwap(p: u64, e: u64, commit: bool) : u64 :=
   if p = 0 then 0 else
+  if cell(e) = 5 && cell(e + 7) = p then xSwap(cell(p + 2), cell(e + 5), commit) else
   let a := if commit then xMove(cell(p + 3), cell(p + 4)) else xMove(cell(p + 4), cgSlotOf(e));
   xSwap(cell(p + 2), cell(e + 5), commit)
 
@@ -52,7 +54,7 @@ partial def xInvoke(e: u64, tail: bool, dst: u64) : u64 :=
     let f := cgHeapDropParams(d);
     let g := xSwap(d, a, false);
     let h := xSwap(d, a, true);
-    xPatch(xBranch(233), cell(203))) else
+    if xlThTry(a, d) then 0 else xPatch(xBranch(233), cell(203))) else
   if b = 0 && !systemMode() && serviceCall(e) != 0 then (
     let i := xPassArgs(a, 0);
     let j := xServiceExtra(serviceCall(e));
@@ -103,11 +105,30 @@ partial def xNatOp(op: u64, a: u64, b: u64, dst: u64) : u64 :=
   let o := xExternal("__gmpz_set_ui");
   xHere(l)
 
+-- Word compares keep flags; Jcc the else arm instead of SETcc + test.
 partial def xIf(e: u64, tail: bool, dst: u64) : u64 :=
-  let a := xExpr(cell(e + 2), false);
-  let b := xLoad(0, a);
-  let c := xThree(72, 133, 192);
-  let no := xBranch(132);
+  let cond := cell(e + 2);
+  let ep := xlEqP(cond);
+  let op := cell(cond);
+  let no := if op >= 15 && op <= 20 then (
+    let la := xExpr(cell(cond + 2), false);
+    let rhs := cell(cond + 3);
+    let cmp := if cell(rhs) = 1 && loopSmall(rhs) < 2147483648 then (
+      let lb := xLoad(0, la);
+      let v := loopSmall(rhs);
+      if v < 128 then (let i8 := xThree(72, 131, 248); xByte(v)) else
+      (let i32 := xTwo(72, 61); xDword(v))) else (
+      let ra := xExpr(rhs, false);
+      let lb := xLoad(0, la);
+      let rb := xLoad(1, ra);
+      xThree(72, 59, 193));
+    let cc := xCondition(op, false);
+    xBranch(128 + (if cc % 2 = 0 then cc + 1 else cc - 1))) else (
+    let a := xExpr(cond, false);
+    let b := xLoad(0, a);
+    let c := xThree(72, 133, 192);
+    xBranch(132));
+  let th := if ep = 0 then 0 else xlThBind(ep, xlEqV(cond), xPc());
   let yes := xMove(dst, xExpr(cell(e + 3), tail));
   let end := xBranch(233);
   let d := xHere(no);
@@ -182,28 +203,31 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
       xStore(0, dst)
     ) else if op = 44 || op = 82 || op = 132 || op = 134 then (
       let a := cell(e + 2);
+      let idx := cell(a + 5);
+      let sc := if op = 132 then xlTimes8(idx) else 0;
       let s := xExpr(a, false);
-      let iv := xExpr(cell(a + 5), false);
+      let iv := xExpr(if sc != 0 then sc else idx, false);
       let ls := xLoad(0, s);
       let li := xLoad(1, iv);
       let ptr := xThree(72, 139, 0);
       let ld := if op = 44 then xThree(139, 4, 136)
-                else if op = 132 then (let pfx := xThree(72, 139, 4); xByte(8))
+                else if op = 132 then (let pfx := xThree(72, 139, 4); xByte(if sc != 0 then 200 else 8))
                 else if op = 134 then xThree(139, 4, 8)
                 else (let pfx := xTwo(15, 182); xTwo(4, 8));
       xStore(0, dst)
     ) else if op = 45 || op = 83 || op = 133 || op = 135 then (
       let a := cell(e + 2);
       let idx := cell(a + 5);
+      let sc := if op = 133 then xlTimes8(idx) else 0;
       let s := xExpr(a, false);
-      let iv := xExpr(idx, false);
+      let iv := xExpr(if sc != 0 then sc else idx, false);
       let vv := xExpr(cell(idx + 5), false);
       let ls := xLoad(0, s);
       let li := xLoad(1, iv);
       let lv := xLoad(2, vv);
       let ptr := xThree(72, 139, 0);
       let st := if op = 45 then xThree(137, 20, 136)
-                else if op = 133 then (let pfx := xThree(72, 137, 20); xByte(8))
+                else if op = 133 then (let pfx := xThree(72, 137, 20); xByte(if sc != 0 then 200 else 8))
                 else if op = 135 then xThree(137, 20, 8)
                 else xThree(136, 20, 8);
       let mv := if op = 45 || op = 135 then xTwo(137, 208)
