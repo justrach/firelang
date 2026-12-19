@@ -152,6 +152,11 @@ partial def xlVex(op:u64,d:u64,a:u64,b:u64,lp:u64):u64:=
   let p:=xThree(196,64+(1-d/8)*128+(1-b/8)*32+1,(15-a)*8+lp);
   let o:=xByte(op);
   xByte(192+d%8*8+b%8)
+-- VEX.256/LIG.66.0F38.W1 vfmadd231pd/sd (l=1 ymm, l=0 sd). neg: vfnmadd231.
+partial def xlFma(d:u64,a:u64,b:u64,l:u64,neg:bool):u64:=
+  let p:=xThree(196,66+(1-d/8)*128+(1-b/8)*32,(15-a)*8+129+l*4);
+  let o:=xByte((if l=0 then 185 else 184)+(if neg then 4 else 0));
+  xByte(192+d%8*8+b%8)
 -- Packed f64: prefix 66. op 88 addpd, 89 mulpd, 20 unpcklpd.
 partial def xlPd(op:u64,d:u64,s:u64):u64:=
   let p:=xByte(102);
@@ -764,6 +769,12 @@ partial def xlEI(e:u64,i:u64,dest:u64,scratch:u64):u64:=
       if ha!=32&&(hb!=32||xlSR(b,r2)||b=r2) then (let d:=xlVex(f,dest,ha,if hb!=32 then hb else ha,3); 0) else
       let ra:=xlEI(b,i,dest,0);
       if ra=32 then 32 else
+      let fm:=if xWindows()&&(fk=4||fk=5)&&cell(r2)=127&&cell(r2+8)=6 then (
+        let m1:=cell(r2+2);let m2:=cell(m1+5);
+        let xa:=if cell(m1)=5&&xlXm(loopRef(m1)) then loopRef(m1)-16 else 32;
+        let xb:=if cell(m2)=5&&xlXm(loopRef(m2)) then loopRef(m2)-16 else 32;
+        if xa!=32&&xb!=32 then (let z:=xlFma(dest,xa,xb,0,fk=5);0) else 1) else 1;
+      if fm=0 then 0 else
       if xlSR(b,r2)||b=r2 then (let d:=xlSd(f,dest,dest); 0) else
       let mem:=xlXmmMem(r2,i,dest,f);
       if mem!=32 then 0 else
@@ -1746,9 +1757,8 @@ partial def xlAM(pk:bool,st:bool,xm:u64,base:u64,idx:u64,d:u64,byte:bool):u64:=
   xSib(if pk then (if xWindows() then 5 else 3) else 2,st,xm,base,idx,d,if byte then 0 else 1)
 partial def xlAP(irB:u64,irC:u64,d:u64,bB:u64,bC:u64,byte:bool):u64:=
   let a:=xlAM(true,false,1,bB,irB,d,byte);
-  let b:=if xWindows() then xlVex(89,1,1,0,5) else xlPd(89,1,0);
   let c:=xlAM(true,false,2,bC,irC,d,byte);
-  let e:=if xWindows() then xlVex(88,2,2,1,5) else xlPd(88,2,1);
+  let e:=if xWindows() then xlFma(2,1,0,1,false) else (let b:=xlPd(89,1,0);xlPd(88,2,1));
   xlAM(true,true,2,bC,irC,d,byte)
 partial def xlAxpyInc(ivr:u64,di:u64,si:u64,n:u64,byte:bool):u64:=
   let w:=if byte then n*8 else n;
