@@ -43,6 +43,20 @@ Mandelbrot is slower than the 7950X chart in wall ms because this VM’s C basel
 
 Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `bitAdd`/`bitMul` in the x64 scalar path (the old encoding was `imul rax, rax`), ByteBuf `get`/`set`/`get64`/`set64`/`len` in register loops, nested-`if` register loops, XMM-resident `f64` lets, `r12` ByteBuf data-pointer hoist, and inlined SSE2 `Float` add/sub/mul/div/neg/sqrt plus saturating `toI64` / `fromU64` / `cmp` / `floor`.
 
+## Linux results (Round 4)
+
+Same Xeon VM and protocol as Round 3 (PR #34). C is `cc -O3`. Exact `RESULT=` parity held on all five.
+
+| Bench | C ms | Fire R4 ms | R3 vs C | R4 vs C |
+| --- | ---: | ---: | ---: | ---: |
+| `01_sieve` | 159.60 | 469.06 | 3.07× | 2.94× |
+| `02_nbody` | 1076.89 | 2243.56 | 2.08× | 2.08× |
+| `03_matmul` | 44.49 | 62.82 | 1.95× | 1.41× |
+| `04_mandelbrot` | 1290.30 | 1613.35 | 1.31× | 1.25× |
+| `05_quicksort` | 164.10 | 605.06 | 3.78× | 3.69× |
+
+Round 4 compiler (general x64 register loops only): 4-wide `f64x2` axpy, `ucomisd`+`jbe` for `Float.cmp = 2` with hoisted float literals, param-stride induction (`j+p`), skip iv-independent leading bound-exits so Hoare `scanI` probes `i >= n`, `AND`/`OR`/`XOR` imm, `BTS` for `1<<x`, and `shl`/`lea` for `*2/3/4/5/8/9`. Stage 2 = stage 3, compiler 499,610 B / 512 KiB.
+
 ## Windows results (this tree)
 
 Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
