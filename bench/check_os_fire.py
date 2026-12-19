@@ -1122,6 +1122,7 @@ def vShr(x: u64, s: u64) : u64
 := bitShr(x, s)
 
 def mul8(x: u64) : u64 := bitMul(x, 8)
+def mul7(x: u64) : u64 := bitMul(x, 7)
 def addRegs(x: u64, y: u64) : u64 := bitAdd(x, y)
 def mulRegs(x: u64, y: u64) : u64 := bitMul(x, y)
 
@@ -1194,6 +1195,16 @@ partial def axpy2(m: ByteBuf, s: u64, j: u64, n: u64) : ByteBuf :=
       let bv := byteBufGet64(m, bj);
       axpy2(byteBufSet64(m, cj, Float.add(old, Float.mul(s, bv))), s, bitAdd(j, 1), n)
 
+partial def strideMark(b: ByteBuf, j: u64, p: u64, maxk: u64) : ByteBuf :=
+  if j > maxk then b
+  else
+    let i := bitAdd(16, bitShr(j, 3));
+    if i >= byteBufLen(b) then b
+    else
+      let old := byteBufGet(b, i);
+      let bit := bitShl(1, bitAnd(j, 7));
+      strideMark(byteBufSet(b, i, bitOr(old, bit)), bitAdd(j, p), p, maxk)
+
 def checkBits() : bool :=
   bitAnd(240, 60) = 48 &&
   bitOr(240, 60) = 252 &&
@@ -1211,6 +1222,9 @@ def checkBits() : bool :=
   vShr(96, 5) = 3 &&
   vShr(9223372036854775808, 63) = 1 &&
   mul8(2000258) = 16002064 &&
+  mul7(5) = 35 &&
+  mul7(9) = 63 &&
+  bitMul(9, 3) = 27 &&
   addRegs(3, 5) = 8 &&
   mulRegs(2, 3) = 6 &&
   mulRegs(2000258, 7) = 14001806 &&
@@ -1267,7 +1281,28 @@ partial def main() : u64 :=
   let r0 := byteBufGet64(a1, 0);
   let r1 := byteBufGet64(a1, 1);
   let d4 := byteBufDrop(a1);
-  if r0 = Float.fromU64(7) && r1 = Float.fromU64(10) then 0 else 44
+  if r0 != Float.fromU64(7) || r1 != Float.fromU64(10) then 44 else
+  let raw5 := byteBuf(24);
+  if byteBufLen(raw5) < 24 then (let d5 := byteBufDrop(raw5); 45) else
+  let sm0 := byteBufSet(byteBufSet(raw5, 16, 0), 17, 0);
+  let sm := strideMark(sm0, 0, 3, 10);
+  if byteBufLen(sm) < 18 then (let d5b := byteBufDrop(sm); 45) else
+  let b16 := byteBufGet(sm, 16);
+  let b17 := byteBufGet(sm, 17);
+  let d5 := byteBufDrop(sm);
+  if b16 != 73 || b17 != 2 then 46 else
+  let raw6 := byteBuf(64);
+  if byteBufLen(raw6) < 64 then (let d6 := byteBufDrop(raw6); 47) else
+  let c0 := byteBufSet64(byteBufSet64(byteBufSet64(byteBufSet64(raw6, 0, Float.fromU64(1)), 1, Float.fromU64(2)), 2, Float.fromU64(3)), 3, Float.fromU64(4));
+  let c1 := byteBufSet64(byteBufSet64(byteBufSet64(byteBufSet64(c0, 4, Float.fromU64(10)), 5, Float.fromU64(20)), 6, Float.fromU64(30)), 7, Float.fromU64(40));
+  let c2 := axpy2(c1, Float.fromU64(2), 0, 4);
+  if byteBufLen(c2) < 32 then (let d6b := byteBufDrop(c2); 47) else
+  let t0 := byteBufGet64(c2, 0);
+  let t1 := byteBufGet64(c2, 1);
+  let t2 := byteBufGet64(c2, 2);
+  let t3 := byteBufGet64(c2, 3);
+  let d6 := byteBufDrop(c2);
+  if t0 = Float.fromU64(21) && t1 = Float.fromU64(42) && t2 = Float.fromU64(63) && t3 = Float.fromU64(84) then 0 else 48
 '''
 
 
@@ -1323,6 +1358,7 @@ def test_wave3c(work):
         asm = subprocess.check_output(['objdump', '-d', str(exe)], text=True)
         assert 'mulpd' in asm, 'expected packed f64 mulpd in stride-1 axpy2'
         assert 'movupd' in asm, 'expected movupd for f64x2 axpy2'
+        assert 'bts' in asm, 'expected BTS for bitShl(1, x) in strideMark'
 
 
 WAVE3D_PROGRAM = r'''partial def hoistFoldLoop(b: Bytes, st: MutBytes, i: u64, n: u64, slot: u64, acc: u64, tag: u64, flag: bool) : u64
