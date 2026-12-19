@@ -42,12 +42,13 @@ partial def loopPHome(i: u64):u64 :=
  let h:=cell(230+i);
  if h=0||h>=32 then 32 else h
 partial def loopFHome(e: u64):u64 :=
- if cell(e)!=5 then 32 else
- let a:=cell(e+7);
- if cell(a)=7 then (
-  let h:=cell(a+13);
-  if h>=64&&h < 96 then h-64 else 32)
- else loopPHome(cell(a+3))
+ if cell(e)=5 then (
+  let a:=cell(e+7);
+  if cell(a)=7 then (
+   let h:=cell(a+13);
+   if h>=64&&h < 96 then h-64 else 32)
+  else loopPHome(cell(a+3)))
+ else loopFLdHome(e)
 partial def loopSmall(e: u64):u64 :=
  if cell(e)=1&&cell(e+6)!=3 then wordValue(cell(e+1)) else 4096
 -- Emit FMOV Dd,#imm for a Float.cmp constant once, before the loop body.
@@ -504,6 +505,22 @@ partial def loopInvBp(p: u64,gr: u64):u64 :=
  if r+1=gr||cell(184)=0||cell(184)>=28||cell(219)=0 then 0 else
  if cell(226)=r+1&&cell(189)=17 then cell(184) else
  if cell(190)=r+1&&cell(217)=18&&cell(219)=1 then cell(184)+1 else 0
+-- A byteGet64 from the hoisted parked body uses that d-home (no FMOV).
+partial def loopFLdHome(e: u64):u64 :=
+ let a:=cell(e+2);
+ let k:=if cell(e)!=132||cell(a)!=5||cell(239)=0 then 4096 else loopIdxK(cell(a+5),8);
+ let h:=if k>48||k%8!=0 then 0 else cell(240+k/8);
+ if h=0 then 32 else
+ let off:=cell(a+5);
+ let idx:=if k!=0&&cell(off)!=1 then cell(off+2) else off;
+ let idx2:=if cell(idx)=10||cell(idx)=142 then cell(idx+2) else idx;
+ if cell(idx2)!=12&&cell(idx2)!=144 then 32 else
+ let l:=cell(idx2+2);
+ let rr:=if cell(idx2)=144 then cell(l+5) else cell(idx2+3);
+ let pv:=if cell(l)=5 then l else if cell(rr)=5 then rr else 0;
+ if pv=0 then 32 else
+ let bp:=loopInvBp(pv,0);
+ if bp=0||bp+1!=cell(239) then 32 else h-1
 partial def loopInvLd(e: u64,r: u64,gr: u64,els: u64):u64 :=
  let a:=cell(e+2);
  if cell(a)!=5 then 0 else
