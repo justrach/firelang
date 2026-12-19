@@ -47,6 +47,16 @@ Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `
 
 Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
 
+Round 3 restacks onto main after Linux PR #34 (two-version bounds, checked `f64x2` axpy, XMM occupancy) and adds Win64-only loop gaps: both-self occupied splits, `get64` dest≠index copy, invariant-header peel, const compares, and `len>>3` in `rsi` for arity≤4 ByteBuf loops.
+
+| Bench | C ms | Fire Round 2 | Fire Round 3 | vs C | vs Round 2 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 153.10 | 513.03 | 293.71 | 1.92× | 0.573× |
+| `02_nbody` | 1046.11 | 2352.39 | 2340.58 | 2.24× | 0.995× |
+| `03_matmul` | 47.66 | 265.13 | 89.48 | 1.88× | 0.338× |
+| `04_mandelbrot` | 1315.19 | 2513.23 | 1768.26 | 1.34× | 0.704× |
+| `05_quicksort` | 168.10 | 963.25 | 539.94 | 3.21× | 0.561× |
+
 Round 2 takes Linux PR #30’s nested-`if` register loops, XMM-resident `f64` lets, and `r12` ByteBuf data-pointer hoist and runs them on Win64 (4 GP args, extra callee-saved `rsi`/`rdi`, thin `runtime/os_win.c`).
 
 | Bench | C ms | Fire Round 1 | Fire Round 2 | vs C | vs Round 1 Fire |
