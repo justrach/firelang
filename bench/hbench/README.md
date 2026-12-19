@@ -110,4 +110,18 @@ Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed c
 
 Round 5 compiler (general x64, not kernel matchers): MutBytes nested `set64(add(get64, mul(get64, k)))` 4-wide `f64x2` axpy with scale-1 SIB; counted-loop IV prefers a `+1` bump that appears in the header so a trip counter can coexist with byte-offset pointers; `i > K` literal is a bound-exit (not `>= K`, which is a loop header); Win64 hoist temps use `rsi`/`rdi` instead of arg `r8`/`r9`. Remaining gap vs `zig cc -O3` is mostly `05_quicksort` (8-arg Win64 stack home / partition) and sieve bit-set vs C’s word-wise mark.
 
+## Windows results (Round 6)
+
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five. Branched off rebased Round 5 (`2c1eff5` on `190622e`).
+
+| Bench | C ms | Fire R5 ms | Fire R6 ms | vs C (R6) | vs R5 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 179.5 | 505.4 | 389.4 | 2.17× | 0.770× |
+| `02_nbody` | 1069.5 | 1402.9 | 1390.6 | 1.30× | 0.991× |
+| `03_matmul` | 47.6 | 59.8 | 59.8 | 1.25× | 1.000× |
+| `04_mandelbrot` | 1417.0 | 1395.7 | 1394.4 | 0.98× | 0.999× |
+| `05_quicksort` | 165.9 | 684.0 | 653.9 | 3.94× | 0.956× |
+
+Round 6 compiler (general x64, not kernel matchers): non-leaf `if` expressions in register loops (5-arg sieve `tally` now frame-free); skip the dead `shr-by-3` let when BTS already uses the bit index; fall-through self-tail hops rewind a `jmp +0`; saturating `if x=0 then 0 else x-1` as TEST+CMOVZ; `i > (len-8)/8` compares against `len>>3`; `shr(x,3) >= byteLen` as `x >= len<<3`. `05_quicksort` is still a framed 8-arg Win64 state machine (4 GP args + stack home); that remains the main gap vs C.
+
 Windows-only pieces: thin `Io.write` + ByteBuf shim (`runtime/os_win.c`) and Win64 ABI (4 GP argument registers, extra callee-saved `rsi`/`rdi`).
