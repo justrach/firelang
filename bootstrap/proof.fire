@@ -454,7 +454,7 @@ partial def proveAll(first:u64):u64 :=
  let b:=put(151,0);
  let c:=newBytes(16);
  let d:=sys_Z3_get_version(c,c + 4,c + 8,c + 12);
- let e:=put(155,if rtHalf(c)*100+rtHalf(c+4)>=413 then 1 else 0);
+ let e:=put(155,if rtHalf(c)=4&&rtHalf(c+4)>=13 then 1 else 0);
  let f:=smText("(reset) (set-logic ALL) (set-option :timeout 15000) ");
  let r:=smText("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");
  let s:=smText("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ");

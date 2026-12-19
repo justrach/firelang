@@ -26,6 +26,7 @@ NEGATIVE = {
     'foreign_call': ('#eval sys_getpid()', 'unknown function'),
 }
 SYNTAX = {'zig_wrapping_add': ('#eval 18446744073709551615 +% 1', 'expected an expression')}
+# draw: Z3 5.5.0 segfaults on this division under its integer bit-vector tactic.
 CONTROL = """def inc(n: u64) : u64 requires n < 18446744073709551615 := n + 1
 #eval inc(3)
 #eval inc(18446744073709551614)
@@ -34,12 +35,15 @@ def select(i: u64) : u64 requires i < 2 := let a := [10, 20]; get(a, i)
 def safe(n: u64) : u64 := if n = 0 then 0 else 42 / n
 #eval safe(0)
 #eval safe(2)
+def draw(a: u64, b: u64) : u64 requires a < 2147483647 && b < 2147483647 := let d := 1 + a % 2048; (a * 2147483648 + b) / d
+#eval draw(5, 6)
 """
 EXPECTED = """inc(3) = 4
 inc(18446744073709551614) = 18446744073709551615
 select(1) = 20
 safe(0) = 0
 safe(2) = 21
+draw(5, 6) = 1789569707
 """
 
 
