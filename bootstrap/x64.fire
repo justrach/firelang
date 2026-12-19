@@ -52,6 +52,16 @@ partial def xSdMem(store: bool, xmm: u64, base: u64, idx: u64, disp: u64) : u64 
   let sib := xByte(192 + idx % 8 * 8 + base % 8);
   xByte(disp)
 
+-- MOVUPD xmm, [base+idx*8+disp8] or store. Packed f64x2, same SIB as MOVSD.
+partial def xPdMem(store: bool, xmm: u64, base: u64, idx: u64, disp: u64) : u64 :=
+  let pfx := xByte(102);
+  let rex := if xmm / 8 + idx / 8 + base / 8 = 0 then 0 else
+    xByte(64 + xmm / 8 * 4 + idx / 8 * 2 + base / 8);
+  let op := xTwo(15, if store then 17 else 16);
+  let rm := xByte(64 + xmm % 8 * 8 + 4);
+  let sib := xByte(192 + idx % 8 * 8 + base % 8);
+  xByte(disp)
+
 -- MOV dst, [base+off8]
 partial def xLoadDisp(dst: u64, base: u64, off: u64) : u64 :=
   let rex := xRexW(dst, 0, base);

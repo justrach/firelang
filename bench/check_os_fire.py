@@ -1171,6 +1171,29 @@ partial def addWords(b: ByteBuf, i: u64, n: u64) : ByteBuf :=
     let old := byteBufGet64(b, i);
     addWords(byteBufSet64(b, i, bitAdd(old, 1)), bitAdd(i, 1), n)
 
+def oobWord(i: u64, len: u64) : bool :=
+  i > 2199023255551 || bitAdd(bitMul(i, 8), 8) > len
+
+partial def scanLike(a: ByteBuf, i: u64, pivot: u64, n: u64) : ByteBuf :=
+  if oobWord(3, byteBufLen(a)) then a
+  else if i >= n then byteBufSet64(a, 3, i)
+  else if oobWord(i, byteBufLen(a)) then byteBufSet64(a, 3, i)
+  else
+    let v := byteBufGet64(a, i);
+    if v >= pivot then byteBufSet64(a, 3, i)
+    else scanLike(a, bitAdd(i, 1), pivot, n)
+
+partial def axpy2(m: ByteBuf, s: u64, j: u64, n: u64) : ByteBuf :=
+  if j >= n then m
+  else
+    let cj := j;
+    let bj := bitAdd(n, j);
+    if cj > 2199023255551 || bj > 2199023255551 || bitAdd(bitMul(cj, 8), 8) > byteBufLen(m) || bitAdd(bitMul(bj, 8), 8) > byteBufLen(m) then m
+    else
+      let old := byteBufGet64(m, cj);
+      let bv := byteBufGet64(m, bj);
+      axpy2(byteBufSet64(m, cj, Float.add(old, Float.mul(s, bv))), s, bitAdd(j, 1), n)
+
 def checkBits() : bool :=
   bitAnd(240, 60) = 48 &&
   bitOr(240, 60) = 252 &&
@@ -1224,7 +1247,27 @@ partial def main() : u64 :=
   let w0 := byteBufGet64(b2, 0);
   let w1 := byteBufGet64(b2, 1);
   let d := byteBufDrop(b2);
-  if w0 = 11 && w1 = 21 then 0 else 38
+  if w0 != 11 || w1 != 21 then 38 else
+  let raw3 := byteBuf(32);
+  if byteBufLen(raw3) < 32 then (let d3 := byteBufDrop(raw3); 41) else
+  let s0 := byteBufSet64(byteBufSet64(byteBufSet64(raw3, 0, 1), 1, 5), 2, 3);
+  let sHit := scanLike(s0, 0, 4, 3);
+  if byteBufLen(sHit) < 32 then (let d3 := byteBufDrop(sHit); 41) else
+  let hit := byteBufGet64(sHit, 3);
+  let sMiss := scanLike(sHit, 0, 9, 3);
+  if byteBufLen(sMiss) < 32 then (let d3b := byteBufDrop(sMiss); 41) else
+  let miss := byteBufGet64(sMiss, 3);
+  let d3 := byteBufDrop(sMiss);
+  if hit != 1 || miss != 3 then 42 else
+  let raw4 := byteBuf(32);
+  if byteBufLen(raw4) < 32 then (let d4 := byteBufDrop(raw4); 43) else
+  let a0 := byteBufSet64(byteBufSet64(byteBufSet64(byteBufSet64(raw4, 0, Float.fromU64(1)), 1, Float.fromU64(2)), 2, Float.fromU64(3)), 3, Float.fromU64(4));
+  let a1 := axpy2(a0, Float.fromU64(2), 0, 2);
+  if byteBufLen(a1) < 16 then (let d4 := byteBufDrop(a1); 43) else
+  let r0 := byteBufGet64(a1, 0);
+  let r1 := byteBufGet64(a1, 1);
+  let d4 := byteBufDrop(a1);
+  if r0 = Float.fromU64(7) && r1 = Float.fromU64(10) then 0 else 44
 '''
 
 
@@ -1274,6 +1317,12 @@ def test_wave3c(work):
             if m and int(m.group(1), 16) < loop_target:
                 hoisted.append(line)
         assert len(hoisted) >= 2, f'expected hoisted mov/movk before loop target 0x{loop_target:x}:\n{swar_asm}'
+
+    if platform.system() == 'Linux' and platform.machine() in ('x86_64', 'amd64'):
+        exe = work / 'wave3c-host'
+        asm = subprocess.check_output(['objdump', '-d', str(exe)], text=True)
+        assert 'mulpd' in asm, 'expected packed f64 mulpd in stride-1 axpy2'
+        assert 'movupd' in asm, 'expected movupd for f64x2 axpy2'
 
 
 WAVE3D_PROGRAM = r'''partial def hoistFoldLoop(b: Bytes, st: MutBytes, i: u64, n: u64, slot: u64, acc: u64, tag: u64, flag: bool) : u64
