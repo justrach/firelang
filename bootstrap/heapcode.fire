@@ -12,12 +12,64 @@ partial def cgHeapCall(op: u64) : u64 :=
               if op = 69 then "fire_heap_for_range" else fail(0, "invalid heap operation");
   if targetX64() then xExternal(name) else external(name)
 
+-- Proved Buffer len/get/set: pointer arithmetic, no C bounds-check call.
+partial def cgHeapInline(e: u64, dst: u64) : bool :=
+  let op := cell(e);
+  if op != 35 && op != 36 && op != 37 then false else
+  let args := cell(e + 2);
+  let x64 := targetX64();
+  if x64 then (
+    let br := xExpr(args, false);
+    if op = 35 then (
+      let l0 := xLoad(0, br);
+      let ld := xLoadMem(0, 0);
+      let st := xStore(0, dst);
+      true) else
+    let ir := xExpr(cell(args + 5), false);
+    if op = 36 then (
+      let l0 := xLoad(0, br);
+      let l1 := xLoad(1, ir);
+      let ld := xIdxMem(false, 0, 0, 1, 16);
+      let st := xStore(0, dst);
+      true) else
+    let vr := xExpr(cell(cell(args + 5) + 5), false);
+    let l0 := xLoad(0, br);
+    let l1 := xLoad(1, ir);
+    let l2 := xLoad(2, vr);
+    let st := xIdxMem(true, 2, 0, 1, 16);
+    let mv := xMove(dst, br);
+    true) else
+  let br := cgExpr(args, false);
+  if op = 35 then (
+    let l0 := loadReg(9, br);
+    let ld := emit(4181721088 + 9 * 32 + 9);
+    let st := storeReg(9, dst);
+    true) else
+  let ir := cgExpr(cell(args + 5), false);
+  if op = 36 then (
+    let l0 := loadReg(9, br);
+    let l1 := loadReg(10, ir);
+    let add := emit(2432713003);
+    let ld := emit(4167727465);
+    let st := storeReg(9, dst);
+    true) else
+  let vr := cgExpr(cell(cell(args + 5) + 5), false);
+  let l0 := loadReg(9, br);
+  let l1 := loadReg(10, ir);
+  let l2 := loadReg(12, vr);
+  let add := emit(2432713003);
+  let st := emit(4163533164);
+  let mv := movReg(9, 9);
+  let sv := storeReg(9, dst);
+  true
+
 partial def cgHeapEmit(e: u64, dst: u64) : u64 :=
   let op := cell(e);
   let args := cell(e + 2);
   let x64 := targetX64();
   -- A borrow is the same pointer, without a runtime call.
   if op = 39 then (if x64 then xMove(dst, xExpr(args, false)) else cgInto(args, false, dst)) else
+  if cgHeapInline(e, dst) then 0 else
   let values := if x64 then xArgs(args) else cgArgs(args, false);
   let pass := if x64 then xPassArgs(args, 0) else cgPass(args, 0);
   -- Both maps pass a prior function after the buffer arguments. Its entry

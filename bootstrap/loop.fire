@@ -310,7 +310,9 @@ partial def loopBit(e: u64, r: u64) : u64 :=
   let opc := if op = 136 then 2315255808 else
              if op = 137 then 2852126720 else
              if op = 138 then 3388997632 else
-             if op = 139 then 2596282368 else 2596283392;
+             if op = 139 then 2596282368 else
+             if op = 140 then 2596283392 else
+             if op = 142 then 2332033024 else 2600500224;
   let ins := emit(opc + br * 65536 + ar * 32 + r);
   r
 
@@ -325,6 +327,21 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     let sr := loopExpr(cell(e + 2), r);
     if sr = 32 then 32 else
     let ld := emit(4181721088 + sr * 32 + r);
+    r) else
+  if op = 36 || op = 37 then (
+    let a := cell(e + 2);
+    let sr := loopExpr(a, r);
+    if sr = 32 then 32 else
+    let ir := loopExpr(cell(a + 5), loopFree(r, sr));
+    if ir = 32 then 32 else
+    let add := emit(2432712704 + sr * 32 + 11);
+    if op = 36 then (
+      let ld := emit(4167071744 + ir * 65536 + 11 * 32 + r);
+      r) else
+    let vr := loopExpr(cell(cell(a + 5) + 5), loopFree(loopFree(r, sr), ir));
+    if vr = 32 then 32 else
+    let st := emit(4162877440 + ir * 65536 + 11 * 32 + vr);
+    let mv := movReg(r, sr);
     r) else
   if bitIsOp(op) then loopBit(e, r) else
   if atomIsOp(op) then atomLoop(e, r) else

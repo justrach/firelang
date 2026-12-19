@@ -1120,6 +1120,10 @@ def vShr(x: u64, s: u64) : u64
   requires s < 64
 := bitShr(x, s)
 
+def mul8(x: u64) : u64 := bitMul(x, 8)
+def addRegs(x: u64, y: u64) : u64 := bitAdd(x, y)
+def mulRegs(x: u64, y: u64) : u64 := bitMul(x, y)
+
 partial def swarFindDelim(buf: Bytes, i: u64, n: u64, sp0: u64, sp1: u64) : u64
   requires n <= byteLen(buf)
 :=
@@ -1139,6 +1143,10 @@ def checkBits() : bool :=
   bitAnd(240, 60) = 48 &&
   bitOr(240, 60) = 252 &&
   bitXor(240, 60) = 204 &&
+  bitAdd(1, 1) = 2 &&
+  bitAdd(18446744073709551615, 1) = 0 &&
+  bitMul(2, 3) = 6 &&
+  bitMul(18446744073709551615, 2) = 18446744073709551614 &&
   bitShl(1, 0) = 1 &&
   bitShl(1, 63) = 9223372036854775808 &&
   bitShr(9223372036854775808, 0) = 9223372036854775808 &&
@@ -1147,6 +1155,10 @@ def checkBits() : bool :=
   vShl(1, 63) = 9223372036854775808 &&
   vShr(96, 5) = 3 &&
   vShr(9223372036854775808, 63) = 1 &&
+  mul8(2000258) = 16002064 &&
+  addRegs(3, 5) = 8 &&
+  mulRegs(2, 3) = 6 &&
+  mulRegs(2000258, 7) = 14001806 &&
   ctz(0) = 64 &&
   ctz(1) = 0 &&
   ctz(128) = 7 &&

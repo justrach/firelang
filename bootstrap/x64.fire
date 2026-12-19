@@ -22,6 +22,52 @@ partial def xImmReg(reg: u64, v: u64) : u64 :=
   if wide then xDword(v / 4294967296) else 0
 partial def xImm(v: u64) : u64 := xImmReg(0, v)
 
+-- REX.W with R=reg, X=index, B=base high bits.
+partial def xRexW(r: u64, x: u64, b: u64) : u64 :=
+  xByte(72 + r / 8 * 4 + x / 8 * 2 + b / 8)
+
+-- MOV dst, [base]
+partial def xLoadMem(dst: u64, base: u64) : u64 :=
+  let rex := xRexW(dst, 0, base);
+  let op := xByte(139);
+  if base % 8 = 4 then (let rm := xByte(dst % 8 * 8 + 4); xByte(36)) else
+  if base % 8 = 5 then (let rm := xByte(64 + dst % 8 * 8 + 5); xByte(0)) else
+  xByte(dst % 8 * 8 + base % 8)
+
+-- MOV dst, [base+idx*8+disp8] or MOV [base+idx*8+disp8], src.
+partial def xIdxMem(store: bool, reg: u64, base: u64, idx: u64, disp: u64) : u64 :=
+  let rex := xRexW(reg, idx, base);
+  let op := xByte(if store then 137 else 139);
+  let rm := xByte(64 + reg % 8 * 8 + 4);
+  let sib := xByte(192 + idx % 8 * 8 + base % 8);
+  xByte(disp)
+
+-- MOV dst, [base+off8]
+partial def xLoadDisp(dst: u64, base: u64, off: u64) : u64 :=
+  let rex := xRexW(dst, 0, base);
+  let op := xByte(139);
+  if base % 8 = 4 then (let rm := xByte(64 + dst % 8 * 8 + 4); let sib := xByte(36); xByte(off)) else
+  let rm := xByte(64 + dst % 8 * 8 + base % 8);
+  xByte(off)
+
+-- MOVZX dst32, byte [base+idx] (zero-extends to 64). rbp/r13 need disp8.
+partial def xLoadZxByte(dst: u64, base: u64, idx: u64) : u64 :=
+  let rex := xByte(64 + dst / 8 * 4 + idx / 8 * 2 + base / 8);
+  let pfx := xTwo(15, 182);
+  let disp := base % 8 = 5;
+  let rm := xByte((if disp then 64 else 0) + dst % 8 * 8 + 4);
+  let sib := xByte(idx % 8 * 8 + base % 8);
+  if disp then xByte(0) else 0
+
+-- MOV byte [base+idx], src8
+partial def xStoreByte(src: u64, base: u64, idx: u64) : u64 :=
+  let rex := xByte(64 + src / 8 * 4 + idx / 8 * 2 + base / 8);
+  let op := xByte(136);
+  let disp := base % 8 = 5;
+  let rm := xByte((if disp then 64 else 0) + src % 8 * 8 + 4);
+  let sib := xByte(idx % 8 * 8 + base % 8);
+  if disp then xByte(0) else 0
+
 partial def xBranch(op: u64) : u64 :=
   let prefix := if op < 160 then xByte(15) else 0;
   let branch := xByte(op);
