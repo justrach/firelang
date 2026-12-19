@@ -34,8 +34,8 @@ BELOW = '''def below(a: u64, b: u64) : bool := a < b
 
 def pick(a: u64, b: u64) : u64 := if below(a, b) then a else b
 '''
-# Seven nodes: over the helper budget, so the call must survive.
-LARGE = '''def halves(a: u64, b: u64) : u64 := a / 2 + b / 2
+# Over the helper node budget (16), so the call must survive.
+LARGE = '''def halves(a: u64, b: u64) : u64 := a / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 + b / 2
 
 def twice(a: u64, b: u64) : u64 := halves(a, b) / 2 + halves(b, a) / 2
 '''
@@ -66,7 +66,8 @@ CASES = [
         for i, n in [(M-2, M+3), (2**64-3, 2**64-1)]]),
     ('bool', BELOW, 1, [(f'pick({a}, {b})', min(a, b))
                         for a, b in [(0, 0), (1, 2), (2, 1), (18446744073709551615, 0), (7, 18446744073709551615)]]),
-    ('large', LARGE, 0, [(f'twice({a}, {b})', (a // 2 + b // 2) // 2 * 2)
+    ('large', LARGE, 0, [(f'twice({a}, {b})',
+                          ((a // (1 << 16) + b // 2) // 2 + (b // (1 << 16) + a // 2) // 2))
                          for a, b in [(0, 0), (9, 5), (18446744073709551615, 18446744073709551615)]]),
     ('compound', COMPOUND, 0, [(f'outer({a})', (a + a) * 3 + 1) for a in [0, 1, 499]]),
 ]
