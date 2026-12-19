@@ -132,7 +132,7 @@ partial def cgSave(p:u64,i:u64):u64:=
  if i < 7&&a!=0&&b <= 504&&cell(a+5)=b+8 then (
   let c:=emit(2835349504+b * 4096+(i+1) * 1024+992+i);
   cgSave(cell(a+2),i+2)) else
- let d:=if i >= 8 then emit(4181722025+(i - 6) * 1024) else 0; -- ldr x9,[fp,...]
+ let d:=if i >= 8 then emit(4181722025+(i - 6) * 1024) else 0;
  let e:=storeReg(if i < 8 then i else 9,cell(p+5));
  cgSave(cell(p+2),i+1)
 
@@ -149,7 +149,7 @@ partial def cgNats(link:u64,fn:u64):u64:=
 
 partial def cgBinaryIO(fd:u64):u64:=
  let a:=imm(0,fd);
- let b:=imm(1,32768); -- _O_BINARY
+ let b:=imm(1,32768);
  external("_setmode")
 
 partial def cgStart(d:u64):u64:=

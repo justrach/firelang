@@ -136,7 +136,7 @@ partial def cgInto(e: u64,tail: bool,dst: u64):u64 :=
   if op=9 then (
    let h:=cgExpr(cell(e+2),false);
    let x:=loadReg(9,h);
-   let j:=emit(3944677695); -- cmp x9,xzr
+   let j:=emit(3944677695);
    let i:=armSet(9,0);
    storeReg(9,dst)) else
   if op>=30&&op<=33 then arrEmit(e,dst) else
@@ -193,7 +193,7 @@ partial def cgPrint(d: u64,value: u64):u64 :=
   let l:=cString(10,"true");
   let no:=cString(11,"false");
   let g:=emit(3944677695);
-  emit(2592805193)); -- csel x9,x10,x11,ne
+  emit(2592805193));
  let h:=if targetMac() then storeReg(9,8) else movReg(2,9);
  let l:=if ty=1 then "%s = %llu" else if ty=2 then "%s = %s" else "%s = %Zd";
  let i:=cString(0,l);

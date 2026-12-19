@@ -106,7 +106,7 @@ partial def inlineBytes(p: u64,n: u64,i: u64):u64 :=
  inlineBytes(p,n,i+4)
 
 partial def literal(rd: u64,p: u64,n: u64):u64 :=
- let a:=emit(268435520+rd); -- adr rd,pc+8
+ let a:=emit(268435520+rd);
  let b:=emit(0);
  let c:=inlineBytes(p,n,0);
  jumpHere(b)
@@ -149,12 +149,12 @@ partial def wordOp(op: u64,mode: u64,rd: u64,a: u64,b: u64):u64 :=
  if op=12 then emit(2600500224+c+rd) else
  if op=13 then emit(2596276224+c+rd) else
  if op=14&&mode=2 then (
-  let f:=emit(3942645771+c); -- subs x11,a,b
-  emit(2592088416+a*65536+rd)) -- csel rd,x11,a,hs
+  let f:=emit(3942645771+c);
+  emit(2592088416+a*65536+rd))
  else if op=14&&mode=0 then (
-  let d:=emit(2596276235+c); -- udiv x11,a,b
-  emit(2600501600+b*65536+a*1024+rd)) -- msub rd,x11,b,a
+  let d:=emit(2596276235+c);
+  emit(2600501600+b*65536+a*1024+rd))
  else
   let e:=emit(3942645791+c);
-  if op=14 then emit(2592080864+a*65536+rd) -- csel rd,xzr,a,eq
+  if op=14 then emit(2592080864+a*65536+rd)
   else armSet(rd,armCondition(op,false))

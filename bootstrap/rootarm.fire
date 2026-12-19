@@ -79,12 +79,12 @@ partial def rootFunction(d: u64):bool :=
  if !rootMatches(d) then false else
  if targetX64() then xRoot() else
  let a:=put(d+10,pc());
- let b:=emit(2657288192); -- ucvtf d0,x0
- let c:=emit(509722624);     -- fsqrt d0,d0
- let e:=emit(2657157121);   -- fcvtnu x1,d0
- let f:=emit(2600565794);  -- mul x2,x1,x1
- let g:=emit(4066377791);   -- tst x1,#0x100000000
- let h:=emit(4198629376);   -- ccmp x0,x2,#0,eq
- let i:=emit(3659464736); -- sbc x0,x1,xzr
+ let b:=emit(2657288192);
+ let c:=emit(509722624);
+ let e:=emit(2657157121);
+ let f:=emit(2600565794);
+ let g:=emit(4066377791);
+ let h:=emit(4198629376);
+ let i:=emit(3659464736);
  let j:=emit(3596551104);
  true
