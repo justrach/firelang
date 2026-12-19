@@ -1,38 +1,38 @@
 -- thresholdTable already checked every bucket. Store the cuts and upper
 -- values separately so BSR indexes both directly at the x64 scale of 8.
 -- Doubling wraps after bit 63, placing the singleton zero at index 64.
-partial def xThresholdColumn(e: u64, p: u64, lo: u64, cuts: bool) : bool :=
-  let hi := if lo = 0 then 0 else lo * 2 - 1;
-  let v := thresholdAt(e, p, if cuts then lo else hi, 0, cuts);
-  let a := thresholdWord(if cuts && v > hi then 0 else v);
-  if lo = 0 then true else xThresholdColumn(e, p, lo * 2, cuts)
+partial def xThresholdColumn(e:u64,p:u64,lo:u64,cuts:bool):bool:=
+  let hi:=if lo=0 then 0 else lo*2-1;
+  let v:=thresholdAt(e,p,if cuts then lo else hi,0,cuts);
+  let a:=thresholdWord(if cuts&&v>hi then 0 else v);
+  if lo=0 then true else xThresholdColumn(e,p,lo*2,cuts)
 
 -- Baseline x64, SysV and Win64. BSR is undefined at zero. If zero and
 -- one agree, setting bit zero before BSR is safe (bucket 1 has no cut).
-partial def xThreshold(e: u64, p: u64) : bool :=
-  let n := xArgReg(0);
-  let a := if thresholdAt(e, p, 0, 0, false) = thresholdAt(e, p, 1, 0, false) then (
-    let b := xlMove(0, n);
-    let c := xThree(72, 131, 200);
-    let o := xByte(1);
-    let q := xThree(72, 15, 189);
+partial def xThreshold(e:u64,p:u64):bool:=
+  let n:=xArgReg(0);
+  let a:=if thresholdAt(e,p,0,0,false)=thresholdAt(e,p,1,0,false) then (
+    let b:=xlMove(0,n);
+    let c:=xThree(72,131,200);
+    let o:=xByte(1);
+    let q:=xThree(72,15,189);
     xByte(192)) else (
-    let d := xImm(64);
-    let o := xThree(72, 15, 189);
-    let f := xByte(208 + n); -- bsr rdx,arg
-    xThree(15, 69, 194)); -- cmovnz eax,edx
-  let o := xThree(72, 141, 21); -- lea rdx,[rip+g]
-  let g := xSpace(4);
-  let q := xThree(72, 59, 4 + n * 8);
-  let r := xByte(194); -- cmp arg,[rdx+rax*8]
-  let h := xThree(72, 139, 132);
-  let i := xByte(194);
-  let j := xDword(65 * 8); -- mov rax,[rdx+rax*8+520]
-  let k := xThree(72, 131, 216);
-  let s := xTwo(0, 195); -- sbb rax,0; ret
-  let l := xSpace((16 - xPc() % 16) % 16);
-  let m := xHere(g);
-  xThresholdColumn(e, p, 1, true) && xThresholdColumn(e, p, 1, false)
+    let d:=xImm(64);
+    let o:=xThree(72,15,189);
+    let f:=xByte(208+n); -- bsr rdx,arg
+    xThree(15,69,194)); -- cmovnz eax,edx
+  let o:=xThree(72,141,21); -- lea rdx,[rip+g]
+  let g:=xSpace(4);
+  let q:=xThree(72,59,4+n*8);
+  let r:=xByte(194); -- cmp arg,[rdx+rax*8]
+  let h:=xThree(72,139,132);
+  let i:=xByte(194);
+  let j:=xDword(65*8); -- mov rax,[rdx+rax*8+520]
+  let k:=xThree(72,131,216);
+  let s:=xTwo(0,195); -- sbb rax,0; ret
+  let l:=xSpace((16-xPc()%16)%16);
+  let m:=xHere(g);
+  xThresholdColumn(e,p,1,true)&&xThresholdColumn(e,p,1,false)
 
 -- SSE2 converts signed words. Double ((x >> 1) | (x & 1)) instead:
 -- the reconstructed input differs by at most one before rounding. For x>=1
@@ -40,32 +40,32 @@ partial def xThreshold(e: u64, p: u64) : bool :=
 -- error the total is still < 0.5. Truncating sqrt + 0.5 thus gives the
 -- floor or its successor. Subtract the high half of the square (one only
 -- for 2^32) plus the low-half k; these cannot both be nonzero.
-partial def xRoot() : bool :=
-  let v := xArgReg(0);
-  let a := xThree(72, 137, 192 + v * 8);
-  let w := xTwo(137, 194 + v * 8);
-  let b := xThree(72, 209, 232); -- shr rax,1
-  let x := xThree(131, 226, 1); -- and edx,1
-  let c := xThree(72, 9, 208); -- or rax,rdx
-  let d := xThree(242, 72, 15);
-  let e := xTwo(42, 192); -- cvtsi2sd xmm0,rax
-  let f := xThree(242, 15, 88);
-  let g := xByte(192); -- addsd xmm0,xmm0
-  let h := xThree(242, 15, 81);
-  let i := xByte(192); -- sqrtsd xmm0,xmm0
-  let j := xThree(242, 15, 88);
-  let y := xByte(5);
-  let z := xSpace(4); -- addsd xmm0,[rip+0.5]
-  let k := xThree(242, 72, 15);
-  let l := xTwo(44, 192); -- cvttsd2si rax,xmm0
-  let m := xThree(73, 137, 192); -- mov r8,rax
-  let n := xThree(72, 247, 224); -- mul rax
-  let o := xThree(72, 57, 192 + v);
-  let p := xThree(72, 131, 210);
-  let q := xByte(0); -- adc rdx,0
-  let r := xThree(76, 137, 192);
-  let s := xThree(72, 41, 208);
-  let a0 := xByte(195);
-  let t := xHere(z);
-  let u := thresholdWord(4602678819172646912);
+partial def xRoot():bool:=
+  let v:=xArgReg(0);
+  let a:=xThree(72,137,192+v*8);
+  let w:=xTwo(137,194+v*8);
+  let b:=xThree(72,209,232); -- shr rax,1
+  let x:=xThree(131,226,1); -- and edx,1
+  let c:=xThree(72,9,208); -- or rax,rdx
+  let d:=xThree(242,72,15);
+  let e:=xTwo(42,192); -- cvtsi2sd xmm0,rax
+  let f:=xThree(242,15,88);
+  let g:=xByte(192); -- addsd xmm0,xmm0
+  let h:=xThree(242,15,81);
+  let i:=xByte(192); -- sqrtsd xmm0,xmm0
+  let j:=xThree(242,15,88);
+  let y:=xByte(5);
+  let z:=xSpace(4); -- addsd xmm0,[rip+0.5]
+  let k:=xThree(242,72,15);
+  let l:=xTwo(44,192); -- cvttsd2si rax,xmm0
+  let m:=xThree(73,137,192); -- mov r8,rax
+  let n:=xThree(72,247,224); -- mul rax
+  let o:=xThree(72,57,192+v);
+  let p:=xThree(72,131,210);
+  let q:=xByte(0); -- adc rdx,0
+  let r:=xThree(76,137,192);
+  let s:=xThree(72,41,208);
+  let a0:=xByte(195);
+  let t:=xHere(z);
+  let u:=thresholdWord(4602678819172646912);
   true
