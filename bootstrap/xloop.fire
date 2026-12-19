@@ -1040,6 +1040,19 @@ partial def xlHN(n:u64):u64:=
   let at:=cell(rec);
   let p:=if at+4=xPc() then put(250,at-1) else xHere(at);
   xlHN(n)
+partial def xlRetL(p:u64,a:u64,b:u64):u64:=
+  if p=0 then 0 else (if cell(p)=a then put(p,b) else 0)+xlRetL(cell(p+1),a,b)
+partial def xlRetP(r:u64,a:u64,b:u64):u64:=
+  if r=0 then 0 else xlRetL(cell(r+3),a,b)+xlRetP(cell(r+4),a,b)
+-- `jcc L; jmp D; L:` → inverted jcc to D. Moves a pending patch onto the jcc.
+partial def xlInvTr(c:u64):u64:=
+  if c=0||c+9!=xPc()||byte(cell(251),c+4)!=233 then 0 else
+  let t:=cell(251);
+  let mv:=xlRetP(cell(233),c+5,c);
+  let p:=if mv!=0 then 0 else obj32(t+c,(byte(t,c+5)+256*byte(t,c+6)+65536*(byte(t,c+7)+256*byte(t,c+8))+5)%4294967296);
+  let o:=byte(t,c-1);
+  let f:=setByte(t,c-1,o+1-o%2*2);
+  put(250,c+4)
 -- jcc-true for a compare, or for every compare in an || tree (op 22).
 partial def xlET(e:u64,i:u64):bool:=
   if cell(e)=22 then (
@@ -1461,7 +1474,7 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
     let r1:=put(241,s1);
     let z:=put(225,s225);
     if rec!=0 then (if c=0 then true else (let ln:=xlTL(rec,c); true)) else
-    let l:=if c=0 then 0 else xHere(c);
+    let l:=if c=0||xlInvTr(c)!=0 then 0 else xHere(c);
     let pn2:=if hasC=0 then 0 else xlPP(no,i,d);
     if pn2=32 then false else
     let q2:=if pn2=1 then put(225,2) else 0;
