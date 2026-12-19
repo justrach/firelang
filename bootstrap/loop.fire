@@ -12,9 +12,9 @@ partial def loopPolicy() : u64:=31
 partial def loopOn(bit: u64) : bool:=loopPolicy()/bit%2=1
 partial def loopNext(r: u64) : u64 :=
   if r=10 then 12 else
-  -- x16/x17 park param*k CSE while extra temps are live.
-  if r=15&&cell(219)!=0 then (if cell(219)=2 then 21 else 19) else
-  if r=17 then (if cell(219)=0 then 18 else if cell(219)=2 then 21 else 19) else
+  -- x16/x17 park param*k CSE. cell(199) is first extra after length/ptr parks.
+  if r=15&&cell(219)!=0 then (if cell(199)!=0 then cell(199) else if cell(219)=2 then 21 else 19) else
+  if r=17 then (if cell(219)=0 then 18 else if cell(199)!=0 then cell(199) else if cell(219)=2 then 21 else 19) else
   if r=18||r>=28 then 32 else r+1
 partial def loopFree(r: u64, used: u64) : u64:=if r=used then loopNext(r) else r
 partial def loopFull(r: u64) : bool:=r=18||r>=29
@@ -340,6 +340,52 @@ partial def loopIdxK(idx: u64, w: u64) : u64 :=
 partial def loopAddIdx(sh: u64, ir: u64, ptr: u64) : u64 :=
   emit(2332033024+sh*1024+ir*65536+ptr*32+11)
 
+-- Hoisted byteLen of kept slice params (cells 195/196 and 197/198).
+partial def loopLenHit(sr: u64) : u64 :=
+  if cell(195)=sr+1 then cell(196) else if cell(197)=sr+1 then cell(198) else 32
+
+partial def loopHoistLen(p: u64, d: u64, slot: u64) : u64 :=
+  if p=0||slot>=26 then slot else
+  let reg:=cell(p+3);
+  if sliceIsAny(cell(p+1))&&reg < 8&&loopParamKept(cell(d+6), d, reg) then (
+    let ld:=emit(4181722112+reg*32+slot);
+    let base:=if cell(195)=0 then 195 else 197;
+    let a:=put(base, reg+1);
+    let b:=put(base+1, slot);
+    loopHoistLen(cell(p+2), d, slot+1))
+  else loopHoistLen(cell(p+2), d, slot)
+
+-- Drop body-ptr CSE that used packed-mul slot 16 or 17.
+partial def loopKillPtr(slot: u64) : u64 :=
+  if cell(189)=slot+1 then put(188, 0) else 0
+
+-- CSE of ptr+ir into the reserved extra at cell(184). First ir wins.
+-- 0 = not parked; caller uses [ptr, idx] or add x11.
+partial def loopUsePtr(ir: u64, ptr: u64) : u64 :=
+  let extra:=cell(184);
+  if cell(219)=0||(ir!=16&&ir!=17)||extra=0||extra >= 29 then 0 else
+  if cell(188)=ptr+1&&cell(189)=ir+1 then extra else
+  if cell(188)!=0 then 0 else
+  let add:=emit(2332033024+ir*65536+ptr*32+extra);
+  let a:=put(188, ptr+1);
+  let b:=put(189, ir+1);
+  extra
+
+-- CSE of unsigned [ptr, #imm] into the extra at cell(184)+2 (cells 185..187).
+partial def loopImmLd(op: u64, w: u64, k: u64, ptr: u64, data: u64) : u64 :=
+  if cell(185)=ptr+1&&cell(186)=k&&cell(187)!=0 then cell(187)
+  else
+  let park:=if cell(219)!=0&&cell(185)=0&&cell(184)!=0&&cell(184) < 29 then cell(184) else 32;
+  let dest:=if park!=32 then park else data;
+  let ld:=loopMemEmit(op, 4, w, k, 0, ptr, dest);
+  if park!=32 then (
+    let a:=put(185, ptr+1);
+    let b:=put(186, k);
+    let c:=put(187, park);
+    let k2:=if park=cell(184) then put(188, 0) else 0;
+    dest)
+  else data
+
 -- `if x = 0 then 0 else x - 1` / `Bit.sub(x, 1)`. Base of the decrement, or 0.
 partial def loopDecBase(e: u64) : u64 :=
   if cell(e)=11&&cell(cell(e+2))=5&&loopSmall(cell(e+3))=1 then cell(e+2)
@@ -484,6 +530,13 @@ partial def loopPrologue(d: u64) : u64 :=
   let f0:=put(194, 0);
   let homes:=loopHomeClear(0);
   let next:=put(229, 16);
+  let z0:=put(185, 0);
+  let z2:=put(195, 0);
+  let z3:=put(197, 0);
+  let z4:=put(199, 0);
+  let z5:=put(184, 0);
+  let z9:=put(188, 0);
+  let za:=put(189, 0);
   let pin:=if cell(d+8)>=8 then 0 else loopPinSlices(cell(d+2), cell(d+8), d);
   loopHomeParams(cell(d+2), 0, 16, cell(d+6), d)
 
@@ -493,7 +546,11 @@ partial def loopPinHigh(d: u64, extra: bool) : u64 :=
     let n:=put(218, 5);
     let mode:=put(219, if cell(d+8)>=8 then 2 else 1);
     let push:=loopPushPairs(0, 5);
-    if cell(d+8) < 8 then 0 else loopPinSlices(cell(d+2), 19, d))
+    let pin:=if cell(d+8) < 8 then 0 else loopPinSlices(cell(d+2), 19, d);
+    let s:=if cell(219)=2 then 21 else 19;
+    let a:=loopHoistLen(cell(d+2), d, s);
+    let e1:=put(184, if a < 28 then a else 0);
+    put(199, if a < 27 then a+1 else 28))
   else if cell(d+8) < 8 then 0 else
     let saved:=put(218, 1);
     let stp:=emit(2847888371);
@@ -587,13 +644,18 @@ partial def loopLoad(e: u64, r: u64) : u64 :=
   let sr:=loopExpr(a, r);
   if sr=32 then 32 else
   let ptrReg:=if op!=44&&cell(213)=sr+1 then cell(214) else loopSlicePtr(a, sr);
-  if lit then (let ld:=loopMemEmit(op, 4, w, k, 0, ptrReg, r); r) else
+  if lit then loopImmLd(op, w, k, ptrReg, r) else
   let idxE:=if fold then cell(idx+2) else idx;
   let scaled:=loopScaleOf(idxE, w);
   let ir:=loopExpr(if scaled!=0 then scaled else idxE, loopFree(r, sr));
   if ir=32 then 32 else
-  let ld:=loopMemEmit(op, (if fold then 1 else 0)+(if scaled!=0 then 2 else 0), w, k, ir, ptrReg, r);
-  r
+  if fold then (
+    let bp:=loopUsePtr(ir, ptrReg);
+    if bp!=0 then (let ld:=loopMemEmit(op, 4, w, k, 0, bp, r); r)
+    else (let ld:=loopMemEmit(op, 1+(if scaled!=0 then 2 else 0), w, k, ir, ptrReg, r); r))
+  else (
+  let ld:=loopMemEmit(op, (if scaled!=0 then 2 else 0), w, k, ir, ptrReg, r);
+  r)
 
 -- Folded stores. Float str uses x11 for #imm so the index register stays live.
 -- Cell 215 = 1 when the store result is a dead let (skip UXTB / MOV).
@@ -613,18 +675,26 @@ partial def loopStore(e: u64, r: u64) : u64 :=
   let ir:=if lit then 0 else loopExpr(if scaled!=0 then scaled else idxE, loopFree(r, sr));
   if !lit&&ir=32 then 32 else
   let val:=cell(idx+5);
-  let mode:=if lit then 4 else (if fold then 1 else 0)+(if scaled!=0 then 2 else 0);
+  let inv:=if !lit&&cell(185)=ptrReg0+1 then put(185, 0) else 0;
+  let bp:=if fold then loopUsePtr(ir, ptrReg0) else 0;
+  let mode:=if lit then 4 else if fold&&bp!=0 then 4 else (if fold then 1 else 0)+(if scaled!=0 then 2 else 0);
+  let pr:=if bp!=0 then bp else ptrReg0;
   if op=133&&(cell(val)=127||loopFHome(val) < 32) then (
     let hv:=loopFHome(val);
     let d:=if hv < 32 then 0 else loopFloatD(val, 0, loopFree(loopFree(r, sr), ir));
     if hv>=32&&d=32 then 32 else
-    let st:=if lit then emit(4244635648+(k/8)*1024+ptrReg0*32+(if hv < 32 then hv else 0))
+    let st:=if lit||(fold&&bp!=0) then emit(4244635648+(k/8)*1024+pr*32+(if hv < 32 then hv else 0))
               else loopF64Store(if fold then 1 else 0, scaled, k, ir, ptrReg0, if hv < 32 then hv else 0);
     if cell(215)=1 then r else ir)
   else (
   let vr:=loopExpr(val, loopFree(loopFree(r, sr), ir));
   if vr=32 then 32 else
-  let st:=loopMemEmit(op, mode, w, k, ir, ptrReg0, vr);
+  let st:=loopMemEmit(op, mode, w, k, ir, pr, vr);
+  let park:=if lit&&cell(219)!=0&&cell(184)!=0&&cell(184) < 29 then (
+    let pk:=movReg(cell(184), vr);
+    let p0:=put(185, pr+1);
+    let p1:=put(186, k);
+    put(187, cell(184))) else 0;
   if cell(215)=1 then r else
   let mv:=if op=45||op=135 then emit(704644064+vr*65536+r)
             else if op=133 then movReg(r, vr) else emit(2453675008+vr*32+r);
@@ -650,6 +720,8 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
   if op=43||op=81||op=84 then (
     let sr:=loopExpr(cell(e+2), r);
     if sr=32 then 32 else
+    let hit:=loopLenHit(sr);
+    if hit!=32 then hit else
     let ld:=emit(4181722112+sr*32+r);
     r
   ) else if op=44||op=82||op=132||op=134 then loopLoad(e, r)
@@ -713,8 +785,8 @@ partial def loopCommit(e: u64, i: u64) : u64 :=
     emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
          loopSmall(loopStepRhs(e))*1024+i*33);
   let keep:=(reg < 32&&reg=i)||(reg>=65&&reg < 96);
-  let c0:=if keep then 0 else if cell(226)=i+1 then put(226, 0) else 0;
-  let c1:=if keep then 0 else if cell(190)=i+1 then put(190, 0) else 0;
+  let c0:=if keep then 0 else if cell(226)=i+1 then (let a:=put(226, 0); loopKillPtr(16)) else 0;
+  let c1:=if keep then 0 else if cell(190)=i+1 then (let a:=put(190, 0); loopKillPtr(17)) else 0;
   loopCommit(cell(e+5), i+1)
 
 partial def loopHasSelf(e: u64, d: u64) : bool :=

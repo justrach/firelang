@@ -32,21 +32,25 @@ partial def loopPackedMul(k: u64, r: u64, a: u64) : u64 :=
   let hit:=if cell(219)=0 then 32 else
     if cell(226)=a+1&&cell(227)=k then 16 else
     if cell(190)=a+1&&cell(191)=k then 17 else 32;
-  if hit!=32 then (if hit=r then r else (let mv:=movReg(r, hit); r)) else
+  if hit!=32 then hit else
   let packed:=loopMulDiff(k);
   if packed=64 then 64 else
-  let t:=if r=a then loopFree(r, a) else r;
-  if t=32 then 32 else
-  let done:=loopMulDiffEmit(packed, t, a);
-  if done=32 then 32 else
-  let dest:=if t=r then r else (let mv:=movReg(r, t); r);
-  if cell(219)=0 then dest else
+  if cell(219)=0 then (
+    let t:=if r=a then loopFree(r, a) else r;
+    if t=32 then 32 else
+    let done:=loopMulDiffEmit(packed, t, a);
+    if done=32 then 32 else
+    if t=r then r else (let mv:=movReg(r, t); r))
+  else
   let slot:=if cell(226)=0||cell(226)=a+1 then 16 else 17;
-  let park:=movReg(slot, dest);
+  if slot=a then 64 else
+  let done:=loopMulDiffEmit(packed, slot, a);
+  if done=32 then 32 else
+  let kill:=loopKillPtr(slot);
   let base:=if slot=16 then 226 else 190;
   let p0:=put(base, a+1);
   let p1:=put(base+1, k);
-  dest
+  slot
 partial def scalarScale(op: u64, shift: u64, rd: u64, a: u64) : u64 :=
   -- LSL is UBFM with immr = -shift mod 64 and imms = 63 - shift.
   if op=12 then emit(3544186880+(64-shift)%64*65536+(63-shift)*1024+a*32+rd) else

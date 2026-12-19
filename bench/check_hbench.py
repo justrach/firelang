@@ -36,9 +36,9 @@ FMOV_D_4_MASK = 0xFFFFFFE0
 # sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
 SUB_LSL3 = 0xCB000C00
 SUB_LSL3_MASK = 0xFFE0FC00
-# ldr Xt, [Xn, #2048]  (unsigned offset, pivot / stack slot)
-LDR_X_2048 = 0xF9440000
-LDR_X_2048_MASK = 0xFFFFFC00
+# ldr Xt, [Xn, #imm] unsigned (imm12>=32 → offset>=256, beyond signed 9-bit)
+LDR_X_UOFF = 0xF9400000
+LDR_X_UOFF_MASK = 0xFFC00000
 # csel Xd, xzr, Xm, eq  (if x=0 then 0 else x-1)
 CSEL_XZR_EQ = 0x9A8003E0
 CSEL_XZR_EQ_MASK = 0xFFE00FE0
@@ -141,8 +141,8 @@ def main():
         qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
         if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
             raise AssertionError('05_quicksort missing ldr xN, [xN, xN, lsl #3]')
-        if not any((w & LDR_X_2048_MASK) == LDR_X_2048 for w in qw):
-            raise AssertionError('05_quicksort missing ldr xN, [xN, #2048]')
+        if not any((w & LDR_X_UOFF_MASK) == LDR_X_UOFF and ((w >> 10) & 0xFFF) >= 32 for w in qw):
+            raise AssertionError('05_quicksort missing unsigned ldr xN, [xN, #imm>=256]')
         if not any((w & CSEL_XZR_EQ_MASK) == CSEL_XZR_EQ for w in qw):
             raise AssertionError('05_quicksort missing csel xN, xzr, xN, eq')
         mandel = fire_exes['04_mandelbrot'].read_bytes()

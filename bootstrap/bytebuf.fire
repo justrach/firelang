@@ -727,15 +727,21 @@ partial def loopFloatLoad(e: u64, fd: u64, r: u64) : u64 :=
     let scaled:=loopScaleOf(idxE, 8);
     let ir:=loopExpr(if scaled!=0 then scaled else idxE, loopFree(r, sr));
     if ir=32 then 32 else
+    let bp:=loopUsePtr(ir, base);
+    if bp!=0 then (let ld:=emit(4248829952+k/8*1024+bp*32+fd); ir)
+    else (
     let adj:=loopAddIdx(if scaled!=0 then 3 else 0, ir, base);
     let ld:=emit(4248829952+k/8*1024+11*32+fd);
-    ir)
+    ir))
   else (
     let scaled:=loopScaleOf(off, 8);
     let ir:=loopExpr(if scaled!=0 then scaled else off, loopFree(r, sr));
     if ir=32 then 32 else
+    let bp:=loopUsePtr(ir, base);
+    if bp!=0 then (let ld:=emit(4248829952+bp*32+fd); ir)
+    else (
     let ld:=emit(4234176512+(if scaled!=0 then 4096 else 0)+ir*65536+base*32+fd);
-    ir)
+    ir))
 
 -- Evaluate a Float.* tree into d-register fd (0..7). Homed leaves in d16..d23
 -- are used in place; other leaves fmov from GPRs. 32 = unsupported / pressure.
