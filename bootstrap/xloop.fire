@@ -180,6 +180,38 @@ partial def xlCompare(e: u64,i: u64) : u64 :=
     if ir=32 then 32 else
     let cwc:=xlReg(59,ir,cell(236));
     xCondition(20,false)) else
+  -- i > (len-8)/8  ≡  i >= len>>3. Prefer the hoisted word count.
+  if op=19&&xlDiv8Len(rhs)&&cell(236)!=0 then (
+    let ir:=xlAsGpr(xlExpr(lhs,i),i);
+    if ir=32 then 32 else
+    let cwc:=xlReg(59,ir,cell(236));
+    xCondition(20,false)) else
+  if op=19&&xlDiv8Len(rhs)&&cell(247)!=32&&xlTemp(i)!=32 then (
+    let ir:=xlAsGpr(xlExpr(lhs,i),i);
+    let tmp:=xlTemp(i);
+    if ir=32||tmp=ir then 32 else
+    let mv:=xlMove(tmp,13);
+    let sh:=xThree(72+tmp/8,193,232+tmp%8);
+    let n:=xByte(3);
+    let c:=xlReg(59,ir,tmp);
+    xCondition(20,false)) else
+  -- shr(x,3) >= byteLen  ≡  x >= len<<3.
+  let sh3:=if (op=19||op=20)&&xlIsLen(rhs)&&cell(247)!=32 then xlShr3(lhs) else 0;
+  if sh3!=0&&xlTemp(i)!=32 then (
+    let jr:=xlAsGpr(xlExpr(sh3,i),i);
+    let tmp:=xlTemp(i);
+    if jr=32||tmp=jr then 32 else
+    let mv:=xlMove(tmp,13);
+    let sh:=xThree(72+tmp/8,193,224+tmp%8);
+    let n:=xByte(3);
+    let c:=xlReg(59,jr,tmp);
+    xCondition(op,false)) else
+  let bt:=xlBtIdx(lhs);
+  if (op=15||op=16)&&bt!=0&&xlKnown(rhs)&&xlKnownVal(rhs)=0&&cell(247)!=32 then (
+    let jr:=xlAsGpr(xlExpr(bt,i),i);
+    if jr=32 then 32 else
+    let t:=xBtMem(false,12,jr);
+    xCondition(if op=15 then 20 else 17,false)) else
   let a:=xlAsGpr(xlExpr(lhs,i),i);
   if a=32 then 32 else
   let b:=if cell(rhs)=1&&loopSmall(rhs)<2147483648 then 33 else xlAsGpr(xlExpr(rhs,xlNext(i,a)),xlNext(i,a));
@@ -316,6 +348,33 @@ partial def xlShr3(e: u64) : u64 :=
 partial def xlAnd7(e: u64) : u64 :=
   let u:=xlUnfold(e);
   if cell(u)=136&&loopSmall(cell(cell(u+2)+5))=7 then cell(u+2) else 0
+
+-- (byteLen(s)-8)/8 or (byteLen(s)-8)>>3.
+partial def xlLenSub8(e: u64) : bool :=
+  let u:=xlUnfold(e);
+  if cell(u)=11 then xlIsLen(cell(u+2))&&loopSmall(cell(u+3))=8 else
+  if cell(u)!=143 then false else
+  let a:=cell(u+2);
+  let b:=cell(a+5);
+  (xlIsLen(a)&&loopSmall(b)=8)||(xlIsLen(b)&&loopSmall(a)=8)
+
+partial def xlDiv8Len(e: u64) : bool :=
+  let u:=xlUnfold(e);
+  if cell(u)=13&&loopSmall(cell(u+3))=8 then xlLenSub8(cell(u+2)) else
+  if cell(u)=140&&loopSmall(cell(cell(u+2)+5))=3 then xlLenSub8(cell(u+2)) else
+  false
+
+-- and(shr(byteGet(s, shr(j,3)), and(j,7)), 1) → bit index j (BT).
+partial def xlBtIdx(e: u64) : u64 :=
+  let v:=xlUnfold(e);
+  if (cell(v)!=136&&cell(v)!=21)||loopSmall(cell(cell(v+2)+5))!=1 then 0 else
+  let sh:=xlUnfold(cell(v+2));
+  if cell(sh)!=140&&cell(sh)!=11 then 0 else
+  let g:=xlUnfold(cell(sh+2));
+  let amt:=xlAnd7(cell(cell(sh+2)+5));
+  if (cell(g)!=82&&cell(g)!=88)||amt=0||!xlPinned(cell(g+2)) then 0 else
+  let js:=xlShr3(cell(g+5));
+  if js=0||!(xlSameR(amt,js)||amt=js) then 0 else amt
 
 -- or(byteGet(s, shr(j,3)), shl(1, and(j,7))) → bit index j (BTS).
 partial def xlBtsIdx(val: u64,sl: u64,idx: u64) : u64 :=
@@ -597,6 +656,53 @@ partial def xlFloat(e: u64,i: u64) : u64 :=
   let ok:=xlEvalInto(e,i,x-16,0);
   if ok=32 then 32 else x
 
+-- `if x=0 then 0 else x-1`, CMOV, or a branched if-expression.
+partial def xlIfExpr(e: u64,i: u64,dst: u64) : u64 :=
+  let yes:=cell(e+3);
+  let no:=cell(e+4);
+  let cond:=cell(e+2);
+  let dec:=if cell(no)=11&&cell(cell(no+2))=5&&loopSmall(cell(no+3))=1 then cell(no+2) else
+    if cell(no)=143&&cell(cell(no+2))=5&&loopSmall(cell(cell(no+2)+5))=1 then cell(no+2) else 0;
+  if cell(yes)=1&&loopSmall(yes)=0&&cell(cond)=15&&cell(cell(cond+2))=5 &&
+     loopSmall(cell(cond+3))=0&&dec!=0&&loopRef(dec)=loopRef(cell(cond+2)) then (
+    let xr:=loopRef(cell(cond+2));
+    let d0:=xlMove(dst,xr);
+    let t:=xlReg(133,xr,xr);
+    let s:=xlImm(11,dst,1);
+    let c:=xlReg(68,dst,xr);
+    dst) else
+  if leafAtom(yes)&&leafAtom(no) then (
+    let nr:=xlAsGpr(xlExpr(no,i),i);
+    if nr=32 then 32 else
+    let yi:=xlNext(i,nr);
+    let yr:=xlAsGpr(xlExpr(yes,yi),yi);
+    if yr=32 then 32 else
+    let cc:=xlCompare(cond,xlNext(yi,yr));
+    if cc=32 then 32 else
+    let c:=xlMove(dst,nr);
+    let mv:=xlReg(64+cc,dst,yr);
+    dst) else
+  let miss:=xlJumpFalse(cond,i,0);
+  if miss=32 then 32 else
+  let yr:=xlAsGpr(xlExpr(yes,i),i);
+  if yr=32 then 32 else
+  let my:=xlMove(dst,yr);
+  let go:=xBranch(233);
+  let h:=if miss=0 then 0 else xHere(miss);
+  let nr:=xlAsGpr(xlExpr(no,i),i);
+  if nr=32 then 32 else
+  let mn:=xlMove(dst,nr);
+  let j:=xHere(go);
+  dst
+
+partial def xlBtVal(e: u64,i: u64,dst: u64) : u64 :=
+  let jr:=xlAsGpr(xlExpr(xlBtIdx(e),i),i);
+  if jr=32 then 32 else
+  let t:=xBtMem(false,12,jr);
+  let sb:=xlReg(27,dst,dst);
+  let a1:=xlImm(136,dst,1);
+  dst
+
 partial def xlExpr(e: u64,i: u64) : u64 :=
   let op:=cell(e);
   let ty:=cell(e+6);
@@ -609,23 +715,11 @@ partial def xlExpr(e: u64,i: u64) : u64 :=
   if dst=32 then 32 else
   if op=1 then (let v:=xImmReg(dst,wordValue(cell(e+1))); dst) else
   if op=6&&cell(e+7)=0&&systemMode() then xlMemory(e,i) else
+  if xlBtIdx(e)!=0 then xlBtVal(e,i,dst) else
   if bitIsOp(op) then xlBit(e,i) else
   if op=35||op=36||op=37 then xlHeap(e,i) else
   if op=14&&cell(4)=0 then xlRemainder(e,i) else
-  if op=8 then (
-    let yes:=cell(e+3);
-    let no:=cell(e+4);
-    if !leafAtom(yes)||!leafAtom(no) then 32 else
-    let nr:=xlAsGpr(xlExpr(no,i),i);
-    if nr=32 then 32 else
-    let yi:=xlNext(i,nr);
-    let yr:=xlAsGpr(xlExpr(yes,yi),yi);
-    if yr=32 then 32 else
-    let cc:=xlCompare(cell(e+2),xlNext(yi,yr));
-    if cc=32 then 32 else
-    let c:=xlMove(dst,nr);
-    let mv:=xlReg(64+cc,dst,yr);
-    dst) else
+  if op=8 then xlIfExpr(e,i,dst) else
   if op=13 then (
     let rhs:=cell(e+3);
     let k:=if cell(rhs)=1 then scalarShift(loopSmall(rhs),0) else 64;
@@ -717,11 +811,13 @@ partial def xlPushN(n: u64,at: u64) : u64 :=
   let b:=put(rec,at);
   put(n,rec)
 
+-- Fall-through JMP rel32 (disp=0) is rewritten away by rewinding pc.
 partial def xlHereN(n: u64) : u64 :=
   if cell(n)=0 then 0 else
   let rec:=cell(n);
   let b:=put(n,cell(rec+1));
-  let p:=xHere(cell(rec));
+  let at:=cell(rec);
+  let p:=if at+4=xPc() then put(250,at-1) else xHere(at);
   xlHereN(n)
 
 -- jcc-true for a compare, or for every compare in an || tree (op 22).
@@ -1120,10 +1216,19 @@ partial def xlStmt(e: u64,i: u64) : bool :=
     true) else
   xlExpr(e,i)!=32
 
+-- byteSet whose index let is only the BTS bit-index (shr-by-3 of j).
+partial def xlIsBtsSet(rhs: u64,idxLet: u64) : bool :=
+  if cell(rhs)!=83&&cell(rhs)!=89 then false else
+  let buf:=cell(rhs+2);
+  let idx:=cell(buf+5);
+  cell(idx)=5&&cell(idx+7)=idxLet&&xlBtsIdx(cell(idx+5),buf,idx)!=0
+
 partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   let b:=xlDropDead(e);
   if cell(e)=7 then (
     let rhs:=cell(e+2);
+    if xlShr3(rhs)!=0&&cell(cell(e+3))=7&&xlIsBtsSet(cell(cell(e+3)+2),e) then
+      xlBody(cell(e+3),d,i) else
     if cell(rhs)=8&&!loopUsesRef(cell(e+3),e)&&!loopHasSelf(rhs,d) then (
       if !xlStmt(rhs,i) then false else xlBody(cell(e+3),d,i)) else
     let v:=xlExpr(rhs,i);
