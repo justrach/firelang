@@ -35,7 +35,8 @@ partial def xlParamR(i: u64,r: u64) : bool :=
   i<8&&i<cell(245)&&(xlHome(i)=r||xlParamR(i+1,r))
 partial def xlPinR(r: u64) : bool :=
   (r=12&&cell(247)!=32)||(r=13&&(cell(236)=13||cell(247)!=32&&cell(245)<8))||
-    (r=14&&(cell(234)!=32||cell(235)!=0||cell(236)=14))
+    (r=14&&(cell(234)!=32||cell(235)!=0||cell(236)=14))||
+    (cell(265)!=0&&r<16&&r=cell(267))
 -- rsp, r15, pins, param homes, live lets, and cell(259) held sibling dest.
 partial def xlBusy(r: u64) : bool :=
   r=4||r=15||(r<16&&r=cell(259))||xlPinR(r)||xlParamR(0,r)||xlLiveR(cell(241),r)
@@ -511,6 +512,8 @@ partial def xlMulP(e: u64) : u64 :=
     let k:=put(232,loopSmall(b)); a) else
   if cell(b)=5&&cell(cell(b+7))!=7&&cell(a)=1&&loopSmall(a)<4096 then (
     let k:=put(232,loopSmall(a)); b) else 0
+partial def xlS2(k: u64,s: bool,r: u64,g: u64) : u64 :=xSib(k,s,r,12,cell(267),g,0)
+partial def xlOk2(mp: u64,a: u64,g: u64) : bool :=mp!=0&&cell(265)!=0&&cell(mp+7)=cell(265)&&xlPinned(a)&&cell(267)<16&&g<128
 -- ByteBuf {data*,len} and Bytes/MutBytes slices. Pinned p0: r12=data, r13=len.
 -- Stores return the incoming buffer register; set64 of an XMM value uses MOVSD.
 partial def xlBuf(e: u64,i: u64) : u64 :=
@@ -548,6 +551,16 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
     if !(op=133&&xlIsXmm(l))&&xlIsXmm(l) then 32 else
     let m:=if op=133&&xlIsXmm(l) then xOff(2,true,l-16,14,g) else
       xOff(if op=135 then 1 else 0,true,l,14,g);
+    br) else
+  if xlOk2(mp,a,g) then (
+    let j:=if op=132||op=134 then xlTemp(i) else 32;
+    if op=132||op=134 then (
+      if j=32 then 32 else (let ld:=xlS2(if op=134 then 1 else 0,false,j,g); j)) else
+    let l:=xlExpr(cell(c+5),xlNext(i,br));
+    if l=32 then 32 else
+    if !(op=133&&xlIsXmm(l))&&xlIsXmm(l) then 32 else
+    let m:=if op=133&&xlIsXmm(l) then xlS2(2,true,l-16,g) else
+      xlS2(if op=135 then 1 else 0,true,l,g);
     br) else
   let kn:=f&&xlKnown(ib)&&h=0&&mp=0;
   let ir:=if kn then 0 else xlIdx(xlAsGpr(xlExpr(if h!=0 then h else if cell(c)=5 then c else ib,xlNext(i,br)),xlNext(i,br)));
@@ -646,6 +659,7 @@ partial def xlXmmMem(e: u64,i: u64,dest: u64,kind: u64) : u64 :=
   let sc:=if op=132 then xlP8(ib) else 0;
   if mp!=0&&cell(235)!=0&&cell(cell(235))=cell(mp+7)&&j=12 then (
     let ld:=xOff(kind,false,dest,14,g); 0) else
+  if xlOk2(mp,a,g) then (let ld:=xlS2(kind,false,dest,g); 0) else
   let kn:=xlLitOff(f,if op=121 then 8 else 1);
   if kn!=32 then (let ld:=xOff(kind,false,dest,j,kn); 0) else
   let ir:=xlAsGpr(xlExpr(if sc!=0 then sc else ib,i),i);
@@ -877,6 +891,12 @@ partial def xlBumpScale(p: u64,e: u64,dst: u64) : u64 :=
   let a:=xlMove(14,dst);
   let m:=xlImm(12,14,k);
   xlReg(3,14,12)
+partial def xlBumpOff(p: u64,e: u64,dst: u64) : u64 :=
+  if cell(265)=0||p!=cell(265)||cell(267)>=16||(cell(e)=5&&cell(e+7)=p) then 0 else
+  let r:=cell(267);
+  let b:=loopStepRhs(e);
+  if (cell(e)=10||cell(e)=142)&&loopSmall(b)=1 then xlImm(10,r,cell(266)) else
+  let a:=xlMove(r,dst); xlImm(12,r,cell(266))
 partial def xlCommit(e: u64,p: u64,sk: u64) : u64 :=
   if e=0 then 0 else
   if p=sk then xlCommit(cell(e+5),cell(p+2),sk) else
@@ -887,7 +907,7 @@ partial def xlCommit(e: u64,p: u64,sk: u64) : u64 :=
     let f:=loopStepRhs(e);
     if cell(e)=142&&cell(f)=5 then xlReg(3,c,loopRef(f)) else
     xlImm(loopWordOp(cell(e)),c,loopSmall(f))) else xlMove(c,d);
-  let b:=xlBumpScale(p,e,c);
+  let b:=xlBumpScale(p,e,c); let o:=xlBumpOff(p,e,c);
   xlCommit(cell(e+5),cell(p+2),sk)
 partial def xlPushN(n: u64,at: u64) : u64 :=
   let c:=alloc(2);
@@ -1560,13 +1580,24 @@ partial def xlPickScale(e: u64,d: u64,args: u64,iv: u64) : u64 :=
   let c:=xlPickScale(cell(e+3),d,args,iv);
   if c!=0 then c else
   let f:=xlPickScale(cell(e+4),d,args,iv);
-  if f!=0 then f else xlPickScale(cell(e+5),d,args,iv)
+    if f!=0 then f else xlPickScale(cell(e+5),d,args,iv)
+partial def xlP2(e: u64,s: u64,v: u64) : u64 :=
+  if e=0||cell(e)=5||cell(e)=1 then 0 else
+  let mp:=if cell(e)=132||cell(e)=133 then xlMulP(xlDispBase(cell(cell(e+2)+5))) else 0;
+  let k:=cell(232);
+  let hit:=mp!=0&&cell(mp+7)!=s&&k!=8&&k!=0;
+  if hit&&cell(mp+7)=v then (let x:=put(266,k); mp) else
+  let h:=xlP2(cell(e+2),s,v);
+  if h!=0 then h else
+  let a:=xlP2(cell(e+3),s,v);
+  if a!=0 then a else
+  let b:=xlP2(cell(e+4),s,v);
+  if b!=0 then b else if hit then (let x:=put(266,k); mp) else xlP2(cell(e+5),s,v)
 -- Pin data* in r12, len in r13. r14 is p1 data*, body pointer, or len>>3.
 partial def xlHoist(d: u64,i: u64) : u64 :=
   let p0:=cell(d+2);
   let ty:=if p0=0 then 0 else cell(p0+1);
-  let e:=put(234,32);
-  let f:=put(235,0);
+  let e:=put(234,32); let f:=put(235,0); let z1:=put(265,0); let z2:=put(267,32);
   if i!=0||p0=0||(ty!=12&&ty!=9&&ty!=10)||cell(225)=1 then (
     let g:=put(236,0);
     put(247,32)) else
@@ -1601,7 +1632,14 @@ partial def xlHoist(d: u64,i: u64) : u64 :=
     let d0:=xlMove(14,cell(p+3));
     let m:=xlImm(12,14,cell(j+1));
     let k:=xlReg(3,14,12);
-    put(236,0)) else
+    let w0:=put(236,0);
+    let mp2:=if iv=0 then 0 else xlP2(cell(d+6),p,iv);
+    if mp2=0 then 0 else
+    let r:=xlFreeX(2,0,32);
+    if r=32||r=0 then 0 else
+    let a2:=put(265,cell(mp2+7));
+    let c2:=put(267,r);
+    let mv:=xlMove(r,cell(cell(mp2+7)+3)); xlImm(12,r,cell(266))) else
   let mv:=xlMove(14,13);
   let sh:=xThree(73,193,238);
   let k3:=xByte(3);
@@ -1950,7 +1988,7 @@ partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=
   let bi:=put(264,32);
   let j:=put(244,0);
   let k:=put(249,0);
-  let c0:=put(248,0);
+  let c0:=put(248,0); let z5:=put(265,0); let z7:=put(267,32);
   let l:=put(246,if i=0 then 1 else 0);
   let m:=if i=0 then xlPreserve(0,false) else 0;
   if !xlParams(cell(d+2),0) then false else
