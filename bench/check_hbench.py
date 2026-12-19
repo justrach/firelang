@@ -154,6 +154,21 @@ partial def tDecWrap(s: Bytes, i: u64, m: u64) : u64 :=
   if m = 1 then (
     if i > (byteLen(s) - 8) / 8 then 0 else tDecWrap(s, Bit.sub(i, 1), 1)) else 0
 
+-- `if i = 0` in an || then must not leak cell(192) into the m=1 else (hang).
+partial def tDecLeak(s: Bytes, i: u64, m: u64) : u64 :=
+  if byteLen(s) < 8 then 0 else
+  if m = 0 then tDecLeak(s, i, 1) else
+  if m = 0 || m = 2 then (
+    if i = 0 then 1 else 2
+  ) else if m = 1 then (
+    if i > (byteLen(s) - 8) / 8 then 0 else tDecLeak(s, Bit.sub(i, 1), 1)) else 0
+
+-- Signed/nonzero `x = 0` else must not skip `x <= 0` via loopSZ.
+partial def tSignedNe0(x: u64, m: u64) : u64 :=
+  if m = 0 then tSignedNe0(x, 1) else
+  if m = 1 then (
+    if x = 0 then 1 else if x <= 0 then 77 else 2) else 0
+
 partial def main() : u64 uses [Io] :=
   let s := lit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   let a := tNe(5, 3, 0, 1);
@@ -161,7 +176,10 @@ partial def main() : u64 uses [Io] :=
   let c := tInner16(s, 0, 1, 0);
   let d := tDec(s, 3, 0);
   let e := tDecWrap(s, 3, 0);
-  let ok := if a = 1 && b = 99 && c = 99 && d = 77 && e = 0 then 1 else 0;
+  let f := tDecLeak(s, 3, 0);
+  let g := tSignedNe0(0, 0);
+  let h := tSignedNe0(5, 0);
+  let ok := if a = 1 && b = 99 && c = 99 && d = 77 && e = 0 && f = 0 && g = 1 && h = 2 then 1 else 0;
   let s0 := appU64(byteBuf(0), ok);
   let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
   let w := wr(byteBufBytes(s1));

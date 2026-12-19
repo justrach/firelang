@@ -1528,8 +1528,10 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let v:=if loopSmall(cell(e+3))=0 then loopGuardReg(cond) else 0;
  let w:=if cell(181)=0&&v!=0 then loopInnerHdr(cell(e+4),r,v) else 0;
  let rec:=loopRec(cell(e+3),n,s161,s167,s169);
- let nzE:=if cell(cond)=15&&cell(cell(cond+2))=5&&loopSmall(cell(cond+3))=0 then put(192,loopRef(cell(cond+2))+1) else 0;
- loopStateBody(cell(e+4),d,r,loopTop)
+ let nzE:=if cell(cond)!=15||cell(cell(cond+2))!=5||loopSmall(cell(cond+3))!=0||cell(cell(cond+2)+6)=2||cell(cell(cond+2)+6)=3 then 0 else put(192,loopRef(cell(cond+2))+1);
+ let ok2:=loopStateBody(cell(e+4),d,r,loopTop);
+ let nz3:=put(192,nz0);
+ ok2
 -- Single compare if. Returns then-pc, or 0 on failure. Records 163/164 only
 -- for the first arm-local lsr#3 bounds check with then=0 and no prior lets/varying.
 partial def loopStateCmp(e: u64,d: u64,r: u64,loopTop: u64,c: u64):u64 :=
