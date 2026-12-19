@@ -46,6 +46,7 @@ jobs:
           python -m pip install --only-binary=:all: ziglang==0.15.2
           python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
       - run: /bin/sh bootstrap/build.sh --seed
+      - run: python -B bench/check_throwing_division.py
       - run: python -B bench/check_inline.py
       - run: python -B bench/check_word_mem.py --arm64-only
       - run: python -B bench/check_indexed_mem.py

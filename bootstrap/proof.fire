@@ -1,10 +1,12 @@
 -- SMT-LIB for checked Fire. The prefix contains definitions, never assumptions.
 -- Rewind the cursor after each declaration, guarded scope and solver query.
--- 150: buffer, 151: cursor, 152: context (1 partial/eval, 2 postcondition),
+-- 150: buffer, 151: cursor, 152: context (1 partial/eval, 2 postcondition,
+-- 3 bounded word quotients while emitting a trial result binding).
 -- 153: declaration position, 154: Z3 context, 155: integer BV tactic available.
 -- 159: use the bounded matrix tactic during this declaration.
 -- 160: start of this scope; 161: prefix already loaded by the solver.
 -- 162: cursor after unconstrained parameters, before any facts or bindings.
+-- 165: quotient bound for this input (0 untried, 1 proved, 2 unavailable).
 -- Symbols use arena indices, not user-supplied text.
 partial def smReserve(n: u64) : u64 :=
   let i := cell(151);
@@ -57,7 +59,7 @@ partial def smOperator(e: u64, op: u64, ty: u64) : u64 :=
   if op = 10 then (if ty = 1 then "bvadd" else "+") else
   if op = 11 then (if ty = 1 then "bvsub" else "nsub") else
   if op = 12 then (if ty = 1 then "bvmul" else "*") else
-  if op = 13 then (if ty = 1 then "bvudiv" else "div") else
+  if op = 13 then (if ty != 1 then "div" else if cell(152) = 3 then "qdiv" else "bvudiv") else
   if op = 14 then (if ty = 3 then "mod" else if cell(e + 8) = 1 then "fastmod" else
                    if cell(e + 8) = 2 then "wrapmod" else "bvurem") else
   if op = 15 then "=" else if op = 16 then "distinct" else
@@ -162,12 +164,25 @@ partial def smStart() : u64 :=
   let head := smText("(assert (not ");
   mark
 
+partial def smTimeout() : u64 := 3000
+
+-- Unknown also covers malformed replies. Report the budget without claiming
+-- that it was exhausted. The query buffer is no longer needed on this exit.
+partial def smInconclusive(e: u64, msg: u64) : u64 :=
+  let rewind := put(151, 0);
+  let obligation := smText(msg);
+  let limit := smText(" (proof solver inconclusive, query limit ");
+  let ms := smNumber(smTimeout());
+  let end := smText(" ms)");
+  let nul := smChar(0);
+  fail(pos(cell(e + 1)), cell(150))
+
 -- Optional rewrites pass a null message: unknown is never permission.
 partial def smProve(mark: u64, e: u64, msg: u64) : u64 :=
   let close := smText(")) ");
   let status := smQuery(mark);
   if status = 1 then 1 else if msg = 0 then 0 else
-  fail(pos(cell(e + 1)), if status = 2 then msg else "proof solver inconclusive")
+  if status = 2 then fail(pos(cell(e + 1)), msg) else smInconclusive(e, msg)
 
 partial def smGoal(e: u64, msg: u64) : u64 :=
   let mark := smStart();
@@ -375,12 +390,70 @@ partial def smRequires(c: u64) : u64 :=
   fail(pos(cell(c + 1)), if status = 1 then "no input satisfies these requirements" else
        "could not establish that these requirements are satisfiable")
 
-partial def smEnsures(c: u64) : u64 :=
+-- A search hint only. Follow the return paths through lets and branches
+-- to the value stored by errPair. The SMT proof below checks the entire body.
+partial def smReturnsDivision(e: u64) : bool :=
+  let op := cell(e);
+  if op = 7 then smReturnsDivision(cell(e + 2)) || smReturnsDivision(cell(e + 3)) else
+  if op = 8 then smReturnsDivision(cell(e + 3)) || smReturnsDivision(cell(e + 4)) else
+  if op = 37 && cell(e + 8) = 37 then (
+    let index := cell(cell(e + 2) + 5);
+    smReturnsDivision(cell(index + 5))) else
+  op = 13 && cell(e + 6) = 1
+
+-- For any candidate function, cap its output at the dividend when the
+-- divisor is nonzero. The real bvudiv must be one possible interpretation.
+-- Use the same definition to prove that fact and to try the stronger goal.
+partial def smBoundedDivision(trial: bool) : u64 :=
+  let candidate := if trial then smText("(declare-fun quotient ((_ BitVec 64) (_ BitVec 64)) (_ BitVec 64)) ") else 0;
+  let head := smText("(define-fun qdiv ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (let ((q (");
+  let op := smText(if trial then "quotient" else "bvudiv");
+  smText(" a b))) (ite (or (= b (_ bv0 64)) (bvule q a)) q a))) ")
+
+-- Prove once for two fresh words, before any parameters or requirements.
+-- Give this fixed scalar lemma the ordinary query budget. A short try-for
+-- can send even simple divisions back to the slow path under contention.
+partial def smProveDivisionBound() : bool :=
+  if cell(165) != 0 then cell(165) = 1 else
+  let mark := cell(151);
+  let concrete := smBoundedDivision(false);
+  let vars := smText("(declare-const x (_ BitVec 64)) (declare-const y (_ BitVec 64)) ");
+  let goal := smText("(assert (not (= (qdiv x y) (bvudiv x y)))) ");
+  let status := smSolve("(check-sat-using (then simplify solve-eqs (using-params smt :bv.solver 2)))");
+  let reset := put(151, mark);
+  let saved := put(165, if status = 1 then 1 else 2);
+  let note := if status = 1 then 0 else explainLine("  quotient bound unavailable, checking exact division");
+  status = 1
+
+-- A counterexample to the stronger claim can be spurious. On any miss
+-- retry the exact binding. Keep safety checks and caller equations exact.
+partial def smTryQuotient(c: u64, body: u64, mark: u64) : bool :=
+  -- qdiv is shorter than bvudiv. Reserve room for its declaration and
+  -- the trial command without reducing the limit for ordinary goals.
+  let cursor := cell(151);
+  let measure := smTerm(c);
+  let fits := cell(151) <= 4194304 - 512;
+  let back := put(151, cursor);
+  if !fits then false else
+  let rewind := put(151, mark);
+  let abstract := smBoundedDivision(true);
+  let mode := put(152, 3);
+  let trial := smBind(0, body);
+  let clear := put(152, 2);
+  let proved := smGoal(c, 0);
+  let restore := put(151, mark);
+  let exact := smBind(0, body);
+  proved = 1
+
+partial def smEnsures(c: u64, body: u64, bounded: bool, mark: u64) : u64 :=
   if c = 0 then 0 else
   let checked := smCheck(c);
-  let proved := smGoal(c, "cannot prove postcondition");
+  let proved := if bounded && smTryQuotient(c, body, mark) then
+    explainLine("  proved postcondition with guarded quotient bound") else
+    let retry := if bounded then explainLine("  retrying postcondition with exact division") else 0;
+    smGoal(c, "cannot prove postcondition");
   let note := proofNote(c, "Postcondition proved");
-  smEnsures(cell(c + 5))
+  smEnsures(cell(c + 5), body, bounded, mark)
 
 partial def smDecl(d: u64) : u64 :=
   let kind := cell(d);
@@ -405,6 +478,8 @@ partial def smDecl(d: u64) : u64 :=
   let pres := smPreDefs(d, req);
   let opaque := if kind = 2 then smFunction(d, d, 0) else 0;
   let mark := smScope();
+  let bounded := post != 0 && cell(d + 18) = 1 && cell(155) = 1 &&
+    cell(151) <= 4194304 - 512 && smReturnsDivision(body) && smProveDivisionBound();
   let params := smConstants(cell(d + 2));
   let unconstrained := put(162, cell(151));
   let facts := smRequires(req);
@@ -415,9 +490,10 @@ partial def smDecl(d: u64) : u64 :=
   let checked := smCheck(body);
   let proof := if kind = 3 then smGoal(body, "cannot prove theorem") else
     if post = 0 then 0 else
+    let before := cell(151);
     let bound := smBind(0, body);
     let checking := put(152, 2);
-    smEnsures(post);
+    smEnsures(post, body, bounded, before);
   let note := if kind = 3 then proofNote(d, "Theorem proved") else
     if post != 0 then proofNote(d, "Postconditions proved under the declared requirements") else 0;
   let simpler := if kind = 1 && cell(d + 13) = 0 && cell(d + 15) = 0 && cell(d + 3) = 1 then climbScalar(d, body) else 0;
@@ -453,7 +529,9 @@ partial def proveAll(first: u64) : u64 :=
   let version := newBytes(16);
   let query := sys_Z3_get_version(version, version + 4, version + 8, version + 12);
   let fast := put(155, if rtHalf(version) = 4 && rtHalf(version + 4) >= 13 then 1 else 0);
-  let options := smText("(reset) (set-logic ALL) (set-option :timeout 3000) ");
+  let options := smText("(reset) (set-logic ALL) (set-option :timeout ");
+  let timeout := smNumber(smTimeout());
+  let close := smText(") ");
   let sub := smText("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");
   let rem := smText("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ");
   let wrap := smText("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ");
