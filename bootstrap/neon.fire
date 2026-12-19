@@ -1,22 +1,22 @@
 -- Vectorize counted, unit-stride maps in trusted Fire. Parameters are the
 -- destination, 1..6 sources, and a remaining count. Only the source loads
 -- may precede the single store; this rules out carried state and effects.
-partial def neonParam(e: u64,i: u64):bool :=
+partial def neonParam(e: u64,i: u64):bool:=
  cell(e)=5&&cell(cell(e+7))!=7&&loopRef(e)=i
-partial def neonStep(e: u64,i: u64,op: u64,step: u64):bool :=
+partial def neonStep(e: u64,i: u64,op: u64,step: u64):bool:=
  cell(e)=op&&neonParam(cell(e+2),i)&&loopSmall(cell(e+3))=step
-partial def neonTail(e: u64):u64 :=
+partial def neonTail(e: u64):u64:=
  if cell(e)=7 then neonTail(cell(e+3)) else e
 -- All let-bound inputs are zero-extended lanes. Comparisons must use those
 -- inputs directly, not arithmetic whose high bits would be lost at 16 bits.
-partial def neonInput(e: u64):u64 :=
+partial def neonInput(e: u64):u64:=
  if cell(e)=5&&(!systemMode()||cell(cell(e+7))=7) then loopRef(e) else 32
-partial def neonOp(op: u64,r: u64,a: u64,b: u64):u64 :=
+partial def neonOp(op: u64,r: u64,a: u64,b: u64):u64:=
  emit(op+b*65536+a*32+r)
 -- v0..v7 and v16..v31 are caller-saved. Never spill into v8..v15.
 partial def neonScratch(r: u64):bool:=r<8||(r>=16&&r<32)
 -- A true lane is all ones. No loads or guarded work are speculated here.
-partial def neonMask(e: u64,r: u64):bool :=
+partial def neonMask(e: u64,r: u64):bool:=
  let op:=cell(e);
  if !neonScratch(r) then false else
  if op=21 then (
@@ -33,7 +33,7 @@ partial def neonMask(e: u64,r: u64):bool :=
  true
 -- At a halfword store, wrapping additions and subtractions commute with
 -- truncation. Return 32 to abandon the whole prefix.
-partial def neonValue(e: u64,r: u64):u64 :=
+partial def neonValue(e: u64,r: u64):u64:=
  let op:=cell(e);
  if op=5 then neonInput(e) else
  if !neonScratch(r) then 32 else
@@ -55,7 +55,7 @@ partial def neonValue(e: u64,r: u64):u64 :=
  r
 -- Match all the inputs and their exact pointer bumps before committing.
 -- Post-indexed loads advance the same parameters the scalar tail will use.
-partial def neonBody(body: u64,arg: u64,i: u64,count: u64):bool :=
+partial def neonBody(body: u64,arg: u64,i: u64,count: u64):bool:=
  if cell(body)!=7 then false else
  let a:=cell(body+2);
  if cell(a)!=6||cell(a+7)!=0 then false else
@@ -79,7 +79,7 @@ partial def neonExit(at: u64):u64:=patch(at,1409286147+(pc()-at)*32)
 -- Require destination disjoint from every input; inputs may overlap each
 -- other. Conservatively assume two bytes per lane even for byte sources.
 -- Ignore top-byte tags. For n<2^54 the scaled range fits in 63 bits.
-partial def neonGuard(body: u64,args: u64,i: u64,count: u64):bool :=
+partial def neonGuard(body: u64,args: u64,i: u64,count: u64):bool:=
  if i<count then (
   let a:=emit(3405774856+i*32);
   let c:=emit(3943179240);
@@ -95,7 +95,7 @@ partial def neonGuard(body: u64,args: u64,i: u64,count: u64):bool :=
  let j:=emit(4043317279+count*32);
  let k:=emit(1409286146+(h-pc())%524288*32);
  true
-partial def neonMap(d: u64,e: u64):bool :=
+partial def neonMap(d: u64,e: u64):bool:=
  let a:=cell(d+8);
  let b:=cell(e+2);
  if a<3||a>8||cell(b)!=15 then false else
@@ -114,19 +114,19 @@ partial def neonMap(d: u64,e: u64):bool :=
  ok
 -- Shared AST matchers for 32-bit word scans and FP32 argmax. Only caller-saved
 -- vector registers (v0..v7, v16..v19) are touched; v8..v15 stay intact.
-partial def neonIsParam(e: u64):bool :=
+partial def neonIsParam(e: u64):bool:=
  cell(e)=5&&cell(cell(e+7))!=7
-partial def neonIsParamReg(e: u64,reg: u64):bool :=
+partial def neonIsParamReg(e: u64,reg: u64):bool:=
  neonIsParam(e)&&loopRef(e)=reg
-partial def neonIsLetRef(e: u64,node: u64):bool :=
+partial def neonIsLetRef(e: u64,node: u64):bool:=
  cell(e)=5&&cell(e+7)=node
-partial def neonConst(e: u64,val: u64):bool :=
+partial def neonConst(e: u64,val: u64):bool:=
  cell(e)=1&&cell(e+6)!=3&&wordValue(cell(e+1))=val
-partial def neonIsStep(e: u64,reg: u64,op: u64,val: u64):bool :=
+partial def neonIsStep(e: u64,reg: u64,op: u64,val: u64):bool:=
  cell(e)=op &&
  ((neonIsParamReg(cell(e+2),reg)&&neonConst(cell(e+3),val)) ||
  (op=10&&neonIsParamReg(cell(e+3),reg)&&neonConst(cell(e+2),val)))
-partial def neonMatchPtr4(addr: u64,iReg: u64,sub1: bool):u64 :=
+partial def neonMatchPtr4(addr: u64,iReg: u64,sub1: bool):u64:=
  if cell(addr)!=10 then 32 else
  let a:=cell(addr+2);
  let b:=cell(addr+3);
@@ -138,7 +138,7 @@ partial def neonMatchPtr4(addr: u64,iReg: u64,sub1: bool):u64 :=
  if !neonConst(f,4) then 32 else
  if sub1 then (if neonIsStep(e,iReg,11,1) then loopRef(d) else 32)
  else (if neonIsParamReg(e,iReg) then loopRef(d) else 32)
-partial def neonMatchWordLoad(ld: u64,iReg: u64,sub1: bool):u64 :=
+partial def neonMatchWordLoad(ld: u64,iReg: u64,sub1: bool):u64:=
  if cell(ld)=6&&cell(ld+7)=0&&isTok(cell(ld+1),"rtWord") then
   neonMatchPtr4(cell(ld+2),iReg,sub1)
  else if cell(ld)=44 then (
@@ -150,13 +150,13 @@ partial def neonMatchWordLoad(ld: u64,iReg: u64,sub1: bool):u64 :=
   if sub1 then (if neonIsStep(ix,iReg,11,1) then 64+sr else 32)
   else (if neonIsParamReg(ix,iReg) then 64+sr else 32)
  ) else 32
-partial def neonMatchBound(e: u64,sReg: u64):u64 :=
+partial def neonMatchBound(e: u64,sReg: u64):u64:=
  if neonIsParam(e) then loopRef(e)
  else if cell(e)=43&&neonIsParam(cell(e+2)) then (
   let sr:=loopRef(cell(e+2));
   if sr<8&&(sReg=32||sr=sReg) then 64+sr else 32
  ) else 32
-partial def neonArgsKeep(p: u64,arg: u64,iReg: u64,forward: bool):bool :=
+partial def neonArgsKeep(p: u64,arg: u64,iReg: u64,forward: bool):bool:=
  if p=0 then arg=0 else
  if arg=0 then false else
  let a:=cell(p+3);
@@ -164,7 +164,7 @@ partial def neonArgsKeep(p: u64,arg: u64,iReg: u64,forward: bool):bool :=
       else neonIsParamReg(arg,a);
  ok&&neonArgsKeep(cell(p+2),cell(arg+5),iReg,forward)
 -- Recognize 16/32-lane backward or forward rtWord / wordGet search falling into scalar tail.
-partial def neonSearchMatch(e: u64,d: u64,pEnc: u64,iReg: u64,tReg: u64,forward: bool):bool :=
+partial def neonSearchMatch(e: u64,d: u64,pEnc: u64,iReg: u64,tReg: u64,forward: bool):bool:=
  let a:=pEnc%64;
  if a>=8||iReg>=8||tReg>=8||a=iReg||a=tReg||iReg=tReg then false else
  let op:=cell(e);
@@ -190,7 +190,7 @@ partial def neonSearchMatch(e: u64,d: u64,pEnc: u64,iReg: u64,tReg: u64,forward:
  if ld=0||neonMatchWordLoad(ld,iReg,!forward)!=pEnc then false else
  let g:=cell(e+4);
  cell(g)=6&&cell(g+7)=d&&neonArgsKeep(cell(d+2),cell(g+2),iReg,forward)
-partial def neonSearchInfo(body: u64,d: u64,iReg: u64,forward: bool):u64 :=
+partial def neonSearchInfo(body: u64,d: u64,iReg: u64,forward: bool):u64:=
   -- Pack sliceFlag*32768+f*32+c+1024 on match, or 0 on mismatch.
  let a:=if cell(body)=7 then cell(cell(body+3)+2) else cell(body+2);
  if cell(a)!=15 then 0 else
@@ -204,22 +204,22 @@ partial def neonSearchInfo(body: u64,d: u64,iReg: u64,forward: bool):u64 :=
  let f:=e%64;
  if e=32||f>=8||!neonSearchMatch(body,d,e,iReg,c,forward) then 0 else
  (if e>=64 then 32768 else 0)+1024+f*32+c
-partial def neonLd32():u64 :=
+partial def neonLd32():u64:=
  let a:=emit(2906655009);
  let b:=emit(2906722595);
  let c:=emit(2906805556);
  emit(2906873142)
-partial def neonPackHalf(hi: bool):u64 :=
+partial def neonPackHalf(hi: bool):u64:=
  let u0:=emit(if hi then 1314200212 else 1312954401);
  let u1:=emit(if hi then 1314331350 else 1313085539);
  let u2:=emit(if hi then 1310071444 else 1308825633);
  let s0:=emit(if hi then 252479124 else 252478497);
  emit(if hi then 2657485450 else 2657484842)
-partial def neonQuad(op: u64,dst: u64,a: u64,b: u64,dd: u64,da: u64,db: u64,k: u64):u64 :=
+partial def neonQuad(op: u64,dst: u64,a: u64,b: u64,dd: u64,da: u64,db: u64,k: u64):u64:=
  if k=4 then 0 else
  let x:=emit(op+(b+db*k)*65536+(a+da*k)*32+(dst+dd*k));
  neonQuad(op,dst,a,b,dd,da,db,k+1)
-partial def neonEmitWordSearch(pReg: u64,iReg: u64,boundReg: u64,tReg: u64,forward: bool):bool :=
+partial def neonEmitWordSearch(pReg: u64,iReg: u64,boundReg: u64,tReg: u64,forward: bool):bool:=
  let a:=if boundReg=31 then movReg(8,iReg)
        else if !forward then emit(3942645768+boundReg*65536+iReg*32)
        else emit(3942645768+iReg*65536+boundReg*32);
@@ -286,7 +286,7 @@ partial def neonEmitWordSearch(pReg: u64,iReg: u64,boundReg: u64,tReg: u64,forwa
  let p3:=jumpHere(z);
  let p4:=jumpHere(L);
  true
-partial def neonWordSearch(d: u64,e: u64):bool :=
+partial def neonWordSearch(d: u64,e: u64):bool:=
  let a:=cell(d+8);
  if a<2||a>8 then false else
  let b:=cell(e+2);
@@ -330,9 +330,9 @@ partial def neonWordSearch(d: u64,e: u64):bool :=
 -- Recognize greedy FP32 argmax scan:
 -- (p, i, n, bestKey, bestIdx):
 --   if i>=n then bestIdx else
---   let s := rtWord(p+i*4);
+--   let s:= rtWord(p+i*4);
 --   if (s / 8388608) % 256=255 then 18446744073709551615 else ...
-partial def neonCheckFiniteExpr(e: u64,bitsLet: u64):bool :=
+partial def neonCheckFiniteExpr(e: u64,bitsLet: u64):bool:=
  if cell(e)!=15 then false else
  let l:=cell(e+2);
  let r:=cell(e+3);
@@ -340,7 +340,7 @@ partial def neonCheckFiniteExpr(e: u64,bitsLet: u64):bool :=
  if a=0||cell(a)!=14||!neonConst(cell(a+3),256) then false else
  let d:=cell(a+2);
  cell(d)=13&&neonIsLetRef(cell(d+2),bitsLet)&&neonConst(cell(d+3),8388608)
-partial def neonIsKeyTransform(e: u64,bitsLet: u64):bool :=
+partial def neonIsKeyTransform(e: u64,bitsLet: u64):bool:=
  if cell(e)!=8 then false else
  let c:=cell(e+2);
  if cell(c)!=17||!neonIsLetRef(cell(c+2),bitsLet)||!neonConst(cell(c+3),2147483648) then false else
@@ -350,13 +350,13 @@ partial def neonIsKeyTransform(e: u64,bitsLet: u64):bool :=
  ((neonIsLetRef(cell(y+2),bitsLet)&&neonConst(cell(y+3),2147483648)) ||
  (neonIsLetRef(cell(y+3),bitsLet)&&neonConst(cell(y+2),2147483648))) &&
  cell(n)=11&&neonConst(cell(n+2),4294967296)&&neonIsLetRef(cell(n+3),bitsLet)
-partial def neonIsGt(e: u64,keyNode: u64,bestKeyReg: u64):bool :=
+partial def neonIsGt(e: u64,keyNode: u64,bestKeyReg: u64):bool:=
  (cell(e)=19&&neonIsLetRef(cell(e+2),keyNode)&&neonIsParamReg(cell(e+3),bestKeyReg)) ||
  (cell(e)=17&&neonIsParamReg(cell(e+2),bestKeyReg)&&neonIsLetRef(cell(e+3),keyNode))
-partial def neonMatchWinCond(c: u64,keyLet: u64,winLet: u64,keyReg: u64):bool :=
+partial def neonMatchWinCond(c: u64,keyLet: u64,winLet: u64,keyReg: u64):bool:=
  if winLet!=0&&neonIsLetRef(c,winLet) then true else
  neonIsGt(c,keyLet,keyReg)
-partial def neonMatchArgmaxArgs(p: u64,a: u64,regs: u64,keyLet: u64,winLet: u64):bool :=
+partial def neonMatchArgmaxArgs(p: u64,a: u64,regs: u64,keyLet: u64,winLet: u64):bool:=
  if p=0 then a=0 else
  if a=0 then false else
  let b:=regs%8;
@@ -365,7 +365,7 @@ partial def neonMatchArgmaxArgs(p: u64,a: u64,regs: u64,keyLet: u64,winLet: u64)
  let e:=(regs/512)%8;
  let f:=(regs/4096)%8;
  let r:=cell(p+3);
- let ok :=
+ let ok:=
   if r=b then neonIsParamReg(a,b) else
   if r=c then neonIsStep(a,c,10,1) else
   if r=d then neonIsParamReg(a,d) else
@@ -376,10 +376,10 @@ partial def neonMatchArgmaxArgs(p: u64,a: u64,regs: u64,keyLet: u64,winLet: u64)
    cell(a)=8&&neonMatchWinCond(cell(a+2),keyLet,winLet,e) &&
    neonIsParamReg(cell(a+3),c)&&neonIsParamReg(cell(a+4),f)) else false;
  ok&&neonMatchArgmaxArgs(cell(p+2),cell(a+5),regs,keyLet,winLet)
-partial def neonMatchArgmaxCall(e: u64,d: u64,regs: u64,keyLet: u64,winLet: u64):bool :=
+partial def neonMatchArgmaxCall(e: u64,d: u64,regs: u64,keyLet: u64,winLet: u64):bool:=
  if cell(e)!=6||cell(e+7)!=d then false else
  neonMatchArgmaxArgs(cell(d+2),cell(e+2),regs,keyLet,winLet)
-partial def neonEmitArgmax(pReg: u64,iReg: u64,nReg: u64,keyReg: u64,idxReg: u64):bool :=
+partial def neonEmitArgmax(pReg: u64,iReg: u64,nReg: u64,keyReg: u64,idxReg: u64):bool:=
  let a:=emit(3942645768+iReg*65536+nReg*32);
  let c:=emit(0);
  let d:=emit(4043342111);
@@ -484,7 +484,7 @@ partial def neonEmitArgmax(pReg: u64,iReg: u64,nReg: u64,keyReg: u64,idxReg: u64
  let p4:=patch(p,1409286144+(j1-p)*32+8);
  let p5:=patch(T,1409286144+(j1-T)*32+3);
  true
-partial def neonF32Argmax(d: u64,e: u64):bool :=
+partial def neonF32Argmax(d: u64,e: u64):bool:=
  let a:=cell(d+8);
  if a!=4&&a!=5 then false else
  let b:=cell(e+2);
@@ -523,22 +523,22 @@ partial def neonF32Argmax(d: u64,e: u64):bool :=
  let s:=if a=4 then (let u:=emit(2839561232+m*32); 16) else m;
  let t:=if a=4 then 17 else i;
  neonEmitArgmax(s,h,t,p,j)
-partial def neonMatchAcceptArgs(p: u64,a: u64,iReg: u64,eReg: u64,qEnc: u64,nextLet: u64):bool :=
+partial def neonMatchAcceptArgs(p: u64,a: u64,iReg: u64,eReg: u64,qEnc: u64,nextLet: u64):bool:=
  if p=0 then a=0 else
  if a=0 then false else
  let r:=cell(p+3);
- let ok :=
+ let ok:=
   if r=iReg then neonIsStep(a,iReg,10,1) else
   if r=eReg then (
    if nextLet!=0 then neonIsLetRef(a,nextLet)
    else neonMatchWordLoad(a,iReg,false)=qEnc) else
   neonIsParamReg(a,r);
  ok&&neonMatchAcceptArgs(cell(p+2),cell(a+5),iReg,eReg,qEnc,nextLet)
-partial def neonAcceptNextReg(p: u64,a: u64,iReg: u64,eReg: u64):u64 :=
+partial def neonAcceptNextReg(p: u64,a: u64,iReg: u64,eReg: u64):u64:=
  if p=0||a=0 then 32 else
  if cell(p+3)=eReg then neonMatchWordLoad(a,iReg,false)
  else neonAcceptNextReg(cell(p+2),cell(a+5),iReg,eReg)
-partial def neonEmitWordAccept(pReg: u64,qReg: u64,sReg: u64,nReg: u64,iReg: u64,eReg: u64):bool :=
+partial def neonEmitWordAccept(pReg: u64,qReg: u64,sReg: u64,nReg: u64,iReg: u64,eReg: u64):bool:=
  let a:=emit(3942645768+iReg*65536+nReg*32);
  let c:=emit(0);
  let d:=emit(4043314463);
@@ -597,7 +597,7 @@ partial def neonEmitWordAccept(pReg: u64,qReg: u64,sReg: u64,nReg: u64,iReg: u64
  let p4:=patch(n,1409286144+(V-n)*32+0);
  let p5:=jumpHere(N);
  true
-partial def neonWordAccept(d: u64,e: u64):bool :=
+partial def neonWordAccept(d: u64,e: u64):bool:=
  let a:=cell(d+8);
  if a<5||a>8 then false else
  let b:=cell(e+2);
@@ -641,7 +641,7 @@ partial def neonWordAccept(d: u64,e: u64):bool :=
  let s:=if g>=64 then (let t:=emit(4181721104+h*32); 16) else h;
  let u:=if q>=64 then (let v:=emit(4181721105+r*32); 17) else r;
  neonEmitWordAccept(s,u,m,f,c,k)
-partial def neonEmitF32GeScan(pR: u64,iR: u64,nR: u64,tR: u64):bool :=
+partial def neonEmitF32GeScan(pR: u64,iR: u64,nR: u64,tR: u64):bool:=
  let a:=emit(3942645768+iR*65536+nR*32);
  let t:=emit(0);
  let b:=emit(4043342111);
@@ -714,18 +714,18 @@ partial def neonEmitF32GeScan(pR: u64,iR: u64,nR: u64,tR: u64):bool :=
  let p4:=patch(x,1409286144+(s-x)*32+8);
  let p5:=jumpHere(sk);
  true
-partial def neonMatchNaNMask(e: u64,bitsLet: u64):bool :=
+partial def neonMatchNaNMask(e: u64,bitsLet: u64):bool:=
  let op:=cell(e);
  if op!=19&&op!=17 then false else
  let rm:=cell(e+(if op=19 then 2 else 3));
  let th:=cell(e+(if op=19 then 3 else 2));
  cell(rm)=14&&neonIsLetRef(cell(rm+2),bitsLet)&&neonConst(cell(rm+3),2147483648) &&
   neonConst(th,2139095040)
-partial def neonMatchGeKey(e: u64,bitsLet: u64):bool :=
+partial def neonMatchGeKey(e: u64,bitsLet: u64):bool:=
  neonIsKeyTransform(e,bitsLet) ||
  (cell(e)=8&&neonMatchNaNMask(cell(e+2),bitsLet)&&neonConst(cell(e+3),0) &&
  neonIsKeyTransform(cell(e+4),bitsLet))
-partial def neonF32GeScan(d: u64,e: u64):bool :=
+partial def neonF32GeScan(d: u64,e: u64):bool:=
  let a:=cell(d+8);
  if a!=3&&a!=4 then false else
  let g:=cell(e+2);
@@ -765,35 +765,35 @@ partial def neonF32GeScan(d: u64,e: u64):bool :=
  neonEmitF32GeScan(j,iR,k,tR)
 -- Stride-8 f64 axpy: dst[i] += scale*src[i] with i stepping by 1, offsets by 8.
 -- Emits fmla.2d+ldr/str q for pairs, then falls through to the scalar tail.
-partial def neonOffStep(e: u64,reg: u64,k: u64):bool :=
+partial def neonOffStep(e: u64,reg: u64,k: u64):bool:=
  if cell(e)=142 then (
   let a:=cell(e+2);
   neonIsParamReg(a,reg)&&loopSmall(cell(a+5))=k)
  else neonIsStep(e,reg,10,k)
-partial def neonGtImm(e: u64,reg: u64):u64 :=
+partial def neonGtImm(e: u64,reg: u64):u64:=
  if cell(e)!=19&&cell(e)!=17 then 4096 else
  let l:=cell(e+2);
  let r:=cell(e+3);
  if cell(e)=19&&neonIsParamReg(l,reg) then loopSmall(r) else
  if cell(e)=17&&neonIsParamReg(r,reg) then loopSmall(l) else 4096
-partial def neonF64Load(e: u64,sReg: u64,oReg: u64):bool :=
+partial def neonF64Load(e: u64,sReg: u64,oReg: u64):bool:=
  cell(e)=132&&neonIsParamReg(cell(e+2),sReg)&&neonIsParamReg(cell(cell(e+2)+5),oReg)
-partial def neonAxpyArgs(p: u64,a: u64,doff: u64,soff: u64,idx: u64):bool :=
+partial def neonAxpyArgs(p: u64,a: u64,doff: u64,soff: u64,idx: u64):bool:=
  if p=0 then a=0 else
  if a=0 then false else
  let r:=cell(p+3);
- let ok :=
+ let ok:=
   if r=doff then neonOffStep(a,doff,8) else
   if r=soff then neonOffStep(a,soff,8) else
   if r=idx then neonOffStep(a,idx,1) else
   neonIsParamReg(a,r);
  ok&&neonAxpyArgs(cell(p+2),cell(a+5),doff,soff,idx)
-partial def neonPinOf(p: u64,fallback: u64):u64 :=
+partial def neonPinOf(p: u64,fallback: u64):u64:=
  let a:=cell(p+4);
  if a=0||a>=21||(a>=8&&a<19) then fallback else a
 -- Four f64x2 steps via ldp/stp q on CSE'd bases so M4 overlaps loads with FMA.
 -- Cells 240..249: pD pS dst src doff soff idx sc n lim (axpy emit scratch).
-partial def neonEmitF64Axpy():bool :=
+partial def neonEmitF64Axpy():bool:=
  let pD:=cell(240);
  let pS:=cell(241);
  let j:=cell(242);
@@ -849,9 +849,9 @@ partial def neonEmitF64Axpy():bool :=
  let p1:=if u=0 then 0 else patch(u,1409286144+(i-u)*32+8);
  let p2:=if v=0 then 0 else patch(v,1409286144+(i-v)*32+8);
  true
-partial def neonParamAt(p: u64,reg: u64):u64 :=
+partial def neonParamAt(p: u64,reg: u64):u64:=
  if p=0 then 0 else if cell(p+3)=reg then p else neonParamAt(cell(p+2),reg)
-partial def neonF64Axpy(d: u64,e: u64):bool :=
+partial def neonF64Axpy(d: u64,e: u64):bool:=
  if cell(e)!=8 then false else
  let a:=cell(e+2);
  let s:=cell(a);
@@ -914,7 +914,7 @@ partial def neonF64Axpy(d: u64,e: u64):bool :=
  let b8:=put(248,n);
  let b9:=put(249,a0);
  neonEmitF64Axpy()
-partial def neonTry(d: u64,e: u64,start: u64):bool :=
+partial def neonTry(d: u64,e: u64,start: u64):bool:=
  if neonMap(d,e) then true else
  let r0:=put(250,start);
  if neonWordSearch(d,e) then true else

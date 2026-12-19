@@ -303,8 +303,62 @@ def check_formb_invert_fail_expr() -> None:
         print(f'formb_invert: {out}')
 
 
+# RMW hoist of [bp,#k] is unsound when another store in the inner body can
+# alias it (j == i). j = 0..N-1 restarts at 0, so the compiler must not
+# treat i's field as a register home; a stale home would overwrite j's store.
+LOOP_ALIAS_SRC = r'''
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+partial def walk(m: MutBytes, i: u64, j: u64) : u64
+  requires byteLen(m) >= 168
+:=
+  if i >= 3 then 0 else
+  if j >= 3 then walk(m, i + 1, 0) else
+  let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), 4607182418800017408));
+  let s1 := byteSet64(m, j * 56, Float.add(byteGet64(m, j * 56), 4621819117588971520));
+  walk(m, i, j + 1)
+
+partial def go(m: MutBytes) : u64
+  requires byteLen(m) >= 168
+:=
+  let _w := walk(m, 0, 0);
+  let a := byteGet64(m, 0);
+  let b := byteGet64(m, 56);
+  let c := byteGet64(m, 112);
+  if a = 4629841154425225216 && b = 4629841154425225216 && c = 4629841154425225216 then 1 else 0
+
+partial def main() : u64 uses [Io] :=
+  let buf := byteBuf(168);
+  let r := go(byteBufMutBytes(buf));
+  let s := if r = 1 then lit("1\n") else lit("0\n");
+  let w := wr(s);
+  let d0 := byteBufDrop(buf);
+  0
+'''
+
+
+def check_loop_alias_rmw() -> None:
+    with tempfile.TemporaryDirectory(prefix='fire-loop-alias-') as scratch:
+        work = Path(scratch)
+        src = work / 'loop_alias.fire'
+        exe = work / ('loop_alias.exe' if os.name == 'nt' else 'loop_alias')
+        src.write_text(LOOP_ALIAS_SRC)
+        check_call(fire_cmd() + ['build', '--release', str(src), '-o', str(exe)],
+                   'fire loop_alias', cwd=ROOT)
+        p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+        if p.returncode != 0 or p.stdout.strip() != '1':
+            raise AssertionError(
+                f'loop_alias RMW j==i rc={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
+    print('loop_alias RMW j==i OK')
+
+
 def main():
     check_loop_be_soundness()
+    check_loop_alias_rmw()
     OUT.mkdir(parents=True, exist_ok=True)
     ext = '.exe' if os.name == 'nt' else ''
     fire_exes = {}
