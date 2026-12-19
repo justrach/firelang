@@ -1,10 +1,4 @@
--- Register loops for u64 code, including trusted memory intrinsics. Keep the
--- incoming ABI registers live, loading any stack arguments once. Preserve
--- r15 (the runtime root). Try just rax/r10/r11 for register-only inputs
--- (indices 8..10); larger loops get rbx, rbp, r12..14 and rax (0..5).
--- cell(247)=hoisted p0 (else 32). r12=data*, r13=len.
--- r14: p1 data* (cell 234), body ptr p0+p*k (cell 235), or len>>3 (cell 236).
--- cell(233) jump-thread labels. Temps skip r10/r11 when they are args 6/7.
+-- Register loops. 247=p0, 234=p1, 235=body, 236=len>>3, 233=thread.
 partial def xlPinned(sl: u64) : bool :=
   cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
 partial def xlPinned2(sl: u64) : bool :=
@@ -18,8 +12,8 @@ partial def xlRaw(i: u64) : u64 :=
   if cell(247)!=32 then (
     if i=3 then (if n<=7 then 0 else 32) else
     if i=4&&n<=6 then 10 else
-    if i=5&&n<=4 then 8 else
-    if i=6&&n<=5 then 9 else 32) else
+    if i=5&&n<=4 then (if xWindows() then 6 else 8) else
+    if i=6&&n<=5 then (if xWindows() then 7 else 9) else 32) else
   if i=3 then 12 else if i=4 then 13 else if i=5 then 14 else
   if i=6&&n<=7 then 0 else if i=7&&n<=6 then 10 else 32
 -- First physical temp not held by a live let. Used only when xlRaw overflows.
@@ -840,12 +834,12 @@ partial def xlPlus8(e: u64) : u64 :=
 -- `(x*8+8) > len` → x, compared against the pinned word count.
 partial def xlScaleIdx(e: u64) : u64 :=
   if cell(e)!=19||!xlIsLen(cell(e+3)) then 0 else xlTimes8(xlPlus8(cell(e+2)))
--- wordOob is `i > 2^41-1 || 8*i+8 > len` (ops 19 `>` / 20 `>=`).
+-- wordOob, `i > K` literal, or compare against len. Not `>= K` (loop headers).
 partial def xlBoundAtom(e: u64) : bool :=
   let op:=cell(e);
   if op<17||op>20 then false else
   let a:=cell(e+3);
-  (op=19&&xlIsK(a))||((op=19||op=20)&&xlIsLen(a)) ||
+  (op=19&&cell(a)=1)||((op=19||op=20)&&xlIsLen(a)) ||
     (op=19&&xlIsWordOff(cell(e+2))&&xlIsLen(a))
 partial def xlBoundCond(e: u64) : bool :=
   if cell(e)=22 then xlBoundCond(cell(e+2))&&xlBoundCond(cell(e+3)) else xlBoundAtom(e)
@@ -1115,9 +1109,7 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   if !xlStage(h,j,i) then false else
   let k:=xlCommit(h,j);
   if xlThTry(h,j) then true else (let a:=xlPushN(237,xBranch(233)); true)
--- Save rbx, rbp, r11, r13, r14, r12 and (on Windows) rsi, rdi. r12 holds a
--- hoisted data pointer; r13=len, r14=len>>3. Fixed list (not xlTemp) so
--- hoist cannot change the save/restore order.
+-- rbx, rbp, r11, r13, r14, r12, and on Windows rsi, rdi. Fixed save order.
 partial def xlSaved() : u64:=if xWindows() then 8 else 6
 partial def xlSaveReg(i: u64) : u64 :=
   if i=0 then 3 else if i=1 then 5 else if i=2 then 11 else
@@ -1329,7 +1321,10 @@ partial def xlProbe(d: u64,e: u64,i: u64,iv: u64) : bool :=
   let a:=cell(243);
   let g:=xlHdrLimit(cell(a+2),iv);
   let h:=cell(iv+3);
-  let b:=if cell(g)=5 then loopRef(g) else 32;
+  let tmp:=xlTemp(i);
+  let b:=if cell(g)=5 then loopRef(g) else
+    if cell(g)=1&&tmp!=32&&tmp!=h then
+      (let m:=xImmReg(tmp,wordValue(cell(g+1))); tmp) else 32;
   if b=32||h=b then false else
   let j:=if h>=8 then xByte(65) else 0;
   let k:=xByte(80+h%8);
