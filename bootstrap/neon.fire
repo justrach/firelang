@@ -807,6 +807,160 @@ partial def neonF32GeScan(d: u64, e: u64) : bool :=
   let nAct := if arity = 3 then 17 else nR;
   neonEmitF32GeScan(pAct, iR, nAct, tR)
 
+-- Stride-8 f64 axpy: dst[i] += scale * src[i] with i stepping by 1, offsets by 8.
+-- Emits fmla.2d + ldr/str q for pairs, then falls through to the scalar tail.
+partial def neonOffStep(e: u64, reg: u64, k: u64) : bool :=
+  if cell(e) = 142 then (
+    let a := cell(e + 2);
+    neonIsParamReg(a, reg) && loopSmall(cell(a + 5)) = k)
+  else neonIsStep(e, reg, 10, k)
+
+partial def neonGtImm(e: u64, reg: u64) : u64 :=
+  if cell(e) != 19 && cell(e) != 17 then 4096 else
+  let l := cell(e + 2);
+  let r := cell(e + 3);
+  if cell(e) = 19 && neonIsParamReg(l, reg) then loopSmall(r) else
+  if cell(e) = 17 && neonIsParamReg(r, reg) then loopSmall(l) else 4096
+
+partial def neonF64Load(e: u64, sReg: u64, oReg: u64) : bool :=
+  cell(e) = 132 && neonIsParamReg(cell(e + 2), sReg) && neonIsParamReg(cell(cell(e + 2) + 5), oReg)
+
+partial def neonAxpyArgs(p: u64, a: u64, doff: u64, soff: u64, idx: u64) : bool :=
+  if p = 0 then a = 0 else
+  if a = 0 then false else
+  let r := cell(p + 3);
+  let ok :=
+    if r = doff then neonOffStep(a, doff, 8) else
+    if r = soff then neonOffStep(a, soff, 8) else
+    if r = idx then neonOffStep(a, idx, 1) else
+    neonIsParamReg(a, r);
+  ok && neonAxpyArgs(cell(p + 2), cell(a + 5), doff, soff, idx)
+
+partial def neonPinOf(p: u64, fallback: u64) : u64 :=
+  let pin := cell(p + 4);
+  if pin = 0 || pin >= 21 || (pin >= 8 && pin < 19) then fallback else pin
+
+-- One f64x2 step: ldr q / fmla.2d / str q / add #16 on both byte offsets.
+partial def neonAxpyQ(dPtr: u64, sPtr: u64, doff: u64, soff: u64, scD: u64) : u64 :=
+  let l0 := emit(1021339648 + doff * 65536 + dPtr * 32);
+  let l1 := emit(1021339648 + soff * 65536 + sPtr * 32 + 1);
+  let f := emit(1337987072 + scD * 65536 + 32);
+  let s0 := emit(1017145344 + doff * 65536 + dPtr * 32);
+  let a0 := emit(2432696320 + 16 * 1024 + doff * 33);
+  emit(2432696320 + 16 * 1024 + soff * 33)
+
+-- Cells 240..249: pD pS dst src doff soff idx sc n lim (axpy emit scratch).
+-- Four q-steps per trip (8 f64) so M4 can overlap loads with FMA.
+partial def neonEmitF64Axpy() : bool :=
+  let pD := cell(240);
+  let pS := cell(241);
+  let dst := cell(242);
+  let src := cell(243);
+  let doff := cell(244);
+  let soff := cell(245);
+  let idx := cell(246);
+  let sc := cell(247);
+  let n := cell(248);
+  let lim := cell(249);
+  let dPtr := neonPinOf(pD, 8);
+  let sPtr := neonPinOf(pS, 9);
+  if dPtr = sPtr then false else
+  let ldD := if dPtr = 8 then emit(4181721088 + dst * 32 + 8) else 0;
+  let ldS := if sPtr = 9 then emit(4181721088 + src * 32 + 9) else 0;
+  let scH := loopPHome(sc);
+  let scD := if scH < 32 then scH else (let mv := emit(2657550336 + sc * 32 + 16); 16);
+  let limM := if lim < 8 then 0 else imm(10, lim);
+  let top := pc();
+  let add8 := emit(2432696320 + 8 * 1024 + idx * 32 + 12);
+  let cmpN := emit(4043309087 + n * 1024 + 12 * 32);
+  let brN := emit(0);
+  let brC := if lim < 8 then 0 else (
+    let pd := emit(2432696320 + 48 * 1024 + doff * 32 + 12);
+    let c0 := emit(3942645791 + 10 * 65536 + 12 * 32);
+    emit(0));
+  let brB := if lim < 8 then 0 else (
+    let ps := emit(2432696320 + 48 * 1024 + soff * 32 + 12);
+    let c1 := emit(3942645791 + 10 * 65536 + 12 * 32);
+    emit(0));
+  let q0 := neonAxpyQ(dPtr, sPtr, doff, soff, scD);
+  let q1 := neonAxpyQ(dPtr, sPtr, doff, soff, scD);
+  let q2 := neonAxpyQ(dPtr, sPtr, doff, soff, scD);
+  let q3 := neonAxpyQ(dPtr, sPtr, doff, soff, scD);
+  let a2 := emit(2432696320 + 8 * 1024 + idx * 33);
+  let back := jumpTo(top);
+  let tail := pc();
+  let p0 := patch(brN, 1409286144 + (tail - brN) * 32 + 8);
+  let p1 := if brC = 0 then 0 else patch(brC, 1409286144 + (tail - brC) * 32 + 8);
+  let p2 := if brB = 0 then 0 else patch(brB, 1409286144 + (tail - brB) * 32 + 8);
+  true
+
+partial def neonParamAt(p: u64, reg: u64) : u64 :=
+  if p = 0 then 0 else if cell(p + 3) = reg then p else neonParamAt(cell(p + 2), reg)
+
+partial def neonF64Axpy(d: u64, e: u64) : bool :=
+  if cell(e) != 8 then false else
+  let guard := cell(e + 2);
+  let gop := cell(guard);
+  if gop != 20 && gop != 18 then false else
+  let gl := cell(guard + 2);
+  let gr := cell(guard + 3);
+  let idxN := if gop = 20 && neonIsParam(gl) then gl else if gop = 18 && neonIsParam(gr) then gr else 0;
+  let nNode := if gop = 20 then gr else gl;
+  let n := loopSmall(nNode);
+  if idxN = 0 || n < 2 || n >= 4096 || loopSmall(cell(e + 3)) != 0 then false else
+  let idx := loopRef(idxN);
+  let rest0 := cell(e + 4);
+  let cond1 := if cell(rest0) = 8 then cell(rest0 + 2) else 0;
+  let body := if cell(rest0) = 8 && loopSmall(cell(rest0 + 3)) = 0 && loopHasSelf(cell(rest0 + 4), d) then cell(rest0 + 4) else rest0;
+  if cell(body) != 7 then false else
+  let st := cell(body + 2);
+  let rec := cell(body + 3);
+  if cell(st) != 133 || cell(rec) != 6 || cell(rec + 7) != d then false else
+  let sa := cell(st + 2);
+  let dst := loopRef(sa);
+  let doffN := cell(sa + 5);
+  let val := cell(doffN + 5);
+  if !neonIsParam(sa) || !neonIsParam(doffN) then false else
+  let doff := loopRef(doffN);
+  -- Discover src/scale from the FMA value; require dst[doff] += scale * src[soff].
+  if cell(val) != 127 || cell(val + 8) != 4 then false else
+  let addL := cell(val + 2);
+  let addR := cell(addL + 5);
+  let mul := if cell(addL) = 127 && cell(addL + 8) = 6 then addL else if cell(addR) = 127 && cell(addR + 8) = 6 then addR else 0;
+  let loaded := if mul = addL then addR else addL;
+  if mul = 0 || !neonF64Load(loaded, dst, doff) then false else
+  let m0 := cell(mul + 2);
+  let m1 := cell(m0 + 5);
+  let scN := if neonIsParam(m0) then m0 else if neonIsParam(m1) then m1 else 0;
+  let srcLd := if neonIsParam(m0) then m1 else m0;
+  if scN = 0 || cell(srcLd) != 132 then false else
+  let srcA := cell(srcLd + 2);
+  let soffN := cell(srcA + 5);
+  if !neonIsParam(srcA) || !neonIsParam(soffN) then false else
+  let src := loopRef(srcA);
+  let soff := loopRef(soffN);
+  let sc := loopRef(scN);
+  if dst = src || dst >= 8 || src >= 8 || doff >= 8 || soff >= 8 || idx >= 8 || sc >= 8 then false else
+  if dst = doff || dst = soff || dst = idx || src = doff || src = soff || src = idx then false else
+  if !neonAxpyArgs(cell(d + 2), cell(rec + 2), doff, soff, idx) then false else
+  let k1 := neonGtImm(if cell(cond1) = 22 then cell(cond1 + 2) else cond1, doff);
+  let k2 := if cell(cond1) = 22 then neonGtImm(cell(cond1 + 3), soff) else k1;
+  let lim := if k1 >= 16 && k1 != 4096 && (k1 = k2 || k2 = 4096) then k1 - 8 else 0;
+  if lim = 0 then false else
+  let pD := neonParamAt(cell(d + 2), dst);
+  let pS := neonParamAt(cell(d + 2), src);
+  let b0 := put(240, pD);
+  let b1 := put(241, pS);
+  let b2 := put(242, dst);
+  let b3 := put(243, src);
+  let b4 := put(244, doff);
+  let b5 := put(245, soff);
+  let b6 := put(246, idx);
+  let b7 := put(247, sc);
+  let b8 := put(248, n);
+  let b9 := put(249, lim);
+  neonEmitF64Axpy()
+
 partial def neonTry(d: u64, e: u64, start: u64) : bool :=
   if neonMap(d, e) then true else
   let r0 := put(250, start);
@@ -818,4 +972,6 @@ partial def neonTry(d: u64, e: u64, start: u64) : bool :=
   let r3 := put(250, start);
   if neonF32GeScan(d, e) then true else
   let r4 := put(250, start);
+  if neonF64Axpy(d, e) then true else
+  let r5 := put(250, start);
   neonBytesTry(d, e, start)

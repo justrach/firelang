@@ -3,9 +3,6 @@
 -- Globals: 113 ByteBuf used, 114 Cli used, 115 Float used, 116 lit list,
 -- 117 SMT mut-log list, 118 Stat used.
 
-partial def bbIsType(ty: u64) : bool := ty >= 12 && ty <= 15
-partial def bbIsBorrowType(ty: u64) : bool := ty = 5 || ty = 9 || ty = 14
-partial def bbIsMutBorrowType(ty: u64) : bool := ty = 7 || ty = 10 || ty = 13 || ty = 15
 partial def bbIsOp(op: u64) : bool := (op >= 85 && op <= 99) || (op >= 120 && op <= 127) || op = 131
 partial def bbIsPureOp(op: u64) : bool :=
   op = 86 || op = 87 || op = 88 || op = 94 || op = 99 || op = 121 || op = 123 || op = 126 || op = 127
@@ -684,10 +681,171 @@ partial def bbEmitFloatArm(fk: u64, rd: u64, xa: u64, xb: u64) : u64 :=
   let f := emit(if fk = 4 then 509683712 else if fk = 5 then 509687808 else if fk = 6 then 509675520 else 509679616);
   emit(2657484800 + rd)
 
+-- FADD/FSUB/FMUL/FDIV d0,d0,d0 bases; Rm/Rn/Rd are added by the caller.
+partial def f64Bin(fk: u64) : u64 :=
+  if fk = 4 then 509618176 else if fk = 5 then 509622272 else
+  if fk = 6 then 509609984 else 509614080
+
+-- FMADD/FMSUB/FNMSUB using homed operands in place; only missing leaves go
+-- to fd..fd+2. opc is 0x1F400000 / 0x1F408000 / 0x1F608000.
+partial def loopFmaMixed(ma: u64, c: u64, fd: u64, r: u64, opc: u64) : u64 :=
+  let hn := loopFHome(ma);
+  let hm := loopFHome(cell(ma + 5));
+  let ha := loopFHome(c);
+  if hn < 32 && hm < 32 && ha < 32 then (
+    let f := emit(opc + hm * 65536 + ha * 1024 + hn * 32 + fd);
+    r)
+  else
+  let t0 := if hn < 32 then r else loopFloatD(ma, fd, r);
+  if hn >= 32 && t0 = 32 then 32 else
+  let n := if hn < 32 then hn else fd;
+  let r1 := if hn < 32 then r else loopFree(r, t0);
+  let t1 := if hm < 32 then t0 else loopFloatD(cell(ma + 5), fd + 1, r1);
+  if hm >= 32 && t1 = 32 then 32 else
+  let m := if hm < 32 then hm else fd + 1;
+  let r2 := if hm < 32 then r1 else loopFree(r1, t1);
+  let t2 := if ha < 32 then t1 else loopFloatD(c, fd + 2, r2);
+  if ha >= 32 && t2 = 32 then 32 else
+  let a := if ha < 32 then ha else fd + 2;
+  let f := emit(opc + m * 65536 + a * 1024 + n * 32 + fd);
+  if ha >= 32 then t2 else if hm >= 32 then t1 else t0
+
+-- LDR Dd from a u64 slice. Folded #imm, else [base, idx] (scaled lsl #3).
+partial def loopFloatLoad(e: u64, fd: u64, r: u64) : u64 :=
+  let a := cell(e + 2);
+  let sr := loopExpr(a, r);
+  if sr = 32 then 32 else
+  let off := cell(a + 5);
+  let k := loopSmall(off);
+  if k != 4096 && k % 8 = 0 && k / 8 < 4096 then (
+    let base := loopSlicePtr(a, sr);
+    let ld := emit(4248829952 + k / 8 * 1024 + base * 32 + fd);
+    sr)
+  else (
+    let scaled := loopScaleOf(off, 8);
+    let ir := loopExpr(if scaled != 0 then scaled else off, loopFree(r, sr));
+    if ir = 32 then 32 else
+    let base := loopSlicePtr(a, sr);
+    let ld := emit(4234176512 + (if scaled != 0 then 4096 else 0) + ir * 65536 + base * 32 + fd);
+    ir)
+
+-- Evaluate a Float.* tree into d-register fd (0..7). Homed leaves in d16..d23
+-- are used in place; other leaves fmov from GPRs. 32 = unsupported / pressure.
+partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
+  if fd >= 32 || loopFull(r) then 32 else
+  if cell(e) = 5 then (
+    let h := loopFHome(e);
+    if h < 32 then (let mv := loopFMovD(fd, h); r) else
+    let g := loopExpr(e, r);
+    if g = 32 then 32 else
+    let mv := emit(2657550336 + g * 32 + fd);
+    g)
+  else if cell(e) = 1 then (
+    let bits := wordValue(cell(e + 1));
+    let imm := fmovImm(fd, bits);
+    if imm != 32 then r else
+    let g := loopExpr(e, r);
+    if g = 32 then 32 else
+    let mv := emit(2657550336 + g * 32 + fd);
+    g)
+  else if cell(e) = 132 then loopFloatLoad(e, fd, r)
+  else if cell(e) != 127 then (
+    let g := loopExpr(e, r);
+    if g = 32 then 32 else
+    let mv := emit(2657550336 + g * 32 + fd);
+    g) else
+  let fk := cell(e + 8);
+  if fk = 8 || fk = 9 || fk >= 13 then 32 else
+  let args := cell(e + 2);
+  if fk = 1 || fk = 2 then (
+    let g := loopExpr(args, r);
+    if g = 32 then 32 else
+    let cv := emit((if fk = 1 then 2657222656 else 2657288192) + g * 32 + fd);
+    g) else
+  if fk = 10 || fk = 11 || fk = 12 then (
+    let a := loopFloatD(args, fd, r);
+    if a = 32 then 32 else
+    -- FNEG/FSQRT/FRINTM Dd, Dd (0x1E614000 / 0x1E61C000 / 0x1E654000).
+    -- Bits 20-16 are the 1-source opcode and must stay 0 for the Rm field.
+    let op := emit((if fk = 10 then 509689856 else if fk = 11 then 509722624 else 509952000) + fd * 33);
+    a) else
+  let l := args;
+  let rr := cell(args + 5);
+  let mulL := fk = 4 && cell(l) = 127 && cell(l + 8) = 6 && fd + 2 < 32;
+  let mulR := fk = 4 && cell(rr) = 127 && cell(rr + 8) = 6 && fd + 2 < 32;
+  let subR := fk = 5 && cell(rr) = 127 && cell(rr + 8) = 6 && fd + 2 < 32;
+  let subL := fk = 5 && cell(l) = 127 && cell(l + 8) = 6 && fd + 2 < 32;
+  if mulL || mulR then (
+    let m := if mulL then l else rr;
+    let c := if mulL then rr else l;
+    loopFmaMixed(cell(m + 2), c, fd, r, 524288000)) else
+  if subR || subL then (
+    let m := if subL then l else rr;
+    let c := if subL then rr else l;
+    -- FMSUB Dd=Da-Dn*Dm (0x1F408000); FNMSUB Dd=Dn*Dm-Da (0x1F608000).
+    loopFmaMixed(cell(m + 2), c, fd, r, if subL then 526417920 else 524320768)) else
+  -- Homed leaves (d16..) and x*x / x+x stay in d-regs; no GPR shuttle.
+  let h0 := loopFHome(l);
+  let h1 := loopFHome(rr);
+  if h0 < 32 && h1 < 32 then (
+    let f := emit(f64Bin(fk) + h1 * 65536 + h0 * 32 + fd);
+    r)
+  else if cell(l) = 5 && cell(rr) = 5 && cell(l + 7) = cell(rr + 7) then (
+    let t0 := loopFloatD(l, fd, r);
+    if t0 = 32 then 32 else
+    let f := emit(f64Bin(fk) + fd * 65536 + fd * 33);
+    t0) else
+  if h0 < 32 then (
+    let t1 := loopFloatD(rr, fd, r);
+    if t1 = 32 then 32 else
+    let f := emit(f64Bin(fk) + fd * 65536 + h0 * 32 + fd);
+    t1)
+  else if h1 < 32 then (
+    let t0 := loopFloatD(l, fd, r);
+    if t0 = 32 then 32 else
+    let f := emit(f64Bin(fk) + h1 * 65536 + fd * 32 + fd);
+    t0)
+  else if fk = 7 && fd + 1 < 32 then (
+    -- Divisor first so FSQRT/FMUL overlap the dividend materialize.
+    let t1 := loopFloatD(rr, fd + 1, r);
+    if t1 = 32 then 32 else
+    let t0 := loopFloatD(l, fd, loopFree(r, t1));
+    if t0 = 32 then 32 else
+    let f := emit(f64Bin(7) + (fd + 1) * 65536 + fd * 33);
+    t0)
+  else
+  let t0 := loopFloatD(l, fd, r);
+  if t0 = 32 || fd + 1 >= 32 then 32 else
+  let t1 := loopFloatD(rr, fd + 1, loopFree(r, t0));
+  if t1 = 32 then 32 else
+  let f := emit(f64Bin(fk) + (fd + 1) * 65536 + fd * 33);
+  t1
+
 partial def bbLoopFloat(e: u64, r: u64) : u64 :=
   let fk := cell(e + 8);
   if fk = 8 || fk = 9 || fk >= 14 then 32 else
   let args := cell(e + 2);
+  let start := pc();
+  if fk = 13 then (
+    let a := loopFloatD(args, 0, r);
+    if a = 32 then 32 else
+    let b := loopFloatD(cell(args + 5), 1, loopFree(r, a));
+    if b = 32 then 32 else
+    let c := emit(509681664);
+    let s0 := emit(2594166752 + r);
+    let s1 := emit(2592080896 + r * 65536 + 13 * 4096 + r * 32 + r);
+    let s2 := emit(2592080896 + r * 65536 + 1 * 4096 + r * 32 + r);
+    let m3 := emit(3531604075);
+    let s3 := emit(2592079872 + r * 65536 + 6 * 4096 + 11 * 32 + r);
+    r) else
+  if fk = 3 then (
+    let a := loopFloatD(args, 0, r);
+    if a = 32 then 32 else
+    let cv := emit(2658664448 + r);
+    r) else
+  let d := loopFloatD(e, 0, r);
+  if d != 32 then (let mv := emit(2657484800 + r); r) else
+  let undo := put(250, start);
   let a := loopExpr(args, r);
   if a = 32 then 32 else
   if fk <= 3 || (fk >= 10 && fk <= 12) then (let em := bbEmitFloatArm(fk, r, a, 0); r) else

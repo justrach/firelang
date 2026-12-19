@@ -1,84 +1,63 @@
--- Odd-only bit-packed Sieve of Eratosthenes, N = 100,000,000.
--- Matches hbench 01_sieve/bench.c RESULT=count:xor.
--- ByteBuf: word0 count, word1 xor, bytes 16+ odd-only bits.
+-- hbench 01_sieve: odd-only bit-packed Sieve of Eratosthenes, limit=100M.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
 
-partial def pushByte(b: ByteBuf, c: u64) : ByteBuf :=
-  if byteBufLen(b) < 17592186044416 then byteBufPush(b, c) else b
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
 
-partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
-  let b1 := if n >= 10 then appendU64(b, n / 10) else b;
-  pushByte(b1, 48 + (n % 10))
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
 
-partial def writeOut(s: Bytes) : u64 uses [Io] :=
-  let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
-  0
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
 
-def bitOff() : u64 := 16
+partial def mark(bits: MutBytes, j: u64, maxK: u64, p: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
+  if j > maxK then 0 else
+  let i := Bit.shr(j, 3);
+  let w := byteSet(bits, i, Bit.or(byteGet(bits, i), Bit.shl(1, Bit.and(j, 7))));
+  let n := Bit.add(j, p);
+  if n < j then 0 else mark(bits, n, maxK, p)
 
-partial def markOdds(b: ByteBuf, j: u64, p: u64, maxk: u64) : ByteBuf :=
-  if j > maxk then b
-  else
-    let i := bitAdd(bitOff(), bitShr(j, 3));
-    if i >= byteBufLen(b) then b
-    else
-      let old := byteBufGet(b, i);
-      let bit := bitShl(1, bitAnd(j, 7));
-      let b2 := byteBufSet(b, i, bitOr(old, bit));
-      markOdds(b2, bitAdd(j, p), p, maxk)
+partial def outer(bits: MutBytes, k: u64, maxK: u64, limit: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
+  let p := Bit.add(Bit.shl(k, 1), 1);
+  if p > 65535 then 0 else
+  if Bit.mul(p, p) > limit then 0 else
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  let m := if bit = 0 then mark(bits, Bit.shr(Bit.sub(Bit.mul(p, p), 1), 1), maxK, p) else 0;
+  outer(bits, Bit.add(k, 1), maxK, limit)
 
-partial def sieveK(b: ByteBuf, k: u64, limit: u64, maxk: u64) : ByteBuf :=
-  let p := bitAdd(bitShl(k, 1), 1);
-  if p > 4294967295 || bitMul(p, p) > limit then b
-  else
-    let i := bitAdd(bitOff(), bitShr(k, 3));
-    if i >= byteBufLen(b) then b
-    else
-      let occupied := bitAnd(bitShr(byteBufGet(b, i), bitAnd(k, 7)), 1);
-      if occupied != 0 then sieveK(b, bitAdd(k, 1), limit, maxk)
-      else
-        let start := bitShr(bitAdd(bitMul(p, p), 18446744073709551615), 1);
-        sieveK(markOdds(b, start, p, maxk), bitAdd(k, 1), limit, maxk)
-
-partial def countFill(b: ByteBuf, k: u64, maxk: u64) : ByteBuf :=
-  if k > maxk then b
-  else
-    let i := bitAdd(bitOff(), bitShr(k, 3));
-    if i >= byteBufLen(b) then b
-    else
-      let occupied := bitAnd(bitShr(byteBufGet(b, i), bitAnd(k, 7)), 1);
-      if occupied != 0 then countFill(b, bitAdd(k, 1), maxk)
-      else if byteBufLen(b) < 16 then b
-      else
-        let p := bitAdd(bitShl(k, 1), 1);
-        let c0 := byteBufGet64(b, 0);
-        let x0 := byteBufGet64(b, 1);
-        let b1 := byteBufSet64(b, 0, bitAdd(c0, 1));
-        let b2 := byteBufSet64(b1, 1, bitXor(x0, p));
-        countFill(b2, bitAdd(k, 1), maxk)
-
-def limit() : u64 := 100000000
+partial def tally(bits: Bytes, k: u64, maxK: u64, cnt: u64, xsum: u64) : u64 :=
+  if k > maxK then Bit.or(Bit.shl(cnt, 32), Bit.and(xsum, 4294967295)) else
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  if bit = 0 then
+    tally(bits, Bit.add(k, 1), maxK, Bit.add(cnt, 1), Bit.xor(xsum, Bit.add(Bit.shl(k, 1), 1)))
+  else tally(bits, Bit.add(k, 1), maxK, cnt, xsum)
 
 partial def main() : u64 uses [Io] :=
-  let maxk := bitShr(bitAdd(limit(), 18446744073709551615), 1);
-  let want := bitAdd(bitAdd(bitOff(), bitShr(maxk, 3)), 1);
-  let nbytes := if want < 24 then 24 else want;
-  let raw := byteBuf(nbytes);
-  if byteBufLen(raw) < 24 then (let d0 := byteBufDrop(raw); 0)
-  else
-    let bits0 := byteBufSet64(byteBufSet64(raw, 0, 1), 1, 2);
-    let bits1 := sieveK(bits0, 1, limit(), maxk);
-    let bits := countFill(bits1, 1, maxk);
-    if byteBufLen(bits) < 16 then (let d1 := byteBufDrop(bits); 0)
-    else
-      let count := byteBufGet64(bits, 0);
-      let xsum := byteBufGet64(bits, 1);
-      let d1 := byteBufDrop(bits);
-      let b0 := byteBufCopy(byteBuf(7), 0, lit("RESULT="), 0, 7);
-      let b1 := appendU64(b0, count);
-      let b2 := pushByte(b1, 58);
-      let b3 := appendU64(b2, xsum);
-      let b4 := pushByte(b3, 10);
-      let wr := writeOut(byteBufBytes(b4));
-      let d := byteBufDrop(b4);
-      0
+  let limit := 100000000;
+  let maxK := Bit.shr(limit - 1, 1);
+  let nbytes := Bit.add(Bit.shr(maxK, 3), 1);
+  let b := byteBuf(nbytes);
+  let _m := outer(byteBufMutBytes(b), 1, maxK, limit);
+  let packed := tally(byteBufBytes(b), 1, maxK, 1, 2);
+  let cnt := Bit.shr(packed, 32);
+  let xsum := Bit.and(packed, 4294967295);
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appU64(s0, cnt);
+  let s2 := appLit(s1, lit(":"));
+  let s3 := appU64(s2, xsum);
+  let s4 := if byteBufLen(s3) < 17592186044416 then byteBufPush(s3, 10) else s3;
+  let w := wr(byteBufBytes(s4));
+  let d := byteBufDrop(s4);
+  let db := byteBufDrop(b);
+  0

@@ -47,11 +47,7 @@ partial def codecBase64(src: Bytes, dst: MutBytes) : u64 :=
   b64Loop(src, dst, 0, 0)
 
 partial def fnvMul(h: u64) : u64 :=
-  let lo := h % 4294967296;
-  let hi := h / 4294967296;
-  let p0 := lo * 435;
-  let hiSum := (p0 / 4294967296 + (hi * 435 + lo * 256) % 4294967296) % 4294967296;
-  Bit.or(p0 % 4294967296, Bit.shl(hiSum, 32))
+  Bit.mul(h, 1099511628211)
 
 partial def fnvLoop(src: Bytes, i: u64, h: u64) : u64 :=
   if i >= byteLen(src) then h else

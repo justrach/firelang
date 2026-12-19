@@ -236,15 +236,11 @@ partial def xlBit(e: u64, i: u64) : u64 :=
     let sh := xThree(72 + dst / 8, 193, (if op = 139 then 224 else 232) + dst % 8);
     let imm := xByte(k);
     dst
-  ) else if op = 142 && cell(b) = 1 && k < 2147483648 then (
+  ) else if (op = 136 || op = 137 || op = 138 || op = 142 || op = 143) && cell(b) = 1 && k < 2147483648 then (
     let copy := xlMove(dst, ar);
-    let calc := xlImm(10, dst, k);
+    let calc := xlImm(if op = 142 then 10 else if op = 143 then 11 else op, dst, k);
     dst
-  ) else if (op = 136 || op = 137 || op = 138) && cell(b) = 1 && k < 2147483648 then (
-    let copy := xlMove(dst, ar);
-    let calc := xlImm(op, dst, k);
-    dst
-  ) else if op = 143 && cell(b) = 1 && k < 2147483648 then (
+  ) else if op = 144 && cell(b) = 1 && k < 2147483648 then (
     if k = 1 then (let c := xlMove(dst, ar); dst) else
     if k = 2 || k = 4 || k = 8 then (
       let c := xlMove(dst, ar);
@@ -267,12 +263,12 @@ partial def xlBit(e: u64, i: u64) : u64 :=
   let br := xlAsGpr(xlExpr(b, i + 1), i + 1);
   if br = 32 then 32 else
   if br = dst && ar != dst then (
-    let calc := if op = 143 then xlReg(175, dst, ar) else
-      xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else 3, dst, ar);
+    let calc := if op = 144 then xlReg(175, dst, ar) else
+      xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, dst, ar);
     dst) else
   let copy := xlMove(dst, ar);
-  let calc := if op = 143 then xlReg(175, dst, br) else
-    xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else 3, dst, br);
+  let calc := if op = 144 then xlReg(175, dst, br) else
+    xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, dst, br);
   dst
 
 -- ByteBuf: {data*, len, cap, error}. Loads go through the data pointer.
@@ -364,15 +360,12 @@ partial def xlAddFlit(v: u64) : u64 :=
   let c := put(rec + 2, cell(239));
   put(239, rec)
 
-partial def xlPinFlitArg(e: u64) : u64 :=
-  if e = 0 || cell(e) != 1 then 0 else xlAddFlit(wordValue(cell(e + 1)))
-
 partial def xlPinFlits(e: u64) : u64 :=
   if e = 0 then 0 else
   let p := if cell(e) = 127 then (
     let a := cell(e + 2);
-    let pa := xlPinFlitArg(a);
-    xlPinFlitArg(cell(a + 5))) else 0;
+    let pa := if cell(a) = 1 then xlAddFlit(wordValue(cell(a + 1))) else 0;
+    if cell(a + 5) != 0 && cell(cell(a + 5)) = 1 then xlAddFlit(wordValue(cell(cell(a + 5) + 1))) else 0) else 0;
   let r2 := xlPinFlits(cell(e + 2));
   let r3 := xlPinFlits(cell(e + 3));
   let r4 := xlPinFlits(cell(e + 4));
@@ -533,14 +526,12 @@ partial def xlStage(e: u64, p: u64, i: u64) : bool :=
   let dst := cell(p + 3);
   let op := cell(e);
   let lhs := cell(e + 2);
-  let rhs := if op = 142 then cell(lhs + 5) else cell(e + 3);
+  let rhs := loopStepRhs(e);
   let bumpReg := op = 142 && cell(lhs) = 5 && loopRef(lhs) = dst && cell(rhs) = 5 &&
                  cell(lhs + 7) = cell(238) && cell(rhs + 7) != cell(238) &&
                  cell(cell(rhs + 7)) != 7;
-  let bump := ((op = 10 || op = 11) && cell(lhs) = 5 && loopRef(lhs) = dst &&
-               loopSmall(cell(e + 3)) < 128) ||
-              (op = 142 && cell(lhs) = 5 && loopRef(lhs) = dst && loopSmall(rhs) < 128) ||
-              bumpReg;
+  let bump := ((op = 10 || op = 11 || op = 142 || op = 143) &&
+               cell(lhs) = 5 && loopRef(lhs) = dst && loopSmall(rhs) < 128) || bumpReg;
   let v := if bump then dst else xlExpr(e, i);
   if v = 32 then false else
   let copy := v != dst && (v = 1 || v = 2 || (v >= 6 && v <= (if i >= 8 then 9 else 11)));
@@ -554,25 +545,24 @@ partial def xlCommit(e: u64, p: u64) : u64 :=
   if e = 0 then 0 else
   let dst := cell(p + 3);
   let reg := cell(e + 13);
-  let rhs := if cell(e) = 142 then cell(cell(e + 2) + 5) else cell(e + 3);
-  let k := loopSmall(rhs);
   let move := if reg = 32 then (
+    let rhs := loopStepRhs(e);
     if cell(e) = 142 && cell(rhs) = 5 then xlReg(3, dst, loopRef(rhs)) else
-    xlImm(if cell(e) = 11 then 11 else 10, dst, k)) else xlMove(dst, reg);
+    xlImm(loopWordOp(cell(e)), dst, loopSmall(rhs))) else xlMove(dst, reg);
   xlCommit(cell(e + 5), cell(p + 2))
 
-partial def xlPush248(at: u64) : u64 :=
+partial def xlPushN(n: u64, at: u64) : u64 :=
   let rec := alloc(2);
-  let link := put(rec + 1, cell(248));
+  let link := put(rec + 1, cell(n));
   let head := put(rec, at);
-  put(248, rec)
+  put(n, rec)
 
-partial def xlHere248() : u64 :=
-  if cell(248) = 0 then 0 else
-  let rec := cell(248);
-  let next := put(248, cell(rec + 1));
+partial def xlHereN(n: u64) : u64 :=
+  if cell(n) = 0 then 0 else
+  let rec := cell(n);
+  let next := put(n, cell(rec + 1));
   let p := xHere(cell(rec));
-  xlHere248()
+  xlHereN(n)
 
 -- jcc-true for a compare, or for every compare in an || tree (op 22).
 partial def xlEmitTrue(e: u64, i: u64) : bool :=
@@ -580,7 +570,7 @@ partial def xlEmitTrue(e: u64, i: u64) : bool :=
     if !xlEmitTrue(cell(e + 2), i) then false else xlEmitTrue(cell(e + 3), i)) else
   let cc := xlCompare(e, i);
   if cc = 32 then false else
-  let keep := xlPush248(xBranch(128 + cc));
+  let keep := xlPushN(248, xBranch(128 + cc));
   true
 
 -- Float.cmp(a, b) = 2 is "above"; ucomisd unordered/below/eq all take JBE.
@@ -616,7 +606,7 @@ partial def xlJumpFalse(e: u64, i: u64, to: u64) : u64 :=
     if !xlEmitTrue(cell(e + 2), i) then 32 else
     let miss := xlJumpFalse(cell(e + 3), i, to);
     if miss = 32 then 32 else
-    let hits := xlHere248();
+    let hits := xlHereN(248);
     let restore := put(248, saved);
     miss) else
   let cc := xlCompare(e, i);
@@ -624,18 +614,6 @@ partial def xlJumpFalse(e: u64, i: u64, to: u64) : u64 :=
   let jmp := xBranch(128 + (if cc % 2 = 0 then cc + 1 else cc - 1));
   if to = 0 then jmp else (let p := xPatch(jmp, to); jmp)
 
-partial def xlPushEpi(at: u64) : u64 :=
-  let rec := alloc(2);
-  let link := put(rec + 1, cell(249));
-  let head := put(rec, at);
-  put(249, rec)
-
-partial def xlHereEpi() : u64 :=
-  if cell(249) = 0 then 0 else
-  let rec := cell(249);
-  let next := put(249, cell(rec + 1));
-  let p := xHere(cell(rec));
-  xlHereEpi()
 
 -- 2^41-1 is the ByteBuf word-index guard used with 8*i+8 > len.
 partial def xlIsK(e: u64) : bool :=
@@ -645,7 +623,7 @@ partial def xlIsLen(e: u64) : bool := cell(e) = 86
 
 partial def xlIsWordOff(e: u64) : bool :=
   let a := cell(e + 2);
-  cell(e) = 142 && cell(a) = 143 && loopSmall(cell(a + 5)) = 8 &&
+  cell(e) = 142 && cell(a) = 144 && loopSmall(cell(a + 5)) = 8 &&
     loopSmall(cell(cell(a + 2) + 5)) = 8
 
 -- wordOob is `i > 2^41-1 || 8*i+8 > len` (ops 19 `>` / 20 `>=`).
@@ -682,10 +660,9 @@ partial def xlBumpWalk(args: u64, params: u64, args0: u64, params0: u64) : u64 :
   if args = 0 || params = 0 then 0 else
   let op := cell(args);
   let lhs := cell(args + 2);
-  let rhs := if op = 142 then cell(lhs + 5) else cell(args + 3);
-  if ((op = 10 || op = 11) && cell(lhs) = 5 && cell(lhs + 7) = params && loopSmall(cell(args + 3)) > 0 &&
-      loopSmall(cell(args + 3)) < 128) ||
-     (op = 142 && cell(lhs) = 5 && cell(lhs + 7) = params && loopSmall(rhs) > 0 && loopSmall(rhs) < 128) ||
+  let rhs := loopStepRhs(args);
+  if ((op = 10 || op = 11 || op = 142) && cell(lhs) = 5 && cell(lhs + 7) = params &&
+      loopSmall(rhs) > 0 && loopSmall(rhs) < 128) ||
      (op = 142 && cell(lhs) = 5 && cell(lhs + 7) = params && cell(rhs) = 5 &&
       cell(rhs + 7) != params && cell(cell(rhs + 7)) != 7 &&
       xlPassThru(args0, params0, cell(rhs + 7))) then params else
@@ -724,7 +701,7 @@ partial def xlRole(e: u64, p: u64, d: u64, fc: bool) : u64 :=
   let here := if op = 5 && cell(e + 7) = p then (if fc then 1 else 2) else 0;
   let nxt := op = 127 || (op = 6 && cell(e + 7) = d);
   let a := if op = 5 || op = 1 then 0 else xlRole(cell(e + 2), p, d, nxt);
-  let b := if op = 5 || op = 1 || op = 6 || op = 127 || (op >= 136 && op <= 143) then 0 else
+  let b := if op = 5 || op = 1 || op = 6 || op = 127 || (op >= 136 && op <= 144) then 0 else
     xlRole(cell(e + 3), p, d, false);
   let c := if op != 8 then 0 else xlRole(cell(e + 4), p, d, false);
   let s := xlRole(cell(e + 5), p, d, fc);
@@ -820,7 +797,7 @@ partial def xlBodyIf(e: u64, d: u64, i: u64) : bool :=
     let ans := xlExpr(yes, i);
     if ans = 32 then false else
     let mv := xlMove(0, ans);
-    let leave := if cell(246) = 1 then xlPushEpi(xBranch(233)) else xByte(195);
+    let leave := if cell(246) = 1 then xlPushN(249, xBranch(233)) else xByte(195);
     let here := xHere(skip);
     xlBody(no, d, i)) else
   let go := xBranch(233);
@@ -828,7 +805,7 @@ partial def xlBodyIf(e: u64, d: u64, i: u64) : bool :=
   let ans := xlExpr(no, i);
   if ans = 32 then false else
   let mv := xlMove(0, ans);
-  let leave := if cell(246) = 1 then xlPushEpi(xBranch(233)) else xByte(195);
+  let leave := if cell(246) = 1 then xlPushN(249, xBranch(233)) else xByte(195);
   let self := xHere(go);
   xlBody(yes, d, i)
 
@@ -1045,7 +1022,7 @@ partial def xlEpilogue(e: u64, i: u64) : bool :=
   let answer := xlExpr(cell(e + 3), i);
   if answer = 32 then false else
   let move := xlMove(0, answer);
-  let epi := xlHereEpi();
+  let epi := xlHereN(249);
   let restore := if i = 0 then xlPreserve(0, true) else 0;
   let ret := xByte(195);
   true
@@ -1083,7 +1060,7 @@ partial def xlEmit(d: u64, e: u64, i: u64) : bool :=
     let bodyOk := if ax then true else (let rewind := put(250, axAt); xlRotated(d, hdr, i));
     if !bodyOk then false else
     let toEnd := xBranch(233);
-    let slowAt := xlHere248();
+    let slowAt := xlHereN(248);
     let slow := put(244, 0);
     if !xlRotated(d, e, i) then false else
     let end := xHere(toEnd);
