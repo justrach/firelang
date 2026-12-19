@@ -733,6 +733,8 @@ partial def loopPrologue(d: u64):u64 :=
  let z9:=put(188,0);
  let za:=put(189,0);
  let zb:=put(180,0);
+ let zp:=put(228,0);
+ let zq:=put(192,0);
  let zf:=put(171,0);
  let zg:=loopArmClr(0);
  let zh:=put(183,0);
@@ -890,8 +892,12 @@ partial def loopStore(e: u64,r: u64):u64 :=
   let hv:=loopFHome(j);
   let d:=if hv < 32 then 0 else loopFloatD(j,0,loopFree(loopFree(r,sr),ir));
   if hv>=32&&d=32 then 32 else
-  let st:=if c||(f&&bp!=0) then emit(4244635648+(k/8)*1024+pr*32+(if hv < 32 then hv else 0))
-       else loopF64Store(if f then 1 else 0,i,k,ir,g,if hv < 32 then hv else 0);
+  let fd:=if hv < 32 then hv else 0;
+  let st:=if c||(f&&bp!=0) then emit(4244635648+(k/8)*1024+pr*32+fd)
+       else loopF64Store(if f then 1 else 0,i,k,ir,g,fd);
+  let hi:=if cell(228)=0||bp!=cell(184)+1||cell(191)=0||!(c||f) then 0 else
+   (let u:=emit(1578632192+fd*32+31);
+    emit(4244635648+((k+cell(191))/8)*1024+pr*32+31));
   if cell(215)=1 then r else ir)
  else (
  let vr:=loopExpr(j,loopFree(loopFree(r,sr),ir));
@@ -1019,10 +1025,12 @@ partial def loopCommit(e: u64,i: u64):u64 :=
   if b < 32 then movReg(i,b) else
   if b > 32 then wordOp(loopWordOp(cell(e)),0,i,i,b-32) else
   emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
-    loopSmall(loopStepRhs(e))*1024+i*33);
+    (if cell(228)!=0&&i+1=cell(190)&&loopSmall(loopStepRhs(e))=1 then 2
+     else loopSmall(loopStepRhs(e)))*1024+i*33);
  let bump:=b=32&&loopAddImm(cell(e))&&loopSmall(loopStepRhs(e))=1;
  let k16:=if bump&&cell(226)=i+1 then cell(227) else 0;
- let k17:=if bump&&cell(190)=i+1 then cell(191) else 0;
+ let k17:=if bump&&cell(190)=i+1 then
+  (if cell(228)!=0 then cell(191)*2 else cell(191)) else 0;
  let b16:=loopBumpMul(16,k16);
  let b17:=loopBumpMul(17,k17);
  let d:=(b < 32&&b=i)||(b>=65&&b < 96);
@@ -1321,7 +1329,7 @@ partial def loopBindLet(e: u64,r: u64,d: u64):u64 :=
  let b:=loopTailHome(cell(e+3),d,e,a);
  let fd:=if b < 32 then b else cell(229);
  let c:=loopFloatKind(cell(e+3),e,false,d);
- let pair:=if fk=5&&fd<32 then loopPairF64(e,r,fd) else 32;
+ let pair:=if cell(228)=0&&fk=5&&fd<32 then loopPairF64(e,r,fd) else 32;
  if pair!=32 then pair else
  if fk>=4&&fk<=12&&fk!=8&&fk!=9&&fd < 32&&c!=0 then (
   let f:=pc();
@@ -1441,6 +1449,15 @@ partial def loopArmFill(k: u64,at: u64):u64 :=
  let e:=if !c&&d!=0 then armBranch(d,at,335544320) else 0;
  let f:=if c then 0 else (let a:=put(172+k,at); put(171,cell(171)+b));
  loopArmFill(k+1,at)
+partial def loopClrHome(e: u64):u64 :=
+ if e=0 then 0 else
+ let z:=put(e+13,0);
+ if cell(e)=7 then (let a:=loopClrHome(cell(e+2)); loopClrHome(cell(e+3))) else
+ if cell(e)=8 then (let a:=loopClrHome(cell(e+3)); loopClrHome(cell(e+4))) else
+ if cell(e)=6 then loopClrHome(cell(e+2)) else
+ loopClrHome(cell(e+5))
+partial def loopDup2(d: u64,n: u64):u64 :=
+ if d>=n||d>=21 then 0 else (let a:=emit(1309148160+d*33); loopDup2(d+1,n))
 -- `if cond then ... else ...` with an error-0 invariant hoisted in front.
 partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  if loopBitWord(e,d,r,loopTop) then true else
@@ -1448,6 +1465,7 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let z:=if y!=0&&!loopHasGR(cell(e+4)) then (
   let x:=loopInvClr(0);
   let h:=loopInvF64(cell(e+4),r,y,cell(e+4));
+  let du:=if cell(239)!=0 then loopDup2(16,cell(229)) else 0;
   if cell(239)!=0 then put(181,pc()) else 0) else 0;
  let a:=cell(cond)=5;
  let b:=cell(cond)=9&&cell(cell(cond+2))=5;
@@ -1480,7 +1498,23 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let u:=if o!=0 then loopArmCatch(pc(),cell(e+4),d) else 0;
  let v:=if loopSmall(cell(e+3))=0 then loopGuardReg(cond) else 0;
  let w:=if cell(181)=0&&v!=0 then loopInnerHdr(cell(e+4),r,v) else 0;
- loopStateBody(cell(e+4),d,r,loopTop)
+ let lim:=if cell(cell(cond+2))=5 then loopSmall(cell(cond+3)) else loopSmall(cell(cond+2));
+ if y=0||y!=cell(190)||cell(239)=0||cell(191)=0||lim<2||lim>=4096 then
+  loopStateBody(cell(e+4),d,r,loopTop) else
+ let c1:=emit(4043309087+(lim-1)*1024+(y-1)*32);
+ let br:=emit(0);
+ let fd0:=cell(229);
+ let n0:=cell(167);
+ let p1:=put(228,1);
+ let ok1:=loopStateBody(cell(e+4),d,r,loopTop);
+ let cl:=loopClrHome(cell(e+4));
+ let p0:=put(228,0);
+ let p2:=put(192,0);
+ let p3:=put(185,0);
+ let rf:=put(229,fd0);
+ let rn:=put(167,n0);
+ let pb:=patch(br,1409286144+(pc()-br)*32+2);
+ ok1&&loopStateBody(cell(e+4),d,r,loopTop)
 -- Single compare if (then / else of `e`). Optional hoisted invariant already emitted.
 partial def loopStateCmp(e: u64,d: u64,r: u64,loopTop: u64,c: u64):bool :=
  let cc:=loopCompare(c,r);

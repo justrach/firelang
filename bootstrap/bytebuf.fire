@@ -635,6 +635,19 @@ partial def bbEmitFloatArm(fk: u64,rd: u64,xa: u64,xb: u64):u64 :=
 partial def f64Bin(fk: u64):u64 :=
  if fk=4 then 509618176 else if fk=5 then 509622272 else
  if fk=6 then 509609984 else 509614080
+partial def f64Op(fk: u64):u64 :=
+ if cell(228)=0 then f64Bin(fk) else
+ if fk=4 then 1314968576 else if fk=5 then 1323357184 else
+ if fk=6 then 1851841536 else 1851849728
+partial def loopFma2(n: u64,m: u64,a: u64,fd: u64,opc: u64):u64 :=
+ if cell(192)=0 then (
+  let mu:=emit(1851841536+m*65536+n*32+fd);
+  let h:=emit(2121324544+fd*32+fd);
+  if opc=524288000 then emit(509618176+a*65536+fd*32+fd)
+  else emit(509622272+fd*65536+a*32+fd))
+ else (
+  let mv:=if fd=a then 0 else emit(1319115776+a*65536+a*32+fd);
+  emit((if opc=524288000 then 1314966528 else 1323355136)+m*65536+n*32+fd))
 -- FMADD/FMSUB/FNMSUB using homed operands in place; only missing leaves go
 -- to fd..fd+2. opc is 0x1F400000 / 0x1F408000 / 0x1F608000.
 partial def loopFmaMixed(ma: u64,c: u64,fd: u64,r: u64,opc: u64):u64 :=
@@ -642,8 +655,8 @@ partial def loopFmaMixed(ma: u64,c: u64,fd: u64,r: u64,opc: u64):u64 :=
  let hm:=loopFHome(cell(ma+5));
  let ha:=loopFHome(c);
  if hn < 32&&hm < 32&&ha < 32 then (
-  let f:=emit(opc+hm*65536+ha*1024+hn*32+fd);
-  r)
+  if cell(228)=0 then (let f:=emit(opc+hm*65536+ha*1024+hn*32+fd); r) else
+  (let f:=loopFma2(hn,hm,ha,fd,opc); r))
  else
  let t0:=if hn < 32 then r else loopFloatD(ma,fd,r);
  if hn>=32&&t0=32 then 32 else
@@ -656,7 +669,8 @@ partial def loopFmaMixed(ma: u64,c: u64,fd: u64,r: u64,opc: u64):u64 :=
  let t2:=if ha < 32 then t1 else loopFloatD(c,fd+2,r2);
  if ha>=32&&t2=32 then 32 else
  let a:=if ha < 32 then ha else fd+2;
- let f:=emit(opc+m*65536+a*1024+n*32+fd);
+ let f:=if cell(228)=0 then emit(opc+m*65536+a*1024+n*32+fd)
+        else loopFma2(n,m,a,fd,opc);
  if ha>=32 then t2 else if hm>=32 then t1 else t0
 -- LDR Dd from a u64 slice. Literal #imm, `x+k` via x11 (ir stays live), else
 -- [base, idx] (scaled lsl #3).
@@ -678,8 +692,19 @@ partial def loopFloatLoad(e: u64,fd: u64,r: u64):u64 :=
   let bp:=loopUsePtr(ir,c);
   if bp!=0 then (
    let hit:=if k%8=0&&k/8<8&&bp+1=cell(239) then cell(240+k/8) else 0;
-   if hit!=0 then (let mv:=loopFMovD(fd,hit-1); ir)
-   else (let ld:=emit(4248829952+k/8*1024+bp*32+fd); ir))
+   let z:=put(192,0);
+   if hit!=0 then (
+    let mv:=if cell(228)=0 then loopFMovD(fd,hit-1)
+            else emit(1309148160+(hit-1)*32+fd);
+    ir)
+   else (
+    let ld:=emit(4248829952+k/8*1024+bp*32+fd);
+    let k2:=k+cell(191);
+    let p:=if cell(228)=0||bp!=cell(184)+1||cell(191)=0||k2>32760||k2%8!=0 then 0 else
+     (let l2:=emit(4248829952+(k2/8)*1024+bp*32+31);
+      let i2:=emit(1847067648+31*32+fd);
+      put(192,1));
+    ir))
   else (
   let g:=loopAddIdx(if f!=0 then 3 else 0,ir,c);
   let ld:=emit(4248829952+k/8*1024+11*32+fd);
@@ -691,8 +716,19 @@ partial def loopFloatLoad(e: u64,fd: u64,r: u64):u64 :=
   let bp:=loopUsePtr(ir,c);
   if bp!=0 then (
    let hit:=if bp+1=cell(239) then cell(240) else 0;
-   if hit!=0 then (let mv:=loopFMovD(fd,hit-1); ir)
-   else (let ld:=emit(4248829952+bp*32+fd); ir))
+   let z:=put(192,0);
+   if hit!=0 then (
+    let mv:=if cell(228)=0 then loopFMovD(fd,hit-1)
+            else emit(1309148160+(hit-1)*32+fd);
+    ir)
+   else (
+    let ld:=emit(4248829952+bp*32+fd);
+    let k2:=cell(191);
+    let p:=if cell(228)=0||bp!=cell(184)+1||k2=0||k2>32760||k2%8!=0 then 0 else
+     (let l2:=emit(4248829952+(k2/8)*1024+bp*32+31);
+      let i2:=emit(1847067648+31*32+fd);
+      put(192,1));
+    ir))
   else (
   let ld:=emit(4234176512+(if d!=0 then 4096 else 0)+ir*65536+c*32+fd);
   ir))
@@ -702,7 +738,11 @@ partial def loopFloatD(e: u64,fd: u64,r: u64):u64 :=
  if fd>=32||loopFull(r) then 32 else
  if cell(e)=5 then (
   let h:=loopFHome(e);
-  if h < 32 then (let mv:=loopFMovD(fd,h); r) else
+  if h < 32 then (
+   let mv:=if cell(228)=0||fd=h then loopFMovD(fd,h)
+           else if h<21 then emit(1309148160+h*32+fd)
+           else emit(1319115776+h*65536+h*32+fd);
+   r) else
   let g:=loopExpr(e,r);
   if g=32 then 32 else
   let mv:=emit(2657550336+g*32+fd);
@@ -736,7 +776,7 @@ partial def loopFloatD(e: u64,fd: u64,r: u64):u64 :=
   if h>=32&&a=32 then 32 else
     -- FNEG/FSQRT/FRINTM Dd, Dn (0x1E614000 / 0x1E61C000 / 0x1E654000).
     -- Bits 20-16 are the 1-source opcode and must stay 0 for the Rm field.
-  let op:=emit((if fk=10 then 509689856 else if fk=11 then 509722624 else 509952000)+d*32+fd);
+  let op:=emit((if cell(228)!=0&&fk=11 then 1860302848 else if fk=10 then 509689856 else if fk=11 then 509722624 else 509952000)+d*32+fd);
   a) else
  let l:=b;
  let rr:=cell(b+5);
@@ -757,22 +797,26 @@ partial def loopFloatD(e: u64,fd: u64,r: u64):u64 :=
  let h0:=loopFHome(l);
  let h1:=loopFHome(rr);
  if h0 < 32&&h1 < 32 then (
-  let f:=emit(f64Bin(fk)+h1*65536+h0*32+fd);
+  if cell(228)!=0&&fd<21&&h1>=21 then (
+   let p:=emit(2121324544+h1*32+h1);
+   let f:=emit(f64Bin(fk)+h1*65536+h0*32+fd);
+   r) else
+  let f:=emit(f64Op(fk)+h1*65536+h0*32+fd);
   r)
  else if cell(l)=5&&cell(rr)=5&&cell(l+7)=cell(rr+7) then (
   let t0:=loopFloatD(l,fd,r);
   if t0=32 then 32 else
-  let f:=emit(f64Bin(fk)+fd*65536+fd*33);
+  let f:=emit(f64Op(fk)+fd*65536+fd*33);
   t0) else
  if h0 < 32 then (
   let t1:=loopFloatD(rr,fd,r);
   if t1=32 then 32 else
-  let f:=emit(f64Bin(fk)+fd*65536+h0*32+fd);
+  let f:=emit(f64Op(fk)+fd*65536+h0*32+fd);
   t1)
  else if h1 < 32 then (
   let t0:=loopFloatD(l,fd,r);
   if t0=32 then 32 else
-  let f:=emit(f64Bin(fk)+h1*65536+fd*32+fd);
+  let f:=emit(f64Op(fk)+h1*65536+fd*32+fd);
   t0)
  else if fk=7&&fd+1 < 32 then (
     -- Divisor first so FSQRT/FMUL overlap the dividend materialize.
@@ -780,14 +824,14 @@ partial def loopFloatD(e: u64,fd: u64,r: u64):u64 :=
   if t1=32 then 32 else
   let t0:=loopFloatD(l,fd,loopFree(r,t1));
   if t0=32 then 32 else
-  let f:=emit(f64Bin(7)+(fd+1)*65536+fd*33);
+  let f:=emit(f64Op(7)+(fd+1)*65536+fd*33);
   t0)
  else
  let t0:=loopFloatD(l,fd,r);
  if t0=32||fd+1>=32 then 32 else
  let t1:=loopFloatD(rr,fd+1,loopFree(r,t0));
  if t1=32 then 32 else
- let f:=emit(f64Bin(fk)+(fd+1)*65536+fd*33);
+ let f:=emit(f64Op(fk)+(fd+1)*65536+fd*33);
  t1
 partial def bbLoopFloat(e: u64,r: u64):u64 :=
  let fk:=cell(e+8);
