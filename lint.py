@@ -1,7 +1,8 @@
 """Fire-specific diagnostics over a successfully checked syntax tree."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from syntax import Def, Eval, Theorem
+from check import Checker
+from syntax import Def, Eval, Expr, FireError, Theorem
 
 
 # Public rule IDs are also used in JSON diagnostics and editor integrations.
@@ -16,6 +17,7 @@ RULES = {
     'F203': 'Identical comparison operands. Check that both sides are intended.',
     'F301': 'Non-tail recursion. Consider an accumulator to avoid stack exhaustion.',
     'F302': 'Unnecessary partial definition. Use def if all calls are total.',
+    'F401': 'Weak specification (--mutants). Add a contract or theorem that a wrong body fails.',
 }
 
 
@@ -102,3 +104,29 @@ def lint(declarations, checked):
     for declaration in declarations:
         rules.declaration(declaration)
     return sorted(rules.findings, key=lambda item: (item.pos, item.code))
+
+
+def _calls(e):
+    return ({e.value} if e.op == 'call' else set()).union(*map(_calls, e.args))
+
+
+def mutants(declarations):
+    """Report each specified total function whose proofs also pass with a constant or a parameter as its body."""
+    proved = set().union(*(_calls(d.body) for d in declarations if isinstance(d, Theorem)))
+    findings = []
+    for i, d in enumerate(declarations):
+        # No contract can state an effect, so a pure body would always pass.
+        if not isinstance(d, Def) or d.partial or d.effects or not (d.ensures or d.name in proved):
+            continue
+        bodies = [('bool', 'false'), ('bool', 'true')] if d.ty == 'bool' else [('int', '0'), ('int', '1')]
+        for op, value in bodies + [('var', name) for name, ty in d.params if ty == d.ty]:
+            if (op, value) == (d.body.op, d.body.value):
+                continue
+            try:
+                Checker().check(declarations[:i] + [replace(d, body=Expr(op, value=value, pos=d.body.pos))]
+                                + declarations[i + 1:])
+            except FireError:
+                continue
+            findings.append(Finding(d.pos, 'F401', f"'{d.name}' could return {value} and every proof would still pass"))
+            break
+    return findings
