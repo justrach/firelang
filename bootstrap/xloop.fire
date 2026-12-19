@@ -1488,15 +1488,17 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
    let s273:=cell(273);
    let s275:=cell(275);
    let s276:=cell(276);
-   let z276:=put(276,0);
-   let ld:=if fj!=0 then put(271,xPc()) else put(271,0);
+   -- SkipBound (fj=0) keeps the outer FormB invert cells so a nested
+   -- `off>len-8` peel cannot zero 271/276 and drop a ±1 back-edge invert.
+   let z276:=if fj!=0 then put(276,0) else 0;
+   let ld:=if fj!=0 then put(271,xPc()) else 0;
    if !xlBody(no,d,i) then false else
    let r271:=put(271,s271);
    let r272:=put(272,s272);
    let r273:=put(273,s273);
    let r275:=put(275,s275);
-   let fl:=xlHN(276);
-   let r276:=put(276,s276);
+   let fl:=if fj!=0 then xlHN(276) else 0;
+   let r276:=if fj!=0 then put(276,s276) else 0;
    if c=0 then true else
    let g:=xHere(c);
    let l:=xlExpr(k,i);
