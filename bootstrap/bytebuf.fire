@@ -689,11 +689,18 @@ partial def f64Bin(fk: u64) : u64 :=
   if fk = 4 then 509618176 else if fk = 5 then 509622272 else
   if fk = 6 then 509609984 else 509614080
 
--- Evaluate a Float.* tree into d-register fd (0..7). Leaves fmov from GPRs
--- at r..; the result lives in d[fd] only. 32 = unsupported / pressure.
+-- Evaluate a Float.* tree into d-register fd (0..7). Homed leaves in d16..d23
+-- are used in place; other leaves fmov from GPRs. 32 = unsupported / pressure.
 partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
   if fd >= 8 || r >= 18 then 32 else
-  if cell(e) = 132 then (
+  if cell(e) = 5 then (
+    let h := loopFHome(e);
+    if h < 32 then (let mv := loopFMovD(fd, h); r) else
+    let g := loopExpr(e, r);
+    if g = 32 then 32 else
+    let mv := emit(2657550336 + g * 32 + fd);
+    g)
+  else if cell(e) = 132 then (
     let a := cell(e + 2);
     let sr := loopExpr(a, r);
     if sr = 32 then 32 else
@@ -739,6 +746,13 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     let m := if mulL then l else rr;
     let c := if mulL then rr else l;
     let ma := cell(m + 2);
+    let hn := loopFHome(ma);
+    let hm := loopFHome(cell(ma + 5));
+    let ha := loopFHome(c);
+    if hn < 32 && hm < 32 && ha < 32 then (
+      let f := emit(524288000 + hm * 65536 + ha * 1024 + hn * 32 + fd);
+      r)
+    else
     let t0 := loopFloatD(ma, fd, r);
     if t0 = 32 then 32 else
     let r1 := loopFree(r, t0);
@@ -753,6 +767,13 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     let m := if subL then l else rr;
     let c := if subL then rr else l;
     let ma := cell(m + 2);
+    let hn := loopFHome(ma);
+    let hm := loopFHome(cell(ma + 5));
+    let ha := loopFHome(c);
+    if hn < 32 && hm < 32 && ha < 32 then (
+      let f := emit((if subL then 526417920 else 524320768) + hm * 65536 + ha * 1024 + hn * 32 + fd);
+      r)
+    else
     let t0 := loopFloatD(ma, fd, r);
     if t0 = 32 then 32 else
     let r1 := loopFree(r, t0);
@@ -764,12 +785,28 @@ partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
     -- FMSUB Dd=Da-Dn*Dm (0x1F408000); FNMSUB Dd=Dn*Dm-Da (0x1F608000).
     let f := emit((if subL then 526417920 else 524320768) + (fd + 1) * 65536 + (fd + 2) * 1024 + fd * 33);
     t2) else
-  -- x*x (and x+x, x-x) reuses the leaf in one d-register.
-  if cell(l) = 5 && cell(rr) = 5 && cell(l + 7) = cell(rr + 7) then (
+  -- Homed leaves (d16..) and x*x / x+x stay in d-regs; no GPR shuttle.
+  let h0 := loopFHome(l);
+  let h1 := loopFHome(rr);
+  if h0 < 32 && h1 < 32 then (
+    let f := emit(f64Bin(fk) + h1 * 65536 + h0 * 32 + fd);
+    r)
+  else if cell(l) = 5 && cell(rr) = 5 && cell(l + 7) = cell(rr + 7) then (
     let t0 := loopFloatD(l, fd, r);
     if t0 = 32 then 32 else
     let f := emit(f64Bin(fk) + fd * 65536 + fd * 33);
     t0) else
+  if h0 < 32 then (
+    let t1 := loopFloatD(rr, fd, r);
+    if t1 = 32 then 32 else
+    let f := emit(f64Bin(fk) + fd * 65536 + h0 * 32 + fd);
+    t1)
+  else if h1 < 32 then (
+    let t0 := loopFloatD(l, fd, r);
+    if t0 = 32 then 32 else
+    let f := emit(f64Bin(fk) + h1 * 65536 + fd * 32 + fd);
+    t0)
+  else
   let t0 := loopFloatD(l, fd, r);
   if t0 = 32 || fd + 1 >= 8 then 32 else
   let t1 := loopFloatD(rr, fd + 1, loopFree(r, t0));

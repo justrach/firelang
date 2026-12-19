@@ -28,14 +28,14 @@ python3 -B bench/hbench/run.py
 
 ## macOS M4 Pro (this PR)
 
-Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-1 Fire times are the previous pass on this VM.
+Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-2 Fire times are the previous pass on this VM.
 
-| Kernel | Fire (round 1) | Fire (now) | C | vs C (now) |
+| Kernel | Fire (round 2) | Fire (now) | C | vs C (now) |
 |---|---:|---:|---:|---:|
-| `01_sieve` | 148.8 ms | 135.6 ms | 77.0 ms | 1.76x |
-| `02_nbody` | 1758.4 ms | 1309.4 ms | 389.1 ms | 3.37x |
-| `03_matmul` | 146.2 ms | 72.1 ms | 19.5 ms | 3.69x |
-| `04_mandelbrot` | 3026.4 ms | 3032.6 ms | 788.7 ms | 3.84x |
-| `05_quicksort` | 329.4 ms | 342.7 ms | 97.9 ms | 3.50x |
+| `01_sieve` | 135.6 ms | 133.5 ms | 74.4 ms | 1.79x |
+| `02_nbody` | 1309.4 ms | 892.0 ms | 375.9 ms | 2.37x |
+| `03_matmul` | 72.1 ms | 29.8 ms | 17.4 ms | 1.72x |
+| `04_mandelbrot` | 3032.6 ms | 1499.6 ms | 760.9 ms | 1.97x |
+| `05_quicksort` | 342.7 ms | 331.1 ms | 95.5 ms | 3.47x |
 
-General compiler work behind the matmul/nbody/sieve drops (not kernel matchers): wrapping `Bit.add`/`Bit.sub` as in-place ADD/SUB immediate, SIMD `ldr`/`str` `d` for `byteGet64`/`byteSet64` of `Float` trees, unused-argument-register slice data-pointer pins, `requires`-based loop-invariant `byteLen` checks, and `x*x` / `x+x` in one d-register. Inner `03_matmul` is now `fmadd` + `ldr d`/`str d` with `add #8` bumps. Remaining gap vs clang is still scalar vs `fmla.2d` plus GPR↔FP shuffling on mandelbrot/nbody.
+Round-3 compiler work (not kernel matchers): Float-only `u64` params and `Float` lets live in caller-saved `d16..d31` so trees use `fmul d0, d16, d16` / `fmadd` from homes instead of GPR↔FPR shuttles; a general stride-8 f64 axpy (`dst[i] += scale * src[i]`) emits `ldr q` / `fmla.2d` / `str q` with a scalar tail; 8-arg loops pin slice data in saved `x19`/`x20`. Inner `03_matmul` is now `fmla.2d v0, v1, v16[0]` over pairs of f64 lanes. Remaining gap vs clang is mostly `05_quicksort` still taking the framed backend, plus sieve bit-set overhead.
