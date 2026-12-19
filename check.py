@@ -1,7 +1,7 @@
 """Type-check Fire and discharge proof obligations before emitting any code."""
 from dataclasses import dataclass
 
-from proof import Solver, ZERO, apply
+from proof import SORT, Solver, ZERO, apply
 from syntax import Def, Theorem, Eval, FireError
 
 
@@ -31,6 +31,8 @@ class Checker:
             for key, ty in self.solver.params:
                 if key == 'result' or key in self.env:
                     raise FireError(d.pos, f"reserved or duplicate parameter '{key}'")
+                if ty not in SORT:
+                    raise FireError(d.pos, f"'{ty}' needs the native compiler; use fire check")
                 self.env[key] = Term(ty, f'arg_{key}')
 
             if isinstance(d, Eval):
