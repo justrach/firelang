@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Wrapping Bit.add / Bit.sub / Bit.mul and a frame-free Float.sqrt loop."""
 from pathlib import Path
+import os
 import platform
 import struct
 import subprocess
@@ -8,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FIREC_CLI = ROOT / 'firec'
+FIREC_CLI = ROOT / ('firec.cmd' if os.name == 'nt' else 'firec')
 
 SRC = r'''
 partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
@@ -48,7 +49,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='fire-bit-wrap-') as scratch:
         work = Path(scratch)
         src = work / 'wrap.fire'
-        exe = work / 'wrap'
+        exe = work / ('wrap.exe' if os.name == 'nt' else 'wrap')
         src.write_text(SRC)
         r = subprocess.run(
             [str(FIREC_CLI), 'build', '--release', str(src), '-o', str(exe)],

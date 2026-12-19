@@ -1,6 +1,6 @@
 # hbench 5-kernel suite (Fire vs C)
 
-Pure-Fire ports of the five `hlangdev/hbench` kernels that H published against Fire 0.0.3.6, plus the original C sources. Each program prints one `RESULT=` line. Fire and the host C compiler (`clang -O3` on Darwin, `cc -O3` elsewhere) must match **byte-for-byte**.
+Pure-Fire ports of the five `hlangdev/hbench` kernels that H published against Fire 0.0.3.6, plus the original C sources. Each program prints one `RESULT=` line. Fire and the host C compiler (`clang -O3` on Darwin, `cc -O3` elsewhere, `zig cc -O3 -ffp-contract=off` on Windows) must match **byte-for-byte**. `bench/check_hbench.py` checks that parity. Every process has a per-run timeout so a hung partition cannot pin the host.
 
 | Kernel | Workload |
 |---|---|
@@ -10,11 +10,11 @@ Pure-Fire ports of the five `hlangdev/hbench` kernels that H published against F
 | `04_mandelbrot` | 2048×2048, 256 iter, FNV-1a of the bitmap |
 | `05_quicksort` | Hoare u64, 2M SplitMix64 elements, insertion cutoff 16 |
 
-C kernels are copied from [hlangdev/hbench](https://github.com/hlangdev/hbench) (BSD-3-Clause) into `c/` (and duplicated at this directory’s top level). Fire programs live here and compile with `./fire build --release` or `./firec build --release`.
+C kernels are copied from [hlangdev/hbench](https://github.com/hlangdev/hbench) (BSD-3-Clause) into `c/` (and duplicated at this directory’s top level). Fire programs live here and compile with `./fire build --release` or `./firec build --release` (`firec.cmd` on Windows).
 
 ## Run
 
-From the checkout root, after `sh bootstrap/build.sh --seed`:
+From the checkout root, after `sh bootstrap/build.sh --seed` or `.\bootstrap\build.ps1 -Seed`:
 
 ```sh
 # RESULT= parity vs the host C compiler (also used in CI)
@@ -28,21 +28,21 @@ python3 -B bench/hbench/run.py --only 01_sieve --only 03_matmul
 
 `run.py` builds into `.fire-build/hbench/` and prints a table. Lower is faster. Do not treat these numbers as held-out CLI drop-in results; they are microkernels for compiler/runtime hill-climbing (`AGENTS.md` rules 1, 5, 6 still apply: no benchmark-shape matchers, matched concurrency, no synthetic-only headlines).
 
-The H chart (Linux x86_64, AMD Ryzen 9 7950X, Fire 0.0.3.6) is the published before-number, not a number from this machine. This harness records C and Fire on the host CPU.
+The H chart (Linux x86_64, AMD Ryzen 9 7950X, Fire 0.0.3.6) is the published before-number, not a number from this machine. That tree had no wrapping `Bit.add`/`Bit.sub`/`Bit.mul`, no LLVM, and `Float.*` went through `runtime/float.c`. This harness records C and Fire on the host CPU.
 
-## macOS M4 Pro (ARM64, this PR)
+## macOS M4 Pro (ARM64, Rounds 1–5)
 
-Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-3 Fire times are the previous pass on this VM.
+Cold-process wall time, 1 warmup + 2 timed, median. `clang 21 -O3` is the paired C baseline from the same run. Round-4 Fire times are the previous pass on this VM.
 
-| Kernel | Fire (round 3) | Fire (now) | C | vs C (now) |
+| Kernel | Fire (round 4) | Fire (round 5) | C | vs C (round 5) |
 |---|---:|---:|---:|---:|
-| `01_sieve` | 125.4 ms | 127.8 ms | 75.9 ms | 1.68x |
-| `02_nbody` | 917.0 ms | 844.5 ms | 374.4 ms | 2.26x |
-| `03_matmul` | 30.7 ms | 23.0 ms | 17.6 ms | 1.31x |
-| `04_mandelbrot` | 1528.3 ms | 1061.8 ms | 759.3 ms | 1.40x |
-| `05_quicksort` | 337.2 ms | 201.4 ms | 94.5 ms | 2.13x |
+| `01_sieve` | 127.8 ms | 133.6 ms | 74.1 ms | 1.80x |
+| `02_nbody` | 844.5 ms | 753.7 ms | 376.3 ms | 2.00x |
+| `03_matmul` | 23.0 ms | 22.4 ms | 19.5 ms | 1.15x |
+| `04_mandelbrot` | 1061.8 ms | 1055.1 ms | 769.8 ms | 1.37x |
+| `05_quicksort` | 201.4 ms | 203.0 ms | 97.0 ms | 2.09x |
 
-Round-4 compiler work (not kernel matchers): 8-arg tail-recursive state machines save `x19..x28` once and allocate temps there so `qs` is frame-free with pinned `MutBytes` data in `x19`/`x20`; float lets write `fmul d20, d16, d16` / `fmadd d23, …` into d-homes (no d0 shuttle) and `Float.cmp(x, k) = 2` is `fcmp` + `b.gt`; the general stride-8 f64 axpy emits four `ldr q` / `fmla.2d` / `str q` steps per trip. Remaining gap vs clang is mostly `05_quicksort` partition/insertion vs C’s pointer Hoare loops, nbody offset rematerialization, and sieve wrap/`uxtb` on the bit-set.
+Round-5 compiler work (not kernel matchers): scaled `LDR`/`STR` `[Xn, Xm, lsl #log2(width)]`; `*(2^a-2^b)` such as `56=64-8` as `LSL` + `SUB …, lsl`; `FMOV Dd, #imm8`; mixed-home `FMADD`/`FMSUB` into `d16..`; `FDIV` evaluates the divisor first. Round-4 work kept 8-arg tail-recursive state machines in `x19..x28` so `qs` is frame-free, d-home FMA, and stride-8 f64 axpy as four `ldr q` / `fmla.2d` / `str q` steps. Remaining gap vs clang is mostly `05_quicksort` partition/insertion vs C’s pointer Hoare loops, nbody offset rematerialization, and sieve wrap/`uxtb` on the bit-set.
 
 ## Linux x86_64 (PR #30, merged)
 
@@ -57,3 +57,29 @@ Host: Linux x86_64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed co
 | `05_quicksort` | 165.80 | 1094.51 | 6.54× | 955.73 | 5.76× | 0.374× |
 
 x64 compiler work (general, not benchmark-shaped): wrapping `bitAdd`/`bitSub`/`bitMul` in the scalar and register-loop paths (IMUL binds the destination register; the old encoding was `imul rax, rax`), ByteBuf `get`/`set`/`get64`/`set64`/`len` in register loops, XMM-resident f64, nested `if` / `||` / `Float.cmp` so early-exit loops stay frame-free, r12 ByteBuf data hoist, and inlined SSE2 `Float` add/sub/mul/div/neg/sqrt plus saturating `toI64` / `fromU64` / `cmp` / `floor`. Opcode map is shared with ARM64: 136..141 bit logic/shifts/ctz, 142 add, 143 sub, 144 mul.
+
+## Windows results (PR #31, merged)
+
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
+
+Round 2 takes Linux PR #30’s nested-`if` register loops, XMM-resident `f64` lets, and `r12` ByteBuf data-pointer hoist and runs them on Win64 (4 GP args, extra callee-saved `rsi`/`rdi`, thin `runtime/os_win.c`).
+
+| Bench | C ms | Fire Round 1 | Fire Round 2 | vs C | vs Round 1 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 158.64 | 905.52 | 513.03 | 3.23× | 0.567× |
+| `02_nbody` | 1084.02 | 11544.29 | 2352.39 | 2.17× | 0.204× |
+| `03_matmul` | 50.59 | 1403.37 | 265.13 | 5.24× | 0.189× |
+| `04_mandelbrot` | 1359.49 | 12411.88 | 2513.23 | 1.85× | 0.202× |
+| `05_quicksort` | 172.86 | 1157.43 | 963.25 | 5.57× | 0.832× |
+
+Round 1 (before merging Linux nested-`if` / XMM / `r12` hoist):
+
+| Bench | C ms | Fire 0.0.3.6 (7950X chart) | Fire Round 1 (this VM) | vs C | vs 0.0.3.6 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 159.62 | 1461.67 | 905.52 | 5.67× | 0.620× |
+| `02_nbody` | 1140.60 | 21642.31 | 11544.29 | 10.12× | 0.533× |
+| `03_matmul` | 51.57 | 2470.94 | 1403.37 | 27.21× | 0.568× |
+| `04_mandelbrot` | 1357.69 | 3558.92 | 12411.88 | 9.14× | 3.49× |
+| `05_quicksort` | 171.11 | 2555.45 | 1157.43 | 6.76× | 0.453× |
+
+Windows-only pieces: thin `Io.write` + ByteBuf shim (`runtime/os_win.c`) and Win64 ABI (4 GP argument registers, extra callee-saved `rsi`/`rdi`).

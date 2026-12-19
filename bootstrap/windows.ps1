@@ -76,12 +76,20 @@ function Invoke-FireLink {
     if ($Z3) { $libraries += $Z3 }
     else {
         $symbols = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Object))
+        $runtime = "$PSScriptRoot/../runtime"
         if ($symbols.Contains('__gmp')) { $libraries += '-lgmp' }
-        if ($symbols.Contains('fire_heap_')) {
-            $libraries += "$PSScriptRoot/../runtime/heap.c"
+        $needHeap = $symbols.Contains('fire_heap_')
+        if ($symbols.Contains('fire_os_')) {
+            if ($Target.StartsWith('windows-')) { $libraries += @('-std=c11', "$runtime/os_win.c") }
+            else { $libraries += @('-std=c11', "$runtime/os.c") }
+            $needHeap = $true
+        }
+        if ($needHeap) {
+            $libraries += "$runtime/heap.c"
             if ($Target.StartsWith('linux-')) { $libraries += '-pthread' }
         }
-        if ($symbols.Contains('fire_distances')) { $libraries += @('-DFIRE_GRID_CPU_ONLY', "$PSScriptRoot/../runtime/distances.c") }
+        if ($symbols.Contains('fire_f64_')) { $libraries += @('-std=c11', "$runtime/float.c") }
+        if ($symbols.Contains('fire_distances')) { $libraries += @('-DFIRE_GRID_CPU_ONLY', "$runtime/distances.c") }
     }
     # Bootstrap stays stripped. Profiles affect the link, never proof checking.
     $options = @()

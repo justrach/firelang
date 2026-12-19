@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 
 static double to_f64(uint64_t b) { double d; memcpy(&d, &b, sizeof(d)); return d; }
 static uint64_t from_f64(double d) { uint64_t b; memcpy(&b, &d, sizeof(b)); return b; }
@@ -125,7 +127,11 @@ static int append_chars(FireByteBuf *dst, const char *s, size_t len) {
         if (!p) return 1;
         if (dst->error > 0) {
             if (dst->len > 0) memcpy(p, dst->data, (size_t)dst->len);
+#ifndef _WIN32
             munmap(dst->data, (size_t)dst->error);
+#else
+            free(dst->data);
+#endif
             dst->error = 0;
         }
         dst->data = p; dst->cap = cap;

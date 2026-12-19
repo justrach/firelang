@@ -44,19 +44,30 @@ python3 -B bench/dropin/bench_normalized.py --reference-only --quick
 
 # Compare pure-Fire drop-in binaries at matched 1-thread parity
 python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --threads 1
+
+# Optional 3-way comparison adding Blood drop-in binaries (--blood-dir DIR)
+python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --rounds 6 --warmups 2 --seed 20261231 --out bench/dropin/results_macos_arm64.json
 ```
 
-## Held-Out Baseline Results (Apple Silicon, `--threads 1`, `--seed 20261225`)
+Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` (without `-E`, since ERE is default in `bgrep`/`rg`), `bjq`, and `bawk` with rotated 3-way round ordering; omitting `--blood-dir` preserves the original 2-way Fire vs reference mode. In addition to `du-posix-summary-k`, `du-posix-depth-c`, and `du-apparent-bytes`, the suite includes `du-posix-depth-k-c` (`-k -d 2 -c`) for exact 3-way 1K-block parity across `fdu`, `bdu -j 1`, and `/usr/bin/du`.
 
-Generated once from `.fire-build/tools` (built via `./examples/tools/build.sh` after `sh bootstrap/build.sh --seed`) with **zero tuning on `--seed 20261225`** (`AGENTS.md` Rule 6). Raw samples and unrounded medians live verbatim in [`results_macos_arm64.json`](results_macos_arm64.json).
+## Held-Out 3-Way Results (Apple Silicon, `--threads 1`, `--seed 20261231`)
+
+Generated **once** from `.fire-build/tools` (built from frozen `d05db42`, `v0.0.3.7` + Wave 3, after `sh bootstrap/build.sh --seed` produced byte-identical stage 2/3 compiler objects) with **zero tuning or re-runs on `--seed 20261231`** (`AGENTS.md` Rule 6). Raw samples, unrounded medians/mins/maxes, Blood binary metadata, and SHA-256 digests live verbatim in [`results_macos_arm64.json`](results_macos_arm64.json).
 
 ### Run Metadata
 
-- **UTC**: `2026-12-18T21:05:12.637330+00:00`
+- **UTC**: `2026-12-19T03:15:54.097039+00:00`
 - **OS / Machine**: `Darwin 27.0` / `arm64`
-- **Concurrency / Seed / Mode**: `threads: 1`, `seed: 20261225`, `quick: false`
-- **Sampling**: `rounds: 6`, `warmups: 2`
-- **Corpus sizes**: `access_tsv_bytes: 11669129`, `events_pretty_bytes: 3867861`, `events_ndjson_bytes: 1170188`, `corpus_all_bytes: 2382596`, `corpus_file_count: 400`, `repo_a_files: 1000`
+- **Concurrency / Seed / Mode**: `threads: 1`, `seed: 20261231`, `quick: false`
+- **Sampling**: `rounds: 6`, `warmups: 2` (rotated 3-way launch order)
+- **Corpus sizes**: `access_tsv_bytes: 11670905`, `events_pretty_bytes: 3865059`, `events_ndjson_bytes: 1169280`, `corpus_all_bytes: 2413033`, `corpus_file_count: 400`, `repo_a_files: 1000`
+- **Blood binaries** (`/private/tmp/blood-bin`):
+  - `bawk`: `bawk 0.1.1` (`1,357,504` B, sha256 `43a0b95f606d…`)
+  - `bdu`: `bdu 0.1.1` (`1,426,272` B, sha256 `5b5e4ceb1474…`)
+  - `bfd`: `bfd 0.1.2` (`1,506,800` B, sha256 `cb1d65852b37…`)
+  - `bgrep`: `bgrep 0.1.7` (`2,728,080` B, sha256 `f93298fdfb28…`)
+  - `bjq`: `bjq 0.1.1` (`2,065,776` B, sha256 `357ce3b1be61…`)
 - **Reference binaries**:
   - `du`: `/usr/bin/du`
   - `fd`: `/Users/rachpradhan/.local/bin/fd`
@@ -65,35 +76,37 @@ Generated once from `.fire-build/tools` (built via `./examples/tools/build.sh` a
   - `jq`: `/usr/bin/jq`
   - `awk`: `/usr/bin/awk`
 
-### 16-Workload Results
+### 17-Workload 3-Way Results
 
-Values below match `results_macos_arm64.json` (ms rounded to 3 decimals and `ref/cand` to 2 decimals, matching `bench_normalized.py` output). Ratios `> 1.00x` indicate the pure-Fire binary was faster than the reference; `< 1.00x` indicates slower.
+Cells show `median (min)` in milliseconds (rounded with Python `:.3f`; ratios `:.2f`). `blood/fire > 1.00x` and `ref/fire > 1.00x` mean pure Fire is faster; `< 1.00x` means slower.
 
-| Workload | Candidate (ms) | Reference (ms) | `ref/cand` | Parity / Notes |
-|---|---:|---:|---:|---|
-| `awk-access-filter-sum` | 624.109 | 208.551 | 0.33x | 1-thread vs 1-thread |
-| `awk-access-status-hist` | 612.559 | 215.303 | 0.35x | 1-thread vs 1-thread; sorted for unordered `for(k in c)` |
-| `awk-access-coerce-regex` | 1298.874 | 238.758 | 0.18x | 1-thread vs 1-thread |
-| `jq-pretty-filter` | 78.591 | 86.938 | 1.11x | 1-thread vs 1-thread; >1 MiB pretty mixed-key JSON |
-| `jq-ndjson-construct` | 120.892 | 57.252 | 0.47x | 1-thread vs 1-thread; NDJSON streaming |
-| `jq-pretty-sort-keys` | 53.299 | 81.114 | 1.52x | 1-thread vs 1-thread; `-S` recursive key sort |
-| `grep-short-literal-1t` | 5.387 | 5.607 | 1.04x | 1-thread vs 1-thread (`rg -j 1`) |
-| `grep-long-literal-1t` | 4.821 | 5.126 | 1.06x | 1-thread vs 1-thread (`rg -j 1`) |
-| `grep-regex-1t` | 100.396 | 6.006 | 0.06x | 1-thread vs 1-thread (`rg` ERE default vs `fgrep -E`) |
-| `grep-multifile-matched` | 11.322 | 15.297 | 1.35x | matched concurrency (`-j 1` for `rg`) |
-| `fd-ext-fire` | 46.011 | 10.056 | 0.22x | matched `-j 1` |
-| `fd-regex-hidden-path` | 57.429 | 24.187 | 0.42x | matched `-j 1` |
-| `fd-noignore-glob` | 46.030 | 9.740 | 0.21x | matched `-j 1` |
-| `du-posix-summary-k` | 7.407 | 6.548 | 0.88x | 1-thread POSIX `-s -k` with cross-dir hardlink dedup |
-| `du-posix-depth-c` | 6.723 | 6.122 | 0.91x | POSIX `-d 2 -c` |
-| `du-apparent-bytes` | 7.305 | — | — | `oracle_verified`; Python GNU `du -b` oracle (`gdu` absent) |
+| Workload | Fire (ms) | Blood (ms) | Reference (ms) | `blood/fire` | `ref/fire` | Parity |
+|---|---:|---:|---:|---:|---:|---|
+| `awk-access-filter-sum` | 9.401 (8.938) | 9.387 (8.896) | 205.619 (204.342) | 1.00x | 21.87x | ref=pass, blood=pass |
+| `awk-access-status-hist` | 8.670 (8.244) | 8.796 (8.394) | 211.519 (210.056) | 1.01x | 24.40x | ref=pass, blood=pass |
+| `awk-access-coerce-regex` | 13.729 (13.509) | 18.863 (18.489) | 236.136 (230.913) | 1.37x | 17.20x | ref=pass, blood=pass |
+| `jq-pretty-filter` | 12.436 (12.070) | 13.080 (12.268) | 87.162 (85.707) | 1.05x | 7.01x | ref=pass, blood=pass |
+| `jq-ndjson-construct` | 12.582 (11.436) | 19.934 (18.299) | 57.089 (54.811) | 1.58x | 4.54x | ref=pass, blood=pass |
+| `jq-pretty-sort-keys` | 15.511 (15.080) | 19.172 (18.859) | 81.901 (79.306) | 1.24x | 5.28x | ref=pass, blood=pass |
+| `grep-short-literal-1t` | 4.234 (3.629) | 5.096 (4.686) | 5.974 (5.064) | 1.20x | 1.41x | ref=pass, blood=pass |
+| `grep-long-literal-1t` | 4.237 (4.078) | 4.095 (3.955) | 4.975 (4.795) | 0.97x | 1.17x | ref=pass, blood=pass |
+| `grep-regex-1t` | 4.674 (4.612) | 5.211 (5.047) | 5.460 (5.260) | 1.11x | 1.17x | ref=pass, blood=pass |
+| `grep-multifile-matched` | 10.178 (9.597) | 11.176 (10.807) | 15.090 (14.634) | 1.10x | 1.48x | ref=pass, blood=pass |
+| `fd-ext-fire` | 4.733 (4.462) | 4.891 (4.596) | 8.745 (8.058) | 1.03x | 1.85x | ref=pass, blood=pass |
+| `fd-regex-hidden-path` | 4.874 (4.654) | 5.502 (4.704) | 22.358 (21.000) | 1.13x | 4.59x | ref=pass, blood=pass |
+| `fd-noignore-glob` | 4.887 (4.389) | 4.743 (4.540) | 8.315 (7.935) | 0.97x | 1.70x | ref=pass, blood=pass |
+| `du-posix-summary-k` | 5.008 (4.830) | 5.509 (5.111) | 5.880 (5.304) | 1.10x | 1.17x | ref=pass, blood=pass |
+| `du-posix-depth-c` | 5.277 (4.687) | 5.800 (5.080) | 5.833 (5.372) | 1.10x | 1.11x | ref=pass, blood=diff* |
+| `du-posix-depth-k-c` | 4.629 (4.595) | 5.055 (4.759) | 4.980 (4.568) | 1.09x | 1.08x | ref=pass, blood=pass |
+| `du-apparent-bytes` | 4.740 (4.625) | 5.106 (4.884) | — (—) | 1.08x | — | ref=oracle, blood=diff* |
+
+`*` Known `bdu 0.1.1` semantic differences recorded verbatim (`eq_blood: false`, zero stdout rewriting):
+- `du-posix-depth-c`: `bdu -j 1 -d 2 -c` defaults to 1K blocks (`blood_stdout_sha256: 0583564ccfb5…`, matching `du-posix-depth-k-c`'s `expected_sha256`) instead of POSIX 512-byte blocks (`dfc9b759fb15…`).
+- `du-apparent-bytes`: `bdu -j 1 -b -s` omits directory `st_size` (`062189df7f54…`) unlike GNU `du -b` / the Python oracle (`b555d41bc6ca…`; `gdu` is absent on this host).
 
 ### Candid Assessment
 
-- **Parity**: All 16/16 workloads matched expected SHA-256 outputs with zero output-rewriting normalizers (only `awk-access-status-hist` sorts unordered `for(k in c)` output).
-- **Strengths**: 5 of 15 timed head-to-head workloads beat their reference at `--threads 1`: `fjq` beats `/usr/bin/jq` on both >3.8 MiB pretty-printed mixed-key JSON workloads (`1.52x` on `-S` recursive key sort, `1.11x` on filtering), and `fgrep` beats single-threaded `rg -j 1` on all three literal-search workloads (`1.04x` short literal, `1.06x` long literal, `1.35x` multi-file). `fdu` is within ~9–12% of `/usr/bin/du` on POSIX `-d 2 -c` (`0.91x`) and `-s -k` with hardlink dedup (`0.88x`), and passes the GNU `-b` oracle (`7.305 ms`; no timed reference because `gdu` is absent on this host).
-- **Gaps**: Pure-Fire v1 trails substantially on four areas:
-  - `fgrep -E` regex (`0.06x`, `100.396 ms` vs `6.006 ms` for `rg -j 1`): largest gap (~16.7x slower).
-  - `fawk` (`0.18x`–`0.35x`, `612.559`–`1298.874 ms` vs `208.551`–`238.758 ms` for `/usr/bin/awk`): ~2.8x–5.4x slower, widest on `awk-access-coerce-regex`.
-  - `ffd` (`0.21x`–`0.42x`, `46.011`–`57.429 ms` vs `9.740`–`24.187 ms` for `fd -j 1`): ~2.4x–4.7x slower on directory walking and ignore/filter matching.
-  - `fjq` NDJSON streaming (`0.47x`, `120.892 ms` vs `57.252 ms` for `/usr/bin/jq`): ~2.1x slower on `1,170,188`-byte NDJSON object construction.
+- **Parity**: Pure Fire matches reference/oracle SHA-256 on **17/17** workloads (`eq_ref: true` on all 16 timed host-reference workloads; oracle-verified on `du-apparent-bytes`) with zero output-rewriting normalizers (only unordered `for(k in c)`, `fd`, and `du -d` directory traversal lines are sorted). Blood matches on all **15/15** exact 3-way workloads (`du-posix-depth-k-c` gives exact 3-way 1K-block parity for `du -d 2 -c`).
+- **Vs Host Reference (`--threads 1`)**: Pure Fire beats **16/16** timed host references (`1.08x`–`24.40x`): `fawk` `17.20x`–`24.40x` vs `/usr/bin/awk`, `fjq` `4.54x`–`7.01x` vs `/usr/bin/jq`, `ffd` `1.70x`–`4.59x` vs `fd -j 1`, `fgrep` `1.17x`–`1.48x` vs `rg -j 1`, and `fdu` `1.08x`–`1.17x` vs `/usr/bin/du`.
+- **Vs Blood (`--threads 1`)**: On the 15 exact-parity 3-way workloads, pure Fire beats Blood on **12/15** (`1.01x`–`1.58x`, led by `jq-ndjson-construct` `1.58x`, `awk-access-coerce-regex` `1.37x`, `jq-pretty-sort-keys` `1.24x`, and `grep-short-literal-1t` `1.20x`), virtually ties on `awk-access-filter-sum` (`9.401` vs `9.387 ms`, unrounded `0.9986x`, displayed `1.00x`), and slightly trails (`0.97x`) on `grep-long-literal-1t` (`4.237` vs `4.095 ms`, `+0.142 ms`) and `fd-noignore-glob` (`4.887` vs `4.743 ms`, `+0.144 ms`). Pure Fire is also faster on both `diff*` `bdu` workloads (`1.10x` and `1.08x`).
+- **Verification Gate (`d05db42`)**: Stripped `bootstrap/*.fire` `457,068` B (`< 524,288` B); `sh bootstrap/build.sh --seed` byte-identical stage 2 == stage 3; `runtime/os.c` `403` lines (`os.h` `134`, `float.c` `152`, `float.h` `24`, `heap.c` `220`); `./examples/tools/build.sh` plus `linux-arm64` and `linux-x64` cross-builds (`examples/tools/build_linux.sh`) succeeded for all 5 CLIs; conformance suites `192/192` passed (`fdu` 36, `ffd` 36, `fgrep` 51, `fjq` 42, `fawk` 27); `./firec code --demo-tools` and staged native `tools/portable/smoke.py` passed.

@@ -83,13 +83,13 @@ To cross-build static musl Linux binaries of the five pure-Fire CLIs (`aarch64` 
 FIRE_LINUX_ARCH=aarch64 ./examples/tools/build_linux.sh  # or FIRE_LINUX_ARCH=x86_64
 ```
 
-Both `examples/tools/build.sh` and `examples/tools/build_linux.sh` invoke `./firec build --release [--target linux-arm64|linux-x64] examples/tools/pure/<tool>.fire -o "$out/<tool>"` in parallel for `fgrep`, `ffd`, `fdu`, `fjq`, and `fawk` on top of the thin generic C11 shims in `runtime/os.c` (388 lines), `runtime/float.c` (114 lines), and `runtime/heap.c` (220 lines). `examples/tools/build.sh` also builds `fnav` separately in `--system` mode (using `harness/base.fire`, `runtime/tools/sys_*.fire`, `fault.fire`, `tree.fire`, and `nav/*.fire`, plus `runtime/tools/linux_sys.c` on Linux); `build_linux.sh` builds only the five pure-Fire CLIs.
+Both `examples/tools/build.sh` and `examples/tools/build_linux.sh` invoke `./firec build --release [--target linux-arm64|linux-x64] examples/tools/pure/<tool>.fire -o "$out/<tool>"` in parallel for `fgrep`, `ffd`, `fdu`, `fjq`, and `fawk` on top of the thin generic C11 shims in `runtime/os.c` (403 lines; `runtime/os.h` 134 lines), `runtime/float.c` (152 lines; `runtime/float.h` 24 lines), and `runtime/heap.c` (220 lines). Stripped `bootstrap/*.fire` size is **457,068 bytes** (`< 524,288` B; stage 2 and stage 3 compiler objects are byte-identical under `sh bootstrap/build.sh --seed`). `examples/tools/build.sh` also builds `fnav` separately in `--system` mode (using `harness/base.fire`, `runtime/tools/sys_*.fire`, `fault.fire`, `tree.fire`, and `nav/*.fire`, plus `runtime/tools/linux_sys.c` on Linux); `build_linux.sh` builds only the five pure-Fire CLIs (both `linux-arm64` and `linux-x64` cross-builds verified for all 5 CLIs).
 
-- `fgrep` (`examples/tools/pure/fgrep.fire`, 121,613 bytes): ERE regular expressions (`-E`/default) and `-F` fixed-string matching, `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m`, `-A`/`-B`/`-C`, `-r`, `-e`, `--`, stdin `-`, and exit codes `0` (match), `1` (no match), `2` (error).
-- `ffd` (`examples/tools/pure/ffd.fire`, 132,667 bytes): regex search (plus `-F`/`-g`), `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f|d|l`, `-e`, `-i`/`-s`/smart-case, `-d N`, `-p`, and `.gitignore` filtering with negation.
-- `fdu` (`examples/tools/pure/fdu.fire`, 34,939 bytes): tab-separated `<size>\t<path>\n` output, directory totals, cross-directory hardlink inode deduplication, `-s`, `-k`, `-a`, `-c`, `-d N`, and GNU-compatible `-b` apparent bytes.
-- `fjq` (`examples/tools/pure/fjq.fire`, 234,964 bytes): returns `null` on missing keys or out-of-range array indices (not exit 2), handles documents > 1 MiB, streams NDJSON, and supports `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, and `{}`/`[]` constructors.
-- `fawk` (`examples/tools/pure/fawk.fire`, 260,269 bytes): POSIX awk syntax with float, negative-number, and non-numeric string-to-0 coercion semantics, `-F`, `-v`, `-f`, `BEGIN`/`END`, pattern-action rules, associative arrays, `if`/`else`/`while`/`for`, `print`/`printf`, and string built-ins (`length`, `substr`, `split`, `sub`, `gsub`).
+- `fgrep` (`examples/tools/pure/fgrep.fire`, 170,567 bytes): ERE regular expressions (`-E`/default) and `-F` fixed-string matching, `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m`, `-A`/`-B`/`-C`, `-r`, `-e`, `--`, stdin `-`, and exit codes `0` (match), `1` (no match), `2` (error).
+- `ffd` (`examples/tools/pure/ffd.fire`, 160,286 bytes): regex search (plus `-F`/`-g`), `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f|d|l`, `-e`, `-i`/`-s`/smart-case, `-d N`, `-p`, and `.gitignore` filtering with negation.
+- `fdu` (`examples/tools/pure/fdu.fire`, 32,415 bytes): tab-separated `<size>\t<path>\n` output, directory totals, cross-directory hardlink inode deduplication, `-s`, `-k`, `-a`, `-c`, `-d N`, and GNU-compatible `-b` apparent bytes.
+- `fjq` (`examples/tools/pure/fjq.fire`, 257,613 bytes): returns `null` on missing keys or out-of-range array indices (not exit 2), handles documents > 1 MiB, streams NDJSON, and supports `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, and `{}`/`[]` constructors.
+- `fawk` (`examples/tools/pure/fawk.fire`, 261,372 bytes): POSIX awk syntax with float, negative-number, and non-numeric string-to-0 coercion semantics, `-F`, `-v`, `-f`, `BEGIN`/`END`, pattern-action rules, associative arrays, `if`/`else`/`while`/`for`, `print`/`printf`, and string built-ins (`length`, `substr`, `split`, `sub`, `gsub`).
 - `fnav ACTION DIR QUERY` (native `build.sh` only, `--system`) builds a fresh in-memory index of `.fire` declarations and same-line calls, ignoring strings and `--` comments. `around` shows matching declarations and callers, one location per caller (32 results). `callpath` finds a shortest path between unambiguous names. `context` ranks up to eight matching declarations and their callers by identifier fragment. `status` accepts an empty query. This is lexical navigation, not type resolution. Duplicate names are left out of the graph, so choose a narrower directory when needed.
 
 See [Fire Code](../../README.md#fire-code--a-terminal-coding-agent-in-fire) for the ranking experiment and approval rules.
@@ -155,15 +155,15 @@ def ringRows() : u64 uses [Files.Read]
 
 Keep the four tool implementations and their trust boundaries distinct:
 
-1. **Five standalone pure-Fire drop-in CLIs (`examples/tools/pure/{fdu,ffd,fgrep,fjq,fawk}.fire`)** — compiled directly via `./firec build --release` (`mode: checked`, `proof: verified`) on top of thin, **unproved** generic C11 shims: `runtime/os.c` (388 lines), `runtime/float.c` (114 lines), and `runtime/heap.c` (220 lines). Zero `tools_os.c`, zero `--lib`, zero `--system`. Verified with `./firec --axioms examples/tools/pure/<tool>.fire`:
+1. **Five standalone pure-Fire drop-in CLIs (`examples/tools/pure/{fdu,ffd,fgrep,fjq,fawk}.fire`)** — compiled directly via `./firec build --release` (`mode: checked`, `proof: verified`) on top of thin, **unproved** generic C11 shims: `runtime/os.c` (403 lines; `runtime/os.h` 134 lines), `runtime/float.c` (152 lines; `runtime/float.h` 24 lines), and `runtime/heap.c` (220 lines). Zero `tools_os.c`, zero `--lib`, zero `--system`. Verified with `./firec --axioms examples/tools/pure/<tool>.fire`:
 
    | CLI | Source bytes | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
    |---|---:|---|---|---|---:|
-   | `fdu` | 34,939 | `checked` / `verified` | `Io, Dir, Cli` | 26 (24 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
-   | `ffd` | 132,667 | `checked` / `verified` | `Io, Dir, Cli` | 27 (25 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
-   | `fgrep` | 121,613 | `checked` / `verified` | `Io, Dir, Cli` | 26 (24 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
-   | `fjq` | 234,964 | `checked` / `verified` | `Io, Cli` | 34 (19 `runtime/os.c`, 13 `runtime/float.c`, 2 `runtime/heap.c`) | `none` |
-   | `fawk` | 260,269 | `checked` / `verified` | `Io, Cli` | 35 (19 `runtime/os.c`, 14 `runtime/float.c`, 2 `runtime/heap.c`) | `none` |
+   | `fdu` | 32,415 | `checked` / `verified` | `Io, Dir, Cli` | 15 (13 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
+   | `ffd` | 160,286 | `checked` / `verified` | `Io, Dir, Cli` | 25 (23 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
+   | `fgrep` | 170,567 | `checked` / `verified` | `Io, Dir, Cli` | 23 (21 `runtime/os.c`, 2 `runtime/heap.c`) | `none` |
+   | `fjq` | 257,613 | `checked` / `verified` | `Io, Cli` | 19 (15 `runtime/os.c`, 2 `runtime/float.c`, 2 `runtime/heap.c`) | `none` |
+   | `fawk` | 261,372 | `checked` / `verified` | `Io, Cli` | 20 (14 `runtime/os.c`, 4 `runtime/float.c`, 2 `runtime/heap.c`) | `none` |
 
 2. **`fnav` (`examples/tools/fnav.fire`)** — built by `examples/tools/build.sh` in trusted **`--system`** mode (skips proof checking except for `rank.fire` + `proof.fire` checked separately with `--check`; links `runtime/tools/linux_sys.c` on Linux). Never present `fnav` as formally proved Fire.
 3. **`Files.*` / `#eval tools.*` library runtime (`bootstrap/tools-runtime.sh`)** — links Z3-proved checked `examples/tools/core/*.fire` `--lib` modules alongside the slimmed, **unproved** 2,086-line `examples/tools/core/tools_os.c` (retained only for library ops; retired `FIRE_TOOL_*` CLI drivers removed).
@@ -180,10 +180,14 @@ for tool in fdu ffd fgrep fjq fawk; do
 done
 ```
 
-Run the held-out, non-uniform, matched-concurrency benchmark runner (see [`bench/dropin/README.md`](../../bench/dropin/README.md) and the recorded Apple Silicon `--threads 1 --seed 20261225` baseline in [`bench/dropin/results_macos_arm64.json`](../../bench/dropin/results_macos_arm64.json)):
+Run the held-out, non-uniform, matched-concurrency 3-way benchmark runner (see [`bench/dropin/README.md`](../../bench/dropin/README.md) and the recorded Apple Silicon `--threads 1 --seed 20261231` Fire vs Blood vs Host Reference results in [`bench/dropin/results_macos_arm64.json`](../../bench/dropin/results_macos_arm64.json)):
 
 ```sh
 python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --threads 1
+# Optional 3-way run with Blood drop-in binaries:
+python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --rounds 6 --warmups 2 --seed 20261231 --out bench/dropin/results_macos_arm64.json
 ```
+
+Latest verification on frozen `d05db42` (`v0.0.3.7` + Wave 3): `bench/dropin/test_*.py` **192/192** passed (`fdu` 36, `ffd` 36, `fgrep` 51, `fjq` 42, `fawk` 27), `./firec code --demo-tools` passed, staged native `tools/portable/smoke.py` passed, and both `linux-arm64` and `linux-x64` cross-builds succeeded for all 5 CLIs. On untouched held-out `--seed 20261231` (`--threads 1`, `rounds=6`, `warmups=2`), pure Fire matches reference/oracle SHA-256 on **17/17** workloads, beats **16/16** timed host references (`1.08x`–`24.40x`), and beats Blood (`bawk 0.1.1`, `bdu 0.1.1`, `bfd 0.1.2`, `bgrep 0.1.7`, `bjq 0.1.1`) on **12/15** exact-parity 3-way workloads (virtual tie `1.00x` on `awk-access-filter-sum`; `0.97x` on `grep-long-literal-1t` and `fd-noignore-glob`). Known `bdu 0.1.1` differences (`du-posix-depth-c` defaulting to 1K vs POSIX 512B; `du-apparent-bytes` omitting directory `st_size`) are reported verbatim as `eq_blood: false` in `results_macos_arm64.json`.
 
 The older `bench/tools.py` harness and [three-way comparison](../../bench/tools_blood.md) are **retired historical synthetic experiments** (see the notice at the top of `bench/tools_blood.md` for why they were not apples-to-apples).
