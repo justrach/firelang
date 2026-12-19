@@ -7,6 +7,7 @@
 -- cell(233) jump-thread labels. cell(268)=HoldC gpr, (269)=base+off*16.
 -- cell(270)=stack off of rematerialized arg 7 (0=pinned in r11).
 -- cell(271)=pc after FormB jcc (load), (272)=FormB iv gpr, (273)=±1 bump dest.
+-- cell(275)=FormB check pc, (276)=invert fail-jmp list.
 partial def xlPi(sl:u64):bool:=
   cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
 partial def xlPinB(sl:u64):u64:=
@@ -292,6 +293,7 @@ partial def xlCmp(e:u64,i:u64):u64:=
     let ir:=xlAG(xlExpr(fb,i),i);
     if ir=32 then 32 else
     let hv:=put(272,ir);
+    let hp:=put(275,xPc());
     let f:=xlReg(59,ir,13);
     xCondition(19,false)) else
   let bc:=xlBtCmp(e,i);
@@ -1468,9 +1470,20 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
   if b then (
     if fj!=32 then (
       let z:=put(225,s225);
-      let ld:=if fj!=0 then put(271,xPc()) else 0;
+      let s271:=cell(271);
+      let s272:=cell(272);
+      let s273:=cell(273);
+      let s275:=cell(275);
+      let s276:=cell(276);
+      let z276:=put(276,0);
+      let ld:=if fj!=0 then put(271,xPc()) else put(271,0);
       if !xlBody(no,d,i) then false else
-      let cl:=put(271,0);
+      let r271:=put(271,s271);
+      let r272:=put(272,s272);
+      let r273:=put(273,s273);
+      let r275:=put(275,s275);
+      let fl:=xlHN(276);
+      let r276:=put(276,s276);
       if c=0 then true else
       let g:=xHere(c);
       let l:=xlExpr(k,i);
@@ -1494,6 +1507,7 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
   let mv:=xlMove(0,l);
   let f:=xlRet();
   let j:=xHere(go);
+  let th2:=if ep=0 then 0 else xlThBind(ep,xlEqV(cell(e+2)),xPc());
   let q:=if pn=1 then put(225,2) else 0;
   let r:=xlBody(k,d,i);
   let z2:=put(225,s225);
@@ -1682,10 +1696,11 @@ partial def xlBody(e:u64,d:u64,i:u64):bool:=
   let hit:=xlTH(h,j);
   let k:=xlCm(h,j,if hit=0 then 0 else cell(hit));
   let z:=put(241,live0);
-  if cell(271)!=0&&cell(272)<16&&hit!=0&&cell(hit+2)!=0&&
-     cell(271)-cell(hit+2)<32&&cell(273)=cell(272) then (
+  if cell(271)!=0&&cell(272)<16&&hit!=0&&cell(hit+2)=cell(275)&&
+     cell(273)=cell(272) then (
     let cmF:=xlReg(59,cell(272),13);
     let jBe:=xPatch(xBranch(134),cell(271));
+    let jf:=xlPN(276,xBranch(233));
     true) else
   if hit!=0 then (let j2:=xlTJ(hit); true) else (let a:=xlPN(237,xBranch(233)); true)
 -- Save rbx, rbp, r11, r13, r14, r12 and (on Windows) rsi, rdi. r12 holds a
@@ -2124,6 +2139,8 @@ partial def xlEmit(d:u64,e0:u64,i:u64):bool:=
   let fB:=put(271,0);
   let fI:=put(272,32);
   let fU:=put(273,32);
+  let fC:=put(275,0);
+  let fL:=put(276,0);
   let bi:=put(264,32);
   let sc0:=put(265,32);
   let hc:=put(268,32);
@@ -2220,6 +2237,9 @@ partial def xlRw(a:u64,lk:u64):u64:=
   let r:=put(270,0);
   let fB:=put(271,0);
   let fI:=put(272,32);
+  let fU:=put(273,32);
+  let fC:=put(275,0);
+  let fL:=put(276,0);
   put(249,0)
 -- ByteBuf and Bytes/MutBytes loops try the callee-saved path first so r12
 -- can hoist data*. Compact (i=8) is first for register-only word loops.

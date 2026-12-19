@@ -109,6 +109,67 @@ def check_call(cmd, what, cwd=None):
     return r
 
 
+# Nested `if FormB then 999 else if a[i]<10 then walk(i+1) else i`.
+# Invert must jmp to 999, not fall through to `else i`, when i+1 > bound.
+FORMB_INVERT_SRC = r'''
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+-- 8 params so x64 pins FormB in r13 (cell 236=13), matching qs.
+-- mode=0 else is a self-tail so thenAt binds at the FormB cmp (a&&b path),
+-- not at the skip-else trampoline. Nested else `i` != FAIL_EXPR `999`.
+partial def walk(a: MutBytes, st: MutBytes, sp: u64, lo: u64, hi: u64, i: u64, j: u64, mode: u64) : u64 :=
+  if byteLen(a) < 8 || byteLen(st) < 8 then 999 else
+  if mode = 0 then
+    if i > (byteLen(a) - 8) / 8 then 999 else
+    let off := i * 8;
+    if off > byteLen(a) - 8 then 999 else
+    if byteGet64(a, off) < 10 then
+      walk(a, st, sp, lo, hi, Bit.add(i, 1), j, 0)
+    else i
+  else
+    if mode = 1 then 0 else walk(a, st, sp, lo, hi, i, j, 1)
+
+partial def go(a: MutBytes, st: MutBytes) : u64
+  requires byteLen(a) >= 16 && byteLen(st) >= 8
+:=
+  let w0 := byteSet64(a, 0, 1);
+  let w1 := byteSet64(a, 8, 2);
+  let r0 := walk(a, st, 0, 0, 0, 0, 0, 0);
+  let r1 := walk(a, st, 0, 0, 0, 2, 0, 0);
+  if r0 = 999 && r1 = 999 then 999 else 0
+
+partial def main() : u64 uses [Io] :=
+  let b := byteBuf(16);
+  let st := byteBuf(16);
+  let r := go(byteBufMutBytes(b), byteBufMutBytes(st));
+  let s := if r = 999 then lit("RESULT=999\n") else lit("RESULT=FAIL\n");
+  let w := wr(s);
+  let d0 := byteBufDrop(b);
+  let d1 := byteBufDrop(st);
+  0
+'''
+
+
+def check_formb_invert_fail_expr() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='fire-formb-') as scratch:
+        src = Path(scratch) / 'formb_invert.fire'
+        exe = Path(scratch) / ('formb_invert.exe' if os.name == 'nt' else 'formb_invert')
+        src.write_text(FORMB_INVERT_SRC)
+        check_call(fire_cmd() + ['build', '--release', str(src), '-o', str(exe)],
+                   'fire formb_invert', cwd=ROOT)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+        out = next((ln.strip() for ln in r.stdout.splitlines() if ln.startswith('RESULT=')), '')
+        if r.returncode != 0 or out != 'RESULT=999':
+            raise AssertionError(
+                f'formb invert FAIL_EXPR: rc={r.returncode} {out!r}\n{r.stdout!r}\n{r.stderr!r}')
+        print(f'formb_invert: {out}')
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     ext = '.exe' if os.name == 'nt' else ''
@@ -156,6 +217,7 @@ def main():
             raise AssertionError('04_mandelbrot missing fmov dN, #4.0')
         if FCMP_D0_D15 not in mw:
             raise AssertionError('04_mandelbrot missing fcmp d0, d15 for hoisted 4.0')
+    check_formb_invert_fail_expr()
     print('hbench RESULT= parity OK')
 
 
