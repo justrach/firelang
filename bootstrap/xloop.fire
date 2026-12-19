@@ -1404,6 +1404,20 @@ partial def xlTH(args:u64,params:u64):u64:=
 partial def xlThTry(args:u64,params:u64):bool:=
   let a:=xlTH(args,params);
   if a=0 then false else (let j:=xlTJ(a); true)
+-- Last formal of `d`. Catch-all else of `if lastParam=k` (k<8) is not another
+-- lastParam test: pre-create recs 0..7 so tails pending-patch, bind at else PC.
+partial def xlIsL(p:u64,d:u64):bool:=
+  p!=0&&cell(d+8)!=0&&p=xlNth(cell(d+2),cell(d+8)-1)
+partial def xlNxtA(e:u64,d:u64):bool:=
+  if cell(e)!=8 then false else
+  let p:=xlEqP(cell(e+2));
+  p!=0&&xlIsL(p,d)&&xlEqV(cell(e+2))<8
+partial def xlFill(p:u64,k:u64,at:u64):u64:=
+  if k=8 then 0 else
+  let r:=xlTF(p,k,cell(233));
+  let a:=if at=0 then xlThRec(p,k) else
+    if r!=0&&cell(r+2)!=0 then 0 else xlThBind(p,k,at);
+  xlFill(p,k+1,at)
 -- Nested if: one arm self-tails, or both (sieve occupied split / nbody pairs).
 -- cell(244)=1 skips a bounds-fail exit whose range was proved at the preheader.
 -- Self-tails hop via cell(237) or a jump-thread label (cell 233).
@@ -1421,6 +1435,7 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
   let pn:=if ep=0 then 0 else xlPP(k,i,d);
   if pn=32 then false else
   let th:=if ep=0 then 0 else xlThBind(ep,xlEqV(cell(e+2)),xPc());
+  let hasC:=if ep=0||xlEqV(cell(e+2))>=8||!xlIsL(ep,d)||xlNxtA(no,d) then 0 else 1;
   let s225:=cell(225);
   let p225:=if pn=1 then put(225,2) else 0;
   if a&&b then (
@@ -1428,12 +1443,17 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
       xlTH(cell(no+2),cell(d+2)) else 0;
     let s0:=cell(240);
     let s1:=cell(241);
+    let pre:=if hasC=0 then 0 else xlFill(ep,0,0);
     if !xlBody(k,d,i) then (let z:=put(225,s225); false) else
     let r0:=put(240,s0);
     let r1:=put(241,s1);
     let z:=put(225,s225);
     if rec!=0 then (if c=0 then true else (let ln:=xlTL(rec,c); true)) else
     let l:=if c=0 then 0 else xHere(c);
+    let pn2:=if hasC=0 then 0 else xlPP(no,i,d);
+    if pn2=32 then false else
+    let q2:=if pn2=1 then put(225,2) else 0;
+    let ca:=if hasC=0 then 0 else xlFill(ep,0,xPc());
     xlBody(no,d,i)) else
   if b then (
     if fj!=32 then (
@@ -1452,6 +1472,7 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
     let f:=xlRet();
     let z:=put(225,s225);
     let g:=if c=0 then 0 else xHere(c);
+    let ca:=if hasC=0 then 0 else xlFill(ep,0,xPc());
     xlBody(no,d,i)) else
   let go:=xBranch(233);
   let z:=put(225,s225);
