@@ -1,10 +1,4 @@
--- Register loops for u64 code, including trusted memory intrinsics. Keep the
--- incoming ABI registers live, loading any stack arguments once. Preserve
--- r15 (the runtime root). Try just rax/r10/r11 for register-only inputs
--- (indices 8..10); larger loops get rbx, rbp, r12..14 and rax (0..5).
--- cell(247)=hoisted p0 (else 32). r12=data*, r13=len.
--- r14: p1 data* (cell 234), body ptr p0+p*k (cell 235), or len>>3 (cell 236).
--- cell(233) jump-thread labels. Temps skip r10/r11 when they are args 6/7.
+-- Register loops. 247=p0, 234=p1, 235=body, 236=len>>3, 233=thread.
 partial def xlPinned(sl: u64) : bool :=
   cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
 
@@ -19,8 +13,8 @@ partial def xlTemp(i: u64) : u64 :=
   if cell(247)!=32 then (
     if i=3 then (if n<=7 then 0 else 32) else
     if i=4&&n<=6 then 10 else
-    if i=5&&n<=4 then 8 else
-    if i=6&&n<=5 then 9 else 32) else
+    if i=5&&n<=4 then (if xWindows() then 6 else 8) else
+    if i=6&&n<=5 then (if xWindows() then 7 else 9) else 32) else
   if i=3 then 12 else if i=4 then 13 else if i=5 then 14 else
   if i=6&&n<=7 then 0 else if i=7&&n<=6 then 10 else 32
 
@@ -299,13 +293,10 @@ partial def xlBit(e: u64,i: u64) : u64 :=
   ) else
   let br:=xlAsGpr(xlExpr(b,i+1),i+1);
   if br=32 then 32 else
-  if br=dst&&ar!=dst then (
-    let f:=if op=144 then xlReg(175,dst,ar) else
-      xlReg(if op=136 then 35 else if op=137 then 11 else if op=138 then 51 else if op=143 then 43 else 3,dst,ar);
-    dst) else
-  let d:=xlMove(dst,ar);
-  let f:=if op=144 then xlReg(175,dst,br) else
-    xlReg(if op=136 then 35 else if op=137 then 11 else if op=138 then 51 else if op=143 then 43 else 3,dst,br);
+  let s:=if br=dst&&ar!=dst then ar else br;
+  let mv:=if s=br then xlMove(dst,ar) else 0;
+  let f:=xlReg(if op=144 then 175 else if op=136 then 35 else if op=137 then 11 else
+    if op=138 then 51 else if op=143 then 43 else 3,dst,s);
   dst
 
 -- Unfold a let alias to its bound expression.
@@ -837,12 +828,12 @@ partial def xlPlus8(e: u64) : u64 :=
 partial def xlScaleIdx(e: u64) : u64 :=
   if cell(e)!=19||!xlIsLen(cell(e+3)) then 0 else xlTimes8(xlPlus8(cell(e+2)))
 
--- wordOob is `i > 2^41-1 || 8*i+8 > len` (ops 19 `>` / 20 `>=`).
+-- wordOob, `i > K` literal, or compare against len. Not `>= K` (loop headers).
 partial def xlBoundAtom(e: u64) : bool :=
   let op:=cell(e);
   if op<17||op>20 then false else
   let rhs:=cell(e+3);
-  (op=19&&xlIsK(rhs))||((op=19||op=20)&&xlIsLen(rhs)) ||
+  (op=19&&cell(rhs)=1)||((op=19||op=20)&&xlIsLen(rhs)) ||
     (op=19&&xlIsWordOff(cell(e+2))&&xlIsLen(rhs))
 
 partial def xlBoundCond(e: u64) : bool :=
@@ -881,6 +872,13 @@ partial def xlBumpWalk(args: u64,params: u64,args0: u64,params0: u64) : u64 :=
   xlBumpWalk(cell(args+5),cell(params+2),args0,params0)
 
 partial def xlBumpOf(args: u64,params: u64) : u64:=xlBumpWalk(args,params,args,params)
+
+partial def xlBumpK(args: u64,params: u64,k: u64) : u64 :=
+  if args=0||params=0 then 0 else
+  let lhs:=cell(args+2);
+  if (cell(args)=10||cell(args)=142)&&cell(lhs)=5&&cell(lhs+7)=params &&
+      loopSmall(loopStepRhs(args))=k then params else
+  xlBumpK(cell(args+5),cell(params+2),k)
 
 -- Header `if i >= n` is op 20; `if i > n` is op 19. Walk a leading `||`.
 partial def xlHdrLimit(cond: u64,iv: u64) : u64 :=
@@ -957,9 +955,32 @@ partial def xlIsAxpyVal(e: u64,old: u64,bv: u64) : bool :=
 partial def xlGetIdx(e: u64) : u64 :=
   if cell(e)!=121&&cell(e)!=132 then 0 else cell(cell(e+2)+5)
 
--- After bound-exits and index lets: two get64 lets, then rec(set64(add-mul), iv+1).
+partial def xlGetOp(e: u64) : u64 :=
+  let u:=xlUnfold(e);
+  if cell(u)=121||cell(u)=132 then u else 0
+
+partial def xlAxpyAcc(v: u64) : u64 :=
+  let a:=cell(v+2);
+  xlGetOp(if xlFOp(cell(a+5),6) then a else cell(a+5))
+
+partial def xlAxpySrc(v: u64) : u64 :=
+  let m:=cell(cell(v+2)+5);
+  let mul:=if xlFOp(m,6) then m else cell(v+2);
+  let a:=cell(mul+2);
+  let g:=xlGetOp(a);
+  if g!=0 then g else xlGetOp(cell(a+5))
+
+-- Two get64 lets, or nested set64(add-mul) whose indices are params.
 partial def xlAxpyTail(e: u64,d: u64,iv: u64,old: u64,bv: u64) : bool :=
-  if cell(e)=7 then xlAxpyTail(cell(e+3),d,iv,old,bv) else
+  if cell(e)=7 then (
+    let rhs:=cell(e+2);
+    if cell(rhs)!=122&&cell(rhs)!=133 then xlAxpyTail(cell(e+3),d,iv,old,bv) else (
+    let val:=cell(cell(cell(rhs+2)+5)+5);
+    let acc:=xlAxpyAcc(val);
+    let src:=xlAxpySrc(val);
+    let rec:=cell(e+3);
+    acc!=0&&src!=0&&cell(rec)=6&&cell(rec+7)=d &&
+      cell(cell(cell(rhs+2)+5))=5&&cell(xlGetIdx(acc))=5&&cell(xlGetIdx(src))=5)) else
   if cell(e)=8&&xlBoundExit(e,d) then xlAxpyTail(cell(e+4),d,iv,old,bv) else
   if cell(e)!=6||cell(e+7)!=d then false else
   let a0:=cell(e+2);
@@ -972,8 +993,9 @@ partial def xlAxpyTail(e: u64,d: u64,iv: u64,old: u64,bv: u64) : bool :=
 
 partial def xlAxpyLets(e: u64,d: u64,iv: u64,old: u64,bv: u64) : bool :=
   if cell(e)=8&&xlBoundExit(e,d) then xlAxpyLets(cell(e+4),d,iv,old,bv) else
-  if cell(e)!=7 then xlAxpyTail(e,d,iv,old,bv) else
-  if cell(cell(e+2))=121 then (
+  if cell(e)!=7||cell(cell(e+2))=122||cell(cell(e+2))=133 then
+    xlAxpyTail(e,d,iv,old,bv) else
+  if cell(cell(e+2))=121||cell(cell(e+2))=132 then (
     if old=0 then xlAxpyLets(cell(e+3),d,iv,e,bv) else
     if bv=0 then xlAxpyLets(cell(e+3),d,iv,old,e) else
     xlAxpyTail(cell(e+3),d,iv,old,bv)) else
@@ -1135,9 +1157,7 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   let k:=xlCommit(h,j);
   if xlThTry(h,j) then true else (let hop:=xlPushN(237,xBranch(233)); true)
 
--- Save rbx, rbp, r11, r13, r14, r12 and (on Windows) rsi, rdi. r12 holds a
--- hoisted data pointer; r13=len, r14=len>>3. Fixed list (not xlTemp) so
--- hoist cannot change the save/restore order.
+-- rbx, rbp, r11, r13, r14, r12, and on Windows rsi, rdi. Fixed save order.
 partial def xlSaved() : u64:=if xWindows() then 8 else 6
 partial def xlSaveReg(i: u64) : u64 :=
   if i=0 then 3 else if i=1 then 5 else if i=2 then 11 else
@@ -1231,14 +1251,20 @@ partial def xlEmitPure(e: u64,d: u64,i: u64) : u64 :=
 partial def xlFindGetLet(e: u64,d: u64,skip: u64) : u64 :=
   if cell(e)=8&&xlBoundExit(e,d) then xlFindGetLet(cell(e+4),d,skip) else
   if cell(e)!=7 then 0 else
-  if cell(cell(e+2))=121 then (if skip=0 then e else xlFindGetLet(cell(e+3),d,skip-1)) else
+  if cell(cell(e+2))=121||cell(cell(e+2))=132 then
+    (if skip=0 then e else xlFindGetLet(cell(e+3),d,skip-1)) else
   xlFindGetLet(cell(e+3),d,skip)
 
 partial def xlFindSetVal(e: u64,d: u64) : u64 :=
-  if cell(e)=7 then xlFindSetVal(cell(e+3),d) else
+  if cell(e)=7 then (
+    let rhs:=cell(e+2);
+    if cell(rhs)=122||cell(rhs)=133 then cell(cell(cell(rhs+2)+5)+5) else
+    xlFindSetVal(cell(e+3),d)) else
   if cell(e)=8&&xlBoundExit(e,d) then xlFindSetVal(cell(e+4),d) else
-  if cell(e)!=6||cell(e+7)!=d||cell(cell(e+2))!=122 then 0 else
-  cell(cell(cell(cell(e+2)+2)+5)+5)
+  if cell(e)!=6||cell(e+7)!=d then 0 else
+  let a0:=cell(e+2);
+  if cell(a0)!=122&&cell(a0)!=133 then 0 else
+  cell(cell(cell(a0+2)+5)+5)
 
 partial def xlMulScalar(e: u64,bv: u64) : u64 :=
   let a:=cell(e+2);
@@ -1248,72 +1274,73 @@ partial def xlMulScalar(e: u64,bv: u64) : u64 :=
   let m2:=cell(m1+5);
   if xlParamRef(m1) then m1 else m2
 
-partial def xlAxpyMem(packed: bool,store: bool,xmm: u64,idx: u64) : u64 :=
-  if packed then xPdMem(store,xmm,12,idx,0) else xSdMem(store,xmm,12,idx,0)
+partial def xlAxpyMem(pk: bool,st: bool,x: u64,i: u64,b: u64,bt: bool,d: u64) : u64 :=
+  if pk then (if bt then xSib1(3,st,x,b,i,d) else xPdMem(st,x,b,i,d)) else
+  if bt then xSib1(2,st,x,b,i,0) else xSdMem(st,x,b,i,0)
 
-partial def xlAxpyPd(irB: u64,irC: u64,d: u64) : u64 :=
-  let ldB:=xPdMem(false,1,12,irB,d);
+partial def xlAxpyPd(irB: u64,irC: u64,d: u64,bb: u64,bt: bool) : u64 :=
+  let ldB:=xlAxpyMem(true,false,1,irB,bb,bt,d);
   let mul:=xlPd(89,1,0);
-  let ldC:=xPdMem(false,2,12,irC,d);
+  let ldC:=xlAxpyMem(true,false,2,irC,12,bt,d);
   let add:=xlPd(88,2,1);
-  xPdMem(true,2,12,irC,d)
+  xlAxpyMem(true,true,2,irC,12,bt,d)
 
--- FAST stride-1 f64 axpy: 4-wide (two f64x2), then 2-wide, then a scalar tail.
+-- 4-wide f64x2 axpy then scalar. Byte indices step 8; trip +1.
 partial def xlAxpyLoop(d: u64,e: u64,i: u64,iv: u64,lim: u64) : bool :=
-  let ivr:=cell(iv+3);
-  let a:=if cell(lim)=5 then loopRef(lim) else 32;
   let old:=xlFindGetLet(cell(e+4),d,0);
   let bv:=xlFindGetLet(cell(e+4),d,1);
   let val:=xlFindSetVal(cell(e+4),d);
-  if a=32||old=0||bv=0||val=0 then false else
+  if val=0 then false else
+  let acc:=if old!=0 then cell(old+2) else xlAxpyAcc(val);
+  let src:=if bv!=0 then cell(bv+2) else xlAxpySrc(val);
+  if acc=0||src=0 then false else
+  let bt:=cell(acc)=132;
+  let p:=if xlPinned(cell(src+2)) then 12 else if xlPinned2(cell(src+2)) then 14 else 32;
+  let bb:=if p!=32 then p else 12;
+  let st:=xlSelfTail(cell(e+4),d);
+  let trip:=if bt&&st!=0 then xlBumpK(cell(st+2),cell(d+2),1) else 0;
+  let trp:=if trip!=0 then trip else iv;
+  let tr:=cell(trp+3);
+  let tmp:=xlTemp(i);
+  let nr0:=xlTemp(xlNext(i,tmp));
+  let a:=if cell(lim)=5 then loopRef(lim) else
+    if cell(lim)=1&&nr0!=32&&nr0!=tr then
+      (let m:=xImmReg(nr0,wordValue(cell(lim+1))); nr0) else 32;
   let sc:=xlMulScalar(val,bv);
   let sr:=loopRef(sc);
   let b:=if xlIsXmm(sr) then (if sr=16 then 0 else xlMovapd(0,sr-16)) else xlMovqX(true,0,sr);
   let dup:=xlPd(20,0,0);
-  let tmp:=xlTemp(i);
-  if tmp=32||tmp=ivr then false else
+  if a=32||tmp=32||tmp=tr then false else
   let c:=xPc();
-  let f:=xlMove(tmp,ivr);
+  let f:=xlMove(tmp,tr);
   let g:=xlImm(10,tmp,3);
   let c4:=xlReg(59,tmp,a);
   let to2:=xBranch(131);
   let h:=xlEmitPure(cell(e+4),d,i);
   if h=32 then false else
-  let j:=xlAsGpr(xlExpr(xlGetIdx(cell(bv+2)),i),i);
-  let k:=xlAsGpr(xlExpr(xlGetIdx(cell(old+2)),xlNext(i,j)),xlNext(i,j));
+  let j:=xlAsGpr(xlExpr(xlGetIdx(src),i),i);
+  let k:=xlAsGpr(xlExpr(xlGetIdx(acc),xlNext(i,j)),xlNext(i,j));
   if j=32||k=32 then false else
-  let p0:=xlAxpyPd(j,k,0);
-  let p1:=xlAxpyPd(j,k,16);
-  let l:=xlImm(10,ivr,4);
+  let p0:=xlAxpyPd(j,k,0,bb,bt);
+  let p1:=xlAxpyPd(j,k,16,bb,bt);
+  let l:=xlImm(10,tr,4);
+  let l2:=if bt then (let u4:=xlImm(10,k,32); xlImm(10,j,32)) else 0;
   let m:=xPatch(xBranch(233),c);
   let n:=xHere(to2);
-  let top:=xPc();
-  let o:=xlMove(tmp,ivr);
-  let inc:=xlImm(10,tmp,1);
-  let c2:=xlReg(59,tmp,a);
-  let toS:=xBranch(131);
-  let p:=xlEmitPure(cell(e+4),d,i);
-  if p=32 then false else
-  let irB:=xlAsGpr(xlExpr(xlGetIdx(cell(bv+2)),i),i);
-  let irC:=xlAsGpr(xlExpr(xlGetIdx(cell(old+2)),xlNext(i,irB)),xlNext(i,irB));
-  if irB=32||irC=32 then false else
-  let pd:=xlAxpyPd(irB,irC,0);
-  let q:=xlImm(10,ivr,2);
-  let r:=xPatch(xBranch(233),top);
-  let s:=xHere(toS);
-  let c1:=xlReg(59,ivr,a);
+  let c1:=xlReg(59,tr,a);
   let t:=xBranch(131);
   let u:=xlEmitPure(cell(e+4),d,i);
   if u=32 then false else
-  let sB:=xlAsGpr(xlExpr(xlGetIdx(cell(bv+2)),i),i);
-  let sC:=xlAsGpr(xlExpr(xlGetIdx(cell(old+2)),xlNext(i,sB)),xlNext(i,sB));
+  let sB:=xlAsGpr(xlExpr(xlGetIdx(src),i),i);
+  let sC:=xlAsGpr(xlExpr(xlGetIdx(acc),xlNext(i,sB)),xlNext(i,sB));
   if sB=32||sC=32 then false else
-  let v:=xlAxpyMem(false,false,1,sB);
+  let v:=xlAxpyMem(false,false,1,sB,bb,bt,0);
   let w:=xlSd(89,1,0);
-  let x:=xlAxpyMem(false,false,2,sC);
+  let x:=xlAxpyMem(false,false,2,sC,12,bt,0);
   let y:=xlSd(88,2,1);
-  let sst:=xlAxpyMem(false,true,2,sC);
-  let z:=xlImm(10,ivr,1);
+  let sst:=xlAxpyMem(false,true,2,sC,12,bt,0);
+  let z:=xlImm(10,tr,1);
+  let z2:=if bt then (let u1:=xlImm(10,sC,8); xlImm(10,sB,8)) else 0;
   let fin:=xHere(t);
   true
 
@@ -1353,8 +1380,10 @@ partial def xlHdrNode(e: u64,d: u64,iv: u64) : u64 :=
 partial def xlCanProbe(d: u64,e: u64) : u64 :=
   let a:=xlSelfTail(cell(e+4),d);
   if a=0 then 0 else
-  let iv:=xlBumpOf(cell(a+2),cell(d+2));
-  if iv=0 then 0 else
+  let iv0:=xlBumpOf(cell(a+2),cell(d+2));
+  if iv0=0 then 0 else
+  let iv1:=xlBumpK(cell(a+2),cell(d+2),1);
+  let iv:=if iv1!=0&&xlHdrNode(e,d,iv1)!=0 then iv1 else iv0;
   let hdr:=xlHdrNode(e,d,iv);
   if hdr=0||(!xlHasBound(cell(e+4),d)&&!xlHasHdrBound(cell(hdr+2))) then 0 else
   let b:=put(243,hdr);
@@ -1364,7 +1393,10 @@ partial def xlProbe(d: u64,e: u64,i: u64,iv: u64) : bool :=
   let hdr:=cell(243);
   let lim:=xlHdrLimit(cell(hdr+2),iv);
   let ivr:=cell(iv+3);
-  let b:=if cell(lim)=5 then loopRef(lim) else 32;
+  let tmp:=xlTemp(i);
+  let b:=if cell(lim)=5 then loopRef(lim) else
+    if cell(lim)=1&&tmp!=32&&tmp!=ivr then
+      (let m:=xImmReg(tmp,wordValue(cell(lim+1))); tmp) else 32;
   if b=32||ivr=b then false else
   let rex:=if ivr>=8 then xByte(65) else 0;
   let psh:=xByte(80+ivr%8);
