@@ -118,10 +118,6 @@ partial def wr(s: Bytes) : u64 uses [Io] :=
   catch Io.Invalid then 0
   catch Io.Failure then 0
 
-partial def fillN(b: ByteBuf, n: u64) : ByteBuf :=
-  if n = 0 then b else
-  if byteBufLen(b) >= 17592186044416 then b else fillN(byteBufPush(b, 65), Bit.sub(n, 1))
-
 -- Under unsigned x>y, x!=0 is always true (not false). Dropping it would
 -- turn `x != 0 || z = 1` into `z = 1` and return 0 when z=0.
 partial def tNe(x: u64, y: u64, z: u64, k: u64) : u64 :=
@@ -130,19 +126,20 @@ partial def tNe(x: u64, y: u64, z: u64, k: u64) : u64 :=
 
 -- Inner `if x = 0 then 0` must not become the loopBE fail target of i>(len-8)/8.
 partial def tInner(s: Bytes, i: u64, x: u64, m: u64) : u64 :=
-  if m = 0 then (if byteLen(s) < 8 then 0 else tInner(s, i, x, 1)) else
+  if byteLen(s) < 8 then 0 else
+  if m = 0 then tInner(s, i, x, 1) else
   if i > (byteLen(s) - 8) / 8 then 99 else
   if x = 0 then 0 else tInner(s, Bit.add(i, 1), x, 1)
 
 -- Same with w=16: loopBE must not cmp lsr#3 or jump into the inner else.
 partial def tInner16(s: Bytes, i: u64, x: u64, m: u64) : u64 :=
-  if m = 0 then (if byteLen(s) < 16 then 0 else tInner16(s, i, x, 1)) else
+  if byteLen(s) < 16 then 0 else
+  if m = 0 then tInner16(s, i, x, 1) else
   if i > (byteLen(s) - 16) / 16 then 99 else
   if x = 0 then 0 else tInner16(s, Bit.add(i, 1), x, 1)
 
 partial def main() : u64 uses [Io] :=
-  let buf := fillN(byteBuf(0), 64);
-  let s := byteBufBytes(buf);
+  let s := lit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   let a := tNe(5, 3, 0, 1);
   let b := tInner(s, 0, 1, 0);
   let c := tInner16(s, 0, 1, 0);
@@ -151,13 +148,13 @@ partial def main() : u64 uses [Io] :=
   let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
   let w := wr(byteBufBytes(s1));
   let d0 := byteBufDrop(s1);
-  let d1 := byteBufDrop(buf);
   0
 '''
 
 LOOP_SH4_SRC = r'''
 partial def tSh4(s: Bytes, i: u64, m: u64) : u64 :=
-  if m = 0 then (if byteLen(s) < 16 then 0 else tSh4(s, i, 1)) else
+  if byteLen(s) < 16 then 0 else
+  if m = 0 then tSh4(s, i, 1) else
   if i > (byteLen(s) - 16) / 16 then 0 else tSh4(s, Bit.add(i, 1), 1)
 
 partial def main() : u64 := tSh4(lit("0123456789abcdef0123456789abcdef"), 0, 0)
