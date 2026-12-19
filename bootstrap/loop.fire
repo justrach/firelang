@@ -1604,8 +1604,7 @@ partial def loopStateBody(e: u64,d: u64,r: u64,loopTop: u64):bool :=
   let b:=cell(e+2);
   if !loopStage(b,0,r) then false else
   let c:=loopCommit(b,0);
-  let f:=cell(221);
-  let g:=if f=0 then 0 else loopNthArg(b,f-1);
+  let g:=if cell(171)=0 then 0 else loopNthArg(b,cell(d+8)-1);
   let k:=if g=0 then 4096 else loopSmall(g);
   let h:=if k>=8 then 1 else loopKBit(k);
   let i:=k<8&&cell(171)/h%2=1;
