@@ -1,7 +1,7 @@
 -- GMP arithmetic for checked Fire. Nat values never become negative.
 partial def cgDigits(p: u64, i: u64, end: u64, n: u64) : u64 :=
   if i = end then n else if src(i) = 95 then cgDigits(p, i + 1, end, n) else
-  let next := setByte(p, n, src(i));
+  let a := setByte(p, n, src(i));
   cgDigits(p, i + 1, end, n + 1)
 
 -- Generated status constants have no decimal source span.
@@ -21,13 +21,13 @@ partial def cgNumber(t: u64, dst: u64) : u64 :=
   else
     let out := loadReg(0, dst);
     if !targetWindows() && cell(t + 1) < 20 then
-      let small := imm(1, wordValue(t));
+      let b := imm(1, wordValue(t));
       external("__gmpz_set_ui")
     else
-      let text := newBytes(cell(t + 1) + 21);
-      let n := cgNatText(text, t);
-      let digits := literal(1, text, n);
-      let base := imm(2, 10);
+      let c := newBytes(cell(t + 1) + 21);
+      let n := cgNatText(c, t);
+      let d := literal(1, c, n);
+      let e := imm(2, 10);
       external("__gmpz_set_str")
 
 -- A decimal literal shorter than 20 bytes fits unsigned long on LP64 only.
@@ -43,13 +43,13 @@ partial def cgNatOp(op: u64, dst: u64, a: u64, b: u64, small: bool) : u64 :=
   if op >= 15 then
     let x := loadReg(0, a);
     let y := cgNatArg(b, 1, small);
-    let compare := external(if small then "__gmpz_cmp_ui" else "__gmpz_cmp");
-    let wide := emit(2470476800); -- sxtw x0, w0
-    let flags := emit(3944677407); -- cmp x0, xzr
-    let flag := armSet(9, armCondition(op, true));
+    let c := external(if small then "__gmpz_cmp_ui" else "__gmpz_cmp");
+    let d := emit(2470476800); -- sxtw x0, w0
+    let e := emit(3944677407); -- cmp x0, xzr
+    let f := armSet(9, armCondition(op, true));
     storeReg(9, dst)
   else
-    let dest := loadReg(0, dst);
+    let g := loadReg(0, dst);
     let x := loadReg(1, a);
     let y := cgNatArg(b, 2, small);
     let fn := if small then (
@@ -57,13 +57,13 @@ partial def cgNatOp(op: u64, dst: u64, a: u64, b: u64, small: bool) : u64 :=
                 if op = 12 then "__gmpz_mul_ui" else if op = 13 then "__gmpz_fdiv_q_ui" else "__gmpz_fdiv_r_ui")
               else if op = 10 then "__gmpz_add" else if op = 11 then "__gmpz_sub" else
               if op = 12 then "__gmpz_mul" else if op = 13 then "__gmpz_fdiv_q" else "__gmpz_mod";
-    let call := external(fn);
+    let h := external(fn);
     if op != 11 then 0 else
-      let param := loadReg(0, dst);
-      let zero := imm(1, 0);
+      let i := loadReg(0, dst);
+      let j := imm(1, 0);
       let cmp := external("__gmpz_cmp_ui");
-      let skip := emit(0);
-      let param2 := loadReg(0, dst);
-      let clear := imm(1, 0);
-      let clamp := external("__gmpz_set_ui");
-      patch(skip, 922222592 + (pc() - skip) * 32) -- tbz w0, #31, done
+      let k := emit(0);
+      let l := loadReg(0, dst);
+      let m := imm(1, 0);
+      let n := external("__gmpz_set_ui");
+      patch(k, 922222592 + (pc() - k) * 32) -- tbz w0, #31, done

@@ -12,7 +12,7 @@ partial def leafFits(e: u64) : bool :=
 
 partial def leafParams(p: u64, reg: u64) : u64 :=
   if p = 0 then 0 else
-  let bind := put(p + 3, reg);
+  let a := put(p + 3, reg);
   leafParams(cell(p + 2), reg + 1)
 
 partial def leafValue(e: u64, reg: u64) : u64 :=
@@ -41,17 +41,17 @@ partial def leafShifted(op: u64, shift: u64, rd: u64, a: u64, b: u64) : u64 :=
 -- (>4096) that consumes the dividend directly. MUL encodes 2^k+1 as 64+k.
 partial def leafImmediate(op: u64, lhs: u64, rhs: u64) : u64 :=
   if cell(rhs) != 1 || cell(rhs + 6) != 1 then 4096 else
-  let value := wordValue(cell(rhs + 1));
-  if op <= 11 || op >= 15 then (if value < 4096 then value else 4096) else
-  let n := scalarShift(value, 0);
+  let a := wordValue(cell(rhs + 1));
+  if op <= 11 || op >= 15 then (if a < 4096 then a else 4096) else
+  let n := scalarShift(a, 0);
   if n = 64 then (
-    if op != 12 || value < 3 then 4096 else
-    let extra := scalarShift(value - 1, 0);
-    if extra = 64 then 4096 else 64 + extra) else
+    if op != 12 || a < 3 then 4096 else
+    let b := scalarShift(a - 1, 0);
+    if b = 64 then 4096 else 64 + b) else
   if op != 14 || n = 0 || cell(lhs) != 13 then n else
-  let divisor := cell(lhs + 3);
-  if cell(divisor) != 1 then n else
-  let k := scalarShift(wordValue(cell(divisor + 1)), 0);
+  let c := cell(lhs + 3);
+  if cell(c) != 1 then n else
+  let k := scalarShift(wordValue(cell(c + 1)), 0);
   -- UBFM immr=k, imms=k+n-1. Positive n also rules out k=64 (no match).
   if k + n > 64 then n else 3544186880 + k * 65536 + (k + n - 1) * 1024
 
@@ -70,16 +70,16 @@ partial def leafExpr(e: u64, rd: u64) : u64 :=
   let lhs := leafBase(e);
   let b := cell(e + (if leafFlip(e) then 2 else 3));
   let arg := leafImmediate(op, lhs, b);
-  let shift := if op = 10 && arg = 4096 && cell(b) = 5 then leafShift(lhs) else 0;
-  let a := if arg > 4096 then cell(lhs + 2) else if shift != 0 then leafBase(lhs) else lhs;
-  let left := if cell(a) = 5 then cell(cell(a + 7) + 3) else (let value := leafExpr(a, 9); 9);
-  if arg != 4096 then leafApply(op, arg, rd, left) else
-  let right := if cell(b) = 5 then cell(cell(b + 7) + 3) else (let value := leafValue(b, 10); 10);
-  if shift != 0 then leafShifted(op, shift, rd, right, left) else
-  wordOp(op, cell(e + 8), rd, left, right)
+  let c := if op = 10 && arg = 4096 && cell(b) = 5 then leafShift(lhs) else 0;
+  let a := if arg > 4096 then cell(lhs + 2) else if c != 0 then leafBase(lhs) else lhs;
+  let d := if cell(a) = 5 then cell(cell(a + 7) + 3) else (let f := leafExpr(a, 9); 9);
+  if arg != 4096 then leafApply(op, arg, rd, d) else
+  let g := if cell(b) = 5 then cell(cell(b + 7) + 3) else (let f := leafValue(b, 10); 10);
+  if c != 0 then leafShifted(op, c, rd, g, d) else
+  wordOp(op, cell(e + 8), rd, d, g)
 
 partial def leafFunction(d: u64) : u64 :=
-  let address := put(d + 10, pc());
-  let bind := leafParams(cell(d + 2), 0);
-  let value := leafExpr(cell(d + 6), 0);
+  let a := put(d + 10, pc());
+  let b := leafParams(cell(d + 2), 0);
+  let c := leafExpr(cell(d + 6), 0);
   emit(3596551104) -- ret

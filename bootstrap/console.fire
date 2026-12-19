@@ -12,55 +12,55 @@ partial def wordConsole(d: u64) : bool :=
 -- write(1, x1, x2) on Darwin. Retry EINTR and short writes. Scratch x9/x10
 -- keep the remaining slice across the trap. No calls into the C runtime.
 partial def consoleWrite() : u64 :=
-  let data := movReg(9, 1);
-  let remaining := movReg(10, 2);
-  let retry := movReg(1, 9);
-  let count := movReg(2, 10);
-  let descriptor := imm(0, 1);
-  let number := imm(16, 4);
-  let write := emit(3556773889); -- svc #0x80
-  let error := emit(1409286338); -- b.cs error
-  let empty := emit(3019899104); -- cbz x0, done
-  let advance := emit(2332033321); -- add x9, x9, x0
-  let left := emit(3942646090); -- subs x10, x10, x0
-  let more := emit(1426063073); -- b.ne retry
-  let done := emit(3596551104);
-  let interrupted := emit(4043313183); -- cmp x0, #EINTR
-  let again := emit(1426062976); -- b.eq retry
+  let c := movReg(9, 1);
+  let d := movReg(10, 2);
+  let e := movReg(1, 9);
+  let f := movReg(2, 10);
+  let g := imm(0, 1);
+  let h := imm(16, 4);
+  let i := emit(3556773889); -- svc #0x80
+  let j := emit(1409286338); -- b.cs j
+  let k := emit(3019899104); -- cbz x0, o
+  let l := emit(2332033321); -- add x9, x9, x0
+  let m := emit(3942646090); -- subs x10, x10, x0
+  let n := emit(1426063073); -- b.ne e
+  let o := emit(3596551104);
+  let p := emit(4043313183); -- cmp x0, #EINTR
+  let q := emit(1426062976); -- b.eq e
   emit(3596551104)
 
 -- x0: value, x1/x2: label bytes including " = ". Save LR and the value
 -- below a 32-byte digit buffer. At most twenty digits and one newline fit.
 partial def consoleRoutine() : u64 :=
-  let start := put(207, pc() + 1);
-  let frame := emit(3506488319); -- sub sp, sp, #48
-  let saved := emit(2835381216); -- stp x0, x30, [sp]
-  let prefix := emit(0);
+  let a := put(207, pc() + 1);
+  let b := emit(3506488319); -- sub sp, sp, #48
+  let c := emit(2835381216); -- stp x0, x30, [sp]
+  let d := emit(0);
   let raw := loadReg(0, 0);
   let end := emit(2432746468); -- add x4, sp, #48
-  let cursor := emit(3506439297); -- sub x1, x4, #1
-  let base := imm(5, 10);
+  let e := emit(3506439297); -- sub x1, x4, #1
+  let f := imm(5, 10);
   let nl := emit(956301349); -- strb w5, [x1]
-  let divide := emit(2596603910); -- udiv x6, x0, x5
-  let digitValue := emit(2600829127); -- msub x7, x6, x5, x0
-  let ascii := emit(285262055); -- add w7, w7, #48
-  let next := emit(941620263); -- strb w7, [x1, #-1]!
-  let quotient := movReg(0, 6);
-  let repeat := emit(3053453152); -- cbnz x0, divide
-  let count := emit(3405840514); -- sub x2, x4, x1
-  let digits := emit(0);
-  let restore := loadReg(30, 8);
+  let g := emit(2596603910); -- udiv x6, x0, x5
+  let h := emit(2600829127); -- msub x7, x6, x5, x0
+  let i := emit(285262055); -- add w7, w7, #48
+  let j := emit(941620263); -- strb w7, [x1, #-1]!
+  let k := movReg(0, 6);
+  let l := emit(3053453152); -- cbnz x0, g
+  let m := emit(3405840514); -- sub x2, x4, x1
+  let n := emit(0);
+  let o := loadReg(30, 8);
   let pop := emit(2432746495); -- add sp, sp, #48
   let ret := emit(3596551104);
-  let first := armCall(prefix, pc());
-  let second := armCall(digits, pc());
+  let p := armCall(d, pc());
+  let q := armCall(n, pc());
   consoleWrite()
 
 partial def consolePrint(value: u64, start: u64, bytes: u64) : u64 :=
-  let text := newBytes(bytes + 4);
-  let label := sys_memcpy(text, source() + start, bytes);
-  let suffix := sys_memcpy(text + bytes, " = ", 3);
+  let a := newBytes(bytes + 4);
+  let b := sys_memcpy(a, source() + start, bytes);
+  let c := sys_memcpy(a + bytes, " = ", 3);
   let arg := loadReg(0, value);
-  let data := literal(1, text, bytes + 3);
-  let count := imm(2, bytes + 3);
+  let d := literal(1, a, bytes + 3);
+  let e := imm(2, bytes + 3);
   armCall(emit(0), cell(207) - 1)

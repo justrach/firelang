@@ -19,11 +19,11 @@ partial def smText(s: u64) : u64 :=
 partial def smChar(c: u64) : u64 := setByte(smReserve(1), 0, c)
 
 partial def smNumber(n: u64) : u64 :=
-  let high := if n >= 10 then smNumber(n / 10) else 0;
+  let a := if n >= 10 then smNumber(n / 10) else 0;
   smChar(48 + n % 10)
 
 partial def smName(prefix: u64, id: u64) : u64 :=
-  let start := smText(prefix);
+  let a := smText(prefix);
   smNumber(id)
 
 partial def smSort(ty: u64) : u64 :=
@@ -48,8 +48,8 @@ partial def smLiteral(e: u64) : u64 :=
   let t := cell(e + 1);
   if cell(e + 6) = 3 && cell(t + 1) = 0 then smNumber(wordValue(t)) else
   if cell(e + 6) = 3 then smDigits(pos(t), pos(t) + cell(t + 1), 0) else
-  let head := smText("(_ bv");
-  let number := smNumber(wordValue(t));
+  let a := smText("(_ bv");
+  let b := smNumber(wordValue(t));
   smText(" 64)")
 
 partial def smOperator(e: u64, op: u64, ty: u64) : u64 :=
@@ -69,25 +69,25 @@ partial def smOperator(e: u64, op: u64, ty: u64) : u64 :=
   fail(pos(cell(e + 1)), "unsupported proof expression")
 
 partial def smArg(e: u64) : u64 :=
-  let space := smChar(32);
+  let a := smChar(32);
   smTerm(e)
 
 partial def smArgs(a: u64) : u64 :=
   if a = 0 then smText(")") else
-  let value := smArg(a);
+  let b := smArg(a);
   smArgs(cell(a + 5))
 
 partial def smApply(id: u64, args: u64) : u64 :=
   if args = 0 then smName("f", id) else
-  let head := smText("(");
-  let name := smName("f", id);
+  let a := smText("(");
+  let b := smName("f", id);
   smArgs(args)
 
 partial def smCallTerm(d: u64, args: u64) : u64 :=
   if cell(d) != 2 || cell(d + 3) != 3 then smApply(d, args) else
   -- An opaque partial nat result is arbitrary but cannot be negative.
-  let head := smText("(nsub ");
-  let value := smApply(d, args);
+  let b := smText("(nsub ");
+  let c := smApply(d, args);
   smText(" 0)")
 
 -- Emit a pure term separately from checking it. SMT let avoids exponential
@@ -111,77 +111,77 @@ partial def smTerm(e: u64) : u64 :=
   if op = 33 then smArrGet(e) else
   if op = 7 && arrLocal(a) then smArrLet(a, b) else
   if op = 7 then (
-    let binding := smText("(let ((");
-    let name := smName("v", e);
-    let value := smArg(a);
-    let close := smText(")) ");
-    let body := smTerm(b);
+    let c := smText("(let ((");
+    let d := smName("v", e);
+    let f := smArg(a);
+    let g := smText(")) ");
+    let h := smTerm(b);
     smText(")")) else
-  let head := smText("(");
-  let symbol := smText(smOperator(e, op, cell(a + 6)));
-  let first := smArg(a);
-  let second := if op = 9 then 0 else smArg(b);
-  let third := if op = 8 then smArg(cell(e + 4)) else 0;
+  let i := smText("(");
+  let j := smText(smOperator(e, op, cell(a + 6)));
+  let k := smArg(a);
+  let l := if op = 9 then 0 else smArg(b);
+  let m := if op = 8 then smArg(cell(e + 4)) else 0;
   smText(")")
 
 -- Only completed definitions persist between queries. Replay all parameters,
 -- guards, let bindings and the goal inside one temporary scope per attempt.
 partial def smScope() : u64 :=
-  let empty := put(162, 0);
-  let mark := put(160, cell(151));
-  let push := smText("(push 1) ");
-  mark
+  let a := put(162, 0);
+  let b := put(160, cell(151));
+  let c := smText("(push 1) ");
+  b
 
 -- Bound the integer-based bit-vector tactic, then fall back to the usual
 -- solver on unknown. This changes the strategy, not the asserted formula.
 partial def smSolve(command: u64) : u64 :=
-  let mark := cell(151);
-  let check := smText(command);
+  let a := cell(151);
+  let b := smText(command);
   let pop := smText(" (pop 1)");
   let nul := setByte(cell(150), cell(151), 0);
-  let status := solve(cell(150) + cell(161));
-  -- Unknown or malformed replies may have interrupted pop. Replay from reset.
-  let loaded := put(161, if status = 0 then 0 else cell(160));
-  let reset := put(151, mark);
-  status
+  let c := solve(cell(150) + cell(161));
+  -- Unknown or malformed replies may have interrupted pop. Replay from e.
+  let d := put(161, if c = 0 then 0 else cell(160));
+  let e := put(151, a);
+  c
 
 partial def smQuery(mark: u64) : u64 :=
   -- The integer BV tactic can report spurious counterexamples for arrays
   -- inside datatype-valued branches. Use the general solver for heap terms.
-  let fast := if cell(106) != 0 || cell(108) != 0 || cell(112) != 0 || cell(113) != 0 || cell(118) != 0 || cell(120) != 0 || cell(151) > 8388500 then 0 else
+  let a := if cell(106) != 0 || cell(108) != 0 || cell(112) != 0 || cell(113) != 0 || cell(118) != 0 || cell(120) != 0 || cell(151) > 8388500 then 0 else
     -- Matrix cells have small bounded inputs and no user calls. Bit-blast
     -- those goals directly; keep the regular solver as the fallback.
     if cell(159) = 1 then smSolve("(check-sat-using (try-for (then simplify solve-eqs bit-blast sat) 50))") else
     if cell(155) = 0 then 0 else smSolve("(check-sat-using (try-for (then simplify solve-eqs (using-params smt :bv.solver 2)) 40))");
-  let status := if fast = 0 then smSolve("(check-sat)") else fast;
-  let reset := put(151, mark);
-  status
+  let b := if a = 0 then smSolve("(check-sat)") else a;
+  let c := put(151, mark);
+  b
 
 partial def smStart() : u64 :=
-  let mark := cell(151);
-  let head := smText("(assert (not ");
-  mark
+  let b := cell(151);
+  let c := smText("(assert (not ");
+  b
 
 -- Optional rewrites pass a null message: unknown is never permission.
 partial def smProve(mark: u64, e: u64, msg: u64) : u64 :=
-  let close := smText(")) ");
-  let status := smQuery(mark);
-  if status = 1 then 1 else if msg = 0 then 0 else
-  fail(pos(cell(e + 1)), if status = 2 then msg else "proof solver inconclusive")
+  let a := smText(")) ");
+  let b := smQuery(mark);
+  if b = 1 then 1 else if msg = 0 then 0 else
+  fail(pos(cell(e + 1)), if b = 2 then msg else "proof solver inconclusive")
 
 partial def smGoal(e: u64, msg: u64) : u64 :=
-  let mark := smStart();
-  let goal := smTerm(e);
-  smProve(mark, e, msg)
+  let a := smStart();
+  let b := smTerm(e);
+  smProve(a, e, msg)
 
 partial def smCompare(op: u64, a: u64, b: u64) : u64 :=
-  let head := smText(op);
+  let c := smText(op);
   let lhs := smTerm(a);
   let rhs := smArg(b);
   smText(")")
 
 partial def smMultiply(a: u64, b: u64) : u64 :=
-  let head := smText("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) ");
+  let c := smText("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) ");
   let lhs := smTerm(a);
   let mid := smText(") ((_ zero_extend 64) ");
   let rhs := smTerm(b);
@@ -202,47 +202,47 @@ partial def smArithmetic(e: u64, op: u64, a: u64, b: u64) : u64 :=
   let ty := cell(e + 6);
   if op >= 13 then (
     let k := if ty = 1 && cell(b) = 1 then wordValue(cell(b + 1)) else 0;
-    let safe := if k != 0 then 1 else (
-      let mark := smStart();
-      let head := smText("(distinct ");
-      let divisor := smTerm(b);
-      let zero := smText(if ty = 1 then " (_ bv0 64))" else " 0)");
-      smProve(mark, e, "cannot prove divisor is nonzero"));
+    let c := if k != 0 then 1 else (
+      let d := smStart();
+      let f := smText("(distinct ");
+      let g := smTerm(b);
+      let h := smText(if ty = 1 then " (_ bv0 64))" else " 0)");
+      smProve(d, e, "cannot prove divisor is nonzero"));
     if op != 14 || ty != 1 then 0 else
     -- MAX itself refutes both optional rewrites for a free word and k <= MAX/2.
     if k != 0 && k <= 9223372036854775807 && cell(a) = 5 && cell(151) = cell(162) then 0 else
     let opt := smStart();
-    let bound := smCompare("(bvule ", a, b);
+    let i := smCompare("(bvule ", a, b);
     if smProve(opt, e, 0) = 1 then put(e + 8, 1) else
-    -- floor(a / 2) < b iff a < 2*b, without overflowing a 64-bit bound.
+    -- floor(a / 2) < b iff a < 2*b, without overflowing a 64-bit i.
     -- Only one subtraction can be needed. Unknown still uses division.
-    let wrap := smStart();
-    let open := smText("(bvult (bvlshr ");
-    let value := smTerm(a);
-    let half := smText(" (_ bv1 64)) ");
-    let limit := smTerm(b);
-    let close := smText(")");
-    if smProve(wrap, e, 0) = 1 then put(e + 8, 2) else 0) else
+    let j := smStart();
+    let l := smText("(bvult (bvlshr ");
+    let m := smTerm(a);
+    let n := smText(" (_ bv1 64)) ");
+    let o := smTerm(b);
+    let p := smText(")");
+    if smProve(j, e, 0) = 1 then put(e + 8, 2) else 0) else
   if ty = 3 then 0 else
   if op = 10 && smUpper(a) <= 18446744073709551615 - smUpper(b) then 1 else
-  let start := smStart();
-  let test := if op = 10 then smCompare("(bvuge ", e, a) else
+  let q := smStart();
+  let r := if op = 10 then smCompare("(bvuge ", e, a) else
               if op = 11 then smCompare("(bvuge ", a, b) else smMultiply(a, b);
-  smProve(start, e, if op = 10 then "cannot prove addition fits u64" else
+  smProve(q, e, if op = 10 then "cannot prove addition fits u64" else
                     if op = 11 then "cannot prove subtraction stays nonnegative" else
                     "cannot prove multiplication fits u64")
 
 partial def smCheckArgs(a: u64) : u64 :=
   if a = 0 then 0 else
-  let checked := smCheck(a);
+  let b := smCheck(a);
   smCheckArgs(cell(a + 5))
 
 partial def smCallPre(e: u64, clause: u64) : u64 :=
   if clause = 0 then 0 else
-  let mark := smStart();
+  let a := smStart();
   let pre := smApply(clause, cell(e + 2));
-  let proved := smProve(mark, e, "cannot prove call requirement");
-  let note := if cell(clause + 5) = 0 then proofNote(e, "Call requirements proved") else 0;
+  let b := smProve(a, e, "cannot prove call requirement");
+  let c := if cell(clause + 5) = 0 then proofNote(e, "Call requirements proved") else 0;
   smCallPre(e, cell(clause + 5))
 
 partial def smCheckCall(e: u64) : u64 :=
@@ -250,44 +250,44 @@ partial def smCheckCall(e: u64) : u64 :=
   if d = 0 && (isTok(cell(e + 1), "printWord") || serviceCall(e) != 0) then (
     let sc := serviceCall(e);
     if sc = 255 then 0 else
-    let args := smCheckArgs(cell(e + 2));
+    let a := smCheckArgs(cell(e + 2));
     if osAnyOp(sc) then osCheckCall(e, sc) else filesProve(e)) else
   if d = 0 || cell(d + 11) = 0 || (cell(d) = 2 && cell(152) != 1) then
     fail(pos(cell(e + 1)), "unsupported call in proof") else
-  let checked := smCheckArgs(cell(e + 2));
+  let b := smCheckArgs(cell(e + 2));
   smCallPre(e, cell(d + 4))
 
 partial def smAssert(e: u64, negative: u64) : u64 :=
-  let head := smText(if negative = 0 then "(assert " else "(assert (not ");
-  let term := smTerm(e);
+  let a := smText(if negative = 0 then "(assert " else "(assert (not ");
+  let b := smTerm(e);
   smText(if negative = 0 then ") " else ")) ")
 
 partial def smGuard(cond: u64, branch: u64, negative: u64) : u64 :=
-  let mark := cell(151);
-  let fact := smAssert(cond, negative);
-  let checked := smCheck(branch);
-  put(151, mark)
+  let b := cell(151);
+  let c := smAssert(cond, negative);
+  let d := smCheck(branch);
+  put(151, b)
 
 -- Local definitions are visible only while checking a let body or postconditions.
 partial def smBind(id: u64, e: u64) : u64 :=
-  let head := smName("(define-fun v", id);
-  let args := smText(" () ");
-  let sort := smSort(cell(e + 6));
-  let value := smArg(e);
+  let a := smName("(define-fun v", id);
+  let b := smText(" () ");
+  let c := smSort(cell(e + 6));
+  let d := smArg(e);
   smText(") ")
 
 partial def smGuardedBranches(cond: u64, yes: u64, no: u64, invYes: u64) : u64 :=
-  let prevLog := cell(117);
-  let clr0 := put(117, 0);
+  let a := cell(117);
+  let b := put(117, 0);
   let y := smGuard(cond, yes, invYes);
-  let yesLog := cell(117);
-  let rw0 := smMutRewind(yesLog);
-  let clr1 := put(117, 0);
+  let c := cell(117);
+  let rw0 := smMutRewind(c);
+  let d := put(117, 0);
   let n := if no != 0 then smGuard(cond, no, 1) else 0;
-  let noLog := cell(117);
-  let rw1 := smMutRewind(noLog);
-  let rst := put(117, prevLog);
-  if yesLog = 0 && noLog = 0 then 0 else smMutJoin(yesLog, noLog)
+  let e := cell(117);
+  let rw1 := smMutRewind(e);
+  let rst := put(117, a);
+  if c = 0 && e = 0 then 0 else smMutJoin(c, e)
 
 partial def smCheck(e: u64) : u64 :=
   let op := cell(e);
@@ -308,57 +308,57 @@ partial def smCheck(e: u64) : u64 :=
   if op < 7 || op > 23 then fail(pos(cell(e + 1)), "unsupported proof expression") else
   let lhs := smCheck(a);
   if op = 7 then (
-    let initVar := smSetVarId(e, e);
-    let mark := cell(151);
-    let binding := smBind(e, a);
-    let body := smCheck(b);
+    let c := smSetVarId(e, e);
+    let d := cell(151);
+    let f := smBind(e, a);
+    let g := smCheck(b);
     let flt := put(117, smMutFilter(cell(117), e));
-    put(151, mark)) else
+    put(151, d)) else
   if op = 8 then smGuardedBranches(a, b, cell(e + 4), 0) else
   if op = 9 then 0 else
   if op >= 21 then smGuardedBranches(a, b, 0, if op = 22 then 1 else 0) else
   let rhs := smCheck(b);
   if op = 16 && cell(e + 8) != 0 then (
-    let start := smStart();
-    let absent := smTerm(e);
-    if smProve(start, e, 0) = 1 then proofNote(e, "Error proved unreachable") else
+    let h := smStart();
+    let i := smTerm(e);
+    if smProve(h, e, 0) = 1 then proofNote(e, "Error proved unreachable") else
     failNamed(pos(cell(e + 1)), "unhandled error ", errName(cell(e + 8)),
       "; catch the error or propagate it with try and throws")) else
   if op > 14 then 0 else
-  let safe := smArithmetic(e, op, a, b);
-  if cell(7) = 0 then safe else
+  let j := smArithmetic(e, op, a, b);
+  if cell(7) = 0 then j else
   if op >= 13 then proofNote(e, "Divisor proved nonzero") else
   if cell(e + 6) = 1 then proofNote(e, if op = 11 then "Subtraction cannot underflow" else "Arithmetic fits u64") else 0
 
 partial def smConstants(p: u64) : u64 :=
   if p = 0 then 0 else
-  let initVar := smSetVarId(p, p);
-  let head := smName("(declare-const v", p);
-  let space := smChar(32);
-  let sort := smSort(cell(p + 1));
-  let close := smText(") ");
-  let sliceBound := if sliceIsAny(cell(p + 1)) then smSliceBound(p) else 0;
-  let bbBound := if cell(p + 1) = 12 || cell(p + 1) = 13 then smByteBufBound(p) else 0;
-  let bound := if cell(p + 1) != 3 then 0 else
-    let natvar := smName("(assert (>= v", p);
+  let a := smSetVarId(p, p);
+  let b := smName("(declare-const v", p);
+  let c := smChar(32);
+  let d := smSort(cell(p + 1));
+  let e := smText(") ");
+  let f := if sliceIsAny(cell(p + 1)) then smSliceBound(p) else 0;
+  let g := if cell(p + 1) = 12 || cell(p + 1) = 13 then smByteBufBound(p) else 0;
+  let h := if cell(p + 1) != 3 then 0 else
+    let i := smName("(assert (>= v", p);
     smText(" 0)) ");
   smConstants(cell(p + 2))
 
 partial def smFormals(p: u64, opaque: u64) : u64 :=
   if p = 0 then smText(") ") else
-  let start := if opaque = 1 then 0 else smName("(v", p);
-  let space := smChar(32);
-  let sort := smSort(cell(p + 1));
-  let close := if opaque = 1 then 0 else smText(")");
+  let a := if opaque = 1 then 0 else smName("(v", p);
+  let b := smChar(32);
+  let c := smSort(cell(p + 1));
+  let d := if opaque = 1 then 0 else smText(")");
   smFormals(cell(p + 2), opaque)
 
 -- A separate symbol for each precondition lets the caller check them in order.
 partial def smFunction(d: u64, id: u64, body: u64) : u64 :=
-  let head := smName(if body = 0 then "(declare-fun f" else "(define-fun f", id);
-  let start := smText(" (");
-  let args := smFormals(cell(d + 2), if body = 0 then 1 else 0);
-  let sort := smSort(if body = 0 then cell(d + 3) else cell(body + 6));
-  let value := if body = 0 then 0 else smArg(body);
+  let a := smName(if body = 0 then "(declare-fun f" else "(define-fun f", id);
+  let b := smText(" (");
+  let c := smFormals(cell(d + 2), if body = 0 then 1 else 0);
+  let e := smSort(if body = 0 then cell(d + 3) else cell(body + 6));
+  let f := if body = 0 then 0 else smArg(body);
   smText(") ")
 
 partial def smPreDefs(d: u64, c: u64) : u64 :=
@@ -368,72 +368,72 @@ partial def smPreDefs(d: u64, c: u64) : u64 :=
 
 partial def smRequires(c: u64) : u64 :=
   if c = 0 then 0 else
-  let checked := smCheck(c);
-  let fact := smAssert(c, 0);
+  let a := smCheck(c);
+  let b := smAssert(c, 0);
   if cell(c + 5) != 0 then smRequires(cell(c + 5)) else
-  let status := smQuery(cell(151));
-  if status = 2 then 0 else
-  fail(pos(cell(c + 1)), if status = 1 then "no input satisfies these requirements" else
+  let d := smQuery(cell(151));
+  if d = 2 then 0 else
+  fail(pos(cell(c + 1)), if d = 1 then "no input satisfies these requirements" else
        "could not establish that these requirements are satisfiable")
 
 partial def smEnsures(c: u64) : u64 :=
   if c = 0 then 0 else
-  let checked := smCheck(c);
-  let proved := smGoal(c, "cannot prove postcondition");
-  let note := proofNote(c, "Postcondition proved");
+  let a := smCheck(c);
+  let b := smGoal(c, "cannot prove postcondition");
+  let d := proofNote(c, "Postcondition proved");
   smEnsures(cell(c + 5))
 
 partial def smDecl(d: u64) : u64 :=
-  let kind := cell(d);
+  let a := cell(d);
   let at := put(153, pos(cell(d + 1)));
   let req := cell(d + 4);
-  let post := cell(d + 5);
-  let body := cell(d + 6);
+  let b := cell(d + 5);
+  let c := cell(d + 6);
   if cell(d + 13) = 6 then (
-    let bits := put(159, 1);
-    let scope := smScope();
-    let checked := matrixProof(d);
-    let end := put(151, scope);
+    let e := put(159, 1);
+    let f := smScope();
+    let g := matrixProof(d);
+    let end := put(151, f);
     put(159, 0)) else
-  if kind = 4 && cell(d + 13) = 9 then 0 else
-  if kind = 4 && cell(d + 13) != 0 then (
-    let scope := smScope();
-    let checked := parProve(d);
-    put(151, scope)) else
-  if kind < 1 || kind > 4 || (kind != 1 && post != 0) || (kind = 4 && req != 0) then
+  if a = 4 && cell(d + 13) = 9 then 0 else
+  if a = 4 && cell(d + 13) != 0 then (
+    let f := smScope();
+    let g := parProve(d);
+    put(151, f)) else
+  if a < 1 || a > 4 || (a != 1 && b != 0) || (a = 4 && req != 0) then
     fail(at, "unsupported proof declaration") else
-  let context := put(152, 0);
-  let pres := smPreDefs(d, req);
-  let opaque := if kind = 2 then smFunction(d, d, 0) else 0;
-  let mark := smScope();
-  let params := smConstants(cell(d + 2));
-  let unconstrained := put(162, cell(151));
-  let facts := smRequires(req);
-  -- Recursive calls have no defining equation, even within their own body.
-  let ready := if kind = 2 then put(d + 11, 1) else 0;
-  let mode := if kind = 2 || kind = 4 then put(152, 1) else 0;
-  let clrMut := put(119, 0);
-  let checked := smCheck(body);
-  let proof := if kind = 3 then smGoal(body, "cannot prove theorem") else
-    if post = 0 then 0 else
-    let bound := smBind(0, body);
-    let checking := put(152, 2);
-    smEnsures(post);
-  let note := if kind = 3 then proofNote(d, "Theorem proved") else
-    if post != 0 then proofNote(d, "Postconditions proved under the declared requirements") else 0;
-  let simpler := if kind = 1 && cell(d + 13) = 0 && cell(d + 15) = 0 && cell(d + 3) = 1 then climbScalar(d, body) else 0;
-  let reset := put(151, mark);
-  if kind != 1 then 0 else
+  let h := put(152, 0);
+  let i := smPreDefs(d, req);
+  let j := if a = 2 then smFunction(d, d, 0) else 0;
+  let k := smScope();
+  let l := smConstants(cell(d + 2));
+  let m := put(162, cell(151));
+  let n := smRequires(req);
+  -- Recursive calls have no defining equation, even within their own c.
+  let o := if a = 2 then put(d + 11, 1) else 0;
+  let p := if a = 2 || a = 4 then put(152, 1) else 0;
+  let q := put(119, 0);
+  let g := smCheck(c);
+  let r := if a = 3 then smGoal(c, "cannot prove theorem") else
+    if b = 0 then 0 else
+    let s := smBind(0, c);
+    let t := put(152, 2);
+    smEnsures(b);
+  let u := if a = 3 then proofNote(d, "Theorem proved") else
+    if b != 0 then proofNote(d, "Postconditions proved under the declared requirements") else 0;
+  let v := if a = 1 && cell(d + 13) = 0 && cell(d + 15) = 0 && cell(d + 3) = 1 then climbScalar(d, c) else 0;
+  let w := put(151, k);
+  if a != 1 then 0 else
   -- Callers reason about the source definition, never the faster tree.
-  let fn := if hasMutSlice(cell(d + 2)) || cell(119) != 0 then 0 else smFunction(d, d, body);
+  let fn := if hasMutSlice(cell(d + 2)) || cell(119) != 0 then 0 else smFunction(d, d, c);
   put(d + 11, if cell(119) != 0 then 2 else 1)
 
--- A check-only hit skips solver work, never parsing or type checking. Rebuild
+-- A check-only hit skips solver work, never parsing or type t. Rebuild
 -- the original equations (without optional rewrites) for uncached callers.
 partial def smReuse(d: u64) : u64 :=
   if cell(d) = 3 then 0 else
   let at := put(153, pos(cell(d + 1)));
-  let pres := smPreDefs(d, cell(d + 4));
+  let a := smPreDefs(d, cell(d + 4));
   let fn := smFunction(d, d, cell(d + 6));
   put(d + 11, 1)
 
@@ -441,31 +441,31 @@ partial def smDecls(d: u64) : u64 :=
   if d = 0 then 0 else
   let hit := cell(8) != 0 && (cell(d) = 1 || cell(d) = 3) && cell(d + 13) = 0 &&
     proofReuse(d);
-  let checked := if hit then smReuse(d) else smDecl(d);
-  let grid := if cell(d + 13) = 5 then (
-    let scope := smScope();
-    let proof := gridProof(d);
-    put(151, scope)) else 0;
+  let a := if hit then smReuse(d) else smDecl(d);
+  let b := if cell(d + 13) = 5 then (
+    let c := smScope();
+    let e := gridProof(d);
+    put(151, c)) else 0;
   smDecls(cell(d + 7))
 
 partial def proveAll(first: u64) : u64 :=
-  let buffer := put(150, newBytes(8388609));
-  let cursor := put(151, 0);
-  let version := newBytes(16);
-  let query := sys_Z3_get_version(version, version + 4, version + 8, version + 12);
-  let fast := put(155, if rtHalf(version) = 4 && rtHalf(version + 4) >= 13 then 1 else 0);
-  let options := smText("(reset) (set-logic ALL) (set-option :timeout 3000) ");
+  let a := put(150, newBytes(8388609));
+  let b := put(151, 0);
+  let c := newBytes(16);
+  let d := sys_Z3_get_version(c, c + 4, c + 8, c + 12);
+  let e := put(155, if rtHalf(c) = 4 && rtHalf(c + 4) >= 13 then 1 else 0);
+  let f := smText("(reset) (set-logic ALL) (set-option :timeout 3000) ");
   let sub := smText("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");
   let rem := smText("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ");
-  let wrap := smText("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ");
-  let heap := if cell(106) = 0 then 0 else smHeapPrelude();
-  let slices := if cell(108) = 0 && cell(115) = 0 then 0 else smSlicePrelude();
-  let bbPre := if cell(113) = 0 then 0 else smByteBufPrelude();
-  let stPre := if cell(118) = 0 then 0 else smStatPrelude();
-  let bitPre := if cell(120) = 0 then 0 else smBitPrelude();
-  let fltPre := if cell(115) = 0 then 0 else smFloatPrelude();
-  let litPre := if cell(116) = 0 then 0 else smLitPrelude(cell(116));
-  let cliPre := if cell(114) = 0 then 0 else smText("(declare-const fire_argc (_ BitVec 64)) ");
-  let services := servicePrelude(cell(112));
-  let done := smDecls(first);
+  let g := smText("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ");
+  let h := if cell(106) = 0 then 0 else smHeapPrelude();
+  let i := if cell(108) = 0 && cell(115) = 0 then 0 else smSlicePrelude();
+  let j := if cell(113) = 0 then 0 else smByteBufPrelude();
+  let k := if cell(118) = 0 then 0 else smStatPrelude();
+  let l := if cell(120) = 0 then 0 else smBitPrelude();
+  let m := if cell(115) = 0 then 0 else smFloatPrelude();
+  let n := if cell(116) = 0 then 0 else smLitPrelude(cell(116));
+  let o := if cell(114) = 0 then 0 else smText("(declare-const fire_argc (_ BitVec 64)) ");
+  let p := servicePrelude(cell(112));
+  let q := smDecls(first);
   if cell(154) = 0 then 0 else sys_Z3_del_context(cell(154))

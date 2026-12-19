@@ -27,12 +27,12 @@ partial def loopMulDiffEmit(packed: u64, rd: u64, src: u64) : u64 :=
   0
 -- 64 = not a 2^a-2^b immediate; 32 = pressure; else dest register.
 partial def loopPackedMul(k: u64, r: u64, a: u64) : u64 :=
-  let packed := loopMulDiff(k);
-  if packed = 64 then 64 else
+  let b := loopMulDiff(k);
+  if b = 64 then 64 else
   let t := if r = a then loopFree(r, a) else r;
   if t = 32 then 32 else
-  let done := loopMulDiffEmit(packed, t, a);
-  if done = 32 then 32 else if t = r then r else (let mv := movReg(r, t); r)
+  let c := loopMulDiffEmit(b, t, a);
+  if c = 32 then 32 else if t = r then r else (let mv := movReg(r, t); r)
 partial def scalarScale(op: u64, shift: u64, rd: u64, a: u64) : u64 :=
   -- LSL is UBFM with immr = -shift mod 64 and imms = 63 - shift.
   if op = 12 then emit(3544186880 + (64 - shift) % 64 * 65536 + (63 - shift) * 1024 + a * 32 + rd) else
@@ -40,98 +40,98 @@ partial def scalarScale(op: u64, shift: u64, rd: u64, a: u64) : u64 :=
   if shift = 0 then imm(rd, 0) else emit(2453667840 + (shift - 1) * 1024 + a * 32 + rd)
 
 partial def scalarSaturates(choice: u64, rhs: u64) : bool :=
-  let cond := cell(choice + 2);
+  let c := cell(choice + 2);
   let yes := cell(choice + 3);
   let no := cell(choice + 4);
-  let a := cell(cond + 2);
-  let b := cell(cond + 3);
-  cell(cond) = 19 && cell(yes) = 5 && cell(no) = 5 && cell(a) = 5 && cell(b) = 5 &&
+  let a := cell(c + 2);
+  let b := cell(c + 3);
+  cell(c) = 19 && cell(yes) = 5 && cell(no) = 5 && cell(a) = 5 && cell(b) = 5 &&
     cell(a + 7) = cell(yes + 7) && cell(b + 7) = cell(no + 7) && cell(b + 7) = cell(rhs + 7)
 
 partial def scalarDifference(test: u64, yes: u64, no: u64, r: u64) : bool :=
-  let kind := wordDifference(test, yes, no);
-  if kind = 0 then false else
-  let x := loopRef(cell(test + (if kind = 3 then 3 else 2)));
-  let y := loopRef(cell(test + (if kind = 3 then 2 else 3)));
+  let a := wordDifference(test, yes, no);
+  if a = 0 then false else
+  let x := loopRef(cell(test + (if a = 3 then 3 else 2)));
+  let y := loopRef(cell(test + (if a = 3 then 2 else 3)));
   let sub := emit(3942645760 + y * 65536 + x * 32 + r); -- subs
-  let select := if kind = 1 then emit(3665830912 + r * 65569) -- cneg lo
+  let b := if a = 1 then emit(3665830912 + r * 65569) -- cneg lo
                 else emit(2594119680 + r * 33); -- csel hs, zero on borrow
   true
 
 partial def scalarLet(e: u64, r: u64) : u64 :=
-  let value := loopExpr(cell(e + 2), r);
-  if value = 32 then 32 else
-  let bind := put(e + 13, value);
-  let next := cell(e + 3);
+  let b := loopExpr(cell(e + 2), r);
+  if b = 32 then 32 else
+  let c := put(e + 13, b);
+  let d := cell(e + 3);
   -- Both arms are existing registers. Once the comparison consumes its
-  -- operands the select can reuse the local's register immediately.
-  if cell(next) = 8 && cell(cell(next + 3)) = 5 && cell(cell(next + 4)) = 5 then (
-    let test := loopCompare(cell(next + 2), loopFree(r, value));
-    if test = 32 then 32 else loopChoice(cell(next + 3), cell(next + 4), r, test)) else
-  -- min/max of a saved value and an immediate: load it beside the
-  -- saved value, not on top of it, and select back into the same register.
-  if value = r && cell(next) = 8 && cell(cell(next + 3)) = 5 && cell(cell(next + 4)) = 1 && loopNext(r) < 18 then (
-    let test := loopCompare(cell(next + 2), loopNext(r));
-    if test = 32 then 32 else
-    let rhs := leafValue(cell(next + 4), loopNext(r));
-    let lhs := loopRef(cell(next + 3));
-    let select := emit(2592079872 + loopNext(r) * 65536 + test * 4096 + lhs * 32 + r);
+  -- operands the g can reuse the local's register immediately.
+  if cell(d) = 8 && cell(cell(d + 3)) = 5 && cell(cell(d + 4)) = 5 then (
+    let f := loopCompare(cell(d + 2), loopFree(r, b));
+    if f = 32 then 32 else loopChoice(cell(d + 3), cell(d + 4), r, f)) else
+  -- min/max of a saved b and an immediate: load it beside the
+  -- saved b, not on top of it, and g back into the same register.
+  if b = r && cell(d) = 8 && cell(cell(d + 3)) = 5 && cell(cell(d + 4)) = 1 && loopNext(r) < 18 then (
+    let f := loopCompare(cell(d + 2), loopNext(r));
+    if f = 32 then 32 else
+    let rhs := leafValue(cell(d + 4), loopNext(r));
+    let lhs := loopRef(cell(d + 3));
+    let g := emit(2592079872 + loopNext(r) * 65536 + f * 4096 + lhs * 32 + r);
     r) else
-  let body := loopExpr(next, if value = r && loopUsesRef(next, e) then loopNext(r) else r);
+  let h := loopExpr(d, if b = r && loopUsesRef(d, e) then loopNext(r) else r);
   -- An enclosing expression expects r or an older, immutable register.
-  if body = 32 || body <= r then body else (let copy := movReg(r, body); r)
+  if h = 32 || h <= r then h else (let i := movReg(r, h); r)
 
--- The final arithmetic/select can write the return register directly.
+-- The final arithmetic/g can write the return register directly.
 -- Only retarget an actual destination field, never a compare, a store or
 -- a MOVK (which reads the old destination). No relocations on this path.
 partial def scalarFinish(start: u64, reg: u64) : u64 :=
   if reg < 8 || pc() = start || pc() = cell(209) then movReg(0, reg) else
-  let addr := cell(251) + 4 * (pc() - 1);
-  let ins := rtHalf(addr) + rtHalf(addr + 2) * 65536;
+  let a := cell(251) + 4 * (pc() - 1);
+  let ins := rtHalf(a) + rtHalf(a + 2) * 65536;
   let top := ins / 16777216;
   if ins % 32 = reg && (top = 139 || top = 145 || top = 154 || top = 155 || top = 203 || top = 209 || top = 211 || top = 218)
   then patch(pc() - 1, ins - reg) else movReg(0, reg)
 
 partial def scalarReturn(e: u64, r: u64) : bool :=
   if cell(e) = 7 then (
-    let value := loopExpr(cell(e + 2), r);
-    if value = 32 then false else
-    let bind := put(e + 13, value);
-    let next := cell(e + 3);
-    scalarReturn(next, if value = r && loopUsesRef(next, e) then loopNext(r) else r)) else
+    let b := loopExpr(cell(e + 2), r);
+    if b = 32 then false else
+    let c := put(e + 13, b);
+    let d := cell(e + 3);
+    scalarReturn(d, if b = r && loopUsesRef(d, e) then loopNext(r) else r)) else
   if leafAtom(e) then (
-    let load := if cell(e) = 5 then movReg(0, loopRef(e)) else leafValue(e, 0);
-    let done := emit(3596551104);
+    let f := if cell(e) = 5 then movReg(0, loopRef(e)) else leafValue(e, 0);
+    let g := emit(3596551104);
     true) else
-  let start := pc();
-  let topIf := put(210, if cell(e) = 8 then e else 0);
-  let answer := loopExpr(e, r);
-  let clrIf := put(210, 0);
-  if answer != 32 then (
-    let move := scalarFinish(start, answer);
+  let h := pc();
+  let i := put(210, if cell(e) = 8 then e else 0);
+  let j := loopExpr(e, r);
+  let k := put(210, 0);
+  if j != 32 then (
+    let l := scalarFinish(h, j);
     let ret := emit(3596551104);
     true) else
   if cell(e) != 8 || r >= 18 then false else
-  let undo := put(250, start);
-  let test := cell(e + 2);
-  -- Fold a boolean test or comparison with zero into CBZ/CBNZ.
-  let flag := cell(test) = 5;
-  let zero := (cell(test) = 15 || cell(test) = 16) && cell(cell(test + 2)) = 5 && loopSmall(cell(test + 3)) = 0;
-  let cond := if flag || zero then 0 else loopCompare(test, r);
-  if cond = 32 then false else
-  let branch := emit(0);
-  if !scalarReturn(cell(e + 3), r) || pc() - branch >= 262144 then false else
-  let opcode := if flag then 3019898880 + loopRef(test) else
-                if zero then (if cell(test) = 15 then 3036676096 else 3019898880) + loopRef(cell(test + 2)) else
-                1409286144 + armInverse(cond);
-  let skip := patch(branch, opcode + (pc() - branch) * 32);
+  let m := put(250, h);
+  let n := cell(e + 2);
+  -- Fold a boolean n or comparison with p into CBZ/CBNZ.
+  let o := cell(n) = 5;
+  let p := (cell(n) = 15 || cell(n) = 16) && cell(cell(n + 2)) = 5 && loopSmall(cell(n + 3)) = 0;
+  let q := if o || p then 0 else loopCompare(n, r);
+  if q = 32 then false else
+  let s := emit(0);
+  if !scalarReturn(cell(e + 3), r) || pc() - s >= 262144 then false else
+  let t := if o then 3019898880 + loopRef(n) else
+                if p then (if cell(n) = 15 then 3036676096 else 3019898880) + loopRef(cell(n + 2)) else
+                1409286144 + armInverse(q);
+  let u := patch(s, t + (pc() - s) * 32);
   scalarReturn(cell(e + 4), r)
 
 partial def scalarFunction(d: u64) : bool :=
   if cell(d + 3) > 2 || cell(d + 8) > 8 || cgHasNat(cell(d + 2)) then false else
-  let bind := leafParams(cell(d + 2), 0);
-  let start := put(d + 10, pc());
-  if scalarReturn(cell(d + 6), 8) then true else (let undo := put(250, start); false)
+  let b := leafParams(cell(d + 2), 0);
+  let c := put(d + 10, pc());
+  if scalarReturn(cell(d + 6), 8) then true else (let e := put(250, c); false)
 
 -- In a named system object simple ABI wrappers need no separate frame.
 -- Only erase a wrapper when every argument is forwarded once, in order,
@@ -147,22 +147,22 @@ partial def scalarForward(p: u64, arg: u64) : bool :=
 partial def scalarExport(d: u64) : u64 :=
   if cell(258) = 0 || d = 0 then 0 else
   if !isTok(cell(d + 1), "main") then scalarExport(cell(d + 7)) else
-  let body := cell(d + 6);
-  if cell(d + 3) != 1 || cell(body) != 6 || cell(body + 7) = 0 ||
-     !scalarForward(cell(d + 2), cell(body + 2)) then 0 else
-  entry(cell(cell(body + 7) + 10))
+  let a := cell(d + 6);
+  if cell(d + 3) != 1 || cell(a) != 6 || cell(a + 7) = 0 ||
+     !scalarForward(cell(d + 2), cell(a + 2)) then 0 else
+  entry(cell(cell(a + 7) + 10))
 
 partial def scalarUnwrap(e: u64, d: u64, small: bool) : u64 :=
   if d = 0 || cell(d + 3) > 2 then d else
-  let body := cell(d + 6);
-  let op := cell(body);
+  let a := cell(d + 6);
+  let op := cell(a);
   if cell(d + 2) = 0 && op >= 1 && op <= 3 then (
-    let literalOp := put(e, op);
-    let token := put(e + 1, cell(body + 1));
+    let b := put(e, op);
+    let c := put(e + 1, cell(a + 1));
     put(e + 7, 0)) else
   if foldCall(e, d) || (small && foldInline(e, d)) then 0 else
-  if op = 6 && cell(body + 7) = 0 && scalarForward(cell(d + 2), cell(body + 2)) then (
-    let intrinsic := put(e + 1, cell(body + 1));
+  if op = 6 && cell(a + 7) = 0 && scalarForward(cell(d + 2), cell(a + 2)) then (
+    let f := put(e + 1, cell(a + 1));
     put(e + 7, 0)) else d
 
 -- Tail-only ABI wrappers need no frame. Fill argument registers from right
@@ -172,22 +172,22 @@ partial def scalarPass(arg: u64, i: u64) : bool :=
   if arg = 0 then true else
   if i >= 8 || !leafAtom(arg) || (cell(arg) = 5 && loopRef(arg) > i) then false else
   if !scalarPass(cell(arg + 5), i + 1) then false else
-  let value := leafValue(arg, i);
+  let a := leafValue(arg, i);
   true
 
 partial def scalarThunk(d: u64) : bool :=
   let e := cell(d + 6);
   if cell(e) != 6 || cell(d + 3) > 2 || cell(d + 8) > 8 || cgHasNat(cell(d + 2)) then false else
-  let target := cell(e + 7);
-  if target != 0 && (cell(target + 3) > 2 || cgHasNat(cell(target + 2))) then false else
+  let a := cell(e + 7);
+  if a != 0 && (cell(a + 3) > 2 || cgHasNat(cell(a + 2))) then false else
   let t := cell(e + 1);
   -- The Mach-O BRANCH26 relocation accepts both B and BL. Runtime memory
   -- intrinsics are instructions, not external tail calls.
-  if target = 0 && (!targetMac() || cell(t + 1) <= 4 || !matchText(pos(t), 4, "sys_")) then false else
-  let bind := leafParams(cell(d + 2), 0);
-  let start := put(d + 10, pc());
+  if a = 0 && (!targetMac() || cell(t + 1) <= 4 || !matchText(pos(t), 4, "sys_")) then false else
+  let b := leafParams(cell(d + 2), 0);
+  let c := put(d + 10, pc());
   if !scalarPass(cell(e + 2), 0) then false else
-  let jump := if target != 0 then cgLink(target, 335544320) else (
+  let f := if a != 0 then cgLink(a, 335544320) else (
     let at := emit(335544320);
     xReloc(at * 4, tokenString(t) + 4));
   true
@@ -198,12 +198,12 @@ partial def scalarThunk(d: u64) : bool :=
 -- actual address as each live function is generated. No ordinary proof or
 -- #eval declarations are pruned. Unsupported AST forms disable pruning.
 partial def scalarLiveBody(d: u64) : bool :=
-  let mark := put(d + 10, 1);
-  let body := cell(d + 6);
+  let a := put(d + 10, 1);
+  let b := cell(d + 6);
   -- Each expansion replaces at least two nodes by at most five, and its
   -- root is never an atom. Even stack fallback fits: at most 400 word
   -- nodes plus the ABI slots. Leave larger callers and nat code alone.
-  scalarLiveExpr(body, foldRoom(body, 161, false) != 0)
+  scalarLiveExpr(b, foldRoom(b, 161, false) != 0)
 
 partial def scalarLiveExpr(e: u64, small: bool) : bool :=
   if e = 0 then true else
@@ -211,8 +211,8 @@ partial def scalarLiveExpr(e: u64, small: bool) : bool :=
   if op >= 30 || !scalarLiveExpr(cell(e + 2), small) then false else
   -- Fold inner calls before considering their parent. Only surviving calls
   -- need to mark a declaration as reachable.
-  let callee := if op = 6 then scalarUnwrap(e, cell(e + 7), small) else 0;
-  (callee = 0 || cell(callee + 10) != 0 || scalarLiveBody(callee)) && scalarLiveExpr(cell(e + 3), small) &&
+  let b := if op = 6 then scalarUnwrap(e, cell(e + 7), small) else 0;
+  (b = 0 || cell(b + 10) != 0 || scalarLiveBody(b)) && scalarLiveExpr(cell(e + 3), small) &&
     scalarLiveExpr(cell(e + 4), small) && scalarLiveExpr(cell(e + 5), small)
 
 partial def scalarLive(d: u64) : bool :=

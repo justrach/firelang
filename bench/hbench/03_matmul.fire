@@ -1,125 +1,105 @@
--- 512x512 f64 matmul, i-k-j order. Matches hbench 03_matmul/bench.c.
--- One ByteBuf: A[0,nn), B[nn,2nn), C[2nn,3nn), then trace and sample words.
+-- hbench 03_matmul: 512x512 f64 i-k-j matrix multiply.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
 
-partial def pushByte(b: ByteBuf, c: u64) : ByteBuf :=
-  if byteBufLen(b) < 17592186044416 then byteBufPush(b, c) else b
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
 
-partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
-  let b1 := if n >= 10 then appendU64(b, n / 10) else b;
-  pushByte(b1, 48 + (n % 10))
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
 
-def neg64(x: u64) : u64 := bitAdd(bitXor(x, 18446744073709551615), 1)
+partial def appI64(b: ByteBuf, n: u64) : ByteBuf :=
+  if n >= 9223372036854775808 then
+    let b1 := if byteBufLen(b) < 17592186044416 then byteBufPush(b, 45) else b;
+    appU64(b1, Bit.sub(0, n))
+  else appU64(b, n)
 
-partial def appendI64(b: ByteBuf, x: u64) : ByteBuf :=
-  if x >= 9223372036854775808 then appendU64(pushByte(b, 45), neg64(x))
-  else appendU64(b, x)
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
 
-partial def writeOut(s: Bytes) : u64 uses [Io] :=
-  let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
-  0
+def round1e6(x: u64) : u64 :=
+  let scaled := Float.mul(x, 4696837146684686336);
+  let half := 4602678819172646912;
+  if Float.cmp(scaled, 0) = 0 then Float.toI64(Float.sub(scaled, half))
+  else Float.toI64(Float.add(scaled, half))
 
-def n512() : u64 := 512
-def f512() : u64 := Float.fromU64(512)
-def million() : u64 := Float.fromU64(1000000)
-def fHalf() : u64 := Float.div(Float.fromU64(1), Float.fromU64(2))
+partial def fillAB(a: MutBytes, b: MutBytes, i: u64, j: u64) : u64 :=
+  if i >= 512 then 0 else
+  if j >= 512 then fillAB(a, b, Bit.add(i, 1), 0) else
+  if byteLen(a) < 8 || byteLen(b) < 8 then 0 else
+  let off := Bit.shl(Bit.add(Bit.mul(i, 512), j), 3);
+  if off > byteLen(a) - 8 || off > byteLen(b) - 8 then 0 else
+  let av := Bit.and(Bit.add(Bit.mul(i, 131), Bit.mul(j, 17)), 1023);
+  let bv := Bit.and(Bit.add(Bit.mul(i, 37), Bit.mul(j, 97)), 1023);
+  let f512 := 4647714815446351872;
+  let wa := byteSet64(a, off, Float.div(Float.sub(Float.fromU64(av), f512), f512));
+  let wb := byteSet64(b, off, Float.div(Float.sub(Float.fromU64(bv), f512), f512));
+  fillAB(a, b, i, Bit.add(j, 1))
 
-def roundNearest(x: u64) : u64 :=
-  let adj := if Float.cmp(x, 0) = 0 then Float.neg(fHalf()) else fHalf();
-  Float.toI64(Float.add(x, adj))
+-- Inner j-loop: coff/boff step by 8. Kept small so it lowers frame-free.
+-- Buffers are the 512×512 f64 allocation (2 MiB). A register compare against
+-- 2MiB-8 replaces per-iteration byteLen loads; the contract proves the store.
+partial def mmj(c: MutBytes, b: MutBytes, coff: u64, boff: u64, j: u64, aik: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(b) >= 2097152
+:=
+  if j >= 512 then 0 else
+  if coff > 2097144 || boff > 2097144 then 0 else
+  let w := byteSet64(c, coff, Float.add(byteGet64(c, coff), Float.mul(aik, byteGet64(b, boff))));
+  mmj(c, b, Bit.add(coff, 8), Bit.add(boff, 8), Bit.add(j, 1), aik)
 
-def cellA(i: u64, j: u64) : u64 :=
-  let t := bitAnd(bitAdd(bitMul(i, 131), bitMul(j, 17)), 1023);
-  Float.div(Float.sub(Float.fromU64(t), f512()), f512())
+partial def mmk(c: MutBytes, a: MutBytes, b: MutBytes, i: u64, k: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(a) >= 2097152 && byteLen(b) >= 2097152
+:=
+  if k >= 512 then 0 else
+  let aoff := Bit.shl(Bit.add(Bit.mul(i, 512), k), 3);
+  if aoff > 2097144 then 0 else
+  let coff := Bit.shl(Bit.mul(i, 512), 3);
+  let boff := Bit.shl(Bit.mul(k, 512), 3);
+  let _j := mmj(c, b, coff, boff, 0, byteGet64(a, aoff));
+  mmk(c, a, b, i, Bit.add(k, 1))
 
-def cellB(i: u64, j: u64) : u64 :=
-  let t := bitAnd(bitAdd(bitMul(i, 37), bitMul(j, 97)), 1023);
-  Float.div(Float.sub(Float.fromU64(t), f512()), f512())
+partial def mm(c: MutBytes, a: MutBytes, b: MutBytes, i: u64) : u64
+  requires byteLen(c) >= 2097152 && byteLen(a) >= 2097152 && byteLen(b) >= 2097152
+:=
+  if i >= 512 then 0 else
+  let _k := mmk(c, a, b, i, 0);
+  mm(c, a, b, Bit.add(i, 1))
 
-partial def fillRow(m: ByteBuf, i: u64, j: u64, n: u64, off: u64, kind: u64) : ByteBuf :=
-  if j >= n then m
-  else
-    let ix := bitAdd(bitAdd(off, bitMul(i, n)), j);
-    if ix > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) then m
-    else
-      let v := if kind = 0 then cellA(i, j) else cellB(i, j);
-      fillRow(byteBufSet64(m, ix, v), i, bitAdd(j, 1), n, off, kind)
+partial def trace(c: MutBytes, i: u64, acc: u64) : u64 :=
+  if i >= 512 then acc else
+  if byteLen(c) < 8 then acc else
+  let off := Bit.shl(Bit.add(Bit.mul(i, 512), i), 3);
+  if off > byteLen(c) - 8 then acc else
+  trace(c, Bit.add(i, 1), Float.add(acc, byteGet64(c, off)))
 
-partial def fillMat(m: ByteBuf, i: u64, n: u64, off: u64, kind: u64) : ByteBuf :=
-  if i >= n then m
-  else fillMat(fillRow(m, i, 0, n, off, kind), bitAdd(i, 1), n, off, kind)
-
-partial def jacc(m: ByteBuf, aik: u64, row: u64, brow: u64, j: u64, n: u64, nn: u64) : ByteBuf :=
-  if j >= n then m
-  else
-    let cj := bitAdd(bitAdd(bitAdd(nn, nn), row), j);
-    let bj := bitAdd(bitAdd(nn, brow), j);
-    if cj > 2199023255551 || bj > 2199023255551 || bitAdd(bitMul(cj, 8), 8) > byteBufLen(m) || bitAdd(bitMul(bj, 8), 8) > byteBufLen(m) then m
-    else
-      let old := byteBufGet64(m, cj);
-      let bv := byteBufGet64(m, bj);
-      jacc(byteBufSet64(m, cj, Float.add(old, Float.mul(aik, bv))), aik, row, brow, bitAdd(j, 1), n, nn)
-
-partial def kacc(m: ByteBuf, i: u64, k: u64, n: u64, nn: u64) : ByteBuf :=
-  if k >= n || i >= n then m
-  else
-    let row := bitMul(i, n);
-    let aikIx := bitAdd(row, k);
-    if aikIx > 2199023255551 || bitAdd(bitMul(aikIx, 8), 8) > byteBufLen(m) then m
-    else
-      let aik := byteBufGet64(m, aikIx);
-      kacc(jacc(m, aik, row, bitMul(k, n), 0, n, nn), i, bitAdd(k, 1), n, nn)
-
-partial def iacc(m: ByteBuf, i: u64, n: u64, nn: u64) : ByteBuf :=
-  if i >= n then m
-  else iacc(kacc(m, i, 0, n, nn), bitAdd(i, 1), n, nn)
-
-partial def traceLoop(m: ByteBuf, i: u64, n: u64, nn: u64) : ByteBuf :=
-  if i >= n then m
-  else
-    let ix := bitAdd(bitAdd(bitAdd(nn, nn), bitMul(i, n)), i);
-    let accIx := bitAdd(bitAdd(nn, nn), nn);
-    if ix > 2199023255551 || accIx > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) || bitAdd(bitMul(accIx, 8), 8) > byteBufLen(m) then m
-    else
-    let v := byteBufGet64(m, ix);
-    let acc := byteBufGet64(m, accIx);
-    let m2 := byteBufSet64(m, accIx, Float.add(acc, v));
-    traceLoop(m2, bitAdd(i, 1), n, nn)
-
-partial def sampleLoop(m: ByteBuf, idx: u64, nn: u64) : ByteBuf :=
-  if idx >= nn then m
-  else
-    let ix := bitAdd(bitAdd(nn, nn), idx);
-    let accIx := bitAdd(bitAdd(bitAdd(nn, nn), nn), 1);
-    if ix > 2199023255551 || accIx > 2199023255551 || bitAdd(bitMul(ix, 8), 8) > byteBufLen(m) || bitAdd(bitMul(accIx, 8), 8) > byteBufLen(m) then m
-    else
-      let v := byteBufGet64(m, ix);
-      let acc := byteBufGet64(m, accIx);
-      sampleLoop(byteBufSet64(m, accIx, Float.add(acc, v)), bitAdd(idx, 7), nn)
+partial def sample(c: MutBytes, idx: u64, acc: u64) : u64 :=
+  if idx >= 262144 then acc else
+  if byteLen(c) < 8 then acc else
+  let off := Bit.shl(idx, 3);
+  if off > byteLen(c) - 8 then acc else
+  sample(c, Bit.add(idx, 7), Float.add(acc, byteGet64(c, off)))
 
 partial def main() : u64 uses [Io] :=
-  let n := n512();
-  let nn := bitMul(n, n);
-  let words := bitAdd(bitAdd(bitAdd(nn, nn), nn), 2);
-  let m0 := byteBuf(6291472);
-  let m1 := fillMat(m0, 0, n, 0, 0);
-  let m2 := fillMat(m1, 0, n, nn, 1);
-  let m3 := iacc(m2, 0, n, nn);
-  let m4 := traceLoop(m3, 0, n, nn);
-  let m5 := sampleLoop(m4, 0, nn);
-  let trIx := bitAdd(bitAdd(nn, nn), nn);
-  let spIx := bitAdd(trIx, 1);
-  if trIx > 2199023255551 || spIx > 2199023255551 || bitAdd(bitMul(trIx, 8), 8) > byteBufLen(m5) || bitAdd(bitMul(spIx, 8), 8) > byteBufLen(m5) then
-    (let d0 := byteBufDrop(m5); 0)
-  else
-  let tr := roundNearest(Float.mul(byteBufGet64(m5, trIx), million()));
-  let sp := roundNearest(Float.mul(byteBufGet64(m5, spIx), million()));
-  let dropped := byteBufDrop(m5);
-  let o0 := byteBufCopy(byteBuf(7), 0, lit("RESULT="), 0, 7);
-  let o1 := appendI64(o0, tr);
-  let o2 := pushByte(o1, 58);
-  let o3 := appendI64(o2, sp);
-  let o4 := pushByte(o3, 10);
-  let wr := writeOut(byteBufBytes(o4));
-  let d := byteBufDrop(o4);
+  let bytes := 2097152;
+  let a := byteBuf(bytes);
+  let b := byteBuf(bytes);
+  let c := byteBuf(bytes);
+  let _f := fillAB(byteBufMutBytes(a), byteBufMutBytes(b), 0, 0);
+  let _m := mm(byteBufMutBytes(c), byteBufMutBytes(a), byteBufMutBytes(b), 0);
+  let tr := round1e6(trace(byteBufMutBytes(c), 0, 0));
+  let sp := round1e6(sample(byteBufMutBytes(c), 0, 0));
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appI64(s0, tr);
+  let s2 := appLit(s1, lit(":"));
+  let s3 := appI64(s2, sp);
+  let s4 := if byteBufLen(s3) < 17592186044416 then byteBufPush(s3, 10) else s3;
+  let w := wr(byteBufBytes(s4));
+  let d0 := byteBufDrop(s4);
+  let da := byteBufDrop(a);
+  let db := byteBufDrop(b);
+  let dc := byteBufDrop(c);
   0

@@ -17,8 +17,8 @@ partial def failNamed(at: u64, msg: u64, name: u64, hint: u64) : u64 :=
   let b := sayNumber(at);
   let c := say(": ");
   let d := say(msg);
-  let detail := if name = 0 then 0 else (let label := say(name); say(hint));
-  let newline := setByte(rtRoot() + 8 * 40, 0, 10);
+  let f := if name = 0 then 0 else (let g := say(name); say(hint));
+  let h := setByte(rtRoot() + 8 * 40, 0, 10);
   let e := sys_write(2, rtRoot() + 8 * 40, 1);
   sys_exit(1)
 
@@ -26,11 +26,11 @@ partial def failNamed(at: u64, msg: u64, name: u64, hint: u64) : u64 :=
 -- are UTF-8 bytes, as in fail(). Consumers discard all notes on failure.
 partial def proofNote(node: u64, message: u64) : u64 :=
   if cell(7) = 0 then 0 else
-  let prefix := say("fire-proof ");
-  let offset := sayNumber(pos(cell(node + 1)));
-  let space := say(" ");
-  let text := say(message);
-  let newline := setByte(rtRoot() + 8 * 40, 0, 10);
+  let a := say("fire-proof ");
+  let b := sayNumber(pos(cell(node + 1)));
+  let c := say(" ");
+  let d := say(message);
+  let e := setByte(rtRoot() + 8 * 40, 0, 10);
   sys_write(2, rtRoot() + 8 * 40, 1)
 
 partial def newBytes(n: u64) : u64 :=
@@ -45,10 +45,10 @@ partial def put(i: u64, v: u64) : u64 :=
   if i = 0 || i >= 8388608 then fail(0, "invalid arena write") else rtStore(rtRoot() + i * 8, v)
 
 partial def alloc(n: u64) : u64 :=
-  let base := cell(1);
-  if n > 8388608 - base then fail(0, "compiler arena exhausted") else
-  let end := put(1, base + n);
-  base
+  let a := cell(1);
+  if n > 8388608 - a then fail(0, "compiler arena exhausted") else
+  let end := put(1, a + n);
+  a
 
 partial def source() : u64 := cell(2)
 partial def size() : u64 := cell(3)
@@ -83,14 +83,14 @@ partial def wordValue(t: u64) : u64 :=
 partial def newSolver() : u64 :=
   let cfg := sys_Z3_mk_config();
   let ctx := sys_Z3_mk_context(cfg);
-  let freeCfg := sys_Z3_del_config(cfg);
+  let a := sys_Z3_del_config(cfg);
   put(154, ctx)
 
 partial def solve(p: u64) : u64 :=
   let ctx := if cell(154) = 0 then newSolver() else cell(154);
-  let reply := sys_Z3_eval_smtlib2_string(ctx, p);
-  if sys_strncmp(reply, "unsat", 5) = 0 && byte(reply, 5) = 10 && byte(reply, 6) = 0 then 1
-  else if sys_strncmp(reply, "sat", 3) = 0 && byte(reply, 3) = 10 && byte(reply, 4) = 0 then 2 else 0
+  let a := sys_Z3_eval_smtlib2_string(ctx, p);
+  if sys_strncmp(a, "unsat", 5) = 0 && byte(a, 5) = 10 && byte(a, 6) = 0 then 1
+  else if sys_strncmp(a, "sat", 3) = 0 && byte(a, 3) = 10 && byte(a, 4) = 0 then 2 else 0
 
 partial def readSource(p: u64, n: u64, limit: u64) : u64 :=
   if n > limit then fail(n, if systemMode() then "source exceeds 512 KiB" else "source exceeds 256 KiB") else
@@ -128,59 +128,59 @@ partial def packageDecls(d: u64, moduleName: u64, hasDef: bool, hasProof: bool) 
   packageDecls(cell(d + 7), moduleName, hasDef || cell(d) = 1, hasProof || cell(d) = 3)
 
 partial def compileInput(mode: u64) : u64 :=
-  let init := put(1, 1024);
-  let kind := put(4, mode);
+  let b := put(1, 1024);
+  let c := put(4, mode);
   -- Cross builds and compiler trials consume the full, commented bootstrap.
-  let limit := if systemMode() then 524288 else 262144;
-  let buf := put(2, newBytes(limit + 2));
-  let n := put(3, readSource(buf, 0, limit));
-  let decls := parseAll();
-  let library := if cell(6) = 0 then 0 else packageDecls(decls, cell(6), false, false);
-  let types := typeAll(decls);
-  let cache := if cell(8) = 0 then 0 else proofCacheStart();
-  let obligations := if systemMode() then 0 else proveAll(decls);
+  let d := if systemMode() then 524288 else 262144;
+  let buf := put(2, newBytes(d + 2));
+  let n := put(3, readSource(buf, 0, d));
+  let e := parseAll();
+  let f := if cell(6) = 0 then 0 else packageDecls(e, cell(6), false, false);
+  let g := typeAll(e);
+  let h := if cell(8) = 0 then 0 else proofCacheStart();
+  let i := if systemMode() then 0 else proveAll(e);
   if cell(8) != 0 then proofCacheEnd() else
   if mode = 2 || mode = 5 then 0 else
-  let inlined := if mode = 0 then foldCheckedAll(decls) else if mode = 1 then foldSystemAll(decls) else 0;
-  let native := if mode = 4 then gridExport(decls) else if targetX64() then xGenerate(decls) else generate(decls);
+  let j := if mode = 0 then foldCheckedAll(e) else if mode = 1 then foldSystemAll(e) else 0;
+  let k := if mode = 4 then gridExport(e) else if targetX64() then xGenerate(e) else generate(e);
   let obj := if targetMac() then writeObject() else xWriteObject();
   0
 
--- Trusted library objects may give their single main entry a C link name.
+-- Trusted f objects may give their single main entry a C link name.
 partial def libraryName(name: u64, i: u64) : u64 :=
   let c := byte(name, i);
   if i > 127 then fail(0, "export name too long") else
   if i > 0 && c = 0 then (
-    let symbol := newBytes(i + 2);
-    let prefix := setByte(symbol, 0, 95);
-    let copy := sys_memcpy(symbol + 1, name, i);
-    put(258, symbol)) else
+    let a := newBytes(i + 2);
+    let b := setByte(a, 0, 95);
+    let d := sys_memcpy(a + 1, name, i);
+    put(258, a)) else
   if lexLetter(c) || (i > 0 && digit(c)) then libraryName(name, i + 1) else fail(0, "invalid export name")
 
 partial def compilerArgs(argc: u64, argv: u64) : u64 :=
-  let flag0 := if argc >= 2 then rtLoad(argv + 8) else 0;
-  let libMode := argc = 3 && sys_strcmp(flag0, "--lib") = 0;
-  let libRef := argc = 3 && sys_strcmp(flag0, "--lib-reference") = 0;
-  let sysSym := argc = 3 && sys_strcmp(flag0, "--system") = 0;
-  let exportName := if libMode || libRef || sysSym then libraryName(rtLoad(argv + 16), 0) else 0;
-  let packageName := if argc = 3 && sys_strcmp(flag0, "--package") = 0 then put(6, rtLoad(argv + 16)) else 0;
-  let editor := if argc = 2 && sys_strcmp(flag0, "--editor") = 0 then put(7, 1) else 0;
-  let incremental := if argc = 2 && sys_strcmp(flag0, "--incremental") = 0 then put(8, 1) else 0;
-  let mode := if packageName != 0 || editor != 0 || incremental != 0 then 2 else if argc = 1 || libMode then 0 else
-              if sysSym || (argc = 2 && sys_strcmp(flag0, "--system") = 0) then 1 else
-              if argc = 2 && sys_strcmp(flag0, "--check") = 0 then 2 else
-              if argc = 2 && sys_strcmp(flag0, "--system-scalar") = 0 then 3 else
-              if argc = 2 && sys_strcmp(flag0, "--grid") = 0 then 4 else
-              if argc = 2 && sys_strcmp(flag0, "--explain") = 0 then 5 else
-              if libRef || (argc = 2 && sys_strcmp(flag0, "--reference") = 0) then 6 else
+  let a := if argc >= 2 then rtLoad(argv + 8) else 0;
+  let b := argc = 3 && sys_strcmp(a, "--lib") = 0;
+  let c := argc = 3 && sys_strcmp(a, "--lib-reference") = 0;
+  let d := argc = 3 && sys_strcmp(a, "--system") = 0;
+  let e := if b || c || d then libraryName(rtLoad(argv + 16), 0) else 0;
+  let f := if argc = 3 && sys_strcmp(a, "--package") = 0 then put(6, rtLoad(argv + 16)) else 0;
+  let g := if argc = 2 && sys_strcmp(a, "--editor") = 0 then put(7, 1) else 0;
+  let h := if argc = 2 && sys_strcmp(a, "--incremental") = 0 then put(8, 1) else 0;
+  let i := if f != 0 || g != 0 || h != 0 then 2 else if argc = 1 || b then 0 else
+              if d || (argc = 2 && sys_strcmp(a, "--system") = 0) then 1 else
+              if argc = 2 && sys_strcmp(a, "--check") = 0 then 2 else
+              if argc = 2 && sys_strcmp(a, "--system-scalar") = 0 then 3 else
+              if argc = 2 && sys_strcmp(a, "--grid") = 0 then 4 else
+              if argc = 2 && sys_strcmp(a, "--explain") = 0 then 5 else
+              if c || (argc = 2 && sys_strcmp(a, "--reference") = 0) then 6 else
               fail(0, "expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");
-  sys_exit(compileInput(mode))
+  sys_exit(compileInput(i))
 
 -- The host is encoded in the compiler itself, not inferred from its path.
 -- A target override changes only object generation, never proof checking.
 partial def main(argc: u64, argv: u64) : u64 :=
-  let arena := rtSetRoot(newBytes(67108864));
-  let flag := if argc > 1 then rtLoad(argv + 8) else 0;
-  let target := targetId(flag);
-  let selected := put(5, if target = 6 then rtTarget() else target);
-  if target = 6 then compilerArgs(argc, argv) else compilerArgs(argc - 1, argv + 8)
+  let a := rtSetRoot(newBytes(67108864));
+  let b := if argc > 1 then rtLoad(argv + 8) else 0;
+  let c := targetId(b);
+  let d := put(5, if c = 6 then rtTarget() else c);
+  if c = 6 then compilerArgs(argc, argv) else compilerArgs(argc - 1, argv + 8)
