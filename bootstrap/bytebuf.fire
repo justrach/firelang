@@ -3,9 +3,6 @@
 -- Globals: 113 ByteBuf used, 114 Cli used, 115 Float used, 116 lit list,
 -- 117 SMT mut-log list, 118 Stat used.
 
-partial def bbIsType(ty: u64) : bool := ty >= 12 && ty <= 15
-partial def bbIsBorrowType(ty: u64) : bool := ty = 5 || ty = 9 || ty = 14
-partial def bbIsMutBorrowType(ty: u64) : bool := ty = 7 || ty = 10 || ty = 13 || ty = 15
 partial def bbIsOp(op: u64) : bool := (op >= 85 && op <= 99) || (op >= 120 && op <= 127) || op = 131
 partial def bbIsPureOp(op: u64) : bool :=
   op = 86 || op = 87 || op = 88 || op = 94 || op = 99 || op = 121 || op = 123 || op = 126 || op = 127

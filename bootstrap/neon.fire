@@ -825,16 +825,6 @@ partial def neonGtImm(e: u64, reg: u64) : u64 :=
 partial def neonF64Load(e: u64, sReg: u64, oReg: u64) : bool :=
   cell(e) = 132 && neonIsParamReg(cell(e + 2), sReg) && neonIsParamReg(cell(cell(e + 2) + 5), oReg)
 
-partial def neonF64MulScale(e: u64, sc: u64, src: u64, soff: u64) : bool :=
-  cell(e) = 127 && cell(e + 8) = 6 && (
-    (neonIsParamReg(cell(e + 2), sc) && neonF64Load(cell(cell(e + 2) + 5), src, soff)) ||
-    (neonIsParamReg(cell(cell(e + 2) + 5), sc) && neonF64Load(cell(e + 2), src, soff)))
-
-partial def neonF64AxpyVal(e: u64, dst: u64, doff: u64, src: u64, soff: u64, sc: u64) : bool :=
-  cell(e) = 127 && cell(e + 8) = 4 && (
-    (neonF64Load(cell(e + 2), dst, doff) && neonF64MulScale(cell(cell(e + 2) + 5), sc, src, soff)) ||
-    (neonF64Load(cell(cell(e + 2) + 5), dst, doff) && neonF64MulScale(cell(e + 2), sc, src, soff)))
-
 partial def neonAxpyArgs(p: u64, a: u64, doff: u64, soff: u64, idx: u64) : bool :=
   if p = 0 then a = 0 else
   if a = 0 then false else
