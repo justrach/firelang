@@ -764,6 +764,8 @@ partial def xlEI(e:u64,i:u64,dest:u64,scratch:u64):u64:=
    let a:=xlExpr(b,i);
    if a=32||xlXm(a) then 32 else (let c:=xlCvtsi2sd(dest,a); 0)) else
   if fk=11 then (
+   let hs:=if xWindows()&&cell(b)=5&&xlXm(loopRef(b)) then loopRef(b)-16 else 32;
+   if hs!=32 then (let s:=xlVex(81,dest,hs,hs,3); 0) else
    let f:=xlEI(b,i,dest,scratch);
    if f=32 then 32 else (let s:=xlSd(81,dest,dest); 0)) else
   if fk=4||fk=5||fk=6||fk=7 then (
@@ -772,6 +774,14 @@ partial def xlEI(e:u64,i:u64,dest:u64,scratch:u64):u64:=
    let ha:=if xWindows()&&cell(b)=5&&xlXm(loopRef(b)) then loopRef(b)-16 else 32;
    let hb:=if ha!=32&&cell(r2)=5&&xlXm(loopRef(r2)) then loopRef(r2)-16 else 32;
    if ha!=32&&(hb!=32||xlSR(b,r2)||b=r2) then (let d:=xlVex(f,dest,ha,if hb!=32 then hb else ha,3); 0) else
+   if ha!=32 then (
+    let s:=xlAX();
+    if s=32 then 32 else
+    let rb:=xlEI(r2,i,s-16,0);
+    if rb=32 then 32 else
+    let d:=xlVex(f,dest,ha,s-16,3);
+    let fr:=xlFX(s);
+    0) else
    let ra:=xlEI(b,i,dest,0);
    if ra=32 then 32 else
    let fm:=if xWindows()&&(fk=4||fk=5)&&cell(r2)=127&&cell(r2+8)=6 then (
