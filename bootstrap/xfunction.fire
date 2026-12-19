@@ -41,15 +41,20 @@ partial def xFunction(d: u64) : u64 :=
   if !c && !g && (wordIntervals(d) || xWordLoop(d) || xScalarFunction(d)) then 0 else
   -- Up to eight arguments plus a hidden nat result pointer.
   let th0 := put(233, 0);
-  let h := put(200, if xWindows() then 72 else 24);
+  let k0 := cell(d) = 2 && cgRebinds(cell(d + 6), d);
+  let many := k0 && cell(d + 8) >= 8;
+  let xr := put(212, if many then 1 else 0);
+  let z211 := put(211, 0);
+  let h := put(200, if xWindows() then 72 else if many then 56 else 24);
   let i := put(201, 0);
   let cur := put(202, d);
   let j := !c && cell(d + 3) = 3;
   let out := if j then cgSlot(1) else 0;
-  let k := cell(d) = 2 && cgRebinds(cell(d + 6), d);
+  let k := k0;
   let l := cgParams(cell(d + 2), k);
   let m := cgPlan(cell(d + 6));
   let n := xEnter(cell(200));
+  let sav := if many then xSaveCS() else 0;
   let o := if j then xStore(xArgReg(0), out) else 0;
   let p := xSave(cell(d + 2), if j then 1 else 0);
   -- The Windows CRT otherwise translates CRLF and stops reading at ^Z.
@@ -65,6 +70,7 @@ partial def xFunction(d: u64) : u64 :=
   let z := cgHeapDropParams(cell(d + 2));
   let A := xNats(cell(201), "__gmpz_clear");
   let ret := if !c && !j then xLoad(0, v) else 0;
+  let rst := if many then xLoadCS() else 0;
   xLeave()
 
 partial def xFunctions(d: u64) : u64 :=

@@ -11,7 +11,8 @@ partial def xlPinned(sl: u64) : bool :=
 partial def xlPinned2(sl: u64) : bool :=
   cell(234)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(234)
 
-partial def xlTemp(i: u64) : u64 :=
+-- Physical temp at bump index i. Compact (i>=8) is rax/r10/r11.
+partial def xlRaw(i: u64) : u64 :=
   if i>=8 then (if i=8 then 0 else if i<11 then i+1 else 32) else
   let n:=cell(245);
   if i=0 then 3 else if i=1 then 5 else
@@ -23,6 +24,45 @@ partial def xlTemp(i: u64) : u64 :=
     if i=6&&n<=5 then 9 else 32) else
   if i=3 then 12 else if i=4 then 13 else if i=5 then 14 else
   if i=6&&n<=7 then 0 else if i=7&&n<=6 then 10 else 32
+
+-- First physical temp not held by a live let. Used only when xlRaw overflows.
+partial def xlLiveR(n: u64,r: u64) : bool :=
+  n!=0&&(cell(cell(n)+13)=r||xlLiveR(cell(n+1),r))
+
+-- Skip live lets and up to two in-use operand registers (index/value).
+partial def xlFreeX(j: u64,s0: u64,s1: u64) : u64 :=
+  let r:=xlRaw(j);
+  if r=32 then 32 else
+  if r=s0||r=s1||xlLiveR(cell(241),r) then xlFreeX(j+1,s0,s1) else r
+
+partial def xlFreeR(j: u64) : u64 := xlFreeX(j,32,32)
+
+-- SIB index cannot encode rsp/r12 (ModRM index field 4).
+partial def xlIdx(r: u64) : u64 :=
+  if r=32||xlIsXmm(r) then 32 else
+  if r%8!=4 then r else
+  let t:=xlFreeX(0,r,32);
+  if t=32 then 32 else (let mv:=xlMove(t,r); t)
+
+-- Spill the oldest live GPR let into an XMM so overflow can reuse the GPR.
+partial def xlSpill1(live: u64) : u64 :=
+  if live=0 then 32 else
+  let e:=cell(live);
+  let r:=cell(e+13);
+  if r>=16 then xlSpill1(cell(live+1)) else
+  let x:=xlAllocXmm();
+  if x=32 then 32 else
+  let mv:=xlMove(x,r);
+  let b:=put(e+13,x);
+  r
+
+-- Overflow reuses a dead GPR, else spills one live GPR let into XMM.
+partial def xlTemp(i: u64) : u64 :=
+  if i>=8 then xlRaw(i) else
+  let r:=xlRaw(i);
+  if r!=32 then r else
+  let g:=xlFreeR(0);
+  if g!=32 then g else xlSpill1(cell(241))
 
 partial def xlNext(i: u64,reg: u64) : u64:=if xlTemp(i)=reg then i+1 else i
 
@@ -68,6 +108,11 @@ partial def xlKeepLive(live: u64,e: u64) : u64 :=
   nxt
 
 partial def xlDropDead(e: u64) : u64:=put(241,xlKeepLive(cell(241),e))
+
+-- Track used GPR lets the same way as XMM so overflow reuse will not clobber.
+partial def xlBind(e: u64,v: u64,f: u64) : u64 :=
+  if loopUsesRef(f,e)&&(xlIsXmm(v)||v<16) then xlPushLive(e) else
+  if xlIsXmm(v) then xlFreeXmm(v) else 0
 
 -- MOVQ xmm, gpr (toXmm) or MOVQ gpr, xmm. xmm is 0..15.
 partial def xlMovqX(toXmm: bool,xmm: u64,gpr: u64) : u64 :=
@@ -251,6 +296,14 @@ partial def xlBit(e: u64,i: u64) : u64 :=
   let b:=cell(a+5);
   let dst:=xlTemp(i);
   if dst=32||op=141 then 32 else
+  let btj:=if op=136 then xlBtJ(e) else 0;
+  if btj!=0 then (
+    let jr:=xlAsGpr(xlExpr(btj,i+1),i+1);
+    if jr=32 then 32 else
+    let bt:=xBtMem(false,12,jr);
+    let sb:=xlReg(27,dst,dst);
+    let ng:=xThree(72+dst/8,247,216+dst%8);
+    dst) else
   -- 1 << x is BTS on a zeroed dest; the count register is left intact.
   if op=139&&cell(a)=1&&loopSmall(a)=1 then (
     let br:=xlAsGpr(xlExpr(b,i+1),i+1);
@@ -325,6 +378,19 @@ partial def xlShr3(e: u64) : u64 :=
 partial def xlAnd7(e: u64) : u64 :=
   let u:=xlUnfold(e);
   if cell(u)=136&&loopSmall(cell(cell(u+2)+5))=7 then cell(u+2) else 0
+
+-- and(shr(byteGet(s, shr(j,3)), and(j,7)), 1) on pinned p0 → bit index j (BT).
+partial def xlBtJ(e: u64) : u64 :=
+  let u:=xlUnfold(e);
+  if cell(u)!=136||loopSmall(cell(cell(u+2)+5))!=1 then 0 else
+  let sh:=xlUnfold(cell(u+2));
+  if cell(sh)!=140 then 0 else
+  let a0:=cell(sh+2);
+  let g:=xlUnfold(a0);
+  let c:=xlAnd7(cell(a0+5));
+  if c=0||(cell(g)!=82&&cell(g)!=88)||!xlPinned(cell(g+2)) then 0 else
+  let js:=xlShr3(cell(cell(g+2)+5));
+  if js=0 then 0 else if xlSameR(c,js)||c=js then c else 0
 
 -- or(byteGet(s, shr(j,3)), shl(1, and(j,7))) → bit index j (BTS).
 partial def xlBtsIdx(val: u64,sl: u64,idx: u64) : u64 :=
@@ -407,7 +473,7 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
   let off:=if raw then xlDispOf(ir0) else 0;
   let ib:=if raw then xlDispBase(ir0) else ir0;
   let mp:=if raw then xlMulP(ib) else 0;
-  let sc0:=if raw&&(op=132||op=133) then xlTimes8(ib) else 0;
+  let sc0:=if raw&&(op=132||op=133)&&cell(ir0)!=5 then xlTimes8(ib) else 0;
   if mp!=0&&cell(235)!=0&&cell(cell(235))=cell(mp+7)&&xlPinned(a) then (
     let dst:=if op=132||op=134 then xlTemp(i) else 32;
     let base:=if xlPinned(a) then 12 else if xlPinned2(a) then 14 else 32;
@@ -421,13 +487,13 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
     let st0:=if op=133&&xlIsXmm(vr0) then xOff(2,true,vr0-16,14,off) else
       xOff(if op=135 then 1 else 0,true,vr0,14,off);
     br) else
-  let ir:=xlAsGpr(xlExpr(if sc0!=0 then sc0 else ib,xlNext(i,br)),xlNext(i,br));
+  let ir:=xlIdx(xlAsGpr(xlExpr(if sc0!=0 then sc0 else if cell(ir0)=5 then ir0 else ib,xlNext(i,br)),xlNext(i,br)));
   if ir=32||xlIsXmm(ir) then 32 else
   if op=82||op=88||op=121||op=132||op=134 then (
-    let dst:=xlTemp(i);
-    let ix:=if dst=ir then xlTemp(xlNext(i,ir)) else ir;
-    if dst=32||ix=32||dst=ix then 32 else
-    let mv:=if ix=ir then 0 else xlMove(ix,ir);
+    let t:=xlTemp(i);
+    let dst:=if t!=32&&t!=ir then t else xlFreeX(0,ir,32);
+    if dst=32 then 32 else
+    let ix:=ir;
     let base:=if xlPinned(a) then 12 else if xlPinned2(a) then 14 else
       (let p:=xLoadMem(dst,br); dst);
     if op=82||op=88 then (let zx:=xLoadZxByte(dst,base,ix); dst) else
@@ -446,8 +512,8 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
     let st:=if raw&&xlKnown(ib)&&sc0=0 then xOff(kind,true,rv,base,xlKnownVal(ib)+off) else
       xlMem(kind,true,rv,base,ir,off,if op=122||sc0!=0 then 1 else 0);
     br) else
-  let b:=xlTemp(xlNext(xlNext(i,br),ir));
-  if b=32||b=ir||b=vr then 32 else
+  let b:=xlFreeX(0,ir,if xlIsXmm(vr) then 32 else vr);
+  if b=32 then 32 else
   let p:=xLoadMem(b,br);
   let st:=if raw&&xlKnown(ib)&&sc0=0 then xOff(kind,true,rv,b,xlKnownVal(ib)+off) else
     xlMem(kind,true,rv,b,ir,off,if op=122||sc0!=0 then 1 else 0);
@@ -624,16 +690,29 @@ partial def xlExpr(e: u64,i: u64) : u64 :=
   if op=8 then (
     let yes:=cell(e+3);
     let no:=cell(e+4);
-    if !leafAtom(yes)||!leafAtom(no) then 32 else
+    if leafAtom(yes)&&leafAtom(no) then (
+      let nr:=xlAsGpr(xlExpr(no,i),i);
+      if nr=32 then 32 else
+      let yi:=xlNext(i,nr);
+      let yr:=xlAsGpr(xlExpr(yes,yi),yi);
+      if yr=32 then 32 else
+      let cc:=xlCompare(cell(e+2),xlNext(yi,yr));
+      if cc=32 then 32 else
+      let c:=xlMove(dst,nr);
+      let mv:=xlReg(64+cc,dst,yr);
+      dst) else
+    let jf:=xlJumpFalse(cell(e+2),i,0);
+    if jf=32 then 32 else
+    let yr:=xlAsGpr(xlExpr(yes,i),i);
+    if yr=32 then 32 else
+    let my:=xlMove(dst,yr);
+    if jf=0 then dst else
+    let go:=xBranch(233);
+    let h:=xHere(jf);
     let nr:=xlAsGpr(xlExpr(no,i),i);
     if nr=32 then 32 else
-    let yi:=xlNext(i,nr);
-    let yr:=xlAsGpr(xlExpr(yes,yi),yi);
-    if yr=32 then 32 else
-    let cc:=xlCompare(cell(e+2),xlNext(yi,yr));
-    if cc=32 then 32 else
-    let c:=xlMove(dst,nr);
-    let mv:=xlReg(64+cc,dst,yr);
+    let mn:=xlMove(dst,nr);
+    let j:=xHere(go);
     dst) else
   if op=13 then (
     let rhs:=cell(e+3);
@@ -1092,7 +1171,11 @@ partial def xlBodyIf(e: u64,d: u64,i: u64) : bool :=
   let ep:=xlEqP(cell(e+2));
   let th:=if ep=0 then 0 else xlThBind(ep,xlEqV(cell(e+2)),xPc());
   if a&&b then (
+    let s0:=cell(240);
+    let s1:=cell(241);
     if !xlBody(yes,d,i) then false else
+    let r0:=put(240,s0);
+    let r1:=put(241,s1);
     let missed:=if c=0 then 0 else xHere(c);
     xlBody(no,d,i)) else
   if b then (
@@ -1139,8 +1222,7 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
     if v=32 then false else
     let c:=put(e+13,v);
     let f:=cell(e+3);
-    let g:=if xlIsXmm(v)&&loopUsesRef(f,e) then xlPushLive(e) else
-      if xlIsXmm(v) then xlFreeXmm(v) else 0;
+    let g:=xlBind(e,v,f);
     xlBody(f,d,if v=xlTemp(i)&&loopUsesRef(f,e) then xlNext(i,v) else i)) else
   if cell(e)=8 then xlBodyIf(e,d,i) else
   if cell(e)!=6||cell(e+7)!=d then false else
@@ -1433,8 +1515,7 @@ partial def xlPrepLet(e: u64,d: u64,i: u64) : u64 :=
   let v:=xlExpr(cell(e+2),i);
   if v=32 then 0 else
   let c:=put(e+13,v);
-  let g:=if xlIsXmm(v)&&loopUsesRef(cell(e+3),e) then xlPushLive(e) else
-    if xlIsXmm(v) then xlFreeXmm(v) else 0;
+  let g:=xlBind(e,v,cell(e+3));
   xlPrepLet(cell(e+3),d,if v=xlTemp(i)&&loopUsesRef(cell(e+3),e) then xlNext(i,v) else i)
 
 partial def xlEmit(d: u64,e0: u64,i: u64) : bool :=

@@ -22,7 +22,7 @@ partial def xPassArgs(e: u64, i: u64) : u64 :=
   xPassArgs(cell(e + 5), i + 1)
 
 partial def xMove(dst: u64, srcSlot: u64) : u64 :=
-  if dst = srcSlot then 0 else if dst >= 4096 then (
+  if dst = srcSlot then 0 else if dst >= 4096 && dst < 16384 then (
     let out := xPass(0, dst);
     let a := xPass(1, srcSlot);
     xExternal("__gmpz_set")) else
@@ -68,7 +68,7 @@ partial def xInvoke(e: u64, tail: bool, dst: u64) : u64 :=
     let out := if dst < 4096 then 0 else xPass(0, dst);
     let i := xPassArgs(a, if dst < 4096 then 0 else 1);
     xCall(b));
-  if dst >= 4096 then 0 else xStore(0, dst)
+  if dst >= 4096 && dst < 16384 then 0 else xStore(0, dst)
 
 -- Always use decimal strings for nat literals: Windows unsigned long is
 -- only 32 bits. mpz_t arguments are addresses, never copied by value.
@@ -176,7 +176,7 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
   let op := cell(e);
   let dst := cgSlotOf(e);
   let t := cell(e + 1);
-  let c := if op = 1 && dst >= 4096 then xNatLiteral(t, dst) else
+  let c := if op = 1 && dst >= 4096 && dst < 16384 then xNatLiteral(t, dst) else
     if op <= 4 then (
       let d := if op = 4 then xLiteral(0, source() + pos(t) + 1, cell(t + 1) - 2) else
                   xImm(if op = 1 then wordValue(t) else if op = 2 then 1 else 0);
@@ -245,7 +245,7 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
       let one := xByte(1);
       xStore(0, dst)) else
     let b := xExpr(cell(e + 3), false);
-    if a >= 4096 then xNatOp(op, a, b, dst) else
+    if a >= 4096 && a < 16384 then xNatOp(op, a, b, dst) else
     let m := xLoad(0, a);
     let n := xLoad(1, b);
     let o := xWordOp(op, cell(e + 8));

@@ -157,9 +157,22 @@ partial def xStack(op: u64, reg: u64, off: u64) : u64 :=
   let a := xThree(72 + reg / 8 * 4, op, (if off < 128 then 68 else 132) + reg % 8 * 8);
   let sib := xByte(36);
   if off < 128 then xByte(off) else xDword(off)
-partial def xStore(reg: u64, slot: u64) : u64 := xStack(137, reg, slot)
+-- 16384+r is a GPR home (rbx/r12-r14 on x64, x19+ on ARM).
+partial def xStore(reg: u64, slot: u64) : u64 :=
+  if slot >= 16384 then xlMove(slot - 16384, reg) else xStack(137, reg, slot)
 partial def xLoad(reg: u64, slot: u64) : u64 :=
+  if slot >= 16384 then xlMove(reg, slot - 16384) else
   xStack(if slot >= 4096 && slot < 8192 then 141 else 139, reg, slot % 4096)
+partial def xSaveCS() : u64 :=
+  let a := xStore(3, 24);
+  let b := xStore(12, 32);
+  let c := xStore(13, 40);
+  xStore(14, 48)
+partial def xLoadCS() : u64 :=
+  let a := xLoad(14, 48);
+  let b := xLoad(13, 40);
+  let c := xLoad(12, 32);
+  xLoad(3, 24)
 
 partial def xArgReg(i: u64) : u64 :=
   if xWindows() then (if i = 0 then 1 else if i = 1 then 2 else if i < 4 then i + 6 else 0)

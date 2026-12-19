@@ -44,14 +44,18 @@ partial def cgPlan(e: u64) : u64 :=
     let d := cell(e + 2);
     let f := cell(e + 3);
     let a := cgPlan(d);
-    let g := !targetX64() && cell(212) != 0 && cell(211) < 8 && cell(e + 10) = 0 &&
+    let nx := if targetX64() then 4 else 8;
+    let g := cell(212) != 0 && cell(211) < nx && cell(e + 10) = 0 &&
                  cell(d) != 5 && cell(d) != 7 && cell(d) != 30 &&
                  cell(d) != 94 && cell(d) != 95 && cell(d) != 98 && cell(d) != 126 &&
                  cell(d + 6) <= 2 && cgLetUses(f, e) != 0;
     let h := if g then (
       let i := cgSlotOf(d);
       let j := if i < 4096 && i + 8 = cell(200) then put(200, i) else 0;
-      let k := put(d + 9, 16384 + 19 + cell(211));
+      let rh := if targetX64() then
+        (if cell(211) = 0 then 3 else if cell(211) = 1 then 12 else
+         if cell(211) = 2 then 13 else 14) else 19 + cell(211);
+      let k := put(d + 9, 16384 + rh);
       put(211, cell(211) + 1)) else 0;
     let b := cgPlan(f);
     let l := if cell(e + 12) = 0 && cell(d) = 6 && cell(d + 6) != 4 && cell(d + 6) != 12
