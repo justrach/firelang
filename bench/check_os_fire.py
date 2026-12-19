@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FIREC_CLI = ROOT / 'firec'
-FIREC = ROOT / '.fire-build' / 'firec'
+FIREC_CLI = ROOT / ('firec.cmd' if os.name == 'nt' else 'firec')
+FIREC = ROOT / '.fire-build' / ('firec.exe' if os.name == 'nt' else 'firec')
 
 
 def run_firec(args, stdin_text=None):
@@ -26,7 +26,7 @@ def run_firec(args, stdin_text=None):
 
 def build_exe(work, name, src, target=None):
     fire_path = work / f'{name}.fire'
-    exe_path = work / name
+    exe_path = work / (f'{name}.exe' if os.name == 'nt' else name)
     fire_path.write_text(src)
     cmd = ['build', str(fire_path), '-o', str(exe_path)]
     if target:

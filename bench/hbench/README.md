@@ -45,7 +45,19 @@ Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `
 
 ## Windows results (this tree)
 
-Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3`. Exact `RESULT=` parity held on all five. Round 1 numbers (before merging Linux nested-`if` / XMM / `r12` hoist):
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five.
+
+Round 2 takes Linux PR #30’s nested-`if` register loops, XMM-resident `f64` lets, and `r12` ByteBuf data-pointer hoist and runs them on Win64 (4 GP args, extra callee-saved `rsi`/`rdi`, thin `runtime/os_win.c`).
+
+| Bench | C ms | Fire Round 1 | Fire Round 2 | vs C | vs Round 1 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 158.64 | 905.52 | 513.03 | 3.23× | 0.567× |
+| `02_nbody` | 1084.02 | 11544.29 | 2352.39 | 2.17× | 0.204× |
+| `03_matmul` | 50.59 | 1403.37 | 265.13 | 5.24× | 0.189× |
+| `04_mandelbrot` | 1359.49 | 12411.88 | 2513.23 | 1.85× | 0.202× |
+| `05_quicksort` | 172.86 | 1157.43 | 963.25 | 5.57× | 0.832× |
+
+Round 1 (before merging Linux nested-`if` / XMM / `r12` hoist):
 
 | Bench | C ms | Fire 0.0.3.6 (7950X chart) | Fire Round 1 (this VM) | vs C | vs 0.0.3.6 Fire |
 | --- | ---: | ---: | ---: | ---: | ---: |
