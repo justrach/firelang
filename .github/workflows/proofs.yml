@@ -1,0 +1,48 @@
+name: Lean Compiler Proofs
+
+on:
+  pull_request:
+    paths:
+      - 'bootstrap/**'
+      - 'proofs/**'
+      - 'lean-toolchain'
+      - 'verify.py'
+      - 'proof.py'
+      - 'check.py'
+      - 'bench/check_audit_policy.py'
+      - 'AGENTS.md'
+      - '.github/workflows/proofs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bootstrap/**'
+      - 'proofs/**'
+      - 'lean-toolchain'
+      - 'verify.py'
+      - 'proof.py'
+      - 'check.py'
+      - 'bench/check_audit_policy.py'
+      - 'AGENTS.md'
+      - '.github/workflows/proofs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  lean-proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install elan and pinned Lean toolchain
+        run: |
+          toolchain=$(tr -d '[:space:]' < lean-toolchain)
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain "$toolchain"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Verify Lean compiler proofs and source audit policy
+        run: |
+          lean --version
+          python3 -B bench/check_audit_policy.py --lean-only --require-lean
+          python3 -B bench/check_audit_policy.py --source-only

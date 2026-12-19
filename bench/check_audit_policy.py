@@ -68,6 +68,8 @@ AGENTS_REQUIRED = (
     'https://github.com/hlangdev/hbench',
     './firec --axioms',
     'readelf',
+    'proofs/*.lean',
+    '--lean-only',
 )
 
 
@@ -486,15 +488,89 @@ def check_dropin(rep):
             rep.add(f'dropin test_{tool}.py', 'FAIL', clip((r.stderr or '') + '\n' + (r.stdout or '')))
 
 
-def check_lean(rep):
-    lake = shutil.which('lake')
-    lean = shutil.which('lean')
+def find_lean_bin(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    elan = Path.home() / '.elan' / 'bin' / name
+    return str(elan) if elan.is_file() else None
+
+
+def strip_lean_comments_and_strings(text):
+    out = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ''
+        if block_depth > 0:
+            if ch == '/' and nxt == '-':
+                block_depth += 1
+                i += 2
+            elif ch == '-' and nxt == '/':
+                block_depth -= 1
+                i += 2
+            else:
+                if ch == '\n':
+                    out.append('\n')
+                i += 1
+        elif ch == '-' and nxt == '-':
+            while i < n and text[i] != '\n':
+                i += 1
+        elif ch == '/' and nxt == '-':
+            block_depth = 1
+            i += 2
+        elif ch == '"':
+            i += 1
+            while i < n:
+                if text[i] == '\\' and i + 1 < n:
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    if text[i] == '\n':
+                        out.append('\n')
+                    i += 1
+            out.append('""')
+        else:
+            out.append(ch)
+            i += 1
+    return ''.join(out)
+
+
+def check_lean_source_hygiene(rep):
     proofs = sorted((ROOT / 'proofs').glob('*.lean'))
     if not proofs:
-        rep.add('lean proofs/', 'SKIP', 'no proofs/*.lean')
+        rep.add('lean hygiene', 'SKIP', 'no proofs/*.lean')
         return
+    bad = []
+    for src in proofs:
+        cleaned = strip_lean_comments_and_strings(src.read_text(encoding='utf-8'))
+        for label, pat in (
+            ('sorry', r'\bsorry\b'),
+            ('admit', r'\badmit\b'),
+            ('axiom', r'(?m)^\s*(?:private\s+|protected\s+)?axiom\b'),
+        ):
+            if re.search(pat, cleaned):
+                bad.append(f'{src.name}: forbidden {label}')
+    if bad:
+        rep.add('lean hygiene', 'FAIL', '; '.join(bad))
+    else:
+        rep.add('lean hygiene', 'PASS', f'zero sorry/admit/axiom across {len(proofs)} files')
+
+
+def check_lean(rep, required=False):
+    proofs = sorted((ROOT / 'proofs').glob('*.lean'))
+    if not proofs:
+        rep.add('lean proofs/', 'FAIL' if required else 'SKIP', 'no proofs/*.lean')
+        return
+    has_lakefile = (ROOT / 'lakefile.lean').is_file() or (ROOT / 'lakefile.toml').is_file()
+    lake = find_lean_bin('lake') if has_lakefile else None
+    lean = find_lean_bin('lean')
     if not lake and not lean:
-        rep.add('lean proofs/', 'SKIP', 'lake/lean not installed')
+        rep.add('lean proofs/', 'FAIL' if required else 'SKIP', 'lake/lean not installed')
         return
     runner = [lake, 'env', 'lean'] if lake else [lean]
     failed = []
@@ -516,21 +592,30 @@ def main():
                         help='Only filesystem/policy checks (no firec, nm, or gates).')
     parser.add_argument('--skip-gates', action='store_true',
                         help='Skip check_hbench, check_proof_cache, dropin tests, and Lean.')
+    parser.add_argument('--lean-only', action='store_true',
+                        help='Only run Lean source hygiene and proofs/*.lean verification.')
+    parser.add_argument('--require-lean', action='store_true',
+                        help='Fail instead of SKIP if lean/lake is unavailable.')
     parser.add_argument('--strict-cli-axioms', action='store_true',
                         help='Treat inconclusive ./firec --axioms on examples/tools/pure/*.fire as a failing exit.')
     args = parser.parse_args()
     os.chdir(ROOT)
     rep = Report()
 
-    check_agents_md(rep)
-    check_bootstrap_size(rep)
-    check_asm_files(rep)
-    check_inline_asm(rep)
-    check_kernel_bans(rep)
-    check_blood_guard(rep)
-    check_tools_os_compile(rep)
+    if args.lean_only:
+        check_lean_source_hygiene(rep)
+        check_lean(rep, required=args.require_lean)
+    else:
+        check_agents_md(rep)
+        check_bootstrap_size(rep)
+        check_asm_files(rep)
+        check_inline_asm(rep)
+        check_kernel_bans(rep)
+        check_blood_guard(rep)
+        check_tools_os_compile(rep)
+        check_lean_source_hygiene(rep)
 
-    if not args.source_only:
+    if not args.lean_only and not args.source_only:
         hbench_src = [ROOT / 'bench' / 'hbench' / f'{n}.fire' for n in HBENCH]
         pure_src = [ROOT / 'examples' / 'tools' / 'pure' / f'{n}.fire' for n in PURE_CLIS]
         check_axioms(rep, hbench_src, 180, required=True)
@@ -546,7 +631,7 @@ def main():
                 rep.add('bench/check_hbench.py', 'SKIP', 'no ./firec')
                 rep.add('bench/check_proof_cache.py', 'SKIP', 'no ./firec')
             check_dropin(rep)
-            check_lean(rep)
+            check_lean(rep, required=args.require_lean)
 
     print()
     counts = {}

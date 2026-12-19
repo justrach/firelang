@@ -71,3 +71,10 @@ These rules are mandatory for every agent and contributor working on this reposi
 ## 12. Retired Synthetic Harnesses
 - `bench/tools_blood.py` and `bench/scale_blood.py` (and `bench/tools_blood.md`) are retired historical experiments. They are **not** apples-to-apples: tab-rewriting normalizers, asymmetric flags, unmatched thread fan-out, C-driver CLIs, and synthetic uniform fixtures.
 - Both scripts refuse to run unless invoked with `--allow-retired-synthetic`. Do not wire them into CI, `check_*.py`, or published scoreboards.
+
+## 13. Formal Compiler-Pass Soundness & Rattle-Style Refinement Discipline
+- Every new compiler optimization pass under `bootstrap/` must state its soundness invariant and back it with:
+  1. A machine-checked Lean 4 soundness theorem **and** a negative counterexample theorem in `proofs/*.lean`, audited via `Lean.collectAxioms` to depend only on `{propext, Classical.choice, Quot.sound}` (zero `sorry`, `admit`, or custom `axiom` declarations).
+  2. Differential and mutation regression tests in `bench/check_*.py` covering ARM64 and x86-64.
+- `python3 -B bench/check_audit_policy.py --lean-only --require-lean` is mandatory whenever `bootstrap/` or `proofs/` changes (enforced by `.github/workflows/proofs.yml`).
+- **Honest TCB boundary** (modeled after `anthropics/rattle/rattle/docs/THREAT_MODEL.md`): clearly distinguish model-level Lean 4 proofs of pass invariants in `proofs/*.lean` from full machine-checked compilation of `bootstrap/*.fire`, and document how `--linux-x64` outputs relate to `anthropics/rattle`'s Apache-2.0 `x86-model` (see `docs/formal-compiler-proofs.md`).
