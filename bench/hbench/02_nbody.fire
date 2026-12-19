@@ -1,0 +1,171 @@
+-- hbench 02_nbody: 5-body f64 solar-system, 20M steps of dt=0.01.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
+-- Body layout (56 bytes): x, y, z, vx, vy, vz, mass.
+
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
+
+partial def appI64(b: ByteBuf, n: u64) : ByteBuf :=
+  if n >= 9223372036854775808 then
+    let b1 := if byteBufLen(b) < 17592186044416 then byteBufPush(b, 45) else b;
+    appU64(b1, Bit.sub(0, n))
+  else appU64(b, n)
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+def dtBits() : u64 := 4576918229304087675
+def solarBits() : u64 := 4630752910647379422
+def billion() : u64 := 4741671816366391296
+def halfBits() : u64 := 4602678819172646912
+
+partial def putW(b: ByteBuf, k: u64, v: u64) : ByteBuf :=
+  if byteBufLen(b) < 8 then b else
+  if k > (byteBufLen(b) - 8) / 8 then b else
+  byteBufSet64(b, k, v)
+
+-- Pairwise velocity updates. Offsets are written as i*56 so oi/oj lets
+-- do not exhaust the 9 frame-free temporaries.
+partial def pairs(m: MutBytes, i: u64, j: u64) : u64 :=
+  if i >= 5 then 0 else
+  if j >= 5 then pairs(m, i + 1, i + 2) else
+  if byteLen(m) < 280 then 0 else
+  let dx := Float.sub(byteGet64(m, i * 56), byteGet64(m, j * 56));
+  let dy := Float.sub(byteGet64(m, i * 56 + 8), byteGet64(m, j * 56 + 8));
+  let dz := Float.sub(byteGet64(m, i * 56 + 16), byteGet64(m, j * 56 + 16));
+  let d2 := Float.add(Float.add(Float.mul(dx, dx), Float.mul(dy, dy)), Float.mul(dz, dz));
+  let mag := Float.div(4576918229304087675, Float.mul(d2, Float.sqrt(d2)));
+  let magj := Float.mul(byteGet64(m, j * 56 + 48), mag);
+  let magi := Float.mul(byteGet64(m, i * 56 + 48), mag);
+  let s0 := byteSet64(m, i * 56 + 24, Float.sub(byteGet64(m, i * 56 + 24), Float.mul(dx, magj)));
+  let s1 := byteSet64(m, i * 56 + 32, Float.sub(byteGet64(m, i * 56 + 32), Float.mul(dy, magj)));
+  let s2 := byteSet64(m, i * 56 + 40, Float.sub(byteGet64(m, i * 56 + 40), Float.mul(dz, magj)));
+  let s3 := byteSet64(m, j * 56 + 24, Float.add(byteGet64(m, j * 56 + 24), Float.mul(dx, magi)));
+  let s4 := byteSet64(m, j * 56 + 32, Float.add(byteGet64(m, j * 56 + 32), Float.mul(dy, magi)));
+  let s5 := byteSet64(m, j * 56 + 40, Float.add(byteGet64(m, j * 56 + 40), Float.mul(dz, magi)));
+  pairs(m, i, j + 1)
+
+partial def drift(m: MutBytes, i: u64) : u64 :=
+  if i >= 5 then 0 else
+  if byteLen(m) < 280 then 0 else
+  let dt := 4576918229304087675;
+  let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), Float.mul(byteGet64(m, i * 56 + 24), dt)));
+  let s1 := byteSet64(m, i * 56 + 8, Float.add(byteGet64(m, i * 56 + 8), Float.mul(byteGet64(m, i * 56 + 32), dt)));
+  let s2 := byteSet64(m, i * 56 + 16, Float.add(byteGet64(m, i * 56 + 16), Float.mul(byteGet64(m, i * 56 + 40), dt)));
+  drift(m, i + 1)
+
+partial def adv(m: MutBytes, step: u64) : u64 :=
+  if step >= 20000000 then 0 else
+  if byteLen(m) < 280 then 0 else
+  let _p := pairs(m, 0, 1);
+  let _d := drift(m, 0);
+  adv(m, Bit.add(step, 1))
+
+partial def eKin(m: MutBytes, i: u64, acc: u64) : u64 :=
+  if i >= 5 then acc else
+  if byteLen(m) < 280 then acc else
+  let off := i * 56;
+  let vx := byteGet64(m, off + 24);
+  let vy := byteGet64(m, off + 32);
+  let vz := byteGet64(m, off + 40);
+  let mass := byteGet64(m, off + 48);
+  let v2 := Float.add(Float.add(Float.mul(vx, vx), Float.mul(vy, vy)), Float.mul(vz, vz));
+  eKin(m, i + 1, Float.add(acc, Float.mul(Float.mul(4602678819172646912, mass), v2)))
+
+partial def ePotJ(m: MutBytes, i: u64, j: u64, acc: u64) : u64 :=
+  if i >= 5 then acc else
+  if j >= 5 then acc else
+  if byteLen(m) < 280 then acc else
+  let oi := i * 56;
+  let oj := j * 56;
+  let dx := Float.sub(byteGet64(m, oi), byteGet64(m, oj));
+  let dy := Float.sub(byteGet64(m, oi + 8), byteGet64(m, oj + 8));
+  let dz := Float.sub(byteGet64(m, oi + 16), byteGet64(m, oj + 16));
+  let dist := Float.sqrt(Float.add(Float.add(Float.mul(dx, dx), Float.mul(dy, dy)), Float.mul(dz, dz)));
+  let mi := byteGet64(m, oi + 48);
+  let mj := byteGet64(m, oj + 48);
+  ePotJ(m, i, j + 1, Float.sub(acc, Float.div(Float.mul(mi, mj), dist)))
+
+partial def ePotI(m: MutBytes, i: u64, acc: u64) : u64 :=
+  if i >= 5 then acc else
+  ePotI(m, Bit.add(i, 1), ePotJ(m, i, Bit.add(i, 1), acc))
+
+partial def offset(m: MutBytes, i: u64, px: u64, py: u64, pz: u64) : u64 :=
+  if byteLen(m) < 280 then 0 else
+  if i >= 5 then
+    let solar := 4630752910647379422;
+    let s0 := byteSet64(m, 24, Float.neg(Float.div(px, solar)));
+    let s1 := byteSet64(m, 32, Float.neg(Float.div(py, solar)));
+    let s2 := byteSet64(m, 40, Float.neg(Float.div(pz, solar)));
+    0
+  else
+    let off := i * 56;
+    let mass := byteGet64(m, off + 48);
+    let nx := Float.add(px, Float.mul(byteGet64(m, off + 24), mass));
+    let ny := Float.add(py, Float.mul(byteGet64(m, off + 32), mass));
+    let nz := Float.add(pz, Float.mul(byteGet64(m, off + 40), mass));
+    offset(m, i + 1, nx, ny, nz)
+
+partial def round1e9(x: u64) : u64 :=
+  let scaled := Float.mul(x, 4741671816366391296);
+  let half := 4602678819172646912;
+  if Float.cmp(scaled, 0) = 0 then Float.toI64(Float.sub(scaled, half))
+  else Float.toI64(Float.add(scaled, half))
+
+partial def main() : u64 uses [Io] :=
+  let b0 := byteBuf(280);
+  let b1 := putW(b0, 0, 0);
+  let b2 := putW(b1, 1, 0);
+  let b3 := putW(b2, 2, 0);
+  let b4 := putW(b3, 3, 0);
+  let b5 := putW(b4, 4, 0);
+  let b6 := putW(b5, 5, 0);
+  let b7 := putW(b6, 6, 4630752910647379422);
+  let b8 := putW(b7, 7, 4617136985637443884);
+  let b9 := putW(b8, 8, 13831276472945335164);
+  let b10 := putW(b9, 9, 13815503212731821040);
+  let b11 := putW(b10, 10, 4603636522180398268);
+  let b12 := putW(b11, 11, 4613514450253485211);
+  let b13 := putW(b12, 12, 13806297956130359061);
+  let b14 := putW(b13, 13, 4585593052079010776);
+  let b15 := putW(b14, 14, 4620886515960171111);
+  let b16 := putW(b15, 15, 4616330128746480048);
+  let b17 := putW(b16, 16, 13824312888416487036);
+  let b18 := putW(b17, 17, 13830602978996229186);
+  let b19 := putW(b18, 18, 4610900871547424531);
+  let b20 := putW(b19, 19, 4576004977915405236);
+  let b21 := putW(b20, 20, 4577659745833829943);
+  let b22 := putW(b21, 21, 4623448502799161807);
+  let b23 := putW(b22, 22, 13848068476887262846);
+  let b24 := putW(b23, 23, 13820585560578031008);
+  let b25 := putW(b24, 24, 4607555276345777135);
+  let b26 := putW(b25, 25, 4605999890795117509);
+  let b27 := putW(b26, 26, 13800770248941649532);
+  let b28 := putW(b27, 27, 4565592097032511155);
+  let b29 := putW(b28, 28, 4624847617829197610);
+  let b30 := putW(b29, 29, 13851360893013107232);
+  let b31 := putW(b30, 30, 4595626498235032896);
+  let b32 := putW(b31, 31, 4606994084859067466);
+  let b33 := putW(b32, 32, 4603531791922690979);
+  let b34 := putW(b33, 33, 13808541718954796534);
+  let b := putW(b34, 34, 4566835785178257836);
+  let _o := offset(byteBufMutBytes(b), 0, 0, 0, 0);
+  let _a := adv(byteBufMutBytes(b), 0);
+  let ek := eKin(byteBufMutBytes(b), 0, 0);
+  let e := ePotI(byteBufMutBytes(b), 0, ek);
+  let scaled := round1e9(e);
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appI64(s0, scaled);
+  let s2 := if byteBufLen(s1) < 17592186044416 then byteBufPush(s1, 10) else s1;
+  let w := wr(byteBufBytes(s2));
+  let d0 := byteBufDrop(s2);
+  let db := byteBufDrop(b);
+  0

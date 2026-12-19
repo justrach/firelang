@@ -1,0 +1,60 @@
+-- hbench 01_sieve: odd-only bit-packed Sieve of Eratosthenes, limit=100M.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
+
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+partial def mark(bits: MutBytes, j: u64, maxK: u64, p: u64) : u64 :=
+  if j > maxK then 0 else
+  let i := Bit.shr(j, 3);
+  if i >= byteLen(bits) then 0 else
+  let w := byteSet(bits, i, Bit.or(byteGet(bits, i), Bit.shl(1, Bit.and(j, 7))));
+  let n := Bit.add(j, p);
+  if n < j then 0 else mark(bits, n, maxK, p)
+
+partial def outer(bits: MutBytes, k: u64, maxK: u64, limit: u64) : u64 :=
+  let p := Bit.add(Bit.shl(k, 1), 1);
+  if p > 65535 then 0 else
+  if Bit.mul(p, p) > limit then 0 else
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  let m := if bit = 0 then mark(bits, Bit.shr(Bit.sub(Bit.mul(p, p), 1), 1), maxK, p) else 0;
+  outer(bits, Bit.add(k, 1), maxK, limit)
+
+partial def tally(bits: Bytes, k: u64, maxK: u64, cnt: u64, xsum: u64) : u64 :=
+  if k > maxK then Bit.or(Bit.shl(cnt, 32), Bit.and(xsum, 4294967295)) else
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  if bit = 0 then
+    tally(bits, Bit.add(k, 1), maxK, Bit.add(cnt, 1), Bit.xor(xsum, Bit.add(Bit.shl(k, 1), 1)))
+  else tally(bits, Bit.add(k, 1), maxK, cnt, xsum)
+
+partial def main() : u64 uses [Io] :=
+  let limit := 100000000;
+  let maxK := Bit.shr(limit - 1, 1);
+  let nbytes := Bit.add(Bit.shr(maxK, 3), 1);
+  let b := byteBuf(nbytes);
+  let _m := outer(byteBufMutBytes(b), 1, maxK, limit);
+  let packed := tally(byteBufBytes(b), 1, maxK, 1, 2);
+  let cnt := Bit.shr(packed, 32);
+  let xsum := Bit.and(packed, 4294967295);
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appU64(s0, cnt);
+  let s2 := appLit(s1, lit(":"));
+  let s3 := appU64(s2, xsum);
+  let s4 := if byteBufLen(s3) < 17592186044416 then byteBufPush(s3, 10) else s3;
+  let w := wr(byteBufBytes(s4));
+  let d := byteBufDrop(s4);
+  let db := byteBufDrop(b);
+  0

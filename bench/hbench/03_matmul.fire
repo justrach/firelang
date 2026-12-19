@@ -1,0 +1,99 @@
+-- hbench 03_matmul: 512x512 f64 i-k-j matrix multiply.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
+
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
+
+partial def appI64(b: ByteBuf, n: u64) : ByteBuf :=
+  if n >= 9223372036854775808 then
+    let b1 := if byteBufLen(b) < 17592186044416 then byteBufPush(b, 45) else b;
+    appU64(b1, Bit.sub(0, n))
+  else appU64(b, n)
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+def round1e6(x: u64) : u64 :=
+  let scaled := Float.mul(x, 4696837146684686336);
+  let half := 4602678819172646912;
+  if Float.cmp(scaled, 0) = 0 then Float.toI64(Float.sub(scaled, half))
+  else Float.toI64(Float.add(scaled, half))
+
+partial def fillAB(a: MutBytes, b: MutBytes, i: u64, j: u64) : u64 :=
+  if i >= 512 then 0 else
+  if j >= 512 then fillAB(a, b, Bit.add(i, 1), 0) else
+  if byteLen(a) < 8 || byteLen(b) < 8 then 0 else
+  let off := Bit.shl(Bit.add(Bit.mul(i, 512), j), 3);
+  if off > byteLen(a) - 8 || off > byteLen(b) - 8 then 0 else
+  let av := Bit.and(Bit.add(Bit.mul(i, 131), Bit.mul(j, 17)), 1023);
+  let bv := Bit.and(Bit.add(Bit.mul(i, 37), Bit.mul(j, 97)), 1023);
+  let f512 := 4647714815446351872;
+  let wa := byteSet64(a, off, Float.div(Float.sub(Float.fromU64(av), f512), f512));
+  let wb := byteSet64(b, off, Float.div(Float.sub(Float.fromU64(bv), f512), f512));
+  fillAB(a, b, i, Bit.add(j, 1))
+
+-- Inner j-loop: coff/boff step by 8. Kept small so it lowers frame-free.
+partial def mmj(c: MutBytes, b: MutBytes, coff: u64, boff: u64, j: u64, aik: u64) : u64 :=
+  if j >= 512 then 0 else
+  if byteLen(c) < 8 || byteLen(b) < 8 then 0 else
+  if coff > byteLen(c) - 8 || boff > byteLen(b) - 8 then 0 else
+  let w := byteSet64(c, coff, Float.add(byteGet64(c, coff), Float.mul(aik, byteGet64(b, boff))));
+  mmj(c, b, Bit.add(coff, 8), Bit.add(boff, 8), Bit.add(j, 1), aik)
+
+partial def mmk(c: MutBytes, a: MutBytes, b: MutBytes, i: u64, k: u64) : u64 :=
+  if k >= 512 then 0 else
+  if byteLen(a) < 8 then 0 else
+  let aoff := Bit.shl(Bit.add(Bit.mul(i, 512), k), 3);
+  if aoff > byteLen(a) - 8 then 0 else
+  let coff := Bit.shl(Bit.mul(i, 512), 3);
+  let boff := Bit.shl(Bit.mul(k, 512), 3);
+  let _j := mmj(c, b, coff, boff, 0, byteGet64(a, aoff));
+  mmk(c, a, b, i, Bit.add(k, 1))
+
+partial def mm(c: MutBytes, a: MutBytes, b: MutBytes, i: u64) : u64 :=
+  if i >= 512 then 0 else
+  let _k := mmk(c, a, b, i, 0);
+  mm(c, a, b, Bit.add(i, 1))
+
+partial def trace(c: MutBytes, i: u64, acc: u64) : u64 :=
+  if i >= 512 then acc else
+  if byteLen(c) < 8 then acc else
+  let off := Bit.shl(Bit.add(Bit.mul(i, 512), i), 3);
+  if off > byteLen(c) - 8 then acc else
+  trace(c, Bit.add(i, 1), Float.add(acc, byteGet64(c, off)))
+
+partial def sample(c: MutBytes, idx: u64, acc: u64) : u64 :=
+  if idx >= 262144 then acc else
+  if byteLen(c) < 8 then acc else
+  let off := Bit.shl(idx, 3);
+  if off > byteLen(c) - 8 then acc else
+  sample(c, Bit.add(idx, 7), Float.add(acc, byteGet64(c, off)))
+
+partial def main() : u64 uses [Io] :=
+  let bytes := 2097152;
+  let a := byteBuf(bytes);
+  let b := byteBuf(bytes);
+  let c := byteBuf(bytes);
+  let _f := fillAB(byteBufMutBytes(a), byteBufMutBytes(b), 0, 0);
+  let _m := mm(byteBufMutBytes(c), byteBufMutBytes(a), byteBufMutBytes(b), 0);
+  let tr := round1e6(trace(byteBufMutBytes(c), 0, 0));
+  let sp := round1e6(sample(byteBufMutBytes(c), 0, 0));
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appI64(s0, tr);
+  let s2 := appLit(s1, lit(":"));
+  let s3 := appI64(s2, sp);
+  let s4 := if byteBufLen(s3) < 17592186044416 then byteBufPush(s3, 10) else s3;
+  let w := wr(byteBufBytes(s4));
+  let d0 := byteBufDrop(s4);
+  let da := byteBufDrop(a);
+  let db := byteBufDrop(b);
+  let dc := byteBufDrop(c);
+  0

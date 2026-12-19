@@ -684,10 +684,102 @@ partial def bbEmitFloatArm(fk: u64, rd: u64, xa: u64, xb: u64) : u64 :=
   let f := emit(if fk = 4 then 509683712 else if fk = 5 then 509687808 else if fk = 6 then 509675520 else 509679616);
   emit(2657484800 + rd)
 
+-- FADD/FSUB/FMUL/FDIV d0,d0,d0 bases; Rm/Rn/Rd are added by the caller.
+partial def f64Bin(fk: u64) : u64 :=
+  if fk = 4 then 509618176 else if fk = 5 then 509622272 else
+  if fk = 6 then 509609984 else 509614080
+
+-- Evaluate a Float.* tree into d-register fd (0..7). Leaves fmov from GPRs
+-- at r..; the result lives in d[fd] only. 32 = unsupported / pressure.
+partial def loopFloatD(e: u64, fd: u64, r: u64) : u64 :=
+  if fd >= 8 || r >= 18 then 32 else
+  if cell(e) != 127 then (
+    let g := loopExpr(e, r);
+    if g = 32 then 32 else
+    let mv := emit(2657550336 + g * 32 + fd);
+    g) else
+  let fk := cell(e + 8);
+  if fk = 8 || fk = 9 || fk >= 13 then 32 else
+  let args := cell(e + 2);
+  if fk = 1 || fk = 2 then (
+    let g := loopExpr(args, r);
+    if g = 32 then 32 else
+    let cv := emit((if fk = 1 then 2657222656 else 2657288192) + g * 32 + fd);
+    g) else
+  if fk = 10 || fk = 11 || fk = 12 then (
+    let a := loopFloatD(args, fd, r);
+    if a = 32 then 32 else
+    -- FNEG/FSQRT/FRINTM Dd, Dd (0x1E614000 / 0x1E61C000 / 0x1E654000).
+    -- Bits 20-16 are the 1-source opcode and must stay 0 for the Rm field.
+    let op := emit((if fk = 10 then 509689856 else if fk = 11 then 509722624 else 509952000) + fd * 33);
+    a) else
+  let l := args;
+  let rr := cell(args + 5);
+  let mulL := fk = 4 && cell(l) = 127 && cell(l + 8) = 6 && fd < 6;
+  let mulR := fk = 4 && cell(rr) = 127 && cell(rr + 8) = 6 && fd < 6;
+  let subR := fk = 5 && cell(rr) = 127 && cell(rr + 8) = 6 && fd < 6;
+  let subL := fk = 5 && cell(l) = 127 && cell(l + 8) = 6 && fd < 6;
+  if mulL || mulR then (
+    let m := if mulL then l else rr;
+    let c := if mulL then rr else l;
+    let ma := cell(m + 2);
+    let t0 := loopFloatD(ma, fd, r);
+    if t0 = 32 then 32 else
+    let r1 := loopFree(r, t0);
+    let t1 := loopFloatD(cell(ma + 5), fd + 1, r1);
+    if t1 = 32 then 32 else
+    let r2 := loopFree(r1, t1);
+    let t2 := loopFloatD(c, fd + 2, r2);
+    if t2 = 32 then 32 else
+    let f := emit(524288000 + (fd + 1) * 65536 + (fd + 2) * 1024 + fd * 33);
+    t2) else
+  if subR || subL then (
+    let m := if subL then l else rr;
+    let c := if subL then rr else l;
+    let ma := cell(m + 2);
+    let t0 := loopFloatD(ma, fd, r);
+    if t0 = 32 then 32 else
+    let r1 := loopFree(r, t0);
+    let t1 := loopFloatD(cell(ma + 5), fd + 1, r1);
+    if t1 = 32 then 32 else
+    let r2 := loopFree(r1, t1);
+    let t2 := loopFloatD(c, fd + 2, r2);
+    if t2 = 32 then 32 else
+    -- FMSUB Dd=Da-Dn*Dm (0x1F408000); FNMSUB Dd=Dn*Dm-Da (0x1F608000).
+    let f := emit((if subL then 526417920 else 524320768) + (fd + 1) * 65536 + (fd + 2) * 1024 + fd * 33);
+    t2) else
+  let t0 := loopFloatD(l, fd, r);
+  if t0 = 32 || fd + 1 >= 8 then 32 else
+  let t1 := loopFloatD(rr, fd + 1, loopFree(r, t0));
+  if t1 = 32 then 32 else
+  let f := emit(f64Bin(fk) + (fd + 1) * 65536 + fd * 33);
+  t1
+
 partial def bbLoopFloat(e: u64, r: u64) : u64 :=
   let fk := cell(e + 8);
   if fk = 8 || fk = 9 || fk >= 14 then 32 else
   let args := cell(e + 2);
+  let start := pc();
+  if fk = 13 then (
+    let a := loopFloatD(args, 0, r);
+    if a = 32 then 32 else
+    let b := loopFloatD(cell(args + 5), 1, loopFree(r, a));
+    if b = 32 then 32 else
+    let c := emit(509681664);
+    let s0 := emit(2594166752 + r);
+    let s1 := emit(2592080896 + r * 65536 + 13 * 4096 + r * 32 + r);
+    let s2 := emit(2592080896 + r * 65536 + 1 * 4096 + r * 32 + r);
+    let m3 := emit(3531604075);
+    let s3 := emit(2592079872 + r * 65536 + 6 * 4096 + 11 * 32 + r);
+    r) else
+  if fk = 3 then (
+    let a := loopFloatD(args, 0, r);
+    if a = 32 then 32 else
+    let cv := emit(2658664448 + r);
+    r) else
+  let d := loopFloatD(e, 0, r);
+  if d != 32 then (let mv := emit(2657484800 + r); r) else
+  let undo := put(250, start);
   let a := loopExpr(args, r);
   if a = 32 then 32 else
   if fk <= 3 || (fk >= 10 && fk <= 12) then (let em := bbEmitFloatArm(fk, r, a, 0); r) else

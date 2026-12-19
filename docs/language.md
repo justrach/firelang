@@ -180,6 +180,16 @@ def histogram(n: u64) : Buffer uses [Atomic]
 
 `bench/check_atomics.py` checks the rejected programs, exact totals under contention and the instructions emitted for each target.
 
+### Wrapping `Bit.*` operations
+
+Checked `+`, `-` and `*` on `u64` must prove they stay in range. `Bit.add`, `Bit.sub` and `Bit.mul` are wrapping modulo 2^64 (SMT `bvadd` / `bvsub` / `bvmul`) and compile to `ADD`/`SUB`/`MUL` (ARM64) or `add`/`sub`/`imul` (x64). They sit next to the bitwise ops:
+
+- `Bit.and`, `Bit.or`, `Bit.xor`
+- `Bit.shl`, `Bit.shr` (logical; a constant distance below 64 becomes UBFM / SHR)
+- `ctz` (count trailing zeros; 64 when the word is 0)
+
+`bench/check_bit_wrap.py` checks wraparound identities and that a frame-free `Float.sqrt` loop emits a legal `fsqrt` (not the unallocated 1-source encoding `0x1E62C000`).
+
 ### Parallel agent worktrees
 
 In a trusted Git checkout with a committed project, start at the checkout root:

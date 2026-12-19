@@ -1,0 +1,64 @@
+-- hbench 04_mandelbrot: 2048x2048, 256 iter, bitmap + FNV-1a.
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
+
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def appLit(b: ByteBuf, s: Bytes) : ByteBuf :=
+  if byteLen(s) = 0 then b else
+  if byteBufLen(b) > 17592186044416 - byteLen(s) then b else byteBufAppend(b, s)
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+-- Inner iteration: cr/ci stay in registers. Returns 256 iff the point stayed
+-- inside. zi uses FMADD of (zr+zr)*zi + ci to match clang -O3 on ARM64.
+partial def inner(zr: u64, zi: u64, cr: u64, ci: u64, n: u64) : u64 :=
+  if n >= 256 then 256 else
+  let zr2 := Float.mul(zr, zr);
+  let zi2 := Float.mul(zi, zi);
+  if Float.cmp(Float.add(zr2, zi2), 4616189618054758400) = 2 then n else
+  let twoZr := Float.add(zr, zr);
+  let ziN := Float.add(Float.mul(twoZr, zi), ci);
+  let zrN := Float.add(Float.sub(zr2, zi2), cr);
+  inner(zrN, ziN, cr, ci, Bit.add(n, 1))
+
+-- y, x, acc (byte), inside. 2048 / 256 / inv=2/2048 hardcoded.
+partial def pix(img: MutBytes, y: u64, x: u64, acc: u64, inside: u64) : u64 :=
+  if y >= 2048 then inside else
+  if x >= 2048 then pix(img, Bit.add(y, 1), 0, 0, inside) else
+  let cr := Float.sub(Float.mul(Float.fromU64(x), 4562146422526312448), 4609434218613702656);
+  let ci := Float.sub(Float.mul(Float.fromU64(y), 4562146422526312448), 4607182418800017408);
+  let n := inner(0, 0, cr, ci, 0);
+  let bit := if n = 256 then 1 else 0;
+  let acc2 := Bit.or(Bit.shl(acc, 1), bit);
+  let row := Bit.shl(y, 8);
+  let i := Bit.add(row, Bit.shr(x, 3));
+  if Bit.and(x, 7) = 7 then
+    if i >= byteLen(img) then 0 else
+    let w := byteSet(img, i, acc2);
+    pix(img, y, Bit.add(x, 1), 0, Bit.add(inside, bit))
+  else pix(img, y, Bit.add(x, 1), acc2, Bit.add(inside, bit))
+
+partial def fnvLoop(img: Bytes, i: u64, n: u64, h: u64) : u64 :=
+  if i >= n then h else
+  if i >= byteLen(img) then h else
+  fnvLoop(img, Bit.add(i, 1), n, Bit.mul(Bit.xor(h, byteGet(img, i)), 1099511628211))
+
+partial def main() : u64 uses [Io] :=
+  let img := byteBuf(524288);
+  let inside := pix(byteBufMutBytes(img), 0, 0, 0, 0);
+  let h := fnvLoop(byteBufBytes(img), 0, 524288, 14695981039346656037);
+  let s0 := appLit(byteBuf(0), lit("RESULT="));
+  let s1 := appU64(s0, inside);
+  let s2 := appLit(s1, lit(":"));
+  let s3 := appU64(s2, h);
+  let s4 := if byteBufLen(s3) < 17592186044416 then byteBufPush(s3, 10) else s3;
+  let w := wr(byteBufBytes(s4));
+  let d0 := byteBufDrop(s4);
+  let di := byteBufDrop(img);
+  0
