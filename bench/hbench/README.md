@@ -96,4 +96,18 @@ Round 1 (before merging Linux nested-`if` / XMM / `r12` hoist):
 | `04_mandelbrot` | 1357.69 | 3558.92 | 12411.88 | 9.14× | 3.49× |
 | `05_quicksort` | 171.11 | 2555.45 | 1157.43 | 6.76× | 0.453× |
 
+## Windows results (Round 5)
+
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five. “Main” is `10bf297` (Linux R6 / macOS R8 already merged) measured on this VM before the Round 5 compiler.
+
+| Bench | C ms | Fire main ms | Fire R5 ms | vs C (R5) | vs main Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 155.6 | 508.4 | 505.4 | 3.25× | 0.994× |
+| `02_nbody` | 1050.9 | 1545.6 | 1402.9 | 1.33× | 0.908× |
+| `03_matmul` | 48.9 | 181.5 | 59.8 | 1.22× | 0.329× |
+| `04_mandelbrot` | 1338.0 | 1389.0 | 1395.7 | 1.04× | 1.005× |
+| `05_quicksort` | 170.6 | 664.7 | 684.0 | 4.01× | 1.029× |
+
+Round 5 compiler (general x64, not kernel matchers): MutBytes nested `set64(add(get64, mul(get64, k)))` 4-wide `f64x2` axpy with scale-1 SIB; counted-loop IV prefers a `+1` bump that appears in the header so a trip counter can coexist with byte-offset pointers; `i > K` literal is a bound-exit (not `>= K`, which is a loop header); Win64 hoist temps use `rsi`/`rdi` instead of arg `r8`/`r9`. Remaining gap vs `zig cc -O3` is mostly `05_quicksort` (8-arg Win64 stack home / partition) and sieve bit-set vs C’s word-wise mark.
+
 Windows-only pieces: thin `Io.write` + ByteBuf shim (`runtime/os_win.c`) and Win64 ABI (4 GP argument registers, extra callee-saved `rsi`/`rdi`).
