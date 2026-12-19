@@ -618,11 +618,12 @@ partial def xlBuf(e:u64,i:u64):u64:=
     let ob:=xlOrBit(jr,xlNext(i,jr));
     if ob=32 then (let bt:=xBtMem(true,12,jr); br) else br) else
   let f:=op=132||op=133||op=134||op=135;
-  let g:=if f then xlDO(c) else 0;
   let ib:=if f then xlDB(c) else c;
   let mp:=if f then xlMulP(ib) else 0;
   let ks:=if mp!=0 then cell(232) else 0;
-  let h:=if f&&(op=132||op=133) then xlP8(ib) else 0;
+  let h0:=if f&&(op=132||op=133) then xlP8(ib) else 0;
+  let h:=if h0!=0 then h0 else if f&&(op=132||op=133)&&xlDO(c)=0 then xlP8m1(ib) else 0;
+  let g:=if h!=0&&h0=0 then 248 else if f then xlDO(c) else 0;
   if mp!=0&&cell(235)!=0&&cell(cell(235))=cell(mp+7)&&xlPi(a) then (
     let j:=if op=132||op=134 then xlTemp(i) else 32;
     let k:=xlPinB(a);
@@ -1136,6 +1137,11 @@ partial def xlTimes8(e:u64):u64:=
 partial def xlP8(e:u64):u64:=
   let t:=xlTimes8(e);
   if t!=0&&cell(t)=5&&cell(cell(t+7))!=7 then t else 0
+-- `(param-1)*8` → ABI param (SIB scale-8, disp8 -8). Word-sub or Bit.sub.
+partial def xlP8m1(e:u64):u64:=
+  let t:=xlTimes8(e);
+  let s:=if t=0 then 0 else loopDecBase(xlU(t));
+  if s!=0&&cell(cell(s+7))!=7 then s else 0
 -- bitAdd(x, 8) / x + 8 → x.
 partial def xlPlus8(e:u64):u64:=
   let u:=xlU(e);
@@ -1654,7 +1660,7 @@ partial def xlBody(e:u64,d:u64,i:u64):bool:=
   let b:=xlDD(e);
   if cell(e)=7 then (
     let a:=cell(e+2);
-    if xlP8(a)!=0&&xlSU(cell(e+3),e,0) then xlBody(cell(e+3),d,i) else
+    if (xlP8(a)!=0||xlP8m1(a)!=0)&&xlSU(cell(e+3),e,0) then xlBody(cell(e+3),d,i) else
     if xlShr3(a)!=0&&xlSU(cell(e+3),e,1)&&cell(xlShr3(a))=5&&
        cell(cell(xlShr3(a)+7))!=7 then xlBody(cell(e+3),d,i) else
     let w:=xlWrap(e,a,cell(e+3));
