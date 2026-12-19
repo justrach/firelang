@@ -673,8 +673,11 @@ partial def xlEvalInto(e: u64,i: u64,dest: u64,scratch: u64) : u64 :=
       let f:=if fk=4 then 88 else if fk=5 then 92 else if fk=6 then 89 else 94;
       let ra:=xlEvalInto(b,i,dest,0);
       if ra=32 then 32 else
+      if xlSameR(b,cell(b+5))||b=cell(b+5) then (let d:=xlSd(f,dest,dest); 0) else
       let mem:=xlXmmMem(cell(b+5),i,dest,f);
       if mem!=32 then 0 else
+      let hx:=if cell(cell(b+5))=5&&cell(cell(cell(b+5)+7))=7 then cell(cell(cell(b+5)+7)+13) else 32;
+      if xlIsXmm(hx) then (let d:=xlSd(f,dest,hx-16); 0) else
       let s:=xlAllocXmm();
       if s=32 then 32 else
       let rb:=xlEvalInto(cell(b+5),i,s-16,0);
@@ -1007,6 +1010,7 @@ partial def xlFormB(e: u64) : u64 :=
   if xlPinned(cell(cell(m+2)+2)) then cell(e+2) else 0
 -- jcc-true for FormB, or || with a SkipBound side. Patch site, 0, or 32.
 partial def xlFormBJcc(e: u64,i: u64) : u64 :=
+  if xlSkipBound(e) then 0 else
   if cell(e)=22 then (
     if xlSkipBound(cell(e+2)) then xlFormBJcc(cell(e+3),i) else
     if xlSkipBound(cell(e+3)) then xlFormBJcc(cell(e+2),i) else 32) else
@@ -1385,7 +1389,7 @@ partial def xlSkipA(e: u64,r: u64,k: u64) : bool :=
   if e=0 then true else xlSkipU(e,r,k)&&xlSkipA(cell(e+5),r,k)
 -- k=0: *8 offset of get64/set64. k=1: shr3 index of byteGet/Set (BTS).
 partial def xlSkipU(e: u64,r: u64,k: u64) : bool :=
-  if e=0 then true else
+  if e=0||xlSkipBound(e) then true else
   let op:=cell(e);
   if op<=4 then true else
   if op=5 then cell(e+7)!=r else
