@@ -138,12 +138,30 @@ partial def tInner16(s: Bytes, i: u64, x: u64, m: u64) : u64 :=
   if i > (byteLen(s) - 16) / 16 then 99 else
   if x = 0 then 0 else tInner16(s, Bit.add(i, 1), x, 1)
 
+-- Decrement of an in-range index must still see `i = 0` (not wrap to fail).
+-- Rec stays on last-param arm 1 so loopBE can fire.
+partial def tDec(s: Bytes, i: u64, m: u64) : u64 :=
+  if byteLen(s) < 8 then 0 else
+  if m = 0 then tDec(s, i, 1) else
+  if m = 1 then (
+    if i > (byteLen(s) - 8) / 8 then 0 else
+    if i = 0 then 77 else tDec(s, Bit.sub(i, 1), 1)) else 0
+
+-- Unbounded `rec(i-1)` must wrap-exit (return 0), not skip the bound and hang.
+partial def tDecWrap(s: Bytes, i: u64, m: u64) : u64 :=
+  if byteLen(s) < 8 then 0 else
+  if m = 0 then tDecWrap(s, i, 1) else
+  if m = 1 then (
+    if i > (byteLen(s) - 8) / 8 then 0 else tDecWrap(s, Bit.sub(i, 1), 1)) else 0
+
 partial def main() : u64 uses [Io] :=
   let s := lit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   let a := tNe(5, 3, 0, 1);
   let b := tInner(s, 0, 1, 0);
   let c := tInner16(s, 0, 1, 0);
-  let ok := if a = 1 && b = 99 && c = 99 then 1 else 0;
+  let d := tDec(s, 3, 0);
+  let e := tDecWrap(s, 3, 0);
+  let ok := if a = 1 && b = 99 && c = 99 && d = 77 && e = 0 then 1 else 0;
   let s0 := appU64(byteBuf(0), ok);
   let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
   let w := wr(byteBufBytes(s1));

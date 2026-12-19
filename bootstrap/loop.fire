@@ -410,8 +410,11 @@ partial def loopSkipCmp(e: u64):bool :=
 partial def loopNZ(c: u64):u64 :=
  if cell(c)!=19||cell(cell(c+2))!=5||cell(c+6)=2||cell(cell(c+2)+6)=2 then 0 else put(192,loopRef(cell(c+2))+1)
 partial def loopClrB():u64:=let a:=put(163,0);let b:=put(164,0);put(161,0)
--- Same-mode +1: cmp lsr#3; b.lo body; explicit b fail (never fall into an else).
--- 161 is recorded only for sh=3; length param (if a param reg) must be forwarded.
+-- First arm-local lsr#3 `if bound then 0`: fail pc, else pc. Not nested/OR/lets.
+partial def loopRec(th: u64,fp: u64,s1: u64,s7: u64,s9: u64):u64 :=
+ if loopSmall(th)!=0||cell(163)!=0||s7!=0||s9!=0||s1!=0||cell(161)=0 then 0 else (let a:=put(164,fp); put(163,pc()))
+-- Same-mode ±1. Add: cmp lsr#3; b.lo body; b fail. Sub of an in-range index
+-- stays in-range, so jump to body (no wrap: tail is the else of `i=0`).
 partial def loopBE(args: u64,k: u64):bool :=
  let ir:=cell(166);
  let bd:=cell(163);
@@ -420,12 +423,14 @@ partial def loopBE(args: u64,k: u64):bool :=
  let fa:=if lr<8 then loopNthArg(args,lr) else 0;
  if lr<8&&(fa=0||cell(fa)!=5||loopRef(fa)!=lr) then false else
  let u:=loopUnf(loopNthArg(args,ir-1));
- if u=0||cell(cell(u+2))!=5||loopRef(cell(u+2))+1!=ir||loopSmall(loopStepRhs(u))!=1||!loopAddImm(cell(u)) then false else
- let c:=emit(3946840095+3*1024+lr*65536+(ir-1)*32);
- let at:=pc();
- let t:=emit(1409286144+((bd-at)%524288)*32+3);
- let f:=jumpTo(cell(164));
- true
+ if u=0||cell(cell(u+2))!=5||loopRef(cell(u+2))+1!=ir||loopSmall(loopStepRhs(u))!=1 then false else
+ if loopAddImm(cell(u)) then (
+  let c:=emit(3946840095+3*1024+lr*65536+(ir-1)*32);
+  let at:=pc();
+  let t:=emit(1409286144+((bd-at)%524288)*32+3);
+  let f:=jumpTo(cell(164));
+  true) else
+ if !loopSubImm(cell(u))||cell(192)!=ir then false else (let f:=jumpTo(bd); true)
 -- Look through lets for an error-0 invariant (or OR of one).
 partial def loopPeekInv(e: u64):u64 :=
  if e=0 then 0 else
@@ -1490,6 +1495,9 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let hk:=cell(222);
  let j:=if f!=0&&cell(221)!=0&&hk<8&&cell(167)=0&&cell(169)=0 then put(172+hk,i) else 0;
  let k:=if f=0 then 0 else put(168,1);
+ let s161:=cell(161);
+ let s167:=cell(167);
+ let s169:=cell(169);
  let cc:=if a||b||c then 0 else loopCompare(cond,r);
  if cc=32 then false else
  let l:=if a||b||c||loopCmpInv(cond) then 0 else put(169,1);
@@ -1519,6 +1527,8 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let rc:=loopRestCse(cse);
  let v:=if loopSmall(cell(e+3))=0 then loopGuardReg(cond) else 0;
  let w:=if cell(181)=0&&v!=0 then loopInnerHdr(cell(e+4),r,v) else 0;
+ let rec:=loopRec(cell(e+3),n,s161,s167,s169);
+ let nzE:=if cell(cond)=15&&cell(cell(cond+2))=5&&loopSmall(cell(cond+3))=0 then put(192,loopRef(cell(cond+2))+1) else 0;
  loopStateBody(cell(e+4),d,r,loopTop)
 -- Single compare if. Returns then-pc, or 0 on failure. Records 163/164 only
 -- for the first arm-local lsr#3 bounds check with then=0 and no prior lets/varying.
@@ -1542,7 +1552,7 @@ partial def loopStateCmp(e: u64,d: u64,r: u64,loopTop: u64,c: u64):u64 :=
  let j:=if g!=0 then loopArmCatch(pc(),cell(e+4),d) else 0;
  let t1:=put(165,if inv||(g!=0&&loopArmIs(cell(e+4),d)) then 1 else 0);
  let rc:=loopRestCse(cse);
- let rec:=if loopSmall(cell(e+3))=0&&cell(163)=0&&s167=0&&s169=0&&s161=0&&cell(161)!=0 then (let p4:=put(164,f); put(163,pc())) else 0;
+ let rec:=loopRec(cell(e+3),f,s161,s167,s169);
  if loopStateBody(cell(e+4),d,r,loopTop) then f else 0
 -- OR of one invariant compare and one varying: invariant first, thenAt after it.
 -- inv||varying compiles the varying via loopStateCmp so a lone lsr#3 can record.
