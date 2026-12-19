@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """RESULT= parity: Fire vs clang -O3 on the five hbench kernels."""
 from pathlib import Path
+import os
 import platform
 import struct
 import subprocess
@@ -20,6 +21,28 @@ BAD_FSQRT = 0x1E62C000
 GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
 
 
+def fire_bin() -> Path:
+    for name in ('fire', 'firec'):
+        p = ROOT / name
+        if p.exists():
+            return p
+    raise AssertionError('no ./fire or ./firec in the checkout root')
+
+
+def cc_bin() -> str:
+    return 'clang' if platform.system() == 'Darwin' else os.environ.get('CC', 'cc')
+
+
+def c_src(name: str) -> Path:
+    nested = ROOT / 'bench' / 'hbench' / 'c' / f'{name}.c'
+    if nested.exists():
+        return nested
+    top = ROOT / 'bench' / 'hbench' / f'{name}.c'
+    if top.exists():
+        return top
+    raise AssertionError(f'missing C source for {name}')
+
+
 def check_call(cmd, what):
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -29,14 +52,15 @@ def check_call(cmd, what):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    firec = ROOT / 'fire'
+    firec = fire_bin()
+    cc = cc_bin()
     for name in BENCHES:
         src = ROOT / 'bench' / 'hbench' / f'{name}.fire'
         exe = OUT / name
         check_call([str(firec), 'build', '--release', str(src), '-o', str(exe)], f'fire {name}')
-        csrc = ROOT / 'bench' / 'hbench' / 'c' / f'{name}.c'
+        csrc = c_src(name)
         cexe = OUT / f'{name}_c'
-        check_call(['clang', '-O3', '-o', str(cexe), str(csrc), '-lm'], f'clang {name}')
+        check_call([cc, '-O3', '-o', str(cexe), str(csrc), '-lm'], f'{cc} {name}')
         fr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=180)
         cr = subprocess.run([str(cexe)], capture_output=True, text=True, timeout=180)
         fo, co = fr.stdout.strip(), cr.stdout.strip()

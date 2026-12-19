@@ -850,16 +850,54 @@ partial def bbLoopFloat(e: u64, r: u64) : u64 :=
 partial def bbEmitFloatX64(fk: u64) : u64 :=
   if fk = 10 then (let p := xThree(72, 15, 186); xTwo(248, 63)) else
   if fk = 1 then (let p := xThree(242, 72, 15); let q := xTwo(42, 192); let r := xThree(102, 72, 15); xTwo(126, 192)) else
+  if fk = 2 then (
+    let t := xThree(72, 133, 192);
+    let js := xBranch(136);
+    let s0 := xThree(242, 72, 15); let s1 := xTwo(42, 192);
+    let done := xBranch(233);
+    let lg := xHere(js);
+    let d0 := xThree(72, 137, 194);
+    let d1 := xThree(72, 209, 232);
+    let d2 := xThree(131, 226, 1);
+    let d3 := xThree(72, 9, 208);
+    let d4 := xThree(242, 72, 15); let d5 := xTwo(42, 192);
+    let d6 := xThree(242, 15, 88); let d7 := xByte(192);
+    let dn := xHere(done);
+    let r0 := xThree(102, 72, 15); xTwo(126, 192)) else
+  if fk = 3 then (
+    let q0 := xThree(102, 72, 15); let q1 := xTwo(110, 192);
+    let u0 := xThree(102, 15, 46); let u1 := xByte(192);
+    let nanJ := xBranch(138);
+    let cv := xThree(242, 72, 15); let cv1 := xTwo(44, 192);
+    let ind := xImmReg(2, 9223372036854775808);
+    let cmp := xThree(72, 57, 208);
+    let okJ := xBranch(133);
+    let z1 := xThree(102, 15, 87); let z2 := xByte(201);
+    let u2 := xThree(102, 15, 46); let u3 := xByte(193);
+    let negJ := xBranch(130);
+    let mx := xImmReg(0, 9223372036854775807);
+    let done := xBranch(233);
+    let pnan := xHere(nanJ);
+    let z := xTwo(49, 192);
+    let pneg := xHere(negJ);
+    let pok := xHere(okJ);
+    xHere(done)) else
   let a0 := xThree(102, 72, 15); let a1 := xTwo(110, 192);
   if fk = 11 then (let s := xThree(242, 15, 81); let t := xByte(192); let r := xThree(102, 72, 15); xTwo(126, 192)) else
+  if fk = 12 then (
+    let rnd := xThree(102, 15, 58); let rm := xThree(11, 192, 1);
+    let r0 := xThree(102, 72, 15); xTwo(126, 192)) else
   let b0 := xThree(102, 72, 15); let b1 := xTwo(110, 201);
   if fk = 13 then (
+    let d1 := xByte(186); let d1v := xDword(1);
+    let d2 := xByte(185); let d2v := xDword(2);
     let c0 := xThree(102, 15, 46); let c1 := xByte(193);
-    let m0 := xByte(186); let m1 := xDword(3);
-    let s0 := xThree(15, 151, 192); let s1 := xThree(15, 148, 193);
-    let z0 := xThree(15, 182, 192); let z1 := xThree(15, 182, 201);
-    let l0 := xThree(141, 4, 65);
-    xThree(15, 74, 194)) else
+    let m3 := xByte(184); let m3v := xDword(3);
+    let jp := xBranch(138);
+    let z := xByte(184); let zv := xDword(0);
+    let eq := xThree(15, 68, 194);
+    let gt := xThree(15, 71, 193);
+    xHere(jp)) else
   let op := if fk = 4 then 88 else if fk = 5 then 92 else if fk = 6 then 89 else 94;
   let f0 := xThree(242, 15, op); let f1 := xByte(193);
   let r0 := xThree(102, 72, 15); xTwo(126, 192)
@@ -867,7 +905,7 @@ partial def bbEmitFloatX64(fk: u64) : u64 :=
 partial def bbInlineFloat(e: u64, dst: u64) : bool :=
   let fk := cell(e + 8);
   let x64 := targetX64();
-  let ok := if x64 then (fk = 1 || (fk >= 4 && fk <= 7) || fk = 10 || fk = 11 || fk = 13)
+  let ok := if x64 then (fk <= 7 || (fk >= 10 && fk <= 13))
             else (fk <= 7 || (fk >= 10 && fk <= 13));
   if !ok then false else
   let a := cell(e + 2);
