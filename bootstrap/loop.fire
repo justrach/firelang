@@ -6,7 +6,8 @@
 -- Return 32 on an unsupported expression or register exhaustion. No calls,
 -- literals, relocations or fixup lists are emitted, so rollback only rewinds pc.
 -- bench/climb.py varies: 1 fused add, 2 rotation, 4 in-place bump, 8 offset, 16 CCMP.
--- Globals: 218 saved pair count, 219 extra-temp mode (0 none, 1 x19-28, 2 skip pins),
+-- Globals: 180 (len-8)>>3 length, 216/217 2nd body ptr,
+-- 218 saved pair count, 219 extra-temp mode (0 none, 1 x19-28, 2 skip pins),
 -- 229 next d-home, 230..237 param d-homes.
 partial def loopPolicy() : u64:=31
 partial def loopOn(bit: u64) : bool:=loopPolicy()/bit%2=1
@@ -355,21 +356,33 @@ partial def loopHoistLen(p: u64, d: u64, slot: u64) : u64 :=
     loopHoistLen(cell(p+2), d, slot+1))
   else loopHoistLen(cell(p+2), d, slot)
 
+-- Record the first hoisted length so (len-8)>>3 can reuse it (no reload).
+partial def loopHoistBound(slot: u64) : u64 :=
+  if cell(196)=0 then slot else (let a:=put(180, cell(196)+1); slot)
+
 -- Drop body-ptr CSE that used packed-mul slot 16 or 17.
 partial def loopKillPtr(slot: u64) : u64 :=
-  if cell(189)=slot+1 then put(188, 0) else 0
+  let a:=if cell(189)=slot+1 then put(188, 0) else 0;
+  if cell(217)=slot+1 then put(216, 0) else 0
 
--- CSE of ptr+ir into the reserved extra at cell(184). First ir wins.
+-- CSE of ptr+ir into extras at cell(184) and 184+1 (arity<8). ir in {16,17}.
 -- 0 = not parked; caller uses [ptr, idx] or add x11.
 partial def loopUsePtr(ir: u64, ptr: u64) : u64 :=
   let extra:=cell(184);
   if cell(219)=0||(ir!=16&&ir!=17)||extra=0||extra >= 29 then 0 else
   if cell(188)=ptr+1&&cell(189)=ir+1 then extra else
-  if cell(188)!=0 then 0 else
+  if cell(216)=ptr+1&&cell(217)=ir+1&&cell(219)=1 then extra+1 else
+  if cell(188)=0 then
   let add:=emit(2332033024+ir*65536+ptr*32+extra);
   let a:=put(188, ptr+1);
   let b:=put(189, ir+1);
   extra
+  else if cell(219)=1&&cell(216)=0&&extra+1 < 29 then
+  let add2:=emit(2332033024+ir*65536+ptr*32+extra+1);
+  let c:=put(216, ptr+1);
+  let e2:=put(217, ir+1);
+  extra+1
+  else 0
 
 -- CSE of unsigned [ptr, #imm] into the extra at cell(184)+2 (cells 185..187).
 partial def loopImmLd(op: u64, w: u64, k: u64, ptr: u64, data: u64) : u64 :=
@@ -537,6 +550,9 @@ partial def loopPrologue(d: u64) : u64 :=
   let z5:=put(184, 0);
   let z9:=put(188, 0);
   let za:=put(189, 0);
+  let zb:=put(180, 0);
+  let zd:=put(216, 0);
+  let ze:=put(217, 0);
   let pin:=if cell(d+8)>=8 then 0 else loopPinSlices(cell(d+2), cell(d+8), d);
   loopHomeParams(cell(d+2), 0, 16, cell(d+6), d)
 
@@ -548,7 +564,7 @@ partial def loopPinHigh(d: u64, extra: bool) : u64 :=
     let push:=loopPushPairs(0, 5);
     let pin:=if cell(d+8) < 8 then 0 else loopPinSlices(cell(d+2), 19, d);
     let s:=if cell(219)=2 then 21 else 19;
-    let a:=loopHoistLen(cell(d+2), d, s);
+    let a:=loopHoistBound(loopHoistLen(cell(d+2), d, s));
     let e1:=put(184, if a < 28 then a else 0);
     put(199, if a < 27 then a+1 else 28))
   else if cell(d+8) < 8 then 0 else
@@ -700,6 +716,23 @@ partial def loopStore(e: u64, r: u64) : u64 :=
             else if op=133 then movReg(r, vr) else emit(2453675008+vr*32+r);
   r)
 
+-- (byteLen(s)-8)/8 from a hoisted length (cell 180), no byteLen reload.
+partial def loopBoundHit(e: u64, r: u64) : u64 :=
+  if cell(e)!=13||loopSmall(cell(e+3))!=8 then 32 else
+  let inner:=cell(e+2);
+  if cell(inner)!=11&&cell(inner)!=143 then 32 else
+  let subr:=if cell(inner)=143 then loopBitRhs(inner) else cell(inner+3);
+  if loopSmall(subr)!=8 then 32 else
+  let ln:=cell(inner+2);
+  if cell(ln)!=43&&cell(ln)!=81&&cell(ln)!=84 then 32 else
+  let sr:=loopExpr(cell(ln+2), r);
+  if sr=32 then 32 else
+  let lr:=loopLenHit(sr);
+  if lr=32||cell(180)!=lr+1||loopFull(r) then 32 else
+  let s:=emit(3506438144+8192+lr*32+r);
+  let l:=emit(3544251392+196608+r*33);
+  r
+
 partial def loopExpr(e: u64, r: u64) : u64 :=
   let op:=cell(e);
   if cell(e+6)=3 then 32 else
@@ -734,7 +767,9 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     if cond=32 then 32 else
     let flag:=armSet(r, cond);
     r) else
-  if op>=10&&op<=20 then loopBinary(e, r) else 32
+  if op>=10&&op<=20 then (
+    let hit:=loopBoundHit(e, r);
+    if hit!=32 then hit else loopBinary(e, r)) else 32
 
 -- Stage arguments before writing any parameter. A forwarded parameter
 -- changing position must be copied first, including through a let alias.

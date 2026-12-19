@@ -840,17 +840,8 @@ partial def neonPinOf(p: u64, fallback: u64) : u64 :=
   let pin := cell(p + 4);
   if pin = 0 || pin >= 21 || (pin >= 8 && pin < 19) then fallback else pin
 
--- One f64x2 step: ldr q / fmla.2d / str q / add #16 on both byte offsets.
-partial def neonAxpyQ(dPtr: u64, sPtr: u64, doff: u64, soff: u64, scD: u64) : u64 :=
-  let l0 := emit(1021339648 + doff * 65536 + dPtr * 32);
-  let l1 := emit(1021339648 + soff * 65536 + sPtr * 32 + 1);
-  let f := emit(1337987072 + scD * 65536 + 32);
-  let s0 := emit(1017145344 + doff * 65536 + dPtr * 32);
-  let a0 := emit(2432696320 + 16 * 1024 + doff * 33);
-  emit(2432696320 + 16 * 1024 + soff * 33)
-
+-- Four f64x2 steps via ldp/stp q on CSE'd bases so M4 overlaps loads with FMA.
 -- Cells 240..249: pD pS dst src doff soff idx sc n lim (axpy emit scratch).
--- Four q-steps per trip (8 f64) so M4 can overlap loads with FMA.
 partial def neonEmitF64Axpy() : bool :=
   let pD := cell(240);
   let pS := cell(241);
@@ -882,10 +873,20 @@ partial def neonEmitF64Axpy() : bool :=
     let ps := emit(2432696320 + 48 * 1024 + b * 32 + 12);
     let c1 := emit(3942645791 + 10 * 65536 + 12 * 32);
     emit(0));
-  let q0 := neonAxpyQ(c, d, a, b, scD);
-  let q1 := neonAxpyQ(c, d, a, b, scD);
-  let q2 := neonAxpyQ(c, d, a, b, scD);
-  let q3 := neonAxpyQ(c, d, a, b, scD);
+  let ba := emit(2332033024 + a * 65536 + c * 32 + 14);
+  let bb := emit(2332033024 + b * 65536 + d * 32 + 15);
+  let l0 := emit(2906655168);
+  let l1 := emit(2906656225);
+  let l2 := emit(2906724804);
+  let l3 := emit(2906725861);
+  let f0 := emit(1337987072 + scD * 65536 + 32);
+  let f1 := emit(1337987072 + scD * 65536 + 98);
+  let f2 := emit(1337987072 + scD * 65536 + 164);
+  let f3 := emit(1337987072 + scD * 65536 + 230);
+  let s0 := emit(2902460864);
+  let s1 := emit(2902530500);
+  let a0 := emit(2432761856 + a * 33);
+  let b0 := emit(2432761856 + b * 33);
   let a2 := emit(2432696320 + 8 * 1024 + idx * 33);
   let h := jumpTo(top);
   let i := pc();
