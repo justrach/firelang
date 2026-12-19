@@ -8,7 +8,11 @@ These rules are mandatory for every agent and contributor working on this reposi
 
 ## 2. Pure Fire Programs, Thin Generic OS Shim Only
 - Standalone Fire CLI tools and benchmarked apps must keep `main()`, argument/flag parsing, streaming I/O, directory traversal, error handling, and `parFor` orchestration in **checked Fire** — **not** inside multi-thousand-line C drivers (`examples/tools/core/tools_os.c` pattern).
-- Any C runtime shim in `runtime/` must strictly wrap thin, generic standard POSIX / Darwin / Windows syscalls (`~<= 400` lines), with:
+- **Exact C boundary for compiled binaries:**
+  - `bootstrap/seed.c` is the **stage-1 bootstrap seed only**. It is not a runtime for user programs, `hbench` kernels, or drop-in CLIs.
+  - The **only** allowed minimal OS / allocator / float shims linked into compiled Fire binaries are `runtime/os.c` (and `runtime/os_win.c` on Windows), `runtime/heap.c`, and `runtime/float.c`.
+  - Every other C file (`runtime/sys_*.c`, `runtime/disk.c`, `runtime/http.c`, `examples/tools/core/tools_os.c`, `runtime/tools/linux_sys.c`, …) is out of bounds for `hbench` kernels and for pure drop-in CLIs (`examples/tools/pure/*`).
+- Any C runtime shim in `runtime/` that is allowed under the boundary above must strictly wrap thin, generic standard POSIX / Darwin / Windows syscalls (`~<= 400` lines), with:
   - **Zero** tool-specific business logic,
   - **Zero** undocumented or private OS SPIs (no `__getdirentries64`),
   - **Zero** external C libraries (no `cJSON`) masquerading as Fire.
@@ -24,6 +28,8 @@ These rules are mandatory for every agent and contributor working on this reposi
   - `fgrep`: regular expressions + `-F` fixed-string mode, standard flags (`-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m`, `-A/-B/-C`, `-r`, `-e`, `--`, stdin `-`), and standard exit codes (`0` match, `1` no match, `2` error).
   - `ffd`: `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f|d|l`, `-e`, `.gitignore` filtering, and regex search.
 - **No output-rewriting normalizers** in benchmark or test harnesses (never rewrite `\t` to space or swap `du` for `find + stat + awk`). Sorting unordered parallel file output is the **only** allowed normalization, and only when both compared tools emit unordered output.
+- **Required harness for any CLI comparison:** `bench/dropin/test_*.py` (differential stdout/exit parity against the host reference, matched flags, zero custom flags, zero output rewriting) **and** `bench/dropin/bench_normalized.py` (held-out adversarial/non-uniform corpus, `--threads 1` default, cold-cache process timing). Do not publish CLI numbers from any other harness.
+- `bench/tools_blood.py` and `bench/scale_blood.py` are **hard-blocked** from benchmark reporting. They rewrite `\t`, use asymmetric flags, and time synthetic uniform fixtures. Running them requires an explicit `--allow-retired-synthetic` flag; never cite their output as a Fire result.
 
 ## 5. Matched Concurrency
 - Single-file sequential workloads (`awk`, single-file `grep`) **must** be benchmarked **1-thread vs. 1-thread**, unless both tools explicitly accept and run with matched `-j N` worker counts. Never pit an implicit multi-threaded worker fan-out against a single-threaded reference invocation.
@@ -35,13 +41,16 @@ These rules are mandatory for every agent and contributor working on this reposi
 
 ## 7. Honest Artifact Labeling & Repo Hygiene
 - **Never** present portable Go archives (`tools/portable/`) as native Fire benchmark results.
+- **Zero assembly in the tree for kernels and drop-ins:** no tracked `.s`, `.S`, or `.asm` files; no inline `__asm__` / `asm(` outside the compiler-barrier in `bench/mojo/driver.c` (and nowhere in `hbench` or `examples/tools/pure/`).
+- **Banned from all `hbench` kernels and from pure drop-in CLIs (`examples/tools/pure/*`):** `examples/tools/core/tools_os.c`, `runtime/tools/linux_sys.c`, `.s`/`.S`/`.asm` files, and inline assembly. Matching, formatting, JSON, regex, and parallel dispatch belong in checked Fire.
 - Delete dead `.s` and legacy files once verified unused via `git grep`, and keep documentation synchronized with `examples/tools/build.sh` and `bootstrap/build.sh`.
 
 ## 8. Compiler Verification Gate
 - Every change under `bootstrap/` must satisfy **all** of the following before commit/merge:
   1. Keep `LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c` under **512 KiB** (524,288 bytes).
   2. Pass `sh bootstrap/build.sh --seed` with **byte-identical** stage 2 and stage 3 compiler objects.
-  3. Pass `bench/check_*.py` (differential, ABI, proof, and safety checks).
+  3. Pass `bench/check_*.py` (differential, ABI, proof, safety, and `bench/check_audit_policy.py`).
+- `python3 -B bench/check_audit_policy.py` is the automated audit of this file: zero tracked assembly, `--axioms` + `nm`/`readelf` disclosure on `hbench` and pure CLIs, allowlisted `fire_os_*` / `fire_heap_*` / `fire_f64_*` + `libc`/`libm` only on benchmarked binaries, and the drop-in / proof-cache / Lean gates when those tools exist. Inconclusive Z3 proofs and frame-size errors must be printed; they must not be swallowed.
 
 ## 9. Anti-Weak-Contract / Mutation-Check Rule
 - **Never** get a passing `fire check` by weakening `ensures`, strengthening `requires`, deleting `theorem`s, switching total code to `partial def` or `--system`, or otherwise dropping proof coverage unless explicitly requested. If a proof fails, fix the implementation or reconcile the specification explicitly.
@@ -49,4 +58,16 @@ These rules are mandatory for every agent and contributor working on this reposi
 
 ## 10. Trust / Axiom Transparency Rule
 - Whenever native C shims (`runtime/` or C drivers) or `--system` / `--system-scalar` / `--lib` code are linked, document every foreign symbol in the trust manifest (`--axioms`: `./firec --axioms FILE.fire`).
+- **Every benchmarked binary** (each `hbench` kernel and each pure drop-in CLI) must publish **both**:
+  1. `./firec --axioms FILE.fire` (proof mode, capabilities, and every imported symbol classified `standard: runtime/os.c` / `runtime/heap.c` / `runtime/float.c` vs `NON-STANDARD`), **and**
+  2. Linked-symbol + `DT_NEEDED` disclosure via `nm` and `readelf -d` (or `otool -L` on Darwin): zero `fire_tools_*` symbols; Fire runtime symbols restricted to allowlisted `fire_os_*` / `fire_heap_*` / `fire_f64_*`; shared libraries restricted to `libc` / `libm` (plus the dynamic loader).
 - **Never** present unverified C/FFI code, C-hosted `--lib` drivers, or `--system` binaries as formally proved Fire; explicitly distinguish proof-checked Fire functions from unproved foreign axioms.
+
+## 11. Canonical Microbenchmark Suite (`hbench`)
+- The canonical compiler/runtime benchmark target is upstream [hlangdev/hbench](https://github.com/hlangdev/hbench): **20 kernels** (`01_sieve` … `20_mt_binary_trees`), **1 warmup + 5 timed cold processes**, and **exact `RESULT=` parity** against the host C baseline before any timing is recorded.
+- This checkout currently ports kernels `01`–`05` under `bench/hbench/` with `bench/check_hbench.py` (`RESULT=` parity) and `bench/hbench/run.py` (cold-process wall time). Additional kernels must follow the same protocol: pure Fire, no `tools_os.c`, no inline assembly, allowlisted shims only, matched concurrency, and `RESULT=` equality before numbers.
+- `hbench` numbers are microkernel compiler/runtime hill-climbs. They are **not** drop-in CLI results and do not substitute for `bench/dropin/`.
+
+## 12. Retired Synthetic Harnesses
+- `bench/tools_blood.py` and `bench/scale_blood.py` (and `bench/tools_blood.md`) are retired historical experiments. They are **not** apples-to-apples: tab-rewriting normalizers, asymmetric flags, unmatched thread fan-out, C-driver CLIs, and synthetic uniform fixtures.
+- Both scripts refuse to run unless invoked with `--allow-retired-synthetic`. Do not wire them into CI, `check_*.py`, or published scoreboards.

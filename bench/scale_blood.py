@@ -1,4 +1,8 @@
-"""Time the Fire utilities against pinned Blood releases on the large inputs from scale_tools.py."""
+"""Retired large-input Fire-vs-Blood timing. Not a valid drop-in comparison.
+
+Hard-blocked unless invoked with --allow-retired-synthetic (AGENTS.md rules 4, 12).
+Use bench/dropin/test_*.py and bench/dropin/bench_normalized.py instead.
+"""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -97,7 +101,12 @@ def main():
     parser.add_argument('--rounds', type=int, default=6, help='A positive even number.')
     parser.add_argument('--quick', action='store_true', help='Use reduced inputs.')
     parser.add_argument('--out', type=Path, default=tools_blood.ROOT / 'dist/bench/Fire-vs-Blood-scale.json')
+    parser.add_argument('--allow-retired-synthetic', action='store_true',
+                        help='Required. This harness is retired (tab rewriting, asymmetric flags, synthetic fixtures).')
     args = parser.parse_args()
+    if not args.allow_retired_synthetic:
+        parser.error('retired synthetic harness; pass --allow-retired-synthetic to run anyway '
+                     '(do not cite results; use bench/dropin/ instead)')
     if args.rounds < 2 or args.rounds % 2:
         parser.error('use a positive even number of rounds so each tool goes first equally often')
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):

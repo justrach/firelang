@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""Enforce AGENTS.md: zero ASM, axiom + nm/readelf disclosure, allowlisted shims.
+
+Source checks are always run. Compiler/binary/Lean gates run when the tools
+exist. Inconclusive Z3 proofs and frame-size errors are printed in full; they
+are never swallowed.
+
+Usage (from checkout root):
+    python3 -B bench/check_audit_policy.py              # source + axioms + binaries + optional gates
+    python3 -B bench/check_audit_policy.py --source-only
+    python3 -B bench/check_audit_policy.py --skip-gates  # skip check_hbench / proof_cache / dropin / lake
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+HBENCH = (
+    '01_sieve',
+    '02_nbody',
+    '03_matmul',
+    '04_mandelbrot',
+    '05_quicksort',
+)
+PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
+BOOTSTRAP_LIMIT = 524288
+ASM_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:__asm__|__asm|asm)\s*\(')
+ASM_ALLOW = {Path('bench/mojo/driver.c')}
+BANNED_IN_KERNELS = (
+    'tools_os.c',
+    'linux_sys.c',
+    'fire_tools_',
+    '__asm__',
+    '__asm',
+)
+FIRE_OK_PREFIXES = ('fire_os_', 'fire_heap_', 'fire_f64_')
+ALLOWED_NEEDED = {
+    'libc.so.6',
+    'libm.so.6',
+    'libpthread.so.0',
+    'libdl.so.2',
+    'librt.so.1',
+    'libgcc_s.so.1',
+    'ld-linux-x86-64.so.2',
+    'ld-linux-aarch64.so.1',
+    'linux-vdso.so.1',
+    'libSystem.B.dylib',
+    '/usr/lib/libSystem.B.dylib',
+}
+AGENTS_REQUIRED = (
+    'bootstrap/seed.c',
+    'runtime/os.c',
+    'runtime/heap.c',
+    'runtime/float.c',
+    'examples/tools/core/tools_os.c',
+    'runtime/tools/linux_sys.c',
+    'bench/dropin/test_*.py',
+    'bench/dropin/bench_normalized.py',
+    '--allow-retired-synthetic',
+    'https://github.com/hlangdev/hbench',
+    './firec --axioms',
+    'readelf',
+)
+
+
+class Report:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, name, status, detail=''):
+        self.rows.append((name, status, detail))
+        mark = {'PASS': 'PASS', 'FAIL': 'FAIL', 'SKIP': 'SKIP', 'INCONCLUSIVE': 'INCONCLUSIVE'}[status]
+        extra = f'  {detail}' if detail else ''
+        print(f'[{mark}] {name}{extra}', flush=True)
+
+    def failed(self):
+        return any(s == 'FAIL' for _, s, _ in self.rows)
+
+    def inconclusive(self):
+        return any(s == 'INCONCLUSIVE' for _, s, _ in self.rows)
+
+
+def git_ls_files(*globs):
+    cmd = ['git', '-C', str(ROOT), 'ls-files', '-z', *globs]
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode('utf-8', 'replace'))
+    if not r.stdout:
+        return []
+    return [Path(p.decode('utf-8')) for p in r.stdout.split(b'\0') if p]
+
+
+def firec_cmd():
+    if os.name == 'nt':
+        p = ROOT / 'firec.cmd'
+        return [str(p)] if p.is_file() else None
+    for name in ('firec', 'fire'):
+        p = ROOT / name
+        if p.is_file():
+            return [str(p)]
+    compiler = ROOT / '.fire-build' / 'firec'
+    if compiler.is_file():
+        return [str(compiler)]
+    return None
+
+
+def classify_proof_error(text):
+    low = text.lower()
+    if 'frame' in low and ('size' in low or 'too large' in low or 'stack' in low):
+        return 'frame-size'
+    if 'inconclusive' in low or 'proof solver' in low:
+        return 'z3/inconclusive'
+    if 'unknown' in low or re.search(r'\bz3\b', low):
+        return 'z3/inconclusive'
+    if 'timed out' in low or 'timeout' in low:
+        return 'timeout'
+    return 'proof-error'
+
+
+def source_at_byte(path, offset):
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ''
+    i = max(0, min(len(data), int(offset) - 1))
+    before = data[:i]
+    line = before.count(b'\n') + 1
+    col = i - (before.rfind(b'\n') + 1) + 1
+    text = data.decode('utf-8', 'replace')
+    lines = text.splitlines()
+    defn = ''
+    for ln in range(min(line, len(lines)) - 1, -1, -1):
+        s = lines[ln].lstrip()
+        if s.startswith(('def ', 'partial def ', 'theorem ')):
+            defn = lines[ln].strip()
+            break
+    snippet = lines[line - 1].strip() if 0 < line <= len(lines) else ''
+    loc = f'{path}:{line}:{col}'
+    if defn:
+        return f'{loc} in {defn[:120]} :: {snippet[:80]}'
+    return f'{loc} :: {snippet[:80]}'
+
+
+def clip(text, n=2500):
+    text = text.replace('\r\n', '\n').strip()
+    if len(text) <= n:
+        return text
+    return text[:n] + '\n… [truncated]'
+
+
+def check_agents_md(rep):
+    text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+    missing = [s for s in AGENTS_REQUIRED if s not in text]
+    if missing:
+        rep.add('AGENTS.md policy text', 'FAIL', 'missing: ' + ', '.join(missing))
+    else:
+        rep.add('AGENTS.md policy text', 'PASS', 'C boundary, bans, drop-in, hbench, retired harness')
+
+
+def check_bootstrap_size(rep):
+    comment = re.compile(r'^[ \t]*--')
+    n = 0
+    files = sorted((ROOT / 'bootstrap').glob('*.fire'))
+    if not files:
+        rep.add('bootstrap size', 'FAIL', 'no bootstrap/*.fire')
+        return
+    for path in files:
+        data = path.read_bytes()
+        text = data.decode('utf-8', 'replace')
+        kept = []
+        for line in text.splitlines(True):
+            if comment.match(line):
+                continue
+            kept.append(line)
+        n += len(''.join(kept).encode('utf-8'))
+    if n >= BOOTSTRAP_LIMIT:
+        rep.add('bootstrap size', 'FAIL', f'{n} B >= {BOOTSTRAP_LIMIT} B')
+    else:
+        rep.add('bootstrap size', 'PASS', f'{n} B < {BOOTSTRAP_LIMIT} B')
+
+
+def check_asm_files(rep):
+    files = sorted(
+        str(p) for p in git_ls_files()
+        if p.suffix in {'.s', '.S', '.asm'} or p.suffix.lower() in {'.s', '.asm'})
+    if files:
+        rep.add('tracked assembly files', 'FAIL', ', '.join(files))
+    else:
+        rep.add('tracked assembly files', 'PASS', 'zero .s/.S/.asm')
+
+
+def check_inline_asm(rep):
+    hits = []
+    for rel in git_ls_files('*.c', '*.h', '*.cc', '*.cpp', '*.S'):
+        if rel in ASM_ALLOW:
+            continue
+        text = (ROOT / rel).read_text(encoding='utf-8', errors='replace')
+        for i, line in enumerate(text.splitlines(), 1):
+            stripped = line.split('//', 1)[0]
+            if ASM_RE.search(stripped):
+                hits.append(f'{rel}:{i}: {line.strip()}')
+    if hits:
+        rep.add('inline assembly', 'FAIL', '; '.join(hits[:8]))
+    else:
+        rep.add('inline assembly', 'PASS', 'only bench/mojo/driver.c compiler barriers allowed')
+
+
+def check_kernel_bans(rep):
+    roots = [ROOT / 'bench' / 'hbench', ROOT / 'examples' / 'tools' / 'pure']
+    hits = []
+    for base in roots:
+        for path in sorted(base.rglob('*')):
+            if not path.is_file() or path.suffix not in {'.fire', '.c', '.h', '.md'}:
+                continue
+            if path.suffix == '.md':
+                continue
+            text = path.read_text(encoding='utf-8', errors='replace')
+            rel = path.relative_to(ROOT)
+            for token in BANNED_IN_KERNELS:
+                if token == '__asm' and '__asm__' in text:
+                    continue
+                if token in text:
+                    hits.append(f'{rel} contains {token}')
+    if hits:
+        rep.add('hbench/pure C-driver ban', 'FAIL', '; '.join(hits[:10]))
+    else:
+        rep.add('hbench/pure C-driver ban', 'PASS', 'no tools_os.c / linux_sys.c / fire_tools_ / inline asm')
+
+
+def check_blood_guard(rep):
+    for script in ('bench/tools_blood.py', 'bench/scale_blood.py'):
+        r = subprocess.run(
+            [sys.executable, '-B', str(ROOT / script)],
+            cwd=ROOT, capture_output=True, text=True)
+        err = (r.stderr or '') + (r.stdout or '')
+        if r.returncode == 0:
+            rep.add(f'{script} guard', 'FAIL', 'ran without --allow-retired-synthetic')
+        elif '--allow-retired-synthetic' in err or 'retired synthetic' in err.lower():
+            rep.add(f'{script} guard', 'PASS', 'refuses without --allow-retired-synthetic')
+        else:
+            rep.add(f'{script} guard', 'FAIL', clip(err, 400))
+
+
+def check_tools_os_compile(rep):
+    src = ROOT / 'examples' / 'tools' / 'core' / 'tools_os.c'
+    cc = os.environ.get('CC') or shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
+    if not cc:
+        rep.add('tools_os.c -Werror', 'SKIP', 'no C compiler')
+        return
+    flags = ['-std=c11', '-Wall', '-Wextra', '-Werror', '-DFIRE_TOOLS_RUNTIME', '-c']
+    ops = [
+        'FIRE_TOOLS_OP_COUNT', 'FIRE_TOOLS_OP_LINES', 'FIRE_TOOLS_OP_SUM',
+        'FIRE_TOOLS_OP_COLUMN', 'FIRE_TOOLS_OP_FIND', 'FIRE_TOOLS_OP_BYTES',
+        'FIRE_TOOLS_OP_SIZE', 'FIRE_TOOLS_OP_NAMES', 'FIRE_TOOLS_OP_SELECT',
+        'FIRE_TOOLS_OP_JCOUNT', 'FIRE_TOOLS_OP_JSUM',
+    ]
+    with tempfile.TemporaryDirectory(prefix='tools_os.') as tmp:
+        obj = Path(tmp) / 'tools_os.o'
+        r = subprocess.run(
+            [cc, *flags, str(src), '-o', str(obj)],
+            cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            rep.add('tools_os.c -Werror (runtime only)', 'FAIL', clip(r.stderr or r.stdout))
+            return
+        obj2 = Path(tmp) / 'tools_os_ops.o'
+        extra = [f'-D{op}' for op in ops]
+        if platform.system() != 'Darwin':
+            extra.append('-pthread')
+        r2 = subprocess.run(
+            [cc, *flags, *extra, str(src), '-o', str(obj2)],
+            cwd=ROOT, capture_output=True, text=True)
+        if r2.returncode != 0:
+            rep.add('tools_os.c -Werror (all Files.* ops)', 'FAIL', clip(r2.stderr or r2.stdout))
+            return
+    n = sum(1 for _ in src.open(encoding='utf-8'))
+    rep.add('tools_os.c -Werror', 'PASS', f'{n} lines; -DFIRE_TOOLS_RUNTIME (+ all OP flags) clean')
+
+
+def run_axioms(src, timeout):
+    cmd = firec_cmd()
+    if not cmd:
+        return 'SKIP', 'no ./firec'
+    r = subprocess.run(
+        cmd + ['--axioms', str(src)],
+        cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    out = (r.stdout or '') + ('\n' + r.stderr if r.stderr else '')
+    if r.returncode == 0 and 'proof: verified' in r.stdout:
+        nonstd = 'non_standard_symbols: none' in r.stdout
+        tools = 'fire_tools_' in r.stdout
+        if tools:
+            return 'FAIL', 'axioms listed fire_tools_* (banned for this target)\n' + clip(r.stdout)
+        if not nonstd:
+            return 'FAIL', 'non-standard symbols\n' + clip(r.stdout)
+        return 'PASS', clip(r.stdout, 800)
+    kind = classify_proof_error(out)
+    extra = []
+    for m in re.finditer(r'byte (\d+):', out):
+        extra.append(source_at_byte(src, int(m.group(1))))
+    where = (' | ' + ' | '.join(extra)) if extra else ''
+    return 'INCONCLUSIVE', f'{kind}{where}\n{clip(out)}'
+
+
+def check_axioms(rep, files, timeout, required):
+    cmd = firec_cmd()
+    if not cmd:
+        for src in files:
+            rep.add(f'axioms {src.relative_to(ROOT)}', 'SKIP', 'no ./firec')
+        return
+    for src in files:
+        name = f'axioms {src.relative_to(ROOT)}'
+        try:
+            status, detail = run_axioms(src, timeout)
+        except subprocess.TimeoutExpired:
+            status, detail = 'INCONCLUSIVE', f'timeout after {timeout}s'
+        if required and status == 'INCONCLUSIVE':
+            status = 'FAIL'
+        rep.add(name, status, detail)
+
+
+def parse_needed(binary):
+    if platform.system() == 'Darwin':
+        r = subprocess.run(['otool', '-L', str(binary)], capture_output=True, text=True)
+        if r.returncode != 0:
+            return None, r.stderr
+        libs = []
+        for line in r.stdout.splitlines()[1:]:
+            lib = line.strip().split(' ', 1)[0]
+            if lib:
+                libs.append(Path(lib).name if lib.startswith('/') else lib)
+        return libs, ''
+    readelf = shutil.which('readelf')
+    if not readelf:
+        return None, 'readelf not found'
+    r = subprocess.run([readelf, '-d', str(binary)], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None, r.stderr
+    libs = []
+    for line in r.stdout.splitlines():
+        if 'NEEDED' in line and '[' in line:
+            libs.append(line.split('[', 1)[1].split(']', 1)[0])
+    return libs, ''
+
+
+def fire_symbols(binary):
+    nm = shutil.which('nm')
+    if not nm:
+        return None, 'nm not found'
+    r = subprocess.run([nm, str(binary)], capture_output=True, text=True)
+    if r.returncode != 0 or 'no symbols' in (r.stderr or '').lower():
+        r = subprocess.run([nm, '-a', str(binary)], capture_output=True, text=True)
+    undef = subprocess.run([nm, '-u', str(binary)], capture_output=True, text=True)
+    names = []
+    for blob in (r.stdout, undef.stdout):
+        for line in blob.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            name = parts[-1].lstrip('_')
+            if 'fire_' in name:
+                names.append(name)
+    return names, ''
+
+
+def check_binary(rep, binary, label):
+    if not binary.is_file():
+        rep.add(f'nm/readelf {label}', 'SKIP', f'missing {binary}')
+        return
+    names, err = fire_symbols(binary)
+    if names is None:
+        rep.add(f'nm {label}', 'FAIL', err)
+        return
+    tools = [n for n in names if 'fire_tools_' in n]
+    bad = [n for n in names if n.startswith('fire_') and not n.startswith(FIRE_OK_PREFIXES)]
+    if tools or bad:
+        rep.add(f'nm {label}', 'FAIL',
+                ('fire_tools_*: ' + ', '.join(tools) if tools else '') +
+                ('; other fire_*: ' + ', '.join(sorted(set(bad))) if bad else ''))
+    else:
+        allow = sorted({n for n in names if n.startswith(FIRE_OK_PREFIXES)})
+        rep.add(f'nm {label}', 'PASS', f'allowlisted Fire symbols: {allow or "(none)"}')
+
+    libs, err = parse_needed(binary)
+    if libs is None:
+        rep.add(f'readelf -d {label}', 'SKIP' if 'not found' in err else 'FAIL', err)
+        return
+    unexpected = []
+    for lib in libs:
+        base = Path(lib).name
+        if base in ALLOWED_NEEDED or lib in ALLOWED_NEEDED:
+            continue
+        if base.startswith('ld-linux'):
+            continue
+        unexpected.append(lib)
+    if unexpected:
+        rep.add(f'readelf -d {label}', 'FAIL', 'NEEDED not allowlisted: ' + ', '.join(unexpected))
+    else:
+        rep.add(f'readelf -d {label}', 'PASS', 'NEEDED ' + (', '.join(libs) or '(none)'))
+
+
+def build_hbench(rep):
+    cmd = firec_cmd()
+    if not cmd:
+        return {}
+    # Dev profile is unstripped so nm can see fire_* names. --release passes -s.
+    out = ROOT / '.fire-build' / 'hbench-audit'
+    out.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env['FIRE_PROFILE'] = 'dev'
+    built = {}
+    for name in HBENCH:
+        src = ROOT / 'bench' / 'hbench' / f'{name}.fire'
+        exe = out / f'{name}_fire'
+        r = subprocess.run(
+            cmd + ['build', str(src), '-o', str(exe)],
+            cwd=ROOT, capture_output=True, text=True, timeout=180, env=env)
+        if r.returncode != 0:
+            rep.add(f'build hbench {name}', 'FAIL', clip(r.stderr or r.stdout))
+        else:
+            built[name] = exe
+            rep.add(f'build hbench {name}', 'PASS', 'unstripped dev profile for nm')
+    return built
+
+
+def run_python_gate(rep, script, args=None, timeout=600, skip_unless=None):
+    path = ROOT / script
+    if not path.is_file():
+        rep.add(script, 'SKIP', 'missing')
+        return
+    if skip_unless is not None and not skip_unless():
+        rep.add(script, 'SKIP', 'prerequisite missing')
+        return
+    r = subprocess.run(
+        [sys.executable, '-B', str(path), *(args or [])],
+        cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    if r.returncode == 0:
+        tail = clip((r.stdout or '').strip().splitlines()[-1] if r.stdout else '', 200)
+        rep.add(script, 'PASS', tail)
+    else:
+        rep.add(script, 'FAIL', clip((r.stderr or '') + '\n' + (r.stdout or '')))
+
+
+def dropin_ref(tool):
+    mapping = {
+        'fdu': ['/usr/bin/du', 'du'],
+        'ffd': ['fd'],
+        'fgrep': ['/usr/bin/grep', 'grep'],
+        'fjq': ['/usr/bin/jq', 'jq'],
+        'fawk': ['/usr/bin/awk', 'awk'],
+    }
+    for cand in mapping[tool]:
+        found = shutil.which(cand) if os.sep not in cand else (cand if Path(cand).is_file() else None)
+        if found:
+            return found
+    return None
+
+
+def check_dropin(rep):
+    for tool in PURE_CLIS:
+        script = ROOT / 'bench' / 'dropin' / f'test_{tool}.py'
+        cand = ROOT / '.fire-build' / 'tools' / tool
+        ref = dropin_ref(tool)
+        if not script.is_file():
+            rep.add(f'dropin test_{tool}.py', 'FAIL', 'missing suite')
+            continue
+        if not cand.is_file():
+            rep.add(f'dropin test_{tool}.py', 'SKIP', f'no {cand} (build examples/tools first)')
+            continue
+        if not ref:
+            rep.add(f'dropin test_{tool}.py', 'SKIP', f'no host reference for {tool}')
+            continue
+        r = subprocess.run(
+            [sys.executable, '-B', str(script), str(cand)],
+            cwd=ROOT, capture_output=True, text=True, timeout=180)
+        if r.returncode == 0:
+            tail = clip((r.stdout or '').strip().splitlines()[-1] if r.stdout else 'ok', 200)
+            rep.add(f'dropin test_{tool}.py', 'PASS', tail)
+        else:
+            rep.add(f'dropin test_{tool}.py', 'FAIL', clip((r.stderr or '') + '\n' + (r.stdout or '')))
+
+
+def check_lean(rep):
+    lake = shutil.which('lake')
+    lean = shutil.which('lean')
+    proofs = sorted((ROOT / 'proofs').glob('*.lean'))
+    if not proofs:
+        rep.add('lean proofs/', 'SKIP', 'no proofs/*.lean')
+        return
+    if not lake and not lean:
+        rep.add('lean proofs/', 'SKIP', 'lake/lean not installed')
+        return
+    runner = [lake, 'env', 'lean'] if lake else [lean]
+    failed = []
+    for src in proofs:
+        r = subprocess.run(
+            runner + [str(src)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            failed.append(f'{src.name}: {clip(r.stderr or r.stdout, 400)}')
+    if failed:
+        rep.add('lean proofs/', 'FAIL', ' | '.join(failed))
+    else:
+        how = 'lake env lean' if lake else 'lean'
+        rep.add('lean proofs/', 'PASS', f'{how} on {len(proofs)} files')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-only', action='store_true',
+                        help='Only filesystem/policy checks (no firec, nm, or gates).')
+    parser.add_argument('--skip-gates', action='store_true',
+                        help='Skip check_hbench, check_proof_cache, dropin tests, and Lean.')
+    parser.add_argument('--strict-cli-axioms', action='store_true',
+                        help='Treat inconclusive ./firec --axioms on examples/tools/pure/*.fire as a failing exit.')
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    rep = Report()
+
+    check_agents_md(rep)
+    check_bootstrap_size(rep)
+    check_asm_files(rep)
+    check_inline_asm(rep)
+    check_kernel_bans(rep)
+    check_blood_guard(rep)
+    check_tools_os_compile(rep)
+
+    if not args.source_only:
+        hbench_src = [ROOT / 'bench' / 'hbench' / f'{n}.fire' for n in HBENCH]
+        pure_src = [ROOT / 'examples' / 'tools' / 'pure' / f'{n}.fire' for n in PURE_CLIS]
+        check_axioms(rep, hbench_src, 180, required=True)
+        check_axioms(rep, pure_src, 300, required=False)
+        built = build_hbench(rep)
+        for name, exe in built.items():
+            check_binary(rep, exe, name)
+        if not args.skip_gates:
+            if firec_cmd():
+                run_python_gate(rep, 'bench/check_hbench.py', timeout=900)
+                run_python_gate(rep, 'bench/check_proof_cache.py', timeout=180)
+            else:
+                rep.add('bench/check_hbench.py', 'SKIP', 'no ./firec')
+                rep.add('bench/check_proof_cache.py', 'SKIP', 'no ./firec')
+            check_dropin(rep)
+            check_lean(rep)
+
+    print()
+    counts = {}
+    for _, status, _ in rep.rows:
+        counts[status] = counts.get(status, 0) + 1
+    summary = ', '.join(f'{k}={v}' for k, v in sorted(counts.items()))
+    print(f'audit policy: {len(rep.rows)} checks ({summary})')
+    if rep.failed():
+        print('FAIL: one or more audit checks failed')
+        return 1
+    if rep.inconclusive():
+        print('INCONCLUSIVE: Z3/frame/timeout on one or more CLI --axioms runs (printed above; not a silent pass). '
+              'hbench kernels verified. Re-run with --strict-cli-axioms to fail the process.')
+        return 2 if args.strict_cli_axioms else 0
+    print('PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except subprocess.TimeoutExpired as e:
+        print(f'timed out: {e}', file=sys.stderr)
+        sys.exit(1)

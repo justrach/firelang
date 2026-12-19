@@ -109,6 +109,9 @@ fi
 if [ "$need_tree_atomic" = 1 ]; then
     build_lib tree fire_tree_atomic '(shared: AtomicWords, op: u64, arg: u64) : u64 uses [Atomic]' 'fire_tree_atomic(shared, op, arg)'
 fi
+if [ "$need_tree_du" = 1 ] || [ "$need_tree_fd" = 1 ]; then
+    build_lib tree fire_tree_filter '(name: Bytes, pat: Bytes, flags: u64) : u64' 'fire_tree_filter(name, pat, flags)'
+fi
 if [ "$target" = macos-arm64 ]; then
     if [ "$need_tree_du" = 1 ]; then
         build_lib tree fire_tree_darwin_du '(buf: Bytes, wBuf: Words, recCount: u64, subDirs: MutWords, st: AtomicWords, skipHidden: u64) : u64 uses [Atomic]' 'fire_tree_darwin_du(buf, wBuf, recCount, subDirs, st, skipHidden)'

@@ -13,6 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -B bench/check_audit_policy.py --source-only
       - run: python tools/package_fire.py dist/fire.pyz > dist.sha256
       - run: mv dist.sha256 dist/SHA256SUMS
       - uses: actions/upload-artifact@v4

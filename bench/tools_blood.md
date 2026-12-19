@@ -14,8 +14,10 @@
 On Apple Silicon, start from the same setup as [the Fire utility suite](../examples/tools/README.md#reproduce-the-comparison). Use the local bootstrapped compiler, Python 3.9 or newer, macOS command line tools, ripgrep, fd, jq and the system versions of find, stat and awk.
 
 ```sh
-python3 -B bench/tools_blood.py     # 14 workloads, 30 rounds
-python3 -B bench/scale_blood.py     # 7 larger ones, 6 rounds
+# Hard-blocked without --allow-retired-synthetic (AGENTS.md rules 4, 12).
+# Do not cite these numbers. Use bench/dropin/ instead.
+python3 -B bench/tools_blood.py --allow-retired-synthetic     # 14 workloads, 30 rounds
+python3 -B bench/scale_blood.py --allow-retired-synthetic     # 7 larger ones, 6 rounds
 python3 -B bench/tool_scorecard.py dist/bench/Fire-vs-Blood.json dist/bench/Fire-vs-Blood.html
 ```
 

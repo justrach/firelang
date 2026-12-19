@@ -1,4 +1,8 @@
-"""Three-way timing of the Fire utilities on Apple Silicon. No global installs."""
+"""Retired synthetic Fire-vs-Blood timing. Not a valid drop-in comparison.
+
+Hard-blocked unless invoked with --allow-retired-synthetic (AGENTS.md rules 4, 12).
+Use bench/dropin/test_*.py and bench/dropin/bench_normalized.py instead.
+"""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -280,7 +284,12 @@ def main():
     parser.add_argument('--rounds', type=int, default=30, help='A positive multiple of six.')
     parser.add_argument('--core-only', action='store_true')
     parser.add_argument('--out', type=Path, default=ROOT/'dist/bench/Fire-vs-Blood.json')
+    parser.add_argument('--allow-retired-synthetic', action='store_true',
+                        help='Required. This harness is retired (tab rewriting, asymmetric flags, synthetic fixtures).')
     args = parser.parse_args()
+    if not args.allow_retired_synthetic:
+        parser.error('retired synthetic harness; pass --allow-retired-synthetic to run anyway '
+                     '(do not cite results; use bench/dropin/ instead)')
     if args.rounds < 6 or args.rounds % 6:
         parser.error('use a positive multiple of six for balanced ordering')
     if (platform.system(),platform.machine()) != ('Darwin','arm64'):
