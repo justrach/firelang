@@ -6,6 +6,7 @@
 -- r14: p1 data* (cell 234), body ptr p0+p*k (cell 235), or len>>3 (cell 236).
 -- cell(233) jump-thread labels. cell(268)=HoldC gpr, (269)=base+off*16.
 -- cell(270)=stack off of rematerialized arg 7 (0=pinned in r11).
+-- cell(271)=pc after FormB jcc (load), (272)=FormB iv gpr, (273)=±1 bump dest.
 partial def xlPi(sl:u64):bool:=
   cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
 partial def xlPinB(sl:u64):u64:=
@@ -290,6 +291,7 @@ partial def xlCmp(e:u64,i:u64):u64:=
   if fb!=0 then (
     let ir:=xlAG(xlExpr(fb,i),i);
     if ir=32 then 32 else
+    let hv:=put(272,ir);
     let f:=xlReg(59,ir,13);
     xCondition(19,false)) else
   let bc:=xlBtCmp(e,i);
@@ -1020,6 +1022,8 @@ partial def xlCm(e:u64,p:u64,sk:u64):u64:=
     xlImm(loopWordOp(cell(e)),c,loopSmall(f))) else xlMove(c,d);
   let b:=xlBumpScale(p,e,c);
   let u:=xlBumpC(p,e);
+  let u0:=if d=32&&(loopAddImm(cell(e))||loopSubImm(cell(e)))&&
+    loopSmall(loopStepRhs(e))=1 then put(273,c) else 0;
   xlCm(cell(e+5),cell(p+2),sk)
 partial def xlPN(n:u64,at:u64):u64:=
   let c:=alloc(2);
@@ -1356,7 +1360,8 @@ partial def xlTF(p:u64,v:u64,rec:u64):u64:=
   xlTF(p,v,cell(rec+4))
 partial def xlTP(link:u64,pc:u64):u64:=
   if link=0 then 0 else
-  let a:=xPatch(cell(link),pc);
+  let at:=cell(link);
+  let a:=if at+4=pc then put(250,at-1) else xPatch(at,pc);
   xlTP(cell(link+1),pc)
 -- Create a pc=0 rec so later Bind can patch forward jump-threads.
 partial def xlThRec(p:u64,v:u64):u64:=
@@ -1395,12 +1400,17 @@ partial def xlTJ(rec:u64):u64:=
 partial def xlPQ(a:u64,p:u64):bool:=
   if a=0 then p=0 else if p=0 then false else
   (cell(a)=5&&cell(a+7)=p||cell(a)=1)&&xlPQ(cell(a+5),cell(p+2))
+partial def xlHP(p:u64,rec:u64):bool:=
+  rec!=0&&(cell(rec)=p||xlHP(p,cell(rec+4)))
 partial def xlTH(args:u64,params:u64):u64:=
   if args=0||params=0 then 0 else
   let a:=xlTH(cell(args+5),cell(params+2));
   if a!=0 then a else
-  if cell(args)=1&&cell(args+6)!=3 then
-    xlTF(params,wordValue(cell(args+1)),cell(233)) else 0
+  if cell(args)=1&&cell(args+6)!=3 then (
+    let v:=wordValue(cell(args+1));
+    let r:=xlTF(params,v,cell(233));
+    if r!=0 then r else
+    if cell(params+2)=0&&v<8&&xlHP(params,cell(233)) then xlThRec(params,v) else 0) else 0
 partial def xlThTry(args:u64,params:u64):bool:=
   let a:=xlTH(args,params);
   if a=0 then false else (let j:=xlTJ(a); true)
@@ -1458,7 +1468,9 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
   if b then (
     if fj!=32 then (
       let z:=put(225,s225);
+      let ld:=if fj!=0 then put(271,xPc()) else 0;
       if !xlBody(no,d,i) then false else
+      let cl:=put(271,0);
       if c=0 then true else
       let g:=xHere(c);
       let l:=xlExpr(k,i);
@@ -1665,10 +1677,16 @@ partial def xlBody(e:u64,d:u64,i:u64):bool:=
   let h:=cell(e+2);
   let j:=cell(d+2);
   let live0:=cell(241);
+  let z273:=put(273,32);
   if !xlStage(h,j,i) then (let z:=put(241,live0); false) else
   let hit:=xlTH(h,j);
   let k:=xlCm(h,j,if hit=0 then 0 else cell(hit));
   let z:=put(241,live0);
+  if cell(271)!=0&&cell(272)<16&&hit!=0&&cell(hit+2)!=0&&
+     cell(271)-cell(hit+2)<32&&cell(273)=cell(272) then (
+    let cmF:=xlReg(59,cell(272),13);
+    let jBe:=xPatch(xBranch(134),cell(271));
+    true) else
   if hit!=0 then (let j2:=xlTJ(hit); true) else (let a:=xlPN(237,xBranch(233)); true)
 -- Save rbx, rbp, r11, r13, r14, r12 and (on Windows) rsi, rdi. r12 holds a
 -- hoisted data pointer; r13=len, r14=len>>3. Fixed list (not xlTemp) so
@@ -2103,6 +2121,9 @@ partial def xlEmit(d:u64,e0:u64,i:u64):bool:=
   let b0:=put(238,0);
   let bb:=put(261,0);
   let br:=put(262,32);
+  let fB:=put(271,0);
+  let fI:=put(272,32);
+  let fU:=put(273,32);
   let bi:=put(264,32);
   let sc0:=put(265,32);
   let hc:=put(268,32);
@@ -2197,6 +2218,8 @@ partial def xlRw(a:u64,lk:u64):u64:=
   let h:=put(268,32);
   let o:=put(269,0);
   let r:=put(270,0);
+  let fB:=put(271,0);
+  let fI:=put(272,32);
   put(249,0)
 -- ByteBuf and Bytes/MutBytes loops try the callee-saved path first so r12
 -- can hoist data*. Compact (i=8) is first for register-only word loops.
