@@ -3,9 +3,9 @@
 -- is disjoint. On Windows the two byte pointers live in RSI and RDI.
 partial def xGridMem(i: u64, r: u64, op: u64, escape: bool) : u64 :=
   let a := if xWindows() && i >= 4 then i + 2 else xArgReg(i);
-  let rex := 64 + r / 8 * 4 + a / 8;
-  let b := if rex = 64 then 0 else xByte(rex);
-  let ext := if escape then xByte(15) else 0;
+  let c := 64 + r / 8 * 4 + a / 8;
+  let b := if c = 64 then 0 else xByte(c);
+  let d := if escape then xByte(15) else 0;
   xThree(op, r % 8 * 8 + 4, (if i < 4 then 88 else 24) + a % 8)
 
 partial def xGridXmm(op: u64, dst: u64, srcReg: u64) : u64 :=
@@ -27,23 +27,23 @@ partial def xGridArg(e: u64) : u64 := cell(cell(e + 7) + 3) + 1
 -- the register side of a mixed-width CMP so MOVZX widens it first.
 partial def xGridScalarCmp(a: u64, b: u64, eq: bool, neg: bool, saved: u64, first: bool) : u64 :=
   let c := a = saved || (b != saved && a < 4 && b >= 4);
-  let rhs := if c then a else b;
-  let lhs := xGridInput(if c then b else a, 10, false, false);
-  let cmp := if rhs = saved then xThree(68, 59, 208) else -- cmp r10d, eax
-             if rhs >= 4 then xGridMem(rhs, 10, 58, false) else
-             (let d := xByte(102); xGridMem(rhs, 10, 59, false));
+  let f := if c then a else b;
+  let g := xGridInput(if c then b else a, 10, false, false);
+  let h := if f = saved then xThree(68, 59, 208) else -- cmp r10d, eax
+             if f >= 4 then xGridMem(f, 10, 58, false) else
+             (let d := xByte(102); xGridMem(f, 10, 59, false));
   let cc := if eq then (if neg then 5 else 4) else if c then (if neg then 3 else 2) else (if neg then 6 else 7);
-  let rex := xByte(65);
+  let i := xByte(65);
   let e := xThree(15, 144 + cc, if first then 195 else 194); -- setcc r11b or r10b
   if first then 0 else xThree(69, 32, 211) -- and r11b, r10b
 
 -- PCMPGTW is signed, but the checked inputs are all in 0..1500.
 partial def xGridVectorCmp(a: u64, b: u64, eq: bool, saved: u64, r: u64) : u64 :=
-  let raw := eq && a >= 4 && b >= 4;
-  let lhs := if a = saved && !raw then xGridXmm(111, r, 0) else xGridInput(a, r, true, raw);
-  let rhs := if b = saved && !raw then 0 else (let c := xGridInput(b, 3, true, raw); 3);
-  let cmp := xGridXmm(if raw then 116 else if eq then 117 else 101, r, rhs);
-  if raw then xGridXmm(96, r, r) else 0 -- duplicate each comparison byte
+  let d := eq && a >= 4 && b >= 4;
+  let e := if a = saved && !d then xGridXmm(111, r, 0) else xGridInput(a, r, true, d);
+  let f := if b = saved && !d then 0 else (let c := xGridInput(b, 3, true, d); 3);
+  let g := xGridXmm(if d then 116 else if eq then 117 else 101, r, f);
+  if d then xGridXmm(96, r, r) else 0 -- duplicate each comparison byte
 
 -- Fold conjunctions with one running mask. Mode 0 starts the fold; 1
 -- accumulates successes with AND, 2 accumulates failures with OR. This
@@ -56,10 +56,10 @@ partial def xGridCond(e: u64, vector: bool, saved: u64, mode: u64) : u64 :=
   let d := op = 17 || op = 20;
   let a := xGridArg(cell(e + (if d then 3 else 2)));
   let b := xGridArg(cell(e + (if d then 2 else 3)));
-  let neg := op % 2 = 0;
-  if !vector then (let f := xGridScalarCmp(a, b, op <= 16, neg, saved, mode = 0); 1) else
-  let cmp := xGridVectorCmp(a, b, op <= 16, saved, if mode = 0 then 1 else 2);
-  let g := if neg then 2 else 1;
+  let j := op % 2 = 0;
+  if !vector then (let f := xGridScalarCmp(a, b, op <= 16, j, saved, mode = 0); 1) else
+  let k := xGridVectorCmp(a, b, op <= 16, saved, if mode = 0 then 1 else 2);
+  let g := if j then 2 else 1;
   if mode = 0 then g else
   let h := if g = mode then 0 else xGridXmm(117, 2, 5); -- pcmpeqw zero
   let i := xGridXmm(if mode = 1 then 219 else 235, 1, 2);
@@ -68,7 +68,7 @@ partial def xGridCond(e: u64, vector: bool, saved: u64, mode: u64) : u64 :=
 partial def xGridIncrement(e: u64, vector: bool, saved: u64) : u64 :=
   let a := xGridCond(cell(e + 2), vector, saved, 0);
   if !vector then (
-    let rex := xByte(if saved = 0 then 65 else 69);
+    let f := xByte(if saved = 0 then 65 else 69);
     let b := xThree(15, 182, if saved = 0 then 195 else 211); -- movzx eax/r10d, r11b
     if saved = 0 then 0 else xThree(68, 1, 208)) else
   let c := if a = 2 then xGridXmm(117, 1, 5) else 0;
@@ -77,7 +77,7 @@ partial def xGridIncrement(e: u64, vector: bool, saved: u64) : u64 :=
 
 partial def xGridLiteral(n: u64, r: u64, vector: bool) : u64 :=
   if !vector then (let op := xByte(if r = 0 then 184 else 5); xDword(n)) else
-  let mov := xByte(184);
+  let a := xByte(184);
   let b := xDword(n * 65537);
   let c := xGridXmm(110, r, 0); -- movd from eax
   let d := xGridXmm(112, r, r); -- pshufd
@@ -91,53 +91,53 @@ partial def xGridSum(e: u64, vector: bool, saved: u64) : u64 :=
   if op = 10 then (
     let a := xGridSum(cell(e + 2), vector, saved);
     xGridSum(cell(e + 3), vector, a)) else
-  if op = 8 then (let inc := xGridIncrement(e, vector, saved); 6) else
+  if op = 8 then (let c := xGridIncrement(e, vector, saved); 6) else
   let r := if saved = 0 then 0 else if vector then 1 else 10;
-  let arg := if op = 5 then xGridArg(e) else 6;
+  let c := if op = 5 then xGridArg(e) else 6;
   let b := if op = 1 then xGridLiteral(wordValue(cell(e + 1)), r, vector) else
-              if op = 5 then xGridInput(arg, r, vector, false) else fail(0, "invalid grid term");
-  let add := if saved = 0 then 0 else if vector then xGridXmm(253, 0, 1) else
+              if op = 5 then xGridInput(c, r, vector, false) else fail(0, "invalid grid term");
+  let d := if saved = 0 then 0 else if vector then xGridXmm(253, 0, 1) else
              if op = 1 then 0 else xThree(68, 1, 208); -- literal used add eax, imm32
-  if saved = 0 then arg else 6
+  if saved = 0 then c else 6
 
 partial def xGridLimit(off: u64) : u64 :=
-  let cmp := xThree(59, 92, 36); -- cmp ebx, [rsp + off]
+  let a := xThree(59, 92, 36); -- cmp ebx, [rsp + off]
   xByte(off)
 
 partial def xGridLoop(body: u64, vector: bool, off: u64) : u64 :=
-  let top := xPc();
+  let e := xPc();
   let a := xGridSum(body, vector, 0);
   let b := xByte(if vector then 243 else 102);
   let c := xGridMem(0, 0, if vector then 127 else 137, vector);
   let d := xThree(131, 195, if vector then 8 else 1);
-  let cmp := if vector then xThree(68, 57, 211) else xGridLimit(off); -- cmp ebx, r10d
-  xPatch(xBranch(130), top)
+  let f := if vector then xThree(68, 57, 211) else xGridLimit(off); -- cmp ebx, r10d
+  xPatch(xBranch(130), e)
 
 partial def xGridSweep(body: u64, vector: bool) : u64 :=
   let a := xPc();
   let b := xByte(83); -- push rbx
-  let win := xWindows();
-  let c := if !win then 0 else (
+  let t := xWindows();
+  let c := if !t then 0 else (
     let d := xTwo(86, 87); -- push rsi; push rdi
     let e := xThree(72, 139, 116);
     let f := xTwo(36, 64);
-    let row := xThree(72, 139, 124);
+    let u := xThree(72, 139, 124);
     xTwo(36, 72));
-  let off := if win then 80 else 16; -- return address, saves and ABI stack arguments
+  let u := if t then 80 else 16; -- return address, saves and ABI stack arguments
   let g := xTwo(49, 219); -- xor ebx, ebx
   let h := if !vector then 0 else (
     let i := xThree(68, 139, 84);
-    let j := xTwo(36, off);
+    let j := xTwo(36, u);
     let k := xThree(65, 131, 226);
     let l := xByte(248); -- and r10d, -8
     let m := xBranch(132);
     let n := xGridXmm(239, 5, 5);
-    let o := xGridLoop(body, true, off);
+    let o := xGridLoop(body, true, u);
     xHere(m));
-  let cmp := xGridLimit(off);
+  let v := xGridLimit(u);
   let p := xBranch(131); -- no lanes left, including j = 0
-  let q := xGridLoop(body, false, off);
+  let q := xGridLoop(body, false, u);
   let r := xHere(p);
-  let s := if win then xTwo(95, 94) else 0;
-  let ret := xTwo(91, 195); -- pop rbx; ret
+  let s := if t then xTwo(95, 94) else 0;
+  let w := xTwo(91, 195); -- pop rbx; ret
   a

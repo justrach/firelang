@@ -29,12 +29,12 @@ partial def ownFind(ref: u64, env: u64) : u64 :=
   if cell(env) = ref then env else ownFind(ref, cell(env + 2))
 
 partial def ownAccess(e: u64, env: u64, take: bool) : u64 :=
-  let ref := cell(e + 7);
+  let f := cell(e + 7);
   let at := pos(cell(e + 1));
-  if ref = 0 then fail(at, "cannot transfer a proof result") else
-  let a := ownFind(ref, env);
+  if f = 0 then fail(at, "cannot transfer a proof result") else
+  let a := ownFind(f, env);
   let b := cell(e + 6) = 12;
-  if !ownLive(ref) then fail(at, if b then "use of moved ByteBuf; ownership already transferred or dropped"
+  if !ownLive(f) then fail(at, if b then "use of moved ByteBuf; ownership already transferred or dropped"
     else "use of moved Buffer; ownership already transferred or dropped") else
   if cell(a + 3) != 0 then fail(at, "cannot borrow or move while mutably borrowed") else
   if !take then (
@@ -44,17 +44,17 @@ partial def ownAccess(e: u64, env: u64, take: bool) : u64 :=
   if cell(a + 1) != 0 then fail(at, if b then "cannot move or write a ByteBuf while shared reads are live"
     else "cannot move or write a Buffer while shared reads are live") else
   let c := proofNote(e, "Ownership transferred with no outstanding loans");
-  ownState(ref, false)
+  ownState(f, false)
 
 partial def ownMutBorrow(a: u64, env: u64) : u64 :=
-  let ref := cell(a + 7);
+  let c := cell(a + 7);
   let at := pos(cell(a + 1));
   if cell(a) != 5 then fail(at, "mutable borrow requires a named variable") else
-  if cell(a + 6) = 14 && cell(ref) != 7 then fail(at, "cannot mutably borrow a borrowed Stat parameter; use MutStat") else
-  let b := ownFind(ref, env);
-  if !ownLive(ref) then fail(at, "use of moved ByteBuf; ownership already transferred or dropped") else
+  if cell(a + 6) = 14 && cell(c) != 7 then fail(at, "cannot mutably borrow a borrowed Stat parameter; use MutStat") else
+  let b := ownFind(c, env);
+  if !ownLive(c) then fail(at, "use of moved ByteBuf; ownership already transferred or dropped") else
   if cell(b + 1) != 0 || cell(b + 3) != 0 then fail(at, "cannot mutably borrow while already borrowed") else
-  let mut := put(b + 3, 1);
+  let d := put(b + 3, 1);
   b
 
 partial def ownLoanCons(link: u64, isMut: bool, rest: u64) : u64 :=
@@ -75,7 +75,7 @@ partial def ownRelease(link: u64) : u64 :=
 partial def ownReleaseList(node: u64) : u64 :=
   if node = 0 then 0 else
   let b := cell(node);
-  let rel := if cell(node + 1) != 0 then put(b + 3, 0) else ownRelease(b);
+  let a := if cell(node + 1) != 0 then put(b + 3, 0) else ownRelease(b);
   ownReleaseList(cell(node + 2))
 
 -- A View or borrow is either a named loan or a fresh borrow from a named owner.
@@ -145,7 +145,7 @@ partial def ownMerge(env: u64, state: u64, at: u64, restore: bool) : u64 :=
   if env = 0 then 0 else
   let a := if ownLive(cell(env)) then 1 else 0;
   let b := if restore then (
-    let yes := put(state + 1, a);
+    let c := put(state + 1, a);
     ownState(cell(env), cell(state) = 1)) else
     if a != cell(state + 1) then fail(at, "both branches must transfer the same Buffer owners") else 0;
   ownMerge(cell(env + 2), cell(state + 2), at, restore)
@@ -185,17 +185,17 @@ partial def ownExpr(e: u64, env: u64) : u64 :=
   -- parFor moves the unique h to the workers and returns it after join.
   if op = 63 then (let h := ownExpr(a, env); ownExpr(cell(a + 5), env)) else
   if op = 40 then (
-    let source := cell(a + 5);
-    if cell(a) = 5 && cell(a + 7) = cell(source + 7) then fail(at, "parMap cannot read and write the same Buffer") else
-    let dst := ownExpr(a, env);
-    ownReleaseList(ownBorrowList(source, env, false))) else
+    let m := cell(a + 5);
+    if cell(a) = 5 && cell(a + 7) = cell(m + 7) then fail(at, "parMap cannot read and write the same Buffer") else
+    let n := ownExpr(a, env);
+    ownReleaseList(ownBorrowList(m, env, false))) else
   if op = 6 || op >= 30 then (
     let i := if op = 6 then ownCheckNoMutDup(a, a) else 0;
     ownArgs(a, env)) else
   let j := ownExpr(a, env);
   if op != 8 && op < 21 then ownExpr(b, env) else
   let k := ownSnapshot(env);
-  let yes := ownExpr(b, env);
+  let m := ownExpr(b, env);
   let l := ownMerge(env, k, at, true);
   let no := if op = 8 then ownExpr(cell(e + 4), env) else 0;
   ownMerge(env, k, at, false)
@@ -208,7 +208,7 @@ partial def ownDecl(d: u64) : u64 :=
   let at := pos(cell(d + 1));
   if ty >= 5 && ty != 12 then fail(at, "a borrowed slice or View cannot escape its scope") else
   if ty = 4 && a != 1 then fail(at, "only a total definition can return a Buffer") else
-  let clr := put(109, 0);
+  let c := put(109, 0);
   let b := put(105, if a = 2 then 1 else 0);
-  let env := ownParams(cell(d + 2), 0);
-  if cell(106) = 0 && cell(108) = 0 && cell(109) = 0 && cell(113) = 0 && cell(118) = 0 then 0 else ownExpr(cell(d + 6), env)
+  let e := ownParams(cell(d + 2), 0);
+  if cell(106) = 0 && cell(108) = 0 && cell(109) = 0 && cell(113) = 0 && cell(118) = 0 then 0 else ownExpr(cell(d + 6), e)

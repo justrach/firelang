@@ -25,9 +25,9 @@ partial def parCallback(body: u64) : bool :=
   let b := emit(1019282432); -- ldr q0, [x0], #16
   if !parVector(body, 1) then (let c := put(250, b); false) else
   let d := emit(1015088161); -- str q1, [x1], #16
-  let dec := emit(4043313218); -- subs x2, x2, #4
+  let a := emit(4043313218); -- subs x2, x2, #4
   let e := emit(1409286145 + (b - pc()) % 524288 * 32);
-  let ret := emit(3596551104);
+  let f := emit(3596551104);
   true
 
 -- Emit only fixed syntax and normalized integer constants. Never splice a
@@ -60,12 +60,12 @@ partial def parShader(body: u64) : u64 :=
   let e := smText("device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &n [[buffer(2)]], uint i [[thread_position_in_grid]]) {");
   let f := smText("if (i >= n) return; uint x = src[i]; dst[i] = ");
   let g := parMetal(body);
-  let end := smText("; }");
+  let h := smText("; }");
   literal(6, cell(150), cell(151))
 
 partial def parData(item: u64) : u64 :=
   if item = 0 then 0 else
-  let val := emit(wordValue(cell(item + 1)));
+  let a := emit(wordValue(cell(item + 1)));
   parData(cell(item + 5))
 
 -- A relative address also works in a relocated PIE. Large source files can
@@ -95,13 +95,13 @@ partial def parWordEval(d: u64) : u64 :=
   let i := parWordsData(cell(d + 6));
   let j := jumpHere(h);
   let k := imm(1, cell(d + 15));
-  let sum := imm(2, cell(d + 11));
+  let o := imm(2, cell(d + 11));
   let l := imm(3, cell(d + 4));
   let s := parAddress(4, b);
   let v := if a then 0 else parAddress(5, c);
   let m := if a then 0 else if targetMac() then gridShader(fn) else imm(6, 0);
   let n := cString(if a then 5 else 7, tokenString(cell(fn + 1)));
-  let run := external(if a then "fire_distances_cell" else "fire_distances");
+  let p := external(if a then "fire_distances_cell" else "fire_distances");
   leaveFrame()
 
 partial def parEval(d: u64) : u64 :=
@@ -113,7 +113,7 @@ partial def parEval(d: u64) : u64 :=
   let e := put(d + 10, pc());
   let f := enterFrame(16);
   let g := parAddress(4, cell(fn + 10));
-  let vec := if c then parAddress(5, b) else imm(5, 0);
+  let r := if c then parAddress(5, b) else imm(5, 0);
   let h := if c then parShader(a) else imm(6, 0);
   let i := imm(7, if c then e - b - 5 else 0);
   let j := cell(d + 1);
@@ -125,6 +125,6 @@ partial def parEval(d: u64) : u64 :=
     let p := parData(cell(d + 6));
     jumpHere(o));
   let q := imm(2, cell(d + 15));
-  let sum := imm(3, cell(d + 11));
-  let run := external("fire_parallel");
+  let s := imm(3, cell(d + 11));
+  let t := external("fire_parallel");
   leaveFrame()

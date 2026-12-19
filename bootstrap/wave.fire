@@ -3,7 +3,7 @@
 -- Only the successful induction may strengthen the optimizer's domain.
 partial def waveNear(p: u64, body: u64) : bool :=
   let a := cell(151);
-  let rel := smText("(define-fun near ((a (_ BitVec 64)) (b (_ BitVec 64))) Bool (and (bvule a (bvadd b (_ bv1 64))) (bvule b (bvadd a (_ bv1 64))))) ");
+  let k := smText("(define-fun near ((a (_ BitVec 64)) (b (_ BitVec 64))) Bool (and (bvule a (bvadd b (_ bv1 64))) (bvule b (bvadd a (_ bv1 64))))) ");
   let b := smName("(define-fun diag () (_ BitVec 64) v", p);
   let c := smName(") (define-fun above () (_ BitVec 64) v", cell(p + 2));
   let d := smName(") (define-fun left () (_ BitVec 64) v", cell(cell(p + 2) + 2));
@@ -26,7 +26,7 @@ partial def waveExplain(d: u64, near: bool) : u64 :=
   let l := if c / 4 % 2 = 1 then say(" left") else 0;
   let x := if c / 8 % 2 = 1 then say(" column-byte") else 0;
   let y := if c / 16 % 2 = 1 then say(" row-byte") else 0;
-  let end := explainLine(if c = 0 then " none" else "");
+  let g := explainLine(if c = 0 then " none" else "");
   let f := explainLine("  proved: prior cells only, safe arithmetic, cell <= row + column <= 1500");
   explainLine(if near then "  proved by induction: adjacent values differ by at most one" else "  unit difference not established; no such assumption used")
 

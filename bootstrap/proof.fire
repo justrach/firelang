@@ -9,7 +9,7 @@
 partial def smReserve(n: u64) : u64 :=
   let i := cell(151);
   if n > 8388608 - i then fail(cell(153), "proof query too large") else
-  let end := put(151, i + n);
+  let a := put(151, i + n);
   cell(150) + i
 
 partial def smText(s: u64) : u64 :=
@@ -41,7 +41,7 @@ partial def smDigits(i: u64, end: u64, started: u64) : u64 :=
   let c := src(i);
   if c = 95 || (started = 0 && c = 48) then smDigits(i + 1, end, started) else
   if !digit(c) then fail(i, "invalid natural number") else
-  let out := smChar(c);
+  let a := smChar(c);
   smDigits(i + 1, end, 1)
 
 partial def smLiteral(e: u64) : u64 :=
@@ -137,8 +137,8 @@ partial def smScope() : u64 :=
 partial def smSolve(command: u64) : u64 :=
   let a := cell(151);
   let b := smText(command);
-  let pop := smText(" (pop 1)");
-  let nul := setByte(cell(150), cell(151), 0);
+  let f := smText(" (pop 1)");
+  let g := setByte(cell(150), cell(151), 0);
   let c := solve(cell(150) + cell(161));
   -- Unknown or malformed replies may have interrupted pop. Replay from e.
   let d := put(161, if c = 0 then 0 else cell(160));
@@ -176,15 +176,15 @@ partial def smGoal(e: u64, msg: u64) : u64 :=
 
 partial def smCompare(op: u64, a: u64, b: u64) : u64 :=
   let c := smText(op);
-  let lhs := smTerm(a);
-  let rhs := smArg(b);
+  let d := smTerm(a);
+  let e := smArg(b);
   smText(")")
 
 partial def smMultiply(a: u64, b: u64) : u64 :=
   let c := smText("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) ");
-  let lhs := smTerm(a);
-  let mid := smText(") ((_ zero_extend 64) ");
-  let rhs := smTerm(b);
+  let d := smTerm(a);
+  let e := smText(") ((_ zero_extend 64) ");
+  let f := smTerm(b);
   smText("))) (_ bv0 64))")
 
 -- Both operands have already been checked. For u64, n % k < k and
@@ -192,11 +192,11 @@ partial def smMultiply(a: u64, b: u64) : u64 :=
 partial def smUpper(e: u64) : u64 :=
   let op := cell(e);
   if op = 1 then wordValue(cell(e + 1)) else
-  let max := 18446744073709551615;
+  let a := 18446744073709551615;
   let b := cell(e + 3);
-  if (op != 13 && op != 14) || cell(b) != 1 then max else
+  if (op != 13 && op != 14) || cell(b) != 1 then a else
   let k := wordValue(cell(b + 1));
-  if k = 0 then max else if op = 14 then k - 1 else max / k
+  if k = 0 then a else if op = 14 then k - 1 else a / k
 
 partial def smArithmetic(e: u64, op: u64, a: u64, b: u64) : u64 :=
   let ty := cell(e + 6);
@@ -211,9 +211,9 @@ partial def smArithmetic(e: u64, op: u64, a: u64, b: u64) : u64 :=
     if op != 14 || ty != 1 then 0 else
     -- MAX itself refutes both optional rewrites for a free word and k <= MAX/2.
     if k != 0 && k <= 9223372036854775807 && cell(a) = 5 && cell(151) = cell(162) then 0 else
-    let opt := smStart();
+    let s := smStart();
     let i := smCompare("(bvule ", a, b);
-    if smProve(opt, e, 0) = 1 then put(e + 8, 1) else
+    if smProve(s, e, 0) = 1 then put(e + 8, 1) else
     -- floor(a / 2) < b iff a < 2*b, without overflowing a 64-bit i.
     -- Only one subtraction can be needed. Unknown still uses division.
     let j := smStart();
@@ -240,7 +240,7 @@ partial def smCheckArgs(a: u64) : u64 :=
 partial def smCallPre(e: u64, clause: u64) : u64 :=
   if clause = 0 then 0 else
   let a := smStart();
-  let pre := smApply(clause, cell(e + 2));
+  let d := smApply(clause, cell(e + 2));
   let b := smProve(a, e, "cannot prove call requirement");
   let c := if cell(clause + 5) = 0 then proofNote(e, "Call requirements proved") else 0;
   smCallPre(e, cell(clause + 5))
@@ -281,12 +281,12 @@ partial def smGuardedBranches(cond: u64, yes: u64, no: u64, invYes: u64) : u64 :
   let b := put(117, 0);
   let y := smGuard(cond, yes, invYes);
   let c := cell(117);
-  let rw0 := smMutRewind(c);
+  let f := smMutRewind(c);
   let d := put(117, 0);
   let n := if no != 0 then smGuard(cond, no, 1) else 0;
   let e := cell(117);
-  let rw1 := smMutRewind(e);
-  let rst := put(117, a);
+  let g := smMutRewind(e);
+  let h := put(117, a);
   if c = 0 && e = 0 then 0 else smMutJoin(c, e)
 
 partial def smCheck(e: u64) : u64 :=
@@ -306,18 +306,18 @@ partial def smCheck(e: u64) : u64 :=
   if op = 33 then smArrCheckGet(e) else
   if op = 7 && arrLocal(a) then smArrCheckLet(a, b) else
   if op < 7 || op > 23 then fail(pos(cell(e + 1)), "unsupported proof expression") else
-  let lhs := smCheck(a);
+  let k := smCheck(a);
   if op = 7 then (
     let c := smSetVarId(e, e);
     let d := cell(151);
     let f := smBind(e, a);
     let g := smCheck(b);
-    let flt := put(117, smMutFilter(cell(117), e));
+    let l := put(117, smMutFilter(cell(117), e));
     put(151, d)) else
   if op = 8 then smGuardedBranches(a, b, cell(e + 4), 0) else
   if op = 9 then 0 else
   if op >= 21 then smGuardedBranches(a, b, 0, if op = 22 then 1 else 0) else
-  let rhs := smCheck(b);
+  let l := smCheck(b);
   if op = 16 && cell(e + 8) != 0 then (
     let h := smStart();
     let i := smTerm(e);
@@ -386,29 +386,29 @@ partial def smEnsures(c: u64) : u64 :=
 partial def smDecl(d: u64) : u64 :=
   let a := cell(d);
   let at := put(153, pos(cell(d + 1)));
-  let req := cell(d + 4);
+  let x := cell(d + 4);
   let b := cell(d + 5);
   let c := cell(d + 6);
   if cell(d + 13) = 6 then (
     let e := put(159, 1);
     let f := smScope();
     let g := matrixProof(d);
-    let end := put(151, f);
+    let y := put(151, f);
     put(159, 0)) else
   if a = 4 && cell(d + 13) = 9 then 0 else
   if a = 4 && cell(d + 13) != 0 then (
     let f := smScope();
     let g := parProve(d);
     put(151, f)) else
-  if a < 1 || a > 4 || (a != 1 && b != 0) || (a = 4 && req != 0) then
+  if a < 1 || a > 4 || (a != 1 && b != 0) || (a = 4 && x != 0) then
     fail(at, "unsupported proof declaration") else
   let h := put(152, 0);
-  let i := smPreDefs(d, req);
+  let i := smPreDefs(d, x);
   let j := if a = 2 then smFunction(d, d, 0) else 0;
   let k := smScope();
   let l := smConstants(cell(d + 2));
   let m := put(162, cell(151));
-  let n := smRequires(req);
+  let n := smRequires(x);
   -- Recursive calls have no defining equation, even within their own c.
   let o := if a = 2 then put(d + 11, 1) else 0;
   let p := if a = 2 || a = 4 then put(152, 1) else 0;
@@ -439,9 +439,9 @@ partial def smReuse(d: u64) : u64 :=
 
 partial def smDecls(d: u64) : u64 :=
   if d = 0 then 0 else
-  let hit := cell(8) != 0 && (cell(d) = 1 || cell(d) = 3) && cell(d + 13) = 0 &&
+  let f := cell(8) != 0 && (cell(d) = 1 || cell(d) = 3) && cell(d + 13) = 0 &&
     proofReuse(d);
-  let a := if hit then smReuse(d) else smDecl(d);
+  let a := if f then smReuse(d) else smDecl(d);
   let b := if cell(d + 13) = 5 then (
     let c := smScope();
     let e := gridProof(d);
@@ -455,8 +455,8 @@ partial def proveAll(first: u64) : u64 :=
   let d := sys_Z3_get_version(c, c + 4, c + 8, c + 12);
   let e := put(155, if rtHalf(c) = 4 && rtHalf(c + 4) >= 13 then 1 else 0);
   let f := smText("(reset) (set-logic ALL) (set-option :timeout 3000) ");
-  let sub := smText("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");
-  let rem := smText("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ");
+  let r := smText("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");
+  let s := smText("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ");
   let g := smText("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ");
   let h := if cell(106) = 0 then 0 else smHeapPrelude();
   let i := if cell(108) = 0 && cell(115) = 0 then 0 else smSlicePrelude();

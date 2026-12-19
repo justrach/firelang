@@ -2,23 +2,23 @@
 -- 3 on a list eval, 4 on word pairs. D[14] is the map name, then its resolved declaration;
 -- D[15] is the input length. Evals use D[11] for the optional sum reduction.
 partial def parSuffix(d: u64, kind: u64, n: u64) : u64 :=
-  let dot := pNeed(".", "expected .map(name)");
+  let q := pNeed(".", "expected .map(name)");
   let a := isTok(cell(50), "orderedPairs");
   let b := kind = 4 || (kind = 3 && n = 0 && (a || isTok(cell(50), "pairs")));
   let c := if !b then 0 else (
     let e := if a then (let f := pTake(); put(d + 4, 1)) else pNeed("pairs", "expected .pairs or .orderedPairs");
     pNeed(".", "expected .map(name)"));
-  let map := pNeed("map", "expected .map(name)");
+  let r := pNeed("map", "expected .map(name)");
   let g := pNeed("(", "expected .map(name)");
   let h := put(d + 14, pGlobal());
   let i := if b && isTok(h, "levenshtein") then put(57, 1) else 0;
   let j := pNeed(")", "expected ')' after map function");
-  let sum := if !pEat(".") then 0 else (
+  let s := if !pEat(".") then 0 else (
     let k := pNeed("sum", "expected .sum()");
     let l := pNeed("(", "expected .sum()");
-    let end := pNeed(")", "expected .sum()");
+    let t := pNeed(")", "expected .sum()");
     put(d + 11, 1));
-  if n > 4096 && sum = 0 then fail(pos(h), "use .sum() for more than 4096 outputs") else
+  if n > 4096 && s = 0 then fail(pos(h), "use .sum() for more than 4096 outputs") else
   let m := put(d + 13, if b then 4 else kind);
   let o := put(d + 15, n);
   let p := put(d + 9, cell(51));
@@ -74,7 +74,7 @@ partial def parChoices(item: u64, param: u64) : u64 :=
   if item = 0 then smText(") ") else
   let eq := smName(" (= v", param);
   let a := smArg(item);
-  let end := smChar(41);
+  let b := smChar(41);
   parChoices(cell(item + 5), param)
 
 partial def parDomain(d: u64, p: u64) : u64 :=
@@ -111,9 +111,9 @@ partial def parSafe(e: u64) : bool :=
   if op = 1 || op = 5 then true else
   if op >= 10 && op <= 12 then parSafe(a) && parSafe(b) else
   if op != 8 || cell(a) < 15 || cell(a) > 20 then false else
-  let lhs := cell(a + 2);
-  let rhs := cell(a + 3);
-  cell(lhs + 6) = 1 && parSafe(lhs) && parSafe(rhs) && parFits(lhs) && parFits(rhs) &&
+  let c := cell(a + 2);
+  let d := cell(a + 3);
+  cell(c + 6) = 1 && parSafe(c) && parSafe(d) && parFits(c) && parFits(d) &&
     parSafe(b) && parSafe(cell(e + 4))
 
 partial def parProve(d: u64) : u64 :=

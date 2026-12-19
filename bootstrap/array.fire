@@ -18,10 +18,10 @@ partial def arrLiteral() : u64 :=
 partial def arrLocal(e: u64) : bool := cell(e) = 30 || cell(e) = 31
 
 partial def arrSource(e: u64, env: u64) : u64 :=
-  let arg := cell(e + 2);
-  if cell(arg) != 5 then 0 else
-  let ref := tyLocal(cell(arg + 1), env);
-  if cell(ref) = 7 && arrLocal(cell(ref + 2)) then cell(ref + 2) else 0
+  let a := cell(e + 2);
+  if cell(a) != 5 then 0 else
+  let b := tyLocal(cell(a + 1), env);
+  if cell(b) = 7 && arrLocal(cell(b + 2)) then cell(b + 2) else 0
 
 -- Preserve ordinary scalar functions with these names, and all system calls.
 partial def arrOp(e: u64, env: u64) : u64 :=
@@ -61,7 +61,7 @@ partial def smArrWord(n: u64) : u64 :=
 partial def smArrLength(view: u64) : u64 :=
   if cell(view) = 30 then smArrWord(cell(view + 8)) else
   let a := smName("(bvsub v", cell(view + 3) + 1);
-  let low := smName(" v", cell(view + 2) + 1);
+  let b := smName(" v", cell(view + 2) + 1);
   smText(")")
 
 partial def smArrBindings(item: u64, local: bool) : u64 :=
@@ -82,7 +82,7 @@ partial def smArrLet(init: u64, body: u64) : u64 :=
 
 partial def smArrBounds(view: u64) : u64 :=
   let a := smStart();
-  let low := smName("(and (bvule v", cell(view + 2) + 1);
+  let h := smName("(and (bvule v", cell(view + 2) + 1);
   let b := smName(" v", cell(view + 3) + 1);
   let c := smName(") (bvule v", cell(view + 3) + 1);
   let d := smChar(32);
@@ -118,7 +118,7 @@ partial def arrOwner(view: u64) : u64 :=
 -- the relative index is within the owner, and no addition can wrap.
 partial def smArrIndex(view: u64, index: u64) : u64 :=
   if cell(view) = 30 then smTerm(index) else
-  let low := smName("(bvadd v", cell(view + 2) + 1);
+  let c := smName("(bvadd v", cell(view + 2) + 1);
   let a := smChar(32);
   let b := smArrIndex(cell(view + 7), index);
   smText(")")
@@ -128,9 +128,9 @@ partial def smArrSelect(e: u64, item: u64, i: u64) : u64 :=
   if cell(item + 5) = 0 then smName("v", item + 1) else
   let a := smName("(ite (= i", e);
   let b := smChar(32);
-  let key := smArrWord(i);
+  let f := smArrWord(i);
   let c := smName(") v", item + 1);
-  let sep := smChar(32);
+  let g := smChar(32);
   let d := smArrSelect(e, cell(item + 5), i + 1);
   smText(")")
 
@@ -152,7 +152,7 @@ partial def arrPlanItems(item: u64, slot: u64) : u64 :=
 
 partial def arrPlan(e: u64) : u64 :=
   let a := put(e + 9, cell(200));
-  let top := put(200, a + 8 * cell(e + 8));
+  let c := put(200, a + 8 * cell(e + 8));
   let b := arrPlanItems(cell(e + 2), a);
   a
 

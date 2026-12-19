@@ -66,7 +66,7 @@ partial def xObjCoffHeader(h: u64, text: u64, rel: u64, sym: u64, overflow: bool
   let c := obj32(h + 8, sym);
   let d := obj32(h + 12, 1 + cell(254));
   let e := objCopy(h + 20, ".text");
-  let size := obj32(h + 36, text);
+  let a := obj32(h + 36, text);
   let f := obj32(h + 40, 64);
   let g := obj32(h + 44, if cell(257) = 0 then 0 else rel);
   let i := obj32(h + 52, if overflow then 65535 else cell(257));
@@ -92,8 +92,8 @@ partial def xObjImports(node: u64, sym: u64, names: u64, index: u64, off: u64) :
   if node = 0 then off else
   let a := put(node + 2, index);
   let b := if targetWindows() then 18 else 24;
-  let end := xObjSymbol(sym + b * index, names, off, cell(node + 1), false);
-  xObjImports(cell(node), sym, names, index + 1, end)
+  let c := xObjSymbol(sym + b * index, names, off, cell(node + 1), false);
+  xObjImports(cell(node), sym, names, index + 1, c)
 
 -- Fill backwards to restore emission order. x64 REL32/PLT32 use type 4;
 -- only PLT32 needs A = -4. ARM64 BRANCH26/CALL26 use the BL address.
@@ -110,7 +110,7 @@ partial def xObjRelocs(node: u64, end: u64, entryIndex: u64) : u64 :=
   let e := if targetWindows() then obj32(p + 4, b) else (
     let f := obj32(p + 12, b);
     if !targetX64() then 0 else
-    let low := obj32(p + 16, 4294967292);
+    let g := obj32(p + 16, 4294967292);
     obj32(p + 20, 4294967295));
   xObjRelocs(cell(node), p, entryIndex)
 
@@ -118,26 +118,26 @@ partial def xWriteObject() : u64 :=
   let a := objOffset(pc());
   if cell(252) = 0 || cell(252) > pc() then fail(0, "invalid main entry") else
   if a > 4294967295 then fail(0, "object text too large") else
-  let win := targetWindows();
-  let b := if win then 64 else 576;
-  let rel := b + objAlign(a);
-  let c := win && cell(257) >= 65535;
-  let sym := rel + (if c then 10 else 0) + cell(257) * (if win then 10 else 24);
-  let d := if win then 0 else 1; -- ELF symbol zero is reserved
-  let e := if win then 18 else 24;
-  let str := sym + e * (d + 1 + cell(254));
+  let o := targetWindows();
+  let b := if o then 64 else 576;
+  let p := b + objAlign(a);
+  let c := o && cell(257) >= 65535;
+  let q := p + (if c then 10 else 0) + cell(257) * (if o then 10 else 24);
+  let d := if o then 0 else 1; -- ELF symbol zero is reserved
+  let e := if o then 18 else 24;
+  let r := q + e * (d + 1 + cell(254));
   let f := xObjExport();
-  let g := if win then 4 else 1;
+  let g := if o then 4 else 1;
   -- objIntern budgets one Darwin prefix per import. COFF may also inline names.
   let i := g + length(f) + 1 + cell(255) - cell(254);
-  if str + i > 4294967295 then fail(0, "object file too large") else
-  let h := newBytes(str + i);
+  if r + i > 4294967295 then fail(0, "object file too large") else
+  let h := newBytes(r + i);
   let j := sys_memcpy(h + b, cell(251), a);
-  let k := xObjSymbol(h + sym + e * d, h + str, g, f, true);
-  let l := xObjImports(cell(253), h + sym, h + str, d + 1, k);
-  let m := xObjRelocs(cell(256), h + sym, d);
-  let n := if win then (
-    let size := obj32(h + str, l);
-    xObjCoffHeader(h, a, rel, sym, c)) else
-    xObjElfHeader(h, a, rel, sym, str, l);
-  objWrite(h, str + l)
+  let k := xObjSymbol(h + q + e * d, h + r, g, f, true);
+  let l := xObjImports(cell(253), h + q, h + r, d + 1, k);
+  let m := xObjRelocs(cell(256), h + q, d);
+  let n := if o then (
+    let s := obj32(h + r, l);
+    xObjCoffHeader(h, a, p, q, c)) else
+    xObjElfHeader(h, a, p, q, r, l);
+  objWrite(h, r + l)

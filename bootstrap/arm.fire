@@ -6,9 +6,9 @@ partial def fpImm8(v: u64) : u64 :=
   let a := v / 9223372036854775808;
   let c := v / 4611686018427387904 % 2;
   let b := 1 - c;
-  let mid := v / 18014398509481984 % 256;
+  let e := v / 18014398509481984 % 256;
   let d := v / 281474976710656 % 64;
-  if mid != (if b = 1 then 255 else 0) then 256 else a * 128 + b * 64 + d
+  if e != (if b = 1 then 255 else 0) then 256 else a * 128 + b * 64 + d
 
 -- FMOV Dd, #imm8 is 0x1E601000 + imm8<<13 + fd. emit() returns PC, not 0.
 partial def fmovImm(fd: u64, v: u64) : u64 :=
@@ -47,8 +47,8 @@ partial def immStart(rd: u64, v: u64, shift: u64) : u64 :=
   immRest(rd, v / 65536, shift + 1)
 
 partial def imm(rd: u64, v: u64) : u64 :=
-  let inv := 18446744073709551615 - v;
-  if v != 0 && immHalfCount(inv) < immHalfCount(v) then immNegStart(rd, inv, 0)
+  let a := 18446744073709551615 - v;
+  if v != 0 && immHalfCount(a) < immHalfCount(v) then immNegStart(rd, a, 0)
   else immStart(rd, v, 0)
 
 partial def armBranch(at: u64, target: u64, op: u64) : u64 :=
@@ -101,7 +101,7 @@ partial def inlineBytes(p: u64, n: u64, i: u64) : u64 :=
   let b := if i + 1 < n then byte(p, i + 1) else 0;
   let c := if i + 2 < n then byte(p, i + 2) else 0;
   let d := if i + 3 < n then byte(p, i + 3) else 0;
-  let out := emit(a + 256 * b + 65536 * c + 16777216 * d);
+  let e := emit(a + 256 * b + 65536 * c + 16777216 * d);
   inlineBytes(p, n, i + 4)
 
 partial def literal(rd: u64, p: u64, n: u64) : u64 :=
@@ -148,7 +148,7 @@ partial def wordOp(op: u64, mode: u64, rd: u64, a: u64, b: u64) : u64 :=
   if op = 12 then emit(2600500224 + c + rd) else
   if op = 13 then emit(2596276224 + c + rd) else
   if op = 14 && mode = 2 then (
-    let sub := emit(3942645771 + c); -- subs x11, a, b
+    let f := emit(3942645771 + c); -- subs x11, a, b
     emit(2592088416 + a * 65536 + rd)) -- csel rd, x11, a, hs
   else if op = 14 && mode = 0 then (
     let d := emit(2596276235 + c); -- udiv x11, a, b

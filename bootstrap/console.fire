@@ -36,8 +36,8 @@ partial def consoleRoutine() : u64 :=
   let b := emit(3506488319); -- sub sp, sp, #48
   let c := emit(2835381216); -- stp x0, x30, [sp]
   let d := emit(0);
-  let raw := loadReg(0, 0);
-  let end := emit(2432746468); -- add x4, sp, #48
+  let r := loadReg(0, 0);
+  let s := emit(2432746468); -- add x4, sp, #48
   let e := emit(3506439297); -- sub x1, x4, #1
   let f := imm(5, 10);
   let nl := emit(956301349); -- strb w5, [x1]
@@ -50,8 +50,8 @@ partial def consoleRoutine() : u64 :=
   let m := emit(3405840514); -- sub x2, x4, x1
   let n := emit(0);
   let o := loadReg(30, 8);
-  let pop := emit(2432746495); -- add sp, sp, #48
-  let ret := emit(3596551104);
+  let t := emit(2432746495); -- add sp, sp, #48
+  let u := emit(3596551104);
   let p := armCall(d, pc());
   let q := armCall(n, pc());
   consoleWrite()
@@ -60,7 +60,7 @@ partial def consolePrint(value: u64, start: u64, bytes: u64) : u64 :=
   let a := newBytes(bytes + 4);
   let b := sys_memcpy(a, source() + start, bytes);
   let c := sys_memcpy(a + bytes, " = ", 3);
-  let arg := loadReg(0, value);
+  let f := loadReg(0, value);
   let d := literal(1, a, bytes + 3);
   let e := imm(2, bytes + 3);
   armCall(emit(0), cell(207) - 1)

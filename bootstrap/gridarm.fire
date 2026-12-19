@@ -18,9 +18,9 @@ partial def gridInputs(e: u64, op: u64, a: u64, b: u64) : bool :=
 
 partial def gridPairable(body: u64) : bool :=
   if cell(body) != 10 || neonInput(cell(body + 2)) != 0 then false else
-  let rhs := cell(body + 3);
-  if cell(rhs) != 8 || loopSmall(cell(rhs + 3)) != 1 || loopSmall(cell(rhs + 4)) != 0 then false else
-  let b := cell(rhs + 2);
+  let a := cell(body + 3);
+  if cell(a) != 8 || loopSmall(cell(a + 3)) != 1 || loopSmall(cell(a + 4)) != 0 then false else
+  let b := cell(a + 2);
   if cell(b) != 21 || !gridInputs(cell(b + 3), 20, 2, 0) then false else
   let c := cell(b + 2);
   cell(c) = 21 && gridInputs(cell(c + 2), 16, 3, 4) && gridInputs(cell(c + 3), 20, 1, 0)
@@ -60,7 +60,7 @@ partial def gridPacked() : u64 :=
   let b := emit(0);
   let c := pc();
   let d := gridPackedBlock(true);
-  let dec := emit(3506454726); -- sub x6, x6, #16
+  let s := emit(3506454726); -- sub x6, x6, #16
   let e := emit(4043325663);
   let f := emit(1409286146 + (c - pc()) % 524288 * 32);
   let g := emit(0);
@@ -87,9 +87,9 @@ partial def gridScalarCell(body: u64, i: u64) : bool :=
   let l := emit(a + 105); -- w9, [x3]
   -- UBFX selects the matching zero-extended byte of each little-endian word.
   let b := i * 8;
-  let byte := 1392508928 + b * 65536 + (b + 7) * 1024;
-  let x := emit(byte + 394); -- w10, w12
-  let y := emit(byte + 427); -- w11, w13
+  let f := 1392508928 + b * 65536 + (b + 7) * 1024;
+  let x := emit(f + 394); -- w10, w12
+  let y := emit(f + 427); -- w11, w13
   let c := loopExpr(body, 14); -- keep w12 and w13 live across cells
   if c = 32 then false else
   let e := emit((if i = 0 then 2013299712 else 2030043136 + i * 1024) + c); -- strh
@@ -103,7 +103,7 @@ partial def gridScalarBlock(body: u64) : bool :=
   let e := emit(3091219596); -- ldr w12, [x4], #4
   let f := emit(3091219629); -- ldr w13, [x5], #4
   if !gridScalarCell(body, 1) then false else
-  let dec := emit(3506442438); -- sub x6, x6, #4
+  let j := emit(3506442438); -- sub x6, x6, #4
   let g := emit(4043313375);
   let h := emit(1409286146 + (d - pc()) % 524288 * 32);
   let i := neonExit(c);
@@ -122,7 +122,7 @@ partial def gridSweep(fn: u64, vector: bool) : u64 :=
     let j := neonValue(b, 16); -- keep scratch separate from the five input e
     if j = 32 then fail(pos(cell(fn + 1)), "@grid exceeds vector register limit") else
     let k := emit(1015088128 + j);
-    let dec := emit(3506446534);
+    let a := emit(3506446534);
     let l := emit(4043317471);
     let m := emit(1409286146 + (h - pc()) % 524288 * 32);
     neonExit(g));
@@ -135,10 +135,10 @@ partial def gridSweep(fn: u64, vector: bool) : u64 :=
   let j := loopExpr(b, 12);
   if j = 32 then fail(pos(cell(fn + 1)), "@grid exceeds scalar register limit") else
   let k := emit(2013275136 + j); -- strh wV, [x0], #2
-  let dec := emit(4043310278);
+  let a := emit(4043310278);
   let l := emit(1409286145 + (h - pc()) % 524288 * 32);
   let q := patch(p, 3019898886 + (pc() - p) * 32); -- cbz x6, done
-  let ret := emit(3596551104);
+  let r := emit(3596551104);
   c
 
 -- The native benchmark requests a descriptor, not an unchecked ABI for

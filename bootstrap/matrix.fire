@@ -6,7 +6,7 @@
 partial def matrixParam(m: u64, i: u64, name: u64) : u64 :=
   let a := if i = 1 then cell(m) + 2 else cell(m + i - 1) + 2;
   let p := put(a, alloc(7));
-  let key := put(p, name);
+  let e := put(p, name);
   let b := put(p + 1, 1);
   let c := tyBind(name, cell(m + 6), p + 5);
   let d := put(m + 6, p);
@@ -36,15 +36,15 @@ partial def matrixRead(m: u64, name: u64, i: u64, bit: u64) : u64 :=
   let b := cell(a);
   let c := if b / bit % 2 = 0 then put(a, b + bit) else b;
   let e := pNode(5, name, 0, 0, 0);
-  let ref := put(e + 7, cell(m + i));
+  let f := put(e + 7, cell(m + i));
   let d := put(e + 8, 2);
   e
 
 partial def matrixAccess(m: u64, name: u64) : u64 :=
-  let row := cell(cell(m + 2));
+  let e := cell(cell(m + 2));
   let a := cell(cell(m + 3));
   if same(name, cell(cell(m + 1))) then (
-    let up := matrixPrevious(row);
+    let up := matrixPrevious(e);
     let b := pNeed(",", "expected two matrix indices");
     let c := matrixPrevious(a);
     if up && c then matrixRead(m, name, 1, 1)
@@ -53,7 +53,7 @@ partial def matrixAccess(m: u64, name: u64) : u64 :=
     else fail(pos(name), "a cell cannot read itself")) else
   let d := same(name, cell(cell(m + 4)));
   if !d && !same(name, cell(cell(m + 5))) then fail(pos(name), "expected the matrix or a bytes input") else
-  if !matrixPrevious(if d then a else row) then fail(pos(name), "expected byte index minus one") else
+  if !matrixPrevious(if d then a else e) then fail(pos(name), "expected byte index minus one") else
   if d then matrixRead(m, name, 4, 8) else matrixRead(m, name, 5, 16)
 
 partial def matrixName(m: u64, name: u64) : u64 :=
@@ -66,13 +66,13 @@ partial def matrixName(m: u64, name: u64) : u64 :=
   else pNode(5, name, 0, 0, 0)
 
 partial def matrixLength(input: u64) : u64 :=
-  let len := pNeed("len", "expected len(input)");
+  let b := pNeed("len", "expected len(input)");
   let a := pNeed("(", "expected '(' after len");
-  let arg := matrixNeed(input, "expected length of the corresponding bytes input");
+  let c := matrixNeed(input, "expected length of the corresponding bytes input");
   pNeed(")", "expected ')' after length argument")
 
 partial def matrixExtent(input: u64) : u64 :=
-  let len := matrixLength(input);
+  let b := matrixLength(input);
   let a := pNeed("+", "matrix extent must be len(input) + 1");
   put(59, pNeed("1", "matrix extent must be len(input) + 1"))
 
@@ -90,12 +90,12 @@ partial def matrixEdge(axis: u64, other: u64) : u64 :=
   let a := matrixNeed(axis, "expected a boundary test on the other axis");
   let eq := if cell(52) = 15 then pTake() else fail(pos(cell(50)), "expected '=' in boundary test");
   let b := pNeed("0", "expected zero boundary");
-  let yes := pNeed("then", "expected 'then' in boundary");
+  let d := pNeed("then", "expected 'then' in boundary");
   let c := matrixNeed(other, "boundary value must be the other index");
   pNeed("else", "expected 'else' after boundary")
 
 partial def matrixCell(table: u64, row: u64, column: u64) : u64 :=
-  let dst := matrixNeed(table, "expected assignment to the local matrix");
+  let j := matrixNeed(table, "expected assignment to the local matrix");
   let a := pNeed("[", "expected matrix indices");
   let r := matrixNeed(row, "expected current row index");
   let b := pNeed(",", "expected two matrix indices");
@@ -130,16 +130,16 @@ partial def matrixBody(d: u64, columns: u64, rows: u64) : u64 :=
   let i := matrixExtent(columns);
   let j := pNeed(")", "expected ')' after matrix extents");
   let k := pNeed(";", "expected ';' before loops");
-  let row := matrixLoop(rows);
+  let x := matrixLoop(rows);
   let l := matrixLoop(columns);
   let m := alloc(7);
   let n := put(m, d);
   let o := matrixParam(m, 1, b);
-  let p := matrixParam(m, 2, row);
+  let p := matrixParam(m, 2, x);
   let q := matrixParam(m, 3, l);
   let r := matrixParam(m, 4, columns);
   let s := matrixParam(m, 5, rows);
-  let t := matrixCell(b, row, l);
+  let t := matrixCell(b, x, l);
   let u := put(60, m);
   let v := put(d + 6, pExpr(1));
   let w := put(60, 0);
@@ -148,7 +148,7 @@ partial def matrixBody(d: u64, columns: u64, rows: u64) : u64 :=
 -- The proof always checks this bound; the optional clause simply states it.
 partial def matrixEnsures(columns: u64, rows: u64) : u64 :=
   if !pEat("ensures") then 0 else
-  let lhs := pNeed("result", "expected result <= len(columns) + len(rows)");
+  let c := pNeed("result", "expected result <= len(columns) + len(rows)");
   let le := if cell(52) = 18 then pTake() else fail(pos(cell(50)), "expected '<=' after result");
   let a := matrixLength(columns);
   let b := pNeed("+", "expected the sum of both input lengths");
@@ -165,7 +165,7 @@ partial def matrixDecl(d: u64, columns: u64) : u64 :=
   let i := pNeed("u64", "matrix result must be u64");
   let j := matrixEnsures(columns, c);
   let k := pNeed(":=", "expected ':=' after signature");
-  let tag := put(d + 13, 6);
+  let m := put(d + 13, 6);
   let l := put(d + 8, 5);
   let ty := put(d + 3, 1);
   matrixBody(d, columns, c)

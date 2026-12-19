@@ -7,7 +7,7 @@ partial def cgDigits(p: u64, i: u64, end: u64, n: u64) : u64 :=
 -- Generated status constants have no decimal source span.
 partial def cgNatDecimal(p: u64, n: u64) : u64 :=
   let i := if n < 10 then 0 else cgNatDecimal(p, n / 10);
-  let digit := setByte(p, i, 48 + n % 10);
+  let a := setByte(p, i, 48 + n % 10);
   i + 1
 
 partial def cgNatText(p: u64, t: u64) : u64 :=
@@ -19,7 +19,7 @@ partial def cgNumber(t: u64, dst: u64) : u64 :=
     let v := imm(9, wordValue(t));
     storeReg(9, dst)
   else
-    let out := loadReg(0, dst);
+    let a := loadReg(0, dst);
     if !targetWindows() && cell(t + 1) < 20 then
       let b := imm(1, wordValue(t));
       external("__gmpz_set_ui")
@@ -61,7 +61,7 @@ partial def cgNatOp(op: u64, dst: u64, a: u64, b: u64, small: bool) : u64 :=
     if op != 11 then 0 else
       let i := loadReg(0, dst);
       let j := imm(1, 0);
-      let cmp := external("__gmpz_cmp_ui");
+      let o := external("__gmpz_cmp_ui");
       let k := emit(0);
       let l := loadReg(0, dst);
       let m := imm(1, 0);

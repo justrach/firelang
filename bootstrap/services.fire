@@ -2,17 +2,17 @@
 -- service root. No user spelling can access the raw lock or unlock calls.
 partial def serviceList(mask: u64) : u64 :=
   let t := pGlobal();
-  let bit := if isTok(t, "Console.Write") then 1 else if isTok(t, "Disk.Read") then 2 else
+  let b := if isTok(t, "Console.Write") then 1 else if isTok(t, "Disk.Read") then 2 else
     if isTok(t, "Disk.Write") then 4 else if isTok(t, "Disk.Test") then 8 else
     if isTok(t, "Lock") then 16 else if isTok(t, "Atomic") then 32 else if isTok(t, "Files.Read") then 64 else
     if isTok(t, "Cli") then 128 else if isTok(t, "Io") then 256 else if isTok(t, "Dir") then 512 else
     if isTok(t, "Clock") then 1024 else if isTok(t, "Metal") then 2048 else
     if isTok(t, "Store") then 4096 else if isTok(t, "Console.Read") then 8192 else
     fail(pos(t), "unknown service; expected Console.Write, Disk.Read, Disk.Write, Disk.Test, Lock, Atomic, Files.Read, Cli, Io, Dir, Clock, Metal, Store or Console.Read");
-  if mask / bit % 2 != 0 then fail(pos(t), "duplicate service") else
-  if pEat(",") then serviceList(mask + bit) else
+  if mask / b % 2 != 0 then fail(pos(t), "duplicate service") else
+  if pEat(",") then serviceList(mask + b) else
   let a := pNeed("]", "expected ']' after services");
-  mask + bit
+  mask + b
 
 partial def serviceAllows(needed: u64, have: u64) : bool :=
   needed = 0 || (needed % 2 <= have % 2 && serviceAllows(needed / 2, have / 2))
@@ -101,7 +101,7 @@ partial def filesArgs(t: u64, a: u64, env: u64, op: u64, i: u64) : u64 :=
   let b := if op = 73 then 1 else 2;
   if a = 0 || i = b then (if a = 0 && i = b then 0 else fail(pos(t), "wrong number of file arguments")) else
   let c := i = 1 && (op = 71 || op = 72);
-  let arg := tyExpr(a, env, if c then 1 else 5);
+  let d := tyExpr(a, env, if c then 1 else 5);
   filesArgs(t, cell(a + 5), env, op, i + 1)
 
 partial def serviceNthArg(a: u64, n: u64) : u64 :=

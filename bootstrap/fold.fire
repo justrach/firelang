@@ -78,18 +78,18 @@ partial def foldCopy(srcNode: u64, dst: u64, copySib: bool, params: u64) : u64 :
   let b := if cell(srcNode) = 5 then cell(srcNode + 7) else 0;
   if foldIsParam(params, b) then (
     let e := foldCopy(cell(b + 3), dst, false, params);
-    let sib := if copySib then put(e + 5, foldCopy(cell(srcNode + 5), 0, true, params)) else 0;
+    let a := if copySib then put(e + 5, foldCopy(cell(srcNode + 5), 0, true, params)) else 0;
     e) else
   let e := if dst = 0 then alloc(14) else dst;
-  let fop := cell(srcNode);
-  let op := put(e, fop);
+  let a := cell(srcNode);
+  let op := put(e, a);
   let c := put(e + 1, cell(srcNode + 1));
-  let d := put(e + 2, foldCopy(cell(srcNode + 2), 0, foldSibOp(fop), params));
+  let d := put(e + 2, foldCopy(cell(srcNode + 2), 0, foldSibOp(a), params));
   let f := put(e + 3, foldCopy(cell(srcNode + 3), 0, false, params));
   let ty := put(e + 6, cell(srcNode + 6));
-  let ref := put(e + 7, cell(srcNode + 7));
+  let h := put(e + 7, cell(srcNode + 7));
   let g := put(e + 8, cell(srcNode + 8));
-  let sib := if copySib then put(e + 5, foldCopy(cell(srcNode + 5), 0, true, params)) else 0;
+  let i := if copySib then put(e + 5, foldCopy(cell(srcNode + 5), 0, true, params)) else 0;
   e
 
 -- Bind each helper parameter to the caller's argument expression, not only
@@ -102,10 +102,10 @@ partial def foldBind(p: u64, arg: u64) : bool :=
 
 partial def foldSaveParams(p: u64) : u64 :=
   if p = 0 then 0 else
-  let rec := alloc(2);
-  let v := put(rec, cell(p + 3));
-  let nxt := put(rec + 1, foldSaveParams(cell(p + 2)));
-  rec
+  let a := alloc(2);
+  let v := put(a, cell(p + 3));
+  let b := put(a + 1, foldSaveParams(cell(p + 2)));
+  a
 
 partial def foldRestoreParams(p: u64, rec: u64) : u64 :=
   if p = 0 then 0 else
@@ -117,9 +117,9 @@ partial def foldInline(e: u64, d: u64) : bool :=
   let c := cell(d + 2);
   if c = 0 || cell(b) < 10 || foldRoom(b, 16, true) = 0 then false else
   let f := foldSaveParams(c);
-  if !foldBind(c, cell(e + 2)) then (let rst := foldRestoreParams(c, f); false) else
+  if !foldBind(c, cell(e + 2)) then (let a := foldRestoreParams(c, f); false) else
   let g := foldCopy(b, e, false, c);
-  let rst := foldRestoreParams(c, f);
+  let a := foldRestoreParams(c, f);
   true
 
 -- Fold arguments first so slotI() becomes a literal before wordOob inlines.
@@ -128,8 +128,8 @@ partial def foldChecked(e: u64) : u64 :=
   if e = 0 then 0 else
   let a := foldChecked(cell(e + 2));
   let b := foldChecked(cell(e + 3));
-  let alt := foldChecked(cell(e + 4));
-  let sib := foldChecked(cell(e + 5));
+  let d := foldChecked(cell(e + 4));
+  let f := foldChecked(cell(e + 5));
   let c := if cell(e) = 6 then cell(e + 7) else 0;
   if c != 0 && cell(c) <= 2 && cell(c + 13) = 0 && cell(c + 15) = 0 &&
      (foldCall(e, c) || foldInline(e, c)) then foldChecked(e) else 0
@@ -185,41 +185,41 @@ partial def foldSysCopy(srcNode: u64, dst: u64, copySib: bool) : u64 :=
   if srcNode = 0 then 0 else
   let a := cell(srcNode) = 5;
   let b := if a then loopRef(srcNode) else srcNode;
-  let fop := cell(b);
+  let f := cell(b);
   let e := if dst = 0 then alloc(14) else dst;
-  let op := put(e, fop);
+  let op := put(e, f);
   let c := put(e + 1, cell(b + 1));
-  let c2 := put(e + 2, if a then 0 else foldSysCopy(cell(b + 2), 0, fop = 6 || (fop >= 136 && fop <= 144)));
+  let c2 := put(e + 2, if a then 0 else foldSysCopy(cell(b + 2), 0, f = 6 || (f >= 136 && f <= 144)));
   let c3 := put(e + 3, if a then 0 else foldSysCopy(cell(b + 3), 0, false));
   let c4 := put(e + 4, if a then 0 else foldSysCopy(cell(b + 4), 0, false));
   let c5 := if copySib then put(e + 5, foldSysCopy(cell(srcNode + 5), 0, true)) else 0;
   let ty := put(e + 6, cell(b + 6));
-  let ref := put(e + 7, cell(b + 7));
+  let g := put(e + 7, cell(b + 7));
   let d := put(e + 8, cell(b + 8));
-  let s11 := put(e + 11, 0);
-  let s12 := put(e + 12, 0);
-  let s13 := put(e + 13, 0);
+  let h := put(e + 11, 0);
+  let i := put(e + 12, 0);
+  let j := put(e + 13, 0);
   e
 
 partial def foldSysTryCall(e: u64, d: u64, curD: u64, budgetCell: u64) : bool :=
   if d = 0 || cell(d) > 2 || cell(d + 3) > 2 || cell(d + 13) != 0 || cell(d + 15) != 0 then false else
   let b := cell(d + 6);
-  let bop := cell(b);
-  if cell(d + 2) = 0 && bop >= 1 && bop <= 3 then (
-    let o := put(e, bop);
+  let h := cell(b);
+  if cell(d + 2) = 0 && h >= 1 && h <= 3 then (
+    let o := put(e, h);
     let t := put(e + 1, cell(b + 1));
     let a := put(e + 2, 0);
     let c := put(e + 7, 0);
     true) else
   if foldCall(e, d) then true else
   if d = curD || cell(d + 2) = 0 then false else
-  let rem := rtLoad(budgetCell);
-  if rem = 0 then false else
+  let i := rtLoad(budgetCell);
+  if i = 0 then false else
   let f := foldSysHelperNodes(b, 13, false);
   if f = 0 then false else
   let g := 13 - f;
-  if g > rem || !foldSysArgs(cell(d + 2), cell(e + 2)) then false else
-  let dec := rtStore(budgetCell, rem - g);
+  if g > i || !foldSysArgs(cell(d + 2), cell(e + 2)) then false else
+  let j := rtStore(budgetCell, i - g);
   let cp := foldSysCopy(b, e, false);
   true
 
@@ -244,8 +244,8 @@ partial def foldSysExpr(e: u64, curD: u64, budgetCell: u64) : u64 :=
 partial def foldSystemPass(d: u64, budgetCell: u64) : u64 :=
   if d = 0 then 0 else
   let a := if cell(d) <= 2 && cell(d + 13) = 0 && cell(d + 15) = 0 then (
-    let cnt := foldSysCount(cell(d + 6), 0);
-    let b := rtStore(budgetCell, if cnt < 340 then 340 - cnt else 0);
+    let c := foldSysCount(cell(d + 6), 0);
+    let b := rtStore(budgetCell, if c < 340 then 340 - c else 0);
     foldSysExpr(cell(d + 6), d, budgetCell)) else 0;
   foldSystemPass(cell(d + 7), budgetCell)
 

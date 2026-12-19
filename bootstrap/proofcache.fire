@@ -44,19 +44,19 @@ partial def proofNode(e: u64, op: u64, tag: u64) : bool :=
 partial def proofDeps(e: u64) : bool :=
   if e = 0 then true else
   let op := cell(e);
-  let tag := cell(e + 8);
-  if !proofNode(e, op, tag) then false else
+  let a := cell(e + 8);
+  if !proofNode(e, op, a) then false else
   -- Heap callbacks were removed from the argument list by heapCallback.
   -- For array operations E[7] instead points to a local initializer.
-  let ref := cell(e + 7);
-  let b := (op = 6 && ref != 0) || (op >= 40 && op <= 42);
-  if b && ref = 0 then false else
-  let c := if b then put(alloc(1), ref) else 0;
+  let i := cell(e + 7);
+  let b := (op = 6 && i != 0) || (op >= 40 && op <= 42);
+  if b && i = 0 then false else
+  let c := if b then put(alloc(1), i) else 0;
   let d := cell(e + 1);
   let f := op = 1 && cell(d + 1) = 0;
   let g := (if cell(e + 2) = 0 then 0 else 1) + (if cell(e + 5) = 0 then 0 else 2) +
     (if f then 4 else 0) + (if b then 8 else 0);
-  let h := op + 64 * cell(e + 6) + 512 * g + 8192 * tag;
+  let h := op + 64 * cell(e + 6) + 512 * g + 8192 * a;
   -- The upper bound of a local slice is both E[3] and E[2]'s next link.
   proofField(h) && (!f || proofField(cell(d + 2))) &&
     proofDeps(cell(e + 2)) && (op = 31 || proofDeps(cell(e + 3))) &&
@@ -83,10 +83,10 @@ partial def proofReuse(d: u64) : bool :=
   let id := put(c, d);
   let g := put(c + 1, cell(164) + f);
   let h := put(c + 2, cell(1) - c - 3);
-  let buf := rtRoot() + c * 8;
-  let i := objWrite(buf, (h + 3) * 8);
+  let m := rtRoot() + c * 8;
+  let i := objWrite(m, (h + 3) * 8);
   let j := objWrite(cell(163), cell(164));
   let k := objWrite(source() + a, f);
-  if sys_read(1, buf, 1) != 1 || byte(buf, 0) > 1 then (
+  if sys_read(1, m, 1) != 1 || byte(m, 0) > 1 then (
     let l := fail(a, "invalid proof cache reply"); false) else
-  byte(buf, 0) = 1
+  byte(m, 0) = 1

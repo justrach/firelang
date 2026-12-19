@@ -3,7 +3,7 @@
 -- 156: expansion fuel, 157: attempts, 158: steps accepted (per definition).
 partial def explainLine(text: u64) : u64 :=
   if cell(4) != 5 then 0 else
-  let msg := say(text);
+  let a := say(text);
   let nl := setByte(rtRoot() + 8 * 40, 0, 10);
   sys_write(2, rtRoot() + 8 * 40, 1)
 
@@ -31,8 +31,8 @@ partial def climbExpand(e: u64) : u64 :=
   if cell(156) = 0 then 0 else
   let d := put(156, cell(156) - 1);
   let op := cell(e);
-  let ref := cell(e + 7);
-  if op = 5 && cell(ref) = 7 then climbExpand(cell(ref + 2)) else
+  let f := cell(e + 7);
+  if op = 5 && cell(f) = 7 then climbExpand(cell(f + 2)) else
   if op <= 5 then e else
   if op = 7 then climbExpand(cell(e + 3)) else
   let a := climbExpand(cell(e + 2));
@@ -54,7 +54,7 @@ partial def climbTry(old: u64, trial: u64, label: u64) : u64 :=
     let e := say(if c then "  proved: " else "  not proved: ");
     explainLine(label));
   if !c then old else
-  let win := put(158, cell(158) + 1);
+  let a := put(158, cell(158) + 1);
   trial
 
 -- Search for a predicated increment in place of a branch between two
@@ -65,8 +65,8 @@ partial def climbPredicate(e: u64, inc: u64, other: u64, op: u64) : u64 :=
   let b := cell(inc + 3);
   let c := climbNode(op, e, other, a, 0, 2);
   let d := climbNode(21, e, cell(b + 2), c, 0, 2);
-  let bit := climbNode(8, b, d, cell(b + 3), cell(b + 4), 1);
-  let f := climbNode(10, inc, a, bit, 0, 1);
+  let g := climbNode(8, b, d, cell(b + 3), cell(b + 4), 1);
+  let f := climbNode(10, inc, a, g, 0, 1);
   climbTry(e, f, if op = 19 then "fuse increment with >" else "fuse increment with >=")
 
 partial def climbFuse(e: u64, a: u64, b: u64) : u64 :=
@@ -88,12 +88,12 @@ partial def climbStep(e: u64, bounded: bool) : u64 :=
     let d := if bounded then climbFuse(e, b, c) else e;
     if d != e then d else
     if bounded && loopSmall(b) = 1 && loopSmall(c) = 0 then e else
-    let yes := if cell(b) <= 5 then climbTry(e, b, "replace branch by first value") else e;
-    if yes != e || cell(c) > 5 then yes else climbTry(e, c, "replace branch by second value")) else
+    let f := if cell(b) <= 5 then climbTry(e, b, "replace branch by first value") else e;
+    if f != e || cell(c) > 5 then f else climbTry(e, c, "replace branch by second value")) else
   if op < 10 || op > 12 || (bounded && loopSmall(b) = 1) then e else
   if bounded && cell(b) = 8 then e else
-  let lhs := climbTry(e, a, "keep left operand");
-  if lhs != e then lhs else climbTry(e, b, "keep right operand")
+  let f := climbTry(e, a, "keep left operand");
+  if f != e then f else climbTry(e, b, "keep right operand")
 
 partial def climbReport(before: u64, after: u64) : u64 :=
   if cell(4) != 5 then 0 else
@@ -102,7 +102,7 @@ partial def climbReport(before: u64, after: u64) : u64 :=
   let c := say("/");
   let d := sayNumber(cell(157));
   let e := say(" moves proved; tree cost ");
-  let old := sayNumber(before);
+  let h := sayNumber(before);
   let f := say(" -> ");
   let g := sayNumber(after);
   explainLine("")
@@ -114,11 +114,11 @@ partial def climbSearch(body: u64, bounded: bool) : u64 :=
   let d := put(158, 0);
   let e := climbExpand(body);
   if e = 0 then (let a := explainLine("  expansion limit; kept source"); body) else
-  let old := climbCost(body);
+  let k := climbCost(body);
   let f := climbStep(e, bounded);
   let g := climbCost(f);
-  let h := climbReport(old, g);
-  if g >= old || !climbEqual(body, f) then (
+  let h := climbReport(k, g);
+  if g >= k || !climbEqual(body, f) then (
     let i := explainLine("  kept source: no proven whole-tree improvement"); body) else
   let j := smCheck(f);
   let ok := explainLine("  proved: whole expression equivalent and arithmetic safe");

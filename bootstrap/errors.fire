@@ -30,7 +30,7 @@ partial def errFind(list: u64, id: u64) : u64 :=
 
 partial def errCons(id: u64, rest: u64, handler: u64) : u64 :=
   let a := alloc(4);
-  let tag := put(a, id);
+  let d := put(a, id);
   let b := put(a + 1, rest);
   let c := put(a + 2, handler);
   a
@@ -81,15 +81,15 @@ partial def errToken(t: u64) : u64 :=
   a
 
 partial def errWord(t: u64, n: u64) : u64 :=
-  let tok := errToken(t);
-  let literal := put(tok + 2, n);
-  pNode(1, tok, 0, 0, 0)
+  let a := errToken(t);
+  let b := put(a + 2, n);
+  pNode(1, a, 0, 0, 0)
 
 partial def errRef(name: u64) : u64 := pNode(5, name, 0, 0, 0)
 
 partial def errIntrinsic(t: u64, op: u64, arg: u64) : u64 :=
   let a := pNode(6, t, arg, 0, 0);
-  let tag := put(a + 8, op);
+  let b := put(a + 8, op);
   a
 
 -- The arena bounds all error IDs below 2^23. Nat is unbounded, so shifting
@@ -112,18 +112,18 @@ partial def errPair(t: u64, value: u64, id: u64) : u64 :=
   errIntrinsic(t, 37, a)
 
 partial def errGet(name: u64, index: u64) : u64 :=
-  let arg := errRef(name);
-  let a := put(arg + 5, errWord(name, index));
-  errIntrinsic(name, 36, arg)
+  let b := errRef(name);
+  let a := put(b + 5, errWord(name, index));
+  errIntrinsic(name, 36, b)
 
 partial def errReturn(t: u64, value: u64, tail: bool) : u64 :=
   if tail && cell(cell(111) + 16) != 0 then errPair(t, value, 0) else value
 
 partial def errRaise(t: u64, id: u64, tail: bool) : u64 :=
-  let entry := errFind(cell(cell(111) + 16), id);
+  let b := errFind(cell(cell(111) + 16), id);
   if !tail then fail(pos(t), "throw requires a return position") else
-  if entry = 0 then fail(pos(t), "throw not declared in throws list") else
-  let a := put(entry + 3, 1);
+  if b = 0 then fail(pos(t), "throw not declared in throws list") else
+  let a := put(b + 3, 1);
   errPair(t, 0, id)
 
 partial def errCheckUsed(list: u64, t: u64) : u64 :=
@@ -146,9 +146,9 @@ partial def errUnpack(name: u64, ty: u64, post: bool) : u64 :=
   if ty = 0 then errWord(name, 0) else
   if ty = 4 then errRef(name) else
   if ty = 3 then (
-    let ref := errRef(name);
-    let b := if post then put(ref + 8, 1) else 0;
-    pNode(11, name, ref, errNat(name, 8388608), 0)) else
+    let a := errRef(name);
+    let b := if post then put(a + 8, 1) else 0;
+    pNode(11, name, a, errNat(name, 8388608), 0)) else
   let c := if post then errResultWord(name, 0) else errGet(name, 0);
   if ty = 2 then pNode(16, name, c, errWord(name, 0), 0) else c
 
@@ -192,20 +192,20 @@ partial def errUnwrap(call: u64, cases: u64, handlers: u64, bind: u64, tail: boo
   let a := errCheckHandlers(handlers, cases, t);
   let b := errArgs(call + 2);
   let c := serviceOp(t);
-  let raw := put(call + 8, if c = 0 then 50 else c);
+  let m := put(call + 8, if c = 0 then 50 else c);
   let d := errToken(t);
   let e := osPairOp(c);
-  let errName := if e then errToken(t) else 0;
+  let n := if e then errToken(t) else 0;
   let f := if e then errToken(t) else 0;
   let g := if c = 128 then pNode(131, t, errRef(f), 0, 0)
                else if e then errRef(f) else errUnpack(d, errPayload(call), false);
   let h := if bind = 0 then errReturn(t, g, tail) else
     pNode(7, cell(bind + 1), g, errLower(cell(bind + 3), tail), 0);
-  let i := errDispatch(call, d, cases, handlers, h, tail, propagate, errName);
+  let i := errDispatch(call, d, cases, handlers, h, tail, propagate, n);
   let j := if !e then i else
     let k := pNode(7, errToken(t), errIntrinsic(t, 38, errRef(d)), i, 0);
     let l := pNode(7, f, errGet(d, 0), k, 0);
-    pNode(7, errName, errGet(d, 1), l, 0);
+    pNode(7, n, errGet(d, 1), l, 0);
   pNode(7, d, call, j, 0)
 
 partial def errArgs(link: u64) : u64 :=
@@ -224,13 +224,13 @@ partial def errScope(e: u64, tail: bool) : u64 :=
   let a := errToken(t);
   let b := errToken(t);
   let c := cell(e) = 48;
-  let arg := errLower(cell(e + 2), false);
-  let d := if c then errIntrinsic(t, 55, errRef(a)) else arg;
+  let i := errLower(cell(e + 2), false);
+  let d := if c then errIntrinsic(t, 55, errRef(a)) else i;
   let f := pNode(7, errToken(t), d, errRef(b), 0);
   let g := pNode(7, b, errLower(cell(e + 3), tail), f, 0);
   if !c then g else
   let h := errIntrinsic(t, 54, errRef(a));
-  pNode(7, a, arg, pNode(7, errToken(t), h, g, 0), 0)
+  pNode(7, a, i, pNode(7, errToken(t), h, g, 0), 0)
 
 partial def errLower(e: u64, tail: bool) : u64 :=
   let op := cell(e);
@@ -267,14 +267,14 @@ partial def errResult(link: u64) : u64 :=
   if cell(e) = 5 && (cell(e + 8) = 1 || isTok(cell(e + 1), "result")) then (
     let b := put(link, errUnpack(cell(e + 1), cell(cell(111) + 18), true));
     put(b + 5, cell(e + 5))) else
-  let lhs := errResult(e + 2);
-  let rhs := errResult(e + 3);
+  let c := errResult(e + 2);
+  let d := errResult(e + 3);
   errResult(e + 4)
 
 partial def errResultWord(t: u64, index: u64) : u64 :=
-  let get := errGet(t, index);
-  let a := put(cell(get + 2) + 8, 1);
-  get
+  let b := errGet(t, index);
+  let a := put(cell(b + 2) + 8, 1);
+  b
 
 partial def errPost(link: u64) : u64 :=
   let a := cell(link);
@@ -284,10 +284,10 @@ partial def errPost(link: u64) : u64 :=
   let c := put(a + 5, 0);
   let d := errResult(link);
   let ty := cell(cell(111) + 18);
-  let raw := errRef(t);
-  let e := put(raw + 8, 1);
-  let ok := if ty = 3 then pNode(19, t, raw, errNat(t, 8388607), 0) else
-    pNode(15, t, if ty = 4 then errIntrinsic(t, 61, raw) else errResultWord(t, 1), errWord(t, 0), 0);
+  let h := errRef(t);
+  let e := put(h + 8, 1);
+  let ok := if ty = 3 then pNode(19, t, h, errNat(t, 8388607), 0) else
+    pNode(15, t, if ty = 4 then errIntrinsic(t, 61, h) else errResultWord(t, 1), errWord(t, 0), 0);
   let f := put(link, pNode(23, t, ok, cell(link), 0));
   let g := put(f + 5, b);
   errPost(f + 5)

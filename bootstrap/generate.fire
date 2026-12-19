@@ -28,17 +28,17 @@ partial def cgIf(e: u64, tail: bool, dst: u64) : u64 :=
   let c := op >= 15 && op <= 20 && cell(cell(b + 2) + 6) != 3;
   -- A literal RHS needs neither a temporary nor a second evaluation. CBZ
   -- and CBNZ also avoid materializing flags for the common d guard.
-  let rhs := if c then loopSmall(cell(b + 3)) else 4096;
-  let d := rhs = 0 && (op = 15 || op = 16);
+  let a := if c then loopSmall(cell(b + 3)) else 4096;
+  let d := a = 0 && (op = 15 || op = 16);
   let f := if !c then (let g := cgPrepare(b); cgOperand(b, 9)) else
-              if rhs < 4096 then (
-                let lhs := cell(b + 2);
-                let g := cgPrepare(lhs);
-                let arg := cgOperand(lhs, 9);
-                if d then 0 else emit(4043309375 + rhs * 1024)) else
+              if a < 4096 then (
+                let l := cell(b + 2);
+                let g := cgPrepare(l);
+                let m := cgOperand(l, 9);
+                if d then 0 else emit(4043309375 + a * 1024)) else
               (let h := cgPair(b); emit(3943301439));
   let i := emit(0);
-  let yes := cgInto(cell(e + 3), tail, dst);
+  let l := cgInto(cell(e + 3), tail, dst);
   let j := emit(0);
   let k := if !c || d then zeroHere(i, d && op = 15) else
     if pc() - i >= 262144 then fail(0, "conditional branch out of range") else
@@ -51,7 +51,7 @@ partial def cgLogical(e: u64, dst: u64) : u64 :=
   let c := cgPrepare(a);
   let d := cgOperand(a, 9);
   -- Implication is !a || b. Keep the original guard in x9 for CBZ.
-  let f := if cell(e) = 23 then (let yes := imm(10, 1); storeReg(10, dst)) else storeReg(9, dst);
+  let f := if cell(e) = 23 then (let b := imm(10, 1); storeReg(10, dst)) else storeReg(9, dst);
   let g := emit(0);
   let h := cgInto(cell(e + 3), false, dst);
   zeroHere(g, cell(e) = 22)
@@ -64,24 +64,24 @@ partial def cgBinary(e: u64, dst: u64) : u64 :=
     cgNatOp(cell(e), dst, a, cell(e + 3), c)) else
   -- A word d leaves its result in x0. A pure g operand uses only
   -- x10 and above, so consume x0 before spilling anything to the frame.
-  let lhs := cell(e + 2);
-  let rhs := cell(e + 3);
-  if cell(lhs) = 6 && (cell(lhs + 7) != 0 || systemMode()) && cell(lhs + 6) <= 2 && operandFits(rhs, 10) then (
-    let d := cgInvoke(lhs, false, 4095);
-    let arg := leafImmediate(cell(e), lhs, rhs);
+  let j := cell(e + 2);
+  let k := cell(e + 3);
+  if cell(j) = 6 && (cell(j + 7) != 0 || systemMode()) && cell(j + 6) <= 2 && operandFits(k, 10) then (
+    let d := cgInvoke(j, false, 4095);
+    let l := leafImmediate(cell(e), j, k);
     let rd := if dst = 4095 then 0 else 9;
-    let f := if arg != 4096 then leafApply(cell(e), arg, rd, 0) else (
-      let g := cgOperand(rhs, 10);
+    let f := if l != 4096 then leafApply(cell(e), l, rd, 0) else (
+      let g := cgOperand(k, 10);
       wordOp(cell(e), cell(e + 8), rd, 0, 10));
     if dst = 4095 then 0 else storeReg(rd, dst)) else
   let op := if operandFits(e, 9) then operandEmit(e, 9) else (
     let a := leafBase(e);
     let b := cell(e + (if leafFlip(e) then 2 else 3));
-    let arg := leafImmediate(cell(e), a, b);
-    if arg < 4096 then (
+    let l := leafImmediate(cell(e), a, b);
+    if l < 4096 then (
       let h := cgPrepare(a);
       let x := cgOperand(a, 9);
-      leafApply(cell(e), arg, 9, 9)) else (
+      leafApply(cell(e), l, 9, 9)) else (
       let i := cgPair(e);
       wordOp(cell(e), cell(e + 8), 9, 9, 10)));
   storeReg(9, dst)
@@ -136,7 +136,7 @@ partial def cgInto(e: u64, tail: bool, dst: u64) : u64 :=
     if op = 9 then (
       let h := cgExpr(cell(e + 2), false);
       let x := loadReg(9, h);
-      let cmp := emit(3944677695); -- cmp x9, xzr
+      let j := emit(3944677695); -- cmp x9, xzr
       let i := armSet(9, 0);
       storeReg(9, dst)) else
     if op >= 30 && op <= 33 then arrEmit(e, dst) else
@@ -151,28 +151,28 @@ partial def cgInto(e: u64, tail: bool, dst: u64) : u64 :=
       storeReg(9, dst)
     ) else if op = 44 || op = 82 || op = 132 || op = 134 then (
       let a := cell(e + 2);
-      let idx := cell(a + 5);
+      let j := cell(a + 5);
       let sr := cgExpr(a, false);
-      let ir := cgExpr(idx, false);
+      let ir := cgExpr(j, false);
       let ls := loadReg(9, sr);
       let li := loadReg(10, ir);
-      let ptr := emit(4181721088 + 9 * 32 + 9);
-      let opc := if op = 44 || op = 134 then 3093325824 else if op = 132 then 4167067648 else 945842176;
-      let ld := emit((if op = 44 then 3093329920 else opc) + 10 * 65536 + 9 * 32 + 9);
+      let k := emit(4181721088 + 9 * 32 + 9);
+      let l := if op = 44 || op = 134 then 3093325824 else if op = 132 then 4167067648 else 945842176;
+      let ld := emit((if op = 44 then 3093329920 else l) + 10 * 65536 + 9 * 32 + 9);
       storeReg(9, dst)
     ) else if op = 45 || op = 83 || op = 133 || op = 135 then (
       let a := cell(e + 2);
-      let idx := cell(a + 5);
-      let val := cell(idx + 5);
+      let j := cell(a + 5);
+      let k := cell(j + 5);
       let sr := cgExpr(a, false);
-      let ir := cgExpr(idx, false);
-      let vr := cgExpr(val, false);
+      let ir := cgExpr(j, false);
+      let vr := cgExpr(k, false);
       let ls := loadReg(9, sr);
       let li := loadReg(10, ir);
       let lv := loadReg(12, vr);
-      let ptr := emit(4181721088 + 9 * 32 + 9);
-      let opc := if op = 45 || op = 135 then 3089131520 else if op = 133 then 4162873344 else 941647872;
-      let st := emit((if op = 45 then 3089135616 else opc) + 10 * 65536 + 9 * 32 + 12);
+      let l := emit(4181721088 + 9 * 32 + 9);
+      let m := if op = 45 || op = 135 then 3089131520 else if op = 133 then 4162873344 else 941647872;
+      let st := emit((if op = 45 then 3089135616 else m) + 10 * 65536 + 9 * 32 + 12);
       let mv := if op = 45 || op = 135 then emit(704644064 + 12 * 65536 + 9)
                 else if op = 133 then movReg(9, 12) else emit(2453675008 + 12 * 32 + 9);
       storeReg(9, dst)
@@ -188,15 +188,15 @@ partial def cgPrint(d: u64, value: u64) : u64 :=
   if cell(207) != 0 then consolePrint(value, b, cell(d + 9) - b) else
   let c := literal(9, source() + b, cell(d + 9) - b);
   let e := if targetMac() then storeReg(9, 0) else movReg(1, 9);
-  let raw := loadReg(9, value);
+  let k := loadReg(9, value);
   let f := if ty != 2 then 0 else (
-    let yes := cString(10, "true");
+    let l := cString(10, "true");
     let no := cString(11, "false");
     let g := emit(3944677695);
     emit(2592805193)); -- csel x9, x10, x11, ne
   let h := if targetMac() then storeReg(9, 8) else movReg(2, 9);
-  let fmt := if ty = 1 then "%s = %llu" else if ty = 2 then "%s = %s" else "%s = %Zd";
-  let i := cString(0, fmt);
+  let l := if ty = 1 then "%s = %llu" else if ty = 2 then "%s = %s" else "%s = %Zd";
+  let i := cString(0, l);
   let j := external(if ty = 3 then "__gmp_printf" else "printf");
   let nl := imm(0, 10);
   external("putchar")
@@ -218,7 +218,7 @@ partial def cgFunction(d: u64) : u64 :=
     external("__gmpz_set"));
   let j := cgHeapDropParams(cell(d + 2));
   let k := cgNats(cell(201), "__gmpz_clear");
-  let ret := if !b && !e && c = 0 then loadReg(0, g) else 0;
+  let l := if !b && !e && c = 0 then loadReg(0, g) else 0;
   leaveFrameSaved(cell(208))
 
 partial def cgLayout(d: u64, maxArgs: u64) : u64 :=

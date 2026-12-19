@@ -28,7 +28,7 @@ partial def bitOp(e: u64, env: u64) : u64 :=
 partial def bitCall(e: u64, env: u64, op: u64) : u64 :=
   let a := tyArgs(cell(e + 1), cell(e + 2), 0, env, if op = 141 then 1 else 2, 0);
   let b := if op = 141 then put(120, 1) else 0;
-  let tag := put(e, op);
+  let c := put(e, op);
   1
 
 partial def smBitPrelude() : u64 :=
@@ -94,12 +94,12 @@ partial def sliceCall(e: u64, env: u64, op: u64) : u64 :=
   if (op = 45 || op = 83 || op = 133 || op = 135) && cell(107) != 0 then
     fail(pos(t), if op = 45 then "wordSet cannot be used in contracts or theorems" else "byteSet cannot be used in contracts or theorems") else
   if cell(a) != 5 then fail(pos(t), if op <= 45 then "expected a named Words or MutWords parameter" else "expected a named slice parameter") else
-  let sty := tyExpr(a, env, 0);
-  let c := if op = 43 then (sty = 6 || sty = 7) else
-              if op = 44 then sty = 6 else
-              if op = 45 then sty = 7 else
-              if op = 81 || op = 82 || op = 132 || op = 134 then (sty = 9 || sty = 10) else
-              if op = 83 || op = 133 || op = 135 then sty = 10 else sty = 11;
+  let h := tyExpr(a, env, 0);
+  let c := if op = 43 then (h = 6 || h = 7) else
+              if op = 44 then h = 6 else
+              if op = 45 then h = 7 else
+              if op = 81 || op = 82 || op = 132 || op = 134 then (h = 9 || h = 10) else
+              if op = 83 || op = 133 || op = 135 then h = 10 else h = 11;
   if !c then
     fail(pos(t), if op = 44 then "wordGet requires read-only Words slice"
                  else if op = 45 then "wordSet requires MutWords slice"
@@ -108,12 +108,12 @@ partial def sliceCall(e: u64, env: u64, op: u64) : u64 :=
                  else if op = 82 || op = 132 || op = 134 then "byteGet requires Bytes or MutBytes"
                  else if op = 83 || op = 133 || op = 135 then "byteSet requires MutBytes"
                  else "atomicLen requires AtomicWords") else
-  if (op = 82 || op = 132 || op = 134) && sty = 10 && cell(107) != 0 then
+  if (op = 82 || op = 132 || op = 134) && h = 10 && cell(107) != 0 then
     fail(pos(t), "byteGet on MutBytes cannot be used in contracts or theorems") else
   let d := if op = 43 || op = 81 || op = 84 then 0 else if op = 44 || op = 82 || op = 132 || op = 134 then 1 else 2;
   let f := tyArgs(t, cell(a + 5), 0, env, d, 0);
-  let g := if (op = 82 || op = 132 || op = 134) && sty = 10 then serviceRecord(e) else 0;
-  let tag := put(e, op);
+  let g := if (op = 82 || op = 132 || op = 134) && h = 10 then serviceRecord(e) else 0;
+  let i := put(e, op);
   1
 
 partial def smSlicePrelude() : u64 :=
@@ -134,7 +134,7 @@ partial def smSliceTerm(e: u64) : u64 :=
     let b := smText("(bvand (wget ");
     let sl := smTerm(a);
     let sp := smText(" ");
-    let idx := smTerm(cell(a + 5));
+    let c := smTerm(cell(a + 5));
     smText(") (_ bv4294967295 64))")
   ) else if op = 82 && cell(a + 6) = 10 then (
     let b := smName("(bvand io", e);
@@ -143,7 +143,7 @@ partial def smSliceTerm(e: u64) : u64 :=
     let b := smText("(bvand (wget ");
     let sl := smTerm(a);
     let sp := smText(" ");
-    let idx := smTerm(cell(a + 5));
+    let c := smTerm(cell(a + 5));
     smText(") (_ bv255 64))")
   ) else if op = 132 && cell(a + 6) = 10 then (
     smName("io", e)
@@ -154,13 +154,13 @@ partial def smSliceTerm(e: u64) : u64 :=
     let b := smText(if op = 132 then "(wget64 " else "(bvand (wget32 ");
     let sl := smTerm(a);
     let sp := smText(" ");
-    let idx := smTerm(cell(a + 5));
+    let c := smTerm(cell(a + 5));
     smText(if op = 132 then ")" else ") (_ bv4294967295 64))")
   ) else if op = 133 then (
     smTerm(cell(cell(a + 5) + 5))
   ) else (
     let b := smText("(bvand ");
-    let val := smTerm(cell(cell(a + 5) + 5));
+    let c := smTerm(cell(cell(a + 5) + 5));
     smText(if op = 45 || op = 135 then " (_ bv4294967295 64))" else " (_ bv255 64))")
   )
 
@@ -183,30 +183,30 @@ partial def smSliceCheck(e: u64) : u64 :=
     let h4 := smText(") (_ bv");
     let w1 := smText(w);
     let h5 := smText(" 64))))");
-    let msg := if op <= 133 then "cannot prove byte slice 64-bit offset in bounds" else "cannot prove byte slice 32-bit offset in bounds";
-    let d := smProve(c, e, msg);
+    let i := if op <= 133 then "cannot prove byte slice 64-bit offset in bounds" else "cannot prove byte slice 32-bit offset in bounds";
+    let d := smProve(c, e, i);
     proofNote(e, "Byte slice word offset proved in bounds")
   ) else
   let c := smStart();
   let f := smText("(bvult ");
-  let idx := smTerm(cell(a + 5));
-  let mid := smText(" (wlen ");
+  let i := smTerm(cell(a + 5));
+  let j := smText(" (wlen ");
   let sl := smTerm(a);
   let g := smText("))");
-  let msg := if op >= 82 then "cannot prove byte slice index < length" else "cannot prove word slice index < length";
+  let k := if op >= 82 then "cannot prove byte slice index < length" else "cannot prove word slice index < length";
   let h := if op >= 82 then "Byte slice index proved in bounds" else "Word slice index proved in bounds";
-  let d := smProve(c, e, msg);
+  let d := smProve(c, e, k);
   proofNote(e, h)
 
 partial def ownMutHits(ref: u64, cur: u64) : u64 :=
   if cur = 0 then 0 else
-  let hit := if cell(cur) = 5 && cell(cur + 7) = ref then 1 else 0;
-  hit + ownMutHits(ref, cell(cur + 5))
+  let a := if cell(cur) = 5 && cell(cur + 7) = ref then 1 else 0;
+  a + ownMutHits(ref, cell(cur + 5))
 
 partial def ownCheckNoMutDup(first: u64, cur: u64) : u64 :=
   if cur = 0 then 0 else
   let ty := cell(cur + 6);
-  let chk := if cell(cur) = 5 && (ty = 7 || ty = 10 || ty = 13 || ty = 15) then (
+  let a := if cell(cur) = 5 && (ty = 7 || ty = 10 || ty = 13 || ty = 15) then (
     if ownMutHits(cell(cur + 7), first) > 1 then
       fail(pos(cell(cur + 1)), if ty = 7 then "cannot pass the same MutWords slice more than once in a call"
            else if ty = 10 then "cannot pass the same MutBytes slice more than once in a call"
@@ -274,7 +274,7 @@ partial def cgSliceGuards(p: u64, i: u64, chain: u64) : u64 :=
     let g := emit(0);
     let c2 := cgFailAdd(c1, g, 3019898880 + 9); -- cbz x9
     let h := if ty != 11 then c2 else (
-      let tst := emit(4064282943); -- tst x9, #7
+      let b := emit(4064282943); -- tst x9, #7
       let j := emit(0);
       cgFailAdd(c2, j, 1409286144 + 1) -- b.ne
     );
@@ -288,21 +288,21 @@ partial def cgSliceGuards(p: u64, i: u64, chain: u64) : u64 :=
 
 partial def cgPairDisjoint(i: u64, tyI: u64, q: u64, j: u64, chain: u64) : u64 :=
   if q = 0 then chain else
-  let tyJ := cell(q + 1);
-  let a := if !sliceNeedsDisjoint(tyI, tyJ) then chain else (
-    let ldA := emit(2839554057 + i * 32); -- ldp x9, x10, [xi]
+  let b := cell(q + 1);
+  let a := if !sliceNeedsDisjoint(tyI, b) then chain else (
+    let p := emit(2839554057 + i * 32); -- ldp x9, x10, [xi]
     let c := emit(0); -- cbz x10
-    let ldB := emit(2839556107 + j * 32); -- ldp x11, x12, [xj]
+    let r := emit(2839556107 + j * 32); -- ldp x11, x12, [xj]
     let d := emit(0); -- cbz x12
     let e := emit(2332688685 + sliceShift(tyI) * 1024); -- add x13, x9, x10, lsl #shA
     let f := emit(3943367103); -- cmp x13, x11
     let g := emit(0); -- b.ls
-    let h := emit(2332819822 + sliceShift(tyJ) * 1024); -- add x14, x11, x12, lsl #shB
+    let h := emit(2332819822 + sliceShift(b) * 1024); -- add x14, x11, x12, lsl #shB
     let k := emit(3943236063); -- cmp x14, x9
     let l := emit(0); -- b.ls
     let m := emit(0);
-    let pEA := patch(c, 3019898880 + (pc() - c) * 32 + 10);
-    let pEB := patch(d, 3019898880 + (pc() - d) * 32 + 12);
+    let s := patch(c, 3019898880 + (pc() - c) * 32 + 10);
+    let t := patch(d, 3019898880 + (pc() - d) * 32 + 12);
     let n := patch(g, 1409286144 + (pc() - g) * 32 + 9);
     let o := patch(l, 1409286144 + (pc() - l) * 32 + 9);
     cgFailAdd(chain, m, 335544320)
@@ -317,8 +317,8 @@ partial def cgAllDisjoint(p: u64, i: u64, chain: u64) : u64 :=
 
 partial def cgCheckClauses(c: u64, chain: u64) : u64 :=
   if c = 0 then chain else
-  let val := cgExpr(c, false);
-  let ld := loadReg(9, val);
+  let a := cgExpr(c, false);
+  let ld := loadReg(9, a);
   let br := emit(0);
   cgCheckClauses(cell(c + 5), cgFailAdd(chain, br, 3019898880 + 9))
 
@@ -334,7 +334,7 @@ partial def cgCheckedEntry(first: u64) : u64 :=
   let c0 := cgSliceGuards(cell(d + 2), 0, 0);
   let c1 := cgAllDisjoint(cell(d + 2), 0, c0);
   if cell(d + 4) = 0 then (
-    let ent := enterFrame(0);
+    let n := enterFrame(0);
     let b := cgCall(d);
     let ok := imm(1, 1);
     let c := leaveFrame();
@@ -355,13 +355,13 @@ partial def cgCheckedEntry(first: u64) : u64 :=
     let go := if f = 0 then 0 else jumpHere(f);
     let h := put(200, cell(206));
     let i := put(201, 0);
-    let cur := put(202, d);
+    let n := put(202, d);
     let j := cgBindCheckParams(cell(d + 2), 0);
     let k := cgPlanList(cell(d + 4));
-    let ent := enterFrame(cell(200));
+    let o := enterFrame(cell(200));
     let l := cgSave(cell(d + 2), 0);
     let m := cgCheckClauses(cell(d + 4), 0);
-    let rel := cgReloadArgs(cell(d + 2), 0);
+    let p := cgReloadArgs(cell(d + 2), 0);
     let b := cgCall(d);
     let ok := imm(1, 1);
     let c := leaveFrame();
@@ -396,8 +396,8 @@ partial def xSliceGuards(p: u64, chain: u64) : u64 :=
     let ld := xLoad(0, cell(p + 3)); -- rax = slice*
     let t0 := xThree(72, 133, 192); -- test rax, rax
     let c0 := xCheckedFailAdd(chain, xBranch(132)); -- je fail
-    let lr8 := xThree(76, 139, 0); -- mov r8, [rax]
-    let lr9 := xThree(76, 139, 72);
+    let h := xThree(76, 139, 0); -- mov r8, [rax]
+    let i := xThree(76, 139, 72);
     let b := xByte(8); -- mov r9, [rax + 8]
     let mx := xImmReg(1, 17592186044416); -- mov rcx, 2^44
     let c := xThree(73, 57, 201); -- cmp r9, rcx
@@ -408,7 +408,7 @@ partial def xSliceGuards(p: u64, chain: u64) : u64 :=
     let c2 := xCheckedFailAdd(c1, xBranch(132)); -- je fail
     let e := if ty != 11 then c2 else (
       let al := xThree(73, 247, 192);
-      let al7 := xDword(7); -- test r8, 7
+      let j := xDword(7); -- test r8, 7
       xCheckedFailAdd(c2, xBranch(133)) -- jne fail
     );
     let mv := xThree(77, 137, 202); -- mov r10, r9
@@ -423,33 +423,33 @@ partial def xSliceGuards(p: u64, chain: u64) : u64 :=
 
 partial def xPairDisjoint(slotI: u64, tyI: u64, q: u64, chain: u64) : u64 :=
   if q = 0 then chain else
-  let tyJ := cell(q + 1);
-  let a := if !sliceNeedsDisjoint(tyI, tyJ) then chain else (
-    let ldA := xLoad(0, slotI);
-    let lr8 := xThree(76, 139, 0); -- r8 = ptrA
-    let lr9 := xThree(76, 139, 72);
+  let m := cell(q + 1);
+  let a := if !sliceNeedsDisjoint(tyI, m) then chain else (
+    let n := xLoad(0, slotI);
+    let o := xThree(76, 139, 0); -- r8 = ptrA
+    let p := xThree(76, 139, 72);
     let b := xByte(8); -- r9 = lenA
     let t9 := xThree(77, 133, 201);
-    let jEA := xBranch(132);
-    let ldB := xLoad(0, cell(q + 3));
+    let r := xBranch(132);
+    let s := xLoad(0, cell(q + 3));
     let c := xThree(76, 139, 24); -- mov r11, [rax]
     let d := xThree(76, 139, 80);
     let e := xByte(8); -- mov r10, [rax + 8]
-    let t10 := xThree(77, 133, 210);
-    let jEB := xBranch(132);
-    let shA := sliceShift(tyI);
-    let f := if shA = 0 then 0 else (let s0 := xThree(73, 193, 225); xByte(shA)); -- shl r9, shA
-    let adA := xThree(77, 1, 193); -- add r9, r8
-    let shB := sliceShift(tyJ);
-    let g := if shB = 0 then 0 else (let s1 := xThree(73, 193, 226); xByte(shB)); -- shl r10, shB
-    let adB := xThree(77, 1, 218); -- add r10, r11
+    let t := xThree(77, 133, 210);
+    let u := xBranch(132);
+    let v := sliceShift(tyI);
+    let f := if v = 0 then 0 else (let s0 := xThree(73, 193, 225); xByte(v)); -- shl r9, shA
+    let w := xThree(77, 1, 193); -- add r9, r8
+    let x := sliceShift(m);
+    let g := if x = 0 then 0 else (let s1 := xThree(73, 193, 226); xByte(x)); -- shl r10, shB
+    let y := xThree(77, 1, 218); -- add r10, r11
     let h := xThree(77, 57, 217); -- cmp r9, r11
     let i := xBranch(134); -- jbe
     let j := xThree(77, 57, 194); -- cmp r10, r8
     let k := xBranch(134); -- jbe
     let l := xCheckedFailAdd(chain, xBranch(233)); -- jmp fail
-    let h1 := xHere(jEA);
-    let h2 := xHere(jEB);
+    let h1 := xHere(r);
+    let h2 := xHere(u);
     let h3 := xHere(i);
     let h4 := xHere(k);
     l
@@ -464,9 +464,9 @@ partial def xAllDisjoint(p: u64, chain: u64) : u64 :=
 
 partial def xCheckClauses(c: u64, chain: u64) : u64 :=
   if c = 0 then chain else
-  let val := xExpr(c, false);
-  let ld := xLoad(0, val);
-  let tst := xThree(72, 133, 192);
+  let a := xExpr(c, false);
+  let ld := xLoad(0, a);
+  let b := xThree(72, 133, 192);
   xCheckClauses(cell(c + 5), xCheckedFailAdd(chain, xBranch(132)))
 
 partial def xCheckedEntry(first: u64) : u64 :=
@@ -480,11 +480,11 @@ partial def xCheckedEntry(first: u64) : u64 :=
   let a := entry(xPc());
   let b := put(200, if xWindows() then 72 else 24);
   let c := put(201, 0);
-  let cur := put(202, d);
+  let s := put(202, d);
   let e := if xWindows() then cgSlot(1) else 0;
   let f := cgBindCheckParams(cell(d + 2), 0);
   let g := cgPlanList(cell(d + 4));
-  let ent := xEnter(cell(200));
+  let t := xEnter(cell(200));
   let h := if xWindows() then xStore(xArgReg(0), e) else 0;
   let i := xSave(cell(d + 2), if xWindows() then 1 else 0);
   let c0 := xSliceGuards(cell(d + 2), 0);
@@ -494,7 +494,7 @@ partial def xCheckedEntry(first: u64) : u64 :=
   let k := xCall(d);
   let ok := if xWindows() then (
     let ld := xLoad(1, e);
-    let stV := xThree(72, 137, 1); -- mov [rcx], rax
+    let u := xThree(72, 137, 1); -- mov [rcx], rax
     let l := xThree(72, 199, 65);
     let m := xByte(8);
     let n := xDword(1); -- mov qword [rcx+8], 1
@@ -508,7 +508,7 @@ partial def xCheckedEntry(first: u64) : u64 :=
     let o := xCheckedFailPatch(c2, xPc());
     let p := if xWindows() then (
       let ld := xLoad(1, e);
-      let stV := xThree(72, 199, 1);
+      let u := xThree(72, 199, 1);
       let q := xDword(0);
       let l := xThree(72, 199, 65);
       let m := xByte(8);

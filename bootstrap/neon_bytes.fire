@@ -30,8 +30,8 @@ partial def nbFindParamByTy(p: u64,ty: u64,skip: u64) : u64 :=
 
 partial def nbFindStepReg(p: u64,arg: u64,op: u64,step: u64,skip: u64) : u64 :=
   if p=0||arg=0 then 32 else
-  let reg:=cell(p+3);
-  if reg!=skip&&cell(p+1)=1&&neonIsStep(arg,reg,op,step) then reg else
+  let a:=cell(p+3);
+  if a!=skip&&cell(p+1)=1&&neonIsStep(arg,a,op,step) then a else
   nbFindStepReg(cell(p+2),cell(arg+5),op,step,skip)
 
 partial def nbMatchGet(e: u64,bufR: u64,iR: u64) : bool :=
@@ -43,24 +43,24 @@ partial def nbShrnFound(iR: u64) : u64 :=
   emit(2337015808+iR*33)
 
 partial def nbEmitHit64(iR: u64) : u64 :=
-  let sh1:=emit(252478497);
-  let mv1:=emit(2657484844);
-  let br1:=emit(0);
+  let b:=emit(252478497);
+  let c:=emit(2657484844);
+  let d:=emit(0);
   let i1:=emit(2432712704+iR*33);
-  let sh2:=emit(252478497+1*33);
-  let mv2:=emit(2657484812+2*32);
-  let br2:=emit(0);
+  let e:=emit(252478497+1*33);
+  let f:=emit(2657484812+2*32);
+  let g:=emit(0);
   let i2:=emit(2432712704+iR*33);
-  let sh3:=emit(252478497+2*33);
-  let mv3:=emit(2657484812+3*32);
-  let br3:=emit(0);
+  let h:=emit(252478497+2*33);
+  let i:=emit(2657484812+3*32);
+  let j:=emit(0);
   let i3:=emit(2432712704+iR*33);
-  let sh4:=emit(252478497+3*33);
-  let mv4:=emit(2657484812+4*32);
+  let k:=emit(252478497+3*33);
+  let l:=emit(2657484812+4*32);
   let a:=pc();
-  let p1:=patch(br1,3036676108+(a-br1)*32);
-  let p2:=patch(br2,3036676108+(a-br2)*32);
-  let p3:=patch(br3,3036676108+(a-br3)*32);
+  let p1:=patch(d,3036676108+(a-d)*32);
+  let p2:=patch(g,3036676108+(a-g)*32);
+  let p3:=patch(j,3036676108+(a-j)*32);
   nbShrnFound(iR)
 
 -- 1. Single-byte scan (buf: Bytes, i: u64, [stop: u64], target: u64).
@@ -78,22 +78,22 @@ partial def nbFindLoop64(iR: u64) : u64 :=
   let a0:=emit(2432762153);
   let a1:=emit(2432761856+iR*33);
   let s0:=emit(3506503944);
-  let c64:=emit(4043374879);
+  let c:=emit(4043374879);
   let bk:=emit(1409286146+(a-pc())%524288*32);
   b
 
 partial def nbFindLoop16(iR: u64) : u64 :=
   let a:=pc();
-  let c16:=emit(4043325727);
+  let f:=emit(4043325727);
   let b:=emit(0);
   let lq:=emit(1035993377);
   let cq:=emit(1847626785);
   let sq:=emit(252478497);
   let mq:=emit(2657484844);
   let c:=emit(0);
-  let a16:=emit(2432713001);
+  let g:=emit(2432713001);
   let d:=emit(2432712704+iR*33);
-  let s16:=emit(3506454792);
+  let h:=emit(3506454792);
   let e:=jumpTo(a);
   let n:=alloc(2);
   let x:=put(n,b);
@@ -103,33 +103,33 @@ partial def nbFindLoop16(iR: u64) : u64 :=
 partial def nbEmitByteFind(bufR: u64,iR: u64,stopR: u64,tR: u64) : bool :=
   let a:=emit(4043570207+tR*32);
   let sT:=emit(0);
-  let ldp:=emit(2839554057+bufR*32);
+  let q:=emit(2839554057+bufR*32);
   let b:=if stopR<8 then emit(3942645791+10*65536+stopR*32) else 0;
   let cs:=if stopR<8 then emit(2592079882+10*65536+3*4096+stopR*32) else 0;
-  let rem:=emit(3942645768+iR*65536+10*32);
-  let sLs:=emit(0);
+  let r:=emit(3942645768+iR*65536+10*32);
+  let s:=emit(0);
   let c:=emit(4043325727);
-  let sLo:=emit(0);
+  let t:=emit(0);
   let d:=emit(1308691456+tR*32);
-  let cur:=emit(2332033024+iR*65536+9*32+9);
+  let u:=emit(2332033024+iR*65536+9*32+9);
   let e:=emit(4043374879);
   let f:=emit(0);
   let g:=nbFindLoop64(iR);
-  let j16:=nbCondBr(f,pc(),3);
-  let r16:=nbFindLoop16(iR);
+  let v:=nbCondBr(f,pc(),3);
+  let w:=nbFindLoop16(iR);
   let h:=emit(0);
   let i:=pc();
   let j:=patch(g,3036676108+(i-g)*32);
   let k:=nbEmitHit64(iR);
   let l:=emit(0);
   let m:=pc();
-  let n:=patch(cell(r16+1),3036676108+(m-cell(r16+1))*32);
+  let n:=patch(cell(w+1),3036676108+(m-cell(w+1))*32);
   let o:=nbShrnFound(iR);
   let p:=pc();
   let p0:=nbCondBr(sT,p,8);
-  let p1:=nbCondBr(sLs,p,9);
-  let p2:=nbCondBr(sLo,p,3);
-  let p3:=nbCondBr(cell(r16),p,3);
+  let p1:=nbCondBr(s,p,9);
+  let p2:=nbCondBr(t,p,3);
+  let p3:=nbCondBr(cell(w),p,3);
   let p4:=jumpHere(h);
   let p5:=jumpHere(l);
   true
@@ -167,10 +167,10 @@ partial def nbByteFind(d: u64,e: u64) : bool :=
 -- 2. Two-byte anchor scan (buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u64).
 partial def nbFind2Loop(iR: u64) : u64 :=
   let a:=pc();
-  let la0:=emit(2906655009);
-  let la1:=emit(2906722595);
-  let lb0:=emit(2906670512);
-  let lb1:=emit(2906738098);
+  let d:=emit(2906655009);
+  let e:=emit(2906722595);
+  let f:=emit(2906670512);
+  let g:=emit(2906738098);
   let ca:=neonQuad(1847626752,1,1,0,1,1,0,0);
   let cb:=neonQuad(1847626752,16,16,20,1,1,0,0);
   let ab:=neonQuad(1310727168,1,1,16,1,1,1,0);
@@ -189,19 +189,19 @@ partial def nbFind2Loop(iR: u64) : u64 :=
   b
 
 partial def nbEmitByteFind2(bufR: u64,iR: u64,stopR: u64,dR: u64,b0R: u64,b1R: u64) : bool :=
-  let cB0:=emit(4043570207+b0R*32);
-  let sB0:=emit(0);
-  let cB1:=emit(4043570207+b1R*32);
-  let sB1:=emit(0);
-  let ldp:=emit(2839554057+bufR*32);
+  let j:=emit(4043570207+b0R*32);
+  let k:=emit(0);
+  let l:=emit(4043570207+b1R*32);
+  let m:=emit(0);
+  let n:=emit(2839554057+bufR*32);
   let a:=emit(3942645771+dR*65536+10*32);
-  let sDL:=emit(0);
+  let o:=emit(0);
   let b:=emit(3942645791+11*65536+stopR*32);
   let cs:=emit(2592079883+11*65536+3*4096+stopR*32);
-  let rem:=emit(3942645768+iR*65536+11*32);
-  let sLs:=emit(0);
+  let p:=emit(3942645768+iR*65536+11*32);
+  let q:=emit(0);
   let c:=emit(4043374879);
-  let sLo:=emit(0);
+  let r:=emit(0);
   let d:=emit(1308691456+b0R*32);
   let e:=emit(1308691456+b1R*32+20);
   let pA:=emit(2332033024+iR*65536+9*32+9);
@@ -212,11 +212,11 @@ partial def nbEmitByteFind2(bufR: u64,iR: u64,stopR: u64,dR: u64,b0R: u64,b1R: u
   let ph:=patch(f,3036676108+(h-f)*32);
   let ex:=nbEmitHit64(iR);
   let i:=pc();
-  let p0:=nbCondBr(sB0,i,8);
-  let p1:=nbCondBr(sB1,i,8);
-  let p2:=nbCondBr(sDL,i,9);
-  let p3:=nbCondBr(sLs,i,9);
-  let p4:=nbCondBr(sLo,i,3);
+  let p0:=nbCondBr(k,i,8);
+  let p1:=nbCondBr(m,i,8);
+  let p2:=nbCondBr(o,i,9);
+  let p3:=nbCondBr(q,i,9);
+  let p4:=nbCondBr(r,i,3);
   let p5:=jumpHere(g);
   true
 
@@ -224,11 +224,11 @@ partial def nbCmpRemDelta(e: u64,bufR: u64,iR: u64,dR: u64) : bool :=
   let op:=cell(e);
   let l:=cell(e+2);
   let r:=cell(e+3);
-  let sub:=if op=20 then r else if op=18 then l else 0;
+  let a:=if op=20 then r else if op=18 then l else 0;
   let dv:=if op=20 then l else if op=18 then r else 0;
-  sub!=0&&neonIsParamReg(dv,dR)&&cell(sub)=11 &&
-    cell(cell(sub+2))=81&&neonIsParamReg(cell(cell(sub+2)+2),bufR) &&
-    neonIsParamReg(cell(sub+3),iR)
+  a!=0&&neonIsParamReg(dv,dR)&&cell(a)=11 &&
+    cell(cell(a+2))=81&&neonIsParamReg(cell(cell(a+2)+2),bufR) &&
+    neonIsParamReg(cell(a+3),iR)
 
 partial def nbFind2FindStop(g: u64,iR: u64) : u64 :=
   let op:=cell(g);
@@ -262,27 +262,27 @@ partial def nbByteFind2(d: u64,e: u64) : bool :=
   let c0:=cell(c+2);
   let c1:=cell(c+3);
   if cell(c0)!=15||cell(c1)!=15 then false else
-  let b0N:=if neonIsParam(cell(c0+2)) then cell(c0+2) else cell(c0+3);
-  let g0N:=if b0N=cell(c0+2) then cell(c0+3) else cell(c0+2);
-  let b1N:=if neonIsParam(cell(c1+2)) then cell(c1+2) else cell(c1+3);
-  let g1N:=if b1N=cell(c1+2) then cell(c1+3) else cell(c1+2);
-  if !neonIsParam(b0N)||!neonIsParam(b1N) then false else
-  let b0R:=loopRef(b0N);
-  let b1R:=loopRef(b1N);
-  if b0R=b1R||b0R=iR||b1R=iR||b0R=a||b1R=a then false else
-  if !nbMatchGet(g0N,a,iR)||cell(g1N)!=82 then false else
-  let ix1:=cell(cell(g1N+2)+5);
-  if cell(ix1)!=10 then false else
-  let dN:=if neonIsParamReg(cell(ix1+2),iR) then cell(ix1+3)
-            else if neonIsParamReg(cell(ix1+3),iR) then cell(ix1+2) else 0;
+  let h:=if neonIsParam(cell(c0+2)) then cell(c0+2) else cell(c0+3);
+  let i:=if h=cell(c0+2) then cell(c0+3) else cell(c0+2);
+  let j:=if neonIsParam(cell(c1+2)) then cell(c1+2) else cell(c1+3);
+  let k:=if j=cell(c1+2) then cell(c1+3) else cell(c1+2);
+  if !neonIsParam(h)||!neonIsParam(j) then false else
+  let l:=loopRef(h);
+  let m:=loopRef(j);
+  if l=m||l=iR||m=iR||l=a||m=a then false else
+  if !nbMatchGet(i,a,iR)||cell(k)!=82 then false else
+  let n:=cell(cell(k+2)+5);
+  if cell(n)!=10 then false else
+  let dN:=if neonIsParamReg(cell(n+2),iR) then cell(n+3)
+            else if neonIsParamReg(cell(n+3),iR) then cell(n+2) else 0;
   if dN=0||!neonIsParam(dN) then false else
   let dR:=loopRef(dN);
-  if dR>=8||dR=iR||dR=b0R||dR=b1R||dR=a then false else
+  if dR>=8||dR=iR||dR=l||dR=m||dR=a then false else
   let g:=cell(e+2);
   let f:=nbFind2FindStop(g,iR);
-  if f>=8||f=iR||f=dR||f=b0R||f=b1R||f=a then false else
+  if f>=8||f=iR||f=dR||f=l||f=m||f=a then false else
   if !nbFind2HasDelta(g,a,iR,dR)||!nbFind2GuardOk(g,iR,f,a,dR) then false else
-  nbEmitByteFind2(a,iR,f,dR,b0R,b1R)
+  nbEmitByteFind2(a,iR,f,dR,l,m)
 
 -- 3. Two-byte either-of scan (buf: Bytes, i: u64, [stop: u64], b0: u64, b1: u64).
 partial def nbFindStopOther(p: u64,iR: u64,b0R: u64,b1R: u64) : u64 :=
@@ -307,24 +307,24 @@ partial def nbFindEitherLoop64(iR: u64) : u64 :=
   let a0:=emit(2432762153);
   let a1:=emit(2432761856+iR*33);
   let s0:=emit(3506503944);
-  let c64:=emit(4043374879);
+  let c:=emit(4043374879);
   let bk:=emit(1409286146+(a-pc())%524288*32);
   b
 
 partial def nbFindEitherLoop16(iR: u64) : u64 :=
   let a:=pc();
-  let c16:=emit(4043325727);
+  let f:=emit(4043325727);
   let b:=emit(0);
   let lq:=emit(1035993377);
-  let cq1:=emit(1847626752+20*65536+1*32+2);
-  let cq0:=emit(1847626785);
+  let g:=emit(1847626752+20*65536+1*32+2);
+  let h:=emit(1847626785);
   let oq:=emit(1319115776+2*65536+1*32+1);
   let sq:=emit(252478497);
   let mq:=emit(2657484844);
   let c:=emit(0);
-  let a16:=emit(2432713001);
+  let i:=emit(2432713001);
   let d:=emit(2432712704+iR*33);
-  let s16:=emit(3506454792);
+  let j:=emit(3506454792);
   let e:=jumpTo(a);
   let n:=alloc(2);
   let x:=put(n,b);
@@ -333,38 +333,38 @@ partial def nbFindEitherLoop16(iR: u64) : u64 :=
 
 partial def nbEmitByteFindEither(bufR: u64,iR: u64,stopR: u64,b0R: u64,b1R: u64) : bool :=
   let a:=emit(4043570207+b0R*32);
-  let sB0:=emit(0);
+  let s:=emit(0);
   let b:=emit(4043570207+b1R*32);
-  let sB1:=emit(0);
-  let ldp:=emit(2839554057+bufR*32);
+  let t:=emit(0);
+  let u:=emit(2839554057+bufR*32);
   let c:=if stopR<8 then emit(3942645791+10*65536+stopR*32) else 0;
   let cs:=if stopR<8 then emit(2592079882+10*65536+3*4096+stopR*32) else 0;
-  let rem:=emit(3942645768+iR*65536+10*32);
-  let sLs:=emit(0);
+  let v:=emit(3942645768+iR*65536+10*32);
+  let w:=emit(0);
   let d:=emit(4043325727);
-  let sLo:=emit(0);
+  let x:=emit(0);
   let e:=emit(1308691456+b0R*32);
   let f:=emit(1308691456+b1R*32+20);
-  let cur:=emit(2332033024+iR*65536+9*32+9);
+  let y:=emit(2332033024+iR*65536+9*32+9);
   let g:=emit(4043374879);
   let h:=emit(0);
   let i:=nbFindEitherLoop64(iR);
-  let j16:=nbCondBr(h,pc(),3);
-  let r16:=nbFindEitherLoop16(iR);
+  let z:=nbCondBr(h,pc(),3);
+  let a0:=nbFindEitherLoop16(iR);
   let j:=emit(0);
   let k:=pc();
   let l:=patch(i,3036676108+(k-i)*32);
   let m:=nbEmitHit64(iR);
   let n:=emit(0);
   let o:=pc();
-  let p:=patch(cell(r16+1),3036676108+(o-cell(r16+1))*32);
+  let p:=patch(cell(a0+1),3036676108+(o-cell(a0+1))*32);
   let q:=nbShrnFound(iR);
   let r:=pc();
-  let p0:=nbCondBr(sB0,r,8);
-  let p1:=nbCondBr(sB1,r,8);
-  let p2:=nbCondBr(sLs,r,9);
-  let p3:=nbCondBr(sLo,r,3);
-  let p4:=nbCondBr(cell(r16),r,3);
+  let p0:=nbCondBr(s,r,8);
+  let p1:=nbCondBr(t,r,8);
+  let p2:=nbCondBr(w,r,9);
+  let p3:=nbCondBr(x,r,3);
+  let p4:=nbCondBr(cell(a0),r,3);
   let p5:=jumpHere(j);
   let p6:=jumpHere(n);
   true
@@ -386,71 +386,71 @@ partial def nbByteFindEither(d: u64,e: u64) : bool :=
   let c0:=cell(g+2);
   let c1:=cell(g+3);
   if cell(c0)!=15||cell(c1)!=15 then false else
-  let b0N:=if neonIsParam(cell(c0+2)) then cell(c0+2) else cell(c0+3);
-  let g0N:=if b0N=cell(c0+2) then cell(c0+3) else cell(c0+2);
-  let b1N:=if neonIsParam(cell(c1+2)) then cell(c1+2) else cell(c1+3);
-  let g1N:=if b1N=cell(c1+2) then cell(c1+3) else cell(c1+2);
-  if !neonIsParam(b0N)||!neonIsParam(b1N) then false else
-  let b0R:=loopRef(b0N);
-  let b1R:=loopRef(b1N);
-  if b0R>=8||b1R>=8||b0R=b1R||b0R=iR||b1R=iR||b0R=b||b1R=b then false else
-  let i:=if f=0 then nbMatchGet(g0N,b,iR)
-              else (neonIsLetRef(g0N,f)&&nbMatchGet(cell(f+2),b,iR));
-  let j:=if f=0 then nbMatchGet(g1N,b,iR)
-              else neonIsLetRef(g1N,f);
+  let l:=if neonIsParam(cell(c0+2)) then cell(c0+2) else cell(c0+3);
+  let m:=if l=cell(c0+2) then cell(c0+3) else cell(c0+2);
+  let n:=if neonIsParam(cell(c1+2)) then cell(c1+2) else cell(c1+3);
+  let o:=if n=cell(c1+2) then cell(c1+3) else cell(c1+2);
+  if !neonIsParam(l)||!neonIsParam(n) then false else
+  let p:=loopRef(l);
+  let q:=loopRef(n);
+  if p>=8||q>=8||p=q||p=iR||q=iR||p=b||q=b then false else
+  let i:=if f=0 then nbMatchGet(m,b,iR)
+              else (neonIsLetRef(m,f)&&nbMatchGet(cell(f+2),b,iR));
+  let j:=if f=0 then nbMatchGet(o,b,iR)
+              else neonIsLetRef(o,f);
   if !i||!j then false else
-  let k:=if a=4 then 31 else nbFindStopOther(cell(d+2),iR,b0R,b1R);
+  let k:=if a=4 then 31 else nbFindStopOther(cell(d+2),iR,p,q);
   if (a=5&&k>=8)||!nbGuardStop(cell(e+2),iR,k,b) then false else
-  nbEmitByteFindEither(b,iR,k,b0R,b1R)
+  nbEmitByteFindEither(b,iR,k,p,q)
 
 -- 4. Checked Bytes -> MutBytes bulk copy (src: Bytes, sOff, dst: MutBytes, dOff, n).
 partial def nbCopyLoops() : u64 :=
-  let c64:=emit(4043374879);
+  let j:=emit(4043374879);
   let a:=emit(0);
   let b:=pc();
   let l0:=emit(2906655009);
   let l1:=emit(2906722595);
-  let st0:=emit(2902460769);
-  let st1:=emit(2902528355);
+  let k:=emit(2902460769);
+  let l:=emit(2902528355);
   let a0:=emit(2432762153);
   let a1:=emit(2432762219);
   let r0:=emit(3506503944);
   let c:=emit(4043374879);
   let d:=emit(1409286146+(b-pc())%524288*32);
-  let h16:=nbCondBr(a,pc(),3);
+  let m:=nbCondBr(a,pc(),3);
   let e:=pc();
   let f:=emit(4043325727);
   let g:=emit(0);
   let lq:=emit(1035993377);
   let sq:=emit(1031799137);
-  let aq0:=emit(2432713001);
-  let aq1:=emit(2432713067);
+  let n:=emit(2432713001);
+  let o:=emit(2432713067);
   let rq:=emit(3506454792);
   let h:=jumpTo(e);
   let h8:=nbCondBr(g,pc(),3);
   let i:=emit(4043317535);
-  let sk8:=emit(0);
+  let p:=emit(0);
   let lx:=emit(4181721388);
   let sx:=emit(4177527148);
   let rx:=emit(3506446600);
-  nbCondBr(sk8,pc(),3)
+  nbCondBr(p,pc(),3)
 
 partial def nbEmitByteCopy(srcR: u64,sOffR: u64,dstR: u64,dOffR: u64,nR: u64) : bool :=
-  let lds:=emit(2839554057+srcR*32);
+  let h:=emit(2839554057+srcR*32);
   let a:=emit(3942645770+sOffR*65536+10*32);
   let sS:=emit(0);
-  let cs0:=emit(3942645791+10*65536+nR*32);
-  let mn0:=emit(2592079880+10*65536+3*4096+nR*32);
-  let ldd:=emit(2839556107+dstR*32);
+  let i:=emit(3942645791+10*65536+nR*32);
+  let j:=emit(2592079880+10*65536+3*4096+nR*32);
+  let k:=emit(2839556107+dstR*32);
   let b:=emit(3942645772+dOffR*65536+12*32);
   let sD:=emit(0);
-  let cs1:=emit(3942645791+12*65536+8*32);
-  let mn1:=emit(2592079880+12*65536+3*4096+8*32);
+  let l:=emit(3942645791+12*65536+8*32);
+  let m:=emit(2592079880+12*65536+3*4096+8*32);
   let c8:=emit(4043317535);
   let s8:=emit(0);
   let c:=emit(2332033024+sOffR*65536+9*32+9);
   let d:=emit(2332033024+dOffR*65536+11*32+11);
-  let svN:=movReg(13,8);
+  let n:=movReg(13,8);
   let e:=nbCopyLoops();
   let f:=emit(3405774848+8*65536+13*32+13);
   let uS:=emit(2332033024+13*65536+sOffR*33);
@@ -478,10 +478,10 @@ partial def nbByteCopy(d: u64,e: u64) : bool :=
   if c>=8||f>=8||loopHasSelf(cell(e+3),d) then false else
   let h:=cell(e+4);
   if cell(h)!=7 then false else
-  let op0:=cell(h+2);
-  let nxt:=cell(h+3);
-  let i:=if cell(nxt)=7 then cell(nxt+3) else nxt;
-  let j:=if cell(op0)=83 then op0 else if cell(nxt)=7 then cell(nxt+2) else 0;
+  let a:=cell(h+2);
+  let b:=cell(h+3);
+  let i:=if cell(b)=7 then cell(b+3) else b;
+  let j:=if cell(a)=83 then a else if cell(b)=7 then cell(b+2) else 0;
   if j=0||cell(j)!=83||cell(i)!=6||cell(i+7)!=d then false else
   let k:=nbFindStepReg(cell(d+2),cell(i+2),10,1,32);
   let l:=nbFindStepReg(cell(d+2),cell(i+2),10,1,k);
@@ -495,11 +495,11 @@ partial def nbByteCopy(d: u64,e: u64) : bool :=
   let r:=if q then k else l;
   let s:=if q then l else k;
   let g:=cell(e+2);
-  let gOk:=(cell(g)=15&&neonIsParamReg(cell(g+2),nR)&&neonConst(cell(g+3),0)) ||
+  let n:=(cell(g)=15&&neonIsParamReg(cell(g+2),nR)&&neonConst(cell(g+3),0)) ||
              (cell(g)=22&&cell(cell(g+2))=22);
-  if !neonIsParamReg(o,r)||!gOk then false else
-  let t:=if cell(op0)=83 then nbMatchGet(p,c,s)
-               else (neonIsLetRef(p,h)&&nbMatchGet(op0,c,s));
+  if !neonIsParamReg(o,r)||!n then false else
+  let t:=if cell(a)=83 then nbMatchGet(p,c,s)
+               else (neonIsLetRef(p,h)&&nbMatchGet(a,c,s));
   if !t then false else
   nbEmitByteCopy(c,s,f,r,nR)
 
@@ -507,9 +507,9 @@ partial def nbByteCopy(d: u64,e: u64) : bool :=
 partial def nbEqualLoop(aOffR: u64,bOffR: u64,nR: u64) : u64 :=
   let a:=emit(2332033024+aOffR*65536+9*32+9);
   let b:=emit(2332033024+bOffR*65536+11*32+11);
-  let acc:=imm(14,0);
+  let j:=imm(14,0);
   let c:=pc();
-  let c16:=emit(4043325727);
+  let k:=emit(4043325727);
   let d:=emit(0);
   let la:=emit(1035993376);
   let lb:=emit(1035993441);
@@ -524,27 +524,27 @@ partial def nbEqualLoop(aOffR: u64,bOffR: u64,nR: u64) : u64 :=
   let bk:=jumpTo(c);
   let h8:=nbCondBr(d,pc(),3);
   let f:=emit(4043317535);
-  let sk8:=emit(0);
-  let lxa:=emit(4181721388);
-  let lxb:=emit(4181721453);
+  let l:=emit(0);
+  let m:=emit(4181721388);
+  let n:=emit(4181721453);
   let cx:=emit(3943498143);
   let g:=emit(0);
-  let am8:=emit(2432704974);
+  let o:=emit(2432704974);
   let h:=pc();
   let i:=patch(e,872415244+(h-e)*32);
-  let pm8:=patch(g,1409286145+(h-g)*32);
-  let pd:=nbCondBr(sk8,h,3);
+  let p:=patch(g,1409286145+(h-g)*32);
+  let pd:=nbCondBr(l,h,3);
   let uA:=emit(2332033024+14*65536+aOffR*33);
   let uB:=emit(2332033024+14*65536+bOffR*33);
   emit(3405774848+14*65536+nR*33)
 
 partial def nbEmitByteEqual(aR: u64,aOffR: u64,bR: u64,bOffR: u64,nR: u64) : bool :=
-  let lda:=emit(2839554057+aR*32);
+  let e:=emit(2839554057+aR*32);
   let a:=emit(3942645770+aOffR*65536+10*32);
   let sA:=emit(0);
   let c0:=emit(3942645791+10*65536+nR*32);
   let m0:=emit(2592079880+10*65536+3*4096+nR*32);
-  let ldb:=emit(2839556107+bR*32);
+  let f:=emit(2839556107+bR*32);
   let b:=emit(3942645772+bOffR*65536+12*32);
   let sB:=emit(0);
   let c1:=emit(3942645791+12*65536+8*32);

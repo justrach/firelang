@@ -65,7 +65,7 @@ partial def objCopy(p: u64, s: u64) : u64 :=
 -- No subsections: internal branch displacements are already final.
 partial def objHeader(h: u64, text: u64, rel: u64) : u64 :=
   let a := obj32(h, 4277009103);
-  let cpu := obj32(h + 4, if targetX64() then 16777223 else 16777228);
+  let z := obj32(h + 4, if targetX64() then 16777223 else 16777228);
   let b := obj32(h + 8, if targetX64() then 3 else 0);
   let c := obj32(h + 12, 1);
   let d := obj32(h + 16, 4);
@@ -122,8 +122,8 @@ partial def objSymbol(p: u64, names: u64, off: u64, name: u64, info: u64, value:
 partial def objImports(node: u64, sym: u64, names: u64, index: u64, off: u64) : u64 :=
   if node = 0 then off else
   let a := put(node + 2, index);
-  let end := objSymbol(sym + 16 * index, names, off, cell(node + 1), 1, 0);
-  objImports(cell(node), sym, names, index + 1, end)
+  let b := objSymbol(sym + 16 * index, names, off, cell(node + 1), 1, 0);
+  objImports(cell(node), sym, names, index + 1, b)
 
 partial def objSymbols(sym: u64, names: u64, locals: u64) : u64 :=
   let a := if locals = 0 then 1 else objSymbol(sym, names, 1, "ltmp0", 270, 0);
@@ -157,15 +157,15 @@ partial def writeObject() : u64 :=
   let c := if cell(258) = 0 then 6 else length(cell(258)) + 1;
   let d := objAlign(1 + 6 * a + c + cell(255));
   let e := objOffset(pc());
-  let rel := 312 + objAlign(e);
-  let sym := rel + 8 * cell(257);
-  let str := sym + 16 * b;
-  if str + d > 4294967295 then fail(0, "object file too large") else
+  let m := 312 + objAlign(e);
+  let n := m + 8 * cell(257);
+  let o := n + 16 * b;
+  if o + d > 4294967295 then fail(0, "object file too large") else
   let f := cell(251) - 312;
-  let g := newBytes(str + d - rel);
-  let h := objHeader(f, e, rel);
-  let i := objTables(f, sym, b, str, d, a);
-  let j := objSymbols(g + sym - rel, g + str - rel, a);
+  let g := newBytes(o + d - m);
+  let h := objHeader(f, e, m);
+  let i := objTables(f, n, b, o, d, a);
+  let j := objSymbols(g + n - m, g + o - m, a);
   let k := objRelocs(cell(256), g, a);
-  let l := objWrite(f, rel);
-  objWrite(g, str + d - rel)
+  let l := objWrite(f, m);
+  objWrite(g, o + d - m)

@@ -62,8 +62,8 @@ partial def heapCall(e: u64, env: u64, op: u64) : u64 :=
   let c := if op = 35 || op = 36 || op = 39 || op = 42 then heapRead(a, env, t, op = 35) else
               tyExpr(a, env, if op = 34 then 1 else 4);
   let d := cell(a + 5);
-  let source := if op = 40 then heapRead(d, env, t, false) else 0;
+  let g := if op = 40 then heapRead(d, env, t, false) else 0;
   let f := if op >= 40 then heapCallback(e, if op = 40 then d else a, op) else
               tyArgs(t, d, 0, env, if op = 36 then 1 else if op = 37 && cell(e + 8) != 62 then 2 else 0, 0);
-  let tag := put(e, op);
+  let h := put(e, op);
   heapResult(op)

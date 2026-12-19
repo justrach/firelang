@@ -15,10 +15,10 @@ partial def operandEmit(e: u64, r: u64) : u64 :=
   if op < 10 then leafValue(e, r) else
   let a := leafBase(e);
   let b := cell(e + (if leafFlip(e) then 2 else 3));
-  let arg := leafImmediate(op, a, b);
-  let ls := if op = 10 && arg = 4096 then leafShift(a) else 0;
-  let c := operandEmit(if arg > 4096 then cell(a + 2) else if ls != 0 then leafBase(a) else a, r);
-  if arg != 4096 then leafApply(op, arg, r, r) else
+  let h := leafImmediate(op, a, b);
+  let ls := if op = 10 && h = 4096 then leafShift(a) else 0;
+  let c := operandEmit(if h > 4096 then cell(a + 2) else if ls != 0 then leafBase(a) else a, r);
+  if h != 4096 then leafApply(op, h, r, r) else
   let d := if r < 9 then 9 else loopNext(r);
   let rs := if op <= 11 && ls = 0 then leafShift(b) else 0;
   if ls != 0 || rs != 0 then (

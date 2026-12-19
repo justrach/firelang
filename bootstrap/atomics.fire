@@ -30,7 +30,7 @@ partial def atomCall(e: u64, env: u64, op: u64) : u64 :=
   if cell(a) != 5 || (ty != 8 && ty != 11) then fail(pos(t), "expected a named Atomics value or AtomicWords slice") else
   let c := if ty = 11 then put(108, 1) else put(106, 1);
   let d := tyArgs(t, cell(a + 5), 0, env, if op = 64 then 1 else if op = 68 then 3 else 2, 0);
-  let tag := put(e, op);
+  let g := put(e, op);
   let f := serviceRecord(e);
   1
 
@@ -60,9 +60,9 @@ partial def atomFor(e: u64, env: u64) : u64 :=
     fail(pos(t), "operation requires uses [Files.Read]") else 0;
   let io := if wm / 256 % 2 != 0 && cell(103) / 256 % 2 = 0 then
     fail(pos(t), "operation requires uses [Io]") else 0;
-  let dir := if wm / 512 % 2 != 0 && cell(103) / 512 % 2 = 0 then
+  let i := if wm / 512 % 2 != 0 && cell(103) / 512 % 2 = 0 then
     fail(pos(t), "operation requires uses [Dir]") else 0;
-  let tag := put(e, 63);
+  let j := put(e, 63);
   let h := serviceRecord(e);
   4
 
@@ -90,14 +90,14 @@ partial def atomCheck(e: u64) : u64 :=
   let a := cell(e + 2);
   let b := smCheckArgs(a);
   if cell(e) = 63 then (
-    let req := cell(cell(e + 7) + 4);
-    let c := atomRequirements(e, a, cell(a + 5), req);
+    let i := cell(cell(e + 7) + 4);
+    let c := atomRequirements(e, a, cell(a + 5), i);
     let d := proofNote(e, "Exclusive owner; workers share it only through atomic instructions");
     explainLine("  parFor: exclusive owner; workers share it only through atomics")) else
   let f := smStart();
   let g := smText("(bvult ");
   let h := smTerm(cell(a + 5));
-  let mid := smText(if cell(a + 6) = 11 then " (wlen " else " (hlen ");
+  let i := smText(if cell(a + 6) = 11 then " (wlen " else " (hlen ");
   let j := smTerm(a);
   let k := smText("))");
   let l := smProve(f, e, "cannot prove atomic index < len(counters)");
@@ -120,7 +120,7 @@ partial def atomLse(op: u64) : u64 :=
 partial def atomExclusive(op: u64) : u64 :=
   if op = 68 then (
     let a := emit(3361733934); -- ldaxr x14, [x9]
-    let same := emit(3943432671); -- cmp x14, x12
+    let b := emit(3943432671); -- cmp x14, x12
     let c := emit(1409286273); -- b.ne clrex
     let d := emit(3356491053); -- stlxr w15, x13, [x9]
     let e := emit(905969551); -- cbnz w15, ldaxr
@@ -156,10 +156,10 @@ partial def atomEmit(e: u64, dst: u64) : u64 :=
   let k := loadReg(10, at);
   let l := if c = 0 then 0 else loadReg(if op = 68 then 12 else 11, g);
   let m := if d = 0 then 0 else loadReg(13, h);
-  let ptr := if cell(a + 6) = 11 then emit(4181721088 + 9 * 32 + 9) else 0;
+  let i := if cell(a + 6) = 11 then emit(4181721088 + 9 * 32 + 9) else 0;
   let n := emit(2332691753); -- add x9, x9, x10, lsl #3
   let o := if cell(a + 6) = 11 then 0 else emit(2432713001); -- add x9, x9, #16
-  let run := if op = 64 then emit(3370122540) else -- ldar x12, [x9]
+  let q := if op = 64 then emit(3370122540) else -- ldar x12, [x9]
     if op = 75 then (let p := emit(3365928235); emit(2852848620)) else -- stlr x11, [x9]; mov x12, x11
     if targetMac() then atomLse(op) else atomExclusive(op);
   storeReg(12, dst)
@@ -185,7 +185,7 @@ partial def atomLoopLse(op: u64, r: u64, valReg: u64, desReg: u64, t1: u64) : u6
 partial def atomLoopExclusive(op: u64, r: u64, valReg: u64, desReg: u64, t1: u64, t2: u64, st: u64) : u64 :=
   if op = 68 then (
     let a := emit(3361733984 + t1); -- ldaxr x<t1>, [x11]
-    let same := emit(3942645791 + valReg * 65536 + t1 * 32); -- cmp x<t1>, x<valReg>
+    let b := emit(3942645791 + valReg * 65536 + t1 * 32); -- cmp x<t1>, x<valReg>
     let c := emit(1409286273); -- b.ne clrex
     let d := emit(3355508064 + st * 65536 + desReg); -- stlxr w<st>, x<desReg>, [x11]
     let e := emit(905969536 + st); -- cbnz w<st>, ldaxr
@@ -241,7 +241,7 @@ partial def atomLoop(e: u64, r: u64) : u64 :=
   ) else if h then emit(2432696331 + (16 + g * 8) * 1024 + b * 32) else (
     let o := emit(2332036107 + i * 65536 + b * 32); -- add x11, x<b>, x<i>, lsl #3
     emit(2432713067)); -- add x11, x11, #16
-  let run := if op = 64 then emit(3370122592 + r) else -- ldar x<r>, [x11]
+  let q := if op = 64 then emit(3370122592 + r) else -- ldar x<r>, [x11]
     if op = 75 then (let p := emit(3365928288 + j); movReg(r, j)) else -- stlr x<j>, [x11]
     if targetMac() then atomLoopLse(op, r, j, l, t1) else atomLoopExclusive(op, r, j, l, t1, t2, st);
   r
@@ -290,7 +290,7 @@ partial def atomRangeLseOp(op: u64, v: u64) : u64 :=
   emit(4175438176 + v * 65536 + 31) -- ldeoral x<v>, xzr, [x11]
 
 partial def atomRangeLatch(loopHead: u64) : bool :=
-  let inc := emit(2432697344); -- add x0, x0, #1
+  let b := emit(2432697344); -- add x0, x0, #1
   let a := emit(3942776863); -- cmp x0, x2
   let c := pc();
   if c - loopHead >= 262144 then false else
@@ -323,7 +323,7 @@ partial def atomRangeSingle(d: u64, e: u64) : bool :=
     let t2 := loopNext(t1);
     let st := loopNext(t2);
     if !targetMac() && op != 75 && st >= 18 then false else
-    let run := if op = 75 then emit(3365928288 + v) else
+    let s := if op = 75 then emit(3365928288 + v) else
       if targetMac() then atomRangeLseOp(op, v) else atomLoopExclusive(op, t1, v, 0, t1, t2, st);
     atomRangeLatch(n)) else (
     let o := atomCleanX11(c);
@@ -336,7 +336,7 @@ partial def atomRangeSingle(d: u64, e: u64) : bool :=
     let t2 := loopNext(t1);
     let st := loopNext(t2);
     if !targetMac() && op != 75 && st >= 18 then false else
-    let run := if op = 75 then emit(3365928288 + k) else
+    let s := if op = 75 then emit(3365928288 + k) else
       if targetMac() then (
         let v := if op = 77 || op = 78 then (
           let l := emit((if op = 77 then 3405775840 else 2854224864) + k * 65536 + t1);
@@ -409,7 +409,7 @@ partial def xAtomEmit(e: u64, dst: u64) : u64 :=
   let h := if d = 0 then 0 else xExpr(d, false);
   let i := xLoad(0, f);
   let j := xLoad(1, at);
-  let lea := if cell(a + 6) = 11 then (
+  let y := if cell(a + 6) = 11 then (
     let k := xThree(72, 139, 0);
     let l := xThree(76, 141, 4);
     xByte(200)
@@ -417,21 +417,21 @@ partial def xAtomEmit(e: u64, dst: u64) : u64 :=
     let l := xThree(76, 141, 68); -- lea r8, [rax + rcx*8 + 16]
     xTwo(200, 16)
   );
-  let run := if op = 64 then xThree(73, 139, 0) else -- mov rax, [r8]
+  let z := if op = 64 then xThree(73, 139, 0) else -- mov rax, [r8]
     if op = 65 then (
-      let add := xLoad(0, g);
+      let a0 := xLoad(0, g);
       let m := xThree(240, 73, 15); -- m xadd [r8], rax
       xTwo(193, 0)) else
     if op = 75 then (
-      let val := xLoad(0, g);
+      let a0 := xLoad(0, g);
       let n := xThree(72, 137, 194); -- mov rdx, rax
       xThree(73, 135, 16)) else -- xchg [r8], rdx
     if op = 76 then (
-      let val := xLoad(0, g);
+      let a0 := xLoad(0, g);
       xThree(73, 135, 0)) else -- xchg [r8], rax
     if op = 77 then (
-      let sub := xLoad(0, g);
-      let neg := xThree(72, 247, 216); -- neg rax
+      let a0 := xLoad(0, g);
+      let b0 := xThree(72, 247, 216); -- neg rax
       let m := xThree(240, 73, 15); -- m xadd [r8], rax
       xTwo(193, 0)) else
     if op = 68 then (

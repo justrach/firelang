@@ -28,8 +28,8 @@ partial def lexStringEnd(start: u64, i: u64) : u64 :=
   else if c = 0 || c = 10 || c = 13 then fail(start, "unterminated string")
   else if c >= 128 then fail(i, "expected ASCII in string")
   else if !systemMode() && c = 92 then (
-    let esc := src(i + 1);
-    if esc = 0 || esc = 10 || esc = 13 || esc >= 128 then fail(start, "unterminated escape in string")
+    let a := src(i + 1);
+    if a = 0 || a = 10 || a = 13 || a >= 128 then fail(start, "unterminated escape in string")
     else lexStringEnd(start, i + 2))
   else lexStringEnd(start, i + 1)
 
@@ -135,10 +135,10 @@ partial def pIdentifier() : u64 :=
 partial def pGlobal() : u64 :=
   let t := pIdentifier();
   if systemMode() || !isTok(cell(50), ".") then t else
-  let dot := pTake();
+  let a := pTake();
   let b := pIdentifier();
-  if pos(dot) != pos(t) + cell(t + 1) || pos(b) != pos(dot) + 1 then
-    fail(pos(dot), "use package.member without spaces") else
+  if pos(a) != pos(t) + cell(t + 1) || pos(b) != pos(a) + 1 then
+    fail(pos(a), "use package.member without spaces") else
   let c := put(t + 1, cell(51) - pos(t));
   t
 
@@ -181,8 +181,8 @@ partial def pNode(op: u64, t: u64, x: u64, y: u64, z: u64) : u64 :=
 
 -- List parsers carry the address of the next link, appending in source order.
 partial def pArgs(link: u64) : u64 :=
-  let arg := put(link, pExpr(1));
-  if pEat(",") then pArgs(arg + 5) else pNeed(")", "expected ')' after arguments")
+  let a := put(link, pExpr(1));
+  if pEat(",") then pArgs(a + 5) else pNeed(")", "expected ')' after arguments")
 
 -- bytes("...") is an owned buffer, never a pointer into the source. Use
 -- ordinary checked constructors for short literal names and messages.
@@ -204,9 +204,9 @@ partial def pLitCopy(i: u64, end: u64, buf: u64, out: u64) : u64 :=
   let c := src(i);
   if c != 92 then (let w := setByte(buf, out, c); pLitCopy(i + 1, end, buf, out + 1)) else
   if i + 1 >= end then fail(i, "unterminated escape in string literal") else
-  let esc := src(i + 1);
-  let ch := if esc = 110 then 10 else if esc = 116 then 9 else if esc = 114 then 13 else
-            if esc = 92 then 92 else if esc = 34 then 34 else if esc = 48 then 0 else
+  let a := src(i + 1);
+  let ch := if a = 110 then 10 else if a = 116 then 9 else if a = 114 then 13 else
+            if a = 92 then 92 else if a = 34 then 34 else if a = 48 then 0 else
             fail(i, "unsupported escape in lit(...)") + 256;
   let w := setByte(buf, out, ch);
   pLitCopy(i + 2, end, buf, out + 1)
@@ -215,20 +215,20 @@ partial def pLitLiteral() : u64 :=
   let a := pTake();
   let b := pNeed(")", "expected ')' after string literal in lit(...)");
   let c := cell(a + 1) - 2;
-  let buf := newBytes(c + 1);
-  let n := pLitCopy(pos(a) + 1, pos(a) + 1 + c, buf, 0);
+  let d := newBytes(c + 1);
+  let n := pLitCopy(pos(a) + 1, pos(a) + 1 + c, d, 0);
   let e := pNode(126, a, 0, 0, 0);
-  let len := put(e + 8, n);
-  let ptr := put(e + 11, buf);
+  let f := put(e + 8, n);
+  let g := put(e + 11, d);
   e
 
 partial def pStoreLit(name: u64) : u64 :=
   let a := pTake();
   let b := pNeed(")", "expected one ASCII literal in Store.lit(...)");
-  let ptr := pNode(4, a, 0, 0, 0);
-  let c := put(ptr + 8, 255);
-  let d := put(ptr + 5, errWord(a, cell(a + 1) - 2));
-  pNode(6, name, ptr, 0, 0)
+  let e := pNode(4, a, 0, 0, 0);
+  let c := put(e + 8, 255);
+  let d := put(e + 5, errWord(a, cell(a + 1) - 2));
+  pNode(6, name, e, 0, 0)
 
 partial def pNameExpr() : u64 :=
   let a := pGlobal();
@@ -262,9 +262,9 @@ partial def pPrefix() : u64 :=
   else if pEat("if") then
     let d := pExpr(1);
     let e := pNeed("then", "expected 'then'");
-    let yes := pExpr(1);
+    let k := pExpr(1);
     let f := pNeed("else", "expected 'else'");
-    pNode(8, t, d, yes, pExpr(1))
+    pNode(8, t, d, k, pExpr(1))
   else if pEat("let") then
     let g := pIdentifier();
     let h := pNeed(":=", "expected ':='");
@@ -312,7 +312,7 @@ partial def pParams(d: u64, link: u64, count: u64) : u64 :=
   if count = 0 && !systemMode() && cell(d) = 1 && cell(d + 13) = 0 &&
      isTok(cell(50), "bytes") && !pRefined(cell(50), cell(54)) then matrixDecl(d, b) else
   let e := put(link, alloc(7));
-  let key := put(e, b);
+  let a := put(e, b);
   let ty := put(e + 1, pType());
   let f := put(e + 6, cell(55));
   if pEat(",") then pParams(d, e + 2, count + 1) else
@@ -341,7 +341,7 @@ partial def pRefinement(d: u64) : u64 :=
   let h := pBody(d);
   if cell(56) = 0 then fail(pos(b), "refinement must reference 'self'") else
   let p := put(d + 2, alloc(7));
-  let key := put(p, cell(56));
+  let l := put(p, cell(56));
   let i := put(p + 1, 1);
   let j := put(d + 8, 1);
   let ty := put(d + 3, 2);
@@ -351,9 +351,9 @@ partial def pRefinement(d: u64) : u64 :=
 partial def pPreconditions(p: u64, link: u64) : u64 :=
   if p = 0 then link else
   if cell(p + 6) = 0 then pPreconditions(cell(p + 2), link) else
-  let arg := pNode(5, cell(p), 0, 0, 0);
-  let pre := put(link, pNode(6, cell(p + 6), arg, 0, 0));
-  pPreconditions(cell(p + 2), pre + 5)
+  let a := pNode(5, cell(p), 0, 0, 0);
+  let b := put(link, pNode(6, cell(p + 6), a, 0, 0));
+  pPreconditions(cell(p + 2), b + 5)
 
 partial def pEffects() : u64 :=
   if systemMode() || !pEat("uses") then 0 else
@@ -375,7 +375,7 @@ partial def pDefinition(d: u64) : u64 :=
   let b := cell(55);
   let c := put(d + 15, pEffects());
   let e := if systemMode() || !pEat("throws") then 0 else errSignature(d);
-  let pre := pContracts(pPreconditions(cell(d + 2), d + 4), "requires");
+  let a := pContracts(pPreconditions(cell(d + 2), d + 4), "requires");
   -- E[8] = 1 refers to result, never a source name.
   let f := if b = 0 then d + 5 else (
     let g := pNode(5, b, 0, 0, 0);
@@ -402,7 +402,7 @@ partial def pDecl() : u64 :=
   let b := put(d + 17, pos(a));
   if !systemMode() && pEat("type") then pRefinement(d) else
   let c := if !pEat("@") then 0 else if pEat("grid") then 5 else
-    (let tag := pNeed("parallel", "expected @parallel or @grid"); 1);
+    (let k := pNeed("parallel", "expected @parallel or @grid"); 1);
   let e := put(d, pDeclKind());
   if c != 0 && (systemMode() || e != 1) then fail(pos(a), "map attributes require a checked def") else
   let f := put(d + 13, c);

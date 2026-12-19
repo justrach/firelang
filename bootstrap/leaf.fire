@@ -59,7 +59,7 @@ partial def leafApply(op: u64, arg: u64, rd: u64, a: u64) : u64 :=
   if arg > 4096 then emit(arg + a * 32 + rd) else
   if op <= 11 then emit((if op = 10 then 2432696320 else 3506438144) + arg * 1024 + a * 32 + rd) else
   if op >= 15 then (
-    let cmp := emit(4043309087 + arg * 1024 + a * 32);
+    let b := emit(4043309087 + arg * 1024 + a * 32);
     armSet(rd, armCondition(op, false))) else
   if op = 12 && arg >= 64 then leafShifted(10, 1 + (arg - 64) * 1024, rd, a, a) else
   scalarScale(op, arg, rd, a)
@@ -67,13 +67,13 @@ partial def leafApply(op: u64, arg: u64, rd: u64, a: u64) : u64 :=
 partial def leafExpr(e: u64, rd: u64) : u64 :=
   let op := cell(e);
   if op < 10 then leafValue(e, rd) else
-  let lhs := leafBase(e);
+  let h := leafBase(e);
   let b := cell(e + (if leafFlip(e) then 2 else 3));
-  let arg := leafImmediate(op, lhs, b);
-  let c := if op = 10 && arg = 4096 && cell(b) = 5 then leafShift(lhs) else 0;
-  let a := if arg > 4096 then cell(lhs + 2) else if c != 0 then leafBase(lhs) else lhs;
+  let i := leafImmediate(op, h, b);
+  let c := if op = 10 && i = 4096 && cell(b) = 5 then leafShift(h) else 0;
+  let a := if i > 4096 then cell(h + 2) else if c != 0 then leafBase(h) else h;
   let d := if cell(a) = 5 then cell(cell(a + 7) + 3) else (let f := leafExpr(a, 9); 9);
-  if arg != 4096 then leafApply(op, arg, rd, d) else
+  if i != 4096 then leafApply(op, i, rd, d) else
   let g := if cell(b) = 5 then cell(cell(b + 7) + 3) else (let f := leafValue(b, 10); 10);
   if c != 0 then leafShifted(op, c, rd, g, d) else
   wordOp(op, cell(e + 8), rd, d, g)

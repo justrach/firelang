@@ -5,12 +5,12 @@ partial def xbFold(r: u64, lanes: u64) : u64 :=
   if lanes >= 4 then 0 else
   let a := xGridXmm(112, 5, r); -- pshufd: pair neighbors or exchange halves
   let b := xByte(if lanes = 1 then 177 else 78);
-  let add := xGridXmm(254, r, 5);
+  let c := xGridXmm(254, r, 5);
   xbFold(r, lanes * 2)
 
 partial def xbCommit(i: u64, lanes: u64) : u64 :=
   let a := xGridXmm(126, 1, 0); -- movd eax,xmm1
-  let add := xlReg(3, xArgReg(i + 2), 0);
+  let d := xlReg(3, xArgReg(i + 2), 0);
   if i + 1 = lanes then 0 else
   let b := xGridXmm(115, 3, 1); -- psrldq xmm1,4
   let c := xByte(4);
@@ -18,7 +18,7 @@ partial def xbCommit(i: u64, lanes: u64) : u64 :=
 
 partial def xbSeed(i: u64, lanes: u64) : u64 :=
   if i = lanes then 0 else
-  let add := if i = 0 then xlMove(0, 2) else xlReg(3, 0, xArgReg(i + 2));
+  let a := if i = 0 then xlMove(0, 2) else xlReg(3, 0, xArgReg(i + 2));
   xbSeed(i + 1, lanes)
 
 -- Each byte contributes to its own group and every later group in
@@ -37,13 +37,13 @@ partial def xbPrefix(lanes: u64, shift: u64, total: u64) : u64 :=
   let hi := xThree(243, 15, 111);
   let e := xByte(53); -- movdqu xmm6,[rip+hi]
   let f := xSpace(4);
-  let low := xGridXmm(245, 5, 1); -- pmaddwd
+  let o := xGridXmm(245, 5, 1); -- pmaddwd
   let g := xGridXmm(245, 6, 2);
-  let sum := xGridXmm(254, 4, 5);
+  let p := xGridXmm(254, 4, 5);
   let h := xGridXmm(254, 4, 6);
   let i := xbFold(4, 1);
   let j := xGridXmm(126, 4, 0);
-  let add := xlReg(3, total, 0);
+  let q := xlReg(3, total, 0);
   let k := xBranch(233);
   let l := xHere(d);
   let m := xbWeights(0, lanes);
@@ -59,15 +59,15 @@ partial def xByteLoop(lanes: u64, prefix: bool) : u64 :=
   let f := xBranch(130);
   let g := xTwo(168, lanes - 1); -- test al,lanes-1
   let h := xBranch(133);
-  let shr := xThree(72, 193, 232);
+  let a0 := xThree(72, 193, 232);
   let i := xByte(4);
   let j := xBranch(132);
-  let cap := xImmReg(11, 128);
+  let b0 := xImmReg(11, 128);
   let k := xlReg(59, 0, 11);
   let l := xlReg(66, 11, 0); -- cmovb r11,rax
   let m := if !prefix then 0 else (
-    let old := xbSeed(0, lanes);
-    let mul := xlReg(175, 0, 11);
+    let c0 := xbSeed(0, lanes);
+    let d0 := xlReg(175, 0, 11);
     let n := xThree(72, 193, 224);
     let o := xByte(b);
     xlReg(3, a, 0));
@@ -91,18 +91,18 @@ partial def xByteLoop(lanes: u64, prefix: bool) : u64 :=
   let C := xGridXmm(253, 1, 5); -- paddw
   let D := xGridXmm(253, 2, 6);
   let E := xlImm(10, 7, 16);
-  let dec := xlImm(11, 11, 1);
+  let c0 := xlImm(11, 11, 1);
   let F := xPatch(xBranch(133), u);
   let G := if prefix then xbPrefix(lanes, b, a) else 0;
   -- Combine positions eight apart (<= 65280), then widen unsigned.
   let H := xGridXmm(253, 1, 2);
   let I := xGridXmm(111, 5, 1);
-  let low := xGridXmm(97, 1, 0); -- punpcklwd
+  let d0 := xGridXmm(97, 1, 0); -- punpcklwd
   let J := xGridXmm(105, 5, 0); -- punpckhwd
   let K := xGridXmm(254, 1, 5);
   let L := xbFold(1, lanes);
   let M := xbCommit(0, lanes);
   let N := xPatch(xBranch(233), c);
   let O := xHere(f);
-  let odd := xHere(h);
+  let e0 := xHere(h);
   xHere(j)

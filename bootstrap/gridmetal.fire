@@ -22,9 +22,9 @@ partial def gridShader(fn: u64) : u64 :=
   let c := smText("#include <metal_stdlib>");
   let nl := smChar(10);
   let d := smText("using namespace metal; struct Word {ushort n; uchar bytes[750];};");
-  let sig := smText("inline ushort cellValue(ushort d,ushort u,ushort l,uchar x,uchar y){return ushort(");
+  let o := smText("inline ushort cellValue(ushort d,ushort u,ushort l,uchar x,uchar y){return ushort(");
   let e := gridMetalExpr(cell(fn + 6));
-  let end := smText(");} template<uint W> inline void grid(device const Word &a,device const Word &b,uint lane,device ushort &out){");
+  let p := smText(");} template<uint W> inline void grid(device const Word &a,device const Word &b,uint lane,device ushort &out){");
   let f := smText("uint m=a.n,n=b.n,base=lane*W,last=(m-1)/W; ushort prev[W]; uchar chars[W];");
   let g := smText("for(uint j=0;j<W;++j){prev[j]=ushort(base+j+1); chars[j]=base+j<m?a.bytes[base+j]:0;}");
   let h := smText("ushort edge=ushort(base+W),diag=ushort(base); for(uint tick=1;tick<=n+last;++tick){ushort carry=simd_shuffle_up(edge,1); ushort l=lane?carry:ushort(tick);");

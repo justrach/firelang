@@ -57,15 +57,15 @@ partial def tyVariable(e: u64, env: u64) : u64 :=
   if cell(e + 8) = 2 then cell(cell(e + 7) + 1) else
   if cell(e + 8) = 1 && cell(102) != 0 then cell(102) else
   let t := cell(e + 1);
-  let ref := put(e + 7, tyLocal(t, env));
-  if ref = 0 then
+  let a := put(e + 7, tyLocal(t, env));
+  if a = 0 then
     if cell(102) != 0 && isTok(t, "result") then cell(102)
     else if !systemMode() && isIoConst(t) then 1
     else fail(pos(t), "unknown variable")
-  else if cell(ref) = 7 && arrLocal(cell(ref + 2)) then
+  else if cell(a) = 7 && arrLocal(cell(a + 2)) then
     fail(pos(t), "local arrays and slices can only be used with len, get or slice")
-  else if cell(ref) = 7 then cell(cell(ref + 2) + 6)
-  else cell(ref + 1)
+  else if cell(a) = 7 then cell(cell(a + 2) + 6)
+  else cell(a + 1)
 
 partial def tyCallee(e: u64) : u64 :=
   let t := cell(e + 1);
@@ -156,20 +156,20 @@ partial def tyInfer(e: u64, env: u64, want: u64) : u64 :=
     let f := alloc(2);
     let hd := put(f, e);
     let nx := put(f + 1, cell(116));
-    let lst := put(116, f);
+    let s := put(116, f);
     9)
   else if op = 131 then (
     let v := tyExpr(a, env, 1);
-    let bbM := put(113, 1);
-    let rec := serviceRecord(e);
+    let s := put(113, 1);
+    let u := serviceRecord(e);
     12)
   else if op = 5 then (
     let ty := tyVariable(e, env);
     if !systemMode() && cell(e) = 5 && cell(e + 7) = 0 && isIoConst(t) then (
-      let tok := errToken(t);
-      let val := put(tok + 2, ioConstVal(t));
+      let s := errToken(t);
+      let u := put(s + 2, ioConstVal(t));
       let g := put(e, 1);
-      let h := put(e + 1, tok);
+      let h := put(e + 1, s);
       1)
     else ty)
   else if op = 6 then
@@ -190,12 +190,12 @@ partial def tyInfer(e: u64, env: u64, want: u64) : u64 :=
     tyExpr(b, e, want)
   else if op = 8 then
     let o := tyExpr(a, env, 2);
-    let yes := tyExpr(b, env, if want != 0 then want else tyHint(e, env));
-    tyExpr(cell(e + 4), env, yes)
+    let s := tyExpr(b, env, if want != 0 then want else tyHint(e, env));
+    tyExpr(cell(e + 4), env, s)
   else if op = 9 then tyExpr(a, env, 2)
   else if op > 23 then fail(pos(t), "invalid expression in a proof or contract")
   else if op >= 21 then
-    let lhs := tyExpr(a, env, 2);
+    let u := tyExpr(a, env, 2);
     tyExpr(b, env, 2)
   else
     let p := if op <= 14 && want != 0 then want else tyHint(b, env);
@@ -237,23 +237,23 @@ partial def tyDecl(d: u64) : u64 :=
     fail(at, "contracts and theorems require checked mode")
   else
     let c := if systemMode() || cell(d + 13) != 0 then 0 else errDecl(d);
-    let env := if cell(d + 13) = 6 then 0 else tyParams(cell(d + 2), 0);
+    let a := if cell(d + 13) = 6 then 0 else tyParams(cell(d + 2), 0);
     -- all(buffer, predicate) is a proposition, never a runtime scan.
     let e := put(107, 1);
-    let pre := tyClauses(cell(d + 4), env);
+    let t := tyClauses(cell(d + 4), a);
     let f := if b = 2 && !systemMode() then tyRegister(d) else 0;
     let g := put(101, if systemMode() || b = 2 || b = 4 then 1 else 0);
     -- Service authority exists only in an annotated k or an evaluation.
     let h := put(103, if b = 4 then 16383 else cell(d + 15));
     let i := if !systemMode() && cell(d + 15) / 128 % 2 != 0 then put(114, 1) else 0;
     let j := put(107, if b = 3 then 1 else 0);
-    let k := tyExpr(cell(d + 6), env, cell(d + 3));
+    let k := tyExpr(cell(d + 6), a, cell(d + 3));
     let l := put(103, 0);
     let m := put(d + 3, k);
     let n := put(101, 0);
-    let ret := put(102, k);
+    let u := put(102, k);
     let o := put(107, 1);
-    let p := tyClauses(cell(d + 5), env);
+    let p := tyClauses(cell(d + 5), a);
     let q := put(107, 0);
     let r := put(102, 0);
     let s := if systemMode() then 0 else ownDecl(d);
