@@ -8,10 +8,10 @@ partial def byteOffset(e: u64, p: u64, i: u64) : bool :=
 
 partial def byteUpdate(e: u64, p: u64, lane: u64, i: u64) : bool :=
   if cell(e) != 10 then false else
-  let load := if rootRef(cell(e + 2), lane) then cell(e + 3) else
+  let a := if rootRef(cell(e + 2), lane) then cell(e + 3) else
               if rootRef(cell(e + 3), lane) then cell(e + 2) else 0;
-  cell(load) = 6 && cell(load + 7) = 0 && isTok(cell(load + 1), "rtByte") &&
-    byteOffset(cell(load + 2), p, i)
+  cell(a) = 6 && cell(a + 7) = 0 && isTok(cell(a + 1), "rtByte") &&
+    byteOffset(cell(a + 2), p, i)
 
 -- Count all leaves (binder 0), then each required binding. This permits
 -- reassociation, but no duplicated, missing or effectful terms.
@@ -26,25 +26,25 @@ partial def byteSkip(arg: u64, n: u64) : u64 :=
 partial def byteLanes(body: u64, p: u64, lane: u64, arg: u64, total: u64, i: u64) : bool :=
   if arg = total then cell(body) = 6 && (total = 0 ||
     (byteTerms(total, 0, i) = i + 1 && byteTerms(total, lane, i) = 1)) else
-  let bound := cell(body) = 7;
-  if bound && !rootRef(arg, body) then false else
-  if total != 0 && (!bound || byteTerms(total, body, 4) != 1) then false else
-  byteUpdate(if bound then cell(body + 2) else arg, p, lane, i) &&
-    byteLanes(if bound then cell(body + 3) else body, p, cell(lane + 2), cell(arg + 5), total, i + 1)
+  let a := cell(body) = 7;
+  if a && !rootRef(arg, body) then false else
+  if total != 0 && (!a || byteTerms(total, body, 4) != 1) then false else
+  byteUpdate(if a then cell(body + 2) else arg, p, lane, i) &&
+    byteLanes(if a then cell(body + 3) else body, p, cell(lane + 2), cell(arg + 5), total, i + 1)
 
 partial def byteReduction(d: u64, e: u64) : u64 :=
   if cell(4) != 1 || cell(d + 8) < 3 || cell(d + 8) > 7 then 0 else
   let p := cell(d + 2);
-  let stop := cell(p + 2);
-  if !rootPair(cell(e + 2), 15, p, stop) then 0 else
-  let body := cell(e + 4);
-  let tail := neonTail(body);
-  if cell(tail) != 6 || cell(tail + 7) != d then 0 else
-  let step := cell(tail + 2);
-  let end := cell(step + 5);
-  if !rootRef(end, stop) then 0 else
-  let n := if byteOffset(step, p, 1) then 1 else if byteOffset(step, p, 2) then 2 else
-           if byteOffset(step, p, 4) then 4 else 0;
+  let a := cell(p + 2);
+  if !rootPair(cell(e + 2), 15, p, a) then 0 else
+  let b := cell(e + 4);
+  let c := neonTail(b);
+  if cell(c) != 6 || cell(c + 7) != d then 0 else
+  let f := cell(c + 2);
+  let end := cell(f + 5);
+  if !rootRef(end, a) then 0 else
+  let n := if byteOffset(f, p, 1) then 1 else if byteOffset(f, p, 2) then 2 else
+           if byteOffset(f, p, 4) then 4 else 0;
   if n = 0 || cell(d + 8) < n + 2 || cell(d + 8) > n + 3 then 0 else
-  let args := cell(end + 5);
-  if byteLanes(body, p, cell(stop + 2), args, byteSkip(args, n), 0) then n else 0
+  let g := cell(end + 5);
+  if byteLanes(b, p, cell(a + 2), g, byteSkip(g, n), 0) then n else 0

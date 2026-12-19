@@ -2,14 +2,14 @@
 -- check-only mode uses a duplex socket as stdout. Little-endian words on all
 -- supported hosts. Send the version of the *loaded* solver, not a CLI probe.
 partial def proofCacheStart() : u64 :=
-  -- 163/164: reusable scratch and byte cursor for the lowered part of a key.
-  let scratch := put(163, newBytes(262144));
-  let version := newBytes(24);
-  let query := sys_Z3_get_version(version, version + 4, version + 8, version + 12);
+  -- 163/164: reusable b and byte cursor for the lowered part of a key.
+  let b := put(163, newBytes(262144));
+  let c := newBytes(24);
+  let d := sys_Z3_get_version(c, c + 4, c + 8, c + 12);
   -- The heap/slice preludes also affect solver tactic selection. Key them
   -- rather than disabling independent scalar proofs in a mixed program.
-  let features := rtStore(version + 16, cell(106) + 2 * cell(108) + (if cell(112) = 0 then 0 else 4));
-  objWrite(version, 24)
+  let e := rtStore(c + 16, cell(106) + 2 * cell(108) + (if cell(112) = 0 then 0 else 4));
+  objWrite(c, 24)
 
 partial def proofCacheEnd() : u64 := objWrite(newBytes(24), 24)
 
@@ -17,10 +17,10 @@ partial def proofCacheEnd() : u64 := objWrite(newBytes(24), 24)
 -- typed lowering data, including the *values* of generated literals: error
 -- IDs are arena indices and can change without editing this declaration.
 partial def proofField(value: u64) : bool :=
-  let cursor := cell(164);
-  if cursor >= 262144 then false else
-  let field := rtStore(cell(163) + cursor, value);
-  let next := put(164, cursor + 8);
+  let b := cell(164);
+  if b >= 262144 then false else
+  let c := rtStore(cell(163) + b, value);
+  let d := put(164, b + 8);
   true
 
 -- Accept only trees for which smReuse can emit the ordinary equation. A
@@ -34,8 +34,8 @@ partial def proofNode(e: u64, op: u64, tag: u64) : bool :=
   if op = 5 then tag <= 1 else
   if op = 6 then (
     if cell(e + 7) != 0 then tag = 0 || tag = 50 else
-    let service := serviceCall(e);
-    (service >= 51 && service <= 58) || (sysServiceOp(service) && service != 255) || (tag = 0 && isTok(cell(e + 1), "printWord"))) else
+    let a := serviceCall(e);
+    (a >= 51 && a <= 58) || (sysServiceOp(a) && a != 255) || (tag = 0 && isTok(cell(e + 1), "printWord"))) else
   if op = 16 then tag < 8388608 else -- generated unreachable-error obligation
   if tag != 0 then (op >= 34 && op <= 38 && tag = op) ||
     (op = 34 && tag = 60) || (op = 35 && tag = 61) || (op = 37 && tag = 62) else
@@ -49,16 +49,16 @@ partial def proofDeps(e: u64) : bool :=
   -- Heap callbacks were removed from the argument list by heapCallback.
   -- For array operations E[7] instead points to a local initializer.
   let ref := cell(e + 7);
-  let edge := (op = 6 && ref != 0) || (op >= 40 && op <= 42);
-  if edge && ref = 0 then false else
-  let callee := if edge then put(alloc(1), ref) else 0;
-  let token := cell(e + 1);
-  let generated := op = 1 && cell(token + 1) = 0;
-  let shape := (if cell(e + 2) = 0 then 0 else 1) + (if cell(e + 5) = 0 then 0 else 2) +
-    (if generated then 4 else 0) + (if edge then 8 else 0);
-  let node := op + 64 * cell(e + 6) + 512 * shape + 8192 * tag;
+  let b := (op = 6 && ref != 0) || (op >= 40 && op <= 42);
+  if b && ref = 0 then false else
+  let c := if b then put(alloc(1), ref) else 0;
+  let d := cell(e + 1);
+  let f := op = 1 && cell(d + 1) = 0;
+  let g := (if cell(e + 2) = 0 then 0 else 1) + (if cell(e + 5) = 0 then 0 else 2) +
+    (if f then 4 else 0) + (if b then 8 else 0);
+  let h := op + 64 * cell(e + 6) + 512 * g + 8192 * tag;
   -- The upper bound of a local slice is both E[3] and E[2]'s next link.
-  proofField(node) && (!generated || proofField(cell(token + 2))) &&
+  proofField(h) && (!f || proofField(cell(d + 2))) &&
     proofDeps(cell(e + 2)) && (op = 31 || proofDeps(cell(e + 3))) &&
     proofDeps(cell(e + 4)) && proofDeps(cell(e + 5))
 
@@ -68,25 +68,25 @@ partial def proofParams(p: u64) : bool :=
 
 partial def proofReuse(d: u64) : bool :=
   if cell(8) = 0 || cell(57) != 0 || cell(d + 3) = 0 || cell(d + 3) > 4 then false else
-  let start := cell(d + 17);
-  let stop := cell(d + 9);
-  if start >= stop || stop > size() then false else
+  let a := cell(d + 17);
+  let b := cell(d + 9);
+  if a >= b || b > size() then false else
   -- D ids are local to this invocation. The driver replaces each with its
-  -- transitive digest. Send the actual parsed bytes; never reopen the file.
-  let header := alloc(3);
-  let reset := put(164, 0);
-  let span := stop - start;
-  if !proofField(span) || !proofField(cell(d + 3)) || !proofField(cell(d + 15)) ||
+  -- transitive digest. Send the actual parsed g; never reopen the file.
+  let c := alloc(3);
+  let e := put(164, 0);
+  let f := b - a;
+  if !proofField(f) || !proofField(cell(d + 3)) || !proofField(cell(d + 15)) ||
      !proofField(cell(d + 18)) || !proofParams(cell(d + 2)) ||
      !proofDeps(cell(d + 4)) || !proofField(0) || !proofDeps(cell(d + 5)) || !proofField(0) ||
-     !proofDeps(cell(d + 6)) || cell(164) + span > 262144 then false else
-  let id := put(header, d);
-  let bytes := put(header + 1, cell(164) + span);
-  let count := put(header + 2, cell(1) - header - 3);
-  let buf := rtRoot() + header * 8;
-  let request := objWrite(buf, (count + 3) * 8);
-  let lowered := objWrite(cell(163), cell(164));
-  let text := objWrite(source() + start, span);
+     !proofDeps(cell(d + 6)) || cell(164) + f > 262144 then false else
+  let id := put(c, d);
+  let g := put(c + 1, cell(164) + f);
+  let h := put(c + 2, cell(1) - c - 3);
+  let buf := rtRoot() + c * 8;
+  let i := objWrite(buf, (h + 3) * 8);
+  let j := objWrite(cell(163), cell(164));
+  let k := objWrite(source() + a, f);
   if sys_read(1, buf, 1) != 1 || byte(buf, 0) > 1 then (
-    let error := fail(start, "invalid proof cache reply"); false) else
+    let l := fail(a, "invalid proof cache reply"); false) else
   byte(buf, 0) = 1

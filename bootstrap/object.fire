@@ -15,19 +15,19 @@ partial def objOffset(index: u64) : u64 := if targetX64() then index else index 
 partial def objText() : u64 := put(251, newBytes(312 + 8388608) + 312)
 
 partial def emit(word: u64) : u64 :=
-  let index := pc();
-  if index >= 2097152 then fail(0, "object text exceeds 8 MiB") else
-  let base := if index = 0 then objText() else cell(251);
-  let stored := obj32(base + 4 * index, word);
-  let advanced := put(250, index + 1);
-  index
+  let a := pc();
+  if a >= 2097152 then fail(0, "object text exceeds 8 MiB") else
+  let b := if a = 0 then objText() else cell(251);
+  let c := obj32(b + 4 * a, word);
+  let d := put(250, a + 1);
+  a
 
 partial def patch(index: u64, word: u64) : u64 :=
   if index >= pc() then fail(0, "invalid instruction patch") else
   obj32(cell(251) + 4 * index, word)
 
 partial def entry(index: u64) : u64 :=
-  let saved := put(252, index + 1);
+  let a := put(252, index + 1);
   index
 
 -- Compare C spellings by content: equal, before, after.
@@ -39,133 +39,133 @@ partial def objCompare(a: u64, b: u64) : u64 :=
 
 -- A link is the arena slot pointing to the next sorted import [next, name, index].
 partial def objIntern(link: u64, name: u64) : u64 :=
-  let node := cell(link);
-  let order := if node = 0 then 1 else objCompare(name, cell(node + 1));
-  if order = 0 then node else if order = 2 then objIntern(node, name) else
-  let fresh := alloc(3);
-  let next := put(fresh, node);
-  let spelling := put(fresh + 1, name);
-  let count := put(254, cell(254) + 1);
-  let bytes := put(255, cell(255) + length(name) + 2);
-  put(link, fresh)
+  let a := cell(link);
+  let b := if a = 0 then 1 else objCompare(name, cell(a + 1));
+  if b = 0 then a else if b = 2 then objIntern(a, name) else
+  let c := alloc(3);
+  let d := put(c, a);
+  let e := put(c + 1, name);
+  let f := put(254, cell(254) + 1);
+  let g := put(255, cell(255) + length(name) + 2);
+  put(link, c)
 
 partial def external(name: u64) : u64 :=
-  let index := emit(2483027968); -- BL with zero displacement
-  let call := xReloc(index * 4, name);
-  index
+  let b := emit(2483027968); -- BL with zero displacement
+  let c := xReloc(b * 4, name);
+  b
 
 -- Copy into a zeroed buffer, returning the address past the terminator.
 partial def objCopy(p: u64, s: u64) : u64 :=
   let c := byte(s, 0);
   if c = 0 then p + 1 else
-  let copied := setByte(p, 0, c);
+  let a := setByte(p, 0, c);
   objCopy(p + 1, s + 1)
 
 -- 32-byte mach_header_64, LC_SEGMENT_64 with only __text, LC_BUILD_VERSION.
 -- No subsections: internal branch displacements are already final.
 partial def objHeader(h: u64, text: u64, rel: u64) : u64 :=
-  let magic := obj32(h, 4277009103);
+  let a := obj32(h, 4277009103);
   let cpu := obj32(h + 4, if targetX64() then 16777223 else 16777228);
-  let subtype := obj32(h + 8, if targetX64() then 3 else 0);
-  let filetype := obj32(h + 12, 1);
-  let commands := obj32(h + 16, 4);
-  let commandBytes := obj32(h + 20, 280);
-  let segment := obj32(h + 32, 25);
-  let segmentBytes := obj32(h + 36, 152);
-  let vmSize := obj32(h + 64, text);
-  let fileOffset := obj32(h + 72, 312);
-  let fileSize := obj32(h + 80, text);
-  let maxProt := obj32(h + 88, 7);
-  let initProt := obj32(h + 92, 7);
-  let sections := obj32(h + 96, 1);
-  let sectionName := objCopy(h + 104, "__text");
-  let segmentName := objCopy(h + 120, "__TEXT");
-  let sectionSize := obj32(h + 144, text);
-  let sectionOffset := obj32(h + 152, 312);
-  let alignment := obj32(h + 156, 2);
-  let relOffset := obj32(h + 160, if cell(257) = 0 then 0 else rel);
-  let relCount := obj32(h + 164, cell(257));
-  let flags := obj32(h + 168, 2147484672);
-  let build := obj32(h + 184, 50);
-  let buildBytes := obj32(h + 188, 24);
-  let platform := obj32(h + 192, 1);
+  let b := obj32(h + 8, if targetX64() then 3 else 0);
+  let c := obj32(h + 12, 1);
+  let d := obj32(h + 16, 4);
+  let e := obj32(h + 20, 280);
+  let f := obj32(h + 32, 25);
+  let g := obj32(h + 36, 152);
+  let i := obj32(h + 64, text);
+  let j := obj32(h + 72, 312);
+  let k := obj32(h + 80, text);
+  let l := obj32(h + 88, 7);
+  let m := obj32(h + 92, 7);
+  let n := obj32(h + 96, 1);
+  let o := objCopy(h + 104, "__text");
+  let p := objCopy(h + 120, "__TEXT");
+  let q := obj32(h + 144, text);
+  let r := obj32(h + 152, 312);
+  let s := obj32(h + 156, 2);
+  let t := obj32(h + 160, if cell(257) = 0 then 0 else rel);
+  let u := obj32(h + 164, cell(257));
+  let v := obj32(h + 168, 2147484672);
+  let w := obj32(h + 184, 50);
+  let x := obj32(h + 188, 24);
+  let y := obj32(h + 192, 1);
   obj32(h + 196, 720896) -- macOS 11
 
 -- LC_SYMTAB and LC_DYSYMTAB group locals, defined externals, then imports.
 partial def objTables(h: u64, sym: u64, count: u64, str: u64, bytes: u64, locals: u64) : u64 :=
-  let symbols := obj32(h + 208, 2);
-  let symbolBytes := obj32(h + 212, 24);
-  let symOffset := obj32(h + 216, sym);
-  let symCount := obj32(h + 220, count);
-  let strOffset := obj32(h + 224, str);
-  let strSize := obj32(h + 228, bytes);
-  let dynamic := obj32(h + 232, 11);
-  let dynamicBytes := obj32(h + 236, 80);
-  let localCount := obj32(h + 244, locals);
-  let definedIndex := obj32(h + 248, locals);
-  let definedCount := obj32(h + 252, 1);
-  let undefinedIndex := obj32(h + 256, locals + 1);
+  let a := obj32(h + 208, 2);
+  let b := obj32(h + 212, 24);
+  let c := obj32(h + 216, sym);
+  let d := obj32(h + 220, count);
+  let f := obj32(h + 224, str);
+  let i := obj32(h + 228, bytes);
+  let j := obj32(h + 232, 11);
+  let k := obj32(h + 236, 80);
+  let l := obj32(h + 244, locals);
+  let m := obj32(h + 248, locals);
+  let n := obj32(h + 252, 1);
+  let o := obj32(h + 256, locals + 1);
   obj32(h + 260, cell(254))
 
 -- nlist_64: info packs n_type and n_sect. Add exactly one Darwin prefix
 -- to each imported C name, preserving any leading underscores (e.g. GMP).
 partial def objSymbol(p: u64, names: u64, off: u64, name: u64, info: u64, value: u64) : u64 :=
-  let strx := obj32(p, off);
-  let kind := obj32(p + 4, info);
-  let address := obj32(p + 8, value);
-  let start := if info = 1 then
-    let prefix := setByte(names, off, 95);
+  let a := obj32(p, off);
+  let b := obj32(p + 4, info);
+  let c := obj32(p + 8, value);
+  let d := if info = 1 then
+    let e := setByte(names, off, 95);
     off + 1
   else off;
-  objCopy(names + start, name) - names
+  objCopy(names + d, name) - names
 
 partial def objImports(node: u64, sym: u64, names: u64, index: u64, off: u64) : u64 :=
   if node = 0 then off else
-  let saved := put(node + 2, index);
+  let a := put(node + 2, index);
   let end := objSymbol(sym + 16 * index, names, off, cell(node + 1), 1, 0);
   objImports(cell(node), sym, names, index + 1, end)
 
 partial def objSymbols(sym: u64, names: u64, locals: u64) : u64 :=
-  let first := if locals = 0 then 1 else objSymbol(sym, names, 1, "ltmp0", 270, 0);
-  let mainOffset := objOffset(cell(252) - 1);
-  let symbol := if cell(258) = 0 then "_main" else cell(258);
-  let start := objSymbol(sym + 16 * locals, names, first, symbol, 271, mainOffset);
-  objImports(cell(253), sym, names, locals + 1, start)
+  let a := if locals = 0 then 1 else objSymbol(sym, names, 1, "ltmp0", 270, 0);
+  let b := objOffset(cell(252) - 1);
+  let c := if cell(258) = 0 then "_main" else cell(258);
+  let d := objSymbol(sym + 16 * locals, names, a, c, 271, b);
+  objImports(cell(253), sym, names, locals + 1, d)
 
 -- Prepending calls already put them in descending address order. The high byte
 -- encodes ARM64_RELOC_BRANCH26 or X86_64_RELOC_BRANCH (both type 2).
 partial def objRelocs(node: u64, p: u64, mainIndex: u64) : u64 :=
   if node = 0 then 0 else
-  let target := cell(node + 2);
-  let index := if target = 0 then mainIndex else cell(target + 2);
-  let offset := obj32(p, cell(node + 1));
-  let info := obj32(p + 4, 754974720 + index);
+  let a := cell(node + 2);
+  let b := if a = 0 then mainIndex else cell(a + 2);
+  let c := obj32(p, cell(node + 1));
+  let d := obj32(p + 4, 754974720 + b);
   objRelocs(cell(node), p + 8, mainIndex)
 
 partial def objWrite(p: u64, n: u64) : u64 :=
   if n = 0 then 0 else
-  let sent := sys_write(1, p, n);
-  if sent = 0 || sent > n then fail(0, "cannot write object") else
-  objWrite(p + sent, n - sent)
+  let a := sys_write(1, p, n);
+  if a = 0 || a > n then fail(0, "cannot write object") else
+  objWrite(p + a, n - a)
 
 partial def objAlign(n: u64) : u64 := (n + 7) / 8 * 8
 
 partial def writeObject() : u64 :=
   if cell(252) = 0 || cell(252) > pc() then fail(0, "invalid main entry") else
-  let locals := if cell(252) = 1 then 0 else 1;
-  let count := locals + 1 + cell(254);
-  let entryBytes := if cell(258) = 0 then 6 else length(cell(258)) + 1;
-  let bytes := objAlign(1 + 6 * locals + entryBytes + cell(255));
-  let text := objOffset(pc());
-  let rel := 312 + objAlign(text);
+  let a := if cell(252) = 1 then 0 else 1;
+  let b := a + 1 + cell(254);
+  let c := if cell(258) = 0 then 6 else length(cell(258)) + 1;
+  let d := objAlign(1 + 6 * a + c + cell(255));
+  let e := objOffset(pc());
+  let rel := 312 + objAlign(e);
   let sym := rel + 8 * cell(257);
-  let str := sym + 16 * count;
-  if str + bytes > 4294967295 then fail(0, "object file too large") else
-  let head := cell(251) - 312;
-  let tail := newBytes(str + bytes - rel);
-  let header := objHeader(head, text, rel);
-  let tables := objTables(head, sym, count, str, bytes, locals);
-  let symbols := objSymbols(tail + sym - rel, tail + str - rel, locals);
-  let relocs := objRelocs(cell(256), tail, locals);
-  let written := objWrite(head, rel);
-  objWrite(tail, str + bytes - rel)
+  let str := sym + 16 * b;
+  if str + d > 4294967295 then fail(0, "object file too large") else
+  let f := cell(251) - 312;
+  let g := newBytes(str + d - rel);
+  let h := objHeader(f, e, rel);
+  let i := objTables(f, sym, b, str, d, a);
+  let j := objSymbols(g + sym - rel, g + str - rel, a);
+  let k := objRelocs(cell(256), g, a);
+  let l := objWrite(f, rel);
+  objWrite(g, str + d - rel)

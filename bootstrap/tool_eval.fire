@@ -19,18 +19,18 @@ partial def toolString(limit: u64) : u64 :=
 
 partial def toolArgument(op: u64) : u64 :=
   if op = 5 then 0 else
-  let comma := pNeed(",", "expected a second tool argument");
+  let a := pNeed(",", "expected a second tool argument");
   if op > 2 then toolString(4096) else
   if cell(cell(50) + 2) != 2 then fail(pos(cell(50)), "expected a column number") else pTake()
 
 partial def toolParse(d: u64, op: u64) : u64 :=
-  let name := pGlobal();
-  let open := pNeed("(", "expected '(' after tool name");
-  let mode := put(d + 13, 9);
-  let operation := put(d + 14, op);
-  let path := put(d + 6, toolString(1023));
+  let a := pGlobal();
+  let b := pNeed("(", "expected '(' after tool name");
+  let c := put(d + 13, 9);
+  let e := put(d + 14, op);
+  let f := put(d + 6, toolString(1023));
   let arg := put(d + 11, toolArgument(op));
-  let close := pNeed(")", "expected ')' after tool arguments");
+  let g := pNeed(")", "expected ')' after tool arguments");
   let end := put(d + 9, cell(51));
   d
 
@@ -48,7 +48,7 @@ partial def toolCheck(d: u64) : u64 :=
   if !targetFiles() then fail(pos(t), "tool evaluations require macOS arm64 or Linux (x64/arm64)") else
   let i := pos(t) + 1;
   let cwd := (op = 4 || op = 5) && cell(t + 1) = 3 && src(i) = 46;
-  let path := if cwd then 0 else toolPath(i, pos(t) + cell(t + 1) - 1, true);
+  let a := if cwd then 0 else toolPath(i, pos(t) + cell(t + 1) - 1, true);
   if op <= 2 && wordValue(arg) = 0 then fail(pos(arg), "column numbers start at 1") else
   if op = 6 && src(pos(arg) + 1) != 46 then fail(pos(arg), "JSON filters start with '.'") else
   put(d + 3, 1)
@@ -59,10 +59,10 @@ partial def toolLiteral(reg: u64, t: u64) : u64 :=
 partial def toolEmit(d: u64) : u64 :=
   let op := cell(d + 14);
   let arg := cell(d + 11);
-  let address := put(d + 10, pc());
-  let start := enterFrame(16);
-  let path := toolLiteral(0, cell(d + 6));
-  let value := if op <= 2 then imm(1, wordValue(arg)) else if op = 5 then imm(1, 0) else toolLiteral(1, arg);
+  let a := put(d + 10, pc());
+  let b := enterFrame(16);
+  let c := toolLiteral(0, cell(d + 6));
+  let e := if op <= 2 then imm(1, wordValue(arg)) else if op = 5 then imm(1, 0) else toolLiteral(1, arg);
   let sep := if op <= 2 then imm(2, if op = 2 then 44 else 0) else 0;
   let run := external(if op <= 2 then "fire_tools_sum" else if op = 3 then "fire_tools_count" else
     if op = 4 then "fire_tools_find" else if op = 5 then "fire_tools_bytes" else "fire_tools_select");
@@ -74,10 +74,10 @@ partial def xToolLiteral(reg: u64, t: u64) : u64 :=
 partial def xToolEmit(d: u64) : u64 :=
   let op := cell(d + 14);
   let arg := cell(d + 11);
-  let address := put(d + 10, xPc());
-  let enter := xEnter(32);
-  let path := xToolLiteral(xArgReg(0), cell(d + 6));
-  let value := if op <= 2 then xImmReg(xArgReg(1), wordValue(arg))
+  let a := put(d + 10, xPc());
+  let b := xEnter(32);
+  let c := xToolLiteral(xArgReg(0), cell(d + 6));
+  let e := if op <= 2 then xImmReg(xArgReg(1), wordValue(arg))
                else if op = 5 then xImmReg(xArgReg(1), 0)
                else xToolLiteral(xArgReg(1), arg);
   let sep := if op <= 2 then xImmReg(xArgReg(2), if op = 2 then 44 else 0) else 0;
