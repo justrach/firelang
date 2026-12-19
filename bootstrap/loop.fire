@@ -411,6 +411,10 @@ partial def loopBit(e: u64, r: u64) : u64 :=
     r
   ) else
   let b := cell(a + 5);
+  let m := if op = 136 && cell(b) = 1 && cell(b + 6) != 3 then (
+    let v := wordValue(cell(b + 1));
+    if v = 18446744073709551615 then 0 else scalarShift(v + 1, 0)) else 0;
+  if m >= 1 && m <= 63 then (let ins := emit(2453667840 + (m - 1) * 1024 + ar * 32 + r); r) else
   let k := loopSmall(b);
   if (op = 139 || op = 140) && k < 64 then (
     let sh := if k = 0 then movReg(r, ar) else
@@ -458,20 +462,30 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     r
   ) else if op = 44 || op = 82 || op = 132 || op = 134 then (
     let a := cell(e + 2);
+    let idx := cell(a + 5);
+    let w := if op = 132 then 8 else if op = 134 then 4 else 1;
+    let k := if op != 44 && cell(idx) = 10 && cell(cell(idx + 3)) = 1 && cell(cell(idx + 3) + 6) != 3 then loopSmall(cell(idx + 3)) else 0;
+    let fold := k > 0 && k % w = 0 && k / w < 4096;
     let sr := loopExpr(a, r);
     if sr = 32 then 32 else
-    let ir := loopExpr(cell(a + 5), loopFree(r, sr));
+    let ir := loopExpr(if fold then cell(idx + 2) else idx, loopFree(r, sr));
     if ir = 32 then 32 else
-    let base := loopSlicePtr(a, sr);
-    let opc := if op = 44 || op = 134 then 3093325824 else if op = 132 then 4167067648 else 945842176;
-    let ld := emit((if op = 44 then 3093329920 else opc) + ir * 65536 + base * 32 + r);
+    let ptrReg := if op != 44 && cell(213) = sr + 1 then cell(214) else loopSlicePtr(a, sr);
+    let ld := if fold then (
+      let adj := emit(2332033024 + ir * 65536 + ptrReg * 32 + 11);
+      emit((if op = 132 then 4181721088 else if op = 134 then 3107979264 else 960495616) + (k / w) * 1024 + 11 * 32 + r))
+    else
+      emit((if op = 44 then 3093329920 else if op = 134 then 3093325824 else if op = 132 then 4167067648 else 945842176) + ir * 65536 + ptrReg * 32 + r);
     r
   ) else if op = 45 || op = 83 || op = 133 || op = 135 then (
     let a := cell(e + 2);
     let idx := cell(a + 5);
+    let w := if op = 133 then 8 else if op = 135 then 4 else 1;
+    let k := if op != 45 && cell(idx) = 10 && cell(cell(idx + 3)) = 1 && cell(cell(idx + 3) + 6) != 3 then loopSmall(cell(idx + 3)) else 0;
+    let fold := k > 0 && k % w = 0 && k / w < 4096;
     let sr := loopExpr(a, r);
     if sr = 32 then 32 else
-    let ir := loopExpr(idx, loopFree(r, sr));
+    let ir := loopExpr(if fold then cell(idx + 2) else idx, loopFree(r, sr));
     if ir = 32 then 32 else
     let val := cell(idx + 5);
     if op = 133 && (cell(val) = 127 || loopFHome(val) < 32) then (
@@ -489,9 +503,12 @@ partial def loopExpr(e: u64, r: u64) : u64 :=
     else (
     let vr := loopExpr(val, loopFree(loopFree(r, sr), ir));
     if vr = 32 then 32 else
-    let base := loopSlicePtr(a, sr);
-    let opc := if op = 45 || op = 135 then 3089131520 else if op = 133 then 4162873344 else 941647872;
-    let st := emit((if op = 45 then 3089135616 else opc) + ir * 65536 + base * 32 + vr);
+    let ptrReg := loopSlicePtr(a, sr);
+    let st := if fold then (
+      let adj := emit(2332033024 + ir * 65536 + ptrReg * 32 + 11);
+      emit((if op = 133 then 4177526784 else if op = 135 then 3103784960 else 956301312) + (k / w) * 1024 + 11 * 32 + vr))
+    else
+      emit((if op = 45 then 3089135616 else if op = 135 then 3089131520 else if op = 133 then 4162873344 else 941647872) + ir * 65536 + ptrReg * 32 + vr);
     let mv := if op = 45 || op = 135 then emit(704644064 + vr * 65536 + r)
               else if op = 133 then movReg(r, vr) else emit(2453675008 + vr * 32 + r);
     r)
@@ -525,6 +542,9 @@ partial def loopStage(e: u64, i: u64, r: u64) : bool :=
       let bind := put(e + 13, 64 + home);
       loopStage(cell(e + 5), i + 1, r)))
   else
+  if cell(e) <= 3 && cell(e + 6) != 3 then (
+    let bind := put(e + 13, 64);
+    loopStage(cell(e + 5), i + 1, r)) else
   let op := cell(e);
   let selfStep := loopOn(4) && (loopAddImm(op) || loopSubImm(op)) && cell(cell(e + 2)) = 5 &&
                   loopRef(cell(e + 2)) = i;
@@ -543,7 +563,9 @@ partial def loopStage(e: u64, i: u64, r: u64) : bool :=
 partial def loopCommit(e: u64, i: u64) : u64 :=
   if e = 0 then 0 else
   let reg := cell(e + 13);
-  let move := if reg >= 64 && reg < 96 then 0 else
+  -- 64 = deferred literal; 65..95 = parked d-home (homes start at d16).
+  let move := if reg = 64 then leafValue(e, i) else
+    if reg >= 65 && reg < 96 then 0 else
     if reg < 32 then movReg(i, reg) else
     if reg > 32 then wordOp(loopWordOp(cell(e)), 0, i, i, reg - 32) else
     emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
@@ -696,14 +718,42 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
   let ret := loopRet();
   true
 
-partial def loopStateStart(e: u64, d: u64, r: u64) : bool :=
+partial def loopNthArg(a: u64, n: u64) : u64 :=
+  if a = 0 || n = 0 then a else loopNthArg(cell(a + 5), n - 1)
+
+partial def loopParamKept(e: u64, d: u64, reg: u64) : bool :=
+  if e = 0 then true else
+  let op := cell(e);
+  if op = 7 then loopParamKept(cell(e + 3), d, reg) else
+  if op = 8 then loopParamKept(cell(e + 3), d, reg) && loopParamKept(cell(e + 4), d, reg) else
+  if op = 6 && cell(e + 7) = d then (
+    let arg := loopNthArg(cell(e + 2), reg);
+    arg != 0 && cell(arg) = 5 && loopRef(arg) = reg) else
+  !loopHasSelf(e, d)
+
+partial def loopInvariantBytes(p: u64, d: u64) : u64 :=
+  if p = 0 || systemMode() then 32 else
+  let reg := cell(p + 3);
+  if cell(p + 1) = 9 && reg < 8 && loopParamKept(cell(d + 6), d, reg) then reg
+  else loopInvariantBytes(cell(p + 2), d)
+
+partial def loopStateHoist(e: u64, d: u64, r: u64, hoistPtr: bool) : bool :=
   if cell(e) = 7 && cell(cell(e + 2)) = 1 && cell(cell(e + 2) + 6) != 3 && r < 14 then (
     let v := loopExpr(cell(e + 2), r);
     if v = 32 then false else
     let bind := put(e + 13, v);
     let next := cell(e + 3);
-    loopStateStart(next, d, if v = r && loopUsesRef(next, e) then loopNext(r) else r))
-  else loopStateBody(e, d, r, pc())
+    loopStateHoist(next, d, if v = r && loopUsesRef(next, e) then loopNext(r) else r, hoistPtr))
+  else
+    let bReg := if hoistPtr && r < 14 then loopInvariantBytes(cell(d + 2), d) else 32;
+    if bReg < 8 then (
+      let ld := emit(4181721088 + bReg * 32 + r);
+      let saveB := put(213, bReg + 1);
+      let saveR := put(214, r);
+      let ok := loopStateBody(e, d, loopNext(r), pc());
+      let clr := put(213, 0);
+      ok)
+    else loopStateBody(e, d, r, pc())
 
 partial def loopDone(ok: bool) : bool :=
   let h := loopHomeClear(0);
@@ -731,11 +781,15 @@ partial def loopFunction(d: u64) : bool :=
   let undo := put(250, start);
   let pins2 := loopPrologue(d);
   let high2 := loopPinHigh(d);
-  if loopHasSelf(e, d) && loopStateStart(e, d, 8) then loopDone(true) else
+  if loopHasSelf(e, d) && loopStateHoist(e, d, 8, true) then loopDone(true) else
   let undo2 := put(250, start);
   let pins3 := loopPrologue(d);
   let high3 := loopPinHigh(d);
-  if loopHasSelf(e, d) && loopStateBody(e, d, 8, start) then loopDone(true) else
+  if loopHasSelf(e, d) && loopStateHoist(e, d, 8, false) then loopDone(true) else
   let undo3 := put(250, start);
+  let pins4 := loopPrologue(d);
+  let high4 := loopPinHigh(d);
+  if loopHasSelf(e, d) && loopStateBody(e, d, 8, start) then loopDone(true) else
+  let undo4 := put(250, start);
   let clr := loopClearPins(cell(d + 2));
   loopDone(false)

@@ -699,6 +699,7 @@ def test_linux_cross_builds(work):
         build_exe(work, f'cross_w3a_{tgt}', WAVE3A_PROGRAM, target=tgt)
         build_exe(work, f'cross_w3b_{tgt}', WAVE3B_PROGRAM, target=tgt)
         build_exe(work, f'cross_w3c_{tgt}', WAVE3C_PROGRAM, target=tgt)
+        build_exe(work, f'cross_w3d_{tgt}', WAVE3D_PROGRAM, target=tgt)
     return True
 
 
@@ -1215,6 +1216,170 @@ def test_wave3c(work):
         assert len(hoisted) >= 2, f'expected hoisted mov/movk before loop target 0x{loop_target:x}:\n{swar_asm}'
 
 
+WAVE3D_PROGRAM = r'''partial def hoistFoldLoop(b: Bytes, st: MutBytes, i: u64, n: u64, slot: u64, acc: u64, tag: u64, flag: bool) : u64
+  requires n <= byteLen(b) && byteLen(st) >= 64 && slot <= 32
+:=
+  let k0 := 9187201950435737471;
+  if n < 16 || i > n - 16 || acc >= 1000000000 then acc
+  else
+    let w1 := byteGet64(b, i + 8);
+    let m0 := bitAnd((byteGet64(b, i) % 65536) + (w1 % 65536) + byteGet32(b, i + 4) + byteGet(b, i + 3) + (tag % 65536), 1023);
+    let s0 := byteSet64(st, slot + 24, bitAnd(w1, k0) % 65536 + m0);
+    let s1 := byteSet32(st, slot + 12, m0 + 231);
+    let s2 := byteSet(st, slot + 5, m0);
+    if flag then
+      hoistFoldLoop(b, st, i + 8, n, 0, acc + m0 + s2, 123456789012345, false)
+    else
+      hoistFoldLoop(b, st, i + 8, n, 16, acc + (s0 % 1024) + (s1 % 256) + 1, 987654321012345, true)
+
+partial def swapBytesLoop(a: Bytes, b: Bytes, i: u64, n: u64, acc: u64) : u64
+  requires n <= byteLen(a) && n <= byteLen(b)
+:=
+  if i >= n || acc >= 1000000 then acc
+  else
+    let x := byteGet(a, i);
+    let y := byteGet(b, i);
+    swapBytesLoop(b, a, i + 1, n, acc + x * 2 + y)
+
+partial def varOffsetAndMaskLoop(b: Bytes, i: u64, j: u64, n: u64, acc: u64) : u64
+  requires n <= byteLen(b)
+:=
+  if n < 16 || i > n - 16 || j > 8 || acc >= 100000000 then acc
+  else
+    let v0 := byteGet64(b, i + j) % 256;
+    let v1 := byteGet64(b, i + 7) % 256;
+    let m1 := bitAnd(v0, 1);
+    let m63 := bitAnd(v1, 9223372036854775807);
+    let m64 := bitAnd(v1, 18446744073709551615);
+    let m0 := bitAnd(v1, 0);
+    let mn := bitAnd(v1, 1000);
+    varOffsetAndMaskLoop(b, i + 8, j, n, acc + v0 + m1 + m63 + m64 + m0 + mn)
+
+partial def main() : u64 :=
+  let src := lit("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01");
+  let empty := byteBuf(0);
+  let st := byteBuf(64);
+  let r0 := hoistFoldLoop(byteBufBytes(empty), byteBufMutBytes(st), 0, byteBufLen(empty), 0, 77, 1, true);
+  let r1 := hoistFoldLoop(src, byteBufMutBytes(st), 0, byteLen(src), 0, 0, 5, true);
+  let w24 := byteBufGet64(st, 3);
+  let w40 := byteBufGet64(st, 5);
+  let u12 := byteBufGet(st, 12);
+  let u5 := byteBufGet(st, 5);
+  let u21 := byteBufGet(st, 21);
+  let zsrc := byteBuf(8);
+  let rEmpty := hoistFoldLoop(byteBufSlice(zsrc, 0, 0), byteBufMutBytes(st), 0, 0, 0, 42, 0, false);
+  let dz := byteBufDrop(zsrc);
+  let rSwap := swapBytesLoop(lit("abcd"), lit("WXYZ"), 0, 4, 0);
+  let rVar := varOffsetAndMaskLoop(src, 0, 3, byteLen(src), 0);
+  let d0 := byteBufDrop(empty);
+  let d1 := byteBufDrop(st);
+  if r0 = 77 && rEmpty = 42 && r1 > 0 && w24 > 0 && w40 > 0 &&
+     u12 < 256 && u5 < 256 && u21 < 256 && rSwap > 0 && rVar > 0
+  then 0 else 1
+'''
+
+
+def test_wave3d(work):
+    def sim_hoist_fold(src_bytes, i, n, slot, acc, tag, flag):
+        st = bytearray(64)
+        k0 = 9187201950435737471
+        while not (n < 16 or i > n - 16 or acc >= 1000000000):
+            w0 = int.from_bytes(src_bytes[i:i + 8], 'little')
+            w1 = int.from_bytes(src_bytes[i + 8:i + 16], 'little')
+            h0 = int.from_bytes(src_bytes[i + 4:i + 8], 'little')
+            c0 = src_bytes[i + 3]
+            m0 = ((w0 % 65536) + (w1 % 65536) + h0 + c0 + (tag % 65536)) & 1023
+            s0 = (w1 & k0) % 65536 + m0
+            s1 = (m0 + 231) & 0xffffffff
+            s2 = m0 & 0xff
+            st[slot + 24:slot + 32] = (s0 & ((1 << 64) - 1)).to_bytes(8, 'little')
+            st[slot + 12:slot + 16] = s1.to_bytes(4, 'little')
+            st[slot + 5] = s2
+            if flag:
+                slot, acc, tag, flag = 0, acc + m0 + s2, 123456789012345, False
+            else:
+                slot, acc, tag, flag = 16, acc + (s0 % 1024) + (s1 % 256) + 1, 987654321012345, True
+            i += 8
+        return acc, int.from_bytes(st[24:32], 'little'), int.from_bytes(st[40:48], 'little'), st[12], st[5], st[21]
+
+    src_bytes = b'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01'
+    exp_hf = sim_hoist_fold(src_bytes, 0, len(src_bytes), 0, 0, 5, True)
+    a_b, b_b = b'abcd', b'WXYZ'
+    exp_swap = 0
+    for idx in range(4):
+        exp_swap += a_b[idx] * 2 + b_b[idx]
+        a_b, b_b = b_b, a_b
+    exp_var = 0
+    for idx in range(0, len(src_bytes) - 15, 8):
+        v0 = int.from_bytes(src_bytes[idx + 3:idx + 11], 'little') % 256
+        v1 = int.from_bytes(src_bytes[idx + 7:idx + 15], 'little') % 256
+        exp_var += v0 + (v0 & 1) + (v1 & ((1 << 63) - 1)) + v1 + 0 + (v1 & 1000)
+
+    exact_prog = WAVE3D_PROGRAM.replace(
+        'if r0 = 77 && rEmpty = 42 && r1 > 0 && w24 > 0 && w40 > 0 &&\n     u12 < 256 && u5 < 256 && u21 < 256 && rSwap > 0 && rVar > 0',
+        f'if r0 = 77 && rEmpty = 42 && r1 = {exp_hf[0]} && w24 = {exp_hf[1]} && w40 = {exp_hf[2]} &&\n'
+        f'     u12 = {exp_hf[3]} && u5 = {exp_hf[4]} && u21 = {exp_hf[5]} && rSwap = {exp_swap} && rVar = {exp_var}',
+    )
+
+    def check_w3d(exe, prefix):
+        res = subprocess.run([*prefix, str(exe)], capture_output=True, text=True)
+        assert res.returncode == 0, f'{prefix} wave3d failed ({res.returncode}):\n{res.stdout}\n{res.stderr}'
+
+    run_target_variants(work, 'wave3d', exact_prog, check_w3d)
+
+    if platform.system() == 'Darwin' and platform.machine() == 'arm64':
+        obj = work / 'w3d_dis.o'
+        res = subprocess.run(
+            [str(FIREC), '--macos-arm64'],
+            input=exact_prog.encode(),
+            capture_output=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr.decode(errors='replace')
+        obj.write_bytes(res.stdout)
+        asm = subprocess.check_output(['/usr/bin/otool', '-tv', str(obj)], text=True)
+        marker = asm.find('\tstp\tx29, x30,')
+        assert marker != -1, f'expected prologue in:\n{asm}'
+        pre = asm[:marker]
+        assert 'sub\tsp' not in pre, f'expected zero sub sp in frame-free helpers:\n{pre}'
+        # Extract hoistFoldLoop: ends before swapBytesLoop (first backward branch starts hoistFoldLoop).
+        lines = pre.splitlines()
+        back = None
+        for line in lines:
+            m = re.match(r'^([0-9a-f]+)\tb\t0x([0-9a-f]+)$', line)
+            if m and int(m.group(2), 16) < int(m.group(1), 16):
+                back = (int(m.group(1), 16), int(m.group(2), 16))
+                break
+        assert back is not None, f'expected backward branch in hoistFoldLoop:\n{pre}'
+        loop_target = back[1]
+        # Find last line of hoistFoldLoop (the last backward branch targeting loop_target).
+        end_idx = 0
+        for i, l in enumerate(lines):
+            if l.endswith(f'\tb\t0x{loop_target:x}'):
+                end_idx = i
+        hf_lines = [l for l in lines[:end_idx + 1] if re.match(r'^[0-9a-f]+\t', l)]
+        hf_asm = '\n'.join(hf_lines)
+        pre_loop = [l for l in hf_lines if int(l.split('\t', 1)[0], 16) < loop_target]
+        in_loop = [l for l in hf_lines if int(l.split('\t', 1)[0], 16) >= loop_target]
+        assert any(re.search(r'\tldr\tx\d+, \[x0\]$', l) for l in pre_loop), f'expected hoisted ldr x<ptr>, [x0] before 0x{loop_target:x}:\n{hf_asm}'
+        assert not any(re.search(r'\tldr\tx11, \[x0\]$', l) for l in in_loop), f'unexpected ldr x11, [x0] inside loop:\n{hf_asm}'
+        assert any(re.search(r'\tand\tx\d+, x\d+, #0x3ff$', l) for l in in_loop), f'expected single-insn and ..., #0x3ff inside loop:\n{hf_asm}'
+        for pat in (r'\tldr\tx\d+, \[x11, #0x8\]$', r'\tldr\tw\d+, \[x11, #0x4\]$', r'\tldrb\tw\d+, \[x11, #0x3\]$',
+                    r'\tstr\tx\d+, \[x11, #0x18\]$', r'\tstr\tw\d+, \[x11, #0xc\]$', r'\tstrb\tw\d+, \[x11, #0x5\]$'):
+            assert any(re.search(pat, l) for l in in_loop), f'expected {pat} inside loop:\n{hf_asm}'
+        # Deferred constant literal self-call args written directly into x4 (slot) / x7 (flag) before back-edge.
+        assert any(re.search(r'\tmov\tx4, #0x10$', l) or re.search(r'\torr\tx4, xzr, #0x10$', l) for l in in_loop), f'expected deferred mov x4, #0x10 inside loop:\n{hf_asm}'
+        assert any(re.search(r'\tmov\tx7, #0x[01]$', l) for l in in_loop), f'expected deferred mov x7, #0/#1 inside loop:\n{hf_asm}'
+        # swapBytesLoop must NOT hoist swapped Bytes parameters (still loads [x0] and [x1]).
+        # varOffsetAndMaskLoop must emit and #1 and and #0x7fffffffffffffff, and NOT fold variable j.
+        rest_lines = [l for l in lines[end_idx + 1:] if re.match(r'^[0-9a-f]+\t', l)]
+        rest_asm = '\n'.join(rest_lines)
+        assert any(re.search(r'\tldr\tx11, \[x0\]$', l) for l in rest_lines), f'expected unhoisted ldr x11, [x0] in swapBytesLoop:\n{rest_asm}'
+        assert any(re.search(r'\tldr\tx11, \[x1\]$', l) for l in rest_lines), f'expected unhoisted ldr x11, [x1] in swapBytesLoop:\n{rest_asm}'
+        assert any(re.search(r'\tand\tx\d+, x\d+, #0x1$', l) for l in rest_lines), f'expected and ..., #0x1:\n{rest_asm}'
+        assert any(re.search(r'\tand\tx\d+, x\d+, #0x7fffffffffffffff$', l) for l in rest_lines), f'expected and ..., #0x7fffffffffffffff:\n{rest_asm}'
+
+
 def main():
     assert r'''a\nb\tc\rd\\e\"f\0g''' != ''
     (ROOT / '.fire-build').mkdir(exist_ok=True)
@@ -1226,6 +1391,7 @@ def main():
         test_wave3a(work)
         test_wave3b(work)
         test_wave3c(work)
+        test_wave3d(work)
         test_parfor_os(work)
         test_negative_cases()
         test_axioms(work)
