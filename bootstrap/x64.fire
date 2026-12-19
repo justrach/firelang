@@ -87,6 +87,22 @@ partial def xBtMem(set: bool, base: u64, idx: u64) : u64 :=
   if base % 8 = 5 then (let rm := xByte(64 + idx % 8 * 8 + 5); xByte(0)) else
   xByte(idx % 8 * 8 + base % 8)
 
+-- BT/BTS dst, idx (register form; bit number is idx mod operand width).
+partial def xBtReg(set: bool, dst: u64, idx: u64) : u64 :=
+  let a := xByte(72 + idx / 8 * 4 + dst / 8);
+  let op := xTwo(15, if set then 171 else 163);
+  xByte(192 + idx % 8 * 8 + dst % 8)
+
+-- OR [base+idx], r8. sil/dil/r8b+ and r12/r13 need a REX; rbp/r13 get disp8=0.
+partial def xOrSib8(src: u64, base: u64, idx: u64) : u64 :=
+  let rex := 64 + src / 8 * 4 + idx / 8 * 2 + base / 8;
+  let a := if rex != 64 || src % 8 >= 4 then xByte(rex) else 0;
+  let op := xByte(8);
+  let d := base % 8 = 5;
+  let rm := xByte((if d then 64 else 0) + src % 8 * 8 + 4);
+  let s := xByte(idx % 8 * 8 + base % 8);
+  if d then xByte(0) else 0
+
 -- Scale-1 [base+idx+disp8]. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD.
 partial def xSib1(kind: u64, store: bool, reg: u64, base: u64, idx: u64, disp: u64) : u64 :=
   let a := kind >= 2;

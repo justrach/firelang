@@ -291,7 +291,7 @@ partial def xlBit(e: u64,i: u64) : u64 :=
   if j!=0 then (
     let jr:=xlAsGpr(xlExpr(j,i+1),i+1);
     if jr=32 then 32 else
-    let bt:=xBtMem(false,12,jr);
+    let bt:=xlBtLoad(jr,i+1);
     let sb:=xlReg(27,h,h);
     let ng:=xThree(72+h/8,247,216+h%8);
     h) else
@@ -393,8 +393,34 @@ partial def xlBtCmp(e: u64,i: u64) : u64 :=
   if bt=0 then 0 else
   let jr:=xlAsGpr(xlExpr(bt,i),i);
   if jr=32 then 32 else
-  let t:=xBtMem(false,12,jr);
+  let t:=xlBtLoad(jr,i);
   xCondition(if op=15 then 20 else 17,false)
+-- MOVZX p0[idx>>3]; BT that byte at idx&7. CF is the bit. Falls back to BT-mem.
+partial def xlBtLoad(jr: u64,i: u64) : u64 :=
+  let t0:=xlTemp(i);
+  let t1:=xlTemp(if t0=32 then i else xlNext(i,t0));
+  if t0=32||t1=32||t0=jr||t1=jr then xBtMem(false,12,jr) else
+  let c:=xlMove(t1,jr);
+  let sh:=xThree(72+t1/8,193,232+t1%8);
+  let n:=xByte(3);
+  let z:=xLoadZxByte(t0,12,t1);
+  let c2:=xlMove(t1,jr);
+  let a:=xlImm(136,t1,7);
+  xBtReg(false,t0,t1)
+-- 1<<(idx&7) OR'd into pinned p0[idx>>3]. 32 = no temps (caller uses BTS-mem).
+partial def xlOrBit(jr: u64,i: u64) : u64 :=
+  let t0:=xlTemp(i);
+  let t1:=xlTemp(if t0=32 then i else xlNext(i,t0));
+  if t0=32||t1=32||t0=jr||t1=jr then 32 else
+  let z:=xlReg(51,t0,t0);
+  let c:=xlMove(t1,jr);
+  let m:=xlImm(136,t1,7);
+  let bt:=xBtReg(true,t0,t1);
+  let c2:=xlMove(t1,jr);
+  let sh:=xThree(72+t1/8,193,232+t1%8);
+  let n:=xByte(3);
+  let o:=xOrSib8(t0,12,t1);
+  0
 -- or(byteGet(s, shr(j,3)), shl(1, and(j,7))) → bit index j (BTS).
 partial def xlBtsIdx(val: u64,sl: u64,idx: u64) : u64 :=
   let v:=xlUnfold(val);
@@ -466,7 +492,9 @@ partial def xlBuf(e: u64,i: u64) : u64 :=
   let d:=if (op=83||op=89)&&xlPinned(a) then xlBtsIdx(cell(c+5),a,c) else 0;
   if d!=0 then (
     let jr:=xlAsGpr(xlExpr(d,xlNext(i,br)),xlNext(i,br));
-    if jr=32 then 32 else (let bt:=xBtMem(true,12,jr); br)) else
+    if jr=32 then 32 else
+    let ob:=xlOrBit(jr,xlNext(i,jr));
+    if ob=32 then (let bt:=xBtMem(true,12,jr); br) else br) else
   let f:=op=132||op=133||op=134||op=135;
   let g:=if f then xlDispOf(c) else 0;
   let ib:=if f then xlDispBase(c) else c;
