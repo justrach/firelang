@@ -5,59 +5,59 @@ partial def thresholdLeaves(e: u64, p: u64, lo: u64, hi: u64, depth: u64) : u64 
   if cell(e + 6) != 1 then 0 else
   if cell(e) = 1 then 1 else
   if cell(e) != 8 || depth >= 16 then 0 else
-  let cut := splitCut(cell(e + 2), p);
+  let cut:=splitCut(cell(e + 2), p);
   if cut <= lo || cut > hi then 0 else
-  let b := thresholdLeaves(splitArm(e, true), p, lo, cut - 1, depth + 1);
+  let b:=thresholdLeaves(splitArm(e, true), p, lo, cut - 1, depth + 1);
   if b = 0 then 0 else
-  let c := thresholdLeaves(splitArm(e, false), p, cut, hi, depth + 1);
+  let c:=thresholdLeaves(splitArm(e, false), p, cut, hi, depth + 1);
   if c = 0 then 0 else b + c
 
 -- Each leaf denotes a half-open interval. Return either its output or
 -- its exclusive upper bound. Zero stands for 2^64 only in the latter case.
 partial def thresholdAt(e: u64, p: u64, x: u64, bound: u64, limit: bool) : u64 :=
   if cell(e) = 1 then (if limit then bound else wordValue(cell(e + 1))) else
-  let k := splitCut(cell(e + 2), p);
-  let a := x < k;
+  let k:=splitCut(cell(e + 2), p);
+  let a:=x < k;
   thresholdAt(splitArm(e, a), p, x, if a then k else bound, limit)
 
 partial def thresholdWord(x: u64) : u64 :=
-  if targetX64() then (let low := xDword(x); xDword(x / 4294967296)) else
-  let low := emit(x % 4294967296);
+  if targetX64() then (let low:=xDword(x); xDword(x / 4294967296)) else
+  let low:=emit(x % 4294967296);
   emit(x / 4294967296)
 
 -- Visit CLZ buckets 0..64 in order, including the singleton zero. For
 -- each bucket prove it contains at most one split. A split must increase
 -- the result by exactly one, allowing a single unsigned borrow correction.
 partial def thresholdTable(e: u64, p: u64, lo: u64, hi: u64, write: bool) : bool :=
-  let c := thresholdAt(e, p, lo, 0, true);
-  let cut := if c <= hi then c else 0;
-  let d := thresholdAt(e, p, hi, 0, false);
+  let c:=thresholdAt(e, p, lo, 0, true);
+  let cut:=if c <= hi then c else 0;
+  let d:=thresholdAt(e, p, hi, 0, false);
   if cut != 0 && (d = 0 || thresholdAt(e, p, lo, 0, false) != d - 1 ||
                   thresholdAt(e, p, cut, 0, true) != thresholdAt(e, p, hi, 0, true)) then false else
-  let a := if write then thresholdWord(cut) else 0;
-  let b := if write then thresholdWord(d) else 0;
+  let a:=if write then thresholdWord(cut) else 0;
+  let b:=if write then thresholdWord(d) else 0;
   if lo = 0 then true else thresholdTable(e, p, lo / 2, lo - 1, write)
 
 partial def thresholdAlign() : u64 :=
   if pc() % 4 = 0 then 0 else
-  let pad := emit(3573751839);
+  let pad:=emit(3573751839);
   thresholdAlign()
 
 partial def thresholdFunction(d: u64) : bool :=
-  let e := cell(d + 6);
-  let p := cell(d + 2);
+  let e:=cell(d + 6);
+  let p:=cell(d + 2);
   -- The table occupies 1040 bytes. Keep short trees on the normal path.
   if thresholdLeaves(e, p, 0, 18446744073709551615, 0) < 16 then false else
   if !thresholdTable(e, p, 9223372036854775808, 18446744073709551615, false) then false else
   if targetX64() then xThreshold(e, p) else
-  let a := put(d + 10, pc());
-  let pad := (5 - pc() % 4) % 4;
-  let b := emit(3670020105); -- clz x9,x0
-  let c := emit(268435658 + pad * 32); -- adr x10,table
-  let f := emit(2332627274); -- add x10,x10,x9,lsl #4
-  let g := emit(2839554377); -- ldp x9,x10,[x10]
-  let h := emit(3943235615); -- cmp x0,x9
-  let i := emit(3659465024); -- sbc x0,x10,xzr
-  let ret := emit(3596551104);
-  let j := thresholdAlign();
+  let a:=put(d + 10, pc());
+  let pad:=(5 - pc() % 4) % 4;
+  let b:=emit(3670020105);
+  let c:=emit(268435658 + pad * 32);
+  let f:=emit(2332627274);
+  let g:=emit(2839554377);
+  let h:=emit(3943235615);
+  let i:=emit(3659465024);
+  let ret:=emit(3596551104);
+  let j:=thresholdAlign();
   thresholdTable(e, p, 9223372036854775808, 18446744073709551615, true)

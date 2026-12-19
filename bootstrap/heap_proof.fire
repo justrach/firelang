@@ -1,78 +1,78 @@
 -- Owners and views denote immutable snapshots in contracts. The ownership
 -- pass separately establishes that destructive updates implement these values.
 partial def smHeapPrelude() : u64 :=
-  let a := smText("(declare-datatypes () ((Heap (tagged (hlen (_ BitVec 64)) (hdata (Array (_ BitVec 64) (_ BitVec 64))) (herror (_ BitVec 64)))))) ");
+  let a:=smText("(declare-datatypes () ((Heap (tagged (hlen (_ BitVec 64)) (hdata (Array (_ BitVec 64) (_ BitVec 64))) (herror (_ BitVec 64)))))) ");
   smText("(define-fun heap ((n (_ BitVec 64)) (data (Array (_ BitVec 64) (_ BitVec 64)))) Heap (tagged n data (_ bv0 64))) ")
 
 -- Quantify only over live indices. Bind the input snapshot once, including
 -- for nested in-place maps. Predicate and callback IDs are resolved names.
 partial def smHeapEach(source: u64, fn: u64, predicate: bool) : u64 :=
-  let a := smText("(let ((src ");
-  let b := smTerm(source);
-  let c := smText(if predicate then
+  let a:=smText("(let ((src ");
+  let b:=smTerm(source);
+  let c:=smText(if predicate then
     ")) (forall ((idx (_ BitVec 64))) (=> (bvult idx (hlen src)) " else
     ")) (heap (hlen src) (lambda ((idx (_ BitVec 64))) ");
-  let d := smName("(f", fn);
+  let d:=smName("(f", fn);
   smText(" (select (hdata src) idx)))))")
 
 partial def smHeapTerm(e: u64) : u64 :=
-  let op := cell(e);
-  let a := cell(e + 2);
-  let b := cell(a + 5);
+  let op:=cell(e);
+  let a:=cell(e + 2);
+  let b:=cell(a + 5);
   if cell(e + 8) = 60 then (
-    let c := smText("(tagged (_ bv0 64) ((as const (Array (_ BitVec 64) (_ BitVec 64))) (_ bv0 64)) ");
-    let d := smTerm(a);
+    let c:=smText("(tagged (_ bv0 64) ((as const (Array (_ BitVec 64) (_ BitVec 64))) (_ bv0 64)) ");
+    let d:=smTerm(a);
     smText(")")) else
-  if cell(e + 8) = 61 then (let f := smText("(herror "); let arg := smTerm(a); smText(")")) else
+  if cell(e + 8) = 61 then (let f:=smText("(herror "); let arg:=smTerm(a); smText(")")) else
   if cell(e + 8) = 62 then (
-    let f := smText("(let ((payload ");
-    let arg := smTerm(a);
+    let f:=smText("(let ((payload ");
+    let arg:=smTerm(a);
     smText(")) (heap (hlen payload) (hdata payload)))")) else
   if op = 38 then smArrWord(0) else
   if op = 39 then smTerm(a) else
   if op >= 40 then smHeapEach(if op = 40 then b else a, cell(e + 7), op = 42) else
-  let g := smText(if op = 34 then "(heap " else if op = 35 then "(hlen " else
+  let g:=smText(if op = 34 then "(heap " else if op = 35 then "(hlen " else
                      if op = 36 then "(select (hdata " else "(let ((old ");
-  let h := smTerm(a);
+  let h:=smTerm(a);
   if op = 34 then smText(" ((as const (Array (_ BitVec 64) (_ BitVec 64))) (_ bv0 64)))") else
   if op = 35 then smText(")") else
-  let mid := smText(if op = 36 then ")" else ")) (heap (hlen old) (store (hdata old)");
-  let i := smArg(b);
+  let mid:=smText(if op = 36 then ")" else ")) (heap (hlen old) (store (hdata old)");
+  let i:=smArg(b);
   if op = 36 then smText(")") else
-  let j := smArg(cell(b + 5));
+  let j:=smArg(cell(b + 5));
   smText(")))")
 
 -- Reuse the same checked precondition functions as a scalar call. A
 -- counterexample at any i (or an inconclusive proof) blocks lowering.
 partial def smHeapRequirements(e: u64, source: u64, clause: u64) : u64 :=
   if clause = 0 then 0 else
-  let a := smStart();
-  let b := smHeapEach(source, clause, true);
-  let c := smProve(a, e, "cannot prove callback requirement for every buffer element");
+  let a:=smStart();
+  let b:=smHeapEach(source, clause, true);
+  let c:=smProve(a, e, "cannot prove callback requirement for every buffer element");
   smHeapRequirements(e, source, cell(clause + 5))
 
 partial def smHeapBounds(e: u64, op: u64, a: u64, b: u64) : u64 :=
-  let c := smStart();
-  let d := smText(if op = 40 then "(= (hlen " else "(bvult ");
-  let f := smTerm(b);
-  let length := smText(if op = 40 then ") (hlen " else " (hlen ");
-  let g := smTerm(a);
-  let h := smText("))");
+  let c:=smStart();
+  let d:=smText(if op = 40 then "(= (hlen " else "(bvult ");
+  let f:=smTerm(b);
+  let length:=smText(if op = 40 then ") (hlen " else " (hlen ");
+  let g:=smTerm(a);
+  let h:=smText("))");
   smProve(c, e, if op = 40 then "cannot prove equal parMap lengths" else "cannot prove buffer index < length")
 
 partial def smHeapCheck(e: u64) : u64 :=
-  let op := cell(e);
-  let a := cell(e + 2);
-  let b := cell(a + 5);
-  let c := smCheckArgs(a);
+  let op:=cell(e);
+  let a:=cell(e + 2);
+  let b:=cell(a + 5);
+  let c:=smCheckArgs(a);
   if cell(e + 8) >= 60 then 0 else
-  let d := if op = 36 || op = 37 || op = 40 then smHeapBounds(e, op, a, b) else 0;
+  let d:=if op = 36 || op = 37 || op = 40 then smHeapBounds(e, op, a, b) else 0;
   if op = 36 || op = 37 then proofNote(e, "Buffer index proved in bounds") else
   if op != 40 && op != 41 then d else
-  let req := cell(cell(e + 7) + 4);
-  let f := smHeapRequirements(e, if op = 40 then b else a, req);
-  let g := if req = 0 then 0 else proofNote(e, "Callback requirements proved for every in-bounds element");
-  let h := proofNote(e, if op = 40 then "Equal lengths; exclusive destination and distinct shared source" else "Exclusive owner; disjoint parallel writes");
-  let i := if req = 0 then 0 else explainLine("  proved callback requirements for every in-bounds element");
+  let req:=cell(cell(e + 7) + 4);
+  let f:=smHeapRequirements(e, if op = 40 then b else a, req);
+  let g:=if req = 0 then 0 else proofNote(e, "Callback requirements proved for every in-bounds element");
+  let h:=proofNote(e, if op = 40 then "Equal lengths; exclusive destination and distinct shared source" else "Exclusive owner; disjoint parallel writes");
+  let i:=if req = 0 then 0 else explainLine("  proved callback requirements for every in-bounds element");
   if op = 40 then explainLine("  parMap: equal lengths proved; exclusive destination and shared source") else
   explainLine("  parMapInPlace: exclusive owner; disjoint element updates")

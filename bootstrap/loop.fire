@@ -635,7 +635,7 @@ partial def loopPinSlices(p: u64, slot: u64, d: u64) : u64 :=
   else loopPinSlices(cell(p+2), slot, d)
 
 -- 2^k for last-param arm k in 0..7.
-partial def loopKBit(k: u64) : u64 := if k=0 then 1 else loopKBit(k-1)*2
+partial def loopKBit(k: u64) : u64:=if k=0 then 1 else loopKBit(k-1)*2
 partial def loopArmClr(i: u64) : u64 :=
   if i=8 then 0 else (let a:=put(172+i, 0); loopArmClr(i+1))
 

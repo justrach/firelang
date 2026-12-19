@@ -112,7 +112,7 @@ Round 5 compiler (general x64, not kernel matchers): MutBytes nested `set64(add(
 
 ## Windows results (Round 6)
 
-Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five. Branched off rebased Round 5 (`2c1eff5` on `190622e`).
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five. Rebased onto `origin/main` `43a60c7` (macOS Round 11 / Linux Round 7).
 
 | Bench | C ms | Fire R5 ms | Fire R6 ms | vs C (R6) | vs R5 Fire |
 | --- | ---: | ---: | ---: | ---: | ---: |

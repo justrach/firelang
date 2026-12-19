@@ -1,26 +1,26 @@
 -- Shared x86-64 encoder: Linux/macOS SysV or Windows x64.
 -- Code offsets are bytes. Framed code uses rax, rcx, rdx for scratch.
 -- r15 holds the arena across trusted calls; the compiler exits rather than returning.
-partial def xWindows() : bool := targetWindows()
-partial def xPc() : u64 := cell(250)
+partial def xWindows() : bool:=targetWindows()
+partial def xPc() : u64:=cell(250)
 partial def xSpace(n: u64) : u64 :=
-  let at := xPc();
+  let at:=xPc();
   if n > 8388608 - at then fail(0, "object text exceeds 8 MiB") else
-  let end := put(250, at + n);
+  let end:=put(250, at + n);
   at
 
-partial def xByte(v: u64) : u64 := setByte(cell(251), xSpace(1), v)
-partial def xTwo(a: u64, b: u64) : u64 := let c := xByte(a); xByte(b)
-partial def xThree(a: u64, b: u64, c: u64) : u64 := let d := xTwo(a, b); xByte(c)
-partial def xDword(v: u64) : u64 := obj32(cell(251) + xSpace(4), v % 4294967296)
+partial def xByte(v: u64) : u64:=setByte(cell(251), xSpace(1), v)
+partial def xTwo(a: u64, b: u64) : u64:=let c:=xByte(a); xByte(b)
+partial def xThree(a: u64, b: u64, c: u64) : u64:=let d:=xTwo(a, b); xByte(c)
+partial def xDword(v: u64) : u64:=obj32(cell(251) + xSpace(4), v % 4294967296)
 partial def xImmReg(reg: u64, v: u64) : u64 :=
   -- A 32-bit write zero-extends. Keep MOVABS for full-width words.
-  let a := v >= 4294967296;
-  let rex := if a then xByte(72 + reg / 8) else if reg >= 8 then xByte(65) else 0;
-  let mov := xByte(184 + reg % 8);
-  let lo := xDword(v);
+  let a:=v >= 4294967296;
+  let rex:=if a then xByte(72 + reg / 8) else if reg >= 8 then xByte(65) else 0;
+  let mov:=xByte(184 + reg % 8);
+  let lo:=xDword(v);
   if a then xDword(v / 4294967296) else 0
-partial def xImm(v: u64) : u64 := xImmReg(0, v)
+partial def xImm(v: u64) : u64:=xImmReg(0, v)
 
 -- REX.W with R=reg, X=index, B=base high bits.
 partial def xRexW(r: u64, x: u64, b: u64) : u64 :=
@@ -28,154 +28,154 @@ partial def xRexW(r: u64, x: u64, b: u64) : u64 :=
 
 -- MOV dst, [base]
 partial def xLoadMem(dst: u64, base: u64) : u64 :=
-  let rex := xRexW(dst, 0, base);
-  let op := xByte(139);
-  if base % 8 = 4 then (let rm := xByte(dst % 8 * 8 + 4); xByte(36)) else
-  if base % 8 = 5 then (let rm := xByte(64 + dst % 8 * 8 + 5); xByte(0)) else
+  let rex:=xRexW(dst, 0, base);
+  let op:=xByte(139);
+  if base % 8 = 4 then (let rm:=xByte(dst % 8 * 8 + 4); xByte(36)) else
+  if base % 8 = 5 then (let rm:=xByte(64 + dst % 8 * 8 + 5); xByte(0)) else
   xByte(dst % 8 * 8 + base % 8)
 
 -- MOV dst, [base+idx*8+disp8] or MOV [base+idx*8+disp8], src.
 partial def xIdxMem(store: bool, reg: u64, base: u64, idx: u64, disp: u64) : u64 :=
-  let rex := xRexW(reg, idx, base);
-  let op := xByte(if store then 137 else 139);
-  let rm := xByte(64 + reg % 8 * 8 + 4);
-  let sib := xByte(192 + idx % 8 * 8 + base % 8);
+  let rex:=xRexW(reg, idx, base);
+  let op:=xByte(if store then 137 else 139);
+  let rm:=xByte(64 + reg % 8 * 8 + 4);
+  let sib:=xByte(192 + idx % 8 * 8 + base % 8);
   xByte(disp)
 
 -- MOVSD xmm, [base+idx*8+disp8] or MOVSD [base+idx*8+disp8], xmm.
 partial def xSdMem(store: bool, xmm: u64, base: u64, idx: u64, disp: u64) : u64 :=
-  let pfx := xByte(242);
-  let rex := if xmm / 8 + idx / 8 + base / 8 = 0 then 0 else
+  let pfx:=xByte(242);
+  let rex:=if xmm / 8 + idx / 8 + base / 8 = 0 then 0 else
     xByte(64 + xmm / 8 * 4 + idx / 8 * 2 + base / 8);
-  let op := xTwo(15, if store then 17 else 16);
-  let rm := xByte(64 + xmm % 8 * 8 + 4);
-  let sib := xByte(192 + idx % 8 * 8 + base % 8);
+  let op:=xTwo(15, if store then 17 else 16);
+  let rm:=xByte(64 + xmm % 8 * 8 + 4);
+  let sib:=xByte(192 + idx % 8 * 8 + base % 8);
   xByte(disp)
 
 -- MOVUPD xmm, [base+idx*8+disp8] or store. Packed f64x2, same SIB as MOVSD.
 partial def xPdMem(store: bool, xmm: u64, base: u64, idx: u64, disp: u64) : u64 :=
-  let pfx := xByte(102);
-  let rex := if xmm / 8 + idx / 8 + base / 8 = 0 then 0 else
+  let pfx:=xByte(102);
+  let rex:=if xmm / 8 + idx / 8 + base / 8 = 0 then 0 else
     xByte(64 + xmm / 8 * 4 + idx / 8 * 2 + base / 8);
-  let op := xTwo(15, if store then 17 else 16);
-  let rm := xByte(64 + xmm % 8 * 8 + 4);
-  let sib := xByte(192 + idx % 8 * 8 + base % 8);
+  let op:=xTwo(15, if store then 17 else 16);
+  let rm:=xByte(64 + xmm % 8 * 8 + 4);
+  let sib:=xByte(192 + idx % 8 * 8 + base % 8);
   xByte(disp)
 
 -- MOV dst, [base+off8]
 partial def xLoadDisp(dst: u64, base: u64, off: u64) : u64 :=
-  let rex := xRexW(dst, 0, base);
-  let op := xByte(139);
-  if base % 8 = 4 then (let rm := xByte(64 + dst % 8 * 8 + 4); let sib := xByte(36); xByte(off)) else
-  let rm := xByte(64 + dst % 8 * 8 + base % 8);
+  let rex:=xRexW(dst, 0, base);
+  let op:=xByte(139);
+  if base % 8 = 4 then (let rm:=xByte(64 + dst % 8 * 8 + 4); let sib:=xByte(36); xByte(off)) else
+  let rm:=xByte(64 + dst % 8 * 8 + base % 8);
   xByte(off)
 
 -- MOVZX dst32, byte [base+idx] (zero-extends to 64). rbp/r13 need disp8.
 partial def xLoadZxByte(dst: u64, base: u64, idx: u64) : u64 :=
-  let rex := xByte(64 + dst / 8 * 4 + idx / 8 * 2 + base / 8);
-  let pfx := xTwo(15, 182);
-  let a := base % 8 = 5;
-  let rm := xByte((if a then 64 else 0) + dst % 8 * 8 + 4);
-  let sib := xByte(idx % 8 * 8 + base % 8);
+  let rex:=xByte(64 + dst / 8 * 4 + idx / 8 * 2 + base / 8);
+  let pfx:=xTwo(15, 182);
+  let a:=base % 8 = 5;
+  let rm:=xByte((if a then 64 else 0) + dst % 8 * 8 + 4);
+  let sib:=xByte(idx % 8 * 8 + base % 8);
   if a then xByte(0) else 0
 
 -- MOV byte [base+idx], src8
 partial def xStoreByte(src: u64, base: u64, idx: u64) : u64 :=
-  let rex := xByte(64 + src / 8 * 4 + idx / 8 * 2 + base / 8);
-  let op := xByte(136);
-  let a := base % 8 = 5;
-  let rm := xByte((if a then 64 else 0) + src % 8 * 8 + 4);
-  let sib := xByte(idx % 8 * 8 + base % 8);
+  let rex:=xByte(64 + src / 8 * 4 + idx / 8 * 2 + base / 8);
+  let op:=xByte(136);
+  let a:=base % 8 = 5;
+  let rm:=xByte((if a then 64 else 0) + src % 8 * 8 + 4);
+  let sib:=xByte(idx % 8 * 8 + base % 8);
   if a then xByte(0) else 0
 
 -- BT/BTS [base], idx. Register bit offset addresses base+idx/8.
 partial def xBtMem(set: bool, base: u64, idx: u64) : u64 :=
-  let rex := xByte(72 + idx / 8 * 4 + base / 8);
-  let op := xTwo(15, if set then 171 else 163);
-  if base % 8 = 4 then (let rm := xByte(idx % 8 * 8 + 4); xByte(36)) else
-  if base % 8 = 5 then (let rm := xByte(64 + idx % 8 * 8 + 5); xByte(0)) else
+  let rex:=xByte(72 + idx / 8 * 4 + base / 8);
+  let op:=xTwo(15, if set then 171 else 163);
+  if base % 8 = 4 then (let rm:=xByte(idx % 8 * 8 + 4); xByte(36)) else
+  if base % 8 = 5 then (let rm:=xByte(64 + idx % 8 * 8 + 5); xByte(0)) else
   xByte(idx % 8 * 8 + base % 8)
 
 -- Scale-1 [base+idx+disp8]. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD.
 partial def xSib1(kind: u64, store: bool, reg: u64, base: u64, idx: u64, disp: u64) : u64 :=
-  let sse := kind >= 2;
-  let pfx := if sse then xByte(if kind = 2 then 242 else 102) else 0;
-  let rb := reg / 8 * 4 + idx / 8 * 2 + base / 8;
-  let rex := if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
-  let op := if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
-  let d := disp != 0 || base % 8 = 5;
-  let rm := xByte((if d then 64 else 0) + reg % 8 * 8 + 4);
-  let sib := xByte(idx % 8 * 8 + base % 8);
+  let sse:=kind >= 2;
+  let pfx:=if sse then xByte(if kind = 2 then 242 else 102) else 0;
+  let rb:=reg / 8 * 4 + idx / 8 * 2 + base / 8;
+  let rex:=if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
+  let op:=if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
+  let d:=disp != 0 || base % 8 = 5;
+  let rm:=xByte((if d then 64 else 0) + reg % 8 * 8 + 4);
+  let sib:=xByte(idx % 8 * 8 + base % 8);
   if d then xByte(disp) else 0
 
 -- [base+off] with disp8 or disp32. kind as xSib1.
 partial def xOff(kind: u64, store: bool, reg: u64, base: u64, off: u64) : u64 :=
-  let sse := kind >= 2;
-  let pfx := if sse then xByte(if kind = 2 then 242 else 102) else 0;
-  let rb := reg / 8 * 4 + base / 8;
-  let rex := if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
-  let op := if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
-  let sib := base % 8 = 4;
-  let none := off = 0 && base % 8 != 5 && !sib;
-  let big := off >= 128;
-  let rm := xByte((if none then 0 else if big then 128 else 64) + reg % 8 * 8 +
+  let sse:=kind >= 2;
+  let pfx:=if sse then xByte(if kind = 2 then 242 else 102) else 0;
+  let rb:=reg / 8 * 4 + base / 8;
+  let rex:=if kind = 0 then xByte(72 + rb) else if rb != 0 then xByte(64 + rb) else 0;
+  let op:=if sse then xTwo(15, if store then 17 else 16) else xByte(if store then 137 else 139);
+  let sib:=base % 8 = 4;
+  let none:=off = 0 && base % 8 != 5 && !sib;
+  let big:=off >= 128;
+  let rm:=xByte((if none then 0 else if big then 128 else 64) + reg % 8 * 8 +
     (if sib then 4 else base % 8));
-  let s := if sib then xByte(36) else 0;
+  let s:=if sib then xByte(36) else 0;
   if none then 0 else if big then xDword(off) else xByte(off)
 
 partial def xBranch(op: u64) : u64 :=
-  let a := if op < 160 then xByte(15) else 0;
-  let b := xByte(op);
+  let a:=if op < 160 then xByte(15) else 0;
+  let b:=xByte(op);
   xSpace(4)
 partial def xPatch(at: u64, to: u64) : u64 :=
   if at + 4 > xPc() || to > xPc() then fail(0, "invalid x64 branch") else
   obj32(cell(251) + at, (to - at - 4) % 4294967296)
-partial def xHere(at: u64) : u64 := xPatch(at, xPc())
-partial def xExternal(name: u64) : u64 := xReloc(xBranch(232), name)
+partial def xHere(at: u64) : u64:=xPatch(at, xPc())
+partial def xExternal(name: u64) : u64:=xReloc(xBranch(232), name)
 
 -- Load the address of inline, NUL-terminated data and branch around it.
 partial def xLiteral(reg: u64, p: u64, n: u64) : u64 :=
-  let lea := xThree(72 + reg / 8 * 4, 141, 5 + reg % 8 * 8);
-  let a := xDword(5);
-  let b := xBranch(233);
-  let c := sys_memcpy(cell(251) + xSpace(n + 1), p, n);
+  let lea:=xThree(72 + reg / 8 * 4, 141, 5 + reg % 8 * 8);
+  let a:=xDword(5);
+  let b:=xBranch(233);
+  let c:=sys_memcpy(cell(251) + xSpace(n + 1), p, n);
   xHere(b)
-partial def xString(reg: u64, p: u64) : u64 := xLiteral(reg, p, length(p))
+partial def xString(reg: u64, p: u64) : u64:=xLiteral(reg, p, length(p))
 
 -- Keep a fixed rsp throughout each activation, including outgoing stack
 -- arguments and Windows shadow space. Incoming stack arguments use rbp.
 partial def xEnter(n: u64) : u64 :=
   if n > 4080 then fail(0, "function frame exceeds 4080 bytes") else
-  let a := xByte(85);
-  let fp := xThree(72, 137, 229);
-  let size := (n + 15) / 16 * 16;
-  let sub := xThree(72, if size < 128 then 131 else 129, 236);
+  let a:=xByte(85);
+  let fp:=xThree(72, 137, 229);
+  let size:=(n + 15) / 16 * 16;
+  let sub:=xThree(72, if size < 128 then 131 else 129, 236);
   if size < 128 then xByte(size) else xDword(size)
-partial def xLeave() : u64 := xTwo(201, 195)
+partial def xLeave() : u64:=xTwo(201, 195)
 partial def xStack(op: u64, reg: u64, off: u64) : u64 :=
   -- Both the displacement and the short SUB above sign-extend imm8.
-  let a := xThree(72 + reg / 8 * 4, op, (if off < 128 then 68 else 132) + reg % 8 * 8);
-  let sib := xByte(36);
+  let a:=xThree(72 + reg / 8 * 4, op, (if off < 128 then 68 else 132) + reg % 8 * 8);
+  let sib:=xByte(36);
   if off < 128 then xByte(off) else xDword(off)
-partial def xStore(reg: u64, slot: u64) : u64 := xStack(137, reg, slot)
+partial def xStore(reg: u64, slot: u64) : u64:=xStack(137, reg, slot)
 partial def xLoad(reg: u64, slot: u64) : u64 :=
   xStack(if slot >= 4096 && slot < 8192 then 141 else 139, reg, slot % 4096)
 
 partial def xArgReg(i: u64) : u64 :=
   if xWindows() then (if i = 0 then 1 else if i = 1 then 2 else if i < 4 then i + 6 else 0)
   else if i = 0 then 7 else if i = 1 then 6 else if i = 2 then 2 else if i = 3 then 1 else if i < 6 then i + 4 else 0
-partial def xArgOffset(i: u64) : u64 := if xWindows() then i * 8 else (i - 6) * 8
+partial def xArgOffset(i: u64) : u64:=if xWindows() then i * 8 else (i - 6) * 8
 partial def xPass(i: u64, slot: u64) : u64 :=
-  let reg := xArgReg(i);
-  let a := xLoad(reg, slot);
+  let reg:=xArgReg(i);
+  let a:=xLoad(reg, slot);
   if reg = 0 then xStore(0, xArgOffset(i)) else 0
 partial def xSave(p: u64, i: u64) : u64 :=
   if p = 0 then 0 else
-  let reg := xArgReg(i);
-  let a := if reg != 0 then 0 else (
-    let b := xThree(72, 139, 133);
+  let reg:=xArgReg(i);
+  let a:=if reg != 0 then 0 else (
+    let b:=xThree(72, 139, 133);
     xDword(16 + xArgOffset(i)));
-  let c := xStore(reg, cell(p + 5));
+  let c:=xStore(reg, cell(p + 5));
   xSave(cell(p + 2), i + 1)
 
 -- C runtime calls take ABI arguments. The memory intrinsics use rax/rcx.
@@ -184,17 +184,17 @@ partial def xIntrinsic(t: u64, args: u64) : u64 :=
   if isTok(t, "rtTarget") then xImm(cell(5)) else
   if isTok(t, "rtRoot") then xThree(76, 137, 248) else
   if cell(t + 1) > 4 && matchText(pos(t), 4, "sys_") then (
-    let a := xPassArgs(args, 0);
-    let b := if xWindows() && isTok(t, "sys_read") then "_read" else
+    let a:=xPassArgs(args, 0);
+    let b:=if xWindows() && isTok(t, "sys_read") then "_read" else
                 if xWindows() && isTok(t, "sys_write") then "_write" else tokenString(t) + 4;
     xExternal(b)) else
-  let c := xLoad(0, cgSlotOf(args));
+  let c:=xLoad(0, cgSlotOf(args));
   if isTok(t, "rtSetRoot") then xThree(73, 137, 199) else
   if isTok(t, "rtLoad") then xThree(72, 139, 0) else
   if isTok(t, "rtWord") then xTwo(139, 0) else
   if isTok(t, "rtByte") || isTok(t, "rtHalf") then xThree(15, if isTok(t, "rtByte") then 182 else 183, 0) else
-  let d := xLoad(1, cgSlotOf(cell(args + 5)));
-  let e := if isTok(t, "rtStore") then xThree(72, 137, 8) else
+  let d:=xLoad(1, cgSlotOf(cell(args + 5)));
+  let e:=if isTok(t, "rtStore") then xThree(72, 137, 8) else
               if isTok(t, "rtSetWord") then xTwo(137, 8) else
               if isTok(t, "rtSetHalf") then xThree(102, 137, 8) else
               if isTok(t, "rtSetByte") then xTwo(136, 8) else fail(pos(t), "unknown runtime function");
@@ -208,25 +208,25 @@ partial def xCondition(op: u64, signed: bool) : u64 :=
 
 -- SETcc al; MOVZX eax, al.
 partial def xSet(op: u64, signed: bool) : u64 :=
-  let cc := xCondition(op, signed);
-  let a := xThree(15, 144 + cc, 192);
+  let cc:=xCondition(op, signed);
+  let a:=xThree(15, 144 + cc, 192);
   xThree(15, 182, 192)
 
 -- RAX is the accumulator. RDX is scratch, never an input register.
 partial def xWordReg(op: u64, mode: u64, rhs: u64) : u64 :=
-  let rex := 72 + rhs / 8;
-  let rm := 192 + rhs % 8;
+  let rex:=72 + rhs / 8;
+  let rm:=192 + rhs % 8;
   if op = 10 then xThree(rex, 3, rm) else
   if op = 11 then xThree(rex, 43, rm) else
-  if op = 12 then (let c := xByte(rex); xThree(15, 175, rm)) else
-  if op >= 15 then (let cmp := xThree(rex, 59, rm); xSet(op, false)) else
+  if op = 12 then (let c:=xByte(rex); xThree(15, 175, rm)) else
+  if op >= 15 then (let cmp:=xThree(rex, 59, rm); xSet(op, false)) else
   if op = 14 && mode != 0 then (
     -- Proof guarantees a < 2*b. Keep a on borrow, otherwise use a-b.
-    let d := xThree(72, 137, 194);
-    let sub := xThree(rex, 43, rm + 16);
-    let c := xByte(72);
+    let d:=xThree(72, 137, 194);
+    let sub:=xThree(rex, 43, rm + 16);
+    let c:=xByte(72);
     xThree(15, 67, 194)) else
-  let e := xTwo(49, 210);
-  let f := xThree(rex, 247, rm + 48);
+  let e:=xTwo(49, 210);
+  let f:=xThree(rex, 247, rm + 48);
   if op = 14 then xThree(72, 137, 208) else 0
-partial def xWordOp(op: u64, mode: u64) : u64 := xWordReg(op, mode, 1)
+partial def xWordOp(op: u64, mode: u64) : u64:=xWordReg(op, mode, 1)

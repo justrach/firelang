@@ -14,18 +14,18 @@ partial def tyFind(t: u64, d: u64) : u64 :=
 
 partial def tyRegister(d: u64) : u64 :=
   if cell(d) = 4 then 0 else
-  let t := cell(d + 1);
+  let t:=cell(d + 1);
   if !systemMode() && (isTok(t, "printWord") || isTok(t, "lit") || isIoConst(t) || floatOp(t) != 0) then fail(pos(t), "reserved service operation") else
   if !systemMode() && serviceOp(t) != 0 then fail(pos(t), "reserved service operation") else
-  let a := tyBucket(t);
-  let b := cell(a);
+  let a:=tyBucket(t);
+  let b:=cell(a);
   if tyFind(t, b) != 0 then fail(pos(t), "duplicate declaration") else
-  let c := put(d + 12, b);
+  let c:=put(d + 12, b);
   put(a, d)
 
 partial def tyIndex(d: u64) : u64 :=
   if d = 0 then 0 else
-  let b := tyRegister(d);
+  let b:=tyRegister(d);
   tyIndex(cell(d + 7))
 
 -- Scope is a linked stack of the actual binding records. A let starts with
@@ -43,10 +43,10 @@ partial def tyBind(t: u64, env: u64, link: u64) : u64 :=
 
 partial def tyParams(p: u64, env: u64) : u64 :=
   if p = 0 then env else
-  let a := tyBind(cell(p), env, p + 5);
-  let b := if sliceIsAny(cell(p + 1)) then put(108, 1) else 0;
-  let c := if cell(p + 1) = 12 || cell(p + 1) = 13 then put(113, 1) else 0;
-  let d := if cell(p + 1) = 14 || cell(p + 1) = 15 then put(118, 1) else 0;
+  let a:=tyBind(cell(p), env, p + 5);
+  let b:=if sliceIsAny(cell(p + 1)) then put(108, 1) else 0;
+  let c:=if cell(p + 1) = 12 || cell(p + 1) = 13 then put(113, 1) else 0;
+  let d:=if cell(p + 1) = 14 || cell(p + 1) = 15 then put(118, 1) else 0;
   tyParams(cell(p + 2), p)
 
 -- Global 101 permits partial calls; 102 holds the type of result only in
@@ -56,8 +56,8 @@ partial def tyVariable(e: u64, env: u64) : u64 :=
   -- lexical scope as scalar variables under the source's spelling.
   if cell(e + 8) = 2 then cell(cell(e + 7) + 1) else
   if cell(e + 8) = 1 && cell(102) != 0 then cell(102) else
-  let t := cell(e + 1);
-  let ref := put(e + 7, tyLocal(t, env));
+  let t:=cell(e + 1);
+  let ref:=put(e + 7, tyLocal(t, env));
   if ref = 0 then
     if cell(102) != 0 && isTok(t, "result") then cell(102)
     else if !systemMode() && isIoConst(t) then 1
@@ -68,12 +68,12 @@ partial def tyVariable(e: u64, env: u64) : u64 :=
   else cell(ref + 1)
 
 partial def tyCallee(e: u64) : u64 :=
-  let t := cell(e + 1);
-  let d := tyFind(t, cell(tyBucket(t)));
+  let t:=cell(e + 1);
+  let d:=tyFind(t, cell(tyBucket(t)));
   if d = 0 && systemMode() then 0
   else if !systemMode() && serviceCall(e) != 0 then serviceCheck(e)
   else if !systemMode() && isTok(t, "printWord") then
-    if cell(103) % 2 = 1 then (let b := put(104, 1); 0)
+    if cell(103) % 2 = 1 then (let b:=put(104, 1); 0)
     else fail(pos(t), "printWord requires uses [Console.Write]")
   else if d = 0 || cell(d) = 3 then
     fail(pos(t), "unknown function (recursion needs partial def)")
@@ -98,116 +98,116 @@ partial def tyArgs(t: u64, a: u64, p: u64, env: u64, arity: u64, n: u64) : u64 :
     if n = arity || arity = 9 then 0 else fail(pos(t), "too few arguments")
   else if n = arity || n = 8 then fail(pos(t), "too many arguments")
   else
-    let b := tyExpr(a, env, if p = 0 then 1 else cell(p + 1));
-    let c := if p = 0 then 0 else cell(p + 2);
+    let b:=tyExpr(a, env, if p = 0 then 1 else cell(p + 1));
+    let c:=if p = 0 then 0 else cell(p + 2);
     tyArgs(t, cell(a + 5), c, env, arity, n + 1)
 
 partial def tyCall(e: u64, env: u64) : u64 :=
-  let t := cell(e + 1);
-  let d := tyCallee(e);
-  let op := if d = 0 && !systemMode() then serviceCall(e) else 0;
-  let b := if d != 0 then cell(d + 8) else if systemMode() then tyIntrinsic(t) else if op = 51 || op = 56 then 2 else 1;
-  let c := if d = 0 then 0 else cell(d + 2);
-  let f := if osAnyOp(op) then osCheckArgs(t, cell(e + 2), env, op, 0) else
+  let t:=cell(e + 1);
+  let d:=tyCallee(e);
+  let op:=if d = 0 && !systemMode() then serviceCall(e) else 0;
+  let b:=if d != 0 then cell(d + 8) else if systemMode() then tyIntrinsic(t) else if op = 51 || op = 56 then 2 else 1;
+  let c:=if d = 0 then 0 else cell(d + 2);
+  let f:=if osAnyOp(op) then osCheckArgs(t, cell(e + 2), env, op, 0) else
     if filesOp(op) then filesArgs(t, cell(e + 2), env, op, 0) else
     if sysServiceOp(op) then serviceArgs(t, cell(e + 2), env, op, 0) else
     if op >= 56 then serviceViews(t, cell(e + 2), env, b) else tyArgs(t, cell(e + 2), c, env, b, 0);
-  let g := if op = 101 || op = 102 || op = 117 || op = 119 || op = 128 || op = 129 then put(113, 1) else 0;
-  let h := if op = 110 || op = 111 || op = 112 then put(118, 1) else 0;
-  let i := if !systemMode() && serviceOpaque(e) then serviceRecord(e) else 0;
+  let g:=if op = 101 || op = 102 || op = 117 || op = 119 || op = 128 || op = 129 then put(113, 1) else 0;
+  let h:=if op = 110 || op = 111 || op = 112 then put(118, 1) else 0;
+  let i:=if !systemMode() && serviceOpaque(e) then serviceRecord(e) else 0;
   if d != 0 then cell(d + 3) else if op = 57 || filesOp(op) || osPairOp(op) then 4 else if op = 101 || op = 102 then 12 else 1
 
 -- A variable or function can supply a numeric context to a nearby literal.
 -- Cache hints (including no hint) in E[11] on arithmetic and if nodes only.
 partial def tyHint(e: u64, env: u64) : u64 :=
-  let op := cell(e);
+  let op:=cell(e);
   if op = 5 then tyVariable(e, env)
   else if op = 126 then 9
   else if op = 131 then 12
   else if op = 6 then
-    let a := heapOp(e, env);
+    let a:=heapOp(e, env);
     if a != 0 then heapResult(a) else
-    let bb := bbOp(e, env);
+    let bb:=bbOp(e, env);
     if bb != 0 then bbResult(bb) else
     if sliceOp(e, env) != 0 || bitOp(e, env) != 0 then 1 else
     if arrOp(e, env) != 0 then 1 else
-    let d := tyCallee(e);
+    let d:=tyCallee(e);
     if d != 0 then cell(d + 3) else if cell(e + 8) = 57 || filesOp(cell(e + 8)) || osPairOp(cell(e + 8)) then 4 else if cell(e + 8) = 101 || cell(e + 8) = 102 then 12 else 1
   else if op = 8 || (op >= 10 && op <= 14) then
     if cell(e + 11) != 0 then cell(e + 11) - 1 else
-    let i := if op = 8 then 3 else 2;
-    let b := tyHint(cell(e + i), env);
-    let c := if b != 0 then b else tyHint(cell(e + i + 1), env);
+    let i:=if op = 8 then 3 else 2;
+    let b:=tyHint(cell(e + i), env);
+    let c:=if b != 0 then b else tyHint(cell(e + i + 1), env);
     put(e + 11, c + 1) - 1
   else 0
 
 partial def tyInfer(e: u64, env: u64, want: u64) : u64 :=
-  let op := cell(e);
-  let t := cell(e + 1);
-  let a := cell(e + 2);
-  let b := cell(e + 3);
+  let op:=cell(e);
+  let t:=cell(e + 1);
+  let a:=cell(e + 2);
+  let b:=cell(e + 3);
   if op = 1 then
-    if want = 3 || cell(e + 8) = 3 then 3 else let c := wordValue(t); 1
+    if want = 3 || cell(e + 8) = 3 then 3 else let c:=wordValue(t); 1
   else if op = 2 || op = 3 then 2
   else if op = 4 then
     if systemMode() || cell(e + 8) = 255 then 1 else fail(pos(t), "strings require system mode")
   else if op = 126 then (
-    let d := put(108, 1);
-    let f := alloc(2);
-    let hd := put(f, e);
-    let nx := put(f + 1, cell(116));
-    let lst := put(116, f);
+    let d:=put(108, 1);
+    let f:=alloc(2);
+    let hd:=put(f, e);
+    let nx:=put(f + 1, cell(116));
+    let lst:=put(116, f);
     9)
   else if op = 131 then (
-    let v := tyExpr(a, env, 1);
-    let bbM := put(113, 1);
-    let rec := serviceRecord(e);
+    let v:=tyExpr(a, env, 1);
+    let bbM:=put(113, 1);
+    let rec:=serviceRecord(e);
     12)
   else if op = 5 then (
-    let ty := tyVariable(e, env);
+    let ty:=tyVariable(e, env);
     if !systemMode() && cell(e) = 5 && cell(e + 7) = 0 && isIoConst(t) then (
-      let tok := errToken(t);
-      let val := put(tok + 2, ioConstVal(t));
-      let g := put(e, 1);
-      let h := put(e + 1, tok);
+      let tok:=errToken(t);
+      let val:=put(tok + 2, ioConstVal(t));
+      let g:=put(e, 1);
+      let h:=put(e + 1, tok);
       1)
     else ty)
   else if op = 6 then
-    let i := heapOp(e, env);
+    let i:=heapOp(e, env);
     if i != 0 then heapCall(e, env, i) else
-    let bb := bbOp(e, env);
+    let bb:=bbOp(e, env);
     if bb != 0 then bbCall(e, env, bb) else
-    let j := sliceOp(e, env);
+    let j:=sliceOp(e, env);
     if j != 0 then sliceCall(e, env, j) else
-    let k := bitOp(e, env);
+    let k:=bitOp(e, env);
     if k != 0 then bitCall(e, env, k) else
-    let l := arrOp(e, env);
+    let l:=arrOp(e, env);
     if l = 31 then fail(pos(t), "slice must be bound directly by let") else
     if l = 0 then tyCall(e, env) else arrTypeCall(e, env, l)
   else if op = 7 then
-    let m := tyBind(t, env, e + 11);
-    let n := arrTypeInit(a, env);
+    let m:=tyBind(t, env, e + 11);
+    let n:=arrTypeInit(a, env);
     tyExpr(b, e, want)
   else if op = 8 then
-    let o := tyExpr(a, env, 2);
-    let yes := tyExpr(b, env, if want != 0 then want else tyHint(e, env));
+    let o:=tyExpr(a, env, 2);
+    let yes:=tyExpr(b, env, if want != 0 then want else tyHint(e, env));
     tyExpr(cell(e + 4), env, yes)
   else if op = 9 then tyExpr(a, env, 2)
   else if op > 23 then fail(pos(t), "invalid expression in a proof or contract")
   else if op >= 21 then
-    let lhs := tyExpr(a, env, 2);
+    let lhs:=tyExpr(a, env, 2);
     tyExpr(b, env, 2)
   else
-    let p := if op <= 14 && want != 0 then want else tyHint(b, env);
-    let q := tyExpr(a, env, p);
-    let r := tyExpr(b, env, q);
+    let p:=if op <= 14 && want != 0 then want else tyHint(b, env);
+    let q:=tyExpr(a, env, p);
+    let r:=tyExpr(b, env, q);
     if q >= 4 then fail(pos(t), "buffers are not scalar operands") else
     if op = 15 || op = 16 then 2
     else if q = 2 then fail(pos(t), "operator requires numbers")
     else if op >= 17 then 2 else q
 
 partial def tyExpr(e: u64, env: u64, want: u64) : u64 :=
-  let a := tyInfer(e, env, want);
+  let a:=tyInfer(e, env, want);
   if want = 0 || want = a then put(e + 6, a)
   else fail(pos(cell(e + 1)), if want = 1 then "expected u64" else if want = 2 then "expected bool" else
             if want = 4 then "expected owned Buffer, not a shared view" else if want = 5 then "expected View; use borrow(owner)" else
@@ -220,12 +220,12 @@ partial def tyExpr(e: u64, env: u64, want: u64) : u64 :=
 
 partial def tyClauses(e: u64, env: u64) : u64 :=
   if e = 0 then 0 else
-  let a := tyExpr(e, env, 2);
+  let a:=tyExpr(e, env, 2);
   tyClauses(cell(e + 5), env)
 
 partial def tyDecl(d: u64) : u64 :=
-  let b := cell(d);
-  let at := pos(cell(d + 1));
+  let b:=cell(d);
+  let at:=pos(cell(d + 1));
   if b = 4 && cell(d + 13) = 9 then toolCheck(d) else
   if b = 4 && cell(d + 13) != 0 then parResolve(d)
   else if cell(d + 13) = 1 && cell(d + 15) != 0 then fail(at, "@parallel requires a pure definition")
@@ -236,35 +236,35 @@ partial def tyDecl(d: u64) : u64 :=
   else if systemMode() && (b = 3 || cell(d + 4) != 0 || cell(d + 5) != 0) then
     fail(at, "contracts and theorems require checked mode")
   else
-    let c := if systemMode() || cell(d + 13) != 0 then 0 else errDecl(d);
-    let env := if cell(d + 13) = 6 then 0 else tyParams(cell(d + 2), 0);
+    let c:=if systemMode() || cell(d + 13) != 0 then 0 else errDecl(d);
+    let env:=if cell(d + 13) = 6 then 0 else tyParams(cell(d + 2), 0);
     -- all(buffer, predicate) is a proposition, never a runtime scan.
-    let e := put(107, 1);
-    let pre := tyClauses(cell(d + 4), env);
-    let f := if b = 2 && !systemMode() then tyRegister(d) else 0;
-    let g := put(101, if systemMode() || b = 2 || b = 4 then 1 else 0);
+    let e:=put(107, 1);
+    let pre:=tyClauses(cell(d + 4), env);
+    let f:=if b = 2 && !systemMode() then tyRegister(d) else 0;
+    let g:=put(101, if systemMode() || b = 2 || b = 4 then 1 else 0);
     -- Service authority exists only in an annotated k or an evaluation.
-    let h := put(103, if b = 4 then 16383 else cell(d + 15));
-    let i := if !systemMode() && cell(d + 15) / 128 % 2 != 0 then put(114, 1) else 0;
-    let j := put(107, if b = 3 then 1 else 0);
-    let k := tyExpr(cell(d + 6), env, cell(d + 3));
-    let l := put(103, 0);
-    let m := put(d + 3, k);
-    let n := put(101, 0);
-    let ret := put(102, k);
-    let o := put(107, 1);
-    let p := tyClauses(cell(d + 5), env);
-    let q := put(107, 0);
-    let r := put(102, 0);
-    let s := if systemMode() then 0 else ownDecl(d);
+    let h:=put(103, if b = 4 then 16383 else cell(d + 15));
+    let i:=if !systemMode() && cell(d + 15) / 128 % 2 != 0 then put(114, 1) else 0;
+    let j:=put(107, if b = 3 then 1 else 0);
+    let k:=tyExpr(cell(d + 6), env, cell(d + 3));
+    let l:=put(103, 0);
+    let m:=put(d + 3, k);
+    let n:=put(101, 0);
+    let ret:=put(102, k);
+    let o:=put(107, 1);
+    let p:=tyClauses(cell(d + 5), env);
+    let q:=put(107, 0);
+    let r:=put(102, 0);
+    let s:=if systemMode() then 0 else ownDecl(d);
     if !systemMode() && (b = 1 || b = 3) then tyRegister(d) else 0
 
 partial def tyDecls(d: u64) : u64 :=
   if d = 0 then 0 else
-  let a := tyDecl(d);
+  let a:=tyDecl(d);
   tyDecls(cell(d + 7))
 
 partial def typeAll(first: u64) : u64 :=
-  let a := put(100, alloc(509));
-  let b := if systemMode() then tyIndex(first) else 0;
+  let a:=put(100, alloc(509));
+  let b:=if systemMode() then tyIndex(first) else 0;
   tyDecls(first)

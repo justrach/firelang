@@ -1,8 +1,8 @@
 -- D[15] is a set of capabilities in checked definitions. Only #eval is a
 -- service root. No user spelling can access the raw lock or unlock calls.
 partial def serviceList(mask: u64) : u64 :=
-  let t := pGlobal();
-  let bit := if isTok(t, "Console.Write") then 1 else if isTok(t, "Disk.Read") then 2 else
+  let t:=pGlobal();
+  let bit:=if isTok(t, "Console.Write") then 1 else if isTok(t, "Disk.Read") then 2 else
     if isTok(t, "Disk.Write") then 4 else if isTok(t, "Disk.Test") then 8 else
     if isTok(t, "Lock") then 16 else if isTok(t, "Atomic") then 32 else if isTok(t, "Files.Read") then 64 else
     if isTok(t, "Cli") then 128 else if isTok(t, "Io") then 256 else if isTok(t, "Dir") then 512 else
@@ -11,13 +11,13 @@ partial def serviceList(mask: u64) : u64 :=
     fail(pos(t), "unknown service; expected Console.Write, Disk.Read, Disk.Write, Disk.Test, Lock, Atomic, Files.Read, Cli, Io, Dir, Clock, Metal, Store or Console.Read");
   if mask / bit % 2 != 0 then fail(pos(t), "duplicate service") else
   if pEat(",") then serviceList(mask + bit) else
-  let a := pNeed("]", "expected ']' after services");
+  let a:=pNeed("]", "expected ']' after services");
   mask + bit
 
 partial def serviceAllows(needed: u64, have: u64) : bool :=
   needed = 0 || (needed % 2 <= have % 2 && serviceAllows(needed / 2, have / 2))
 
-partial def sysServiceOp(op: u64) : bool := op >= 200 && op <= 302
+partial def sysServiceOp(op: u64) : bool:=op >= 200 && op <= 302
 
 partial def serviceOpF32(t: u64) : u64 :=
   if isTok(t, "F32.rsqrtU32Bits") then 200 else if isTok(t, "F32.rsqrtProdBits") then 201 else
@@ -77,7 +77,7 @@ partial def serviceOpSys(t: u64) : u64 :=
   if isTok(t, "Files.exists") then 266 else if isTok(t, "Files.decodeImageStore") then 267 else
   if isTok(t, "Disk.openWrite") then 268 else if isTok(t, "Disk.writeStore") then 269 else
   if isTok(t, "Disk.closeWrite") then 270 else if isTok(t, "Disk.mkdirs") then 271 else
-  let f := serviceOpF32(t);
+  let f:=serviceOpF32(t);
   if f != 0 then f else serviceOpMetal(t)
 
 partial def serviceOp(t: u64) : u64 :=
@@ -88,37 +88,37 @@ partial def serviceOp(t: u64) : u64 :=
   if isTok(t, "Files.sumCsv") then 72 else if isTok(t, "Files.fileBytes") then 73 else
   if isTok(t, "Files.countFiles") then 74 else if isTok(t, "Files.jsonCount") then 75 else
   if isTok(t, "Files.jsonSum") then 76 else
-  let o := osOp(t);
+  let o:=osOp(t);
   if o != 0 then o else serviceOpSys(t)
 
 -- Files.* read the tree below the working directory through the trusted
 -- tool runtime. Each returns an owned [value, error] pair, like a throwing
 -- u64 definition, with the reserved Files.* error IDs 5..8.
-partial def filesOp(op: u64) : bool := op >= 70 && op <= 76
+partial def filesOp(op: u64) : bool:=op >= 70 && op <= 76
 
 -- Paths and literals are Views of byte words. Column numbers are words.
 partial def filesArgs(t: u64, a: u64, env: u64, op: u64, i: u64) : u64 :=
-  let b := if op = 73 then 1 else 2;
+  let b:=if op = 73 then 1 else 2;
   if a = 0 || i = b then (if a = 0 && i = b then 0 else fail(pos(t), "wrong number of file arguments")) else
-  let c := i = 1 && (op = 71 || op = 72);
-  let arg := tyExpr(a, env, if c then 1 else 5);
+  let c:=i = 1 && (op = 71 || op = 72);
+  let arg:=tyExpr(a, env, if c then 1 else 5);
   filesArgs(t, cell(a + 5), env, op, i + 1)
 
 partial def serviceNthArg(a: u64, n: u64) : u64 :=
   if n = 0 || a = 0 then a else serviceNthArg(cell(a + 5), n - 1)
 
 partial def serviceProveClause(e: u64, arg: u64, head: u64, tail: u64, msg: u64, note: u64) : u64 :=
-  let a := smStart();
-  let h := smText(head);
-  let v := smTerm(arg);
-  let c := smText(tail);
-  let b := smProve(a, e, msg);
+  let a:=smStart();
+  let h:=smText(head);
+  let v:=smTerm(arg);
+  let c:=smText(tail);
+  let b:=smProve(a, e, msg);
   proofNote(e, note)
 
 -- Column numbers start at 1. Prove it, like any other call requirement.
 partial def filesProve(e: u64) : u64 :=
-  let op := serviceCall(e);
-  let a := cell(e + 2);
+  let op:=serviceCall(e);
+  let a:=cell(e + 2);
   if op = 71 || op = 72 then serviceProveClause(e, cell(a + 5), "(bvugt ", " (_ bv0 64))", "cannot prove column >= 1", "Column number proved positive") else
   if op = 230 || op = 231 then serviceProveClause(e, a, "(let ((sv ", ")) (or (= sv (_ bv1 64)) (= sv (_ bv2 64))))", "cannot prove Console fd is 1 or 2", "Console fd proved 1 or 2") else
   if op = 273 then serviceProveClause(e, serviceNthArg(a, 4), "(let ((sv ", ")) (or (= sv (_ bv3 64)) (= sv (_ bv4 64))))", "cannot prove Metal version is 3 or 4", "Metal version proved 3 or 4") else
@@ -155,10 +155,10 @@ partial def serviceNeed(op: u64) : u64 :=
   if op = 51 || op = 56 || op = 58 then 4 else if op = 52 || op = 57 then 2 else if op = 53 then 8 else 16
 
 partial def serviceCheck(e: u64) : u64 :=
-  let op := serviceCall(e);
-  let a := serviceNeed(op);
-  let at := pos(cell(e + 1));
-  let b := cell(103);
+  let op:=serviceCall(e);
+  let a:=serviceNeed(op);
+  let at:=pos(cell(e + 1));
+  let b:=cell(103);
   if a != 0 && !serviceAllows(a, b) then fail(at,
     if a % 2 > b % 2 then "operation requires uses [Console.Write]" else
     if a / 2 % 2 > b / 2 % 2 then "operation requires uses [Disk.Read]" else
@@ -173,8 +173,8 @@ partial def serviceCheck(e: u64) : u64 :=
     if a / 2048 % 2 > b / 2048 % 2 then "operation requires uses [Metal]" else
     if a / 4096 % 2 > b / 4096 % 2 then "operation requires uses [Store]" else
     "operation requires uses [Console.Read]") else
-  let c := if sysServiceOp(op) then put(104, 1) else 0;
-  let d := if a / 128 % 2 != 0 then put(114, 1) else 0;
+  let c:=if sysServiceOp(op) then put(104, 1) else 0;
+  let d:=if a / 128 % 2 != 0 then put(114, 1) else 0;
   if (osPairOp(op) || osStatusOp(op)) && cell(e + 8) != op then fail(at, "OS operation requires error handling") else
   if filesOp(op) && cell(e + 8) != op then fail(at, "file operation requires error handling") else
   if (op = 51 || (op >= 56 && op <= 58)) && cell(e + 8) != op then fail(at, "disk operation requires error handling") else 0
@@ -195,17 +195,17 @@ partial def serviceArity(op: u64) : u64 :=
   if op = 281 || op = 282 then 6 else 8
 
 partial def serviceArgs(t: u64, a: u64, env: u64, op: u64, i: u64) : u64 :=
-  let b := serviceArity(op);
+  let b:=serviceArity(op);
   if a = 0 || i = b then (if a = 0 && i = b then 0 else fail(pos(t), "wrong number of arguments")) else
-  let c := if (op = 231 && i = 1) || (op = 252 && i = 0) || (op = 253 && i = 3) || (op = 254 && i = 2) then 5 else 1;
-  let d := if op = 255 && i = 0 && (cell(a) != 4 || cell(a + 8) != 255) then
+  let c:=if (op = 231 && i = 1) || (op = 252 && i = 0) || (op = 253 && i = 3) || (op = 254 && i = 2) then 5 else 1;
+  let d:=if op = 255 && i = 0 && (cell(a) != 4 || cell(a + 8) != 255) then
     fail(pos(t), "Store.lit requires an ASCII string literal") else 0;
-  let e := tyExpr(a, env, c);
+  let e:=tyExpr(a, env, c);
   serviceArgs(t, cell(a + 5), env, op, i + 1)
 
 partial def serviceViews(t: u64, a: u64, env: u64, arity: u64) : u64 :=
   if a = 0 || arity = 0 then (if a = 0 && arity = 0 then 0 else fail(pos(t), "wrong number of file arguments")) else
-  let b := tyExpr(a, env, 5);
+  let b:=tyExpr(a, env, 5);
   serviceViews(t, cell(a + 5), env, arity - 1)
 
 partial def serviceSymbolF32(op: u64) : u64 :=
@@ -296,38 +296,38 @@ partial def hasMutSlice(p: u64) : bool :=
   p != 0 && (cell(p + 1) = 7 || cell(p + 1) = 10 || cell(p + 1) = 13 || cell(p + 1) = 15 || hasMutSlice(cell(p + 2)))
 
 partial def serviceOpaque(e: u64) : bool :=
-  let d := cell(e + 7);
+  let d:=cell(e + 7);
   if d = 0 then serviceCall(e) != 0 else cell(d + 15) >= 2 || cell(d + 11) = 2 || hasMutSlice(cell(d + 2))
 
 partial def serviceRecord(e: u64) : u64 :=
-  let a := alloc(2);
-  let b := put(a, e);
-  let c := put(a + 1, cell(112));
+  let a:=alloc(2);
+  let b:=put(a, e);
+  let c:=put(a + 1, cell(112));
   put(112, a)
 
 partial def servicePair(e: u64) : bool :=
-  let d := cell(e + 7);
+  let d:=cell(e + 7);
   cell(e) = 6 && ((d != 0 && cell(d + 16) != 0 && cell(d + 18) <= 2) || (d = 0 && (filesOp(serviceCall(e)) || osPairOp(serviceCall(e)))))
 
 partial def servicePrelude(link: u64) : u64 :=
   if link = 0 then 0 else
-  let e := cell(link);
-  let a := cell(e) = 6 && cell(e + 7) = 0 && serviceCall(e) = 100;
-  let b := if a then 0 else (
-    let c := smName("(declare-const io", e);
-    let d := smChar(32);
-    let f := if servicePair(e) then smText("(Array (_ BitVec 64) (_ BitVec 64))") else smSort(cell(e + 6));
-    let g := smText(") ");
+  let e:=cell(link);
+  let a:=cell(e) = 6 && cell(e + 7) = 0 && serviceCall(e) = 100;
+  let b:=if a then 0 else (
+    let c:=smName("(declare-const io", e);
+    let d:=smChar(32);
+    let f:=if servicePair(e) then smText("(Array (_ BitVec 64) (_ BitVec 64))") else smSort(cell(e + 6));
+    let g:=smText(") ");
     if cell(e + 6) = 12 then smByteBufBoundsNamed(true, e) else
     if sliceIsAny(cell(e + 6)) then (
-      let b0 := smName("(assert (bvule (wlen io", e);
+      let b0:=smName("(assert (bvule (wlen io", e);
       smText(") (_ bv17592186044416 64))) "))
     else 0);
   servicePrelude(cell(link + 1))
 
 partial def serviceTerm(e: u64) : u64 :=
   if cell(e + 7) = 0 && serviceCall(e) = 100 then smText("fire_argc") else
-  if cell(e + 6) = 3 then (let a := smName("(nsub io", e); smText(" 0)")) else
+  if cell(e + 6) = 3 then (let a:=smName("(nsub io", e); smText(" 0)")) else
   if !servicePair(e) then smName("io", e) else
-  let a := smName("(heap (_ bv2 64) io", e);
+  let a:=smName("(heap (_ bv2 64) io", e);
   smText(")")
