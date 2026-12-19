@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / '.fire-build' / 'hbench'
@@ -45,6 +46,8 @@ CSEL_XZR_EQ_MASK = 0xFFE00FE0
 # cmp Xn, Xm, lsr #3  (i > (len-8)/8 ≡ i >= len>>3)
 CMP_LSR3 = 0xEB400C1F
 CMP_LSR3_MASK = 0xFFE0FC1F
+# cmp Xn, Xm, lsr #4  (i > (len-16)/16 ≡ i >= len>>4)
+CMP_LSR4 = 0xEB40101F
 # fcmp d0, d15  (hoisted f64 compare immediate)
 FCMP_D0_D15 = 0x1E6F2000
 
@@ -100,6 +103,92 @@ def compile_c(name: str, cexe: Path) -> None:
         if name.startswith('02_'):
             cc.append('-lm')
     check_call(cc, f'c {name}')
+
+
+# Soundness: (x != 0 || ...) under unsigned x>y must stay true; inner if / w=16
+# must not steal loopBE fail/body PCs or emit lsr#3 for a 16-byte stride.
+LOOP_BE_SRC = r'''
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+partial def fillN(b: ByteBuf, n: u64) : ByteBuf :=
+  if n = 0 then b else
+  if byteBufLen(b) >= 17592186044416 then b else fillN(byteBufPush(b, 65), Bit.sub(n, 1))
+
+-- Under unsigned x>y, x!=0 is always true (not false). Dropping it would
+-- turn `x != 0 || z = 1` into `z = 1` and return 0 when z=0.
+partial def tNe(x: u64, y: u64, z: u64, k: u64) : u64 :=
+  if k = 0 then 1 else
+  if x > y then (if x != 0 || z = 1 then tNe(x, y, z, Bit.sub(k, 1)) else 0) else 7
+
+-- Inner `if x = 0 then 0` must not become the loopBE fail target of i>(len-8)/8.
+partial def tInner(s: Bytes, i: u64, x: u64, m: u64) : u64 :=
+  if m = 0 then (if byteLen(s) < 8 then 0 else tInner(s, i, x, 1)) else
+  if i > (byteLen(s) - 8) / 8 then 99 else
+  if x = 0 then 0 else tInner(s, Bit.add(i, 1), x, 1)
+
+-- Same with w=16: loopBE must not cmp lsr#3 or jump into the inner else.
+partial def tInner16(s: Bytes, i: u64, x: u64, m: u64) : u64 :=
+  if m = 0 then (if byteLen(s) < 16 then 0 else tInner16(s, i, x, 1)) else
+  if i > (byteLen(s) - 16) / 16 then 99 else
+  if x = 0 then 0 else tInner16(s, Bit.add(i, 1), x, 1)
+
+partial def main() : u64 uses [Io] :=
+  let buf := fillN(byteBuf(0), 64);
+  let s := byteBufBytes(buf);
+  let a := tNe(5, 3, 0, 1);
+  let b := tInner(s, 0, 1, 0);
+  let c := tInner16(s, 0, 1, 0);
+  let ok := if a = 1 && b = 99 && c = 99 then 1 else 0;
+  let s0 := appU64(byteBuf(0), ok);
+  let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
+  let w := wr(byteBufBytes(s1));
+  let d0 := byteBufDrop(s1);
+  let d1 := byteBufDrop(buf);
+  0
+'''
+
+LOOP_SH4_SRC = r'''
+partial def tSh4(s: Bytes, i: u64, m: u64) : u64 :=
+  if m = 0 then (if byteLen(s) < 16 then 0 else tSh4(s, i, 1)) else
+  if i > (byteLen(s) - 16) / 16 then 0 else tSh4(s, Bit.add(i, 1), 1)
+
+partial def main() : u64 := tSh4(lit("0123456789abcdef0123456789abcdef"), 0, 0)
+'''
+
+
+def check_loop_be_soundness():
+    with tempfile.TemporaryDirectory(prefix='fire-loop-be-') as scratch:
+        work = Path(scratch)
+        src = work / 'loop_be.fire'
+        exe = work / ('loop_be.exe' if os.name == 'nt' else 'loop_be')
+        src.write_text(LOOP_BE_SRC)
+        check_call(fire_cmd() + ['build', '--release', str(src), '-o', str(exe)],
+                   'fire loop_be', cwd=ROOT)
+        p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+        if p.returncode != 0 or p.stdout.strip() != '1':
+            raise AssertionError(
+                f'loop_be soundness rc={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
+        sh4_src = work / 'loop_sh4.fire'
+        sh4_exe = work / ('loop_sh4.exe' if os.name == 'nt' else 'loop_sh4')
+        sh4_src.write_text(LOOP_SH4_SRC)
+        check_call(fire_cmd() + ['build', '--release', str(sh4_src), '-o', str(sh4_exe)],
+                   'fire loop_sh4', cwd=ROOT)
+        data = sh4_exe.read_bytes()
+        words = struct.unpack('<%dI' % (len(data) // 4), data[:len(data) // 4 * 4])
+        if platform.system() == 'Darwin' and platform.machine() == 'arm64':
+            if not any((w & CMP_LSR3_MASK) == CMP_LSR4 for w in words):
+                raise AssertionError('loop_sh4 missing cmp xN, xN, lsr #4 for /16')
+            if any((w & CMP_LSR3_MASK) == CMP_LSR3 for w in words):
+                raise AssertionError('loop_sh4 must not emit cmp lsr #3 for a /16 stride')
+    print('loop_be soundness OK')
 
 
 def check_call(cmd, what, cwd=None):
@@ -171,6 +260,7 @@ def check_formb_invert_fail_expr() -> None:
 
 
 def main():
+    check_loop_be_soundness()
     OUT.mkdir(parents=True, exist_ok=True)
     ext = '.exe' if os.name == 'nt' else ''
     fire_exes = {}
