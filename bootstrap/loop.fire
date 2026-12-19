@@ -11,7 +11,8 @@
 -- 166 last lsr#3 index reg+1, 167 lets since arm, 168 hoisted inv,
 -- 169 varying since arm, 171 arm-emitted bitmask, 172..179 thenAt/pending B,
 -- 170 hold packed-mul CSE across then, 181 inner-header pc, 182 its param reg+1, 183 parked #1,
--- 229 next d-home, 230..237 param d-homes, 239 hoist bp+1, 240..247 hoisted f64 fd+1.
+-- 192 param of i after i<=hi (skip FormB on that param), 229 next d-home,
+-- 230..237 param d-homes, 239 hoist bp+1, 240..247 hoisted f64 fd+1.
 partial def loopPolicy():u64:=31
 partial def loopOn(bit: u64):bool:=loopPolicy()/bit%2=1
 partial def loopNext(r: u64):u64 :=
@@ -399,7 +400,7 @@ partial def loopRedundantOff(e: u64):bool :=
  let ir:=loopRef(sc);
  ir<29&&cell(166)=ir+1
 partial def loopSkipCmp(e: u64):bool :=
- loopRedundantOff(e)||(loopCmpInv(e)&&cell(168)!=0)
+ loopRedundantOff(e)||(loopCmpInv(e)&&cell(168)!=0)||(cell(e)=19&&loopBoundLenW(cell(e+3),8)!=32&&loopLeHi(cell(e+2)))
 -- Look through lets for an error-0 invariant (or OR of one).
 partial def loopPeekInv(e: u64):u64 :=
  if e=0 then 0 else
@@ -738,6 +739,7 @@ partial def loopPrologue(d: u64):u64 :=
  let zh:=put(183,0);
  let zi:=put(167,0);
  let zj:=put(166,0);
+ let zp:=put(192,0);
  let zk:=put(168,0);
  let zl:=put(169,0);
  let zm:=put(181,0);
@@ -918,6 +920,19 @@ partial def loopBoundLenW(e: u64,w: u64):u64 :=
  let sl:=cell(ln+2);
  if cell(sl)!=5 then 32 else
  loopLenHit(loopRef(sl))
+partial def loopLeHi(e: u64):bool :=cell(192)!=0&&cell(loopUnf(e))=5&&cell(loopUnf(e)+7)=cell(192)
+partial def loopPeekFormB(e: u64):u64 :=
+ if e=0 then 32 else
+ if cell(e)=22 then (
+  let a:=loopPeekFormB(cell(e+2));
+  if a!=32 then a else loopPeekFormB(cell(e+3))) else
+ if cell(e)=8 then (
+  let a:=if loopSmall(cell(e+3))=0 then loopPeekFormB(cell(e+2)) else 32;
+  if a!=32 then a else loopPeekFormB(cell(e+4))) else
+ if cell(e)=19&&loopLeHi(cell(e+2)) then loopBoundLenW(cell(e+3),8) else 32
+partial def loopTL():u64 :=
+ let b:=emit(0);let z:=imm(0,0);let r:=loopRet();
+ patch(b,1409286144+(pc()-b)*32+3)
 -- (byteLen(s)-8)/8 from a hoisted length as a value (lsr of len-8).
 partial def loopBoundHit(e: u64,r: u64):u64 :=
  if cell(e)!=13||loopSmall(cell(e+3))!=8 then 32 else
@@ -1040,6 +1055,7 @@ partial def loopBodyIf(e: u64,d: u64,r: u64):bool :=
  let no:=cell(e+4);
  let b:=loopHasSelf(a,d);
  let c:=loopHasSelf(no,d);
+ if loopSkipCmp(cell(e+2))&&loopSmall(a)=0&&c then loopBody(no,d,r) else
  if b=c then false else
  let f:=cell(e+2);
  let g:=cell(f)=5;
@@ -1187,13 +1203,17 @@ let cR:=cell(238);
 let xR:=cell(239);
 let xE:=cell(232);
 if xR<32&&loopKOdd(xE,kE)=32 then false else
-let hdr:=pc();
 let cc:=loopCompare(cond,8);
 if cc=32 then false else
 let toPack:=emit(0);
-let ok:=loopBitEmit(kr,mr,cR,xR,xE,pin,lenR);
-if !ok then false else
-let back:=jumpTo(hdr);
+let s0:=emit(3544448000+mr*32+8);
+let s1:=emit(3942645791+lenR*65536+8*32);
+let g0:=loopTL();
+let top:=pc();
+if !loopBitEmit(kr,mr,cR,xR,xE,pin) then false else
+let cc2:=loopCompare(cond,8);
+if cc2=32 then false else
+let back:=emit(1409286144+(top-pc())%524288*32+armInverse(cc2));
 if pc()-toPack>=262144 then false else
 let p0:=patch(toPack,1409286144+(pc()-toPack)*32+cc);
 let ans:=loopExpr(cell(e+3),8);
@@ -1226,10 +1246,9 @@ else if loopIsP(tu,p)&&loopIsP(su,p) then
  loopBitAcc(cell(ya+5),cell(na+5),cell(p+2),i+1,kr,cntR,xorR,xorE)
 else 0
 -- CNT/CTZ inner: lsr/ldrb/cnt.8b + rbit/clz unset-bit scan.
-partial def loopBitEmit(kr: u64,mr: u64,cntR: u64,xorR: u64,xorE: u64,pin: u64,lenR: u64):bool :=
+-- Per-byte i>=byteLen is redundant after maxK>>3 < byteLen (post k<=maxK).
+partial def loopBitEmit(kr: u64,mr: u64,cntR: u64,xorR: u64,xorE: u64,pin: u64):bool :=
 let i:=emit(3544251392+3*65536+kr*32+8);
-let bchk:=emit(3942645791+lenR*65536+8*32);
-let toOob:=emit(0);
 let bit:=emit(2453667840+2048+kr*32+10);
 let ld:=emit(945842176+8*65536+pin*32+9);
 let sh:=emit(2596283392+10*65536+9*32+9);
@@ -1266,12 +1285,6 @@ let bs:=jumpTo(scan);
 if pc()-toAdv>=262144 then false else
 let pA:=patch(toAdv,1409286144+(pc()-toAdv)*32+0);
 let adv:=emit(2332033024+11*65536+kr*33);
-let skipO:=emit(0);
-if pc()-toOob>=262144 then false else
-let pO:=patch(toOob,1409286144+(pc()-toOob)*32+2);
-let oob:=emit(2432696320+1024+kr*33);
-if pc()-skipO>=262144 then false else
-let pS:=jumpHere(skipO);
 true
 -- Bind a let: Float trees park in d16..d23; a u64 used only as float does too.
 -- LDP Dd,Dd+1,[Xn,#imm] (imm a multiple of 8, 0..504).
@@ -1444,6 +1457,7 @@ partial def loopArmFill(k: u64,at: u64):u64 :=
 -- `if cond then ... else ...` with an error-0 invariant hoisted in front.
 partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  if loopBitWord(e,d,r,loopTop) then true else
+ if loopSkipCmp(cond)&&loopSmall(cell(e+3))=0 then loopStateBody(cell(e+4),d,r,loopTop) else
  let y:=loopGuardReg(cond);
  let z:=if y!=0&&!loopHasGR(cell(e+4)) then (
   let x:=loopInvClr(0);
@@ -1480,6 +1494,10 @@ partial def loopStateIf(e: u64,d: u64,r: u64,loopTop: u64,cond: u64):bool :=
  let u:=if o!=0 then loopArmCatch(pc(),cell(e+4),d) else 0;
  let v:=if loopSmall(cell(e+3))=0 then loopGuardReg(cond) else 0;
  let w:=if cell(181)=0&&v!=0 then loopInnerHdr(cell(e+4),r,v) else 0;
+ let iv:=if cell(cond)=19&&cell(cell(cond+2))=5&&cell(cell(cond+3))=5&&cell(192)=0 then cell(cell(cond+2)+7) else 0;
+ let br:=if iv=0 then 32 else (let px:=put(192,iv); loopPeekFormB(cell(e+4)));
+ let gd:=if iv=0 then 0 else if br=32 then put(192,0) else (
+  let gx:=emit(3946843167+br*65536+loopRef(cell(cond+3))*32); loopTL());
  loopStateBody(cell(e+4),d,r,loopTop)
 -- Single compare if (then / else of `e`). Optional hoisted invariant already emitted.
 partial def loopStateCmp(e: u64,d: u64,r: u64,loopTop: u64,c: u64):bool :=
