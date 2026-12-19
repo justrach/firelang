@@ -8,6 +8,7 @@
 -- bench/climb.py varies: 1 fused add, 2 rotation, 4 in-place bump, 8 offset, 16 CCMP.
 -- Globals: 180 first hoisted length, 216/217 2nd body ptr,
 -- 218 saved pair count, 219 extra-temp mode (0 none, 1 x19-28, 2 skip pins),
+-- 171 arm-emitted bitmask, 172..179 thenAt or pending B for last-param k,
 -- 229 next d-home, 230..237 param d-homes.
 partial def loopPolicy() : u64:=31
 partial def loopOn(bit: u64) : bool:=loopPolicy()/bit%2=1
@@ -549,6 +550,11 @@ partial def loopPinSlices(p: u64, slot: u64, d: u64) : u64 :=
     loopPinSlices(cell(p+2), slot+1, d))
   else loopPinSlices(cell(p+2), slot, d)
 
+-- 2^k for last-param arm k in 0..7.
+partial def loopKBit(k: u64) : u64 := if k=0 then 1 else loopKBit(k-1)*2
+partial def loopArmClr(i: u64) : u64 :=
+  if i=8 then 0 else (let a:=put(172+i, 0); loopArmClr(i+1))
+
 partial def loopPrologue(d: u64) : u64 :=
   let clr:=loopClearPins(cell(d+2));
   let saved:=put(218, 0);
@@ -568,6 +574,8 @@ partial def loopPrologue(d: u64) : u64 :=
   let z9:=put(188, 0);
   let za:=put(189, 0);
   let zb:=put(180, 0);
+  let zf:=put(171, 0);
+  let zg:=loopArmClr(0);
   let zd:=put(216, 0);
   let ze:=put(217, 0);
   let pin:=if cell(d+8)>=8 then 0 else loopPinSlices(cell(d+2), cell(d+8), d);
@@ -1029,17 +1037,24 @@ partial def loopEmit(d: u64, e: u64) : bool :=
     true
 
 -- Last-parameter equality arm (cells 220..222). Nested ifs save to 223..225.
+-- 172+k holds thenAt once bit k of 171 is set, else a pending B placeholder.
 partial def loopArmPush(at: u64, cond: u64, d: u64) : u64 :=
   if (cell(cond)!=15&&cell(cond)!=16)||cell(cell(cond+2))!=5 then 0 else
   let pr:=loopRef(cell(cond+2));
   let k:=loopSmall(cell(cond+3));
-  if pr+1!=cell(d+8)||k>=4096 then 0 else
+  if pr+1!=cell(d+8)||k>=8 then 0 else
   let s0:=put(223, cell(220));
   let s1:=put(224, cell(221));
   let s2:=put(225, cell(222));
   let p0:=put(220, at);
   let p1:=put(221, pr+1);
   let p2:=put(222, k);
+  let bit:=loopKBit(k);
+  let old:=cell(172+k);
+  let live:=cell(171)/bit%2=1;
+  let fwd:=if !live&&old!=0 then armBranch(old, at, 335544320) else 0;
+  let rec:=put(172+k, at);
+  let mk:=if live then 0 else put(171, cell(171)+bit);
   1
 
 partial def loopArmPop() : u64 :=
@@ -1047,6 +1062,27 @@ partial def loopArmPop() : u64 :=
   let p1:=put(221, cell(224));
   let p2:=put(222, cell(225));
   0
+
+-- Else of `if lastParam=k` that is not another lastParam test is the catch-all.
+partial def loopArmIs(e: u64, d: u64) : bool :=
+  if cell(e)!=8 then false else
+  let cond:=cell(e+2);
+  if (cell(cond)!=15&&cell(cond)!=16)||cell(cell(cond+2))!=5 then false else
+  let pr:=loopRef(cell(cond+2));
+  let k:=loopSmall(cell(cond+3));
+  pr+1=cell(d+8)&&k<8
+
+partial def loopArmFill(k: u64, at: u64) : u64 :=
+  if k=8 then 0 else
+  let bit:=loopKBit(k);
+  let live:=cell(171)/bit%2=1;
+  let old:=cell(172+k);
+  let fwd:=if !live&&old!=0 then armBranch(old, at, 335544320) else 0;
+  let rec:=if live then 0 else (let a:=put(172+k, at); put(171, cell(171)+bit));
+  loopArmFill(k+1, at)
+
+partial def loopArmCatch(at: u64, rest: u64, d: u64) : u64 :=
+  if loopArmIs(rest, d) then 0 else loopArmFill(0, at)
 
 -- Unsigned wrapping add `n = a+b` followed by `if n < a` (or n < b):
 -- ADDS into r and return HS. 32 if the pattern does not match.
@@ -1064,8 +1100,9 @@ partial def loopOvAdds(val: u64, letn: u64, next: u64, r: u64) : u64 :=
   let rr:=loopRef(addR);
   let rv:=loopRef(rhs);
   if rv!=rl&&rv!=rr then 32 else
-  let ad:=emit(2868903936+rr*65536+rl*32+r);
-  let bind:=put(letn+13, r);
+  let dest:=if rl<8 then rl else r;
+  let ad:=emit(2868903936+rr*65536+rl*32+dest);
+  let bind:=put(letn+13, dest);
   2
 
 -- Multi-branch frame-free tail-recursive state-machine lowering. Mutually
@@ -1109,6 +1146,7 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
       if !loopStateBody(cell(e+3), d, r, loopTop)||pc()-skip>=262144 then false else
       let pop:=if pushed!=0 then loopArmPop() else 0;
       let patched:=patch(skip, 1409286144+(pc()-skip)*32+armInverse(ccB));
+      let catch:=if pushed!=0 then loopArmCatch(pc(), cell(e+4), d) else 0;
       loopStateBody(cell(e+4), d, r, loopTop))
     else
     let flag:=cell(cond)=5;
@@ -1126,6 +1164,7 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
                 if zero then (if cell(cond)=15 then 3036676096 else 3019898880)+loopRef(cell(cond+2)) else
                 1409286144+armInverse(cc);
     let patched:=patch(skip, brOp+(pc()-skip)*32);
+    let catch:=if pushed!=0 then loopArmCatch(pc(), cell(e+4), d) else 0;
     loopStateBody(cell(e+4), d, r, loopTop)) else
   if op=6&&cell(e+7)=d then (
     let args:=cell(e+2);
@@ -1133,9 +1172,19 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
     let commit:=loopCommit(args, 0);
     let disc:=cell(221);
     let arg:=if disc=0 then 0 else loopNthArg(args, disc-1);
-    let tgt:=if disc!=0&&arg!=0&&loopSmall(arg)=cell(222) then cell(220) else loopTop;
-    if pc()-tgt>=262144 then false else
-    let back:=jumpTo(tgt);
+    let k:=if arg=0 then 4096 else loopSmall(arg);
+    let bit:=if k>=8 then 1 else loopKBit(k);
+    let hit:=k<8&&cell(171)/bit%2=1;
+    let tgt:=if hit then cell(172+k) else 32;
+    if tgt!=32 then (if pc()-tgt>=262144 then false else (let back:=jumpTo(tgt); true)) else
+    if k<8&&cell(171)/bit%2=0 then (
+      let j:=emit(0);
+      let old:=cell(172+k);
+      let ch:=if old!=0 then armBranch(old, j, 335544320) else 0;
+      let a:=put(172+k, j);
+      true) else
+    if pc()-loopTop>=262144 then false else
+    let back:=jumpTo(loopTop);
     true) else
   let ans:=loopExpr(e, r);
   if ans=32 then false else
