@@ -2,7 +2,8 @@
 -- x0..x7 keep parameters. Lexical temporaries use x8..x17 except x11
 -- (wordOp scratch). x18 is off limits. State machines may save x19..x28
 -- once and allocate temps there (skipping x19/x20 when those pin slices).
--- Float-only u64 params and Float lets live in d16..d31.
+-- Float-only u64 params and Float lets live in d16..d31; RMW f64 fields
+-- of a parked body may use d13..d15 so callee-saved temps stay free.
 -- Return 32 on an unsupported expression or register exhaustion. No calls,
 -- literals, relocations or fixup lists are emitted, so rollback only rewinds pc.
 -- bench/climb.py varies: 1 fused add, 2 rotation, 4 in-place bump, 8 offset, 16 CCMP.
@@ -12,8 +13,8 @@
 -- 165 top-level dispatcher flag, 166 last lsr#3 index reg+1, 167 lets since arm, 168 hoisted inv,
 -- 169 varying since arm, 171 arm-emitted bitmask, 172..179 thenAt/pending B,
 -- 170 hold packed-mul CSE across then, 181 inner-header pc, 182 its param reg+1, 183 parked #1,
--- 192 param-reg+1 proven >0 in this then, 229 next d-home, 230..237 param d-homes,
--- 239 hoist bp+1, 240..247 hoisted f64 fd+1.
+-- 192 param-reg+1 proven >0 in this then, 228 next RMW d-home (d13..d15),
+-- 229 next d-home, 230..237 param d-homes, 239 hoist bp+1, 240..247 hoisted f64 fd+1.
 partial def loopPolicy():u64:=31
 partial def loopOn(bit: u64):bool:=loopPolicy()/bit%2=1
 partial def loopNext(r: u64):u64 :=
@@ -565,16 +566,17 @@ partial def loopInvLd(e: u64,r: u64,gr: u64,els: u64):u64 :=
  let pv:=if cell(l)=5 then l else if cell(rr)=5 then rr else 0;
  if pv=0||k>48||k%8!=0 then 0 else
  let slot:=k/8;
- if cell(240+slot)!=0||loopStOff(els,k) then 0 else
+ if cell(240+slot)!=0 then 0 else
+ let st:=loopStOff(els,k);
  let bp:=loopInvBp(pv,gr);
- let fd:=cell(229);
- if bp=0||bp>=29||fd>=32 then 0 else
- let pair:=k=0&&cell(241)=0&&!loopStOff(els,8)&&fd+1<32;
+ let fd:=if st then cell(228) else cell(229);
+ if bp=0||bp>=29||fd>=32||(st&&(fd<13||fd>=16)) then 0 else
+ let pair:=k=0&&cell(241)=0&&!st&&!loopStOff(els,8)&&fd+1<32;
  let ld:=if pair then loopLdpD(fd,fd+1,bp,k) else emit(4248829952+(k/8)*1024+bp*32+fd);
  let h0:=put(240+slot,fd+1);
  let h1:=if pair then put(241+slot,fd+2) else 0;
  let hb:=put(239,bp+1);
- put(229,if pair then fd+2 else fd+1)
+ if st then put(228,fd+1) else put(229,if pair then fd+2 else fd+1)
 partial def loopInvF64(e: u64,r: u64,gr: u64,els: u64):u64 :=
  if e=0 then 0 else
  let op:=cell(e);
@@ -582,7 +584,7 @@ partial def loopInvF64(e: u64,r: u64,gr: u64,els: u64):u64 :=
  if op=8 then (let a:=loopInvF64(cell(e+3),r,gr,els); loopInvF64(cell(e+4),r,gr,els)) else
  if op=127 then (let a:=loopInvF64(cell(e+2),r,gr,els); loopInvF64(cell(cell(e+2)+5),r,gr,els)) else
  if op=132 then loopInvLd(e,r,gr,els) else
- if op=133 then loopInvF64(cell(e+2),r,gr,els) else 0
+ if op=133 then (let a:=loopInvF64(cell(e+2),r,gr,els); loopInvF64(cell(cell(cell(e+2)+5)+5),r,gr,els)) else 0
 -- Prefetch parked products and record the inner header. Nested then-0
 -- guards hoist invariant f64 fields via loopInvF64 (see loopStateIf).
 partial def loopInnerHdr(els: u64,r: u64,gr: u64):u64 :=
@@ -757,7 +759,7 @@ partial def loopClrR(a:u64,n:u64):u64 :=
 partial def loopReset():u64 :=
  let a:=loopClrR(165,15); let b:=loopClrR(180,6); let c:=loopClrR(188,3);
  let d:=loopClrR(194,6); let e:=loopClrR(216,6); let f:=put(213,0);
- let g:=put(226,0); let h:=put(229,16); let i:=loopHomeClear(0);
+ let g:=put(226,0); let rm:=put(228,13); let h:=put(229,16); let i:=loopHomeClear(0);
  let bb:=loopClrB(); let zs:=put(192,0); loopInvClr(0)
 partial def loopPrologue(d: u64):u64 :=
  let a:=loopClearPins(cell(d+2));
@@ -900,15 +902,19 @@ partial def loopStore(e: u64,r: u64):u64 :=
  if !c&&ir=32 then 32 else
  let j:=cell(b+5);
  if op=133&&(cell(j)=127||loopFHome(j)<32) then (
-  let hv:=loopFHome(j);
-  let d:=if hv<32 then 0 else loopFloatD(j,0,loopFree(loopFree(r,sr),ir));
-  if hv>=32&&d=32 then 32 else
   let g:=loopSlicePtr(a,sr);
-  let l:=if cell(185)=g+1 then put(185,0) else 0;
   let bp:=if f then loopUsePtr(ir,g) else 0;
   let pr:=if bp!=0 then bp else g;
-  let st:=if c||(f&&bp!=0) then emit(4244635648+(k/8)*1024+pr*32+(if hv<32 then hv else 0))
-       else loopF64Store(if f then 1 else 0,i,k,ir,g,if hv<32 then hv else 0);
+  let hd:=if (c||(f&&bp!=0))&&k%8=0&&k/8<8&&pr+1=cell(239) then cell(240+k/8) else 0;
+  let dest:=if hd!=0 then hd-1 else 0;
+  let hv:=loopFHome(j);
+  let d:=if hv<32 then 0 else loopFloatD(j,dest,loopFree(loopFree(r,sr),ir));
+  if hv>=32&&d=32 then 32 else
+  let fd:=if hv<32 then hv else dest;
+  let l:=if cell(185)=g+1 then put(185,0) else 0;
+  let pk:=if hd!=0 then put(240+k/8,fd+1) else 0;
+  let st:=if c||(f&&bp!=0) then emit(4244635648+(k/8)*1024+pr*32+fd)
+       else loopF64Store(if f then 1 else 0,i,k,ir,g,fd);
   if cell(215)=1 then r else ir)
  else (
  let vr:=loopExpr(j,loopFree(loopFree(r,sr),ir));
@@ -918,6 +924,7 @@ partial def loopStore(e: u64,r: u64):u64 :=
  let bp:=if f then loopUsePtr(ir,g) else 0;
  let m:=if c then 4 else if f&&bp!=0 then 4 else (if f then 1 else 0)+(if i!=0 then 2 else 0);
  let pr:=if bp!=0 then bp else g;
+ let kl:=if c&&w=8&&k%8=0&&k/8<8&&pr+1=cell(239) then put(240+k/8,0) else 0;
  let st:=loopMemEmit(op,m,w,k,ir,pr,vr);
  let n:=if w=8&&pr!=11&&c&&cell(219)!=0&&cell(184)!=0&&cell(184)<29 then (
   let pk:=movReg(cell(184),vr);
