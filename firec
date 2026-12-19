@@ -84,6 +84,33 @@ Source tools: tune evolve climb verify wasm emit-c zig-lib
 usage() { help "$action" >&2; exit 2; }
 fail() { printf 'fire: %s\n' "$1" >&2; exit 2; }
 ensure_compiler() { [ -x "$compiler" ] || /bin/sh "$root/bootstrap/build.sh" --seed >&2; }
+# locate TEXT DIAGNOSTICS: repeat the compiler's diagnostics, then report its
+# first byte offset into TEXT as the portable CLI does: FILE:LINE:COLUMN, the
+# source line and a caret. A composed package build has no single file to name.
+locate() {
+    [ -n "$2" ] || return 0
+    printf '%s\n' "$2" >&2
+    [ -z "$pkgwork" ] || return 0
+    # Columns count characters, not UTF-8 continuation bytes.
+    printf '%s\n' "$2" | LC_ALL=C command -p awk -v name="$original_input" '
+        FNR == NR { if (!said && sub(/^firec: byte /, "")) { at = $0 + 0; sub(/^[0-9]+: /, ""); said = $0 }; next }
+        said == "" { exit }
+        at < seen + length($0) + 1 {
+            before = substr($0, 1, at - seen); gsub(/[\200-\277]/, "", before); column = length(before) + 1
+            gsub(/\t/, "    ", before); gsub(/\t/, "    "); sub(/\r$/, "")
+            printf "%s:%d:%d: %s\n  %s\n  %" (length(before) + 1) "s\n", name, FNR, column, said, $0, "^"
+            exit }
+        { seen += length($0) + 1 }' - "$1" >&2 || :
+}
+# compile TEXT COMMAND [ARG ...]: run the compiler or the proof-cache helper on
+# TEXT. Its stdout stays ours; fd 3 is left for the helper's cache stats.
+compile() {
+    compiled=$1; shift
+    proved=0
+    { located=$("$@" < "$compiled" 2>&1 >&4); } 4>&1 || proved=$?
+    locate "$compiled" "$located"
+    return "$proved"
+}
 load_project() {
     # shellcheck source=bootstrap/project.sh
     . "$root/bootstrap/project.sh"
@@ -112,14 +139,17 @@ native_program() {
     elif [ "$use_driver_link" = cold ]; then
         # Without an existing executable there is nothing to look up. Prove
         # the source while discovering the compiler, SDK and cache settings.
-        "$compiler" < "$1" > "$work/main.o" &
+        "$compiler" < "$1" > "$work/main.o" 2> "$work/diagnostics" &
         proof_pid=$!
         trap 'kill "$proof_pid" 2>/dev/null || :; wait "$proof_pid" || :; exit 1' INT TERM HUP
         cache_setup "$1"
-        wait "$proof_pid"
+        proved=0
+        wait "$proof_pid" || proved=$?
         trap 'exit 1' INT TERM HUP
+        locate "$1" "$(cat "$work/diagnostics")"
+        [ "$proved" = 0 ] || exit "$proved"
     else
-        "$compiler" < "$1" > "$work/main.o"
+        compile "$1" "$compiler" > "$work/main.o"
     fi
     if [ "$use_driver_link" != no ]; then
         if [ -n "$cache" ] && cache_link_hit; then printf 'built %s\n' "$out"; exit; fi
@@ -334,9 +364,9 @@ case $action in
                     mv -f "$temp/fireproof" "$helper"
                 )
             fi
-            "$helper" "$root/.fire-build" < "$input"
+            compile "$input" "$helper" "$root/.fire-build"
         else
-            "$compiler" "--$action" < "$input"
+            compile "$input" "$compiler" "--$action"
         fi
         printf 'checked %s\n' "$original_input"; exit ;;
     axioms)
@@ -478,16 +508,16 @@ fi
 if [ -n "$lib_sym" ]; then
     [ -n "$out" ] || fail '--lib requires -o OUT.o'
     if [ -n "$target" ]; then
-        "$compiler" "--$target" --lib "$lib_sym" < "$input" > "$work/main.o"
+        compile "$input" "$compiler" "--$target" --lib "$lib_sym" > "$work/main.o"
     else
-        "$compiler" --lib "$lib_sym" < "$input" > "$work/main.o"
+        compile "$input" "$compiler" --lib "$lib_sym" > "$work/main.o"
     fi
     mv -f "$work/main.o" "$out"
     printf 'built %s\n' "$out"
     exit
 fi
 if [ -n "$target" ]; then
-    "$compiler" "--$target" < "$input" > "$work/main.o"
+    compile "$input" "$compiler" "--$target" > "$work/main.o"
     command -v zig >/dev/null || { echo 'Install Zig for cross-linking.' >&2; exit 1; }
     opt_flag=
     case $optimization in

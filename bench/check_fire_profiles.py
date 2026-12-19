@@ -24,6 +24,11 @@ NEGATIVE = {
                      'cannot prove call requirement'),
     'moved_buffer': ('#eval let a := buffer(2); let b := set(a, 0, 3); get(a, 0)', 'use of moved Buffer'),
     'foreign_call': ('#eval sys_getpid()', 'unknown function'),
+    'location': ('def f(lo: u64, hi: u64) : u64 :=\n\tlo + hi',
+                 'case.fire:2:5: cannot prove addition fits u64\n      lo + hi\n         ^'),
+    'location_unicode': ('def id(n: u64) : u64 := n\ntheorem t(n: u64) : n > 0 → id(n) = 0 := by decide',
+                         'case.fire:2:27: cannot prove theorem\n  theorem t(n: u64) : n > 0 → id(n) = 0 := by decide\n'
+                         + ' ' * 28 + '^'),
 }
 SYNTAX = {'zig_wrapping_add': ('#eval 18446744073709551615 +% 1', 'expected an expression')}
 CONTROL = """def inc(n: u64) : u64 requires n < 18446744073709551615 := n + 1
