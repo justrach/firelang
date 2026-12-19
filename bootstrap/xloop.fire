@@ -7,6 +7,7 @@
 -- cell(233) jump-thread labels. cell(268)=HoldC gpr, (269)=base+off*16.
 -- cell(270)=stack off of rematerialized arg 7 (0=pinned in r11).
 -- cell(271)=pc after FormB jcc (load), (272)=FormB iv gpr, (273)=±1 bump dest.
+-- cell(274)=LHS of dominating unsigned `>`, (277)=|| root.
 -- cell(275)=FormB check pc, (276)=invert fail-jmp list.
 partial def xlPi(sl:u64):bool:=
   cell(247)!=32&&sl!=0&&cell(sl)=5&&cell(sl+7)=cell(247)
@@ -1024,7 +1025,7 @@ partial def xlCm(e:u64,p:u64,sk:u64):u64:=
     xlImm(loopWordOp(cell(e)),c,loopSmall(f))) else xlMove(c,d);
   let b:=xlBumpScale(p,e,c);
   let u:=xlBumpC(p,e);
-  let u0:=if d=32&&(loopAddImm(cell(e))||loopSubImm(cell(e)))&&
+  let u0:=if (d=32||d=c)&&(loopAddImm(cell(e))||loopSubImm(cell(e)))&&
     loopSmall(loopStepRhs(e))=1 then put(273,c) else 0;
   xlCm(cell(e+5),cell(p+2),sk)
 partial def xlPN(n:u64,at:u64):u64:=
@@ -1056,9 +1057,13 @@ partial def xlInvTr(c:u64):u64:=
 -- jcc-true for a compare, or for every compare in an || tree (op 22).
 partial def xlET(e:u64,i:u64):bool:=
   if cell(e)=22 then (
-    if xlSB(cell(e+2)) then xlET(cell(e+3),i) else
-    if xlSB(cell(e+3)) then xlET(cell(e+2),i) else
-    if !xlET(cell(e+2),i) then false else xlET(cell(e+3),i)) else
+    let s:=cell(277);
+    let t:=if s=0 then put(277,e) else 0;
+    let r:=if xlSB(cell(e+2)) then xlET(cell(e+3),i) else
+      if xlSB(cell(e+3)) then xlET(cell(e+2),i) else
+      if !xlET(cell(e+2),i) then false else xlET(cell(e+3),i);
+    let z:=put(277,s);
+    r) else
   if cell(236)!=0&&xlMI(e)!=0 then true else
   let cc:=xlCmp(e,i);
   if cc=32 then false else
@@ -1092,16 +1097,20 @@ partial def xlJF(e:u64,i:u64,to:u64):u64:=
      cell(cell(e+3))=1&&loopSmall(cell(e+3))=2 then
     xlFcmpJcc(e,i,to,cell(e)=15) else
   if cell(e)=22 then (
-    if xlSB(cell(e+2)) then xlJF(cell(e+3),i,to) else
-    if xlSB(cell(e+3)) then xlJF(cell(e+2),i,to) else
-    let a:=cell(248);
-    let b:=put(248,0);
-    if !xlET(cell(e+2),i) then 32 else
-    let c:=xlJF(cell(e+3),i,to);
-    if c=32 then 32 else
-    let d:=xlHN(248);
-    let f:=put(248,a);
-    c) else
+    let s:=cell(277);
+    let t:=if s=0 then put(277,e) else 0;
+    let r:=if xlSB(cell(e+2)) then xlJF(cell(e+3),i,to) else
+      if xlSB(cell(e+3)) then xlJF(cell(e+2),i,to) else
+      let a:=cell(248);
+      let b:=put(248,0);
+      if !xlET(cell(e+2),i) then 32 else
+      let c:=xlJF(cell(e+3),i,to);
+      if c=32 then 32 else
+      let d:=xlHN(248);
+      let f:=put(248,a);
+      c;
+    let z:=put(277,s);
+    r) else
   let cc:=xlCmp(e,i);
   if cc=32 then 32 else
   if cc=64 then 0 else
@@ -1181,12 +1190,36 @@ partial def xlBA(e:u64):bool:=
     (op=19&&cell(b)=1&&xlL8(a)) ||
     ((op=17||op=18)&&xlIL(b)&&cell(a)=1) ||
     (op=19&&xlTimes8(b)!=0&&xlL8(a))
+-- `x = 0` / `0 = x`. Else 0.
+partial def xlEq0(e:u64):u64:=
+  if cell(e)!=15 then 0 else
+  if loopSmall(cell(e+3))=0 then cell(e+2) else
+  if loopSmall(cell(e+2))=0 then cell(e+3) else 0
+-- `x - 1` / `Bit.sub(x, 1)`. Else 0.
+partial def xlM1(e:u64):u64:=
+  let u:=xlU(e);
+  if cell(u)=11&&loopSmall(cell(u+3))=1 then cell(u+2) else
+  if cell(u)!=143 then 0 else
+  let a:=cell(u+2);
+  let b:=cell(a+5);
+  if cell(b)=1&&loopSmall(b)=1 then a else 0
+-- k=0: || has `x=0`. k=1: || has FormB `x > bound`.
+partial def xlOrA(e:u64,x:u64,k:u64):bool:=
+  if cell(e)=22 then xlOrA(cell(e+2),x,k)||xlOrA(cell(e+3),x,k) else
+  if k=0 then (let z:=xlEq0(e); z!=0&&xlSR(z,x)) else
+  let f:=xlFormB(e);
+  f!=0&&xlSR(f,x)
 -- After a len-only peel, skip those atoms and `x*8 > (len-8)` (implied by FormB).
+-- Also: `x=0` after unsigned `x > _`, and FormB of `x-1` in an || with `x=0`
+-- and FormB of `x` (`x!=0 ∧ x≤bound ⇒ x-1≤bound`).
 partial def xlSB(e:u64):bool:=
-  if cell(225)!=2 then false else
-  if xlLA(e) then true else
-  if cell(e)!=19 then false else
-  xlTimes8(cell(e+2))!=0&&xlL8(cell(e+3))
+  if cell(225)=2&&(xlLA(e)||(cell(e)=19&&xlTimes8(cell(e+2))!=0&&xlL8(cell(e+3)))) then true else
+  let z:=xlEq0(e);
+  if z!=0&&cell(274)!=0&&xlSR(z,cell(274)) then true else
+  if cell(277)=0 then false else
+  let f:=xlFormB(e);
+  let m:=if f=0 then 0 else xlM1(f);
+  m!=0&&xlOrA(cell(277),m,0)&&xlOrA(cell(277),m,1)
 partial def xlBC(e:u64):bool:=
   if cell(e)=22 then xlBC(cell(e+2))&&xlBC(cell(e+3)) else xlBA(e)
 partial def xlBE(e:u64,d:u64):bool:=
@@ -1469,10 +1502,14 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
     let s0:=cell(240);
     let s1:=cell(241);
     let pre:=if hasC=0 then 0 else xlFill(ep,0,0);
-    if !xlBody(k,d,i) then (let z:=put(225,s225); false) else
+    let s4:=cell(274);
+    let cnd:=cell(e+2);
+    let u4:=if cell(cnd)=19 then put(274,cell(cnd+2)) else 0;
+    if !xlBody(k,d,i) then (let z:=put(225,s225); let r4:=put(274,s4); false) else
     let r0:=put(240,s0);
     let r1:=put(241,s1);
     let z:=put(225,s225);
+    let r4:=put(274,s4);
     if rec!=0 then (if c=0 then true else (let ln:=xlTL(rec,c); true)) else
     let l:=if c=0||xlInvTr(c)!=0 then 0 else xHere(c);
     let pn2:=if hasC=0 then 0 else xlPP(no,i,d);
@@ -1489,7 +1526,7 @@ partial def xlBI(e:u64,d:u64,i:u64):bool:=
       let s275:=cell(275);
       let s276:=cell(276);
       let z276:=put(276,0);
-      let ld:=if fj!=0 then put(271,xPc()) else put(271,0);
+      let ld:=if fj!=0 then put(271,xPc()) else 0;
       if !xlBody(no,d,i) then false else
       let r271:=put(271,s271);
       let r272:=put(272,s272);
@@ -2174,8 +2211,10 @@ partial def xlEmit(d:u64,e0:u64,i:u64):bool:=
   let fB:=put(271,0);
   let fI:=put(272,32);
   let fU:=put(273,32);
+  let fD:=put(274,0);
   let fC:=put(275,0);
   let fL:=put(276,0);
+  let fO:=put(277,0);
   let bi:=put(264,32);
   let sc0:=put(265,32);
   let hc:=put(268,32);
@@ -2273,8 +2312,10 @@ partial def xlRw(a:u64,lk:u64):u64:=
   let fB:=put(271,0);
   let fI:=put(272,32);
   let fU:=put(273,32);
+  let fD:=put(274,0);
   let fC:=put(275,0);
   let fL:=put(276,0);
+  let fO:=put(277,0);
   put(249,0)
 -- ByteBuf and Bytes/MutBytes loops try the callee-saved path first so r12
 -- can hoist data*. Compact (i=8) is first for register-only word loops.
