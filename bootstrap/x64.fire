@@ -22,14 +22,6 @@ partial def xImm(v:u64):u64:=xImmReg(0,v)
 -- REX.W with R=reg, X=index, B=base high bits.
 partial def xRexW(r:u64,x:u64,b:u64):u64:=
   xByte(72+r/8*4+x/8*2+b/8)
--- MOV dst, [base]
-partial def xLoadMem(dst:u64,base:u64):u64:=
-  let a:=xRexW(dst,0,base);
-  let op:=xByte(139);
-  if base%8=4 then (let rm:=xByte(dst%8*8+4); xByte(36)) else
-  if base%8=5 then (let rm:=xByte(64+dst%8*8+5); xByte(0)) else
-  xByte(dst%8*8+base%8)
-
 -- Prefix+opcode. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD, 4=CMP, 5=VMOVUPD ymm, >=80=SSE2.
 partial def xMemOp(kind:u64,store:bool,reg:u64,idx:u64,base:u64):u64:=
   if kind=5 then (
@@ -48,15 +40,6 @@ partial def xSib(kind:u64,store:bool,reg:u64,base:u64,idx:u64,disp:u64,sc:u64):u
   let rm:=xByte((if d then 64 else 0)+reg%8*8+4);
   let e:=xByte((if sc!=0 then 192 else 0)+idx%8*8+base%8);
   if d then xByte(disp) else 0
-partial def xIdxMem(store:bool,reg:u64,base:u64,idx:u64,disp:u64):u64:=
-  xSib(0,store,reg,base,idx,disp,1)
--- MOV dst, [base+off8]
-partial def xLoadDisp(dst:u64,base:u64,off:u64):u64:=
-  let a:=xRexW(dst,0,base);
-  let op:=xByte(139);
-  if base%8=4 then (let rm:=xByte(64+dst%8*8+4); let b:=xByte(36); xByte(off)) else
-  let rm:=xByte(64+dst%8*8+base%8);
-  xByte(off)
 -- MOVZX dst32, byte [base+idx] (zero-extends to 64). rbp/r13 need disp8.
 partial def xLoadZxByte(dst:u64,base:u64,idx:u64):u64:=
   let b:=xByte(64+dst/8*4+idx/8*2+base/8);
