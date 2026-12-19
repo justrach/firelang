@@ -5,13 +5,13 @@ partial def length(p: u64):u64:=sys_strlen(p)
 partial def digit(c: u64):bool:=48 <= c && c <= 57
 partial def say(s: u64):u64:=sys_write(2,s,length(s))
 
-partial def sayNumber(n: u64):u64 :=
+partial def sayNumber(n: u64):u64:=
  let hi:=if n >= 10 then sayNumber(n / 10) else 0;
  sys_write(2,"0123456789" + n % 10,1)
 
 partial def fail(at: u64,msg: u64):u64:=failNamed(at,msg,0,0)
 
-partial def failNamed(at: u64,msg: u64,name: u64,hint: u64):u64 :=
+partial def failNamed(at: u64,msg: u64,name: u64,hint: u64):u64:=
  let a:=say("firec: byte ");
  let b:=sayNumber(at);
  let c:=say(": ");
@@ -23,7 +23,7 @@ partial def failNamed(at: u64,msg: u64,name: u64,hint: u64):u64 :=
 
 -- --editor is ordinary --check with a side channel on stderr. Offsets
 -- are UTF-8 bytes, as in fail(). Consumers discard all notes on failure.
-partial def proofNote(node: u64,message: u64):u64 :=
+partial def proofNote(node: u64,message: u64):u64:=
  if cell(7) = 0 then 0 else
  let a:=say("fire-proof ");
  let b:=sayNumber(pos(cell(node + 1)));
@@ -32,15 +32,15 @@ partial def proofNote(node: u64,message: u64):u64 :=
  let e:=setByte(rtRoot() + 8 * 40,0,10);
  sys_write(2,rtRoot() + 8 * 40,1)
 
-partial def newBytes(n: u64):u64 :=
+partial def newBytes(n: u64):u64:=
  let a:=sys_calloc(1,n);
  if a = 0 then fail(0,"out of memory") else a
 
 -- Word indices, not pointers, are shared between compiler passes.
-partial def cell(i: u64):u64 :=
+partial def cell(i: u64):u64:=
  if i >= 8388608 then fail(0,"invalid arena read") else rtLoad(rtRoot() + i * 8)
 
-partial def put(i: u64,v: u64):u64 :=
+partial def put(i: u64,v: u64):u64:=
  if i = 0 || i >= 8388608 then fail(0,"invalid arena write") else rtStore(rtRoot() + i * 8,v)
 
 partial def alloc(n: u64):u64 :=

@@ -765,14 +765,16 @@ partial def loopFloatD(e: u64,fd: u64,r: u64):u64:=
   let f:=emit(f64Bin(fk)+fd*65536+fd*33);
   t0) else
  if h0 < 32 then (
-  let t1:=loopFloatD(rr,fd,r);
+  let s:=if h0!=fd then fd else 1-fd%2;
+  let t1:=loopFloatD(rr,s,r);
   if t1=32 then 32 else
-  let f:=emit(f64Bin(fk)+fd*65536+h0*32+fd);
+  let f:=emit(f64Bin(fk)+s*65536+h0*32+fd);
   t1)
  else if h1 < 32 then (
-  let t0:=loopFloatD(l,fd,r);
+  let s:=if h1!=fd then fd else 1-fd%2;
+  let t0:=loopFloatD(l,s,r);
   if t0=32 then 32 else
-  let f:=emit(f64Bin(fk)+h1*65536+fd*32+fd);
+  let f:=emit(f64Bin(fk)+h1*65536+s*32+fd);
   t0)
  else if fk=7&&fd+1 < 32 then (
     -- Divisor first so FSQRT/FMUL overlap the dividend materialize.

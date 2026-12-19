@@ -50,6 +50,9 @@ CMP_LSR3_MASK = 0xFFE0FC1F
 CMP_LSR4 = 0xEB40101F
 # fcmp d0, d15  (hoisted f64 compare immediate)
 FCMP_D0_D15 = 0x1E6F2000
+# fcsel Dd, Dn, Dm, eq  (alias-safe RMW home update)
+FCSEL_EQ = 0x1E600C00
+FCSEL_EQ_MASK = 0xFFE0FC00
 
 
 def fire_cmd():
@@ -303,9 +306,10 @@ def check_formb_invert_fail_expr() -> None:
         print(f'formb_invert: {out}')
 
 
-# RMW hoist of [bp,#k] is unsound when another store in the inner body can
-# alias it (j == i). j = 0..N-1 restarts at 0, so the compiler must not
-# treat i's field as a register home; a stale home would overwrite j's store.
+# RMW homes must stay correct when another store aliases [bp,#k]:
+# 1) j restarts at 0 (j==i in-range)
+# 2) then-arm rec(i+1, i+1) (j'==i' every outer step)
+# 3) triangular rec(i+1, i+2) but the initial call is (0, 0)
 LOOP_ALIAS_SRC = r'''
 partial def wr(s: Bytes) : u64 uses [Io] :=
   try Io.write(Io.stdout, s)
@@ -313,30 +317,59 @@ partial def wr(s: Bytes) : u64 uses [Io] :=
   catch Io.Invalid then 0
   catch Io.Failure then 0
 
-partial def walk(m: MutBytes, i: u64, j: u64) : u64
+partial def walk0(m: MutBytes, i: u64, j: u64) : u64
   requires byteLen(m) >= 168
 :=
   if i >= 3 then 0 else
-  if j >= 3 then walk(m, i + 1, 0) else
+  if j >= 3 then walk0(m, i + 1, 0) else
   let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), 4607182418800017408));
   let s1 := byteSet64(m, j * 56, Float.add(byteGet64(m, j * 56), 4621819117588971520));
-  walk(m, i, j + 1)
+  walk0(m, i, j + 1)
 
-partial def go(m: MutBytes) : u64
+partial def walkEq(m: MutBytes, i: u64, j: u64) : u64
   requires byteLen(m) >= 168
 :=
-  let _w := walk(m, 0, 0);
-  let a := byteGet64(m, 0);
-  let b := byteGet64(m, 56);
-  let c := byteGet64(m, 112);
-  if a = 4629841154425225216 && b = 4629841154425225216 && c = 4629841154425225216 then 1 else 0
+  if i >= 3 then 0 else
+  if j >= 3 then walkEq(m, i + 1, i + 1) else
+  let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), 4607182418800017408));
+  let s1 := byteSet64(m, j * 56, Float.add(byteGet64(m, j * 56), 4621819117588971520));
+  walkEq(m, i, j + 1)
+
+partial def walkTri(m: MutBytes, i: u64, j: u64) : u64
+  requires byteLen(m) >= 168
+:=
+  if i >= 3 then 0 else
+  if j >= 3 then walkTri(m, i + 1, i + 2) else
+  let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), 4607182418800017408));
+  let s1 := byteSet64(m, j * 56, Float.add(byteGet64(m, j * 56), 4621819117588971520));
+  walkTri(m, i, j + 1)
+
+partial def chk3(m: MutBytes, a: u64, b: u64, c: u64) : u64
+  requires byteLen(m) >= 168
+:=
+  if byteGet64(m, 0) = a && byteGet64(m, 56) = b && byteGet64(m, 112) = c then 1 else 0
+
+partial def go(z: MutBytes, e: MutBytes, t: MutBytes) : u64
+  requires byteLen(z) >= 168 && byteLen(e) >= 168 && byteLen(t) >= 168
+:=
+  let _0 := walk0(z, 0, 0);
+  let _1 := walkEq(e, 0, 0);
+  let _2 := walkTri(t, 0, 0);
+  let a := chk3(z, 4629841154425225216, 4629841154425225216, 4629841154425225216);
+  let b := chk3(e, 4623507967449235456, 4626885667169763328, 4629418941960159232);
+  let c := chk3(t, 4623507967449235456, 4622382067542392832, 4626322717216342016);
+  if a = 1 && b = 1 && c = 1 then 1 else 0
 
 partial def main() : u64 uses [Io] :=
-  let buf := byteBuf(168);
-  let r := go(byteBufMutBytes(buf));
+  let z := byteBuf(168);
+  let e := byteBuf(168);
+  let t := byteBuf(168);
+  let r := go(byteBufMutBytes(z), byteBufMutBytes(e), byteBufMutBytes(t));
   let s := if r = 1 then lit("1\n") else lit("0\n");
   let w := wr(s);
-  let d0 := byteBufDrop(buf);
+  let d0 := byteBufDrop(z);
+  let d1 := byteBufDrop(e);
+  let d2 := byteBufDrop(t);
   0
 '''
 
@@ -352,8 +385,8 @@ def check_loop_alias_rmw() -> None:
         p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
         if p.returncode != 0 or p.stdout.strip() != '1':
             raise AssertionError(
-                f'loop_alias RMW j==i rc={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
-    print('loop_alias RMW j==i OK')
+                f'loop_alias RMW alias rc={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
+    print('loop_alias RMW j==i / i+1,i+1 / triangular(0,0) OK')
 
 
 def main():
@@ -389,6 +422,8 @@ def main():
             raise AssertionError('02_nbody missing FSQRT d0,d0 encoding 0x1E61C000')
         if not any((w & SUB_LSL3_MASK) == SUB_LSL3 for w in words):
             raise AssertionError('02_nbody missing sub xN, xN, xN, lsl #3 for *56')
+        if not any((w & FCSEL_EQ_MASK) == FCSEL_EQ for w in words):
+            raise AssertionError('02_nbody missing fcsel Dd, Dn, Dm, eq for RMW alias')
         qs = fire_exes['05_quicksort'].read_bytes()
         qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
         if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
