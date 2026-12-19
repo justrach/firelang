@@ -4,48 +4,48 @@ partial def cgHasOwner(p: u64) : bool :=
   if p = 0 then false else cell(p + 1) = 4 || cell(p + 1) = 12 || cgHasOwner(cell(p + 2))
 
 partial def cgHeapCall(op: u64) : u64 :=
-  let name := if op = 60 then "fire_heap_failure" else if op = 61 then "fire_heap_status" else
+  let a := if op = 60 then "fire_heap_failure" else if op = 61 then "fire_heap_status" else
               if op = 62 then "fire_heap_success" else if op = 34 then "fire_heap_new" else if op = 35 then "fire_heap_len" else
               if op = 36 then "fire_heap_get" else if op = 37 then "fire_heap_set" else
               if op = 38 then "fire_heap_drop" else if op = 93 then "fire_os_buf_free" else if op = 40 then "fire_heap_map" else
               if op = 41 then "fire_heap_map_in_place" else if op = 63 then "fire_heap_for" else
               if op = 69 then "fire_heap_for_range" else fail(0, "invalid heap operation");
-  if targetX64() then xExternal(name) else external(name)
+  if targetX64() then xExternal(a) else external(a)
 
 -- Proved Buffer len/get/set: pointer arithmetic, no C bounds-check call.
 partial def cgHeapInline(e: u64, dst: u64) : bool :=
   let op := cell(e);
   if op != 35 && op != 36 && op != 37 then false else
-  let args := cell(e + 2);
+  let a := cell(e + 2);
   let x64 := targetX64();
   if x64 then (
-    let br := xExpr(args, false);
+    let br := xExpr(a, false);
     if op = 35 then (
       let l0 := xLoad(0, br);
       let ld := xLoadMem(0, 0);
       let st := xStore(0, dst);
       true) else
-    let ir := xExpr(cell(args + 5), false);
+    let ir := xExpr(cell(a + 5), false);
     if op = 36 then (
       let l0 := xLoad(0, br);
       let l1 := xLoad(1, ir);
       let ld := xIdxMem(false, 0, 0, 1, 16);
       let st := xStore(0, dst);
       true) else
-    let vr := xExpr(cell(cell(args + 5) + 5), false);
+    let vr := xExpr(cell(cell(a + 5) + 5), false);
     let l0 := xLoad(0, br);
     let l1 := xLoad(1, ir);
     let l2 := xLoad(2, vr);
     let st := xIdxMem(true, 2, 0, 1, 16);
     let mv := xMove(dst, br);
     true) else
-  let br := cgExpr(args, false);
+  let br := cgExpr(a, false);
   if op = 35 then (
     let l0 := loadReg(9, br);
     let ld := emit(4181721088 + 9 * 32 + 9);
     let st := storeReg(9, dst);
     true) else
-  let ir := cgExpr(cell(args + 5), false);
+  let ir := cgExpr(cell(a + 5), false);
   if op = 36 then (
     let l0 := loadReg(9, br);
     let l1 := loadReg(10, ir);
@@ -53,7 +53,7 @@ partial def cgHeapInline(e: u64, dst: u64) : bool :=
     let ld := emit(4167727465);
     let st := storeReg(9, dst);
     true) else
-  let vr := cgExpr(cell(cell(args + 5) + 5), false);
+  let vr := cgExpr(cell(cell(a + 5) + 5), false);
   let l0 := loadReg(9, br);
   let l1 := loadReg(10, ir);
   let l2 := loadReg(12, vr);
@@ -65,21 +65,21 @@ partial def cgHeapInline(e: u64, dst: u64) : bool :=
 
 partial def cgHeapEmit(e: u64, dst: u64) : u64 :=
   let op := cell(e);
-  let args := cell(e + 2);
+  let b := cell(e + 2);
   let x64 := targetX64();
-  -- A borrow is the same pointer, without a runtime call.
-  if op = 39 then (if x64 then xMove(dst, xExpr(args, false)) else cgInto(args, false, dst)) else
+  -- A borrow is the same pointer, without a runtime i.
+  if op = 39 then (if x64 then xMove(dst, xExpr(b, false)) else cgInto(b, false, dst)) else
   if cgHeapInline(e, dst) then 0 else
-  let values := if x64 then xArgs(args) else cgArgs(args, false);
-  let pass := if x64 then xPassArgs(args, 0) else cgPass(args, 0);
-  -- Both maps pass a prior function after the buffer arguments. Its entry
+  let c := if x64 then xArgs(b) else cgArgs(b, false);
+  let d := if x64 then xPassArgs(b, 0) else cgPass(b, 0);
+  -- Both maps d a prior function after the buffer arguments. Its entry
   -- is already known, including when it starts at offset zero.
-  let range := !x64 && op = 63 && cell(cell(e + 7) + 19) != 0;
+  let f := !x64 && op = 63 && cell(cell(e + 7) + 19) != 0;
   let fn := if op != 40 && op != 41 && op != 63 then 0 else (
-    let index := if op = 41 then 1 else 2;
-    let target := if range then cell(cell(e + 7) + 19) - 1 else cell(cell(e + 7) + 10);
-    if x64 then gridPointer(index, target) else parAddress(index, target));
-  let call := cgHeapCall(if cell(e + 8) >= 60 then cell(e + 8) else if range then 69 else op);
+    let g := if op = 41 then 1 else 2;
+    let h := if f then cell(cell(e + 7) + 19) - 1 else cell(cell(e + 7) + 10);
+    if x64 then gridPointer(g, h) else parAddress(g, h));
+  let i := cgHeapCall(if cell(e + 8) >= 60 then cell(e + 8) else if f then 69 else op);
   if x64 then xStore(0, dst) else storeReg(0, dst)
 
 -- Automatic drops run only after the body has written its result. Ignore
@@ -91,5 +91,5 @@ partial def cgHeapDrop(slot: u64, ty: u64) : u64 :=
 partial def cgHeapDropParams(p: u64) : u64 :=
   if p = 0 then 0 else
   let ty := cell(p + 1);
-  let drop := if (ty = 4 || ty = 12) && cell(p + 6) = 0 then cgHeapDrop(cell(p + 3), ty) else 0;
+  let a := if (ty = 4 || ty = 12) && cell(p + 6) = 0 then cgHeapDrop(cell(p + 3), ty) else 0;
   cgHeapDropParams(cell(p + 2))

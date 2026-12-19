@@ -90,28 +90,28 @@ partial def lexNext(i: u64) : u64 :=
   else if digit(c) then lexToken(i, lexDecimalEnd(i, i + 1), 2, 0)
   else if c = 34 then lexToken(i, lexStringEnd(i, i + 1), 3, 0)
   else if c = 35 && i + 5 <= size() then
-    let after := src(i + 5);
-    if matchText(i, 5, "#eval") && !lexLetter(after) && !digit(after) then lexSymbol(i, 5, 0)
+    let a := src(i + 5);
+    if matchText(i, 5, "#eval") && !lexLetter(a) && !digit(a) then lexSymbol(i, 5, 0)
     else fail(i, "expected #eval")
   else if c < 128 then lexPunct(i, c, src(i + 1))
   else
     let b := src(i + 1);
-    let last := src(i + 2);
-    let width := lexWideSpace(c, b, last);
-    if width != 0 then lexNext(i + width)
-    else if c = 226 then lexAlias(i, b, last)
+    let d := src(i + 2);
+    let e := lexWideSpace(c, b, d);
+    if e != 0 then lexNext(i + e)
+    else if c = 226 then lexAlias(i, b, d)
     else fail(i, "unexpected character")
 
 partial def pTake() : u64 :=
   let t := cell(50);
   if cell(t + 2) = 0 then fail(pos(t), "unexpected end of input") else
-  let stop := put(51, pos(t) + cell(t + 1));
-  let look := put(50, lexNext(stop));
+  let a := put(51, pos(t) + cell(t + 1));
+  let b := put(50, lexNext(a));
   t
 
 partial def pEat(s: u64) : bool :=
   if isTok(cell(50), s) then
-    let consumed := pTake();
+    let a := pTake();
     true
   else false
 
@@ -136,10 +136,10 @@ partial def pGlobal() : u64 :=
   let t := pIdentifier();
   if systemMode() || !isTok(cell(50), ".") then t else
   let dot := pTake();
-  let member := pIdentifier();
-  if pos(dot) != pos(t) + cell(t + 1) || pos(member) != pos(dot) + 1 then
+  let b := pIdentifier();
+  if pos(dot) != pos(t) + cell(t + 1) || pos(b) != pos(dot) + 1 then
     fail(pos(dot), "use package.member without spaces") else
-  let span := put(t + 1, cell(51) - pos(t));
+  let c := put(t + 1, cell(51) - pos(t));
   t
 
 -- 54 is the list of earlier refinement predicates; 55 is an optional
@@ -148,9 +148,9 @@ partial def pRefined(t: u64, d: u64) : bool :=
   if d = 0 then false else if same(t, cell(d + 1)) then true else pRefined(t, cell(d + 14))
 
 partial def pType() : u64 :=
-  let clear := put(55, 0);
+  let a := put(55, 0);
   if pEat("u64") then 1 else if pEat("bool") then 2 else if pEat("nat") then 3
-  else if pRefined(cell(50), cell(54)) then (let predicate := put(55, pTake()); 1)
+  else if pRefined(cell(50), cell(54)) then (let b := put(55, pTake()); 1)
   else if !systemMode() && pEat("Buffer") then 4
   else if !systemMode() && pEat("View") then 5
   else if !systemMode() && pEat("Words") then 6
@@ -166,7 +166,7 @@ partial def pType() : u64 :=
   else if !systemMode() && cell(cell(50) + 2) = 1 then (
     let t := pGlobal();
     if !pRefined(t, cell(54)) then fail(pos(t), "expected an earlier refinement") else
-    let predicate := put(55, t);
+    let b := put(55, t);
     1)
   else fail(pos(cell(50)), "expected u64, nat, bool, Buffer, View, Words, MutWords, Atomics, Bytes, MutBytes, AtomicWords, ByteBuf, MutByteBuf, Stat, MutStat or an earlier refinement")
 
@@ -188,16 +188,16 @@ partial def pArgs(link: u64) : u64 :=
 -- ordinary checked constructors for short literal names and messages.
 partial def pBytes(t: u64, owner: u64, i: u64, n: u64) : u64 :=
   if i = n then owner else
-  let index := put(owner + 5, errWord(t, i));
-  let value := put(index + 5, errWord(t, src(pos(t) + 1 + i)));
+  let a := put(owner + 5, errWord(t, i));
+  let b := put(a + 5, errWord(t, src(pos(t) + 1 + i)));
   pBytes(t, errIntrinsic(t, 37, owner), i + 1, n)
 
 partial def pByteLiteral() : u64 :=
-  let text := pTake();
-  let close := pNeed(")", "expected one ASCII literal in bytes(...)");
-  let n := cell(text + 1) - 2;
-  if n > 64 then fail(pos(text), "byte literal exceeds 64 bytes; use buffer and set") else
-  pBytes(text, errIntrinsic(text, 34, errWord(text, n)), 0, n)
+  let a := pTake();
+  let b := pNeed(")", "expected one ASCII literal in bytes(...)");
+  let n := cell(a + 1) - 2;
+  if n > 64 then fail(pos(a), "byte literal exceeds 64 bytes; use buffer and set") else
+  pBytes(a, errIntrinsic(a, 34, errWord(a, n)), 0, n)
 
 partial def pLitCopy(i: u64, end: u64, buf: u64, out: u64) : u64 :=
   if i >= end then out else
@@ -212,70 +212,70 @@ partial def pLitCopy(i: u64, end: u64, buf: u64, out: u64) : u64 :=
   pLitCopy(i + 2, end, buf, out + 1)
 
 partial def pLitLiteral() : u64 :=
-  let text := pTake();
-  let close := pNeed(")", "expected ')' after string literal in lit(...)");
-  let rawLen := cell(text + 1) - 2;
-  let buf := newBytes(rawLen + 1);
-  let n := pLitCopy(pos(text) + 1, pos(text) + 1 + rawLen, buf, 0);
-  let e := pNode(126, text, 0, 0, 0);
+  let a := pTake();
+  let b := pNeed(")", "expected ')' after string literal in lit(...)");
+  let c := cell(a + 1) - 2;
+  let buf := newBytes(c + 1);
+  let n := pLitCopy(pos(a) + 1, pos(a) + 1 + c, buf, 0);
+  let e := pNode(126, a, 0, 0, 0);
   let len := put(e + 8, n);
   let ptr := put(e + 11, buf);
   e
 
 partial def pStoreLit(name: u64) : u64 :=
-  let text := pTake();
-  let close := pNeed(")", "expected one ASCII literal in Store.lit(...)");
-  let ptr := pNode(4, text, 0, 0, 0);
-  let mark := put(ptr + 8, 255);
-  let next := put(ptr + 5, errWord(text, cell(text + 1) - 2));
+  let a := pTake();
+  let b := pNeed(")", "expected one ASCII literal in Store.lit(...)");
+  let ptr := pNode(4, a, 0, 0, 0);
+  let c := put(ptr + 8, 255);
+  let d := put(ptr + 5, errWord(a, cell(a + 1) - 2));
   pNode(6, name, ptr, 0, 0)
 
 partial def pNameExpr() : u64 :=
-  let name := pGlobal();
-  if cell(60) != 0 then matrixName(cell(60), name) else
+  let a := pGlobal();
+  if cell(60) != 0 then matrixName(cell(60), a) else
   if pEat("(") then
-    if !systemMode() && isTok(name, "bytes") && cell(cell(50) + 2) = 3 then pByteLiteral() else
-    if !systemMode() && isTok(name, "Store.lit") && cell(cell(50) + 2) = 3 then pStoreLit(name) else
-    if !systemMode() && isTok(name, "lit") then (
+    if !systemMode() && isTok(a, "bytes") && cell(cell(50) + 2) = 3 then pByteLiteral() else
+    if !systemMode() && isTok(a, "Store.lit") && cell(cell(50) + 2) = 3 then pStoreLit(a) else
+    if !systemMode() && isTok(a, "lit") then (
       if cell(cell(50) + 2) != 3 then fail(pos(cell(50)), "expected a string literal in lit(...)") else pLitLiteral()) else
-    let call := pNode(6, name, 0, 0, 0);
-    let args := if pEat(")") then 0 else pArgs(call + 2);
-    call
+    let b := pNode(6, a, 0, 0, 0);
+    let c := if pEat(")") then 0 else pArgs(b + 2);
+    b
   else
-    let found := if isTok(name, "self") then put(56, name) else 0;
-    pNode(5, name, 0, 0, 0)
+    let d := if isTok(a, "self") then put(56, a) else 0;
+    pNode(5, a, 0, 0, 0)
 
 partial def pPrefix() : u64 :=
   let t := cell(50);
-  let kind := cell(t + 2);
-  if kind = 2 then pNode(1, pTake(), 0, 0, 0)
-  else if kind = 3 then
+  let a := cell(t + 2);
+  if a = 2 then pNode(1, pTake(), 0, 0, 0)
+  else if a = 3 then
     if systemMode() then pNode(4, pTake(), 0, 0, 0)
     else fail(pos(t), "strings require a word-pair list or system mode")
   else if pEat("true") then pNode(2, t, 0, 0, 0)
   else if pEat("false") then pNode(3, t, 0, 0, 0)
   else if pEat("!") then pNode(9, t, pExpr(8), 0, 0)
   else if pEat("(") then
-    let grouped := pExpr(1);
-    let close := pNeed(")", "expected ')'");
-    grouped
+    let b := pExpr(1);
+    let c := pNeed(")", "expected ')'");
+    b
   else if pEat("if") then
-    let cond := pExpr(1);
-    let thenTok := pNeed("then", "expected 'then'");
+    let d := pExpr(1);
+    let e := pNeed("then", "expected 'then'");
     let yes := pExpr(1);
-    let elseTok := pNeed("else", "expected 'else'");
-    pNode(8, t, cond, yes, pExpr(1))
+    let f := pNeed("else", "expected 'else'");
+    pNode(8, t, d, yes, pExpr(1))
   else if pEat("let") then
-    let name := pIdentifier();
-    let assign := pNeed(":=", "expected ':='");
-    let value := if cell(60) = 0 && !systemMode() && isTok(cell(50), "[") then arrLiteral() else pExpr(1);
-    let semi := pNeed(";", "expected ';'");
-    if cell(60) != 0 then matrixLet(cell(60), name, value) else pNode(7, name, value, pExpr(1), 0)
+    let g := pIdentifier();
+    let h := pNeed(":=", "expected ':='");
+    let i := if cell(60) = 0 && !systemMode() && isTok(cell(50), "[") then arrLiteral() else pExpr(1);
+    let j := pNeed(";", "expected ';'");
+    if cell(60) != 0 then matrixLet(cell(60), g, i) else pNode(7, g, i, pExpr(1), 0)
   else if !systemMode() && cell(60) = 0 && pEat("throw") then pNode(46, pGlobal(), 0, 0, 0)
   else if !systemMode() && cell(60) = 0 && pEat("try") then errTry(t)
   else if !systemMode() && cell(60) = 0 && pEat("with") then errLock(t)
   else if !systemMode() && cell(60) = 0 && pEat("defer") then errDefer(t)
-  else if kind = 1 then pNameExpr()
+  else if a = 1 then pNameExpr()
   else fail(pos(t), "expected an expression")
 
 partial def pLevel(op: u64) : u64 :=
@@ -285,38 +285,38 @@ partial def pLevel(op: u64) : u64 :=
 
 partial def pInfix(minimum: u64, left: u64) : u64 :=
   let op := cell(52);
-  let level := pLevel(op);
-  if level < minimum then left else
+  let a := pLevel(op);
+  if a < minimum then left else
   let t := pTake();
-  -- Only implication associates to the right.
-  let right := pExpr(if op = 23 then level else level + 1);
-  pInfix(minimum, pNode(op, t, left, right, 0))
+  -- Only implication associates to the b.
+  let b := pExpr(if op = 23 then a else a + 1);
+  pInfix(minimum, pNode(op, t, left, b, 0))
 
 partial def pExpr(minimum: u64) : u64 :=
-  let depth := cell(53);
-  if depth >= 512 then fail(pos(cell(50)), "expression nesting too deep") else
-  let enter := put(53, depth + 1);
+  let a := cell(53);
+  if a >= 512 then fail(pos(cell(50)), "expression nesting too deep") else
+  let b := put(53, a + 1);
   let e := pInfix(minimum, pPrefix());
-  let leave := put(53, depth);
+  let c := put(53, a);
   e
 
 partial def pSignature(d: u64, count: u64) : u64 :=
-  let arity := put(d + 8, count);
-  let colon := pNeed(":", "expected ':' after parameters");
+  let a := put(d + 8, count);
+  let b := pNeed(":", "expected ':' after parameters");
   if cell(d) = 3 then pTheorem(d) else pDefinition(d)
 
 partial def pParams(d: u64, link: u64, count: u64) : u64 :=
-  let name := pIdentifier();
-  let colon := pNeed(":", "expected ':' after parameter name");
+  let b := pIdentifier();
+  let c := pNeed(":", "expected ':' after parameter name");
   -- Contextual bytes: a user-defined refinement still takes precedence.
   if count = 0 && !systemMode() && cell(d) = 1 && cell(d + 13) = 0 &&
-     isTok(cell(50), "bytes") && !pRefined(cell(50), cell(54)) then matrixDecl(d, name) else
-  let param := put(link, alloc(7));
-  let key := put(param, name);
-  let ty := put(param + 1, pType());
-  let predicate := put(param + 6, cell(55));
-  if pEat(",") then pParams(d, param + 2, count + 1) else
-  let close := pNeed(")", "expected ')' after parameters");
+     isTok(cell(50), "bytes") && !pRefined(cell(50), cell(54)) then matrixDecl(d, b) else
+  let e := put(link, alloc(7));
+  let key := put(e, b);
+  let ty := put(e + 1, pType());
+  let f := put(e + 6, cell(55));
+  if pEat(",") then pParams(d, e + 2, count + 1) else
+  let g := pNeed(")", "expected ')' after parameters");
   pSignature(d, count + 1)
 
 partial def pContracts(link: u64, keyword: u64) : u64 :=
@@ -326,26 +326,26 @@ partial def pContracts(link: u64, keyword: u64) : u64 :=
   else 0
 
 partial def pBody(d: u64) : u64 :=
-  let body := put(d + 6, pExpr(1));
-  let stop := put(d + 9, cell(51));
+  let a := put(d + 6, pExpr(1));
+  let b := put(d + 9, cell(51));
   d
 
 -- type T := u64 where ... defines an ordinary checked predicate T(self).
 partial def pRefinement(d: u64) : u64 :=
-  let kind := put(d, 1);
-  let name := put(d + 1, pGlobal());
-  let assign := pNeed(":=", "expected ':=' after refinement name");
-  let base := pNeed("u64", "refinements require u64");
-  let keyword := pNeed("where", "expected 'where'");
-  let clear := put(56, 0);
-  let body := pBody(d);
-  if cell(56) = 0 then fail(pos(name), "refinement must reference 'self'") else
+  let a := put(d, 1);
+  let b := put(d + 1, pGlobal());
+  let c := pNeed(":=", "expected ':=' after refinement name");
+  let e := pNeed("u64", "refinements require u64");
+  let f := pNeed("where", "expected 'where'");
+  let g := put(56, 0);
+  let h := pBody(d);
+  if cell(56) = 0 then fail(pos(b), "refinement must reference 'self'") else
   let p := put(d + 2, alloc(7));
   let key := put(p, cell(56));
-  let input := put(p + 1, 1);
-  let arity := put(d + 8, 1);
+  let i := put(p + 1, 1);
+  let j := put(d + 8, 1);
   let ty := put(d + 3, 2);
-  let prev := put(d + 14, cell(54));
+  let k := put(d + 14, cell(54));
   put(54, d)
 
 partial def pPreconditions(p: u64, link: u64) : u64 :=
@@ -357,65 +357,65 @@ partial def pPreconditions(p: u64, link: u64) : u64 :=
 
 partial def pEffects() : u64 :=
   if systemMode() || !pEat("uses") then 0 else
-  let open := pNeed("[", "expected '[' after uses");
+  let a := pNeed("[", "expected '[' after uses");
   if pEat("]") then 0 else
   serviceList(0)
 
 partial def pTheorem(d: u64) : u64 :=
   let ty := put(d + 3, 2);
-  let guards := pPreconditions(cell(d + 2), d + 4);
-  let claim := pBody(d);
-  let assign := pNeed(":=", "expected ':=' after theorem");
-  let proof := pNeed("by", "expected 'by'");
-  let decision := pNeed("decide", "expected 'decide'");
+  let a := pPreconditions(cell(d + 2), d + 4);
+  let b := pBody(d);
+  let c := pNeed(":=", "expected ':=' after theorem");
+  let e := pNeed("by", "expected 'by'");
+  let f := pNeed("decide", "expected 'decide'");
   d
 
 partial def pDefinition(d: u64) : u64 :=
   let ty := put(d + 3, pType());
-  let predicate := cell(55);
-  let effects := put(d + 15, pEffects());
-  let errors := if systemMode() || !pEat("throws") then 0 else errSignature(d);
+  let b := cell(55);
+  let c := put(d + 15, pEffects());
+  let e := if systemMode() || !pEat("throws") then 0 else errSignature(d);
   let pre := pContracts(pPreconditions(cell(d + 2), d + 4), "requires");
   -- E[8] = 1 refers to result, never a source name.
-  let link := if predicate = 0 then d + 5 else (
-    let resultVar := pNode(5, predicate, 0, 0, 0);
-    let flag := put(resultVar + 8, 1);
-    let check := put(d + 5, pNode(6, predicate, resultVar, 0, 0));
-    check + 5);
-  let post := pContracts(link, "ensures");
+  let f := if b = 0 then d + 5 else (
+    let g := pNode(5, b, 0, 0, 0);
+    let h := put(g + 8, 1);
+    let i := put(d + 5, pNode(6, b, g, 0, 0));
+    i + 5);
+  let j := pContracts(f, "ensures");
   if isTok(cell(50), "requires") then fail(pos(cell(50)), "'requires' must come before 'ensures'") else
-  let assign := pNeed(":=", "expected ':=' after signature");
+  let k := pNeed(":=", "expected ':=' after signature");
   pBody(d)
 
 partial def pDeclKind() : u64 :=
   if pEat("def") then 1
   else if pEat("partial") then
-    let decl := pNeed("def", "expected 'def' after 'partial'");
+    let a := pNeed("def", "expected 'def' after 'partial'");
     2
   else if pEat("theorem") then 3
   else if pEat("#eval") then 4
   else fail(pos(cell(50)), "expected 'def', 'partial def', 'theorem' or '#eval'")
 
 partial def pDecl() : u64 :=
-  let first := cell(50);
+  let a := cell(50);
   let d := alloc(20);
-  let start := put(d + 17, pos(first));
+  let b := put(d + 17, pos(a));
   if !systemMode() && pEat("type") then pRefinement(d) else
-  let attr := if !pEat("@") then 0 else if pEat("grid") then 5 else
+  let c := if !pEat("@") then 0 else if pEat("grid") then 5 else
     (let tag := pNeed("parallel", "expected @parallel or @grid"); 1);
-  let kind := put(d, pDeclKind());
-  if attr != 0 && (systemMode() || kind != 1) then fail(pos(first), "map attributes require a checked def") else
-  let attribute := put(d + 13, attr);
-  if kind = 4 then
-    let label := put(d + 1, first);
+  let e := put(d, pDeclKind());
+  if c != 0 && (systemMode() || e != 1) then fail(pos(a), "map attributes require a checked def") else
+  let f := put(d + 13, c);
+  if e = 4 then
+    let g := put(d + 1, a);
     let op := toolOp();
     if op != 0 then toolParse(d, op) else
     if !systemMode() && pEat("[") then parList(d) else
-    let parsed := pBody(d);
-    if !systemMode() && isTok(cell(50), ".") then parRange(d) else parsed
+    let h := pBody(d);
+    if !systemMode() && isTok(cell(50), ".") then parRange(d) else h
   else
-    let name := put(d + 1, pGlobal());
-    let open := pNeed("(", "expected '(' after declaration name");
+    let i := put(d + 1, pGlobal());
+    let j := pNeed("(", "expected '(' after declaration name");
     if pEat(")") then pSignature(d, 0) else pParams(d, d + 2, 0)
 
 partial def pDecls(link: u64) : u64 :=
@@ -424,10 +424,10 @@ partial def pDecls(link: u64) : u64 :=
   pDecls(d + 7)
 
 partial def parseAll() : u64 :=
-  let first := put(50, lexNext(0));
-  let stop := put(51, 0);
-  let depth := put(53, 0);
-  let refinements := put(54, 0);
-  let head := alloc(1);
-  let done := pDecls(head);
-  if cell(57) = 0 then cell(head) else gridDefault(cell(head))
+  let a := put(50, lexNext(0));
+  let b := put(51, 0);
+  let c := put(53, 0);
+  let d := put(54, 0);
+  let e := alloc(1);
+  let f := pDecls(e);
+  if cell(57) = 0 then cell(e) else gridDefault(cell(e))
