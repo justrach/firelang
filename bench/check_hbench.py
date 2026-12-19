@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "bench" / "hbench" / "build"
+OUT = ROOT / ".fire-build" / "hbench"
 BENCHES = (
     "01_sieve",
     "02_nbody",
@@ -56,10 +56,10 @@ def main():
     zig = zig_cc()
     ext = ".exe" if os.name == "nt" else ""
     for name in BENCHES:
-        src = ROOT / "bench" / "hbench" / "fire" / f"{name}.fire"
+        src = ROOT / "bench" / "hbench" / f"{name}.fire"
         exe = OUT / f"{name}_fire{ext}"
         check_call(fire_cmd() + ["build", "--release", str(src), "-o", str(exe)], f"fire {name}", cwd=ROOT)
-        csrc = ROOT / "bench" / "hbench" / "c" / f"{name}.c"
+        csrc = ROOT / "bench" / "hbench" / f"{name}.c"
         cexe = OUT / f"{name}_c{ext}"
         if zig:
             cc = [zig, "cc", "-O3", "-ffp-contract=off", str(csrc), "-o", str(cexe)]

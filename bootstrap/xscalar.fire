@@ -110,20 +110,20 @@ partial def xScalar(e: u64, r: u64, leaf: bool) : u64 :=
       let cl := xThree(72, 137, 193);
       let acc := xTwo(73, 144 + r % 8);
       xThree(72, 211, if op = 139 then 224 else 232)) else
-    if cell(rhs) = 1 && k < 2147483648 && (op = 136 || op = 142 || op = 143 || op = 144) then (
-      if op = 144 then (
+    if cell(rhs) = 1 && k < 2147483648 && (op = 136 || op = 142 || op = 143) then (
+      if op = 143 then (
         let ins := xThree(72, if k < 128 then 107 else 105, 192);
         if k < 128 then xByte(k) else xDword(k)) else
-      let ext := if op = 136 then 224 else if op = 143 then 232 else 192;
+      let ext := if op = 136 then 224 else 192;
       let ins := xThree(72, if k < 128 then 131 else 129, ext);
       if k < 128 then xByte(k) else xDword(k)) else
     -- LHS in RAX, RHS saved in R8+r. REX.B so RM is that saved register;
-    -- IMUL/AND/OR/XOR/ADD/SUB r64, r/m64 writes RAX (not IMUL RAX, RAX).
+    -- IMUL/AND/OR/XOR/ADD r64, r/m64 writes RAX (not IMUL RAX, RAX).
     let save := xThree(73, 137, 192 + r % 8);
     let val := xScalar(rhs, r + 1, leaf);
     let rhsReg := xTwo(73, 144 + r % 8);
-    if op = 144 then (let p := xByte(73); xThree(15, 175, 192 + r % 8)) else
-    xThree(73, if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, 192 + r % 8)) else
+    if op = 143 then (let p := xByte(73); xThree(15, 175, 192 + r % 8)) else
+    xThree(73, if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else 3, 192 + r % 8)) else
   let mode := cell(e + 8);
   if cell(b) = 1 then xScalarLiteral(op, mode, r, wordValue(cell(b + 1))) else
   if leaf && cell(b) = 5 then xWordReg(op, mode, loopRef(b)) else

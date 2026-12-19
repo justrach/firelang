@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cold-process hbench 5-suite: Fire vs C (-O3) with exact RESULT= parity.
+"""Cold-process hbench 5-suite: Fire vs C -O3 with exact RESULT= parity.
 
 Protocol matches the H-language chart: 1 warmup process + 2 timed processes,
 wall time, median of the timed passes. Lower is faster.
@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-BUILD = HERE / "build"
+BUILD = ROOT / ".fire-build" / "hbench"
 
 BENCHES = (
     ("01_sieve", "odd-only bit sieve, 100M"),
@@ -84,7 +84,7 @@ def exe_name(stem: str) -> str:
 
 
 def compile_c(name: str, out: Path) -> None:
-    src = HERE / "c" / f"{name}.c"
+    src = HERE / f"{name}.c"
     zig = which_zig()
     if zig:
         cmd = [zig, "cc", "-O3", "-ffp-contract=off", str(src), "-o", str(out)]
@@ -103,7 +103,7 @@ def compile_c(name: str, out: Path) -> None:
 
 
 def compile_fire(name: str, out: Path) -> None:
-    src = HERE / "fire" / f"{name}.fire"
+    src = HERE / f"{name}.fire"
     cmd = fire_cmd() + ["build", "--release", str(src), "-o", str(out)]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:

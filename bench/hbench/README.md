@@ -4,7 +4,7 @@ Ports of the five H-language kernels from [`hlangdev/hbench`](https://github.com
 
 | Bench | Workload |
 | --- | --- |
-| `01_sieve` | odd-only bit-packed sieve, N = 100,000,000 |
+| `01_sieve` | odd-only bit sieve, N = 100,000,000 |
 | `02_nbody` | 5-body f64, 20,000,000 steps |
 | `03_matmul` | 512×512 f64, i-k-j |
 | `04_mandelbrot` | 2048×2048, 256 iter, packed bitmap + FNV-1a |
@@ -14,7 +14,7 @@ Each binary prints one `RESULT=...` line. Fire and C must match byte-for-byte. `
 
 ## Run
 
-From the repository root, after `.\bootstrap\build.ps1 -Seed` (Windows) or `./bootstrap/build.sh --seed`:
+From the repository root, after `./bootstrap/build.sh --seed` or `.\bootstrap\build.ps1 -Seed`:
 
 ```sh
 python bench/hbench/run.py
@@ -27,11 +27,27 @@ Protocol: **1 warmup process + 2 timed processes**, cold-process wall time (same
 
 The H chart (Linux x86_64, AMD Ryzen 9 7950X, Fire 0.0.3.6) is the published before-number. That tree had no wrapping `Bit.add`/`Bit.mul`, no LLVM, and `Float.*` went through `runtime/float.c`.
 
-## Windows results (this tree)
+## Linux results (PR #30)
 
-Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3`. Exact `RESULT=` parity held on all five.
+Host: Linux x86_64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `cc -O3` (`-lm` for n-body). Exact `RESULT=` parity held on all five.
 
 | Bench | C ms | Fire 0.0.3.6 (7950X chart) | Fire now (this VM) | vs C | vs 0.0.3.6 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 161.25 | 1461.67 | 883.96 | 5.48× | 0.605× |
+| `02_nbody` | 1070.51 | 21642.31 | 11512.87 | 10.75× | 0.532× |
+| `03_matmul` | 46.45 | 2470.94 | 1409.43 | 30.34× | 0.570× |
+| `04_mandelbrot` | 1270.03 | 3558.92 | 11824.94 | 9.31× | 3.32× |
+| `05_quicksort` | 167.37 | 2555.45 | 1094.51 | 6.54× | 0.428× |
+
+Mandelbrot is slower than the 7950X chart in wall ms because this VM’s C baseline is also ~1.7× slower than the chart’s gcc -O3; the ratio vs C is the comparable number.
+
+Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `bitAdd`/`bitMul` in the x64 scalar path (the old encoding was `imul rax, rax`), ByteBuf `get`/`set`/`get64`/`set64`/`len` in register loops, nested-`if` register loops, XMM-resident `f64` lets, `r12` ByteBuf data-pointer hoist, and inlined SSE2 `Float` add/sub/mul/div/neg/sqrt plus saturating `toI64` / `fromU64` / `cmp` / `floor`.
+
+## Windows results (this tree)
+
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3`. Exact `RESULT=` parity held on all five. Round 1 numbers (before merging Linux nested-`if` / XMM / `r12` hoist):
+
+| Bench | C ms | Fire 0.0.3.6 (7950X chart) | Fire Round 1 (this VM) | vs C | vs 0.0.3.6 Fire |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `01_sieve` | 159.62 | 1461.67 | 905.52 | 5.67× | 0.620× |
 | `02_nbody` | 1140.60 | 21642.31 | 11544.29 | 10.12× | 0.533× |
@@ -39,6 +55,4 @@ Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed c
 | `04_mandelbrot` | 1357.69 | 3558.92 | 12411.88 | 9.14× | 3.49× |
 | `05_quicksort` | 171.11 | 2555.45 | 1157.43 | 6.76× | 0.453× |
 
-Mandelbrot wall time is higher than the 7950X chart because this VM’s C baseline is also ~1.8× slower than the chart’s gcc -O3; the ratio vs C is the comparable number. The inner iterator still takes the framed path on Win64 (six parameters vs four ABI registers).
-
-Compiler changes behind the speedups (general, not benchmark-shaped): wrapping `Bit.add`/`Bit.sub`/`Bit.mul` with a REX.B x64 scalar `IMUL` (the old encoding was `imul rax, rax`), ByteBuf `get`/`set`/`get64`/`set64`/`len` in register loops, inlined SSE2 `Float` add/sub/mul/div/neg/sqrt plus saturating `toI64` / `fromU64` / `cmp` / `floor`, and a thin Windows `Io.write` + ByteBuf shim (`runtime/os_win.c`).
+Windows-only pieces: thin `Io.write` + ByteBuf shim (`runtime/os_win.c`) and Win64 ABI (4 GP argument registers, extra callee-saved `rsi`/`rdi`).

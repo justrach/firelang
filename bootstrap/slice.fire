@@ -9,7 +9,7 @@ partial def sliceIsOp(op: u64) : bool :=
   (op >= 43 && op <= 45) || (op >= 81 && op <= 84) || (op >= 132 && op <= 135)
 
 partial def bitIsOp(op: u64) : bool :=
-  op >= 136 && op <= 144
+  op >= 136 && op <= 143
 
 partial def bitOp(e: u64, env: u64) : u64 :=
   if cell(e) != 6 || systemMode() then 0 else
@@ -21,8 +21,7 @@ partial def bitOp(e: u64, env: u64) : u64 :=
             if isTok(t, "bitShr") || isTok(t, "Bit.shr") then 140 else
             if isTok(t, "ctz") then 141 else
             if isTok(t, "bitAdd") || isTok(t, "Bit.add") then 142 else
-            if isTok(t, "bitSub") || isTok(t, "Bit.sub") then 143 else
-            if isTok(t, "bitMul") || isTok(t, "Bit.mul") then 144 else 0;
+            if isTok(t, "bitMul") || isTok(t, "Bit.mul") then 143 else 0;
   if op = 0 || tyFind(t, cell(tyBucket(t))) != 0 then 0 else op
 
 partial def bitCall(e: u64, env: u64, op: u64) : u64 :=
@@ -43,8 +42,7 @@ partial def smBitTerm(e: u64) : u64 :=
                   if op = 139 then "(bvshl " else
                   if op = 140 then "(bvlshr " else
                   if op = 142 then "(bvadd " else
-                  if op = 143 then "(bvsub " else
-                  if op = 144 then "(bvmul " else "(fire_ctz ");
+                  if op = 143 then "(bvmul " else "(fire_ctz ");
   let t0 := smTerm(a);
   let t1 := if op = 141 then 0 else smArg(cell(a + 5));
   smText(")")
