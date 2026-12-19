@@ -713,22 +713,30 @@ partial def loopFmaMixed(ma: u64, c: u64, fd: u64, r: u64, opc: u64) : u64 :=
   let f := emit(opc + m * 65536 + a * 1024 + n * 32 + fd);
   if ha >= 32 then t2 else if hm >= 32 then t1 else t0
 
--- LDR Dd from a u64 slice. Folded #imm, else [base, idx] (scaled lsl #3).
+-- LDR Dd from a u64 slice. Literal #imm, `x+k` via x11 (ir stays live), else
+-- [base, idx] (scaled lsl #3).
 partial def loopFloatLoad(e: u64, fd: u64, r: u64) : u64 :=
   let a := cell(e + 2);
   let sr := loopExpr(a, r);
   if sr = 32 then 32 else
   let off := cell(a + 5);
-  let k := loopSmall(off);
-  if k != 4096 && k % 8 = 0 && k / 8 < 4096 then (
-    let base := loopSlicePtr(a, sr);
+  let k := loopIdxK(off, 8);
+  let base := loopSlicePtr(a, sr);
+  if k != 0 && cell(off) = 1 then (
     let ld := emit(4248829952 + k / 8 * 1024 + base * 32 + fd);
     sr)
+  else if k != 0 then (
+    let idxE := cell(off + 2);
+    let scaled := loopScaleOf(idxE, 8);
+    let ir := loopExpr(if scaled != 0 then scaled else idxE, loopFree(r, sr));
+    if ir = 32 then 32 else
+    let adj := loopAddIdx(if scaled != 0 then 3 else 0, ir, base);
+    let ld := emit(4248829952 + k / 8 * 1024 + 11 * 32 + fd);
+    ir)
   else (
     let scaled := loopScaleOf(off, 8);
     let ir := loopExpr(if scaled != 0 then scaled else off, loopFree(r, sr));
     if ir = 32 then 32 else
-    let base := loopSlicePtr(a, sr);
     let ld := emit(4234176512 + (if scaled != 0 then 4096 else 0) + ir * 65536 + base * 32 + fd);
     ir)
 

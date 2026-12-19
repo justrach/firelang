@@ -39,7 +39,7 @@ LARGE = '''def halves(a: u64, b: u64) : u64 := a / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2
 
 def twice(a: u64, b: u64) : u64 := halves(a, b) / 2 + halves(b, a) / 2
 '''
-# A compound argument is not an atom: copying it could duplicate work.
+# A compound argument used once is substituted (a+a is not duplicated).
 COMPOUND = '''def bump(a: u64) : u64
   requires a < 1000
 := a * 3 + 1
@@ -69,7 +69,7 @@ CASES = [
     ('large', LARGE, 0, [(f'twice({a}, {b})',
                           ((a // (1 << 16) + b // 2) // 2 + (b // (1 << 16) + a // 2) // 2))
                          for a, b in [(0, 0), (9, 5), (18446744073709551615, 18446744073709551615)]]),
-    ('compound', COMPOUND, 0, [(f'outer({a})', (a + a) * 3 + 1) for a in [0, 1, 499]]),
+    ('compound', COMPOUND, 1, [(f'outer({a})', (a + a) * 3 + 1) for a in [0, 1, 499]]),
 ]
 
 

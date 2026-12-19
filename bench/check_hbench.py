@@ -36,6 +36,14 @@ FMOV_D_4_MASK = 0xFFFFFFE0
 # sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
 SUB_LSL3 = 0xCB000C00
 SUB_LSL3_MASK = 0xFFE0FC00
+# ldr Xt, [Xn, #2048]  (unsigned offset, pivot / stack slot)
+LDR_X_2048 = 0xF9440000
+LDR_X_2048_MASK = 0xFFFFFC00
+# csel Xd, xzr, Xm, eq  (if x=0 then 0 else x-1)
+CSEL_XZR_EQ = 0x9A8003E0
+CSEL_XZR_EQ_MASK = 0xFFE00FE0
+# fcmp d0, d15  (hoisted f64 compare immediate)
+FCMP_D0_D15 = 0x1E6F2000
 
 
 def fire_cmd():
@@ -133,10 +141,16 @@ def main():
         qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
         if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
             raise AssertionError('05_quicksort missing ldr xN, [xN, xN, lsl #3]')
+        if not any((w & LDR_X_2048_MASK) == LDR_X_2048 for w in qw):
+            raise AssertionError('05_quicksort missing ldr xN, [xN, #2048]')
+        if not any((w & CSEL_XZR_EQ_MASK) == CSEL_XZR_EQ for w in qw):
+            raise AssertionError('05_quicksort missing csel xN, xzr, xN, eq')
         mandel = fire_exes['04_mandelbrot'].read_bytes()
         mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
         if not any((w & FMOV_D_4_MASK) == FMOV_D_4 for w in mw):
             raise AssertionError('04_mandelbrot missing fmov dN, #4.0')
+        if FCMP_D0_D15 not in mw:
+            raise AssertionError('04_mandelbrot missing fcmp d0, d15 for hoisted 4.0')
     print('hbench RESULT= parity OK')
 
 

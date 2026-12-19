@@ -12,6 +12,8 @@ partial def loopPolicy() : u64 := 31
 partial def loopOn(bit: u64) : bool := loopPolicy() / bit % 2 = 1
 partial def loopNext(r: u64) : u64 :=
   if r = 10 then 12 else
+  -- x16/x17 park param*k CSE while extra temps are live.
+  if r = 15 && cell(219) != 0 then (if cell(219) = 2 then 21 else 19) else
   if r = 17 then (if cell(219) = 0 then 18 else if cell(219) = 2 then 21 else 19) else
   if r = 18 || r >= 28 then 32 else r + 1
 partial def loopFree(r: u64, used: u64) : u64 := if r = used then loopNext(r) else r
@@ -48,6 +50,23 @@ partial def loopFHome(e: u64) : u64 :=
 
 partial def loopSmall(e: u64) : u64 :=
   if cell(e) = 1 && cell(e + 6) != 3 then wordValue(cell(e + 1)) else 4096
+
+-- Emit FMOV Dd,#imm for a Float.cmp constant once, before the loop body.
+partial def loopParkFcmp(e: u64) : u64 :=
+  if e = 0 || cell(194) = 1 then 0 else
+  let op := cell(e);
+  if op = 7 then (let a := loopParkFcmp(cell(e + 2)); loopParkFcmp(cell(e + 3))) else
+  if op = 8 then (let a := loopParkFcmp(cell(e + 2));
+    let b := loopParkFcmp(cell(e + 3)); loopParkFcmp(cell(e + 4))) else
+  if (op = 15 || op = 16) && cell(cell(e + 2)) = 127 && cell(cell(e + 2) + 8) = 13 then (
+    let a0 := cell(cell(e + 2) + 2);
+    let b0 := cell(a0 + 5);
+    if cell(b0) != 1 then 0 else
+    let bits := wordValue(cell(b0 + 1));
+    let park := fmovImm(15, bits);
+    if park = 32 then 0 else (let b := put(193, bits); put(194, 1))) else
+  let a := loopParkFcmp(cell(e + 2));
+  loopParkFcmp(cell(e + 3))
 
 partial def loopCcmp(e: u64, r: u64) : u64 :=
   let rhs := cell(e + 3);
@@ -124,9 +143,16 @@ partial def loopCompare(e: u64, r: u64) : u64 :=
     let a0 := cell(fc + 2);
     let fa := loopFloatD(a0, 0, r);
     if fa = 32 then 32 else
-    let fb := loopFloatD(cell(a0 + 5), 1, loopFree(r, fa));
+    let b0 := cell(a0 + 5);
+    -- Park a fmov-immediate compare constant in d15 once (fcmp d0, d15).
+    let bits := if cell(b0) = 1 then wordValue(cell(b0 + 1)) else 1;
+    let park := if cell(b0) = 1 && cell(194) = 0 then fmovImm(15, bits) else 32;
+    let mark := if park != 32 then (let b := put(193, bits); put(194, 1)) else 0;
+    let homed := cell(b0) = 1 && cell(194) = 1 && cell(193) = bits;
+    let fb := if homed then (let cmpf := emit(509616128 + 15 * 65536); fa)
+              else loopFloatD(b0, 1, loopFree(r, fa));
     if fb = 32 then 32 else
-    let cmpf := emit(509681664);
+    let cmpf := if homed then 0 else emit(509681664);
     let k := loopSmall(cell(e + 3));
     let gt := if k = 2 then 12 else if k = 0 then 11 else 0;
     if cell(e) = 15 then gt else armInverse(gt)) else
@@ -183,7 +209,12 @@ partial def loopSelectBranch(condOp: u64, e: u64, r: u64) : u64 :=
 partial def loopSelect(e: u64, r: u64) : u64 :=
   let yes := cell(e + 3);
   let no := cell(e + 4);
-  if cell(cell(e + 2)) = 5 then (
+  let condn := cell(e + 2);
+  let dec := loopDecBase(no);
+  if cell(yes) = 1 && loopSmall(yes) = 0 && cell(condn) = 15 &&
+     cell(cell(condn + 2)) = 5 && loopSmall(cell(condn + 3)) = 0 &&
+     dec != 0 && loopRef(dec) = loopRef(cell(condn + 2)) then loopCselDec(dec, r)
+  else if cell(cell(e + 2)) = 5 then (
     let cnode := cell(e + 2);
     if leafAtom(yes) && leafAtom(no) then (
       let cmpf := emit(4043309087 + loopRef(cnode) * 32);
@@ -295,6 +326,32 @@ partial def loopScaleOf(e: u64, width: u64) : u64 :=
   if cell(e) != 5 then 0 else
   let bind := cell(e + 7);
   if cell(bind) != 7 then 0 else loopScaledIndex(cell(bind + 2), width)
+
+-- Constant byte offset: a literal index, or the `+ k` of `x + k`.
+-- 0 means "do not fold" (including a literal 0, which uses [ptr, idx]).
+partial def loopIdxK(idx: u64, w: u64) : u64 :=
+  let lit := if cell(idx) = 1 && cell(idx + 6) != 3 then loopSmall(idx) else 0;
+  let add := if lit = 0 && cell(idx) = 10 && cell(cell(idx + 3)) = 1 &&
+               cell(cell(idx + 3) + 6) != 3 then loopSmall(cell(idx + 3)) else 0;
+  let k := if lit != 0 then lit else add;
+  if k != 0 && k != 4096 && k % w = 0 && k / w < 4096 then k else 0
+
+-- add x11, ptr, ir {, lsl #sh}. Folded [ptr, #imm] uses x11 so ir stays live.
+partial def loopAddIdx(sh: u64, ir: u64, ptr: u64) : u64 :=
+  emit(2332033024 + sh * 1024 + ir * 65536 + ptr * 32 + 11)
+
+-- `if x = 0 then 0 else x - 1` / `Bit.sub(x, 1)`. Base of the decrement, or 0.
+partial def loopDecBase(e: u64) : u64 :=
+  if cell(e) = 11 && cell(cell(e + 2)) = 5 && loopSmall(cell(e + 3)) = 1 then cell(e + 2)
+  else if cell(e) = 143 && cell(cell(e + 2)) = 5 && loopSmall(cell(cell(e + 2) + 5)) = 1 then cell(e + 2)
+  else 0
+
+partial def loopCselDec(x: u64, r: u64) : u64 :=
+  let xr := loopRef(x);
+  let cmp := emit(4043309087 + xr * 32);
+  let sub := emit(3506438144 + 1024 + xr * 32 + r);
+  let csel := emit(2592079872 + r * 65536 + 31 * 32 + r);
+  r
 
 -- Inline only trusted memory intrinsics, never generic calls. ARM64 unsigned
 -- address offsets are scaled by the access width.
@@ -420,6 +477,11 @@ partial def loopPrologue(d: u64) : u64 :=
   let clr := loopClearPins(cell(d + 2));
   let saved := put(218, 0);
   let extra := put(219, 0);
+  let m0 := put(190, 0);
+  let m1 := put(226, 0);
+  let a0 := put(220, 0);
+  let a1 := put(221, 0);
+  let f0 := put(194, 0);
   let homes := loopHomeClear(0);
   let next := put(229, 16);
   let pin := if cell(d + 8) >= 8 then 0 else loopPinSlices(cell(d + 2), cell(d + 8), d);
@@ -488,10 +550,15 @@ partial def loopBit(e: u64, r: u64) : u64 :=
   r
 
 -- Folded [ptr, #imm] via x11, or [ptr, idx, lsl #s]. `mode` = fold + 2*scaled.
+-- Unsigned #imm on ptr itself is mode 4 (literal index).
 partial def loopLoadEmit(op: u64, mode: u64, w: u64, k: u64, ir: u64, ptrReg: u64, data: u64) : u64 :=
+  if mode = 4 then
+    emit((if op = 132 then 4181721088 else if op = 134 then 3107979264 else 960495616)
+         + (k / w) * 1024 + ptrReg * 32 + data)
+  else
   let sh := if mode >= 2 then scalarShift(w, 0) else 0;
   if mode % 2 = 1 then (
-    let adj := emit(2332033024 + sh * 1024 + ir * 65536 + ptrReg * 32 + 11);
+    let adj := loopAddIdx(sh, ir, ptrReg);
     emit((if op = 132 then 4181721088 else if op = 134 then 3107979264 else 960495616)
          + (k / w) * 1024 + 11 * 32 + data))
   else
@@ -499,9 +566,13 @@ partial def loopLoadEmit(op: u64, mode: u64, w: u64, k: u64, ir: u64, ptrReg: u6
          + (if mode >= 2 then 4096 else 0) + ir * 65536 + ptrReg * 32 + data)
 
 partial def loopStoreEmit(op: u64, mode: u64, w: u64, k: u64, ir: u64, ptrReg: u64, data: u64) : u64 :=
+  if mode = 4 then
+    emit((if op = 133 then 4177526784 else if op = 135 then 3103784960 else 956301312)
+         + (k / w) * 1024 + ptrReg * 32 + data)
+  else
   let sh := if mode >= 2 then scalarShift(w, 0) else 0;
   if mode % 2 = 1 then (
-    let adj := emit(2332033024 + sh * 1024 + ir * 65536 + ptrReg * 32 + 11);
+    let adj := loopAddIdx(sh, ir, ptrReg);
     emit((if op = 133 then 4177526784 else if op = 135 then 3103784960 else 956301312)
          + (k / w) * 1024 + 11 * 32 + data))
   else
@@ -509,60 +580,64 @@ partial def loopStoreEmit(op: u64, mode: u64, w: u64, k: u64, ir: u64, ptrReg: u
          + (if mode >= 2 then 4096 else 0) + ir * 65536 + ptrReg * 32 + data)
 
 partial def loopF64Store(fold: u64, scaled: u64, k: u64, ir: u64, base: u64, fd: u64) : u64 :=
-  if fold != 0 && scaled != 0 then (
-    let adj := emit(2332033024 + 3072 + ir * 65536 + base * 32 + 11);
+  if fold != 0 then (
+    let adj := loopAddIdx(if scaled != 0 then 3 else 0, ir, base);
     emit(4244635648 + (k / 8) * 1024 + 11 * 32 + fd))
-  else if fold != 0 then (
-    let fix := emit(2432696320 + k * 1024 + ir * 33);
-    emit(4229982208 + ir * 65536 + base * 32 + fd))
   else emit(4229982208 + (if scaled != 0 then 4096 else 0) + ir * 65536 + base * 32 + fd)
 
 -- Folded [ptr, #imm] loads. Hoisted Bytes.ptr (cells 213/214) or a pin beats ldr x11.
 -- `i * width` (or a let of that) uses [ptr, i, lsl #log2(width)].
+-- A literal index uses unsigned [ptr, #imm] (mode 4) and does not eval the index.
 partial def loopLoad(e: u64, r: u64) : u64 :=
   let op := cell(e);
   let a := cell(e + 2);
   let idx := cell(a + 5);
   let w := if op = 132 then 8 else if op = 134 then 4 else 1;
-  let k := if op != 44 && cell(idx) = 10 && cell(cell(idx + 3)) = 1 && cell(cell(idx + 3) + 6) != 3 then loopSmall(cell(idx + 3)) else 0;
-  let fold := k > 0 && k % w = 0 && k / w < 4096;
+  let k := if op != 44 then loopIdxK(idx, w) else 0;
+  let lit := k != 0 && cell(idx) = 1;
+  let fold := k != 0 && !lit;
   let sr := loopExpr(a, r);
   if sr = 32 then 32 else
+  let ptrReg := if op != 44 && cell(213) = sr + 1 then cell(214) else loopSlicePtr(a, sr);
+  if lit then (let ld := loopLoadEmit(op, 4, w, k, 0, ptrReg, r); r) else
   let idxE := if fold then cell(idx + 2) else idx;
   let scaled := loopScaleOf(idxE, w);
   let ir := loopExpr(if scaled != 0 then scaled else idxE, loopFree(r, sr));
   if ir = 32 then 32 else
-  let ptrReg := if op != 44 && cell(213) = sr + 1 then cell(214) else loopSlicePtr(a, sr);
   let ld := loopLoadEmit(op, (if fold then 1 else 0) + (if scaled != 0 then 2 else 0), w, k, ir, ptrReg, r);
   r
 
--- Folded stores. Float str cannot take the integer #imm form, so restore k onto ir first.
+-- Folded stores. Float str uses x11 for #imm so the index register stays live.
+-- Cell 215 = 1 when the store result is a dead let (skip UXTB / MOV).
 partial def loopStore(e: u64, r: u64) : u64 :=
   let op := cell(e);
   let a := cell(e + 2);
   let idx := cell(a + 5);
   let w := if op = 133 then 8 else if op = 135 then 4 else 1;
-  let k := if op != 45 && cell(idx) = 10 && cell(cell(idx + 3)) = 1 && cell(cell(idx + 3) + 6) != 3 then loopSmall(cell(idx + 3)) else 0;
-  let fold := k > 0 && k % w = 0 && k / w < 4096;
+  let k := if op != 45 then loopIdxK(idx, w) else 0;
+  let lit := k != 0 && cell(idx) = 1;
+  let fold := k != 0 && !lit;
   let sr := loopExpr(a, r);
   if sr = 32 then 32 else
-  let idxE := if fold then cell(idx + 2) else idx;
-  let scaled := loopScaleOf(idxE, w);
-  let ir := loopExpr(if scaled != 0 then scaled else idxE, loopFree(r, sr));
-  if ir = 32 then 32 else
+  let ptrReg0 := loopSlicePtr(a, sr);
+  let idxE := if lit then 0 else if fold then cell(idx + 2) else idx;
+  let scaled := if lit then 0 else loopScaleOf(idxE, w);
+  let ir := if lit then 0 else loopExpr(if scaled != 0 then scaled else idxE, loopFree(r, sr));
+  if !lit && ir = 32 then 32 else
   let val := cell(idx + 5);
+  let mode := if lit then 4 else (if fold then 1 else 0) + (if scaled != 0 then 2 else 0);
   if op = 133 && (cell(val) = 127 || loopFHome(val) < 32) then (
     let hv := loopFHome(val);
     let d := if hv < 32 then 0 else loopFloatD(val, 0, loopFree(loopFree(r, sr), ir));
     if hv >= 32 && d = 32 then 32 else
-    let base := loopSlicePtr(a, sr);
-    let st := loopF64Store(if fold then 1 else 0, scaled, k, ir, base, if hv < 32 then hv else 0);
-    ir)
+    let st := if lit then emit(4244635648 + (k / 8) * 1024 + ptrReg0 * 32 + (if hv < 32 then hv else 0))
+              else loopF64Store(if fold then 1 else 0, scaled, k, ir, ptrReg0, if hv < 32 then hv else 0);
+    if cell(215) = 1 then r else ir)
   else (
   let vr := loopExpr(val, loopFree(loopFree(r, sr), ir));
   if vr = 32 then 32 else
-  let ptrReg := loopSlicePtr(a, sr);
-  let st := loopStoreEmit(op, (if fold then 1 else 0) + (if scaled != 0 then 2 else 0), w, k, ir, ptrReg, vr);
+  let st := loopStoreEmit(op, mode, w, k, ir, ptrReg0, vr);
+  if cell(215) = 1 then r else
   let mv := if op = 45 || op = 135 then emit(704644064 + vr * 65536 + r)
             else if op = 133 then movReg(r, vr) else emit(2453675008 + vr * 32 + r);
   r)
@@ -649,6 +724,9 @@ partial def loopCommit(e: u64, i: u64) : u64 :=
     if reg > 32 then wordOp(loopWordOp(cell(e)), 0, i, i, reg - 32) else
     emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
          loopSmall(loopStepRhs(e)) * 1024 + i * 33);
+  let keep := (reg < 32 && reg = i) || (reg >= 65 && reg < 96);
+  let c0 := if keep then 0 else if cell(226) = i + 1 then put(226, 0) else 0;
+  let c1 := if keep then 0 else if cell(190) = i + 1 then put(190, 0) else 0;
   loopCommit(cell(e + 5), i + 1)
 
 partial def loopHasSelf(e: u64, d: u64) : bool :=
@@ -728,10 +806,13 @@ partial def loopBody(e: u64, d: u64, r: u64) : bool :=
   if cell(e) = 7 then (
     let parked := loopBindLet(e, r, d);
     if parked != 32 then loopBody(cell(e + 3), d, parked) else
+    let next := cell(e + 3);
+    let old := cell(215);
+    let hint := put(215, if loopUsesRef(next, e) then 0 else 1);
     let v := loopExpr(cell(e + 2), r);
+    let rst := put(215, old);
     if v = 32 then false else
     let bind := put(e + 13, v);
-    let next := cell(e + 3);
     loopBody(next, d, if v = r && loopUsesRef(next, e) then loopNext(r) else r)) else
   if cell(e) = 8 then loopBodyIf(e, d, r) else
   if cell(e) != 6 || cell(e + 7) != d then false else
@@ -743,6 +824,7 @@ partial def loopBody(e: u64, d: u64, r: u64) : bool :=
 -- Rotated loops enter at the guard, so zero iterations and effects in the
 -- guard have identical semantics to the top-tested form.
 partial def loopEmit(d: u64, e: u64) : bool :=
+  let park := loopParkFcmp(e);
   let guard := cell(e + 2);
   let start := pc();
   if loopOn(2) then (
@@ -769,6 +851,26 @@ partial def loopEmit(d: u64, e: u64) : bool :=
     let done := patch(exit, 1409286144 + (pc() - exit) * 32 + cond);
     true
 
+-- Last-parameter equality arm (cells 220..222). Nested ifs save to 223..225.
+partial def loopArmPush(at: u64, cond: u64, d: u64) : u64 :=
+  if (cell(cond) != 15 && cell(cond) != 16) || cell(cell(cond + 2)) != 5 then 0 else
+  let pr := loopRef(cell(cond + 2));
+  let k := loopSmall(cell(cond + 3));
+  if pr + 1 != cell(d + 8) || k >= 4096 then 0 else
+  let s0 := put(223, cell(220));
+  let s1 := put(224, cell(221));
+  let s2 := put(225, cell(222));
+  let p0 := put(220, at);
+  let p1 := put(221, pr + 1);
+  let p2 := put(222, k);
+  1
+
+partial def loopArmPop() : u64 :=
+  let p0 := put(220, cell(223));
+  let p1 := put(221, cell(224));
+  let p2 := put(222, cell(225));
+  0
+
 -- Multi-branch frame-free tail-recursive state-machine lowering. Mutually
 -- exclusive arms reuse r; every branch exits via ret or jumps to loopTop.
 partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
@@ -776,10 +878,13 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
   if op = 7 then (
     let parked := loopBindLet(e, r, d);
     if parked != 32 then loopStateBody(cell(e + 3), d, parked, loopTop) else
+    let next := cell(e + 3);
+    let old := cell(215);
+    let hint := put(215, if loopUsesRef(next, e) then 0 else 1);
     let v := loopExpr(cell(e + 2), r);
+    let rst := put(215, old);
     if v = 32 then false else
     let bind := put(e + 13, v);
-    let next := cell(e + 3);
     loopStateBody(next, d, if v = r && loopUsesRef(next, e) then loopNext(r) else r, loopTop)) else
   if op = 8 then (
     let cond := cell(e + 2);
@@ -789,7 +894,10 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
     let cc := if flag || negFlag || zero then 0 else loopCompare(cond, r);
     if cc = 32 then false else
     let skip := emit(0);
+    let thenAt := pc();
+    let pushed := loopArmPush(thenAt, cond, d);
     if !loopStateBody(cell(e + 3), d, r, loopTop) || pc() - skip >= 262144 then false else
+    let pop := if pushed != 0 then loopArmPop() else 0;
     let brOp := if flag then 3019898880 + loopRef(cond) else
                 if negFlag then 3036676096 + loopRef(cell(cond + 2)) else
                 if zero then (if cell(cond) = 15 then 3036676096 else 3019898880) + loopRef(cell(cond + 2)) else
@@ -800,8 +908,11 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
     let args := cell(e + 2);
     if !loopStage(args, 0, r) then false else
     let commit := loopCommit(args, 0);
-    if pc() - loopTop >= 262144 then false else
-    let back := jumpTo(loopTop);
+    let disc := cell(221);
+    let arg := if disc = 0 then 0 else loopNthArg(args, disc - 1);
+    let tgt := if disc != 0 && arg != 0 && loopSmall(arg) = cell(222) then cell(220) else loopTop;
+    if pc() - tgt >= 262144 then false else
+    let back := jumpTo(tgt);
     true) else
   let ans := loopExpr(e, r);
   if ans = 32 then false else
@@ -830,12 +941,17 @@ partial def loopInvariantBytes(p: u64, d: u64) : u64 :=
 
 partial def loopStateHoist(e: u64, d: u64, r: u64, hoistPtr: bool) : bool :=
   if cell(e) = 7 && cell(cell(e + 2)) = 1 && cell(cell(e + 2) + 6) != 3 && r < 26 && !loopFull(r) then (
+    if loopFloatKind(cell(e + 3), e, false, d) = 2 && cell(229) < 32 then (
+      let g := loopBindF64Lit(e, r, cell(229));
+      if g = 32 then false else
+      loopStateHoist(cell(e + 3), d, r, hoistPtr)) else
     let v := loopExpr(cell(e + 2), r);
     if v = 32 then false else
     let bind := put(e + 13, v);
     let next := cell(e + 3);
     loopStateHoist(next, d, if v = r && loopUsesRef(next, e) then loopNext(r) else r, hoistPtr))
   else
+    let park := loopParkFcmp(e);
     let bReg := if hoistPtr && r < 26 && !loopFull(r) then loopInvariantBytes(cell(d + 2), d) else 32;
     if bReg < 8 then (
       let ld := emit(4181721088 + bReg * 32 + r);
