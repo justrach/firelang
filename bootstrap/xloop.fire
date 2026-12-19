@@ -894,6 +894,7 @@ partial def xlExpr(e:u64,i:u64):u64:=
    if yr=32 then 32 else
    let cc:=xlCmp(cell(e+2),xlNext(yi,yr));
    if cc=32 then 32 else
+   if cc>=64 then (let c:=xlMove(l,if cc=64 then yr else nr); l) else
    let c:=xlMove(l,nr);
    let mv:=xlReg(64+cc,l,yr);
    l) else
@@ -1192,7 +1193,7 @@ partial def xlBA(e:u64):bool:=
 -- Unsigned p>q proves p≠0; p=0 and p<=0 are then dead (ARM loopSZ).
 partial def xlSZ(e:u64):bool:=
  (cell(e)=15||cell(e)=18)&&loopSmall(cell(e+3))=0&&cell(cell(e+2))=5&&cell(274)=cell(cell(e+2)+7)
--- Operand type only (2=bool, 3=float). Compare field+6 is the bool result.
+-- Operand type only (2=i64 signed, 3=float). Compare field+6 is the bool result.
 partial def xlNZ(c:u64):u64:=
  if cell(c)!=19||cell(cell(c+2))!=5 then 0 else
  let t:=cell(cell(c+2)+6);
