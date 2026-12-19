@@ -773,7 +773,7 @@ partial def xlEI(e:u64,i:u64,dest:u64,scratch:u64):u64:=
         let m1:=cell(r2+2);let m2:=cell(m1+5);
         let xa:=if cell(m1)=5&&xlXm(loopRef(m1)) then loopRef(m1)-16 else 32;
         let xb:=if cell(m2)=5&&xlXm(loopRef(m2)) then loopRef(m2)-16 else 32;
-        if xa!=32&&xb!=32 then (let z:=xlFma(dest,xa,xb,0,fk=5);0) else 1) else 1;
+        if xa!=32&&xb!=32&&xa!=dest&&xb!=dest then (let z:=xlFma(dest,xa,xb,0,fk=5);0) else 1) else 1;
       if fm=0 then 0 else
       if xlSR(b,r2)||b=r2 then (let d:=xlSd(f,dest,dest); 0) else
       let mem:=xlXmmMem(r2,i,dest,f);
@@ -2024,6 +2024,23 @@ partial def xlBitEmit(kr:u64,mr:u64,cntR:u64,xorR:u64):bool:=
   let s3:=xlSh(idx,232,3);
   let c1:=xlReg(59,idx,13);
   let jae:=xBranch(131);
+  -- Win64: 64-bit popcnt chunk when k is byte-aligned and 8 bytes fit.
+  let q1:=if !xWindows() then 0 else (
+    let a:=xlMove(sh,idx); let b:=xlImm(10,sh,8);
+    let c:=xlReg(59,sh,13); xBranch(135));
+  let q2:=if q1=0 then 0 else (
+    let a:=xlMove(sh,kr); let b:=xlImm(10,sh,63);
+    let c:=xlReg(59,sh,mr); xBranch(135));
+  let q3:=if q1=0 then 0 else (
+    let a:=xlMove(sh,kr); let b:=xlImm(136,sh,7); xBranch(133));
+  let qj:=if q1=0 then 0 else (
+    let ldq:=xSib(0,false,w,12,idx,0,0);
+    let ntq:=xThree(72+w/8,247,208+w%8);
+    let st:=xlReg(51,sh,sh); let s64:=xlImm(10,sh,64);
+    xBranch(233));
+  let h1:=if q1=0 then 0 else xHere(q1);
+  let h2:=if q2=0 then 0 else xHere(q2);
+  let h3:=if q3=0 then 0 else xHere(q3);
   let ld:=xLoadZxByte(w,12,idx);
   let ms:=xlMove(sh,kr);
   let a7:=xlImm(136,sh,7);
@@ -2042,6 +2059,10 @@ partial def xlBitEmit(kr:u64,mr:u64,cntR:u64,xorR:u64):bool:=
   let su:=xlImm(11,sh,1);
   let cap:=xlReg(35,w,sh);
   let nh:=xHere(jnc);
+  let st8:=xlReg(51,sh,sh);
+  let s8:=xlImm(10,sh,8);
+  let hc:=if qj=0 then 0 else xHere(qj);
+  let psh:=if sh>=8 then (let r:=xByte(65); xByte(80+sh%8)) else xByte(80+sh);
   let zf:=xlReg(11,w,w);
   let jz:=xBranch(132);
   let pop:=if cntR>=32 then 0 else (let p:=xCnt(sh,w,184); xlReg(3,cntR,sh));
@@ -2062,9 +2083,10 @@ partial def xlBitEmit(kr:u64,mr:u64,cntR:u64,xorR:u64):bool:=
   let an2:=xlReg(35,w,sh);
   let jn:=xPatch(xBranch(133),sc);
   let jzh:=xHere(jz);
+  let pp:=if sh>=8 then (let r:=xByte(65); xByte(88+sh%8)) else xByte(88+sh);
   let nk:=xlMove(kr,idx);
   let nk3:=xlSh(kr,224,3);
-  let nk8:=xlImm(10,kr,8);
+  let nk8:=xlReg(3,kr,sh);
   let jh:=xPatch(xBranch(233),hdr);
   let oob:=xHere(jae);
   let inc:=xlImm(10,kr,1);
