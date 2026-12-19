@@ -30,14 +30,14 @@ partial def xLoadMem(dst:u64,base:u64):u64:=
   if base%8=5 then (let rm:=xByte(64+dst%8*8+5); xByte(0)) else
   xByte(dst%8*8+base%8)
 
--- Prefix+opcode for SIB/disp loads. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD.
+-- Prefix+opcode. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD, 4=CMP, >=80=SSE2.
 partial def xMemOp(kind:u64,store:bool,reg:u64,idx:u64,base:u64):u64:=
-  let a:=kind=2||kind=3;
-  let b:=if a then xByte(if kind=2 then 242 else 102) else 0;
+  let a:=kind=2||kind=3||kind>=80;
+  let b:=if a then xByte(if kind=3 then 102 else 242) else 0;
   let rb:=reg/8*4+idx/8*2+base/8;
   let c:=if kind=0||kind=4 then xByte(72+rb) else if rb!=0 then xByte(64+rb) else 0;
   if kind=4 then xByte(59) else
-  if a then xTwo(15,if store then 17 else 16) else xByte(if store then 137 else 139)
+    if a then xTwo(15,if kind>=80 then kind else if store then 17 else 16) else xByte(if store then 137 else 139)
 -- [base+idx*scale+disp]. sc≠0 → scale-8 and always disp8; else scale-1.
 partial def xSib(kind:u64,store:bool,reg:u64,base:u64,idx:u64,disp:u64,sc:u64):u64:=
   let op:=xMemOp(kind,store,reg,idx,base);
