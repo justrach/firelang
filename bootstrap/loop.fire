@@ -10,7 +10,8 @@
 -- 218 saved pair count, 219 extra-temp mode (0 none, 1 x19-28, 2 skip pins),
 -- 166 last lsr#3 index reg+1, 167 lets since arm, 168 hoisted inv,
 -- 169 varying since arm, 171 arm-emitted bitmask, 172..179 thenAt/pending B,
--- 183 parked #1, 229 next d-home, 230..237 param d-homes.
+-- 170 hold packed-mul CSE across then, 181 inner-header pc, 182 its param reg+1, 183 parked #1,
+-- 229 next d-home, 230..237 param d-homes.
 partial def loopPolicy() : u64:=31
 partial def loopOn(bit: u64) : bool:=loopPolicy()/bit%2=1
 partial def loopNext(r: u64) : u64 :=
@@ -434,6 +435,56 @@ partial def loopRawRef(e: u64, ref: u64) : bool :=
 partial def loopKillPtr(slot: u64) : u64 :=
   let a:=if cell(189)=slot+1 then put(188, 0) else 0;
   if cell(217)=slot+1 then put(216, 0) else 0
+
+-- `p += 1` on a parked `p*K` (x16/x17) and its body pointer: add #K.
+partial def loopBumpMul(slot: u64, k: u64) : u64 :=
+  if k=0||k>=4096 then 0 else
+  let a:=emit(2432696320+k*1024+slot*33);
+  let p0:=if cell(189)=slot+1 then emit(2432696320+k*1024+cell(184)*33) else 0;
+  if cell(217)=slot+1 then emit(2432696320+k*1024+(cell(184)+1)*33) else 0
+
+-- Param register+1 of `p >= k` / `p > k` / `k > p`, else 0.
+partial def loopGuardReg(cond: u64) : u64 :=
+  if cell(cond)<18||cell(cond)>20 then 0 else
+  let l:=cell(cond+2);
+  let rhs:=cell(cond+3);
+  if cell(l)=5&&loopSmall(rhs)<4096 then loopRef(l)+1 else
+  if cell(rhs)=5&&loopSmall(l)<4096 then loopRef(rhs)+1 else 0
+
+-- Park `p*K` and pin+p*K found in a load/store index so an inner
+-- back-edge can skip the LSL/SUB and add.
+partial def loopPrefetchMul(idx: u64, sl: u64, r: u64) : u64 :=
+  if cell(idx)=10 then loopPrefetchMul(cell(idx+2), sl, r) else
+  if cell(idx)!=12 then 0 else
+  let l:=cell(idx+2);
+  let rr:=cell(idx+3);
+  if cell(l)!=5&&cell(rr)!=5 then 0 else
+  let pv:=if cell(l)=5 then loopRef(l) else loopRef(rr);
+  let kv:=if cell(l)=5 then loopSmall(rr) else loopSmall(l);
+  if kv=0||kv>=4096 then 0 else
+  let ir:=loopPackedMul(kv, r, pv);
+  if ir>=32 then 0 else loopUsePtr(ir, loopSlicePtr(sl, loopRef(sl)))
+
+partial def loopPrefetchLd(e: u64, r: u64) : u64 :=
+  let a:=cell(e+2);
+  if cell(a)!=5 then 0 else
+  let off:=cell(a+5);
+  loopPrefetchMul(if loopIdxK(off, 8)!=0&&cell(off)!=1 then cell(off+2) else off, a, r)
+
+partial def loopPrefetch(e: u64, r: u64) : u64 :=
+  if e=0 then 0 else
+  let op:=cell(e);
+  if op=7 then (let a:=loopPrefetch(cell(e+2), r); loopPrefetch(cell(e+3), r)) else
+  if op=8 then (let a:=loopPrefetch(cell(e+3), r); loopPrefetch(cell(e+4), r)) else
+  if op=132||op=133 then loopPrefetchLd(e, r) else
+  if op=127 then (let a:=loopPrefetch(cell(e+2), r); loopPrefetch(cell(cell(e+2)+5), r)) else 0
+
+-- Prefetch parked products, then record the inner header after them.
+partial def loopInnerHdr(els: u64, r: u64, gr: u64) : u64 :=
+  let a:=loopPrefetch(els, r);
+  let b:=put(181, pc());
+  put(182, gr)
+
 -- CSE of ptr+ir into extras at cell(184) and 184+1 (arity<8). ir in {16,17}.
 -- 0 = not parked; caller uses [ptr, idx] or add x11.
 partial def loopUsePtr(ir: u64, ptr: u64) : u64 :=
@@ -615,6 +666,9 @@ partial def loopPrologue(d: u64) : u64 :=
   let zj:=put(166, 0);
   let zk:=put(168, 0);
   let zl:=put(169, 0);
+  let zm:=put(181, 0);
+  let zn:=put(182, 0);
+  let zo:=put(170, 0);
   let zd:=put(216, 0);
   let ze:=put(217, 0);
   let g:=if cell(d+8)>=8 then 0 else loopPinSlices(cell(d+2), cell(d+8), d);
@@ -891,9 +945,14 @@ partial def loopCommit(e: u64, i: u64) : u64 :=
     if b > 32 then wordOp(loopWordOp(cell(e)), 0, i, i, b-32) else
     emit((if loopAddImm(cell(e)) then 2432696320 else 3506438144) +
          loopSmall(loopStepRhs(e))*1024+i*33);
+  let bump:=b=32&&loopAddImm(cell(e))&&loopSmall(loopStepRhs(e))=1;
+  let k16:=if bump&&cell(226)=i+1 then cell(227) else 0;
+  let k17:=if bump&&cell(190)=i+1 then cell(191) else 0;
+  let b16:=loopBumpMul(16, k16);
+  let b17:=loopBumpMul(17, k17);
   let d:=(b < 32&&b=i)||(b>=65&&b < 96);
-  let c0:=if d then 0 else if cell(226)=i+1 then (let a:=put(226, 0); loopKillPtr(16)) else 0;
-  let c1:=if d then 0 else if cell(190)=i+1 then (let a:=put(190, 0); loopKillPtr(17)) else 0;
+  let c0:=if d||k16!=0||cell(170)!=0 then 0 else if cell(226)=i+1 then (let a:=put(226, 0); loopKillPtr(16)) else 0;
+  let c1:=if d||k17!=0||cell(170)!=0 then 0 else if cell(190)=i+1 then (let a:=put(190, 0); loopKillPtr(17)) else 0;
   loopCommit(cell(e+5), i+1)
 partial def loopHasSelf(e: u64, d: u64) : bool :=
   if e=0 then false else
@@ -1127,7 +1186,10 @@ partial def loopStateIf(e: u64, d: u64, r: u64, loopTop: u64, cond: u64) : bool 
   let m:=emit(0);
   let n:=pc();
   let o:=loopArmPush(n, cond, d);
-  if !loopStateBody(cell(e+3), d, r, loopTop)||pc()-m>=262144 then false else
+  let hold:=put(170, 1);
+  let ok:=loopStateBody(cell(e+3), d, r, loopTop);
+  let rel:=put(170, 0);
+  if !ok||pc()-m>=262144 then false else
   let p:=if o!=0 then loopArmPop() else 0;
   let q:=if a then 3019898880+loopRef(cond) else
               if b then 3036676096+loopRef(cell(cond+2)) else
@@ -1136,6 +1198,8 @@ partial def loopStateIf(e: u64, d: u64, r: u64, loopTop: u64, cond: u64) : bool 
   let s:=patch(m, q+(pc()-m)*32);
   let t:=if h=0 then 0 else patch(h, 1409286144+(n-h)*32+g);
   let u:=if o!=0 then loopArmCatch(pc(), cell(e+4), d) else 0;
+  let gr:=if cell(181)=0&&loopSmall(cell(e+3))=0 then loopGuardReg(cond) else 0;
+  let mk:=if gr=0 then 0 else loopInnerHdr(cell(e+4), r, gr);
   loopStateBody(cell(e+4), d, r, loopTop)
 -- Single compare if (then / else of `e`). Optional hoisted invariant already emitted.
 partial def loopStateCmp(e: u64, d: u64, r: u64, loopTop: u64, c: u64) : bool :=
@@ -1273,6 +1337,9 @@ partial def loopStateBody(e: u64, d: u64, r: u64, loopTop: u64) : bool :=
       let ch:=if m!=0 then armBranch(m, j, 335544320) else 0;
       let a:=put(172+k, j);
       true) else
+    let gArg:=if cell(181)=0||cell(182)=0 then 0 else loopNthArg(b, cell(182)-1);
+    if gArg!=0&&cell(gArg)=5&&loopRef(gArg)+1=cell(182)&&pc()-cell(181)<262144 then
+      (let inner:=jumpTo(cell(181)); true) else
     if pc()-loopTop>=262144 then false else
     let m:=jumpTo(loopTop);
     true) else
