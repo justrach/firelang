@@ -6,6 +6,33 @@
 -- bits. Zero is not a power of two. Shift 64 means use the normal path.
 partial def scalarShift(n: u64, k: u64) : u64 :=
   if n = 1 then k else if n = 0 || n % 2 != 0 then 64 else scalarShift(n / 2, k + 1)
+-- Lowest set bit, or 0.
+partial def lowestBit(v: u64) : u64 :=
+  if v = 0 then 0 else if v % 2 = 1 then 1 else lowestBit(v / 2) * 2
+-- v = 2^a - 2^b → a*256+b; else 64. Covers 56=64-8, 24=32-8, 12=16-4.
+partial def loopMulDiff(v: u64) : u64 :=
+  if v < 3 || v >= 9223372036854775808 then 64 else
+  let low := lowestBit(v);
+  if low = 0 then 64 else
+  let hi := v + low;
+  let a := scalarShift(hi, 0);
+  let b := scalarShift(low, 0);
+  if a = 64 || b = 64 || a <= b || hi - low != v then 64 else a * 256 + b
+partial def loopMulDiffEmit(packed: u64, rd: u64, src: u64) : u64 :=
+  let hi := packed / 256;
+  let lo := packed % 256;
+  if rd = src then 32 else
+  let sh := scalarScale(12, hi, rd, src);
+  let sb := leafShifted(11, 1 + lo * 1024, rd, rd, src);
+  0
+-- 64 = not a 2^a-2^b immediate; 32 = pressure; else dest register.
+partial def loopPackedMul(k: u64, r: u64, a: u64) : u64 :=
+  let packed := loopMulDiff(k);
+  if packed = 64 then 64 else
+  let t := if r = a then loopFree(r, a) else r;
+  if t = 32 then 32 else
+  let done := loopMulDiffEmit(packed, t, a);
+  if done = 32 then 32 else if t = r then r else (let mv := movReg(r, t); r)
 partial def scalarScale(op: u64, shift: u64, rd: u64, a: u64) : u64 :=
   -- LSL is UBFM with immr = -shift mod 64 and imms = 63 - shift.
   if op = 12 then emit(3544186880 + (64 - shift) % 64 * 65536 + (63 - shift) * 1024 + a * 32 + rd) else

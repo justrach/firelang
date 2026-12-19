@@ -33,17 +33,18 @@ partial def putW(b: ByteBuf, k: u64, v: u64) : ByteBuf :=
   byteBufSet64(b, k, v)
 
 -- Pairwise velocity updates. Offsets are written as i*56 so oi/oj lets
--- do not exhaust the 9 frame-free temporaries.
+-- do not exhaust the 9 frame-free temporaries. dt is hoisted as a literal.
 partial def pairs(m: MutBytes, i: u64, j: u64) : u64
   requires byteLen(m) >= 280
 :=
+  let dt := 4576918229304087675;
   if i >= 5 then 0 else
   if j >= 5 then pairs(m, i + 1, i + 2) else
   let dx := Float.sub(byteGet64(m, i * 56), byteGet64(m, j * 56));
   let dy := Float.sub(byteGet64(m, i * 56 + 8), byteGet64(m, j * 56 + 8));
   let dz := Float.sub(byteGet64(m, i * 56 + 16), byteGet64(m, j * 56 + 16));
   let d2 := Float.add(Float.add(Float.mul(dx, dx), Float.mul(dy, dy)), Float.mul(dz, dz));
-  let mag := Float.div(4576918229304087675, Float.mul(d2, Float.sqrt(d2)));
+  let mag := Float.div(dt, Float.mul(d2, Float.sqrt(d2)));
   let magj := Float.mul(byteGet64(m, j * 56 + 48), mag);
   let magi := Float.mul(byteGet64(m, i * 56 + 48), mag);
   let s0 := byteSet64(m, i * 56 + 24, Float.sub(byteGet64(m, i * 56 + 24), Float.mul(dx, magj)));
@@ -57,8 +58,8 @@ partial def pairs(m: MutBytes, i: u64, j: u64) : u64
 partial def drift(m: MutBytes, i: u64) : u64
   requires byteLen(m) >= 280
 :=
-  if i >= 5 then 0 else
   let dt := 4576918229304087675;
+  if i >= 5 then 0 else
   let s0 := byteSet64(m, i * 56, Float.add(byteGet64(m, i * 56), Float.mul(byteGet64(m, i * 56 + 24), dt)));
   let s1 := byteSet64(m, i * 56 + 8, Float.add(byteGet64(m, i * 56 + 8), Float.mul(byteGet64(m, i * 56 + 32), dt)));
   let s2 := byteSet64(m, i * 56 + 16, Float.add(byteGet64(m, i * 56 + 16), Float.mul(byteGet64(m, i * 56 + 40), dt)));

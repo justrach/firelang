@@ -19,6 +19,15 @@ BENCHES = (
 # Unallocated 1-source FP encoding previously emitted for FSQRT in loopFloatD.
 BAD_FSQRT = 0x1E62C000
 GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
+# ldr Xt, [Xn, Xm, lsl #3]  (option=LSL, S=1 on 64-bit)
+LDR_X_LSL3 = 0xF8607800
+LDR_X_LSL3_MASK = 0xFFE0FC00
+# fmov dN, #4.0
+FMOV_D_4 = 0x1E621000
+FMOV_D_4_MASK = 0xFFFFFFE0
+# sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
+SUB_LSL3 = 0xCB000C00
+SUB_LSL3_MASK = 0xFFE0FC00
 
 
 def fire_bin() -> Path:
@@ -75,8 +84,19 @@ def main():
     words = struct.unpack('<%dI' % (len(nbody) // 4), nbody[:len(nbody) // 4 * 4])
     if BAD_FSQRT in words:
         raise AssertionError('02_nbody contains illegal FSQRT encoding 0x1E62C000')
-    if platform.machine() == 'arm64' and not any((w & 0xFFFFFC00) == GOOD_FSQRT for w in words):
-        raise AssertionError('02_nbody missing FSQRT d0,d0 encoding 0x1E61C000')
+    if platform.machine() == 'arm64':
+        if not any((w & 0xFFFFFC00) == GOOD_FSQRT for w in words):
+            raise AssertionError('02_nbody missing FSQRT d0,d0 encoding 0x1E61C000')
+        if not any((w & SUB_LSL3_MASK) == SUB_LSL3 for w in words):
+            raise AssertionError('02_nbody missing sub xN, xN, xN, lsl #3 for *56')
+        qs = (OUT / '05_quicksort').read_bytes()
+        qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
+        if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
+            raise AssertionError('05_quicksort missing ldr xN, [xN, xN, lsl #3]')
+        mandel = (OUT / '04_mandelbrot').read_bytes()
+        mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
+        if not any((w & FMOV_D_4_MASK) == FMOV_D_4 for w in mw):
+            raise AssertionError('04_mandelbrot missing fmov dN, #4.0')
     print('hbench RESULT= parity OK')
 
 

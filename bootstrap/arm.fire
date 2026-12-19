@@ -1,5 +1,20 @@
 -- AArch64 instructions. All branch locations count 32-bit words.
 -- x28 holds the trusted compiler's arena. x29 is FP. x31 is SP or ZR.
+-- FMOV Dd, #imm8: bits[47:0]=0, exp is a replicated b with inverted bit 62.
+partial def fpImm8(v: u64) : u64 :=
+  if v % 281474976710656 != 0 then 256 else
+  let a := v / 9223372036854775808;
+  let notB := v / 4611686018427387904 % 2;
+  let b := 1 - notB;
+  let mid := v / 18014398509481984 % 256;
+  let cdefgh := v / 281474976710656 % 64;
+  if mid != (if b = 1 then 255 else 0) then 256 else a * 128 + b * 64 + cdefgh
+
+-- FMOV Dd, #imm8 is 0x1E601000 + imm8<<13 + fd. emit() returns PC, not 0.
+partial def fmovImm(fd: u64, v: u64) : u64 :=
+  let imm8 := fpImm8(v);
+  if imm8 >= 256 then 32 else (let e := emit(509612032 + imm8 * 8192 + fd); 0)
+
 partial def movReg(rd: u64, rn: u64) : u64 :=
   if rd = rn then 0 else emit(2852127712 + rn * 65536 + rd)
 partial def immRest(rd: u64, v: u64, shift: u64) : u64 :=
