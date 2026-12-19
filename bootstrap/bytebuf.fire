@@ -653,9 +653,10 @@ partial def loopFmaMixed(ma: u64,c: u64,fd: u64,r: u64,opc: u64):u64 :=
  if hm>=32&&t1=32 then 32 else
  let m:=if hm < 32 then hm else fd+1;
  let r2:=if hm < 32 then r1 else loopFree(r1,t1);
- let t2:=if ha < 32 then t1 else loopFloatD(c,fd+2,r2);
+ let o:=if hn<32&&hm<32 then fd else fd+2;
+ let t2:=if ha < 32 then t1 else loopFloatD(c,o,r2);
  if ha>=32&&t2=32 then 32 else
- let a:=if ha < 32 then ha else fd+2;
+ let a:=if ha < 32 then ha else o;
  let f:=emit(opc+m*65536+a*1024+n*32+fd);
  if ha>=32 then t2 else if hm>=32 then t1 else t0
 -- LDR Dd from a u64 slice. Literal #imm, `x+k` via x11 (ir stays live), else
