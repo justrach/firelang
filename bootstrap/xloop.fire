@@ -1175,11 +1175,24 @@ partial def xlIsBtsSet(rhs: u64,idxLet: u64) : bool :=
   let buf:=cell(rhs+2);
   let idx:=cell(buf+5);
   cell(idx)=5&&cell(idx+7)=idxLet&&xlBtsIdx(cell(idx+5),buf,idx)!=0
+-- `n := x+y; if n < x` (unsigned wrap). CF from the ADD is still live.
+partial def xlAddArg(e: u64,k: u64) : u64 :=
+  let u:=xlUnfold(e);
+  if cell(u)=10 then (if k=0 then cell(u+2) else cell(u+3)) else
+  if cell(u)!=142 then 0 else
+  let a:=cell(u+2); if k=0 then a else cell(a+5)
+partial def xlOvAdd(cond: u64,letN: u64) : bool :=
+  if cell(cond)!=17 then false else
+  let lhs:=cell(cond+2); let rhs:=cell(cond+3);
+  if cell(lhs)!=5||cell(lhs+7)!=letN then false else
+  let a:=xlAddArg(cell(letN+2),0); let b:=xlAddArg(cell(letN+2),1);
+  a!=0&&b!=0&&(xlSameR(rhs,a)||xlSameR(rhs,b))
 partial def xlBody(e: u64,d: u64,i: u64) : bool :=
   let b:=xlDropDead(e);
   if cell(e)=7 then (
     let a:=cell(e+2);
-    if xlShr3(a)!=0&&cell(cell(e+3))=7&&xlIsBtsSet(cell(cell(e+3)+2),e) then
+    let nxt:=if cell(cell(e+3))=7 then cell(cell(e+3)+2) else 0;
+    if xlShr3(a)!=0&&nxt!=0&&(xlIsBtsSet(nxt,e)||(cell(nxt)=8&&xlBtIdx(cell(nxt+4))!=0)) then
       xlBody(cell(e+3),d,i) else
     if cell(a)=8&&!loopUsesRef(cell(e+3),e)&&!loopHasSelf(a,d) then (
       if !xlStmt(a,i) then false else xlBody(cell(e+3),d,i)) else
@@ -1188,7 +1201,12 @@ partial def xlBody(e: u64,d: u64,i: u64) : bool :=
     let c:=put(e+13,v);
     let f:=cell(e+3);
     let g:=xlBind(e,v,f);
-    xlBody(f,d,if v=xlTemp(i)&&loopUsesRef(f,e) then xlNext(i,v) else i)) else
+    let ni:=if v=xlTemp(i)&&loopUsesRef(f,e) then xlNext(i,v) else i;
+    if cell(f)=8&&xlOvAdd(cell(f+2),e)&&!loopHasSelf(cell(f+3),d) &&
+       loopHasSelf(cell(f+4),d) then (
+      let hop:=xlPushN(248,xBranch(130));
+      xlBody(cell(f+4),d,ni)) else
+    xlBody(f,d,ni)) else
   if cell(e)=8 then xlBodyIf(e,d,i) else
   if cell(e)!=6||cell(e+7)!=d then false else
   let h:=cell(e+2);

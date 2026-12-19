@@ -51,50 +51,43 @@ partial def qs(a: MutBytes, st: MutBytes, sp: u64, lo: u64, hi: u64, i: u64, j: 
     if Bit.sub(hi, lo) <= 16 then qs(a, st, sp, lo, hi, Bit.add(lo, 1), 0, 6) else
     let mid := Bit.add(lo, Bit.shr(Bit.sub(hi, lo), 1));
     if lo > (byteLen(a) - 8) / 8 || mid > (byteLen(a) - 8) / 8 || hi > (byteLen(a) - 8) / 8 then 0 else
-    let oLo := lo * 8;
-    let oMid := mid * 8;
-    let oHi := hi * 8;
-    let vLo := byteGet64(a, oLo);
-    let vMid := byteGet64(a, oMid);
-    let vHi := byteGet64(a, oHi);
+    let vLo := byteGet64(a, lo * 8);
+    let vMid := byteGet64(a, mid * 8);
+    let vHi := byteGet64(a, hi * 8);
     let s0 := if vMid < vLo then
-      let w0 := byteSet64(a, oLo, vMid);
-      byteSet64(a, oMid, vLo) else 0;
-    let vLo2 := byteGet64(a, oLo);
-    let vMid2 := byteGet64(a, oMid);
-    let vHi2 := byteGet64(a, oHi);
+      let w0 := byteSet64(a, lo * 8, vMid);
+      byteSet64(a, mid * 8, vLo) else 0;
+    let vLo2 := byteGet64(a, lo * 8);
+    let vMid2 := byteGet64(a, mid * 8);
+    let vHi2 := byteGet64(a, hi * 8);
     let s1 := if vHi2 < vLo2 then
-      let w1 := byteSet64(a, oLo, vHi2);
-      byteSet64(a, oHi, vLo2) else 0;
-    let vMid3 := byteGet64(a, oMid);
-    let vHi3 := byteGet64(a, oHi);
+      let w1 := byteSet64(a, lo * 8, vHi2);
+      byteSet64(a, hi * 8, vLo2) else 0;
+    let vMid3 := byteGet64(a, mid * 8);
+    let vHi3 := byteGet64(a, hi * 8);
     let s2 := if vHi3 < vMid3 then
-      let w2 := byteSet64(a, oMid, vHi3);
-      byteSet64(a, oHi, vMid3) else 0;
+      let w2 := byteSet64(a, mid * 8, vHi3);
+      byteSet64(a, hi * 8, vMid3) else 0;
     if 2048 > byteLen(st) - 8 then 0 else
-    let pv := byteSet64(st, 2048, byteGet64(a, oMid));
+    let pv := byteSet64(st, 2048, byteGet64(a, mid * 8));
     qs(a, st, sp, lo, hi, lo, hi, 2)
   else if mode = 2 then
     if i > (byteLen(a) - 8) / 8 || 2048 > byteLen(st) - 8 then 0 else
-    let off := i * 8;
-    if byteGet64(a, off) < byteGet64(st, 2048) then qs(a, st, sp, lo, hi, Bit.add(i, 1), j, 2)
+    if byteGet64(a, i * 8) < byteGet64(st, 2048) then qs(a, st, sp, lo, hi, Bit.add(i, 1), j, 2)
     else qs(a, st, sp, lo, hi, i, j, 3)
   else if mode = 3 then
     if j > (byteLen(a) - 8) / 8 then 0 else
-    let off := j * 8;
-    if off > byteLen(a) - 8 || 2048 > byteLen(st) - 8 then 0 else
-    if byteGet64(a, off) > byteGet64(st, 2048) then
+    if j * 8 > byteLen(a) - 8 || 2048 > byteLen(st) - 8 then 0 else
+    if byteGet64(a, j * 8) > byteGet64(st, 2048) then
       if j = 0 then qs(a, st, sp, lo, hi, i, j, 4) else qs(a, st, sp, lo, hi, i, Bit.sub(j, 1), 3)
     else qs(a, st, sp, lo, hi, i, j, 4)
   else if mode = 4 then
     if i >= j then qs(a, st, sp, lo, hi, i, j, 5) else
     if i > (byteLen(a) - 8) / 8 || j > (byteLen(a) - 8) / 8 then 0 else
-    let oi := i * 8;
-    let oj := j * 8;
-    let vi := byteGet64(a, oi);
-    let vj := byteGet64(a, oj);
-    let w0 := byteSet64(a, oi, vj);
-    let w1 := byteSet64(a, oj, vi);
+    let vi := byteGet64(a, i * 8);
+    let vj := byteGet64(a, j * 8);
+    let w0 := byteSet64(a, i * 8, vj);
+    let w1 := byteSet64(a, j * 8, vi);
     let j2 := if j = 0 then 0 else Bit.sub(j, 1);
     qs(a, st, sp, lo, hi, Bit.add(i, 1), j2, 2)
   else if mode = 5 then
@@ -119,27 +112,22 @@ partial def qs(a: MutBytes, st: MutBytes, sp: u64, lo: u64, hi: u64, i: u64, j: 
   else if mode = 6 then
     if i > hi then qs(a, st, sp, lo, hi, i, j, 0) else
     if i > (byteLen(a) - 8) / 8 || 2048 > byteLen(st) - 8 then 0 else
-    let off := i * 8;
-    let k := byteSet64(st, 2048, byteGet64(a, off));
+    let k := byteSet64(st, 2048, byteGet64(a, i * 8));
     qs(a, st, sp, lo, hi, i, i, 7)
   else
     if 2048 > byteLen(st) - 8 then 0 else
     let key := byteGet64(st, 2048);
     if j > lo then
       if j = 0 || j - 1 > (byteLen(a) - 8) / 8 || j > (byteLen(a) - 8) / 8 then 0 else
-      let prev := (j - 1) * 8;
-      if byteGet64(a, prev) > key then
-        let cur := j * 8;
-        let w := byteSet64(a, cur, byteGet64(a, prev));
+      if byteGet64(a, (j - 1) * 8) > key then
+        let w := byteSet64(a, j * 8, byteGet64(a, (j - 1) * 8));
         qs(a, st, sp, lo, hi, i, Bit.sub(j, 1), 7)
       else
-        let cur := j * 8;
-        let w := byteSet64(a, cur, key);
+        let w := byteSet64(a, j * 8, key);
         qs(a, st, sp, lo, hi, Bit.add(i, 1), 0, 6)
     else
       if j > (byteLen(a) - 8) / 8 then 0 else
-      let cur := j * 8;
-      let w := byteSet64(a, cur, key);
+      let w := byteSet64(a, j * 8, key);
       qs(a, st, sp, lo, hi, Bit.add(i, 1), 0, 6)
 
 partial def main() : u64 uses [Io] :=

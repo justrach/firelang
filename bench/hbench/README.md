@@ -124,4 +124,18 @@ Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed c
 
 Round 6 compiler (general x64, not kernel matchers): non-leaf `if` expressions in register loops (5-arg sieve `tally` now frame-free); skip the dead `shr-by-3` let when BTS already uses the bit index; fall-through self-tail hops rewind a `jmp +0`; saturating `if x=0 then 0 else x-1` as TEST+CMOVZ; `i > (len-8)/8` compares against `len>>3`; `shr(x,3) >= byteLen` as `x >= len<<3`. `05_quicksort` is still a framed 8-arg Win64 state machine (4 GP args + stack home); that remains the main gap vs C.
 
+## Windows results (Round 7)
+
+Host: Windows AMD64, Intel Xeon (Cloud Agent VM). Protocol: 1 warmup + 2 timed cold processes. C is `zig cc -O3 -ffp-contract=off`. Exact `RESULT=` parity held on all five. Branched off rebased Round 6 (`c7a80db` on `43a60c7`).
+
+| Bench | C ms | Fire R6 ms | Fire R7 ms | vs C (R7) | vs R6 Fire |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `01_sieve` | 152.7 | 389.4 | 354.7 | 2.32× | 0.911× |
+| `02_nbody` | 1051.9 | 1390.6 | 1377.3 | 1.31× | 0.990× |
+| `03_matmul` | 48.2 | 59.8 | 59.1 | 1.22× | 0.988× |
+| `04_mandelbrot` | 1305.9 | 1394.4 | 1385.1 | 1.06× | 0.993× |
+| `05_quicksort` | 168.3 | 653.9 | 644.2 | 3.83× | 0.985× |
+
+Round 7 compiler (general x64, not kernel matchers): wrapping `let n := x+y; if n < x` uses the ADD’s CF (`jc`) instead of a second CMP; skip a `shr-by-3` let when the next let is a BTS set **or** a BT bit-test `if`. `05_quicksort` now writes `p * 8` at the `get64`/`set64` site (same scale-8 SIB the register loop already has) instead of materializing offset lets. `qs` itself is still a framed 8-arg Win64 state machine (4 GP args + `r10`/`r11` homes for args 6–7 leave only `rbx`/`rbp`/`rax` as temps).
+
 Windows-only pieces: thin `Io.write` + ByteBuf shim (`runtime/os_win.c`) and Win64 ABI (4 GP argument registers, extra callee-saved `rsi`/`rdi`).
