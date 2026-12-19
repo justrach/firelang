@@ -1,130 +1,130 @@
 -- Bounded search over pure expression trees. The cost model proposes a
 -- direction; only the proof engine can admit a move. No codegen in this pass.
 -- 156: expansion fuel, 157: attempts, 158: steps accepted (per definition).
-partial def explainLine(text: u64) : u64 :=
-  if cell(4) != 5 then 0 else
-  let a := say(text);
-  let nl := setByte(rtRoot() + 8 * 40, 0, 10);
-  sys_write(2, rtRoot() + 8 * 40, 1)
+partial def explainLine(text: u64):u64 :=
+ if cell(4) != 5 then 0 else
+ let a:=say(text);
+ let nl:=setByte(rtRoot() + 8 * 40,0,10);
+ sys_write(2,rtRoot() + 8 * 40,1)
 
-partial def climbNode(op: u64, origin: u64, a: u64, b: u64, c: u64, ty: u64) : u64 :=
-  let e := pNode(op, cell(origin + 1), a, b, c);
-  let d := put(e + 6, ty);
-  e
+partial def climbNode(op: u64,origin: u64,a: u64,b: u64,c: u64,ty: u64):u64 :=
+ let e:=pNode(op,cell(origin + 1),a,b,c);
+ let d:=put(e + 6,ty);
+ e
 
 -- Reject even unused effectful bindings before inlining. Only expand
 -- nonrecursive, first-order trees, and never reuse a source operator node.
-partial def climbPure(e: u64) : bool :=
-  let op := cell(e);
-  if cell(e + 6) != 1 && cell(e + 6) != 2 then false else
-  if op = 1 || op = 2 || op = 3 || op = 5 then true else
-  (op = 7 || op = 8 || (op >= 10 && op <= 12) || (op >= 15 && op <= 22)) &&
-    climbPure(cell(e + 2)) && climbPure(cell(e + 3)) && (op != 8 || climbPure(cell(e + 4)))
+partial def climbPure(e: u64):bool :=
+ let op:=cell(e);
+ if cell(e + 6) != 1 && cell(e + 6) != 2 then false else
+ if op = 1 || op = 2 || op = 3 || op = 5 then true else
+ (op = 7 || op = 8 || (op >= 10 && op <= 12) || (op >= 15 && op <= 22)) &&
+  climbPure(cell(e + 2)) && climbPure(cell(e + 3)) && (op != 8 || climbPure(cell(e + 4)))
 
-partial def climbCost(e: u64) : u64 :=
-  let op := cell(e);
-  if op <= 5 then 1 else
-  let a := climbCost(cell(e + 2)) + climbCost(cell(e + 3));
-  if op = 8 then a + 3 + climbCost(cell(e + 4)) else a + 1
+partial def climbCost(e: u64):u64 :=
+ let op:=cell(e);
+ if op <= 5 then 1 else
+ let a:=climbCost(cell(e + 2)) + climbCost(cell(e + 3));
+ if op = 8 then a + 3 + climbCost(cell(e + 4)) else a + 1
 
-partial def climbExpand(e: u64) : u64 :=
-  if cell(156) = 0 then 0 else
-  let d := put(156, cell(156) - 1);
-  let op := cell(e);
-  let f := cell(e + 7);
-  if op = 5 && cell(f) = 7 then climbExpand(cell(f + 2)) else
-  if op <= 5 then e else
-  if op = 7 then climbExpand(cell(e + 3)) else
-  let a := climbExpand(cell(e + 2));
-  let b := climbExpand(cell(e + 3));
-  let c := if op = 8 then climbExpand(cell(e + 4)) else 0;
-  if a = 0 || b = 0 || (op = 8 && c = 0) then 0 else
-  climbNode(op, e, a, b, c, cell(e + 6))
+partial def climbExpand(e: u64):u64 :=
+ if cell(156) = 0 then 0 else
+ let d:=put(156,cell(156) - 1);
+ let op:=cell(e);
+ let f:=cell(e + 7);
+ if op = 5 && cell(f) = 7 then climbExpand(cell(f + 2)) else
+ if op <= 5 then e else
+ if op = 7 then climbExpand(cell(e + 3)) else
+ let a:=climbExpand(cell(e + 2));
+ let b:=climbExpand(cell(e + 3));
+ let c:=if op = 8 then climbExpand(cell(e + 4)) else 0;
+ if a = 0 || b = 0 || (op = 8 && c = 0) then 0 else
+ climbNode(op,e,a,b,c,cell(e + 6))
 
-partial def climbEqual(old: u64, trial: u64) : bool :=
-  let a := smStart();
-  let eq := smCompare("(= ", old, trial);
-  smProve(a, old, 0) = 1
+partial def climbEqual(old: u64,trial: u64):bool :=
+ let a:=smStart();
+ let eq:=smCompare("(= ",old,trial);
+ smProve(a,old,0) = 1
 
-partial def climbTry(old: u64, trial: u64, label: u64) : u64 :=
-  if cell(157) >= 16 || climbCost(trial) >= climbCost(old) then old else
-  let b := put(157, cell(157) + 1);
-  let c := climbEqual(old, trial);
-  let d := if cell(4) != 5 then 0 else (
-    let e := say(if c then "  proved: " else "  not proved: ");
-    explainLine(label));
-  if !c then old else
-  let a := put(158, cell(158) + 1);
-  trial
+partial def climbTry(old: u64,trial: u64,label: u64):u64 :=
+ if cell(157) >= 16 || climbCost(trial) >= climbCost(old) then old else
+ let b:=put(157,cell(157) + 1);
+ let c:=climbEqual(old,trial);
+ let d:=if cell(4) != 5 then 0 else (
+  let e:=say(if c then "  proved: " else "  not proved: ");
+  explainLine(label));
+ if !c then old else
+ let a:=put(158,cell(158) + 1);
+ trial
 
 -- Search for a predicated increment in place of a branch between two
 -- additions. Only speculate variable comparisons and a bounded +0/+1.
 -- The winning comparison, if any, depends on the proved input domain.
-partial def climbPredicate(e: u64, inc: u64, other: u64, op: u64) : u64 :=
-  let a := cell(inc + 2);
-  let b := cell(inc + 3);
-  let c := climbNode(op, e, other, a, 0, 2);
-  let d := climbNode(21, e, cell(b + 2), c, 0, 2);
-  let g := climbNode(8, b, d, cell(b + 3), cell(b + 4), 1);
-  let f := climbNode(10, inc, a, g, 0, 1);
-  climbTry(e, f, if op = 19 then "fuse increment with >" else "fuse increment with >=")
+partial def climbPredicate(e: u64,inc: u64,other: u64,op: u64):u64 :=
+ let a:=cell(inc + 2);
+ let b:=cell(inc + 3);
+ let c:=climbNode(op,e,other,a,0,2);
+ let d:=climbNode(21,e,cell(b + 2),c,0,2);
+ let g:=climbNode(8,b,d,cell(b + 3),cell(b + 4),1);
+ let f:=climbNode(10,inc,a,g,0,1);
+ climbTry(e,f,if op = 19 then "fuse increment with >" else "fuse increment with >=")
 
-partial def climbFuse(e: u64, a: u64, b: u64) : u64 :=
-  if cell(a) != 10 || cell(b) != 10 || cell(cell(a + 2)) != 5 || cell(cell(b + 2)) != 5 then e else
-  if cell(cell(a + 3)) != 8 || !gridTerm(a, 0) || loopSmall(cell(b + 3)) != 1 then e else
-  let c := cell(b + 2);
-  let d := climbPredicate(e, a, c, 19);
-  if d != e then d else climbPredicate(e, a, c, 20)
+partial def climbFuse(e: u64,a: u64,b: u64):u64 :=
+ if cell(a) != 10 || cell(b) != 10 || cell(cell(a + 2)) != 5 || cell(cell(b + 2)) != 5 then e else
+ if cell(cell(a + 3)) != 8 || !gridTerm(a,0) || loopSmall(cell(b + 3)) != 1 then e else
+ let c:=cell(b + 2);
+ let d:=climbPredicate(e,a,c,19);
+ if d != e then d else climbPredicate(e,a,c,20)
 
 -- Replacing arithmetic by an operand is safe (both already execute).
 -- For ifs only hoist atoms: equality alone cannot justify speculation.
-partial def climbStep(e: u64, bounded: bool) : u64 :=
-  let op := cell(e);
-  if op <= 5 || cell(157) >= 16 then e else
-  let a := put(e + 2, climbStep(cell(e + 2), bounded));
-  let b := put(e + 3, climbStep(cell(e + 3), bounded));
-  if op = 8 then (
-    let c := put(e + 4, climbStep(cell(e + 4), bounded));
-    let d := if bounded then climbFuse(e, b, c) else e;
-    if d != e then d else
-    if bounded && loopSmall(b) = 1 && loopSmall(c) = 0 then e else
-    let f := if cell(b) <= 5 then climbTry(e, b, "replace branch by first value") else e;
-    if f != e || cell(c) > 5 then f else climbTry(e, c, "replace branch by second value")) else
-  if op < 10 || op > 12 || (bounded && loopSmall(b) = 1) then e else
-  if bounded && cell(b) = 8 then e else
-  let f := climbTry(e, a, "keep left operand");
-  if f != e then f else climbTry(e, b, "keep right operand")
+partial def climbStep(e: u64,bounded: bool):u64 :=
+ let op:=cell(e);
+ if op <= 5 || cell(157) >= 16 then e else
+ let a:=put(e + 2,climbStep(cell(e + 2),bounded));
+ let b:=put(e + 3,climbStep(cell(e + 3),bounded));
+ if op = 8 then (
+  let c:=put(e + 4,climbStep(cell(e + 4),bounded));
+  let d:=if bounded then climbFuse(e,b,c) else e;
+  if d != e then d else
+  if bounded && loopSmall(b) = 1 && loopSmall(c) = 0 then e else
+  let f:=if cell(b) <= 5 then climbTry(e,b,"replace branch by first value") else e;
+  if f != e || cell(c) > 5 then f else climbTry(e,c,"replace branch by second value")) else
+ if op < 10 || op > 12 || (bounded && loopSmall(b) = 1) then e else
+ if bounded && cell(b) = 8 then e else
+ let f:=climbTry(e,a,"keep left operand");
+ if f != e then f else climbTry(e,b,"keep right operand")
 
-partial def climbReport(before: u64, after: u64) : u64 :=
-  if cell(4) != 5 then 0 else
-  let a := say("  search: ");
-  let b := sayNumber(cell(158));
-  let c := say("/");
-  let d := sayNumber(cell(157));
-  let e := say(" moves proved; tree cost ");
-  let h := sayNumber(before);
-  let f := say(" -> ");
-  let g := sayNumber(after);
-  explainLine("")
+partial def climbReport(before: u64,after: u64):u64 :=
+ if cell(4) != 5 then 0 else
+ let a:=say("  search: ");
+ let b:=sayNumber(cell(158));
+ let c:=say("/");
+ let d:=sayNumber(cell(157));
+ let e:=say(" moves proved; tree cost ");
+ let h:=sayNumber(before);
+ let f:=say(" -> ");
+ let g:=sayNumber(after);
+ explainLine("")
 
-partial def climbSearch(body: u64, bounded: bool) : u64 :=
-  if !climbPure(body) then (let a := explainLine("  kept source: outside the pure arithmetic search"); body) else
-  let b := put(156, 192);
-  let c := put(157, 0);
-  let d := put(158, 0);
-  let e := climbExpand(body);
-  if e = 0 then (let a := explainLine("  expansion limit; kept source"); body) else
-  let k := climbCost(body);
-  let f := climbStep(e, bounded);
-  let g := climbCost(f);
-  let h := climbReport(k, g);
-  if g >= k || !climbEqual(body, f) then (
-    let i := explainLine("  kept source: no proven whole-tree improvement"); body) else
-  let j := smCheck(f);
-  let ok := explainLine("  proved: whole expression equivalent and arithmetic safe");
-  f
+partial def climbSearch(body: u64,bounded: bool):u64 :=
+ if !climbPure(body) then (let a:=explainLine("  kept source: outside the pure arithmetic search"); body) else
+ let b:=put(156,192);
+ let c:=put(157,0);
+ let d:=put(158,0);
+ let e:=climbExpand(body);
+ if e = 0 then (let a:=explainLine("  expansion limit; kept source"); body) else
+ let k:=climbCost(body);
+ let f:=climbStep(e,bounded);
+ let g:=climbCost(f);
+ let h:=climbReport(k,g);
+ if g >= k || !climbEqual(body,f) then (
+  let i:=explainLine("  kept source: no proven whole-tree improvement"); body) else
+ let j:=smCheck(f);
+ let ok:=explainLine("  proved: whole expression equivalent and arithmetic safe");
+ f
 
-partial def climbScalar(d: u64, body: u64) : u64 :=
-  if cell(4) = 6 || cell(4) = 2 then 0 else
-  let a := if cell(4) = 5 then explainLine(tokenString(cell(d + 1))) else 0;
-  put(d + 6, climbSearch(body, false))
+partial def climbScalar(d: u64,body: u64):u64 :=
+ if cell(4) = 6 || cell(4) = 2 then 0 else
+ let a:=if cell(4) = 5 then explainLine(tokenString(cell(d + 1))) else 0;
+ put(d + 6,climbSearch(body,false))

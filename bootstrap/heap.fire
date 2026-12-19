@@ -1,69 +1,69 @@
 -- Checked native heap. 4: affine Buffer, 5: shared View. Resolve builtins
 -- before the local-array overloads, without consuming variables in tyHint.
-partial def heapType(ref: u64) : u64 :=
-  if ref = 0 then 0 else if cell(ref) = 7 then cell(cell(ref + 2) + 6) else cell(ref + 1)
+partial def heapType(ref: u64):u64 :=
+ if ref = 0 then 0 else if cell(ref) = 7 then cell(cell(ref + 2) + 6) else cell(ref + 1)
 
-partial def heapOp(e: u64, env: u64) : u64 :=
-  if systemMode() then 0 else
-  if cell(e + 8) >= 34 && cell(e + 8) <= 38 then cell(e + 8) else
+partial def heapOp(e: u64,env: u64):u64 :=
+ if systemMode() then 0 else
+ if cell(e + 8) >= 34 && cell(e + 8) <= 38 then cell(e + 8) else
   -- Tagged Buffer results use the same ownership modes as new, len and set.
-  if cell(e + 8) = 60 then 34 else if cell(e + 8) = 61 then 35 else if cell(e + 8) = 62 then 37 else
-  let b := cell(e + 1);
-  let a := cell(e + 2);
-  if isTok(b, "len") || isTok(b, "get") then (
-    if cell(a) != 5 then 0 else
-    let ty := if isTok(cell(a + 1), "result") then cell(102) else heapType(tyLocal(cell(a + 1), env));
-    if ty = 8 && isTok(b, "get") then fail(pos(b), "read Atomics with atomicLoad") else
-    if (ty < 4 || ty > 5) && ty != 8 then 0 else
-    if isTok(b, "len") then 35 else 36) else
-  let op := if isTok(b, "buffer") then 34 else if isTok(b, "set") then 37 else
-            if isTok(b, "drop") then 38 else if isTok(b, "borrow") then 39 else
-            if isTok(b, "parMap") then 40 else if isTok(b, "parMapInPlace") then 41 else
-            if isTok(b, "all") then 42 else atomOp(b);
-  if op = 0 || tyFind(b, cell(tyBucket(b))) != 0 then 0 else op
+ if cell(e + 8) = 60 then 34 else if cell(e + 8) = 61 then 35 else if cell(e + 8) = 62 then 37 else
+ let b:=cell(e + 1);
+ let a:=cell(e + 2);
+ if isTok(b,"len") || isTok(b,"get") then (
+  if cell(a) != 5 then 0 else
+  let ty:=if isTok(cell(a + 1),"result") then cell(102) else heapType(tyLocal(cell(a + 1),env));
+  if ty = 8 && isTok(b,"get") then fail(pos(b),"read Atomics with atomicLoad") else
+  if (ty < 4 || ty > 5) && ty != 8 then 0 else
+  if isTok(b,"len") then 35 else 36) else
+ let op:=if isTok(b,"buffer") then 34 else if isTok(b,"set") then 37 else
+      if isTok(b,"drop") then 38 else if isTok(b,"borrow") then 39 else
+      if isTok(b,"parMap") then 40 else if isTok(b,"parMapInPlace") then 41 else
+      if isTok(b,"all") then 42 else atomOp(b);
+ if op = 0 || tyFind(b,cell(tyBucket(b))) != 0 then 0 else op
 
-partial def heapResult(op: u64) : u64 :=
-  if op = 34 || op = 37 || op = 40 || op = 41 || op = 63 then 4 else
-  if op = 39 then 5 else if op = 42 then 2 else 1
+partial def heapResult(op: u64):u64 :=
+ if op = 34 || op = 37 || op = 40 || op = 41 || op = 63 then 4 else
+ if op = 39 then 5 else if op = 42 then 2 else 1
 
 -- Only len accepts Atomics. A View must not alias memory that workers write.
-partial def heapRead(a: u64, env: u64, t: u64, counters: bool) : u64 :=
-  if cell(a) != 5 then fail(pos(t), "expected a named Buffer or View") else
-  let ty := tyExpr(a, env, 0);
-  if ty = 4 || ty = 5 || (counters && ty = 8) then ty else fail(pos(t), "expected a Buffer or View")
+partial def heapRead(a: u64,env: u64,t: u64,counters: bool):u64 :=
+ if cell(a) != 5 then fail(pos(t),"expected a named Buffer or View") else
+ let ty:=tyExpr(a,env,0);
+ if ty = 4 || ty = 5 || (counters && ty = 8) then ty else fail(pos(t),"expected a Buffer or View")
 
 -- The callback is a declaration, not a runtime argument or a closure.
-partial def heapCallback(e: u64, last: u64, op: u64) : u64 :=
-  let t := cell(e + 1);
-  let a := cell(last + 5);
-  if a = 0 || cell(a) != 5 || cell(a + 5) != 0 then
-    fail(pos(t), if op = 42 then "expected all(buffer, predicate)" else if op = 41 then
-         "expected parMapInPlace(owner, function)" else if op = 63 then "expected parFor(owner, count, worker)" else
-         "expected parMap(destination, source, function)") else
-  let b := cell(a + 1);
-  let fn := tyFind(b, cell(tyBucket(b)));
-  let c := if op = 63 then atomWorker(b, fn) else 0;
-  if op != 63 && (fn = 0 || cell(fn) != 1 || cell(fn + 15) != 0 || cell(fn + 8) != 1 ||
-     cell(cell(fn + 2) + 1) != 1 || cell(fn + 3) != (if op = 42 then 2 else 1) || cell(fn + 13) > 1) then
-    fail(pos(b), if op = 42 then "all requires a pure, total u64 to bool predicate" else
-         "parMap requires a pure, total u64 to u64 function") else
-  if op = 42 && cell(fn + 4) != 0 then fail(pos(b), "all predicate must accept every u64 without preconditions") else
-  let d := put(e + 7, fn);
-  put(last + 5, 0)
+partial def heapCallback(e: u64,last: u64,op: u64):u64 :=
+ let t:=cell(e + 1);
+ let a:=cell(last + 5);
+ if a = 0 || cell(a) != 5 || cell(a + 5) != 0 then
+  fail(pos(t),if op = 42 then "expected all(buffer, predicate)" else if op = 41 then
+    "expected parMapInPlace(owner, function)" else if op = 63 then "expected parFor(owner, count, worker)" else
+    "expected parMap(destination, source, function)") else
+ let b:=cell(a + 1);
+ let fn:=tyFind(b,cell(tyBucket(b)));
+ let c:=if op = 63 then atomWorker(b,fn) else 0;
+ if op != 63 && (fn = 0 || cell(fn) != 1 || cell(fn + 15) != 0 || cell(fn + 8) != 1 ||
+  cell(cell(fn + 2) + 1) != 1 || cell(fn + 3) != (if op = 42 then 2 else 1) || cell(fn + 13) > 1) then
+  fail(pos(b),if op = 42 then "all requires a pure, total u64 to bool predicate" else
+    "parMap requires a pure, total u64 to u64 function") else
+ if op = 42 && cell(fn + 4) != 0 then fail(pos(b),"all predicate must accept every u64 without preconditions") else
+ let d:=put(e + 7,fn);
+ put(last + 5,0)
 
-partial def heapCall(e: u64, env: u64, op: u64) : u64 :=
-  let t := cell(e + 1);
-  let a := cell(e + 2);
-  if a = 0 then fail(pos(t), "missing buffer argument") else
-  if op > 63 then atomCall(e, env, op) else
-  let b := put(106, 1);
-  if op = 63 then atomFor(e, env) else
-  if op = 42 && cell(107) = 0 then fail(pos(t), "all is only available in requires, ensures and theorems") else
-  let c := if op = 35 || op = 36 || op = 39 || op = 42 then heapRead(a, env, t, op = 35) else
-              tyExpr(a, env, if op = 34 then 1 else 4);
-  let d := cell(a + 5);
-  let g := if op = 40 then heapRead(d, env, t, false) else 0;
-  let f := if op >= 40 then heapCallback(e, if op = 40 then d else a, op) else
-              tyArgs(t, d, 0, env, if op = 36 then 1 else if op = 37 && cell(e + 8) != 62 then 2 else 0, 0);
-  let h := put(e, op);
-  heapResult(op)
+partial def heapCall(e: u64,env: u64,op: u64):u64 :=
+ let t:=cell(e + 1);
+ let a:=cell(e + 2);
+ if a = 0 then fail(pos(t),"missing buffer argument") else
+ if op > 63 then atomCall(e,env,op) else
+ let b:=put(106,1);
+ if op = 63 then atomFor(e,env) else
+ if op = 42 && cell(107) = 0 then fail(pos(t),"all is only available in requires, ensures and theorems") else
+ let c:=if op = 35 || op = 36 || op = 39 || op = 42 then heapRead(a,env,t,op = 35) else
+       tyExpr(a,env,if op = 34 then 1 else 4);
+ let d:=cell(a + 5);
+ let g:=if op = 40 then heapRead(d,env,t,false) else 0;
+ let f:=if op >= 40 then heapCallback(e,if op = 40 then d else a,op) else
+       tyArgs(t,d,0,env,if op = 36 then 1 else if op = 37 && cell(e + 8) != 62 then 2 else 0,0);
+ let h:=put(e,op);
+ heapResult(op)

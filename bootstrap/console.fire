@@ -2,65 +2,65 @@
 -- imported printf stub otherwise costs a full 16 KiB Mach-O GOT page.
 -- Keep stdio for the entire program if any evaluation needs it: mixing
 -- buffered and unbuffered stdout could reorder effects or map output.
-partial def wordConsole(d: u64) : bool :=
-  if cell(112) != 0 || cell(113) != 0 || cell(114) != 0 || cell(115) != 0 || cell(118) != 0 then false else
-  if d = 0 then true else
-  if cell(d) = 4 && (cell(d + 13) != 0 || cell(d + 3) != 1) then false else
-  if cell(d) != 4 && cell(d + 15) != 0 then false else
-  wordConsole(cell(d + 7))
+partial def wordConsole(d: u64):bool :=
+ if cell(112) != 0 || cell(113) != 0 || cell(114) != 0 || cell(115) != 0 || cell(118) != 0 then false else
+ if d = 0 then true else
+ if cell(d) = 4 && (cell(d + 13) != 0 || cell(d + 3) != 1) then false else
+ if cell(d) != 4 && cell(d + 15) != 0 then false else
+ wordConsole(cell(d + 7))
 
 -- write(1, x1, x2) on Darwin. Retry EINTR and short writes. Scratch x9/x10
 -- keep the remaining slice across the trap. No calls into the C runtime.
-partial def consoleWrite() : u64 :=
-  let c := movReg(9, 1);
-  let d := movReg(10, 2);
-  let e := movReg(1, 9);
-  let f := movReg(2, 10);
-  let g := imm(0, 1);
-  let h := imm(16, 4);
-  let i := emit(3556773889); -- svc #0x80
-  let j := emit(1409286338); -- b.cs j
-  let k := emit(3019899104); -- cbz x0, o
-  let l := emit(2332033321); -- add x9, x9, x0
-  let m := emit(3942646090); -- subs x10, x10, x0
-  let n := emit(1426063073); -- b.ne e
-  let o := emit(3596551104);
-  let p := emit(4043313183); -- cmp x0, #EINTR
-  let q := emit(1426062976); -- b.eq e
-  emit(3596551104)
+partial def consoleWrite():u64 :=
+ let c:=movReg(9,1);
+ let d:=movReg(10,2);
+ let e:=movReg(1,9);
+ let f:=movReg(2,10);
+ let g:=imm(0,1);
+ let h:=imm(16,4);
+ let i:=emit(3556773889); -- svc #0x80
+ let j:=emit(1409286338); -- b.cs j
+ let k:=emit(3019899104); -- cbz x0,o
+ let l:=emit(2332033321); -- add x9,x9,x0
+ let m:=emit(3942646090); -- subs x10,x10,x0
+ let n:=emit(1426063073); -- b.ne e
+ let o:=emit(3596551104);
+ let p:=emit(4043313183); -- cmp x0,#EINTR
+ let q:=emit(1426062976); -- b.eq e
+ emit(3596551104)
 
 -- x0: value, x1/x2: label bytes including " = ". Save LR and the value
 -- below a 32-byte digit buffer. At most twenty digits and one newline fit.
-partial def consoleRoutine() : u64 :=
-  let a := put(207, pc() + 1);
-  let b := emit(3506488319); -- sub sp, sp, #48
-  let c := emit(2835381216); -- stp x0, x30, [sp]
-  let d := emit(0);
-  let r := loadReg(0, 0);
-  let s := emit(2432746468); -- add x4, sp, #48
-  let e := emit(3506439297); -- sub x1, x4, #1
-  let f := imm(5, 10);
-  let nl := emit(956301349); -- strb w5, [x1]
-  let g := emit(2596603910); -- udiv x6, x0, x5
-  let h := emit(2600829127); -- msub x7, x6, x5, x0
-  let i := emit(285262055); -- add w7, w7, #48
-  let j := emit(941620263); -- strb w7, [x1, #-1]!
-  let k := movReg(0, 6);
-  let l := emit(3053453152); -- cbnz x0, g
-  let m := emit(3405840514); -- sub x2, x4, x1
-  let n := emit(0);
-  let o := loadReg(30, 8);
-  let t := emit(2432746495); -- add sp, sp, #48
-  let u := emit(3596551104);
-  let p := armCall(d, pc());
-  let q := armCall(n, pc());
-  consoleWrite()
+partial def consoleRoutine():u64 :=
+ let a:=put(207,pc() + 1);
+ let b:=emit(3506488319); -- sub sp,sp,#48
+ let c:=emit(2835381216); -- stp x0,x30,[sp]
+ let d:=emit(0);
+ let r:=loadReg(0,0);
+ let s:=emit(2432746468); -- add x4,sp,#48
+ let e:=emit(3506439297); -- sub x1,x4,#1
+ let f:=imm(5,10);
+ let nl:=emit(956301349); -- strb w5,[x1]
+ let g:=emit(2596603910); -- udiv x6,x0,x5
+ let h:=emit(2600829127); -- msub x7,x6,x5,x0
+ let i:=emit(285262055); -- add w7,w7,#48
+ let j:=emit(941620263); -- strb w7,[x1,#-1]!
+ let k:=movReg(0,6);
+ let l:=emit(3053453152); -- cbnz x0,g
+ let m:=emit(3405840514); -- sub x2,x4,x1
+ let n:=emit(0);
+ let o:=loadReg(30,8);
+ let t:=emit(2432746495); -- add sp,sp,#48
+ let u:=emit(3596551104);
+ let p:=armCall(d,pc());
+ let q:=armCall(n,pc());
+ consoleWrite()
 
-partial def consolePrint(value: u64, start: u64, bytes: u64) : u64 :=
-  let a := newBytes(bytes + 4);
-  let b := sys_memcpy(a, source() + start, bytes);
-  let c := sys_memcpy(a + bytes, " = ", 3);
-  let f := loadReg(0, value);
-  let d := literal(1, a, bytes + 3);
-  let e := imm(2, bytes + 3);
-  armCall(emit(0), cell(207) - 1)
+partial def consolePrint(value: u64,start: u64,bytes: u64):u64 :=
+ let a:=newBytes(bytes + 4);
+ let b:=sys_memcpy(a,source() + start,bytes);
+ let c:=sys_memcpy(a + bytes," = ",3);
+ let f:=loadReg(0,value);
+ let d:=literal(1,a,bytes + 3);
+ let e:=imm(2,bytes + 3);
+ armCall(emit(0),cell(207) - 1)

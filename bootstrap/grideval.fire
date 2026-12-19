@@ -1,45 +1,45 @@
 -- x64 argument 4..7: sweep addresses, null shader and label. Only
 -- Windows passes the first two on the stack. No absolute addresses.
-partial def gridPointer(i: u64, target: u64) : u64 :=
-  let b := xArgReg(i);
-  let c := xThree(72 + b / 8 * 4, 141, 5 + b % 8 * 8);
-  let a := xDword(target - xPc() - 4);
-  if b = 0 then xStore(0, xArgOffset(i)) else 0
+partial def gridPointer(i: u64,target: u64):u64 :=
+ let b:=xArgReg(i);
+ let c:=xThree(72 + b / 8 * 4,141,5 + b % 8 * 8);
+ let a:=xDword(target - xPc() - 4);
+ if b = 0 then xStore(0,xArgOffset(i)) else 0
 
-partial def xGridData(item: u64) : u64 :=
-  if item = 0 then 0 else
-  let c := cell(item + 1);
-  let n := cell(c + 1) - 2;
-  let a := xDword(n);
-  let b := sys_memcpy(cell(251) + xSpace((n / 4 + 1) * 4), source() + pos(c) + 1, n);
-  xGridData(cell(item + 5))
+partial def xGridData(item: u64):u64 :=
+ if item = 0 then 0 else
+ let c:=cell(item + 1);
+ let n:=cell(c + 1) - 2;
+ let a:=xDword(n);
+ let b:=sys_memcpy(cell(251) + xSpace((n / 4 + 1) * 4),source() + pos(c) + 1,n);
+ xGridData(cell(item + 5))
 
-partial def xGridEval(d: u64) : u64 :=
-  let fn := cell(d + 14);
-  let a := leafParams(cell(fn + 2), 0);
-  let b := cell(fn + 13) = 6 && cell(fn + 11) = 0;
-  let c := if b then cell(fn + 10) else xGridSweep(cell(fn + 6), false);
-  let e := if b then 0 else xGridSweep(cell(fn + 6), true);
-  let z := xSpace((4 - xPc() % 4) % 4);
-  let f := xPc();
-  let g := xGridData(cell(d + 6));
-  let h := put(d + 10, xPc());
-  let i := xEnter(64);
-  let a0 := gridPointer(0, f);
-  let j := xImm(cell(d + 15));
-  let k := xStore(0, 0);
-  let b0 := xImm(cell(d + 11));
-  let l := xStore(0, 8);
-  let m := xImm(cell(d + 4));
-  let o := xStore(0, 16);
-  let n := xLoad(xArgReg(1), 0);
-  let p := xLoad(xArgReg(2), 8);
-  let q := xLoad(xArgReg(3), 16);
-  let s := gridPointer(4, c);
-  let v := if b then 0 else gridPointer(5, e);
-  let r := if b then 0 else (let t := xImm(0); xStore(0, xArgOffset(6)));
-  let u := if b then 5 else 7;
-  let w := xString(xArgReg(u), tokenString(cell(fn + 1)));
-  let x := if xArgReg(u) != 0 then 0 else xStore(0, xArgOffset(u));
-  let y := xExternal(if b then "fire_distances_cell" else "fire_distances");
-  xLeave()
+partial def xGridEval(d: u64):u64 :=
+ let fn:=cell(d + 14);
+ let a:=leafParams(cell(fn + 2),0);
+ let b:=cell(fn + 13) = 6 && cell(fn + 11) = 0;
+ let c:=if b then cell(fn + 10) else xGridSweep(cell(fn + 6),false);
+ let e:=if b then 0 else xGridSweep(cell(fn + 6),true);
+ let z:=xSpace((4 - xPc() % 4) % 4);
+ let f:=xPc();
+ let g:=xGridData(cell(d + 6));
+ let h:=put(d + 10,xPc());
+ let i:=xEnter(64);
+ let a0:=gridPointer(0,f);
+ let j:=xImm(cell(d + 15));
+ let k:=xStore(0,0);
+ let b0:=xImm(cell(d + 11));
+ let l:=xStore(0,8);
+ let m:=xImm(cell(d + 4));
+ let o:=xStore(0,16);
+ let n:=xLoad(xArgReg(1),0);
+ let p:=xLoad(xArgReg(2),8);
+ let q:=xLoad(xArgReg(3),16);
+ let s:=gridPointer(4,c);
+ let v:=if b then 0 else gridPointer(5,e);
+ let r:=if b then 0 else (let t:=xImm(0); xStore(0,xArgOffset(6)));
+ let u:=if b then 5 else 7;
+ let w:=xString(xArgReg(u),tokenString(cell(fn + 1)));
+ let x:=if xArgReg(u) != 0 then 0 else xStore(0,xArgOffset(u));
+ let y:=xExternal(if b then "fire_distances_cell" else "fire_distances");
+ xLeave()
