@@ -46,6 +46,7 @@ Explicit `--backend native` never falls back to C. The initial native backend li
 - `F101`–`F103`: repeated contract, literal `true` contract or theorem, or an `ensures` that does not mention `result`.
 - `F201`–`F203`: literal `if` condition, identical branches or a comparison of an expression with itself.
 - `F301` / `F302`: non-tail self-recursion that can consume stack, or `partial` with no partial calls.
+- `F401` (`--mutants` only): a constant or a parameter in place of the body still passes every contract and theorem. This automates the mutation check of `AGENTS.md` rule 9; no warning does not prove a specification complete.
 
 Warnings are advisory unless `--strict` is set. Errors always fail the command. `--json` prints an array of diagnostics, with one-based `line` and `column` values, for editors and CI.
 

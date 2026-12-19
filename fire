@@ -32,7 +32,7 @@ sys.dont_write_bytecode = True
 import darwin
 from backend import emit, uses_gmp
 from check import Checker
-from lint import Finding, RULES, lint
+from lint import Finding, RULES, lint, mutants
 from syntax import Def, Eval, FireError, parse
 from zig_bindings import bindings, exportable, slice_bindings, uses_slices
 from zig_port import port
@@ -188,7 +188,7 @@ def read_source(path):
     return source
 
 
-def lint_files(paths, strict, as_json):
+def lint_files(paths, strict, as_json, with_mutants=False):
     project = not paths
     if project:
         manifest = Path('fire.toml')
@@ -214,6 +214,9 @@ def lint_files(paths, strict, as_json):
             declarations = parse(prefix + source)
             checked = Checker().check(declarations)
             findings = lint([d for d in declarations if d.pos >= len(prefix)], checked)
+            if with_mutants:
+                findings = sorted(findings + [f for f in mutants(declarations) if f.pos >= len(prefix)],
+                                  key=lambda item: (item.pos, item.code))
         except FireError as exc:
             severity = 'error'
             findings = [Finding(exc.pos, 'E001', str(exc))]
@@ -358,8 +361,9 @@ def main():
         cli.add_argument('files', type=Path, nargs='*', metavar='FILE')
         cli.add_argument('--strict', action='store_true', help='fail on warnings')
         cli.add_argument('--json', action='store_true', help='print a JSON array of diagnostics')
+        cli.add_argument('--mutants', action='store_true', help='also warn when a wrong body passes every proof (F401)')
         args = cli.parse_intermixed_args(sys.argv[2:])
-        return lint_files(args.files, args.strict, args.json)
+        return lint_files(args.files, args.strict, args.json, args.mutants)
     cli = argparse.ArgumentParser(prog='fire', allow_abbrev=False,
         description='Check proofs, build programs or translate scalar Zig and Rust (fire port --help).')
     cli.add_argument('action', choices=['check', 'verify', 'lint', 'rules', 'run', 'build', 'emit-c', 'port', 'transpile', 'zig-lib', 'wasm'])
