@@ -3,8 +3,8 @@
 partial def xCall(d: u64) : u64 :=
   let fix := alloc(3);
   let at := put(fix, xBranch(232));
-  let target := put(fix + 1, d);
-  let next := put(fix + 2, cell(204));
+  let a := put(fix + 1, d);
+  let b := put(fix + 2, cell(204));
   put(204, fix)
 
 partial def xFix(link: u64) : u64 :=
@@ -14,7 +14,7 @@ partial def xFix(link: u64) : u64 :=
 
 partial def xArgs(e: u64) : u64 :=
   if e = 0 then 0 else
-  let value := xExpr(e, false);
+  let a := xExpr(e, false);
   xArgs(cell(e + 5))
 partial def xPassArgs(e: u64, i: u64) : u64 :=
   if e = 0 then 0 else
@@ -24,117 +24,117 @@ partial def xPassArgs(e: u64, i: u64) : u64 :=
 partial def xMove(dst: u64, srcSlot: u64) : u64 :=
   if dst = srcSlot then 0 else if dst >= 4096 then (
     let out := xPass(0, dst);
-    let value := xPass(1, srcSlot);
+    let a := xPass(1, srcSlot);
     xExternal("__gmpz_set")) else
-  let value := xLoad(0, srcSlot);
+  let a := xLoad(0, srcSlot);
   xStore(0, dst)
 
 -- All self-tail arguments, including stack arguments, are simultaneous.
 partial def xSwap(p: u64, e: u64, commit: bool) : u64 :=
   if p = 0 then 0 else
-  let copy := if commit then xMove(cell(p + 3), cell(p + 4)) else xMove(cell(p + 4), cgSlotOf(e));
+  let a := if commit then xMove(cell(p + 3), cell(p + 4)) else xMove(cell(p + 4), cgSlotOf(e));
   xSwap(cell(p + 2), cell(e + 5), commit)
 
 partial def xPrintf(fmt: u64, isNat: bool) : u64 :=
-  let format := xString(xArgReg(0), fmt);
-  let vectors := xTwo(49, 192); -- SysV variadic call uses no vector registers
-  let print := xExternal(if isNat then "__gmp_printf" else "printf");
-  let newline := xByte(184 + xArgReg(0));
-  let value := xDword(10);
+  let a := xString(xArgReg(0), fmt);
+  let b := xTwo(49, 192); -- SysV variadic call uses no vector registers
+  let c := xExternal(if isNat then "__gmp_printf" else "printf");
+  let d := xByte(184 + xArgReg(0));
+  let e := xDword(10);
   xExternal("putchar")
 
 partial def xInvoke(e: u64, tail: bool, dst: u64) : u64 :=
-  let args := cell(e + 2);
-  let target := cell(e + 7);
-  let values := xArgs(args);
-  if tail && target = cell(202) then (
-    let params := cell(target + 2);
-    let dropOld := cgHeapDropParams(params);
-    let stage := xSwap(params, args, false);
-    let commit := xSwap(params, args, true);
+  let a := cell(e + 2);
+  let b := cell(e + 7);
+  let c := xArgs(a);
+  if tail && b = cell(202) then (
+    let d := cell(b + 2);
+    let f := cgHeapDropParams(d);
+    let g := xSwap(d, a, false);
+    let h := xSwap(d, a, true);
     xPatch(xBranch(233), cell(203))) else
-  if target = 0 && !systemMode() && serviceCall(e) != 0 then (
-    let pass := xPassArgs(args, 0);
-    let extra := xServiceExtra(serviceCall(e));
+  if b = 0 && !systemMode() && serviceCall(e) != 0 then (
+    let i := xPassArgs(a, 0);
+    let j := xServiceExtra(serviceCall(e));
     let op := xExternal(serviceSymbol(serviceCall(e)));
     xStore(0, dst)) else
-  if target = 0 && !systemMode() then (
-    let save := xMove(dst, cgSlotOf(args));
-    let pass := xPass(1, dst);
+  if b = 0 && !systemMode() then (
+    let k := xMove(dst, cgSlotOf(a));
+    let i := xPass(1, dst);
     xPrintf("%llu", false)) else
-  let call := if target = 0 then xIntrinsic(cell(e + 1), args) else (
+  let l := if b = 0 then xIntrinsic(cell(e + 1), a) else (
     let out := if dst < 4096 then 0 else xPass(0, dst);
-    let pass := xPassArgs(args, if dst < 4096 then 0 else 1);
-    xCall(target));
+    let i := xPassArgs(a, if dst < 4096 then 0 else 1);
+    xCall(b));
   if dst >= 4096 then 0 else xStore(0, dst)
 
 -- Always use decimal strings for nat literals: Windows unsigned long is
 -- only 32 bits. mpz_t arguments are addresses, never copied by value.
 partial def xNatLiteral(t: u64, dst: u64) : u64 :=
-  let digits := newBytes(cell(t + 1) + 21);
-  let n := cgNatText(digits, t);
+  let a := newBytes(cell(t + 1) + 21);
+  let n := cgNatText(a, t);
   let out := xPass(0, dst);
-  let str := xLiteral(xArgReg(1), digits, n);
-  let base := xImm(10);
+  let str := xLiteral(xArgReg(1), a, n);
+  let b := xImm(10);
   let arg := xThree(if xWindows() then 73 else 72, 137, 192 + xArgReg(2) % 8);
   xExternal("__gmpz_set_str")
 
 partial def xNatOp(op: u64, a: u64, b: u64, dst: u64) : u64 :=
   if op >= 15 then (
-    let left := xPass(0, a);
-    let right := xPass(1, b);
+    let c := xPass(0, a);
+    let d := xPass(1, b);
     let cmp := xExternal("__gmpz_cmp");
-    let test := xTwo(133, 192);
-    let flag := xSet(op, true);
+    let e := xTwo(133, 192);
+    let f := xSet(op, true);
     xStore(0, dst)) else
   let out := xPass(0, dst);
-  let left := xPass(1, a);
-  let right := xPass(2, b);
-  let call := xExternal(if op = 10 then "__gmpz_add" else if op = 11 then "__gmpz_sub" else
+  let c := xPass(1, a);
+  let d := xPass(2, b);
+  let g := xExternal(if op = 10 then "__gmpz_add" else if op = 11 then "__gmpz_sub" else
                         if op = 12 then "__gmpz_mul" else if op = 13 then "__gmpz_fdiv_q" else "__gmpz_mod");
   if op != 11 then 0 else
-  let number := xPass(0, dst);
-  let zero := xTwo(49, if xWindows() then 210 else 246);
-  let compare := xExternal("__gmpz_cmp_ui");
-  let sign := xTwo(133, 192);
-  let skip := xBranch(137); -- jns
-  let dest := xPass(0, dst);
-  let value := xTwo(49, if xWindows() then 210 else 246);
-  let clamp := xExternal("__gmpz_set_ui");
-  xHere(skip)
+  let h := xPass(0, dst);
+  let i := xTwo(49, if xWindows() then 210 else 246);
+  let j := xExternal("__gmpz_cmp_ui");
+  let k := xTwo(133, 192);
+  let l := xBranch(137); -- jns
+  let m := xPass(0, dst);
+  let n := xTwo(49, if xWindows() then 210 else 246);
+  let o := xExternal("__gmpz_set_ui");
+  xHere(l)
 
 partial def xIf(e: u64, tail: bool, dst: u64) : u64 :=
-  let cond := xExpr(cell(e + 2), false);
-  let value := xLoad(0, cond);
-  let test := xThree(72, 133, 192);
+  let a := xExpr(cell(e + 2), false);
+  let b := xLoad(0, a);
+  let c := xThree(72, 133, 192);
   let no := xBranch(132);
   let yes := xMove(dst, xExpr(cell(e + 3), tail));
   let end := xBranch(233);
-  let otherwise := xHere(no);
+  let d := xHere(no);
   let alt := xMove(dst, xExpr(cell(e + 4), tail));
   xHere(end)
 
 partial def xLogic(e: u64, dst: u64) : u64 :=
   let a := xExpr(cell(e + 2), false);
-  let constant := xImm(if cell(e) = 21 then 0 else 1);
-  let store := xStore(0, dst);
-  let guard := xLoad(0, a);
-  let test := xThree(72, 133, 192);
-  let skip := xBranch(if cell(e) = 22 then 133 else 132);
+  let b := xImm(if cell(e) = 21 then 0 else 1);
+  let c := xStore(0, dst);
+  let d := xLoad(0, a);
+  let f := xThree(72, 133, 192);
+  let g := xBranch(if cell(e) = 22 then 133 else 132);
   let rhs := xMove(dst, xExpr(cell(e + 3), false));
-  xHere(skip)
+  xHere(g)
 
 partial def xBitEmit(e: u64, dst: u64) : u64 :=
   let op := cell(e);
   let a := cell(e + 2);
   let ar := xExpr(a, false);
-  let code := if op = 141 then (
+  let b := if op = 141 then (
     let la := xLoad(0, ar);
     let c64 := xByte(185);
     let v64 := xDword(64);
-    let bsf0 := xByte(72);
-    let bsf1 := xThree(15, 188, 192);
-    let cmv0 := xByte(72);
+    let c := xByte(72);
+    let d := xThree(15, 188, 192);
+    let f := xByte(72);
     xThree(15, 68, 193)
   ) else (
     let br := xExpr(cell(a + 5), false);
@@ -155,19 +155,19 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
   let op := cell(e);
   let dst := cgSlotOf(e);
   let t := cell(e + 1);
-  let code := if op = 1 && dst >= 4096 then xNatLiteral(t, dst) else
+  let c := if op = 1 && dst >= 4096 then xNatLiteral(t, dst) else
     if op <= 4 then (
-      let atom := if op = 4 then xLiteral(0, source() + pos(t) + 1, cell(t + 1) - 2) else
+      let d := if op = 4 then xLiteral(0, source() + pos(t) + 1, cell(t + 1) - 2) else
                   xImm(if op = 1 then wordValue(t) else if op = 2 then 1 else 0);
       xStore(0, dst)) else
     if op = 5 then 0 else
     if op = 6 then xInvoke(e, tail, dst) else
     if op = 7 then (
-      let dropTy := cell(cell(e + 2) + 6);
-      let needDrop := cell(e + 10) = 1 && (dropTy = 4 || dropTy = 12);
-      let binding := xExpr(cell(e + 2), false);
-      let body := xExpr(cell(e + 3), tail && !needDrop);
-      if needDrop then cgHeapDrop(binding, dropTy) else 0) else
+      let f := cell(cell(e + 2) + 6);
+      let g := cell(e + 10) = 1 && (f = 4 || f = 12);
+      let h := xExpr(cell(e + 2), false);
+      let i := xExpr(cell(e + 3), tail && !g);
+      if g then cgHeapDrop(h, f) else 0) else
     if op = 8 then xIf(e, tail, dst) else
     if op >= 30 && op <= 33 then arrEmit(e, dst) else
     if (op >= 34 && op <= 41) || op = 63 then cgHeapEmit(e, dst) else
@@ -213,17 +213,17 @@ partial def xExpr(e: u64, tail: bool) : u64 :=
     if op >= 21 then xLogic(e, dst) else
     -- Arguments already live in slots. Use their volatile registers until
     -- the next call, but only inside a pure, straight-line word subtree.
-    if xScalarFits(e, 8, false) then (let value := xScalar(e, 8, false); xStore(0, dst)) else
+    if xScalarFits(e, 8, false) then (let j := xScalar(e, 8, false); xStore(0, dst)) else
     let a := xExpr(cell(e + 2), false);
     if op = 9 then (
-      let load := xLoad(0, a);
-      let negate := xThree(72, 131, 240);
+      let k := xLoad(0, a);
+      let l := xThree(72, 131, 240);
       let one := xByte(1);
       xStore(0, dst)) else
     let b := xExpr(cell(e + 3), false);
     if a >= 4096 then xNatOp(op, a, b, dst) else
-    let left := xLoad(0, a);
-    let right := xLoad(1, b);
-    let calc := xWordOp(op, cell(e + 8));
+    let m := xLoad(0, a);
+    let n := xLoad(1, b);
+    let o := xWordOp(op, cell(e + 8));
     xStore(0, dst);
   dst

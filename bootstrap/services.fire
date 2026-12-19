@@ -11,7 +11,7 @@ partial def serviceList(mask: u64) : u64 :=
     fail(pos(t), "unknown service; expected Console.Write, Disk.Read, Disk.Write, Disk.Test, Lock, Atomic, Files.Read, Cli, Io, Dir, Clock, Metal, Store or Console.Read");
   if mask / bit % 2 != 0 then fail(pos(t), "duplicate service") else
   if pEat(",") then serviceList(mask + bit) else
-  let close := pNeed("]", "expected ']' after services");
+  let a := pNeed("]", "expected ']' after services");
   mask + bit
 
 partial def serviceAllows(needed: u64, have: u64) : bool :=
@@ -98,21 +98,21 @@ partial def filesOp(op: u64) : bool := op >= 70 && op <= 76
 
 -- Paths and literals are Views of byte words. Column numbers are words.
 partial def filesArgs(t: u64, a: u64, env: u64, op: u64, i: u64) : u64 :=
-  let arity := if op = 73 then 1 else 2;
-  if a = 0 || i = arity then (if a = 0 && i = arity then 0 else fail(pos(t), "wrong number of file arguments")) else
-  let word := i = 1 && (op = 71 || op = 72);
-  let arg := tyExpr(a, env, if word then 1 else 5);
+  let b := if op = 73 then 1 else 2;
+  if a = 0 || i = b then (if a = 0 && i = b then 0 else fail(pos(t), "wrong number of file arguments")) else
+  let c := i = 1 && (op = 71 || op = 72);
+  let arg := tyExpr(a, env, if c then 1 else 5);
   filesArgs(t, cell(a + 5), env, op, i + 1)
 
 partial def serviceNthArg(a: u64, n: u64) : u64 :=
   if n = 0 || a = 0 then a else serviceNthArg(cell(a + 5), n - 1)
 
 partial def serviceProveClause(e: u64, arg: u64, head: u64, tail: u64, msg: u64, note: u64) : u64 :=
-  let mark := smStart();
+  let a := smStart();
   let h := smText(head);
   let v := smTerm(arg);
   let c := smText(tail);
-  let proof := smProve(mark, e, msg);
+  let b := smProve(a, e, msg);
   proofNote(e, note)
 
 -- Column numbers start at 1. Prove it, like any other call requirement.
@@ -156,25 +156,25 @@ partial def serviceNeed(op: u64) : u64 :=
 
 partial def serviceCheck(e: u64) : u64 :=
   let op := serviceCall(e);
-  let needed := serviceNeed(op);
+  let a := serviceNeed(op);
   let at := pos(cell(e + 1));
-  let have := cell(103);
-  if needed != 0 && !serviceAllows(needed, have) then fail(at,
-    if needed % 2 > have % 2 then "operation requires uses [Console.Write]" else
-    if needed / 2 % 2 > have / 2 % 2 then "operation requires uses [Disk.Read]" else
-    if needed / 4 % 2 > have / 4 % 2 then "operation requires uses [Disk.Write]" else
-    if needed / 8 % 2 > have / 8 % 2 then "Disk.fault requires uses [Disk.Test]" else
-    if needed / 16 % 2 > have / 16 % 2 then "with lock requires uses [Lock]" else
-    if needed / 64 % 2 > have / 64 % 2 then "operation requires uses [Files.Read]" else
-    if needed / 128 % 2 > have / 128 % 2 then "operation requires uses [Cli]" else
-    if needed / 256 % 2 > have / 256 % 2 then "operation requires uses [Io]" else
-    if needed / 512 % 2 > have / 512 % 2 then "operation requires uses [Dir]" else
-    if needed / 1024 % 2 > have / 1024 % 2 then "operation requires uses [Clock]" else
-    if needed / 2048 % 2 > have / 2048 % 2 then "operation requires uses [Metal]" else
-    if needed / 4096 % 2 > have / 4096 % 2 then "operation requires uses [Store]" else
+  let b := cell(103);
+  if a != 0 && !serviceAllows(a, b) then fail(at,
+    if a % 2 > b % 2 then "operation requires uses [Console.Write]" else
+    if a / 2 % 2 > b / 2 % 2 then "operation requires uses [Disk.Read]" else
+    if a / 4 % 2 > b / 4 % 2 then "operation requires uses [Disk.Write]" else
+    if a / 8 % 2 > b / 8 % 2 then "Disk.fault requires uses [Disk.Test]" else
+    if a / 16 % 2 > b / 16 % 2 then "with lock requires uses [Lock]" else
+    if a / 64 % 2 > b / 64 % 2 then "operation requires uses [Files.Read]" else
+    if a / 128 % 2 > b / 128 % 2 then "operation requires uses [Cli]" else
+    if a / 256 % 2 > b / 256 % 2 then "operation requires uses [Io]" else
+    if a / 512 % 2 > b / 512 % 2 then "operation requires uses [Dir]" else
+    if a / 1024 % 2 > b / 1024 % 2 then "operation requires uses [Clock]" else
+    if a / 2048 % 2 > b / 2048 % 2 then "operation requires uses [Metal]" else
+    if a / 4096 % 2 > b / 4096 % 2 then "operation requires uses [Store]" else
     "operation requires uses [Console.Read]") else
-  let markStdio := if sysServiceOp(op) then put(104, 1) else 0;
-  let cliMark := if needed / 128 % 2 != 0 then put(114, 1) else 0;
+  let c := if sysServiceOp(op) then put(104, 1) else 0;
+  let d := if a / 128 % 2 != 0 then put(114, 1) else 0;
   if (osPairOp(op) || osStatusOp(op)) && cell(e + 8) != op then fail(at, "OS operation requires error handling") else
   if filesOp(op) && cell(e + 8) != op then fail(at, "file operation requires error handling") else
   if (op = 51 || (op >= 56 && op <= 58)) && cell(e + 8) != op then fail(at, "disk operation requires error handling") else 0
@@ -195,17 +195,17 @@ partial def serviceArity(op: u64) : u64 :=
   if op = 281 || op = 282 then 6 else 8
 
 partial def serviceArgs(t: u64, a: u64, env: u64, op: u64, i: u64) : u64 :=
-  let arity := serviceArity(op);
-  if a = 0 || i = arity then (if a = 0 && i = arity then 0 else fail(pos(t), "wrong number of arguments")) else
-  let want := if (op = 231 && i = 1) || (op = 252 && i = 0) || (op = 253 && i = 3) || (op = 254 && i = 2) then 5 else 1;
-  let litCheck := if op = 255 && i = 0 && (cell(a) != 4 || cell(a + 8) != 255) then
+  let b := serviceArity(op);
+  if a = 0 || i = b then (if a = 0 && i = b then 0 else fail(pos(t), "wrong number of arguments")) else
+  let c := if (op = 231 && i = 1) || (op = 252 && i = 0) || (op = 253 && i = 3) || (op = 254 && i = 2) then 5 else 1;
+  let d := if op = 255 && i = 0 && (cell(a) != 4 || cell(a + 8) != 255) then
     fail(pos(t), "Store.lit requires an ASCII string literal") else 0;
-  let checked := tyExpr(a, env, want);
+  let e := tyExpr(a, env, c);
   serviceArgs(t, cell(a + 5), env, op, i + 1)
 
 partial def serviceViews(t: u64, a: u64, env: u64, arity: u64) : u64 :=
   if a = 0 || arity = 0 then (if a = 0 && arity = 0 then 0 else fail(pos(t), "wrong number of file arguments")) else
-  let view := tyExpr(a, env, 5);
+  let b := tyExpr(a, env, 5);
   serviceViews(t, cell(a + 5), env, arity - 1)
 
 partial def serviceSymbolF32(op: u64) : u64 :=
@@ -300,10 +300,10 @@ partial def serviceOpaque(e: u64) : bool :=
   if d = 0 then serviceCall(e) != 0 else cell(d + 15) >= 2 || cell(d + 11) = 2 || hasMutSlice(cell(d + 2))
 
 partial def serviceRecord(e: u64) : u64 :=
-  let link := alloc(2);
-  let expr := put(link, e);
-  let next := put(link + 1, cell(112));
-  put(112, link)
+  let a := alloc(2);
+  let b := put(a, e);
+  let c := put(a + 1, cell(112));
+  put(112, a)
 
 partial def servicePair(e: u64) : bool :=
   let d := cell(e + 7);
@@ -312,12 +312,12 @@ partial def servicePair(e: u64) : bool :=
 partial def servicePrelude(link: u64) : u64 :=
   if link = 0 then 0 else
   let e := cell(link);
-  let skip := cell(e) = 6 && cell(e + 7) = 0 && serviceCall(e) = 100;
-  let emitDecl := if skip then 0 else (
-    let head := smName("(declare-const io", e);
-    let space := smChar(32);
-    let sort := if servicePair(e) then smText("(Array (_ BitVec 64) (_ BitVec 64))") else smSort(cell(e + 6));
-    let close := smText(") ");
+  let a := cell(e) = 6 && cell(e + 7) = 0 && serviceCall(e) = 100;
+  let b := if a then 0 else (
+    let c := smName("(declare-const io", e);
+    let d := smChar(32);
+    let f := if servicePair(e) then smText("(Array (_ BitVec 64) (_ BitVec 64))") else smSort(cell(e + 6));
+    let g := smText(") ");
     if cell(e + 6) = 12 then smByteBufBoundsNamed(true, e) else
     if sliceIsAny(cell(e + 6)) then (
       let b0 := smName("(assert (bvule (wlen io", e);
@@ -327,7 +327,7 @@ partial def servicePrelude(link: u64) : u64 :=
 
 partial def serviceTerm(e: u64) : u64 :=
   if cell(e + 7) = 0 && serviceCall(e) = 100 then smText("fire_argc") else
-  if cell(e + 6) = 3 then (let value := smName("(nsub io", e); smText(" 0)")) else
+  if cell(e + 6) = 3 then (let a := smName("(nsub io", e); smText(" 0)")) else
   if !servicePair(e) then smName("io", e) else
-  let value := smName("(heap (_ bv2 64) io", e);
+  let a := smName("(heap (_ bv2 64) io", e);
   smText(")")
