@@ -1565,12 +1565,15 @@ partial def xWordLoop(d: u64) : bool :=
   let k:=if p0=0 then 0 else cell(p0+1);
   let l:=k=12||k=9||k=10;
   let c:=if xWindows() then 4 else 6;
+  -- Win64 8-param self-tails keep the framed path: overflow RA would
+  -- alias rsi/rdi/r10/r11 that home args 4-7.
+  let wide:=!(xWindows()&&cell(d+8)>=8);
   if l then (
-    if xlEmit(d,e0,0) then true else
+    if wide&&xlEmit(d,e0,0) then true else
     let f:=put(250,a);
     let g:=put(249,0);
     let m:=put(225,1);
-    if xlEmit(d,e0,0) then true else
+    if wide&&xlEmit(d,e0,0) then true else
     let f2:=put(250,a);
     let g2:=put(249,0);
     let n:=put(225,0);
@@ -1581,7 +1584,7 @@ partial def xWordLoop(d: u64) : bool :=
   if cell(d+8)<=c&&xlEmit(d,e0,8) then true else
   let f:=put(250,a);
   let g:=put(249,0);
-  if xlEmit(d,e0,0) then true else
+  if wide&&xlEmit(d,e0,0) then true else
   let h:=put(250,a);
   let i:=xlBindArgs(cell(d+2),0);
   false
