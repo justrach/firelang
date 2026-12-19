@@ -9,8 +9,8 @@ partial def rootNum(e: u64, value: u64) : bool :=
 
 partial def rootPair(e: u64, op: u64, a: u64, b: u64) : bool :=
   if cell(e) != op && wordExchange(cell(e)) != op then false else
-  let x := cell(e + 2);
-  let y := cell(e + 3);
+  let x:=cell(e + 2);
+  let y:=cell(e + 3);
   cell(x) = 5 && cell(x + 6) = 1 && cell(y) = 5 && cell(y + 6) = 1 &&
     wordPairIs(cell(e), cell(x + 7), cell(y + 7), op, a, b)
 
@@ -19,39 +19,39 @@ partial def rootPair(e: u64, op: u64, a: u64, b: u64) : bool :=
 partial def rootBound(e: u64, x: u64, low: u64, high: u64) : bool :=
   if cell(e + 6) != 1 then false else
   if cell(e) = 1 then (
-    let y := wordValue(cell(e + 1));
+    let y:=wordValue(cell(e + 1));
     y = 4294967296 || (y <= 4294967295 && y * y >= high)) else
   if cell(e) != 8 then false else
-  let a := splitCut(cell(e + 2), x);
+  let a:=splitCut(cell(e + 2), x);
   a > low && a <= high &&
     rootBound(splitArm(e, true), x, low, a - 1) && rootBound(splitArm(e, false), x, a, high)
 
 -- Both calls must pass (n, y, n/y) to the same pure helper.
 partial def rootCall(e: u64, fn: u64, n: u64, y: u64) : bool :=
   if cell(e) != 6 || cell(e + 7) != fn then false else
-  let a := cell(e + 2);
-  let b := cell(a + 5);
-  let c := cell(b + 5);
+  let a:=cell(e + 2);
+  let b:=cell(a + 5);
+  let c:=cell(b + 5);
   rootRef(a, n) && rootRef(b, y) && rootPair(c, 13, n, y) && cell(c + 5) = 0
 
 partial def rootStep(fn: u64) : bool :=
   if cell(fn) != 2 || cell(fn + 8) != 3 || cell(fn + 3) != 1 ||
      cell(fn + 13) != 0 || cell(fn + 15) != 0 then false else
-  let n := cell(fn + 2);
-  let y := cell(n + 2);
-  let q := cell(y + 2);
+  let n:=cell(fn + 2);
+  let y:=cell(n + 2);
+  let q:=cell(y + 2);
   if cell(n + 1) != 1 || cell(y + 1) != 1 || cell(q + 1) != 1 then false else
-  let a := cell(fn + 6);
+  let a:=cell(fn + 6);
   if cell(a) != 8 || !rootPair(cell(a + 2), 20, q, y) ||
      !rootRef(cell(a + 3), y) then false else
-  let b := cell(a + 4);
+  let b:=cell(a + 4);
   if cell(b) != 7 then false else
-  let e := cell(b + 2);
+  let e:=cell(b + 2);
   if cell(e) != 13 || !rootPair(cell(e + 2), 10, q, y) ||
      !rootNum(cell(e + 3), 2) then false else
-  let c := cell(b + 3);
+  let c:=cell(b + 3);
   if cell(c) != 7 then false else
-  let d := cell(c + 2);
+  let d:=cell(c + 2);
   cell(d) = 8 && splitCut(cell(d + 2), b) = 1 &&
     rootNum(splitArm(d, true), 1) && rootRef(splitArm(d, false), b) &&
     rootCall(cell(c + 3), fn, n, c)
@@ -59,15 +59,15 @@ partial def rootStep(fn: u64) : bool :=
 -- For x >= 2, floor((y + floor(x/y))/2) stays at least floor(sqrt(x)).
 -- It decreases while y exceeds that root, then the helper returns y.
 partial def rootMatches(d: u64) : bool :=
-  let x := cell(d + 2);
-  let a := cell(d + 6);
+  let x:=cell(d + 2);
+  let a:=cell(d + 6);
   if cell(a) != 8 || splitCut(cell(a + 2), x) != 2 ||
      !rootRef(splitArm(a, true), x) then false else
-  let y := splitArm(a, false);
+  let y:=splitArm(a, false);
   if cell(y) != 7 then false else
-  let b := cell(y + 3);
+  let b:=cell(y + 3);
   if cell(b) != 6 || cell(b + 7) = 0 then false else
-  let fn := cell(b + 7);
+  let fn:=cell(b + 7);
   rootCall(b, fn, x, y) && rootStep(fn) &&
     rootBound(cell(y + 2), x, 2, 18446744073709551615)
 
@@ -78,13 +78,13 @@ partial def rootMatches(d: u64) : bool :=
 partial def rootFunction(d: u64) : bool :=
   if !rootMatches(d) then false else
   if targetX64() then xRoot() else
-  let a := put(d + 10, pc());
-  let b := emit(2657288192); -- ucvtf d0, x0
-  let c := emit(509722624);     -- fsqrt d0, d0
-  let e := emit(2657157121);   -- fcvtnu x1, d0
-  let f := emit(2600565794);  -- mul x2, x1, x1
-  let g := emit(4066377791);   -- tst x1, #0x100000000
-  let h := emit(4198629376);   -- ccmp x0, x2, #0, eq
-  let i := emit(3659464736); -- sbc x0, x1, xzr
-  let j := emit(3596551104);
+  let a:=put(d + 10, pc());
+  let b:=emit(2657288192); -- ucvtf d0, x0
+  let c:=emit(509722624);     -- fsqrt d0, d0
+  let e:=emit(2657157121);   -- fcvtnu x1, d0
+  let f:=emit(2600565794);  -- mul x2, x1, x1
+  let g:=emit(4066377791);   -- tst x1, #0x100000000
+  let h:=emit(4198629376);   -- ccmp x0, x2, #0, eq
+  let i:=emit(3659464736); -- sbc x0, x1, xzr
+  let j:=emit(3596551104);
   true

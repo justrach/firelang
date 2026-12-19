@@ -3,24 +3,24 @@
 -- FMOV Dd, #imm8: bits[47:0]=0, exp is a replicated b with inverted bit 62.
 partial def fpImm8(v: u64) : u64 :=
   if v % 281474976710656 != 0 then 256 else
-  let a := v / 9223372036854775808;
-  let c := v / 4611686018427387904 % 2;
-  let b := 1 - c;
-  let e := v / 18014398509481984 % 256;
-  let d := v / 281474976710656 % 64;
+  let a:=v / 9223372036854775808;
+  let c:=v / 4611686018427387904 % 2;
+  let b:=1 - c;
+  let e:=v / 18014398509481984 % 256;
+  let d:=v / 281474976710656 % 64;
   if e != (if b = 1 then 255 else 0) then 256 else a * 128 + b * 64 + d
 
 -- FMOV Dd, #imm8 is 0x1E601000 + imm8<<13 + fd. emit() returns PC, not 0.
 partial def fmovImm(fd: u64, v: u64) : u64 :=
-  let a := fpImm8(v);
-  if a >= 256 then 32 else (let e := emit(509612032 + a * 8192 + fd); 0)
+  let a:=fpImm8(v);
+  if a >= 256 then 32 else (let e:=emit(509612032 + a * 8192 + fd); 0)
 
 partial def movReg(rd: u64, rn: u64) : u64 :=
   if rd = rn then 0 else emit(2852127712 + rn * 65536 + rd)
 partial def immRest(rd: u64, v: u64, shift: u64) : u64 :=
   if v = 0 then 0 else
-  let a := v % 65536;
-  let op := if a = 0 then 0 else emit(4068474880 + shift * 2097152 + a * 32 + rd);
+  let a:=v % 65536;
+  let op:=if a = 0 then 0 else emit(4068474880 + shift * 2097152 + a * 32 + rd);
   immRest(rd, v / 65536, shift + 1)
 
 partial def immHalfCount(v: u64) : u64 :=
@@ -31,34 +31,34 @@ partial def immHalfCount(v: u64) : u64 :=
 
 partial def immNegRest(rd: u64, inv: u64, shift: u64) : u64 :=
   if inv = 0 || shift >= 4 then 0 else
-  let a := inv % 65536;
-  let op := if a = 0 then 0 else emit(4068474880 + shift * 2097152 + (65535 - a) * 32 + rd);
+  let a:=inv % 65536;
+  let op:=if a = 0 then 0 else emit(4068474880 + shift * 2097152 + (65535 - a) * 32 + rd);
   immNegRest(rd, inv / 65536, shift + 1)
 
 partial def immNegStart(rd: u64, inv: u64, shift: u64) : u64 :=
   if inv != 0 && inv % 65536 = 0 && shift < 3 then immNegStart(rd, inv / 65536, shift + 1) else
-  let a := emit(2457862144 + shift * 2097152 + (inv % 65536) * 32 + rd);
+  let a:=emit(2457862144 + shift * 2097152 + (inv % 65536) * 32 + rd);
   immNegRest(rd, inv / 65536, shift + 1)
 
 -- Start MOVZ at the a nonzero halfword, including shifted powers of two.
 partial def immStart(rd: u64, v: u64, shift: u64) : u64 :=
   if v != 0 && v % 65536 = 0 then immStart(rd, v / 65536, shift + 1) else
-  let a := emit(3531603968 + shift * 2097152 + (v % 65536) * 32 + rd);
+  let a:=emit(3531603968 + shift * 2097152 + (v % 65536) * 32 + rd);
   immRest(rd, v / 65536, shift + 1)
 
 partial def imm(rd: u64, v: u64) : u64 :=
-  let a := 18446744073709551615 - v;
+  let a:=18446744073709551615 - v;
   if v != 0 && immHalfCount(a) < immHalfCount(v) then immNegStart(rd, a, 0)
   else immStart(rd, v, 0)
 
 partial def armBranch(at: u64, target: u64, op: u64) : u64 :=
   patch(at, op + (target - at) % 67108864)
-partial def jumpTo(target: u64) : u64 := armBranch(emit(0), target, 335544320)
-partial def jumpHere(at: u64) : u64 := let a := put(209, pc()); armBranch(at, pc(), 335544320)
-partial def armCall(at: u64, target: u64) : u64 := armBranch(at, target, 2483027968)
+partial def jumpTo(target: u64) : u64:=armBranch(emit(0), target, 335544320)
+partial def jumpHere(at: u64) : u64:=let a:=put(209, pc()); armBranch(at, pc(), 335544320)
+partial def armCall(at: u64, target: u64) : u64:=armBranch(at, target, 2483027968)
 partial def zeroHere(at: u64, nonzero: bool) : u64 :=
   if pc() - at >= 262144 then fail(0, "conditional branch out of range") else
-  let a := put(209, pc());
+  let a:=put(209, pc());
   patch(at, (if nonzero then 3036676105 else 3019898889) + (pc() - at) * 32)
 
 -- SP offsets: word, local mpz_t (+4096), borrowed mpz_t (+8192), or callee reg (16384+r).
@@ -73,43 +73,43 @@ partial def storeReg(rd: u64, slot: u64) : u64 :=
 
 partial def cgCalleePairs(k: u64, pairs: u64, restore: bool) : u64 :=
   if k >= pairs then 0 else
-  let op := emit((if restore then 2843694003 else 2839499699) - k * 63486);
+  let op:=emit((if restore then 2843694003 else 2839499699) - k * 63486);
   cgCalleePairs(k + 1, pairs, restore)
 
 partial def enterFrameSaved(bytes: u64, pairs: u64) : u64 :=
-  let a := emit(2847898621);
-  let b := emit(2432697341);
-  let c := ((bytes + 15) / 16) * 16 + pairs * 16;
-  let d := if c > 4080 then fail(0, "function frame exceeds 4080 bytes")
+  let a:=emit(2847898621);
+  let b:=emit(2432697341);
+  let c:=((bytes + 15) / 16) * 16 + pairs * 16;
+  let d:=if c > 4080 then fail(0, "function frame exceeds 4080 bytes")
                else emit(3506439167 + (c / 16) * 16384);
   cgCalleePairs(0, pairs, false)
 
-partial def enterFrame(bytes: u64) : u64 := enterFrameSaved(bytes, 0)
+partial def enterFrame(bytes: u64) : u64:=enterFrameSaved(bytes, 0)
 
 partial def leaveFrameSaved(pairs: u64) : u64 :=
-  let a := cgCalleePairs(0, pairs, true);
-  let b := emit(2432697279);
-  let lr := emit(2831252477);
+  let a:=cgCalleePairs(0, pairs, true);
+  let b:=emit(2432697279);
+  let lr:=emit(2831252477);
   emit(3596551104)
 
-partial def leaveFrame() : u64 := leaveFrameSaved(0)
+partial def leaveFrame() : u64:=leaveFrameSaved(0)
 
 -- Branch around embedded read-only strings. The whole section stays intact.
 partial def inlineBytes(p: u64, n: u64, i: u64) : u64 :=
   if i > n then 0 else
-  let a := if i < n then byte(p, i) else 0;
-  let b := if i + 1 < n then byte(p, i + 1) else 0;
-  let c := if i + 2 < n then byte(p, i + 2) else 0;
-  let d := if i + 3 < n then byte(p, i + 3) else 0;
-  let e := emit(a + 256 * b + 65536 * c + 16777216 * d);
+  let a:=if i < n then byte(p, i) else 0;
+  let b:=if i + 1 < n then byte(p, i + 1) else 0;
+  let c:=if i + 2 < n then byte(p, i + 2) else 0;
+  let d:=if i + 3 < n then byte(p, i + 3) else 0;
+  let e:=emit(a + 256 * b + 65536 * c + 16777216 * d);
   inlineBytes(p, n, i + 4)
 
 partial def literal(rd: u64, p: u64, n: u64) : u64 :=
-  let a := emit(268435520 + rd); -- adr rd, pc+8
-  let b := emit(0);
-  let c := inlineBytes(p, n, 0);
+  let a:=emit(268435520 + rd); -- adr rd, pc+8
+  let b:=emit(0);
+  let c:=inlineBytes(p, n, 0);
   jumpHere(b)
-partial def cString(rd: u64, s: u64) : u64 := literal(rd, s, length(s))
+partial def cString(rd: u64, s: u64) : u64:=literal(rd, s, length(s))
 
 partial def cgIntrinsic(t: u64) : u64 :=
   if !systemMode() then fail(pos(t), "intrinsic outside compiler") else
@@ -121,10 +121,10 @@ partial def cgIntrinsic(t: u64) : u64 :=
   if isTok(t, "rtHalf") then emit(2034237440) else
   if isTok(t, "rtWord") then emit(3107979264) else
   if isTok(t, "rtStore") || isTok(t, "rtSetByte") || isTok(t, "rtSetHalf") || isTok(t, "rtSetWord") then
-    let a := emit(if isTok(t, "rtStore") then 4177526785 else if isTok(t, "rtSetWord") then 3103784961 else if isTok(t, "rtSetHalf") then 2030043137 else 956301313);
+    let a:=emit(if isTok(t, "rtStore") then 4177526785 else if isTok(t, "rtSetWord") then 3103784961 else if isTok(t, "rtSetHalf") then 2030043137 else 956301313);
     movReg(0, 1)
   else if cell(t + 1) > 4 && matchText(pos(t), 4, "sys_") then
-    let b := if targetWindows() && isTok(t, "sys_read") then "_read" else
+    let b:=if targetWindows() && isTok(t, "sys_read") then "_read" else
                 if targetWindows() && isTok(t, "sys_write") then "_write" else tokenString(t) + 4;
     external(b)
   else fail(pos(t), "unknown runtime function")
@@ -142,18 +142,18 @@ partial def armSet(rd: u64, cond: u64) : u64 :=
 
 -- x11 is scratch. Only checked modulo expressions receive a nonzero mode.
 partial def wordOp(op: u64, mode: u64, rd: u64, a: u64, b: u64) : u64 :=
-  let c := b * 65536 + a * 32;
+  let c:=b * 65536 + a * 32;
   if op = 10 then emit(2332033024 + c + rd) else
   if op = 11 then emit(3405774848 + c + rd) else
   if op = 12 then emit(2600500224 + c + rd) else
   if op = 13 then emit(2596276224 + c + rd) else
   if op = 14 && mode = 2 then (
-    let f := emit(3942645771 + c); -- subs x11, a, b
+    let f:=emit(3942645771 + c); -- subs x11, a, b
     emit(2592088416 + a * 65536 + rd)) -- csel rd, x11, a, hs
   else if op = 14 && mode = 0 then (
-    let d := emit(2596276235 + c); -- udiv x11, a, b
+    let d:=emit(2596276235 + c); -- udiv x11, a, b
     emit(2600501600 + b * 65536 + a * 1024 + rd)) -- msub rd, x11, b, a
   else
-    let e := emit(3942645791 + c);
+    let e:=emit(3942645791 + c);
     if op = 14 then emit(2592080864 + a * 65536 + rd) -- csel rd, xzr, a, eq
     else armSet(rd, armCondition(op, false))

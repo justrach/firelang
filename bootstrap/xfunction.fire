@@ -1,81 +1,81 @@
 -- Function entry points and evaluated expressions on x86-64.
 partial def xPrint(d: u64, slot: u64) : u64 :=
-  let ty := cell(d + 3);
-  let a := cell(d + 1);
-  let b := cgLabelStart(pos(a) + cell(a + 1));
-  let c := xLiteral(xArgReg(1), source() + b, cell(d + 9) - b);
-  let h := if ty != 2 then xPass(2, slot) else (
-    let i := xLoad(0, slot);
-    let e := xThree(72, 133, 192);
-    let no := xBranch(132);
-    let j := xString(xArgReg(2), "true");
-    let f := xBranch(233);
-    let g := xHere(no);
-    let k := xString(xArgReg(2), "false");
+  let ty:=cell(d + 3);
+  let a:=cell(d + 1);
+  let b:=cgLabelStart(pos(a) + cell(a + 1));
+  let c:=xLiteral(xArgReg(1), source() + b, cell(d + 9) - b);
+  let h:=if ty != 2 then xPass(2, slot) else (
+    let i:=xLoad(0, slot);
+    let e:=xThree(72, 133, 192);
+    let no:=xBranch(132);
+    let j:=xString(xArgReg(2), "true");
+    let f:=xBranch(233);
+    let g:=xHere(no);
+    let k:=xString(xArgReg(2), "false");
     xHere(f));
   xPrintf(if ty = 1 then "%s = %llu" else if ty = 2 then "%s = %s" else "%s = %Zd", ty = 3)
 
 partial def xNats(link: u64, fn: u64) : u64 :=
   if link = 0 then 0 else
-  let b := xPass(0, cell(link));
-  let a := xExternal(fn);
+  let b:=xPass(0, cell(link));
+  let a:=xExternal(fn);
   xNats(cell(link + 1), fn)
 partial def xInitParams(p: u64) : u64 :=
   if p = 0 then 0 else
-  let a := if cell(p + 1) = 3 then xMove(cell(p + 3), cell(p + 5)) else 0;
+  let a:=if cell(p + 1) = 3 then xMove(cell(p + 3), cell(p + 5)) else 0;
   xInitParams(cell(p + 2))
 
 partial def xBinaryIO(fd: u64) : u64 :=
-  let a := xByte(185); -- mov ecx, fd
-  let b := xDword(fd);
-  let c := xByte(186); -- mov edx, _O_BINARY
-  let d := xDword(32768);
+  let a:=xByte(185); -- mov ecx, fd
+  let b:=xDword(fd);
+  let c:=xByte(186); -- mov edx, _O_BINARY
+  let d:=xDword(32768);
   xExternal("_setmode")
 
 partial def xFunction(d: u64) : u64 :=
-  let b := put(d + 10, xPc());
-  let c := cell(d) = 4;
-  let e := systemMode() && !c && isTok(cell(d + 1), "main");
-  let f := if e then entry(b) else 0;
-  let g := e && xWindows() && cell(258) = 0;
+  let b:=put(d + 10, xPc());
+  let c:=cell(d) = 4;
+  let e:=systemMode() && !c && isTok(cell(d + 1), "main");
+  let f:=if e then entry(b) else 0;
+  let g:=e && xWindows() && cell(258) = 0;
   if !c && !g && (wordIntervals(d) || xWordLoop(d) || xScalarFunction(d)) then 0 else
   -- Up to eight arguments plus a hidden nat result pointer.
-  let a := put(233, 0);
-  let k0 := cell(d) = 2 && cgRebinds(cell(d + 6), d);
-  let a0 := k0 && cell(d + 8) >= 8;
-  let xr := put(212, if a0 then 1 else 0);
-  let b0 := put(211, 0);
-  let h := put(200, if xWindows() then 72 else if a0 then 56 else 24);
-  let i := put(201, 0);
-  let c0 := put(202, d);
-  let j := !c && cell(d + 3) = 3;
-  let d0 := if j then cgSlot(1) else 0;
-  let k := k0;
-  let l := cgParams(cell(d + 2), k);
-  let m := cgPlan(cell(d + 6));
-  let n := xEnter(cell(200));
-  let e0 := if a0 then xSaveCS() else 0;
-  let o := if j then xStore(xArgReg(0), d0) else 0;
-  let p := xSave(cell(d + 2), if j then 1 else 0);
+  let a:=put(233, 0);
+  let k0:=cell(d) = 2 && cgRebinds(cell(d + 6), d);
+  let a0:=k0 && cell(d + 8) >= 8;
+  let xr:=put(212, if a0 then 1 else 0);
+  let b0:=put(211, 0);
+  let h:=put(200, if xWindows() then 72 else if a0 then 56 else 24);
+  let i:=put(201, 0);
+  let c0:=put(202, d);
+  let j:=!c && cell(d + 3) = 3;
+  let d0:=if j then cgSlot(1) else 0;
+  let k:=k0;
+  let l:=cgParams(cell(d + 2), k);
+  let m:=cgPlan(cell(d + 6));
+  let n:=xEnter(cell(200));
+  let e0:=if a0 then xSaveCS() else 0;
+  let o:=if j then xStore(xArgReg(0), d0) else 0;
+  let p:=xSave(cell(d + 2), if j then 1 else 0);
   -- The Windows CRT otherwise translates CRLF and stops reading at ^Z.
-  let q := if g then (let r := xBinaryIO(0); xBinaryIO(1)) else 0;
-  let s := xNats(cell(201), "__gmpz_init");
-  let t := if k then xInitParams(cell(d + 2)) else 0;
-  let u := put(203, xPc());
-  let v := xExpr(cell(d + 6), cell(d) = 2);
-  let w := if c then xPrint(d, v) else if !j then 0 else (
-    let x := xPass(0, d0);
-    let y := xPass(1, v);
+  let q:=if g then (let r:=xBinaryIO(0); xBinaryIO(1)) else 0;
+  let s:=xNats(cell(201), "__gmpz_init");
+  let t:=if k then xInitParams(cell(d + 2)) else 0;
+  let u:=put(203, xPc());
+  let v:=xExpr(cell(d + 6), cell(d) = 2);
+  let w:=if c then xPrint(d, v) else if !j then 0 else (
+    let x:=xPass(0, d0);
+    let y:=xPass(1, v);
     xExternal("__gmpz_set"));
-  let z := cgHeapDropParams(cell(d + 2));
-  let A := xNats(cell(201), "__gmpz_clear");
-  let f0 := if !c && !j then xLoad(0, v) else 0;
-  let g0 := if a0 then xLoadCS() else 0;
+  let z:=cgHeapDropParams(cell(d + 2));
+  let A:=xNats(cell(201), "__gmpz_clear");
+  let f0:=if !c && !j then xLoad(0, v) else 0;
+  let g0:=if a0 then xLoadCS() else 0;
   xLeave()
 
 partial def xFunctions(d: u64) : u64 :=
   if d = 0 then 0 else
-  let a := if cell(d) = 3 then 0 else
+  let a:=if cell(d) = 3 then 0 else
               if cell(d) = 4 && cell(d + 13) = 9 then xToolEmit(d) else
               if cell(d) = 4 && cell(d + 13) = 4 then xGridEval(d) else
               if cell(d) = 4 && cell(d + 13) != 0 then fail(pos(cell(d + 1)), "map evaluations require the Apple backend") else
@@ -83,19 +83,19 @@ partial def xFunctions(d: u64) : u64 :=
   xFunctions(cell(d + 7))
 partial def xEvals(d: u64, count: u64) : u64 :=
   if d = 0 then count else if cell(d) != 4 then xEvals(cell(d + 7), count) else
-  let a := xCall(d);
+  let a:=xCall(d);
   xEvals(cell(d + 7), count + 1)
 partial def xMain(first: u64) : u64 :=
-  let a := entry(xPc());
-  let b := xEnter(32);
-  let c := if cell(114) != 0 then xExternal("fire_os_init_args") else 0;
-  let e := xEvals(first, 0);
-  if e > 0 then (let f := xTwo(49, 192); xLeave()) else
-  let d := cgMainEntryCheck(cgCheckedMain(first));
-  let g := xCall(d);
+  let a:=entry(xPc());
+  let b:=xEnter(32);
+  let c:=if cell(114) != 0 then xExternal("fire_os_init_args") else 0;
+  let e:=xEvals(first, 0);
+  if e > 0 then (let f:=xTwo(49, 192); xLeave()) else
+  let d:=cgMainEntryCheck(cgCheckedMain(first));
+  let g:=xCall(d);
   xLeave()
 partial def xGenerate(first: u64) : u64 :=
-  let a := objText();
-  let b := xFunctions(first);
-  let c := if systemMode() then scalarExport(first) else if cell(258) != 0 then xCheckedEntry(first) else xMain(first);
+  let a:=objText();
+  let b:=xFunctions(first);
+  let c:=if systemMode() then scalarExport(first) else if cell(258) != 0 then xCheckedEntry(first) else xMain(first);
   xFix(cell(204))

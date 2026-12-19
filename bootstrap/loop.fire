@@ -323,7 +323,7 @@ partial def loopScaledIndex(e: u64, width: u64) : u64 :=
   else if cell(e)=139&&cell(e+6)<=2&&loopSmall(cell(cell(e+2)+5)) < 64 &&
           scalarShift(width, 0)=loopSmall(cell(cell(e+2)+5)) then cell(e+2)
   else 0
--- One let: `off := i * 8` used as a 64-bit index still scales from i.
+-- One let: `off:=i * 8` used as a 64-bit index still scales from i.
 partial def loopScaleOf(e: u64, width: u64) : u64 :=
   let s:=loopScaledIndex(e, width);
   if s!=0 then s else
@@ -586,7 +586,7 @@ partial def loopPinSlices(p: u64, slot: u64, d: u64) : u64 :=
     loopPinSlices(cell(p+2), slot+1, d))
   else loopPinSlices(cell(p+2), slot, d)
 -- 2^k for last-param arm k in 0..7.
-partial def loopKBit(k: u64) : u64 := if k=0 then 1 else loopKBit(k-1)*2
+partial def loopKBit(k: u64) : u64:=if k=0 then 1 else loopKBit(k-1)*2
 partial def loopArmClr(i: u64) : u64 :=
   if i=8 then 0 else (let a:=put(172+i, 0); loopArmClr(i+1))
 partial def loopPrologue(d: u64) : u64 :=

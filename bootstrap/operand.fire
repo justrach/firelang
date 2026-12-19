@@ -2,7 +2,7 @@
 -- Restrict deferred arguments to immutable values. A call, branch, owner,
 -- nat or exhausted register file uses normal ordered stack lowering.
 partial def operandFits(e: u64, r: u64) : bool :=
-  let op := cell(e);
+  let op:=cell(e);
   if r >= 18 || cell(e + 6) > 2 then false else
   if op < 10 then leafAtom(e) else
   op <= 20 && operandFits(cell(e + 2), r) && operandFits(cell(e + 3), loopNext(r))
@@ -10,26 +10,26 @@ partial def operandFits(e: u64, r: u64) : bool :=
 -- Write the left spine directly to its destination. Only the right subtree
 -- needs fresh registers, never argument registers or x11 (wordOp scratch).
 partial def operandEmit(e: u64, r: u64) : u64 :=
-  let op := cell(e);
+  let op:=cell(e);
   if op = 5 then loadReg(r, cgSlotOf(e)) else
   if op < 10 then leafValue(e, r) else
-  let a := leafBase(e);
-  let b := cell(e + (if leafFlip(e) then 2 else 3));
-  let h := leafImmediate(op, a, b);
-  let ls := if op = 10 && h = 4096 then leafShift(a) else 0;
-  let c := operandEmit(if h > 4096 then cell(a + 2) else if ls != 0 then leafBase(a) else a, r);
+  let a:=leafBase(e);
+  let b:=cell(e + (if leafFlip(e) then 2 else 3));
+  let h:=leafImmediate(op, a, b);
+  let ls:=if op = 10 && h = 4096 then leafShift(a) else 0;
+  let c:=operandEmit(if h > 4096 then cell(a + 2) else if ls != 0 then leafBase(a) else a, r);
   if h != 4096 then leafApply(op, h, r, r) else
-  let d := if r < 9 then 9 else loopNext(r);
-  let rs := if op <= 11 && ls = 0 then leafShift(b) else 0;
+  let d:=if r < 9 then 9 else loopNext(r);
+  let rs:=if op <= 11 && ls = 0 then leafShift(b) else 0;
   if ls != 0 || rs != 0 then (
-    let f := operandEmit(if rs != 0 then leafBase(b) else b, d);
+    let f:=operandEmit(if rs != 0 then leafBase(b) else b, d);
     if ls != 0 then leafShifted(op, ls, r, d, r) else leafShifted(op, rs, r, r, d)) else
   -- The fit check already reserved registers for both factors. MADD has
   -- the same low 64 bits as the separate multiply and add.
   if op = 10 && cell(b) = 12 then (
-    let g := loopNext(d);
-    let x := operandEmit(cell(b + 2), d);
-    let y := operandEmit(cell(b + 3), g);
+    let g:=loopNext(d);
+    let x:=operandEmit(cell(b + 2), d);
+    let y:=operandEmit(cell(b + 3), g);
     emit(2600468480 + g * 65536 + r * 1024 + d * 32 + r)) else
-  let f := operandEmit(b, d);
+  let f:=operandEmit(b, d);
   wordOp(op, cell(e + 8), r, r, d)

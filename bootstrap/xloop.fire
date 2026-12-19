@@ -24,7 +24,7 @@ partial def xlFreeX(j: u64,s0: u64,s1: u64) : u64 :=
   let r:=xlRaw(j);
   if r=32 then 32 else
   if r=s0||r=s1||xlLiveR(cell(241),r) then xlFreeX(j+1,s0,s1) else r
-partial def xlFreeR(j: u64) : u64 := xlFreeX(j,32,32)
+partial def xlFreeR(j: u64) : u64:=xlFreeX(j,32,32)
 -- SIB index cannot encode rsp/r12 (ModRM index field 4).
 partial def xlIdx(r: u64) : u64 :=
   if r=32||xlIsXmm(r) then 32 else
@@ -1152,7 +1152,7 @@ partial def xlBodyIf(e: u64,d: u64,i: u64) : bool :=
   let f:=if cell(246)=1 then xlPushN(249,xBranch(233)) else xByte(195);
   let j:=xHere(go);
   xlBody(k,d,i)
--- Lets/stores with no self-tail. Unused `let _ := if c then store else 0`.
+-- Lets/stores with no self-tail. Unused `let _:=if c then store else 0`.
 partial def xlStmt(e: u64,i: u64) : bool :=
   if cell(e)=7 then (
     let v:=xlExpr(cell(e+2),i);
@@ -1175,7 +1175,7 @@ partial def xlIsBtsSet(rhs: u64,idxLet: u64) : bool :=
   let buf:=cell(rhs+2);
   let idx:=cell(buf+5);
   cell(idx)=5&&cell(idx+7)=idxLet&&xlBtsIdx(cell(idx+5),buf,idx)!=0
--- `n := x+y; if n < x` (unsigned wrap). CF from the ADD is still live.
+-- `n:=x+y; if n < x` (unsigned wrap). CF from the ADD is still live.
 partial def xlAddArg(e: u64,k: u64) : u64 :=
   let u:=xlUnfold(e);
   if cell(u)=10 then (if k=0 then cell(u+2) else cell(u+3)) else
@@ -1456,7 +1456,7 @@ partial def xlEpilogue(e: u64,i: u64) : bool :=
   let c:=if cell(246)=1 then xlPreserve(0,true) else 0;
   let f:=xByte(195);
   true
--- Leading `let k := literal in if ...` (nbody dt) is preheader, not the header.
+-- Leading `let k:=literal in if ...` (nbody dt) is preheader, not the header.
 partial def xlUsesAny(e: u64,p: u64) : bool :=
   if p=0 then false else xlUsesP(e,p)||xlUsesAny(e,cell(p+2))
 partial def xlLetInv(e: u64,d: u64) : bool :=

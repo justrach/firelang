@@ -330,7 +330,7 @@ partial def neonWordSearch(d: u64,e: u64) : bool :=
 -- Recognize greedy FP32 argmax scan:
 -- (p, i, n, bestKey, bestIdx):
 --   if i >= n then bestIdx else
---   let s := rtWord(p + i * 4);
+--   let s:=rtWord(p + i * 4);
 --   if (s / 8388608) % 256 = 255 then 18446744073709551615 else ...
 partial def neonCheckFiniteExpr(e: u64,bitsLet: u64) : bool :=
   if cell(e)!=15 then false else

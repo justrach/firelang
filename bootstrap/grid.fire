@@ -6,22 +6,22 @@ partial def gridNamed(d: u64) : bool :=
 
 partial def gridDefault(first: u64) : u64 :=
   if gridNamed(first) then first else
-  let a := "@grid def levenshtein(d:u64,u:u64,l:u64,x:u64,y:u64):u64 requires d <= 1498 := d + (if x != y && u >= d && l >= d then 1 else 0)";
-  let i := size() + 1;
-  let j := newBytes(i + length(a) + 3);
-  let b := sys_memcpy(j, source(), i);
-  let c := sys_memcpy(j + i, a, length(a));
-  let e := put(2, j);
-  let f := put(3, i + length(a));
-  let g := put(50, lexNext(i));
-  let d := pDecl();
-  let h := put(d + 7, first);
+  let a:="@grid def levenshtein(d:u64,u:u64,l:u64,x:u64,y:u64):u64 requires d <= 1498:=d + (if x != y && u >= d && l >= d then 1 else 0)";
+  let i:=size() + 1;
+  let j:=newBytes(i + length(a) + 3);
+  let b:=sys_memcpy(j, source(), i);
+  let c:=sys_memcpy(j + i, a, length(a));
+  let e:=put(2, j);
+  let f:=put(3, i + length(a));
+  let g:=put(50, lexNext(i));
+  let d:=pDecl();
+  let h:=put(d + 7, first);
   d
 
 partial def gridGuard(e: u64, depth: u64) : bool :=
   if depth > 8 then false else
-  let a := cell(e + 2);
-  let b := cell(e + 3);
+  let a:=cell(e + 2);
+  let b:=cell(e + 3);
   if cell(e) = 21 then gridGuard(a, depth + 1) && cell(b) != 21 && gridGuard(b, depth + 1) else
   cell(e) >= 15 && cell(e) <= 20 && cell(a) = 5 && cell(b) = 5
 
@@ -40,28 +40,28 @@ partial def gridBounds(p: u64, i: u64) : u64 :=
   if cell(p + 1) != 1 then fail(pos(cell(p)), "@grid parameters must be u64") else
   -- None of these inputs can exceed k <= 1500. Expose the known
   -- zero bits to Z3 without changing the width of any arithmetic.
-  let a := smName("(declare-const w", p);
-  let b := smName(" (_ BitVec 11)) (define-fun v", p);
-  let c := smName(" () (_ BitVec 64) ((_ zero_extend 53) w", p);
-  let e := smName(")) (assert (bvule v", p);
-  let d := smText(if i = 0 then " (bvsub k (_ bv2 64)))) " else if i < 3 then " (bvsub k (_ bv1 64)))) " else " (_ bv127 64))) ");
+  let a:=smName("(declare-const w", p);
+  let b:=smName(" (_ BitVec 11)) (define-fun v", p);
+  let c:=smName(" () (_ BitVec 64) ((_ zero_extend 53) w", p);
+  let e:=smName(")) (assert (bvule v", p);
+  let d:=smText(if i = 0 then " (bvsub k (_ bv2 64)))) " else if i < 3 then " (bvsub k (_ bv1 64)))) " else " (_ bv127 64))) ");
   gridBounds(cell(p + 2), i + 1)
 
 partial def gridDomain(d: u64) : u64 :=
-  let k := smText("(declare-const wk (_ BitVec 11)) (define-fun k () (_ BitVec 64) ((_ zero_extend 53) wk)) (assert (and (bvuge k (_ bv2 64)) (bvule k (_ bv1500 64)))) ");
+  let k:=smText("(declare-const wk (_ BitVec 11)) (define-fun k () (_ BitVec 64) ((_ zero_extend 53) wk)) (assert (and (bvuge k (_ bv2 64)) (bvule k (_ bv1500 64)))) ");
   gridBounds(cell(d + 2), 0)
 
 partial def gridProof(d: u64) : u64 :=
-  let a := cell(d + 6);
-  let at := pos(cell(d + 1));
+  let a:=cell(d + 6);
+  let at:=pos(cell(d + 1));
   if cell(d + 8) != 5 || cell(d + 3) != 1 || cell(d + 15) != 0 then fail(at, "@grid expects five u64 inputs and a pure u64 result") else
   if !gridTerm(a, 0) then fail(at, "unsupported @grid expression: use addition and conditional 1/0 increments") else
-  let b := cell(151);
-  let c := gridDomain(d);
-  let j := parPre(cell(d + 4), "cannot prove @grid requirement for every cell");
-  let e := smStart();
-  let f := smText("(bvule ");
-  let g := smTerm(a);
-  let h := smText(" k)");
-  let i := smProve(e, a, "cannot prove @grid cell <= row + column");
+  let b:=cell(151);
+  let c:=gridDomain(d);
+  let j:=parPre(cell(d + 4), "cannot prove @grid requirement for every cell");
+  let e:=smStart();
+  let f:=smText("(bvule ");
+  let g:=smTerm(a);
+  let h:=smText(" k)");
+  let i:=smProve(e, a, "cannot prove @grid cell <= row + column");
   put(151, b)

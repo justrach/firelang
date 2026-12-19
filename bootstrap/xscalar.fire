@@ -2,11 +2,11 @@
 -- arguments hold immutable lets and saved left operands. RDX:RAX is DIV's
 -- implicit operand, so a live RDX parameter moves to R11 at entry.
 partial def xScalarFits(e: u64, r: u64, leaf: bool) : bool :=
-  let op := cell(e);
+  let op:=cell(e);
   if cell(e + 6) > 2 then false else
   if op <= 5 then leafAtom(e) else
-  let a := cell(e + 2);
-  let b := cell(e + 3);
+  let a:=cell(e + 2);
+  let b:=cell(e + 3);
   if op = 7 then leaf && r < 11 && xScalarFits(a, r, leaf) && xScalarFits(b, r + 1, leaf) else
   if op = 8 then leaf && xScalarFits(a, r, leaf) && xScalarFits(b, r, leaf) && xScalarFits(cell(e + 4), r, leaf) else
   if op = 9 then xScalarFits(a, r, leaf) else
@@ -24,121 +24,121 @@ partial def xScalarFits(e: u64, r: u64, leaf: bool) : bool :=
 -- not a power of two (including zero); leave those divisions intact.
 partial def xScalarLiteral(op: u64, mode: u64, r: u64, v: u64) : u64 :=
   if op != 13 && op != 14 && v < 2147483648 then (
-    let d := if op = 11 then 232 else if op >= 15 then 248 else 192;
-    let a := if op = 12 then 105 else 129;
-    let e := xThree(72, if v < 128 then a + 2 else a, d);
-    let f := if v < 128 then xByte(v) else xDword(v);
+    let d:=if op = 11 then 232 else if op >= 15 then 248 else 192;
+    let a:=if op = 12 then 105 else 129;
+    let e:=xThree(72, if v < 128 then a + 2 else a, d);
+    let f:=if v < 128 then xByte(v) else xDword(v);
     if op >= 15 then xSet(op, false) else 0) else
-  let b := if op >= 12 && op <= 14 then scalarShift(v, 0) else 64;
-  if b = 64 then (let d := xImmReg(r, v); xWordReg(op, mode, r)) else
+  let b:=if op >= 12 && op <= 14 then scalarShift(v, 0) else 64;
+  if b = 64 then (let d:=xImmReg(r, v); xWordReg(op, mode, r)) else
   if op = 14 then (
     -- AND eax, imm32 also zeros the high word.
-    if b <= 32 then (let c := xByte(37); xDword(v - 1)) else
-    let c := xImmReg(r, v - 1);
+    if b <= 32 then (let c:=xByte(37); xDword(v - 1)) else
+    let c:=xImmReg(r, v - 1);
     xThree(73, 35, 192 + r % 8)) else
-  let d := xThree(72, 193, if op = 12 then 224 else 232);
+  let d:=xThree(72, 193, if op = 12 then 224 else 232);
   xByte(b)
 
 -- RDX is free even when the input ABI used it (saved to R11). Select
 -- the reverse difference or zero on unsigned borrow from the final SUB.
 partial def xDifference(test: u64, kind: u64) : u64 :=
-  let x := loopRef(cell(test + (if kind = 3 then 3 else 2)));
-  let y := loopRef(cell(test + (if kind = 3 then 2 else 3)));
-  let c := if kind != 1 then xTwo(49, 210) else (
-    let a := xThree(72 + y / 8, 139, 208 + y % 8);
+  let x:=loopRef(cell(test + (if kind = 3 then 3 else 2)));
+  let y:=loopRef(cell(test + (if kind = 3 then 2 else 3)));
+  let c:=if kind != 1 then xTwo(49, 210) else (
+    let a:=xThree(72 + y / 8, 139, 208 + y % 8);
     xThree(72 + x / 8, 43, 208 + x % 8));
-  let b := xThree(72 + x / 8, 139, 192 + x % 8);
-  let d := xThree(72 + y / 8, 43, 192 + y % 8);
-  let e := xByte(72);
+  let b:=xThree(72 + x / 8, 139, 192 + x % 8);
+  let d:=xThree(72 + y / 8, 43, 192 + y % 8);
+  let e:=xByte(72);
   xThree(15, 66, 194) -- cmovb rax, rdx
 
 partial def xScalar(e: u64, r: u64, leaf: bool) : u64 :=
-  let op := cell(e);
+  let op:=cell(e);
   if op <= 3 then xImm(if op = 1 then wordValue(cell(e + 1)) else if op = 2 then 1 else 0) else
   if op = 5 then (
     if !leaf then xLoad(0, cgSlotOf(e)) else
-    let x := loopRef(e);
+    let x:=loopRef(e);
     xThree(72 + x / 8, 139, 192 + x % 8)) else
-  let a := cell(e + 2);
-  let b := cell(e + 3);
-  let c := if op = 8 then wordDifference(a, b, cell(e + 4)) else 0;
+  let a:=cell(e + 2);
+  let b:=cell(e + 3);
+  let c:=if op = 8 then wordDifference(a, b, cell(e + 4)) else 0;
   if c != 0 then xDifference(a, c) else
   -- A bound word cannot be clobbered while computing the j input.
   if leaf && (op = 10 || op = 12) && cell(a) = 5 && cell(b) > 5 then (
-    let d := xScalar(b, r, leaf);
+    let d:=xScalar(b, r, leaf);
     xWordReg(op, 0, loopRef(a))) else
-  let f := xScalar(a, r, leaf);
+  let f:=xScalar(a, r, leaf);
   if op = 21 || op = 22 then (
-    let g := xThree(73, 137, 192 + r % 8);
-    let x := xScalar(b, r + 1, leaf);
+    let g:=xThree(73, 137, 192 + r % 8);
+    let x:=xScalar(b, r + 1, leaf);
     xThree(73, if op = 21 then 35 else 11, 192 + r % 8)) else
   if op = 7 then (
-    let g := xThree(73, 137, 192 + r % 8);
-    let h := put(e + 13, r);
+    let g:=xThree(73, 137, 192 + r % 8);
+    let h:=put(e + 13, r);
     xScalar(b, r + 1, leaf)) else
   if op = 8 then (
     -- The checked guard must run before either arm, even for pure DIV.
-    let i := xThree(72, 133, 192);
-    let j := cell(e + 4);
-    let l := wordCommon(b, j);
+    let i:=xThree(72, 133, 192);
+    let j:=cell(e + 4);
+    let l:=wordCommon(b, j);
     if l || (cell(b) = 5 && leafAtom(j)) then (
       -- MOV preserves flags; select a base register before any l op.
-      let x := xScalar(if l then cell(j + 2) else j, r, leaf);
-      let y := loopRef(if l then cell(b + 2) else b);
-      let z := xByte(72 + y / 8);
-      let m := xThree(15, 69, 192 + y % 8);
+      let x:=xScalar(if l then cell(j + 2) else j, r, leaf);
+      let y:=loopRef(if l then cell(b + 2) else b);
+      let z:=xByte(72 + y / 8);
+      let m:=xThree(15, 69, 192 + y % 8);
       if l then xScalarLiteral(cell(b), 0, r, loopSmall(cell(b + 3))) else 0) else
-    let no := xBranch(132);
-    let x := xScalar(b, r, leaf);
-    let y := xBranch(233);
-    let n := xHere(no);
-    let z := xScalar(cell(e + 4), r, leaf);
+    let no:=xBranch(132);
+    let x:=xScalar(b, r, leaf);
+    let y:=xBranch(233);
+    let n:=xHere(no);
+    let z:=xScalar(cell(e + 4), r, leaf);
     xHere(y)) else
-  if op = 9 then (let o := xThree(72, 131, 240); xByte(1)) else
+  if op = 9 then (let o:=xThree(72, 131, 240); xByte(1)) else
   if bitIsOp(op) then (
     if op = 141 then (
-      let x := xByte(185); let y := xDword(64);
-      let q := xByte(72); let s := xThree(15, 188, 192);
-      let t := xByte(72); xThree(15, 68, 193)) else
-    let x := cell(a + 5);
-    let k := loopSmall(x);
+      let x:=xByte(185); let y:=xDword(64);
+      let q:=xByte(72); let s:=xThree(15, 188, 192);
+      let t:=xByte(72); xThree(15, 68, 193)) else
+    let x:=cell(a + 5);
+    let k:=loopSmall(x);
     if (op = 139 || op = 140) && k < 64 then (
-      if k = 0 then 0 else (let sh := xThree(72, 193, if op = 139 then 224 else 232); xByte(k))) else
+      if k = 0 then 0 else (let sh:=xThree(72, 193, if op = 139 then 224 else 232); xByte(k))) else
     if op = 139 || op = 140 then (
-      let g := xThree(73, 137, 192 + r % 8);
-      let y := xScalar(x, r + 1, leaf);
-      let cl := xThree(72, 137, 193);
-      let z := xTwo(73, 144 + r % 8);
+      let g:=xThree(73, 137, 192 + r % 8);
+      let y:=xScalar(x, r + 1, leaf);
+      let cl:=xThree(72, 137, 193);
+      let z:=xTwo(73, 144 + r % 8);
       xThree(72, 211, if op = 139 then 224 else 232)) else
     if cell(x) = 1 && k < 2147483648 && (op = 136 || op = 142 || op = 143 || op = 144) then (
       if op = 144 then (
-        let y := xThree(72, if k < 128 then 107 else 105, 192);
+        let y:=xThree(72, if k < 128 then 107 else 105, 192);
         if k < 128 then xByte(k) else xDword(k)) else
-      let y := if op = 136 then 224 else if op = 143 then 232 else 192;
-      let z := xThree(72, if k < 128 then 131 else 129, y);
+      let y:=if op = 136 then 224 else if op = 143 then 232 else 192;
+      let z:=xThree(72, if k < 128 then 131 else 129, y);
       if k < 128 then xByte(k) else xDword(k)) else
     -- LHS in RAX, RHS saved in R8+r. REX.B so RM is that saved register;
     -- IMUL/AND/OR/XOR/ADD/SUB r64, r/m64 writes RAX (not IMUL RAX, RAX).
-    let g := xThree(73, 137, 192 + r % 8);
-    let y := xScalar(x, r + 1, leaf);
-    let u := xTwo(73, 144 + r % 8);
-    if op = 144 then (let p := xByte(73); xThree(15, 175, 192 + r % 8)) else
+    let g:=xThree(73, 137, 192 + r % 8);
+    let y:=xScalar(x, r + 1, leaf);
+    let u:=xTwo(73, 144 + r % 8);
+    if op = 144 then (let p:=xByte(73); xThree(15, 175, 192 + r % 8)) else
     xThree(73, if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, 192 + r % 8)) else
-  let v := cell(e + 8);
+  let v:=cell(e + 8);
   if cell(b) = 1 then xScalarLiteral(op, v, r, wordValue(cell(b + 1))) else
   if leaf && cell(b) = 5 then xWordReg(op, v, loopRef(b)) else
-  let x := if cell(b) = 5 then xLoad(r, cgSlotOf(b)) else (
-    let g := xThree(73, 137, 192 + r % 8);
-    let w := xScalar(b, r + 1, leaf);
+  let x:=if cell(b) = 5 then xLoad(r, cgSlotOf(b)) else (
+    let g:=xThree(73, 137, 192 + r % 8);
+    let w:=xScalar(b, r + 1, leaf);
     xTwo(73, 144 + r % 8)); -- xchg rax, saved
   xWordReg(op, v, r)
 
 -- Reject stack arguments, nat, owners and views before emitting any bytes.
 partial def xScalarParams(p: u64, i: u64) : bool :=
   if p = 0 then true else
-  let b := xArgReg(i);
+  let b:=xArgReg(i);
   if b = 0 || cell(p + 1) > 2 then false else
-  let a := put(p + 3, if b = 2 then 11 else b);
+  let a:=put(p + 3, if b = 2 then 11 else b);
   xScalarParams(cell(p + 2), i + 1)
 
 -- For small self-tail loops stage the next arguments in volatile registers
@@ -149,39 +149,39 @@ partial def xTailFits(e: u64, r: u64) : bool :=
 
 partial def xTailStage(e: u64, p: u64, r: u64) : u64 :=
   if e = 0 then 0 else
-  let a := xScalar(e, r, true);
-  let b := cell(e + 5) = 0;
-  let c := if b then 0 else xThree(73, 137, 192 + r % 8);
-  let d := xTailStage(cell(e + 5), cell(p + 2), r + 1);
-  let g := cell(p + 3);
-  let f := if b then 0 else r;
+  let a:=xScalar(e, r, true);
+  let b:=cell(e + 5) = 0;
+  let c:=if b then 0 else xThree(73, 137, 192 + r % 8);
+  let d:=xTailStage(cell(e + 5), cell(p + 2), r + 1);
+  let g:=cell(p + 3);
+  let f:=if b then 0 else r;
   xThree(72 + g / 8 * 4 + f / 8, 139, 192 + g % 8 * 8 + f % 8)
 
 partial def xScalarLoop(d: u64, e: u64, r: u64) : bool :=
   if cell(d) != 2 || cell(e) != 8 then false else
-  let a := cell(e + 4);
+  let a:=cell(e + 4);
   if cell(a) != 6 || cell(a + 7) != d || !xScalarFits(cell(e + 2), r, true) ||
      !xScalarFits(cell(e + 3), r, true) || !xTailFits(cell(a + 2), r) then false else
-  let b := xBranch(233);
-  let c := xPc();
-  let f := xTailStage(cell(a + 2), cell(d + 2), r);
-  let g := xHere(b);
-  let h := xScalar(cell(e + 2), r, true);
-  let i := xThree(72, 133, 192);
-  let j := xPatch(xBranch(132), c);
-  let k := xScalar(cell(e + 3), r, true);
+  let b:=xBranch(233);
+  let c:=xPc();
+  let f:=xTailStage(cell(a + 2), cell(d + 2), r);
+  let g:=xHere(b);
+  let h:=xScalar(cell(e + 2), r, true);
+  let i:=xThree(72, 133, 192);
+  let j:=xPatch(xBranch(132), c);
+  let k:=xScalar(cell(e + 3), r, true);
   true
 
 partial def xScalarFunction(d: u64) : bool :=
-  let a := cell(d + 8);
-  let b := a + (if xWindows() then 6 else 4);
-  let r := if b < 8 then 8 else b;
-  let e := cell(d + 6);
+  let a:=cell(d + 8);
+  let b:=a + (if xWindows() then 6 else 4);
+  let r:=if b < 8 then 8 else b;
+  let e:=cell(d + 6);
   if !xScalarParams(cell(d + 2), 0) then false else
-  let c := xPc();
-  let f := if a > (if xWindows() then 1 else 2) then xThree(73, 137, 211) else 0;
-  let g := xScalarLoop(d, e, r);
-  if !g && !xScalarFits(e, r, true) then (let h := put(250, c); false) else
-  let i := if g then 0 else xScalar(e, r, true);
-  let j := xByte(195);
+  let c:=xPc();
+  let f:=if a > (if xWindows() then 1 else 2) then xThree(73, 137, 211) else 0;
+  let g:=xScalarLoop(d, e, r);
+  if !g && !xScalarFits(e, r, true) then (let h:=put(250, c); false) else
+  let i:=if g then 0 else xScalar(e, r, true);
+  let j:=xByte(195);
   true
