@@ -169,6 +169,16 @@ partial def tSignedNe0(x: u64, m: u64) : u64 :=
   if m = 1 then (
     if x = 0 then 1 else if x <= 0 then 77 else 2) else 0
 
+-- Unsigned j>lo proves j!=0; leaf-atom `if j=0 then 10 else 20` must
+-- emit 20 (cmov always-false), not xlReg(64+65)=0x81 corrupt code.
+partial def tCmov(j: u64, lo: u64, k: u64, m: u64) : u64 :=
+  if m = 0 then tCmov(j, lo, k, 1) else
+  if j > lo then
+    let v := if j = 0 then 10 else 20;
+    if k = 0 then v else tCmov(j, lo, Bit.sub(k, 1), 1)
+  else
+    if k = 0 then 7 else tCmov(j, lo, Bit.sub(k, 1), 1)
+
 partial def main() : u64 uses [Io] :=
   let s := lit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   let a := tNe(5, 3, 0, 1);
@@ -179,7 +189,8 @@ partial def main() : u64 uses [Io] :=
   let f := tDecLeak(s, 3, 0);
   let g := tSignedNe0(0, 0);
   let h := tSignedNe0(5, 0);
-  let ok := if a = 1 && b = 99 && c = 99 && d = 77 && e = 0 && f = 0 && g = 1 && h = 2 then 1 else 0;
+  let i := tCmov(5, 3, 0, 0);
+  let ok := if a = 1 && b = 99 && c = 99 && d = 77 && e = 0 && f = 0 && g = 1 && h = 2 && i = 20 then 1 else 0;
   let s0 := appU64(byteBuf(0), ok);
   let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
   let w := wr(byteBufBytes(s1));
