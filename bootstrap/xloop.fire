@@ -110,7 +110,9 @@ partial def xlScale(e: u64) : u64 :=
 
 partial def xlImm(op: u64, dst: u64, v: u64) : u64 :=
   let mul := op = 12;
-  let ext := if mul then dst % 8 * 8 else if op = 11 then 40 else if op >= 15 then 56 else 0;
+  let ext := if mul then dst % 8 * 8 else if op = 11 then 40 else
+    if op = 136 then 32 else if op = 137 then 8 else if op = 138 then 48 else
+    if op >= 15 then 56 else 0;
   let rex := 72 + dst / 8 * (if mul then 5 else 1);
   let ins := xThree(rex, (if mul then 105 else 129) + (if v < 128 then 2 else 0), 192 + ext + dst % 8);
   if v < 128 then xByte(v) else xDword(v)
@@ -256,12 +258,12 @@ partial def xlBit(e: u64, i: u64) : u64 :=
     let sh := xThree(72 + dst / 8, 193, (if op = 139 then 224 else 232) + dst % 8);
     let imm := xByte(k);
     dst
-  ) else if op = 142 && cell(b) = 1 && k < 2147483648 then (
-    if k = 0 then ar else
+  ) else if (op = 136 || op = 137 || op = 138 || op = 142 || op = 143) && cell(b) = 1 && k < 2147483648 then (
+    if (op = 142 || op = 143) && k = 0 then ar else
     let copy := xlMove(dst, ar);
-    let calc := xlImm(10, dst, k);
+    let calc := xlImm(if op = 142 then 10 else if op = 143 then 11 else op, dst, k);
     dst
-  ) else if op = 143 && cell(b) = 1 && k < 2147483648 then (
+  ) else if op = 144 && cell(b) = 1 && k < 2147483648 then (
     if k = 1 then (let c := xlMove(dst, ar); dst) else
     if k = 2 || k = 4 || k = 8 then (
       let c := xlMove(dst, ar);
@@ -283,12 +285,12 @@ partial def xlBit(e: u64, i: u64) : u64 :=
   let br := xlAsGpr(xlExpr(b, i + 1), i + 1);
   if br = 32 then 32 else
   if br = dst && ar != dst then (
-    let calc := if op = 143 then xlReg(175, dst, ar) else
-      xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else 3, dst, ar);
+    let calc := if op = 144 then xlReg(175, dst, ar) else
+      xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, dst, ar);
     dst) else
   let copy := xlMove(dst, ar);
-  let calc := if op = 143 then xlReg(175, dst, br) else
-    xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else 3, dst, br);
+  let calc := if op = 144 then xlReg(175, dst, br) else
+    xlReg(if op = 136 then 35 else if op = 137 then 11 else if op = 138 then 51 else if op = 143 then 43 else 3, dst, br);
   dst
 
 -- ByteBuf: {data*, len, cap, error}. Loads go through the data pointer.
@@ -587,7 +589,7 @@ partial def xlIsLen(e: u64) : bool := cell(e) = 86
 
 partial def xlIsWordOff(e: u64) : bool :=
   let a := cell(e + 2);
-  cell(e) = 142 && cell(a) = 143 && loopSmall(cell(a + 5)) = 8 &&
+  cell(e) = 142 && cell(a) = 144 && loopSmall(cell(a + 5)) = 8 &&
     loopSmall(cell(cell(a + 2) + 5)) = 8
 
 partial def xlIsMaxWord(e: u64) : bool :=
@@ -602,7 +604,7 @@ partial def xlTimes8(e: u64) : u64 :=
   if cell(e) = 12 then (
     if cell(e + 3) = 1 && loopSmall(cell(e + 3)) = 8 then cell(e + 2) else
     if cell(e + 2) = 1 && loopSmall(cell(e + 2)) = 8 then cell(e + 3) else 0) else
-  if cell(e) = 143 then (
+  if cell(e) = 144 then (
     let a := cell(e + 2);
     let b := cell(a + 5);
     if cell(b) = 1 && loopSmall(b) = 8 then a else
@@ -686,7 +688,7 @@ partial def xlRole(e: u64, p: u64, d: u64, fc: bool) : u64 :=
   let here := if op = 5 && cell(e + 7) = p then (if fc then 1 else 2) else 0;
   let nxt := op = 127 || (op = 6 && cell(e + 7) = d);
   let a := if op = 5 || op = 1 then 0 else xlRole(cell(e + 2), p, d, nxt);
-  let b := if op = 5 || op = 1 || op = 6 || op = 127 || (op >= 136 && op <= 143) then 0 else
+  let b := if op = 5 || op = 1 || op = 6 || op = 127 || (op >= 136 && op <= 144) then 0 else
     xlRole(cell(e + 3), p, d, false);
   let c := if op != 8 then 0 else xlRole(cell(e + 4), p, d, false);
   let s := xlRole(cell(e + 5), p, d, fc);

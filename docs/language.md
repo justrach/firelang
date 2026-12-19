@@ -188,7 +188,7 @@ Checked `+`, `-` and `*` on `u64` must prove they stay in range. `Bit.add`, `Bit
 - `Bit.shl`, `Bit.shr` (logical; a constant distance below 64 becomes UBFM / SHR)
 - `ctz` (count trailing zeros; 64 when the word is 0)
 
-On x64 the scalar backend keeps the left operand in `RAX` and the right operand in `R8+r` with REX.B, so `Bit.mul` is `IMUL RAX, r8` — never `IMUL RAX, RAX`. `bench/check_bit_wrap.py` checks wraparound identities.
+On x64 the scalar backend keeps the left operand in `RAX` and the right operand in `R8+r` with REX.B, so `Bit.mul` is `IMUL RAX, r8` — never `IMUL RAX, RAX`. `bench/check_bit_wrap.py` checks wraparound identities for `Bit.add` / `Bit.sub` / `Bit.mul` and that a frame-free `Float.sqrt` loop emits a legal `fsqrt` (not the unallocated 1-source encoding `0x1E62C000`).
 
 ### Parallel agent worktrees
 

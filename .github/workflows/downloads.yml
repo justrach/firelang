@@ -59,6 +59,8 @@ jobs:
       - run: python -B bench/check_bytes_neon.py
       - run: python -B bench/check_checked_bytes_atomics.py
       - run: python -B bench/check_os_fire.py
+      - run: python -B bench/check_bit_wrap.py
+      - run: python -B bench/check_hbench.py
       - run: python -I tools/release_solvers.py .fire-build/solvers
       - run: FIRE_Z3_DIR=.fire-build/solvers /bin/sh tools/package_native.sh dist/native
       - run: /bin/sh tools/package_executables.sh dist/agent

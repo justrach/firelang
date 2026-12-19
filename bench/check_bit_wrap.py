@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wrapping Bit.add / wrap-sub / Bit.mul and a frame-free Float.sqrt loop."""
+"""Wrapping Bit.add / Bit.sub / Bit.mul and a frame-free Float.sqrt loop."""
 from pathlib import Path
 import os
 import platform
@@ -30,8 +30,7 @@ partial def sumSq(n: u64, i: u64, acc: u64) : u64 :=
 
 partial def main() : u64 uses [Io] :=
   let add0 := Bit.add(18446744073709551615, 1);
-  -- wrap-sub: a - b == a + (~b + 1); Bit.sub is not an opcode after PR #30.
-  let sub0 := Bit.add(0, Bit.add(Bit.xor(1, 18446744073709551615), 1));
+  let sub0 := Bit.sub(0, 1);
   let mul0 := Bit.mul(4294967296, 4294967296);
   let xor1 := Bit.xor(1, 1);
   let sq := Float.toI64(sumSq(8, 1, Float.fromU64(0)));

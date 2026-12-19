@@ -2,94 +2,149 @@
 """RESULT= parity: Fire vs C -O3 on the five hbench kernels. Per-run timeout."""
 from pathlib import Path
 import os
+import platform
 import shutil
+import struct
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / ".fire-build" / "hbench"
+OUT = ROOT / '.fire-build' / 'hbench'
 BENCHES = (
-    "01_sieve",
-    "02_nbody",
-    "03_matmul",
-    "04_mandelbrot",
-    "05_quicksort",
+    '01_sieve',
+    '02_nbody',
+    '03_matmul',
+    '04_mandelbrot',
+    '05_quicksort',
 )
 TIMEOUT = {
-    "01_sieve": 60,
-    "02_nbody": 180,
-    "03_matmul": 120,
-    "04_mandelbrot": 180,
-    "05_quicksort": 90,
+    '01_sieve': 60,
+    '02_nbody': 180,
+    '03_matmul': 120,
+    '04_mandelbrot': 180,
+    '05_quicksort': 90,
 }
+# Unallocated 1-source FP encoding previously emitted for FSQRT in loopFloatD.
+BAD_FSQRT = 0x1E62C000
+GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
+# ldr Xt, [Xn, Xm, lsl #3]  (option=LSL, S=1 on 64-bit)
+LDR_X_LSL3 = 0xF8607800
+LDR_X_LSL3_MASK = 0xFFE0FC00
+# fmov dN, #4.0
+FMOV_D_4 = 0x1E621000
+FMOV_D_4_MASK = 0xFFFFFFE0
+# sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
+SUB_LSL3 = 0xCB000C00
+SUB_LSL3_MASK = 0xFFE0FC00
 
 
 def fire_cmd():
-    if os.name == "nt":
-        return [str(ROOT / "firec.cmd")]
-    cli = ROOT / "firec"
-    return [str(cli if cli.is_file() else ROOT / "fire")]
+    if os.name == 'nt':
+        return [str(ROOT / 'firec.cmd')]
+    cli = ROOT / 'firec'
+    if cli.is_file():
+        return [str(cli)]
+    fire = ROOT / 'fire'
+    if fire.is_file():
+        return [str(fire)]
+    raise AssertionError('no ./fire, ./firec, or ./firec.cmd in the checkout root')
 
 
 def zig_cc():
-    zig = shutil.which("zig")
+    zig = shutil.which('zig')
     if zig:
         return zig
     for cand in (
-        Path(r"C:\Users\Docker\tools\zig-x86_64-windows-0.17.1\zig.exe"),
-        Path(r"C:\Users\Docker\tools\fire-tools\ziglang\zig.exe"),
+        Path(r'C:\Users\Docker\tools\zig-x86_64-windows-0.17.1\zig.exe'),
+        Path(r'C:\Users\Docker\tools\fire-tools\ziglang\zig.exe'),
     ):
         if cand.is_file():
             return str(cand)
     return None
 
 
+def c_src(name: str) -> Path:
+    nested = ROOT / 'bench' / 'hbench' / 'c' / f'{name}.c'
+    if nested.exists():
+        return nested
+    top = ROOT / 'bench' / 'hbench' / f'{name}.c'
+    if top.exists():
+        return top
+    raise AssertionError(f'missing C source for {name}')
+
+
+def compile_c(name: str, cexe: Path) -> None:
+    csrc = c_src(name)
+    zig = zig_cc() if os.name == 'nt' else None
+    if zig:
+        cc = [zig, 'cc', '-O3', '-ffp-contract=off', str(csrc), '-o', str(cexe)]
+        if name.startswith('02_'):
+            cc.insert(-2, '-lm')
+    else:
+        if platform.system() == 'Darwin':
+            cc_bin = os.environ.get('CC') or shutil.which('clang') or 'clang'
+        else:
+            cc_bin = os.environ.get('CC') or shutil.which('clang') or shutil.which('gcc') or 'cc'
+        cc = [cc_bin, '-std=c11', '-O3', str(csrc), '-o', str(cexe)]
+        if name.startswith('02_'):
+            cc.append('-lm')
+    check_call(cc, f'c {name}')
+
+
 def check_call(cmd, what, cwd=None):
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if r.returncode != 0:
-        raise AssertionError(f"{what} failed ({r.returncode}):\n{r.stderr}\n{r.stdout}")
+        raise AssertionError(f'{what} failed ({r.returncode}):\n{r.stderr}\n{r.stdout}')
     return r
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    zig = zig_cc()
-    ext = ".exe" if os.name == "nt" else ""
+    ext = '.exe' if os.name == 'nt' else ''
+    fire_exes = {}
     for name in BENCHES:
-        src = ROOT / "bench" / "hbench" / f"{name}.fire"
-        exe = OUT / f"{name}_fire{ext}"
-        check_call(fire_cmd() + ["build", "--release", str(src), "-o", str(exe)], f"fire {name}", cwd=ROOT)
-        csrc = ROOT / "bench" / "hbench" / f"{name}.c"
-        cexe = OUT / f"{name}_c{ext}"
-        if zig:
-            cc = [zig, "cc", "-O3", "-ffp-contract=off", str(csrc), "-o", str(cexe)]
-            if name.startswith("02_"):
-                cc.insert(-2, "-lm")
-        else:
-            cc_bin = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or "cc"
-            cc = [cc_bin, "-std=c11", "-O3", str(csrc), "-o", str(cexe)]
-            if name.startswith("02_"):
-                cc.append("-lm")
-        check_call(cc, f"c {name}")
+        src = ROOT / 'bench' / 'hbench' / f'{name}.fire'
+        exe = OUT / f'{name}_fire{ext}'
+        check_call(fire_cmd() + ['build', '--release', str(src), '-o', str(exe)], f'fire {name}', cwd=ROOT)
+        fire_exes[name] = exe
+        cexe = OUT / f'{name}_c{ext}'
+        compile_c(name, cexe)
         fr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=TIMEOUT[name])
         cr = subprocess.run([str(cexe)], capture_output=True, text=True, timeout=TIMEOUT[name])
-        fo = next((ln.strip() for ln in fr.stdout.splitlines() if ln.startswith("RESULT=")), "")
-        co = next((ln.strip() for ln in cr.stdout.splitlines() if ln.startswith("RESULT=")), "")
+        fo = next((ln.strip() for ln in fr.stdout.splitlines() if ln.startswith('RESULT=')), '')
+        co = next((ln.strip() for ln in cr.stdout.splitlines() if ln.startswith('RESULT=')), '')
         if fr.returncode != 0 or cr.returncode != 0:
             raise AssertionError(
-                f"{name} rc Fire={fr.returncode} C={cr.returncode}\nFire {fr.stdout!r}\nC {cr.stdout!r}"
-            )
-        if fo != co or not fo.startswith("RESULT="):
-            raise AssertionError(f"{name} RESULT mismatch\nFire {fo!r}\nC {co!r}")
-        print(f"{name}: {fo}")
-    print("hbench RESULT= parity OK")
+                f'{name} rc Fire={fr.returncode} C={cr.returncode}\nFire {fr.stdout!r}\nC {cr.stdout!r}')
+        if fo != co or not fo.startswith('RESULT='):
+            raise AssertionError(f'{name} RESULT mismatch\nFire {fo!r}\nC {co!r}')
+        print(f'{name}: {fo}')
+
+    nbody = fire_exes['02_nbody'].read_bytes()
+    words = struct.unpack('<%dI' % (len(nbody) // 4), nbody[:len(nbody) // 4 * 4])
+    if BAD_FSQRT in words:
+        raise AssertionError('02_nbody contains illegal FSQRT encoding 0x1E62C000')
+    if platform.system() == 'Darwin' and platform.machine() == 'arm64':
+        if not any((w & 0xFFFFFC00) == GOOD_FSQRT for w in words):
+            raise AssertionError('02_nbody missing FSQRT d0,d0 encoding 0x1E61C000')
+        if not any((w & SUB_LSL3_MASK) == SUB_LSL3 for w in words):
+            raise AssertionError('02_nbody missing sub xN, xN, xN, lsl #3 for *56')
+        qs = fire_exes['05_quicksort'].read_bytes()
+        qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
+        if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
+            raise AssertionError('05_quicksort missing ldr xN, [xN, xN, lsl #3]')
+        mandel = fire_exes['04_mandelbrot'].read_bytes()
+        mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
+        if not any((w & FMOV_D_4_MASK) == FMOV_D_4 for w in mw):
+            raise AssertionError('04_mandelbrot missing fmov dN, #4.0')
+    print('hbench RESULT= parity OK')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     try:
         main()
     except subprocess.TimeoutExpired as e:
-        print(f"timed out: {e}", file=sys.stderr)
+        print(f'timed out: {e}', file=sys.stderr)
         sys.exit(1)
     except AssertionError as e:
         print(e, file=sys.stderr)
