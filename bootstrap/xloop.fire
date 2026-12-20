@@ -165,7 +165,8 @@ if k=32 then(let j:=xThree(64+r/8*4+a/8,139,192+r%8*8+a%8);r)else
 let l:=xlMove(r,a);if k<32 then(let m:=xThree(72+r/8,129,224+r%8);let t:=xDword(loopSmall(q)-1);r)else
 if cell(e+8)=0||cell(q)!=5||s=32 then 32 else
 let n:=xlMove(s,r);let t:=xlReg(43,s,loopRef(q));let o:=xlReg(67,r,s);r
-partial def xlRhs(a:u64,b:u64,ar:u64,i:u64):u64:=let j:=xlNext(i,ar);let s1:=cell(241);let sa:=cell(a+13);let sv:=if ar<16 then(let p:=put(a+13,ar);xlPU(a))else 0;let r:=xlAG(xlExpr(b,j),j);let rs:=put(241,s1);let ra:=put(a+13,sa);r
+partial def xlHold2(a:u64,ra:u64,c:u64,rc:u64,b:u64,i:u64,ag:bool):u64:=let s1:=cell(241);let sa:=cell(a+13);let sc:=cell(c+13);let j0:=if ra=32 then i else xlNext(i,ra);let p0:=if ra<16 then(let z:=put(a+13,ra);xlPU(a))else 0;let j1:=if rc=32 then j0 else xlNext(j0,rc);let p1:=if rc<16 then(let z:=put(c+13,rc);xlPU(c))else 0;let v:=xlExpr(b,j1);let x:=if ag then xlAG(v,j1)else v;let ok:=(ra>=16||cell(a+13)=ra)&&(rc>=16||cell(c+13)=rc);let rs:=put(241,s1);let r0:=put(a+13,sa);let r1:=put(c+13,sc);if ok then x else 32
+partial def xlRhs(a:u64,b:u64,ar:u64,i:u64):u64:=xlHold2(a,ar,a,32,b,i,true)
 partial def xlBit(e:u64,i:u64):u64:=let op:=cell(e);let a:=cell(e+2);let b:=cell(a+5);let h:=xlTemp(i);if h=32||op=141 then 32 else
 let j:=if op=136 then xlBtJ(e)else 0;if j!=0 then(let jr:=xlAG(xlExpr(j,i+1),i+1);if jr=32 then 32 else
 let bt:=xlBtLoad(jr,i+1);let sb:=xlReg(27,h,h);let ng:=xThree(72+h/8,247,216+h%8);h)else
@@ -266,18 +267,18 @@ let l:=xlExpr(cell(c+5),xlNext(i,br));if l=32 then 32 else
 if!(op=133&&xlXm(l))&&xlXm(l)then 32 else
 let m:=if op=133&&xlXm(l)then xOff(2,true,l-16,14,g)else
 xOff(if op=135 then 1 else 0,true,l,14,g);let hu:=xlHU(14,g,true,if xlXm(l)||op=135 then 32 else l);br)else
-let kn:=f&&xlKn(ib)&&h=0&&mp=0;let cr:=if mp!=0&&h=0 then xlSC(mp,ks)else 32;let ir:=if kn then 0 else if cr!=32 then cr else xlIdx(xlAG(xlExpr(if h!=0 then h else if cell(c)=5 then c else ib,xlNext(i,br)),xlNext(i,br)));if!kn&&(ir=32||xlXm(ir))then 32 else
+let kn:=f&&xlKn(ib)&&h=0&&mp=0;let cr:=if mp!=0&&h=0 then xlSC(mp,ks)else 32;let pb0:=xlPinB(a);let ex:=if h!=0 then h else if cell(c)=5 then c else ib;let ir:=if kn then 0 else if cr!=32 then cr else xlIdx(if pb0=32 then xlHold2(a,br,a,32,ex,i,true)else xlAG(xlExpr(ex,xlNext(i,br)),xlNext(i,br)));if!kn&&(ir=32||xlXm(ir))then 32 else
 if op=82||op=88||op=121||op=132||op=134 then(let t:=xlTemp(i);let j:=if t!=32&&t!=ir then t else xlFreeX(0,ir,32);if j=32 then 32 else
-let ix:=ir;let pb:=xlPinB(a);let k:=if pb!=32 then pb else
+let ix:=ir;let pb:=pb0;let k:=if pb!=32 then pb else
 (let p:=xOff(0,false,j,br,0);j);if op=82||op=88 then(let zx:=xLoadZxByte(j,k,ix);j)else
 if kn then(let o1:=xlKV(ib)+g;if op!=134&&xlIH(k,o1)then(let mv:=xlMove(j,cell(268));j)else
 (let ld:=xOff(if op=134 then 1 else 0,false,j,k,o1);j))else
 if op=121||h!=0 then(let w:=xSib(0,false,j,k,ix,g,1);j)else
 (let w:=xSib(if op=134 then 1 else 0,false,j,k,ix,g,0);j))else
-let vr:=xlExpr(cell(c+5),xlNext(xlNext(i,br),ir));if vr=32 then 32 else
+let vr:=xlHold2(a,if pb0=32 then br else 32,c,if kn then 32 else ir,cell(c+5),i,false);if vr=32 then 32 else
 let j:=if(op=122||op=133)&&xlXm(vr)then 2 else
 if op=135 then 1 else if xlXm(vr)then 32 else if op=83||op=89 then 6 else 0;if j=32 then 32 else
-let rv:=if j=2 then vr-16 else vr;if xlPinB(a)!=32 then(let k2:=xlPinB(a);let o2:=if kn then xlKV(ib)+g else 0;let st:=if kn then xOff(j,true,rv,k2,o2)else
+let rv:=if j=2 then vr-16 else vr;if pb0!=32 then(let k2:=pb0;let o2:=if kn then xlKV(ib)+g else 0;let st:=if kn then xOff(j,true,rv,k2,o2)else
 xSib(j,true,rv,k2,ir,g,if op=122||h!=0 then 1 else 0);let hu:=xlHU(k2,o2,kn,if j=2||j=6||j=1 then 32 else rv);br)else
 let b:=xlFreeX(0,ir,if xlXm(vr)then 32 else vr);if b=32 then 32 else
 let p:=xOff(0,false,b,br,0);let o3:=if kn then xlKV(ib)+g else 0;let st:=if kn then xOff(j,true,rv,b,o3)else
@@ -285,9 +286,9 @@ xSib(j,true,rv,b,ir,g,if op=122||h!=0 then 1 else 0);br
 partial def xlHeap(e:u64,i:u64):u64:=let op:=cell(e);let a:=cell(e+2);let br:=xlExpr(a,i);if br=32||xlXm(br)then 32 else
 let b:=xlTemp(i);if b=32 then 32 else
 if op=35 then(let ld:=xOff(0,false,b,br,0);b)else
-let ir:=xlExpr(cell(a+5),xlNext(i,br));if ir=32||xlXm(ir)then 32 else
+let ir:=xlHold2(a,br,a,32,cell(a+5),i,false);if ir=32||xlXm(ir)then 32 else
 if op=36 then(let ld:=xSib(0,false,b,br,ir,16,1);b)else
-let vr:=xlExpr(cell(cell(a+5)+5),xlNext(xlNext(i,br),ir));if vr=32||xlXm(vr)then 32 else
+let vr:=xlHold2(a,br,cell(a+5),ir,cell(cell(a+5)+5),i,false);if vr=32||xlXm(vr)then 32 else
 let st:=xSib(0,true,vr,br,ir,16,1);br
 -- Materialize src (GPR or XMM) into dest XMM register `x` (0..15).
 partial def xlIX(x:u64,src:u64):u64:=if xlXm(src)then(if src-16=x then 0 else xlMovapd(x,src-16))else

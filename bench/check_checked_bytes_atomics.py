@@ -302,6 +302,10 @@ def main():
         work = Path(td)
         host_objs, _ = build_and_run_c_suite(work, 'host', ['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread'])
 
+        if not shutil.which('zig'):
+            print('SKIP: zig not installed; skipping cross-target suites (negative + harness-host passed)')
+            return
+
         # Cross-check Linux x86-64 disassembly
         x64_objs, x64_exe = build_and_run_c_suite(
             work, 'linux-x64',
@@ -312,7 +316,7 @@ def main():
             args.emit_x64_bin.parent.mkdir(parents=True, exist_ok=True)
             args.emit_x64_bin.write_bytes(x64_exe.read_bytes())
             args.emit_x64_bin.chmod(0o755)
-        dis_x64 = subprocess.check_output(['objdump', '-d', '--x86-asm-syntax=intel', str(x64_objs[2])], text=True)
+        dis_x64 = subprocess.check_output(['objdump', '-d', '-M', 'intel', str(x64_objs[2])], text=True)
         assert 'movzx' in dis_x64, 'expected movzx for byteGet on x86-64'
         assert 'lock' in dis_x64 and 'xchg' in dis_x64, 'expected lock/xchg atomic ops on x86-64'
 
@@ -322,9 +326,23 @@ def main():
             ['zig', 'cc', '-target', 'aarch64-linux-musl', '-std=c11', '-O2', '-static', '-pthread'],
             run_prefix=None,
         )
-        dis_arm64 = subprocess.check_output(['objdump', '-d', str(arm64_objs[2])], text=True)
-        assert 'ldrb' in dis_arm64, 'expected ldrb for byteGet on linux-arm64'
-        assert 'ldaxr' in dis_arm64 and 'stlxr' in dis_arm64, 'expected ldaxr/stlxr on linux-arm64'
+        dis_arm64 = None
+        if platform.machine() in ('arm64', 'aarch64'):
+            dis_arm64 = subprocess.check_output(['objdump', '-d', str(arm64_objs[2])], text=True)
+        else:
+            for tool in ('objdump', 'aarch64-linux-gnu-objdump', 'llvm-objdump'):
+                path = shutil.which(tool)
+                if not path:
+                    continue
+                probe = subprocess.run([path, '-d', str(arm64_objs[2])], capture_output=True, text=True)
+                if probe.returncode == 0:
+                    dis_arm64 = probe.stdout
+                    break
+        if dis_arm64 is None:
+            print('SKIP: no aarch64 disassembler installed; skipping linux-arm64 disassembly check')
+        else:
+            assert 'ldrb' in dis_arm64, 'expected ldrb for byteGet on linux-arm64'
+            assert 'ldaxr' in dis_arm64 and 'stlxr' in dis_arm64, 'expected ldaxr/stlxr on linux-arm64'
 
         # Rosetta x86-64 execution check on macOS arm64
         rosetta = False
