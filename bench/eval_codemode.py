@@ -314,6 +314,24 @@ class CodeMode(unittest.TestCase):
                 r = run(f'emit(kv(input, "{bad_key}"))', eval_mode=True, stdin_text=bad_src)
                 self.assertNotEqual(r.returncode, 0, (bad_src, bad_key))
 
+            # Malformed nested calls must fail cleanly (returncode > 0), never SIGSEGV (-11).
+            for bad_nested in ('print(tail(input, "bad"))', 'print(grep(unbound, "x"))',
+                               'print(around(input, "x"))'):
+                r = run(bad_nested, eval_mode=True, stdin_text=src)
+                self.assertGreater(r.returncode, 0, (bad_nested, r.returncode, r.stderr))
+
+            # Single-quoted string literals, escapes, empty string, unclosed string.
+            r = run("print('hello')", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, 'hello\n'))
+            r = run("let p := peek('mod.py', 0); print(kv(around(p, 'def gamma', 0, 3), 'hit'))")
+            self.assertEqual((r.returncode, r.stdout), (0, '42\n'), r.stderr)
+            r = run(r"emit('a\'b\\c\nd')", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, "a'b\\c\nd"), r.stderr)
+            r = run("emit('')", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, ''), r.stderr)
+            r = run("print('abc", eval_mode=True)
+            self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
         class AnswerEndpoint(BaseHTTPRequestHandler):
