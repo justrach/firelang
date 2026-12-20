@@ -341,8 +341,22 @@ def approve_base_bash(block: bytes) -> bool:
     return not BAD_BASH.search(scrubbed)
 
 
-def run_fire_arm(firec: str, arm: str, files: dict[str, str], prompts, verbose: bool) -> dict:
+def resolve_codegraff_key() -> str:
+    key = os.environ.get('CODEGRAFF_API_KEY', '').strip()
+    if key:
+        return key
+    key = subprocess.check_output(
+        ['pi', 'auth', 'print-api-key', '--provider', 'codegraff'], text=True
+    ).strip()
+    if not key:
+        raise RuntimeError('empty CodeGraff API key from pi auth print-api-key')
+    return key
+
+
+def run_fire_arm(firec: str, arm: str, files: dict[str, str], prompts, model: str, verbose: bool) -> dict:
     profile = 'normal' if arm == 'codemode' else 'base'
+    provider = model.split('/', 1)[0] if '/' in model else ''
+    use_ws = provider in ('chatgpt', 'chatgpt-new', 'openai', 'openai-responses')
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as out:
         root, home = Path(tmp) / 'work', Path(tmp) / 'home'
         root.mkdir()
@@ -357,10 +371,12 @@ def run_fire_arm(firec: str, arm: str, files: dict[str, str], prompts, verbose: 
             FIRE_INTERACTIONS_STORE='0',
             CODEX_HOME=os.environ.get('CODEX_HOME') or str(Path.home() / '.codex'),
         )
-        args = [
-            firec, 'code', profile, '--model', ASTRA, '--ws',
-            '--max-model-calls', '8', '--max-run-tool-calls', '16', '-c',
-        ]
+        if provider == 'codegraff':
+            env['CODEGRAFF_API_KEY'] = resolve_codegraff_key()
+        args = [firec, 'code', profile, '--model', model]
+        if use_ws:
+            args.append('--ws')
+        args.extend(['--max-model-calls', '8', '--max-run-tool-calls', '16', '-c'])
         checks, denied, log = [], 0, bytearray()
         t0 = time.monotonic()
         master, slave = pty.openpty()
@@ -536,6 +552,78 @@ def run_codex_arm(files: dict[str, str], prompts, verbose: bool) -> dict:
         )
 
 
+def run_pi_arm(files: dict[str, str], prompts, pi_model: str, verbose: bool) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        root, sdir = Path(tmp) / 'work', Path(tmp) / 'sess'
+        root.mkdir()
+        sdir.mkdir(mode=0o700)
+        clone_files(root, files)
+        base = [
+            'pi', '--mode', 'json', '-p', '--session-dir', str(sdir),
+            '--no-extensions', '--no-skills', '--no-prompt-templates',
+            '--no-context-files', '--no-mcp', '--model', pi_model,
+        ]
+        checks, tool_calls, requests = [], 0, 0
+        input_tokens = cached_tokens = uncached = output_tokens = reasoning_tokens = 0
+        last_answer = ''
+        t0 = time.monotonic()
+        for idx, (prompt, check) in enumerate(prompts):
+            cmd = base + ([prompt] if idx == 0 else ['-c', prompt])
+            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=180)
+            if proc.returncode != 0:
+                raise RuntimeError(f'pi exit {proc.returncode}: {proc.stderr[-400:]}')
+            turn_answer = ''
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if not line.startswith('{'):
+                    continue
+                ev = json.loads(line)
+                etype = ev.get('type')
+                if etype == 'tool_execution_start':
+                    tool_calls += 1
+                    if verbose:
+                        print(f'[pi] {ev.get("toolName")} {json.dumps(ev.get("args"))}', file=sys.stderr)
+                elif etype == 'turn_end':
+                    msg = ev.get('message') or {}
+                    if msg.get('stopReason') == 'error':
+                        raise RuntimeError(f'pi error: {msg.get("errorMessage")}')
+                    requests += 1
+                    u = msg.get('usage') or {}
+                    inp = u.get('input', 0)
+                    cr = u.get('cacheRead', 0)
+                    cw = u.get('cacheWrite', 0)
+                    out = u.get('output', 0)
+                    reas = u.get('reasoning', 0)
+                    input_tokens += inp + cr + cw
+                    cached_tokens += cr
+                    uncached += inp + cw
+                    output_tokens += out
+                    reasoning_tokens += reas
+                    txt = ''.join(c.get('text', '') for c in msg.get('content', []) if c.get('type') == 'text').strip()
+                    if txt:
+                        turn_answer = txt
+            last_answer = turn_answer
+            checks.append(bool(check(last_answer)))
+        elapsed = round(time.monotonic() - t0, 2)
+        return dict(
+            arm='pi',
+            checks=checks,
+            passed=all(checks),
+            seconds=elapsed,
+            requests=requests,
+            tool_calls=tool_calls,
+            denied=0,
+            tool_bytes=None,
+            request_bytes=None,
+            input_tokens=input_tokens,
+            cached_tokens=cached_tokens,
+            uncached=uncached,
+            output_tokens=output_tokens,
+            reasoning_output_tokens=reasoning_tokens,
+            final_answer=last_answer,
+        )
+
+
 def print_summary(rows: list[dict], arms: list[str]) -> dict:
     print('\n=== PER-TASK SUMMARY ===', flush=True)
     header = f'{"task":16} {"arm":9} {"pass":4} {"calls":5} {"in_tok":8} {"cached":8} {"uncach":8} {"out":6} {"sec":6}'
@@ -556,6 +644,7 @@ def print_summary(rows: list[dict], arms: list[str]) -> dict:
         totals[arm] = dict(
             runs=len(ar),
             passed=sum(r['passed'] for r in ar),
+            requests=sum(r['requests'] or 0 for r in ar),
             tool_calls=sum(r['tool_calls'] for r in ar),
             input_tokens=sum(r['input_tokens'] for r in ar),
             cached_tokens=sum(r['cached_tokens'] for r in ar),
@@ -574,14 +663,14 @@ def print_summary(rows: list[dict], arms: list[str]) -> dict:
         )
     if 'codemode' in totals:
         cm = totals['codemode']
-        for other in ('base', 'codex'):
+        for other in ('base', 'pi', 'codex'):
             if other in totals and cm['input_tokens'] and cm['uncached']:
                 o = totals[other]
                 in_pct = 100.0 * (1.0 - cm['input_tokens'] / o['input_tokens']) if o['input_tokens'] else 0.0
                 un_pct = 100.0 * (1.0 - cm['uncached'] / o['uncached']) if o['uncached'] else 0.0
                 print(
-                    f'codemode vs {other}: input {in_pct:+.1f}% ({o["input_tokens"]/cm["input_tokens"]:.2f}x fewer), '
-                    f'uncached {un_pct:+.1f}% ({o["uncached"]/cm["uncached"]:.2f}x fewer)',
+                    f'codemode vs {other}: input {in_pct:+.1f}% ({other}/codemode={o["input_tokens"]/cm["input_tokens"]:.2f}x), '
+                    f'uncached {un_pct:+.1f}% ({other}/codemode={o["uncached"]/cm["uncached"]:.2f}x)',
                     flush=True,
                 )
     return totals
@@ -590,6 +679,8 @@ def print_summary(rows: list[dict], arms: list[str]) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('firec', type=Path)
+    parser.add_argument('--model', default=ASTRA)
+    parser.add_argument('--pi-model')
     parser.add_argument('--arms', default=','.join(DEFAULT_ARMS))
     parser.add_argument('--tasks', default=','.join(DEFAULT_TASKS))
     parser.add_argument('--repeat', type=int, default=1)
@@ -599,6 +690,8 @@ def main() -> int:
 
     firec = str(args.firec.resolve(strict=True))
     repo_root = Path(__file__).resolve().parents[1]
+    model = args.model
+    pi_model = args.pi_model or model
     arms = [a.strip() for a in args.arms.split(',') if a.strip()]
     tasks = [t.strip() for t in args.tasks.split(',') if t.strip()]
     rows = []
@@ -609,7 +702,9 @@ def main() -> int:
             raw_bytes = sum(len(v.encode()) for v in files.values())
             for arm in arms:
                 if arm in ('codemode', 'base'):
-                    res = run_fire_arm(firec, arm, files, prompts, args.verbose)
+                    res = run_fire_arm(firec, arm, files, prompts, model, args.verbose)
+                elif arm == 'pi':
+                    res = run_pi_arm(files, prompts, pi_model, args.verbose)
                 elif arm == 'codex':
                     res = run_codex_arm(files, prompts, args.verbose)
                 else:
@@ -621,7 +716,7 @@ def main() -> int:
     totals = print_summary(rows, arms)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(dict(model=CODEX_MODEL, tasks=tasks, arms=arms, rows=rows, totals=totals), indent=2) + '\n')
+        args.out.write_text(json.dumps(dict(model=model, pi_model=pi_model, tasks=tasks, arms=arms, rows=rows, totals=totals), indent=2) + '\n')
     return 0 if all(r['passed'] for r in rows) else 1
 
 
