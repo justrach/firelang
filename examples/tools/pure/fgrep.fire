@@ -176,7 +176,7 @@ def cfgGetMut(cfg: MutBytes, idx: u64) : u64 :=
 -- work[0..128) is st (16 u64s):
 --   0=anySelected, 1=anyError, 2=needSep, 3=errByte(at 24),
 --   4=curLine, 5=selectedCount, 6=lastPrinted, 7=afterRem,
---   8=ringCount, 9=ringHeadOff, 10=stopped, 11=validEnd, 12=ioOutUsed, 13=streamCount
+--   8=ringCount, 9=ringHeadOff, 10=stopped, 11=validEnd, 12=ioOutUsed, 13=streamCount, 14=hfHotStreak
 def stGet(work: MutBytes, idx: u64) : u64 :=
   if idx < 16 && byteLen(work) >= 128 then readU64Mut(work, idx * 8) else 0
 
@@ -1914,6 +1914,23 @@ partial def dfaScanLoop(dfa: MutBytes, buf: Bytes, pos: u64, endPos: u64, state:
   ) else if s1 = 0 then state * 72057594037927936 + pos
   else s1 * 72057594037927936 + (pos + 1)
 
+-- Frame-free variant for firstCharAccel streaming (hasEol=0, mustBOL=0):
+-- also exits as soon as the DFA resets back to startBOL so SIMD byteFind resumes immediately.
+partial def dfaScanAccelLoop(dfa: MutBytes, buf: Bytes, pos: u64, endPos: u64, state: u64, startBOL: u64) : u64
+  requires byteLen(dfa) >= 65536 && pos <= endPos && endPos <= byteLen(buf) && endPos <= 17592186044416 && state < 256
+:=
+  if pos >= endPos then state * 72057594037927936 + pos else
+  let s1 := byteGet(dfa, state * 256 + byteGet(buf, pos));
+  if s1 >= 3 && s1 != startBOL then (
+    if pos + 1 < endPos then (
+      let s2 := byteGet(dfa, s1 * 256 + byteGet(buf, pos + 1));
+      if s2 >= 3 && s2 != startBOL then dfaScanAccelLoop(dfa, buf, pos + 2, endPos, s2, startBOL)
+      else if s2 = 0 then s1 * 72057594037927936 + (pos + 1)
+      else s2 * 72057594037927936 + (pos + 2)
+    ) else s1 * 72057594037927936 + (pos + 1)
+  ) else if s1 = 0 then state * 72057594037927936 + pos
+  else s1 * 72057594037927936 + (pos + 1)
+
 partial def dfaMatchLoop(dfa: MutBytes, prog: Bytes, work: MutBytes, line: Bytes, lStart: u64, pos: u64, lEnd: u64, state: u64) : bool
   requires byteLen(dfa) >= 65856 && lStart <= pos && pos <= lEnd && lEnd <= byteLen(line) && lEnd <= 17592186044416 && state < 256
 :=
@@ -2734,6 +2751,61 @@ partial def dfaStreamCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: 
     dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
   )
 
+-- Cold cache-miss handler for dfaAccelCountLoop: resolves one line and returns (nextPos << 1) | matched.
+partial def dfaAccelFinishMiss(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                               rPos: u64, lim: u64, rState: u64) : u64
+  requires rPos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && rState < 256
+:=
+  let lf := byteFind(buf, rPos, lim, 10);
+  let lEnd := if lf >= rPos && lf < lim then lf else lim;
+  let nextPos := if lEnd < lim then lEnd + 1 else lim;
+  let ls0 := byteFindRev(buf, 0, rPos, 10);
+  let lStart := if ls0 <= rPos then ls0 else 0;
+  let matched := if rState >= 3 && rState < 254 && rPos < lEnd then (
+                   let ns := dfaComputeTrans(dfa, prog, work, rState, byteGet(buf, rPos));
+                   if ns < 256 then dfaMatchLoop(dfa, prog, work, buf, lStart, rPos + 1, lEnd, ns)
+                   else nfaMatchLine(prog, work, buf, lStart, lEnd)
+                 ) else nfaMatchLine(prog, work, buf, lStart, lEnd);
+  nextPos * 2 + (if matched then 1 else 0)
+
+-- Register-accumulator streaming counter for hasEol=0, mustBOL=0, 1-byte firstCharAccel.
+-- cfg packs startBOL (bits 0..7) | (b0 << 8).
+partial def dfaAccelCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                              pos: u64, lim: u64, cfg: u64, acc: u64) : u64
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && acc <= 17592186044416
+:=
+  if pos >= lim then acc else
+  let startBOL := cfg % 256;
+  if startBOL < 3 || startBOL >= 254 then acc else
+  let b0 := (cfg / 256) % 256;
+  let scanPos := byteFind(buf, pos, lim, b0);
+  if scanPos < pos || scanPos >= lim then acc else
+  let res := dfaScanAccelLoop(dfa, buf, scanPos, lim, startBOL, startBOL);
+  let rState := res / 72057594037927936;
+  let rPos := res % 72057594037927936;
+  if rState = 2 then (
+    let nAcc := if acc < 17592186044416 then acc + 1 else acc;
+    let lf := if rPos < lim then byteFind(buf, rPos, lim, 10) else lim;
+    let nextPos := if lf >= rPos && lf < lim then lf + 1 else lim;
+    dfaAccelCountLoop(prog, dfa, work, buf, nextPos, lim, cfg, nAcc)
+  ) else if rState = startBOL then (
+    if rPos > pos && rPos < lim then dfaAccelCountLoop(prog, dfa, work, buf, rPos, lim, cfg, acc) else acc
+  ) else if rState = 1 then (
+    let lf := if rPos < lim then byteFind(buf, rPos, lim, 10) else lim;
+    let nextPos := if lf >= rPos && lf < lim then lf + 1 else lim;
+    dfaAccelCountLoop(prog, dfa, work, buf, nextPos, lim, cfg, acc)
+  ) else if rPos >= lim then acc
+  else if byteGet(buf, rPos) = 10 then (
+    dfaAccelCountLoop(prog, dfa, work, buf, rPos + 1, lim, cfg, acc)
+  ) else (
+    let mr := dfaAccelFinishMiss(prog, dfa, work, buf, rPos, lim, rState);
+    let nextPos := mr / 2;
+    let hit := mr % 2;
+    let nAcc := if hit != 0 && acc < 17592186044416 then acc + 1 else acc;
+    if nextPos > rPos && nextPos <= lim then dfaAccelCountLoop(prog, dfa, work, buf, nextPos, lim, cfg, nAcc)
+    else nAcc
+  )
+
 partial def hfSubCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
                            pos: u64, stop: u64, hfOff: u64, meta: u64) : u64
   requires pos <= stop && stop <= byteLen(buf) && stop <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && hfOff <= byteLen(dfa) && 4096 <= byteLen(dfa) - hfOff
@@ -2767,13 +2839,36 @@ partial def hfStreamCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: B
   ) else (
     let blkEnd := if candEnd < lim && lf < lim then lf + 1 else lim;
     let hs := dfaScan16(dfa, hfOff, buf, pos, blkEnd, startBOL);
-    if hs = 0 then dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta)
-    else if hs = 2 then (
-      let u := if blkEnd - pos > 256
-               then hfSubCountLoop(prog, dfa, work, buf, pos, blkEnd, hfOff, meta)
-               else dfaStreamCountLoop(prog, dfa, work, buf, pos, blkEnd, startBOL, meta);
+    if hs = 0 then (
+      let accel := meta / 512;
+      if accel >= 256 && accel < 65536 then (
+        let base := stGet(work, 13);
+        let baseSafe := if base <= 17592186044416 then base else 0;
+        let tot := dfaAccelCountLoop(prog, dfa, work, buf, pos, lim, startBOL + (accel - 256) * 256, baseSafe);
+        if tot <= 17592186044416 then stSet(work, 13, tot) else 0
+      ) else dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta)
+    ) else if hs = 2 then (
+      let streak0 := stGet(work, 14);
+      let streak := if streak0 < 100 then streak0 + 1 else 100;
+      if streak >= 6 then (
+        let accel := meta / 512;
+        if accel >= 256 && accel < 65536 then (
+          let base := stGet(work, 13);
+          let baseSafe := if base <= 17592186044416 then base else 0;
+          let tot := dfaAccelCountLoop(prog, dfa, work, buf, pos, lim, startBOL + (accel - 256) * 256, baseSafe);
+          if tot <= 17592186044416 then stSet(work, 13, tot) else 0
+        ) else dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta)
+      ) else (
+        let uSt := stSet(work, 14, streak);
+        let u := if blkEnd - pos > 256
+                 then hfSubCountLoop(prog, dfa, work, buf, pos, blkEnd, hfOff, meta)
+                 else dfaStreamCountLoop(prog, dfa, work, buf, pos, blkEnd, startBOL, meta);
+        hfStreamCountLoop(prog, dfa, work, buf, blkEnd, lim, hfOff, meta)
+      )
+    ) else (
+      let uSt := if stGet(work, 14) != 0 then stSet(work, 14, 0) else 0;
       hfStreamCountLoop(prog, dfa, work, buf, blkEnd, lim, hfOff, meta)
-    ) else hfStreamCountLoop(prog, dfa, work, buf, blkEnd, lim, hfOff, meta)
+    )
   )
 
 partial def runStreamRegexCount(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
@@ -2783,6 +2878,7 @@ partial def runStreamRegexCount(prog: Bytes, dfa: MutBytes, work: MutBytes, buf:
   let startBOL := dfaMetaGet(dfa, 4);
   if startBOL < 3 || startBOL >= 254 then acc else
   let u0 := stSet(work, 13, acc);
+  let uSt0 := stSet(work, 14, 0);
   let hasEol := if dfaMetaGet(dfa, 3) != 0 then 1 else 0;
   let accel0 := if hasEol = 0 then cfgGet(prog, 22) else 0;
   let accel := if accel0 < 131072 then accel0 else 0;
@@ -2792,10 +2888,15 @@ partial def runStreamRegexCount(prog: Bytes, dfa: MutBytes, work: MutBytes, buf:
   let canHf := hasEol = 0 && startBOL < 16 &&
                bitBase <= 1048576 && bitStride <= 256 &&
                bitBase + 256 * bitStride <= byteLen(dfa) && 4096 <= byteLen(dfa) - (bitBase + 256 * bitStride);
-  let u1 := if canHf && hfEnsureBuilt(dfa, prog, work, bitBase + 256 * bitStride)
-            then hfStreamCountLoop(prog, dfa, work, buf, pos, lim, bitBase + 256 * bitStride, meta)
-            else dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta);
-  stGet(work, 13)
+  if canHf && hfEnsureBuilt(dfa, prog, work, bitBase + 256 * bitStride) then (
+    let u1 := hfStreamCountLoop(prog, dfa, work, buf, pos, lim, bitBase + 256 * bitStride, meta);
+    stGet(work, 13)
+  ) else if hasEol = 0 && accel >= 256 && accel < 65536 then (
+    dfaAccelCountLoop(prog, dfa, work, buf, pos, lim, startBOL + (accel - 256) * 256, acc)
+  ) else (
+    let u1 := dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta);
+    stGet(work, 13)
+  )
 
 partial def fixedAnyAtHitLoop(prog: Bytes, pIdx: u64, patCnt: u64, buf: Bytes, hit: u64, lEnd: u64) : bool
   requires hit <= lEnd && lEnd <= byteLen(buf)
@@ -2843,6 +2944,21 @@ partial def countTeddyLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Byte
     hit >= vd && byteGet(buf, hit - vd) = vb
   );
   if !verOk then countTeddyLoop(prog, dfa, work, buf, hit + 1, lim, tOff, acc) else
+  let isClsDense := cfgGet(prog, 23) != 0 && hit - pos < 256 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856;
+  let bailToStream := if isClsDense then (
+                        let s0 := stGet(work, 14);
+                        let s1 := if s0 < 100 then s0 + 1 else 100;
+                        let u := stSet(work, 14, s1);
+                        s1 >= 24 && lim - pos >= 16384
+                      ) else (
+                        let u := if cfgGet(prog, 23) != 0 && stGet(work, 14) != 0 then stSet(work, 14, 0) else 0;
+                        false
+                      );
+  if bailToStream then (
+    let lStartRaw := byteFindRev(buf, 0, hit, 10);
+    let lStart := if lStartRaw <= hit then lStartRaw else 0;
+    runStreamRegexCount(prog, dfa, work, buf, lStart, lim, acc)
+  ) else
   let lf := byteFind(buf, hit, lim, 10);
   let lEnd := if lf >= hit && lf < lim then lf else lim;
   let nextPos := if lEnd < lim then lEnd + 1 else lim;
@@ -2873,8 +2989,10 @@ partial def countRegexReqLitLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf
         let tOff := cfgGet(prog, 30);
         let useTeddy := tOff != 0 && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff &&
                         probeTeddyHits(buf, pos, pos + 4096, prog, tOff, 0) < 32;
-        if useTeddy then countTeddyLoop(prog, dfa, work, buf, pos, lim, tOff, acc)
-        else runStreamRegexCount(prog, dfa, work, buf, pos, lim, acc)
+        if useTeddy then (
+          let uSt := stSet(work, 14, 0);
+          countTeddyLoop(prog, dfa, work, buf, pos, lim, tOff, acc)
+        ) else runStreamRegexCount(prog, dfa, work, buf, pos, lim, acc)
       ) else countRegexReqLitFastLoop(prog, dfa, work, buf, pos, lim, startBOL, acc)
     ) else countRegexReqLitFallback(prog, dfa, work, buf, pos, lim, acc)
   ) else countRegexReqLitFallback(prog, dfa, work, buf, pos, lim, acc)
