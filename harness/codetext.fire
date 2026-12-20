@@ -230,7 +230,7 @@ partial def codeAroundAt(scan: u64, scanLine: u64, needle: u64, before: u64, aft
   if stopped != 0 then 0 else codeAroundAt(next, hitLine + 1, needle, before, after, dest, meta)
 
 partial def codeAround(s: u64, needle: u64, before: u64, after: u64) : u64 :=
-  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 || before > 20 || after > 40 then 0 else
+  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 || before > 40 || after > 80 then 0 else
   let dest := buf(4128);
   let meta := buf(40);
   let p0 := store(meta, 0, s);

@@ -59,6 +59,68 @@ partial def kitExec(name: u64, input: u64, first: u64, second: u64, third: u64, 
   let freePrefix := sys_free(prefix);
   run
 
+partial def kitGrepLine(dest: u64, used: u64, cap: u64, rel: u64, lineNo: u64, first: u64, next: u64) : u64 :=
+  let numBuf := num(lineNo);
+  let nLen := len(numBuf);
+  let rLen := len(rel);
+  let rawLen := next - first;
+  let hasLf := rawLen > 0 && rtByte(next - 1) = 10;
+  let bodyMax := if hasLf then rawLen - 1 else rawLen;
+  let bodyLen := if bodyMax > 256 then codeBoundary(first, 256) else bodyMax;
+  let ellip := if bodyLen < bodyMax then 3 else 0;
+  let need := rLen + 1 + nLen + 1 + bodyLen + ellip + 1;
+  if used + need > cap then (let drop := sys_free(numBuf); 0) else
+  let u1 := codeAppendStr(dest, used, rel, rLen);
+  let u2 := codeAppendStr(dest, u1, ":", 1);
+  let u3 := codeAppendStr(dest, u2, numBuf, nLen);
+  let drop := sys_free(numBuf);
+  let u4 := codeAppendStr(dest, u3, ":", 1);
+  let u5 := codeAppendStr(dest, u4, first, bodyLen);
+  let u6 := if ellip != 0 then codeAppendStr(dest, u5, "...", 3) else u5;
+  codeAppendLf(dest, u6)
+
+partial def kitGrepScan(rel: u64, p: u64, pattern: u64, lineNo: u64, dest: u64, meta: u64) : u64 :=
+  let hit := sys_strstr(p, pattern);
+  if hit = 0 then 0 else
+  let first := codeLineStart(p, hit);
+  let next := codeSkipLines(hit, 1);
+  let hitLine := codeCountLf(p, first, lineNo);
+  let used := ptr(meta, 0);
+  let shown := ptr(meta, 1);
+  if shown >= 80 then (let m := store(meta, 0, codeAppendMore(dest, used)); store(meta, 2, 1)) else
+  let u := kitGrepLine(dest, used, 16000, rel, hitLine, first, next);
+  if u = 0 then (let m := store(meta, 0, codeAppendMore(dest, used)); store(meta, 2, 1)) else
+  let a := store(meta, 0, u);
+  let b := store(meta, 1, shown + 1);
+  kitGrepScan(rel, next, pattern, hitLine + 1, dest, meta)
+
+partial def kitGrepList(p: u64, pattern: u64, dest: u64, meta: u64, filesLeft: u64) : u64 :=
+  if rtByte(p) = 0 || filesLeft = 0 || ptr(meta, 2) != 0 then 0 else
+  let next := codeSkipLines(p, 1);
+  let end := if next > p && rtByte(next - 1) = 10 then next - 1 else next;
+  if end = p || rtByte(end - 1) = 47 then kitGrepList(next, pattern, dest, meta, filesLeft) else
+  let rel := codeSpan(p, end);
+  let data := workspaceFile(rel, 0, 0);
+  let scanned := if data = 0 then 0 else (let s := kitGrepScan(rel, data, pattern, 1, dest, meta); sys_free(data));
+  let drop := sys_free(rel);
+  kitGrepList(next, pattern, dest, meta, filesLeft - 1)
+
+partial def kitGrepDir(dirPath: u64, pattern: u64) : u64 :=
+  if len(pattern) = 0 || sys_strchr(pattern, 10) != 0 then kitError("Expected a nonempty single-line literal pattern.") else
+  let listing := kitExec("ffd", "", "-F", "", dirPath, 0);
+  if ptr(listing, 0) != 0 then listing else
+  let dest := buf(16384);
+  let meta := buf(24);
+  let scan := kitGrepList(ptr(listing, 1), pattern, dest, meta, 256);
+  let dropMeta := sys_free(meta);
+  let dropList := sys_free(ptr(listing, 1));
+  let dropWrap := sys_free(listing);
+  let run := buf(24);
+  let code := store(run, 0, 0);
+  let data := store(run, 1, dest);
+  let trunc := store(run, 2, 0);
+  run
+
 partial def kitRun(name: u64, args: u64) : u64 :=
   let path := textOf(args, "path");
   if !kitName(name) || !kitArg(path) || len(path) = 0 then kitError("Expected a known tool and relative path.") else
@@ -74,6 +136,7 @@ partial def kitRun(name: u64, args: u64) : u64 :=
     let run := kitExec(name, "", action, path, query, policy);
     let free := sys_free(policy);
     run) else
+  if eq(name, "fgrep") && workspaceDir(path) then kitGrepDir(path, pattern) else
   -- Pass a checked snapshot, never a model-supplied filename, to the filter.
   let data := workspaceFile(path, 0, 0);
   if data = 0 then kitError("Expected visible regular text <=16 KiB, no links.") else
