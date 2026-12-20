@@ -100,6 +100,46 @@ def build_fixtures(root):
     (sub / 'deep.txt').write_bytes(b'miss\nrec_hit deep\n')
     (sub / 'other.txt').write_bytes(b'no match here\n')
 
+    # > 20 KiB streaming & adaptive-bailout fixtures (with and without trailing newline)
+    s_lines = []
+    for i in range(420):
+        if i % 37 == 0:
+            s_lines.append(f'2026-12-20T12:00:{i%60:02d}Z {100+(i%900)}:abcd failed id={i}'.encode())
+        elif i % 11 == 0:
+            s_lines.append(f'2026-12-20T12:00:{i%60:02d}Z ok service=worker-{i%16} latency={100+(i%199)}ms'.encode())
+        else:
+            s_lines.append(f'2026-12-20T12:00:{i%60:02d}Z ok service=worker-{i%16} latency={i%99}ms item={i}'.encode())
+    s_lines.append(b'2026-12-20T12:00:59Z 777abcd failed tail')
+    s_lines.append(b'2026-12-20T12:00:59Z ok service=worker-9 latency=155ms')
+    stream_body = b'\n'.join(s_lines)
+    (root / 'stream_eol.txt').write_bytes(stream_body + b'\n')
+    (root / 'stream_noeol.txt').write_bytes(stream_body)
+
+    # Multi-line prefix (> 4 KiB) + > 9 KiB final line without trailing newline.
+    g_lines = []
+    for i in range(140):
+        if i % 19 == 0:
+            g_lines.append(f'row {i:03d} {100+(i%900)}abcd mark'.encode())
+        elif i % 13 == 0:
+            g_lines.append(f'row {i:03d} {100+(i%900)}:wxyz colon'.encode())
+        else:
+            g_lines.append(f'row {i:03d} plain filler line payload={i:04d}'.encode())
+    giant_tail = b'g' * 5000 + b' 777abcd ' + b'h' * 5000 + b' 888:efgh'
+    (root / 'stream_giant_noeol.txt').write_bytes(b'\n'.join(g_lines) + b'\n' + giant_tail)
+
+    # Edge cases for adjacent literal + small character class Teddy prefilter.
+    c_lines = [b'plain latency=155ms without prefix',
+               b'latency=155ms before worker-3',
+               b'ok=1 ok=2 worker-4 latency=299ms exact match',
+               b'worker-6 ok=1 latency=144ms mid-fp',
+               b'ok=y=1 worker-5 latency=120ms overlap',
+               b'worker-7 latency=300ms miss digit',
+               b'worker-8 latency=9ms short',
+               b'worker-9 latency=155ms tail hit',
+               b'worker-1 latency=ms optional check',
+               b'v1=ok v2=ok v3=ok v9=miss']
+    (root / 'class_teddy.txt').write_bytes((b'\n'.join(c_lines) + b'\n') * 120 + b'worker-2 latency=211ms')
+
 
 def run_suite(candidate):
     ref_grep = find_ref_grep()
@@ -182,6 +222,40 @@ def run_suite(candidate):
             ('-E alternation short branch fallback', ['-E', 'a|bc'], b'x\na\nbc\nd\n', False, True),
             ('-E no-reqLit Hyperflex-16', ['-E', '[0-9]{3}:[a-z]+'], b'abc\n123:hello world\n99:no\n456:ok\n', False, True),
             ('-E anchored Hyperflex-16', ['-E', '^[0-9]{3}:[a-z]+$'], b'123:hello\n123:hello!\n456:ok\n', False, True),
+            # >20 KiB streaming Hyperflex-16 & adaptive bailout (with and without trailing EOL)
+            ('stream HF16 zero-lit -c', ['-E', '-c', '[0-9]{3}[a-z]{4}', 'stream_eol.txt'], None, False, True),
+            ('stream HF16 zero-lit normal', ['-E', '[0-9]{3}[a-z]{4}', 'stream_eol.txt'], None, False, True),
+            ('stream HF16 zero-lit -n', ['-E', '-n', '[0-9]{3}[a-z]{4}', 'stream_eol.txt'], None, False, True),
+            ('stream HF16 zero-lit -l', ['-E', '-l', '[0-9]{3}[a-z]{4}', 'stream_eol.txt', 'empty.txt'], None, False, True),
+            ('stream HF16 zero-lit -v -c', ['-E', '-v', '-c', '[0-9]{3}[a-z]{4}', 'stream_noeol.txt'], None, False, True),
+            ('stream bailout 1B -c', ['-E', '-c', '[0-9]{3}:[a-z]{4}', 'stream_eol.txt'], None, False, True),
+            ('stream bailout 1B normal', ['-E', '[0-9]{3}:[a-z]{4}', 'stream_eol.txt'], None, False, True),
+            ('stream bailout 1B -n', ['-E', '-n', '[0-9]{3}:[a-z]{4}', 'stream_noeol.txt'], None, False, True),
+            ('stream bailout dense -c', ['-E', '-c', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'stream_eol.txt'], None, False, True),
+            ('stream bailout dense normal', ['-E', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'stream_eol.txt'], None, False, True),
+            ('stream bailout dense -n', ['-E', '-n', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'stream_noeol.txt'], None, False, True),
+            ('class teddy false-pos + order -c', ['-E', '-c', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'class_teddy.txt'], None, False, True),
+            ('class teddy false-pos + order normal', ['-E', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'class_teddy.txt'], None, False, True),
+            ('class teddy false-pos + order -n', ['-E', '-n', 'worker-[0-9]+ latency=[12][0-9]{2}ms', 'class_teddy.txt'], None, False, True),
+            ('class teddy optional class -c', ['-E', '-c', 'latency=[12]?[0-9]*ms', 'class_teddy.txt'], None, False, True),
+            ('class teddy range -c', ['-E', '-c', 'v[1-3]=ok', 'class_teddy.txt'], None, False, True),
+            ('class teddy negated -c', ['-E', '-c', 'latency=[^3-9]55ms', 'class_teddy.txt'], None, False, True),
+            ('class teddy dense lit -c', ['-E', '-c', 'latency=[12]', 'stream_eol.txt'], None, False, True),
+            ('stream ^-anchor -c', ['-E', '-c', '^2026.*failed', 'stream_noeol.txt'], None, False, True),
+            ('stream ^-anchor alt HF16 -c', ['-E', '-c', '^2026-12-20T12:00:0[0-9]Z|^2026-12-20T12:00:2[0-9]Z', 'stream_noeol.txt'], None, False, True),
+            ('stream ^-anchor alt mix -c', ['-E', '-c', '^2026.*00:0[135]Z|999abcd', 'stream_noeol.txt'], None, False, True),
+            ('stream startBOL=2 ^ eol -c', ['-E', '-c', '^', 'stream_eol.txt'], None, False, True),
+            ('stream startBOL=2 ^ noeol -c', ['-E', '-c', '^', 'stream_noeol.txt'], None, False, True),
+            ('stream startBOL=2 .* eol -c', ['-E', '-c', '.*', 'stream_eol.txt'], None, False, True),
+            ('stream startBOL=2 .* noeol -c', ['-E', '-c', '.*', 'stream_noeol.txt'], None, False, True),
+            ('stream startBOL=2 ^$ eol -c', ['-E', '-c', '^$', 'stream_eol.txt'], None, False, True),
+            ('stream startBOL=2 ^$ noeol -c', ['-E', '-c', '^$', 'stream_noeol.txt'], None, False, True),
+            ('stream giant noeol HF16 -c', ['-E', '-c', '[0-9]{3}[a-z]{4}', 'stream_giant_noeol.txt'], None, False, True),
+            ('stream giant noeol HF16 normal', ['-E', '[0-9]{3}[a-z]{4}', 'stream_giant_noeol.txt'], None, False, True),
+            ('stream giant noeol bailout -c', ['-E', '-c', '[0-9]{3}:[a-z]{4}', 'stream_giant_noeol.txt'], None, False, True),
+            ('stream giant noeol bailout normal', ['-E', '[0-9]{3}:[a-z]{4}', 'stream_giant_noeol.txt'], None, False, True),
+            ('stream $-anchor noeol -c', ['-E', '-c', 'latency=1[0-9]{2}ms$', 'stream_noeol.txt'], None, False, True),
+            ('stream $-anchor eol -c', ['-E', '-c', 'latency=1[0-9]{2}ms$', 'stream_eol.txt'], None, False, True),
             ('-- pattern starting with dash', ['-F', '--', '-leading_dash_option', 'sample.txt'], None, False, False),
             ('-e pattern starting with dash', ['-F', '-e', '-leading_dash_option', 'sample.txt'], None, False, False),
 

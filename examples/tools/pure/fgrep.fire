@@ -160,7 +160,7 @@ def writeU64(b: MutBytes, off: u64, v: u64) : u64
 --   8=onlyMatch, 9=quiet, 10=hasMaxCount, 11=maxCount, 12=afterCtx,
 --   13=beforeCtx, 14=recursive, 15=fileFlag(0 auto,1 -H,2 -h), 16=showFile,
 --   17=noMessages, 18=patCount, 19=nfaRoot, 20=nfaNodeCount, 21=mustBOL,
---   22=canMatchEmpty, 23=hasReqLit, 24=reqLitOff(in prog), 25=reqLitLen,
+--   22=firstCharAccel(0 none, 256+b0, 65536+b0+b1*256), 23=hasReqLit, 24=reqLitOff(in prog), 25=reqLitLen,
 --   26=reqLitDelta, 27=reqLitB0, 28=reqLitB1, 29=hasFirstUnique,
 --   30=teddyLutOff(0 if disabled), 31=firstOff(320), 32=patMetaOff, 33=patDataOff,
 --   34=nfaOff, 35=clsOff, 36=clsCount
@@ -176,7 +176,7 @@ def cfgGetMut(cfg: MutBytes, idx: u64) : u64 :=
 -- work[0..128) is st (16 u64s):
 --   0=anySelected, 1=anyError, 2=needSep, 3=errByte(at 24),
 --   4=curLine, 5=selectedCount, 6=lastPrinted, 7=afterRem,
---   8=ringCount, 9=ringHeadOff, 10=stopped
+--   8=ringCount, 9=ringHeadOff, 10=stopped, 11=validEnd, 12=ioOutUsed, 13=streamCount
 def stGet(work: MutBytes, idx: u64) : u64 :=
   if idx < 16 && byteLen(work) >= 128 then readU64Mut(work, idx * 8) else 0
 
@@ -1469,6 +1469,20 @@ partial def computeFirstLoop(prog: Bytes, nfaOff: u64, clsOff: u64, first: MutBy
     computeFirstLoop(prog, nfaOff, clsOff, first, work, numNodes, ignoreCase)
   )
 
+partial def computeFirstCharAccel(prog: Bytes, firstOff: u64, i: u64, cnt: u64, b0: u64, b1: u64) : u64
+  requires firstOff <= byteLen(prog) && 257 <= byteLen(prog) - firstOff && b0 < 256 && b1 < 256
+:=
+  if i = 0 && (byteGet(prog, firstOff + 256) != 0 || byteGet(prog, firstOff + 10) != 0) then 0 else
+  if i >= 256 then (
+    if cnt = 1 then 256 + b0
+    else if cnt = 2 then 65536 + b0 + b1 * 256
+    else 0
+  ) else if byteGet(prog, firstOff + i) != 0 then (
+    if cnt = 0 then computeFirstCharAccel(prog, firstOff, i + 1, 1, i, 0)
+    else if cnt = 1 then computeFirstCharAccel(prog, firstOff, i + 1, 2, b0, i)
+    else 0
+  ) else computeFirstCharAccel(prog, firstOff, i + 1, cnt, b0, b1)
+
 partial def checkMustBOL(prog: Bytes, nfaOff: u64, nid: u64, depth: u64) : bool :=
   if depth >= 32 || nid >= 1000000 || nfaOff > byteLen(prog) || nid * 16 + 16 > byteLen(prog) - nfaOff then false else
   let op := nfaNodeOp(prog, nfaOff, nid);
@@ -1879,21 +1893,26 @@ partial def dfaComputeTrans(dfa: MutBytes, prog: Bytes, work: MutBytes, state: u
   let s2 := if mustBOL = 0 then simPushWork(work, rootStart, numNodes, gen, seenOff, workOff) else 0;
   let cl := dfaCloseLoop(prog, work, 0, 0);
   let ns := dfaInternCur(dfa, prog, work, 0);
-  let wt := if ns < 256 then (let w := byteSet(dfa, state * 256 + c, ns); 0) else 0;
+  let wt := if ns < 254 then (let w := byteSet(dfa, state * 256 + c, ns); 0) else 0;
   ns
 
--- Frame-free ARM64 hot loop: scans buf[pos..endPos) through the 64 KiB transition table.
+-- Frame-free ARM64 hot loop (2x unrolled): scans buf[pos..endPos) through the 64 KiB transition table.
+-- Entries in dfa[0..65536) are always < 254 (255/254 are never cached), so s >= 3 suffices on the hot path.
 -- Returns (state << 56) | pos. On cache miss, returns (prevState << 56) | missPos (missPos < endPos).
 partial def dfaScanLoop(dfa: MutBytes, buf: Bytes, pos: u64, endPos: u64, state: u64) : u64
   requires byteLen(dfa) >= 65536 && pos <= endPos && endPos <= byteLen(buf) && endPos <= 17592186044416 && state < 256
 :=
   if pos >= endPos then state * 72057594037927936 + pos else
-  let c := byteGet(buf, pos);
-  let ns := byteGet(dfa, state * 256 + c);
-  if ns = 0 then state * 72057594037927936 + pos else
-  if ns <= 2 then ns * 72057594037927936 + (pos + 1) else
-  if ns = 255 then 255 * 72057594037927936 + pos else
-  dfaScanLoop(dfa, buf, pos + 1, endPos, ns)
+  let s1 := byteGet(dfa, state * 256 + byteGet(buf, pos));
+  if s1 >= 3 then (
+    if pos + 1 < endPos then (
+      let s2 := byteGet(dfa, s1 * 256 + byteGet(buf, pos + 1));
+      if s2 >= 3 then dfaScanLoop(dfa, buf, pos + 2, endPos, s2)
+      else if s2 = 0 then s1 * 72057594037927936 + (pos + 1)
+      else s2 * 72057594037927936 + (pos + 2)
+    ) else s1 * 72057594037927936 + (pos + 1)
+  ) else if s1 = 0 then state * 72057594037927936 + pos
+  else s1 * 72057594037927936 + (pos + 1)
 
 partial def dfaMatchLoop(dfa: MutBytes, prog: Bytes, work: MutBytes, line: Bytes, lStart: u64, pos: u64, lEnd: u64, state: u64) : bool
   requires byteLen(dfa) >= 65856 && lStart <= pos && pos <= lEnd && lEnd <= byteLen(line) && lEnd <= 17592186044416 && state < 256
@@ -1918,7 +1937,7 @@ partial def hfExpandChars(dfa: MutBytes, prog: Bytes, work: MutBytes, s: u64, c:
   requires byteLen(dfa) >= 65856 && s >= 3 && s < 16
 :=
   if c >= 256 then 0 else
-  let u := dfaComputeTrans(dfa, prog, work, s, c);
+  let u := if c = 10 then 0 else dfaComputeTrans(dfa, prog, work, s, c);
   hfExpandChars(dfa, prog, work, s, c + 1)
 
 partial def hfExpandStates(dfa: MutBytes, prog: Bytes, work: MutBytes, s: u64) : u64
@@ -1933,7 +1952,13 @@ partial def hfFillRow(dfa: MutBytes, hfOff: u64, numStates: u64, c: u64, s: u64)
   requires hfOff <= byteLen(dfa) && 4096 <= byteLen(dfa) - hfOff && byteLen(dfa) >= 65856 && c < 256
 :=
   if s >= 16 then 0 else
-  let v := if s = 0 then 0
+  let hasEol := dfaMetaGet(dfa, 3);
+  let startBOL := dfaMetaGet(dfa, 4);
+  let v := if c = 10 && hasEol = 0 && startBOL >= 3 && startBOL < 16 then (
+             if s = 0 then 0
+             else if s = 2 then 2
+             else startBOL
+           ) else if s = 0 then 0
            else if s = 1 then 1
            else if s = 2 then 2
            else if s < numStates then (
@@ -1955,6 +1980,13 @@ partial def hfBuild(dfa: MutBytes, prog: Bytes, work: MutBytes, hfOff: u64) : u6
   let ex := hfExpandStates(dfa, prog, work, 3);
   hfFillAll(dfa, hfOff, dfaMetaGet(dfa, 0), 0)
 
+partial def hfEnsureBuilt(dfa: MutBytes, prog: Bytes, work: MutBytes, hfOff: u64) : bool :=
+  if byteLen(dfa) < 65856 || hfOff > byteLen(dfa) || 4096 > byteLen(dfa) - hfOff then false else
+  if byteGet(dfa, hfOff + 1) = 0 then (
+    let u := hfBuild(dfa, prog, work, hfOff);
+    byteGet(dfa, hfOff + 1) != 0
+  ) else true
+
 partial def hfScanChunked(dfa: MutBytes, hfOff: u64, line: Bytes, pos: u64, lEnd: u64, st: u64) : u64
   requires hfOff <= byteLen(dfa) && 4096 <= byteLen(dfa) - hfOff && pos <= lEnd && lEnd <= byteLen(line) && st < 16
 :=
@@ -1975,11 +2007,15 @@ partial def dfaMatchLine(dfa: MutBytes, prog: Bytes, work: MutBytes, line: Bytes
     let bitBase := dfaMetaGet(dfa, 6);
     let bitStride := dfaMetaGet(dfa, 2);
     if bitBase <= 1048576 && bitStride <= 256 && bitBase + 256 * bitStride <= byteLen(dfa) && 4096 <= byteLen(dfa) - (bitBase + 256 * bitStride) then (
-      let hs := hfScanChunked(dfa, bitBase + 256 * bitStride, line, lStart, lEnd, startBOL);
-      if hs = 2 then true else
-      if hs = 1 then false else
-      if hs >= 3 && hs < 16 then byteGet(dfa, 65536 + hs) != 0
-      else dfaMatchLoop(dfa, prog, work, line, lStart, lStart, lEnd, startBOL)
+      let hfOff := bitBase + 256 * bitStride;
+      let ready := byteGet(dfa, hfOff + 1) != 0 || (cfgGet(prog, 23) = 0 && cfgGet(prog, 30) = 0 && hfEnsureBuilt(dfa, prog, work, hfOff));
+      if ready then (
+        let hs := hfScanChunked(dfa, hfOff, line, lStart, lEnd, startBOL);
+        if hs = 2 then true else
+        if hs = 1 then false else
+        if hs >= 3 && hs < 16 then byteGet(dfa, 65536 + hs) != 0
+        else dfaMatchLoop(dfa, prog, work, line, lStart, lStart, lEnd, startBOL)
+      ) else dfaMatchLoop(dfa, prog, work, line, lStart, lStart, lEnd, startBOL)
     ) else dfaMatchLoop(dfa, prog, work, line, lStart, lStart, lEnd, startBOL)
   ) else if startBOL >= 3 && startBOL < 254 then dfaMatchLoop(dfa, prog, work, line, lStart, lStart, lEnd, startBOL)
   else nfaMatchLine(prog, work, line, lStart, lEnd)
@@ -2012,7 +2048,6 @@ partial def initDfaBuf(prog: Bytes, work: MutBytes, numNodes: u64, rootS: u64, n
   let cl := dfaCloseLoop(prog, work, 1, 0);
   let startBOL := dfaInternCur(byteBufMutBytes(dfaBuf), prog, work, 1);
   let us := dfaMetaSet(byteBufMutBytes(dfaBuf), 4, startBOL);
-  let uh := if doHf && startBOL >= 3 && startBOL < 16 then hfBuild(byteBufMutBytes(dfaBuf), prog, work, hfOff) else 0;
   dfaBuf
 
 -- ============================================================================
@@ -2609,14 +2644,239 @@ partial def countRegexReqLitFallback(prog: Bytes, dfa: MutBytes, work: MutBytes,
   let nAcc := if matched && acc < 17592186044416 then acc + 1 else acc;
   countRegexReqLitFallback(prog, dfa, work, buf, nextPos, lim, nAcc)
 
+partial def probeLitHits(buf: Bytes, pos: u64, stop: u64, prog: Bytes, nOff: u64, nLen: u64, pp: u64, hits: u64) : u64
+  requires pos <= stop && stop <= byteLen(buf)
+:=
+  if hits >= 32 || pos >= stop then hits else
+  let h := searchLitLoop(buf, pos, stop, prog, nOff, nLen, pp);
+  if h < pos || h >= stop then hits else
+  probeLitHits(buf, h + 1, stop, prog, nOff, nLen, pp, hits + 1)
+
+-- meta packs startBOL (bits 0..7) | (hasEol << 8) | (accel << 9).
+-- Match count accumulates in work slot 13 (stGet/stSet(work, 13)).
+def streamBumpCount(work: MutBytes) : u64 :=
+  let c := stGet(work, 13);
+  if c < 17592186044416 then stSet(work, 13, c + 1) else 0
+
+partial def dfaStreamCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                               pos: u64, lim: u64, state: u64, meta: u64) : u64
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && state < 256
+:=
+  if pos >= lim then 0 else
+  let startBOL := meta % 256;
+  if startBOL < 3 || startBOL >= 254 then 0 else
+  let hasEol := (meta / 256) % 2;
+  let accel := meta / 512;
+  let scanPos := if state = startBOL && accel >= 256 then (
+                   if accel < 65536 then byteFind(buf, pos, lim, accel - 256)
+                   else byteFindEither(buf, pos, lim, accel % 256, (accel / 256) % 256)
+                 ) else pos;
+  if scanPos < pos || scanPos >= lim then 0 else
+  let res := dfaScanLoop(dfa, buf, scanPos, lim, state);
+  let rState := res / 72057594037927936;
+  let rPos := res % 72057594037927936;
+  if rState = 2 then (
+    let u := streamBumpCount(work);
+    let lf := if rPos < lim then byteFind(buf, rPos, lim, 10) else lim;
+    let nextPos := if lf >= rPos && lf < lim then lf + 1 else lim;
+    dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+  ) else if rState = 1 then (
+    let lf := if rPos < lim then byteFind(buf, rPos, lim, 10) else lim;
+    let nextPos := if lf >= rPos && lf < lim then lf + 1 else lim;
+    dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+  ) else if rState = 255 then (
+    let rpSafe := if rPos <= lim then rPos else lim;
+    let ls0 := byteFindRev(buf, 0, rpSafe, 10);
+    let lStart := if ls0 <= rpSafe then ls0 else 0;
+    let lf := byteFind(buf, rpSafe, lim, 10);
+    let lEnd := if lf >= rpSafe && lf < lim then lf else lim;
+    let nextPos := if lEnd < lim then lEnd + 1 else lim;
+    let u := if nfaMatchLine(prog, work, buf, lStart, lEnd) then streamBumpCount(work) else 0;
+    dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+  ) else if rPos >= lim then (
+    if hasEol != 0 && rState < 256 && byteGet(dfa, 65536 + rState) != 0 then streamBumpCount(work) else 0
+  ) else if byteGet(buf, rPos) = 10 then (
+    let eolHit := hasEol != 0 && rState < 256 && byteGet(dfa, 65536 + rState) != 0;
+    let wc := if !eolHit && accel = 0 && rState >= 3 && rState < 254 then (
+                let w := byteSet(dfa, rState * 256 + 10, startBOL); 0
+              ) else 0;
+    let u := if eolHit then streamBumpCount(work) else 0;
+    dfaStreamCountLoop(prog, dfa, work, buf, rPos + 1, lim, startBOL, meta)
+  ) else if rState >= 3 && rState < 254 then (
+    let ns := dfaComputeTrans(dfa, prog, work, rState, byteGet(buf, rPos));
+    if ns = 2 then (
+      let u := streamBumpCount(work);
+      let lf := byteFind(buf, rPos + 1, lim, 10);
+      let nextPos := if lf >= rPos + 1 && lf < lim then lf + 1 else lim;
+      dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+    ) else if ns = 1 then (
+      let lf := byteFind(buf, rPos + 1, lim, 10);
+      let nextPos := if lf >= rPos + 1 && lf < lim then lf + 1 else lim;
+      dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+    ) else if ns < 254 then (
+      dfaStreamCountLoop(prog, dfa, work, buf, rPos + 1, lim, ns, meta)
+    ) else (
+      let ls0 := byteFindRev(buf, 0, rPos, 10);
+      let lStart := if ls0 <= rPos then ls0 else 0;
+      let lf := byteFind(buf, rPos, lim, 10);
+      let lEnd := if lf >= rPos && lf < lim then lf else lim;
+      let nextPos := if lEnd < lim then lEnd + 1 else lim;
+      let u := if nfaMatchLine(prog, work, buf, lStart, lEnd) then streamBumpCount(work) else 0;
+      dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+    )
+  ) else (
+    let ls0 := byteFindRev(buf, 0, rPos, 10);
+    let lStart := if ls0 <= rPos then ls0 else 0;
+    let lf := byteFind(buf, rPos, lim, 10);
+    let lEnd := if lf >= rPos && lf < lim then lf else lim;
+    let nextPos := if lEnd < lim then lEnd + 1 else lim;
+    let u := if nfaMatchLine(prog, work, buf, lStart, lEnd) then streamBumpCount(work) else 0;
+    dfaStreamCountLoop(prog, dfa, work, buf, nextPos, lim, startBOL, meta)
+  )
+
+partial def hfSubCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                           pos: u64, stop: u64, hfOff: u64, meta: u64) : u64
+  requires pos <= stop && stop <= byteLen(buf) && stop <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && hfOff <= byteLen(dfa) && 4096 <= byteLen(dfa) - hfOff
+:=
+  let startBOL := meta % 256;
+  if pos >= stop || startBOL < 3 || startBOL >= 16 then 0 else
+  let candEnd := if stop - pos > 256 then pos + 256 else stop;
+  let lf := if candEnd < stop then byteFind(buf, candEnd, stop, 10) else stop;
+  let subEnd := if candEnd < stop && lf < stop then lf + 1 else stop;
+  if subEnd <= pos then 0 else
+  let hs := dfaScan16(dfa, hfOff, buf, pos, subEnd, startBOL);
+  if hs = 0 then dfaStreamCountLoop(prog, dfa, work, buf, pos, stop, startBOL, meta)
+  else if hs = 2 then (
+    let u := dfaStreamCountLoop(prog, dfa, work, buf, pos, subEnd, startBOL, meta);
+    hfSubCountLoop(prog, dfa, work, buf, subEnd, stop, hfOff, meta)
+  ) else hfSubCountLoop(prog, dfa, work, buf, subEnd, stop, hfOff, meta)
+
+partial def hfStreamCountLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                              pos: u64, lim: u64, hfOff: u64, meta: u64) : u64
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && hfOff <= byteLen(dfa) && 4096 <= byteLen(dfa) - hfOff
+:=
+  if pos >= lim then 0 else
+  let startBOL := meta % 256;
+  if startBOL < 3 || startBOL >= 16 then dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, if startBOL < 254 then startBOL else 3, meta) else
+  let candEnd := if lim - pos > 2048 then pos + 2048 else lim;
+  let lf := if candEnd < lim then byteFind(buf, candEnd, lim, 10) else lim;
+  if candEnd < lim && (lf < pos || lf >= lim || lf - pos > 4096) then (
+    let nextPos := if lf >= candEnd && lf < lim then lf + 1 else lim;
+    let u := dfaStreamCountLoop(prog, dfa, work, buf, pos, nextPos, startBOL, meta);
+    hfStreamCountLoop(prog, dfa, work, buf, nextPos, lim, hfOff, meta)
+  ) else (
+    let blkEnd := if candEnd < lim && lf < lim then lf + 1 else lim;
+    let hs := dfaScan16(dfa, hfOff, buf, pos, blkEnd, startBOL);
+    if hs = 0 then dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta)
+    else if hs = 2 then (
+      let u := if blkEnd - pos > 256
+               then hfSubCountLoop(prog, dfa, work, buf, pos, blkEnd, hfOff, meta)
+               else dfaStreamCountLoop(prog, dfa, work, buf, pos, blkEnd, startBOL, meta);
+      hfStreamCountLoop(prog, dfa, work, buf, blkEnd, lim, hfOff, meta)
+    ) else hfStreamCountLoop(prog, dfa, work, buf, blkEnd, lim, hfOff, meta)
+  )
+
+partial def runStreamRegexCount(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                                pos: u64, lim: u64, acc: u64) : u64
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && byteLen(dfa) >= 65856 && acc <= 17592186044416
+:=
+  let startBOL := dfaMetaGet(dfa, 4);
+  if startBOL < 3 || startBOL >= 254 then acc else
+  let u0 := stSet(work, 13, acc);
+  let hasEol := if dfaMetaGet(dfa, 3) != 0 then 1 else 0;
+  let accel0 := if hasEol = 0 then cfgGet(prog, 22) else 0;
+  let accel := if accel0 < 131072 then accel0 else 0;
+  let meta := startBOL + hasEol * 256 + accel * 512;
+  let bitBase := dfaMetaGet(dfa, 6);
+  let bitStride := dfaMetaGet(dfa, 2);
+  let canHf := hasEol = 0 && startBOL < 16 &&
+               bitBase <= 1048576 && bitStride <= 256 &&
+               bitBase + 256 * bitStride <= byteLen(dfa) && 4096 <= byteLen(dfa) - (bitBase + 256 * bitStride);
+  let u1 := if canHf && hfEnsureBuilt(dfa, prog, work, bitBase + 256 * bitStride)
+            then hfStreamCountLoop(prog, dfa, work, buf, pos, lim, bitBase + 256 * bitStride, meta)
+            else dfaStreamCountLoop(prog, dfa, work, buf, pos, lim, startBOL, meta);
+  stGet(work, 13)
+
+partial def fixedAnyAtHitLoop(prog: Bytes, pIdx: u64, patCnt: u64, buf: Bytes, hit: u64, lEnd: u64) : bool
+  requires hit <= lEnd && lEnd <= byteLen(buf)
+:=
+  if pIdx >= patCnt || pIdx >= 1000000 then false else
+  let metaBase := cfgGet(prog, 32);
+  if metaBase > byteLen(prog) || pIdx * 16 + 16 > byteLen(prog) - metaBase then false else
+  let metaOff := metaBase + pIdx * 16;
+  let pOff := readU64(prog, metaOff);
+  let pLen := readU64(prog, metaOff + 8);
+  let ok := pLen > 0 && pLen <= lEnd - hit && pOff <= byteLen(prog) && pLen <= byteLen(prog) - pOff && (
+    if cfgGet(prog, 1) != 0 then byteEqualFold(buf, hit, prog, pOff, pLen)
+    else byteGet(buf, hit) = byteGet(prog, pOff) && byteEqual(buf, hit, prog, pOff, pLen)
+  );
+  if ok then true else fixedAnyAtHitLoop(prog, pIdx + 1, patCnt, buf, hit, lEnd)
+
+partial def regexQuickAtHit(prog: Bytes, dfa: MutBytes, buf: Bytes, hit: u64, lEnd: u64) : bool
+  requires hit <= lEnd && lEnd <= byteLen(buf) && lEnd <= 17592186044416
+:=
+  if cfgGet(prog, 23) != 0 || cfgGet(prog, 29) = 0 || byteLen(dfa) < 65856 then false else
+  let s0 := dfaMetaGet(dfa, 4);
+  if s0 < 3 || s0 >= 254 then false else
+  let r := dfaScanLoop(dfa, buf, hit, lEnd, s0);
+  r / 72057594037927936 = 2
+
+partial def probeTeddyHits(buf: Bytes, pos: u64, stop: u64, prog: Bytes, tOff: u64, hits: u64) : u64
+  requires pos <= stop && stop <= byteLen(buf) && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff
+:=
+  if hits >= 32 || pos >= stop then hits else
+  let h := byteFindTeddy8(buf, pos, stop, prog, tOff);
+  if h < pos || h >= stop then hits else
+  probeTeddyHits(buf, h + 1, stop, prog, tOff, hits + 1)
+
+partial def countTeddyLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
+                           pos: u64, lim: u64, tOff: u64, acc: u64) : u64
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff && acc <= 17592186044416
+:=
+  if pos >= lim then acc else
+  let hit := byteFindTeddy8(buf, pos, lim, prog, tOff);
+  if hit < pos || hit >= lim then acc else
+  let tVer := if cfgGet(prog, 23) != 0 then cfgGet(prog, 39) else 0;
+  let verOk := tVer = 0 || (
+    let vd := tVer % 256;
+    let vb := (tVer / 256) % 256;
+    hit >= vd && byteGet(buf, hit - vd) = vb
+  );
+  if !verOk then countTeddyLoop(prog, dfa, work, buf, hit + 1, lim, tOff, acc) else
+  let lf := byteFind(buf, hit, lim, 10);
+  let lEnd := if lf >= hit && lf < lim then lf else lim;
+  let nextPos := if lEnd < lim then lEnd + 1 else lim;
+  let quickHit := if cfgGet(prog, 0) = 2 then (
+                    cfgGet(prog, 3) = 0 && cfgGet(prog, 4) = 0 &&
+                    fixedAnyAtHitLoop(prog, 0, cfgGet(prog, 18), buf, hit, lEnd)
+                  ) else regexQuickAtHit(prog, dfa, buf, hit, lEnd);
+  let matched := if quickHit then true else (
+                   let lStartRaw := byteFindRev(buf, 0, hit, 10);
+                   let lStart := if lStartRaw <= hit then lStartRaw else 0;
+                   lineMatches(prog, dfa, work, buf, lStart, lEnd)
+                 );
+  let nAcc := if matched && acc < 17592186044416 then acc + 1 else acc;
+  countTeddyLoop(prog, dfa, work, buf, nextPos, lim, tOff, nAcc)
+
 partial def countRegexReqLitLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
                                  pos: u64, lim: u64, acc: u64) : u64
-  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && byteLen(prog) >= 320 && acc <= 17592186044416
 :=
   if byteLen(dfa) >= 65856 then (
     let startBOL := dfaMetaGet(dfa, 4);
-    if startBOL >= 3 && startBOL < 254 then countRegexReqLitFastLoop(prog, dfa, work, buf, pos, lim, startBOL, acc)
-    else countRegexReqLitFallback(prog, dfa, work, buf, pos, lim, acc)
+    if startBOL >= 3 && startBOL < 254 then (
+      let doBail := lim - pos >= 16384 && (
+        let hits := probeLitHits(buf, pos, pos + 4096, prog, byteGet64(prog, 24 * 8), byteGet64(prog, 25 * 8), byteGet64(prog, 38 * 8), 0);
+        if byteGet64(prog, 29 * 8) != 0 then hits >= 32 else hits >= 16
+      );
+      if doBail then (
+        let tOff := cfgGet(prog, 30);
+        let useTeddy := tOff != 0 && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff &&
+                        probeTeddyHits(buf, pos, pos + 4096, prog, tOff, 0) < 32;
+        if useTeddy then countTeddyLoop(prog, dfa, work, buf, pos, lim, tOff, acc)
+        else runStreamRegexCount(prog, dfa, work, buf, pos, lim, acc)
+      ) else countRegexReqLitFastLoop(prog, dfa, work, buf, pos, lim, startBOL, acc)
+    ) else countRegexReqLitFallback(prog, dfa, work, buf, pos, lim, acc)
   ) else countRegexReqLitFallback(prog, dfa, work, buf, pos, lim, acc)
 
 -- Fast path for single-literal -F or single-reqLit regex when !invert, !onlyMatch, no context
@@ -2835,52 +3095,6 @@ partial def processChunkCtxLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u64
     )
   )
 
-partial def fixedAnyAtHitLoop(prog: Bytes, pIdx: u64, patCnt: u64, buf: Bytes, hit: u64, lEnd: u64) : bool
-  requires hit <= lEnd && lEnd <= byteLen(buf)
-:=
-  if pIdx >= patCnt || pIdx >= 1000000 then false else
-  let metaBase := cfgGet(prog, 32);
-  if metaBase > byteLen(prog) || pIdx * 16 + 16 > byteLen(prog) - metaBase then false else
-  let metaOff := metaBase + pIdx * 16;
-  let pOff := readU64(prog, metaOff);
-  let pLen := readU64(prog, metaOff + 8);
-  let ok := pLen > 0 && pLen <= lEnd - hit && pOff <= byteLen(prog) && pLen <= byteLen(prog) - pOff && (
-    if cfgGet(prog, 1) != 0 then byteEqualFold(buf, hit, prog, pOff, pLen)
-    else byteGet(buf, hit) = byteGet(prog, pOff) && byteEqual(buf, hit, prog, pOff, pLen)
-  );
-  if ok then true else fixedAnyAtHitLoop(prog, pIdx + 1, patCnt, buf, hit, lEnd)
-
-partial def regexQuickAtHit(prog: Bytes, dfa: MutBytes, buf: Bytes, hit: u64, lEnd: u64) : bool
-  requires hit <= lEnd && lEnd <= byteLen(buf) && lEnd <= 17592186044416
-:=
-  if cfgGet(prog, 29) = 0 || byteLen(dfa) < 65856 then false else
-  let s0 := dfaMetaGet(dfa, 4);
-  if s0 < 3 || s0 >= 254 then false else
-  let r := dfaScanLoop(dfa, buf, hit, lEnd, s0);
-  r / 72057594037927936 = 2
-
-partial def countTeddyLoop(prog: Bytes, dfa: MutBytes, work: MutBytes, buf: Bytes,
-                           pos: u64, lim: u64, tOff: u64, acc: u64) : u64
-  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416 && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff && acc <= 17592186044416
-:=
-  if pos >= lim then acc else
-  let hit := byteFindTeddy8(buf, pos, lim, prog, tOff);
-  if hit < pos || hit >= lim then acc else
-  let lf := byteFind(buf, hit, lim, 10);
-  let lEnd := if lf >= hit && lf < lim then lf else lim;
-  let nextPos := if lEnd < lim then lEnd + 1 else lim;
-  let quickHit := if cfgGet(prog, 0) = 2 then (
-                    cfgGet(prog, 3) = 0 && cfgGet(prog, 4) = 0 &&
-                    fixedAnyAtHitLoop(prog, 0, cfgGet(prog, 18), buf, hit, lEnd)
-                  ) else regexQuickAtHit(prog, dfa, buf, hit, lEnd);
-  let matched := if quickHit then true else (
-                   let lStartRaw := byteFindRev(buf, pos, hit, 10);
-                   let lStart := if lStartRaw >= pos && lStartRaw <= hit then lStartRaw else pos;
-                   lineMatches(prog, dfa, work, buf, lStart, lEnd)
-                 );
-  let nAcc := if matched && acc < 17592186044416 then acc + 1 else acc;
-  countTeddyLoop(prog, dfa, work, buf, nextPos, lim, tOff, nAcc)
-
 partial def processChunkTeddyLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u64, lim: u64,
                                   fname: Bytes, out: ByteBuf, work: MutBytes) : ByteBuf uses [Io]
   requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416
@@ -2907,6 +3121,18 @@ partial def processChunkTeddyLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u
     let curL := stGet(work, 4);
     let u := if showNum != 0 && dc <= 17592186044416 && curL < 17592186044416 then stSet(work, 4, curL + dc) else 0;
     out
+  ) else
+  let tVer := if cfgGet(prog, 23) != 0 then cfgGet(prog, 39) else 0;
+  let verOk := tVer = 0 || (
+    let vd := tVer % 256;
+    let vb := (tVer / 256) % 256;
+    hit >= vd && byteGet(buf, hit - vd) = vb
+  );
+  if !verOk then (
+    let dc := if showNum != 0 then countByte(buf, pos, hit + 1, 10, 0) else 0;
+    let curL := stGet(work, 4);
+    let u := if showNum != 0 && dc <= 17592186044416 && curL < 17592186044416 then stSet(work, 4, curL + dc) else 0;
+    processChunkTeddyLoop(prog, dfa, buf, hit + 1, lim, fname, out, work)
   ) else (
     let lf := byteFind(buf, hit, lim, 10);
     let lEnd := if lf >= hit && lf < lim then lf else lim;
@@ -2919,12 +3145,12 @@ partial def processChunkTeddyLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u
                       ) else regexQuickAtHit(prog, dfa, buf, hit, lEnd)
                     ) else false;
     let lStart := if quickHit then hit else (
-                    let lStartRaw := byteFindRev(buf, pos, hit, 10);
-                    if lStartRaw >= pos && lStartRaw <= hit then lStartRaw else pos
+                    let lStartRaw := byteFindRev(buf, 0, hit, 10);
+                    if lStartRaw <= hit then lStartRaw else 0
                   );
     let matched := if quickHit then true else lineMatches(prog, dfa, work, buf, lStart, lEnd);
     let curLine := stGet(work, 4);
-    let cBefore := if showNum != 0 then countByte(buf, pos, lStart, 10, 0) else 0;
+    let cBefore := if showNum != 0 && pos <= lStart then countByte(buf, pos, lStart, 10, 0) else 0;
     let matchLine := if showNum != 0 && cBefore <= 17592186044416 && curLine < 17592186044416 then curLine + cBefore else curLine;
     let cSkip := if showNum != 0 && !matched then countByte(buf, pos, nextPos, 10, 0) else 0;
     let nextLine := if showNum != 0 then (
@@ -2972,12 +3198,120 @@ def canUseTeddyPath(prog: Bytes) : bool :=
   tOff <= byteLen(prog) &&
   64 <= byteLen(prog) - tOff
 
+partial def hfSubEmitLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u64, stop: u64,
+                          fname: Bytes, out: ByteBuf, work: MutBytes) : ByteBuf uses [Io]
+  requires pos <= stop && stop <= byteLen(buf) && stop <= 17592186044416
+:=
+  if stGet(work, 10) != 0 || pos >= stop || byteLen(dfa) < 65856 then out else
+  let startBOL := dfaMetaGet(dfa, 4);
+  let bitBase := dfaMetaGet(dfa, 6);
+  let bitStride := dfaMetaGet(dfa, 2);
+  if startBOL < 3 || startBOL >= 16 || dfaMetaGet(dfa, 3) != 0 ||
+     bitBase > 1048576 || bitStride > 256 ||
+     bitBase + 256 * bitStride > byteLen(dfa) || 4096 > byteLen(dfa) - (bitBase + 256 * bitStride)
+  then processChunkLinesLoop(prog, dfa, buf, pos, stop, fname, out, work) else
+  let hfOff := bitBase + 256 * bitStride;
+  let showNum := cfgGet(prog, 7);
+  let candEnd := if stop - pos > 256 then pos + 256 else stop;
+  let lf := if candEnd < stop then byteFind(buf, candEnd, stop, 10) else stop;
+  let subEnd := if candEnd < stop && lf < stop then lf + 1 else stop;
+  if subEnd <= pos then out else
+  let hs := dfaScan16(dfa, hfOff, buf, pos, subEnd, startBOL);
+  if hs = 0 then processChunkLinesLoop(prog, dfa, buf, pos, stop, fname, out, work)
+  else if hs = 2 then (
+    let o1 := processChunkLinesLoop(prog, dfa, buf, pos, subEnd, fname, out, work);
+    hfSubEmitLoop(prog, dfa, buf, subEnd, stop, fname, o1, work)
+  ) else (
+    let dc := if showNum != 0 then countByte(buf, pos, subEnd, 10, 0) else 0;
+    let curL := stGet(work, 4);
+    let u := if showNum != 0 && dc <= 17592186044416 && curL < 17592186044416 then stSet(work, 4, curL + dc) else 0;
+    hfSubEmitLoop(prog, dfa, buf, subEnd, stop, fname, out, work)
+  )
+
+partial def hfStreamEmitLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u64, lim: u64,
+                             fname: Bytes, out: ByteBuf, work: MutBytes) : ByteBuf uses [Io]
+  requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416
+:=
+  if stGet(work, 10) != 0 || pos >= lim || byteLen(dfa) < 65856 then out else
+  let startBOL := dfaMetaGet(dfa, 4);
+  let bitBase := dfaMetaGet(dfa, 6);
+  let bitStride := dfaMetaGet(dfa, 2);
+  if startBOL < 3 || startBOL >= 16 || dfaMetaGet(dfa, 3) != 0 ||
+     bitBase > 1048576 || bitStride > 256 ||
+     bitBase + 256 * bitStride > byteLen(dfa) || 4096 > byteLen(dfa) - (bitBase + 256 * bitStride)
+  then processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work) else
+  let hfOff := bitBase + 256 * bitStride;
+  let showNum := cfgGet(prog, 7);
+  let candEnd := if lim - pos > 2048 then pos + 2048 else lim;
+  let lf := if candEnd < lim then byteFind(buf, candEnd, lim, 10) else lim;
+  if candEnd < lim && (lf < pos || lf >= lim || lf - pos > 4096) then (
+    let lEnd := if lf >= candEnd && lf < lim then lf else lim;
+    let nextPos := if lEnd < lim then lEnd + 1 else lim;
+    let o1 := processChunkLinesLoop(prog, dfa, buf, pos, nextPos, fname, out, work);
+    hfStreamEmitLoop(prog, dfa, buf, nextPos, lim, fname, o1, work)
+  ) else (
+    let blkEnd := if candEnd < lim && lf < lim then lf + 1 else lim;
+    let hs := dfaScan16(dfa, hfOff, buf, pos, blkEnd, startBOL);
+    if hs = 0 then processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work)
+    else if hs = 2 then (
+      let o1 := if blkEnd - pos > 256
+                then hfSubEmitLoop(prog, dfa, buf, pos, blkEnd, fname, out, work)
+                else processChunkLinesLoop(prog, dfa, buf, pos, blkEnd, fname, out, work);
+      hfStreamEmitLoop(prog, dfa, buf, blkEnd, lim, fname, o1, work)
+    ) else (
+      let dc := if showNum != 0 then countByte(buf, pos, blkEnd, 10, 0) else 0;
+      let curL := stGet(work, 4);
+      let u := if showNum != 0 && dc <= 17592186044416 && curL < 17592186044416 then stSet(work, 4, curL + dc) else 0;
+      hfStreamEmitLoop(prog, dfa, buf, blkEnd, lim, fname, out, work)
+    )
+  )
+
 partial def runChunkNoCtx(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u64, lim: u64, fname: Bytes, out: ByteBuf, work: MutBytes) : ByteBuf uses [Io]
   requires pos <= lim && lim <= byteLen(buf) && lim <= 17592186044416
 :=
-  if canUseFastPath(prog) then processChunkFastLoop(prog, dfa, buf, pos, lim, fname, out, work)
-  else if canUseTeddyPath(prog) then processChunkTeddyLoop(prog, dfa, buf, pos, lim, fname, out, work)
-  else processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work)
+  if canUseFastPath(prog) then (
+    let isStreamBail :=
+      cfgGet(prog, 0) != 2 && cfgGet(prog, 5) = 0 && cfgGet(prog, 6) = 0 &&
+      cfgGet(prog, 9) = 0 && cfgGet(prog, 10) = 0 && byteLen(prog) >= 320 &&
+      byteLen(dfa) >= 65856 && lim - pos >= 16384 &&
+      (let hits := probeLitHits(buf, pos, pos + 4096, prog, byteGet64(prog, 24 * 8), byteGet64(prog, 25 * 8), byteGet64(prog, 38 * 8), 0);
+       if byteGet64(prog, 29 * 8) != 0 then hits >= 32 else hits >= 16);
+    let tOff := if isStreamBail then cfgGet(prog, 30) else 0;
+    let useTeddy := isStreamBail && tOff != 0 && tOff <= byteLen(prog) && 64 <= byteLen(prog) - tOff &&
+                    probeTeddyHits(buf, pos, pos + 4096, prog, tOff, 0) < 32;
+    let canHfEmit := isStreamBail && !useTeddy && dfaMetaGet(dfa, 3) = 0 &&
+                     dfaMetaGet(dfa, 4) >= 3 && dfaMetaGet(dfa, 4) < 16;
+    let bb := if canHfEmit then dfaMetaGet(dfa, 6) else 0;
+    let bs := if canHfEmit then dfaMetaGet(dfa, 2) else 0;
+    if useTeddy then processChunkTeddyLoop(prog, dfa, buf, pos, lim, fname, out, work)
+    else if canHfEmit && bb <= 1048576 && bs <= 256 && hfEnsureBuilt(dfa, prog, work, bb + 256 * bs)
+    then hfStreamEmitLoop(prog, dfa, buf, pos, lim, fname, out, work)
+    else processChunkFastLoop(prog, dfa, buf, pos, lim, fname, out, work)
+  ) else if canUseTeddyPath(prog) then processChunkTeddyLoop(prog, dfa, buf, pos, lim, fname, out, work)
+  else if cfgGet(prog, 0) != 2 && cfgGet(prog, 2) = 0 && cfgGet(prog, 8) = 0 &&
+          cfgGet(prog, 12) = 0 && cfgGet(prog, 13) = 0 && byteLen(prog) >= 320 &&
+          byteLen(dfa) >= 65856 && lim - pos >= 4096 then (
+    let countM := cfgGet(prog, 5);
+    let showNum := cfgGet(prog, 7);
+    let listM := cfgGet(prog, 6);
+    let quietM := cfgGet(prog, 9);
+    let hasMax := cfgGet(prog, 10) != 0;
+    let sb := dfaMetaGet(dfa, 4);
+    if countM != 0 && showNum = 0 && !hasMax && sb >= 3 && sb < 254 then (
+      let c := runStreamRegexCount(prog, dfa, work, buf, pos, lim, 0);
+      let sel0 := stGet(work, 5);
+      let sel := if c <= 17592186044416 && sel0 <= 17592186044416 then sel0 + c else sel0;
+      let uSel := stSet(work, 5, sel);
+      let uAny := if c > 0 then stSet(work, 0, 1) else 0;
+      out
+    ) else if countM = 0 && listM = 0 && quietM = 0 && !hasMax && dfaMetaGet(dfa, 3) = 0 && sb >= 3 && sb < 16 then (
+      let bb := dfaMetaGet(dfa, 6);
+      let bs := dfaMetaGet(dfa, 2);
+      if bb <= 1048576 && bs <= 256 && hfEnsureBuilt(dfa, prog, work, bb + 256 * bs)
+      then hfStreamEmitLoop(prog, dfa, buf, pos, lim, fname, out, work)
+      else processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work)
+    ) else processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work)
+  ) else processChunkLinesLoop(prog, dfa, buf, pos, lim, fname, out, work)
 
 partial def readFileNoCtxLoop(fd: u64, prog: Bytes, dfa: MutBytes, readBuf: ByteBuf, carry: ByteBuf,
                               fname: Bytes, out: ByteBuf, work: MutBytes) : ByteBuf uses [Io] :=
@@ -3710,6 +4044,142 @@ partial def teddyAltLoop(pat: Bytes, pos: u64, stop: u64, idx: u64, ig: u64, tbl
     if idx + 1 < 2 then (let dt := byteBufDrop(tbl); byteBuf(0)) else tbl
   ) else teddyAltLoop(pat, bar + 1, stop, idx + 1, ig, tbl)
 
+def isZeroQuantAt(pat: Bytes, nx: u64, stop: u64) : bool
+  requires stop <= byteLen(pat)
+:=
+  nx < stop && (
+    byteGet(pat, nx) = 42 ||
+    byteGet(pat, nx) = 63 ||
+    (nx + 1 < stop && byteGet(pat, nx) = 123 && byteGet(pat, nx + 1) = 48)
+  )
+
+partial def clsWriteRange(cls: MutBytes, cnt: u64, c: u64, hi: u64) : u64
+  requires byteLen(cls) >= 8
+:=
+  if c > hi || cnt >= 8 then cnt else
+  let w := byteSet(cls, cnt, c);
+  if c >= 255 then cnt + 1 else clsWriteRange(cls, cnt + 1, c + 1, hi)
+
+partial def parseSmallClassLoop(pat: Bytes, i: u64, stop: u64, cls: MutBytes, cnt: u64) : u64
+  requires stop <= byteLen(pat) && byteLen(cls) >= 8
+:=
+  if i >= stop || cnt > 8 then 0 else
+  let c := byteGet(pat, i);
+  if cnt = 0 && (c = 94 || c = 93) then 0 else
+  if c = 93 then (
+    if cnt < 2 || isZeroQuantAt(pat, i + 1, stop) then 0
+    else cnt * 4294967296 + (i + 1)
+  ) else if c = 92 || (c = 91 && i + 1 < stop && byteGet(pat, i + 1) = 58) then 0 else
+  if i + 2 < stop && byteGet(pat, i + 1) = 45 && byteGet(pat, i + 2) != 93 then (
+    let hi := byteGet(pat, i + 2);
+    if hi < c || hi - c > 7 || cnt + (hi - c + 1) > 8 then 0 else
+    let nCnt := clsWriteRange(cls, cnt, c, hi);
+    parseSmallClassLoop(pat, i + 3, stop, cls, nCnt)
+  ) else if cnt >= 8 then 0 else (
+    let w := byteSet(cls, cnt, c);
+    parseSmallClassLoop(pat, i + 1, stop, cls, cnt + 1)
+  )
+
+partial def teddyFillClassPairs(tbl: MutBytes, prevLit: u64, cls: MutBytes, k: u64, cnt: u64) : u64
+  requires byteLen(tbl) >= 64 && byteLen(cls) >= 8 && cnt <= 8
+:=
+  if k >= cnt then 0 else
+  let bit := bitShl(1, k);
+  let u0 := teddyAddByte(tbl, 0, prevLit, bit, 0);
+  let u1 := teddyAddByte(tbl, 32, byteGet(cls, k), bit, 0);
+  teddyFillClassPairs(tbl, prevLit, cls, k + 1, cnt)
+
+partial def zeroTeddyTbl(tbl: MutBytes, i: u64) : u64
+  requires byteLen(tbl) >= 64
+:=
+  if i >= 64 then 0 else
+  let w := byteSet(tbl, i, 0);
+  zeroTeddyTbl(tbl, i + 1)
+
+partial def pickVerifyByte(pat: Bytes, j: u64, runStart: u64, prevIdx: u64,
+                           bestDist: u64, bestByte: u64, bestRank: u64) : u64
+  requires prevIdx <= byteLen(pat) && runStart <= prevIdx && bestDist <= 255 && bestByte <= 255
+:=
+  if j < runStart || j > prevIdx || prevIdx - j > 16 || j >= byteLen(pat) then bestDist + bestByte * 256 else
+  let b := byteGet(pat, j);
+  let r := byteFreqRank(b);
+  let nd := if r < bestRank then prevIdx - j else bestDist;
+  let nb := if r < bestRank then b else bestByte;
+  let nr := if r < bestRank then r else bestRank;
+  if j = 0 then nd + nb * 256 else pickVerifyByte(pat, j - 1, runStart, prevIdx, nd, nb, nr)
+
+-- runInfo packs prevLit (bits 0..8, 256=none) | (runStart << 9).
+-- Returns bestCnt (bits 0..3) | (verifyDist << 4) | (verifyByte << 12).
+partial def extractClassTeddyLoop(pat: Bytes, i: u64, stop: u64, depth: u64,
+                                  runInfo: u64, bestPack: u64, cls: MutBytes, tbl: MutBytes) : u64
+  requires stop <= byteLen(pat) && stop <= 1048576 && byteLen(cls) >= 8 && byteLen(tbl) >= 64
+:=
+  let bestCnt := bestPack % 16;
+  if i >= stop || bestCnt = 2 then bestPack else
+  let prevLit := runInfo % 512;
+  let runStart := runInfo / 512;
+  let c := byteGet(pat, i);
+  if c = 92 && i + 1 < stop then (
+    let e := byteGet(pat, i + 1);
+    let nx := i + 2;
+    let isMeta := e = 119 || e = 87 || e = 100 || e = 68 || e = 115 || e = 83;
+    let okLit := depth = 0 && !isMeta && !isZeroQuantAt(pat, nx, stop);
+    let np := if okLit then e else 256;
+    let nrs := if nx <= stop then nx else stop;
+    extractClassTeddyLoop(pat, nx, stop, depth, np + nrs * 512, bestPack, cls, tbl)
+  ) else if c = 91 then (
+    let fs := if i + 1 < stop && byteGet(pat, i + 1) = 94 then i + 2 else i + 1;
+    let nx0 := skipClassEndInPat(pat, fs, stop, true);
+    let nx := if nx0 <= stop then nx0 else stop;
+    let nBest := if depth = 0 && prevLit < 256 && i > 0 then (
+                   let res := parseSmallClassLoop(pat, i + 1, stop, cls, 0);
+                   let cnt := res / 4294967296;
+                   if cnt >= 2 && cnt <= 8 && (bestCnt = 0 || cnt < bestCnt) then (
+                     let z := zeroTeddyTbl(tbl, 0);
+                     let f := teddyFillClassPairs(tbl, prevLit, cls, 0, cnt);
+                     let ver := if runStart < i - 1 then pickVerifyByte(pat, i - 2, runStart, i - 1, 0, 0, 1000) else 0;
+                     cnt + (ver % 256) * 16 + ((ver / 256) % 256) * 4096
+                   ) else bestPack
+                 ) else bestPack;
+    extractClassTeddyLoop(pat, nx, stop, depth, 256 + nx * 512, nBest, cls, tbl)
+  ) else if c = 40 then (
+    let nd := if depth < 1000000 then depth + 1 else depth;
+    let nrs := i + 1;
+    extractClassTeddyLoop(pat, nrs, stop, nd, 256 + nrs * 512, bestPack, cls, tbl)
+  ) else if c = 41 then (
+    let nd := if depth > 0 then depth - 1 else 0;
+    let nrs := i + 1;
+    extractClassTeddyLoop(pat, nrs, stop, nd, 256 + nrs * 512, bestPack, cls, tbl)
+  ) else if c = 123 then (
+    let cl := byteFind(pat, i + 1, stop, 125);
+    let nx := if cl >= i + 1 && cl < stop then cl + 1 else stop;
+    extractClassTeddyLoop(pat, nx, stop, depth, 256 + nx * 512, bestPack, cls, tbl)
+  ) else if c = 46 || c = 94 || c = 36 || c = 42 || c = 43 || c = 63 || c = 124 then (
+    let nrs := i + 1;
+    extractClassTeddyLoop(pat, nrs, stop, depth, 256 + nrs * 512, bestPack, cls, tbl)
+  ) else (
+    let nx := i + 1;
+    let okLit := depth = 0 && !isZeroQuantAt(pat, nx, stop);
+    let np := if okLit then c else 256;
+    let nrs := if !okLit then nx else if prevLit < 256 && runStart <= i then runStart else i;
+    extractClassTeddyLoop(pat, nx, stop, depth, np + nrs * 512, bestPack, cls, tbl)
+  )
+
+partial def buildClassTeddyLut(subPats: Bytes, patCnt: u64, mode: u64, ig: u64, cfg: MutBytes) : ByteBuf :=
+  if mode != 1 || patCnt != 1 || ig != 0 || byteLen(subPats) < 8 then byteBuf(0) else
+  let p0Len := readU64(subPats, 0);
+  if p0Len < 3 || p0Len > 1048560 || p0Len > byteLen(subPats) - 8 then byteBuf(0) else
+  if findTopBar(subPats, 8, 8 + p0Len, 0) < 8 + p0Len then byteBuf(0) else
+  let cls := byteBuf(8);
+  let tbl := byteBuf(64);
+  if byteBufLen(cls) < 8 || byteBufLen(tbl) < 64 then (let d0 := byteBufDrop(cls); let d1 := byteBufDrop(tbl); byteBuf(0)) else
+  let bestPack := extractClassTeddyLoop(subPats, 8, 8 + p0Len, 0, 256 + 8 * 512, 0, byteBufMutBytes(cls), byteBufMutBytes(tbl));
+  let dc := byteBufDrop(cls);
+  if bestPack % 16 >= 2 then (
+    let uv := cfgSet(cfg, 39, bestPack / 16);
+    tbl
+  ) else (let dt := byteBufDrop(tbl); byteBuf(0))
+
 partial def buildTeddyLut(subPats: Bytes, patCnt: u64, mode: u64, ig: u64) : ByteBuf :=
   if patCnt >= 2 && patCnt <= 32 then
     teddySubPatsLoop(subPats, 0, 0, mode = 2, mode = 1, ig, byteBuf(64))
@@ -3811,7 +4281,7 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
                 ) else 0;
   let chkB := if reqLen = 3 && reqOffInProg <= byteBufLen(p6c) && chkOff < byteBufLen(p6c) - reqOffInProg
               then byteBufGet(p6c, reqOffInProg + chkOff) else 0;
-  let p6d := bufSetU64(p6c, 39 * 8, chkOff + chkB * 256);
+  let p6d := if mode = 2 && reqLen = 3 then bufSetU64(p6c, 39 * 8, chkOff + chkB * 256) else p6c;
   let mBol := if mode != 2 && checkMustBOL(byteBufBytes(p6d), nfaOff, rootS, 0) then 1 else 0;
   let p7 := bufSetU64(p6d, 21 * 8, mBol);
   let canAtHit := if mode != 2 && cfgGet(byteBufBytes(p7), 3) = 0 &&
@@ -3819,7 +4289,7 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
                      !checkHasBol(byteBufBytes(p7), nfaOff, 0, numNodes) && (
                        (ig = 0 && cfgGet(byteBufBytes(p7), 18) = 1 && reqLen > 0 &&
                         checkReqLitPrefix(byteBufBytes(p7), nfaOff, rootS, reqOffInProg, 0, reqLen, 0)) ||
-                       cfgGet(byteBufBytes(p7), 30) != 0
+                       (reqLen = 0 && cfgGet(byteBufBytes(p7), 30) != 0)
                      )
                   then 1 else 0;
   let p7b := bufSetU64(p7, 29 * 8, canAtHit);
@@ -3838,9 +4308,14 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
   let us9 := simSet(byteBufMutBytes(workBuf), 14, clsOff);
 
   let p8 := if mode != 2 then populateFirstChars(p7b, firstOff, nfaOff, clsOff, rootS, numNodes, ig) else p7b;
-  let dfaBuf := if mode != 2 then initDfaBuf(byteBufBytes(p8), byteBufMutBytes(workBuf), numNodes, rootS, nfaOff, mBol)
+  let accel := if mode != 2 && mBol = 0 && cfgGet(byteBufBytes(p8), 3) = 0 && cfgGet(byteBufBytes(p8), 4) = 0 &&
+                  !checkHasBol(byteBufBytes(p8), nfaOff, 0, numNodes) &&
+                  firstOff <= byteBufLen(p8) && 257 <= byteBufLen(p8) - firstOff
+               then computeFirstCharAccel(byteBufBytes(p8), firstOff, 0, 0, 0, 0) else 0;
+  let p8b := bufSetU64(p8, 22 * 8, accel);
+  let dfaBuf := if mode != 2 then initDfaBuf(byteBufBytes(p8b), byteBufMutBytes(workBuf), numNodes, rootS, nfaOff, mBol)
                 else byteBuf(0);
-  dispatchAndExit(p8, dfaBuf, posIdxs, workBuf, posStart, posCnt, isRecur)
+  dispatchAndExit(p8b, dfaBuf, posIdxs, workBuf, posStart, posCnt, isRecur)
 
 def setProgOffsets(cfg: MutBytes, reqOffInProg: u64, firstOff: u64, patMetaOff: u64,
                    patDataOff: u64, nfaOff: u64, clsOff: u64) : u64 :=
@@ -3850,6 +4325,12 @@ def setProgOffsets(cfg: MutBytes, reqOffInProg: u64, firstOff: u64, patMetaOff: 
   let uc7 := cfgSet(cfg, 33, patDataOff);
   let uc8 := cfgSet(cfg, 34, nfaOff);
   cfgSet(cfg, 35, clsOff)
+
+def calcTotalProgSize(clsOff: u64, clsLen: u64, hasTeddy: bool) : u64 :=
+  if clsOff <= 1000000000000 && clsLen <= 1000000000 then (
+    let base := clsOff + clsLen;
+    if hasTeddy then base + 64 else base
+  ) else 584
 
 partial def assembleAndRun(cfgBuf: ByteBuf, patMeta: ByteBuf, patData2: ByteBuf,
                            nfa1: ByteBuf, clsTrim: ByteBuf, teddyBuf: ByteBuf, posIdxs: ByteBuf, posRange: u64) : u64 uses [Cli, Io, Dir] :=
@@ -3869,7 +4350,7 @@ partial def assembleAndRun(cfgBuf: ByteBuf, patMeta: ByteBuf, patData2: ByteBuf,
     let patDataOff := patMetaOff + byteBufLen(patMeta);
     let nfaOff := patDataOff + byteBufLen(patData2);
     let clsOff := nfaOff + byteBufLen(nfa1);
-    let hasTeddy := byteBufLen(teddyBuf) = 64 && reqLen = 0;
+    let hasTeddy := byteBufLen(teddyBuf) = 64;
     let teddyOff := if hasTeddy then clsOff + byteBufLen(clsTrim) else 0;
     let patMetaShifted := shiftMetaOffsets(patMeta, 0, patCnt, patDataOff);
 
@@ -3877,8 +4358,7 @@ partial def assembleAndRun(cfgBuf: ByteBuf, patMeta: ByteBuf, patData2: ByteBuf,
     let uo := setProgOffsets(byteBufMutBytes(cfgBuf), reqOffInProg, firstOff, patMetaOff, patDataOff, nfaOff, clsOff);
     let ut := cfgSet(byteBufMutBytes(cfgBuf), 30, teddyOff);
 
-    let totalProgSize := if clsOff <= 1000000000000 && byteBufLen(clsTrim) <= 1000000000
-                         then clsOff + byteBufLen(clsTrim) + (if hasTeddy then 64 else 0) else 584;
+    let totalProgSize := calcTotalProgSize(clsOff, byteBufLen(clsTrim), hasTeddy);
     let p0 := bufCopySlice(byteBuf(totalProgSize), 0, byteBufBytes(cfgBuf), 0, 320);
     let dCfg := byteBufDrop(cfgBuf);
     let p1 := bufCopySlice(p0, patMetaOff, byteBufBytes(patMetaShifted), 0, byteBufLen(patMetaShifted));
@@ -3919,7 +4399,8 @@ partial def runMain(cfgBuf: ByteBuf, rawPats: ByteBuf, posIdxs: ByteBuf, posStar
   let reqLen := byteBufLen(reqLit);
   let patData2 := bufAppendSafe(patData, byteBufBytes(reqLit));
   let drReq := byteBufDrop(reqLit);
-  let teddyBuf := if reqLen = 0 then buildTeddyLut(byteBufBytes(subPats), patCnt, mode, ig) else byteBuf(0);
+  let teddyBuf := if reqLen = 0 then buildTeddyLut(byteBufBytes(subPats), patCnt, mode, ig)
+                  else buildClassTeddyLut(byteBufBytes(subPats), patCnt, mode, ig, byteBufMutBytes(cfgBuf));
   let ucReq := cfgSet(byteBufMutBytes(cfgBuf), 23, if reqLen > 0 then 1 else 0);
   let ucReqL := cfgSet(byteBufMutBytes(cfgBuf), 25, reqLen);
 
