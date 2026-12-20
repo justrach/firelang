@@ -98,9 +98,12 @@ def build_task(root: Path, name: str):
             'print(grep(c,"def rank_records")); print(grep(d,"def build_report"))'
         )
         new_code = (
-            'let a := peek("ingest.py", 2); let b := peek("parse.py", 2); '
-            'let c := peek("score.py", 2); let d := peek("report.py", 2); '
-            'print(cat(cat(outline(a), outline(b)), cat(outline(c), outline(d))))'
+            'let a := peek("ingest.py", 0); let b := peek("parse.py", 0); '
+            'let c := peek("score.py", 0); let d := peek("report.py", 0); '
+            'print(around(a,"def collect_events",0,3))\n'
+            'print(around(b,"def decode_records",0,3))\n'
+            'print(around(c,"def rank_records",0,3))\n'
+            'print(around(d,"def build_report",0,3))'
         )
         return files, raw_bytes, prompts, old_code, new_code
 
@@ -159,7 +162,7 @@ def build_task(root: Path, name: str):
              lambda s: s == str(limit)),
         ]
         old_code = 'let s := read_file("worker.py"); print(grep(s, "max_wait_ms"))'
-        new_code = 'let s := read_file("worker.py"); print(around(s, "retry_batch", 3))'
+        new_code = 'let s := peek("worker.py", 0); print(kv(around(s, "def retry_batch", 0, 5), "max_wait_ms"))'
         return files, raw_bytes, prompts, old_code, new_code
 
     if name == 'logtail':
@@ -180,7 +183,7 @@ def build_task(root: Path, name: str):
              lambda s: s == f'{mod} {err_code}'),
         ]
         old_code = 'let s := read_file("build.log"); print(lines(s, 290, 295))'
-        new_code = 'let s := read_file("build.log"); print(tail(s, 5))'
+        new_code = 'let s := peek("build.log", 0); let t := tail(s, 5); print(cat(cat(kv(t, "module"), " "), kv(t, "code")))'
         return files, raw_bytes, prompts, old_code, new_code
 
     if name == 'proj':
@@ -202,13 +205,82 @@ def build_task(root: Path, name: str):
         new_code = 'let a := trim(fjq("manifest.json",".release.id")); let b := trim(fawk("metrics.csv",",","{s+=$2} END {print s}")); print(cat(cat(a," "),b))'
         return files, raw_bytes, prompts, old_code, new_code
 
+    if name == 'locate':
+        fnames = ['alpha.py', 'beta.py', 'gamma.py', 'delta.py', 'epsilon.py']
+        target_idx = 1 + secrets.randbelow(len(fnames) - 1)
+        retries = 3 + secrets.randbelow(15)
+        files = {}
+        for idx, fn in enumerate(fnames):
+            rows = [f'def _util_{idx}_{j:02d}(x: int) -> int: return x + {j * 7 + idx}' for j in range(52)]
+            if idx == target_idx:
+                rows.insert(31, f'def finalize_batch(items):\n    MAX_RETRIES = {retries}\n    return len(items) * MAX_RETRIES')
+            content = '\n'.join(rows) + '\n'
+            files[fn] = content
+            (root / fn).write_text(content)
+        raw_bytes = sum(len(v.encode()) for v in files.values())
+        expected = f'{fnames[target_idx]} {retries}'
+        prompts = [
+            ('Read only. Find which Python file in . defines finalize_batch and what integer MAX_RETRIES is set to inside it. '
+             'Reply with ONLY "<filename> <value>" separated by one space.',
+             lambda s: s == expected),
+        ]
+        old_code = (
+            'print(read_file("alpha.py")); print(read_file("beta.py")); print(read_file("gamma.py"))'
+        )
+        new_code = (
+            f'let p := ffd(".", "{fnames[target_idx]}"); '
+            f'let s := peek("{fnames[target_idx]}", 0); '
+            'print(cat(cat(trim(p), " "), kv(around(s, "def finalize_batch", 0, 3), "MAX_RETRIES")))'
+        )
+        return files, raw_bytes, prompts, old_code, new_code
+
+    if name == 'config2':
+        timeout_ms = 500 + secrets.randbelow(2500)
+        backoff_ms = 50 + secrets.randbelow(450)
+        conf_lines = [f'opt_{i:02d} = val_{i:02d}' for i in range(180)]
+        conf_lines[96] = f'request_timeout_ms = {timeout_ms}'
+        conf_lines[142] = f'retry_backoff_ms = {backoff_ms}'
+        conf = '\n'.join(conf_lines) + '\n'
+        py_lines = [f'def _prep_{i:02d}(x): return x + {i}' for i in range(110)]
+        py_lines.extend([
+            '',
+            'def handle_request(req, cfg):',
+            '    """Enforce request_timeout_ms and sleep retry_backoff_ms between transient failures."""',
+            '    limit = cfg["request_timeout_ms"]',
+            '    delay = cfg["retry_backoff_ms"]',
+            '    return send_with_retry(req, limit, delay)',
+            '',
+        ])
+        py_lines.extend(f'def _post_{i:02d}(x): return x ^ {i}' for i in range(40))
+        py = '\n'.join(py_lines) + '\n'
+        (root / 'service.conf').write_text(conf)
+        (root / 'handler.py').write_text(py)
+        files = {'service.conf': conf, 'handler.py': py}
+        raw_bytes = len(conf.encode()) + len(py.encode())
+        expected = f'{timeout_ms} {backoff_ms}'
+        prompts = [
+            ('Read only. Inspect service.conf and handler.py. In one sentence describe how handle_request uses '
+             'request_timeout_ms and retry_backoff_ms (do not mention their numeric values).',
+             lambda s: 'handle_request' in s and 'request_timeout_ms' in s and 'retry_backoff_ms' in s
+             and str(timeout_ms) not in s and str(backoff_ms) not in s),
+            ('From the saved snapshots (without rereading files), reply with ONLY '
+             '"<request_timeout_ms> <retry_backoff_ms>" separated by one space.',
+             lambda s: s == expected),
+        ]
+        old_code = 'let c := read_file("service.conf"); let h := read_file("handler.py"); print(grep(h, "handle_request"))'
+        new_code = (
+            'let c := peek("service.conf", 0); let h := peek("handler.py", 0); '
+            'print(around(h, "def handle_request", 0, 5))'
+        )
+        return files, raw_bytes, prompts, old_code, new_code
+
     raise ValueError(f'unknown task: {name}')
 
 
 def approve(block: bytes, paths: set[str]) -> bool:
     if not block.endswith(FILE_QUESTION):
         return False
-    m = re.fullmatch(rb'(?:  \[(?:requests|input) [^\n]*\]\n|exit=0\n)*  (read_file|fgrep|ffd|fdu|fjq|fawk) (\{[^\n]*\})\n',
+    m = re.fullmatch(rb'(?:  \[(?:requests|input) [^\n]*\]\n|exit=0\n)*  (read_file|fgrep|ffd|fdu|fjq|fawk|fnav) (\{[^\n]*\})\n',
                      block[:-len(FILE_QUESTION)])
     return bool(m and json.loads(m[2]).get('path') in paths)
 
@@ -346,10 +418,14 @@ def main() -> int:
     parser.add_argument('--model', default=ASTRA)
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--tasks', default='arch,keys4,midsearch,logtail,proj')
+    parser.add_argument('--all-tasks', action='store_true')
     parser.add_argument('--verbose', action='store_true')
     args = parser.parse_args()
     firec = str(args.firec.resolve(strict=True))
-    tasks = [t.strip() for t in args.tasks.split(',') if t.strip()]
+    if args.all_tasks:
+        tasks = ['arch', 'keys4', 'midsearch', 'logtail', 'proj', 'locate', 'config2']
+    else:
+        tasks = [t.strip() for t in args.tasks.split(',') if t.strip()]
     if args.live:
         return run_live(firec, args.model, tasks, args.repeat, args.verbose)
     run_offline(firec, tasks, args.ops)

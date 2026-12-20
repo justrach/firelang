@@ -283,6 +283,37 @@ class CodeMode(unittest.TestCase):
             r = run('print(grepn(input, "def "))', eval_mode=True, stdin_text=many_defs)
             self.assertIn('[... more]\n', r.stdout)
 
+            # asymmetric around(s, q, before, after): -0/+2 has no pre-context lines
+            r = run('print(around(input, "def alpha", 0, 2))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '3:def alpha():\n4:    return "one"\n5:class Beta:\n\n')
+            for bad in ('print(around(input, "alpha", 21, 0))', 'print(around(input, "alpha", 0, 41))',
+                        'print(around(input, "alpha"))'):
+                self.assertNotEqual(run(bad, eval_mode=True, stdin_text=src).returncode, 0, bad)
+
+            # kv(s, key): inline log tokens, composition, word boundary, == rejection, quotes, errors
+            log_line = '2026-12-20T10:05:01Z ERROR module=mod_abc code=E123 phase=link\n'
+            r = run('print(kv(input, "module"))\nprint(kv(input, "code"))', eval_mode=True, stdin_text=log_line)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, 'mod_abc\nE123\n')
+            r = run('emit(kv(around(input, "def gamma", 0, 3), "hit"))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '42')
+            r = run('emit(kv(input, "code"))', eval_mode=True, stdin_text='foo_code=1 code=2\n')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '2')
+            r = run('emit(kv(input, "x"))', eval_mode=True, stdin_text='if x == 1:\n    x = 7\n')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '7')
+            r = run('print(kv(input, "STAGE_ID"))\nprint(kv(input, "k"))', eval_mode=True,
+                    stdin_text='STAGE_ID = "ab12"\nmeta k=\'xy34\'; end\n')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, 'ab12\nxy34\n')
+            for bad_src, bad_key in (('code=1 code=2\n', 'code'), ('foo=bar\n', 'code'),
+                                     ('code= \n', 'code'), ('a=1\n', 'a='), ('a=1\n', 'a b')):
+                r = run(f'emit(kv(input, "{bad_key}"))', eval_mode=True, stdin_text=bad_src)
+                self.assertNotEqual(r.returncode, 0, (bad_src, bad_key))
+
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
         class AnswerEndpoint(BaseHTTPRequestHandler):
@@ -349,6 +380,74 @@ class CodeMode(unittest.TestCase):
                 os.close(slave)
                 os.close(master)
             self.assertEqual(len(server.requests), 1)
+
+    def test_answer_path_and_timestamp(self):
+        # answer() allows '/' and ':' for paths/timestamps while still rejecting spaces.
+        class DirectEndpoint(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.server.requests.append(body)
+                if len(self.server.requests) == 1:
+                    code = self.server.code
+                else:
+                    resp = {'status': 'completed', 'output': [{
+                        'type': 'message', 'role': 'assistant',
+                        'content': [{'type': 'output_text', 'text': 'fallback'}],
+                    }]}
+                    data = json.dumps(resp).encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                resp = {'status': 'completed', 'output': [{
+                    'type': 'function_call', 'call_id': 'c_pt', 'name': 'codemode',
+                    'arguments': json.dumps({'code': code}),
+                }]}
+                data = json.dumps(resp).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        for code, expected_out, expected_reqs in (
+            ('answer("src/app.py", "2026-12-20T10:05:01Z")', b'src/app.py 2026-12-20T10:05:01Z', 1),
+            ('answer("has space")', b'fallback', 2),
+        ):
+            with tempfile.TemporaryDirectory() as work, HTTPServer(('127.0.0.1', 0), DirectEndpoint) as server:
+                server.requests, server.code = [], code
+                url = f'http://127.0.0.1:{server.server_port}/v1/responses'
+                env = {'HOME': work, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
+                       'FIRE_API_KEY': 'loopback-only', 'FIRE_API_URL': url, 'TERM': 'dumb', 'NO_COLOR': '1'}
+                cmd = [FIREC, 'code', 'normal', '--provider', 'openai', '--model', 'gpt-6.3-astra',
+                       '--max-model-calls', '3', '--max-run-tool-calls', '4']
+                master, slave = pty.openpty()
+                try:
+                    tty.setraw(slave)
+                    with subprocess.Popen(cmd, cwd=work, env=env, stdin=slave, stderr=slave,
+                                          stdout=subprocess.PIPE, start_new_session=True) as proc:
+                        try:
+                            self.assertTrue(receive(master, server).endswith(b'fire> '))
+                            os.write(master, b'go\n')
+                            log = receive(master, server)
+                            self.assertTrue(log.endswith(b'fire> '), log)
+                            os.write(master, b'/quit\n')
+                            out, _ = proc.communicate(timeout=10)
+                            self.assertEqual(proc.returncode, 0, log)
+                            self.assertEqual(out.strip(), expected_out, (code, log))
+                        finally:
+                            if proc.poll() is None:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                                tty.tcflush(slave, tty.TCIOFLUSH)
+                finally:
+                    os.close(slave)
+                    os.close(master)
+                self.assertEqual(len(server.requests), expected_reqs, code)
 
     def test_astra_responses(self):
         self.check_route('openai', 'gpt-6.3-astra', '/v1/responses')

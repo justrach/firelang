@@ -71,10 +71,11 @@ partial def toolResponse(id: u64, body: u64) : u64 :=
   -- Internal calls have no provider ID. Only the program emits a wire result.
   if id = 0 then (let save := store(rtRoot(), 47, cat(body, "")); 0) else
   -- Keep detailed usage in the local meter, not every replayed tool result.
-  let stamp := buf(96);
+  let stamp := buf(64);
   let start := rtSetByte(stamp, 10);
-  let round := stampNumber(stamp, "[runtime: step=", ptr(rtRoot(), 9));
-  let remaining := stampNumber(stamp, ", requests left=", callLimit() - (ptr(rtRoot(), 5) - ptr(rtRoot(), 31)));
+  let used := if ptr(rtRoot(), 5) >= ptr(rtRoot(), 31) then ptr(rtRoot(), 5) - ptr(rtRoot(), 31) else 0;
+  let round := stampNumber(stamp, "[runtime: ", used);
+  let total := stampNumber(stamp, "/", callLimit());
   let end := sys_strcat(stamp, "]");
   let text := cat(body, stamp);
   let msg := message("tool", text);
