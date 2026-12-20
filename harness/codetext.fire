@@ -85,3 +85,155 @@ partial def codeSlice(s: u64, start: u64, stop: u64) : u64 :=
   if start >= end then buf(1) else
   if codeContinuation(at(s, start)) || codeContinuation(at(s, end)) then 0 else
   codeSpan(s + start, s + end)
+
+partial def codeTail(s: u64, n: u64) : u64 :=
+  if n = 0 then buf(1) else
+  let total := codeLineCount(s, 0);
+  let start := if total > n then total - n else 0;
+  let first := codeSkipLines(s, start);
+  codeSpan(first, first + len(first))
+
+partial def codeCountLf(p: u64, stop: u64, acc: u64) : u64 :=
+  if p >= stop then acc else
+  let lf := sys_strchr(p, 10);
+  if lf = 0 || lf >= stop then acc else codeCountLf(lf + 1, stop, acc + 1)
+
+partial def codeAppendStr(dest: u64, used: u64, text: u64, n: u64) : u64 :=
+  let copy := sys_memcpy(dest + used, text, n);
+  let end := rtSetByte(dest + used + n, 0);
+  used + n
+
+partial def codeAppendLf(dest: u64, used: u64) : u64 :=
+  let c := rtSetByte(dest + used, 10);
+  let end := rtSetByte(dest + used + 1, 0);
+  used + 1
+
+partial def codeAppendMore(dest: u64, used: u64) : u64 :=
+  codeAppendLf(dest, codeAppendStr(dest, used, "[... more]", 10))
+
+partial def codeAppendNumLine(dest: u64, used: u64, cap: u64, lineNo: u64, first: u64, next: u64) : u64 :=
+  let numBuf := num(lineNo);
+  let nLen := len(numBuf);
+  let rawLen := next - first;
+  let hasLf := rawLen > 0 && rtByte(next - 1) = 10;
+  let bodyMax := if hasLf then rawLen - 1 else rawLen;
+  let bodyLen := if bodyMax > 256 then codeBoundary(first, 256) else bodyMax;
+  let ellip := if bodyLen < bodyMax then 3 else 0;
+  let need := nLen + 1 + bodyLen + ellip + 1;
+  if used + need > cap then (let drop := sys_free(numBuf); 0) else
+  let u1 := codeAppendStr(dest, used, numBuf, nLen);
+  let drop := sys_free(numBuf);
+  let u2 := codeAppendStr(dest, u1, ":", 1);
+  let u3 := codeAppendStr(dest, u2, first, bodyLen);
+  let u4 := if ellip != 0 then codeAppendStr(dest, u3, "...", 3) else u3;
+  codeAppendLf(dest, u4)
+
+partial def codeSkipHs(p: u64) : u64 :=
+  let c := rtByte(p);
+  if c = 32 || c = 9 then codeSkipHs(p + 1) else p
+
+partial def codeHasPre(p: u64, lit: u64) : bool :=
+  sys_strncmp(p, lit, len(lit)) = 0
+
+partial def codeIsOutline(p: u64) : bool :=
+  let s := codeSkipHs(p);
+  let c := rtByte(s);
+  if c = 35 then codeHasPre(s, "# ") || codeHasPre(s, "## ") || codeHasPre(s, "### ") else
+  if c = 100 then codeHasPre(s, "def ") else
+  if c = 112 then codeHasPre(s, "partial def ") || codeHasPre(s, "pub fn ") || codeHasPre(s, "pub struct ") || codeHasPre(s, "pub enum ") else
+  if c = 97 then codeHasPre(s, "async def ") else
+  if c = 99 then codeHasPre(s, "class ") else
+  if c = 102 then codeHasPre(s, "fn ") || codeHasPre(s, "func ") || codeHasPre(s, "function ") else
+  if c = 115 then codeHasPre(s, "struct ") else
+  if c = 101 then codeHasPre(s, "enum ") || codeHasPre(s, "export ") else
+  if c = 116 then codeHasPre(s, "trait ") || codeHasPre(s, "type ") || codeHasPre(s, "theorem ") else
+  if c = 105 then codeHasPre(s, "impl ") || codeHasPre(s, "interface ") else
+  if c = 108 then codeHasPre(s, "lemma ") else false
+
+partial def codeOutlineAt(p: u64, lineNo: u64, dest: u64, used: u64, shown: u64) : u64 :=
+  if rtByte(p) = 0 then used else
+  let next := codeSkipLines(p, 1);
+  if !codeIsOutline(p) then codeOutlineAt(next, lineNo + 1, dest, used, shown) else
+  if shown >= 64 then codeAppendMore(dest, used) else
+  let u := codeAppendNumLine(dest, used, 4096, lineNo, p, next);
+  if u = 0 then codeAppendMore(dest, used) else
+  codeOutlineAt(next, lineNo + 1, dest, u, shown + 1)
+
+partial def codeOutline(s: u64) : u64 :=
+  let dest := buf(4128);
+  let u := codeOutlineAt(s, 0, dest, 0, 0);
+  dest
+
+partial def codeGrepNumAt(p: u64, needle: u64, lineNo: u64, dest: u64, used: u64, shown: u64) : u64 :=
+  let hit := sys_strstr(p, needle);
+  if hit = 0 then used else
+  let first := codeLineStart(p, hit);
+  let next := codeSkipLines(hit, 1);
+  let hitLine := codeCountLf(p, first, lineNo);
+  if shown >= 64 then codeAppendMore(dest, used) else
+  let u := codeAppendNumLine(dest, used, 8192, hitLine, first, next);
+  if u = 0 then codeAppendMore(dest, used) else
+  codeGrepNumAt(next, needle, hitLine + 1, dest, u, shown + 1)
+
+partial def codeGrepNum(s: u64, needle: u64) : u64 :=
+  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 then 0 else
+  let dest := buf(8224);
+  let u := codeGrepNumAt(s, needle, 0, dest, 0, 0);
+  dest
+
+partial def codeEmitRange(curP: u64, curLine: u64, endLine: u64, dest: u64, used: u64, shown: u64, outMeta: u64) : u64 :=
+  if curLine >= endLine || rtByte(curP) = 0 then (
+    let a := store(outMeta, 0, curP);
+    let b := store(outMeta, 1, curLine);
+    let c := store(outMeta, 2, used);
+    let d := store(outMeta, 3, shown);
+    0) else
+  if shown >= 80 then (
+    let m := codeAppendMore(dest, used);
+    let a := store(outMeta, 0, curP);
+    let b := store(outMeta, 1, curLine);
+    let c := store(outMeta, 2, m);
+    let d := store(outMeta, 3, 81);
+    1) else
+  let next := codeSkipLines(curP, 1);
+  let u := codeAppendNumLine(dest, used, 4096, curLine, curP, next);
+  if u = 0 then (
+    let m := codeAppendMore(dest, used);
+    let a := store(outMeta, 0, curP);
+    let b := store(outMeta, 1, curLine);
+    let c := store(outMeta, 2, m);
+    let d := store(outMeta, 3, 81);
+    1) else
+  codeEmitRange(next, curLine + 1, endLine, dest, u, shown + 1, outMeta)
+
+partial def codeAroundAt(scan: u64, scanLine: u64, needle: u64, radius: u64, dest: u64, meta: u64) : u64 :=
+  let hit := sys_strstr(scan, needle);
+  if hit = 0 then 0 else
+  let first := codeLineStart(scan, hit);
+  let next := codeSkipLines(hit, 1);
+  let hitLine := codeCountLf(scan, first, scanLine);
+  let wStart := if hitLine > radius then hitLine - radius else 0;
+  let wEnd := hitLine + radius + 1;
+  let curP := ptr(meta, 0);
+  let curLine := ptr(meta, 1);
+  let used0 := ptr(meta, 2);
+  let shown0 := ptr(meta, 3);
+  let started := ptr(meta, 4);
+  if shown0 >= 81 then 0 else
+  let gap := started != 0 && wStart > curLine;
+  if gap && used0 + 4 > 4096 then (let m := codeAppendMore(dest, used0); 0) else
+  let used1 := if gap then codeAppendLf(dest, codeAppendStr(dest, used0, "--", 2)) else used0;
+  let emitStart := if wStart < curLine then curLine else wStart;
+  let seekP := if emitStart > curLine then codeSkipLines(curP, emitStart - curLine) else curP;
+  let mark := store(meta, 4, 1);
+  let stopped := codeEmitRange(seekP, emitStart, wEnd, dest, used1, shown0, meta);
+  if stopped != 0 then 0 else codeAroundAt(next, hitLine + 1, needle, radius, dest, meta)
+
+partial def codeAround(s: u64, needle: u64, radius: u64) : u64 :=
+  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 || radius > 20 then 0 else
+  let dest := buf(4128);
+  let meta := buf(40);
+  let p0 := store(meta, 0, s);
+  let run := codeAroundAt(s, 0, needle, radius, dest, meta);
+  let drop := sys_free(meta);
+  dest
