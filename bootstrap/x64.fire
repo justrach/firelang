@@ -11,10 +11,10 @@ partial def xThree(a:u64,b:u64,c:u64):u64:=let d:=xTwo(a,b);xByte(c)
 partial def xDword(v:u64):u64:=obj32(cell(251)+xSpace(4),v%4294967296)
 partial def xImmReg(reg:u64,v:u64):u64:=let a:=v>=4294967296;let b:=if a then xByte(72+reg/8)else if reg>=8 then xByte(65)else 0;let c:=xByte(184+reg%8);let lo:=xDword(v);if a then xDword(v/4294967296)else 0
 partial def xImm(v:u64):u64:=xImmReg(0,v)
--- Prefix+opcode. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD, 4=CMP, 5=VMOVUPD ymm, >=80=SSE2.
+-- Prefix+opcode. kind: 0=MOV64, 1=MOV32, 2=MOVSD, 3=MOVUPD, 4=CMP, 5=VMOVUPD ymm, 6=MOV8, >=80=SSE2.
 partial def xMemOp(kind:u64,store:bool,reg:u64,idx:u64,base:u64):u64:=if kind=5 then(let v:=xThree(196,(1-reg/8)*128+(1-idx/8)*64+(1-base/8)*32+1,125);xByte(if store then 17 else 16))else
-let a:=kind=2||kind=3||kind>=80;let b:=if a then xByte(if kind=3 then 102 else 242)else 0;let rb:=reg/8*4+idx/8*2+base/8;let c:=if kind=0||kind=4 then xByte(72+rb)else if rb!=0 then xByte(64+rb)else 0;if kind=4 then xByte(59)else
-if a then xTwo(15,if kind>=80 then kind else if store then 17 else 16)else xByte(if store then 137 else 139)
+let a:=kind=2||kind=3||kind>=80;let b:=if a then xByte(if kind=3 then 102 else 242)else 0;let rb:=reg/8*4+idx/8*2+base/8;let c:=if kind=0||kind=4 then xByte(72+rb)else if rb!=0||(kind=6&&reg>=4)then xByte(64+rb)else 0;if kind=4 then xByte(59)else
+if a then xTwo(15,if kind>=80 then kind else if store then 17 else 16)else xByte(if store then(if kind=6 then 136 else 137)else 139)
 -- [base+idx*scale+disp]. sc≠0 → scale-8 and always disp8; else scale-1.
 partial def xSib(kind:u64,store:bool,reg:u64,base:u64,idx:u64,disp:u64,sc:u64):u64:=let op:=xMemOp(kind,store,reg,idx,base);let d:=sc!=0||disp!=0||base%8=5;let rm:=xByte((if d then 64 else 0)+reg%8*8+4);let e:=xByte((if sc!=0 then 192 else 0)+idx%8*8+base%8);if d then xByte(disp)else 0
 -- MOVZX dst32, byte [base+idx] (zero-extends to 64). rbp/r13 need disp8.

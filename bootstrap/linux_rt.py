@@ -549,7 +549,7 @@ printf:
     push r13
     push r14
     push r15
-    sub rsp, 4112
+    sub rsp, 4136
     mov r12, rdi
     lea r15, [rbp - 80]
     mov [r15], rsi
@@ -677,7 +677,7 @@ printf:
     xor ebx, ebx
 .pf_ret:
     mov eax, 1
-    add rsp, 4112
+    add rsp, 4136
     pop r15
     pop r14
     pop r13

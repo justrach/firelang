@@ -3,6 +3,7 @@
 import ctypes
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -193,19 +194,24 @@ def check_runtime_and_kernels(arch_target: str = None, use_rosetta: bool = False
         wa_opt, wa_ref = emit_pair('waccept', 'c_waccept', WORD_ACCEPT_FIRE)
 
         if arch_target is None:
-            for obj, must_have in [
-                (gr_opt, ('umax.4s', 'fmax.4s')),
-                (ng_opt, ('fcmgt.4s',)),
-                (fg_opt, ('fcmgt.4s',)),
-                (ws_opt, ('cmeq.4s',)),
-                (wa_opt, ('cmeq.4s', 'bic.16b')),
-            ]:
-                dis = subprocess.check_output(['otool', '-tV', str(obj)], text=True)
-                for ins in must_have:
-                    assert ins in dis, f'{obj.name} missing expected ARM64 NEON ins {ins}'
-            for obj in (gr_ref, ng_ref, fg_ref, ws_ref, wa_ref):
-                dis = subprocess.check_output(['otool', '-tV', str(obj)], text=True)
-                assert 'fcmgt.4s' not in dis and 'umax.4s' not in dis and 'cmeq.4s' not in dis, f'{obj.name} should be scalar'
+            is_darwin_arm64 = platform.system() == 'Darwin' and platform.machine() == 'arm64'
+            is_arm64 = platform.machine() in ('arm64', 'aarch64')
+            if is_darwin_arm64 or (is_arm64 and shutil.which('objdump')):
+                dis_cmd = ['otool', '-tV'] if is_darwin_arm64 else ['objdump', '-d']
+                for obj, must_have in [
+                    (gr_opt, ('umax', 'fmax')),
+                    (ng_opt, ('fcmgt',)),
+                    (fg_opt, ('fcmgt',)),
+                    (ws_opt, ('cmeq',)),
+                    (wa_opt, ('cmeq', 'bic')),
+                ]:
+                    dis = subprocess.check_output([*dis_cmd, str(obj)], text=True)
+                    for ins in must_have:
+                        token = f'{ins}.4s' if (is_darwin_arm64 and ins != 'bic') else ('bic.16b' if is_darwin_arm64 else ins)
+                        assert token in dis, f'{obj.name} missing expected ARM64 NEON ins {token}'
+                for obj in (gr_ref, ng_ref, fg_ref, ws_ref, wa_ref):
+                    dis = subprocess.check_output([*dis_cmd, str(obj)], text=True)
+                    assert 'fcmgt' not in dis and 'umax' not in dis and 'cmeq' not in dis, f'{obj.name} should be scalar'
 
         # Rename ref symbols via objcopy/separate harness? Simpler: link two tiny shared dylibs or C executables!
         # Let's link opt executable and ref executable using the same C harness via -DMODE!
@@ -488,6 +494,9 @@ test "checked Fire zig-lib bindings across all examples and ABI defenses" {
     try std.testing.expectError(error.InvalidInput, has_target.call(has_target.Words.fromSlice(empty_u32), 11));
 }
 ''')
+        if not shutil.which('zig'):
+            print('SKIP: zig not installed; skipping zig test execution (firec/fire CLI and zig-lib emission passed)')
+            return
         subprocess.run(['zig', 'test', str(zig_test), *objs], check=True)
 
 

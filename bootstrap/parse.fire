@@ -223,4 +223,4 @@ else
 let i:=put(d+1,pGlobal());let j:=pNeed("(","expected '(' after declaration name");let r:=if pEat(")")then pSignature(d,0)else pParams(d,d+2,0);if cell(63)=0 then r else(let h:=put(d+7,cell(63));let z:=put(63,0);let y:=put(64,0);r)
 partial def pLast(d:u64):u64:=if cell(d+7)=0 then d else pLast(cell(d+7))
 partial def pDecls(link:u64):u64:=if cell(cell(50)+2)=0 then 0 else let d:=put(link,pDecl());pDecls(pLast(d)+7)
-partial def parseAll():u64:=let a:=put(50,lexNext(0));let b:=put(51,0);let c:=put(53,0);let d:=put(54,0);let n:=put(61,size()+1);let s:=put(62,0);let h:=put(63,0);let t:=put(64,0);let u:=put(65,0);let z:=put(71,524288);let is:=internSys();let e:=alloc(1);let f:=pDecls(e);if cell(57)=0 then cell(e)else gridDefault(cell(e))
+partial def parseAll():u64:=let a:=put(50,lexNext(0));let b:=put(51,0);let c:=put(53,0);let d:=put(54,0);let n:=put(61,size()+1);let s:=put(62,0);let h:=put(63,0);let t:=put(64,0);let u:=put(65,0);let z:=put(71,if systemMode()then 524288 else 262144);let is:=if systemMode()then internSys()else 0;let e:=alloc(1);let f:=pDecls(e);if cell(57)=0 then cell(e)else gridDefault(cell(e))

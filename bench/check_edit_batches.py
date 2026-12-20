@@ -9,6 +9,7 @@ import ctypes as ct
 from functools import lru_cache
 from itertools import combinations, permutations
 import json
+import platform
 import random
 import tempfile
 from pathlib import Path
@@ -121,6 +122,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if not (lev.BUILD / 'firec').is_file():
         parser.error('bootstrap Fire first with ./bootstrap/build.sh --seed')
+    if platform.system() != 'Darwin' or platform.machine() != 'arm64':
+        print('SKIP: --grid requires Apple Silicon macOS')
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory(dir=lev.BUILD) as tmp:
         scalar, neon, _ = lev.build_grid(Path(tmp), metal=False)
         print(json.dumps(check({'Fire scalar': scalar, 'Fire NEON': neon}, seed=args.seed)))
