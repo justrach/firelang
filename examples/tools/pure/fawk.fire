@@ -4958,10 +4958,10 @@ if byteGet64(st,hO+hs*32+16)!=5||vn>=4503599627370496||dv>=4503599627370496 then
 let z1:=byteSet64(st,hO+hs*32+24,vn+(dv-1));faSy1(b,st,s+1)
 partial def faSw1(b:Bytes,i:u64,lim:u64,fs:u64,mRs:u64,g:u64,fs0:u64,st:MutBytes) :u64
 requires lim<=1073741824&&i<=lim+16&&lim+8<=byteLen(b)&&byteLen(st)>=70144&&g<=62&&fs0<=lim+8:=
-let m7f:=9187201950435737471;let hi:=9259542123273814144;
+let m7f:=9187201950435737471;let hi:=9259542123273814144;let m60:=6944656592455360608;
 if i>lim then (if g=62 then i*2+1 else i*2) else
 if g<62 then (
-let hit:=(let w:=byteGet64(b,i);bitXor(bitAnd(bitOr(w,bitAnd(w,m7f)+6944656592455360608),hi),hi));
+let hit:=(let w:=byteGet64(b,i);bitXor(bitAnd(bitOr(w,bitAnd(w,m7f)+m60),hi),hi));
 if hit=0 then faSw1(b,i+8,lim,fs,mRs,g,fs0,st) else
 let p:=i+bitShr(ctz(hit),3);
 if g>0 then (if byteGet(b,p)=fs then faSw1(b,if bitAnd(hit,hit-1)=0 then i+8 else p+1,lim,fs,mRs,g-1,p+1,st) else i*2) else
@@ -4989,10 +4989,10 @@ if faR1(inp,st,ls,re,fs,byteGet64(st,4488),byteGet64(st,4496))=9 then (if faSy1(
 let zs:=faSd1(inp,st,byteGet64(st,0),byteGet64(st,8),fs);faD1(inp,p,st,if re<n then re+1 else n,bitAnd(byteGet64(st,4520),31),fs,rs)
 partial def faSwK(b:Bytes,i:u64,lim:u64,fkd:u64,mRs:u64,g:u64,fs0:u64,st:MutBytes) :u64
 requires lim<=1073741824&&i<=lim+16&&lim+8<=byteLen(b)&&byteLen(st)>=70144&&g<=62&&fs0<=lim+8:=
-let m7f:=9187201950435737471;let hi:=9259542123273814144;
+let m7f:=9187201950435737471;let hi:=9259542123273814144;let m60:=6944656592455360608;
 if i>lim then (if g=62 then i*4+1 else i*4+2) else
 if g<62 then (
-let hit:=(let w:=byteGet64(b,i);bitXor(bitAnd(bitOr(w,bitAnd(w,m7f)+6944656592455360608),hi),hi));
+let hit:=(let w:=byteGet64(b,i);bitXor(bitAnd(bitOr(w,bitAnd(w,m7f)+m60),hi),hi));
 if hit=0 then faSwK(b,i+8,lim,fkd,mRs,g,fs0,st) else
 let p:=i+bitShr(ctz(hit),3);
 if g>0 then (if byteGet(b,p)!=bitAnd(fkd,255) then i*4+2 else if g=32 then (p+1)*4 else faSwK(b,if bitAnd(hit,hit-1)=0 then i+8 else p+1,lim,fkd,mRs,g-1,p+1,st)) else
@@ -5012,12 +5012,7 @@ partial def faP23(b:Bytes,i:u64,lim:u64,fs:u64,m:u64,ph:u64,st:MutBytes) :u64
 requires lim<=1073741824&&lim<=byteLen(b)&&byteLen(st)>=70144&&m<=99999999999999&&ph<=31:=
 let ten:=10;let mx:=9999999999999;if i>=lim then 0 else let c:=byteGet(b,i);
 if c>=48 then (if c>57||m>mx||bitAnd(ph,15)>=14 then 0 else faP23(b,i+1,lim,fs,m*ten+(c-48),if bitAnd(ph,15)>=2 then ph+1 else ph,st))
-else if c=fs then (
-let v0:=if bitAnd(ph,15)<=2 then Float.fromU64(m) else Float.div(Float.fromU64(m),byteGet64(st,4640+(bitAnd(ph,15)-2)*8));
-let z:=byteSet64(st,4560,Float.add(byteGet64(st,4560),if ph>=16 then Float.neg(v0) else v0));
-let zt:=byteSet64(st,4752,1);
-if byteGet64(st,4768)=0 then i+1 else
-let zc:=byteSet64(st,4760,bitAnd(byteGet64(st,4760),1073741823)+1);i+1)
+else if c=fs then (let zm:=byteSet64(st,4776,m);let zp:=byteSet64(st,4784,ph);i+1)
 else if c=46 then (if bitAnd(ph,15)=1 then faP23(b,i+1,lim,fs,m,ph+1,st) else 0)
 else if c=45&&m=0&&ph=1 then faP23(b,i+1,lim,fs,0,17,st) else 0
 partial def faD23K(b:Bytes,i:u64,lim:u64,fkd:u64,mRs:u64,g0:u64,st:MutBytes) :u64
@@ -5025,7 +5020,13 @@ requires lim<=1073741824&&i<=lim+16&&lim+8<=byteLen(b)&&byteLen(st)>=70144&&g0<=
 if i>lim then i*4+1 else
 let rv:=faSwK(b,i,lim,fkd,mRs,g0,i,st);let rp:=rv/4;let tg:=rv%4;
 if tg!=0 then rv else
-let q:=faP23(b,rp,lim,bitAnd(fkd,255),0,1,st);if q=0||q>lim then rp*4 else faD23K(b,q,lim,fkd,mRs,62,st)
+let q:=faP23(b,rp,lim,bitAnd(fkd,255),0,1,st);if q=0||q>lim then rp*4 else
+let m:=byteGet64(st,4776);let ph:=bitAnd(byteGet64(st,4784),31);
+let v0:=if bitAnd(ph,15)<=2 then Float.fromU64(m) else Float.div(Float.fromU64(m),byteGet64(st,4640+(bitAnd(ph,15)-2)*8));
+let z:=byteSet64(st,4560,Float.add(byteGet64(st,4560),if ph>=16 then Float.neg(v0) else v0));
+let zt:=byteSet64(st,4752,1);
+let zc:=if byteGet64(st,4768)=0 then 0 else byteSet64(st,4760,bitAnd(byteGet64(st,4760),1073741823)+1);
+faD23K(b,q,lim,fkd,mRs,62,st)
 def faS23(st:MutBytes,gw:u64,toG:bool) :u64 :=
 if byteLen(st)<70144||gw>=3200 then 0 else let gc1:=byteGet64(st,4768);
 if toG then (if byteGet64(st,4752)!=0 then (let a:=byteSet64(st,gw,1);let b:=byteSet64(st,gw+8,byteGet64(st,4560));if gc1>0&&gc1<=64 then (let cw:=1152+(gc1-1)*32;let c:=byteSet64(st,cw,5);byteSet64(st,cw+8,byteGet64(st,4760))) else 0) else 0)

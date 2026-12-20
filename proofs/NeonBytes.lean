@@ -11,6 +11,7 @@ import Lean.Util.CollectAxioms
 --   3. 16-lane shrn #4 nibble extraction (fsearch src/content.rs:3975, nbShrnFound)
 --   4. 255-iteration u8 -> u16 uadalp + addv batch count (nbByteCount)
 --   5. Unsigned byte range + 2-byte class predicate (nbByteFindClass)
+--   6. 4-byte negated equality predicate (nbByteFindNot4)
 set_option autoImplicit false
 set_option warningAsError true
 
@@ -634,6 +635,43 @@ theorem byteFindClass_hi256_trunc_unsound :
     (c ≥ UInt8.ofNat hi) ∧ ¬ (c.toNat ≥ hi) := by
   decide
 
+-- ============================================================================
+-- Model 6: 4-byte negated equality predicate (nbByteFindNot4)
+-- ============================================================================
+-- Theorem 11: With prologue guards `b0, b1, b2, b3 <= 255`, NEON negated
+-- 4-byte compare (`mvn (cmeq c b0 || cmeq c b1 || cmeq c b2 || cmeq c b3)`)
+-- matches the scalar inequality predicate for every byte `c`.
+theorem byteFindNot4_sound (b0 b1 b2 b3 : Nat)
+    (hb0 : b0 ≤ 255) (hb1 : b1 ≤ 255) (hb2 : b2 ≤ 255) (hb3 : b3 ≤ 255)
+    (c : UInt8) :
+    ¬ (c = UInt8.ofNat b0 ∨ c = UInt8.ofNat b1 ∨ c = UInt8.ofNat b2 ∨ c = UInt8.ofNat b3) ↔
+    (c.toNat ≠ b0 ∧ c.toNat ≠ b1 ∧ c.toNat ≠ b2 ∧ c.toNat ≠ b3) := by
+  have h0 : (UInt8.ofNat b0).toNat = b0 := Nat.mod_eq_of_lt (by omega)
+  have h1 : (UInt8.ofNat b1).toNat = b1 := Nat.mod_eq_of_lt (by omega)
+  have h2 : (UInt8.ofNat b2).toNat = b2 := Nat.mod_eq_of_lt (by omega)
+  have h3 : (UInt8.ofNat b3).toNat = b3 := Nat.mod_eq_of_lt (by omega)
+  constructor
+  · intro hn
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · intro he; exact hn (Or.inl (UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by change c.toNat = (UInt8.ofNat b0).toNat; rw [h0]; exact he))))
+    · intro he; exact hn (Or.inr (Or.inl (UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by change c.toNat = (UInt8.ofNat b1).toNat; rw [h1]; exact he)))))
+    · intro he; exact hn (Or.inr (Or.inr (Or.inl (UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by change c.toNat = (UInt8.ofNat b2).toNat; rw [h2]; exact he))))))
+    · intro he; exact hn (Or.inr (Or.inr (Or.inr (UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by change c.toNat = (UInt8.ofNat b3).toNat; rw [h3]; exact he))))))
+  · intro ⟨n0, n1, n2, n3⟩ ho
+    rcases ho with he | he | he | he
+    · exact n0 (by rw [he, h0])
+    · exact n1 (by rw [he, h1])
+    · exact n2 (by rw [he, h2])
+    · exact n3 (by rw [he, h3])
+
+-- Negative Counterexample 12: Passing `b0 = 256` without the prologue guard
+-- truncates `UInt8.ofNat 256` to `0`, falsely excluding byte `0x00`.
+theorem byteFindNot4_gt255_unsound :
+    let c : UInt8 := 0
+    let b0 : Nat := 256
+    ¬ (¬ (c = UInt8.ofNat b0)) ∧ c.toNat ≠ b0 := by
+  decide
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
     ``asciiFoldMask_sound,
@@ -645,7 +683,9 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``countBatch_no_overflow_sound,
     ``countBatch_256_wraps_unsound,
     ``byteFindClass_sound,
-    ``byteFindClass_hi256_trunc_unsound
+    ``byteFindClass_hi256_trunc_unsound,
+    ``byteFindNot4_sound,
+    ``byteFindNot4_gt255_unsound
   ]
   for name in thms do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"

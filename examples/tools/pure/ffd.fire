@@ -2114,6 +2114,64 @@ partial def extMatches(cfg: Bytes, dirData: Bytes, nOff: u64, nLen: u64) : bool
     extListMatch(cfg, extOff, extCnt, dirData, dotEnd, eLen)
   else false
 
+-- Return first '*' index in [i, pEnd), pEnd if literal-only, or pEnd + 1 if complex.
+partial def globSpecialPos(cfg: Bytes, i: u64, pEnd: u64) : u64
+  requires pEnd <= byteLen(cfg)
+:=
+  if i >= pEnd then pEnd else
+  let c := byteGet(cfg, i);
+  if c = 42 then i else
+  if c = 63 || c = 91 || c = 92 || c = 47 || c = 123 || c = 125 then pEnd + 1 else
+  globSpecialPos(cfg, i + 1, pEnd)
+
+partial def matchSimpleGlob(cfg: Bytes, pOff: u64, pLen: u64, name: Bytes, nOff: u64, nLen: u64, icase: bool) : u64 :=
+  let cLen := byteLen(cfg);
+  let dLen := byteLen(name);
+  if pOff > cLen || pLen > cLen - pOff || nOff > dLen || nLen > dLen - nOff then 2 else
+  if pLen = 0 then (if nLen = 0 then 1 else 0) else
+  let pEnd := pOff + pLen;
+  let s1 := globSpecialPos(cfg, pOff, pEnd);
+  if s1 > pEnd then 2 else
+  if s1 = pEnd then (
+    if nLen != pLen then 0 else
+    if icase then (if byteEqualFold(name, nOff, cfg, pOff, pLen) then 1 else 0)
+    else (if byteEqual(name, nOff, cfg, pOff, pLen) then 1 else 0)
+  ) else if s1 = pOff then (
+    let s2 := globSpecialPos(cfg, pOff + 1, pEnd);
+    if s2 > pEnd then 2 else
+    if s2 = pEnd then (
+      let sufLen := pLen - 1;
+      if sufLen = 0 then 1 else
+      if nLen < sufLen then 0 else
+      let off := nOff + (nLen - sufLen);
+      if icase then (if byteEqualFold(name, off, cfg, pOff + 1, sufLen) then 1 else 0)
+      else (if byteEqual(name, off, cfg, pOff + 1, sufLen) then 1 else 0)
+    ) else if pLen >= 2 && s2 = pEnd - 1 then (
+      let subLen := pLen - 2;
+      if subLen = 0 then 1 else
+      if icase then (if byteSearchFoldSpan(name, nOff, nOff + nLen, cfg, pOff + 1, subLen) then 1 else 0)
+      else (if byteSearchSpan(name, nOff, nOff + nLen, cfg, pOff + 1, subLen) then 1 else 0)
+    ) else 2
+  ) else if s1 = pEnd - 1 then (
+    let preLen := pLen - 1;
+    if nLen < preLen then 0 else
+    if icase then (if byteEqualFold(name, nOff, cfg, pOff, preLen) then 1 else 0)
+    else (if byteEqual(name, nOff, cfg, pOff, preLen) then 1 else 0)
+  ) else 2
+
+partial def isSimpleGlob(cfg: Bytes, pOff: u64, pLen: u64) : bool :=
+  let cLen := byteLen(cfg);
+  if pOff > cLen || pLen > cLen - pOff then false else
+  if pLen = 0 then true else
+  let pEnd := pOff + pLen;
+  let s1 := globSpecialPos(cfg, pOff, pEnd);
+  if s1 > pEnd then false else
+  if s1 = pEnd || s1 = pEnd - 1 then true else
+  if s1 = pOff then (
+    let s2 := globSpecialPos(cfg, pOff + 1, pEnd);
+    s2 = pEnd || s2 = pEnd - 1
+  ) else false
+
 -- Pattern header record (64 bytes each):
 --   0: patOff, 8: patLen, 16: nfaOff, 24: nfaStates, 32: nfaStart, 40: clsBase, 48: anchored, 56: modeAndIcase (mode + icase*8)
 partial def evalPatternRec2(cfg: Bytes, recOff: u64, partA: Bytes, aSpan: u64, partB: Bytes, bSpan: u64, hasSep: bool, scr: MutBytes) : bool :=
@@ -2126,7 +2184,11 @@ partial def evalPatternRec2(cfg: Bytes, recOff: u64, partA: Bytes, aSpan: u64, p
   let icase := (mi / 8) % 2 != 0;
   if pLen = 0 && mode != 2 then true else
   if pOff > cLen || pLen > cLen - pOff then false else
-  if mode = 1 then (
+  if mode = 2 && !hasSep then (
+    let g := matchSimpleGlob(cfg, pOff, pLen, partB, spanOff(bSpan), spanLen(bSpan), icase);
+    if g = 1 then true else if g = 0 then false else
+    nfaMatch(cfg, recOff, partA, aSpan, partB, bSpan, hasSep, scr)
+  ) else if mode = 1 then (
     if !hasSep then (
       let bOff := spanOff(bSpan);
       let bLen := spanLen(bSpan);
@@ -2379,6 +2441,10 @@ partial def readDirEntriesBulkLoop(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, bul
 
 partial def readDirEntriesFast(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, bulkBuf: ByteBuf, survBuf: ByteBuf) : ByteBuf uses [Io, Dir] :=
   if byteBufLen(survBuf) < 64 then (let dn := byteBufDrop(bulkBuf); survBuf) else
+  let flags := bytesGetU64At(byteBufBytes(survBuf), 56);
+  let typeMask := bytesGetU64(cfg, 7);
+  let useBulk := hasFlag(typeMask, 128) || hasFlag(typeMask, 256) || hasFlag(flags, 1024);
+  if !useBulk then readDirEntriesFallback(cfg, hdr, patBuf, bulkBuf, survBuf) else
   let d := bytesGetU64At(byteBufBytes(survBuf), 0);
   let cnt := readbulkSafe(d, mutBuf(bulkBuf));
   if cnt = 0 then (let dn := byteBufDrop(bulkBuf); survBuf) else
@@ -2807,8 +2873,12 @@ partial def walkLoop(cfg: Bytes, work: ByteBuf, ig: ByteBuf, outBuf: ByteBuf, na
     ) else
     let dfd := dirfdSafe(d);
     let noIgn := hasFlag(flags, 2);
-    let matchKind := cfgMainMatchKind(cfg);
     let fullP := hasFlag(flags, 32);
+    let matchKind0 := cfgMainMatchKind(cfg);
+    let matchKind := if matchKind0 != 0 && matchKind0 != 3 && !fullP && byteLen(cfg) >= 320 &&
+                        bytesGetU64At(cfg, 256 + 56) % 8 = 2 &&
+                        isSimpleGlob(cfg, bytesGetU64At(cfg, 256), bytesGetU64At(cfg, 256 + 8))
+                     then 3 else matchKind0;
     let dfaDirSt := if matchKind = 1 && dfaLen = 148672 && scrLen <= byteBufLen(anc1) then
                       computeDfaDirSt(cfg, byteBufBytes(db1), byteBufMut(anc1, nfaScrLen, scrLen), fullP)
                     else 0;

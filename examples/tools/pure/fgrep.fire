@@ -1460,6 +1460,21 @@ partial def checkMustBOL(prog: Bytes, nfaOff: u64, nid: u64, depth: u64) : bool 
                       checkMustBOL(prog, nfaOff, nfaNodeOut2(prog, nfaOff, nid), depth + 1)
   else false
 
+partial def checkHasBol(prog: Bytes, nfaOff: u64, id: u64, numNodes: u64) : bool :=
+  if id >= numNodes || numNodes > 1000000 || nfaOff > byteLen(prog) || id * 16 + 16 > byteLen(prog) - nfaOff then false else
+  let op := nfaNodeOp(prog, nfaOff, id);
+  if op = 5 || op = 7 || op = 8 then true else checkHasBol(prog, nfaOff, id + 1, numNodes)
+
+partial def checkReqLitPrefix(prog: Bytes, nfaOff: u64, nid: u64, reqOff: u64, idx: u64, reqLen: u64, steps: u64) : bool :=
+  if idx >= reqLen then true else
+  if steps >= 256 || nid >= 1000000 || nfaOff > byteLen(prog) || nid * 16 + 16 > byteLen(prog) - nfaOff ||
+     reqOff > byteLen(prog) || reqLen > byteLen(prog) - reqOff then false else
+  let op := nfaNodeOp(prog, nfaOff, nid);
+  if op = 9 then checkReqLitPrefix(prog, nfaOff, nfaNodeOut1(prog, nfaOff, nid), reqOff, idx, reqLen, steps + 1)
+  else if op = 1 && nfaNodeArg(prog, nfaOff, nid) = byteGet(prog, reqOff + idx) then
+    checkReqLitPrefix(prog, nfaOff, nfaNodeOut1(prog, nfaOff, nid), reqOff, idx + 1, reqLen, steps + 1)
+  else false
+
 -- ============================================================================
 -- Section 5: Thompson NFA Simulator
 -- ============================================================================
@@ -2465,20 +2480,29 @@ partial def countRegexReqLitFastLoop(prog: Bytes, dfa: MutBytes, work: MutBytes,
   let lf := byteFind(buf, after, lim, 10);
   let lEnd := if lf >= after && lf < lim then lf else lim;
   let nextPos := if lEnd < lim then lEnd + 1 else lim;
-  let lStartRaw := byteFindRev(buf, pos, hit, 10);
-  let lStart := if lStartRaw >= pos && lStartRaw <= hit then lStartRaw else pos;
-  let res := dfaScanLoop(dfa, buf, lStart, lEnd, startBOL);
+  let canAtHit := byteGet64(prog, 29 * 8) != 0;
+  let lStart0 := if canAtHit then hit else (
+    let r := byteFindRev(buf, pos, hit, 10);
+    if r >= pos && r <= hit then r else pos
+  );
+  let res := dfaScanLoop(dfa, buf, lStart0, lEnd, startBOL);
   let rState := res / 72057594037927936;
   let matched := if rState = 2 then true
                  else if rState = 1 then false
                  else (
                    let rPos := res % 72057594037927936;
                    if rPos >= lEnd then (rState < 256 && byteGet(dfa, 65536 + rState) != 0)
-                   else if rState >= 3 && rState < 254 && rPos >= lStart then (
-                     let ns := dfaComputeTrans(dfa, prog, work, rState, byteGet(buf, rPos));
-                     if ns < 256 then dfaMatchLoop(dfa, prog, work, buf, lStart, rPos + 1, lEnd, ns)
-                     else nfaMatchLine(prog, work, buf, lStart, lEnd)
-                   ) else nfaMatchLine(prog, work, buf, lStart, lEnd)
+                   else (
+                     let lStart := if canAtHit then (
+                       let r := byteFindRev(buf, pos, hit, 10);
+                       if r >= pos && r <= hit then r else pos
+                     ) else lStart0;
+                     if rState >= 3 && rState < 254 && rPos >= lStart0 then (
+                       let ns := dfaComputeTrans(dfa, prog, work, rState, byteGet(buf, rPos));
+                       if ns < 256 then dfaMatchLoop(dfa, prog, work, buf, lStart, rPos + 1, lEnd, ns)
+                       else nfaMatchLine(prog, work, buf, lStart, lEnd)
+                     ) else nfaMatchLine(prog, work, buf, lStart, lEnd)
+                   )
                  );
   let nAcc := if matched && acc < 17592186044416 then acc + 1 else acc;
   countRegexReqLitFastLoop(prog, dfa, work, buf, nextPos, lim, startBOL, nAcc)
@@ -3482,6 +3506,12 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
   let p6d := bufSetU64(p6c, 39 * 8, chkOff + chkB * 256);
   let mBol := if mode != 2 && checkMustBOL(byteBufBytes(p6d), nfaOff, rootS, 0) then 1 else 0;
   let p7 := bufSetU64(p6d, 21 * 8, mBol);
+  let canAtHit := if mode != 2 && ig = 0 && mBol = 0 && cfgGet(byteBufBytes(p7), 3) = 0 &&
+                     cfgGet(byteBufBytes(p7), 4) = 0 && cfgGet(byteBufBytes(p7), 18) = 1 && reqLen > 0 &&
+                     !checkHasBol(byteBufBytes(p7), nfaOff, 0, numNodes) &&
+                     checkReqLitPrefix(byteBufBytes(p7), nfaOff, rootS, reqOffInProg, 0, reqLen, 0)
+                  then 1 else 0;
+  let p7b := bufSetU64(p7, 29 * 8, canAtHit);
 
   let stride := (if numNodes > 0 then numNodes else 1) * 4;
   let workBuf := byteBuf(192 + stride * 4);
@@ -3496,7 +3526,7 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
   let us8 := simSet(byteBufMutBytes(workBuf), 13, nfaOff);
   let us9 := simSet(byteBufMutBytes(workBuf), 14, clsOff);
 
-  let p8 := if mode != 2 then populateFirstChars(p7, firstOff, nfaOff, clsOff, rootS, numNodes, ig) else p7;
+  let p8 := if mode != 2 then populateFirstChars(p7b, firstOff, nfaOff, clsOff, rootS, numNodes, ig) else p7b;
   let dfaBuf := if mode != 2 then initDfaBuf(byteBufBytes(p8), byteBufMutBytes(workBuf), numNodes, rootS, nfaOff, mBol)
                 else byteBuf(0);
   dispatchAndExit(p8, dfaBuf, posIdxs, workBuf, posStart, posCnt, isRecur)

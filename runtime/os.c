@@ -252,7 +252,7 @@ static DirSlot *dir_alloc_chunk(uint32_t c) {
     DirSlot *ch = calloc(DIR_CHUNK, sizeof(DirSlot));
     if (!ch) return NULL;
     for (uint32_t i = 0; i < DIR_CHUNK; ++i) { pthread_mutex_init(&ch[i].lock, NULL); ch[i].gen = 1; }
-    return (g_dir_chunks[c] = ch);
+    __atomic_store_n(&g_dir_chunks[c], ch, __ATOMIC_RELEASE); return ch;
 }
 static FireBuffer *dir_wrap(DIR *dp, int saved) {
     if (!dp) return make_pair(0, map_errno(saved));
@@ -261,9 +261,9 @@ static FireBuffer *dir_wrap(DIR *dp, int saved) {
         DirSlot *ch = g_dir_chunks[c] ? g_dir_chunks[c] : dir_alloc_chunk(c);
         if (!ch) break;
         for (uint32_t i = 0; i < DIR_CHUNK; ++i) if (!ch[i].dp) {
-            ch[i].dp = dp;
+            pthread_mutex_lock(&ch[i].lock); ch[i].dp = dp;
             uint64_t h = ((uint64_t)ch[i].gen << 16) | (uint64_t)(c * DIR_CHUNK + i);
-            pthread_mutex_unlock(&g_dir_lock); return make_pair(h, 0);
+            pthread_mutex_unlock(&ch[i].lock); pthread_mutex_unlock(&g_dir_lock); return make_pair(h, 0);
         }
     }
     pthread_mutex_unlock(&g_dir_lock); closedir(dp);
@@ -272,12 +272,12 @@ static FireBuffer *dir_wrap(DIR *dp, int saved) {
 static DirSlot *dir_acquire(uint64_t h, int release) {
     uint32_t idx = (uint32_t)(h & 0xffffU), gen = (uint32_t)(h >> 16);
     if (!gen || idx >= DIR_MAX) return NULL;
-    pthread_mutex_lock(&g_dir_lock);
-    DirSlot *ch = g_dir_chunks[idx / DIR_CHUNK], *s = ch ? &ch[idx % DIR_CHUNK] : NULL;
-    if (!s) { pthread_mutex_unlock(&g_dir_lock); return NULL; }
+    if (release) pthread_mutex_lock(&g_dir_lock);
+    DirSlot *ch = __atomic_load_n(&g_dir_chunks[idx / DIR_CHUNK], __ATOMIC_ACQUIRE);
+    DirSlot *s = ch ? &ch[idx % DIR_CHUNK] : NULL;
+    if (!s) { if (release) pthread_mutex_unlock(&g_dir_lock); return NULL; }
     pthread_mutex_lock(&s->lock);
-    if (!s->dp || s->gen != gen) { pthread_mutex_unlock(&s->lock); pthread_mutex_unlock(&g_dir_lock); return NULL; }
-    if (!release) pthread_mutex_unlock(&g_dir_lock);
+    if (!s->dp || s->gen != gen) { pthread_mutex_unlock(&s->lock); if (release) pthread_mutex_unlock(&g_dir_lock); return NULL; }
     return s;
 }
 FireBuffer *fire_os_opendir(const FireBytes *path) {

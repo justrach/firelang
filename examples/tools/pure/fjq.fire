@@ -208,23 +208,15 @@ catch Io.Failure then readAllFd(fd)
 
 def isWs(c:u64):bool:=c=32||c=9||c=10||c=13
 
+partial def byteFindNot4(buf:Bytes,i:u64,stop:u64,b0:u64,b1:u64,b2:u64,b3:u64):u64:=
+if i>=stop||i>=byteLen(buf)then stop else
+let c:=byteGet(buf,i);
+if c!=b0&&c!=b1&&c!=b2&&c!=b3 then i else
+byteFindNot4(buf,i+1,stop,b0,b1,b2,b3)
+
 partial def skipWs(b:Bytes,p:u64,lim:u64):u64
 requires lim<=byteLen(b)
-:=
-if p>=lim then lim else
-let c:=byteGet(b,p);
-if c>32 then p else
-if c=32 then(
-if lim-p>=8 then(if byteGet64(b,p)=2314885530818453536 then skipWs(b,p+8,lim)else if byteGet32(b,p)=538976288 then skipWs(b,p+4,lim)else skipWs(b,p+1,lim))
-else if lim-p>=4 then(if byteGet32(b,p)=538976288 then skipWs(b,p+4,lim)else skipWs(b,p+1,lim))
-else skipWs(b,p+1,lim)
-)else if c=10 then(
-if lim-p>=9 then(if byteGet64(b,p+1)=2314885530818453536 then skipWs(b,p+9,lim)else if byteGet32(b,p+1)=538976288 then skipWs(b,p+5,lim)else skipWs(b,p+1,lim))
-else if lim-p>=5 then(if byteGet32(b,p+1)=538976288 then skipWs(b,p+5,lim)else skipWs(b,p+1,lim))
-else skipWs(b,p+1,lim)
-)else if c=13 then skipWs(b,p+1,lim)
-else if c=9 then skipWs(b,p+1,lim)
-else p
+:=if p>=lim then lim else byteFindNot4(b,p,lim,32,9,10,13)
 
 def utf8SeqLen(b:Bytes,p:u64,lim:u64):u64
 requires lim<=byteLen(b)
@@ -4809,7 +4801,7 @@ let dro:=byteBufDrop(oFl);
 setWordAt(writeErrFromBuf(h3,lit("fjq: error: ")),80,5)
 partial def swQ(b:Bytes,p:u64,lim:u64):u64
 requires lim<=byteLen(b)
-:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim)
+:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13)
 def g64(m:MutBytes,o:u64):u64:=if o<=byteLen(m)&&8<=byteLen(m)-o then byteGet64(m,o)else 0
 def s64(m:MutBytes,o:u64,v:u64):u64:=if o<=byteLen(m)&&8<=byteLen(m)-o then byteSet64(m,o,v)else 0
 partial def sjStrS(b:Bytes,p:u64,lim:u64):u64
@@ -4833,30 +4825,30 @@ requires lim<=byteLen(b)&&byteLen(ctx)>=73856
 if sp>65536 then 18446744073709551615 else
 if st=1 then(
 if sp=0 then p else
-let q:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim);
+let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);
 if q>=lim then 18446744073709551615 else
 let c:=byteGet(b,q);
 if byteGet(ctx,8320+sp-1)=1 then(if c=44 then sjVal(b,q+1,lim,ctx,sp,0)else if c=93 then sjVal(b,q+1,lim,ctx,sp-1,1)else 18446744073709551615)
 else(if c=44 then sjVal(b,q+1,lim,ctx,sp,2)else if c=125 then sjVal(b,q+1,lim,ctx,sp-1,1)else 18446744073709551615)
 )else if st=2 then(
-let q:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim);
+let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);
 if q>=lim||byteGet(b,q)!=34 then 18446744073709551615 else
-let s:=scanPlainStr(b,q+1,lim);
+let s:=byteFindClass(b,q+1,lim,32,128,34,92);
 let ke:=if s<lim&&byteGet(b,s)=34 then s+1 else sjStrS(b,s,lim);
 if ke>lim then 18446744073709551615 else
-let cl:=if ke<lim&&byteGet(b,ke)>32 then ke else skipWs(b,ke,lim);
+let cl:=if ke>=lim then lim else if byteGet(b,ke)>32 then ke else byteFindNot4(b,ke,lim,32,9,10,13);
 if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
 sjVal(b,cl+1,lim,ctx,sp,0)
 )else
-let q:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim);if q>=lim then 18446744073709551615 else
+let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);if q>=lim then 18446744073709551615 else
 let c:=byteGet(b,q);
-if c=34 then(let s:=scanPlainStr(b,q+1,lim);let se:=if s<lim&&byteGet(b,s)=34 then s+1 else sjStrS(b,s,lim);if se>lim then 18446744073709551615 else if sp=0 then se else sjVal(b,se,lim,ctx,sp,1))
+if c=34 then(let s:=byteFindClass(b,q+1,lim,32,128,34,92);let se:=if s<lim&&byteGet(b,s)=34 then s+1 else sjStrS(b,s,lim);if se>lim then 18446744073709551615 else if sp=0 then se else sjVal(b,se,lim,ctx,sp,1))
 else if c>=49&&c<=57 then(
 let ne:=scanNumFastLoop(b,q+1,lim,0);
 if ne>q&&ne<=lim then(if sp=0 then ne else sjVal(b,ne,lim,ctx,sp,1))
 else let n2:=scanJsonNumEnd(b,q,lim);if n2<=q||n2>lim then 18446744073709551615 else if sp=0 then n2 else sjVal(b,n2,lim,ctx,sp,1)
 )else if c=123||c=91 then(
-let ob:=c=123;let q2:=if q+1<lim&&byteGet(b,q+1)>32 then q+1 else skipWs(b,q+1,lim);
+let ob:=c=123;let q2:=if q+1>=lim then lim else if byteGet(b,q+1)>32 then q+1 else byteFindNot4(b,q+1,lim,32,9,10,13);
 if q2<lim&&byteGet(b,q2)=(if ob then 125 else 93)then(if sp=0 then q2+1 else sjVal(b,q2+1,lim,ctx,sp,1))
 else if sp>=65536 then 18446744073709551615
 else let _0:=byteSet(ctx,8320+sp,if ob then 2 else 1);sjVal(b,q2,lim,ctx,sp+1,if ob then 2 else 0)
@@ -4914,20 +4906,27 @@ let _2:=s64(ctx,216,astWord(pm,lh,2));let _3:=s64(ctx,224,astWord(pm,lh,3));
 let _4:=s64(ctx,232,op);let _5:=s64(ctx,240,parseNumSliceF64(pm,ro,rl));let _6:=s64(ctx,248,litInt(pm,ro,rl));
 if pk=1 then(let _7:=s64(ctx,264,astWord(pm,pr,2));let _8:=s64(ctx,272,astWord(pm,pr,3));let _9:=s64(ctx,288,0);true)
 else(let _7:=s64(ctx,264,astWord(pm,pb,2));let _8:=s64(ctx,272,astWord(pm,pb,3));let _9:=s64(ctx,280,astWord(pm,pr,2));let _a:=s64(ctx,288,astWord(pm,pr,3));true)
+partial def sjPrim(b:Bytes,vs:u64,lim:u64,ctx:MutBytes):u64
+requires lim<=byteLen(b)&&byteLen(ctx)>=73856
+:=if vs>=lim then 18446744073709551615 else
+let vc:=byteGet(b,vs);
+if vc=34 then(let s:=byteFindClass(b,vs+1,lim,32,128,34,92);if s<lim&&byteGet(b,s)=34 then s+1 else sjStrS(b,s,lim))
+else if vc>=49&&vc<=57 then(let ne:=scanNumFastLoop(b,vs+1,lim,0);if ne>vs&&ne<=lim then ne else sjVal(b,vs,lim,ctx,0,0))
+else sjVal(b,vs,lim,ctx,0,0)
 partial def sjExt(b:Bytes,pm:Bytes,p:u64,lim:u64,ctx:MutBytes,fst:u64,two:bool):u64
 requires lim<=byteLen(b)&&byteLen(ctx)>=73856
 :=
-let q:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim);if q>=lim then 18446744073709551615 else
+let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);if q>=lim then 18446744073709551615 else
 let c:=byteGet(b,q);if fst!=0&&c=125 then q+1 else if c!=34 then 18446744073709551615 else
-let ks:=q+1;let st:=scanPlainStr(b,ks,lim);if st<ks||st>=lim||byteGet(b,st)!=34 then 18446744073709551615 else
-let kl:=st-ks;let cl:=if st+1<lim&&byteGet(b,st+1)>32 then st+1 else skipWs(b,st+1,lim);if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
-let vs:=if cl+1<lim&&byteGet(b,cl+1)>32 then cl+1 else skipWs(b,cl+1,lim);
-let ve:=sjVal(b,vs,lim,ctx,0,0);if ve>lim then 18446744073709551615 else
+let ks:=q+1;let st:=byteFindClass(b,ks,lim,32,128,34,92);if st<ks||st>=lim||byteGet(b,st)!=34 then 18446744073709551615 else
+let kl:=st-ks;let cl:=if st+1>=lim then lim else if byteGet(b,st+1)>32 then st+1 else byteFindNot4(b,st+1,lim,32,9,10,13);if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
+let vs:=if cl+1>=lim then lim else if byteGet(b,cl+1)>32 then cl+1 else byteFindNot4(b,cl+1,lim,32,9,10,13);
+let ve:=sjPrim(b,vs,lim,ctx);if ve>lim then 18446744073709551615 else
 let _a:=if two then(
 let _1:=if kl=byteGet64(ctx,224)&&kEqP(b,ks,kl,pm,byteGet64(ctx,216),kl)then(let _x:=byteSet64(ctx,296,1);let _y:=byteSet64(ctx,304,vs);byteSet64(ctx,312,ve))else 0;
 if kl=byteGet64(ctx,272)&&kEqP(b,ks,kl,pm,byteGet64(ctx,264),kl)then(let _x:=byteSet64(ctx,320,1);let _y:=byteSet64(ctx,328,vs);byteSet64(ctx,336,ve))else 0
 )else if kl=byteGet64(ctx,288)&&kEqP(b,ks,kl,pm,byteGet64(ctx,280),kl)then(let _x:=byteSet64(ctx,352,1);let _y:=byteSet64(ctx,360,vs);byteSet64(ctx,368,ve))else 0;
-let q2:=if ve<lim&&byteGet(b,ve)>32 then ve else skipWs(b,ve,lim);if q2>=lim then 18446744073709551615 else
+let q2:=if ve>=lim then lim else if byteGet(b,ve)>32 then ve else byteFindNot4(b,ve,lim,32,9,10,13);if q2>=lim then 18446744073709551615 else
 let ch:=byteGet(b,q2);if ch=44 then sjExt(b,pm,q2+1,lim,ctx,0,two)else if ch=125 then q2+1 else 18446744073709551615
 partial def emitPSl(b:Bytes,vs:u64,ve:u64,out:ByteBuf,raw:bool):ByteBuf:=
 if vs>=ve||ve>byteLen(b)then setWordAt(out,0,0)else
@@ -4958,7 +4957,7 @@ if byteBufLen(ox)<=l0 then(let _e:=byteSet64(ctx,0,1);ox)else ox
 partial def rfArrL(b:Bytes,pm:Bytes,p:u64,lim:u64,ctx:MutBytes,out:ByteBuf,raw:bool,fst:u64):ByteBuf
 requires lim<=byteLen(b)&&byteLen(ctx)>=73856
 :=
-let q:=if p<lim&&byteGet(b,p)>32 then p else skipWs(b,p,lim);if q>=lim then(let _e:=byteSet64(ctx,0,1);out)else
+let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);if q>=lim then(let _e:=byteSet64(ctx,0,1);out)else
 let c:=byteGet(b,q);if fst!=0&&c=93 then(let _p:=byteSet64(ctx,8,q+1);out)else
 if c!=123 then(let _e:=byteSet64(ctx,0,1);out)else
 let _r1:=byteSet64(ctx,296,0);let _r2:=byteSet64(ctx,320,0);
@@ -4968,7 +4967,7 @@ let ok:=if byteGet64(ctx,296)!=0 then cmpNumSl(b,byteGet64(ctx,304),byteGet64(ct
 if ok=2 then(let _e:=byteSet64(ctx,0,1);out)else
 let o1:=if ok=0 then out else rfEmitHit(b,pm,lim,ctx,out,raw);
 if byteGet64(ctx,0)!=0 then o1 else
-let q2:=if ee<lim&&byteGet(b,ee)>32 then ee else skipWs(b,ee,lim);if q2>=lim then(let _e:=byteSet64(ctx,0,1);o1)else
+let q2:=if ee>=lim then lim else if byteGet(b,ee)>32 then ee else byteFindNot4(b,ee,lim,32,9,10,13);if q2>=lim then(let _e:=byteSet64(ctx,0,1);o1)else
 let ch:=byteGet(b,q2);if ch=44 then rfArrL(b,pm,q2+1,lim,ctx,o1,raw,0)else if ch=93 then(let _p:=byteSet64(ctx,8,q2+1);o1)else(let _e:=byteSet64(ctx,0,1);o1)
 partial def rfObjL(b:Bytes,pm:Bytes,p:u64,lim:u64,ctx:MutBytes,out:ByteBuf,raw:bool,fst:u64):ByteBuf
 requires lim<=byteLen(b)&&byteLen(ctx)>=73856
@@ -4976,7 +4975,7 @@ requires lim<=byteLen(b)&&byteLen(ctx)>=73856
 let q:=swQ(b,p,lim);if q>=lim then(let _e:=byteSet64(ctx,0,1);out)else
 let c:=byteGet(b,q);if fst!=0&&c=125 then(let _p:=byteSet64(ctx,8,q+1);out)else
 if c!=34 then(let _e:=byteSet64(ctx,0,1);out)else
-let ks:=q+1;let st:=scanPlainStr(b,ks,lim);if st<ks||st>=lim||byteGet(b,st)!=34 then(let _e:=byteSet64(ctx,0,1);out)else
+let ks:=q+1;let st:=byteFindClass(b,ks,lim,32,128,34,92);if st<ks||st>=lim||byteGet(b,st)!=34 then(let _e:=byteSet64(ctx,0,1);out)else
 let kl:=st-ks;let cl:=swQ(b,st+1,lim);if cl>=lim||byteGet(b,cl)!=58 then(let _e:=byteSet64(ctx,0,1);out)else
 let vs:=swQ(b,cl+1,lim);
 if kEqP(b,ks,kl,pm,byteGet64(ctx,200),byteGet64(ctx,208))then(
@@ -5033,7 +5032,7 @@ requires lim<=byteLen(b)&&byteLen(ctx)>=73856
 :=
 let q:=swQ(b,p,lim);if q>=lim then 18446744073709551615 else
 let c:=byteGet(b,q);if fst!=0&&c=125 then q+1 else if c!=34 then 18446744073709551615 else
-let ks:=q+1;let st:=scanPlainStr(b,ks,lim);if st<ks||st>=lim||byteGet(b,st)!=34 then 18446744073709551615 else
+let ks:=q+1;let st:=byteFindClass(b,ks,lim,32,128,34,92);if st<ks||st>=lim||byteGet(b,st)!=34 then 18446744073709551615 else
 let cl:=swQ(b,st+1,lim);if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
 let vs:=swQ(b,cl+1,lim);let mi:=osMatch(b,ks,st-ks,pm,ctx,0,n);
 let ve:=if mi<n&&mi<8&&g64(ctx,208+mi*64)=3 then(
@@ -5042,7 +5041,7 @@ if vc=91 then(let q2:=swQ(b,vs+1,lim);
 if q2<lim&&byteGet(b,q2)=93 then(let _0:=s64(ctx,720+mi*24,2);let _1:=s64(ctx,728+mi*24,0);q2+1)
 else let ac:=sjArrN(b,q2,lim,ctx,0);if ac>=17592186044416 then 18446744073709551615 else let _0:=s64(ctx,720+mi*24,2);let _1:=s64(ctx,728+mi*24,ac);g64(ctx,8)
 )else if vc=110&&matchLit4(b,vs,lim,1819047278)then(let _0:=s64(ctx,720+mi*24,2);let _1:=s64(ctx,728+mi*24,0);vs+4)else 18446744073709551615
-)else let e:=sjVal(b,vs,lim,ctx,0,0);if e>lim then 18446744073709551615 else let _s:=if mi<n&&mi<8 then(let _0:=s64(ctx,720+mi*24,1);let _1:=s64(ctx,728+mi*24,vs);s64(ctx,736+mi*24,e))else 0;e;
+)else let e:=sjPrim(b,vs,lim,ctx);if e>lim then 18446744073709551615 else let _s:=if mi<n&&mi<8 then(let _0:=s64(ctx,720+mi*24,1);let _1:=s64(ctx,728+mi*24,vs);s64(ctx,736+mi*24,e))else 0;e;
 if ve>lim then 18446744073709551615 else
 let q2:=swQ(b,ve,lim);if q2>=lim then 18446744073709551615 else
 let ch:=byteGet(b,q2);if ch=44 then osScanL(b,pm,q2+1,lim,ctx,n,0)else if ch=125 then q2+1 else 18446744073709551615
@@ -5098,6 +5097,38 @@ if byteBufLen(ab)=1&&readByte(byteBufBytes(ab),0)=45 then(let dr:=byteBufDrop(ab
 else
 let fd:=openReadSafe(byteBufBytes(ab));
 let dr:=byteBufDrop(ab);fd
+partial def slA(b:Bytes,p:u64,lim:u64,m:MutBytes,i:u64,lo:u64,hi:u64,f:u64):u64
+requires lim<=byteLen(b)&&byteLen(m)>=73856&&i<=17592186044415
+:=let q:=swQ(b,p,lim);if q>=lim then(let _0:=s64(m,0,1);0)else let c:=byteGet(b,q);if f!=0&&c=93 then q+1 else
+let _1:=if i=lo&&lo<hi then(let _a:=s64(m,376,1);s64(m,384,q))else 0;let v:=sjVal(b,q,lim,m,0,0);if v>lim then(let _b:=s64(m,0,1);0)else
+let _2:=if lo<hi&&i+1=hi then s64(m,392,v)else 0;let q2:=swQ(b,v,lim);if q2>=lim then(let _c:=s64(m,0,1);0)else let h:=byteGet(b,q2);
+if h=44 then slA(b,q2+1,lim,m,if i<17592186044415 then i+1 else i,lo,hi,0)else if h=93 then(let _d:=if lo<hi&&i>=lo&&i+1<hi then s64(m,392,v)else 0;q2+1)else(let _e:=s64(m,0,1);0)
+partial def slO(b:Bytes,pm:Bytes,p:u64,lim:u64,m:MutBytes,f:u64):u64
+requires lim<=byteLen(b)&&byteLen(m)>=73856
+:=let q:=swQ(b,p,lim);if q>=lim then(let _0:=s64(m,0,1);0)else let c:=byteGet(b,q);if f!=0&&c=125 then q+1 else if c!=34 then(let _1:=s64(m,0,1);0)else
+let ks:=q+1;let s:=byteFindClass(b,ks,lim,32,128,34,92);if s<ks||s>=lim||byteGet(b,s)!=34 then(let _2:=s64(m,0,1);0)else
+let cl:=swQ(b,s+1,lim);if cl>=lim||byteGet(b,cl)!=58 then(let _3:=s64(m,0,1);0)else let vs:=swQ(b,cl+1,lim);
+let kl:=g64(m,408);
+let v:=if s-ks=kl&&kEqP(b,ks,kl,pm,g64(m,400),kl)then(if g64(m,344)!=0||vs>=lim||byteGet(b,vs)!=91 then(let _4:=s64(m,0,1);lim+1)else let _5:=s64(m,344,1);slA(b,vs+1,lim,m,0,g64(m,416),g64(m,424),1))else sjVal(b,vs,lim,m,0,0);
+if g64(m,0)!=0||v>lim then(let _6:=s64(m,0,1);0)else let q2:=swQ(b,v,lim);if q2>=lim then(let _7:=s64(m,0,1);0)else let h:=byteGet(b,q2);
+if h=44 then slO(b,pm,q2+1,lim,m,0)else if h=125 then q2+1 else(let _8:=s64(m,0,1);0)
+partial def trSl(b:Bytes,pm:Bytes,ast:u64,m:MutBytes,fl:u64):u64 uses [Io]:=
+if byteLen(m)<73856||astWord(pm,ast,0)!=16||astWord(pm,ast,4)!=0 then 0 else
+let eA:=astWord(pm,ast,3);if eA=0||astWord(pm,eA,0)!=5 then 0 else let hi:=litInt(pm,astWord(pm,eA,1),astWord(pm,eA,2));if hi>=9223372036854775808 then 0 else
+let sA:=astWord(pm,ast,2);let lo:=if sA=0 then 0 else if astWord(pm,sA,0)=5 then litInt(pm,astWord(pm,sA,1),astWord(pm,sA,2))else 9223372036854775808;if lo>=9223372036854775808 then 0 else
+let bs:=astWord(pm,ast,1);let bk:=astWord(pm,bs,0);if bk!=1&&(bk!=14||astWord(pm,astWord(pm,bs,1),0)!=1)then 0 else
+let lim:=byteLen(b);let q:=swQ(b,0,lim);if q>=lim then 0 else
+let _0:=s64(m,0,0);let _1:=s64(m,344,0);let _2:=s64(m,376,0);let _3:=s64(m,384,0);let _4:=s64(m,392,0);
+let _5:=s64(m,400,astWord(pm,bs,2));let _6:=s64(m,408,astWord(pm,bs,3));let _7:=s64(m,416,lo);let _8:=s64(m,424,hi);
+let ep:=if bk=1 then(if byteGet(b,q)!=91 then 0 else let _s:=s64(m,344,1);slA(b,q+1,lim,m,0,lo,hi,1))else(if byteGet(b,q)!=123 then 0 else slO(b,pm,q+1,lim,m,1));
+if g64(m,0)!=0||g64(m,344)=0||ep=0||ep>lim||skipWs(b,ep,lim)!=lim then 0 else
+let gt:=g64(m,376)!=0;let ss:=g64(m,384);let se:=g64(m,392);if gt&&(ss>se||se>lim||se-ss>17592186044400)then 0 else
+let sl:=if gt then se-ss else 0;let s0:=byteBufSet(byteBuf(sl+2),0,91);let s1:=if sl>0 then byteBufCopy(s0,1,b,ss,sl)else s0;let sb:=byteBufSet(s1,sl+1,93);
+let h1:=parseJsonAt(byteBufBytes(sb),pm,0,initHeap(byteBuf(minU64(maxU64(sl*2+65536,65536),67108864))),m,0);
+if byteBufLen(h1)<128||byteBufGet64(h1,2)!=0 then(let _d:=byteBufDrop(h1);let _s:=byteBufDrop(sb);0)else
+let v:=byteBufGet64(h1,3);let nf:=(fl%64)+64+(if isTruthy(byteBufBytes(h1),v)then 128 else 0);
+let o2:=flushOutIfBig(bufPushByte(emitJsonToBuf(byteBufBytes(sb),byteBufBytes(h1),pm,v,byteBufTrunc(byteBuf(65536),0),m,nf),10),0);
+let _o:=byteBufDrop(o2);let _h:=byteBufDrop(h1);let _s:=byteBufDrop(sb);256+nf
 partial def runFilesSeqLoop(pMem:Bytes,cfgMem:Bytes,fIdx:u64,nFiles:u64,h:ByteBuf,ctx:MutBytes,flags:u64):ByteBuf uses[Cli,Io]:=
 let totFiles:=if nFiles=0 then 1 else nFiles;
 if fIdx>=totFiles then setWordAt(setWordAt(h,72,flags),80,0)else
@@ -5113,12 +5144,14 @@ let inpLen:=byteBufLen(inp);
 let fastOut:=(flags/2)%2!=0&&(flags/4)%2=0&&flags%2=0;
 let stA:=if!fastOut then tryStreamRF(byteBufBytes(inp),pMem,rootAst,ctx,flags)else 0;
 let h1:=if stA>=256 then setWordAt(setWordAt(h,72,stA%256),80,0)else(
+let slR:=if astWord(pMem,rootAst,0)=16 then trSl(byteBufBytes(inp),pMem,rootAst,ctx,flags)else 0;
+if slR>=256 then setWordAt(setWordAt(h,72,slR%256),80,0)else(
 let wz:=if byteLen(ctx)>=64 then byteSet64(ctx,48,0)else 0;
 let objN:=if fastOut then mkOSpec(pMem,rootAst,ctx)else 0;
 if objN>0 then osRecsL(pMem,byteBufBytes(inp),0,rootAst,h,ctx,byteBuf(262144),(flags%256)+256)
 else
 let hSized:=heapEnsure(h,minU64(maxU64(inpLen*2+65536,65536),67108864));
-processRecordsSeqLoop(pMem,byteBufBytes(inp),0,rootAst,hSized,ctx,if fastOut then byteBuf(262144)else byteBufTrunc(byteBuf(262144),0),if fastOut then(flags%256)+256 else flags%256));
+processRecordsSeqLoop(pMem,byteBufBytes(inp),0,rootAst,hSized,ctx,if fastOut then byteBuf(262144)else byteBufTrunc(byteBuf(262144),0),if fastOut then(flags%256)+256 else flags%256)));
 let dri:=byteBufDrop(inp);
 if byteBufLen(h1)<128||byteBufGet64(h1,10)!=0 then h1 else
 let _t135:=byteBufGet64(h1,9);

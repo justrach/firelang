@@ -98,18 +98,13 @@ let c:=emit(4043325727);
 let t:=emit(0);
 let d:=emit(1308691456+tR*32);
 let u:=emit(2332033024+iR*65536+9*32+9);
-let e:=emit(4043374879);
-let f:=emit(0);
-let g:=nbFindLoop64(iR);
-let v:=nbCondBr(f,pc(),3);
-let w:=nbFindLoop16(iR);
-let h:=emit(0);
-let i:=pc();
-let j:=patch(g,3036676108+(i-g)*32);
-let k:=nbEmitPack64(iR,1);
-let l:=emit(0);
-let m:=pc();
-let n:=patch(cell(w+1),3036676108+(m-cell(w+1))*32);
+let q0:=emit(1035993377);let q1:=emit(1847626785);let q2:=emit(252478497);let q3:=emit(2657484844);let q4:=emit(0);let q5:=emit(2432713001);let q6:=emit(2432712704+iR*33);let q7:=emit(3506454792);
+let e:=emit(4043374879);let f:=emit(0);
+let g:=nbFindLoop64(iR);let v:=nbCondBr(f,pc(),3);
+let w:=nbFindLoop16(iR);let h:=emit(0);
+let i:=pc();let j:=patch(g,3036676108+(i-g)*32);
+let k:=nbEmitPack64(iR,1);let l:=emit(0);
+let m:=pc();let n0:=patch(q4,3036676108+(m-q4)*32);let n:=patch(cell(w+1),3036676108+(m-cell(w+1))*32);
 let o:=nbShrnFound(iR);
 let p:=pc();
 let p0:=nbCondBr(sT,p,8);
@@ -895,18 +890,13 @@ let d1:=emit(1308691456+hiR*32+20);
 let d2:=emit(1308691456+b0R*32+21);
 let d3:=emit(1308691456+b1R*32+22);
 let pA:=emit(2332033024+iR*65536+9*32+9);
-let c64:=emit(4043374879);
-let bT:=emit(0);
-let h64:=nbClassLoop64(iR);
-let pT:=nbCondBr(bT,pc(),3);
-let t16:=nbClassLoop16(iR);
-let jEnd:=emit(0);
-let lHit64:=pc();
-let ph64:=patch(h64,3036676108+(lHit64-h64)*32);
-let pk:=nbEmitPack64(iR,16);
-let jEnd2:=emit(0);
-let lHit16:=pc();
-let ph16:=patch(cell(t16+1),3036676108+(lHit16-cell(t16+1))*32);
+let a0:=emit(1035993377);let a1:=emit(1847669765);let a2:=emit(1848917030);let a3:=emit(1319509168);let a4:=emit(1849003045);let a5:=emit(1849068582);let a6:=emit(1319509157);let a7:=emit(1319443969);let a8:=emit(252478497);let a9:=emit(2657484844);let qb:=emit(0);let b0:=emit(2432713001);let b1:=emit(2432712704+iR*33);let b2:=emit(3506454792);
+let c64:=emit(4043374879);let bT:=emit(0);
+let h64:=nbClassLoop64(iR);let pT:=nbCondBr(bT,pc(),3);
+let t16:=nbClassLoop16(iR);let jEnd:=emit(0);
+let lHit64:=pc();let ph64:=patch(h64,3036676108+(lHit64-h64)*32);
+let pk:=nbEmitPack64(iR,16);let jEnd2:=emit(0);
+let lHit16:=pc();let pq:=patch(qb,3036676108+(lHit16-qb)*32);let ph16:=patch(cell(t16+1),3036676108+(lHit16-cell(t16+1))*32);
 let sh:=nbShrnFound(iR);
 let ex:=pc();
 let q0:=nbCondBr(j0,ex,8);
@@ -939,6 +929,66 @@ let stopR:=nbFind2FindStop(cell(e+2),iR);
 let mk:=nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(256,bufR),iR),stopR),loR),hiR),b0R),b1R);
 if mk=0||!nbGuardStop(cell(e+2),iR,stopR,bufR) then false else
 nbEmitByteFindClass(bufR,iR,stopR,loR,hiR,b0R,b1R)
+-- 9. Negated 4-byte scan (buf, i, stop, b0, b1, b2, b3) -> u64.
+partial def nbCollectNot4(e:u64,ln:u64,st:u64):bool :=
+let o:=cell(e);if o=21 then nbCollectNot4(cell(e+2),ln,st)&&nbCollectNot4(cell(e+3),ln,st) else if o!=16 then false else
+let l:=cell(e+2);let r:=cell(e+3);
+let p:=if neonIsLetRef(l,ln)&&neonIsParam(r) then r else if neonIsLetRef(r,ln)&&neonIsParam(l) then l else 0;
+if p=0 then false else
+if cell(st)=32 then (let x:=put(st,loopRef(p));true) else
+if cell(st+1)=32 then (let x:=put(st+1,loopRef(p));true) else
+if cell(st+2)=32 then (let x:=put(st+2,loopRef(p));true) else
+if cell(st+3)=32 then (let x:=put(st+3,loopRef(p));true) else false
+partial def nbNot4Quad(k:u64):u64 :=
+if k=4 then 0 else
+let a:=emit(1847626789+k*32);let b:=emit(1848937510+k*32);let c:=emit(1319509157);
+let d:=emit(1849003046+k*32);let e:=emit(1319509157);let f:=emit(1849068582+k*32);
+let g:=emit(1319509157);let h:=emit(1847613616+k);nbNot4Quad(k+1)
+partial def nbNot4Loop64(iR:u64):u64 :=
+let a:=pc();let l0:=emit(2906655009);let l1:=emit(2906722595);let nq:=nbNot4Quad(0);
+let o0:=neonOp(1319115776,5,16,17);let o1:=neonOp(1319115776,6,18,19);let o2:=neonOp(1319115776,5,5,6);
+let u:=emit(1848682663);let m:=emit(505807084);let b:=emit(0);
+let ia:=emit(2432762153);let ii:=emit(2432761856+iR*33);let sr:=emit(3506503944);
+let c:=emit(4043374879);let bk:=emit(1409286146+(a-pc())%524288*32);b
+partial def nbNot4Loop16(iR:u64):u64 :=
+let a:=pc();let f:=emit(4043325727);let b:=emit(0);
+let lq:=emit(1035993377);let x0:=emit(1847626789);let x1:=emit(1848937510);let o0:=emit(1319509157);
+let x2:=emit(1849003046);let o1:=emit(1319509157);let x3:=emit(1849068582);let o2:=emit(1319509157);
+let m:=emit(1847613601);let sq:=emit(252478497);let mq:=emit(2657484844);let c:=emit(0);
+let ia:=emit(2432713001);let ii:=emit(2432712704+iR*33);let sr:=emit(3506454792);
+let e:=jumpTo(a);let n:=alloc(2);let p:=put(n,b);let q:=put(n+1,c);n
+partial def nbEmitByteFindNot4(bf:u64,iR:u64,sp:u64,b0:u64,b1:u64,b2:u64,b3:u64):bool :=
+let g0:=emit(4043570207+b0*32);let j0:=emit(0);let g1:=emit(4043570207+b1*32);let j1:=emit(0);
+let g2:=emit(4043570207+b2*32);let j2:=emit(0);let g3:=emit(4043570207+b3*32);let j3:=emit(0);
+let ld:=emit(2839554057+bf*32);let c0:=emit(3942645791+10*65536+sp*32);let c1:=emit(2592079882+10*65536+3*4096+sp*32);
+let sr:=emit(3942645768+iR*65536+10*32);let j4:=emit(0);let c2:=emit(4043325727);let j5:=emit(0);
+let d0:=emit(1308691456+b0*32);let d1:=emit(1308691456+b1*32+20);let d2:=emit(1308691456+b2*32+21);let d3:=emit(1308691456+b3*32+22);
+let pa:=emit(2332033024+iR*65536+9*32+9);
+let lq:=emit(1035993377);let x0:=emit(1847626789);let x1:=emit(1848937510);let o0:=emit(1319509157);
+let x2:=emit(1849003046);let o1:=emit(1319509157);let x3:=emit(1849068582);let o2:=emit(1319509157);
+let m:=emit(1847613601);let sq:=emit(252478497);let mq:=emit(2657484844);let pb:=emit(0);
+let ia:=emit(2432713001);let ii:=emit(2432712704+iR*33);let ps:=emit(3506454792);
+let c4:=emit(4043374879);let bt:=emit(0);let h:=nbNot4Loop64(iR);let pt:=nbCondBr(bt,pc(),3);
+let t:=nbNot4Loop16(iR);let je:=emit(0);let lh:=pc();let ph:=patch(h,3036676108+(lh-h)*32);
+let pk:=nbEmitPack64(iR,16);let j6:=emit(0);let l1:=pc();let pq:=patch(pb,3036676108+(l1-pb)*32);
+let p1:=patch(cell(t+1),3036676108+(l1-cell(t+1))*32);let sh:=nbShrnFound(iR);let ex:=pc();
+let q0:=nbCondBr(j0,ex,8);let q1:=nbCondBr(j1,ex,8);let q2:=nbCondBr(j2,ex,8);let q3:=nbCondBr(j3,ex,8);
+let q4:=nbCondBr(j4,ex,9);let q5:=nbCondBr(j5,ex,3);let q6:=nbCondBr(cell(t),ex,3);
+let q7:=jumpHere(je);let q8:=jumpHere(j6);true
+partial def nbByteFindNot4(d:u64,e:u64):bool :=
+if cell(d+8)!=7||loopHasSelf(cell(e+3),d) then false else
+let bf:=nbFindParamByTy(cell(d+2),9,32);let f:=cell(e+4);if bf>=8||cell(f)!=7 then false else
+let br:=cell(f+3);if cell(br)!=8||loopHasSelf(cell(br+3),d) then false else
+let h:=cell(br+4);if cell(h)!=6||cell(h+7)!=d then false else
+let iR:=nbFindStepReg(cell(d+2),cell(h+2),10,1,32);
+if iR>=8||!neonIsParamReg(cell(br+3),iR)||!neonArgsKeep(cell(d+2),cell(h+2),iR,true)||!nbMatchGet(cell(f+2),bf,iR) then false else
+let st:=alloc(4);let z0:=put(st,32);let z1:=put(st+1,32);let z2:=put(st+2,32);let z3:=put(st+3,32);
+if !nbCollectNot4(cell(br+2),f,st) then false else
+let b0:=cell(st);let b1:=cell(st+1);let b2:=cell(st+2);let b3:=cell(st+3);
+if b0>=8||b1>=8||b2>=8||b3>=8 then false else
+let sp:=nbFind2FindStop(cell(e+2),iR);
+let mk:=nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(nbAddReg(256,bf),iR),sp),b0),b1),b2),b3);
+if mk=0||!nbGuardStop(cell(e+2),iR,sp,bf) then false else nbEmitByteFindNot4(bf,iR,sp,b0,b1,b2,b3)
 partial def neonBytesTry(d:u64,e:u64,start:u64):bool :=
 if nbByteFind(d,e) then true else
 let r0:=put(250,start);
@@ -956,4 +1006,6 @@ if nbByteFind2Mask(d,e) then true else
 let r6:=put(250,start);
 if nbByteFindClass(d,e) then true else
 let r7:=put(250,start);
+if nbByteFindNot4(d,e) then true else
+let r8:=put(250,start);
 false

@@ -53,6 +53,7 @@ ALLOWED_NEON_BYTES_DEFS = {
     'nbMatchCondAdd', 'nbCountArgsOk', 'nbEmitByteCount', 'nbFindParamNot3', 'nbByteCount',
     'nbMatchBitOrGet', 'nbFind2MaskLoop64', 'nbFind2MaskLoop16', 'nbEmitByteFind2Mask', 'nbByteFind2Mask',
     'nbCollectClass', 'nbClassQuad', 'nbClassLoop64', 'nbClassLoop16', 'nbEmitByteFindClass', 'nbByteFindClass',
+    'nbCollectNot4', 'nbNot4Quad', 'nbNot4Loop64', 'nbNot4Loop16', 'nbEmitByteFindNot4', 'nbByteFindNot4',
     'neonBytesTry',
 }
 
@@ -153,6 +154,16 @@ partial def byteFindClass(buf: Bytes, i: u64, stop: u64, lo: u64, hi: u64, b0: u
 partial def main(buf: Bytes, i: u64, stop: u64, lo: u64, hi: u64, b0: u64, b1: u64) : u64 :=
   byteFindClass(buf, i, stop, lo, hi, b0, b1)
 ''',
+    'find_not4': '''
+partial def byteFindNot4(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64, b2: u64, b3: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) then stop else
+  let c := byteGet(buf, i);
+  if c != b0 && c != b1 && c != b2 && c != b3 then i else
+  byteFindNot4(buf, i + 1, stop, b0, b1, b2, b3)
+
+partial def main(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64, b2: u64, b3: u64) : u64 :=
+  byteFindNot4(buf, i, stop, b0, b1, b2, b3)
+''',
 }
 
 DIFF_C = r'''
@@ -186,6 +197,8 @@ extern FireResult neon_find2_mask(const Bytes *buf, uint64_t i, uint64_t stop, u
 extern FireResult ref_find2_mask(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t d, uint64_t b0, uint64_t b1, uint64_t m0, uint64_t m1);
 extern FireResult neon_find_class(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t lo, uint64_t hi, uint64_t b0, uint64_t b1);
 extern FireResult ref_find_class(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t lo, uint64_t hi, uint64_t b0, uint64_t b1);
+extern FireResult neon_find_not4(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t b0, uint64_t b1, uint64_t b2, uint64_t b3);
+extern FireResult ref_find_not4(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t b0, uint64_t b1, uint64_t b2, uint64_t b3);
 
 static uint64_t rng = 0x9e3779b97f4a7c15ULL;
 static uint64_t next64(void) {
@@ -679,6 +692,65 @@ static void check_find_class(void) {
     }
 }
 
+static void check_find_not4(void) {
+    uint8_t buf[700];
+    Bytes empty_null = { NULL, 0 };
+    assert(neon_find_not4(&empty_null, 0, 10, 32, 9, 10, 13).value == 10);
+    assert(ref_find_not4(&empty_null, 0, 10, 32, 9, 10, 13).value == 10);
+
+    const uint8_t ws[4] = {' ', '\t', '\n', '\r'};
+    for (size_t len = 0; len <= 128; len++) {
+        uint8_t *p = buf + (len & 15);
+        for (size_t k = 0; k < len; k++) p[k] = ws[k & 3];
+        Bytes b = { p, len };
+        FireResult a = neon_find_not4(&b, 0, len, 32, 9, 10, 13);
+        FireResult c = ref_find_not4(&b, 0, len, 32, 9, 10, 13);
+        assert(a.ok == 1 && c.ok == 1 && a.value == len && c.value == len);
+    }
+
+    /* Whitespace runs 0..90 followed by non-whitespace byte */
+    for (size_t run = 0; run <= 90; run++) {
+        size_t len = run + 20;
+        uint8_t *p = buf + (run & 15);
+        for (size_t k = 0; k < run; k++) p[k] = ws[k & 3];
+        p[run] = '{';
+        for (size_t k = run + 1; k < len; k++) p[k] = ' ';
+        Bytes b = { p, len };
+        FireResult a = neon_find_not4(&b, 0, len, 32, 9, 10, 13);
+        FireResult c = ref_find_not4(&b, 0, len, 32, 9, 10, 13);
+        assert(a.ok == 1 && c.ok == 1 && a.value == run && c.value == run);
+    }
+
+    /* Theorem 12: any b_i == 256 MUST fall back to scalar (never falsely exclude 0x00). */
+    memset(buf, 0, 128);
+    Bytes bz = { buf, 128 };
+    assert(neon_find_not4(&bz, 0, 128, 256, 9, 10, 13).value == 0);
+    assert(ref_find_not4(&bz, 0, 128, 256, 9, 10, 13).value == 0);
+    assert(neon_find_not4(&bz, 0, 128, 32, 256, 10, 13).value == 0);
+    assert(neon_find_not4(&bz, 0, 128, 32, 9, 256, 13).value == 0);
+    assert(neon_find_not4(&bz, 0, 128, 32, 9, 10, 256).value == 0);
+
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 640);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) {
+            uint64_t r = next64();
+            p[k] = (r & 15) == 0 ? (uint8_t)(r >> 8) : ws[r & 3];
+        }
+        Bytes b = { p, len };
+        uint64_t i = next64() % (len + 8);
+        uint64_t stop = (trial % 7 == 0) ? UINT64_MAX : (next64() % (len + 16));
+        uint64_t b0 = (trial % 11 == 0) ? 256 : (trial % 3 == 0 ? 32 : (next64() & 0xff));
+        uint64_t b1 = (trial % 13 == 0) ? 256 : (trial % 3 == 0 ? 9 : (next64() & 0xff));
+        uint64_t b2 = (trial % 17 == 0) ? 256 : (trial % 3 == 0 ? 10 : (next64() & 0xff));
+        uint64_t b3 = (trial % 19 == 0) ? 256 : (trial % 3 == 0 ? 13 : (next64() & 0xff));
+        FireResult a = neon_find_not4(&b, i, stop, b0, b1, b2, b3);
+        FireResult c = ref_find_not4(&b, i, stop, b0, b1, b2, b3);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+}
+
 int main(void) {
     check_find();
     check_find2();
@@ -687,6 +759,7 @@ int main(void) {
     check_count();
     check_find2_mask();
     check_find_class();
+    check_find_not4();
     puts("OK");
     return 0;
 }
@@ -739,6 +812,7 @@ def main():
         'count': 'count',
         'find2_mask': 'find2_mask',
         'find_class': 'find_class',
+        'find_not4': 'find_not4',
     }
     expected_ins = {
         'find': ('cmeq', 'umaxv', 'addp', 'shrn'),
@@ -751,6 +825,7 @@ def main():
         'count': ('uadalp', 'addv', 'umov'),
         'find2_mask': ('orr', 'cmeq', 'and', 'addp', 'shrn'),
         'find_class': ('cmhi', 'cmhs', 'cmeq', 'addp', 'shrn'),
+        'find_not4': ('cmeq', 'orr', 'not', 'addp', 'shrn'),
     }
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-bytes-neon-') as td:
         work = Path(td)
@@ -795,7 +870,7 @@ def main():
             assert lin_out == 'OK', lin_out
             docker_ran = True
 
-    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (8 generic kernels, macos-arm64'
+    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (9 generic kernels, macos-arm64'
           + (', linux-arm64 Docker' if docker_ran else '') + ')')
 
 
