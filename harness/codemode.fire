@@ -1,7 +1,7 @@
 -- Interpret only Fire let-bindings and named calls, never compile model input
 -- with --system. Root 46 owns the session strings; 47 holds a nested reply.
 partial def codeHelp() : u64 :=
-  "Batch reads: let a:=peek(path[,n]) saves full snapshot (default 8 lines, 0 silent). Project: outline(s), grepn(s,q), around(s,q,b[,a]) -b/+a ctx (e.g. 0,4 for defs), tail(s,n), lines(s,i,j), slice(s,i,j), grep(s,q), lookup(s,k) line k=v, kv(s,k) unique k=v anywhere, count(s,q), line_count(s), len(s), trim(s), cat(a,b). 0-based [i,j). Exact IDs/nums: end with answer(v1..v8) to skip follow-up (compose peek(p,0) with lookup/kv/tail/around/fjq/fawk). <=8 IO + 24 pure calls; print(x) adds LF, emit(x) raw. Native: fgrep(path,lit), ffd(d,sub), fdu(d), fjq(f,.fl), fawk(f,sep,ex), fnav(d,context|around|callpath|status,q), todo_write(t), todo_read()."
+  "Mini-DSL (NOT JS/Python: no loops, methods, typeof, regex). Statements separated by ; or newline: let a:=fn(...) or fn(...). Ex: let a:=peek('f',0); print(around(a,'def x',0,5)). Reads: let a:=peek(path[,n]) saves snapshot (def 8L, 0 silent). Project: outline(s), grepn(s,q), around(s,q,b[,a]) -b/+a ctx, tail(s,n), lines(s,i,j), slice(s,i,j), grep(s,q) literal, lookup(s,k) line k=v, kv(s,k) unique k=v, count(s,q), line_count(s), len(s), trim(s), cat(a,b). 0-based [i,j). print(x[,...]) (+LF) / emit(x) (raw); concat with +. Exact IDs/nums: end with answer(v1..v8) to skip follow-up (compose peek(p,0)+lookup/kv/tail/around/fjq/fawk). <=8 IO + 24 pure calls. Native: fgrep(path,lit) file/dir, ffd(d,sub), fdu(d), fjq(f,.fl), fawk(f,sep,ex), fnav(d,context|around|callpath|status,q), todo_write(t), todo_read()."
 
 partial def codeClear() : u64 :=
   let drop := sys_cJSON_Delete(ptr(rtRoot(), 46));
@@ -23,11 +23,11 @@ partial def codeWord(p: u64, dest: u64) : u64 :=
   codeSkip(p + n)
 
 partial def codePureArity(op: u64) : u64 :=
-  if eq(op, "print") || eq(op, "emit") || eq(op, "len") || eq(op, "line_count") || eq(op, "trim") || eq(op, "outline") then 1 else
+  if eq(op, "emit") || eq(op, "len") || eq(op, "line_count") || eq(op, "trim") || eq(op, "outline") then 1 else
   if eq(op, "cat") || eq(op, "count") || eq(op, "grep") || eq(op, "grepn") || eq(op, "lookup") || eq(op, "kv") || eq(op, "tail") then 2 else
   if eq(op, "lines") || eq(op, "slice") then 3 else
   if eq(op, "around") then 4 else
-  if eq(op, "answer") then 8 else 0
+  if eq(op, "answer") || eq(op, "print") then 8 else 0
 
 partial def codeArity(op: u64) : u64 :=
   let arity := codePureArity(op);
@@ -131,7 +131,7 @@ partial def codeArg(p: u64, args: u64, key: u64, state: u64) : u64 :=
 
 partial def codeArgs(p: u64, op: u64, args: u64, i: u64, state: u64) : u64 :=
   if i = codeArity(op) then (if rtByte(p) = 41 then p + 1 else 0) else
-  if i > 0 && rtByte(p) = 41 && (eq(op, "answer") || eq(op, "peek") || (i = 3 && eq(op, "around"))) then p + 1 else
+  if i > 0 && rtByte(p) = 41 && (eq(op, "answer") || eq(op, "peek") || eq(op, "print") || (i = 3 && eq(op, "around"))) then p + 1 else
   if i > 0 && rtByte(p) != 44 then 0 else
   let next := codeArg(if i = 0 then p else codeSkip(p + 1), args, codeKey(op, i), state);
   if next = 0 then 0 else codeArgs(next, op, args, i + 1, state)
@@ -162,7 +162,7 @@ partial def codeParse(p: u64, dest: u64, op: u64, args: u64, state: u64) : u64 :
   let cont := ptr(state, 4) != 0;
   let clearCont := store(state, 4, 0);
   let first := if cont then p else codeWord(p, op);
-  let start := if cont || eq(op, "let") then (
+  let start := if cont || eq(op, "let") || eq(op, "const") then (
     let assign := codeWord(first, dest);
     -- Accept the common model spelling let x = f(...) as well as Fire's :=.
     let equals := if rtByte(assign) = 58 then assign + 1 else assign;
@@ -235,15 +235,30 @@ partial def codePeek(dest: u64, text: u64, out: u64, calls: u64, limitLines: u64
   let end := rtSetByte(out + len(out), 10);
   0
 
+partial def codePrintArgs(args: u64, i: u64, out: u64, calls: u64) : u64 :=
+  if i = 8 || field(args, codeKey("print", i)) = 0 then (
+    let end := len(out);
+    if end + 1 > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
+    let nl := rtSetByte(out + end, 10);
+    0) else
+  let val := textOf(args, codeKey("print", i));
+  let cur := len(out);
+  let sp := if i = 0 then 0 else 1;
+  if cur + sp + len(val) + 1 > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
+  let putSp := if sp = 1 then rtSetByte(out + cur, 32) else 0;
+  let append := sys_strcat(out, val);
+  codePrintArgs(args, i + 1, out, calls)
+
 partial def codeEval(dest: u64, op: u64, args: u64, out: u64, calls: u64, parent: u64) : u64 :=
   let a := textOf(args, "a");
-  if eq(op, "print") || eq(op, "emit") then (
+  if eq(op, "print") then (
     if len(dest) > 0 then "codemode: print and emit cannot be bound" else
-    let lf := if eq(op, "print") then 1 else 0;
+    codePrintArgs(args, 0, out, calls)) else
+  if eq(op, "emit") then (
+    if len(dest) > 0 then "codemode: print and emit cannot be bound" else
     let end := len(out) + len(a);
-    if end + lf > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
+    if end > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
     let append := sys_strcat(out, a);
-    let newline := if lf = 1 then rtSetByte(out + end, 10) else 0;
     0) else
   if codePureArity(op) != 0 then (
     let value := codeText(op, a, textOf(args, "b"), textOf(args, "c"), textOf(args, "d"));
@@ -306,7 +321,7 @@ partial def codeAnswer(args: u64, i: u64, out: u64, slot: u64) : u64 :=
   if !valid then "codemode: answer needs short IDs or numbers; use print for other text" else codeAnswer(args, i + 1, out, slot)
 
 partial def codeSteps(p: u64, out: u64, state: u64) : u64 :=
-  if rtByte(p) = 0 then (if ptr(state, 4) != 0 then "codemode: invalid call, arguments or unbound name" else if ptr(state, 1) = 0 then "codemode: empty program" else 0) else
+  if rtByte(p) = 0 then (if ptr(state, 4) != 0 then "codemode: syntax error (NOT JS/Python: use let x:=fn(...); no loops/methods/regex; separate statements with ; or newline)" else if ptr(state, 1) = 0 then "codemode: empty program" else 0) else
   let dest := buf(65);
   let op := buf(65);
   let args := sys_cJSON_CreateObject();
@@ -315,7 +330,7 @@ partial def codeSteps(p: u64, out: u64, state: u64) : u64 :=
   let foreground := calls != 0 && ptr(calls, 1) = 0;
   let mutates := eq(op, "write_file") || eq(op, "edit_file") || eq(op, "todo_write");
   let disable := if foreground && mutates then store(calls, 2, 0) else 0;
-  let error := if ptr(state, 2) != 0 then ptr(state, 2) else if next = 0 then "codemode: invalid call, arguments or unbound name" else
+  let error := if ptr(state, 2) != 0 then ptr(state, 2) else if next = 0 then "codemode: syntax error (NOT JS/Python: use let x:=fn(...); no loops/methods/regex; separate statements with ; or newline)" else
     if !eq(op, "answer") then codeEval(dest, op, args, out, calls, 0) else
     if !foreground || rtByte(next) != 0 || len(dest) != 0 || len(out) != 0 then "codemode: answer must be the only output and last statement of a model program" else
     codeAnswer(args, 0, out, ptr(calls, 2));

@@ -373,6 +373,15 @@ class CodeMode(unittest.TestCase):
             r = run("print(fgrep('mod.py', 'NO_SUCH_NEEDLE')); print('after')")
             self.assertEqual((r.returncode, r.stdout), (0, '\nafter\n'), r.stderr)
 
+            # Multi-arg print, const alias, and actionable JS/Python syntax error hint
+            r = run("print('a', 'b', len('xyz'))", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, 'a b 3\n'), r.stderr)
+            r = run("const a = peek('a.env', 0), b = peek('b.env', 0); print(lookup(a, 'K1'), lookup(b, 'K2'))")
+            self.assertEqual((r.returncode, r.stdout), (0, '"aa11" \'bb22\'\n'), r.stderr)
+            r = run("around(input, 'a', 0, 1).forEach(x)", eval_mode=True, stdin_text=src)
+            self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+            self.assertIn('NOT JS/Python', r.stderr)
+
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
         class AnswerEndpoint(BaseHTTPRequestHandler):
