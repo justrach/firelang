@@ -4838,7 +4838,7 @@ let ke:=if s<lim&&byteGet(b,s)=34 then s+1 else sjStrS(b,s,lim);
 if ke>lim then 18446744073709551615 else
 let cl:=if ke>=lim then lim else if byteGet(b,ke)>32 then ke else byteFindNot4(b,ke,lim,32,9,10,13);
 if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
-sjVal(b,cl+1,lim,ctx,sp,0)
+sjVal(b,if 2<lim-cl&&byteGet(b,cl+1)=32&&byteGet(b,cl+2)>32 then cl+2 else cl+1,lim,ctx,sp,0)
 )else
 let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,lim,32,9,10,13);if q>=lim then 18446744073709551615 else
 let c:=byteGet(b,q);
@@ -4920,7 +4920,7 @@ let q:=if p>=lim then lim else if byteGet(b,p)>32 then p else byteFindNot4(b,p,l
 let c:=byteGet(b,q);if fst!=0&&c=125 then q+1 else if c!=34 then 18446744073709551615 else
 let ks:=q+1;let st:=byteFindClass(b,ks,lim,32,128,34,92);if st<ks||st>=lim||byteGet(b,st)!=34 then 18446744073709551615 else
 let kl:=st-ks;let cl:=if st+1>=lim then lim else if byteGet(b,st+1)>32 then st+1 else byteFindNot4(b,st+1,lim,32,9,10,13);if cl>=lim||byteGet(b,cl)!=58 then 18446744073709551615 else
-let vs:=if cl+1>=lim then lim else if byteGet(b,cl+1)>32 then cl+1 else byteFindNot4(b,cl+1,lim,32,9,10,13);
+let vs:=if cl+1>=lim then lim else if byteGet(b,cl+1)>32 then cl+1 else if 2<lim-cl&&byteGet(b,cl+1)=32&&byteGet(b,cl+2)>32 then cl+2 else byteFindNot4(b,cl+1,lim,32,9,10,13);
 let ve:=sjPrim(b,vs,lim,ctx);if ve>lim then 18446744073709551615 else
 let _a:=if two then(
 let _1:=if kl=byteGet64(ctx,224)&&kEqP(b,ks,kl,pm,byteGet64(ctx,216),kl)then(let _x:=byteSet64(ctx,296,1);let _y:=byteSet64(ctx,304,vs);byteSet64(ctx,312,ve))else 0;

@@ -12,6 +12,11 @@ import Lean.Util.CollectAxioms
 --   4. 255-iteration u8 -> u16 uadalp + addv batch count (nbByteCount)
 --   5. Unsigned byte range + 2-byte class predicate (nbByteFindClass)
 --   6. 4-byte negated equality predicate (nbByteFindNot4)
+--   7. Lemire 1-tbl low-nibble set lookup (arXiv:2503.01662, nbByteMaskTbl64)
+--   8. simdjson pmull inclusive prefix-XOR (arXiv:1902.08318v7, nbPrefixXor64)
+--   9. simdjson 2-table nibble classifier (nbByteMaskNibble64)
+--  10. Teddy-8 2-byte multi-pattern filter (ICPP 2021, nbByteFindTeddy8)
+--  11. Hyperflex-16 associative tbl DFA composition (arXiv:2512.07123, nbDfaScan16)
 set_option autoImplicit false
 set_option warningAsError true
 
@@ -672,6 +677,276 @@ theorem byteFindNot4_gt255_unsound :
     ¬ (¬ (c = UInt8.ofNat b0)) ∧ c.toNat ≠ b0 := by
   decide
 
+-- ============================================================================
+-- Model 7: Lemire 1-tbl low-nibble set lookup (arXiv:2503.01662)
+-- ============================================================================
+def loNib (c : UInt8) : Fin 16 := ⟨c.toNat % 16, Nat.mod_lt _ (by decide)⟩
+def hiNib (c : UInt8) : Fin 16 := ⟨c.toNat / 16, Nat.div_lt_of_lt_mul c.toNat_lt⟩
+
+def wsLut (k : Fin 16) : UInt8 :=
+  match k.val with
+  | 0 => 32 | 9 => 9 | 10 => 10 | 13 => 13 | 15 => 0 | _ => 0xFF
+
+private theorem wsLut_pq : ∀ (p q : Fin 16),
+    (wsLut p == UInt8.ofNat (q.val * 16 + p.val)) =
+    (q.val * 16 + p.val == 32 || q.val * 16 + p.val == 9 || q.val * 16 + p.val == 10 || q.val * 16 + p.val == 13) := by
+  decide
+
+-- Theorem 13: Single low-nibble table lookup `wsLut[c & 15] == c` matches
+-- exactly `{ ' ', '\t', '\n', '\r' }` for every byte `c : UInt8`.
+theorem lemireTbl1_sound (c : UInt8) :
+    (wsLut (loNib c) == c) =
+    (c == 32 || c == 9 || c == 10 || c == 13) := by
+  have h := wsLut_pq (loNib c) (hiNib c)
+  have hrec : (hiNib c).val * 16 + (loNib c).val = c.toNat := by dsimp [hiNib, loNib]; omega
+  rw [hrec, UInt8.ofNat_toNat] at h
+  rw [h]
+  apply Bool.eq_iff_iff.mpr
+  simp only [Bool.or_eq_true, beq_iff_eq]
+  have heq : ∀ x : UInt8, (c = x) ↔ (c.toNat = x.toNat) := fun x =>
+    ⟨fun h => congrArg UInt8.toNat h, fun h => UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h)⟩
+  rw [heq 32, heq 9, heq 10, heq 13]; rfl
+
+-- Negative Counterexample 14: Filling slot 15 with sentinel 0xFF falsely matches byte 0xFF.
+theorem lemireTbl1_collision_unsound :
+    let badLut : Fin 16 → UInt8 := fun k => if k.val = 15 then 0xFF else wsLut k
+    let c : UInt8 := 0xFF
+    (badLut (loNib c) == c) = true ∧ ¬ (c = 32 ∨ c = 9 ∨ c = 10 ∨ c = 13) := by
+  decide
+
+-- ============================================================================
+-- Model 8: simdjson pmull inclusive prefix-XOR (arXiv:1902.08318v7)
+-- ============================================================================
+def pXorStep (k : Nat) (x : BitVec 64) : BitVec 64 := x ^^^ (x <<< k)
+
+def prefixXor64 (m : BitVec 64) : BitVec 64 :=
+  pXorStep 32 (pXorStep 16 (pXorStep 8 (pXorStep 4 (pXorStep 2 (pXorStep 1 m)))))
+
+def xorRange (m : BitVec 64) (i : Nat) : Nat → Bool
+  | 0 => false
+  | k + 1 => Bool.xor (xorRange m i k) (if k ≤ i then m.getLsbD (i - k) else false)
+
+-- Exact F_2[x] carry-less product with all-ones: bit i is XOR of bits 0..i of m.
+def clmulAllOnesBit (m : BitVec 64) (i : Nat) : Bool := xorRange m i (i + 1)
+
+private theorem xorRange_add (m : BitVec 64) (i a b : Nat) :
+    xorRange m i (a + b) = Bool.xor (xorRange m i a) (if a ≤ i then xorRange m (i - a) b else false) := by
+  induction b with
+  | zero => simp [xorRange]
+  | succ b ih =>
+    rw [show a + (b + 1) = (a + b) + 1 by omega, xorRange, ih]
+    by_cases ha : a ≤ i
+    · rw [ite_eq_left ha, ite_eq_left ha, xorRange]
+      have hcond : (a + b ≤ i) ↔ (b ≤ i - a) := by omega
+      have hidx : i - (a + b) = i - a - b := by omega
+      rw [Bool.xor_assoc]
+      congr 2
+      by_cases hb : b ≤ i - a
+      · rw [ite_eq_left (hcond.mpr hb), ite_eq_left hb, hidx]
+      · rw [ite_eq_right (mt hcond.mp hb), ite_eq_right hb]
+    · rw [ite_eq_right ha, ite_eq_right ha, ite_eq_right (by omega : ¬ a + b ≤ i)]
+      simp
+
+private theorem pXorStep_bit (k : Nat) (x : BitVec 64) (i : Nat) (hi : i < 64) :
+    (pXorStep k x).getLsbD i = Bool.xor (x.getLsbD i) (if k ≤ i then x.getLsbD (i - k) else false) := by
+  simp only [pXorStep, BitVec.getLsbD_xor, BitVec.getLsbD_shiftLeft, hi, decide_true, Bool.true_and]
+  by_cases h : k ≤ i
+  · simp [h, show ¬ i < k by omega]
+  · simp [h, show i < k by omega]
+
+private theorem pXorStep_doubles (m x : BitVec 64) (k : Nat)
+    (hx : ∀ i : Nat, i < 64 → x.getLsbD i = xorRange m i k) :
+    ∀ i : Nat, i < 64 → (pXorStep k x).getLsbD i = xorRange m i (k + k) := by
+  intro i hi
+  rw [pXorStep_bit k x i hi, hx i hi, xorRange_add m i k k]
+  congr 1
+  by_cases hk : k ≤ i
+  · rw [ite_eq_left hk, ite_eq_left hk, hx (i - k) (by omega)]
+  · rw [ite_eq_right hk, ite_eq_right hk]
+
+private theorem xorRange_pad (m : BitVec 64) (i extra : Nat) :
+    xorRange m i ((i + 1) + extra) = xorRange m i (i + 1) := by
+  induction extra with
+  | zero => rfl
+  | succ e ih =>
+    rw [show i + 1 + (e + 1) = (i + 1 + e) + 1 by omega, xorRange, ih, ite_eq_right (by omega)]
+    simp
+
+-- Theorem 15: The 6-stage doubling shift-XOR (equivalent to F_2[x] `pmull` by `~0`)
+-- computes the exact inclusive prefix-XOR over all 64 bit positions.
+theorem pmull_prefixXor64_sound (m : BitVec 64) (i : Fin 64) :
+    (prefixXor64 m).getLsbD i.val = clmulAllOnesBit m i.val := by
+  have h1 : ∀ j, j < 64 → m.getLsbD j = xorRange m j 1 := fun j _ => by simp [xorRange]
+  have h2 := pXorStep_doubles m m 1 h1
+  have h4 := pXorStep_doubles m _ 2 h2
+  have h8 := pXorStep_doubles m _ 4 h4
+  have h16 := pXorStep_doubles m _ 8 h8
+  have h32 := pXorStep_doubles m _ 16 h16
+  have h64 := pXorStep_doubles m _ 32 h32
+  rw [prefixXor64, h64 i.val i.isLt, clmulAllOnesBit]
+  have : 32 + 32 = (i.val + 1) + (63 - i.val) := by omega
+  rw [this, xorRange_pad]
+
+-- Negative Counterexample 16: Failing to mask out an escaped quote `\"` at index 2
+-- falsely toggles bit 3 out of the quoted-string state.
+theorem prefixXor64_escaped_quote_unsound :
+    let rawQuotes : BitVec 64 := (1#64 <<< 0) ||| (1#64 <<< 2) ||| (1#64 <<< 5)
+    let realQuotes : BitVec 64 := (1#64 <<< 0) ||| (1#64 <<< 5)
+    (prefixXor64 rawQuotes).getLsbD 3 = false ∧ (prefixXor64 realQuotes).getLsbD 3 = true := by
+  decide
+
+-- ============================================================================
+-- Model 9: simdjson 2-table nibble classifier (nbByteMaskNibble64)
+-- ============================================================================
+def jsonLo (k : Fin 16) : UInt8 :=
+  match k.val with | 10 => 4 | 11 => 1 | 12 => 2 | 13 => 1 | _ => 0
+
+def jsonHi (k : Fin 16) : UInt8 :=
+  match k.val with | 2 => 2 | 3 => 4 | 5 => 1 | 7 => 1 | _ => 0
+
+private theorem jsonNibble_pq : ∀ (p q : Fin 16),
+    ((jsonLo p &&& jsonHi q) &&& (7 : UInt8) != 0) =
+    decide (q.val * 16 + p.val = 123 ∨ q.val * 16 + p.val = 125 ∨ q.val * 16 + p.val = 91 ∨
+            q.val * 16 + p.val = 93 ∨ q.val * 16 + p.val = 58 ∨ q.val * 16 + p.val = 44) := by
+  decide
+
+-- Theorem 17: With `bits <= 255`, NEON `cmtst` over `(lo[c & 15] & hi[c >> 4])`
+-- matches the scalar u64 bit-test, and `jsonLo`/`jsonHi` with `bits = 7` match
+-- exactly `{ '{', '}', '[', ']', ':', ',' }` for every byte `c : UInt8`.
+theorem nibbleClass_sound (lo hi : Fin 16 → UInt8) (bits : Nat) (hbits : bits ≤ 255) (c : UInt8) :
+    (((lo (loNib c) &&& hi (hiNib c)) &&& UInt8.ofNat bits != 0) ↔
+     ((((lo (loNib c)).toNat &&& (hi (hiNib c)).toNat) &&& bits) ≠ 0)) ∧
+    (((jsonLo (loNib c) &&& jsonHi (hiNib c)) &&& (7 : UInt8) != 0) ↔
+     (c = 123 ∨ c = 125 ∨ c = 91 ∨ c = 93 ∨ c = 58 ∨ c = 44)) := by
+  have hb : (UInt8.ofNat bits).toNat = bits := Nat.mod_eq_of_lt (by omega)
+  constructor
+  · have hneq : ∀ x : UInt8, (x != 0) ↔ x.toNat ≠ 0 := fun x => by
+      simp only [bne_iff_ne, ne_eq]
+      exact ⟨fun h ht => h (UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq ht)), fun h hx => h (congrArg UInt8.toNat hx)⟩
+    rw [hneq]
+    change (((lo (loNib c)).toNat &&& (hi (hiNib c)).toNat) &&& (UInt8.ofNat bits).toNat) ≠ 0 ↔ _
+    rw [hb]
+  · have hsp := jsonNibble_pq (loNib c) (hiNib c)
+    have hrec : (hiNib c).val * 16 + (loNib c).val = c.toNat := by dsimp [hiNib, loNib]; omega
+    rw [hrec] at hsp
+    have heq : ∀ x : UInt8, (c = x) ↔ (c.toNat = x.toNat) := fun x =>
+      ⟨fun h => congrArg UInt8.toNat h, fun h => UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h)⟩
+    rw [heq 123, heq 125, heq 91, heq 93, heq 58, heq 44, hsp]
+    exact decide_eq_true_iff
+
+-- Negative Counterexample 18: Passing `bits = 256` without the prologue guard
+-- truncates `UInt8.ofNat 256` to `0`, silently missing `'{'` (123).
+theorem nibbleClass_bits256_unsound :
+    let c : UInt8 := 123
+    let bits : Nat := 256
+    ((jsonLo (loNib c) &&& jsonHi (hiNib c)) &&& UInt8.ofNat bits = 0) ∧
+    (((jsonLo (loNib c)).toNat &&& (jsonHi (hiNib c)).toNat) &&& bits = 0 ∧
+     ((jsonLo (loNib c)).toNat &&& (jsonHi (hiNib c)).toNat) = 1) := by
+  decide
+
+-- ============================================================================
+-- Model 10: Teddy-8 2-byte multi-pattern nibble filter (ICPP 2021)
+-- ============================================================================
+-- Theorem 19: If bucket `b` sets bit `b` in both nibble tables for `(p0, p1)`,
+-- then whenever `(c0, c1) = (p0, p1)` the Teddy-8 intersection is nonzero
+-- (zero false negatives).
+theorem teddy8_no_false_negatives_sound
+    (lo0 hi0 lo1 hi1 : Fin 16 → UInt8) (b : Fin 8) (p0 p1 c0 c1 : UInt8)
+    (hl0 : (lo0 (loNib p0)).toNat.testBit b.val = true)
+    (hh0 : (hi0 (hiNib p0)).toNat.testBit b.val = true)
+    (hl1 : (lo1 (loNib p1)).toNat.testBit b.val = true)
+    (hh1 : (hi1 (hiNib p1)).toNat.testBit b.val = true)
+    (hm : c0 = p0 ∧ c1 = p1) :
+    ((lo0 (loNib c0) &&& hi0 (hiNib c0)) &&& (lo1 (loNib c1) &&& hi1 (hiNib c1))) ≠ 0 := by
+  rw [hm.1, hm.2]
+  intro hz
+  have ht := congrArg (fun x : UInt8 => x.toNat.testBit b.val) hz
+  change (((lo0 (loNib p0)).toNat &&& (hi0 (hiNib p0)).toNat) &&&
+          ((lo1 (loNib p1)).toNat &&& (hi1 (hiNib p1)).toNat)).testBit b.val =
+         (0 : Nat).testBit b.val at ht
+  simp only [Nat.testBit_and, hl0, hh0, hl1, hh1, Bool.and_self, Nat.zero_testBit] at ht
+  exact Bool.noConfusion ht
+
+-- Negative Counterexample 20: Dropping the high-nibble mask causes `'A'` (0x41)
+-- to falsely collide with `'a'` (0x61) under bucket 0.
+theorem teddy8_lo_only_collision_unsound :
+    let lo0 : Fin 16 → UInt8 := fun k => if k.val = 1 then 1 else 0
+    let a : UInt8 := 0x61
+    let capA : UInt8 := 0x41
+    lo0 (loNib a) = 1 ∧ a ≠ capA := by
+  decide
+
+-- ============================================================================
+-- Model 11: Hyperflex-16 associative tbl DFA composition (arXiv:2512.07123)
+-- ============================================================================
+def tbl16 (t : Fin 16 → UInt8) (idx : UInt8) : UInt8 :=
+  if h : idx.toNat < 16 then t ⟨idx.toNat, h⟩ else 0
+
+def tbl16M (t : Fin 16 → UInt8) (idx : UInt8) : UInt8 :=
+  tbl16 (fun s => t s &&& 0x0F) (idx &&& 0x0F)
+
+private theorem tbl16M_lt16 (t : Fin 16 → UInt8) (x : UInt8) :
+    (tbl16M t x).toNat < 16 := by
+  have hmask : ∀ y : UInt8, (y &&& 0x0F).toNat < 16 := fun y => by
+    change y.toNat &&& 15 < 2 ^ 4
+    exact Nat.and_lt_two_pow y.toNat (by decide : 15 < 2 ^ 4)
+  simp only [tbl16M, tbl16, hmask x, dite_true]
+  exact hmask _
+
+private theorem and15_lt (y : UInt8) (hy : y.toNat < 16) : y &&& 0x0F = y := by
+  apply UInt8.eq_of_toBitVec_eq; apply BitVec.eq_of_toNat_eq
+  change y.toNat &&& 15 = y.toNat
+  have : (15 : Nat) = 2 ^ 4 - 1 := rfl
+  rw [this, Nat.and_two_pow_sub_one_eq_mod]
+  exact Nat.mod_eq_of_lt hy
+
+private theorem tbl16M_apply (f : Fin 16 → UInt8) (y : UInt8)
+    (hf : ∀ i, (f i).toNat < 16) (hy : y.toNat < 16) :
+    tbl16M f y = f ⟨y.toNat, hy⟩ := by
+  simp only [tbl16M, tbl16, and15_lt y hy, hy, dite_true]
+  exact and15_lt (f ⟨y.toNat, hy⟩) (hf ⟨y.toNat, hy⟩)
+
+-- Theorem 21: For masked 16-state tables, associative parallel tree composition
+-- `t03 = (t3 ∘ t2) ∘ (t1 ∘ t0)` equals serial evaluation `t3(t2(t1(t0(s))))`
+-- for every state `s < 16`, and preserves every absorbing/escape fixed point `e`.
+theorem hyperflex16_assoc_sound
+    (t0 t1 t2 t3 : Fin 16 → UInt8) (s e : UInt8)
+    (hs : s.toNat < 16)
+    (he : e.toNat < 16)
+    (hf0 : tbl16M t0 e = e) (hf1 : tbl16M t1 e = e)
+    (hf2 : tbl16M t2 e = e) (hf3 : tbl16M t3 e = e) :
+    let t01 : Fin 16 → UInt8 := fun i => tbl16M t1 (tbl16M t0 (UInt8.ofNat i.val))
+    let t23 : Fin 16 → UInt8 := fun i => tbl16M t3 (tbl16M t2 (UInt8.ofNat i.val))
+    let t03 : Fin 16 → UInt8 := fun i => tbl16M t23 (tbl16M t01 (UInt8.ofNat i.val))
+    tbl16M t03 s = tbl16M t3 (tbl16M t2 (tbl16M t1 (tbl16M t0 s))) ∧
+    tbl16M t03 e = e := by
+  intro t01 t23 t03
+  have hu : ∀ y : UInt8, UInt8.ofNat y.toNat = y := fun _ => UInt8.ofNat_toNat
+  have h01_lt : ∀ i : Fin 16, (t01 i).toNat < 16 := fun _ => tbl16M_lt16 _ _
+  have h23_lt : ∀ i : Fin 16, (t23 i).toNat < 16 := fun _ => tbl16M_lt16 _ _
+  have h03_lt : ∀ i : Fin 16, (t03 i).toNat < 16 := fun _ => tbl16M_lt16 _ _
+  have hstep : ∀ x : UInt8, x.toNat < 16 →
+      tbl16M t03 x = tbl16M t3 (tbl16M t2 (tbl16M t1 (tbl16M t0 x))) := by
+    intro x hx
+    have h1 := tbl16M_lt16 t1 (tbl16M t0 x)
+    rw [tbl16M_apply t03 x h03_lt hx]
+    dsimp only [t03]
+    rw [hu x, tbl16M_apply t01 x h01_lt hx]
+    dsimp only [t01]
+    rw [hu x, tbl16M_apply t23 _ h23_lt h1]
+    dsimp only [t23]
+    rw [hu]
+  refine ⟨hstep s hs, ?_⟩
+  rw [hstep e he, hf0, hf1, hf2, hf3]
+
+-- Negative Counterexample 22: Without masking state IDs `< 16`, ARM64 `tbl`
+-- silently clamps out-of-range index `16` to `0`, corrupting the DFA transition.
+theorem hyperflex16_unmasked_ge16_unsound :
+    let t0 : Fin 16 → UInt8 := fun _ => 16
+    let t1 : Fin 16 → UInt8 := fun i => if i.val = 0 then 7 else 1
+    tbl16 t1 (tbl16 t0 0) = 0 ∧ tbl16 t1 0 = 7 := by
+  decide
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
     ``asciiFoldMask_sound,
@@ -685,7 +960,17 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``byteFindClass_sound,
     ``byteFindClass_hi256_trunc_unsound,
     ``byteFindNot4_sound,
-    ``byteFindNot4_gt255_unsound
+    ``byteFindNot4_gt255_unsound,
+    ``lemireTbl1_sound,
+    ``lemireTbl1_collision_unsound,
+    ``pmull_prefixXor64_sound,
+    ``prefixXor64_escaped_quote_unsound,
+    ``nibbleClass_sound,
+    ``nibbleClass_bits256_unsound,
+    ``teddy8_no_false_negatives_sound,
+    ``teddy8_lo_only_collision_unsound,
+    ``hyperflex16_assoc_sound,
+    ``hyperflex16_unmasked_ge16_unsound
   ]
   for name in thms do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"

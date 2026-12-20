@@ -1,119 +1,49 @@
 -- SysV SSE2. Sum up to 128 vectors at a time: each byte position fits
 -- in a signed word (128 * 255), and even a single lane's prefix sum fits
 -- in a dword (255 * 2048 * 2049 / 2). Seeds stay in wrapping u64 registers.
-partial def xbFold(r:u64,lanes:u64):u64:=
-if lanes>=4 then 0 else
+partial def xbFold(r:u64,lanes:u64):u64:=if lanes>=4 then 0 else
   -- pshufd: pair neighbors or exchange halves
-let a:=xGridXmm(112,5,r);
-let b:=xByte(if lanes=1 then 177 else 78);
-let c:=xGridXmm(254,r,5);
-xbFold(r,lanes*2)
+let a:=xGridXmm(112,5,r);let b:=xByte(if lanes=1 then 177 else 78);let c:=xGridXmm(254,r,5);xbFold(r,lanes*2)
 partial def xbCommit(i:u64,lanes:u64):u64:=
   -- movd eax,xmm1
-let a:=xGridXmm(126,1,0);
-let d:=xlReg(3,xArgReg(i+2),0);
-if i+1=lanes then 0 else
+let a:=xGridXmm(126,1,0);let d:=xlReg(3,xArgReg(i+2),0);if i+1=lanes then 0 else
   -- psrldq xmm1,4
-let b:=xGridXmm(115,3,1);
-let c:=xByte(4);
-xbCommit(i+1,lanes)
-partial def xbSeed(i:u64,lanes:u64):u64:=
-if i=lanes then 0 else
-let a:=if i=0 then xlMove(0,2) else xlReg(3,0,xArgReg(i+2));
-xbSeed(i+1,lanes)
+let b:=xGridXmm(115,3,1);let c:=xByte(4);xbCommit(i+1,lanes)
+partial def xbSeed(i:u64,lanes:u64):u64:=if i=lanes then 0 else
+let a:=if i=0 then xlMove(0,2)else xlReg(3,0,xArgReg(i+2));xbSeed(i+1,lanes)
 -- Each byte contributes to its own group and every later group in
 -- the same vector. Use unaligned loads for the inline weight vectors.
-partial def xbWeights(i:u64,lanes:u64):u64:=
-if i=16 then 0 else
-let a:=xTwo(16/lanes-i/lanes,0);
-xbWeights(i+1,lanes)
+partial def xbWeights(i:u64,lanes:u64):u64:=if i=16 then 0 else
+let a:=xTwo(16/lanes-i/lanes,0);xbWeights(i+1,lanes)
 partial def xbPrefix(lanes:u64,shift:u64,total:u64):u64:=
   -- pslld xmm4,shift
-let a:=xGridXmm(114,6,4);
-let b:=xByte(shift);
-let lo:=xThree(243,15,111);
+let a:=xGridXmm(114,6,4);let b:=xByte(shift);let lo:=xThree(243,15,111);
   -- movdqu xmm5,[rip+lo]
-let c:=xByte(45);
-let d:=xSpace(4);
-let hi:=xThree(243,15,111);
+let c:=xByte(45);let d:=xSpace(4);let hi:=xThree(243,15,111);
   -- movdqu xmm6,[rip+hi]
-let e:=xByte(53);
-let f:=xSpace(4);
+let e:=xByte(53);let f:=xSpace(4);
   -- pmaddwd
-let o:=xGridXmm(245,5,1);
-let g:=xGridXmm(245,6,2);
-let p:=xGridXmm(254,4,5);
-let h:=xGridXmm(254,4,6);
-let i:=xbFold(4,1);
-let j:=xGridXmm(126,4,0);
-let q:=xlReg(3,total,0);
-let k:=xBranch(233);
-let l:=xHere(d);
-let m:=xbWeights(0,lanes);
-let n:=xPatch(f,xPc()-16);
-xHere(k)
-partial def xByteLoop(lanes:u64,prefix:bool):u64:=
-let a:=if lanes=4 then 10 else xArgReg(lanes+2);
-let b:=if lanes=1 then 4 else if lanes=2 then 3 else 2;
-let c:=xPc();
-let d:=xlMove(0,6);
-let e:=xlReg(43,0,7);
-let f:=xBranch(130);
+let o:=xGridXmm(245,5,1);let g:=xGridXmm(245,6,2);let p:=xGridXmm(254,4,5);let h:=xGridXmm(254,4,6);let i:=xbFold(4,1);let j:=xGridXmm(126,4,0);let q:=xlReg(3,total,0);let k:=xBranch(233);let l:=xHere(d);let m:=xbWeights(0,lanes);let n:=xPatch(f,xPc()-16);xHere(k)
+partial def xByteLoop(lanes:u64,prefix:bool):u64:=let a:=if lanes=4 then 10 else xArgReg(lanes+2);let b:=if lanes=1 then 4 else if lanes=2 then 3 else 2;let c:=xPc();let d:=xlMove(0,6);let e:=xlReg(43,0,7);let f:=xBranch(130);
   -- test al,lanes-1
-let g:=xTwo(168,lanes-1);
-let h:=xBranch(133);
-let a0:=xThree(72,193,232);
-let i:=xByte(4);
-let j:=xBranch(132);
-let b0:=xImmReg(11,128);
-let k:=xlReg(59,0,11);
+let g:=xTwo(168,lanes-1);let h:=xBranch(133);let a0:=xThree(72,193,232);let i:=xByte(4);let j:=xBranch(132);let b0:=xImmReg(11,128);let k:=xlReg(59,0,11);
   -- cmovb r11,rax
-let l:=xlReg(66,11,0);
-let m:=if !prefix then 0 else (
-let c0:=xbSeed(0,lanes);
-let d0:=xlReg(175,0,11);
-let n:=xThree(72,193,224);
-let o:=xByte(b);
-xlReg(3,a,0));
-let p:=xGridXmm(239,0,0);
-let q:=xGridXmm(239,1,1);
-let r:=xGridXmm(239,2,2);
-let s:=if prefix then xGridXmm(239,3,3) else 0;
-let t:=if prefix then xGridXmm(239,4,4) else 0;
-let u:=xPc();
-let v:=xThree(243,15,111);
+let l:=xlReg(66,11,0);let m:=if!prefix then 0 else(let c0:=xbSeed(0,lanes);let d0:=xlReg(175,0,11);let n:=xThree(72,193,224);let o:=xByte(b);xlReg(3,a,0));let p:=xGridXmm(239,0,0);let q:=xGridXmm(239,1,1);let r:=xGridXmm(239,2,2);let s:=if prefix then xGridXmm(239,3,3)else 0;let t:=if prefix then xGridXmm(239,4,4)else 0;let u:=xPc();let v:=xThree(243,15,111);
   -- movdqu xmm5,[rdi]
-let w:=xByte(47);
-let x:=xGridXmm(111,6,5);
-let y:=if !prefix then 0 else (
+let w:=xByte(47);let x:=xGridXmm(111,6,5);let y:=if!prefix then 0 else(
     -- Each t vector contributes to all 16/lanes o in this one.
 let z:=xGridXmm(111,7,5);
     -- psadbw
-let A:=xGridXmm(246,7,0);
-let B:=xGridXmm(254,4,3);
-xGridXmm(254,3,7));
+let A:=xGridXmm(246,7,0);let B:=xGridXmm(254,4,3);xGridXmm(254,3,7));
   -- punpcklbw
 let lo:=xGridXmm(96,5,0);
   -- punpckhbw
 let hi:=xGridXmm(104,6,0);
   -- paddw
-let C:=xGridXmm(253,1,5);
-let D:=xGridXmm(253,2,6);
-let E:=xlImm(10,7,16);
-let c0:=xlImm(11,11,1);
-let F:=xPatch(xBranch(133),u);
-let G:=if prefix then xbPrefix(lanes,b,a) else 0;
+let C:=xGridXmm(253,1,5);let D:=xGridXmm(253,2,6);let E:=xlImm(10,7,16);let c0:=xlImm(11,11,1);let F:=xPatch(xBranch(133),u);let G:=if prefix then xbPrefix(lanes,b,a)else 0;
   -- Combine positions eight apart (<= 65280), then widen unsigned.
-let H:=xGridXmm(253,1,2);
-let I:=xGridXmm(111,5,1);
+let H:=xGridXmm(253,1,2);let I:=xGridXmm(111,5,1);
   -- punpcklwd
 let d0:=xGridXmm(97,1,0);
   -- punpckhwd
-let J:=xGridXmm(105,5,0);
-let K:=xGridXmm(254,1,5);
-let L:=xbFold(1,lanes);
-let M:=xbCommit(0,lanes);
-let N:=xPatch(xBranch(233),c);
-let O:=xHere(f);
-let e0:=xHere(h);
-xHere(j)
+let J:=xGridXmm(105,5,0);let K:=xGridXmm(254,1,5);let L:=xbFold(1,lanes);let M:=xbCommit(0,lanes);let N:=xPatch(xBranch(233),c);let O:=xHere(f);let e0:=xHere(h);xHere(j)

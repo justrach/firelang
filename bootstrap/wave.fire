@@ -1,50 +1,11 @@
 -- The zero row and column increase by one. Try to prove that each
 -- interior cell preserves this unit bound against BOTH adjacent cells.
 -- Only the successful induction may strengthen the optimizer's domain.
-partial def waveNear(p:u64,body:u64):bool :=
-let a:=cell(151);
-let k:=smText("(define-fun near ((a (_ BitVec 64)) (b (_ BitVec 64))) Bool (and (bvule a (bvadd b (_ bv1 64))) (bvule b (bvadd a (_ bv1 64))))) ");
-let b:=smName("(define-fun diag () (_ BitVec 64) v",p);
-let c:=smName(") (define-fun above () (_ BitVec 64) v",cell(p + 2));
-let d:=smName(") (define-fun left () (_ BitVec 64) v",cell(cell(p + 2) + 2));
-let e:=smText(") (assert (and (near diag above) (near diag left))) ");
-let f:=smStart();
-let g:=smText("(let ((out ");
-let h:=smTerm(body);
-let i:=smText(")) (and (near out above) (near out left)))");
-if smProve(f,body,0) = 1 then true else
-let j:=put(151,a);
-false
-partial def waveExplain(d:u64,near:bool):u64 :=
-if cell(4) != 5 then 0 else
-let a:=say(tokenString(cell(d + 1)));
-let b:=say(": bounded matrix; reads:");
-let c:=cell(d + 14);
-let e:=if c % 2 = 1 then say(" diagonal") else 0;
-let u:=if c / 2 % 2 = 1 then say(" above") else 0;
-let l:=if c / 4 % 2 = 1 then say(" left") else 0;
-let x:=if c / 8 % 2 = 1 then say(" column-byte") else 0;
-let y:=if c / 16 % 2 = 1 then say(" row-byte") else 0;
-let g:=explainLine(if c = 0 then " none" else "");
-let f:=explainLine("  proved: prior cells only, safe arithmetic, cell <= row + column <= 1500");
-explainLine(if near then "  proved by induction: adjacent values differ by at most one" else "  unit difference not established; no such assumption used")
-partial def matrixProof(d:u64):u64 :=
-let b:=cell(151);
-let c:=put(152,0);
-let e:=gridDomain(d);
-let f:=cell(d + 6);
-let g:=smCheck(f);
-let h:=smStart();
-let i:=smText("(bvule ");
-let j:=smTerm(f);
-let k:=smText(" k)");
-let l:=smProve(h,f,"cannot prove matrix cell <= row + column");
+partial def waveNear(p:u64,body:u64):bool:=let a:=cell(151);let k:=smText("(define-fun near ((a (_ BitVec 64)) (b (_ BitVec 64))) Bool (and (bvule a (bvadd b (_ bv1 64))) (bvule b (bvadd a (_ bv1 64))))) ");let b:=smName("(define-fun diag () (_ BitVec 64) v",p);let c:=smName(") (define-fun above () (_ BitVec 64) v",cell(p+2));let d:=smName(") (define-fun left () (_ BitVec 64) v",cell(cell(p+2)+2));let e:=smText(") (assert (and (near diag above) (near diag left))) ");let f:=smStart();let g:=smText("(let ((out ");let h:=smTerm(body);let i:=smText(")) (and (near out above) (near out left)))");if smProve(f,body,0)=1 then true else
+let j:=put(151,a);false
+partial def waveExplain(d:u64,near:bool):u64:=if cell(4)!=5 then 0 else
+let a:=say(tokenString(cell(d+1)));let b:=say(": bounded matrix; reads:");let c:=cell(d+14);let e:=if c % 2=1 then say(" diagonal")else 0;let u:=if c/2 % 2=1 then say(" above")else 0;let l:=if c/4 % 2=1 then say(" left")else 0;let x:=if c/8 % 2=1 then say(" column-byte")else 0;let y:=if c/16 % 2=1 then say(" row-byte")else 0;let g:=explainLine(if c=0 then " none" else "");let f:=explainLine("  proved: prior cells only, safe arithmetic, cell <= row + column <= 1500");explainLine(if near then "  proved by induction: adjacent values differ by at most one" else "  unit difference not established; no such assumption used")
+partial def matrixProof(d:u64):u64:=let b:=cell(151);let c:=put(152,0);let e:=gridDomain(d);let f:=cell(d+6);let g:=smCheck(f);let h:=smStart();let i:=smText("(bvule ");let j:=smTerm(f);let k:=smText(" k)");let l:=smProve(h,f,"cannot prove matrix cell <= row + column");
   -- Neither plain checking nor the reference backend consumes a rewrite.
-if cell(4) = 2 || cell(4) = 6 then put(151,b) else
-let m:=waveNear(cell(d + 2),f);
-let n:=waveExplain(d,m);
-let o:=climbSearch(f,true);
-let p:=put(d + 6,o);
-let q:=put(d + 11,if gridTerm(o,0) then 1 else 0);
-let r:=explainLine(if q = 1 then "  plan: three diagonals, 8 SIMD lanes; Metal eligible on Apple Silicon" else "  plan: two rolling rows, scalar u64 cell");
-put(151,b)
+if cell(4)=2||cell(4)=6 then put(151,b)else
+let m:=waveNear(cell(d+2),f);let n:=waveExplain(d,m);let o:=climbSearch(f,true);let p:=put(d+6,o);let q:=put(d+11,if gridTerm(o,0)then 1 else 0);let r:=explainLine(if q=1 then "  plan: three diagonals, 8 SIMD lanes; Metal eligible on Apple Silicon" else "  plan: two rolling rows, scalar u64 cell");put(151,b)

@@ -42,7 +42,7 @@ REMOVED_EMITTERS = (
 ALLOWED_NEON_BYTES_DEFS = {
     'nbCondBr', 'nbCmpLt', 'nbCmpLen', 'nbGuardStop', 'nbFindParamByTy',
     'nbFindStepReg', 'nbMatchGet', 'nbShrnFound',
-    'nbRegBit', 'nbAddReg', 'nbEmitPack64',
+    'nbRegBit', 'nbAddReg', 'nbPack64To', 'nbEmitPack64',
     'nbFindLoop64', 'nbFindLoop16', 'nbEmitByteFind', 'nbByteFind',
     'nbFind2Loop', 'nbEmitByteFind2', 'nbCmpRemDelta', 'nbFind2FindStop',
     'nbFind2HasDelta', 'nbFind2GuardOk', 'nbByteFind2',
@@ -54,6 +54,11 @@ ALLOWED_NEON_BYTES_DEFS = {
     'nbMatchBitOrGet', 'nbFind2MaskLoop64', 'nbFind2MaskLoop16', 'nbEmitByteFind2Mask', 'nbByteFind2Mask',
     'nbCollectClass', 'nbClassQuad', 'nbClassLoop64', 'nbClassLoop16', 'nbEmitByteFindClass', 'nbByteFindClass',
     'nbCollectNot4', 'nbNot4Quad', 'nbNot4Loop64', 'nbNot4Loop16', 'nbEmitByteFindNot4', 'nbByteFindNot4',
+    'nbIsBufTy', 'nbFindParamBuf', 'nbIsGeConst', 'nbIsAddRegs', 'nbIsGetBaseK', 'nbIsBitConst',
+    'nbMatchLutGet', 'nbMatchMaskAcc', 'nbMaskArgCond', 'nbMaskHead', 'nbEmitBufGuard64', 'nbFindOther1',
+    'nbByteMaskEither64', 'nbByteMaskTbl64', 'nbPrefixXor64', 'nbNibQuad', 'nbByteMaskNibble64',
+    'nbTeddyVec', 'nbTeddyLoop64', 'nbTeddyLoop16', 'nbIsTeddyGuard', 'nbMatchTeddyPair', 'nbByteFindTeddy8',
+    'nbDfaArgsOk', 'nbDfaLoad', 'nbDfaScan16',
     'neonBytesTry',
 }
 
@@ -164,6 +169,84 @@ partial def byteFindNot4(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64, b2: u6
 partial def main(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64, b2: u64, b3: u64) : u64 :=
   byteFindNot4(buf, i, stop, b0, b1, b2, b3)
 ''',
+    'mask_either64': '''
+partial def byteMaskEither64(buf: Bytes, base: u64, k: u64, b0: u64, b1: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base
+:=
+  if k >= 64 then acc else
+  let c := byteGet(buf, base + k);
+  byteMaskEither64(buf, base, k + 1, b0, b1, bitOr(acc, if c = b0 || c = b1 then bitShl(1, k) else 0))
+
+partial def main(buf: Bytes, base: u64, k: u64, b0: u64, b1: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base
+:=
+  byteMaskEither64(buf, base, k, b0, b1, acc)
+''',
+    'mask_tbl64': '''
+partial def byteMaskTbl64(buf: Bytes, base: u64, lut: Bytes, lutOff: u64, k: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base && lutOff <= byteLen(lut) && 16 <= byteLen(lut) - lutOff
+:=
+  if k >= 64 then acc else
+  let c := byteGet(buf, base + k);
+  byteMaskTbl64(buf, base, lut, lutOff, k + 1, bitOr(acc, if byteGet(lut, lutOff + bitAnd(c, 15)) = c then bitShl(1, k) else 0))
+
+partial def main(buf: Bytes, base: u64, lut: Bytes, lutOff: u64, k: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base && lutOff <= byteLen(lut) && 16 <= byteLen(lut) - lutOff
+:=
+  byteMaskTbl64(buf, base, lut, lutOff, k, acc)
+''',
+    'prefix_xor64': '''
+partial def prefixXor64(m: u64, sh: u64) : u64 :=
+  if sh >= 64 then m else
+  prefixXor64(bitXor(m, bitShl(m, sh)), bitShl(sh, 1))
+
+partial def main(m: u64, sh: u64) : u64 :=
+  prefixXor64(m, sh)
+''',
+    'mask_nibble64': '''
+partial def byteMaskNibble64(buf: Bytes, base: u64, tbl: Bytes, tOff: u64, bits: u64, k: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base && tOff <= byteLen(tbl) && 32 <= byteLen(tbl) - tOff
+:=
+  if k >= 64 then acc else
+  let c := byteGet(buf, base + k);
+  byteMaskNibble64(buf, base, tbl, tOff, bits, k + 1,
+    bitOr(acc, if bitAnd(bitAnd(byteGet(tbl, tOff + bitAnd(c, 15)), byteGet(tbl, tOff + 16 + bitShr(c, 4))), bits) != 0 then bitShl(1, k) else 0))
+
+partial def main(buf: Bytes, base: u64, tbl: Bytes, tOff: u64, bits: u64, k: u64, acc: u64) : u64
+  requires base <= byteLen(buf) && 64 <= byteLen(buf) - base && tOff <= byteLen(tbl) && 32 <= byteLen(tbl) - tOff
+:=
+  byteMaskNibble64(buf, base, tbl, tOff, bits, k, acc)
+''',
+    'find_teddy8': '''
+partial def byteFindTeddy8(buf: Bytes, i: u64, stop: u64, tbl: Bytes, tOff: u64) : u64
+  requires tOff <= byteLen(tbl) && 64 <= byteLen(tbl) - tOff
+:=
+  if i >= stop || i >= byteLen(buf) || 1 >= byteLen(buf) - i then stop else
+  let c0 := byteGet(buf, i);
+  let c1 := byteGet(buf, i + 1);
+  let m0 := bitAnd(byteGet(tbl, tOff + bitAnd(c0, 15)), byteGet(tbl, tOff + 16 + bitShr(c0, 4)));
+  let m1 := bitAnd(byteGet(tbl, tOff + 32 + bitAnd(c1, 15)), byteGet(tbl, tOff + 48 + bitShr(c1, 4)));
+  if bitAnd(m0, m1) != 0 then i else
+  byteFindTeddy8(buf, i + 1, stop, tbl, tOff)
+
+partial def main(buf: Bytes, i: u64, stop: u64, tbl: Bytes, tOff: u64) : u64
+  requires tOff <= byteLen(tbl) && 64 <= byteLen(tbl) - tOff
+:=
+  byteFindTeddy8(buf, i, stop, tbl, tOff)
+''',
+    'dfa_scan16': '''
+partial def dfaScan16(tbl: Bytes, tOff: u64, buf: Bytes, pos: u64, endPos: u64, state: u64) : u64
+  requires tOff <= byteLen(tbl) && 4096 <= byteLen(tbl) - tOff && pos <= endPos && endPos <= byteLen(buf) && state < 16
+:=
+  if pos >= endPos then state else
+  let c := byteGet(buf, pos);
+  dfaScan16(tbl, tOff, buf, pos + 1, endPos, bitAnd(byteGet(tbl, tOff + c * 16 + state), 15))
+
+partial def main(tbl: Bytes, tOff: u64, buf: Bytes, pos: u64, endPos: u64, state: u64) : u64
+  requires tOff <= byteLen(tbl) && 4096 <= byteLen(tbl) - tOff && pos <= endPos && endPos <= byteLen(buf) && state < 16
+:=
+  dfaScan16(tbl, tOff, buf, pos, endPos, state)
+''',
 }
 
 DIFF_C = r'''
@@ -199,6 +282,18 @@ extern FireResult neon_find_class(const Bytes *buf, uint64_t i, uint64_t stop, u
 extern FireResult ref_find_class(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t lo, uint64_t hi, uint64_t b0, uint64_t b1);
 extern FireResult neon_find_not4(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t b0, uint64_t b1, uint64_t b2, uint64_t b3);
 extern FireResult ref_find_not4(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t b0, uint64_t b1, uint64_t b2, uint64_t b3);
+extern FireResult neon_mask_either64(const Bytes *buf, uint64_t base, uint64_t k, uint64_t b0, uint64_t b1, uint64_t acc);
+extern FireResult ref_mask_either64(const Bytes *buf, uint64_t base, uint64_t k, uint64_t b0, uint64_t b1, uint64_t acc);
+extern FireResult neon_mask_tbl64(const Bytes *buf, uint64_t base, const Bytes *lut, uint64_t lutOff, uint64_t k, uint64_t acc);
+extern FireResult ref_mask_tbl64(const Bytes *buf, uint64_t base, const Bytes *lut, uint64_t lutOff, uint64_t k, uint64_t acc);
+extern FireResult neon_prefix_xor64(uint64_t m, uint64_t sh);
+extern FireResult ref_prefix_xor64(uint64_t m, uint64_t sh);
+extern FireResult neon_mask_nibble64(const Bytes *buf, uint64_t base, const Bytes *tbl, uint64_t tOff, uint64_t bits, uint64_t k, uint64_t acc);
+extern FireResult ref_mask_nibble64(const Bytes *buf, uint64_t base, const Bytes *tbl, uint64_t tOff, uint64_t bits, uint64_t k, uint64_t acc);
+extern FireResult neon_find_teddy8(const Bytes *buf, uint64_t i, uint64_t stop, const Bytes *tbl, uint64_t tOff);
+extern FireResult ref_find_teddy8(const Bytes *buf, uint64_t i, uint64_t stop, const Bytes *tbl, uint64_t tOff);
+extern FireResult neon_dfa_scan16(const Bytes *tbl, uint64_t tOff, const Bytes *buf, uint64_t pos, uint64_t endPos, uint64_t state);
+extern FireResult ref_dfa_scan16(const Bytes *tbl, uint64_t tOff, const Bytes *buf, uint64_t pos, uint64_t endPos, uint64_t state);
 
 static uint64_t rng = 0x9e3779b97f4a7c15ULL;
 static uint64_t next64(void) {
@@ -751,6 +846,173 @@ static void check_find_not4(void) {
     }
 }
 
+static void check_mask_and_arxiv(void) {
+    uint8_t buf[700];
+    /* 1. mask_either64 */
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = 64 + (size_t)(next64() % 128);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint64_t base = next64() % (len - 64 + 1);
+        uint64_t k0 = (trial % 13 == 0) ? (next64() % 65) : 0;
+        uint64_t a0 = (trial % 17 == 0) ? next64() : 0;
+        uint64_t b0 = (trial % 11 == 0) ? 256 : ((trial % 2 == 0) ? '\t' : (next64() & 0xff));
+        uint64_t b1 = (trial % 19 == 0) ? 256 : ((trial % 2 == 0) ? '\n' : (next64() & 0xff));
+        FireResult a = neon_mask_either64(&b, base, k0, b0, b1, a0);
+        FireResult c = ref_mask_either64(&b, base, k0, b0, b1, a0);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    /* 2. mask_tbl64 (Lemire 1-tbl whitespace LUT + random LUTs) */
+    uint8_t ws_lut[32];
+    memset(ws_lut, 0xff, sizeof(ws_lut));
+    ws_lut[0] = 32; ws_lut[9] = 9; ws_lut[10] = 10; ws_lut[13] = 13; ws_lut[15] = 0;
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = 64 + (size_t)(next64() % 128);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) {
+            uint64_t r = next64();
+            p[k] = (r & 3) == 0 ? ((r & 12) == 0 ? ' ' : (r & 12) == 4 ? '\t' : (r & 12) == 8 ? '\n' : '\r') : (uint8_t)(r >> 8);
+        }
+        Bytes b = { p, len };
+        uint8_t rl[32];
+        for (int j = 0; j < 32; j++) rl[j] = (trial & 1) ? ws_lut[j] : (uint8_t)(next64() & 0xff);
+        Bytes lut = { rl, 32 };
+        uint64_t base = next64() % (len - 64 + 1);
+        uint64_t loff = next64() % 17;
+        uint64_t k0 = (trial % 13 == 0) ? (next64() % 65) : 0;
+        uint64_t a0 = (trial % 17 == 0) ? next64() : 0;
+        FireResult a = neon_mask_tbl64(&b, base, &lut, loff, k0, a0);
+        FireResult c = ref_mask_tbl64(&b, base, &lut, loff, k0, a0);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    /* 3. prefix_xor64 (simdjson pmull) */
+    uint64_t edge_m[] = {0, 1, ~0ULL, 0x8000000000000001ULL, 0x5555555555555555ULL, 0xAAAAAAAAAAAAAAAAULL, 0x0000000100000001ULL};
+    for (size_t ei = 0; ei < sizeof(edge_m)/sizeof(edge_m[0]); ei++) {
+        FireResult a = neon_prefix_xor64(edge_m[ei], 1);
+        FireResult c = ref_prefix_xor64(edge_m[ei], 1);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+    for (int trial = 0; trial < 2000; trial++) {
+        uint64_t m = next64();
+        uint64_t sh = (trial % 11 == 0) ? (1ULL << (next64() % 7)) : 1;
+        FireResult a = neon_prefix_xor64(m, sh);
+        FireResult c = ref_prefix_xor64(m, sh);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    /* 4. mask_nibble64 (simdjson 2-table nibble classifier) */
+    uint8_t jtbl[48] = {0};
+    jtbl[10] = 4; jtbl[11] = 1; jtbl[12] = 2; jtbl[13] = 1;
+    jtbl[16 + 2] = 2; jtbl[16 + 3] = 4; jtbl[16 + 5] = 1; jtbl[16 + 7] = 1;
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = 64 + (size_t)(next64() % 128);
+        uint8_t *p = buf + (next64() % 16);
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint8_t rt[48];
+        for (int j = 0; j < 48; j++) rt[j] = (trial & 1) ? jtbl[j] : (uint8_t)(next64() & 0xff);
+        Bytes tbl = { rt, 48 };
+        uint64_t base = next64() % (len - 64 + 1);
+        uint64_t toff = next64() % 17;
+        uint64_t bits = (trial % 9 == 0) ? 256 : (trial & 1 ? 7 : (next64() & 0xff));
+        uint64_t k0 = (trial % 13 == 0) ? (next64() % 65) : 0;
+        uint64_t a0 = (trial % 17 == 0) ? next64() : 0;
+        FireResult a = neon_mask_nibble64(&b, base, &tbl, toff, bits, k0, a0);
+        FireResult c = ref_mask_nibble64(&b, base, &tbl, toff, bits, k0, a0);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    /* 5. find_teddy8 (ICPP 2021 8-pattern simultaneous filter) */
+    uint8_t ttbl[80];
+    memset(ttbl, 0, sizeof(ttbl));
+    const char *pats[8] = {"ER", "FA", "CR", "PA", "SE", "KI", "AB", "EX"};
+    for (int pi = 0; pi < 8; pi++) {
+        uint8_t c0 = (uint8_t)pats[pi][0], c1 = (uint8_t)pats[pi][1];
+        ttbl[c0 & 15] |= (uint8_t)(1u << pi);
+        ttbl[16 + (c0 >> 4)] |= (uint8_t)(1u << pi);
+        ttbl[32 + (c1 & 15)] |= (uint8_t)(1u << pi);
+        ttbl[48 + (c1 >> 4)] |= (uint8_t)(1u << pi);
+    }
+    Bytes teddy = { ttbl, 80 };
+    for (size_t hit = 0; hit <= 90; hit++) {
+        size_t len = hit + 20;
+        uint8_t *p = buf + (hit & 15);
+        memset(p, 'z', len);
+        p[hit] = 'S'; p[hit + 1] = 'E';
+        Bytes b = { p, len };
+        FireResult a = neon_find_teddy8(&b, 0, len, &teddy, 0);
+        FireResult c = ref_find_teddy8(&b, 0, len, &teddy, 0);
+        assert(a.ok == 1 && c.ok == 1 && a.value == hit && c.value == hit);
+    }
+    Bytes empty_null = { NULL, 0 };
+    assert(neon_find_teddy8(&empty_null, 0, 10, &teddy, 0).value == 10);
+    assert(ref_find_teddy8(&empty_null, 0, 10, &teddy, 0).value == 10);
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 400);
+        uint8_t *p = buf + (next64() % 16);
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint64_t i = next64() % (len + 8);
+        uint64_t stop = (trial % 7 == 0) ? UINT64_MAX : (next64() % (len + 16));
+        uint64_t toff = next64() % 17;
+        FireResult a = neon_find_teddy8(&b, i, stop, &teddy, toff);
+        FireResult c = ref_find_teddy8(&b, i, stop, &teddy, toff);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    /* 6. dfa_scan16 (Hyperflex-16 arXiv:2512.07123 associative 8B tbl DFA) */
+    uint8_t dtbl[4096 + 32];
+    for (int c = 0; c < 256; c++) {
+        for (int s = 0; s < 16; s++) {
+            int nxt = (c == 'E') ? 1 : 0;
+            if (s == 1 && c == 'R') nxt = 2;
+            else if (s == 2 && c == 'R') nxt = 3;
+            else if (s >= 3 && s <= 5 && c >= '0' && c <= '9') nxt = s + 1;
+            else if (s == 6 && c == ':') nxt = 7;
+            else if (s == 7 && c >= 'a' && c <= 'z') nxt = 15;
+            else if (s == 15) nxt = 15;
+            /* Inject garbage upper nibble (>= 16) to verify masking soundness */
+            dtbl[c * 16 + s] = (uint8_t)(nxt | ((c + s) & 0xF0));
+        }
+    }
+    Bytes dfa = { dtbl, sizeof(dtbl) };
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 300);
+        uint8_t *p = buf + (next64() % 16);
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        if (len >= 12 && (trial & 1)) memcpy(p + (next64() % (len - 8)), "ERR503:x", 8);
+        Bytes b = { p, len };
+        uint64_t pos = next64() % (len + 1);
+        uint64_t endPos = pos + (next64() % (len - pos + 1));
+        uint64_t st = next64() % 16;
+        uint64_t toff = (trial % 5 == 0) ? 0 : 0;
+        FireResult a = neon_dfa_scan16(&dfa, toff, &b, pos, endPos, st);
+        FireResult c = ref_dfa_scan16(&dfa, toff, &b, pos, endPos, st);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+    /* Poisoned-tail trials: endPos strictly < buf.len so any overshoot diverges immediately */
+    for (int trial = 0; trial < 500; trial++) {
+        size_t len = 128 + (size_t)(next64() % 172);
+        uint8_t *p = buf + (next64() % 16);
+        uint64_t pos = next64() % 33;
+        uint64_t endPos = pos + (next64() % 65);
+        for (size_t k = 0; k < len; k++) p[k] = (k < endPos) ? (uint8_t)(next64() & 0xff) : 0xEE;
+        if (endPos - pos >= 8 && (trial & 1)) memcpy(p + pos, "ERR503:x", 8);
+        /* Place matching pattern strictly past endPos as poison */
+        if (endPos + 8 <= len) memcpy(p + endPos, "ERR503:x", 8);
+        Bytes b = { p, len };
+        uint64_t st = next64() % 16;
+        FireResult a = neon_dfa_scan16(&dfa, 0, &b, pos, endPos, st);
+        FireResult c = ref_dfa_scan16(&dfa, 0, &b, pos, endPos, st);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+}
+
 int main(void) {
     check_find();
     check_find2();
@@ -760,6 +1022,7 @@ int main(void) {
     check_find2_mask();
     check_find_class();
     check_find_not4();
+    check_mask_and_arxiv();
     puts("OK");
     return 0;
 }
@@ -813,6 +1076,12 @@ def main():
         'find2_mask': 'find2_mask',
         'find_class': 'find_class',
         'find_not4': 'find_not4',
+        'mask_either64': 'mask_either64',
+        'mask_tbl64': 'mask_tbl64',
+        'prefix_xor64': 'prefix_xor64',
+        'mask_nibble64': 'mask_nibble64',
+        'find_teddy8': 'find_teddy8',
+        'dfa_scan16': 'dfa_scan16',
     }
     expected_ins = {
         'find': ('cmeq', 'umaxv', 'addp', 'shrn'),
@@ -826,6 +1095,18 @@ def main():
         'find2_mask': ('orr', 'cmeq', 'and', 'addp', 'shrn'),
         'find_class': ('cmhi', 'cmhs', 'cmeq', 'addp', 'shrn'),
         'find_not4': ('cmeq', 'orr', 'not', 'addp', 'shrn'),
+        'mask_either64': ('cmeq', 'orr', 'addp'),
+        'mask_tbl64': ('tbl', 'cmeq', 'addp'),
+        'prefix_xor64': ('pmull',),
+        'mask_nibble64': ('ushr', 'tbl', 'cmtst', 'addp'),
+        'find_teddy8': ('ldur', 'ushr', 'tbl', 'cmtst', 'addp', 'shrn'),
+        'dfa_scan16': ('dup', 'tbl', 'umov'),
+    }
+    expected_prologue_re = {
+        'mask_either64': (r'cmp\s+x2,\s*#(?:0x0|0)\b', r'cmp\s+x5,\s*#(?:0x0|0)\b'),
+        'mask_tbl64': (r'cmp\s+x4,\s*#(?:0x0|0)\b', r'cmp\s+x5,\s*#(?:0x0|0)\b'),
+        'mask_nibble64': (r'cmp\s+x5,\s*#(?:0x0|0)\b', r'cmp\s+x6,\s*#(?:0x0|0)\b'),
+        'dfa_scan16': (r'cmp\s+x5,\s*#(?:0x10|16)\b', r'subs\s+x8,\s*x4,\s*x3\b'),
     }
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-bytes-neon-') as td:
         work = Path(td)
@@ -844,6 +1125,8 @@ def main():
                 dis = subprocess.check_output(['objdump', '-d', str(obj)], text=True)
                 for ins in expected_ins[key]:
                     assert ins in dis, f'{tag} {key} missing {ins} vector instruction!'
+                for pat in expected_prologue_re.get(key, ()):
+                    assert re.search(pat, dis), f'{tag} {key} missing prologue check /{pat}/:\n{dis}'
                 assert not re.search(r'\bv(?:[89]|1[0-5])\b', dis), f'{tag} {key} touches callee-saved v8..v15:\n{dis}'
                 if key in ('find_either', 'find_either4'):
                     assert re.search(r'\bcmeq(?:\.16b\s+v\d+|\s+v\d+\.16b)\b', dis), f'{tag} {key} missing cmeq.16b:\n{dis}'
@@ -870,7 +1153,7 @@ def main():
             assert lin_out == 'OK', lin_out
             docker_ran = True
 
-    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (9 generic kernels, macos-arm64'
+    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (15 generic kernels, macos-arm64'
           + (', linux-arm64 Docker' if docker_ran else '') + ')')
 
 

@@ -1,242 +1,71 @@
 -- x86-64 expression lowering. Reuse the checked tree and frame planner,
 -- but emit variable-length instructions and native C calling conventions.
-partial def xCall(d:u64):u64:=
-let c:=alloc(3);
-let at:=put(c,xBranch(232));
-let a:=put(c+1,d);
-let b:=put(c+2,cell(204));
-put(204,c)
-partial def xFix(link:u64):u64:=
-if link=0 then 0 else
-let a:=xPatch(cell(link),cell(cell(link+1)+10));
-xFix(cell(link+2))
-partial def xArgs(e:u64):u64:=
-if e=0 then 0 else
-let a:=xExpr(e,false);
-xArgs(cell(e+5))
-partial def xPassArgs(e:u64,i:u64):u64:=
-if e=0 then 0 else
-let a:=xPass(i,cgSlotOf(e));
-xPassArgs(cell(e+5),i+1)
-partial def xMove(dst:u64,srcSlot:u64):u64:=
-if dst=srcSlot then 0 else if dst>=4096&&dst<16384 then (
-let b:=xPass(0,dst);
-let a:=xPass(1,srcSlot);
-xExternal("__gmpz_set")) else
-let a:=xLoad(0,srcSlot);
-xStore(0,dst)
+partial def xCall(d:u64):u64:=let c:=alloc(3);let at:=put(c,xBranch(232));let a:=put(c+1,d);let b:=put(c+2,cell(204));put(204,c)
+partial def xFix(link:u64):u64:=if link=0 then 0 else
+let a:=xPatch(cell(link),cell(cell(link+1)+10));xFix(cell(link+2))
+partial def xArgs(e:u64):u64:=if e=0 then 0 else
+let a:=xExpr(e,false);xArgs(cell(e+5))
+partial def xPassArgs(e:u64,i:u64):u64:=if e=0 then 0 else
+let a:=xPass(i,cgSlotOf(e));xPassArgs(cell(e+5),i+1)
+partial def xMove(dst:u64,srcSlot:u64):u64:=if dst=srcSlot then 0 else if dst>=4096&&dst<16384 then(let b:=xPass(0,dst);let a:=xPass(1,srcSlot);xExternal("__gmpz_set"))else
+let a:=xLoad(0,srcSlot);xStore(0,dst)
 -- All self-tail arguments, including stack arguments, are simultaneous.
 -- A forwarded parameter keeps its slot and is not copied through a temp.
-partial def xSwap(p:u64,e:u64,commit:bool):u64:=
-if p=0 then 0 else
-if cell(e)=5&&cell(e+7)=p then xSwap(cell(p+2),cell(e+5),commit) else
-let a:=if commit then xMove(cell(p+3),cell(p+4)) else xMove(cell(p+4),cgSlotOf(e));
-xSwap(cell(p+2),cell(e+5),commit)
-partial def xPrintf(fmt:u64,isNat:bool):u64:=
-let a:=xString(xArgReg(0),fmt);
+partial def xSwap(p:u64,e:u64,commit:bool):u64:=if p=0 then 0 else
+if cell(e)=5&&cell(e+7)=p then xSwap(cell(p+2),cell(e+5),commit)else
+let a:=if commit then xMove(cell(p+3),cell(p+4))else xMove(cell(p+4),cgSlotOf(e));xSwap(cell(p+2),cell(e+5),commit)
+partial def xPrintf(fmt:u64,isNat:bool):u64:=let a:=xString(xArgReg(0),fmt);
   -- SysV variadic call uses no vector registers
-let b:=xTwo(49,192);
-let c:=xExternal(if isNat then "__gmp_printf" else "printf");
-let d:=xByte(184+xArgReg(0));
-let e:=xDword(10);
-xExternal("putchar")
-partial def xInvoke(e:u64,tail:bool,dst:u64):u64:=
-let a:=cell(e+2);
-let b:=cell(e+7);
-let c:=xArgs(a);
-if tail&&b=cell(202) then (
-let d:=cell(b+2);
-let f:=cgHeapDropParams(d);
-let g:=xSwap(d,a,false);
-let h:=xSwap(d,a,true);
-xPatch(xBranch(233),cell(203))) else
-if b=0&&!systemMode()&&serviceCall(e)!=0 then (
-let i:=xPassArgs(a,0);
-let j:=xServiceExtra(serviceCall(e));
-let op:=xExternal(serviceSymbol(serviceCall(e)));
-xStore(0,dst)) else
-if b=0&&!systemMode() then (
-let k:=xMove(dst,cgSlotOf(a));
-let i:=xPass(1,dst);
-xPrintf("%llu",false)) else
-let n:=dst>=4096&&dst<16384;
-let l:=if b=0 then xIntrinsic(cell(e+1),a) else (
-let m:=if n then xPass(0,dst) else 0;
-let i:=xPassArgs(a,if n then 1 else 0);
-xCall(b));
-if n then 0 else xStore(0,dst)
+let b:=xTwo(49,192);let c:=xExternal(if isNat then "__gmp_printf" else "printf");let d:=xByte(184+xArgReg(0));let e:=xDword(10);xExternal("putchar")
+partial def xInvoke(e:u64,tail:bool,dst:u64):u64:=let a:=cell(e+2);let b:=cell(e+7);let c:=xArgs(a);if tail&&b=cell(202)then(let d:=cell(b+2);let f:=cgHeapDropParams(d);let g:=xSwap(d,a,false);let h:=xSwap(d,a,true);xPatch(xBranch(233),cell(203)))else
+if b=0&&!systemMode()&&serviceCall(e)!=0 then(let i:=xPassArgs(a,0);let j:=xServiceExtra(serviceCall(e));let op:=xExternal(serviceSymbol(serviceCall(e)));xStore(0,dst))else
+if b=0&&!systemMode()then(let k:=xMove(dst,cgSlotOf(a));let i:=xPass(1,dst);xPrintf("%llu",false))else
+let n:=dst>=4096&&dst<16384;let l:=if b=0 then xIntrinsic(cell(e+1),a)else(let m:=if n then xPass(0,dst)else 0;let i:=xPassArgs(a,if n then 1 else 0);xCall(b));if n then 0 else xStore(0,dst)
 -- Always use decimal strings for nat literals: Windows unsigned long is
 -- only 32 bits. mpz_t arguments are addresses, never copied by value.
-partial def xNatLiteral(t:u64,dst:u64):u64:=
-let a:=newBytes(cell(t+1)+21);
-let n:=cgNatText(a,t);
-let c:=xPass(0,dst);
-let d:=xLiteral(xArgReg(1),a,n);
-let b:=xImm(10);
-let e:=xThree(if xWindows() then 73 else 72,137,192+xArgReg(2)%8);
-xExternal("__gmpz_set_str")
-partial def xNatOp(op:u64,a:u64,b:u64,dst:u64):u64:=
-if op>=15 then (
-let c:=xPass(0,a);
-let d:=xPass(1,b);
-let p:=xExternal("__gmpz_cmp");
-let e:=xTwo(133,192);
-let f:=xSet(op,true);
-xStore(0,dst)) else
-let p:=xPass(0,dst);
-let c:=xPass(1,a);
-let d:=xPass(2,b);
-let g:=xExternal(if op=10 then "__gmpz_add" else if op=11 then "__gmpz_sub" else
-if op=12 then "__gmpz_mul" else if op=13 then "__gmpz_fdiv_q" else "__gmpz_mod");
-if op!=11 then 0 else
-let h:=xPass(0,dst);
-let i:=xTwo(49,if xWindows() then 210 else 246);
-let j:=xExternal("__gmpz_cmp_ui");
-let k:=xTwo(133,192);
+partial def xNatLiteral(t:u64,dst:u64):u64:=let a:=newBytes(cell(t+1)+21);let n:=cgNatText(a,t);let c:=xPass(0,dst);let d:=xLiteral(xArgReg(1),a,n);let b:=xImm(10);let e:=xThree(if xWindows()then 73 else 72,137,192+xArgReg(2)%8);xExternal("__gmpz_set_str")
+partial def xNatOp(op:u64,a:u64,b:u64,dst:u64):u64:=if op>=15 then(let c:=xPass(0,a);let d:=xPass(1,b);let p:=xExternal("__gmpz_cmp");let e:=xTwo(133,192);let f:=xSet(op,true);xStore(0,dst))else
+let p:=xPass(0,dst);let c:=xPass(1,a);let d:=xPass(2,b);let g:=xExternal(if op=10 then "__gmpz_add" else if op=11 then "__gmpz_sub" else
+if op=12 then "__gmpz_mul" else if op=13 then "__gmpz_fdiv_q" else "__gmpz_mod");if op!=11 then 0 else
+let h:=xPass(0,dst);let i:=xTwo(49,if xWindows()then 210 else 246);let j:=xExternal("__gmpz_cmp_ui");let k:=xTwo(133,192);
   -- jns
-let l:=xBranch(137);
-let m:=xPass(0,dst);
-let n:=xTwo(49,if xWindows() then 210 else 246);
-let o:=xExternal("__gmpz_set_ui");
-xHere(l)
+let l:=xBranch(137);let m:=xPass(0,dst);let n:=xTwo(49,if xWindows()then 210 else 246);let o:=xExternal("__gmpz_set_ui");xHere(l)
 -- Word compares keep flags; Jcc the else arm instead of SETcc + test.
-partial def xIf(e:u64,tail:bool,dst:u64):u64:=
-let f:=cell(e+2);
-let op:=cell(f);
-let no:=if op>=15&&op<=20 then (
-let la:=xExpr(cell(f+2),false);
-let g:=cell(f+3);
-let h:=if cell(g)=1&&loopSmall(g)<2147483648 then (
-let lb:=xLoad(0,la);
-let v:=loopSmall(g);
-if v<128 then (let i8:=xThree(72,131,248); xByte(v)) else
-(let i:=xTwo(72,61); xDword(v))) else (
-let ra:=xExpr(g,false);
-let lb:=xLoad(0,la);
-let rb:=xLoad(1,ra);
-xThree(72,59,193));
-let cc:=xCondition(op,false);
-xBranch(128+(if cc%2=0 then cc+1 else cc-1))) else (
-let a:=xExpr(f,false);
-let b:=xLoad(0,a);
-let c:=xThree(72,133,192);
-xBranch(132));
-let g:=xMove(dst,xExpr(cell(e+3),tail));
-let h:=xBranch(233);
-let d:=xHere(no);
-let i:=xMove(dst,xExpr(cell(e+4),tail));
-xHere(h)
-partial def xLogic(e:u64,dst:u64):u64:=
-let a:=xExpr(cell(e+2),false);
-let b:=xImm(if cell(e)=21 then 0 else 1);
-let c:=xStore(0,dst);
-let d:=xLoad(0,a);
-let f:=xThree(72,133,192);
-let g:=xBranch(if cell(e)=22 then 133 else 132);
-let h:=xMove(dst,xExpr(cell(e+3),false));
-xHere(g)
-partial def xBitEmit(e:u64,dst:u64):u64:=
-let op:=cell(e);
-let a:=cell(e+2);
-let ar:=xExpr(a,false);
-let b:=if op=141 then (
-let la:=xLoad(0,ar);
-let g:=xByte(185);
-let h:=xDword(64);
-let c:=xByte(72);
-let d:=xThree(15,188,192);
-let f:=xByte(72);
-xThree(15,68,193)
-) else (
-let br:=xExpr(cell(a+5),false);
-let la:=xLoad(0,ar);
-let lb:=xLoad(1,br);
-if op=136 then xThree(72,33,200) else
-if op=137 then xThree(72,9,200) else
-if op=138 then xThree(72,49,200) else
-if op=142 then xThree(72,1,200) else
-if op=143 then xThree(72,41,200) else
-if op=144 then (let m:=xThree(72,15,175); xByte(193)) else
-if op=139 then xThree(72,211,224) else
-xThree(72,211,232)
-);
-xStore(0,dst)
-partial def xExpr(e:u64,tail:bool):u64:=
-let op:=cell(e);
-let p:=cgSlotOf(e);
-let t:=cell(e+1);
-let c:=if op=1&&p>=4096&&p<16384 then xNatLiteral(t,p) else
-if op<=4 then (
-let d:=if op=4 then xLiteral(0,source()+pos(t)+1,cell(t+1)-2) else
-xImm(if op=1 then wordValue(t) else if op=2 then 1 else 0);
-xStore(0,p)) else
+partial def xIf(e:u64,tail:bool,dst:u64):u64:=let f:=cell(e+2);let op:=cell(f);let no:=if op>=15&&op<=20 then(let la:=xExpr(cell(f+2),false);let g:=cell(f+3);let h:=if cell(g)=1&&loopSmall(g)<2147483648 then(let lb:=xLoad(0,la);let v:=loopSmall(g);if v<128 then(let i8:=xThree(72,131,248);xByte(v))else
+(let i:=xTwo(72,61);xDword(v)))else(let ra:=xExpr(g,false);let lb:=xLoad(0,la);let rb:=xLoad(1,ra);xThree(72,59,193));let cc:=xCondition(op,false);xBranch(128+(if cc%2=0 then cc+1 else cc-1)))else(let a:=xExpr(f,false);let b:=xLoad(0,a);let c:=xThree(72,133,192);xBranch(132));let g:=xMove(dst,xExpr(cell(e+3),tail));let h:=xBranch(233);let d:=xHere(no);let i:=xMove(dst,xExpr(cell(e+4),tail));xHere(h)
+partial def xLogic(e:u64,dst:u64):u64:=let a:=xExpr(cell(e+2),false);let b:=xImm(if cell(e)=21 then 0 else 1);let c:=xStore(0,dst);let d:=xLoad(0,a);let f:=xThree(72,133,192);let g:=xBranch(if cell(e)=22 then 133 else 132);let h:=xMove(dst,xExpr(cell(e+3),false));xHere(g)
+partial def xBitEmit(e:u64,dst:u64):u64:=let op:=cell(e);let a:=cell(e+2);let ar:=xExpr(a,false);let b:=if op=141 then(let la:=xLoad(0,ar);let g:=xByte(185);let h:=xDword(64);let c:=xByte(72);let d:=xThree(15,188,192);let f:=xByte(72);xThree(15,68,193))else(let br:=xExpr(cell(a+5),false);let la:=xLoad(0,ar);let lb:=xLoad(1,br);if op=136 then xThree(72,33,200)else
+if op=137 then xThree(72,9,200)else
+if op=138 then xThree(72,49,200)else
+if op=142 then xThree(72,1,200)else
+if op=143 then xThree(72,41,200)else
+if op=144 then(let m:=xThree(72,15,175);xByte(193))else
+if op=139 then xThree(72,211,224)else
+xThree(72,211,232));xStore(0,dst)
+partial def xExpr(e:u64,tail:bool):u64:=let op:=cell(e);let p:=cgSlotOf(e);let t:=cell(e+1);let c:=if op=1&&p>=4096&&p<16384 then xNatLiteral(t,p)else
+if op<=4 then(let d:=if op=4 then xLiteral(0,source()+pos(t)+1,cell(t+1)-2)else
+xImm(if op=1 then wordValue(t)else if op=2 then 1 else 0);xStore(0,p))else
 if op=5 then 0 else
-if op=6 then xInvoke(e,tail,p) else
-if op=7 then (
-let f:=cell(cell(e+2)+6);
-let g:=cell(e+10)=1&&(f=4||f=12);
-let h:=xExpr(cell(e+2),false);
-let i:=xExpr(cell(e+3),tail&&!g);
-if g then cgHeapDrop(h,f) else 0) else
-if op=8 then xIf(e,tail,p) else
-if op>=30&&op<=33 then arrEmit(e,p) else
-if (op>=34&&op<=41)||op=63 then cgHeapEmit(e,p) else
-if bbIsOp(op) then bbEmit(e,p) else
-if bitIsOp(op) then xBitEmit(e,p) else
-if atomIsOp(op) then xAtomEmit(e,p) else
-if op=43||op=81||op=84 then (
-let s:=xExpr(cell(e+2),false);
-let ls:=xLoad(0,s);
-let ld:=xThree(72,139,64);
-let q:=xByte(8);
-xStore(0,p)
-) else if op=44||op=82||op=132||op=134 then (
-let a:=cell(e+2);
-let q:=cell(a+5);
-let sc:=if op=132 then xlTimes8(q) else 0;
-let s:=xExpr(a,false);
-let iv:=xExpr(if sc!=0 then sc else q,false);
-let ls:=xLoad(0,s);
-let li:=xLoad(1,iv);
-let r:=xThree(72,139,0);
-let ld:=if op=44 then xThree(139,4,136)
-else if op=132 then (let u:=xThree(72,139,4); xByte(if sc!=0 then 200 else 8))
+if op=6 then xInvoke(e,tail,p)else
+if op=7 then(let f:=cell(cell(e+2)+6);let g:=cell(e+10)=1&&(f=4||f=12);let h:=xExpr(cell(e+2),false);let i:=xExpr(cell(e+3),tail&&!g);if g then cgHeapDrop(h,f)else 0)else
+if op=8 then xIf(e,tail,p)else
+if op>=30&&op<=33 then arrEmit(e,p)else
+if(op>=34&&op<=41)||op=63 then cgHeapEmit(e,p)else
+if bbIsOp(op)then bbEmit(e,p)else
+if bitIsOp(op)then xBitEmit(e,p)else
+if atomIsOp(op)then xAtomEmit(e,p)else
+if op=43||op=81||op=84 then(let s:=xExpr(cell(e+2),false);let ls:=xLoad(0,s);let ld:=xThree(72,139,64);let q:=xByte(8);xStore(0,p))else if op=44||op=82||op=132||op=134 then(let a:=cell(e+2);let q:=cell(a+5);let sc:=if op=132 then xlTimes8(q)else 0;let s:=xExpr(a,false);let iv:=xExpr(if sc!=0 then sc else q,false);let ls:=xLoad(0,s);let li:=xLoad(1,iv);let r:=xThree(72,139,0);let ld:=if op=44 then xThree(139,4,136)
+else if op=132 then(let u:=xThree(72,139,4);xByte(if sc!=0 then 200 else 8))
 else if op=134 then xThree(139,4,8)
-else (let u:=xTwo(15,182); xTwo(4,8));
-xStore(0,p)
-) else if op=45||op=83||op=133||op=135 then (
-let a:=cell(e+2);
-let q:=cell(a+5);
-let sc:=if op=133 then xlTimes8(q) else 0;
-let s:=xExpr(a,false);
-let iv:=xExpr(if sc!=0 then sc else q,false);
-let vv:=xExpr(cell(q+5),false);
-let ls:=xLoad(0,s);
-let li:=xLoad(1,iv);
-let lv:=xLoad(2,vv);
-let r:=xThree(72,139,0);
-let st:=if op=45 then xThree(137,20,136)
-else if op=133 then (let u:=xThree(72,137,20); xByte(if sc!=0 then 200 else 8))
+else(let u:=xTwo(15,182);xTwo(4,8));xStore(0,p))else if op=45||op=83||op=133||op=135 then(let a:=cell(e+2);let q:=cell(a+5);let sc:=if op=133 then xlTimes8(q)else 0;let s:=xExpr(a,false);let iv:=xExpr(if sc!=0 then sc else q,false);let vv:=xExpr(cell(q+5),false);let ls:=xLoad(0,s);let li:=xLoad(1,iv);let lv:=xLoad(2,vv);let r:=xThree(72,139,0);let st:=if op=45 then xThree(137,20,136)
+else if op=133 then(let u:=xThree(72,137,20);xByte(if sc!=0 then 200 else 8))
 else if op=135 then xThree(137,20,8)
-else xThree(136,20,8);
-let mv:=if op=45||op=135 then xTwo(137,208)
-else if op=133 then xThree(72,137,208) else xThree(15,182,194);
-xStore(0,p)
-) else
-if op>=21 then xLogic(e,p) else
+else xThree(136,20,8);let mv:=if op=45||op=135 then xTwo(137,208)
+else if op=133 then xThree(72,137,208)else xThree(15,182,194);xStore(0,p))else
+if op>=21 then xLogic(e,p)else
     -- Arguments already live in slots. Use their volatile registers until
     -- the next call, but only inside a pure, straight-line word subtree.
-if xScalarFits(e,8,false) then (let j:=xScalar(e,8,false); xStore(0,p)) else
-let a:=xExpr(cell(e+2),false);
-if op=9 then (
-let k:=xLoad(0,a);
-let l:=xThree(72,131,240);
-let q:=xByte(1);
-xStore(0,p)) else
-let b:=xExpr(cell(e+3),false);
-if a>=4096&&a<16384 then xNatOp(op,a,b,p) else
-let m:=xLoad(0,a);
-let n:=xLoad(1,b);
-let o:=xWordOp(op,cell(e+8));
-xStore(0,p);
-p
+if xScalarFits(e,8,false)then(let j:=xScalar(e,8,false);xStore(0,p))else
+let a:=xExpr(cell(e+2),false);if op=9 then(let k:=xLoad(0,a);let l:=xThree(72,131,240);let q:=xByte(1);xStore(0,p))else
+let b:=xExpr(cell(e+3),false);if a>=4096&&a<16384 then xNatOp(op,a,b,p)else
+let m:=xLoad(0,a);let n:=xLoad(1,b);let o:=xWordOp(op,cell(e+8));xStore(0,p);p

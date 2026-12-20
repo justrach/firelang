@@ -170,6 +170,18 @@ def run_suite(candidate):
 
             # Multiple -e and --
             ('-e multiple patterns', ['-F', '-e', 'bar 2', '-e', 'baz 4', 'multi_a.txt', 'multi_b.txt'], None, False, False),
+            ('-e 4 fixed normal', ['-F', '-e', 'foo', '-e', 'bar', '-e', 'baz', '-e', 'qux', 'multi_a.txt'], None, False, False),
+            ('-e 4 fixed -c', ['-c', '-F', '-e', 'foo', '-e', 'bar', '-e', 'baz', '-e', 'qux', 'multi_a.txt'], None, False, False),
+            ('-e 4 fixed -n', ['-n', '-F', '-e', 'foo', '-e', 'bar', '-e', 'baz', '-e', 'qux', 'multi_a.txt'], None, False, False),
+            ('-e 4 fixed -l', ['-l', '-F', '-e', 'foo', '-e', 'bar', '-e', 'baz', '-e', 'qux', 'multi_a.txt', 'empty.txt'], None, False, False),
+            ('-e 4 fixed -m 2', ['-m', '2', '-F', '-e', 'foo', '-e', 'bar', '-e', 'baz', '-e', 'qux', 'multi_a.txt'], None, False, False),
+            ('-i -F multiple -e', ['-i', '-F', '-e', 'ERROR', '-e', 'WARN', '-e', 'FATAL'], b'ok\nerror 1\nWarn 2\nfatal 3\nmiss\n', False, False),
+            ('-F empty + non-empty fallback', ['-F', '-e', '', '-e', 'foo'], b'foo\nbar\n', False, False),
+            ('-E alternation 4 branches', ['-E', 'ERROR|WARN|FATAL|PANIC'], b'ok\nERROR a\nWARN b\nFATAL c\nPANIC d\nmiss\n', False, True),
+            ('-E alternation alpha|beta|gamma|delta', ['-E', '-c', 'alpha|beta|gamma|delta'], b'alpha\nnope\nbeta\ngamma\ndelta\n', False, True),
+            ('-E alternation short branch fallback', ['-E', 'a|bc'], b'x\na\nbc\nd\n', False, True),
+            ('-E no-reqLit Hyperflex-16', ['-E', '[0-9]{3}:[a-z]+'], b'abc\n123:hello world\n99:no\n456:ok\n', False, True),
+            ('-E anchored Hyperflex-16', ['-E', '^[0-9]{3}:[a-z]+$'], b'123:hello\n123:hello!\n456:ok\n', False, True),
             ('-- pattern starting with dash', ['-F', '--', '-leading_dash_option', 'sample.txt'], None, False, False),
             ('-e pattern starting with dash', ['-F', '-e', '-leading_dash_option', 'sample.txt'], None, False, False),
 

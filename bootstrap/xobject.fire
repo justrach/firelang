@@ -1,140 +1,49 @@
 -- ELF64 and COFF. Text and all stored offsets are bytes. Share the
 -- sorted imports (253..255) and pending call list (256..257) with object.fire.
-partial def xObjExport():u64:=
-let a:=cell(258);
-if a=0 then "main" else
-if byte(a,0)!=95||byte(a,1)=0 then fail(0,"invalid export name") else
+partial def xObjExport():u64:=let a:=cell(258);if a=0 then "main" else
+if byte(a,0)!=95||byte(a,1)=0 then fail(0,"invalid export name")else
 a+1
 -- Record the displacement field, not the call opcode. A zero target refers
 -- to the defined symbol; other targets get indices when we write the table.
-partial def xReloc(at:u64,name:u64):u64:=
-if byte(name,0)=0 then fail(0,"empty external symbol") else
-let a:=if objCompare(name,xObjExport())=0 then 0 else objIntern(253,name);
-let b:=alloc(3);
-let c:=put(b,cell(256));
-let d:=put(b+1,at);
-let e:=put(b+2,a);
-let f:=put(256,b);
-let g:=put(257,cell(257)+1);
-at
+partial def xReloc(at:u64,name:u64):u64:=if byte(name,0)=0 then fail(0,"empty external symbol")else
+let a:=if objCompare(name,xObjExport())=0 then 0 else objIntern(253,name);let b:=alloc(3);let c:=put(b,cell(256));let d:=put(b+1,at);let e:=put(b+2,a);let f:=put(256,b);let g:=put(257,cell(257)+1);at
 -- All buffers are zeroed. File offsets and sizes fit in the low word of
 -- ELF64 fields. Only .rela.text and .symtab need sh_link and sh_info.
-partial def xObjElfSection(p:u64,name:u64,kind:u64,flags:u64,off:u64,bytes:u64,alignment:u64,stride:u64):u64:=
-let a:=obj32(p,name);
-let ty:=obj32(p+4,kind);
-let b:=obj32(p+8,flags);
-let c:=obj32(p+24,off);
-let d:=obj32(p+32,bytes);
-let e:=obj32(p+48,alignment);
-obj32(p+56,stride)
+partial def xObjElfSection(p:u64,name:u64,kind:u64,flags:u64,off:u64,bytes:u64,alignment:u64,stride:u64):u64:=let a:=obj32(p,name);let ty:=obj32(p+4,kind);let b:=obj32(p+8,flags);let c:=obj32(p+24,off);let d:=obj32(p+32,bytes);let e:=obj32(p+48,alignment);obj32(p+56,stride)
 -- ELF header, seven section headers (including null), 64 bytes for names.
-partial def xObjElfHeader(h:u64,text:u64,rel:u64,sym:u64,str:u64,bytes:u64):u64:=
-let a:=obj32(h,1179403647);
+partial def xObjElfHeader(h:u64,text:u64,rel:u64,sym:u64,str:u64,bytes:u64):u64:=let a:=obj32(h,1179403647);
   -- ELFCLASS64, little endian, d 1
-let b:=obj32(h+4,65794);
-let c:=obj32(h+16,1+(if targetX64() then 62 else 183)*65536);
-let d:=obj32(h+20,1);
-let e:=obj32(h+40,64);
-let f:=obj32(h+52,64);
-let g:=setByte(h,58,64);
-let i:=setByte(h,60,7);
-let j:=setByte(h,62,5);
-let k:=h+512;
-let l:=objCopy(k+1,".text")-k;
-let m:=objCopy(k+l,".rela.text")-k;
-let n:=objCopy(k+m,".symtab")-k;
-let o:=objCopy(k+n,".strtab")-k;
-let p:=objCopy(k+o,".shstrtab")-k;
-let q:=objCopy(k+p,".note.GNU-stack")-k;
-let r:=xObjElfSection(h+128,1,1,6,576,text,16,0);
-let s:=xObjElfSection(h+192,l,4,64,rel,sym-rel,8,24);
-let t:=obj32(h+192+40,3);
-let u:=obj32(h+192+44,1);
-let v:=xObjElfSection(h+256,m,2,0,sym,str-sym,8,24);
-let w:=obj32(h+256+40,4);
-let x:=obj32(h+256+44,1);
-let y:=xObjElfSection(h+320,n,3,0,str,bytes,1,0);
-let z:=xObjElfSection(h+384,o,3,0,512,q,1,0);
-xObjElfSection(h+448,p,1,0,rel,0,1,0)
+let b:=obj32(h+4,65794);let c:=obj32(h+16,1+(if targetX64()then 62 else 183)*65536);let d:=obj32(h+20,1);let e:=obj32(h+40,64);let f:=obj32(h+52,64);let g:=setByte(h,58,64);let i:=setByte(h,60,7);let j:=setByte(h,62,5);let k:=h+512;let l:=objCopy(k+1,".text")-k;let m:=objCopy(k+l,".rela.text")-k;let n:=objCopy(k+m,".symtab")-k;let o:=objCopy(k+n,".strtab")-k;let p:=objCopy(k+o,".shstrtab")-k;let q:=objCopy(k+p,".note.GNU-stack")-k;let r:=xObjElfSection(h+128,1,1,6,576,text,16,0);let s:=xObjElfSection(h+192,l,4,64,rel,sym-rel,8,24);let t:=obj32(h+192+40,3);let u:=obj32(h+192+44,1);let v:=xObjElfSection(h+256,m,2,0,sym,str-sym,8,24);let w:=obj32(h+256+40,4);let x:=obj32(h+256+44,1);let y:=xObjElfSection(h+320,n,3,0,str,bytes,1,0);let z:=xObjElfSection(h+384,o,3,0,512,q,1,0);xObjElfSection(h+448,p,1,0,rel,0,1,0)
 -- 20-byte COFF header and one 40-byte section header, padded to 64.
 -- Extended counts include the extra leading relocation holding the count.
-partial def xObjCoffHeader(h:u64,text:u64,rel:u64,sym:u64,overflow:bool):u64:=
-let b:=obj32(h,(if targetX64() then 34404 else 43620)+65536);
-let c:=obj32(h+8,sym);
-let d:=obj32(h+12,1+cell(254));
-let e:=objCopy(h+20,".text");
-let a:=obj32(h+36,text);
-let f:=obj32(h+40,64);
-let g:=obj32(h+44,if cell(257)=0 then 0 else rel);
-let i:=obj32(h+52,if overflow then 65535 else cell(257));
-let j:=if overflow then obj32(h+rel,cell(257)+1) else 0;
+partial def xObjCoffHeader(h:u64,text:u64,rel:u64,sym:u64,overflow:bool):u64:=let b:=obj32(h,(if targetX64()then 34404 else 43620)+65536);let c:=obj32(h+8,sym);let d:=obj32(h+12,1+cell(254));let e:=objCopy(h+20,".text");let a:=obj32(h+36,text);let f:=obj32(h+40,64);let g:=obj32(h+44,if cell(257)=0 then 0 else rel);let i:=obj32(h+52,if overflow then 65535 else cell(257));let j:=if overflow then obj32(h+rel,cell(257)+1)else 0;
   -- Code, 16-byte alignment, executable, readable; optionally NRELOC_OVFL.
 obj32(h+56,1615855648+(if overflow then 16777216 else 0))
 -- Both formats store the value at +8. COFF inlines names of up to eight
 -- bytes; longer names use a zero word followed by the string table offset.
-partial def xObjSymbol(p:u64,names:u64,off:u64,name:u64,defined:bool):u64:=
-let a:=obj32(p+8,if defined then objOffset(cell(252)-1) else 0);
-if !targetWindows() then (
-let b:=obj32(p,off);
+partial def xObjSymbol(p:u64,names:u64,off:u64,name:u64,defined:bool):u64:=let a:=obj32(p+8,if defined then objOffset(cell(252)-1)else 0);if!targetWindows()then(let b:=obj32(p,off);
     -- GLOBAL, FUNC in d 1 or UND
-let c:=obj32(p+4,if defined then 65536+18 else 16);
-objCopy(names+off,name)-names) else
+let c:=obj32(p+4,if defined then 65536+18 else 16);objCopy(names+off,name)-names)else
   -- function
 let d:=obj32(p+12,32*65536+(if defined then 1 else 0));
   -- EXTERNAL
-let e:=setByte(p,16,2);
-if length(name)<=8 then (let f:=objCopy(p,name); off) else
-let g:=obj32(p+4,off);
-objCopy(names+off,name)-names
-partial def xObjImports(node:u64,sym:u64,names:u64,index:u64,off:u64):u64:=
-if node=0 then off else
-let a:=put(node+2,index);
-let b:=if targetWindows() then 18 else 24;
-let c:=xObjSymbol(sym+b*index,names,off,cell(node+1),false);
-xObjImports(cell(node),sym,names,index+1,c)
+let e:=setByte(p,16,2);if length(name)<=8 then(let f:=objCopy(p,name);off)else
+let g:=obj32(p+4,off);objCopy(names+off,name)-names
+partial def xObjImports(node:u64,sym:u64,names:u64,index:u64,off:u64):u64:=if node=0 then off else
+let a:=put(node+2,index);let b:=if targetWindows()then 18 else 24;let c:=xObjSymbol(sym+b*index,names,off,cell(node+1),false);xObjImports(cell(node),sym,names,index+1,c)
 -- Fill backwards to restore emission order. x64 REL32/PLT32 use type 4;
 -- only PLT32 needs A = -4. ARM64 BRANCH26/CALL26 use the BL address.
-partial def xObjRelocs(node:u64,end:u64,entryIndex:u64):u64:=
-if node=0 then 0 else
-let at:=cell(node+1);
-if at+4>objOffset(pc()) then fail(0,"invalid call relocation") else
-let a:=cell(node+2);
-let b:=if a=0 then entryIndex else cell(a+2);
-let p:=end-(if targetWindows() then 10 else 24);
-let c:=obj32(p,at);
-let d:=if targetWindows() then setByte(p,8,if targetX64() then 4 else 3)
-else obj32(p+8,if targetX64() then 4 else 283);
-let e:=if targetWindows() then obj32(p+4,b) else (
-let f:=obj32(p+12,b);
-if !targetX64() then 0 else
-let g:=obj32(p+16,4294967292);
-obj32(p+20,4294967295));
-xObjRelocs(cell(node),p,entryIndex)
-partial def xWriteObject():u64:=
-let a:=objOffset(pc());
-if cell(252)=0||cell(252)>pc() then fail(0,"invalid main entry") else
-if a>4294967295 then fail(0,"object text too large") else
-let o:=targetWindows();
-let b:=if o then 64 else 576;
-let p:=b+objAlign(a);
-let c:=o&&cell(257)>=65535;
-let q:=p+(if c then 10 else 0)+cell(257)*(if o then 10 else 24);
+partial def xObjRelocs(node:u64,end:u64,entryIndex:u64):u64:=if node=0 then 0 else
+let at:=cell(node+1);if at+4>objOffset(pc())then fail(0,"invalid call relocation")else
+let a:=cell(node+2);let b:=if a=0 then entryIndex else cell(a+2);let p:=end-(if targetWindows()then 10 else 24);let c:=obj32(p,at);let d:=if targetWindows()then setByte(p,8,if targetX64()then 4 else 3)
+else obj32(p+8,if targetX64()then 4 else 283);let e:=if targetWindows()then obj32(p+4,b)else(let f:=obj32(p+12,b);if!targetX64()then 0 else
+let g:=obj32(p+16,4294967292);obj32(p+20,4294967295));xObjRelocs(cell(node),p,entryIndex)
+partial def xWriteObject():u64:=let a:=objOffset(pc());if cell(252)=0||cell(252)>pc()then fail(0,"invalid main entry")else
+if a>4294967295 then fail(0,"object text too large")else
+let o:=targetWindows();let b:=if o then 64 else 576;let p:=b+objAlign(a);let c:=o&&cell(257)>=65535;let q:=p+(if c then 10 else 0)+cell(257)*(if o then 10 else 24);
   -- ELF symbol zero is reserved
-let d:=if o then 0 else 1;
-let e:=if o then 18 else 24;
-let r:=q+e*(d+1+cell(254));
-let f:=xObjExport();
-let g:=if o then 4 else 1;
+let d:=if o then 0 else 1;let e:=if o then 18 else 24;let r:=q+e*(d+1+cell(254));let f:=xObjExport();let g:=if o then 4 else 1;
   -- objIntern budgets one Darwin prefix per import. COFF may also inline names.
-let i:=g+length(f)+1+cell(255)-cell(254);
-if r+i>4294967295 then fail(0,"object file too large") else
-let h:=newBytes(r+i);
-let j:=sys_memcpy(h+b,cell(251),a);
-let k:=xObjSymbol(h+q+e*d,h+r,g,f,true);
-let l:=xObjImports(cell(253),h+q,h+r,d+1,k);
-let m:=xObjRelocs(cell(256),h+q,d);
-let n:=if o then (
-let s:=obj32(h+r,l);
-xObjCoffHeader(h,a,p,q,c)) else
-xObjElfHeader(h,a,p,q,r,l);
-objWrite(h,r+l)
+let i:=g+length(f)+1+cell(255)-cell(254);if r+i>4294967295 then fail(0,"object file too large")else
+let h:=newBytes(r+i);let j:=sys_memcpy(h+b,cell(251),a);let k:=xObjSymbol(h+q+e*d,h+r,g,f,true);let l:=xObjImports(cell(253),h+q,h+r,d+1,k);let m:=xObjRelocs(cell(256),h+q,d);let n:=if o then(let s:=obj32(h+r,l);xObjCoffHeader(h,a,p,q,c))else
+xObjElfHeader(h,a,p,q,r,l);objWrite(h,r+l)
