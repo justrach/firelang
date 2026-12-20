@@ -373,14 +373,14 @@ class CodeMode(unittest.TestCase):
             r = run("print(fgrep('mod.py', 'NO_SUCH_NEEDLE')); print('after')")
             self.assertEqual((r.returncode, r.stdout), (0, '\nafter\n'), r.stderr)
 
-            # Multi-arg print, const alias, and actionable JS/Python syntax error hint
+            # Multi-arg print, const alias, and genuine syntax error reporting
             r = run("print('a', 'b', len('xyz'))", eval_mode=True)
             self.assertEqual((r.returncode, r.stdout), (0, 'a b 3\n'), r.stderr)
             r = run("const a = peek('a.env', 0), b = peek('b.env', 0); print(lookup(a, 'K1'), lookup(b, 'K2'))")
             self.assertEqual((r.returncode, r.stdout), (0, '"aa11" \'bb22\'\n'), r.stderr)
-            r = run("around(input, 'a', 0, 1).forEach(x)", eval_mode=True, stdin_text=src)
+            r = run("let = ;", eval_mode=True, stdin_text=src)
             self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
-            self.assertIn('NOT JS/Python', r.stderr)
+            self.assertIn('codemode:', r.stderr)
 
             # 24 KiB text file succeeds (<=64 KiB); 70 KiB file is rejected.
             (root / 'big24.txt').write_text('head\n' + 'x' * 24570 + '\n')
@@ -389,6 +389,141 @@ class CodeMode(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (0, 'b: head\n[... more]\n24576\n'), r.stderr)
             r = run("let b := peek('big70.txt', 1); print(len(b))")
             self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+
+    def test_turing_complete_scripting(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'a.env').write_text('PORT=8001\nNAME=alpha\n')
+            (root / 'b.env').write_text('PORT=8002\nNAME=beta\n')
+            (root / 'c.env').write_text('PORT=8003\nNAME=gamma\n')
+
+            def run(code, eval_mode=True, stdin_text=None):
+                env = {'HOME': work, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin'}
+                cmd = ([FIREC, 'code', '--eval', code] + (['--stdin'] if stdin_text is not None else [])
+                       if eval_mode else [FIREC, 'code', '--local', code])
+                return subprocess.run(cmd, cwd=work, env=env, input=stdin_text, text=True,
+                                      capture_output=True, timeout=15)
+
+            # Signed arithmetic, precedence, template strings, Fire if-then-else, comments vs i--
+            r = run(
+                '-- fire comment\n// js comment\n/* block */\n'
+                'let x = 1 + 2 * 3 - 10; let i = 3; i--; '
+                'print(x, -7 / 2, -7 % 2, 10 / 2, `v=${2 + 3}`, if x > 0 then "pos" else "neg", i)'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '-3 -3 -1 5 v=5 neg 2\n'), r.stderr)
+
+            # Loops: while, C-style for with continue/break, for-of per-iteration closures, for-in
+            r = run(
+                'let w = 0; while (w < 3) { w += 1; } '
+                'let s = 0; for (let i = 0; i < 6; i++) { if (i == 2) continue; if (i == 5) break; s += i; } '
+                'let fns = []; for (let v of [10, 20, 30]) { fns.push(() => v); } '
+                'let o = {a: 1, b: 2}; let ks = []; for (let k in o) ks.push(k + "=" + o[k]); '
+                'print(w, s, fns.map(f => f()), ks.join(","))'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '3 8 [10,20,30] a=1,b=2\n'), r.stderr)
+
+            # Recursive functions and mutable lexical closures
+            r = run(
+                'fn fib(n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); } '
+                'fn makeCounter(n) { return () => { n += 1; return n; }; } '
+                'let c = makeCounter(10); '
+                'print(fib(10), c(), c(), c())'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '55 11 12 13\n'), r.stderr)
+
+            # Arrays, objects, JSON roundtrip, tree walk, dot methods
+            r = run(
+                'let obj = JSON.parse(\'{"nums":[3,1,4,1,5],"nested":{"x":2,"y":3}}\'); '
+                'fn sumNums(v) { '
+                '  if (type(v) == "number") return v; '
+                '  if (Array.isArray(v)) return v.reduce((a, b) => a + sumNums(b), 0); '
+                '  if (type(v) == "object") { let t = 0; for (let k of Object.keys(v)) t += sumNums(v[k]); return t; } '
+                '  return 0; '
+                '} '
+                'let sorted = obj.nums.slice(0).sort((a, b) => b - a); '
+                'let acc = []; [1, 2, 3].forEach(x => acc.push(x * 2)); '
+                'let s = "  Hi World  ".trim().replace("World", "Fire").replaceAll(" ", "_"); '
+                'print(sumNums(obj), sorted, acc.filter(x => x > 2).reduce((a, b) => a + b, 0), s, s.includes("Fire"), JSON.stringify(obj.nested))'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '19 [5,4,3,1,1] 10 Hi_Fire true {"x":2,"y":3}\n'), r.stderr)
+
+            # Linear-time PikeVM regex + flags + quantifiers + zero-width + anti-ReDoS
+            r = run(
+                'print(/(\\w+)=(\\d+)/.exec("k=42")[2], "a=1 b=2".replace(/(\\w+)=(\\d+)/g, "$2:$1"), '
+                '/foo/i.test("FoO"), /^err/m.test("ok\\nerr:1"), /\\bcode\\b/.test("my_code code"), '
+                '/a.b/s.test("a\\nb"), /a.b/.test("a\\nb"))'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '42 1:a 2:b true true true true false\n'), r.stderr)
+
+            r = run(
+                'print("<a><b><c>".match(/<.*?>/g), /a{3}/.test("aa"), /a{3}/.test("aaa"), '
+                '/(ab){2,3}/.exec("xabababy")[0], /a{2,}/.exec("baaaac")[0], '
+                're_findall(/a*/, "ba"), "a,  b;c".split(/[,;]\\s*/))'
+            )
+            self.assertEqual(
+                (r.returncode, r.stdout),
+                (0, '["<a>","<b>","<c>"] false true ababab aaaa ["","a",""] ["a","b","c"]\n'),
+                r.stderr,
+            )
+
+            t0 = time.monotonic()
+            r = run('print(/^(a+)+$/.test("' + ('a' * 40) + '!"))')
+            dt = time.monotonic() - t0
+            self.assertEqual((r.returncode, r.stdout), (0, 'false\n'), r.stderr)
+            self.assertLess(dt, 1.0, f'regex took {dt:.2f}s (expected linear-time PikeVM)')
+
+            # End-to-end workspace scripting: ffd + loop + peek + regex + aggregation in 1 call
+            r = run(
+                'let files = ffd(".", ".env").trim().split("\\n"); '
+                'let total = 0; let names = []; '
+                'for (const f of files) { '
+                '  if (f.length == 0) continue; '
+                '  let txt = peek(f, 0); '
+                '  let m = /PORT=(\\d+)/.exec(txt); '
+                '  if (m) total += int(m[1]); '
+                '  let nm = /NAME=(\\w+)/.exec(txt); '
+                '  if (nm) names.push(nm[1]); '
+                '} '
+                'names.sort(); '
+                'print(total, names.join(","))',
+                eval_mode=False,
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '24006 alpha,beta,gamma\n'), r.stderr)
+
+            # JS ergonomics: Number/String/Boolean, numeric string coercion, regex grep/grepn,
+            # array destructuring, and inline silent peek(path, 0).
+            r = run(
+                'let [da, db] = [10, 20]; '
+                'let pairs = []; for (let [k, v] of Object.entries({x: 1, y: 2})) pairs.push(k + ":" + v); '
+                'print(Number("42"), "120" * 1, +"15", -"7", String(9), Boolean(0), da + db, pairs.join(","))'
+            )
+            self.assertEqual((r.returncode, r.stdout), (0, '42 120 15 -7 9 false 30 x:1,y:2\n'), r.stderr)
+            r = run('print("abc" * 1)')
+            self.assertGreater(r.returncode, 0, r.stderr)
+            r = run('print(grep("foo\\nbar\\nbaz\\n", /foo|baz/)); print(grepn("x\\ndef a()\\ndef b()\\n", /^def /))')
+            self.assertEqual((r.returncode, r.stdout), (0, 'foo\nbaz\n\n1:def a()\n2:def b()\n\n'), r.stderr)
+            r = run('print(grep(peek("a.env", 0), /PORT=/).trim())', eval_mode=False)
+            self.assertEqual((r.returncode, r.stdout), (0, 'PORT=8001\n'), r.stderr)
+            for bad_peek in ('peek("a.env")', 'print(peek("a.env"))', 'print(peek("a.env", 1))'):
+                r = run(bad_peek, eval_mode=False)
+                self.assertGreater(r.returncode, 0, (bad_peek, r.stderr))
+
+            # Sandbox & safety bounds (all must fail cleanly without hanging/crashing)
+            for bad, needle, is_eval in (
+                ('while (true) {}', 'step limit exceeded', True),
+                ('fn f() { return f(); } f()', 'recursion depth', True),
+                ('let s = "a"; while (true) { s = s + s; }', 'exceeds', True),
+                ('print(1 / 0)', 'division by zero', True),
+                ('const x = 1; x = 2', 'const', True),
+                ('print(nope)', 'unbound', True),
+                ('print(/[unclosed/.test("a"))', 'regex', True),
+                ('break', 'outside loop', True),
+                ('let x = answer("1")', 'answer', False),
+                ('for (let i = 0; i < 9; i++) { let a = peek("a.env", 0); }', 'maximum 8', False),
+            ):
+                r = run(bad, eval_mode=is_eval)
+                self.assertGreater(r.returncode, 0, (bad, r.returncode, r.stdout, r.stderr))
+                self.assertIn(needle, r.stderr, (bad, r.stderr))
 
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
