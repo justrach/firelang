@@ -50,7 +50,7 @@ partial def fileApproval(name: u64, args: u64) : bool :=
 
 partial def fileRead(id: u64, path: u64) : u64 :=
   let data := workspaceFile(path, 0, 0);
-  if data = 0 then toolFailure(id, "Cannot read: expected relative regular text file <=16 KiB without links or hidden components.") else
+  if data = 0 then toolFailure(id, "Cannot read: expected relative regular text file <=64 KiB without links or hidden components.") else
   let location := replaceOwned(27, cat(path, ""));
   let snapshot := replaceOwned(28, data);
   let shown := uiToolOutput(id, data, false, 0, false);
@@ -58,7 +58,8 @@ partial def fileRead(id: u64, path: u64) : u64 :=
 
 partial def saveFile(id: u64, path: u64, before: u64, after: u64) : u64 :=
   if workspaceFile(path, before, after) = 0 then toolFailure(id, "Write refused: invalid path, existing destination, changed file or size limit.") else
-  let clear := clearRead();
+  let location := replaceOwned(27, cat(path, ""));
+  let snapshot := replaceOwned(28, cat(after, ""));
   let status := if before = 0 then "Created file." else "Edited one exact span.";
   let shown := uiToolNote(id, true, status);
   toolResponse(id, status)
@@ -70,7 +71,7 @@ partial def fileEdit(id: u64, path: u64, args: u64) : u64 :=
   if before = 0 || !eq(path, ptr(rtRoot(), 27)) then toolFailure(id, "Read this file first.") else
   if len(old) = 0 || sys_cJSON_IsString(field(args, "new_string")) = 0 then toolFailure(id, "Expected old_string and new_string.") else
   let data := replaceSpan(before, old, new);
-  if data = 0 then toolFailure(id, "Expected one unique span and a result up to 16 KiB.") else
+  if data = 0 then toolFailure(id, "Expected one unique span and a result up to 64 KiB.") else
   let outcome := saveFile(id, path, before, data);
   let drop := sys_free(data);
   outcome
@@ -82,7 +83,7 @@ partial def replaceSpan(before: u64, old: u64, new: u64) : u64 :=
   let prefix := atMatch - before;
   let suffix := atMatch + len(old);
   let n := prefix + len(new) + len(suffix);
-  if n > 16384 then 0 else
+  if n > 65536 then 0 else
   let data := buf(n + 1);
   let a := sys_memcpy(data, before, prefix);
   let b := sys_memcpy(data + prefix, new, len(new));

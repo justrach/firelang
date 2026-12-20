@@ -31,7 +31,7 @@ partial def localCodeTool(op: u64, args: u64) : u64 :=
     if run = 0 then toolFailure(0, "codemode: invalid tool arguments or workspace path") else returnOutput(0, run, false)) else
   if !eq(op, "read_file") then toolFailure(0, "codemode: local programs only allow read_file and the six read-only tools") else
   let data := workspaceFile(textOf(args, "path"), 0, 0);
-  if data = 0 then toolFailure(0, "codemode: expected a readable workspace file up to 16 KiB") else
+  if data = 0 then toolFailure(0, "codemode: expected a readable workspace file up to 64 KiB") else
   let save := store(rtRoot(), 47, data);
   0
 

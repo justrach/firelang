@@ -382,6 +382,14 @@ class CodeMode(unittest.TestCase):
             self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
             self.assertIn('NOT JS/Python', r.stderr)
 
+            # 24 KiB text file succeeds (<=64 KiB); 70 KiB file is rejected.
+            (root / 'big24.txt').write_text('head\n' + 'x' * 24570 + '\n')
+            (root / 'big70.txt').write_text('y' * 71680)
+            r = run("let b := peek('big24.txt', 1); print(len(b))")
+            self.assertEqual((r.returncode, r.stdout), (0, 'b: head\n[... more]\n24576\n'), r.stderr)
+            r = run("let b := peek('big70.txt', 1); print(len(b))")
+            self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
         class AnswerEndpoint(BaseHTTPRequestHandler):
@@ -516,6 +524,84 @@ class CodeMode(unittest.TestCase):
                     os.close(slave)
                     os.close(master)
                 self.assertEqual(len(server.requests), expected_reqs, code)
+
+    def test_chained_edits_and_disk_guard(self):
+        # write_file -> edit_file -> edit_file works without intermediate read_file,
+        # and an external disk edit between calls is still refused atomically.
+        class ChainEndpoint(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.server.requests.append(body)
+                step = len(self.server.requests)
+                if step == 1:
+                    code = (
+                        'write_file("app.txt", "alpha\\nbeta\\ngamma\\n"); '
+                        'edit_file("app.txt", "beta", "BETA"); '
+                        'edit_file("app.txt", "gamma", "GAMMA"); '
+                        'print("chained-ok")'
+                    )
+                    resp = {'status': 'completed', 'output': [{
+                        'type': 'function_call', 'call_id': 'c1', 'name': 'codemode',
+                        'arguments': json.dumps({'code': code}),
+                    }]}
+                elif step == 2:
+                    # External modification happens right before the next edit_file.
+                    (self.server.root / 'app.txt').write_text('alpha\nEXTERNAL\nGAMMA\n')
+                    resp = {'status': 'completed', 'output': [{
+                        'type': 'function_call', 'call_id': 'c2', 'name': 'edit_file',
+                        'arguments': json.dumps({'path': 'app.txt', 'old_string': 'alpha', 'new_string': 'ALPHA'}),
+                    }]}
+                else:
+                    out = body['input'][-1]['output']
+                    self.server.saw_refused = 'Write refused' in out
+                    resp = {'status': 'completed', 'output': [{
+                        'type': 'message', 'role': 'assistant',
+                        'content': [{'type': 'output_text', 'text': 'done'}],
+                    }]}
+                data = json.dumps(resp).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        with tempfile.TemporaryDirectory() as work, HTTPServer(('127.0.0.1', 0), ChainEndpoint) as server:
+            root = Path(work)
+            server.root, server.requests, server.saw_refused = root, [], False
+            url = f'http://127.0.0.1:{server.server_port}/v1/responses'
+            env = {'HOME': work, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
+                   'FIRE_API_KEY': 'loopback-only', 'FIRE_API_URL': url, 'TERM': 'dumb', 'NO_COLOR': '1'}
+            cmd = [FIREC, 'code', 'normal', '--provider', 'openai', '--model', 'gpt-6.3-astra',
+                   '--max-model-calls', '5', '--max-run-tool-calls', '8']
+            master, slave = pty.openpty()
+            try:
+                tty.setraw(slave)
+                with subprocess.Popen(cmd, cwd=root, env=env, stdin=slave, stderr=slave,
+                                      stdout=subprocess.PIPE, start_new_session=True) as proc:
+                    try:
+                        self.assertTrue(receive(master, server).endswith(b'fire> '))
+                        os.write(master, b'chain edits\n')
+                        for _ in range(4):
+                            b = receive(master, server)
+                            self.assertTrue(b.endswith(b'[y/N] '), b)
+                            os.write(master, b'y\n')
+                        log = receive(master, server)
+                        self.assertTrue(log.endswith(b'fire> '), log)
+                        os.write(master, b'/quit\n')
+                        proc.communicate(timeout=10)
+                        self.assertEqual(proc.returncode, 0, log)
+                    finally:
+                        if proc.poll() is None:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            tty.tcflush(slave, tty.TCIOFLUSH)
+            finally:
+                os.close(slave)
+                os.close(master)
+            self.assertTrue(server.saw_refused, 'external edit must refuse stale edit_file')
+            self.assertEqual((root / 'app.txt').read_text(), 'alpha\nEXTERNAL\nGAMMA\n')
 
     def test_astra_responses(self):
         self.check_route('openai', 'gpt-6.3-astra', '/v1/responses')
