@@ -17,7 +17,7 @@ partial def apiBashTool(tools: u64) : u64 :=
   let kind := apiString(tool, "type", "function");
   let fn := apiNeed(sys_cJSON_AddObjectToObject(tool, "function"));
   let name := apiString(fn, "name", "bash");
-  let desc := apiString(fn, "description", "Run a non-interactive Bash command in the workspace.");
+  let desc := apiString(fn, "description", "Run workspace Bash command.");
   let params := apiNeed(sys_cJSON_AddObjectToObject(fn, "parameters"));
   let ty := apiString(params, "type", "object");
   let props := apiNeed(sys_cJSON_AddObjectToObject(params, "properties"));
@@ -26,7 +26,7 @@ partial def apiBashTool(tools: u64) : u64 :=
   -- Fire passes words, not C doubles. Parse the numeric constants as JSON numbers.
   let low := apiNeed(sys_cJSON_AddItemToObject(timeout, "minimum", sys_cJSON_Parse("1")));
   let high := apiNeed(sys_cJSON_AddItemToObject(timeout, "maximum", sys_cJSON_Parse("60")));
-  let remember := apiProperty(props, "remember", "string", "Summary replacing earlier history; current request kept.");
+  let remember := apiProperty(props, "remember", "string", "Summary replacing prior history.");
   let required := apiNeed(sys_cJSON_AddArrayToObject(params, "required"));
   let field := apiNeed(sys_cJSON_AddItemToArray(required, sys_cJSON_CreateString("command")));
   apiNeed(sys_cJSON_AddFalseToObject(params, "additionalProperties"))
@@ -63,10 +63,10 @@ partial def apiTools(root: u64) : u64 :=
   -- approval and budget checks still run for each nested operation.
   let kit := apiTool(tools, "codemode", codeHelp(), "code");
   let bash := if planMode() then 0 else apiBashTool(tools);
-  let read := apiTool(tools, "read_file", "Read a relative workspace text file (16 KiB max).", "path");
+  let read := apiTool(tools, "read_file", "Read relative text file (<=16 KiB).", "path");
   if planMode() then 0 else
-  let edit := apiTool(tools, "edit_file", "Replace one unique span in the last file read.", "path old_string new_string");
-  apiTool(tools, "write_file", "Create a new workspace text file without overwriting.", "path content")
+  let edit := apiTool(tools, "edit_file", "Replace unique span in last read file.", "path old_string new_string");
+  apiTool(tools, "write_file", "Create new text file (no overwrite).", "path content")
 
 partial def requestBody(model: u64, messages: u64) : u64 :=
   let root := apiNeed(sys_cJSON_CreateObject());

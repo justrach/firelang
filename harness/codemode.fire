@@ -1,7 +1,7 @@
 -- Interpret only Fire let-bindings and named calls, never compile model input
 -- with --system. Root 46 owns the session strings; 47 holds a nested reply.
 partial def codeHelp() : u64 :=
-  "Batch known files: let a := peek(path[,n]); saves full text across calls, emits preview (default 8 lines, 0 silent, max 32). Project saved snapshots without rereading: outline(s) line-numbered defs/headings, grepn(s,q) numbered matches, around(s,q,r) merged +-r context, tail(s,n) last n lines, lines(s,i,j), slice(s,i,j) UTF-8 bytes, grep(s,q), lookup(s,k) unique k=v, count(s,q), line_count(s), len(s), trim(s), cat(a,b). Ranges 0-based, stop excluded. Exact values: finish with answer(v1,...) instead of print (1-8 short IDs/numbers, outer quotes stripped, no follow-up call). Up to 8 tool calls + 24 pure calls/program; positional JSON strings/ints/names/nested reads; bash separate. print(x) adds LF, emit(x) does not. Native filters (no full read): fgrep(file,lit), ffd(dir,sub), fdu(dir), fjq(file,.filter), fawk(file,sep,expr), fnav(dir,context|around|callpath|status,q). todo_write(text), print(todo_read())."
+  "Batch reads: let a:=peek(path[,n]) saves full snapshot (default 8 lines, 0 silent). Project: outline(s), grepn(s,q), around(s,q,b[,a]) -b/+a ctx (e.g. 0,4 for defs), tail(s,n), lines(s,i,j), slice(s,i,j), grep(s,q), lookup(s,k) line k=v, kv(s,k) unique k=v anywhere, count(s,q), line_count(s), len(s), trim(s), cat(a,b). 0-based [i,j). Exact IDs/nums: end with answer(v1..v8) to skip follow-up (compose peek(p,0) with lookup/kv/tail/around/fjq/fawk). <=8 IO + 24 pure calls; print(x) adds LF, emit(x) raw. Native: fgrep(f,lit), ffd(d,sub), fdu(d), fjq(f,.fl), fawk(f,sep,ex), fnav(d,context|around|callpath|status,q), todo_write(t), todo_read()."
 
 partial def codeClear() : u64 :=
   let drop := sys_cJSON_Delete(ptr(rtRoot(), 46));
@@ -24,8 +24,9 @@ partial def codeWord(p: u64, dest: u64) : u64 :=
 
 partial def codePureArity(op: u64) : u64 :=
   if eq(op, "print") || eq(op, "emit") || eq(op, "len") || eq(op, "line_count") || eq(op, "trim") || eq(op, "outline") then 1 else
-  if eq(op, "cat") || eq(op, "count") || eq(op, "grep") || eq(op, "grepn") || eq(op, "lookup") || eq(op, "tail") then 2 else
-  if eq(op, "lines") || eq(op, "slice") || eq(op, "around") then 3 else
+  if eq(op, "cat") || eq(op, "count") || eq(op, "grep") || eq(op, "grepn") || eq(op, "lookup") || eq(op, "kv") || eq(op, "tail") then 2 else
+  if eq(op, "lines") || eq(op, "slice") then 3 else
+  if eq(op, "around") then 4 else
   if eq(op, "answer") then 8 else 0
 
 partial def codeArity(op: u64) : u64 :=
@@ -85,7 +86,7 @@ partial def codeArg(p: u64, args: u64, key: u64, state: u64) : u64 :=
 
 partial def codeArgs(p: u64, op: u64, args: u64, i: u64, state: u64) : u64 :=
   if i = codeArity(op) then (if rtByte(p) = 41 then p + 1 else 0) else
-  if i > 0 && rtByte(p) = 41 && (eq(op, "answer") || eq(op, "peek")) then p + 1 else
+  if i > 0 && rtByte(p) = 41 && (eq(op, "answer") || eq(op, "peek") || (i = 3 && eq(op, "around"))) then p + 1 else
   if i > 0 && rtByte(p) != 44 then 0 else
   let next := codeArg(if i = 0 then p else codeSkip(p + 1), args, codeKey(op, i), state);
   if next = 0 then 0 else codeArgs(next, op, args, i + 1, state)
@@ -144,7 +145,7 @@ partial def codeValidIndex(p: u64) : bool :=
 partial def codeIndex(p: u64, n: u64) : u64 :=
   if rtByte(p) = 0 then n else codeIndex(p + 1, n * 10 + (rtByte(p) - 48))
 
-partial def codeText(op: u64, a: u64, b: u64, c: u64) : u64 :=
+partial def codeText(op: u64, a: u64, b: u64, c: u64, d: u64) : u64 :=
   if eq(op, "trim") then codeTrim(a) else
   if eq(op, "outline") then codeOutline(a) else
   if eq(op, "len") then num(len(a)) else
@@ -153,9 +154,10 @@ partial def codeText(op: u64, a: u64, b: u64, c: u64) : u64 :=
   if eq(op, "grep") then codeGrep(a, b) else
   if eq(op, "grepn") then codeGrepNum(a, b) else
   if eq(op, "lookup") then codeLookup(a, b) else
+  if eq(op, "kv") then codeKv(a, b) else
   if eq(op, "count") then (if len(b) = 0 then 0 else num(codeCountAt(a, b, len(b), 0))) else
   if eq(op, "tail") then (if !codeValidIndex(b) then 0 else codeTail(a, codeIndex(b, 0))) else
-  if eq(op, "around") then (if !codeValidIndex(c) then 0 else codeAround(a, b, codeIndex(c, 0))) else
+  if eq(op, "around") then (if !codeValidIndex(c) || (len(d) > 0 && !codeValidIndex(d)) then 0 else let before := codeIndex(c, 0); let after := if len(d) = 0 then before else codeIndex(d, 0); codeAround(a, b, before, after)) else
   if !codeValidIndex(b) || !codeValidIndex(c) then 0 else
   let start := codeIndex(b, 0);
   let stop := codeIndex(c, 0);
@@ -196,8 +198,8 @@ partial def codeEval(dest: u64, op: u64, args: u64, out: u64, calls: u64, parent
     let newline := if lf = 1 then rtSetByte(out + end, 10) else 0;
     0) else
   if codePureArity(op) != 0 then (
-    let value := codeText(op, a, textOf(args, "b"), textOf(args, "c"));
-    if value = 0 then (if eq(op, "lookup") then "codemode: expected a unique nonempty key=value" else if eq(op, "around") then "codemode: expected nonempty single-line needle and radius 0..20" else if eq(op, "tail") then "codemode: expected 1-9 digit line count" else if codePureArity(op) = 3 then "codemode: expected 1-9 digit indices at UTF-8 boundaries" else "codemode: expected nonempty search text (single line for grep)") else
+    let value := codeText(op, a, textOf(args, "b"), textOf(args, "c"), textOf(args, "d"));
+    if value = 0 then (if eq(op, "lookup") then "codemode: expected a unique nonempty key=value" else if eq(op, "kv") then "codemode: expected a unique nonempty key=value token" else if eq(op, "around") then "codemode: expected nonempty single-line needle and context 0..20 / 0..40" else if eq(op, "tail") then "codemode: expected 1-9 digit line count" else if codePureArity(op) = 3 then "codemode: expected 1-9 digit indices at UTF-8 boundaries" else "codemode: expected nonempty search text (single line for grep)") else
     let error := codeResult(dest, value, calls, parent);
     let release := sys_free(value);
     error) else
@@ -246,7 +248,7 @@ partial def codeAnswer(args: u64, i: u64, out: u64, slot: u64) : u64 :=
   let dropTrim := sys_free(trimmed);
   let n := len(value);
   let valid := n > 0 && len(out) + n + (if i = 0 then 0 else 1) <= 256 &&
-    sys_strspn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-") = n;
+    sys_strspn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-/:") = n;
   let copy := if !valid then 0 else (
     let space := if i = 0 then 0 else sys_strcat(out, " ");
     sys_strcat(out, value));

@@ -206,14 +206,14 @@ partial def codeEmitRange(curP: u64, curLine: u64, endLine: u64, dest: u64, used
     1) else
   codeEmitRange(next, curLine + 1, endLine, dest, u, shown + 1, outMeta)
 
-partial def codeAroundAt(scan: u64, scanLine: u64, needle: u64, radius: u64, dest: u64, meta: u64) : u64 :=
+partial def codeAroundAt(scan: u64, scanLine: u64, needle: u64, before: u64, after: u64, dest: u64, meta: u64) : u64 :=
   let hit := sys_strstr(scan, needle);
   if hit = 0 then 0 else
   let first := codeLineStart(scan, hit);
   let next := codeSkipLines(hit, 1);
   let hitLine := codeCountLf(scan, first, scanLine);
-  let wStart := if hitLine > radius then hitLine - radius else 0;
-  let wEnd := hitLine + radius + 1;
+  let wStart := if hitLine > before then hitLine - before else 0;
+  let wEnd := hitLine + after + 1;
   let curP := ptr(meta, 0);
   let curLine := ptr(meta, 1);
   let used0 := ptr(meta, 2);
@@ -227,13 +227,49 @@ partial def codeAroundAt(scan: u64, scanLine: u64, needle: u64, radius: u64, des
   let seekP := if emitStart > curLine then codeSkipLines(curP, emitStart - curLine) else curP;
   let mark := store(meta, 4, 1);
   let stopped := codeEmitRange(seekP, emitStart, wEnd, dest, used1, shown0, meta);
-  if stopped != 0 then 0 else codeAroundAt(next, hitLine + 1, needle, radius, dest, meta)
+  if stopped != 0 then 0 else codeAroundAt(next, hitLine + 1, needle, before, after, dest, meta)
 
-partial def codeAround(s: u64, needle: u64, radius: u64) : u64 :=
-  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 || radius > 20 then 0 else
+partial def codeAround(s: u64, needle: u64, before: u64, after: u64) : u64 :=
+  if rtByte(needle) = 0 || sys_strchr(needle, 10) != 0 || before > 20 || after > 40 then 0 else
   let dest := buf(4128);
   let meta := buf(40);
   let p0 := store(meta, 0, s);
-  let run := codeAroundAt(s, 0, needle, radius, dest, meta);
+  let run := codeAroundAt(s, 0, needle, before, after, dest, meta);
   let drop := sys_free(meta);
   dest
+
+partial def codeIdent(c: u64) : bool :=
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c = 95
+
+partial def codeKvStop(c: u64) : bool :=
+  c = 0 || c = 32 || c = 9 || c = 10 || c = 13 || c = 44 || c = 59 || c = 41 || c = 93 || c = 125 || c = 35
+
+partial def codeKvEnd(p: u64) : u64 :=
+  if codeKvStop(rtByte(p)) then p else codeKvEnd(p + 1)
+
+partial def codeKvQuote(p: u64, q: u64) : u64 :=
+  let c := rtByte(p);
+  if c = 0 || c = 10 || c = 13 then 0 else
+  if c = q then p else codeKvQuote(p + 1, q)
+
+partial def codeKvAt(base: u64, p: u64, key: u64, klen: u64, found: u64) : u64 :=
+  let hit := sys_strstr(p, key);
+  if hit = 0 then found else
+  let leftOk := hit = base || !codeIdent(rtByte(hit - 1));
+  if !leftOk then codeKvAt(base, hit + 1, key, klen, found) else
+  let eqPos := codeSkipHs(hit + klen);
+  if rtByte(eqPos) != 61 || rtByte(eqPos + 1) = 61 then codeKvAt(base, hit + klen, key, klen, found) else
+  let vStart := codeSkipHs(eqPos + 1);
+  if rtByte(vStart) = 34 || rtByte(vStart) = 39 then (
+    let close := codeKvQuote(vStart + 1, rtByte(vStart));
+    if close = 0 || close = vStart + 1 || found != 0 then (let drop := sys_free(found); 0)
+    else codeKvAt(base, close + 1, key, klen, codeSpan(vStart + 1, close)))
+  else (
+    let vEnd := codeKvEnd(vStart);
+    if vEnd = vStart || found != 0 then (let drop := sys_free(found); 0)
+    else codeKvAt(base, vEnd, key, klen, codeSpan(vStart, vEnd)))
+
+partial def codeKv(s: u64, key: u64) : u64 :=
+  let klen := len(key);
+  if klen = 0 || sys_strchr(key, 61) != 0 || sys_strchr(key, 10) != 0 || sys_strchr(key, 13) != 0 || sys_strchr(key, 32) != 0 || sys_strchr(key, 9) != 0 then 0 else
+  codeKvAt(s, s, key, klen, 0)
