@@ -63,9 +63,9 @@ partial def apiTools(root: u64) : u64 :=
   -- approval and budget checks still run for each nested operation.
   let kit := apiTool(tools, "codemode", codeHelp(), "code");
   let bash := if planMode() then 0 else apiBashTool(tools);
-  let read := apiTool(tools, "read_file", "Read relative text file (<=16 KiB).", "path");
+  let read := apiTool(tools, "read_file", "Read relative text file (<=64 KiB).", "path");
   if planMode() then 0 else
-  let edit := apiTool(tools, "edit_file", "Replace unique span in last read file.", "path old_string new_string");
+  let edit := apiTool(tools, "edit_file", "Replace unique span in last read/written file.", "path old_string new_string");
   apiTool(tools, "write_file", "Create new text file (no overwrite).", "path content")
 
 partial def requestBody(model: u64, messages: u64) : u64 :=

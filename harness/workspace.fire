@@ -10,9 +10,9 @@ partial def workspaceLoad(dir: u64, name: u64, st: u64) : u64 :=
   -- O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
   let fd := sys_openat(dir, name, 16777476) % 4294967296;
   if fd >= 2147483648 then 0 else
-  let regular := sys_fstat(fd, st) = 0 && rtHalf(st + 4) / 4096 = 8 && rtHalf(st + 6) = 1 && ptr(st, 12) <= 16384;
-  let data := if regular then buf(16385) else 0;
-  let valid := regular && workspaceFill(fd, data, 16385);
+  let regular := sys_fstat(fd, st) = 0 && rtHalf(st + 4) / 4096 = 8 && rtHalf(st + 6) = 1 && ptr(st, 12) <= 65536;
+  let data := if regular then buf(65537) else 0;
+  let valid := regular && workspaceFill(fd, data, 65537);
   let close := sys_close(fd);
   if valid then data else (let free := sys_free(data); 0)
 
@@ -30,7 +30,7 @@ partial def workspaceMatch(dir: u64, name: u64, st: u64, fd: u64, before: u64) :
   ok
 
 partial def workspaceSave(dir: u64, name: u64, st: u64, before: u64, after: u64) : u64 :=
-  if len(after) > 16384 then 0 else
+  if len(after) > 65536 then 0 else
   let tmp := cat(".fire-", "XXXXXXXX");
   let fd := sys_mkostempsat_np(dir, tmp, 0, 16777216) % 4294967296;
   if fd >= 2147483648 then (let free := sys_free(tmp); 0) else
