@@ -1,7 +1,7 @@
 -- Interpret only Fire let-bindings and named calls, never compile model input
 -- with --system. Root 46 owns the session strings; 47 holds a nested reply.
 partial def codeHelp() : u64 :=
-  "Mini-DSL (NOT JS/Python: no loops, methods, typeof, regex). Statements separated by ; or newline: let a:=fn(...) or fn(...). Ex: let a:=peek('f',0); print(around(a,'def x',0,5)). Reads: let a:=peek(path[,n]) saves snapshot (def 8L, 0 silent). Project: outline(s), grepn(s,q), around(s,q,b[,a]) -b/+a ctx, tail(s,n), lines(s,i,j), slice(s,i,j), grep(s,q) literal, lookup(s,k) line k=v, kv(s,k) unique k=v, count(s,q), line_count(s), len(s), trim(s), cat(a,b). 0-based [i,j). print(x[,...]) (+LF) / emit(x) (raw); concat with +. Exact IDs/nums: end with answer(v1..v8) to skip follow-up (compose peek(p,0)+lookup/kv/tail/around/fjq/fawk). <=8 IO + 24 pure calls. Native: fgrep(path,lit) file/dir, ffd(d,sub), fdu(d), fjq(f,.fl), fawk(f,sep,ex), fnav(d,context|around|callpath|status,q), todo_write(t), todo_read()."
+  "Sandboxed JS-like VM (bounded steps, <=8 IO calls, sessions persist). let/const (=/ :=), if/else, while, for (let x of a)/for (let [k,v] of Object.entries(o))/for (let i=0;i<n;i++), fn/function/=> closures, arrays/objects, /regex/gims, JSON.parse/stringify, Number/int, methods (.trim .split .slice .includes .replace .match .test .exec .lines .map .filter .reduce .sort .join .push). Ex: let a=peek('f',0); print(around(a,'def x',0,5)). Reads: let a=peek(path[,n]) (def 8L, 0 silent; peek(p,0) works inline). Text: outline, grep(s,q|/re/), grepn, around(s,q,b[,a]), tail, lines, slice, lookup, kv, count, line_count, len, trim, cat. Output: print(...), emit(x); exact IDs/nums: end with answer(v1..v8) to skip follow-up. IO: fgrep(p,lit), ffd(d,sub), fdu(d), fjq(f,.fl), fawk(f,sep,ex), fnav(d,act,q), read_file, write_file, edit_file, todo_write, todo_read."
 
 partial def codeClear() : u64 :=
   let drop := sys_cJSON_Delete(ptr(rtRoot(), 46));
@@ -11,31 +11,12 @@ partial def codeSkip(p: u64) : u64 :=
   let c := rtByte(p);
   if c = 32 || c = 9 || c = 10 || c = 13 then codeSkip(p + 1) else p
 
-partial def codeWordSize(p: u64, i: u64) : u64 :=
-  let c := at(p, i);
-  if i >= 64 then i else
-  if c = 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57) then codeWordSize(p, i + 1) else i
-
-partial def codeWord(p: u64, dest: u64) : u64 :=
-  let n := codeWordSize(p, 0);
-  let copy := sys_memcpy(dest, p, n);
-  let end := rtSetByte(dest + n, 0);
-  codeSkip(p + n)
-
 partial def codePureArity(op: u64) : u64 :=
   if eq(op, "emit") || eq(op, "len") || eq(op, "line_count") || eq(op, "trim") || eq(op, "outline") then 1 else
   if eq(op, "cat") || eq(op, "count") || eq(op, "grep") || eq(op, "grepn") || eq(op, "lookup") || eq(op, "kv") || eq(op, "tail") then 2 else
   if eq(op, "lines") || eq(op, "slice") then 3 else
   if eq(op, "around") then 4 else
   if eq(op, "answer") || eq(op, "print") then 8 else 0
-
-partial def codeArity(op: u64) : u64 :=
-  let arity := codePureArity(op);
-  if arity != 0 then arity else
-  if eq(op, "todo_read") then 0 else
-  if eq(op, "read_file") || eq(op, "todo_write") || eq(op, "fdu") then 1 else
-  if eq(op, "peek") || eq(op, "write_file") || eq(op, "fgrep") || eq(op, "ffd") || eq(op, "fjq") then 2 else
-  if eq(op, "edit_file") || eq(op, "fnav") || eq(op, "fawk") then 3 else 9
 
 partial def codeKey(op: u64, i: u64) : u64 :=
   if codePureArity(op) != 0 then (
@@ -52,128 +33,6 @@ partial def codeKey(op: u64, i: u64) : u64 :=
 partial def codeDigits(p: u64) : u64 :=
   let c := rtByte(p);
   if c >= 48 && c <= 57 then codeDigits(p + 1) else p
-
-partial def codeSingleEnd(p: u64) : u64 :=
-  let c := rtByte(p);
-  if c = 0 || c = 10 || c = 13 then 0 else
-  if c = 39 then p else
-  if c = 92 && rtByte(p + 1) != 0 then codeSingleEnd(p + 2) else codeSingleEnd(p + 1)
-
-partial def codeSingleCopy(p: u64, stop: u64, dst: u64, n: u64) : u64 :=
-  if p >= stop then n else
-  let c := rtByte(p);
-  if c = 92 && p + 1 < stop then (
-    let e := rtByte(p + 1);
-    let v := if e = 110 then 10 else if e = 114 then 13 else if e = 116 then 9 else e;
-    let put := rtSetByte(dst + n, v);
-    codeSingleCopy(p + 2, stop, dst, n + 1)) else (
-    let put := rtSetByte(dst + n, c);
-    codeSingleCopy(p + 1, stop, dst, n + 1))
-
-partial def codeAtom(p: u64, args: u64, key: u64, state: u64) : u64 :=
-  let digits := codeDigits(p);
-  if digits != p then (
-    let literal := codeSpan(p, digits);
-    let add := sys_cJSON_AddStringToObject(args, key, literal);
-    let release := sys_free(literal);
-    codeSkip(digits)) else
-  if rtByte(p) = 34 then (
-    let end := buf(8);
-    let item := sys_cJSON_ParseWithOpts(p, end, 0);
-    let next := ptr(end, 0);
-    let release := sys_free(end);
-    if item = 0 then 0 else
-    let add := sys_cJSON_AddItemToObject(args, key, item);
-    codeSkip(next)) else
-  if rtByte(p) = 39 then (
-    let stop := codeSingleEnd(p + 1);
-    if stop = 0 then 0 else
-    let out := buf(stop - p);
-    let copied := codeSingleCopy(p + 1, stop, out, 0);
-    let add := sys_cJSON_AddStringToObject(args, key, out);
-    let release := sys_free(out);
-    codeSkip(stop + 1)) else
-  let word := buf(65);
-  let next := codeWord(p, word);
-  if rtByte(next) = 40 then (
-    if eq(word, "peek") || eq(word, "edit_file") || eq(word, "write_file") || eq(word, "todo_write") || eq(word, "print") || eq(word, "emit") || eq(word, "answer") then (let release := sys_free(word); 0) else
-    let child := sys_cJSON_CreateObject();
-    let rest := codeCall(next, word, child, state);
-    let err := if rest = 0 then 0 else codeEval(key, word, child, 0, ptr(state, 0), args);
-    let drop := sys_cJSON_Delete(child);
-    let release := sys_free(word);
-    if rest = 0 then 0 else if err = 0 then codeSkip(rest) else (let fail := store(state, 2, err); 0)) else
-  let value := sys_cJSON_GetStringValue(field(ptr(rtRoot(), 46), word));
-  let release := sys_free(word);
-  if value = 0 then 0 else
-  let add := sys_cJSON_AddStringToObject(args, key, value);
-  next
-
-partial def codeArgConcat(p: u64, args: u64, key: u64, state: u64) : u64 :=
-  if rtByte(p) != 43 then p else
-  let tmp := sys_cJSON_CreateObject();
-  let rest := codeAtom(codeSkip(p + 1), tmp, "v", state);
-  if rest = 0 then (let drop := sys_cJSON_Delete(tmp); 0) else
-  let joined := cat(textOf(args, key), textOf(tmp, "v"));
-  let drop := sys_cJSON_Delete(tmp);
-  if len(joined) > codeLimit(ptr(state, 0)) then (
-    let fail := store(state, 2, "codemode: value exceeds limit");
-    let freeJ := sys_free(joined);
-    0) else
-  let rm := sys_cJSON_DeleteItemFromObjectCaseSensitive(args, key);
-  let add := sys_cJSON_AddStringToObject(args, key, joined);
-  let freeJ := sys_free(joined);
-  codeArgConcat(rest, args, key, state)
-
-partial def codeArg(p: u64, args: u64, key: u64, state: u64) : u64 :=
-  let next := codeAtom(p, args, key, state);
-  if next = 0 then 0 else codeArgConcat(next, args, key, state)
-
-partial def codeArgs(p: u64, op: u64, args: u64, i: u64, state: u64) : u64 :=
-  if i = codeArity(op) then (if rtByte(p) = 41 then p + 1 else 0) else
-  if i > 0 && rtByte(p) = 41 && (eq(op, "answer") || eq(op, "peek") || eq(op, "print") || (i = 3 && eq(op, "around"))) then p + 1 else
-  if i > 0 && rtByte(p) != 44 then 0 else
-  let next := codeArg(if i = 0 then p else codeSkip(p + 1), args, codeKey(op, i), state);
-  if next = 0 then 0 else codeArgs(next, op, args, i + 1, state)
-
--- Charge before descending so the same budget also bounds recursion.
--- Separate IO/tool calls (max 8) from pure text helpers (max 32 total, 64 offline).
-partial def codeCall(start: u64, op: u64, args: u64, state: u64) : u64 :=
-  if rtByte(start) != 40 || codeArity(op) > 8 then 0 else
-  let count := ptr(state, 1);
-  let ioCount := ptr(state, 3);
-  let offline := ptr(state, 0) = 0;
-  let isPure := codePureArity(op) != 0;
-  if count >= (if offline then 64 else 32) then (
-    let fail := store(state, 2, if offline then "codemode: maximum 64 calls (including nested calls)" else "codemode: maximum 32 calls (including nested calls)");
-    0) else
-  if !isPure && ioCount >= 8 then (
-    let fail := store(state, 2, "codemode: maximum 8 tool calls per program");
-    0) else
-  let inc := store(state, 1, count + 1);
-  let incIo := if !isPure then store(state, 3, ioCount + 1) else 0;
-  codeArgs(codeSkip(start + 1), op, args, 0, state)
-
-partial def codeHasLf(p: u64, stop: u64) : bool :=
-  if p >= stop then false else
-  if rtByte(p) = 10 then true else codeHasLf(p + 1, stop)
-
-partial def codeParse(p: u64, dest: u64, op: u64, args: u64, state: u64) : u64 :=
-  let cont := ptr(state, 4) != 0;
-  let clearCont := store(state, 4, 0);
-  let first := if cont then p else codeWord(p, op);
-  let start := if cont || eq(op, "let") || eq(op, "const") then (
-    let assign := codeWord(first, dest);
-    -- Accept the common model spelling let x = f(...) as well as Fire's :=.
-    let equals := if rtByte(assign) = 58 then assign + 1 else assign;
-    if len(dest) = 0 || rtByte(equals) != 61 then 0 else codeWord(codeSkip(equals + 1), op)) else first;
-  if start = 0 then 0 else
-  let rest := codeCall(start, op, args, state);
-  if rest = 0 then 0 else
-  let next := codeSkip(rest);
-  if rtByte(next) = 44 && len(dest) > 0 then (let mark := store(state, 4, 1); codeSkip(next + 1)) else
-  if rtByte(next) = 59 then codeSkip(next + 1) else
-  if rtByte(next) = 0 || codeHasLf(rest, next) then next else 0
 
 -- Only offline scripts have no tool counter; their data never enters a tool call.
 partial def codeLimit(calls: u64) : u64 := if calls = 0 then 4194304 else 65536
@@ -211,91 +70,6 @@ partial def codeText(op: u64, a: u64, b: u64, c: u64, d: u64) : u64 :=
   let stop := codeIndex(c, 0);
   if eq(op, "lines") then codeLines(a, start, stop) else codeSlice(a, start, stop)
 
--- Nested results belong to the enclosing argument object, not the binding table.
-partial def codeResult(dest: u64, value: u64, calls: u64, parent: u64) : u64 :=
-  if parent = 0 || len(value) > codeLimit(calls) then codeSave(dest, value, calls) else
-  let saved := apiString(parent, dest, value);
-  0
-
--- A peek is a single approved read. Keep the original in the binding table;
--- the preview is never substituted for the data used by filters or edits.
-partial def codePeek(dest: u64, text: u64, out: u64, calls: u64, limitLines: u64) : u64 :=
-  if limitLines = 0 then codeSave(dest, text, calls) else
-  let stop := codeSkipLines(text, limitLines) - text;
-  let size := if stop > 768 then codeBoundary(text, 768) else stop;
-  let suffix := if size < len(text) then "[... more]" else "";
-  let n := len(out);
-  if n + len(dest) + 2 + size + len(suffix) + 1 > codeLimit(calls) then "codemode: output exceeds 64 KiB" else
-  let saved := codeSave(dest, text, calls);
-  if saved != 0 then saved else
-  let label := sys_strcat(out, dest);
-  let sep := sys_strcat(out, ": ");
-  let copy := sys_memcpy(out + len(out), text, size);
-  let mark := sys_strcat(out, suffix);
-  let end := rtSetByte(out + len(out), 10);
-  0
-
-partial def codePrintArgs(args: u64, i: u64, out: u64, calls: u64) : u64 :=
-  if i = 8 || field(args, codeKey("print", i)) = 0 then (
-    let end := len(out);
-    if end + 1 > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
-    let nl := rtSetByte(out + end, 10);
-    0) else
-  let val := textOf(args, codeKey("print", i));
-  let cur := len(out);
-  let sp := if i = 0 then 0 else 1;
-  if cur + sp + len(val) + 1 > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
-  let putSp := if sp = 1 then rtSetByte(out + cur, 32) else 0;
-  let append := sys_strcat(out, val);
-  codePrintArgs(args, i + 1, out, calls)
-
-partial def codeEval(dest: u64, op: u64, args: u64, out: u64, calls: u64, parent: u64) : u64 :=
-  let a := textOf(args, "a");
-  if eq(op, "print") then (
-    if len(dest) > 0 then "codemode: print and emit cannot be bound" else
-    codePrintArgs(args, 0, out, calls)) else
-  if eq(op, "emit") then (
-    if len(dest) > 0 then "codemode: print and emit cannot be bound" else
-    let end := len(out) + len(a);
-    if end > codeLimit(calls) then (if calls = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else
-    let append := sys_strcat(out, a);
-    0) else
-  if codePureArity(op) != 0 then (
-    let value := codeText(op, a, textOf(args, "b"), textOf(args, "c"), textOf(args, "d"));
-    if value = 0 then (if eq(op, "lookup") then "codemode: expected a unique nonempty key=value" else if eq(op, "kv") then "codemode: expected a unique nonempty key=value token" else if eq(op, "around") then "codemode: expected nonempty single-line needle and context 0..40 / 0..80" else if eq(op, "tail") then "codemode: expected 1-9 digit line count" else if codePureArity(op) = 3 then "codemode: expected 1-9 digit indices at UTF-8 boundaries" else "codemode: expected nonempty search text (single line for grep)") else
-    let error := codeResult(dest, value, calls, parent);
-    let release := sys_free(value);
-    error) else
-  if calls = 0 then "codemode: tools are disabled in offline scripts" else
-  let peek := eq(op, "peek");
-  if peek && len(dest) = 0 then "codemode: use let name := peek(path)" else
-  let linesArg := if peek then textOf(args, "lines") else "";
-  if peek && len(linesArg) > 0 && !codeValidIndex(linesArg) then "codemode: peek line count must be 0..32" else
-  let rawLines := if peek && len(linesArg) > 0 then codeIndex(linesArg, 0) else setting("FIRE_CODE_PEEK_LINES", 8, 1, 32);
-  let peekLines := if rawLines > 32 then 32 else rawLines;
-  let dropLines := if peek then (let dl := sys_cJSON_DeleteItemFromObjectCaseSensitive(args, "lines"); 0) else 0;
-  let tool := if peek then "read_file" else op;
-  let local := ptr(calls, 1) = 1;
-  let adviser := ptr(calls, 1) = 2;
-  if adviser && !eq(tool, "read_file") && !kitName(tool) then "codemode: worker programs are read-only" else
-  let count := ptr(calls, 0);
-  -- A foreground tool batch reserves its first call. A plan has no such reservation.
-  let charge := !local && (adviser || count > 0);
-  if charge && ptr(rtRoot(), 25) + ptr(rtRoot(), 55) >= toolLimit() then "codemode: tool budget exhausted" else
-  let inc := store(calls, 0, count + 1);
-  let total := if charge then store(rtRoot(), 3, ptr(rtRoot(), 3) + 1) else 0;
-  let turn := if charge then store(rtRoot(), 25, ptr(rtRoot(), 25) + 1) else 0;
-  let run := if adviser then adviserRead(tool, args) else if local then localCodeTool(tool, args) else runTool(0, tool, args, 0);
-  let reply := ptr(rtRoot(), 47);
-  if reply = 0 then "codemode: missing tool result" else
-  let noMatch := eq(tool, "fgrep") && run = 1 && eq(reply, "exit=1: ");
-  if run != 0 && !noMatch then reply else
-  let payload := if noMatch then "" else reply;
-  let error := if peek then codePeek(dest, payload, out, calls, peekLines) else codeResult(dest, payload, calls, parent);
-  let release := sys_free(reply);
-  let reset := store(rtRoot(), 47, 0);
-  error
-
 -- Only a model-authored terminal call can finish a turn. Each value is a
 -- single identifier or number; only this formatter can introduce spaces.
 partial def codeStripPair(s: u64) : u64 :=
@@ -320,32 +94,12 @@ partial def codeAnswer(args: u64, i: u64, out: u64, slot: u64) : u64 :=
   let drop := sys_free(value);
   if !valid then "codemode: answer needs short IDs or numbers; use print for other text" else codeAnswer(args, i + 1, out, slot)
 
-partial def codeSteps(p: u64, out: u64, state: u64) : u64 :=
-  if rtByte(p) = 0 then (if ptr(state, 4) != 0 then "codemode: syntax error (NOT JS/Python: use let x:=fn(...); no loops/methods/regex; separate statements with ; or newline)" else if ptr(state, 1) = 0 then "codemode: empty program" else 0) else
-  let dest := buf(65);
-  let op := buf(65);
-  let args := sys_cJSON_CreateObject();
-  let next := codeParse(p, dest, op, args, state);
-  let calls := ptr(state, 0);
-  let foreground := calls != 0 && ptr(calls, 1) = 0;
-  let mutates := eq(op, "write_file") || eq(op, "edit_file") || eq(op, "todo_write");
-  let disable := if foreground && mutates then store(calls, 2, 0) else 0;
-  let error := if ptr(state, 2) != 0 then ptr(state, 2) else if next = 0 then "codemode: syntax error (NOT JS/Python: use let x:=fn(...); no loops/methods/regex; separate statements with ; or newline)" else
-    if !eq(op, "answer") then codeEval(dest, op, args, out, calls, 0) else
-    if !foreground || rtByte(next) != 0 || len(dest) != 0 || len(out) != 0 then "codemode: answer must be the only output and last statement of a model program" else
-    codeAnswer(args, 0, out, ptr(calls, 2));
-  let freeDest := sys_free(dest);
-  let freeOp := sys_free(op);
-  let freeArgs := sys_cJSON_Delete(args);
-  if error != 0 then error else codeSteps(next, out, state)
-
 partial def codeProgram(p: u64, out: u64, calls: u64) : u64 :=
-  -- Shared tool counter (zero for pure eval), total call count, first nested error, IO call count, let continuation.
-  let state := buf(40);
-  let init := store(state, 0, calls);
-  let error := codeSteps(codeSkip(p), out, state);
-  let release := sys_free(state);
-  error
+  let vm := vmNew(p, out, calls);
+  let root := cpParse(vm);
+  let err := if ptr(vm, 11) != 0 then ptr(vm, 11) else vmRun(vm, root);
+  let drop := vmDestroy(vm);
+  err
 
 partial def codeRead(fd: u64, p: u64, n: u64, limit: u64) : u64 :=
   let room := limit + 1 - n;

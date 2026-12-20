@@ -1,0 +1,746 @@
+-- Sandboxed VM arena, lexer, and recursive-descent parser for Code Mode.
+-- Pure Fire (--system). Zero backslash escapes in Fire source strings.
+-- Vm layout (32 words = 256B):
+-- [0]=allocHead [1]=allocCount [2]=allocBytes [3]=maxAllocs [4]=maxBytes [5]=zeroBuf
+-- [6]=calls [7]=out [8]=outCap [9]=stepsLeft [10]=ioCalls [11]=err
+-- [12]=sig [13]=retVal [14]=globalEnv [15]=depth [16]=loopDepth [17]=valLimit
+-- [18]=astSlab [19]=astCount [20]=src [21]=srcLen [22]=pos
+-- [23]=tokKind [24]=tokStart [25]=reScratch [26]=tokLen [27]=tokInt
+-- [28]=tokStr [29]=tokAux [30]=tokFlags (nlBefore | prevVal*2 | parseDepth*4) [31]=0
+
+partial def vmFail(vm: u64, msg: u64) : u64 :=
+  if ptr(vm, 11) = 0 then store(vm, 11, msg) else 0
+
+partial def vmAlloc(vm: u64, bytes: u64) : u64 :=
+  let need := if bytes = 0 then 8 else bytes;
+  let cnt := ptr(vm, 1);
+  let used := ptr(vm, 2);
+  if ptr(vm, 11) != 0 || cnt >= ptr(vm, 3) || need > ptr(vm, 4) || used > ptr(vm, 4) - need then (
+    let f := vmFail(vm, "codemode: memory limit exceeded");
+    ptr(vm, 5)) else
+  let raw := sys_calloc(1, need + 16);
+  if raw = 0 then (
+    let f := vmFail(vm, "codemode: out of memory");
+    ptr(vm, 5)) else
+  let link := store(raw, 0, ptr(vm, 0));
+  let head := store(vm, 0, raw);
+  let c1 := store(vm, 1, cnt + 1);
+  let u1 := store(vm, 2, used + need);
+  raw + 16
+
+partial def vmStrDup(vm: u64, src: u64, n: u64) : u64 :=
+  let p := vmAlloc(vm, n + 1);
+  let cp := if n > 0 && p != ptr(vm, 5) then sys_memcpy(p, src, n) else 0;
+  let z := if p != ptr(vm, 5) then rtSetByte(p + n, 0) else 0;
+  p
+
+partial def vmFreeChain(node: u64) : u64 :=
+  if node = 0 then 0 else
+  let nxt := ptr(node, 0);
+  let drop := sys_free(node);
+  vmFreeChain(nxt)
+
+partial def vmNew(src: u64, out: u64, calls: u64) : u64 :=
+  let offline := calls = 0;
+  let vm := buf(256);
+  let zb := buf(256);
+  let sf := store(zb + 152, 0, 1);
+  let st0 := store(zb + 176, 0, 1);
+  let st1 := store(zb + 176, 1, 1);
+  let w3 := store(vm, 3, if offline then 262144 else 65536);
+  let w4 := store(vm, 4, if offline then 16777216 else 4194304);
+  let w5 := store(vm, 5, zb);
+  let w6 := store(vm, 6, calls);
+  let w7 := store(vm, 7, out);
+  let w8 := store(vm, 8, codeLimit(calls));
+  let w9 := store(vm, 9, if offline then 200000 else 50000);
+  let w17 := store(vm, 17, codeLimit(calls));
+  let slab := vmAlloc(vm, 2048 * 64);
+  let w18 := store(vm, 18, slab);
+  let w20 := store(vm, 20, src);
+  let w21 := store(vm, 21, len(src));
+  vm
+
+partial def vmDestroy(vm: u64) : u64 :=
+  let dropRe := if ptr(vm, 25) != 0 then sys_free(ptr(vm, 25)) else 0;
+  let dropChain := vmFreeChain(ptr(vm, 0));
+  let dropZero := sys_free(ptr(vm, 5));
+  sys_free(vm)
+
+partial def cpNl(vm: u64) : u64 := ptr(vm, 30) % 2
+partial def cpPrevVal(vm: u64) : u64 := (ptr(vm, 30) / 2) % 2
+partial def cpDepth(vm: u64) : u64 := ptr(vm, 30) / 4
+partial def cpSetFlags(vm: u64, nl: u64, pv: u64, dp: u64) : u64 :=
+  store(vm, 30, nl + pv * 2 + dp * 4)
+
+partial def cpIsAlpha(c: u64) : bool :=
+  c = 95 || c = 36 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+partial def cpIsDigit(c: u64) : bool := c >= 48 && c <= 57
+partial def cpIsAlnum(c: u64) : bool := cpIsAlpha(c) || cpIsDigit(c)
+partial def cpHexVal(c: u64) : u64 :=
+  if c >= 48 && c <= 57 then c - 48 else
+  if c >= 65 && c <= 70 then c - 55 else
+  if c >= 97 && c <= 102 then c - 87 else 99
+
+partial def cpByte(vm: u64, i: u64) : u64 :=
+  if i >= ptr(vm, 21) then 0 else rtByte(ptr(vm, 20) + i)
+
+partial def cpSkipWs(vm: u64, i: u64, nl: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 32 || c = 9 || c = 13 then cpSkipWs(vm, i + 1, nl) else
+  if c = 10 then cpSkipWs(vm, i + 1, 1) else
+  if c = 47 && cpByte(vm, i + 1) = 47 then cpSkipLine(vm, i + 2, nl) else
+  if c = 47 && cpByte(vm, i + 1) = 42 then cpSkipBlock(vm, i + 2, nl) else
+  if c = 45 && cpByte(vm, i + 1) = 45 && cpPrevVal(vm) = 0 && (
+    let c2 := cpByte(vm, i + 2);
+    c2 = 32 || c2 = 9 || c2 = 45 || c2 = 10 || c2 = 13 || c2 = 0) then cpSkipLine(vm, i + 2, nl) else (
+    let s := store(vm, 22, i);
+    nl)
+
+partial def cpSkipLine(vm: u64, i: u64, nl: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 then cpSkipWs(vm, i, nl) else
+  if c = 10 then cpSkipWs(vm, i + 1, 1) else
+  cpSkipLine(vm, i + 1, nl)
+
+partial def cpSkipBlock(vm: u64, i: u64, nl: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 then (let f := vmFail(vm, "codemode: unterminated block comment"); let s := store(vm, 22, i); nl) else
+  if c = 42 && cpByte(vm, i + 1) = 47 then cpSkipWs(vm, i + 2, nl) else
+  cpSkipBlock(vm, i + 1, if c = 10 then 1 else nl)
+
+partial def cpKwKind(s: u64) : u64 :=
+  if eq(s, "let") then 10 else if eq(s, "const") then 11 else if eq(s, "var") then 12 else
+  if eq(s, "if") then 13 else if eq(s, "then") then 14 else if eq(s, "else") then 15 else
+  if eq(s, "while") then 16 else if eq(s, "for") then 17 else if eq(s, "of") then 18 else
+  if eq(s, "in") then 19 else if eq(s, "fn") then 20 else if eq(s, "function") then 21 else
+  if eq(s, "def") then 22 else if eq(s, "return") then 23 else if eq(s, "break") then 24 else
+  if eq(s, "continue") then 25 else if eq(s, "true") then 26 else if eq(s, "false") then 27 else
+  if eq(s, "null") then 28 else if eq(s, "nil") then 29 else if eq(s, "undefined") then 30 else
+  if eq(s, "typeof") then 31 else 1
+
+partial def cpKindEndsVal(k: u64) : u64 :=
+  if (k >= 1 && k <= 4) || (k >= 26 && k <= 30) || k = 41 || k = 43 || k = 45 || k = 59 || k = 60 then 1 else 0
+
+partial def cpScanIdentEnd(vm: u64, i: u64) : u64 :=
+  if cpIsAlnum(cpByte(vm, i)) then cpScanIdentEnd(vm, i + 1) else i
+
+partial def cpScanHex(vm: u64, i: u64, acc: u64) : u64 :=
+  let v := cpHexVal(cpByte(vm, i));
+  if v = 99 then (let p := store(vm, 22, i); acc) else
+  cpScanHex(vm, i + 1, acc * 16 + v)
+
+partial def cpScanDec(vm: u64, i: u64, acc: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if cpIsDigit(c) then cpScanDec(vm, i + 1, acc * 10 + (c - 48)) else
+  if c = 95 && cpIsDigit(cpByte(vm, i + 1)) then cpScanDec(vm, i + 1, acc) else (
+    let p := store(vm, 22, i);
+    acc)
+
+partial def cpScanStrLoop(vm: u64, i: u64, quote: u64, dst: u64, n: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 || c = 10 || c = 13 then (let f := vmFail(vm, "codemode: unterminated string"); n) else
+  if c = quote then (let p := store(vm, 22, i + 1); n) else
+  if c = 92 then (
+    let e := cpByte(vm, i + 1);
+    if e = 0 then (let f := vmFail(vm, "codemode: unterminated string escape"); n) else
+    let v := if e = 110 then 10 else if e = 114 then 13 else if e = 116 then 9 else if e = 48 then 0 else e;
+    let w := if v = 0 then (let f := vmFail(vm, "codemode: NUL byte not allowed in string"); 0) else rtSetByte(dst + n, v);
+    cpScanStrLoop(vm, i + 2, quote, dst, n + 1)) else (
+    let w := rtSetByte(dst + n, c);
+    cpScanStrLoop(vm, i + 1, quote, dst, n + 1))
+
+partial def cpScanStrEnd(vm: u64, i: u64, quote: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 || c = 10 || c = 13 then i else
+  if c = quote then i else
+  if c = 92 && cpByte(vm, i + 1) != 0 then cpScanStrEnd(vm, i + 2, quote) else
+  cpScanStrEnd(vm, i + 1, quote)
+
+partial def cpScanRegexEnd(vm: u64, i: u64, inCls: bool) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 || c = 10 || c = 13 then 0 else
+  if c = 92 && cpByte(vm, i + 1) != 0 then cpScanRegexEnd(vm, i + 2, inCls) else
+  if c = 91 then cpScanRegexEnd(vm, i + 1, true) else
+  if c = 93 then cpScanRegexEnd(vm, i + 1, false) else
+  if c = 47 && !inCls then i else
+  cpScanRegexEnd(vm, i + 1, inCls)
+
+partial def cpScanFlagsEnd(vm: u64, i: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c >= 97 && c <= 122 then cpScanFlagsEnd(vm, i + 1) else i
+
+partial def cpSetTok(vm: u64, kind: u64, start: u64, nextPos: u64, nl: u64) : u64 :=
+  let w1 := store(vm, 22, nextPos);
+  let w2 := store(vm, 23, kind);
+  let w3 := store(vm, 24, start);
+  let w4 := store(vm, 26, nextPos - start);
+  let wf := cpSetFlags(vm, nl, cpKindEndsVal(kind), cpDepth(vm));
+  kind
+
+partial def cpNext(vm: u64) : u64 :=
+  if ptr(vm, 11) != 0 then (let k := store(vm, 23, 0); 0) else
+  let nl := cpSkipWs(vm, ptr(vm, 22), 0);
+  if ptr(vm, 11) != 0 then (let k := store(vm, 23, 0); 0) else
+  let i := ptr(vm, 22);
+  let c := cpByte(vm, i);
+  if c = 0 then cpSetTok(vm, 0, i, i, nl) else
+  if cpIsAlpha(c) then (
+    let e := cpScanIdentEnd(vm, i + 1);
+    let s := vmStrDup(vm, ptr(vm, 20) + i, e - i);
+    let ws := store(vm, 28, s);
+    cpSetTok(vm, cpKwKind(s), i, e, nl)) else
+  if cpIsDigit(c) then (
+    let isHex := c = 48 && (cpByte(vm, i + 1) = 120 || cpByte(vm, i + 1) = 88);
+    let v := if isHex then cpScanHex(vm, i + 2, 0) else cpScanDec(vm, i, 0);
+    let wi := store(vm, 27, v);
+    cpSetTok(vm, 2, i, ptr(vm, 22), nl)) else
+  if c = 34 || c = 39 then (
+    let stop := cpScanStrEnd(vm, i + 1, c);
+    let dst := vmAlloc(vm, stop - i + 1);
+    let n := cpScanStrLoop(vm, i + 1, c, dst, 0);
+    let z := rtSetByte(dst + n, 0);
+    let ws := store(vm, 28, dst);
+    let w1 := store(vm, 23, 3);
+    let w2 := store(vm, 24, i);
+    let w3 := store(vm, 26, n);
+    let wf := cpSetFlags(vm, nl, 1, cpDepth(vm));
+    3) else
+  if c = 96 then cpSetTok(vm, 5, i, i + 1, nl) else (
+    let c1 := cpByte(vm, i + 1);
+    let c2 := cpByte(vm, i + 2);
+    if c = 47 && c1 = 61 then cpSetTok(vm, 57, i, i + 2, nl) else
+    if c = 47 && cpPrevVal(vm) = 0 then (
+      let endR := cpScanRegexEnd(vm, i + 1, false);
+      if endR = 0 then (let f := vmFail(vm, "codemode: unterminated regex literal"); 0) else
+      let fEnd := cpScanFlagsEnd(vm, endR + 1);
+      let flags := reParseFlags(ptr(vm, 20) + endR + 1, fEnd - (endR + 1), 0, 0);
+      if flags = 999 then (let f := vmFail(vm, "codemode: invalid regex flags (use i, g, m, s)"); 0) else
+      let pat := vmStrDup(vm, ptr(vm, 20) + i + 1, endR - (i + 1));
+      let ws := store(vm, 28, pat);
+      let wa := store(vm, 29, flags);
+      let w1 := store(vm, 22, fEnd);
+      let w2 := store(vm, 23, 4);
+      let w3 := store(vm, 24, i);
+      let w4 := store(vm, 26, endR - (i + 1));
+      let wf := cpSetFlags(vm, nl, 1, cpDepth(vm));
+      4) else
+    if c = 61 && c1 = 61 && c2 = 61 then cpSetTok(vm, 64, i, i + 3, nl) else
+    if c = 33 && c1 = 61 && c2 = 61 then cpSetTok(vm, 66, i, i + 3, nl) else
+    if c = 61 && c1 = 61 then cpSetTok(vm, 63, i, i + 2, nl) else
+    if c = 61 && c1 = 62 then cpSetTok(vm, 51, i, i + 2, nl) else
+    if c = 33 && c1 = 61 then cpSetTok(vm, 65, i, i + 2, nl) else
+    if c = 60 && c1 = 61 then cpSetTok(vm, 68, i, i + 2, nl) else
+    if c = 62 && c1 = 61 then cpSetTok(vm, 70, i, i + 2, nl) else
+    if c = 38 && c1 = 38 then cpSetTok(vm, 62, i, i + 2, nl) else
+    if c = 124 && c1 = 124 then cpSetTok(vm, 61, i, i + 2, nl) else
+    if c = 58 && c1 = 61 then cpSetTok(vm, 53, i, i + 2, nl) else
+    if c = 43 && c1 = 61 then cpSetTok(vm, 54, i, i + 2, nl) else
+    if c = 45 && c1 = 61 then cpSetTok(vm, 55, i, i + 2, nl) else
+    if c = 42 && c1 = 61 then cpSetTok(vm, 56, i, i + 2, nl) else
+    if c = 37 && c1 = 61 then cpSetTok(vm, 58, i, i + 2, nl) else
+    if c = 43 && c1 = 43 then cpSetTok(vm, 59, i, i + 2, nl) else
+    if c = 45 && c1 = 45 then cpSetTok(vm, 60, i, i + 2, nl) else
+    let k := if c = 40 then 40 else if c = 41 then 41 else if c = 91 then 42 else if c = 93 then 43 else
+      if c = 123 then 44 else if c = 125 then 45 else if c = 59 then 46 else if c = 44 then 47 else
+      if c = 46 then 48 else if c = 58 then 49 else if c = 63 then 50 else if c = 61 then 52 else
+      if c = 60 then 67 else if c = 62 then 69 else if c = 43 then 71 else if c = 45 then 72 else
+      if c = 42 then 73 else if c = 47 then 74 else if c = 37 then 75 else if c = 33 then 76 else 0;
+    if k = 0 then (let f := vmFail(vm, "codemode: unexpected character"); 0) else
+    cpSetTok(vm, k, i, i + 1, nl))
+
+partial def cpSaveLex(vm: u64) : u64 :=
+  let s := vmAlloc(vm, 72);
+  let w0 := store(s, 0, ptr(vm, 22));
+  let w1 := store(s, 1, ptr(vm, 23));
+  let w2 := store(s, 2, ptr(vm, 24));
+  let w3 := store(s, 3, ptr(vm, 26));
+  let w4 := store(s, 4, ptr(vm, 27));
+  let w5 := store(s, 5, ptr(vm, 28));
+  let w6 := store(s, 6, ptr(vm, 29));
+  let w7 := store(s, 7, ptr(vm, 30));
+  s
+
+partial def cpLoadLex(vm: u64, s: u64) : u64 :=
+  let w0 := store(vm, 22, ptr(s, 0));
+  let w1 := store(vm, 23, ptr(s, 1));
+  let w2 := store(vm, 24, ptr(s, 2));
+  let w3 := store(vm, 26, ptr(s, 3));
+  let w4 := store(vm, 27, ptr(s, 4));
+  let w5 := store(vm, 28, ptr(s, 5));
+  let w6 := store(vm, 29, ptr(s, 6));
+  store(vm, 30, ptr(s, 7))
+
+partial def cpNode(vm: u64, kind: u64, a: u64, b: u64, c: u64) : u64 :=
+  let idx := ptr(vm, 19);
+  if idx >= 2048 then (let f := vmFail(vm, "codemode: program too large (2048 AST nodes max)"); ptr(vm, 5)) else
+  let p := ptr(vm, 18) + idx * 64;
+  let inc := store(vm, 19, idx + 1);
+  let w0 := store(p, 0, kind);
+  let w1 := store(p, 1, a);
+  let w2 := store(p, 2, b);
+  let w3 := store(p, 3, c);
+  let w4 := store(p, 4, 0);
+  let w5 := store(p, 5, 0);
+  p
+
+partial def cpPush(vm: u64, headBox: u64, tailBox: u64, item: u64) : u64 :=
+  let cell := vmAlloc(vm, 16);
+  let w0 := store(cell, 0, item);
+  let w1 := store(cell, 1, 0);
+  if ptr(headBox, 0) = 0 then (let h := store(headBox, 0, cell); store(tailBox, 0, cell)) else (
+    let l := store(ptr(tailBox, 0), 1, cell);
+    store(tailBox, 0, cell))
+
+partial def cpPushPair(vm: u64, headBox: u64, tailBox: u64, key: u64, val: u64) : u64 :=
+  let cell := vmAlloc(vm, 24);
+  let w0 := store(cell, 0, key);
+  let w1 := store(cell, 1, val);
+  let w2 := store(cell, 2, 0);
+  if ptr(headBox, 0) = 0 then (let h := store(headBox, 0, cell); store(tailBox, 0, cell)) else (
+    let l := store(ptr(tailBox, 0), 2, cell);
+    store(tailBox, 0, cell))
+
+partial def cpEnter(vm: u64) : bool :=
+  let dp := cpDepth(vm);
+  if dp >= 64 then (let f := vmFail(vm, "codemode: nesting depth exceeded"); false) else (
+    let w := cpSetFlags(vm, cpNl(vm), cpPrevVal(vm), dp + 1);
+    true)
+
+partial def cpLeave(vm: u64) : u64 :=
+  let dp := cpDepth(vm);
+  cpSetFlags(vm, cpNl(vm), cpPrevVal(vm), if dp > 0 then dp - 1 else 0)
+
+partial def cpEat(vm: u64, kind: u64) : bool :=
+  if ptr(vm, 23) = kind then (let adv := cpNext(vm); true) else false
+
+partial def cpExpect(vm: u64, kind: u64, msg: u64) : bool :=
+  if cpEat(vm, kind) then true else (let f := vmFail(vm, msg); false)
+
+partial def cpIsNameTok(k: u64) : bool := k = 1 || (k >= 10 && k <= 31)
+
+partial def cpIsArrowAhead(vm: u64) : bool :=
+  let snap := cpSaveLex(vm);
+  let ok := cpArrowParams(vm, true);
+  let restore := cpLoadLex(vm, snap);
+  ok
+
+partial def cpArrowParams(vm: u64, first: bool) : bool :=
+  let k := ptr(vm, 23);
+  if k = 41 then (let adv := cpNext(vm); ptr(vm, 23) = 51) else
+  if !first then (
+    if k != 47 then false else
+    let adv := cpNext(vm);
+    if ptr(vm, 23) != 1 then false else
+    let adv2 := cpNext(vm);
+    cpArrowParams(vm, false)) else
+  if k != 1 then false else
+  let adv := cpNext(vm);
+  cpArrowParams(vm, false)
+
+partial def cpParseParamList(vm: u64, hB: u64, tB: u64, first: bool) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if ptr(vm, 23) = 41 then (let adv := cpNext(vm); ptr(hB, 0)) else
+  let sep := if first then true else cpExpect(vm, 47, "codemode: expected , in parameter list");
+  if !sep || ptr(vm, 23) != 1 then (let f := vmFail(vm, "codemode: expected parameter name"); 0) else
+  let name := ptr(vm, 28);
+  let adv := cpNext(vm);
+  let p := cpPush(vm, hB, tB, name);
+  cpParseParamList(vm, hB, tB, false)
+
+partial def cpParseFnBody(vm: u64, name: u64, params: u64) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if ptr(vm, 23) = 44 then (
+    let body := cpParseBlock(vm);
+    cpNode(vm, 17, name, params, body)) else (
+    let e := cpParseExpr(vm);
+    let n := cpNode(vm, 17, name, params, e);
+    let ex := store(n, 4, 1);
+    n)
+
+partial def cpParseTemplate(vm: u64) : u64 :=
+  let acc := cpParseTemplateLoop(vm, 0);
+  if ptr(vm, 11) != 0 then 0 else
+  if acc = 0 then cpNode(vm, 4, vmStrDup(vm, "", 0), 0, 0) else acc
+
+partial def cpScanTmplChunk(vm: u64, i: u64, dst: u64, n: u64) : u64 :=
+  let c := cpByte(vm, i);
+  if c = 0 then (let f := vmFail(vm, "codemode: unterminated template string"); let s := store(vm, 22, i); n) else
+  if c = 96 then (let p := store(vm, 22, i + 1); let q := store(vm, 29, 0); n) else
+  if c = 36 && cpByte(vm, i + 1) = 123 then (let p := store(vm, 22, i + 2); let q := store(vm, 29, 1); n) else
+  if c = 92 then (
+    let e := cpByte(vm, i + 1);
+    if e = 0 then (let f := vmFail(vm, "codemode: unterminated template escape"); let s := store(vm, 22, i + 1); n) else
+    let v := if e = 110 then 10 else if e = 114 then 13 else if e = 116 then 9 else e;
+    let w := rtSetByte(dst + n, v);
+    cpScanTmplChunk(vm, i + 2, dst, n + 1)) else (
+    let w := rtSetByte(dst + n, c);
+    cpScanTmplChunk(vm, i + 1, dst, n + 1))
+
+partial def cpParseTemplateLoop(vm: u64, acc: u64) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  let start := ptr(vm, 22);
+  let dst := vmAlloc(vm, ptr(vm, 21) - start + 1);
+  let n := cpScanTmplChunk(vm, start, dst, 0);
+  if ptr(vm, 11) != 0 then 0 else
+  let z := rtSetByte(dst + n, 0);
+  let chunk := if n > 0 || (acc = 0 && ptr(vm, 29) = 0) then cpNode(vm, 4, dst, n, 0) else 0;
+  let nextAcc := if chunk = 0 then acc else if acc = 0 then chunk else cpNode(vm, 10, 71, acc, chunk);
+  if ptr(vm, 29) = 0 then (let adv := cpNext(vm); nextAcc) else (
+    let adv := cpNext(vm);
+    let expr := cpParseExpr(vm);
+    if ptr(vm, 11) != 0 || ptr(vm, 23) != 45 then (let f := vmFail(vm, "codemode: expected } in template string"); 0) else
+    let joined := if nextAcc = 0 then expr else cpNode(vm, 10, 71, nextAcc, expr);
+    cpParseTemplateLoop(vm, joined))
+
+partial def cpParseArrayItems(vm: u64, hB: u64, tB: u64, cntBox: u64, first: bool) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if cpEat(vm, 43) then cpNode(vm, 7, ptr(hB, 0), ptr(cntBox, 0), 0) else
+  let sep := if first then true else cpExpect(vm, 47, "codemode: expected , or ] in array");
+  if !sep then 0 else
+  if cpEat(vm, 43) then cpNode(vm, 7, ptr(hB, 0), ptr(cntBox, 0), 0) else
+  let item := cpParseExpr(vm);
+  let p := cpPush(vm, hB, tB, item);
+  let inc := store(cntBox, 0, ptr(cntBox, 0) + 1);
+  cpParseArrayItems(vm, hB, tB, cntBox, false)
+
+partial def cpParseObjItems(vm: u64, hB: u64, tB: u64, first: bool) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if cpEat(vm, 45) then cpNode(vm, 8, ptr(hB, 0), 0, 0) else
+  let sep := if first then true else cpExpect(vm, 47, "codemode: expected , or } in object");
+  if !sep then 0 else
+  if cpEat(vm, 45) then cpNode(vm, 8, ptr(hB, 0), 0, 0) else
+  let k := ptr(vm, 23);
+  if k != 3 && !cpIsNameTok(k) then (let f := vmFail(vm, "codemode: expected object key"); 0) else
+  let key := ptr(vm, 28);
+  let adv := cpNext(vm);
+  let val := if cpEat(vm, 49) then cpParseExpr(vm) else
+    if k = 1 then cpNode(vm, 6, key, 0, 0) else (let f := vmFail(vm, "codemode: expected : after object key"); 0);
+  let p := cpPushPair(vm, hB, tB, key, val);
+  cpParseObjItems(vm, hB, tB, false)
+
+partial def cpParsePrimary(vm: u64) : u64 :=
+  if ptr(vm, 11) != 0 || !cpEnter(vm) then 0 else
+  let k := ptr(vm, 23);
+  let node := if k = 28 || k = 29 || k = 30 then (let a := cpNext(vm); cpNode(vm, 1, 0, 0, 0)) else
+    if k = 26 || k = 27 then (let a := cpNext(vm); cpNode(vm, 2, if k = 26 then 1 else 0, 0, 0)) else
+    if k = 2 then (let v := ptr(vm, 27); let a := cpNext(vm); cpNode(vm, 3, v, 0, 0)) else
+    if k = 3 then (let s := ptr(vm, 28); let n := ptr(vm, 26); let a := cpNext(vm); cpNode(vm, 4, s, n, 0)) else
+    if k = 4 then (let p := ptr(vm, 28); let n := ptr(vm, 26); let fl := ptr(vm, 29); let a := cpNext(vm); cpNode(vm, 5, p, n, fl)) else
+    if k = 5 then cpParseTemplate(vm) else
+    if k = 1 then (
+      let name := ptr(vm, 28);
+      let a := cpNext(vm);
+      if cpEat(vm, 51) then (
+        let pCell := vmAlloc(vm, 16);
+        let pw := store(pCell, 0, name);
+        cpParseFnBody(vm, 0, pCell)) else
+      cpNode(vm, 6, name, 0, 0)) else
+    if k = 40 then (
+      let a := cpNext(vm);
+      if cpIsArrowAhead(vm) then (
+        let hB := vmAlloc(vm, 8);
+        let tB := vmAlloc(vm, 8);
+        let params := cpParseParamList(vm, hB, tB, true);
+        let ar := cpExpect(vm, 51, "codemode: expected =>");
+        cpParseFnBody(vm, 0, params)) else (
+        let e := cpParseExpr(vm);
+        let cl := cpExpect(vm, 41, "codemode: expected )");
+        e)) else
+    if k = 42 then (
+      let a := cpNext(vm);
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      let cB := vmAlloc(vm, 8);
+      cpParseArrayItems(vm, hB, tB, cB, true)) else
+    if k = 44 then (
+      let a := cpNext(vm);
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      cpParseObjItems(vm, hB, tB, true)) else
+    if k = 20 || k = 21 then (
+      let a := cpNext(vm);
+      let name := if ptr(vm, 23) = 1 then (let nm := ptr(vm, 28); let a2 := cpNext(vm); nm) else 0;
+      let lp := cpExpect(vm, 40, "codemode: expected ( in function");
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      let params := cpParseParamList(vm, hB, tB, true);
+      let body := cpParseBlock(vm);
+      cpNode(vm, 17, name, params, body)) else
+    if k = 13 then (
+      let a := cpNext(vm);
+      let cond := cpParseExpr(vm);
+      let th := cpExpect(vm, 14, "codemode: expected then in if expression");
+      let te := cpParseExpr(vm);
+      let el := cpExpect(vm, 15, "codemode: expected else in if expression");
+      let fe := cpParseExpr(vm);
+      cpNode(vm, 11, cond, te, fe)) else
+    (let f := vmFail(vm, "codemode: syntax error (unexpected token)"); 0);
+  let lv := cpLeave(vm);
+  node
+
+partial def cpParseArgs(vm: u64, hB: u64, tB: u64, cntBox: u64, first: bool) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if cpEat(vm, 41) then ptr(hB, 0) else
+  let sep := if first then true else cpExpect(vm, 47, "codemode: expected , or ) in call");
+  if !sep then 0 else
+  let arg := cpParseExpr(vm);
+  let p := cpPush(vm, hB, tB, arg);
+  let inc := store(cntBox, 0, ptr(cntBox, 0) + 1);
+  cpParseArgs(vm, hB, tB, cntBox, false)
+
+partial def cpParsePostfix(vm: u64, node: u64) : u64 :=
+  if ptr(vm, 11) != 0 || node = 0 then node else
+  let k := ptr(vm, 23);
+  if k = 40 then (
+    let a := cpNext(vm);
+    let hB := vmAlloc(vm, 8);
+    let tB := vmAlloc(vm, 8);
+    let cB := vmAlloc(vm, 8);
+    let args := cpParseArgs(vm, hB, tB, cB, true);
+    cpParsePostfix(vm, cpNode(vm, 14, node, args, ptr(cB, 0)))) else
+  if k = 42 then (
+    let a := cpNext(vm);
+    let idx := cpParseExpr(vm);
+    let cl := cpExpect(vm, 43, "codemode: expected ]");
+    cpParsePostfix(vm, cpNode(vm, 15, node, idx, 0))) else
+  if k = 48 then (
+    let a := cpNext(vm);
+    if !cpIsNameTok(ptr(vm, 23)) then (let f := vmFail(vm, "codemode: expected property name after ."); 0) else
+    let prop := ptr(vm, 28);
+    let a2 := cpNext(vm);
+    cpParsePostfix(vm, cpNode(vm, 16, node, prop, 0))) else
+  if (k = 59 || k = 60) && cpNl(vm) = 0 then (
+    let a := cpNext(vm);
+    cpNode(vm, 13, k, node, 0)) else node
+
+partial def cpParseUnary(vm: u64) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  let k := ptr(vm, 23);
+  if k = 72 || k = 71 || k = 76 || k = 31 then (
+    let a := cpNext(vm);
+    cpNode(vm, 9, k, cpParseUnary(vm), 0)) else
+  if k = 59 || k = 60 then (
+    let a := cpNext(vm);
+    cpNode(vm, 13, k, cpParseUnary(vm), 1)) else
+  cpParsePostfix(vm, cpParsePrimary(vm))
+
+partial def cpBinPrec(k: u64) : u64 :=
+  if k = 61 then 1 else
+  if k = 62 then 2 else
+  if k >= 63 && k <= 66 then 3 else
+  if k >= 67 && k <= 70 then 4 else
+  if k = 71 || k = 72 then 5 else
+  if k >= 73 && k <= 75 then 6 else 0
+
+partial def cpParseBin(vm: u64, minPrec: u64) : u64 :=
+  let left := cpParseUnary(vm);
+  cpParseBinLoop(vm, left, minPrec)
+
+partial def cpParseBinLoop(vm: u64, left: u64, minPrec: u64) : u64 :=
+  if ptr(vm, 11) != 0 || left = 0 then left else
+  let k := ptr(vm, 23);
+  let prec := cpBinPrec(k);
+  if prec < minPrec || prec = 0 then left else
+  let a := cpNext(vm);
+  let right := cpParseBin(vm, prec + 1);
+  cpParseBinLoop(vm, cpNode(vm, 10, k, left, right), minPrec)
+
+partial def cpParseTernary(vm: u64) : u64 :=
+  let c := cpParseBin(vm, 1);
+  if ptr(vm, 11) != 0 || !cpEat(vm, 50) then c else
+  let t := cpParseExpr(vm);
+  let col := cpExpect(vm, 49, "codemode: expected : in ternary");
+  let f := cpParseExpr(vm);
+  cpNode(vm, 11, c, t, f)
+
+partial def cpParseExpr(vm: u64) : u64 :=
+  if ptr(vm, 11) != 0 || !cpEnter(vm) then 0 else
+  let lhs := cpParseTernary(vm);
+  let k := ptr(vm, 23);
+  let out := if k >= 52 && k <= 58 then (
+    let lk := ptr(lhs, 0);
+    if lk != 6 && lk != 15 && lk != 16 then (let f := vmFail(vm, "codemode: invalid assignment target"); 0) else
+    let a := cpNext(vm);
+    let rhs := cpParseExpr(vm);
+    cpNode(vm, 12, k, lhs, rhs)) else lhs;
+  let lv := cpLeave(vm);
+  out
+
+partial def cpParseDestrNames(vm: u64, hB: u64, tB: u64, first: bool) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  if cpEat(vm, 43) then ptr(hB, 0) else
+  let sep := if first then true else cpExpect(vm, 47, "codemode: expected , or ] in destructuring");
+  if !sep then 0 else
+  if cpEat(vm, 43) then ptr(hB, 0) else
+  if ptr(vm, 23) = 47 then (let p := cpPush(vm, hB, tB, 0); cpParseDestrNames(vm, hB, tB, false)) else
+  if ptr(vm, 23) != 1 then (let f := vmFail(vm, "codemode: expected variable name in destructuring"); 0) else
+  let nm := ptr(vm, 28);
+  let adv := cpNext(vm);
+  let p := cpPush(vm, hB, tB, nm);
+  cpParseDestrNames(vm, hB, tB, false)
+
+partial def cpParseLetDecls(vm: u64, isConst: u64, hB: u64, tB: u64) : u64 :=
+  if ptr(vm, 11) != 0 then 0 else
+  let node := if cpEat(vm, 42) then (
+    let nh := vmAlloc(vm, 8);
+    let nt := vmAlloc(vm, 8);
+    let names := cpParseDestrNames(vm, nh, nt, true);
+    let eqOk := cpEat(vm, 52) || cpEat(vm, 53);
+    if !eqOk then (let f := vmFail(vm, "codemode: expected = in destructuring"); 0) else
+    let init := cpParseExpr(vm);
+    cpNode(vm, 28, names, init, isConst)) else (
+    if ptr(vm, 23) != 1 then (let f := vmFail(vm, "codemode: expected variable name"); 0) else
+    let name := ptr(vm, 28);
+    let a := cpNext(vm);
+    let hasInit := cpEat(vm, 52) || cpEat(vm, 53);
+    let init := if hasInit then cpParseExpr(vm) else if isConst != 0 then (let f := vmFail(vm, "codemode: const requires initializer"); 0) else 0;
+    cpNode(vm, 19, name, init, isConst));
+  let p := cpPush(vm, hB, tB, node);
+  if cpEat(vm, 47) then cpParseLetDecls(vm, isConst, hB, tB) else
+  let head := ptr(hB, 0);
+  if ptr(head, 1) = 0 then ptr(head, 0) else cpNode(vm, 27, head, 0, 0)
+
+partial def cpEndsBlock(s: u64) : bool :=
+  if s = 0 then false else
+  let k := ptr(s, 0);
+  if k = 18 || k = 17 then true else
+  if k = 20 then cpEndsBlock(if ptr(s, 3) != 0 then ptr(s, 3) else ptr(s, 2)) else
+  if k = 21 then cpEndsBlock(ptr(s, 2)) else
+  if k = 22 then cpEndsBlock(ptr(s, 4)) else false
+
+partial def cpSkipSemis(vm: u64) : u64 :=
+  if cpEat(vm, 46) then cpSkipSemis(vm) else 0
+
+partial def cpParseStmtList(vm: u64, hB: u64, tB: u64, stopBrace: bool) : u64 :=
+  let s0 := cpSkipSemis(vm);
+  if ptr(vm, 11) != 0 then 0 else
+  let k := ptr(vm, 23);
+  if k = 0 || (stopBrace && k = 45) then ptr(hB, 0) else
+  let stmt := cpParseStmt(vm);
+  if ptr(vm, 11) != 0 then 0 else
+  let p := cpPush(vm, hB, tB, stmt);
+  let nk := ptr(vm, 23);
+  if nk = 46 then (let s1 := cpSkipSemis(vm); cpParseStmtList(vm, hB, tB, stopBrace)) else
+  if nk = 0 || (stopBrace && nk = 45) then ptr(hB, 0) else
+  if cpNl(vm) != 0 || cpEndsBlock(stmt) then cpParseStmtList(vm, hB, tB, stopBrace) else (
+    let f := vmFail(vm, "codemode: expected ; or newline between statements");
+    0)
+
+partial def cpParseBlock(vm: u64) : u64 :=
+  if !cpExpect(vm, 44, "codemode: expected {") then 0 else
+  let hB := vmAlloc(vm, 8);
+  let tB := vmAlloc(vm, 8);
+  let list := cpParseStmtList(vm, hB, tB, true);
+  let cl := cpExpect(vm, 45, "codemode: expected }");
+  cpNode(vm, 18, list, 0, 0)
+
+partial def cpParseFor(vm: u64) : u64 :=
+  let hasParen := cpEat(vm, 40);
+  let isDecl := ptr(vm, 23) = 10 || ptr(vm, 23) = 11 || ptr(vm, 23) = 12;
+  let snap := cpSaveLex(vm);
+  let declTok := if isDecl then cpNext(vm) else 0;
+  let isDestr := ptr(vm, 23) = 42;
+  let dNames := if isDestr then (
+    let a := cpNext(vm);
+    let nh := vmAlloc(vm, 8);
+    let nt := vmAlloc(vm, 8);
+    cpParseDestrNames(vm, nh, nt, true)) else 0;
+  let varOk := !isDestr && ptr(vm, 23) = 1;
+  let varName := if varOk then ptr(vm, 28) else 0;
+  let advV := if varOk then cpNext(vm) else 0;
+  let isOfIn := (isDestr && ptr(vm, 23) = 18) || (varOk && (ptr(vm, 23) = 18 || ptr(vm, 23) = 19));
+  if isOfIn then (
+    let isIn := if !isDestr && ptr(vm, 23) = 19 then 1 else 0;
+    let advOp := cpNext(vm);
+    let iter := cpParseExpr(vm);
+    let cp := if hasParen then cpExpect(vm, 41, "codemode: expected ) in for") else true;
+    let body := if hasParen then cpParseStmt(vm) else cpParseBlock(vm);
+    let n := cpNode(vm, 22, if isDestr then dNames else varName, isIn, iter);
+    let w4 := store(n, 4, body);
+    let w5 := store(n, 5, if isDestr then 2 else if isDecl then 1 else 0);
+    n) else (
+    let rst := cpLoadLex(vm, snap);
+    let init := if cpEat(vm, 46) then 0 else (
+      let ik := ptr(vm, 23);
+      let it := if ik = 10 || ik = 11 || ik = 12 then (
+        let a := cpNext(vm);
+        let hB := vmAlloc(vm, 8);
+        let tB := vmAlloc(vm, 8);
+        cpParseLetDecls(vm, if ik = 11 then 1 else 0, hB, tB)) else
+        cpNode(vm, 26, cpParseExpr(vm), 0, 0);
+      let sc := cpExpect(vm, 46, "codemode: expected ; in for");
+      it);
+    let cond := if cpEat(vm, 46) then cpNode(vm, 2, 1, 0, 0) else (
+      let c := cpParseExpr(vm);
+      let sc := cpExpect(vm, 46, "codemode: expected ; in for");
+      c);
+    let post := if ptr(vm, 23) = 41 then 0 else cpNode(vm, 26, cpParseExpr(vm), 0, 0);
+    let cp := if hasParen then cpExpect(vm, 41, "codemode: expected ) in for") else true;
+    let body := if hasParen then cpParseStmt(vm) else cpParseBlock(vm);
+    let wh := cpNode(vm, 21, cond, body, post);
+    if init = 0 then wh else (
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      let p1 := cpPush(vm, hB, tB, init);
+      let p2 := cpPush(vm, hB, tB, wh);
+      cpNode(vm, 18, ptr(hB, 0), 0, 0)))
+
+partial def cpParseStmt(vm: u64) : u64 :=
+  if ptr(vm, 11) != 0 || !cpEnter(vm) then 0 else
+  let k := ptr(vm, 23);
+  let node := if k = 44 then cpParseBlock(vm) else
+    if k = 10 || k = 11 || k = 12 then (
+      let a := cpNext(vm);
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      cpParseLetDecls(vm, if k = 11 then 1 else 0, hB, tB)) else
+    if k = 13 then (
+      let a := cpNext(vm);
+      let hasParen := cpEat(vm, 40);
+      let cond := cpParseExpr(vm);
+      let cp := if hasParen then cpExpect(vm, 41, "codemode: expected ) after if condition") else true;
+      let thenB := if cpEat(vm, 14) then cpParseStmt(vm) else if hasParen then cpParseStmt(vm) else cpParseBlock(vm);
+      let elseB := if cpEat(vm, 15) then cpParseStmt(vm) else 0;
+      cpNode(vm, 20, cond, thenB, elseB)) else
+    if k = 16 then (
+      let a := cpNext(vm);
+      let hasParen := cpEat(vm, 40);
+      let cond := cpParseExpr(vm);
+      let cp := if hasParen then cpExpect(vm, 41, "codemode: expected ) after while condition") else true;
+      let body := if hasParen then cpParseStmt(vm) else cpParseBlock(vm);
+      cpNode(vm, 21, cond, body, 0)) else
+    if k = 17 then (let a := cpNext(vm); cpParseFor(vm)) else
+    if k = 20 || k = 21 || k = 22 then (
+      let a := cpNext(vm);
+      if ptr(vm, 23) != 1 then (let f := vmFail(vm, "codemode: expected function name"); 0) else
+      let name := ptr(vm, 28);
+      let a2 := cpNext(vm);
+      let lp := cpExpect(vm, 40, "codemode: expected ( in function");
+      let hB := vmAlloc(vm, 8);
+      let tB := vmAlloc(vm, 8);
+      let params := cpParseParamList(vm, hB, tB, true);
+      let body := if k = 22 && cpEat(vm, 53) then (
+        let e := cpParseExpr(vm);
+        let r := cpNode(vm, 23, e, 0, 0);
+        r) else cpParseBlock(vm);
+      cpNode(vm, 17, name, params, body)) else
+    if k = 23 then (
+      let a := cpNext(vm);
+      let nk := ptr(vm, 23);
+      let val := if nk = 46 || nk = 45 || nk = 0 || cpNl(vm) != 0 then 0 else cpParseExpr(vm);
+      cpNode(vm, 23, val, 0, 0)) else
+    if k = 24 then (let a := cpNext(vm); cpNode(vm, 24, 0, 0, 0)) else
+    if k = 25 then (let a := cpNext(vm); cpNode(vm, 25, 0, 0, 0)) else
+    cpNode(vm, 26, cpParseExpr(vm), 0, 0);
+  let lv := cpLeave(vm);
+  node
+
+partial def cpParse(vm: u64) : u64 :=
+  let first := cpNext(vm);
+  let hB := vmAlloc(vm, 8);
+  let tB := vmAlloc(vm, 8);
+  let list := cpParseStmtList(vm, hB, tB, false);
+  if ptr(vm, 11) != 0 then 0 else
+  if list = 0 then (let f := vmFail(vm, "codemode: empty program"); 0) else
+  cpNode(vm, 18, list, 0, 0)

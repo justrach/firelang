@@ -39,7 +39,7 @@ for source in "$root"/harness/*.fire "$root/runtime/cache.c" "$root/runtime/http
         tmp=$(mktemp -d "$root/.fire-build/code.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT
         trap 'exit 1' INT TERM HUP
-        # Keep the combined bootstrap input under 256 KiB without stripping inline text.
+        # Keep the combined bootstrap input under 512 KiB without stripping inline text.
         LC_ALL=C sed '/^[[:blank:]]*--/d' "$root"/harness/*.fire > "$tmp/code.fire"
         "$root/.fire-build/firec" --system < "$tmp/code.fire" > "$tmp/code.o"
         sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)

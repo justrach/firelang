@@ -1,0 +1,508 @@
+-- Linear-time Thompson NFA / PikeVM regex engine for Code Mode (pure Fire).
+-- No exponential backtracking (ReDoS-proof). Limits: 256B pattern, 512 insns,
+-- 10 capture groups (20 slots), repeat bounds <= 32.
+-- Flags bitmask: 1=i (caseless), 2=g (global), 4=m (multiline), 8=s (dotall).
+-- Insn layout (32B, 4 words): [0]=op [1]=a [2]=b [3]=next.
+-- op: 0=MATCH 1=CHAR 2=ANY 3=CLASS 4=SPLIT 5=JMP 6=SAVE 7=ANCHOR.
+-- Patch sentinel: 65535 means unpatched target edge.
+
+partial def reIsWord(c: u64) : bool :=
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c = 95
+
+partial def reLowerByte(c: u64) : u64 :=
+  if c >= 65 && c <= 90 then c + 32 else c
+
+partial def reParseFlags(s: u64, n: u64, i: u64, acc: u64) : u64 :=
+  if i >= n then acc else
+  let c := rtByte(s + i);
+  let bit := if c = 105 then 1 else if c = 103 then 2 else if c = 109 then 4 else if c = 115 then 8 else 0;
+  if bit = 0 then 999 else
+  if (acc / bit) % 2 = 1 then reParseFlags(s, n, i + 1, acc) else
+  reParseFlags(s, n, i + 1, acc + bit)
+
+partial def reHasFlag(flags: u64, bit: u64) : bool := (flags / bit) % 2 = 1
+
+partial def reInsn(prog: u64, idx: u64) : u64 := ptr(prog, 0) + idx * 32
+
+partial def reEmit(rc: u64, op: u64, a: u64, b: u64, nxt: u64) : u64 :=
+  let prog := ptr(rc, 1);
+  let n := ptr(prog, 1);
+  if n >= 512 then (let e := store(rc, 5, 1); 0) else
+  let p := reInsn(prog, n);
+  let w0 := store(p, 0, op);
+  let w1 := store(p, 1, a);
+  let w2 := store(p, 2, b);
+  let w3 := store(p, 3, nxt);
+  let inc := store(prog, 1, n + 1);
+  n
+
+partial def reFrag(rc: u64, startPc: u64, outList: u64) : u64 :=
+  let f := vmAlloc(ptr(rc, 0), 16);
+  let w0 := store(f, 0, startPc);
+  let w1 := store(f, 1, outList);
+  f
+
+partial def reList(rc: u64, pc: u64, fld: u64) : u64 :=
+  let n := vmAlloc(ptr(rc, 0), 16);
+  let w0 := store(n, 0, pc * 4 + fld);
+  let w1 := store(n, 1, 0);
+  n
+
+partial def reAppend(a: u64, b: u64) : u64 :=
+  if a = 0 then b else
+  if b = 0 then a else
+  if ptr(a, 1) = 0 then (let link := store(a, 1, b); a) else
+  let walk := reAppend(ptr(a, 1), b);
+  a
+
+partial def rePatch(rc: u64, list: u64, target: u64) : u64 :=
+  if list = 0 then 0 else
+  let enc := ptr(list, 0);
+  let insns := ptr(ptr(rc, 1), 0);
+  let w := store(insns, enc, target);
+  rePatch(rc, ptr(list, 1), target)
+
+partial def reClsSet(tbl: u64, ch: u64, ci: bool) : u64 :=
+  let w := rtSetByte(tbl + ch, 1);
+  if !ci then 0 else
+  if ch >= 65 && ch <= 90 then rtSetByte(tbl + ch + 32, 1) else
+  if ch >= 97 && ch <= 122 then rtSetByte(tbl + ch - 32, 1) else 0
+
+partial def reClsRange(tbl: u64, lo: u64, hi: u64, ci: bool) : u64 :=
+  if lo > hi then 0 else
+  let s := reClsSet(tbl, lo, ci);
+  reClsRange(tbl, lo + 1, hi, ci)
+
+partial def reClsPred(tbl: u64, kind: u64, neg: bool, i: u64) : u64 :=
+  if i >= 256 then 0 else
+  let hit := if kind = 1 then (i >= 48 && i <= 57) else
+    if kind = 2 then reIsWord(i) else
+    (i = 32 || i = 9 || i = 10 || i = 13 || i = 11 || i = 12);
+  let want := if neg then !hit else hit;
+  let w := if want then rtSetByte(tbl + i, 1) else 0;
+  reClsPred(tbl, kind, neg, i + 1)
+
+partial def reClsInvert(tbl: u64, i: u64) : u64 :=
+  if i >= 256 then 0 else
+  let w := rtSetByte(tbl + i, if rtByte(tbl + i) = 0 then 1 else 0);
+  reClsInvert(tbl, i + 1)
+
+partial def reEscByte(rc: u64) : u64 :=
+  let pos := ptr(rc, 4);
+  if pos >= ptr(rc, 3) then (let e := store(rc, 5, 1); 0) else
+  let c := rtByte(ptr(rc, 2) + pos);
+  let adv := store(rc, 4, pos + 1);
+  if c = 110 then 10 else if c = 114 then 13 else if c = 116 then 9 else
+  if c = 102 then 12 else if c = 118 then 11 else c
+
+partial def reClsItems(rc: u64, tbl: u64, ci: bool, first: bool) : u64 :=
+  let pos := ptr(rc, 4);
+  let pat := ptr(rc, 2);
+  let patLen := ptr(rc, 3);
+  if ptr(rc, 5) != 0 then 0 else
+  if pos >= patLen then store(rc, 5, 1) else
+  let c := rtByte(pat + pos);
+  if c = 93 && !first then store(rc, 4, pos + 1) else
+  if c = 92 then (
+    let adv := store(rc, 4, pos + 1);
+    if pos + 1 >= patLen then store(rc, 5, 1) else
+    let ec := rtByte(pat + pos + 1);
+    let isShort := ec = 100 || ec = 68 || ec = 119 || ec = 87 || ec = 115 || ec = 83;
+    if isShort then (
+      let adv2 := store(rc, 4, pos + 2);
+      let kind := if ec = 100 || ec = 68 then 1 else if ec = 119 || ec = 87 then 2 else 3;
+      let neg := ec = 68 || ec = 87 || ec = 83;
+      let p := reClsPred(tbl, kind, neg, 0);
+      reClsItems(rc, tbl, ci, false)) else (
+      let ch := reEscByte(rc);
+      let np := ptr(rc, 4);
+      if np + 1 < patLen && rtByte(pat + np) = 45 && rtByte(pat + np + 1) != 93 then (
+        let advD := store(rc, 4, np + 1);
+        let hi := if rtByte(pat + np + 1) = 92 then (let a := store(rc, 4, np + 2); reEscByte(rc)) else (let a := store(rc, 4, np + 2); rtByte(pat + np + 1));
+        if ch > hi then store(rc, 5, 1) else
+        let r := reClsRange(tbl, ch, hi, ci);
+        reClsItems(rc, tbl, ci, false)) else (
+        let s := reClsSet(tbl, ch, ci);
+        reClsItems(rc, tbl, ci, false)))) else (
+    let adv := store(rc, 4, pos + 1);
+    if pos + 2 < patLen && rtByte(pat + pos + 1) = 45 && rtByte(pat + pos + 2) != 93 then (
+      let advD := store(rc, 4, pos + 2);
+      let hi := if rtByte(pat + pos + 2) = 92 then (let a := store(rc, 4, pos + 3); reEscByte(rc)) else (let a := store(rc, 4, pos + 3); rtByte(pat + pos + 2));
+      if c > hi then store(rc, 5, 1) else
+      let r := reClsRange(tbl, c, hi, ci);
+      reClsItems(rc, tbl, ci, false)) else (
+      let s := reClsSet(tbl, c, ci);
+      reClsItems(rc, tbl, ci, false)))
+
+partial def reParseClass(rc: u64) : u64 :=
+  let tbl := vmAlloc(ptr(rc, 0), 256);
+  let ci := reHasFlag(ptr(rc, 6), 1);
+  let neg := ptr(rc, 4) < ptr(rc, 3) && rtByte(ptr(rc, 2) + ptr(rc, 4)) = 94;
+  let adv := if neg then store(rc, 4, ptr(rc, 4) + 1) else 0;
+  let fill := reClsItems(rc, tbl, ci, true);
+  let inv := if neg && ptr(rc, 5) = 0 then reClsInvert(tbl, 0) else 0;
+  let pc := reEmit(rc, 3, tbl, 0, 65535);
+  reFrag(rc, pc, reList(rc, pc, 3))
+
+partial def reParseEscAtom(rc: u64) : u64 :=
+  let pos := ptr(rc, 4);
+  if pos >= ptr(rc, 3) then (let e := store(rc, 5, 1); 0) else
+  let c := rtByte(ptr(rc, 2) + pos);
+  if c = 98 || c = 66 then (
+    let adv := store(rc, 4, pos + 1);
+    let pc := reEmit(rc, 7, if c = 98 then 3 else 4, 0, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3))) else
+  if c = 100 || c = 68 || c = 119 || c = 87 || c = 115 || c = 83 then (
+    let adv := store(rc, 4, pos + 1);
+    let tbl := vmAlloc(ptr(rc, 0), 256);
+    let kind := if c = 100 || c = 68 then 1 else if c = 119 || c = 87 then 2 else 3;
+    let p := reClsPred(tbl, kind, c = 68 || c = 87 || c = 83, 0);
+    let pc := reEmit(rc, 3, tbl, 0, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3))) else (
+    let ch := reEscByte(rc);
+    let ci := if reHasFlag(ptr(rc, 6), 1) then 1 else 0;
+    let pc := reEmit(rc, 1, ch, ci, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3)))
+
+partial def reCloneAdj(v: u64, delta: u64, pc: u64, fld: u64, outBox: u64, rc: u64) : u64 :=
+  if v = 65535 then (
+    let w := store(outBox, 0, reAppend(ptr(outBox, 0), reList(rc, pc, fld)));
+    65535) else v + delta
+
+partial def reSnapInsns(rc: u64, srcStart: u64, srcEnd: u64) : u64 :=
+  let n := srcEnd - srcStart;
+  let snap := vmAlloc(ptr(rc, 0), n * 32 + 8);
+  let cp := sys_memcpy(snap, reInsn(ptr(rc, 1), srcStart), n * 32);
+  snap
+
+partial def reCloneSnapLoop(rc: u64, snap: u64, srcStart: u64, count: u64, base: u64, i: u64, outBox: u64) : u64 :=
+  if i >= count then 0 else
+  let prog := ptr(rc, 1);
+  let sp := snap + i * 32;
+  let op := ptr(sp, 0);
+  let a := ptr(sp, 1);
+  let b := ptr(sp, 2);
+  let nx := ptr(sp, 3);
+  let np := base + i;
+  let delta := base - srcStart;
+  let emitIdx := reEmit(rc, op, a, b, nx);
+  if ptr(rc, 5) != 0 then 0 else
+  let dp := reInsn(prog, np);
+  let adj := if op = 4 then (
+    let wa := store(dp, 1, reCloneAdj(a, delta, np, 1, outBox, rc));
+    store(dp, 2, reCloneAdj(b, delta, np, 2, outBox, rc))) else
+    if op = 5 then store(dp, 1, reCloneAdj(a, delta, np, 1, outBox, rc)) else
+    if op = 0 then 0 else
+    store(dp, 3, reCloneAdj(nx, delta, np, 3, outBox, rc));
+  reCloneSnapLoop(rc, snap, srcStart, count, base, i + 1, outBox)
+
+partial def reCloneSnap(rc: u64, fStart: u64, snap: u64, srcStart: u64, srcEnd: u64) : u64 :=
+  let base := ptr(ptr(rc, 1), 1);
+  let outBox := vmAlloc(ptr(rc, 0), 8);
+  let run := reCloneSnapLoop(rc, snap, srcStart, srcEnd - srcStart, base, 0, outBox);
+  reFrag(rc, fStart + (base - srcStart), ptr(outBox, 0))
+
+partial def reMakeOpt(rc: u64, f: u64, lazy: bool) : u64 :=
+  let s := reEmit(rc, 4, if lazy then 65535 else ptr(f, 0), if lazy then ptr(f, 0) else 65535, 0);
+  reFrag(rc, s, reAppend(ptr(f, 1), reList(rc, s, if lazy then 1 else 2)))
+
+partial def reMakeStar(rc: u64, f: u64, lazy: bool) : u64 :=
+  let s := reEmit(rc, 4, if lazy then 65535 else ptr(f, 0), if lazy then ptr(f, 0) else 65535, 0);
+  let p := rePatch(rc, ptr(f, 1), s);
+  reFrag(rc, s, reList(rc, s, if lazy then 1 else 2))
+
+partial def reMakePlus(rc: u64, f: u64, lazy: bool) : u64 :=
+  let s := reEmit(rc, 4, if lazy then 65535 else ptr(f, 0), if lazy then ptr(f, 0) else 65535, 0);
+  let p := rePatch(rc, ptr(f, 1), s);
+  reFrag(rc, ptr(f, 0), reList(rc, s, if lazy then 1 else 2))
+
+partial def reConcat(rc: u64, f1: u64, f2: u64) : u64 :=
+  if f1 = 0 then f2 else
+  if f2 = 0 then f1 else
+  let p := rePatch(rc, ptr(f1, 1), ptr(f2, 0));
+  reFrag(rc, ptr(f1, 0), ptr(f2, 1))
+
+partial def reEmpty(rc: u64) : u64 :=
+  let pc := reEmit(rc, 5, 65535, 0, 0);
+  reFrag(rc, pc, reList(rc, pc, 1))
+
+partial def reReadUint(rc: u64, acc: u64, seen: bool) : u64 :=
+  let pos := ptr(rc, 4);
+  if pos < ptr(rc, 3) then (
+    let c := rtByte(ptr(rc, 2) + pos);
+    if c >= 48 && c <= 57 then (
+      let adv := store(rc, 4, pos + 1);
+      if acc > 100 then 999 else reReadUint(rc, acc * 10 + (c - 48), true)) else
+    if seen then acc else 999) else
+  if seen then acc else 999
+
+partial def reRepeatMin(rc: u64, acc: u64, spec: u64, left: u64) : u64 :=
+  if left = 0 || ptr(rc, 5) != 0 then acc else
+  let piece := reCloneSnap(rc, ptr(spec, 0), ptr(spec, 1), ptr(spec, 2), ptr(spec, 3));
+  reRepeatMin(rc, reConcat(rc, acc, piece), spec, left - 1)
+
+partial def reRepeatOpt(rc: u64, acc: u64, spec: u64, left: u64, lazy: bool) : u64 :=
+  if left = 0 || ptr(rc, 5) != 0 then acc else
+  let piece := reCloneSnap(rc, ptr(spec, 0), ptr(spec, 1), ptr(spec, 2), ptr(spec, 3));
+  reRepeatOpt(rc, reConcat(rc, acc, reMakeOpt(rc, piece, lazy)), spec, left - 1, lazy)
+
+partial def reParseAtom(rc: u64) : u64 :=
+  let pos := ptr(rc, 4);
+  let pat := ptr(rc, 2);
+  let patLen := ptr(rc, 3);
+  if ptr(rc, 5) != 0 || pos >= patLen then 0 else
+  let c := rtByte(pat + pos);
+  if c = 40 then (
+    let depth := ptr(rc, 8);
+    if depth >= 32 then (let e := store(rc, 5, 1); 0) else
+    let d1 := store(rc, 8, depth + 1);
+    let nonCap := pos + 2 < patLen && rtByte(pat + pos + 1) = 63 && rtByte(pat + pos + 2) = 58;
+    let adv := store(rc, 4, pos + (if nonCap then 3 else 1));
+    let gid := if nonCap then 0 else ptr(rc, 7);
+    let incG := if nonCap then 0 else if gid >= 10 then 0 else store(rc, 7, gid + 1);
+    let inner := reParseAlt(rc);
+    let d2 := store(rc, 8, depth);
+    if ptr(rc, 5) != 0 || ptr(rc, 4) >= patLen || rtByte(pat + ptr(rc, 4)) != 41 then (let e := store(rc, 5, 1); 0) else
+    let close := store(rc, 4, ptr(rc, 4) + 1);
+    let body := if inner = 0 then reEmpty(rc) else inner;
+    if nonCap || gid >= 10 then body else
+    let sOpen := reEmit(rc, 6, gid * 2, 0, ptr(body, 0));
+    let sClose := reEmit(rc, 6, gid * 2 + 1, 0, 65535);
+    let p := rePatch(rc, ptr(body, 1), sClose);
+    reFrag(rc, sOpen, reList(rc, sClose, 3))) else
+  if c = 91 then (let adv := store(rc, 4, pos + 1); reParseClass(rc)) else
+  if c = 92 then (let adv := store(rc, 4, pos + 1); reParseEscAtom(rc)) else
+  if c = 46 then (
+    let adv := store(rc, 4, pos + 1);
+    let pc := reEmit(rc, 2, if reHasFlag(ptr(rc, 6), 8) then 1 else 0, 0, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3))) else
+  if c = 94 || c = 36 then (
+    let adv := store(rc, 4, pos + 1);
+    let pc := reEmit(rc, 7, if c = 94 then 1 else 2, if reHasFlag(ptr(rc, 6), 4) then 1 else 0, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3))) else
+  if c = 42 || c = 43 || c = 63 then (let e := store(rc, 5, 1); 0) else (
+    let adv := store(rc, 4, pos + 1);
+    let pc := reEmit(rc, 1, c, if reHasFlag(ptr(rc, 6), 1) then 1 else 0, 65535);
+    reFrag(rc, pc, reList(rc, pc, 3)))
+
+partial def reParseQuant(rc: u64) : u64 :=
+  let aS := ptr(ptr(rc, 1), 1);
+  let f := reParseAtom(rc);
+  let aE := ptr(ptr(rc, 1), 1);
+  if f = 0 || ptr(rc, 5) != 0 then 0 else
+  let pos := ptr(rc, 4);
+  let pat := ptr(rc, 2);
+  let patLen := ptr(rc, 3);
+  if pos >= patLen then f else
+  let c := rtByte(pat + pos);
+  if c = 42 || c = 43 || c = 63 then (
+    let lazy := pos + 1 < patLen && rtByte(pat + pos + 1) = 63;
+    let adv := store(rc, 4, pos + (if lazy then 2 else 1));
+    if c = 42 then reMakeStar(rc, f, lazy) else
+    if c = 43 then reMakePlus(rc, f, lazy) else
+    reMakeOpt(rc, f, lazy)) else
+  if c = 123 then (
+    let save := pos;
+    let adv := store(rc, 4, pos + 1);
+    let m := reReadUint(rc, 0, false);
+    if m > 32 then (let r := store(rc, 4, save); f) else
+    let p1 := ptr(rc, 4);
+    let snap := reSnapInsns(rc, aS, aE);
+    let spec := vmAlloc(ptr(rc, 0), 32);
+    let sp0 := store(spec, 0, ptr(f, 0));
+    let sp1 := store(spec, 1, snap);
+    let sp2 := store(spec, 2, aS);
+    let sp3 := store(spec, 3, aE);
+    if p1 < patLen && rtByte(pat + p1) = 125 then (
+      let lazy := p1 + 1 < patLen && rtByte(pat + p1 + 1) = 63;
+      let adv2 := store(rc, 4, p1 + (if lazy then 2 else 1));
+      if m = 0 then reEmpty(rc) else reRepeatMin(rc, f, spec, m - 1)) else
+    if p1 < patLen && rtByte(pat + p1) = 44 then (
+      let advC := store(rc, 4, p1 + 1);
+      let p2 := ptr(rc, 4);
+      if p2 < patLen && rtByte(pat + p2) = 125 then (
+        let lazy := p2 + 1 < patLen && rtByte(pat + p2 + 1) = 63;
+        let adv3 := store(rc, 4, p2 + (if lazy then 2 else 1));
+        if m = 0 then reMakeStar(rc, f, lazy) else
+        let base := reRepeatMin(rc, f, spec, m - 1);
+        let tail := reMakeStar(rc, reCloneSnap(rc, ptr(spec, 0), snap, aS, aE), lazy);
+        reConcat(rc, base, tail)) else (
+        let n := reReadUint(rc, 0, false);
+        let p3 := ptr(rc, 4);
+        if n > 32 || n < m || p3 >= patLen || rtByte(pat + p3) != 125 then (let e := store(rc, 5, 1); 0) else
+        let lazy := p3 + 1 < patLen && rtByte(pat + p3 + 1) = 63;
+        let adv4 := store(rc, 4, p3 + (if lazy then 2 else 1));
+        if n = 0 then reEmpty(rc) else
+        if m = 0 then reRepeatOpt(rc, reMakeOpt(rc, f, lazy), spec, n - 1, lazy) else
+        let base := reRepeatMin(rc, f, spec, m - 1);
+        reRepeatOpt(rc, base, spec, n - m, lazy))) else (
+      let r := store(rc, 4, save);
+      f)) else f
+
+partial def reParseConcat(rc: u64, acc: u64) : u64 :=
+  let pos := ptr(rc, 4);
+  if ptr(rc, 5) != 0 || pos >= ptr(rc, 3) then acc else
+  let c := rtByte(ptr(rc, 2) + pos);
+  if c = 124 || c = 41 then acc else
+  let q := reParseQuant(rc);
+  if ptr(rc, 5) != 0 then 0 else
+  reParseConcat(rc, reConcat(rc, acc, q))
+
+partial def reParseAlt(rc: u64) : u64 :=
+  let left := reParseConcat(rc, 0);
+  if ptr(rc, 5) != 0 then 0 else
+  let pos := ptr(rc, 4);
+  if pos < ptr(rc, 3) && rtByte(ptr(rc, 2) + pos) = 124 then (
+    let adv := store(rc, 4, pos + 1);
+    let right := reParseAlt(rc);
+    if ptr(rc, 5) != 0 then 0 else
+    let f1 := if left = 0 then reEmpty(rc) else left;
+    let f2 := if right = 0 then reEmpty(rc) else right;
+    let s := reEmit(rc, 4, ptr(f1, 0), ptr(f2, 0), 0);
+    reFrag(rc, s, reAppend(ptr(f1, 1), ptr(f2, 1)))) else left
+
+partial def reCompile(vm: u64, pat: u64, patLen: u64, flags: u64) : u64 :=
+  if patLen > 256 || flags = 999 then 0 else
+  let prog := vmAlloc(vm, 48);
+  let insns := vmAlloc(vm, 512 * 32);
+  let p0 := store(prog, 0, insns);
+  let p2 := store(prog, 2, flags);
+  let rc := vmAlloc(vm, 80);
+  let r0 := store(rc, 0, vm);
+  let r1 := store(rc, 1, prog);
+  let r2 := store(rc, 2, pat);
+  let r3 := store(rc, 3, patLen);
+  let r6 := store(rc, 6, flags);
+  let r7 := store(rc, 7, 1);
+  let startSave := reEmit(rc, 6, 0, 0, 65535);
+  let body := reParseAlt(rc);
+  if ptr(rc, 5) != 0 || ptr(rc, 4) != patLen || ptr(vm, 11) != 0 then 0 else
+  let inner := if body = 0 then reEmpty(rc) else body;
+  let endSave := reEmit(rc, 6, 1, 0, 65535);
+  let mPc := reEmit(rc, 0, 0, 0, 0);
+  let p0a := store(reInsn(prog, startSave), 3, ptr(inner, 0));
+  let p1 := rePatch(rc, ptr(inner, 1), endSave);
+  let p2a := store(reInsn(prog, endSave), 3, mPc);
+  let ng := store(prog, 3, ptr(rc, 7));
+  if ptr(rc, 5) != 0 then 0 else prog
+
+-- PikeVM matcher. Thread layout (168B, 21 words): [0]=pc, [1..20]=caps (pos+1, 0=unset).
+-- Execution state ctx (80B): [0]=prog [1]=text [2]=tlen [3]=cur [4]=nxt [5]=gen [6]=stk [7]=curN [8]=nxtN [9]=genId.
+partial def reAnchorOk(kind: u64, ml: u64, text: u64, tlen: u64, sp: u64) : bool :=
+  if kind = 1 then sp = 0 || (ml != 0 && rtByte(text + sp - 1) = 10) else
+  if kind = 2 then sp = tlen || (ml != 0 && rtByte(text + sp) = 10) else (
+    let lw := sp > 0 && reIsWord(rtByte(text + sp - 1));
+    let rw := sp < tlen && reIsWord(rtByte(text + sp));
+    if kind = 3 then lw != rw else lw = rw)
+
+partial def reAddLoop(ctx: u64, sp: u64, stkTop: u64, listBase: u64, countBox: u64) : u64 :=
+  if stkTop = 0 then 0 else
+  let topIdx := stkTop - 1;
+  let stk := ptr(ctx, 6);
+  let ent := stk + topIdx * 168;
+  let pc := ptr(ent, 0);
+  let gen := ptr(ctx, 5);
+  let gid := ptr(ctx, 9);
+  if ptr(gen, pc) = gid then reAddLoop(ctx, sp, topIdx, listBase, countBox) else
+  let mark := store(gen, pc, gid);
+  let prog := ptr(ctx, 0);
+  let ip := reInsn(prog, pc);
+  let op := ptr(ip, 0);
+  if op = 5 then (
+    let w := store(ent, 0, ptr(ip, 1));
+    reAddLoop(ctx, sp, stkTop, listBase, countBox)) else
+  if op = 6 then (
+    let slot := ptr(ip, 1);
+    let save := if slot < 20 then store(ent, 1 + slot, sp + 1) else 0;
+    let w := store(ent, 0, ptr(ip, 3));
+    reAddLoop(ctx, sp, stkTop, listBase, countBox)) else
+  if op = 7 then (
+    if !reAnchorOk(ptr(ip, 1), ptr(ip, 2), ptr(ctx, 1), ptr(ctx, 2), sp) then reAddLoop(ctx, sp, topIdx, listBase, countBox) else
+    let w := store(ent, 0, ptr(ip, 3));
+    reAddLoop(ctx, sp, stkTop, listBase, countBox)) else
+  if op = 4 then (
+    let pref := ptr(ip, 1);
+    let alt := ptr(ip, 2);
+    if stkTop >= 512 then reAddLoop(ctx, sp, topIdx, listBase, countBox) else
+    let copy := sys_memcpy(stk + stkTop * 168, ent, 168);
+    let wA := store(ent, 0, alt);
+    let wP := store(stk + stkTop * 168, 0, pref);
+    reAddLoop(ctx, sp, stkTop + 1, listBase, countBox)) else (
+    let cnt := ptr(countBox, 0);
+    let add := if cnt < 512 then (
+      let copy := sys_memcpy(listBase + cnt * 168, ent, 168);
+      store(countBox, 0, cnt + 1)) else 0;
+    reAddLoop(ctx, sp, topIdx, listBase, countBox))
+
+partial def reAddStart(ctx: u64, sp: u64, pc: u64, caps: u64, listBase: u64, countBox: u64) : u64 :=
+  let stk := ptr(ctx, 6);
+  let w0 := store(stk, 0, pc);
+  let cp := if caps = 0 then sys_memset(stk + 8, 0, 160) else sys_memcpy(stk + 8, caps, 160);
+  reAddLoop(ctx, sp, 1, listBase, countBox)
+
+partial def reMatchByte(ip: u64, ch: u64) : bool :=
+  let op := ptr(ip, 0);
+  if op = 1 then (
+    let a := ptr(ip, 1);
+    if ptr(ip, 2) != 0 then reLowerByte(ch) = reLowerByte(a) else ch = a) else
+  if op = 2 then (ptr(ip, 1) != 0 || ch != 10) else
+  if op = 3 then rtByte(ptr(ip, 1) + ch) != 0 else false
+
+partial def reStepList(ctx: u64, sp: u64, i: u64, curN: u64, bestCaps: u64, matchBox: u64) : u64 :=
+  if i >= curN then 0 else
+  let th := ptr(ctx, 3) + i * 168;
+  let pc := ptr(th, 0);
+  let ip := reInsn(ptr(ctx, 0), pc);
+  let op := ptr(ip, 0);
+  if op = 0 then (
+    let cp := sys_memcpy(bestCaps, th + 8, 160);
+    let m := store(matchBox, 0, 1);
+    0) else (
+    let tlen := ptr(ctx, 2);
+    let adv := if sp < tlen && reMatchByte(ip, rtByte(ptr(ctx, 1) + sp)) then
+      reAddStart(ctx, sp + 1, ptr(ip, 3), th + 8, ptr(ctx, 4), ctx + 64) else 0;
+    reStepList(ctx, sp, i + 1, curN, bestCaps, matchBox))
+
+partial def reRunPos(ctx: u64, sp: u64, bestCaps: u64, matchBox: u64) : u64 :=
+  let cur := ptr(ctx, 3);
+  let nxt := ptr(ctx, 4);
+  let curN0 := ptr(ctx, 7);
+  let gid := ptr(ctx, 9) + 1;
+  let gCur := store(ctx, 9, gid);
+  let spawn := if ptr(matchBox, 0) = 0 then reAddStart(ctx, sp, 0, 0, cur, ctx + 56) else 0;
+  let curN := ptr(ctx, 7);
+  if curN = 0 && ptr(matchBox, 0) != 0 then 1 else
+  if curN = 0 then (
+    if sp >= ptr(ctx, 2) then 0 else reRunPos(ctx, sp + 1, bestCaps, matchBox)) else
+  let gid2 := store(ctx, 9, gid + 1);
+  let clrNxt := store(ctx, 8, 0);
+  let step := reStepList(ctx, sp, 0, curN, bestCaps, matchBox);
+  if sp >= ptr(ctx, 2) then ptr(matchBox, 0) else
+  let swapC := store(ctx, 3, nxt);
+  let swapN := store(ctx, 4, cur);
+  let setCnt := store(ctx, 7, ptr(ctx, 8));
+  let clr2 := store(ctx, 8, 0);
+  reRunPos(ctx, sp + 1, bestCaps, matchBox)
+
+partial def reExec(vm: u64, prog: u64, text: u64, tlen: u64, startPos: u64, outCaps: u64) : u64 :=
+  if prog = 0 || startPos > tlen then 0 else
+  let scratch := if ptr(vm, 25) != 0 then ptr(vm, 25) else (
+    let s := sys_calloc(1, 512 * 168 * 3 + 512 * 8);
+    if s = 0 then 0 else (let sv := store(vm, 25, s); s));
+  if scratch = 0 then 0 else
+  let ctx := vmAlloc(vm, 80);
+  let cur := scratch;
+  let nxt := scratch + 512 * 168;
+  let stk := nxt + 512 * 168;
+  let gen := stk + 512 * 168;
+  let clrGen := sys_memset(gen, 0, 512 * 8);
+  let c0 := store(ctx, 0, prog);
+  let c1 := store(ctx, 1, text);
+  let c2 := store(ctx, 2, tlen);
+  let c3 := store(ctx, 3, cur);
+  let c4 := store(ctx, 4, nxt);
+  let c5 := store(ctx, 5, gen);
+  let c6 := store(ctx, 6, stk);
+  let matchBox := vmAlloc(vm, 8);
+  let clrCaps := sys_memset(outCaps, 0, 160);
+  reRunPos(ctx, startPos, outCaps, matchBox)

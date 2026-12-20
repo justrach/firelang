@@ -1,0 +1,1560 @@
+-- Fuel-bounded Turing-complete evaluator for Code Mode (pure Fire, --system).
+-- Val layout (24B): [0]=tag [1]=data [2]=aux.
+-- Tags: 0=NULL 1=BOOL 2=INT 3=STR 4=ARR 5=OBJ 6=CLOSURE 7=REGEX 8=BUILTIN.
+-- Container layouts:
+--   Arr (24B): [0]=len [1]=cap [2]=items (Val**)
+--   Obj (32B): [0]=len [1]=cap [2]=keys (char**) [3]=vals (Val**)
+--   Clos (16B): [0]=astNode [1]=env
+--   Re (32B): [0]=pat [1]=patLen [2]=flags [3]=prog
+--   Env (16B): [0]=parent [1]=head (Bind*)
+--   Bind (40B): [0]=next [1]=name [2]=val [3]=isConst [4]=isTop
+
+partial def vmStep(vm: u64) : bool :=
+  if ptr(vm, 11) != 0 then false else
+  let left := ptr(vm, 9);
+  if left = 0 then (let f := vmFail(vm, "codemode: step limit exceeded"); false) else (
+    let d := store(vm, 9, left - 1);
+    true)
+
+partial def vmIsNeg(x: u64) : bool := x >= 9223372036854775808
+partial def vmSLt(a: u64, b: u64) : bool :=
+  if vmIsNeg(a) != vmIsNeg(b) then vmIsNeg(a) else a < b
+partial def vmSLe(a: u64, b: u64) : bool := a = b || vmSLt(a, b)
+
+partial def vmSDiv(vm: u64, a: u64, b: u64) : u64 :=
+  if b = 0 then (let f := vmFail(vm, "codemode: division by zero"); 0) else
+  if a = 9223372036854775808 && b = 18446744073709551615 then (let f := vmFail(vm, "codemode: integer overflow"); 0) else
+  let na := vmIsNeg(a);
+  let nb := vmIsNeg(b);
+  let ma := if na then 0 - a else a;
+  let mb := if nb then 0 - b else b;
+  let q := ma / mb;
+  if na != nb then 0 - q else q
+
+partial def vmSMod(vm: u64, a: u64, b: u64) : u64 :=
+  if b = 0 then (let f := vmFail(vm, "codemode: division by zero"); 0) else
+  if a = 9223372036854775808 && b = 18446744073709551615 then 0 else
+  let na := vmIsNeg(a);
+  let nb := vmIsNeg(b);
+  let ma := if na then 0 - a else a;
+  let mb := if nb then 0 - b else b;
+  let r := ma % mb;
+  if na then 0 - r else r
+
+partial def vmVal(vm: u64, tag: u64, data: u64, aux: u64) : u64 :=
+  let v := vmAlloc(vm, 24);
+  let w0 := store(v, 0, tag);
+  let w1 := store(v, 1, data);
+  let w2 := store(v, 2, aux);
+  v
+
+partial def vmNull(vm: u64) : u64 := ptr(vm, 5) + 128
+partial def vmBool(vm: u64, b: bool) : u64 := ptr(vm, 5) + (if b then 176 else 152)
+partial def vmInt(vm: u64, n: u64) : u64 := vmVal(vm, 2, n, 0)
+partial def vmBuiltin(vm: u64, name: u64) : u64 := vmVal(vm, 8, name, 0)
+
+partial def vmStr(vm: u64, p: u64, n: u64) : u64 :=
+  if n > ptr(vm, 17) then (let f := vmFail(vm, "codemode: value exceeds limit"); vmNull(vm)) else
+  vmVal(vm, 3, vmStrDup(vm, p, n), n)
+
+partial def vmStrC(vm: u64, s: u64) : u64 := vmStr(vm, s, len(s))
+
+partial def vmIntStr(vm: u64, x: u64) : u64 :=
+  let neg := vmIsNeg(x);
+  let mag := if neg then 0 - x else x;
+  let nb := num(mag);
+  let out := if neg then (let s := cat("-", nb); let d := sys_free(nb); s) else nb;
+  let v := vmStrC(vm, out);
+  let d := sys_free(out);
+  v
+
+partial def vmArrNew(vm: u64, cap0: u64) : u64 :=
+  let cap := if cap0 < 8 then 8 else cap0;
+  let a := vmAlloc(vm, 24);
+  let items := vmAlloc(vm, cap * 8);
+  let w0 := store(a, 0, 0);
+  let w1 := store(a, 1, cap);
+  let w2 := store(a, 2, items);
+  vmVal(vm, 4, a, 0)
+
+partial def vmArrLen(v: u64) : u64 := ptr(ptr(v, 1), 0)
+partial def vmArrGet(vm: u64, v: u64, i: u64) : u64 :=
+  let a := ptr(v, 1);
+  if i >= ptr(a, 0) then vmNull(vm) else ptr(ptr(a, 2), i)
+
+partial def vmArrPush(vm: u64, v: u64, item: u64) : u64 :=
+  let a := ptr(v, 1);
+  let n := ptr(a, 0);
+  if n >= 4096 then (let f := vmFail(vm, "codemode: array exceeds 4096 items"); 0) else
+  let cap := ptr(a, 1);
+  let grow := if n < cap then 0 else (
+    let ncap := cap * 2;
+    let ni := vmAlloc(vm, ncap * 8);
+    let cp := sys_memcpy(ni, ptr(a, 2), n * 8);
+    let wc := store(a, 1, ncap);
+    store(a, 2, ni));
+  let s := store(ptr(a, 2), n, item);
+  store(a, 0, n + 1)
+
+partial def vmArrSet(vm: u64, v: u64, idx: u64, item: u64) : u64 :=
+  if vmIsNeg(idx) || idx >= 4096 then vmFail(vm, "codemode: array index out of range") else
+  let a := ptr(v, 1);
+  let cur := ptr(a, 0);
+  if idx < cur then store(ptr(a, 2), idx, item) else (
+    let pad := if idx = cur then 0 else (
+      let z := vmArrPush(vm, v, vmNull(vm));
+      vmArrSet(vm, v, idx, item));
+    if idx = cur then vmArrPush(vm, v, item) else 0)
+
+partial def vmObjNew(vm: u64) : u64 :=
+  let o := vmAlloc(vm, 32);
+  let ks := vmAlloc(vm, 64);
+  let vs := vmAlloc(vm, 64);
+  let w0 := store(o, 0, 0);
+  let w1 := store(o, 1, 8);
+  let w2 := store(o, 2, ks);
+  let w3 := store(o, 3, vs);
+  vmVal(vm, 5, o, 0)
+
+partial def vmObjFindIdx(o: u64, key: u64, i: u64, n: u64) : u64 :=
+  if i >= n then n else
+  if eq(ptr(ptr(o, 2), i), key) then i else
+  vmObjFindIdx(o, key, i + 1, n)
+
+partial def vmObjGet(vm: u64, v: u64, key: u64) : u64 :=
+  let o := ptr(v, 1);
+  let n := ptr(o, 0);
+  let i := vmObjFindIdx(o, key, 0, n);
+  if i = n then vmNull(vm) else ptr(ptr(o, 3), i)
+
+partial def vmObjHas(v: u64, key: u64) : bool :=
+  let o := ptr(v, 1);
+  let n := ptr(o, 0);
+  vmObjFindIdx(o, key, 0, n) < n
+
+partial def vmObjSet(vm: u64, v: u64, key: u64, item: u64) : u64 :=
+  let o := ptr(v, 1);
+  let n := ptr(o, 0);
+  let i := vmObjFindIdx(o, key, 0, n);
+  if i < n then store(ptr(o, 3), i, item) else
+  if n >= 1024 then vmFail(vm, "codemode: object exceeds 1024 keys") else
+  let cap := ptr(o, 1);
+  let grow := if n < cap then 0 else (
+    let ncap := cap * 2;
+    let nk := vmAlloc(vm, ncap * 8);
+    let nv := vmAlloc(vm, ncap * 8);
+    let c1 := sys_memcpy(nk, ptr(o, 2), n * 8);
+    let c2 := sys_memcpy(nv, ptr(o, 3), n * 8);
+    let w1 := store(o, 1, ncap);
+    let w2 := store(o, 2, nk);
+    store(o, 3, nv));
+  let wk := store(ptr(o, 2), n, vmStrDup(vm, key, len(key)));
+  let wv := store(ptr(o, 3), n, item);
+  store(o, 0, n + 1)
+
+partial def vmObjDel(v: u64, key: u64) : bool :=
+  let o := ptr(v, 1);
+  let n := ptr(o, 0);
+  let i := vmObjFindIdx(o, key, 0, n);
+  if i = n then false else
+  let last := n - 1;
+  let wk := store(ptr(o, 2), i, ptr(ptr(o, 2), last));
+  let wv := store(ptr(o, 3), i, ptr(ptr(o, 3), last));
+  let wn := store(o, 0, last);
+  true
+
+partial def vmTruthy(v: u64) : bool :=
+  let t := ptr(v, 0);
+  if t = 0 then false else
+  if t = 1 then ptr(v, 1) != 0 else
+  if t = 2 then ptr(v, 1) != 0 else
+  if t = 3 then ptr(v, 2) != 0 else true
+
+partial def vmHexDigit(n: u64) : u64 := if n < 10 then 48 + n else 87 + n
+
+partial def vmStrBuf(dest: u64, used: u64, cap: u64, p: u64, n: u64) : u64 :=
+  if used + n > cap then cap + 1 else (
+    let cp := if n > 0 then sys_memcpy(dest + used, p, n) else 0;
+    let z := rtSetByte(dest + used + n, 0);
+    used + n)
+
+partial def vmJsonEscLoop(dest: u64, used: u64, cap: u64, s: u64, i: u64, n: u64) : u64 :=
+  if i >= n || used > cap then used else
+  let c := rtByte(s + i);
+  let u1 := if c = 34 then (if used + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + used, 92); let w1 := rtSetByte(dest + used + 1, 34); used + 2)) else
+    if c = 92 then (if used + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + used, 92); let w1 := rtSetByte(dest + used + 1, 92); used + 2)) else
+    if c = 10 then (if used + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + used, 92); let w1 := rtSetByte(dest + used + 1, 110); used + 2)) else
+    if c = 13 then (if used + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + used, 92); let w1 := rtSetByte(dest + used + 1, 114); used + 2)) else
+    if c = 9 then (if used + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + used, 92); let w1 := rtSetByte(dest + used + 1, 116); used + 2)) else
+    if c < 32 then (
+      if used + 6 > cap then cap + 1 else (
+        let w0 := rtSetByte(dest + used, 92);
+        let w1 := rtSetByte(dest + used + 1, 117);
+        let w2 := rtSetByte(dest + used + 2, 48);
+        let w3 := rtSetByte(dest + used + 3, 48);
+        let w4 := rtSetByte(dest + used + 4, vmHexDigit(c / 16));
+        let w5 := rtSetByte(dest + used + 5, vmHexDigit(c % 16));
+        used + 6)) else (
+      if used + 1 > cap then cap + 1 else (let w := rtSetByte(dest + used, c); used + 1));
+  vmJsonEscLoop(dest, u1, cap, s, i + 1, n)
+
+partial def vmSerArr(vm: u64, a: u64, dest: u64, used: u64, cap: u64, i: u64, depth: u64) : u64 :=
+  let n := ptr(a, 0);
+  if i >= n || used > cap then used else
+  let u1 := if i = 0 then used else vmStrBuf(dest, used, cap, ",", 1);
+  let u2 := vmSerVal(vm, ptr(ptr(a, 2), i), dest, u1, cap, depth + 1);
+  vmSerArr(vm, a, dest, u2, cap, i + 1, depth)
+
+partial def vmSerObj(vm: u64, o: u64, dest: u64, used: u64, cap: u64, i: u64, depth: u64) : u64 :=
+  let n := ptr(o, 0);
+  if i >= n || used > cap then used else
+  let u1 := if i = 0 then used else vmStrBuf(dest, used, cap, ",", 1);
+  let k := ptr(ptr(o, 2), i);
+  let u3 := if u1 + 1 > cap then cap + 1 else (let w := rtSetByte(dest + u1, 34); u1 + 1);
+  let u4 := vmJsonEscLoop(dest, u3, cap, k, 0, len(k));
+  let u5 := if u4 + 2 > cap then cap + 1 else (let w0 := rtSetByte(dest + u4, 34); let w1 := rtSetByte(dest + u4 + 1, 58); u4 + 2);
+  let u6 := vmSerVal(vm, ptr(ptr(o, 3), i), dest, u5, cap, depth + 1);
+  vmSerObj(vm, o, dest, u6, cap, i + 1, depth)
+
+partial def vmSerVal(vm: u64, v: u64, dest: u64, used: u64, cap: u64, depth: u64) : u64 :=
+  if depth > 32 || used > cap then cap + 1 else
+  let t := ptr(v, 0);
+  if t = 0 then vmStrBuf(dest, used, cap, "null", 4) else
+  if t = 1 then (if ptr(v, 1) != 0 then vmStrBuf(dest, used, cap, "true", 4) else vmStrBuf(dest, used, cap, "false", 5)) else
+  if t = 2 then (
+    let sv := vmIntStr(vm, ptr(v, 1));
+    vmStrBuf(dest, used, cap, ptr(sv, 1), ptr(sv, 2))) else
+  if t = 3 then (
+    let u1 := if used + 1 > cap then cap + 1 else (let w := rtSetByte(dest + used, 34); used + 1);
+    let u2 := vmJsonEscLoop(dest, u1, cap, ptr(v, 1), 0, ptr(v, 2));
+    if u2 + 1 > cap then cap + 1 else (let w := rtSetByte(dest + u2, 34); u2 + 1)) else
+  if t = 4 then (
+    let u1 := vmStrBuf(dest, used, cap, "[", 1);
+    let u2 := vmSerArr(vm, ptr(v, 1), dest, u1, cap, 0, depth);
+    vmStrBuf(dest, u2, cap, "]", 1)) else
+  if t = 5 then (
+    let u1 := vmStrBuf(dest, used, cap, "{", 1);
+    let u2 := vmSerObj(vm, ptr(v, 1), dest, u1, cap, 0, depth);
+    vmStrBuf(dest, u2, cap, "}", 1)) else
+  if t = 6 then vmStrBuf(dest, used, cap, "null", 4) else
+  if t = 7 then vmStrBuf(dest, used, cap, "null", 4) else
+  vmStrBuf(dest, used, cap, "null", 4)
+
+partial def vmToJsonVal(vm: u64, v: u64) : u64 :=
+  let cap := ptr(vm, 17);
+  let dest := buf(cap + 2);
+  let n := vmSerVal(vm, v, dest, 0, cap, 0);
+  if n > cap then (let d := sys_free(dest); let f := vmFail(vm, "codemode: value exceeds limit"); vmStrC(vm, "")) else
+  let z := rtSetByte(dest + n, 0);
+  let res := vmStr(vm, dest, n);
+  let d := sys_free(dest);
+  res
+
+partial def vmToStrVal(vm: u64, v: u64) : u64 :=
+  let t := ptr(v, 0);
+  if t = 3 then v else
+  if t = 0 then vmStrC(vm, "null") else
+  if t = 1 then vmStrC(vm, if ptr(v, 1) != 0 then "true" else "false") else
+  if t = 2 then vmIntStr(vm, ptr(v, 1)) else
+  if t = 4 || t = 5 then vmToJsonVal(vm, v) else
+  if t = 6 then vmStrC(vm, "[fn]") else
+  if t = 7 then vmStrC(vm, ptr(ptr(v, 1), 0)) else
+  vmStrC(vm, "[builtin]")
+
+-- Pure-Fire JSON parser: jst (24B) = [0]=src [1]=pos [2]=len.
+partial def vmJSkip(st: u64) : u64 :=
+  let p := ptr(st, 1);
+  if p >= ptr(st, 2) then p else
+  let c := rtByte(ptr(st, 0) + p);
+  if c = 32 || c = 9 || c = 10 || c = 13 then (let w := store(st, 1, p + 1); vmJSkip(st)) else p
+
+partial def vmJStrLoop(src: u64, i: u64, slen: u64, dst: u64, n: u64, st: u64) : u64 :=
+  if i >= slen then (let w := store(st, 1, slen + 1); n) else
+  let c := rtByte(src + i);
+  if c = 34 then (let w := store(st, 1, i + 1); n) else
+  if c = 92 && i + 1 < slen then (
+    let e := rtByte(src + i + 1);
+    let v := if e = 110 then 10 else if e = 114 then 13 else if e = 116 then 9 else if e = 98 then 8 else if e = 102 then 12 else e;
+    let w := rtSetByte(dst + n, v);
+    vmJStrLoop(src, i + 2, slen, dst, n + 1, st)) else (
+    let w := rtSetByte(dst + n, c);
+    vmJStrLoop(src, i + 1, slen, dst, n + 1, st))
+
+partial def vmJStr(vm: u64, st: u64) : u64 :=
+  let src := ptr(st, 0);
+  let start := ptr(st, 1) + 1;
+  let slen := ptr(st, 2);
+  let dst := vmAlloc(vm, slen - start + 2);
+  let n := vmJStrLoop(src, start, slen, dst, 0, st);
+  if ptr(st, 1) > slen then (let f := vmFail(vm, "codemode: invalid JSON string"); vmNull(vm)) else (
+    let z := rtSetByte(dst + n, 0);
+    vmVal(vm, 3, dst, n))
+
+partial def vmJNumScan(src: u64, i: u64, slen: u64, isFloat: bool) : u64 :=
+  if i >= slen then i * 2 + (if isFloat then 1 else 0) else
+  let c := rtByte(src + i);
+  if cpIsDigit(c) then vmJNumScan(src, i + 1, slen, isFloat) else
+  if c = 46 || c = 101 || c = 69 || c = 43 || c = 45 then vmJNumScan(src, i + 1, slen, true) else
+  i * 2 + (if isFloat then 1 else 0)
+
+partial def vmParseDecSigned(s: u64, i: u64, n: u64, acc: u64) : u64 :=
+  if i >= n then acc else
+  vmParseDecSigned(s, i + 1, n, acc * 10 + (rtByte(s + i) - 48))
+
+partial def vmJNum(vm: u64, st: u64) : u64 :=
+  let src := ptr(st, 0);
+  let p := ptr(st, 1);
+  let slen := ptr(st, 2);
+  let neg := rtByte(src + p) = 45;
+  let d0 := if neg then p + 1 else p;
+  if d0 >= slen || !cpIsDigit(rtByte(src + d0)) then (let f := vmFail(vm, "codemode: invalid JSON number"); vmNull(vm)) else
+  let enc := vmJNumScan(src, d0, slen, false);
+  let endP := enc / 2;
+  let isFloat := enc % 2 = 1;
+  let adv := store(st, 1, endP);
+  if isFloat then vmStr(vm, src + p, endP - p) else (
+    let mag := vmParseDecSigned(src, d0, endP, 0);
+    vmInt(vm, if neg then 0 - mag else mag))
+
+partial def vmJArrLoop(vm: u64, st: u64, arr: u64, depth: u64, first: bool) : u64 :=
+  let p := vmJSkip(st);
+  if ptr(vm, 11) != 0 || p >= ptr(st, 2) then (let f := vmFail(vm, "codemode: invalid JSON array"); arr) else
+  if rtByte(ptr(st, 0) + p) = 93 then (let w := store(st, 1, p + 1); arr) else
+  let sep := if first then true else (
+    if rtByte(ptr(st, 0) + p) = 44 then (let w := store(st, 1, p + 1); true) else false);
+  if !sep then (let f := vmFail(vm, "codemode: invalid JSON array"); arr) else
+  let item := vmJVal(vm, st, depth + 1);
+  let push := vmArrPush(vm, arr, item);
+  vmJArrLoop(vm, st, arr, depth, false)
+
+partial def vmJObjLoop(vm: u64, st: u64, obj: u64, depth: u64, first: bool) : u64 :=
+  let p := vmJSkip(st);
+  if ptr(vm, 11) != 0 || p >= ptr(st, 2) then (let f := vmFail(vm, "codemode: invalid JSON object"); obj) else
+  if rtByte(ptr(st, 0) + p) = 125 then (let w := store(st, 1, p + 1); obj) else
+  let sep := if first then true else (
+    if rtByte(ptr(st, 0) + p) = 44 then (let w := store(st, 1, p + 1); true) else false);
+  if !sep then (let f := vmFail(vm, "codemode: invalid JSON object"); obj) else
+  let pk := vmJSkip(st);
+  if pk >= ptr(st, 2) || rtByte(ptr(st, 0) + pk) != 34 then (let f := vmFail(vm, "codemode: invalid JSON key"); obj) else
+  let kVal := vmJStr(vm, st);
+  let pc := vmJSkip(st);
+  if pc >= ptr(st, 2) || rtByte(ptr(st, 0) + pc) != 58 then (let f := vmFail(vm, "codemode: expected : in JSON"); obj) else
+  let adv := store(st, 1, pc + 1);
+  let val := vmJVal(vm, st, depth + 1);
+  let set := vmObjSet(vm, obj, ptr(kVal, 1), val);
+  vmJObjLoop(vm, st, obj, depth, false)
+
+partial def vmJVal(vm: u64, st: u64, depth: u64) : u64 :=
+  if depth > 32 || ptr(vm, 11) != 0 then (let f := vmFail(vm, "codemode: JSON nesting too deep"); vmNull(vm)) else
+  let p := vmJSkip(st);
+  let src := ptr(st, 0);
+  let slen := ptr(st, 2);
+  if p >= slen then (let f := vmFail(vm, "codemode: unexpected end of JSON"); vmNull(vm)) else
+  let c := rtByte(src + p);
+  if c = 34 then vmJStr(vm, st) else
+  if c = 91 then (let a := store(st, 1, p + 1); vmJArrLoop(vm, st, vmArrNew(vm, 8), depth, true)) else
+  if c = 123 then (let a := store(st, 1, p + 1); vmJObjLoop(vm, st, vmObjNew(vm), depth, true)) else
+  if c = 116 && p + 4 <= slen && sys_strncmp(src + p, "true", 4) = 0 then (let a := store(st, 1, p + 4); vmBool(vm, true)) else
+  if c = 102 && p + 5 <= slen && sys_strncmp(src + p, "false", 5) = 0 then (let a := store(st, 1, p + 5); vmBool(vm, false)) else
+  if c = 110 && p + 4 <= slen && sys_strncmp(src + p, "null", 4) = 0 then (let a := store(st, 1, p + 4); vmNull(vm)) else
+  if c = 45 || cpIsDigit(c) then vmJNum(vm, st) else
+  (let f := vmFail(vm, "codemode: invalid JSON"); vmNull(vm))
+
+partial def vmJsonParse(vm: u64, text: u64, n: u64) : u64 :=
+  let st := vmAlloc(vm, 24);
+  let w0 := store(st, 0, text);
+  let w2 := store(st, 2, n);
+  let v := vmJVal(vm, st, 0);
+  let p := vmJSkip(st);
+  if ptr(vm, 11) = 0 && p != n then (let f := vmFail(vm, "codemode: trailing characters in JSON"); vmNull(vm)) else v
+
+-- Lexical environment and session sync (rtRoot()[46] remains a cJSON object).
+partial def vmEnvNew(vm: u64, parent: u64) : u64 :=
+  let e := vmAlloc(vm, 16);
+  let w0 := store(e, 0, parent);
+  let w1 := store(e, 1, 0);
+  e
+
+partial def vmBindFindLocal(b: u64, name: u64) : u64 :=
+  if b = 0 then 0 else
+  if eq(ptr(b, 1), name) then b else
+  vmBindFindLocal(ptr(b, 0), name)
+
+partial def vmBindFind(env: u64, name: u64) : u64 :=
+  if env = 0 then 0 else
+  let hit := vmBindFindLocal(ptr(env, 1), name);
+  if hit != 0 then hit else vmBindFind(ptr(env, 0), name)
+
+partial def vmSyncGlobal(vm: u64, name: u64, v: u64) : u64 :=
+  let vars := ptr(rtRoot(), 46);
+  if vars = 0 then 0 else
+  let t := ptr(v, 0);
+  if t > 5 then 0 else
+  if t = 3 then (
+    let err := codeSave(name, ptr(v, 1), ptr(vm, 6));
+    if err != 0 then vmFail(vm, err) else 0) else (
+    let jv := vmToJsonVal(vm, v);
+    if ptr(vm, 11) != 0 then 0 else
+    let rm := sys_cJSON_DeleteItemFromObjectCaseSensitive(vars, name);
+    if sys_cJSON_GetArraySize(vars) >= 32 then vmFail(vm, "codemode: reuse an existing name (32 bindings max)") else
+    let item := sys_cJSON_ParseWithOpts(ptr(jv, 1), 0, 1);
+    if item = 0 then 0 else sys_cJSON_AddItemToObject(vars, name, item))
+
+partial def vmEnvDefine(vm: u64, env: u64, name: u64, v: u64, isConst: u64) : u64 :=
+  let isTop := env = ptr(vm, 14);
+  let existing := vmBindFindLocal(ptr(env, 1), name);
+  let sync := if isTop && ptr(v, 0) <= 5 then vmSyncGlobal(vm, name, v) else 0;
+  if ptr(vm, 11) != 0 then 0 else
+  if existing != 0 then (
+    let wv := store(existing, 2, v);
+    store(existing, 3, isConst)) else (
+    let b := vmAlloc(vm, 40);
+    let w0 := store(b, 0, ptr(env, 1));
+    let w1 := store(b, 1, vmStrDup(vm, name, len(name)));
+    let w2 := store(b, 2, v);
+    let w3 := store(b, 3, isConst);
+    let w4 := store(b, 4, if isTop then 1 else 0);
+    store(env, 1, b))
+
+partial def vmEnvAssign(vm: u64, env: u64, name: u64, v: u64) : u64 :=
+  let b := vmBindFind(env, name);
+  if b = 0 then vmFail(vm, "codemode: unbound variable") else
+  if ptr(b, 3) != 0 then vmFail(vm, "codemode: cannot assign to const") else
+  let sync := if ptr(b, 4) != 0 && ptr(v, 0) <= 5 then vmSyncGlobal(vm, name, v) else 0;
+  if ptr(vm, 11) != 0 then 0 else store(b, 2, v)
+
+partial def vmHydrateObj(vm: u64, o: u64, i: u64) : u64 :=
+  if i >= ptr(o, 0) then 0 else
+  let k := ptr(ptr(o, 2), i);
+  let v := ptr(ptr(o, 3), i);
+  let b := vmAlloc(vm, 40);
+  let env := ptr(vm, 14);
+  let w0 := store(b, 0, ptr(env, 1));
+  let w1 := store(b, 1, k);
+  let w2 := store(b, 2, v);
+  let w3 := store(b, 3, 0);
+  let w4 := store(b, 4, 1);
+  let s := store(env, 1, b);
+  vmHydrateObj(vm, o, i + 1)
+
+partial def vmHydrateSession(vm: u64) : u64 :=
+  let vars := ptr(rtRoot(), 46);
+  if vars = 0 then 0 else
+  let raw := sys_cJSON_PrintUnformatted(vars);
+  if raw = 0 then 0 else
+  let obj := vmJsonParse(vm, raw, len(raw));
+  let drop := sys_free(raw);
+  if ptr(vm, 11) = 0 && ptr(obj, 0) = 5 then vmHydrateObj(vm, ptr(obj, 1), 0) else 0
+
+-- Equality and comparison.
+partial def vmEqual(a: u64, b: u64) : bool :=
+  let ta := ptr(a, 0);
+  let tb := ptr(b, 0);
+  if ta != tb then false else
+  if ta = 0 then true else
+  if ta = 1 || ta = 2 then ptr(a, 1) = ptr(b, 1) else
+  if ta = 3 then ptr(a, 2) = ptr(b, 2) && (ptr(a, 2) = 0 || sys_memcmp(ptr(a, 1), ptr(b, 1), ptr(a, 2)) = 0) else
+  ptr(a, 1) = ptr(b, 1)
+
+-- Regex helpers returning VM values.
+partial def vmReEnsure(vm: u64, reVal: u64) : u64 :=
+  let r := ptr(reVal, 1);
+  let prog := ptr(r, 3);
+  if prog != 0 then prog else (
+    let p := reCompile(vm, ptr(r, 0), ptr(r, 1), ptr(r, 2));
+    if p = 0 then (let f := vmFail(vm, "codemode: invalid regex"); 0) else (
+      let s := store(r, 3, p);
+      p))
+
+partial def vmReNew(vm: u64, pat: u64, patLen: u64, flags: u64) : u64 :=
+  let prog := reCompile(vm, pat, patLen, flags);
+  if prog = 0 then (let f := vmFail(vm, "codemode: invalid regex"); vmNull(vm)) else
+  let r := vmAlloc(vm, 32);
+  let w0 := store(r, 0, vmStrDup(vm, pat, patLen));
+  let w1 := store(r, 1, patLen);
+  let w2 := store(r, 2, flags);
+  let w3 := store(r, 3, prog);
+  vmVal(vm, 7, r, 0)
+
+partial def vmCapsArr(vm: u64, text: u64, caps: u64, ng: u64, i: u64, arr: u64) : u64 :=
+  if i >= ng then arr else
+  let s1 := ptr(caps, i * 2);
+  let e1 := ptr(caps, i * 2 + 1);
+  let item := if s1 = 0 || e1 = 0 || e1 < s1 then vmNull(vm) else vmStr(vm, text + (s1 - 1), e1 - s1);
+  let p := vmArrPush(vm, arr, item);
+  vmCapsArr(vm, text, caps, ng, i + 1, arr)
+
+partial def vmReMatchOne(vm: u64, reVal: u64, sVal: u64) : u64 :=
+  let prog := vmReEnsure(vm, reVal);
+  if prog = 0 then vmNull(vm) else
+  let caps := vmAlloc(vm, 160);
+  if reExec(vm, prog, ptr(sVal, 1), ptr(sVal, 2), 0, caps) = 0 then vmNull(vm) else
+  vmCapsArr(vm, ptr(sVal, 1), caps, ptr(prog, 3), 0, vmArrNew(vm, ptr(prog, 3)))
+
+partial def vmReFindAllLoop(vm: u64, prog: u64, text: u64, tlen: u64, pos: u64, arr: u64, caps: u64) : u64 :=
+  if pos > tlen || ptr(vm, 11) != 0 || vmArrLen(arr) >= 1024 then arr else
+  if reExec(vm, prog, text, tlen, pos, caps) = 0 then arr else
+  let ms := ptr(caps, 0) - 1;
+  let me := ptr(caps, 1) - 1;
+  let p := vmArrPush(vm, arr, vmStr(vm, text + ms, me - ms));
+  let nextPos := if me = ms then me + 1 else me;
+  vmReFindAllLoop(vm, prog, text, tlen, nextPos, arr, caps)
+
+partial def vmReFindAll(vm: u64, reVal: u64, sVal: u64) : u64 :=
+  let prog := vmReEnsure(vm, reVal);
+  if prog = 0 then vmArrNew(vm, 8) else
+  vmReFindAllLoop(vm, prog, ptr(sVal, 1), ptr(sVal, 2), 0, vmArrNew(vm, 8), vmAlloc(vm, 160))
+
+partial def vmReExpandLoop(dest: u64, used: u64, cap: u64, repl: u64, i: u64, rlen: u64, text: u64, caps: u64) : u64 :=
+  if i >= rlen || used > cap then used else
+  let c := rtByte(repl + i);
+  if c = 36 && i + 1 < rlen then (
+    let c1 := rtByte(repl + i + 1);
+    if c1 = 36 then vmReExpandLoop(dest, vmStrBuf(dest, used, cap, "$", 1), cap, repl, i + 2, rlen, text, caps) else
+    if c1 = 38 || (c1 >= 48 && c1 <= 57) then (
+      let g := if c1 = 38 then 0 else c1 - 48;
+      let s1 := ptr(caps, g * 2);
+      let e1 := ptr(caps, g * 2 + 1);
+      let u1 := if s1 = 0 || e1 = 0 || e1 < s1 then used else vmStrBuf(dest, used, cap, text + (s1 - 1), e1 - s1);
+      vmReExpandLoop(dest, u1, cap, repl, i + 2, rlen, text, caps)) else
+    vmReExpandLoop(dest, vmStrBuf(dest, used, cap, repl + i, 1), cap, repl, i + 1, rlen, text, caps)) else
+  vmReExpandLoop(dest, vmStrBuf(dest, used, cap, repl + i, 1), cap, repl, i + 1, rlen, text, caps)
+
+partial def vmReReplCtx(vm: u64, prog: u64, sVal: u64, rVal: u64, global: bool) : u64 :=
+  let cap := ptr(vm, 17);
+  let dest := buf(cap + 2);
+  let caps := vmAlloc(vm, 160);
+  let ctx := vmAlloc(vm, 64);
+  let w0 := store(ctx, 0, ptr(sVal, 1));
+  let w1 := store(ctx, 1, ptr(sVal, 2));
+  let w2 := store(ctx, 2, ptr(rVal, 1));
+  let w3 := store(ctx, 3, ptr(rVal, 2));
+  let w4 := store(ctx, 4, dest);
+  let w5 := store(ctx, 5, cap);
+  let w6 := store(ctx, 6, caps);
+  let w7 := store(ctx, 7, if global then 1 else 0);
+  let n := vmReReplLoop(vm, prog, ctx, 0, 0, 0);
+  if n > cap then (let d := sys_free(dest); let f := vmFail(vm, "codemode: value exceeds limit"); vmNull(vm)) else (
+    let z := rtSetByte(dest + n, 0);
+    let out := vmStr(vm, dest, n);
+    let d := sys_free(dest);
+    out)
+
+partial def vmReReplLoop(vm: u64, prog: u64, ctx: u64, pos: u64, used: u64, cnt: u64) : u64 :=
+  let text := ptr(ctx, 0);
+  let tlen := ptr(ctx, 1);
+  let dest := ptr(ctx, 4);
+  let cap := ptr(ctx, 5);
+  let caps := ptr(ctx, 6);
+  if used > cap || cnt >= 1024 then used else
+  if pos > tlen || reExec(vm, prog, text, tlen, pos, caps) = 0 then vmStrBuf(dest, used, cap, text + pos, tlen - pos) else
+  let ms := ptr(caps, 0) - 1;
+  let me := ptr(caps, 1) - 1;
+  let u1 := vmStrBuf(dest, used, cap, text + pos, ms - pos);
+  let u2 := vmReExpandLoop(dest, u1, cap, ptr(ctx, 2), 0, ptr(ctx, 3), text, caps);
+  if ptr(ctx, 7) = 0 then vmStrBuf(dest, u2, cap, text + me, tlen - me) else
+  if me = ms then (
+    let u3 := if me < tlen then vmStrBuf(dest, u2, cap, text + me, 1) else u2;
+    vmReReplLoop(vm, prog, ctx, me + 1, u3, cnt + 1)) else
+  vmReReplLoop(vm, prog, ctx, me, u2, cnt + 1)
+
+-- String helpers.
+partial def vmStrLower(vm: u64, sVal: u64, upper: bool) : u64 :=
+  let n := ptr(sVal, 2);
+  let dst := vmAlloc(vm, n + 1);
+  let run := vmCaseLoop(ptr(sVal, 1), dst, 0, n, upper);
+  let z := rtSetByte(dst + n, 0);
+  vmVal(vm, 3, dst, n)
+
+partial def vmCaseLoop(src: u64, dst: u64, i: u64, n: u64, upper: bool) : u64 :=
+  if i >= n then 0 else
+  let c := rtByte(src + i);
+  let nc := if upper then (if c >= 97 && c <= 122 then c - 32 else c) else (if c >= 65 && c <= 90 then c + 32 else c);
+  let w := rtSetByte(dst + i, nc);
+  vmCaseLoop(src, dst, i + 1, n, upper)
+
+partial def vmSplitLitLoop(vm: u64, p: u64, endP: u64, sep: u64, slen: u64, arr: u64) : u64 :=
+  if vmArrLen(arr) >= 4096 || ptr(vm, 11) != 0 then arr else
+  let hit := sys_strstr(p, sep);
+  if hit = 0 || hit >= endP then (let add := vmArrPush(vm, arr, vmStr(vm, p, endP - p)); arr) else
+  let add := vmArrPush(vm, arr, vmStr(vm, p, hit - p));
+  vmSplitLitLoop(vm, hit + slen, endP, sep, slen, arr)
+
+partial def vmSplitReLoop(vm: u64, prog: u64, text: u64, tlen: u64, pos: u64, arr: u64, caps: u64) : u64 :=
+  if vmArrLen(arr) >= 4096 || ptr(vm, 11) != 0 then arr else
+  if pos > tlen || reExec(vm, prog, text, tlen, pos, caps) = 0 then (let add := vmArrPush(vm, arr, vmStr(vm, text + pos, tlen - pos)); arr) else
+  let ms := ptr(caps, 0) - 1;
+  let me := ptr(caps, 1) - 1;
+  let add := vmArrPush(vm, arr, vmStr(vm, text + pos, ms - pos));
+  if me = ms then (
+    if me >= tlen then arr else vmSplitReLoop(vm, prog, text, tlen, me + 1, arr, caps)) else
+  vmSplitReLoop(vm, prog, text, tlen, me, arr, caps)
+
+partial def vmSplitChars(vm: u64, s: u64, i: u64, n: u64, arr: u64) : u64 :=
+  if i >= n || vmArrLen(arr) >= 4096 then arr else
+  let add := vmArrPush(vm, arr, vmStr(vm, s + i, 1));
+  vmSplitChars(vm, s, i + 1, n, arr)
+
+partial def vmSplitVal(vm: u64, sVal: u64, sepVal: u64) : u64 :=
+  let arr := vmArrNew(vm, 8);
+  if ptr(sepVal, 0) = 7 then (
+    let prog := vmReEnsure(vm, sepVal);
+    if prog = 0 then arr else vmSplitReLoop(vm, prog, ptr(sVal, 1), ptr(sVal, 2), 0, arr, vmAlloc(vm, 160))) else (
+    let sep := vmToStrVal(vm, sepVal);
+    if ptr(sep, 2) = 0 then vmSplitChars(vm, ptr(sVal, 1), 0, ptr(sVal, 2), arr) else
+    vmSplitLitLoop(vm, ptr(sVal, 1), ptr(sVal, 1) + ptr(sVal, 2), ptr(sep, 1), ptr(sep, 2), arr))
+
+partial def vmJoinArr(vm: u64, arrVal: u64, sepVal: u64) : u64 :=
+  let cap := ptr(vm, 17);
+  let dest := buf(cap + 2);
+  let sep := vmToStrVal(vm, sepVal);
+  let a := ptr(arrVal, 1);
+  let n := vmJoinLoop(vm, a, ptr(sep, 1), ptr(sep, 2), dest, 0, cap, 0);
+  if n > cap then (let d := sys_free(dest); let f := vmFail(vm, "codemode: value exceeds limit"); vmNull(vm)) else (
+    let z := rtSetByte(dest + n, 0);
+    let out := vmStr(vm, dest, n);
+    let d := sys_free(dest);
+    out)
+
+partial def vmJoinLoop(vm: u64, a: u64, sep: u64, slen: u64, dest: u64, used: u64, cap: u64, i: u64) : u64 :=
+  if i >= ptr(a, 0) || used > cap then used else
+  let u1 := if i = 0 then used else vmStrBuf(dest, used, cap, sep, slen);
+  let sv := vmToStrVal(vm, ptr(ptr(a, 2), i));
+  vmJoinLoop(vm, a, sep, slen, dest, vmStrBuf(dest, u1, cap, ptr(sv, 1), ptr(sv, 2)), cap, i + 1)
+
+partial def vmReplLit(vm: u64, sVal: u64, patVal: u64, replVal: u64, all: bool) : u64 :=
+  let text := ptr(sVal, 1);
+  let tlen := ptr(sVal, 2);
+  let pat := ptr(patVal, 1);
+  let plen := ptr(patVal, 2);
+  if plen = 0 then sVal else
+  let cap := ptr(vm, 17);
+  let dest := buf(cap + 2);
+  let ctx := vmAlloc(vm, 56);
+  let w0 := store(ctx, 0, pat);
+  let w1 := store(ctx, 1, plen);
+  let w2 := store(ctx, 2, ptr(replVal, 1));
+  let w3 := store(ctx, 3, ptr(replVal, 2));
+  let w4 := store(ctx, 4, dest);
+  let w5 := store(ctx, 5, cap);
+  let w6 := store(ctx, 6, if all then 1 else 0);
+  let n := vmReplLitLoop(text, text + tlen, ctx, 0);
+  if n > cap then (let d := sys_free(dest); let f := vmFail(vm, "codemode: value exceeds limit"); vmNull(vm)) else (
+    let z := rtSetByte(dest + n, 0);
+    let out := vmStr(vm, dest, n);
+    let d := sys_free(dest);
+    out)
+
+partial def vmReplLitLoop(p: u64, endP: u64, ctx: u64, used: u64) : u64 :=
+  let dest := ptr(ctx, 4);
+  let cap := ptr(ctx, 5);
+  let plen := ptr(ctx, 1);
+  if used > cap then used else
+  let hit := sys_strstr(p, ptr(ctx, 0));
+  if hit = 0 || hit >= endP then vmStrBuf(dest, used, cap, p, endP - p) else
+  let u1 := vmStrBuf(dest, used, cap, p, hit - p);
+  let u2 := vmStrBuf(dest, u1, cap, ptr(ctx, 2), ptr(ctx, 3));
+  if ptr(ctx, 6) = 0 then vmStrBuf(dest, u2, cap, hit + plen, endP - (hit + plen)) else
+  vmReplLitLoop(hit + plen, endP, ctx, u2)
+
+partial def vmSliceStr(vm: u64, sVal: u64, argc: u64, argv: u64) : u64 :=
+  let n := ptr(sVal, 2);
+  let a0 := if argc >= 1 && ptr(ptr(argv, 0), 0) = 2 then ptr(ptr(argv, 0), 1) else 0;
+  let b0 := if argc >= 2 && ptr(ptr(argv, 1), 0) = 2 then ptr(ptr(argv, 1), 1) else n;
+  let s1 := if vmIsNeg(a0) then (let m := 0 - a0; if m > n then 0 else n - m) else (if a0 > n then n else a0);
+  let e1 := if vmIsNeg(b0) then (let m := 0 - b0; if m > n then 0 else n - m) else (if b0 > n then n else b0);
+  if s1 >= e1 then vmStrC(vm, "") else vmStr(vm, ptr(sVal, 1) + s1, e1 - s1)
+
+partial def vmSliceArr(vm: u64, arrVal: u64, argc: u64, argv: u64) : u64 :=
+  let n := vmArrLen(arrVal);
+  let a0 := if argc >= 1 && ptr(ptr(argv, 0), 0) = 2 then ptr(ptr(argv, 0), 1) else 0;
+  let b0 := if argc >= 2 && ptr(ptr(argv, 1), 0) = 2 then ptr(ptr(argv, 1), 1) else n;
+  let s1 := if vmIsNeg(a0) then (let m := 0 - a0; if m > n then 0 else n - m) else (if a0 > n then n else a0);
+  let e1 := if vmIsNeg(b0) then (let m := 0 - b0; if m > n then 0 else n - m) else (if b0 > n then n else b0);
+  let out := vmArrNew(vm, if e1 > s1 then e1 - s1 else 8);
+  let fill := vmCopyArrRange(vm, arrVal, out, s1, e1);
+  out
+
+partial def vmCopyArrRange(vm: u64, src: u64, dst: u64, i: u64, stop: u64) : u64 :=
+  if i >= stop then 0 else (
+    let p := vmArrPush(vm, dst, vmArrGet(vm, src, i));
+    vmCopyArrRange(vm, src, dst, i + 1, stop))
+
+partial def vmIndexArgStr(vm: u64, v: u64) : u64 :=
+  if ptr(v, 0) = 2 then (
+    if vmIsNeg(ptr(v, 1)) || ptr(v, 1) > 999999999 then 0 else vmIntStr(vm, ptr(v, 1))) else
+  if ptr(v, 0) = 3 then (if codeValidIndex(ptr(v, 1)) then v else 0) else 0
+
+-- Tool execution bridge (preserves all approvals, budgets, adviser & offline guards).
+partial def vmExecTool(vm: u64, tool: u64, args: u64, dest: u64, peekLines: u64) : u64 :=
+  let calls := ptr(vm, 6);
+  if calls = 0 then (let f := vmFail(vm, "codemode: tools are disabled in offline scripts"); vmNull(vm)) else
+  if ptr(vm, 10) >= 8 then (let f := vmFail(vm, "codemode: maximum 8 tool calls per program"); vmNull(vm)) else
+  let isPeek := eq(tool, "peek");
+  let realTool := if isPeek then "read_file" else tool;
+  let local := ptr(calls, 1) = 1;
+  let adviser := ptr(calls, 1) = 2;
+  if adviser && !eq(realTool, "read_file") && !kitName(realTool) then (
+    let f := vmFail(vm, "codemode: worker programs are read-only"); vmNull(vm)) else
+  let count := ptr(calls, 0);
+  let charge := !local && (adviser || count > 0);
+  if charge && ptr(rtRoot(), 25) + ptr(rtRoot(), 55) >= toolLimit() then (
+    let f := vmFail(vm, "codemode: tool budget exhausted"); vmNull(vm)) else
+  let foreground := ptr(calls, 1) = 0;
+  let mutates := eq(realTool, "write_file") || eq(realTool, "edit_file") || eq(realTool, "todo_write");
+  let disable := if foreground && mutates then store(calls, 2, 0) else 0;
+  let incIo := store(vm, 10, ptr(vm, 10) + 1);
+  let inc := store(calls, 0, count + 1);
+  let total := if charge then store(rtRoot(), 3, ptr(rtRoot(), 3) + 1) else 0;
+  let turn := if charge then store(rtRoot(), 25, ptr(rtRoot(), 25) + 1) else 0;
+  let run := if adviser then adviserRead(realTool, args) else if local then localCodeTool(realTool, args) else runTool(0, realTool, args, 0);
+  let reply := ptr(rtRoot(), 47);
+  if reply = 0 then (let f := vmFail(vm, "codemode: missing tool result"); vmNull(vm)) else
+  let noMatch := eq(realTool, "fgrep") && run = 1 && eq(reply, "exit=1: ");
+  if run != 0 && !noMatch then (
+    let err := vmStrDup(vm, reply, len(reply));
+    let drop := sys_free(reply);
+    let clr := store(rtRoot(), 47, 0);
+    let f := vmFail(vm, err);
+    vmNull(vm)) else
+  let payload := if noMatch then "" else reply;
+  let pErr := if isPeek && peekLines != 0 then (
+    let out := ptr(vm, 7);
+    let stop := codeSkipLines(payload, peekLines) - payload;
+    let size := if stop > 768 then codeBoundary(payload, 768) else stop;
+    let suffix := if size < len(payload) then "[... more]" else "";
+    let n := len(out);
+    if n + len(dest) + 2 + size + len(suffix) + 1 > ptr(vm, 8) then "codemode: output exceeds 64 KiB" else (
+      let s0 := sys_strcat(out, dest);
+      let s1 := sys_strcat(out, ": ");
+      let cp := sys_memcpy(out + len(out), payload, size);
+      let s2 := sys_strcat(out, suffix);
+      let nl := rtSetByte(out + len(out), 10);
+      0)) else 0;
+  let val := vmStr(vm, payload, len(payload));
+  let drop := sys_free(reply);
+  let clr := store(rtRoot(), 47, 0);
+  if pErr != 0 then (let f := vmFail(vm, pErr); vmNull(vm)) else val
+
+-- Output helpers.
+partial def vmOutAppend(vm: u64, p: u64, n: u64) : u64 :=
+  let out := ptr(vm, 7);
+  let cur := len(out);
+  if cur + n > ptr(vm, 8) then vmFail(vm, if ptr(vm, 6) = 0 then "codemode: output exceeds 4 MiB" else "codemode: output exceeds 64 KiB") else (
+    let cp := if n > 0 then sys_memcpy(out + cur, p, n) else 0;
+    rtSetByte(out + cur + n, 0))
+
+partial def vmLfByte(vm: u64) : u64 :=
+  let p := ptr(vm, 5) + 240;
+  let w0 := rtSetByte(p, 10);
+  let w1 := rtSetByte(p + 1, 0);
+  p
+
+partial def vmPrintArgs(vm: u64, argv: u64, argc: u64, i: u64) : u64 :=
+  if i >= argc then vmOutAppend(vm, vmLfByte(vm), 1) else
+  let sp := if i = 0 then 0 else vmOutAppend(vm, " ", 1);
+  let sv := vmToStrVal(vm, ptr(argv, i));
+  let ap := vmOutAppend(vm, ptr(sv, 1), ptr(sv, 2));
+  if ptr(vm, 11) != 0 then 0 else vmPrintArgs(vm, argv, argc, i + 1)
+
+partial def vmArg(argv: u64, argc: u64, i: u64, vm: u64) : u64 :=
+  if i >= argc then vmNull(vm) else ptr(argv, i)
+
+partial def vmArgStr(vm: u64, argv: u64, argc: u64, i: u64) : u64 :=
+  vmToStrVal(vm, vmArg(argv, argc, i, vm))
+
+-- Higher-order array helpers.
+partial def vmSortSwap(items: u64, j: u64) : u64 :=
+  let tmp := ptr(items, j);
+  let w0 := store(items, j, ptr(items, j + 1));
+  store(items, j + 1, tmp)
+
+partial def vmSortCmp(vm: u64, a: u64, b: u64, cmpFn: u64) : u64 :=
+  if cmpFn != 0 then (
+    let argv := vmAlloc(vm, 16);
+    let w0 := store(argv, 0, a);
+    let w1 := store(argv, 1, b);
+    let rv := vmCallValue(vm, cmpFn, argv, 2);
+    if ptr(rv, 0) = 2 then ptr(rv, 1) else 0) else
+  if ptr(a, 0) = 2 && ptr(b, 0) = 2 then (
+    if ptr(a, 1) = ptr(b, 1) then 0 else if vmSLt(ptr(a, 1), ptr(b, 1)) then 0 - 1 else 1) else (
+    let sa := vmToStrVal(vm, a);
+    let sb := vmToStrVal(vm, b);
+    let c := sys_strcmp(ptr(sa, 1), ptr(sb, 1));
+    if c = 0 then 0 else if c > 2147483647 then 0 - 1 else 1)
+
+partial def vmSortPass(vm: u64, items: u64, i: u64, n: u64, cmpFn: u64) : u64 :=
+  if i + 1 >= n || !vmStep(vm) then 0 else
+  let c := vmSortCmp(vm, ptr(items, i), ptr(items, i + 1), cmpFn);
+  let sw := if c != 0 && !vmIsNeg(c) then vmSortSwap(items, i) else 0;
+  vmSortPass(vm, items, i + 1, n, cmpFn)
+
+partial def vmSortOuter(vm: u64, items: u64, left: u64, n: u64, cmpFn: u64) : u64 :=
+  if left = 0 || ptr(vm, 11) != 0 then 0 else
+  let p := vmSortPass(vm, items, 0, left, cmpFn);
+  vmSortOuter(vm, items, left - 1, n, cmpFn)
+
+partial def vmArrMap(vm: u64, arrVal: u64, fnVal: u64, mode: u64, initVal: u64) : u64 :=
+  -- mode: 0=map 1=filter 2=find 3=some 4=every 5=forEach 6=reduce
+  let out := if mode <= 1 then vmArrNew(vm, vmArrLen(arrVal)) else vmNull(vm);
+  let accBox := vmAlloc(vm, 8);
+  let startIdx := if mode = 6 && initVal = 0 then 1 else 0;
+  let initAcc := if mode = 6 then (if initVal != 0 then initVal else vmArrGet(vm, arrVal, 0)) else 0;
+  let wa := store(accBox, 0, initAcc);
+  let run := vmArrMapLoop(vm, arrVal, fnVal, mode, startIdx, out, accBox);
+  if mode <= 1 then out else
+  if mode = 2 then (if ptr(accBox, 0) = 0 then vmNull(vm) else ptr(accBox, 0)) else
+  if mode = 3 then vmBool(vm, ptr(accBox, 0) != 0) else
+  if mode = 4 then vmBool(vm, ptr(accBox, 0) = 0) else
+  if mode = 5 then vmNull(vm) else ptr(accBox, 0)
+
+partial def vmArrMapLoop(vm: u64, arrVal: u64, fnVal: u64, mode: u64, i: u64, out: u64, accBox: u64) : u64 :=
+  if ptr(vm, 11) != 0 || i >= vmArrLen(arrVal) then 0 else
+  let item := vmArrGet(vm, arrVal, i);
+  let argv := vmAlloc(vm, 24);
+  let rv := if mode = 6 then (
+    let w0 := store(argv, 0, ptr(accBox, 0));
+    let w1 := store(argv, 1, item);
+    let w2 := store(argv, 2, vmInt(vm, i));
+    vmCallValue(vm, fnVal, argv, 3)) else (
+    let w0 := store(argv, 0, item);
+    let w1 := store(argv, 1, vmInt(vm, i));
+    vmCallValue(vm, fnVal, argv, 2));
+  if ptr(vm, 11) != 0 then 0 else
+  if mode = 0 then (let p := vmArrPush(vm, out, rv); vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox)) else
+  if mode = 1 then (let p := if vmTruthy(rv) then vmArrPush(vm, out, item) else 0; vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox)) else
+  if mode = 2 then (if vmTruthy(rv) then store(accBox, 0, item) else vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox)) else
+  if mode = 3 then (if vmTruthy(rv) then store(accBox, 0, 1) else vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox)) else
+  if mode = 4 then (if !vmTruthy(rv) then store(accBox, 0, 1) else vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox)) else
+  if mode = 5 then vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox) else (
+    let w := store(accBox, 0, rv);
+    vmArrMapLoop(vm, arrVal, fnVal, mode, i + 1, out, accBox))
+
+partial def vmArrUniq(vm: u64, arrVal: u64, i: u64, out: u64) : u64 :=
+  if i >= vmArrLen(arrVal) then out else
+  let item := vmArrGet(vm, arrVal, i);
+  let dup := vmArrHas(out, item, 0);
+  let p := if dup then 0 else vmArrPush(vm, out, item);
+  vmArrUniq(vm, arrVal, i + 1, out)
+
+partial def vmArrHas(arrVal: u64, target: u64, i: u64) : bool :=
+  if i >= vmArrLen(arrVal) then false else
+  if vmEqual(ptr(ptr(ptr(arrVal, 1), 2), i), target) then true else
+  vmArrHas(arrVal, target, i + 1)
+
+partial def vmArrIndexOf(arrVal: u64, target: u64, i: u64) : u64 :=
+  if i >= vmArrLen(arrVal) then 0 - 1 else
+  if vmEqual(ptr(ptr(ptr(arrVal, 1), 2), i), target) then i else
+  vmArrIndexOf(arrVal, target, i + 1)
+
+-- Builtin dispatch (pure helpers, scripting, regex, JSON, and workspace tools).
+partial def vmGrepReLoop(vm: u64, prog: u64, p: u64, lineNo: u64, dest: u64, meta: u64) : u64 :=
+  if rtByte(p) = 0 || ptr(meta, 1) >= 64 || ptr(vm, 11) != 0 then ptr(meta, 0) else
+  let next := codeSkipLines(p, 1);
+  let hasLf := next > p && rtByte(next - 1) = 10;
+  let bodyLen := if hasLf then (next - p) - 1 else next - p;
+  let caps := ptr(meta, 3);
+  let hit := reExec(vm, prog, p, bodyLen, 0, caps) != 0;
+  if !hit then vmGrepReLoop(vm, prog, next, lineNo + 1, dest, meta) else
+  let used := ptr(meta, 0);
+  let u1 := if ptr(meta, 2) != 0 then codeAppendNumLine(dest, used, 8192, lineNo, p, next) else (
+    let rawLen := next - p;
+    if used + rawLen > 8192 then 0 else (let cp := sys_memcpy(dest + used, p, rawLen); let z := rtSetByte(dest + used + rawLen, 0); used + rawLen));
+  if u1 = 0 then codeAppendMore(dest, used) else (
+    let w0 := store(meta, 0, u1);
+    let w1 := store(meta, 1, ptr(meta, 1) + 1);
+    vmGrepReLoop(vm, prog, next, lineNo + 1, dest, meta))
+
+partial def vmGrepRe(vm: u64, sVal: u64, reVal: u64, numbered: bool) : u64 :=
+  let prog := vmReEnsure(vm, reVal);
+  if prog = 0 then vmNull(vm) else
+  let dest := buf(8224);
+  let meta := vmAlloc(vm, 32);
+  let w2 := store(meta, 2, if numbered then 1 else 0);
+  let w3 := store(meta, 3, vmAlloc(vm, 160));
+  let u := vmGrepReLoop(vm, prog, ptr(sVal, 1), 0, dest, meta);
+  let v := vmStr(vm, dest, u);
+  let d := sys_free(dest);
+  v
+
+partial def vmCallTextHelper(vm: u64, name: u64, argv: u64, argc: u64) : u64 :=
+  let a := vmArgStr(vm, argv, argc, 0);
+  let bRaw := vmArg(argv, argc, 1, vm);
+  if (eq(name, "grep") || eq(name, "grepn")) && ptr(bRaw, 0) = 7 then
+    vmGrepRe(vm, a, bRaw, eq(name, "grepn")) else
+  let b := vmToStrVal(vm, bRaw);
+  if eq(name, "trim") then (let r := codeTrim(ptr(a, 1)); let v := vmStrC(vm, r); let d := sys_free(r); v) else
+  if eq(name, "outline") then (let r := codeOutline(ptr(a, 1)); let v := vmStrC(vm, r); let d := sys_free(r); v) else
+  if eq(name, "line_count") then vmInt(vm, codeLineCount(ptr(a, 1), 0)) else
+  if eq(name, "count") then (if ptr(b, 2) = 0 then (let f := vmFail(vm, "codemode: expected nonempty search text"); vmNull(vm)) else vmInt(vm, codeCountAt(ptr(a, 1), ptr(b, 1), ptr(b, 2), 0))) else
+  if eq(name, "cat") then (
+    let s := cat(ptr(a, 1), ptr(b, 1));
+    let v := vmStrC(vm, s);
+    let d := sys_free(s);
+    v) else
+  if eq(name, "grep") || eq(name, "grepn") || eq(name, "lookup") || eq(name, "kv") then (
+    let r := codeText(name, ptr(a, 1), ptr(b, 1), "", "");
+    if r = 0 then (let f := vmFail(vm, if eq(name, "lookup") then "codemode: expected a unique nonempty key=value" else if eq(name, "kv") then "codemode: expected a unique nonempty key=value token" else "codemode: expected nonempty search text (single line for grep)"); vmNull(vm)) else
+    let v := vmStrC(vm, r);
+    let d := sys_free(r);
+    v) else
+  if eq(name, "tail") then (
+    let ns := vmIndexArgStr(vm, vmArg(argv, argc, 1, vm));
+    if ns = 0 then (let f := vmFail(vm, "codemode: expected 1-9 digit line count"); vmNull(vm)) else
+    let r := codeText("tail", ptr(a, 1), ptr(ns, 1), "", "");
+    if r = 0 then (let f := vmFail(vm, "codemode: expected 1-9 digit line count"); vmNull(vm)) else
+    let v := vmStrC(vm, r);
+    let d := sys_free(r);
+    v) else
+  if eq(name, "lines") || eq(name, "slice") then (
+    let bs := vmIndexArgStr(vm, vmArg(argv, argc, 1, vm));
+    let cs := vmIndexArgStr(vm, vmArg(argv, argc, 2, vm));
+    if bs = 0 || cs = 0 then (let f := vmFail(vm, "codemode: expected 1-9 digit indices at UTF-8 boundaries"); vmNull(vm)) else
+    let r := codeText(name, ptr(a, 1), ptr(bs, 1), ptr(cs, 1), "");
+    if r = 0 then (let f := vmFail(vm, "codemode: expected 1-9 digit indices at UTF-8 boundaries"); vmNull(vm)) else
+    let v := vmStrC(vm, r);
+    let d := sys_free(r);
+    v) else (
+    let cs := vmIndexArgStr(vm, vmArg(argv, argc, 2, vm));
+    let ds := if argc >= 4 then vmIndexArgStr(vm, vmArg(argv, argc, 3, vm)) else 0;
+    if argc < 3 || argc > 4 || cs = 0 || (argc >= 4 && ds = 0) then (let f := vmFail(vm, "codemode: expected nonempty single-line needle and context 0..40 / 0..80"); vmNull(vm)) else
+    let r := codeText("around", ptr(a, 1), ptr(b, 1), ptr(cs, 1), if ds = 0 then "" else ptr(ds, 1));
+    if r = 0 then (let f := vmFail(vm, "codemode: expected nonempty single-line needle and context 0..40 / 0..80"); vmNull(vm)) else
+    let v := vmStrC(vm, r);
+    let d := sys_free(r);
+    v)
+
+partial def vmIsToolName(name: u64) : bool :=
+  eq(name, "read_file") || eq(name, "write_file") || eq(name, "edit_file") || eq(name, "todo_write") ||
+  eq(name, "todo_read") || kitName(name)
+
+partial def vmCallTool(vm: u64, name: u64, argv: u64, argc: u64) : u64 :=
+  let args := sys_cJSON_CreateObject();
+  let a0 := vmArgStr(vm, argv, argc, 0);
+  let a1 := vmArgStr(vm, argv, argc, 1);
+  let a2 := vmArgStr(vm, argv, argc, 2);
+  let w0 := if eq(name, "todo_read") then 0 else
+    if eq(name, "todo_write") then sys_cJSON_AddStringToObject(args, "text", ptr(a0, 1)) else
+    sys_cJSON_AddStringToObject(args, "path", ptr(a0, 1));
+  let w1 := if eq(name, "fgrep") || eq(name, "ffd") then sys_cJSON_AddStringToObject(args, "pattern", ptr(a1, 1)) else
+    if eq(name, "fjq") then sys_cJSON_AddStringToObject(args, "filter", ptr(a1, 1)) else
+    if eq(name, "write_file") then sys_cJSON_AddStringToObject(args, "content", ptr(a1, 1)) else
+    if eq(name, "edit_file") then (let x := sys_cJSON_AddStringToObject(args, "old_string", ptr(a1, 1)); sys_cJSON_AddStringToObject(args, "new_string", ptr(a2, 1))) else
+    if eq(name, "fnav") then (let x := sys_cJSON_AddStringToObject(args, "action", ptr(a1, 1)); sys_cJSON_AddStringToObject(args, "query", ptr(a2, 1))) else
+    if eq(name, "fawk") then (let x := sys_cJSON_AddStringToObject(args, "separator", ptr(a1, 1)); sys_cJSON_AddStringToObject(args, "expression", ptr(a2, 1))) else 0;
+  let rv := vmExecTool(vm, name, args, "", 0);
+  let drop := sys_cJSON_Delete(args);
+  rv
+
+partial def vmEvalAnswer(vm: u64, argv: u64, argc: u64) : u64 :=
+  let allowed := ptr(vm, 31) != 0;
+  let clr := store(vm, 31, 0);
+  let calls := ptr(vm, 6);
+  let foreground := calls != 0 && ptr(calls, 1) = 0;
+  if !allowed || !foreground || ptr(vm, 15) != 0 || len(ptr(vm, 7)) != 0 || argc = 0 || argc > 8 then (
+    let f := vmFail(vm, "codemode: answer must be the only output and last statement of a model program");
+    vmNull(vm)) else
+  let args := sys_cJSON_CreateObject();
+  let fill := vmFillAnswer(vm, args, argv, argc, 0);
+  let err := codeAnswer(args, 0, ptr(vm, 7), ptr(calls, 2));
+  let drop := sys_cJSON_Delete(args);
+  if err != 0 then (let f := vmFail(vm, err); vmNull(vm)) else (
+    let s := store(vm, 12, 4);
+    vmNull(vm))
+
+partial def vmFillAnswer(vm: u64, args: u64, argv: u64, argc: u64, i: u64) : u64 :=
+  if i >= argc then 0 else (
+    let sv := vmToStrVal(vm, ptr(argv, i));
+    let w := sys_cJSON_AddStringToObject(args, codeKey("answer", i), ptr(sv, 1));
+    vmFillAnswer(vm, args, argv, argc, i + 1))
+
+partial def vmRange(vm: u64, argv: u64, argc: u64) : u64 :=
+  let a0 := if argc >= 1 && ptr(ptr(argv, 0), 0) = 2 then ptr(ptr(argv, 0), 1) else 0;
+  let start := if argc >= 2 then a0 else 0;
+  let stop := if argc >= 2 then (if ptr(ptr(argv, 1), 0) = 2 then ptr(ptr(argv, 1), 1) else 0) else a0;
+  let step := if argc >= 3 && ptr(ptr(argv, 2), 0) = 2 then ptr(ptr(argv, 2), 1) else 1;
+  if step = 0 then (let f := vmFail(vm, "codemode: range step cannot be 0"); vmArrNew(vm, 8)) else
+  vmRangeLoop(vm, start, stop, step, vmArrNew(vm, 8))
+
+partial def vmRangeLoop(vm: u64, cur: u64, stop: u64, step: u64, arr: u64) : u64 :=
+  let go := if vmIsNeg(step) then vmSLt(stop, cur) else vmSLt(cur, stop);
+  if !go || vmArrLen(arr) >= 4096 || ptr(vm, 11) != 0 then arr else (
+    let p := vmArrPush(vm, arr, vmInt(vm, cur));
+    vmRangeLoop(vm, cur + step, stop, step, arr))
+
+partial def vmTypeStr(v: u64) : u64 :=
+  let t := ptr(v, 0);
+  if t = 0 then "null" else if t = 1 then "boolean" else if t = 2 then "number" else
+  if t = 3 then "string" else if t = 4 then "array" else if t = 5 then "object" else
+  if t = 6 || t = 8 then "function" else "regex"
+
+partial def vmObjKeysArr(vm: u64, obj: u64, mode: u64, i: u64, out: u64) : u64 :=
+  let o := ptr(obj, 1);
+  if i >= ptr(o, 0) then out else
+  let item := if mode = 0 then vmStrC(vm, ptr(ptr(o, 2), i)) else
+    if mode = 1 then ptr(ptr(o, 3), i) else (
+      let pair := vmArrNew(vm, 8);
+      let p0 := vmArrPush(vm, pair, vmStrC(vm, ptr(ptr(o, 2), i)));
+      let p1 := vmArrPush(vm, pair, ptr(ptr(o, 3), i));
+      pair);
+  let p := vmArrPush(vm, out, item);
+  vmObjKeysArr(vm, obj, mode, i + 1, out)
+
+partial def vmParseIntStrict(vm: u64, v: u64) : u64 :=
+  if ptr(v, 0) = 2 then v else
+  let sv := vmToStrVal(vm, v);
+  let p := codeSkip(ptr(sv, 1));
+  let neg := rtByte(p) = 45;
+  let d0 := if neg || rtByte(p) = 43 then p + 1 else p;
+  let endP := codeDigits(d0);
+  if endP = d0 || rtByte(codeSkip(endP)) != 0 then 0 else (
+    let mag := vmParseDecSigned(d0, 0, endP - d0, 0);
+    vmInt(vm, if neg then 0 - mag else mag))
+
+partial def vmAsInt(vm: u64, v: u64) : u64 :=
+  let t := ptr(v, 0);
+  if t = 2 then v else
+  if t = 1 then vmInt(vm, ptr(v, 1)) else
+  if t = 3 then vmParseIntStrict(vm, v) else 0
+
+partial def vmParseIntVal(vm: u64, v: u64) : u64 :=
+  let r := vmParseIntStrict(vm, v);
+  if r != 0 then r else vmNull(vm)
+
+partial def vmCallBuiltinStrRe(vm: u64, name: u64, argv: u64, argc: u64) : u64 :=
+  if eq(name, "int") || eq(name, "parseInt") || eq(name, "Number") then vmParseIntVal(vm, vmArg(argv, argc, 0, vm)) else
+  if eq(name, "str") || eq(name, "String") then vmToStrVal(vm, vmArg(argv, argc, 0, vm)) else
+  if eq(name, "Boolean") then vmBool(vm, vmTruthy(vmArg(argv, argc, 0, vm))) else
+  if eq(name, "type") then vmStrC(vm, vmTypeStr(vmArg(argv, argc, 0, vm))) else
+  if eq(name, "Array.isArray") then vmBool(vm, ptr(vmArg(argv, argc, 0, vm), 0) = 4) else
+  if eq(name, "min") || eq(name, "Math.min") then (
+    let x := ptr(vmArg(argv, argc, 0, vm), 1); let y := ptr(vmArg(argv, argc, 1, vm), 1);
+    vmInt(vm, if vmSLt(x, y) then x else y)) else
+  if eq(name, "max") || eq(name, "Math.max") then (
+    let x := ptr(vmArg(argv, argc, 0, vm), 1); let y := ptr(vmArg(argv, argc, 1, vm), 1);
+    vmInt(vm, if vmSLt(x, y) then y else x)) else
+  if eq(name, "abs") || eq(name, "Math.abs") then (
+    let x := ptr(vmArg(argv, argc, 0, vm), 1);
+    vmInt(vm, if vmIsNeg(x) then 0 - x else x)) else
+  if eq(name, "lower") then vmStrLower(vm, vmArgStr(vm, argv, argc, 0), false) else
+  if eq(name, "upper") then vmStrLower(vm, vmArgStr(vm, argv, argc, 0), true) else
+  if eq(name, "starts_with") then (
+    let s := vmArgStr(vm, argv, argc, 0); let p := vmArgStr(vm, argv, argc, 1);
+    vmBool(vm, ptr(s, 2) >= ptr(p, 2) && sys_memcmp(ptr(s, 1), ptr(p, 1), ptr(p, 2)) = 0)) else
+  if eq(name, "ends_with") then (
+    let s := vmArgStr(vm, argv, argc, 0); let p := vmArgStr(vm, argv, argc, 1);
+    vmBool(vm, ptr(s, 2) >= ptr(p, 2) && sys_memcmp(ptr(s, 1) + (ptr(s, 2) - ptr(p, 2)), ptr(p, 1), ptr(p, 2)) = 0)) else
+  if eq(name, "contains") then (
+    let x := vmArg(argv, argc, 0, vm); let y := vmArg(argv, argc, 1, vm);
+    if ptr(x, 0) = 4 then vmBool(vm, vmArrHas(x, y, 0)) else
+    vmBool(vm, sys_strstr(ptr(vmToStrVal(vm, x), 1), ptr(vmToStrVal(vm, y), 1)) != 0)) else
+  if eq(name, "index_of") then (
+    let x := vmArg(argv, argc, 0, vm); let y := vmArg(argv, argc, 1, vm);
+    if ptr(x, 0) = 4 then vmInt(vm, vmArrIndexOf(x, y, 0)) else (
+      let s := vmToStrVal(vm, x); let q := vmToStrVal(vm, y);
+      let hit := sys_strstr(ptr(s, 1), ptr(q, 1));
+      vmInt(vm, if hit = 0 then 0 - 1 else hit - ptr(s, 1)))) else
+  if eq(name, "replace") || eq(name, "replace_all") then (
+    let s := vmArgStr(vm, argv, argc, 0); let p := vmArg(argv, argc, 1, vm); let r := vmArgStr(vm, argv, argc, 2);
+    let all := eq(name, "replace_all") || (ptr(p, 0) = 7 && reHasFlag(ptr(ptr(p, 1), 2), 2));
+    if ptr(p, 0) = 7 then (let pg := vmReEnsure(vm, p); if pg = 0 then s else vmReReplCtx(vm, pg, s, r, all)) else
+    vmReplLit(vm, s, vmToStrVal(vm, p), r, all)) else
+  if eq(name, "regex") then (
+    let pat := vmArgStr(vm, argv, argc, 0);
+    let fls := if argc >= 2 then vmArgStr(vm, argv, argc, 1) else vmStrC(vm, "");
+    let fl := reParseFlags(ptr(fls, 1), ptr(fls, 2), 0, 0);
+    if fl = 999 then (let f := vmFail(vm, "codemode: invalid regex flags (use i, g, m, s)"); vmNull(vm)) else
+    vmReNew(vm, ptr(pat, 1), ptr(pat, 2), fl)) else
+  if eq(name, "re_test") then (
+    let re := vmArg(argv, argc, 0, vm); let s := vmArgStr(vm, argv, argc, 1);
+    let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 0);
+    let pg := if ptr(vm, 11) != 0 then 0 else vmReEnsure(vm, rv);
+    vmBool(vm, pg != 0 && reExec(vm, pg, ptr(s, 1), ptr(s, 2), 0, vmAlloc(vm, 160)) != 0)) else
+  if eq(name, "re_match") then (
+    let re := vmArg(argv, argc, 0, vm); let s := vmArgStr(vm, argv, argc, 1);
+    let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 0);
+    if ptr(vm, 11) != 0 then vmNull(vm) else vmReMatchOne(vm, rv, s)) else
+  if eq(name, "re_findall") then (
+    let re := vmArg(argv, argc, 0, vm); let s := vmArgStr(vm, argv, argc, 1);
+    let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 0);
+    if ptr(vm, 11) != 0 then vmArrNew(vm, 8) else vmReFindAll(vm, rv, s)) else
+  if eq(name, "re_replace") then (
+    let re := vmArg(argv, argc, 0, vm); let s := vmArgStr(vm, argv, argc, 1); let r := vmArgStr(vm, argv, argc, 2);
+    let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 2);
+    let pg := if ptr(vm, 11) != 0 then 0 else vmReEnsure(vm, rv);
+    if pg = 0 then s else vmReReplCtx(vm, pg, s, r, true)) else
+  (let f := vmFail(vm, "codemode: unknown function"); vmNull(vm))
+
+partial def vmCallBuiltinColl(vm: u64, name: u64, argv: u64, argc: u64) : u64 :=
+  if eq(name, "json_parse") || eq(name, "JSON.parse") then (
+    let sv := vmArgStr(vm, argv, argc, 0);
+    vmJsonParse(vm, ptr(sv, 1), ptr(sv, 2))) else
+  if eq(name, "json_stringify") || eq(name, "JSON.stringify") then vmToJsonVal(vm, vmArg(argv, argc, 0, vm)) else
+  if eq(name, "split") then vmSplitVal(vm, vmArgStr(vm, argv, argc, 0), vmArg(argv, argc, 1, vm)) else
+  if eq(name, "join") then (if ptr(vmArg(argv, argc, 0, vm), 0) != 4 then vmStrC(vm, "") else vmJoinArr(vm, vmArg(argv, argc, 0, vm), if argc >= 2 then vmArg(argv, argc, 1, vm) else vmStrC(vm, ","))) else
+  if eq(name, "push") then (let a := vmArg(argv, argc, 0, vm); if ptr(a, 0) = 4 then (let p := vmArrPush(vm, a, vmArg(argv, argc, 1, vm)); vmInt(vm, vmArrLen(a))) else vmNull(vm)) else
+  if eq(name, "pop") then (let a := vmArg(argv, argc, 0, vm); if ptr(a, 0) = 4 && vmArrLen(a) > 0 then (let o := ptr(a, 1); let nl := ptr(o, 0) - 1; let w := store(o, 0, nl); ptr(ptr(o, 2), nl)) else vmNull(vm)) else
+  if eq(name, "concat") then (
+    let a := vmArg(argv, argc, 0, vm);
+    let b := vmArg(argv, argc, 1, vm);
+    if ptr(a, 0) = 4 && ptr(b, 0) = 4 then (
+      let out := vmArrNew(vm, vmArrLen(a) + vmArrLen(b));
+      let c1 := vmCopyArrRange(vm, a, out, 0, vmArrLen(a));
+      let c2 := vmCopyArrRange(vm, b, out, 0, vmArrLen(b));
+      out) else vmCallTextHelper(vm, "cat", argv, argc)) else
+  if eq(name, "reverse") then (
+    let a := vmArg(argv, argc, 0, vm);
+    if ptr(a, 0) != 4 then vmNull(vm) else (
+      let out := vmArrNew(vm, vmArrLen(a));
+      let fill := vmRevLoop(vm, a, out, vmArrLen(a));
+      out)) else
+  if eq(name, "range") then vmRange(vm, argv, argc) else
+  if eq(name, "keys") || eq(name, "Object.keys") then (if ptr(vmArg(argv, argc, 0, vm), 0) = 5 then vmObjKeysArr(vm, vmArg(argv, argc, 0, vm), 0, 0, vmArrNew(vm, 8)) else vmArrNew(vm, 8)) else
+  if eq(name, "values") || eq(name, "Object.values") then (if ptr(vmArg(argv, argc, 0, vm), 0) = 5 then vmObjKeysArr(vm, vmArg(argv, argc, 0, vm), 1, 0, vmArrNew(vm, 8)) else vmArrNew(vm, 8)) else
+  if eq(name, "entries") || eq(name, "Object.entries") then (if ptr(vmArg(argv, argc, 0, vm), 0) = 5 then vmObjKeysArr(vm, vmArg(argv, argc, 0, vm), 2, 0, vmArrNew(vm, 8)) else vmArrNew(vm, 8)) else
+  if eq(name, "has") || eq(name, "Object.has") then (let o := vmArg(argv, argc, 0, vm); vmBool(vm, ptr(o, 0) = 5 && vmObjHas(o, ptr(vmArgStr(vm, argv, argc, 1), 1)))) else
+  if eq(name, "del") then (let o := vmArg(argv, argc, 0, vm); vmBool(vm, ptr(o, 0) = 5 && vmObjDel(o, ptr(vmArgStr(vm, argv, argc, 1), 1)))) else
+  if eq(name, "map") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 0, 0) else
+  if eq(name, "filter") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 1, 0) else
+  if eq(name, "find") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 2, 0) else
+  if eq(name, "some") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 3, 0) else
+  if eq(name, "every") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 4, 0) else
+  if eq(name, "forEach") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 5, 0) else
+  if eq(name, "reduce") then vmArrMap(vm, vmArg(argv, argc, 0, vm), vmArg(argv, argc, 1, vm), 6, if argc >= 3 then ptr(argv, 2) else 0) else
+  if eq(name, "sort") then (
+    let a := vmArg(argv, argc, 0, vm);
+    if ptr(a, 0) != 4 then a else (
+      let n := vmArrLen(a);
+      let s := vmSortOuter(vm, ptr(ptr(a, 1), 2), n, n, if argc >= 2 then ptr(argv, 1) else 0);
+      a)) else
+  if eq(name, "uniq") then (let a := vmArg(argv, argc, 0, vm); if ptr(a, 0) = 4 then vmArrUniq(vm, a, 0, vmArrNew(vm, 8)) else vmArrNew(vm, 8)) else
+  vmCallBuiltinStrRe(vm, name, argv, argc)
+
+partial def vmCallBuiltin(vm: u64, name: u64, argv: u64, argc: u64) : u64 :=
+  if eq(name, "print") || eq(name, "console.log") then (let p := vmPrintArgs(vm, argv, argc, 0); vmNull(vm)) else
+  if eq(name, "emit") then (let sv := vmArgStr(vm, argv, argc, 0); let p := vmOutAppend(vm, ptr(sv, 1), ptr(sv, 2)); vmNull(vm)) else
+  if eq(name, "answer") then vmEvalAnswer(vm, argv, argc) else
+  if eq(name, "peek") then (
+    let lv := if argc = 2 then vmIndexArgStr(vm, ptr(argv, 1)) else 0;
+    if argc = 2 && lv != 0 && codeIndex(ptr(lv, 1), 0) = 0 then (
+      let pv := vmArgStr(vm, argv, argc, 0);
+      let args := sys_cJSON_CreateObject();
+      let wp := sys_cJSON_AddStringToObject(args, "path", ptr(pv, 1));
+      let rv := vmExecTool(vm, "peek", args, "", 0);
+      let drop := sys_cJSON_Delete(args);
+      rv) else (
+      let f := vmFail(vm, "codemode: use let name := peek(path)");
+      vmNull(vm))) else
+  if vmIsToolName(name) then vmCallTool(vm, name, argv, argc) else
+  if eq(name, "len") then (
+    let v := vmArg(argv, argc, 0, vm);
+    let t := ptr(v, 0);
+    if t = 3 then vmInt(vm, ptr(v, 2)) else if t = 4 then vmInt(vm, vmArrLen(v)) else
+    if t = 5 then vmInt(vm, ptr(ptr(v, 1), 0)) else vmInt(vm, len(ptr(vmToStrVal(vm, v), 1)))) else
+  if eq(name, "trim") || eq(name, "outline") || eq(name, "line_count") || eq(name, "count") ||
+     eq(name, "cat") || eq(name, "grep") || eq(name, "grepn") || eq(name, "lookup") ||
+     eq(name, "kv") || eq(name, "tail") || eq(name, "lines") || eq(name, "slice") || eq(name, "around") then
+    vmCallTextHelper(vm, name, argv, argc) else
+  vmCallBuiltinColl(vm, name, argv, argc)
+
+partial def vmRevLoop(vm: u64, src: u64, dst: u64, left: u64) : u64 :=
+  if left = 0 then 0 else (
+    let p := vmArrPush(vm, dst, vmArrGet(vm, src, left - 1));
+    vmRevLoop(vm, src, dst, left - 1))
+
+partial def vmIsBuiltin(name: u64) : bool :=
+  eq(name, "print") || eq(name, "emit") || eq(name, "answer") || eq(name, "peek") || vmIsToolName(name) ||
+  eq(name, "len") || eq(name, "trim") || eq(name, "outline") || eq(name, "line_count") || eq(name, "count") ||
+  eq(name, "cat") || eq(name, "grep") || eq(name, "grepn") || eq(name, "lookup") || eq(name, "kv") ||
+  eq(name, "tail") || eq(name, "lines") || eq(name, "slice") || eq(name, "around") ||
+  eq(name, "json_parse") || eq(name, "json_stringify") || eq(name, "split") || eq(name, "join") ||
+  eq(name, "push") || eq(name, "pop") || eq(name, "concat") || eq(name, "reverse") || eq(name, "range") ||
+  eq(name, "keys") || eq(name, "values") || eq(name, "entries") || eq(name, "has") || eq(name, "del") ||
+  eq(name, "map") || eq(name, "filter") || eq(name, "find") || eq(name, "some") || eq(name, "every") ||
+  eq(name, "forEach") || eq(name, "reduce") || eq(name, "sort") || eq(name, "uniq") ||
+  eq(name, "int") || eq(name, "parseInt") || eq(name, "Number") || eq(name, "str") || eq(name, "String") || eq(name, "Boolean") || eq(name, "type") ||
+  eq(name, "min") || eq(name, "max") || eq(name, "abs") || eq(name, "lower") || eq(name, "upper") ||
+  eq(name, "starts_with") || eq(name, "ends_with") || eq(name, "contains") || eq(name, "index_of") ||
+  eq(name, "replace") || eq(name, "replace_all") || eq(name, "regex") || eq(name, "re_test") ||
+  eq(name, "re_match") || eq(name, "re_findall") || eq(name, "re_replace")
+
+partial def vmCallMethod(vm: u64, recv: u64, prop: u64, argv: u64, argc: u64) : u64 :=
+  let t := ptr(recv, 0);
+  if t = 3 then (
+    if eq(prop, "trim") then (let r := codeTrim(ptr(recv, 1)); let v := vmStrC(vm, r); let d := sys_free(r); v) else
+    if eq(prop, "split") then vmSplitVal(vm, recv, vmArg(argv, argc, 0, vm)) else
+    if eq(prop, "slice") then vmSliceStr(vm, recv, argc, argv) else
+    if eq(prop, "includes") then vmBool(vm, sys_strstr(ptr(recv, 1), ptr(vmArgStr(vm, argv, argc, 0), 1)) != 0) else
+    if eq(prop, "indexOf") then (let q := vmArgStr(vm, argv, argc, 0); let h := sys_strstr(ptr(recv, 1), ptr(q, 1)); vmInt(vm, if h = 0 then 0 - 1 else h - ptr(recv, 1))) else
+    if eq(prop, "startsWith") then (let p := vmArgStr(vm, argv, argc, 0); vmBool(vm, ptr(recv, 2) >= ptr(p, 2) && sys_memcmp(ptr(recv, 1), ptr(p, 1), ptr(p, 2)) = 0)) else
+    if eq(prop, "endsWith") then (let p := vmArgStr(vm, argv, argc, 0); vmBool(vm, ptr(recv, 2) >= ptr(p, 2) && sys_memcmp(ptr(recv, 1) + (ptr(recv, 2) - ptr(p, 2)), ptr(p, 1), ptr(p, 2)) = 0)) else
+    if eq(prop, "toLowerCase") then vmStrLower(vm, recv, false) else
+    if eq(prop, "toUpperCase") then vmStrLower(vm, recv, true) else
+    if eq(prop, "lines") then (
+      let arr := vmSplitVal(vm, recv, vmStr(vm, vmLfByte(vm), 1));
+      let n := vmArrLen(arr);
+      let pop := if n > 0 && ptr(vmArrGet(vm, arr, n - 1), 2) = 0 then store(ptr(arr, 1), 0, n - 1) else 0;
+      arr) else
+    if eq(prop, "replace") || eq(prop, "replaceAll") then (
+      let p := vmArg(argv, argc, 0, vm); let r := vmArgStr(vm, argv, argc, 1);
+      let all := eq(prop, "replaceAll") || (ptr(p, 0) = 7 && reHasFlag(ptr(ptr(p, 1), 2), 2));
+      if ptr(p, 0) = 7 then (let pg := vmReEnsure(vm, p); if pg = 0 then recv else vmReReplCtx(vm, pg, recv, r, all)) else
+      vmReplLit(vm, recv, vmToStrVal(vm, p), r, all)) else
+    if eq(prop, "match") then (
+      let re := vmArg(argv, argc, 0, vm);
+      let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 0);
+      if ptr(vm, 11) != 0 then vmNull(vm) else
+      if reHasFlag(ptr(ptr(rv, 1), 2), 2) then (
+        let fa := vmReFindAll(vm, rv, recv);
+        if vmArrLen(fa) = 0 then vmNull(vm) else fa) else
+      vmReMatchOne(vm, rv, recv)) else
+    if eq(prop, "matchAll") then (
+      let re := vmArg(argv, argc, 0, vm);
+      let rv := if ptr(re, 0) = 7 then re else vmReNew(vm, ptr(vmToStrVal(vm, re), 1), ptr(vmToStrVal(vm, re), 2), 2);
+      if ptr(vm, 11) != 0 then vmArrNew(vm, 8) else vmReFindAll(vm, rv, recv)) else
+    (let f := vmFail(vm, "codemode: unknown string method"); vmNull(vm))) else
+  if t = 4 then (
+    if eq(prop, "push") then (let p := vmArrPush(vm, recv, vmArg(argv, argc, 0, vm)); vmInt(vm, vmArrLen(recv))) else
+    if eq(prop, "pop") then (if vmArrLen(recv) > 0 then (let o := ptr(recv, 1); let nl := ptr(o, 0) - 1; let w := store(o, 0, nl); ptr(ptr(o, 2), nl)) else vmNull(vm)) else
+    if eq(prop, "join") then vmJoinArr(vm, recv, if argc >= 1 then vmArg(argv, argc, 0, vm) else vmStrC(vm, ",")) else
+    if eq(prop, "slice") then vmSliceArr(vm, recv, argc, argv) else
+    if eq(prop, "includes") then vmBool(vm, vmArrHas(recv, vmArg(argv, argc, 0, vm), 0)) else
+    if eq(prop, "indexOf") then vmInt(vm, vmArrIndexOf(recv, vmArg(argv, argc, 0, vm), 0)) else
+    if eq(prop, "reverse") then (let out := vmArrNew(vm, vmArrLen(recv)); let f := vmRevLoop(vm, recv, out, vmArrLen(recv)); out) else
+    if eq(prop, "concat") then (
+      let b := vmArg(argv, argc, 0, vm);
+      let out := vmArrNew(vm, vmArrLen(recv) + (if ptr(b, 0) = 4 then vmArrLen(b) else 1));
+      let c1 := vmCopyArrRange(vm, recv, out, 0, vmArrLen(recv));
+      let c2 := if ptr(b, 0) = 4 then vmCopyArrRange(vm, b, out, 0, vmArrLen(b)) else vmArrPush(vm, out, b);
+      out) else
+    if eq(prop, "flat") then (
+      let out := vmArrNew(vm, vmArrLen(recv));
+      let f := vmFlatLoop(vm, recv, out, 0);
+      out) else
+    if eq(prop, "map") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 0, 0) else
+    if eq(prop, "filter") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 1, 0) else
+    if eq(prop, "find") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 2, 0) else
+    if eq(prop, "some") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 3, 0) else
+    if eq(prop, "every") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 4, 0) else
+    if eq(prop, "forEach") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 5, 0) else
+    if eq(prop, "reduce") then vmArrMap(vm, recv, vmArg(argv, argc, 0, vm), 6, if argc >= 2 then ptr(argv, 1) else 0) else
+    if eq(prop, "sort") then (
+      let n := vmArrLen(recv);
+      let s := vmSortOuter(vm, ptr(ptr(recv, 1), 2), n, n, if argc >= 1 then ptr(argv, 0) else 0);
+      recv) else
+    (let f := vmFail(vm, "codemode: unknown array method"); vmNull(vm))) else
+  if t = 7 then (
+    if eq(prop, "test") then (
+      let s := vmArgStr(vm, argv, argc, 0);
+      let pg := vmReEnsure(vm, recv);
+      vmBool(vm, pg != 0 && reExec(vm, pg, ptr(s, 1), ptr(s, 2), 0, vmAlloc(vm, 160)) != 0)) else
+    if eq(prop, "exec") then vmReMatchOne(vm, recv, vmArgStr(vm, argv, argc, 0)) else
+    (let f := vmFail(vm, "codemode: unknown regex method"); vmNull(vm))) else
+  if t = 5 then vmCallValue(vm, vmObjGet(vm, recv, prop), argv, argc) else
+  (let f := vmFail(vm, "codemode: value has no method"); vmNull(vm))
+
+partial def vmFlatLoop(vm: u64, src: u64, dst: u64, i: u64) : u64 :=
+  if i >= vmArrLen(src) || ptr(vm, 11) != 0 then 0 else (
+    let item := vmArrGet(vm, src, i);
+    let p := if ptr(item, 0) = 4 then vmCopyArrRange(vm, item, dst, 0, vmArrLen(item)) else vmArrPush(vm, dst, item);
+    vmFlatLoop(vm, src, dst, i + 1))
+
+partial def vmBindParams(vm: u64, fenv: u64, params: u64, argv: u64, argc: u64, i: u64) : u64 :=
+  if params = 0 then 0 else (
+    let val := if i < argc then ptr(argv, i) else vmNull(vm);
+    let d := vmEnvDefine(vm, fenv, ptr(params, 0), val, 0);
+    vmBindParams(vm, fenv, ptr(params, 1), argv, argc, i + 1))
+
+partial def vmCallValue(vm: u64, callee: u64, argv: u64, argc: u64) : u64 :=
+  if ptr(vm, 11) != 0 then vmNull(vm) else
+  let t := ptr(callee, 0);
+  if t = 8 then vmCallBuiltin(vm, ptr(callee, 1), argv, argc) else
+  if t != 6 then (let f := vmFail(vm, "codemode: value is not callable"); vmNull(vm)) else
+  let dp := ptr(vm, 15);
+  if dp >= 64 then (let f := vmFail(vm, "codemode: recursion depth exceeded"); vmNull(vm)) else
+  let clos := ptr(callee, 1);
+  let node := ptr(clos, 0);
+  let fenv := vmEnvNew(vm, ptr(clos, 1));
+  let bp := vmBindParams(vm, fenv, ptr(node, 2), argv, argc, 0);
+  let oldSig := ptr(vm, 12);
+  let oldRet := ptr(vm, 13);
+  let s1 := store(vm, 15, dp + 1);
+  let s2 := store(vm, 12, 0);
+  let s3 := store(vm, 13, vmNull(vm));
+  let res := if ptr(node, 4) != 0 then vmEvalExpr(vm, ptr(node, 3), fenv) else (
+    let ex := vmEvalStmt(vm, ptr(node, 3), fenv);
+    if ptr(vm, 12) = 1 then ptr(vm, 13) else vmNull(vm));
+  let r1 := store(vm, 15, dp);
+  let r2 := store(vm, 12, oldSig);
+  let r3 := store(vm, 13, oldRet);
+  res
+
+partial def vmEvalArgs(vm: u64, list: u64, env: u64, argv: u64, i: u64) : u64 :=
+  if list = 0 || ptr(vm, 11) != 0 then i else
+  let v := vmEvalExpr(vm, ptr(list, 0), env);
+  let w := store(argv, i, v);
+  vmEvalArgs(vm, ptr(list, 1), env, argv, i + 1)
+
+partial def vmEvalBinary(vm: u64, op: u64, l: u64, r: u64) : u64 :=
+  if op = 71 then (
+    if ptr(l, 0) = 3 || ptr(r, 0) = 3 then (
+      let sl := vmToStrVal(vm, l);
+      let sr := vmToStrVal(vm, r);
+      if ptr(sl, 2) + ptr(sr, 2) > ptr(vm, 17) then (let f := vmFail(vm, "codemode: value exceeds limit"); vmNull(vm)) else
+      let s := cat(ptr(sl, 1), ptr(sr, 1));
+      let v := vmStr(vm, s, ptr(sl, 2) + ptr(sr, 2));
+      let d := sys_free(s);
+      v) else
+    if ptr(l, 0) = 2 && ptr(r, 0) = 2 then vmInt(vm, ptr(l, 1) + ptr(r, 1)) else
+    (let f := vmFail(vm, "codemode: + expects numbers or strings"); vmNull(vm))) else
+  if op >= 72 && op <= 75 then (
+    let li := vmAsInt(vm, l);
+    let ri := vmAsInt(vm, r);
+    if li = 0 || ri = 0 then (let f := vmFail(vm, "codemode: arithmetic expects numbers"); vmNull(vm)) else
+    let a := ptr(li, 1); let b := ptr(ri, 1);
+    if op = 72 then vmInt(vm, a - b) else
+    if op = 73 then vmInt(vm, a * b) else
+    if op = 74 then vmInt(vm, vmSDiv(vm, a, b)) else
+    vmInt(vm, vmSMod(vm, a, b))) else
+  if op = 63 || op = 64 then vmBool(vm, vmEqual(l, r)) else
+  if op = 65 || op = 66 then vmBool(vm, !vmEqual(l, r)) else
+  if ptr(l, 0) = 3 && ptr(r, 0) = 3 then (
+    let c := sys_strcmp(ptr(l, 1), ptr(r, 1));
+    let lt := c > 2147483647;
+    let eqv := c = 0;
+    vmBool(vm, if op = 67 then lt else if op = 68 then lt || eqv else if op = 69 then !lt && !eqv else !lt)) else (
+    let a := ptr(l, 1); let b := ptr(r, 1);
+    vmBool(vm, if op = 67 then vmSLt(a, b) else if op = 68 then vmSLe(a, b) else if op = 69 then vmSLt(b, a) else vmSLe(b, a)))
+
+partial def vmEvalAssignTarget(vm: u64, tgt: u64, env: u64, rhs: u64, op: u64) : u64 :=
+  let tk := ptr(tgt, 0);
+  if op = 52 || op = 53 then (
+    if tk = 6 then (let s := vmEnvAssign(vm, env, ptr(tgt, 1), rhs); rhs) else
+    if tk = 15 then (
+      let obj := vmEvalExpr(vm, ptr(tgt, 1), env);
+      let key := vmEvalExpr(vm, ptr(tgt, 2), env);
+      let w := if ptr(obj, 0) = 4 then vmArrSet(vm, obj, ptr(key, 1), rhs) else
+        if ptr(obj, 0) = 5 then vmObjSet(vm, obj, ptr(vmToStrVal(vm, key), 1), rhs) else
+        vmFail(vm, "codemode: cannot index value");
+      rhs) else (
+      let obj := vmEvalExpr(vm, ptr(tgt, 1), env);
+      let w := if ptr(obj, 0) = 5 then vmObjSet(vm, obj, ptr(tgt, 2), rhs) else vmFail(vm, "codemode: cannot set property");
+      rhs)) else (
+    let cur := vmEvalExpr(vm, tgt, env);
+    let binOp := if op = 54 then 71 else if op = 55 then 72 else if op = 56 then 73 else if op = 57 then 74 else 75;
+    let nv := vmEvalBinary(vm, binOp, cur, rhs);
+    vmEvalAssignTarget(vm, tgt, env, nv, 52))
+
+partial def vmEvalProp(vm: u64, objNode: u64, prop: u64, env: u64) : u64 :=
+  if ptr(objNode, 0) = 6 then (
+    let ns := ptr(objNode, 1);
+    if eq(ns, "JSON") && (eq(prop, "parse") || eq(prop, "stringify")) then vmBuiltin(vm, if eq(prop, "parse") then "JSON.parse" else "JSON.stringify") else
+    if eq(ns, "Object") && (eq(prop, "keys") || eq(prop, "values") || eq(prop, "entries") || eq(prop, "has")) then
+      vmBuiltin(vm, if eq(prop, "keys") then "Object.keys" else if eq(prop, "values") then "Object.values" else if eq(prop, "entries") then "Object.entries" else "Object.has") else
+    if eq(ns, "Math") && (eq(prop, "min") || eq(prop, "max") || eq(prop, "abs")) then
+      vmBuiltin(vm, if eq(prop, "min") then "Math.min" else if eq(prop, "max") then "Math.max" else "Math.abs") else
+    if eq(ns, "Array") && eq(prop, "isArray") then vmBuiltin(vm, "Array.isArray") else
+    if eq(ns, "console") && eq(prop, "log") then vmBuiltin(vm, "console.log") else
+    vmEvalPropVal(vm, vmEvalExpr(vm, objNode, env), prop)) else
+  vmEvalPropVal(vm, vmEvalExpr(vm, objNode, env), prop)
+
+partial def vmEvalPropVal(vm: u64, obj: u64, prop: u64) : u64 :=
+  let t := ptr(obj, 0);
+  if t = 3 && eq(prop, "length") then vmInt(vm, ptr(obj, 2)) else
+  if t = 4 && eq(prop, "length") then vmInt(vm, vmArrLen(obj)) else
+  if t = 5 then vmObjGet(vm, obj, prop) else
+  if t = 7 && eq(prop, "source") then vmStr(vm, ptr(ptr(obj, 1), 0), ptr(ptr(obj, 1), 1)) else
+  vmNull(vm)
+
+partial def vmEvalPeek(vm: u64, dest: u64, callNode: u64, env: u64) : u64 :=
+  let argc := ptr(callNode, 3);
+  if argc < 1 || argc > 2 then (let f := vmFail(vm, "codemode: peek expects (path[, lines])"); vmNull(vm)) else
+  let argv := vmAlloc(vm, 16);
+  let n := vmEvalArgs(vm, ptr(callNode, 2), env, argv, 0);
+  if ptr(vm, 11) != 0 then vmNull(vm) else
+  let pathVal := vmArgStr(vm, argv, argc, 0);
+  let linesVal := if argc = 2 then vmIndexArgStr(vm, ptr(argv, 1)) else 0;
+  if argc = 2 && linesVal = 0 then (let f := vmFail(vm, "codemode: peek line count must be 0..32"); vmNull(vm)) else
+  let rawLines := if argc = 2 then codeIndex(ptr(linesVal, 1), 0) else setting("FIRE_CODE_PEEK_LINES", 8, 1, 32);
+  let peekLines := if rawLines > 32 then 32 else rawLines;
+  let args := sys_cJSON_CreateObject();
+  let wp := sys_cJSON_AddStringToObject(args, "path", ptr(pathVal, 1));
+  let rv := vmExecTool(vm, "peek", args, dest, peekLines);
+  let drop := sys_cJSON_Delete(args);
+  rv
+
+partial def vmEvalArrLit(vm: u64, list: u64, env: u64, arr: u64) : u64 :=
+  if list = 0 || ptr(vm, 11) != 0 then arr else (
+    let p := vmArrPush(vm, arr, vmEvalExpr(vm, ptr(list, 0), env));
+    vmEvalArrLit(vm, ptr(list, 1), env, arr))
+
+partial def vmEvalObjLit(vm: u64, list: u64, env: u64, obj: u64) : u64 :=
+  if list = 0 || ptr(vm, 11) != 0 then obj else (
+    let s := vmObjSet(vm, obj, ptr(list, 0), vmEvalExpr(vm, ptr(list, 1), env));
+    vmEvalObjLit(vm, ptr(list, 2), env, obj))
+
+partial def vmEvalExpr(vm: u64, node: u64, env: u64) : u64 :=
+  if node = 0 || !vmStep(vm) then vmNull(vm) else
+  let k := ptr(node, 0);
+  if k = 1 then vmNull(vm) else
+  if k = 2 then vmBool(vm, ptr(node, 1) != 0) else
+  if k = 3 then vmInt(vm, ptr(node, 1)) else
+  if k = 4 then vmStr(vm, ptr(node, 1), ptr(node, 2)) else
+  if k = 5 then vmReNew(vm, ptr(node, 1), ptr(node, 2), ptr(node, 3)) else
+  if k = 6 then (
+    let name := ptr(node, 1);
+    let b := vmBindFind(env, name);
+    if b != 0 then ptr(b, 2) else
+    if vmIsBuiltin(name) then vmBuiltin(vm, name) else
+    (let f := vmFail(vm, "codemode: unbound variable"); vmNull(vm))) else
+  if k = 7 then vmEvalArrLit(vm, ptr(node, 1), env, vmArrNew(vm, ptr(node, 2))) else
+  if k = 8 then vmEvalObjLit(vm, ptr(node, 1), env, vmObjNew(vm)) else
+  if k = 9 then (
+    let op := ptr(node, 1);
+    let v := vmEvalExpr(vm, ptr(node, 2), env);
+    if op = 76 then vmBool(vm, !vmTruthy(v)) else
+    if op = 31 then vmStrC(vm, vmTypeStr(v)) else
+    let vi := vmAsInt(vm, v);
+    if vi = 0 then (let f := vmFail(vm, "codemode: unary +/- expects number"); vmNull(vm)) else
+    if op = 72 then vmInt(vm, 0 - ptr(vi, 1)) else vi) else
+  if k = 10 then (
+    let op := ptr(node, 1);
+    let l := vmEvalExpr(vm, ptr(node, 2), env);
+    if ptr(vm, 11) != 0 then vmNull(vm) else
+    if op = 61 then (if vmTruthy(l) then l else vmEvalExpr(vm, ptr(node, 3), env)) else
+    if op = 62 then (if !vmTruthy(l) then l else vmEvalExpr(vm, ptr(node, 3), env)) else
+    vmEvalBinary(vm, op, l, vmEvalExpr(vm, ptr(node, 3), env))) else
+  if k = 11 then (
+    let c := vmEvalExpr(vm, ptr(node, 1), env);
+    if vmTruthy(c) then vmEvalExpr(vm, ptr(node, 2), env) else vmEvalExpr(vm, ptr(node, 3), env)) else
+  if k = 12 then vmEvalAssignTarget(vm, ptr(node, 2), env, vmEvalExpr(vm, ptr(node, 3), env), ptr(node, 1)) else
+  if k = 13 then (
+    let cur := vmEvalExpr(vm, ptr(node, 2), env);
+    if ptr(cur, 0) != 2 then (let f := vmFail(vm, "codemode: ++/-- expects number"); vmNull(vm)) else
+    let nv := vmInt(vm, if ptr(node, 1) = 59 then ptr(cur, 1) + 1 else ptr(cur, 1) - 1);
+    let s := vmEvalAssignTarget(vm, ptr(node, 2), env, nv, 52);
+    if ptr(node, 3) != 0 then nv else cur) else
+  if k = 14 then (
+    let calleeNode := ptr(node, 1);
+    let argc := ptr(node, 3);
+    let argv := vmAlloc(vm, argc * 8 + 8);
+    if ptr(calleeNode, 0) = 16 && !(ptr(ptr(calleeNode, 1), 0) = 6 && (eq(ptr(ptr(calleeNode, 1), 1), "JSON") || eq(ptr(ptr(calleeNode, 1), 1), "Object") || eq(ptr(ptr(calleeNode, 1), 1), "Math") || eq(ptr(ptr(calleeNode, 1), 1), "Array") || eq(ptr(ptr(calleeNode, 1), 1), "console"))) then (
+      let recv := vmEvalExpr(vm, ptr(calleeNode, 1), env);
+      let n := vmEvalArgs(vm, ptr(node, 2), env, argv, 0);
+      vmCallMethod(vm, recv, ptr(calleeNode, 2), argv, argc)) else (
+      let callee := vmEvalExpr(vm, calleeNode, env);
+      let n := vmEvalArgs(vm, ptr(node, 2), env, argv, 0);
+      vmCallValue(vm, callee, argv, argc))) else
+  if k = 15 then (
+    let obj := vmEvalExpr(vm, ptr(node, 1), env);
+    let idx := vmEvalExpr(vm, ptr(node, 2), env);
+    if ptr(obj, 0) = 4 && ptr(idx, 0) = 2 then (if vmIsNeg(ptr(idx, 1)) then vmNull(vm) else vmArrGet(vm, obj, ptr(idx, 1))) else
+    if ptr(obj, 0) = 3 && ptr(idx, 0) = 2 then (let i := ptr(idx, 1); if vmIsNeg(i) || i >= ptr(obj, 2) then vmStrC(vm, "") else vmStr(vm, ptr(obj, 1) + i, 1)) else
+    if ptr(obj, 0) = 5 then vmObjGet(vm, obj, ptr(vmToStrVal(vm, idx), 1)) else vmNull(vm)) else
+  if k = 16 then vmEvalProp(vm, ptr(node, 1), ptr(node, 2), env) else
+  if k = 17 then (
+    let clos := vmAlloc(vm, 16);
+    let w0 := store(clos, 0, node);
+    let w1 := store(clos, 1, env);
+    vmVal(vm, 6, clos, 0)) else vmNull(vm)
+
+partial def vmEvalStmtList(vm: u64, list: u64, env: u64) : u64 :=
+  if list = 0 || ptr(vm, 11) != 0 || ptr(vm, 12) != 0 then 0 else (
+    let s := vmEvalStmt(vm, ptr(list, 0), env);
+    if ptr(vm, 12) = 4 && ptr(list, 1) != 0 then vmFail(vm, "codemode: answer must be the only output and last statement of a model program") else
+    vmEvalStmtList(vm, ptr(list, 1), env))
+
+partial def vmEvalWhile(vm: u64, cond: u64, body: u64, post: u64, env: u64) : u64 :=
+  if !vmStep(vm) then 0 else
+  if !vmTruthy(vmEvalExpr(vm, cond, env)) then 0 else
+  let r := vmEvalStmt(vm, body, env);
+  let sg := ptr(vm, 12);
+  if sg = 1 || sg = 4 || ptr(vm, 11) != 0 then 0 else
+  if sg = 2 then store(vm, 12, 0) else (
+    let c := if sg = 3 then store(vm, 12, 0) else 0;
+    let p := if post != 0 then vmEvalStmt(vm, post, env) else 0;
+    vmEvalWhile(vm, cond, body, post, env))
+
+partial def vmBindDestr(vm: u64, env: u64, names: u64, val: u64, isConst: u64, i: u64) : u64 :=
+  if names = 0 || ptr(vm, 11) != 0 then 0 else (
+    let nm := ptr(names, 0);
+    let elem := if ptr(val, 0) = 4 then vmArrGet(vm, val, i) else vmNull(vm);
+    let d := if nm != 0 then vmEnvDefine(vm, env, nm, elem, isConst) else 0;
+    vmBindDestr(vm, env, ptr(names, 1), val, isConst, i + 1))
+
+partial def vmEvalForIter(vm: u64, node: u64, iterVal: u64, i: u64, env: u64) : u64 :=
+  if !vmStep(vm) then 0 else
+  let isIn := ptr(node, 2) != 0;
+  let it := ptr(iterVal, 0);
+  let total := if it = 4 then vmArrLen(iterVal) else if it = 5 then ptr(ptr(iterVal, 1), 0) else if it = 3 then ptr(iterVal, 2) else 0;
+  if i >= total then 0 else
+  let item := if isIn then (
+    if it = 5 then vmStrC(vm, ptr(ptr(ptr(iterVal, 1), 2), i)) else vmIntStr(vm, i)) else (
+    if it = 4 then vmArrGet(vm, iterVal, i) else
+    if it = 5 then ptr(ptr(ptr(iterVal, 1), 3), i) else
+    vmStr(vm, ptr(iterVal, 1) + i, 1));
+  let mode := ptr(node, 5);
+  let benv := if mode = 2 then (let ne := vmEnvNew(vm, env); let d := vmBindDestr(vm, ne, ptr(node, 1), item, 0, 0); ne) else
+    if mode = 1 then (let ne := vmEnvNew(vm, env); let d := vmEnvDefine(vm, ne, ptr(node, 1), item, 0); ne) else
+    (let a := vmEnvAssign(vm, env, ptr(node, 1), item); env);
+  let r := vmEvalStmt(vm, ptr(node, 4), benv);
+  let sg := ptr(vm, 12);
+  if sg = 1 || sg = 4 || ptr(vm, 11) != 0 then 0 else
+  if sg = 2 then store(vm, 12, 0) else (
+    let c := if sg = 3 then store(vm, 12, 0) else 0;
+    vmEvalForIter(vm, node, iterVal, i + 1, env))
+
+partial def vmEvalStmt(vm: u64, node: u64, env: u64) : u64 :=
+  if node = 0 || !vmStep(vm) || ptr(vm, 12) != 0 then 0 else
+  let k := ptr(node, 0);
+  if k = 18 then (if ptr(node, 1) = 0 then 0 else vmEvalStmtList(vm, ptr(node, 1), vmEnvNew(vm, env))) else
+  if k = 27 then vmEvalStmtList(vm, ptr(node, 1), env) else
+  if k = 28 then (
+    let val := vmEvalExpr(vm, ptr(node, 2), env);
+    if ptr(vm, 11) != 0 then 0 else vmBindDestr(vm, env, ptr(node, 1), val, ptr(node, 3), 0)) else
+  if k = 19 then (
+    let dest := ptr(node, 1);
+    let init := ptr(node, 2);
+    let isPeek := init != 0 && ptr(init, 0) = 14 && ptr(ptr(init, 1), 0) = 6 && eq(ptr(ptr(init, 1), 1), "peek");
+    let val := if init = 0 then vmNull(vm) else if isPeek then vmEvalPeek(vm, dest, init, env) else vmEvalExpr(vm, init, env);
+    if ptr(vm, 11) != 0 then 0 else vmEnvDefine(vm, env, dest, val, ptr(node, 3))) else
+  if k = 20 then (
+    if vmTruthy(vmEvalExpr(vm, ptr(node, 1), env)) then vmEvalStmt(vm, ptr(node, 2), env) else
+    if ptr(node, 3) != 0 then vmEvalStmt(vm, ptr(node, 3), env) else 0) else
+  if k = 21 then (
+    let ld := ptr(vm, 16);
+    let l1 := store(vm, 16, ld + 1);
+    let r := vmEvalWhile(vm, ptr(node, 1), ptr(node, 2), ptr(node, 3), env);
+    store(vm, 16, ld)) else
+  if k = 22 then (
+    let iterVal := vmEvalExpr(vm, ptr(node, 3), env);
+    if ptr(vm, 11) != 0 then 0 else
+    let ld := ptr(vm, 16);
+    let l1 := store(vm, 16, ld + 1);
+    let r := vmEvalForIter(vm, node, iterVal, 0, env);
+    store(vm, 16, ld)) else
+  if k = 17 then (
+    let clos := vmAlloc(vm, 16);
+    let w0 := store(clos, 0, node);
+    let w1 := store(clos, 1, env);
+    vmEnvDefine(vm, env, ptr(node, 1), vmVal(vm, 6, clos, 0), 0)) else
+  if k = 23 then (
+    let v := if ptr(node, 1) != 0 then vmEvalExpr(vm, ptr(node, 1), env) else vmNull(vm);
+    let w := store(vm, 13, v);
+    store(vm, 12, 1)) else
+  if k = 24 then (if ptr(vm, 16) = 0 then vmFail(vm, "codemode: break outside loop") else store(vm, 12, 2)) else
+  if k = 25 then (if ptr(vm, 16) = 0 then vmFail(vm, "codemode: continue outside loop") else store(vm, 12, 3)) else
+  if k = 26 then (
+    let expr := ptr(node, 1);
+    let isAns := ptr(vm, 15) = 0 && expr != 0 && ptr(expr, 0) = 14 && ptr(ptr(expr, 1), 0) = 6 && eq(ptr(ptr(expr, 1), 1), "answer");
+    let arm := if isAns then store(vm, 31, 1) else 0;
+    let v := vmEvalExpr(vm, expr, env);
+    let clr := if isAns then store(vm, 31, 0) else 0;
+    0) else 0
+
+partial def vmRun(vm: u64, root: u64) : u64 :=
+  let g := vmEnvNew(vm, 0);
+  let sg := store(vm, 14, g);
+  let hy := vmHydrateSession(vm);
+  let run := if ptr(vm, 11) = 0 then vmEvalStmtList(vm, ptr(root, 1), g) else 0;
+  ptr(vm, 11)
