@@ -58,6 +58,27 @@ partial def workspaceAt(dir: u64, name: u64, before: u64, after: u64) : u64 :=
   let close := sys_close(next);
   value
 
+partial def workspaceDirAt(dir: u64, name: u64) : bool :=
+  if rtByte(name) = 0 || rtByte(name) = 46 || rtByte(name) = 47 then false else
+  let slash := sys_strchr(name, 47);
+  if slash = 0 then (
+    let fd := sys_openat(dir, name, 17826048) % 4294967296;
+    if fd >= 2147483648 then false else (let close := sys_close(fd); true)) else
+  let split := rtSetByte(slash, 0);
+  let next := sys_openat(dir, name, 17826048) % 4294967296;
+  if next >= 2147483648 then false else
+  let ok := if rtByte(slash + 1) = 0 then true else workspaceDirAt(next, slash + 1);
+  let close := sys_close(next);
+  ok
+
+partial def workspaceDir(path: u64) : bool :=
+  if eq(path, ".") then true else
+  if len(path) = 0 || len(path) >= 1024 then false else
+  let name := cat(path, "");
+  let ok := workspaceDirAt(0 - 2, name);
+  let free := sys_free(name);
+  ok
+
 partial def workspaceFile(path: u64, before: u64, after: u64) : u64 :=
   if len(path) >= 1024 then 0 else
   let name := cat(path, "");

@@ -287,7 +287,10 @@ class CodeMode(unittest.TestCase):
             r = run('print(around(input, "def alpha", 0, 2))', eval_mode=True, stdin_text=src)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, '3:def alpha():\n4:    return "one"\n5:class Beta:\n\n')
-            for bad in ('print(around(input, "alpha", 21, 0))', 'print(around(input, "alpha", 0, 41))',
+            r = run('print(around(input, "def alpha", 0, 65))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('3:def alpha():\n', r.stdout)
+            for bad in ('print(around(input, "alpha", 41, 0))', 'print(around(input, "alpha", 0, 81))',
                         'print(around(input, "alpha"))'):
                 self.assertNotEqual(run(bad, eval_mode=True, stdin_text=src).returncode, 0, bad)
 
@@ -331,6 +334,44 @@ class CodeMode(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (0, ''), r.stderr)
             r = run("print('abc", eval_mode=True)
             self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+
+            # + string concatenation (including chained and malformed RHS)
+            r = run("print('a' + ' ' + 'b')", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, 'a b\n'), r.stderr)
+            r = run("let p := peek('mod.py', 0); print('hit=' + kv(around(p, 'def gamma', 0, 3), 'hit'))")
+            self.assertEqual((r.returncode, r.stdout), (0, 'hit=42\n'), r.stderr)
+            r = run("print('1' + '2' + '3' + '4')", eval_mode=True)
+            self.assertEqual((r.returncode, r.stdout), (0, '1234\n'), r.stderr)
+            r = run("print('a' + grep(unbound, 'x'))", eval_mode=True)
+            self.assertGreater(r.returncode, 0, (r.returncode, r.stderr))
+
+            # Comma-separated let bindings (and strict rejection of trailing/non-let commas)
+            r = run("let a=peek('a.env',0), b=peek('b.env',0); print(lookup(a,'K1') + ' ' + lookup(b,'K2'))")
+            self.assertEqual((r.returncode, r.stdout), (0, '"aa11" \'bb22\'\n'), r.stderr)
+            for bad_comma in ("let a=peek('a.env',0),", "print('a'), print('b')"):
+                r = run(bad_comma)
+                self.assertGreater(r.returncode, 0, (bad_comma, r.returncode, r.stderr))
+
+            # Directory fgrep security (no dotfiles/symlinks/traversal) and no-match continuation
+            (root / 'sub').mkdir()
+            (root / 'sub' / 'nested.py').write_text('def drain_inflight(): pass\n')
+            (root / '.secret.py').write_text('drain_inflight secret\n')
+            (root / 'evil.py').symlink_to('/etc/hosts')
+            r = run("print(fgrep('.', 'drain_inflight'))")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('sub/nested.py:1:def drain_inflight(): pass\n', r.stdout)
+            self.assertNotIn('.secret.py', r.stdout)
+            self.assertNotIn('evil.py', r.stdout)
+            r = run("print(fgrep('sub', 'drain_inflight'))")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, 'sub/nested.py:1:def drain_inflight(): pass\n\n')
+            r = run("print(fgrep('.', 'NO_SUCH_NEEDLE'))")
+            self.assertEqual((r.returncode, r.stdout), (0, '\n'), r.stderr)
+            for bad_dir in ("print(fgrep('../', 'a'))", "print(fgrep('/etc', 'root'))"):
+                r = run(bad_dir)
+                self.assertGreater(r.returncode, 0, (bad_dir, r.returncode, r.stderr))
+            r = run("print(fgrep('mod.py', 'NO_SUCH_NEEDLE')); print('after')")
+            self.assertEqual((r.returncode, r.stdout), (0, '\nafter\n'), r.stderr)
 
     def test_answer_8_quoted_direct(self):
         # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
