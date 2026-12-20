@@ -32,7 +32,7 @@ mkdir "$work/docs"
 cp docs/fire-code.md "$work/docs/"
 # Optional portable driver and preview lab; not on the native agent path.
 mkdir "$work/proofs"
-for name in Replay Extract Frame JumpThread BranchCse X64Probe; do
+for name in Replay Extract Frame JumpThread BranchCse X64Probe NeonBytes; do
     cp "proofs/$name.lean" "$work/proofs/"
 done
 cp "$(command -v z3)" "$work/lib/z3"

@@ -329,7 +329,7 @@ static int bulk_take(const char **p, const char *eend, int on, void *dst, size_t
     memcpy(dst, *p, sz); *p += sz; return 1;
 }
 static uint64_t readbulk_apple(int dfd, FireByteBuf *dst, uint64_t *err) {
-    char *raw = malloc(BULK_CAP); if (!raw) { *err = FIRE_OS_ERR_FAILURE; return 0; }
+    static _Thread_local char raw[BULK_CAP];
     struct attrlist al = {
         .bitmapcount = ATTR_BIT_MAP_COUNT,
         .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_DEVID |
@@ -371,7 +371,7 @@ static uint64_t readbulk_apple(int dfd, FireByteBuf *dst, uint64_t *err) {
             } else if (pack_stat_rec(dst, dfd, name, nlen)) ++count;
         }
     }
-    free(raw); return count;
+    return count;
 }
 #endif
 FireBuffer *fire_os_dir_readbulk(uint64_t h, FireByteBuf *dst) {

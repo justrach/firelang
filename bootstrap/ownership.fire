@@ -2,213 +2,195 @@
 -- effect of inference. Live owners form [binding, shared loans, next] lists.
 -- On exit E[10] = 1 / P[6] = 0 asks both backends to drop the owner.
 partial def ownLive(ref:u64):bool :=
- if cell(ref) = 7 then cell(ref + 10) = 1 else cell(ref + 6) = 0
-
+if cell(ref) = 7 then cell(ref + 10) = 1 else cell(ref + 6) = 0
 partial def ownState(ref:u64,live:bool):u64 :=
- if cell(ref) = 7 then put(ref + 10,if live then 1 else 0) else
- put(ref + 6,if live then 0 else 1)
-
+if cell(ref) = 7 then put(ref + 10,if live then 1 else 0) else
+put(ref + 6,if live then 0 else 1)
 partial def ownPush(ref:u64,env:u64):u64 :=
- let a:=alloc(4);
- let b:=put(a,ref);
- let c:=put(a + 2,env);
- let d:=ownState(ref,true);
- a
-
+let a:=alloc(4);
+let b:=put(a,ref);
+let c:=put(a + 2,env);
+let d:=ownState(ref,true);
+a
 partial def ownParams(p:u64,env:u64):u64 :=
- if p = 0 then env else
- let ty:=cell(p + 1);
- if (ty = 4 || ty = 5 || ty = 8) && cell(105) != 0 then fail(pos(cell(p)),"heap parameters require a total definition") else
- let a:=if ty = 4 || ty = 5 || ty = 8 then put(106,1) else 0;
- let b:=if ty >= 4 then put(109,1) else 0;
- let c:=if ty = 4 || ty = 12 then ownPush(p,env) else env;
- ownParams(cell(p + 2),c)
-
+if p = 0 then env else
+let ty:=cell(p + 1);
+if (ty = 4 || ty = 5 || ty = 8) && cell(105) != 0 then fail(pos(cell(p)),"heap parameters require a total definition") else
+let a:=if ty = 4 || ty = 5 || ty = 8 then put(106,1) else 0;
+let b:=if ty >= 4 then put(109,1) else 0;
+let c:=if ty = 4 || ty = 12 then ownPush(p,env) else env;
+ownParams(cell(p + 2),c)
 partial def ownFind(ref:u64,env:u64):u64 :=
- if env = 0 then fail(0,"missing owner in checked scope") else
- if cell(env) = ref then env else ownFind(ref,cell(env + 2))
-
+if env = 0 then fail(0,"missing owner in checked scope") else
+if cell(env) = ref then env else ownFind(ref,cell(env + 2))
 partial def ownAccess(e:u64,env:u64,take:bool):u64 :=
- let f:=cell(e + 7);
- let at:=pos(cell(e + 1));
- if f = 0 then fail(at,"cannot transfer a proof result") else
- let a:=ownFind(f,env);
- let b:=cell(e + 6) = 12;
- if !ownLive(f) then fail(at,if b then "use of moved ByteBuf; ownership already transferred or dropped"
-  else "use of moved Buffer; ownership already transferred or dropped") else
- if cell(a + 3) != 0 then fail(at,"cannot borrow or move while mutably borrowed") else
- if !take then (
-  let c:=proofNote(e,"Shared read of a live owner");
-  let d:=put(a + 1,cell(a + 1) + 1);
-  a) else
- if cell(a + 1) != 0 then fail(at,if b then "cannot move or write a ByteBuf while shared reads are live"
-  else "cannot move or write a Buffer while shared reads are live") else
- let c:=proofNote(e,"Ownership transferred with no outstanding loans");
- ownState(f,false)
-
+let f:=cell(e + 7);
+let at:=pos(cell(e + 1));
+if f = 0 then fail(at,"cannot transfer a proof result") else
+let a:=ownFind(f,env);
+let b:=cell(e + 6) = 12;
+if !ownLive(f) then fail(at,if b then "use of moved ByteBuf; ownership already transferred or dropped"
+else "use of moved Buffer; ownership already transferred or dropped") else
+if cell(a + 3) != 0 then fail(at,"cannot borrow or move while mutably borrowed") else
+if !take then (
+let c:=proofNote(e,"Shared read of a live owner");
+let d:=put(a + 1,cell(a + 1) + 1);
+a) else
+if cell(a + 1) != 0 then fail(at,if b then "cannot move or write a ByteBuf while shared reads are live"
+else "cannot move or write a Buffer while shared reads are live") else
+let c:=proofNote(e,"Ownership transferred with no outstanding loans");
+ownState(f,false)
 partial def ownMutBorrow(a:u64,env:u64):u64 :=
- let c:=cell(a + 7);
- let at:=pos(cell(a + 1));
- if cell(a) != 5 then fail(at,"mutable borrow requires a named variable") else
- if cell(a + 6) = 14 && cell(c) != 7 then fail(at,"cannot mutably borrow a borrowed Stat parameter; use MutStat") else
- let b:=ownFind(c,env);
- if !ownLive(c) then fail(at,"use of moved ByteBuf; ownership already transferred or dropped") else
- if cell(b + 1) != 0 || cell(b + 3) != 0 then fail(at,"cannot mutably borrow while already borrowed") else
- let d:=put(b + 3,1);
- b
-
+let c:=cell(a + 7);
+let at:=pos(cell(a + 1));
+if cell(a) != 5 then fail(at,"mutable borrow requires a named variable") else
+if cell(a + 6) = 14 && cell(c) != 7 then fail(at,"cannot mutably borrow a borrowed Stat parameter; use MutStat") else
+let b:=ownFind(c,env);
+if !ownLive(c) then fail(at,"use of moved ByteBuf; ownership already transferred or dropped") else
+if cell(b + 1) != 0 || cell(b + 3) != 0 then fail(at,"cannot mutably borrow while already borrowed") else
+let d:=put(b + 3,1);
+b
 partial def ownLoanCons(link:u64,isMut:bool,rest:u64):u64 :=
- if link = 0 then rest else
- let d:=alloc(3);
- let a:=put(d,link);
- let b:=put(d + 1,if isMut then 1 else 0);
- let c:=put(d + 2,rest);
- d
-
+if link = 0 then rest else
+let d:=alloc(3);
+let a:=put(d,link);
+let b:=put(d + 1,if isMut then 1 else 0);
+let c:=put(d + 2,rest);
+d
 partial def ownLoanAppend(l1:u64,l2:u64):u64 :=
- if l1 = 0 then l2 else if l2 = 0 then l1 else
- if cell(l1 + 2) = 0 then (let nx:=put(l1 + 2,l2); l1) else
- let a:=ownLoanAppend(cell(l1 + 2),l2); l1
+if l1 = 0 then l2 else if l2 = 0 then l1 else
+if cell(l1 + 2) = 0 then (let nx:=put(l1 + 2,l2); l1) else
+let a:=ownLoanAppend(cell(l1 + 2),l2); l1
 partial def ownRelease(link:u64):u64 :=
- if link = 0 then 0 else put(link + 1,cell(link + 1) - 1)
-
+if link = 0 then 0 else put(link + 1,cell(link + 1) - 1)
 partial def ownReleaseList(node:u64):u64 :=
- if node = 0 then 0 else
- let b:=cell(node);
- let a:=if cell(node + 1) != 0 then put(b + 3,0) else ownRelease(b);
- ownReleaseList(cell(node + 2))
-
+if node = 0 then 0 else
+let b:=cell(node);
+let a:=if cell(node + 1) != 0 then put(b + 3,0) else ownRelease(b);
+ownReleaseList(cell(node + 2))
 -- A View or borrow is either a named loan or a fresh borrow from a named owner.
 partial def ownBorrowList(e:u64,env:u64,inCall:bool):u64 :=
- let op:=cell(e);
- let a:=cell(e + 2);
- if op = 126 || op = 98 then 0 else
- if op = 39 then (
-  if cell(a) != 5 then fail(pos(cell(a + 1)),"a View cannot escape an expression; borrow a named owner") else
-  if cell(a + 6) = 5 || cell(a + 6) = 8 || cell(a + 7) = 0 then 0 else ownLoanCons(ownAccess(a,env,false),false,0)
- ) else if op = 94 || op = 123 then (
-  let b:=if op = 94 then ownArgs(cell(a + 5),env) else 0;
-  if cell(a) != 5 then fail(pos(cell(a + 1)),"expected a named ByteBuf variable") else
-  ownLoanCons(ownAccess(a,env,false),false,0)
- ) else if op = 95 || op = 124 || op = 96 || op = 125 then (
-  if !inCall then fail(pos(cell(e + 1)),"mutable borrow cannot be stored in let") else
-  let b:=if op = 95 then ownArgs(cell(a + 5),env) else 0;
-  ownLoanCons(ownMutBorrow(a,env),true,0)
- ) else if op = 5 then (
-  let ty:=cell(e + 6);
-  if cell(e + 7) != 0 && (ty = 4 || ty = 12 || (ty = 14 && cell(cell(e + 7)) = 7)) then
-   ownLoanCons(ownAccess(e,env,false),false,0)
-  else 0
- ) else if op = 8 && (cell(e + 6) = 5 || cell(e + 6) = 9) then (
-  let c:=ownExpr(a,env);
-  let l1:=ownBorrowList(cell(e + 3),env,inCall);
-  let l2:=ownBorrowList(cell(e + 4),env,inCall);
-  ownLoanAppend(l1,l2)
- ) else fail(pos(cell(e + 1)),if cell(e + 6) = 5 then "a View cannot escape an expression; borrow a named owner"
-  else "borrowed slice cannot escape an expression")
-
+let op:=cell(e);
+let a:=cell(e + 2);
+if op = 126 || op = 98 then 0 else
+if op = 39 then (
+if cell(a) != 5 then fail(pos(cell(a + 1)),"a View cannot escape an expression; borrow a named owner") else
+if cell(a + 6) = 5 || cell(a + 6) = 8 || cell(a + 7) = 0 then 0 else ownLoanCons(ownAccess(a,env,false),false,0)
+) else if op = 94 || op = 123 then (
+let b:=if op = 94 then ownArgs(cell(a + 5),env) else 0;
+if cell(a) != 5 then fail(pos(cell(a + 1)),"expected a named ByteBuf variable") else
+ownLoanCons(ownAccess(a,env,false),false,0)
+) else if op = 95 || op = 124 || op = 96 || op = 125 then (
+if !inCall then fail(pos(cell(e + 1)),"mutable borrow cannot be stored in let") else
+let b:=if op = 95 then ownArgs(cell(a + 5),env) else 0;
+ownLoanCons(ownMutBorrow(a,env),true,0)
+) else if op = 5 then (
+let ty:=cell(e + 6);
+if cell(e + 7) != 0 && (ty = 4 || ty = 12 || (ty = 14 && cell(cell(e + 7)) = 7)) then
+ownLoanCons(ownAccess(e,env,false),false,0)
+else 0
+) else if op = 8 && (cell(e + 6) = 5 || cell(e + 6) = 9) then (
+let c:=ownExpr(a,env);
+let l1:=ownBorrowList(cell(e + 3),env,inCall);
+let l2:=ownBorrowList(cell(e + 4),env,inCall);
+ownLoanAppend(l1,l2)
+) else fail(pos(cell(e + 1)),if cell(e + 6) = 5 then "a View cannot escape an expression; borrow a named owner"
+else "borrowed slice cannot escape an expression")
 -- A loan passed in an argument must remain active while evaluating all
 -- later arguments, not just until the end of the borrow expression.
 partial def ownArgs(a:u64,env:u64):u64 :=
- if a = 0 then 0 else
- let ty:=cell(a + 6);
- let b:=if ty = 5 || ty = 9 || ty = 10 || ty = 13 || ty = 14 || ty = 15
-       then ownBorrowList(a,env,true)
-       else (let c:=ownExpr(a,env); 0);
- let d:=ownArgs(cell(a + 5),env);
- ownReleaseList(b)
-
+if a = 0 then 0 else
+let ty:=cell(a + 6);
+let b:=if ty = 5 || ty = 9 || ty = 10 || ty = 13 || ty = 14 || ty = 15
+then ownBorrowList(a,env,true)
+else (let c:=ownExpr(a,env); 0);
+let d:=ownArgs(cell(a + 5),env);
+ownReleaseList(b)
 partial def ownLet(e:u64,env:u64):u64 :=
- let a:=cell(e + 2);
- let ty:=cell(a + 6);
- if ty = 7 || ty = 10 || ty = 13 || ty = 15 || (ty = 14 && cell(a) = 5) then
-  fail(pos(cell(e + 1)),if ty = 7 then "cannot alias a MutWords slice in let"
-   else if ty = 10 then "cannot alias a MutBytes slice in let"
-   else if ty = 13 then "cannot bind MutByteBuf in let"
-   else if ty = 15 then "cannot bind MutStat in let"
-   else "cannot alias a Stat in let") else
- let b:=if ty = 5 || ty = 9 then ownBorrowList(a,env,false) else (let c:=ownExpr(a,env); 0);
- let d:=if ty = 4 || ty = 12 || ty = 14 then ownPush(e,env) else env;
- let f:=ownExpr(cell(e + 3),d);
- ownReleaseList(b)
-
+let a:=cell(e + 2);
+let ty:=cell(a + 6);
+if ty = 7 || ty = 10 || ty = 13 || ty = 15 || (ty = 14 && cell(a) = 5) then
+fail(pos(cell(e + 1)),if ty = 7 then "cannot alias a MutWords slice in let"
+else if ty = 10 then "cannot alias a MutBytes slice in let"
+else if ty = 13 then "cannot bind MutByteBuf in let"
+else if ty = 15 then "cannot bind MutStat in let"
+else "cannot alias a Stat in let") else
+let b:=if ty = 5 || ty = 9 then ownBorrowList(a,env,false) else (let c:=ownExpr(a,env); 0);
+let d:=if ty = 4 || ty = 12 || ty = 14 then ownPush(e,env) else env;
+let f:=ownExpr(cell(e + 3),d);
+ownReleaseList(b)
 -- Both arms start with the same owners. Compare their exit states rather
 -- than inventing a runtime drop flag. A short-circuit has an empty arm.
 partial def ownSnapshot(env:u64):u64 :=
- if env = 0 then 0 else
- let a:=alloc(3);
- let b:=put(a,if ownLive(cell(env)) then 1 else 0);
- let c:=put(a + 2,ownSnapshot(cell(env + 2)));
- a
-
+if env = 0 then 0 else
+let a:=alloc(3);
+let b:=put(a,if ownLive(cell(env)) then 1 else 0);
+let c:=put(a + 2,ownSnapshot(cell(env + 2)));
+a
 partial def ownMerge(env:u64,state:u64,at:u64,restore:bool):u64 :=
- if env = 0 then 0 else
- let a:=if ownLive(cell(env)) then 1 else 0;
- let b:=if restore then (
-  let c:=put(state + 1,a);
-  ownState(cell(env),cell(state) = 1)) else
-  if a != cell(state + 1) then fail(at,"both branches must transfer the same Buffer owners") else 0;
- ownMerge(cell(env + 2),cell(state + 2),at,restore)
-
+if env = 0 then 0 else
+let a:=if ownLive(cell(env)) then 1 else 0;
+let b:=if restore then (
+let c:=put(state + 1,a);
+ownState(cell(env),cell(state) = 1)) else
+if a != cell(state + 1) then fail(at,"both branches must transfer the same Buffer owners") else 0;
+ownMerge(cell(env + 2),cell(state + 2),at,restore)
 partial def osPairCall(e:u64):bool :=
- e != 0 && cell(e) = 6 && cell(e + 7) = 0 && osPairOp(cell(e + 8))
-
+e != 0 && cell(e) = 6 && cell(e + 7) = 0 && osPairOp(cell(e + 8))
 partial def osPairRef(e:u64):bool :=
- e != 0 && cell(e) = 5 && cell(e + 7) != 0 && cell(cell(e + 7)) = 7 && osPairCall(cell(cell(e + 7) + 2))
-
+e != 0 && cell(e) = 5 && cell(e + 7) != 0 && cell(cell(e + 7)) = 7 && osPairCall(cell(cell(e + 7) + 2))
 partial def ownExpr(e:u64,env:u64):u64 :=
- if e = 0 then 0 else
- let op:=cell(e);
- let a:=cell(e + 2);
- let b:=cell(e + 3);
- let at:=pos(cell(e + 1));
- let c:=osPairCall(e) || (op = 5 && osPairRef(e)) || ((op = 36 || op = 38) && osPairRef(a)) || (op = 7 && osPairCall(a));
- if cell(105) != 0 && !c && ((op >= 34 && op <= 42) || op = 63 ||
-  (atomIsOp(op) && (a = 0 || cell(a + 6) != 11)) || cell(e + 6) = 4 || cell(e + 6) = 5 || cell(e + 6) = 8) then
-  fail(at,"heap operations require a total definition") else
- if op = 5 && (cell(e + 6) = 4 || cell(e + 6) = 12) then ownAccess(e,env,true) else
- if op <= 5 || op = 32 || op = 98 || op = 126 then 0 else
- if op = 7 then ownLet(e,env) else
- if op = 35 || op = 36 || op = 39 || op = 42 then (
-  let d:=ownBorrowList(if op = 39 then e else a,env,true);
-  let f:=if op = 39 then 0 else ownArgs(cell(a + 5),env);
-  ownReleaseList(d)) else
- if op = 86 || op = 87 || op = 88 || op = 121 || op = 99 then (
-  let g:=if op = 99 && cell(cell(a + 7)) != 7 then 0 else ownAccess(a,env,false);
-  let f:=ownArgs(cell(a + 5),env);
-  ownRelease(g)) else
- if op = 94 || op = 95 || op = 96 || op = 123 || op = 124 || op = 125 then (
-  let d:=ownBorrowList(e,env,true);
-  ownReleaseList(d)) else
+if e = 0 then 0 else
+let op:=cell(e);
+let a:=cell(e + 2);
+let b:=cell(e + 3);
+let at:=pos(cell(e + 1));
+let c:=osPairCall(e) || (op = 5 && osPairRef(e)) || ((op = 36 || op = 38) && osPairRef(a)) || (op = 7 && osPairCall(a));
+if cell(105) != 0 && !c && ((op >= 34 && op <= 42) || op = 63 ||
+(atomIsOp(op) && (a = 0 || cell(a + 6) != 11)) || cell(e + 6) = 4 || cell(e + 6) = 5 || cell(e + 6) = 8) then
+fail(at,"heap operations require a total definition") else
+if op = 5 && (cell(e + 6) = 4 || cell(e + 6) = 12) then ownAccess(e,env,true) else
+if op <= 5 || op = 32 || op = 98 || op = 126 then 0 else
+if op = 7 then ownLet(e,env) else
+if op = 35 || op = 36 || op = 39 || op = 42 then (
+let d:=ownBorrowList(if op = 39 then e else a,env,true);
+let f:=if op = 39 then 0 else ownArgs(cell(a + 5),env);
+ownReleaseList(d)) else
+if op = 86 || op = 87 || op = 88 || op = 121 || op = 99 then (
+let g:=if op = 99 && cell(cell(a + 7)) != 7 then 0 else ownAccess(a,env,false);
+let f:=ownArgs(cell(a + 5),env);
+ownRelease(g)) else
+if op = 94 || op = 95 || op = 96 || op = 123 || op = 124 || op = 125 then (
+let d:=ownBorrowList(e,env,true);
+ownReleaseList(d)) else
   -- In-place mapping has no separate source g: move the unique h.
- if op = 41 then ownExpr(a,env) else
+if op = 41 then ownExpr(a,env) else
   -- parFor moves the unique h to the workers and returns it after join.
- if op = 63 then (let h:=ownExpr(a,env); ownExpr(cell(a + 5),env)) else
- if op = 40 then (
-  let m:=cell(a + 5);
-  if cell(a) = 5 && cell(a + 7) = cell(m + 7) then fail(at,"parMap cannot read and write the same Buffer") else
-  let n:=ownExpr(a,env);
-  ownReleaseList(ownBorrowList(m,env,false))) else
- if op = 6 || op >= 30 then (
-  let i:=if op = 6 then ownCheckNoMutDup(a,a) else 0;
-  ownArgs(a,env)) else
- let j:=ownExpr(a,env);
- if op != 8 && op < 21 then ownExpr(b,env) else
- let k:=ownSnapshot(env);
- let m:=ownExpr(b,env);
- let l:=ownMerge(env,k,at,true);
- let no:=if op = 8 then ownExpr(cell(e + 4),env) else 0;
- ownMerge(env,k,at,false)
-
+if op = 63 then (let h:=ownExpr(a,env); ownExpr(cell(a + 5),env)) else
+if op = 40 then (
+let m:=cell(a + 5);
+if cell(a) = 5 && cell(a + 7) = cell(m + 7) then fail(at,"parMap cannot read and write the same Buffer") else
+let n:=ownExpr(a,env);
+ownReleaseList(ownBorrowList(m,env,false))) else
+if op = 6 || op >= 30 then (
+let i:=if op = 6 then ownCheckNoMutDup(a,a) else 0;
+ownArgs(a,env)) else
+let j:=ownExpr(a,env);
+if op != 8 && op < 21 then ownExpr(b,env) else
+let k:=ownSnapshot(env);
+let m:=ownExpr(b,env);
+let l:=ownMerge(env,k,at,true);
+let no:=if op = 8 then ownExpr(cell(e + 4),env) else 0;
+ownMerge(env,k,at,false)
 -- Proof-only clauses use immutable snapshots and never transfer storage.
 partial def ownDecl(d:u64):u64 :=
- if cell(d + 13) = 6 then 0 else
- let a:=cell(d);
- let ty:=cell(d + 3);
- let at:=pos(cell(d + 1));
- if ty >= 5 && ty != 12 then fail(at,"a borrowed slice or View cannot escape its scope") else
- if ty = 4 && a != 1 then fail(at,"only a total definition can return a Buffer") else
- let c:=put(109,0);
- let b:=put(105,if a = 2 then 1 else 0);
- let e:=ownParams(cell(d + 2),0);
- if cell(106) = 0 && cell(108) = 0 && cell(109) = 0 && cell(113) = 0 && cell(118) = 0 then 0 else ownExpr(cell(d + 6),e)
+if cell(d + 13) = 6 then 0 else
+let a:=cell(d);
+let ty:=cell(d + 3);
+let at:=pos(cell(d + 1));
+if ty >= 5 && ty != 12 then fail(at,"a borrowed slice or View cannot escape its scope") else
+if ty = 4 && a != 1 then fail(at,"only a total definition can return a Buffer") else
+let c:=put(109,0);
+let b:=put(105,if a = 2 then 1 else 0);
+let e:=ownParams(cell(d + 2),0);
+if cell(106) = 0 && cell(108) = 0 && cell(109) = 0 && cell(113) = 0 && cell(118) = 0 then 0 else ownExpr(cell(d + 6),e)

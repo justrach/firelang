@@ -107,7 +107,7 @@ EOF
 fi
 arch=${host#* }
 os=$(/usr/sbin/sysctl -n kern.osproductversion)
-minimum=${MACOSX_DEPLOYMENT_TARGET:-${os%%.*}.0}
+minimum=${MACOSX_DEPLOYMENT_TARGET:-26.0}
 set -- -arch "$arch" "$obj" -o "$out"
 if [ "$prepared" != --prepared ]; then
     link_tools=/usr/bin

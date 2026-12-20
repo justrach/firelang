@@ -39,7 +39,7 @@ cp VERSION tools/install.sh tools/install.ps1 "$release/"
 python3 -I tools/package_fire.py "$release/fire.pyz" >/dev/null
 chmod 755 "$release/install.sh"
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire > "$work/compiler.fire"
-for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
+for target in macos-arm64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
     echo "Packaging Fire $version for $target"
     name=fire-$version-$target
     kit=$work/$name
@@ -61,7 +61,6 @@ for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-
             xcrun lipo "$kit/runtime/tools.a" -verify_arch arm64 || die 'expected arm64 tool runtime'
             files="$files runtime/tools.a"
             ;;
-        macos-x64) arch=x86_64; source=.fire-build/matrix/macos-x64/libz3.dylib ;;
         linux-x64)
             arch=x86_64; source=.fire-build/x64/linux/libz3.so
             tool_imports=$(printf 'fire_tools_%s\n' count sum find bytes select lines column size names jcount jsum)
@@ -95,8 +94,9 @@ for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-
             solver=$bin/libz3.dylib
             cp -L "$source" "$solver"
             chmod u+w "$solver"
-            minimum=$(otool -l "$solver" | awk '$1 == "minos" {print $2}')
-            [ -n "$minimum" ] || die "cannot determine deployment target of $source"
+            solver_min=$(otool -l "$solver" | awk '$1 == "minos" {print $2}')
+            [ -n "$solver_min" ] || die "cannot determine deployment target of $source"
+            minimum=26.0
             printf '\nMinimum macOS version: %s.\n' "$minimum" >> "$kit/THIRD_PARTY_NOTICES.txt"
             /usr/bin/strip -x "$solver"
             install_name_tool -id @loader_path/libz3.dylib "$solver"

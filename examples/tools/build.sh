@@ -17,7 +17,7 @@ case $host in
         os_sys=runtime/tools/sys_darwin.fire
         sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
         version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
-        macos_ver=$(/usr/bin/sw_vers -productVersion) ;;
+        macos_min=${MACOSX_DEPLOYMENT_TARGET:-26.0} ;;
     'Linux x86_64'|'Linux aarch64')
         os_name=linux
         os_sys=runtime/tools/sys_linux.fire ;;
@@ -28,7 +28,7 @@ link_tool() {
     target_bin=$1
     shift
     if [ "$os_name" = darwin ]; then
-        /usr/bin/ld -arch arm64 -platform_version macos "${macos_ver%%.*}.0" "$version" \
+        /usr/bin/ld -arch arm64 -platform_version macos "$macos_min" "$version" \
             -syslibroot "$sdk" "$@" -o "$work/$target_bin" -lSystem -dead_strip -dead_strip_dylibs
     else
         "${CC:-cc}" "$@" -o "$work/$target_bin" -pthread -Wl,-O1 -s

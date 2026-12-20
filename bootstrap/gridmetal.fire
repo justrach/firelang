@@ -1,37 +1,36 @@
 -- Lower the checked recurrence, not the input source text. Metal uses
 -- unsigned arithmetic and the same parameter order and per-cell bounds.
 partial def gridMetalExpr(e:u64):u64 :=
- let op:=cell(e);
- if op = 1 then (let n:=smNumber(loopSmall(e)); smText("u")) else
- if op = 5 then (
-  let i:=loopRef(e);
-  smText(if i = 0 then "d" else if i = 1 then "u" else if i = 2 then "l" else if i = 3 then "x" else "y")) else
- let c:=smChar(40);
- let a:=gridMetalExpr(cell(e + 2));
- let d:=smText(if op = 8 then "?" else if op = 21 then "&&" else parSymbol(op));
- let b:=gridMetalExpr(cell(e + 3));
- let f:=if op != 8 then 0 else (let g:=smChar(58); gridMetalExpr(cell(e + 4)));
- smChar(41)
-
+let op:=cell(e);
+if op = 1 then (let n:=smNumber(loopSmall(e)); smText("u")) else
+if op = 5 then (
+let i:=loopRef(e);
+smText(if i = 0 then "d" else if i = 1 then "u" else if i = 2 then "l" else if i = 3 then "x" else "y")) else
+let c:=smChar(40);
+let a:=gridMetalExpr(cell(e + 2));
+let d:=smText(if op = 8 then "?" else if op = 21 then "&&" else parSymbol(op));
+let b:=gridMetalExpr(cell(e + 3));
+let f:=if op != 8 then 0 else (let g:=smChar(58); gridMetalExpr(cell(e + 4)));
+smChar(41)
 -- One SIMD group per pair. Lane t computes W columns of row tick-t;
 -- every lane participates in the shuffle, including pipeline fill/drain.
 -- Guard padded columns so the proof domain also holds for partial strips.
 partial def gridShader(fn:u64):u64 :=
- let a:=leafParams(cell(fn + 2),0);
- let b:=put(151,0);
- let c:=smText("#include <metal_stdlib>");
- let nl:=smChar(10);
- let d:=smText("using namespace metal; struct Word {ushort n; uchar bytes[750];};");
- let o:=smText("inline ushort cellValue(ushort d,ushort u,ushort l,uchar x,uchar y){return ushort(");
- let e:=gridMetalExpr(cell(fn + 6));
- let p:=smText(");} template<uint W> inline void grid(device const Word &a,device const Word &b,uint lane,device ushort &out){");
- let f:=smText("uint m=a.n,n=b.n,base=lane*W,last=(m-1)/W; ushort prev[W]; uchar chars[W];");
- let g:=smText("for(uint j=0;j<W;++j){prev[j]=ushort(base+j+1); chars[j]=base+j<m?a.bytes[base+j]:0;}");
- let h:=smText("ushort edge=ushort(base+W),diag=ushort(base); for(uint tick=1;tick<=n+last;++tick){ushort carry=simd_shuffle_up(edge,1); ushort l=lane?carry:ushort(tick);");
- let i:=smText("if(tick>lane && tick-lane<=n){uchar y=b.bytes[tick-lane-1]; ushort d=diag; diag=l;");
- let j:=smText("for(uint j=0;j<W;++j){ushort u=prev[j]; if(base+j<m) l=cellValue(d,u,l,chars[j],y); prev[j]=l; d=u;} edge=l;}}");
- let k:=smText("if(lane==last)out=prev[(m-1)%W];}");
- let l:=smText("kernel void distances(device const Word *src [[buffer(0)]],device const ushort2 *jobs [[buffer(1)]],device ushort *dst [[buffer(2)]],uint i [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]]){");
- let m:=smText("device const Word &a=src[jobs[i].x]; device const Word &b=src[jobs[i].y]; if(!a.n){if(!t)dst[i]=b.n;}");
- let n:=smText("else if(a.n<=32)grid<1>(a,b,t,dst[i]);else if(a.n<=64)grid<2>(a,b,t,dst[i]);else if(a.n<=256)grid<8>(a,b,t,dst[i]);else grid<24>(a,b,t,dst[i]);}");
- literal(6,cell(150),cell(151))
+let a:=leafParams(cell(fn + 2),0);
+let b:=put(151,0);
+let c:=smText("#include <metal_stdlib>");
+let nl:=smChar(10);
+let d:=smText("using namespace metal; struct Word {ushort n; uchar bytes[750];};");
+let o:=smText("inline ushort cellValue(ushort d,ushort u,ushort l,uchar x,uchar y){return ushort(");
+let e:=gridMetalExpr(cell(fn + 6));
+let p:=smText(");} template<uint W> inline void grid(device const Word &a,device const Word &b,uint lane,device ushort &out){");
+let f:=smText("uint m=a.n,n=b.n,base=lane*W,last=(m-1)/W; ushort prev[W]; uchar chars[W];");
+let g:=smText("for(uint j=0;j<W;++j){prev[j]=ushort(base+j+1); chars[j]=base+j<m?a.bytes[base+j]:0;}");
+let h:=smText("ushort edge=ushort(base+W),diag=ushort(base); for(uint tick=1;tick<=n+last;++tick){ushort carry=simd_shuffle_up(edge,1); ushort l=lane?carry:ushort(tick);");
+let i:=smText("if(tick>lane && tick-lane<=n){uchar y=b.bytes[tick-lane-1]; ushort d=diag; diag=l;");
+let j:=smText("for(uint j=0;j<W;++j){ushort u=prev[j]; if(base+j<m) l=cellValue(d,u,l,chars[j],y); prev[j]=l; d=u;} edge=l;}}");
+let k:=smText("if(lane==last)out=prev[(m-1)%W];}");
+let l:=smText("kernel void distances(device const Word *src [[buffer(0)]],device const ushort2 *jobs [[buffer(1)]],device ushort *dst [[buffer(2)]],uint i [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]]){");
+let m:=smText("device const Word &a=src[jobs[i].x]; device const Word &b=src[jobs[i].y]; if(!a.n){if(!t)dst[i]=b.n;}");
+let n:=smText("else if(a.n<=32)grid<1>(a,b,t,dst[i]);else if(a.n<=64)grid<2>(a,b,t,dst[i]);else if(a.n<=256)grid<8>(a,b,t,dst[i]);else grid<24>(a,b,t,dst[i]);}");
+literal(6,cell(150),cell(151))

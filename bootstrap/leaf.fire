@@ -2,85 +2,75 @@
 -- Use parameter registers directly and leave x0..x7 intact until the final
 -- instruction. Intermediate values use x9; right-hand constants use x10.
 partial def leafAtom(e:u64):bool :=
- let op:=cell(e);
- cell(e + 6) != 3 && (op = 1 || op = 2 || op = 3 || op = 5)
-
+let op:=cell(e);
+cell(e + 6) != 3 && (op = 1 || op = 2 || op = 3 || op = 5)
 partial def leafFits(e:u64):bool :=
- let op:=cell(e);
- if op < 10 || op > 20 then leafAtom(e) else
- leafAtom(cell(e + 3)) && leafFits(cell(e + 2))
-
+let op:=cell(e);
+if op < 10 || op > 20 then leafAtom(e) else
+leafAtom(cell(e + 3)) && leafFits(cell(e + 2))
 partial def leafParams(p:u64,reg:u64):u64 :=
- if p = 0 then 0 else
- let a:=put(p + 3,reg);
- leafParams(cell(p + 2),reg + 1)
-
+if p = 0 then 0 else
+let a:=put(p + 3,reg);
+leafParams(cell(p + 2),reg + 1)
 partial def leafValue(e:u64,reg:u64):u64 :=
- let op:=cell(e);
- if op = 5 then movReg(reg,cell(cell(e + 7) + 3)) else
- if op = 1 then imm(reg,wordValue(cell(e + 1))) else
- imm(reg,if op = 2 then 1 else 0)
-
+let op:=cell(e);
+if op = 5 then movReg(reg,cell(cell(e + 7) + 3)) else
+if op = 1 then imm(reg,wordValue(cell(e + 1))) else
+imm(reg,if op = 2 then 1 else 0)
 -- Shared by all three word emitters. A shifted ADD/SUB can consume a
 -- scale directly; return the shift field plus one (zero means no fold).
 partial def leafFlip(e:u64):bool :=
- (cell(e) = 10 || cell(e) = 12) && cell(cell(e + 2)) = 1
-
+(cell(e) = 10 || cell(e) = 12) && cell(cell(e + 2)) = 1
 partial def leafShift(e:u64):u64 :=
- if cell(e) != 12 && cell(e) != 13 then 0 else
- let k:=cell(e + (if leafFlip(e) then 2 else 3));
- if cell(k) != 1 || cell(k + 6) != 1 then 0 else
- let n:=scalarShift(wordValue(cell(k + 1)),0);
- if n = 64 then 0 else 1 + n * 1024 + (if cell(e) = 13 then 4194304 else 0)
-
+if cell(e) != 12 && cell(e) != 13 then 0 else
+let k:=cell(e + (if leafFlip(e) then 2 else 3));
+if cell(k) != 1 || cell(k + 6) != 1 then 0 else
+let n:=scalarShift(wordValue(cell(k + 1)),0);
+if n = 64 then 0 else 1 + n * 1024 + (if cell(e) = 13 then 4194304 else 0)
 partial def leafBase(e:u64):u64:=cell(e + (if leafFlip(e) then 3 else 2))
 partial def leafShifted(op:u64,shift:u64,rd:u64,a:u64,b:u64):u64 :=
- emit((if op = 10 then 2332033024 else 3405774848) + shift - 1 + b * 65536 + a * 32 + rd)
-
+emit((if op = 10 then 2332033024 else 3405774848) + shift - 1 + b * 65536 + a * 32 + rd)
 -- Return an immediate or shift, 4096 for no match, or a UBFX opcode
 -- (>4096) that consumes the dividend directly. MUL encodes 2^k+1 as 64+k.
 partial def leafImmediate(op:u64,lhs:u64,rhs:u64):u64 :=
- if cell(rhs) != 1 || cell(rhs + 6) != 1 then 4096 else
- let a:=wordValue(cell(rhs + 1));
- if op <= 11 || op >= 15 then (if a < 4096 then a else 4096) else
- let n:=scalarShift(a,0);
- if n = 64 then (
-  if op != 12 || a < 3 then 4096 else
-  let b:=scalarShift(a - 1,0);
-  if b = 64 then 4096 else 64 + b) else
- if op != 14 || n = 0 || cell(lhs) != 13 then n else
- let c:=cell(lhs + 3);
- if cell(c) != 1 then n else
- let k:=scalarShift(wordValue(cell(c + 1)),0);
+if cell(rhs) != 1 || cell(rhs + 6) != 1 then 4096 else
+let a:=wordValue(cell(rhs + 1));
+if op <= 11 || op >= 15 then (if a < 4096 then a else 4096) else
+let n:=scalarShift(a,0);
+if n = 64 then (
+if op != 12 || a < 3 then 4096 else
+let b:=scalarShift(a - 1,0);
+if b = 64 then 4096 else 64 + b) else
+if op != 14 || n = 0 || cell(lhs) != 13 then n else
+let c:=cell(lhs + 3);
+if cell(c) != 1 then n else
+let k:=scalarShift(wordValue(cell(c + 1)),0);
   -- UBFM immr=k, imms=k+n-1. Positive n also rules out k=64 (no match).
- if k + n > 64 then n else 3544186880 + k * 65536 + (k + n - 1) * 1024
-
+if k + n > 64 then n else 3544186880 + k * 65536 + (k + n - 1) * 1024
 partial def leafApply(op:u64,arg:u64,rd:u64,a:u64):u64 :=
- if arg > 4096 then emit(arg + a * 32 + rd) else
- if op <= 11 then emit((if op = 10 then 2432696320 else 3506438144) + arg * 1024 + a * 32 + rd) else
- if op >= 15 then (
-  let b:=emit(4043309087 + arg * 1024 + a * 32);
-  armSet(rd,armCondition(op,false))) else
- if op = 12 && arg >= 64 then leafShifted(10,1 + (arg - 64) * 1024,rd,a,a) else
- scalarScale(op,arg,rd,a)
-
+if arg > 4096 then emit(arg + a * 32 + rd) else
+if op <= 11 then emit((if op = 10 then 2432696320 else 3506438144) + arg * 1024 + a * 32 + rd) else
+if op >= 15 then (
+let b:=emit(4043309087 + arg * 1024 + a * 32);
+armSet(rd,armCondition(op,false))) else
+if op = 12 && arg >= 64 then leafShifted(10,1 + (arg - 64) * 1024,rd,a,a) else
+scalarScale(op,arg,rd,a)
 partial def leafExpr(e:u64,rd:u64):u64 :=
- let op:=cell(e);
- if op < 10 then leafValue(e,rd) else
- let h:=leafBase(e);
- let b:=cell(e + (if leafFlip(e) then 2 else 3));
- let i:=leafImmediate(op,h,b);
- let c:=if op = 10 && i = 4096 && cell(b) = 5 then leafShift(h) else 0;
- let a:=if i > 4096 then cell(h + 2) else if c != 0 then leafBase(h) else h;
- let d:=if cell(a) = 5 then cell(cell(a + 7) + 3) else (let f:=leafExpr(a,9); 9);
- if i != 4096 then leafApply(op,i,rd,d) else
- let g:=if cell(b) = 5 then cell(cell(b + 7) + 3) else (let f:=leafValue(b,10); 10);
- if c != 0 then leafShifted(op,c,rd,g,d) else
- wordOp(op,cell(e + 8),rd,d,g)
-
+let op:=cell(e);
+if op < 10 then leafValue(e,rd) else
+let h:=leafBase(e);
+let b:=cell(e + (if leafFlip(e) then 2 else 3));
+let i:=leafImmediate(op,h,b);
+let c:=if op = 10 && i = 4096 && cell(b) = 5 then leafShift(h) else 0;
+let a:=if i > 4096 then cell(h + 2) else if c != 0 then leafBase(h) else h;
+let d:=if cell(a) = 5 then cell(cell(a + 7) + 3) else (let f:=leafExpr(a,9); 9);
+if i != 4096 then leafApply(op,i,rd,d) else
+let g:=if cell(b) = 5 then cell(cell(b + 7) + 3) else (let f:=leafValue(b,10); 10);
+if c != 0 then leafShifted(op,c,rd,g,d) else
+wordOp(op,cell(e + 8),rd,d,g)
 partial def leafFunction(d:u64):u64 :=
- let a:=put(d + 10,pc());
- let b:=leafParams(cell(d + 2),0);
- let c:=leafExpr(cell(d + 6),0);
+let a:=put(d + 10,pc());
+let b:=leafParams(cell(d + 2),0);
+let c:=leafExpr(cell(d + 6),0);
  -- ret
- emit(3596551104)
+emit(3596551104)

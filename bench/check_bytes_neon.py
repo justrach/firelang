@@ -41,7 +41,8 @@ REMOVED_EMITTERS = (
 
 ALLOWED_NEON_BYTES_DEFS = {
     'nbCondBr', 'nbCmpLt', 'nbCmpLen', 'nbGuardStop', 'nbFindParamByTy',
-    'nbFindStepReg', 'nbMatchGet', 'nbShrnFound', 'nbEmitHit64',
+    'nbFindStepReg', 'nbMatchGet', 'nbShrnFound',
+    'nbRegBit', 'nbAddReg', 'nbEmitPack64',
     'nbFindLoop64', 'nbFindLoop16', 'nbEmitByteFind', 'nbByteFind',
     'nbFind2Loop', 'nbEmitByteFind2', 'nbCmpRemDelta', 'nbFind2FindStop',
     'nbFind2HasDelta', 'nbFind2GuardOk', 'nbByteFind2',
@@ -49,6 +50,9 @@ ALLOWED_NEON_BYTES_DEFS = {
     'nbEmitByteFindEither', 'nbByteFindEither',
     'nbCopyLoops', 'nbEmitByteCopy', 'nbCopyArgsOk', 'nbByteCopy',
     'nbEqualLoop', 'nbEmitByteEqual', 'nbByteEqual',
+    'nbMatchCondAdd', 'nbCountArgsOk', 'nbEmitByteCount', 'nbFindParamNot3', 'nbByteCount',
+    'nbMatchBitOrGet', 'nbFind2MaskLoop64', 'nbFind2MaskLoop16', 'nbEmitByteFind2Mask', 'nbByteFind2Mask',
+    'nbCollectClass', 'nbClassQuad', 'nbClassLoop64', 'nbClassLoop16', 'nbEmitByteFindClass', 'nbByteFindClass',
     'neonBytesTry',
 }
 
@@ -118,6 +122,37 @@ partial def byteEqual(a: Bytes, aOff: u64, b: Bytes, bOff: u64, n: u64) : bool :
 partial def main(a: Bytes, aOff: u64, b: Bytes, bOff: u64, n: u64) : bool :=
   byteEqual(a, aOff, b, bOff, n)
 ''',
+    'count': '''
+partial def byteCount(buf: Bytes, i: u64, stop: u64, target: u64, acc: u64) : u64
+  requires stop <= 17592186044416 && i <= stop && acc <= 17592186044416 + i
+:=
+  if i >= stop || i >= byteLen(buf) then acc else
+  byteCount(buf, i + 1, stop, target, acc + (if byteGet(buf, i) = target then 1 else 0))
+
+partial def main(buf: Bytes, i: u64, stop: u64, target: u64, acc: u64) : u64
+  requires stop <= 17592186044416 && i <= stop && acc <= 17592186044416
+:=
+  byteCount(buf, i, stop, target, acc)
+''',
+    'find2_mask': '''
+partial def byteFind2Mask(buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u64, m0: u64, m1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) || delta >= byteLen(buf) - i then stop else
+  if bitOr(byteGet(buf, i), m0) = b0 && bitOr(byteGet(buf, i + delta), m1) = b1 then i else
+  byteFind2Mask(buf, i + 1, stop, delta, b0, b1, m0, m1)
+
+partial def main(buf: Bytes, i: u64, stop: u64, d: u64, b0: u64, b1: u64, m0: u64, m1: u64) : u64 :=
+  byteFind2Mask(buf, i, stop, d, b0, b1, m0, m1)
+''',
+    'find_class': '''
+partial def byteFindClass(buf: Bytes, i: u64, stop: u64, lo: u64, hi: u64, b0: u64, b1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) then stop else
+  let c := byteGet(buf, i);
+  if c < lo || c >= hi || c = b0 || c = b1 then i else
+  byteFindClass(buf, i + 1, stop, lo, hi, b0, b1)
+
+partial def main(buf: Bytes, i: u64, stop: u64, lo: u64, hi: u64, b0: u64, b1: u64) : u64 :=
+  byteFindClass(buf, i, stop, lo, hi, b0, b1)
+''',
 }
 
 DIFF_C = r'''
@@ -145,6 +180,12 @@ extern FireResult neon_copy(const Bytes *src, uint64_t sOff, MutBytes *dst, uint
 extern FireResult ref_copy(const Bytes *src, uint64_t sOff, MutBytes *dst, uint64_t dOff, uint64_t n);
 extern FireResult neon_equal(const Bytes *a, uint64_t aOff, const Bytes *b, uint64_t bOff, uint64_t n);
 extern FireResult ref_equal(const Bytes *a, uint64_t aOff, const Bytes *b, uint64_t bOff, uint64_t n);
+extern FireResult neon_count(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t target, uint64_t acc);
+extern FireResult ref_count(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t target, uint64_t acc);
+extern FireResult neon_find2_mask(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t d, uint64_t b0, uint64_t b1, uint64_t m0, uint64_t m1);
+extern FireResult ref_find2_mask(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t d, uint64_t b0, uint64_t b1, uint64_t m0, uint64_t m1);
+extern FireResult neon_find_class(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t lo, uint64_t hi, uint64_t b0, uint64_t b1);
+extern FireResult ref_find_class(const Bytes *buf, uint64_t i, uint64_t stop, uint64_t lo, uint64_t hi, uint64_t b0, uint64_t b1);
 
 static uint64_t rng = 0x9e3779b97f4a7c15ULL;
 static uint64_t next64(void) {
@@ -464,11 +505,188 @@ static void check_find_either(void) {
     }
 }
 
+static void check_count(void) {
+    uint8_t buf[700];
+    Bytes empty_null = { NULL, 0 };
+    assert(neon_count(&empty_null, 0, 10, '\n', 7).value == 7);
+    assert(ref_count(&empty_null, 0, 10, '\n', 7).value == 7);
+    assert(neon_count(&empty_null, 0, 0, '\n', 3).value == 3);
+    assert(neon_count(&empty_null, 0, 10, 256, 5).value == 5);
+
+    for (size_t len = 0; len <= 128; len++) {
+        uint8_t *p = buf + (len & 15);
+        for (size_t k = 0; k < len; k++) p[k] = (k % 5 == 0) ? '\n' : 'a';
+        Bytes b = { p, len };
+        uint64_t stops[] = {0, len, len > 3 ? len - 3 : 0, len + 17, 17592186044416ULL};
+        uint64_t tgts[] = {'\n', 'a', 'z', 255, 256, UINT64_MAX};
+        for (int si = 0; si < 5; si++) {
+            for (int ti = 0; ti < 6; ti++) {
+                FireResult a = neon_count(&b, 0, stops[si], tgts[ti], 11);
+                FireResult c = ref_count(&b, 0, stops[si], tgts[ti], 11);
+                assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+            }
+        }
+        FireResult a2 = neon_count(&b, len > 1 ? 1 : 0, len, '\n', 0);
+        FireResult c2 = ref_count(&b, len > 1 ? 1 : 0, len, '\n', 0);
+        assert(a2.ok == 1 && c2.ok == 1 && a2.value == c2.value);
+    }
+
+    /* Multi-batch flush boundaries: 255 * 64 = 16320 identical target bytes */
+    size_t big_lens[] = {16319, 16320, 16321, 32640, 33000};
+    uint8_t *big = malloc(33016);
+    assert(big != NULL);
+    memset(big, '\n', 33016);
+    for (size_t bi = 0; bi < sizeof(big_lens)/sizeof(big_lens[0]); bi++) {
+        size_t n = big_lens[bi];
+        Bytes b = { big + (bi & 15), n };
+        FireResult a = neon_count(&b, 0, n, '\n', 0);
+        FireResult c = ref_count(&b, 0, n, '\n', 0);
+        assert(a.ok == 1 && c.ok == 1 && a.value == n && c.value == n);
+        FireResult a_off = neon_count(&b, 3, n, '\n', 100);
+        FireResult c_off = ref_count(&b, 3, n, '\n', 100);
+        assert(a_off.ok == 1 && c_off.ok == 1 && a_off.value == 100 + n - 3 && a_off.value == c_off.value);
+    }
+    free(big);
+
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 640);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint64_t i = next64() % (len + 8);
+        uint64_t stop = (trial % 7 == 0) ? 17592186044416ULL : (i + (next64() % 16));
+        uint64_t tgt = (trial % 9 == 0) ? (256 + (next64() & 0xff)) : (next64() & 0xff);
+        uint64_t acc = next64() % 500;
+        FireResult a = neon_count(&b, i, stop, tgt, acc);
+        FireResult c = ref_count(&b, i, stop, tgt, acc);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+}
+
+static void check_find2_mask(void) {
+    uint8_t buf[700];
+    Bytes empty_null = { NULL, 0 };
+    assert(neon_find2_mask(&empty_null, 0, 10, 1, 'h', 'o', 0x20, 0x20).value == 10);
+    assert(ref_find2_mask(&empty_null, 0, 10, 1, 'h', 'o', 0x20, 0x20).value == 10);
+
+    for (size_t hit = 0; hit <= 80; hit++) {
+        size_t len = hit + 20;
+        uint8_t *p = buf + (hit & 15);
+        memset(p, 'x', len);
+        p[hit] = 'H';
+        p[hit + 3] = 'O';
+        Bytes b = { p, len };
+        /* Case-folded match succeeds */
+        FireResult af = neon_find2_mask(&b, 0, len, 3, 'h', 'o', 0x20, 0x20);
+        FireResult cf = ref_find2_mask(&b, 0, len, 3, 'h', 'o', 0x20, 0x20);
+        assert(af.ok == 1 && cf.ok == 1 && af.value == hit && cf.value == hit);
+        /* Exact mask 0x00 misses uppercase */
+        FireResult ae = neon_find2_mask(&b, 0, len, 3, 'h', 'o', 0, 0);
+        FireResult ce = ref_find2_mask(&b, 0, len, 3, 'h', 'o', 0, 0);
+        assert(ae.ok == 1 && ce.ok == 1 && ae.value == len && ce.value == len);
+        /* Guard checks: any byte param > 255 must fall back to scalar */
+        uint64_t bad = 256 + 'h';
+        assert(neon_find2_mask(&b, 0, len, 3, bad, 'o', 0x20, 0x20).value == ref_find2_mask(&b, 0, len, 3, bad, 'o', 0x20, 0x20).value);
+        assert(neon_find2_mask(&b, 0, len, 3, 'h', 256 + 'o', 0x20, 0x20).value == ref_find2_mask(&b, 0, len, 3, 'h', 256 + 'o', 0x20, 0x20).value);
+        assert(neon_find2_mask(&b, 0, len, 3, 'h', 'o', 256, 0x20).value == ref_find2_mask(&b, 0, len, 3, 'h', 'o', 256, 0x20).value);
+        assert(neon_find2_mask(&b, 0, len, 3, 'h', 'o', 0x20, 256).value == ref_find2_mask(&b, 0, len, 3, 'h', 'o', 0x20, 256).value);
+    }
+
+    /* delta >= len and UINT64_MAX */
+    Bytes b0 = { buf, 32 };
+    memset(buf, 'a', 32);
+    assert(neon_find2_mask(&b0, 0, 40, 32, 'a', 'a', 0, 0).value == ref_find2_mask(&b0, 0, 40, 32, 'a', 'a', 0, 0).value);
+    assert(neon_find2_mask(&b0, 0, 40, UINT64_MAX, 'a', 'a', 0, 0).value == ref_find2_mask(&b0, 0, 40, UINT64_MAX, 'a', 'a', 0, 0).value);
+
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 640);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint64_t i = next64() % (len + 8);
+        uint64_t stop = (trial % 7 == 0) ? UINT64_MAX : (next64() % (len + 16));
+        uint64_t d = (trial % 11 == 0) ? (len + (next64() % 8)) : (trial % 13 == 0) ? UINT64_MAX : (next64() % 80);
+        uint64_t m0 = (trial % 10 == 0) ? (256 + (next64() & 0xff)) : (trial & 1 ? 0x20 : 0);
+        uint64_t m1 = (trial % 12 == 0) ? (256 + (next64() & 0xff)) : (trial & 2 ? 0x20 : 0);
+        uint64_t qb0 = (trial % 9 == 0) ? (256 + (next64() & 0xff)) : (next64() & 0xff);
+        uint64_t qb1 = (trial % 14 == 0) ? (256 + (next64() & 0xff)) : (next64() & 0xff);
+        FireResult a = neon_find2_mask(&b, i, stop, d, qb0, qb1, m0, m1);
+        FireResult c = ref_find2_mask(&b, i, stop, d, qb0, qb1, m0, m1);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+}
+
+static void check_find_class(void) {
+    uint8_t buf[700];
+    Bytes empty_null = { NULL, 0 };
+    assert(neon_find_class(&empty_null, 0, 10, 32, 128, '"', '\\').value == 10);
+    assert(ref_find_class(&empty_null, 0, 10, 32, 128, '"', '\\').value == 10);
+
+    uint8_t triggers[] = {0, 10, 31, '"', '\\', 128, 255};
+    for (size_t hit = 0; hit <= 64; hit++) {
+        size_t len = hit + 17;
+        uint8_t *p = buf + (hit & 15);
+        for (size_t ti = 0; ti < sizeof(triggers); ti++) {
+            memset(p, 'A', len);
+            p[hit] = triggers[ti];
+            Bytes b = { p, len };
+            FireResult a = neon_find_class(&b, 0, len, 32, 128, '"', '\\');
+            FireResult c = ref_find_class(&b, 0, len, 32, 128, '"', '\\');
+            assert(a.ok == 1 && c.ok == 1 && a.value == hit && c.value == hit);
+        }
+        /* DEL (127) is NOT < 32 or >= 128 or " or \ */
+        memset(p, 127, len);
+        Bytes bdel = { p, len };
+        assert(neon_find_class(&bdel, 0, len, 32, 128, '"', '\\').value == len);
+    }
+
+    /* Theorem 10: hi=256 (and lo/b0/b1=256) MUST fall back to scalar (never truncate hi to 0). */
+    memset(buf, 'A', 128);
+    Bytes ba = { buf, 128 };
+    assert(neon_find_class(&ba, 0, 128, 0, 256, '"', '\\').value == 128);
+    assert(ref_find_class(&ba, 0, 128, 0, 256, '"', '\\').value == 128);
+    assert(neon_find_class(&ba, 0, 128, 256, 255, '"', '\\').value == 0);
+    assert(ref_find_class(&ba, 0, 128, 256, 255, '"', '\\').value == 0);
+    assert(neon_find_class(&ba, 0, 128, 32, 128, 256, '\\').value == ref_find_class(&ba, 0, 128, 32, 128, 256, '\\').value);
+    assert(neon_find_class(&ba, 0, 128, 32, 128, '"', 256).value == ref_find_class(&ba, 0, 128, 32, 128, '"', 256).value);
+
+    for (size_t len = 0; len <= 128; len++) {
+        uint8_t *p = buf + (len & 15);
+        memset(p, 'z', len);
+        Bytes b = { p, len };
+        FireResult a = neon_find_class(&b, 0, len, 32, 128, '"', '\\');
+        FireResult c = ref_find_class(&b, 0, len, 32, 128, '"', '\\');
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+
+    for (int trial = 0; trial < 2000; trial++) {
+        size_t len = (size_t)(next64() % 640);
+        size_t align = (size_t)(next64() % 16);
+        uint8_t *p = buf + align;
+        for (size_t k = 0; k < len; k++) p[k] = (uint8_t)(next64() & 0xff);
+        Bytes b = { p, len };
+        uint64_t i = next64() % (len + 8);
+        uint64_t stop = (trial % 7 == 0) ? UINT64_MAX : (next64() % (len + 16));
+        uint64_t lo = (trial % 10 == 0) ? 256 : (next64() % 128);
+        uint64_t hi = (trial % 9 == 0) ? 256 : (128 + (next64() % 128));
+        uint64_t b0 = (trial % 11 == 0) ? 256 : (next64() & 0xff);
+        uint64_t b1 = (trial % 13 == 0) ? 256 : (next64() & 0xff);
+        FireResult a = neon_find_class(&b, i, stop, lo, hi, b0, b1);
+        FireResult c = ref_find_class(&b, i, stop, lo, hi, b0, b1);
+        assert(a.ok == 1 && c.ok == 1 && a.value == c.value);
+    }
+}
+
 int main(void) {
     check_find();
     check_find2();
     check_find_either();
     check_copy_equal();
+    check_count();
+    check_find2_mask();
+    check_find_class();
     puts("OK");
     return 0;
 }
@@ -518,15 +736,21 @@ def main():
         'find_either4': 'find_either4',
         'copy': 'copy',
         'equal': 'equal',
+        'count': 'count',
+        'find2_mask': 'find2_mask',
+        'find_class': 'find_class',
     }
     expected_ins = {
-        'find': ('cmeq', 'umaxv', 'shrn'),
-        'find3': ('cmeq', 'umaxv', 'shrn'),
-        'find2': ('cmeq', 'umaxv', 'shrn'),
-        'find_either': ('cmeq', 'orr', 'umaxv', 'shrn'),
-        'find_either4': ('cmeq', 'orr', 'umaxv', 'shrn'),
+        'find': ('cmeq', 'umaxv', 'addp', 'shrn'),
+        'find3': ('cmeq', 'umaxv', 'addp', 'shrn'),
+        'find2': ('cmeq', 'umaxv', 'addp'),
+        'find_either': ('cmeq', 'orr', 'umaxv', 'addp', 'shrn'),
+        'find_either4': ('cmeq', 'orr', 'umaxv', 'addp', 'shrn'),
         'copy': ('ldp\tq', 'stp\tq'),
         'equal': ('cmeq', 'uminv'),
+        'count': ('uadalp', 'addv', 'umov'),
+        'find2_mask': ('orr', 'cmeq', 'and', 'addp', 'shrn'),
+        'find_class': ('cmhi', 'cmhs', 'cmeq', 'addp', 'shrn'),
     }
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-bytes-neon-') as td:
         work = Path(td)
@@ -545,6 +769,7 @@ def main():
                 dis = subprocess.check_output(['objdump', '-d', str(obj)], text=True)
                 for ins in expected_ins[key]:
                     assert ins in dis, f'{tag} {key} missing {ins} vector instruction!'
+                assert not re.search(r'\bv(?:[89]|1[0-5])\b', dis), f'{tag} {key} touches callee-saved v8..v15:\n{dis}'
                 if key in ('find_either', 'find_either4'):
                     assert re.search(r'\bcmeq(?:\.16b\s+v\d+|\s+v\d+\.16b)\b', dis), f'{tag} {key} missing cmeq.16b:\n{dis}'
                     assert re.search(r'\borr(?:\.16b\s+v\d+|\s+v\d+\.16b)\b', dis), f'{tag} {key} missing orr.16b:\n{dis}'
@@ -570,7 +795,7 @@ def main():
             assert lin_out == 'OK', lin_out
             docker_ran = True
 
-    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (5 generic kernels, macos-arm64'
+    print('PASS: checked Bytes NEON vs --lib-reference differential + fuzz suite (8 generic kernels, macos-arm64'
           + (', linux-arm64 Docker' if docker_ran else '') + ')')
 
 

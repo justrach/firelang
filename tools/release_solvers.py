@@ -11,7 +11,6 @@ from zipfile import ZipFile
 ARCHIVES = {
     'linux-x64': ('x64-glibc-2.39', 'a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7d3e'),
     'linux-arm64': ('arm64-glibc-2.34', '9e832578e28d9ed51a79b97948728a874854a3c38ee49e7aae05e7d6e0e93508'),
-    'macos-x64': ('x64-osx-13.7.6', '2e36c8128781f3222099ef629a7aeb694dcc9b49531d4195128f610bd2d135c9'),
     'macos-arm64': ('arm64-osx-13.7.6', '8bb3439772cafd75240d61abf255e89122850bab93563d1283b048359ab4e88f'),
     'windows-x64': ('x64-win', '842ddadfd5a0612da8834da559502257895af88f103cd2c18ff76f3a4743e661'),
     'windows-arm64': ('arm64-win', '318e108a5383b19a0a47133970c5d3e14c2ca08581539e2d283d526450893cb9'),

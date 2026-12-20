@@ -16,6 +16,16 @@ partial def byteFind2(buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u6
   if byteGet(buf, i) = b0 && byteGet(buf, i + delta) = b1 then i else
   byteFind2(buf, i + 1, stop, delta, b0, b1)
 
+partial def byteFindEither(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) then stop else
+  if byteGet(buf, i) = b0 || byteGet(buf, i) = b1 then i else
+  byteFindEither(buf, i + 1, stop, b0, b1)
+
+partial def byteFind2Mask(buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u64, m0: u64, m1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) || delta >= byteLen(buf) - i then stop else
+  if bitOr(byteGet(buf, i), m0) = b0 && bitOr(byteGet(buf, i + delta), m1) = b1 then i else
+  byteFind2Mask(buf, i + 1, stop, delta, b0, b1, m0, m1)
+
 partial def byteCopy(src: Bytes, sOff: u64, dst: MutBytes, dOff: u64, n: u64) : u64 :=
   if n = 0 || sOff >= byteLen(src) || dOff >= byteLen(dst) then n else
   let w := byteSet(dst, dOff, byteGet(src, sOff));
@@ -42,10 +52,7 @@ partial def countByte(buf: Bytes, i: u64, stop: u64, ch: u64, acc: u64) : u64
   requires acc <= i
 :=
   if i >= stop || i >= byteLen(buf) then acc else
-  let lim := if stop < byteLen(buf) then stop else byteLen(buf);
-  let hit := byteFind(buf, i, lim, ch);
-  if hit < i || hit >= lim then acc else
-  countByte(buf, hit + 1, lim, ch, acc + 1)
+  countByte(buf, i + 1, stop, ch, acc + (if byteGet(buf, i) = ch then 1 else 0))
 
 def toLower(c: u64) : u64 :=
   if c >= 65 && c <= 90 then c + 32 else c
@@ -1968,6 +1975,41 @@ partial def pickBestPair(pat: Bytes, pOff: u64, pLen: u64) : u64 :=
   let b1 := if pos1 < pLen then byteGet(pat, pOff + pos1) else 0;
   pos0 + delta * 65536 + b0 * 4294967296 + b1 * 1099511627776
 
+partial def pickBestPairLoopFold(pat: Bytes, pOff: u64, pLen: u64, i: u64,
+                                 best1: u64, bestR1: u64, best2: u64, bestR2: u64) : u64
+  requires pOff <= byteLen(pat) && pLen <= 65535 && pLen <= byteLen(pat) - pOff && best1 < pLen && best2 < pLen
+:=
+  if i >= pLen then best1 * 65536 + best2 else
+  let c := toLower(byteGet(pat, pOff + i));
+  let r := byteFreqRank(c);
+  if r < bestR1 then (
+    pickBestPairLoopFold(pat, pOff, pLen, i + 1, i, r, best1, bestR1)
+  ) else if i != best1 && (best2 = best1 || r < bestR2) then (
+    pickBestPairLoopFold(pat, pOff, pLen, i + 1, best1, bestR1, i, r)
+  ) else pickBestPairLoopFold(pat, pOff, pLen, i + 1, best1, bestR1, best2, bestR2)
+
+-- Returns packed pos0 | (delta << 16) | (b0 << 32) | (b1 << 40) | (foldFlags << 48).
+-- foldFlags: bit 0 = fold mode, bit 1 = b0 is ASCII alpha (mask 32), bit 2 = b1 is ASCII alpha (mask 32).
+partial def pickBestPairFold(pat: Bytes, pOff: u64, pLen: u64) : u64 :=
+  if pLen < 2 || pLen > 65535 || pOff > byteLen(pat) || pLen > byteLen(pat) - pOff then 0 else
+  let r0 := byteFreqRank(toLower(byteGet(pat, pOff)));
+  let r1 := byteFreqRank(toLower(byteGet(pat, pOff + 1)));
+  let packed := pickBestPairLoopFold(pat, pOff, pLen, 1, 0, r0, 1, r1);
+  let i1Raw := packed / 65536;
+  let i2Raw := packed % 65536;
+  let i1 := if i1Raw < pLen then i1Raw else 0;
+  let i2 := if i2Raw < pLen then i2Raw else 1;
+  let i2Safe := if i2 = i1 then (if i1 = 0 then pLen - 1 else 0) else i2;
+  let pos0 := if i1 < i2Safe then i1 else i2Safe;
+  let pos1 := if i1 < i2Safe then i2Safe else i1;
+  let delta := pos1 - pos0;
+  let c0 := if pos0 < pLen then byteGet(pat, pOff + pos0) else 0;
+  let c1 := if pos1 < pLen then byteGet(pat, pOff + pos1) else 0;
+  let b0 := toLower(c0);
+  let b1 := toLower(c1);
+  let fFlags := 1 + (if isAlpha(c0) then 2 else 0) + (if isAlpha(c1) then 4 else 0);
+  pos0 + delta * 65536 + b0 * 4294967296 + b1 * 1099511627776 + fFlags * 281474976710656
+
 partial def pickDiffDelta(pat: Bytes, pOff: u64, pLen: u64, i: u64) : u64 :=
   if pOff > byteLen(pat) || pLen > byteLen(pat) - pOff || i >= pLen then (if pLen >= 2 then pLen - 1 else 0)
   else if byteGet(pat, pOff + i) != byteGet(pat, pOff) then i
@@ -1978,7 +2020,12 @@ partial def searchLitLoop(buf: Bytes, pos: u64, lim: u64, pat: Bytes, pOff: u64,
 :=
   if pos >= lim || pLen = 0 || pLen > lim - pos || pOff > byteLen(pat) || pLen > byteLen(pat) - pOff then lim else
   let b0 := (pp / 4294967296) % 256;
-  if pLen = 1 then byteFind(buf, pos, lim, b0) else
+  let fFlags := pp / 281474976710656;
+  if pLen = 1 then (
+    if fFlags != 0 && (fFlags / 2) % 2 != 0 && b0 >= 97 && b0 <= 122
+    then byteFindEither(buf, pos, lim, b0, b0 - 32)
+    else byteFind(buf, pos, lim, b0)
+  ) else
   let pos0 := pp % 65536;
   let delta := (pp / 65536) % 65536;
   let b1 := (pp / 1099511627776) % 256;
@@ -1987,16 +2034,22 @@ partial def searchLitLoop(buf: Bytes, pos: u64, lim: u64, pat: Bytes, pOff: u64,
   let endPos := lim - (pLen - 1);
   let stop := endPos + pos0;
   if start >= stop || stop > byteLen(buf) || delta >= byteLen(buf) - start then lim else
-  let hit := byteFind2(buf, start, stop, delta, b0, b1);
+  let hit := if fFlags != 0 then (
+               let m0 := if (fFlags / 2) % 2 != 0 then 32 else 0;
+               let m1 := if (fFlags / 4) % 2 != 0 then 32 else 0;
+               byteFind2Mask(buf, start, stop, delta, b0, b1, m0, m1)
+             ) else byteFind2(buf, start, stop, delta, b0, b1);
   if hit < start || hit >= stop then lim else
   let cand := hit - pos0;
   if pLen = 2 then cand else
-  if pLen = 3 then (
+  if fFlags = 0 && pLen = 3 then (
     let chk := if pos0 = 0 && delta = 1 then 2 else if pos0 = 0 then 1 else 0;
     if byteGet(buf, cand + chk) = byteGet(pat, pOff + chk) then cand
     else searchLitLoop(buf, cand + 1, lim, pat, pOff, pLen, pp)
   ) else
-  if byteEqual(buf, cand, pat, pOff, pLen) then cand else
+  let ok := if fFlags != 0 then byteEqualFold(buf, cand, pat, pOff, pLen)
+            else byteEqual(buf, cand, pat, pOff, pLen);
+  if ok then cand else
   searchLitLoop(buf, cand + 1, lim, pat, pOff, pLen, pp)
 
 partial def searchLitFromCfg(buf: Bytes, pos: u64, lim: u64, prog: Bytes) : u64
@@ -2037,10 +2090,15 @@ partial def fixedSingleLineLoop(prog: Bytes, pIdx: u64, line: Bytes, lStart: u64
   ) else if pLen = 0 then (
     wordM = 0
   ) else if pLen > lEnd - pos then false
-  else if ig = 0 && wordM = 0 then (
-    if pLen = 1 && pOff < byteLen(prog) then byteFind(line, pos, lEnd, byteGet(prog, pOff)) < lEnd
-    else (
-      let pp := pickBestPair(prog, pOff, pLen);
+  else if wordM = 0 then (
+    if pLen = 1 && pOff < byteLen(prog) then (
+      let c0 := byteGet(prog, pOff);
+      if ig != 0 && isAlpha(c0) then (
+        let lc := toLower(c0);
+        byteFindEither(line, pos, lEnd, lc, lc - 32) < lEnd
+      ) else byteFind(line, pos, lEnd, c0) < lEnd
+    ) else (
+      let pp := if ig != 0 then pickBestPairFold(prog, pOff, pLen) else pickBestPair(prog, pOff, pLen);
       searchLitLoop(line, pos, lEnd, prog, pOff, pLen, pp) < lEnd
     )
   ) else (
@@ -2476,7 +2534,7 @@ partial def processChunkFastLoop(prog: Bytes, dfa: MutBytes, buf: Bytes, pos: u6
     ) else out
   ) else if isFixed && countM != 0 && showNum = 0 && !hasMax && byteLen(prog) >= 320 then (
     let nLen := byteGet64(prog, 25 * 8);
-    let c := if nLen = 3 then countFixed3Loop(buf, pos, lim, byteGet64(prog, 38 * 8), byteGet64(prog, 39 * 8), 0)
+    let c := if nLen = 3 && byteGet64(prog, 1 * 8) = 0 then countFixed3Loop(buf, pos, lim, byteGet64(prog, 38 * 8), byteGet64(prog, 39 * 8), 0)
              else countFixedFastLoop(prog, buf, pos, lim, byteGet64(prog, 24 * 8), nLen, byteGet64(prog, 38 * 8), 0);
     let sel0 := stGet(work, 5);
     let sel := if c <= 17592186044416 && sel0 <= 17592186044416 then sel0 + c else sel0;
@@ -3330,7 +3388,7 @@ def finalizeRegexNfa(nfa: ByteBuf, rootS: u64, rootE: u64, wordM: u64, lineM: u6
   nfaPatchOp(n2, finalE, 0)
 
 partial def buildReqLit(subPats: Bytes, patData: Bytes, patCnt: u64, mode: u64, ig: u64, wordM: u64, lineM: u64) : ByteBuf :=
-  if patCnt != 1 || ig != 0 || byteLen(subPats) < 8 then byteBuf(0) else
+  if patCnt != 1 || byteLen(subPats) < 8 then byteBuf(0) else
   let p0Len := readU64(subPats, 0);
   if mode = 2 && wordM = 0 && lineM = 0 && p0Len > 0 && p0Len <= byteLen(patData) then
     bufCopySlice(byteBuf(0), 0, patData, 0, p0Len)
@@ -3395,9 +3453,19 @@ partial def initWorkAndRun(p4: ByteBuf, posIdxs: ByteBuf, posStart: u64, posCnt:
   let nfaOff := cfgGet(byteBufBytes(p4), 34);
   let clsOff := cfgGet(byteBufBytes(p4), 35);
 
-  let pp := if reqLen >= 2 then pickBestPair(byteBufBytes(p4), reqOffInProg, reqLen)
-            else if reqLen = 1 && reqOffInProg < byteBufLen(p4) then byteBufGet(p4, reqOffInProg) * 4294967296
-            else 0;
+  let pp := if ig != 0 then (
+              if reqLen >= 2 then pickBestPairFold(byteBufBytes(p4), reqOffInProg, reqLen)
+              else if reqLen = 1 && reqOffInProg < byteBufLen(p4) then (
+                let c0 := byteBufGet(p4, reqOffInProg);
+                let lc0 := toLower(c0);
+                let f0 := if isAlpha(c0) then 2 else 0;
+                lc0 * 4294967296 + (1 + f0) * 281474976710656
+              ) else 0
+            ) else (
+              if reqLen >= 2 then pickBestPair(byteBufBytes(p4), reqOffInProg, reqLen)
+              else if reqLen = 1 && reqOffInProg < byteBufLen(p4) then byteBufGet(p4, reqOffInProg) * 4294967296
+              else 0
+            );
   let reqDelta := if reqLen >= 2 then (pp / 65536) % 65536 else 0;
   let reqB0 := (pp / 4294967296) % 256;
   let reqB1 := if reqLen >= 2 then (pp / 1099511627776) % 256 else 0;

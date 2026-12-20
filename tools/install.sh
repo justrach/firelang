@@ -21,7 +21,12 @@ if [ -z "$from" ]; then
     [ -f "$from/SHA256SUMS" ] || from=$from/../dist/native
 fi
 case $(uname -s) in
-    Darwin) os=macos; linker='Xcode Command Line Tools' ;;
+    Darwin)
+        os=macos
+        linker='Xcode Command Line Tools'
+        [ "$(uname -m)" = arm64 ] || die 'Fire on macOS requires Apple Silicon (arm64) on macOS 26 or later (no Rosetta 2)'
+        mac_major=$(sw_vers -productVersion)
+        [ "${mac_major%%.*}" -ge 26 ] || die 'Fire on macOS requires macOS 26 or later' ;;
     Linux) os=linux; linker='cc and binutils (nm); the compiler needs glibc and libstdc++' ;;
     *) die 'unsupported OS (on Windows use install.ps1)' ;;
 esac

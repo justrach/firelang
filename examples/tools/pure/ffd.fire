@@ -74,6 +74,16 @@ partial def byteFind2(buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u6
   if byteGet(buf, i) = b0 && byteGet(buf, i + delta) = b1 then i else
   byteFind2(buf, i + 1, stop, delta, b0, b1)
 
+partial def byteFindEither(buf: Bytes, i: u64, stop: u64, b0: u64, b1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) then stop else
+  if byteGet(buf, i) = b0 || byteGet(buf, i) = b1 then i else
+  byteFindEither(buf, i + 1, stop, b0, b1)
+
+partial def byteFind2Mask(buf: Bytes, i: u64, stop: u64, delta: u64, b0: u64, b1: u64, m0: u64, m1: u64) : u64 :=
+  if i >= stop || i >= byteLen(buf) || delta >= byteLen(buf) - i then stop else
+  if bitOr(byteGet(buf, i), m0) = b0 && bitOr(byteGet(buf, i + delta), m1) = b1 then i else
+  byteFind2Mask(buf, i + 1, stop, delta, b0, b1, m0, m1)
+
 partial def byteCopy(src: Bytes, sOff: u64, dst: MutBytes, dOff: u64, n: u64) : u64 :=
   if n = 0 || sOff >= byteLen(src) || dOff >= byteLen(dst) then n else
   let w := byteSet(dst, dOff, byteGet(src, sOff));
@@ -123,6 +133,23 @@ partial def byteSearchSpan(buf: Bytes, start: u64, stop: u64, pat: Bytes, pOff: 
   if pLen = 1 then byteFind(buf, start, lim, byteGet(pat, pOff)) < lim else
   byteSearch2Span(buf, start, lim, pat, pOff, pLen) < lim
 
+partial def byteSearch2FoldSpan(buf: Bytes, pos: u64, lim: u64, pat: Bytes, pOff: u64, pLen: u64) : u64
+  requires pLen >= 2
+  requires pOff <= byteLen(pat)
+  requires pLen <= byteLen(pat) - pOff
+:=
+  if pos >= lim || lim > byteLen(buf) || pLen > lim - pos then lim else
+  let c0 := toLower(byteGet(pat, pOff));
+  let c1 := toLower(byteGet(pat, pOff + pLen - 1));
+  let m0 := if c0 >= 97 && c0 <= 122 then 32 else 0;
+  let m1 := if c1 >= 97 && c1 <= 122 then 32 else 0;
+  let delta := pLen - 1;
+  let searchEnd := lim - delta;
+  let cand := byteFind2Mask(buf, pos, searchEnd, delta, c0, c1, m0, m1);
+  if cand >= searchEnd || cand >= lim - delta then lim else
+  if byteEqualFold(buf, cand, pat, pOff, pLen) then cand else
+  byteSearch2FoldSpan(buf, cand + 1, lim, pat, pOff, pLen)
+
 partial def byteSearchFoldSpan(buf: Bytes, pos: u64, lim: u64, pat: Bytes, pOff: u64, pLen: u64) : bool
   requires pOff <= byteLen(pat)
   requires pLen <= byteLen(pat) - pOff
@@ -131,8 +158,11 @@ partial def byteSearchFoldSpan(buf: Bytes, pos: u64, lim: u64, pat: Bytes, pOff:
   let endLim := if lim < bLen then lim else bLen;
   if pLen = 0 then true else
   if pos >= endLim || pLen > endLim - pos then false else
-  if byteEqualFold(buf, pos, pat, pOff, pLen) then true else
-  byteSearchFoldSpan(buf, pos + 1, endLim, pat, pOff, pLen)
+  if pLen = 1 then (
+    let c0 := toLower(byteGet(pat, pOff));
+    if c0 >= 97 && c0 <= 122 then byteFindEither(buf, pos, endLim, c0, c0 - 32) < endLim
+    else byteFind(buf, pos, endLim, c0) < endLim
+  ) else byteSearch2FoldSpan(buf, pos, endLim, pat, pOff, pLen) < endLim
 
 def bytesGetU32(b: Bytes, off: u64) : u64
   ensures result < 4294967296
@@ -368,6 +398,11 @@ def readdirSafe(d: u64, out: MutByteBuf) : u64 uses [Dir] :=
   try Dir.readdir(d, out)
   catch Io.Invalid then 0
   catch Io.Failure then 0
+
+def readbulkSafe(d: u64, dst: MutByteBuf) : u64 uses [Dir] :=
+  try Dir.readbulk(d, dst)
+  catch Io.Invalid then 18446744073709551611
+  catch Io.Failure then 18446744073709551612
 
 def closedirSafe(d: u64) : u64 uses [Dir] :=
   try Dir.closedir(d)
@@ -2238,18 +2273,21 @@ partial def survCheckIgName(survBuf: ByteBuf, name: Bytes, kind: u64) : ByteBuf 
   else if bytesEqLit(name, lit(".fdignore")) then survSetIgBit(survBuf, 4)
   else survBuf
 
-partial def readDirEntriesFast(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, nameBuf: ByteBuf, survBuf: ByteBuf) : ByteBuf uses [Io, Dir] :=
-  if byteBufLen(survBuf) < 64 then (let dn := byteBufDrop(nameBuf); survBuf) else
-  let d := bytesGetU64At(byteBufBytes(survBuf), 0);
-  let tag := readdirSafe(d, mutBuf(nameBuf));
-  if tag = 0 then (let dn := byteBufDrop(nameBuf); survBuf) else
-  let nLen := byteBufLen(nameBuf);
-  if nLen = 0 || nLen >= 4294967296 then readDirEntriesFast(cfg, hdr, patBuf, nameBuf, survBuf) else
-  let b0 := byteBufGet(nameBuf, 0);
-  let isDot := (nLen = 1 && b0 = 46) || (nLen = 2 && b0 = 46 && byteBufGet(nameBuf, 1) = 46);
-  if isDot then readDirEntriesFast(cfg, hdr, patBuf, nameBuf, survBuf) else
-  let rawType := tag - 1;
-  if rawType = 14 then readDirEntriesFast(cfg, hdr, patBuf, nameBuf, survBuf) else
+partial def processDirEntry(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, src: Bytes, recOff: u64, tag: u64, survBuf: ByteBuf) : ByteBuf uses [Io, Dir] :=
+  if byteBufLen(survBuf) < 64 then survBuf else
+  let fromBulk := tag = 0;
+  let sLen := byteLen(src);
+  if fromBulk && (recOff > sLen || 64 > sLen - recOff) then survBuf else
+  let rawType := if fromBulk then byteGet64(src, recOff) else tag - 1;
+  let recMode := if fromBulk then byteGet64(src, recOff + 8) else 0;
+  let recDev := if fromBulk then byteGet64(src, recOff + 24) else 0;
+  let recSize := if fromBulk then byteGet64(src, recOff + 40) else 0;
+  let nLen := if fromBulk then byteGet64(src, recOff + 56) else sLen;
+  let nOff := if fromBulk then recOff + 64 else 0;
+  if nOff > sLen || nLen > sLen - nOff || nLen = 0 || nLen >= 4294967296 || nOff >= 4294967296 then survBuf else
+  let b0 := byteGet(src, nOff);
+  let isDot := (nLen = 1 && b0 = 46) || (nLen = 2 && b0 = 46 && byteGet(src, nOff + 1) = 46);
+  if isDot || rawType = 14 then survBuf else
   let flags := bytesGetU64At(byteBufBytes(survBuf), 56);
   let hidden := hasFlag(flags, 1);
   let noIgn := bytesGetU64At(byteBufBytes(survBuf), 48) != 0;
@@ -2259,48 +2297,95 @@ partial def readDirEntriesFast(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, nameBuf
   let needExec := hasFlag(typeMask, 128);
   let needEmpty := hasFlag(typeMask, 256);
   let oneFs := hasFlag(flags, 1024);
-  let needStat := rawType = 0 || (follow && rawType = 10) || (needExec && rawType = 8) || (needEmpty && rawType = 8) || (oneFs && rawType = 4);
+  let needStat := rawType = 0 || (follow && rawType = 10) ||
+                  (!fromBulk && ((needExec && rawType = 8) || (needEmpty && rawType = 8) || (oneFs && rawType = 4)));
   let st := statNew();
   let stOk := if needStat then (
-    let ok0 := fstatatOk(dfd, byteBufBytes(nameBuf), mutStat(st), if follow then 0 else Io.AT_SYMLINK_NOFOLLOW);
-    if ok0 then true else if follow then fstatatOk(dfd, byteBufBytes(nameBuf), mutStat(st), Io.AT_SYMLINK_NOFOLLOW) else false
+    let nm := bufFromSlice(src, nOff, nOff + nLen);
+    let ok0 := fstatatOk(dfd, byteBufBytes(nm), mutStat(st), if follow then 0 else Io.AT_SYMLINK_NOFOLLOW);
+    let ok1 := if ok0 then true else if follow then fstatatOk(dfd, byteBufBytes(nm), mutStat(st), Io.AT_SYMLINK_NOFOLLOW) else false;
+    let dn := byteBufDrop(nm);
+    ok1
   ) else false;
   let kind := if needStat && stOk then statKind(st) else rawType;
-  let surv1 := if !noIgn && b0 = 46 && nLen >= 4 && nLen <= 10 then survCheckIgName(survBuf, byteBufBytes(nameBuf), kind) else survBuf;
-  if !hidden && b0 = 46 then readDirEntriesFast(cfg, hdr, patBuf, nameBuf, surv1) else
+  let eMode := if needStat && stOk then statMode(st) else recMode;
+  let eDev := if needStat && stOk then statDev(st) else recDev;
+  let eSize := if needStat && stOk then statSize(st) else recSize;
+  let haveMeta := (needStat && stOk) || (fromBulk && !needStat);
+  let surv1 := if !noIgn && b0 = 46 && nLen >= 4 && nLen <= 10 then (
+                 let nm := bufFromSlice(src, nOff, nOff + nLen);
+                 let s1 := survCheckIgName(survBuf, byteBufBytes(nm), kind);
+                 let dn := byteBufDrop(nm);
+                 s1
+               ) else survBuf;
+  if !hidden && b0 = 46 then surv1 else
   let hLen := byteLen(hdr);
-  if hLen < 64 then (let dn := byteBufDrop(nameBuf); surv1) else
+  if hLen < 64 then surv1 else
   let rawDepth := bytesGetU64At(hdr, 0);
-  if rawDepth >= 1048575 then (let dn := byteBufDrop(nameBuf); surv1) else
+  if rawDepth >= 1048575 then surv1 else
   let childDepth := rawDepth + 1;
   let minD := bytesGetU64(cfg, 4);
   let maxD := bytesGetU64(cfg, 5);
   let isDir := kind = 4;
   let rootDev := bytesGetU64At(byteBufBytes(surv1), 40);
-  let diffDev := isDir && oneFs && stOk && statDev(st) != rootDev;
+  let diffDev := isDir && oneFs && haveMeta && eDev != rootDev;
   let depthOk := childDepth >= minD && childDepth <= maxD;
-  let isExec := kind = 8 && needExec && stOk && isExecMode(statMode(st));
-  let emptyReg := kind = 8 && needEmpty && stOk && statSize(st) = 0;
-  let emptyDir := isDir && needEmpty && depthOk && checkDirEmpty(dfd, byteBufBytes(nameBuf), byteBuf(64));
+  let isExec := kind = 8 && needExec && haveMeta && isExecMode(eMode);
+  let emptyReg := kind = 8 && needEmpty && haveMeta && eSize = 0;
+  let emptyDir := if isDir && needEmpty && depthOk then (
+                    let nm := bufFromSlice(src, nOff, nOff + nLen);
+                    let ed := checkDirEmpty(dfd, byteBufBytes(nm), byteBuf(64));
+                    let dn := byteBufDrop(nm);
+                    ed
+                  ) else false;
   let extra := (if isExec then 1 else 0) + (if emptyReg || emptyDir then 2 else 0) + (if diffDev then 4 else 0);
   let typeOk := depthOk && typeMatches(typeMask, kind, extra);
-  let extOk := if typeOk then extMatches(cfg, byteBufBytes(nameBuf), 0, nLen) else false;
+  let extOk := if typeOk then extMatches(cfg, src, nOff, nLen) else false;
   let matchKind := bytesGetU64At(byteBufBytes(surv1), 24);
   let matchRes := if !extOk then 0
                   else if matchKind = 0 then 1
                   else if matchKind = 1 then (
-                    let r := dfaMatchFromState(cfg, patBuf, bytesGetU64At(byteBufBytes(surv1), 32), byteBufBytes(nameBuf), 0, nLen);
+                    let r := dfaMatchFromState(cfg, patBuf, bytesGetU64At(byteBufBytes(surv1), 32), src, nOff, nLen);
                     if r = 1 then 1 else if r = 2 then 2 else 0
                   ) else if matchKind = 3 && !hasFlag(flags, 32) then (
-                    let recOk := evalPatternRec2(cfg, 256, hdr, 0, byteBufBytes(nameBuf), spanPack(0, nLen), false, patBuf);
+                    let recOk := evalPatternRec2(cfg, 256, hdr, 0, src, spanPack(nOff, nLen), false, patBuf);
                     if recOk then 1 else 0
                   ) else 2;
   let keepDir := isDir && childDepth < maxD && !diffDev;
-  if !keepDir && matchRes = 0 then readDirEntriesFast(cfg, hdr, patBuf, nameBuf, surv1) else
+  if !keepDir && matchRes = 0 then surv1 else
   let meta := (kind % 256) + (extra % 256) * 256 + (matchRes % 4) * 65536 + nLen * 4294967296;
   let surv2 := bbPush64(surv1, meta);
-  let surv3 := bbAppendSafe(surv2, byteBufBytes(nameBuf));
-  readDirEntriesFast(cfg, hdr, patBuf, nameBuf, surv3)
+  bbAppendSliceSafe(surv2, src, nOff, nOff + nLen)
+
+partial def readDirEntriesFallback(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, nameBuf: ByteBuf, survBuf: ByteBuf) : ByteBuf uses [Io, Dir] :=
+  if byteBufLen(survBuf) < 64 then (let dn := byteBufDrop(nameBuf); survBuf) else
+  let d := bytesGetU64At(byteBufBytes(survBuf), 0);
+  let tag := readdirSafe(d, mutBuf(nameBuf));
+  if tag = 0 then (let dn := byteBufDrop(nameBuf); survBuf) else
+  let surv1 := processDirEntry(cfg, hdr, patBuf, byteBufBytes(nameBuf), 0, tag, survBuf);
+  readDirEntriesFallback(cfg, hdr, patBuf, nameBuf, surv1)
+
+partial def readDirEntriesBulkLoop(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, bulk: Bytes, off: u64, bLen: u64, survBuf: ByteBuf) : ByteBuf uses [Io, Dir]
+  requires bLen <= byteLen(bulk)
+:=
+  if off > bLen || 64 > bLen - off then survBuf else
+  let nLen := byteGet64(bulk, off + 56);
+  let nOff := off + 64;
+  if nLen > bLen - nOff || nLen >= 4294967296 then survBuf else
+  let pad := ((nLen + 7) / 8) * 8;
+  if pad > bLen - nOff then survBuf else
+  let surv1 := processDirEntry(cfg, hdr, patBuf, bulk, off, 0, survBuf);
+  readDirEntriesBulkLoop(cfg, hdr, patBuf, bulk, nOff + pad, bLen, surv1)
+
+partial def readDirEntriesFast(cfg: Bytes, hdr: Bytes, patBuf: MutBytes, bulkBuf: ByteBuf, survBuf: ByteBuf) : ByteBuf uses [Io, Dir] :=
+  if byteBufLen(survBuf) < 64 then (let dn := byteBufDrop(bulkBuf); survBuf) else
+  let d := bytesGetU64At(byteBufBytes(survBuf), 0);
+  let cnt := readbulkSafe(d, mutBuf(bulkBuf));
+  if cnt = 0 then (let dn := byteBufDrop(bulkBuf); survBuf) else
+  if cnt >= 18446744073709551610 then readDirEntriesFallback(cfg, hdr, patBuf, bulkBuf, survBuf) else
+  let bLen := byteBufLen(bulkBuf);
+  let surv1 := readDirEntriesBulkLoop(cfg, hdr, patBuf, byteBufBytes(bulkBuf), 0, bLen, survBuf);
+  readDirEntriesFast(cfg, hdr, patBuf, bulkBuf, surv1)
 
 partial def processSurvEntries(cfg: Bytes, ig: Bytes, hdr: Bytes, surv: Bytes, patBuf: MutBytes, childOut: MutBytes, outBuf: ByteBuf, off: u64) : ByteBuf uses [Io] :=
   if byteLen(childOut) < 64 then outBuf else

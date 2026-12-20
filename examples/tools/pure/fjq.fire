@@ -311,16 +311,16 @@ let h4:=setByteAt(h3,off+2,128+(cp/64)%64);
 let h5:=setByteAt(h4,off+3,128+cp%64);
 setWordAt(h5,32,4)
 
+partial def byteFindClass(buf:Bytes,i:u64,stop:u64,lo:u64,hi:u64,b0:u64,b1:u64):u64:=
+if i>=stop||i>=byteLen(buf)then stop else
+let c:=byteGet(buf,i);
+if c<lo||c>=hi||c=b0||c=b1 then i else
+byteFindClass(buf,i+1,stop,lo,hi,b0,b1)
+
 partial def scanPlainStr(b:Bytes,p:u64,lim:u64):u64
 requires lim<=byteLen(b)
 :=
-if p>=lim then p else
-let c:=byteGet(b,p);
-if c=34 then p else
-if c=92 then p else
-if c<32 then p else
-if c>=128 then p else
-scanPlainStr(b,p+1,lim)
+if p>=lim then p else byteFindClass(b,p,lim,32,128,34,92)
 
 partial def parseJsonStrSlow(src:Bytes,p:u64,lim:u64,h:ByteBuf,dOff:u64,startOff:u64):ByteBuf
 requires lim<=byteLen(src)

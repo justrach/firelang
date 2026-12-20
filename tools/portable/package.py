@@ -63,6 +63,8 @@ def build(work, release, native):
     manifest = checksums({'VERSION': metadata['VERSION']})
     for system, goos in [('linux', 'linux'), ('windows', 'windows'), ('macos', 'darwin')]:
         for cpu, goarch in [('x64', 'amd64'), ('arm64', 'arm64')]:
+            if (system, cpu) == ('macos', 'x64'):
+                continue
             stem = f'fire-tools-{version}-{system}-{cpu}'
             print('Packaging', stem, flush=True)
             dest = work / stem

@@ -2,66 +2,58 @@
 -- values, never move source expressions across a call or a short circuit.
 -- Zero means that exchanging the operands is not a valid transformation.
 partial def wordExchange(op:u64):u64 :=
- if op = 10 || op = 12 || op = 15 || op = 16 then op else
- if op = 17 || op = 18 then op + 2 else
- if op = 19 || op = 20 then op - 2 else 0
-
+if op = 10 || op = 12 || op = 15 || op = 16 then op else
+if op = 17 || op = 18 then op + 2 else
+if op = 19 || op = 20 then op - 2 else 0
 -- Compare identities (binders or lanes), not spellings. Only the operator
 -- decides whether an exchange preserves the requested relation.
 partial def wordPairIs(op:u64,x:u64,y:u64,want:u64,a:u64,b:u64):bool :=
- (op = want && x = a && y = b) ||
- (x = b && y = a && wordExchange(op) = want)
-
+(op = want && x = a && y = b) ||
+(x = b && y = a && wordExchange(op) = want)
 -- Both backends can use these range proofs in checked code and trusted
 -- exports. They cover every u64 input without relying on a requires clause.
 -- Leave --reference and --system-scalar on their ordinary lowering paths.
 partial def wordIntervals(d:u64):bool :=
- cell(4) <= 1 && cell(d + 13) = 0 && cell(d + 15) = 0 && cell(d + 8) = 1 &&
- cell(cell(d + 2) + 1) = 1 && cell(d + 3) = 1 && (rootFunction(d) || thresholdFunction(d))
-
+cell(4) <= 1 && cell(d + 13) = 0 && cell(d + 15) = 0 && cell(d + 8) = 1 &&
+cell(cell(d + 2) + 1) = 1 && cell(d + 3) = 1 && (rootFunction(d) || thresholdFunction(d))
 -- Identify two branches that differ only in their base register.
 partial def wordCommon(yes:u64,no:u64):bool :=
- cell(yes) >= 10 && cell(yes) <= 14 && cell(yes) = cell(no) && cell(yes + 6) = 1 &&
- cell(cell(yes + 2)) = 5 && cell(cell(no + 2)) = 5 && cell(cell(yes + 3)) = 1 &&
- cell(cell(no + 3)) = 1 && loopSmall(cell(yes + 3)) = loopSmall(cell(no + 3))
-
+cell(yes) >= 10 && cell(yes) <= 14 && cell(yes) = cell(no) && cell(yes + 6) = 1 &&
+cell(cell(yes + 2)) = 5 && cell(cell(no + 2)) = 5 && cell(cell(yes + 3)) = 1 &&
+cell(cell(no + 3)) = 1 && loopSmall(cell(yes + 3)) = loopSmall(cell(no + 3))
 partial def wordSub(e:u64,a:u64,b:u64):bool :=
- cell(e) = 11 && cell(e + 6) = 1 && cell(cell(e + 2)) = 5 && cell(cell(e + 3)) = 5 &&
- cell(cell(e + 2) + 7) = cell(a + 7) && cell(cell(e + 3) + 7) = cell(b + 7)
-
+cell(e) = 11 && cell(e + 6) = 1 && cell(cell(e + 2)) = 5 && cell(cell(e + 3)) = 5 &&
+cell(cell(e + 2) + 7) = cell(a + 7) && cell(cell(e + 3) + 7) = cell(b + 7)
 -- A guarded unsigned difference uses the comparison's borrow flag. Equal
 -- operands give zero either way. 1 = absolute; 2/3 = saturate a-b/b-a.
 partial def wordDifference(test:u64,yes:u64,no:u64):u64 :=
- if cell(test) < 17 || cell(test) > 20 || (cell(yes) != 11 && cell(no) != 11) then 0 else
- let a:=cell(test + 2);
- let b:=cell(test + 3);
- if cell(a) != 5 || cell(b) != 5 || cell(a + 6) != 1 then 0 else
- let c:=if cell(test) >= 19 then yes else no;
- let d:=if cell(test) >= 19 then no else yes;
- if wordSub(c,a,b) then (if wordSub(d,b,a) then 1 else if loopSmall(d) = 0 then 2 else 0) else
- if loopSmall(c) = 0 && wordSub(d,b,a) then 3 else 0
-
+if cell(test) < 17 || cell(test) > 20 || (cell(yes) != 11 && cell(no) != 11) then 0 else
+let a:=cell(test + 2);
+let b:=cell(test + 3);
+if cell(a) != 5 || cell(b) != 5 || cell(a + 6) != 1 then 0 else
+let c:=if cell(test) >= 19 then yes else no;
+let d:=if cell(test) >= 19 then no else yes;
+if wordSub(c,a,b) then (if wordSub(d,b,a) then 1 else if loopSmall(d) = 0 then 2 else 0) else
+if loopSmall(c) = 0 && wordSub(d,b,a) then 3 else 0
 -- View an unsigned comparison with one literal as `variable < cut`.
 -- First put the literal on the right. For >= and > the lower interval
 -- is the else arm. Never turn an inclusive MAX into a wrapped boundary.
 partial def splitRelation(guard:u64):u64 :=
- if cell(cell(guard + 2)) = 1 then wordExchange(cell(guard)) else cell(guard)
-
+if cell(cell(guard + 2)) = 1 then wordExchange(cell(guard)) else cell(guard)
 partial def splitCut(guard:u64,binder:u64):u64 :=
- if cell(guard) < 17 || cell(guard) > 20 then 0 else
- let a:=cell(guard + 2);
- let c:=cell(guard + 3);
- let x:=if cell(a) = 1 then c else a;
- let k:=if cell(a) = 1 then a else c;
- if cell(x) != 5 || cell(x + 6) != 1 || cell(x + 7) != binder ||
-  cell(k) != 1 || cell(k + 6) != 1 then 0 else
- let b:=wordValue(cell(k + 1));
- let op:=splitRelation(guard);
- if op = 17 || op = 20 then b else
- if b = 18446744073709551615 then 0 else b + 1
-
+if cell(guard) < 17 || cell(guard) > 20 then 0 else
+let a:=cell(guard + 2);
+let c:=cell(guard + 3);
+let x:=if cell(a) = 1 then c else a;
+let k:=if cell(a) = 1 then a else c;
+if cell(x) != 5 || cell(x + 6) != 1 || cell(x + 7) != binder ||
+cell(k) != 1 || cell(k + 6) != 1 then 0 else
+let b:=wordValue(cell(k + 1));
+let op:=splitRelation(guard);
+if op = 17 || op = 20 then b else
+if b = 18446744073709551615 then 0 else b + 1
 -- Call only for a validated split. Keep the two subtrees attached to
 -- their original intervals even when the predicate has reversed polarity.
 partial def splitArm(branch:u64,lower:bool):u64 :=
- let a:=splitRelation(cell(branch + 2)) <= 18;
- if a = lower then cell(branch + 3) else cell(branch + 4)
+let a:=splitRelation(cell(branch + 2)) <= 18;
+if a = lower then cell(branch + 3) else cell(branch + 4)
