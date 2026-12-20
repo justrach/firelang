@@ -99,8 +99,10 @@ def assert_eq(label, cand_res, ref_res, sorted_out=False, check_stderr=False, st
         raise AssertionError(f'{label}: stdout mismatch\n{diff_preview(cand_res.stdout, ref_res.stdout)}')
 
 
-def apparent_du_oracle(cwd, args):
-    """Exact GNU `du -b` oracle: st_size for files, symlinks, dirs + hardlink dedup."""
+def apparent_du_oracle(cwd, args, include_dir_size=None):
+    """Exact GNU `du -b` oracle (dir st_size on macOS, 0 on Linux coreutils 9.2+)."""
+    if include_dir_size is None:
+        include_dir_size = not sys.platform.startswith('linux')
     summarize = False
     emit_all = False
     total = False
@@ -147,7 +149,7 @@ def apparent_du_oracle(cwd, args):
             if emit_root or (not summarize and emit_all and (max_depth is None or depth <= max_depth)):
                 lines.append(f'{size}\t{path_str}\n'.encode('utf-8', 'surrogateescape'))
             return size
-        size = st.st_size
+        size = st.st_size if include_dir_size else 0
         base = path_str.rstrip('/') if path_str != '/' else '/'
         for name in os.listdir(Path(cwd) / path_str):
             child = f'{base}/{name}' if base != '/' else f'/{name}'
@@ -815,6 +817,8 @@ def test_fdu(tools_dir, rng, env, work, quick):
     du = find_bin('/usr/bin/du', ('du',))
     if not du:
         raise SystemExit('reference du not found')
+    du_probe = subprocess.run([du, '--version'], capture_output=True)
+    gnu_du = du if du_probe.returncode == 0 and b'GNU coreutils' in du_probe.stdout else None
     t0 = time.monotonic()
     real_cases = 0
     fuzz_cases = 0
@@ -835,11 +839,14 @@ def test_fdu(tools_dir, rng, env, work, quick):
                 sorted_out=True,
             )
             real_cases += 1
-        # Apparent bytes (-b -s) checked against exact GNU `du -b` oracle.
+        # Apparent bytes (-b -s) checked against host GNU `du -b` when present, else oracle.
         cand = run(fdu, ['-b', '-s', d], REPO_ROOT, env)
         if cand.returncode != 0:
             raise AssertionError(f'fdu real -b -s {d}: exit {cand.returncode} stderr={cand.stderr!r}')
-        if sort_lines(cand.stdout, f'fdu real -b -s {d}') != sorted(apparent_du_oracle(REPO_ROOT, ['-b', '-s', d])):
+        if gnu_du is not None:
+            ref_b = run(gnu_du, ['-b', '-s', d], REPO_ROOT, env)
+            assert_eq(f'fdu real -b -s {d}', cand, ref_b, sorted_out=True)
+        elif sort_lines(cand.stdout, f'fdu real -b -s {d}') != sorted(apparent_du_oracle(REPO_ROOT, ['-b', '-s', d])):
             raise AssertionError(f'fdu real -b -s {d}: mismatch vs GNU du -b oracle')
         real_cases += 1
 

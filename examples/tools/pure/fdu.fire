@@ -2,9 +2,10 @@
 
 -- Constants and ctx header layout (16 words = 128 bytes):
 --   0: out_len      1: had_err      2: grand_total   3: seen_count
---   4: seen_cap     5: ret_val      6: flag_s        7: flag_k
+--   4: seen_cap     5: ret_val      6: flag_s        7: flag_k (1K blocks; default on Linux unless POSIXLY_CORRECT)
 --   8: flag_a       9: flag_c      10: flag_b       11: has_max_depth
---  12: max_depth   13: cur_sub_rel
+--  12: max_depth   13: cur_sub_rel  14: dedup_all (GNU du multi-path dedup)
+--  15: zero_dir_apparent (GNU coreutils 9.2+ du -b omits dir st_size on Linux)
 -- Bytes [128 .. 65664) = 65536-byte stdout buffer.
 -- Bytes [65664 .. 65664 + seen_cap * 24) = (dev, ino) open-addressed hash table.
 -- Bytes [65664 + seen_cap * 24 .. len) = explicit post-order DFS directory stack.
@@ -105,6 +106,24 @@ partial def writeBytesAll(fd: u64, s: Bytes) : u64 uses [Io] :=
   let done := writeSliceLoop(fd, cp, wr, n);
   let dr := byteBufDrop(done);
   0
+
+def closeSafe(fd: u64) : u64 uses [Io] :=
+  try Io.close(fd)
+  catch Io.Invalid then 1
+  catch Io.Failure then 1
+
+def openRoSafe(path: Bytes) : u64 uses [Io] :=
+  try Io.open(path, Io.O_RDONLY, 0)
+  catch Io.Missing then 18446744073709551615
+  catch Io.Denied then 18446744073709551614
+  catch Io.Invalid then 18446744073709551613
+  catch Io.Failure then 18446744073709551612
+
+def readSafe(fd: u64, dst: MutBytes) : u64 uses [Io] :=
+  try Io.read(fd, dst)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
 
 def lstatSafe(path: Bytes, out: MutStat) : u64 uses [Io] :=
   try Io.lstat(path, out)
@@ -400,18 +419,22 @@ partial def scanBulkBatch(
   let nextOff := nameOff + cLen;
   let kind := byteGet64(bulk, off);
   let apparent := (flags % 2) != 0;
+  let emitAll := (flags / 2) % 2 != 0;
+  let dedupAll := (flags / 4) % 2 != 0;
+  let zeroDirApp := (flags / 8) % 2 != 0;
   let entryRaw := if apparent then byteGet64(bulk, off + 40) else byteGet64(bulk, off + 48);
   if kind != 4 then
     let nlink := byteGet64(bulk, off + 16);
-    if nlink <= 1 && flags < 2 then
+    let needDedup := nlink > 1 || dedupAll;
+    if !needDedup && !emitAll then
       scanBulkBatch(ctx, bulk, nextOff, rem - 1, dispPrefix, depth, safeAdd(nonDirSum, entryRaw), flags)
     else
-      let c1 := if nlink > 1 then seenCheckInsert(ctx, byteGet64(bulk, off + 24), byteGet64(bulk, off + 32)) else ctx;
-      let isNew := if nlink > 1 then (byteBufLen(c1) >= ctxSeenBase() && byteBufGet64(c1, 5) != 0) else true;
+      let c1 := if needDedup then seenCheckInsert(ctx, byteGet64(bulk, off + 24), byteGet64(bulk, off + 32)) else ctx;
+      let isNew := if needDedup then (byteBufLen(c1) >= ctxSeenBase() && byteBufGet64(c1, 5) != 0) else true;
       if !isNew then
         scanBulkBatch(c1, bulk, nextOff, rem - 1, dispPrefix, depth, nonDirSum, flags)
       else
-        let c2 := if flags >= 2 && depth < 1000000000 && byteBufLen(c1) >= ctxSeenBase() then (
+        let c2 := if emitAll && depth < 1000000000 && byteBufLen(c1) >= ctxSeenBase() then (
           let hasMax := byteBufGet64(c1, 11) != 0;
           let maxD := byteBufGet64(c1, 12);
           if !hasMax || depth + 1 <= maxD then
@@ -423,7 +446,8 @@ partial def scanBulkBatch(
     if isDotOrDotDotAt(bulk, nameOff, nameLen) || depth >= 1000000000 then
       scanBulkBatch(ctx, bulk, nextOff, rem - 1, dispPrefix, depth, nonDirSum, flags)
     else
-      let c1 := stackPushChildAt(ctx, dispPrefix, bulk, nameOff, nameLen, depth + 1, entryRaw);
+      let dirOwn := if apparent && zeroDirApp then 0 else entryRaw;
+      let c1 := stackPushChildAt(ctx, dispPrefix, bulk, nameOff, nameLen, depth + 1, dirOwn);
       scanBulkBatch(c1, bulk, nextOff, rem - 1, dispPrefix, depth, nonDirSum, flags)
 
 partial def copyBytesInto(dst: ByteBuf, src: Bytes) : ByteBuf :=
@@ -545,10 +569,13 @@ partial def processRoot(ctx: ByteBuf, path: Bytes) : ByteBuf uses [Io, Dir] :=
   let kind := statKind(st);
   let apparent := if byteBufGet64(ctx, 10) != 0 then 1 else 0;
   let emitAll := if byteBufGet64(ctx, 8) != 0 then 2 else 0;
-  let flags := apparent + emitAll;
+  let dedupAll := if byteBufGet64(ctx, 14) != 0 then 4 else 0;
+  let zeroDirApp := if byteBufGet64(ctx, 15) != 0 then 8 else 0;
+  let flags := apparent + emitAll + dedupAll + zeroDirApp;
   let ownSize := if apparent != 0 then statSize(st) else statBlocks(st);
   if kind != 4 then
-    let c1 := if statNlink(st) > 1 then seenCheckInsert(ctx, statDev(st), statIno(st)) else (
+    let needDedup := statNlink(st) > 1 || dedupAll != 0;
+    let c1 := if needDedup then seenCheckInsert(ctx, statDev(st), statIno(st)) else (
       byteBufSet64(ctx, 5, 1)
     );
     if byteBufLen(c1) < ctxSeenBase() then c1 else
@@ -559,7 +586,8 @@ partial def processRoot(ctx: ByteBuf, path: Bytes) : ByteBuf uses [Io, Dir] :=
     let gt := byteBufGet64(c2, 2);
     byteBufSet64(c2, 2, safeAdd(gt, ownSize))
   else
-    let c1 := stackPushRoot(ctx, path, ownSize);
+    let rootOwn := if apparent != 0 && zeroDirApp != 0 then 0 else ownSize;
+    let c1 := stackPushRoot(ctx, path, rootOwn);
     let c2 := walkLoop(c1, byteBuf(256), byteBuf(8192), 0, 0, 0, flags);
     if byteBufLen(c2) < ctxSeenBase() then c2 else
     let rootSub := byteBufGet64(c2, 5);
@@ -733,6 +761,54 @@ partial def runPathsLoop(ctx: ByteBuf, paths: ByteBuf, off: u64) : ByteBuf uses 
   else ctx;
   runPathsLoop(c1, paths, off + 8)
 
+partial def scanEnvChunk(buf: Bytes, off: u64, lim: u64, key: Bytes, st: u64) : u64
+  requires lim <= byteLen(buf)
+  requires byteLen(key) = 16
+:=
+  if st = 16 || off >= lim then st else
+  let c := byteGet(buf, off);
+  if c = 0 then scanEnvChunk(buf, off + 1, lim, key, 0)
+  else if st >= 17 || st >= byteLen(key) then scanEnvChunk(buf, off + 1, lim, key, 17)
+  else if c = byteGet(key, st) then scanEnvChunk(buf, off + 1, lim, key, st + 1)
+  else scanEnvChunk(buf, off + 1, lim, key, 17)
+
+partial def readEnvLoop(fd: u64, buf: ByteBuf, key: Bytes, st: u64, iters: u64) : u64 uses [Io]
+  requires byteLen(key) = 16
+:=
+  if st = 16 || iters >= 1024 || byteBufLen(buf) < 4096 then
+    let dr := byteBufDrop(buf);
+    st
+  else
+  let n := readSafe(fd, byteBufMut(buf, 0, 4096));
+  if n = 0 || n > 4096 then
+    let dr := byteBufDrop(buf);
+    st
+  else
+  let ns := scanEnvChunk(byteBufBytes(buf), 0, n, key, st);
+  if ns = 16 then
+    let dr := byteBufDrop(buf);
+    16
+  else readEnvLoop(fd, buf, key, ns, iters + 1)
+
+partial def isLinuxKernel() : bool uses [Io] :=
+  let fd := openRoSafe(lit("/proc/sys/kernel/ostype"));
+  if fd >= 18446744073709551610 then false else
+  let buf := byteBuf(16);
+  let n := readSafe(fd, byteBufMut(buf, 0, 16));
+  let cl := closeSafe(fd);
+  let ok := n >= 5 && n <= 16 && byteBufLen(buf) >= 6 &&
+            bytesEqAt(byteBufBytes(buf), lit("Linux"), 0, 5) &&
+            (n = 5 || byteBufGet(buf, 5) = 10);
+  let dr := byteBufDrop(buf);
+  ok
+
+partial def envHasPosixlyCorrect() : bool uses [Io] :=
+  let fd := openRoSafe(lit("/proc/self/environ"));
+  if fd >= 18446744073709551610 then false else
+  let st := readEnvLoop(fd, byteBuf(4096), lit("POSIXLY_CORRECT="), 0, 0);
+  let cl := closeSafe(fd);
+  st = 16
+
 partial def main() : u64 uses [Cli, Io, Dir] :=
   let ctx0 := ctxNew();
   let pathBase := byteBufLen(ctx0);
@@ -752,10 +828,23 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
     let tmp2 := byteBufSet64(tmp, 11, 1);
     byteBufSet64(tmp2, 12, 0)
   ) else ctx1;
-  let c3 := if pathEnd <= pathBase then processRoot(c2, lit(".")) else (
+  let needApparent := byteBufLen(c2) >= ctxSeenBase() && byteBufGet64(c2, 10) != 0;
+  let needDefault1K := byteBufLen(c2) >= ctxSeenBase() && byteBufGet64(c2, 7) = 0 && byteBufGet64(c2, 10) = 0;
+  let multiPath := pathEnd > pathBase && pathEnd - pathBase > 8;
+  let isLinux := if needDefault1K || multiPath || needApparent then isLinuxKernel() else false;
+  let c2a := if isLinux && needDefault1K && !envHasPosixlyCorrect() && byteBufLen(c2) >= ctxSeenBase() then
+    byteBufSet64(c2, 7, 1)
+  else c2;
+  let c2b := if isLinux && multiPath && byteBufLen(c2a) >= ctxSeenBase() then
+    byteBufSet64(c2a, 14, 1)
+  else c2a;
+  let c2c := if isLinux && needApparent && byteBufLen(c2b) >= ctxSeenBase() then
+    byteBufSet64(c2b, 15, 1)
+  else c2b;
+  let c3 := if pathEnd <= pathBase then processRoot(c2c, lit(".")) else (
     let pCountBytes := pathEnd - pathBase;
-    let pBuf := copyBytesInto(byteBuf(pCountBytes), byteBufSlice(c2, pathBase, pathEnd));
-    let cTrunc := byteBufTrunc(c2, pathBase);
+    let pBuf := copyBytesInto(byteBuf(pCountBytes), byteBufSlice(c2c, pathBase, pathEnd));
+    let cTrunc := byteBufTrunc(c2c, pathBase);
     runPathsLoop(cTrunc, pBuf, 0)
   );
   if byteBufLen(c3) < ctxSeenBase() then

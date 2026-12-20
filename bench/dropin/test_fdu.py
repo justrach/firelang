@@ -254,6 +254,22 @@ def run_suite(candidate):
             compare_outputs(cand.stdout, ref.stdout, sort_mode, label)
             passed += 1
 
+        posix_env_cases = [
+            ('POSIXLY_CORRECT=1 tree', ['tree'], work, 'sorted', {'POSIXLY_CORRECT': '1'}),
+            ('POSIXLY_CORRECT=empty tree', ['tree'], work, 'sorted', {'POSIXLY_CORRECT': ''}),
+            ('POSIXLY_CORRECT=1 -k tree', ['-k', 'tree'], work, 'sorted', {'POSIXLY_CORRECT': '1'}),
+        ]
+        for label, args, cwd, sort_mode, extra_env in posix_env_cases:
+            case_env = {**env, **extra_env}
+            ref = run_tool(ref_du, args, cwd, case_env)
+            if ref.returncode != 0 or ref.stderr:
+                raise RuntimeError(f'reference du failed on {label}: rc={ref.returncode} err={ref.stderr!r}')
+            cand = run_tool(candidate, args, cwd, case_env)
+            if cand.returncode != 0 or cand.stderr:
+                raise AssertionError(f'{label}: expected rc=0, empty stderr; got rc={cand.returncode}, err={cand.stderr!r}')
+            compare_outputs(cand.stdout, ref.stdout, sort_mode, label)
+            passed += 1
+
         error_cases = [
             ('missing path', ['does_not_exist'], work, False),
             ('partial missing path', ['-s', 'tree', 'does_not_exist', 'empty_dir'], work, True),
