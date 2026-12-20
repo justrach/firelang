@@ -5,7 +5,7 @@ description: Write, check, and build Fire language functions. Use for .fire file
 
 # Fire for coding agents
 
-Use an installed Fire 0.0.3.11 toolchain or a trusted checkout. The website playground runs precompiled examples, not a compiler.
+Use an installed Fire 0.0.3.12 toolchain or a trusted checkout. The website playground runs precompiled examples, not a compiler.
 
 ## Start a project
 

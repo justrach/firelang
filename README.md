@@ -95,7 +95,7 @@ These historical medians use predictable integer inputs (time per call) and one 
 
 [Release assets](https://github.com/justrach/firelang/releases) · [Build downloads](https://github.com/justrach/firelang/actions/workflows/downloads.yml)
 
-For the **`fire` CLI**, download `fire-0.0.3.11-<os>-<arch>` for macOS, Linux or Windows on x64 or ARM64. Verify `SHA256SUMS`, extract the archive including `.fire-build`, then add its directory to `PATH` or use the [offline installer](docs/language.md#install-a-local-native-kit). The compiler and Z3 are included. Building and running programs needs a system linker (Zig on Windows). Linting, rule lookup and [Zig/Rust transpilation](docs/tools.md#port-rust-and-zig-functions-to-checked-fire) use Python 3.9+.
+For the **`fire` CLI**, download `fire-0.0.3.12-<os>-<arch>` for macOS, Linux or Windows on x64 or ARM64. Verify `SHA256SUMS`, extract the archive including `.fire-build`, then add its directory to `PATH` or use the [offline installer](docs/language.md#install-a-local-native-kit). The compiler and Z3 are included. Building and running programs needs a system linker (Zig on Windows). Linting, rule lookup and [Zig/Rust transpilation](docs/tools.md#port-rust-and-zig-functions-to-checked-fire) use Python 3.9+.
 
 ```sh
 fire --help

@@ -195,9 +195,12 @@ jobs:
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
             fi
             gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Fire $version" --notes-file - <<'NOTES'
-          Fire 0.0.3.11 ships native `fgrep`, `ffd`, `fdu`, `fjq` and `fawk` for Linux, Windows and macOS on x64 and ARM64 (#109).
+          Fire 0.0.3.12 ships a Turing-complete pure-Fire Code Mode scripting VM in `firecode` (~422 KB native binary) along with chained edits, 64 KiB workspace text reads, checked directory `fgrep`, and token-efficient text projections.
 
-          All six `fire-tools` kits now compile the same checked Fire sources. They replace the separate Go implementations previously used outside Apple Silicon. If you used those versions, check the [utility flags and examples](https://github.com/justrach/firelang/blob/v0.0.3.11/examples/tools/README.md) before updating scripts. The Windows file and directory shim is native runtime code outside the Fire proofs.
+          - **Turing-complete pure-Fire Code Mode VM (`harness/coderegex.fire`, `harness/codeparse.fire`, `harness/codeeval.fire`):** Replaces the flat mini-DSL with a fuel/depth/memory-bounded JS-familiar + Fire-compatible scripting engine featuring a linear-time ReDoS-proof Thompson NFA / PikeVM regex engine (`/pat/gims`), lexical closures, recursion, `while` / `for(;;)` / `for-of` / `for-in`, array destructuring, pure-Fire JSON parsing/serialization, dot methods, numeric string coercion (`Number`/`String`/`Boolean`), inline silent `peek(path, 0)`, and regex `grep`/`grepn`.
+          - **Code Mode ergonomics & workspace upgrades:** Chained `write_file -> edit_file -> edit_file` without intermediate `read_file` (keeping atomic disk-change guards), raised workspace text file cap (`16 KiB -> 64 KiB`), checked directory `fgrep`, `outline`/`grepn`/`around`/`tail`/`kv` projections, and 8-arg terminal `answer(...)`.
+
+          All six `fire-tools` kits continue compiling the same checked Fire sources introduced in v0.0.3.11 (#109). Check the [utility flags and examples](https://github.com/justrach/firelang/blob/v0.0.3.12/examples/tools/README.md) before updating scripts. The Windows file and directory shim is native runtime code outside the Fire proofs.
 
           For standalone utilities, download `fire-tools-VERSION-OS-ARCH`, verify the archive against `SHA256SUMS`, and extract it. No compiler installation is required.
 

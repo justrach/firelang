@@ -29,11 +29,32 @@ const RELEASES_BASE = 'https://github.com/justrach/firelang/releases/tag/';
 
 export const changelog: ReleaseEntry[] = [
   {
+    version: '0.0.3.12',
+    tag: 'v0.0.3.12',
+    date: '21 December 2026',
+    isoDate: '2026-12-21',
+    latest: true,
+    title: 'Turing-complete pure-Fire Code Mode VM & PikeVM regex engine',
+    summary: 'Upgrades Fire Code with a pure-Fire, fuel-bounded Turing-complete scripting VM, linear-time ReDoS-proof PikeVM regex engine, chained edits, 64 KiB workspace text reads, checked directory fgrep, and token-efficient text projections.',
+    highlights: [
+      {
+        category: 'Fire Code VM',
+        title: 'Turing-complete pure-Fire scripting & PikeVM regex',
+        detail: 'Replaces the flat Code Mode mini-DSL with a bounded JS-familiar + Fire-compatible VM (~422 KB native binary) with ReDoS-proof /pat/gims regex, loops, closures, recursion, array destructuring, pure-Fire JSON, dot methods, Number/String/Boolean coercion, inline silent peek(path, 0), and regex grep/grepn.',
+      },
+      {
+        category: 'Code Mode Harness',
+        title: 'Chained edits, 64 KiB text cap & token-efficient projections',
+        detail: 'Allows write_file -> edit_file -> edit_file without intermediate read_file while keeping atomic disk guards, raises workspace text cap from 16 KiB to 64 KiB, and adds checked directory fgrep, outline/grepn/around/tail/kv, and 8-arg terminal answer(...).',
+      },
+    ],
+    releaseUrl: RELEASES_BASE + 'v0.0.3.12',
+  },
+  {
     version: '0.0.3.11',
     tag: 'v0.0.3.11',
     date: '20 December 2026',
     isoDate: '2026-12-20',
-    latest: true,
     title: 'Native Fire tools for macOS, Linux and Windows',
     summary: 'The x64 and ARM64 kits now build fgrep, ffd, fdu, fjq and fawk from the same checked Fire sources. The utilities run without a Fire installation.',
     highlights: [

@@ -39,7 +39,7 @@ cp "$(command -v z3)" "$work/lib/z3"
 cp fire syntax.py check.py proof.py verify.py lint.py backend.py native.py leaf.py arm64.py macho.py darwin.py \
    zig_port.py zig_bindings.py wasm.py wasm_bindings.py "$work/"
 cp harness/launch.sh "$work/harness/"
-for name in agent answer anthropic base codegraff codemode codetext context demo events execution files http interactions local main models preview process provider routes stream swarm swarmpatch swarmplan swarmtool swarmview terminal tool toolbox websocket wire workspace wsadvisers; do
+for name in agent answer anthropic base codeeval codegraff codemode codeparse coderegex codetext context demo events execution files http interactions local main models preview process provider routes stream swarm swarmpatch swarmplan swarmtool swarmview terminal tool toolbox websocket wire workspace wsadvisers; do
     cp "harness/$name.fire" "$work/harness/"
 done
 for name in archive.py fixtures.py lab.py policy.py worker.js worker.sb; do cp "harness/lab/$name" "$work/harness/lab/"; done
