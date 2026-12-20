@@ -81,7 +81,10 @@ def receive(fd, server):
         if server in ready:
             server.handle_request()
         if fd in ready:
-            buf.extend(os.read(fd, 8192))
+            part = os.read(fd, 8192)
+            if not part:
+                raise AssertionError(f'Child closed stdout before prompt: {buf[-400:]!r}')
+            buf.extend(part)
     return bytes(buf)
 
 
@@ -181,8 +184,171 @@ class CodeMode(unittest.TestCase):
             result = run('let a := peek("wide.txt"); print(len(a))')
             self.assertEqual(result.stdout, 'a: ' + 'a' * 767 + '[... more]\n1769\n')
             for invalid in ('peek("wide.txt")', 'print(peek("wide.txt"))', 'let a := peek("../wide.txt")',
+                            'let a := peek("wide.txt", "bad")',
                             ';'.join(['let a := peek("wide.txt")'] * 9)):
                 self.assertNotEqual(run(invalid).returncode, 0)
+
+    def test_text_projections_and_budgets(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            src = (
+                '# header\n'
+                'x = 1\n'
+                'y = 2\n'
+                'def alpha():\n'
+                '    return "one"\n'
+                'class Beta:\n'
+                '    pass\n'
+                'z = 3\n'
+                'def gamma():\n'
+                '    hit = 42\n'
+                '    return hit\n'
+                'end_line\n'
+            )
+            (root / 'mod.py').write_text(src)
+            (root / 'a.env').write_text('K1="aa11"\n')
+            (root / 'b.env').write_text("K2='bb22'\n")
+            (root / 'c.env').write_text('K3=cc33\n')
+            (root / 'd.env').write_text('K4=dd44\n')
+
+            def run(code, eval_mode=False, stdin_text=None):
+                env = {'HOME': work, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin'}
+                if eval_mode:
+                    cmd = [FIREC, 'code', '--eval', code] + (['--stdin'] if stdin_text is not None else [])
+                else:
+                    cmd = [FIREC, 'code', '--local', code]
+                return subprocess.run(cmd, cwd=work, env=env, input=stdin_text, text=True,
+                                      capture_output=True, timeout=15)
+
+            # outline: 0-based line numbers for structural declarations/headings
+            r = run('print(outline(input))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '0:# header\n3:def alpha():\n5:class Beta:\n8:def gamma():\n\n')
+
+            # grepn: 0-based line numbers for literal matches
+            r = run('print(grepn(input, "def "))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '3:def alpha():\n8:def gamma():\n\n')
+
+            # around: merged overlapping hunks & -- separator for disjoint hunks
+            r = run('print(around(input, "def ", 1))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout,
+                '2:y = 2\n3:def alpha():\n4:    return "one"\n--\n7:z = 3\n8:def gamma():\n9:    hit = 42\n\n',
+            )
+            r = run('print(around(input, "alpha", 3))', eval_mode=True, stdin_text=src)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn('--', r.stdout)
+
+            # tail: normal, > line_count, 0, no trailing LF
+            r = run('print(tail(input, 2))', eval_mode=True, stdin_text='l0\nl1\nl2\n')
+            self.assertEqual(r.stdout, 'l1\nl2\n\n')
+            r = run('emit(tail(input, 99))', eval_mode=True, stdin_text='a\nb')
+            self.assertEqual(r.stdout, 'a\nb')
+            r = run('emit(tail(input, 0))', eval_mode=True, stdin_text='a\nb\n')
+            self.assertEqual(r.stdout, '')
+
+            # peek(path, n): explicit line limit overrides default 8; 0 saves silently
+            r = run('let p := peek("mod.py", 2); print(line_count(p))')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, 'p: # header\nx = 1\n[... more]\n12\n')
+            r = run('let p := peek("mod.py", 0); print(line_count(p))')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '12\n')
+            # Newline-separated statements work without trailing semicolons; same-line without ; still rejected
+            r = run('print("one")\nprint("two")', eval_mode=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, 'one\ntwo\n')
+            r = run('print("one") print("two")', eval_mode=True)
+            self.assertNotEqual(r.returncode, 0)
+
+            # Separated IO (<=8) vs pure call budget (<=32 total): 4 reads + 10 pure helpers PASS
+            code_many_pure = (
+                'let a := read_file("a.env"); let b := read_file("b.env"); '
+                'let c := read_file("c.env"); let d := read_file("d.env"); '
+                'let v1 := trim(lookup(a,"K1")); let v2 := trim(lookup(b,"K2")); '
+                'let v3 := trim(lookup(c,"K3")); let v4 := trim(lookup(d,"K4")); '
+                'print(cat(cat(v1,v2),cat(v3,v4)))'
+            )
+            r = run(code_many_pure)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, '"aa11"\'bb22\'cc33dd44\n')
+
+            # Truncation caps on outline/grepn
+            many_defs = ''.join(f'def f{i}(): pass\n' for i in range(80))
+            r = run('print(outline(input))', eval_mode=True, stdin_text=many_defs)
+            self.assertIn('[... more]\n', r.stdout)
+            self.assertEqual(r.stdout.splitlines()[0], '0:def f0(): pass')
+            r = run('print(grepn(input, "def "))', eval_mode=True, stdin_text=many_defs)
+            self.assertIn('[... more]\n', r.stdout)
+
+    def test_answer_8_quoted_direct(self):
+        # 4 quoted/unquoted IDs via answer() return directly with zero follow-up model call.
+        class AnswerEndpoint(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.server.requests.append(body)
+                if len(self.server.requests) > 1:
+                    self.send_error(400, 'unexpected follow-up request')
+                    return
+                code = (
+                    'let a := peek("a.env", 0); let b := read_file("b.env"); '
+                    'let c := read_file("c.env"); let d := read_file("d.env"); '
+                    'answer(lookup(a,"K1"), lookup(b,"K2"), lookup(c,"K3"), lookup(d,"K4"))'
+                )
+                resp = {'status': 'completed', 'output': [{
+                    'type': 'function_call', 'call_id': 'c_ans', 'name': 'codemode',
+                    'arguments': json.dumps({'code': code}),
+                }]}
+                data = json.dumps(resp).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        with tempfile.TemporaryDirectory() as work, HTTPServer(('127.0.0.1', 0), AnswerEndpoint) as server:
+            root = Path(work)
+            (root / 'a.env').write_text('K1="aa11"\n')
+            (root / 'b.env').write_text("K2='bb22'\n")
+            (root / 'c.env').write_text('K3=cc33\n')
+            (root / 'd.env').write_text('K4=dd44\n')
+            server.requests = []
+            url = f'http://127.0.0.1:{server.server_port}/v1/responses'
+            env = {'HOME': work, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
+                   'FIRE_API_KEY': 'loopback-only', 'FIRE_API_URL': url, 'TERM': 'dumb', 'NO_COLOR': '1'}
+            cmd = [FIREC, 'code', 'normal', '--provider', 'openai', '--model', 'gpt-6.3-astra',
+                   '--max-model-calls', '3', '--max-run-tool-calls', '4']
+            master, slave = pty.openpty()
+            try:
+                tty.setraw(slave)
+                with subprocess.Popen(cmd, cwd=root, env=env, stdin=slave, stderr=slave,
+                                      stdout=subprocess.PIPE, start_new_session=True) as proc:
+                    try:
+                        self.assertTrue(receive(master, server).endswith(b'fire> '))
+                        os.write(master, b'Get K1..K4\n')
+                        for _ in range(4):
+                            b = receive(master, server)
+                            self.assertTrue(b.endswith(b'[y/N] '), b)
+                            os.write(master, b'y\n')
+                        log = receive(master, server)
+                        self.assertTrue(log.endswith(b'fire> '), log)
+                        os.write(master, b'/quit\n')
+                        out, _ = proc.communicate(timeout=10)
+                        self.assertEqual(proc.returncode, 0, log)
+                        self.assertEqual(out.strip(), b'aa11 bb22 cc33 dd44', log)
+                    finally:
+                        if proc.poll() is None:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            tty.tcflush(slave, tty.TCIOFLUSH)
+            finally:
+                os.close(slave)
+                os.close(master)
+            self.assertEqual(len(server.requests), 1)
 
     def test_astra_responses(self):
         self.check_route('openai', 'gpt-6.3-astra', '/v1/responses')
