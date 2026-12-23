@@ -25,6 +25,12 @@ def find_ref_awk():
     raise SystemExit('reference awk binary not found')
 
 
+def is_mawk(awk, cwd, env):
+    """Ask the program itself: `awk` is usually a chain of symlinks on Debian."""
+    probe = run_tool(awk, ['-W', 'version'], cwd, env)
+    return probe.returncode == 0 and probe.stdout.startswith(b'mawk ')
+
+
 def make_env(empty_home):
     return {
         'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
@@ -184,10 +190,14 @@ def run_suite(candidate):
             ('invalid -v assignment', ['-v', 'bad_no_equals', '{print}'], b'x\n'),
             ('missing program', ['-F', ','], None),
         ]
+        # mawk exits 0 when options are given but no program. Every other awk, and
+        # fawk always, must fail. mawk still has to fail in the remaining cases.
+        ref_may_exit_0 = {'missing program'} if is_mawk(ref_awk, work, env) else set()
         for label, args, stdin_data in error_cases:
             ref = run_tool(ref_awk, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
-            if ref.returncode <= 0 or cand.returncode <= 0:
+            ref_failed = ref.returncode > 0 or (ref.returncode == 0 and label in ref_may_exit_0)
+            if not ref_failed or cand.returncode <= 0:
                 raise AssertionError(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
             if not cand.stderr:
                 raise AssertionError(f'{label}: expected non-empty stderr on error')

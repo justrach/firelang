@@ -96,7 +96,7 @@ Both `examples/tools/build.sh` and `examples/tools/build_linux.sh` invoke `./fir
 
 - `fgrep` (`examples/tools/pure/fgrep.fire`, 170,567 bytes): ERE regular expressions (`-E`/default) and `-F` fixed-string matching, `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m`, `-A`/`-B`/`-C`, `-r`, `-e`, `--`, stdin `-`, and exit codes `0` (match), `1` (no match), `2` (error).
 - `ffd` (`examples/tools/pure/ffd.fire`, 160,286 bytes): regex search (plus `-F`/`-g`), `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f|d|l`, `-e`, `-i`/`-s`/smart-case, `-d N`, `-p`, and `.gitignore` filtering with negation.
-- `fdu` (`examples/tools/pure/fdu.fire`, 32,415 bytes): tab-separated `<size>\t<path>\n` output, directory totals, cross-directory hardlink inode deduplication, `-s`, `-k`, `-a`, `-c`, `-d N`, and GNU-compatible `-b` apparent bytes.
+- `fdu` (`examples/tools/pure/fdu.fire`, 42,493 bytes): tab-separated `<size>\t<path>\n` output, directory totals, cross-directory hardlink inode deduplication, `-s`, `-k`, `-a`, `-c`, `-d N`, and GNU-compatible `-b` apparent bytes. Sizes use the block size of the host's own `du`. On macOS that is 512 bytes, or `BLOCKSIZE`. On Linux it is 1024 bytes, or 512 when `POSIXLY_CORRECT` is set, and `DU_BLOCK_SIZE`, `BLOCK_SIZE` or `BLOCKSIZE` override both; the values `human-readable` and `si` are rejected with an error. `-k` and `-b` win over the environment.
 - `fjq` (`examples/tools/pure/fjq.fire`, 257,613 bytes): returns `null` on missing keys or out-of-range array indices (not exit 2), handles documents > 1 MiB, streams NDJSON, and supports `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, and `{}`/`[]` constructors.
 - `fawk` (`examples/tools/pure/fawk.fire`, 261,372 bytes): POSIX awk syntax with float, negative-number, and non-numeric string-to-0 coercion semantics, `-F`, `-v`, `-f`, `BEGIN`/`END`, pattern-action rules, associative arrays, `if`/`else`/`while`/`for`, `print`/`printf`, and string built-ins (`length`, `substr`, `split`, `sub`, `gsub`).
 - `fnav ACTION DIR QUERY` (native `build.sh` only, `--system`) builds a fresh in-memory index of `.fire` declarations and same-line calls, ignoring strings and `--` comments. `around` shows matching declarations and callers, one location per caller (32 results). `callpath` finds a shortest path between unambiguous names. `context` ranks up to eight matching declarations and their callers by identifier fragment. `status` accepts an empty query. This is lexical navigation, not type resolution. Duplicate names are left out of the graph, so choose a narrower directory when needed.
@@ -168,7 +168,7 @@ Keep the four tool implementations and their trust boundaries distinct:
 
    | CLI | Source bytes | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
    |---|---:|---|---|---|---:|
-   | `fdu` | 32,415 | `checked` / `verified` | `Io, Dir, Cli` | 14 (13 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
+   | `fdu` | 42,493 | `checked` / `verified` | `Io, Dir, Cli` | 19 (18 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
    | `ffd` | 160,286 | `checked` / `verified` | `Io, Dir, Cli` | 24 (23 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
    | `fgrep` | 170,567 | `checked` / `verified` | `Io, Dir, Cli` | 22 (21 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
    | `fjq` | 257,613 | `checked` / `verified` | `Io, Cli` | 18 (15 `runtime/os.c`, 2 `runtime/float.c`, 1 `runtime/heap.c`) | `none` |

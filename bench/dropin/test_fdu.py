@@ -11,6 +11,36 @@ import tempfile
 
 
 LINE_RE = re.compile(rb'^\d+\t.+\n$')
+# GNU du prints the unit after each size when the block size is a bare suffix.
+UNIT_LINE_RE = re.compile(rb'^\d+(?:k|[KMGTPE](?:i?B)?|kB)\t.+\n$')
+
+# Block-size environments. GNU and BSD du disagree on almost all of them, so each
+# is compared with the reference on this host. BSD du warns about values that it
+# rejects, so only values that both accept are run against it.
+SIZE_ENVS = [
+    {'POSIXLY_CORRECT': '1'},
+    {'POSIXLY_CORRECT': ''},
+    {'BLOCKSIZE': '512'},
+    {'BLOCKSIZE': '1024'},
+    {'BLOCKSIZE': '4096'},
+    {'BLOCKSIZE': '1000'},
+    {'BLOCKSIZE': '1K'},
+    {'BLOCKSIZE': '3k'},
+    {'BLOCKSIZE': '1M'},
+    {'BLOCKSIZE': '1G'},
+    {'BLOCKSIZE': '2048', 'POSIXLY_CORRECT': '1'},
+    {'BLOCKSIZE': '4096', 'BLOCK_SIZE': '512'},
+    {'BLOCKSIZE': '4096', 'BLOCK_SIZE': '2048', 'DU_BLOCK_SIZE': '8192'},
+]
+GNU_SIZE_ENVS = [
+    {'BLOCKSIZE': value} for value in (
+        '', '0', '1', '3', '-5', '+7', ' 9', '010', '0x10', '1KB', '1KiB', '2MiB', '5kx',
+        'K', 'KB', 'KiB', 'k', 'M', 'mB', 'G', 'junk', 'e', '7Q0', '18446744073709551615', '99999999999999999999', '1Z', "'1024",
+    )
+] + [
+    {'DU_BLOCK_SIZE': 'junk', 'BLOCK_SIZE': '512'},
+    {'DU_BLOCK_SIZE': '', 'BLOCKSIZE': '4096', 'POSIXLY_CORRECT': '1'},
+]
 
 
 def resolve_bin(arg):
@@ -58,6 +88,14 @@ def make_env(empty_home):
     }
 
 
+def dir_apparent_bytes(st):
+    """GNU du counts no apparent bytes for a directory itself since coreutils 9.2.
+
+    fdu follows that on Linux; elsewhere it keeps adding the directory's st_size.
+    """
+    return 0 if sys.platform.startswith('linux') else st.st_size
+
+
 def run_tool(binary, args, cwd, env):
     return subprocess.run(
         [str(binary), *args],
@@ -70,7 +108,7 @@ def run_tool(binary, args, cwd, env):
 
 
 def apparent_du_oracle(cwd, args):
-    """Exact GNU `du -b` oracle: st_size for files, symlinks, and dirs + hardlink dedup."""
+    """`du -b` oracle: st_size for files and symlinks, dir_apparent_bytes, hardlink dedup."""
     summarize = False
     emit_all = False
     total = False
@@ -108,7 +146,7 @@ def apparent_du_oracle(cwd, args):
     def walk(fs_path, disp_path, depth):
         st = os.lstat(fs_path)
         if stat.S_ISDIR(st.st_mode):
-            subtotal = st.st_size
+            subtotal = dir_apparent_bytes(st)
             with os.scandir(fs_path) as it:
                 entries = sorted(it, key=lambda e: e.name)
             for entry in entries:
@@ -173,16 +211,17 @@ def build_fixtures(root):
     os.link(hl_same / 'one.bin', hl_same / 'two.bin')
 
 
-def verify_tab_lines(data, label):
+def verify_tab_lines(data, label, unit_suffix=False):
     if not data:
         return
     for line in data.splitlines(keepends=True):
-        if not LINE_RE.match(line):
+        if not LINE_RE.match(line) and not (unit_suffix and UNIT_LINE_RE.match(line)):
             raise AssertionError(f'{label}: expected <size>\\t<path>\\n, got line {line!r}')
 
 
 def compare_outputs(cand_out, ref_out, sort_mode, label):
-    verify_tab_lines(cand_out, label)
+    # Accept a unit suffix only where the reference prints one.
+    verify_tab_lines(cand_out, label, any(UNIT_LINE_RE.match(line) for line in ref_out.splitlines(keepends=True)))
     if sort_mode == 'exact':
         if cand_out != ref_out:
             raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
@@ -244,15 +283,41 @@ def run_suite(candidate):
         ]
 
         passed = 0
-        for label, args, cwd, sort_mode in posix_cases:
-            ref = run_tool(ref_du, args, cwd, env)
+
+        def check_case(ref_bin, label, args, cwd, sort_mode, extra=None):
+            case_env = {**env, **(extra or {})}
+            ref = run_tool(ref_bin, args, cwd, case_env)
             if ref.returncode != 0 or ref.stderr:
                 raise RuntimeError(f'reference du failed on {label}: rc={ref.returncode} err={ref.stderr!r}')
-            cand = run_tool(candidate, args, cwd, env)
+            cand = run_tool(candidate, args, cwd, case_env)
             if cand.returncode != 0 or cand.stderr:
                 raise AssertionError(f'{label}: expected rc=0, empty stderr; got rc={cand.returncode}, err={cand.stderr!r}')
             compare_outputs(cand.stdout, ref.stdout, sort_mode, label)
+
+        for label, args, cwd, sort_mode in posix_cases:
+            check_case(ref_du, label, args, cwd, sort_mode)
             passed += 1
+
+        # The environment changes the unit of a plain run, never that of -k.
+        gnu_ref = gnu_du is not None and ref_du == gnu_du
+        for extra in SIZE_ENVS + (GNU_SIZE_ENVS if gnu_ref else []):
+            for args, sort_mode in ((['tree'], 'sorted'), (['-s', '-c', 'tree', 'hl_a'], 'exact'), (['-k', 'tree'], 'sorted')):
+                check_case(ref_du, f'env {extra} {args}', args, work, sort_mode, extra)
+                passed += 1
+        if gnu_ref:
+            gnu_cases = [
+                ('--apparent-size -a tree', ['--apparent-size', '-a', 'tree'], 'sorted'),
+                ('--apparent-size -k tree', ['--apparent-size', '-k', 'tree'], 'sorted'),
+                ('-b -k tree', ['-b', '-k', 'tree'], 'sorted'),
+                ('-k -b tree', ['-k', '-b', 'tree'], 'sorted'),
+                ('subtree after tree', ['tree', 'tree/sub1'], 'sorted'),
+                ('subtree before tree', ['tree/sub1', 'tree'], 'sorted'),
+                ('same file twice', ['-c', 'tree/small.txt', 'tree/small.txt'], 'exact'),
+            ]
+            for label, args, sort_mode in gnu_cases:
+                for extra in ({}, {'BLOCKSIZE': '1000'}, {'BLOCK_SIZE': 'KiB'}):
+                    check_case(ref_du, f'{label} {extra}', args, work, sort_mode, extra)
+                    passed += 1
 
         error_cases = [
             ('missing path', ['does_not_exist'], work, False),
@@ -289,12 +354,13 @@ def run_suite(candidate):
         oracle_ba = apparent_du_oracle(work, ['-b', '-s', 'hl_b', 'hl_a'])
         ab_map = {p: int(sz) for sz, p in (ln.split('\t') for ln in oracle_ab.decode().splitlines())}
         ba_map = {p: int(sz) for sz, p in (ln.split('\t') for ln in oracle_ba.decode().splitlines())}
-        assert ab_map['hl_a'] == os.lstat(work / 'hl_a').st_size + 6000
-        assert ab_map['hl_b'] == os.lstat(work / 'hl_b').st_size + 300
-        assert ba_map['hl_b'] == os.lstat(work / 'hl_b').st_size + 6000 + 300
-        assert ba_map['hl_a'] == os.lstat(work / 'hl_a').st_size
+        own = {d: dir_apparent_bytes(os.lstat(work / d)) for d in ('hl_a', 'hl_b', 'hl_same')}
+        assert ab_map['hl_a'] == own['hl_a'] + 6000
+        assert ab_map['hl_b'] == own['hl_b'] + 300
+        assert ba_map['hl_b'] == own['hl_b'] + 6000 + 300
+        assert ba_map['hl_a'] == own['hl_a']
         oracle_same = apparent_du_oracle(work, ['-b', '-s', 'hl_same'])
-        assert oracle_same == f"{os.lstat(work / 'hl_same').st_size + 7000}\thl_same\n".encode()
+        assert oracle_same == f"{own['hl_same'] + 7000}\thl_same\n".encode()
         oracle_sym = apparent_du_oracle(work, ['-b', '-s', 'tree/sym_dir'])
         assert oracle_sym == f"{os.lstat(work / 'tree/sym_dir').st_size}\ttree/sym_dir\n".encode()
 

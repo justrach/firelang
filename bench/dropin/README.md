@@ -8,7 +8,7 @@ Each script takes a candidate binary path (or command name on `PATH`) on `argv[1
 
 | Script | Reference Tool | Key Covered Semantics |
 |---|---|---|
-| `test_fdu.py` | `/usr/bin/du` (and `gdu` or Python GNU `-b` oracle) | `-s`, `-k`, `-a`, `-c`, `-d N`, `-b` apparent bytes (with dir `st_size`), multi-path args, `<size>\t<path>\n`, hardlink inode dedup, symlinks not followed, missing path exit `> 0` |
+| `test_fdu.py` | `/usr/bin/du` (and `gdu` or Python GNU `-b` oracle) | `-s`, `-k`, `-a`, `-c`, `-d N`, `-b` apparent bytes (with dir `st_size`), multi-path args, `<size>\t<path>\n`, hardlink inode dedup, symlinks not followed, missing path exit `> 0`; default block size and the block-size environment variables of the host's `du` |
 | `test_ffd.py` | `fd` | `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f\|d\|l`, `-e ext` (excluding `foo.jpg.bak`), `-F`, `-g`, `-i`/`-s`/smart-case, `-d N`, `-p`, `.gitignore` + negation, regex, exit codes |
 | `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
 | `test_fjq.py` | `/usr/bin/jq` | `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `null` on missing keys / out-of-range array indices (not exit 2), >2.5 MiB pretty mixed-key JSON, NDJSON streams, `\|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, `{}`/`[]`, escapes & Unicode surrogates |
@@ -26,6 +26,9 @@ python3 -B bench/dropin/test_fawk.py /usr/bin/awk
 
 Notes:
 - **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file/symlink/directory `st_size` + `(st_dev, st_ino)` hardlink dedup) for `fdu` and all other candidates.
+- **`du` block size**: `fdu` follows the host's `du`: 512-byte blocks on macOS, 1024 on Linux. `test_fdu.py` reruns the default, `-s -c` and `-k` cases under `BLOCKSIZE` and, against GNU `du`, `POSIXLY_CORRECT`, `DU_BLOCK_SIZE` and `BLOCK_SIZE`, and compares the bytes as printed.
+- **GNU `du` 9.2 or newer**: Since coreutils 9.2, `du -b` counts zero bytes for a directory itself. `fdu` does the same on Linux, so the `-b` cases fail against an older GNU `du`.
+- **`mawk`**: Run with options but no program, `mawk` 1.3.4 exits `0`; other awks exit non-zero. `test_fawk.py` accepts exit `0` from the reference only for `missing program` and only when it identifies itself as `mawk`. `fawk` must still fail there.
 - **`fgrep` vs `rg`**: `fgrep` targets POSIX/GNU `grep` semantics (`/usr/bin/grep`). If `/opt/homebrew/bin/rg` is passed to `test_fgrep.py`, grep-only colliding flags (`-E` encoding vs ERE, `-r` replace vs recursive, zero-count `-c`, multi-file `<stdin>` prefix) are explicitly skipped and logged; `fdu`/`fgrep` candidates run 100% of cases with zero skips.
 
 ### Real-World & Differential Fuzz Suite (`test_realworld_fuzz.py`)
