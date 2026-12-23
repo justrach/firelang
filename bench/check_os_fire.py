@@ -91,6 +91,53 @@ EVAL_CLI_PROGRAM = r'''def countArgs() : u64 uses [Cli] := Cli.argc()
 '''
 
 
+# Exit status is Cli.host(). For every argument: "=VALUE", "missing" or "invalid".
+ENV_PROGRAM = r'''def writeOut(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+def lookup(name: Bytes, dst: MutByteBuf) : u64 uses [Cli] :=
+  try Cli.env(name, dst) catch Io.Missing then 1 catch Io.Invalid then 2
+
+partial def show(i: u64, v: ByteBuf) : u64 uses [Cli, Io] :=
+  if i >= Cli.argc() || i >= 99 then (let d := byteBufDrop(v); 0) else
+  let name := Cli.arg(i);
+  let r := lookup(byteBufBytes(name), mutBuf(v));
+  let w0 := if r = 0 then writeOut(lit("=")) else if r = 1 then writeOut(lit("missing")) else writeOut(lit("invalid"));
+  let w1 := if r = 0 then writeOut(byteBufBytes(v)) else 0;
+  let w2 := writeOut(lit("\n"));
+  let d := byteBufDrop(name);
+  show(i + 1, v)
+
+partial def main() : u64 uses [Cli, Io] :=
+  let s := show(1, byteBuf(3));
+  let h := Cli.host();
+  if h = Cli.LINUX then 1 else if h = Cli.DARWIN then 2 else if h = Cli.WINDOWS then 3 else 4
+'''
+
+
+def test_cli_env_host(work):
+    host = {'Linux': 1, 'Darwin': 2, 'Windows': 3}.get(platform.system(), 4)
+    long_name, long_value = 'N' * 255, 'v' * 5000
+    env = {**os.environ, 'FIRE_T_SET': 'some value', 'FIRE_T_EMPTY': '', long_name: long_value}
+    env.pop('FIRE_T_UNSET', None)
+    # A long value before short and missing ones: nothing of it may survive in the buffer.
+    queries = [
+        (long_name, '=' + long_value), ('FIRE_T_SET', '=some value'), ('FIRE_T_EMPTY', '='),
+        ('FIRE_T_UNSET', 'missing'), ('FIRE_T_SE', 'missing'), ('FIRE_T_SETX', 'missing'),
+        ('', 'invalid'), ('FIRE_T_SET=', 'invalid'), ('=', 'invalid'), ('N' * 256, 'invalid'),
+    ]
+
+    def check_env(exe, prefix):
+        r = subprocess.run([*prefix, str(exe), *(q for q, _ in queries)], env=env, capture_output=True, text=True)
+        assert r.returncode == host, (r.returncode, r.stderr)
+        assert r.stdout.splitlines() == [want for _, want in queries], r.stdout
+
+    run_target_variants(work, 'cli_env', ENV_PROGRAM, check_env)
+
+
 def test_cli_entrypoints(work):
     def check_cli(exe, prefix):
         r0 = subprocess.run([*prefix, str(exe)], capture_output=True, text=True)
@@ -530,6 +577,16 @@ NEGATIVE_CASES = [
     ('Cli without cap',
      'def main() : u64 := Cli.argc()',
      'requires uses [Cli]'),
+    ('Cli.host without cap',
+     'def main() : u64 := Cli.host()',
+     'requires uses [Cli]'),
+    ('Cli.env unhandled missing variable',
+     'def main() : u64 uses [Cli] := let b := byteBuf(0); let r := Cli.env(lit("X"), mutBuf(b)); let d := byteBufDrop(b); r',
+     'unhandled error Io.Missing'),
+    ('Cli.host is not known to the prover',
+     'def h() : u64 uses [Cli] ensures result = Cli.LINUX := Cli.host()\n'
+     'def main() : u64 uses [Cli] := h()',
+     'cannot prove postcondition'),
     ('Io without cap',
      'def main() : u64 := Io.isatty(0)',
      'requires uses [Io]'),
@@ -672,6 +729,14 @@ def test_axioms(work):
     assert 'fire_f64_to_i64' not in r_os.stdout
     assert 'non_standard_symbols: none\n' in r_os.stdout
 
+    env_f = work / 'os_env.fire'
+    env_f.write_text(ENV_PROGRAM)
+    r_env = run_firec(['axioms', str(env_f)])
+    assert r_env.returncode == 0, r_env.stderr
+    assert 'fire_os_env [standard: runtime/os.c]' in r_env.stdout
+    assert 'fire_os_host [standard: runtime/os.c]' in r_env.stdout
+    assert 'non_standard_symbols: none\n' in r_env.stdout
+
     lib_f = work / 'lib_add.fire'
     lib_f.write_text('def main(x: u64) : u64 requires x < 100 := x + 1\n')
     r_lib = run_firec(['--axioms', '--lib', 'my_add', str(lib_f)])
@@ -709,6 +774,7 @@ def test_linux_cross_builds(work):
     if not shutil.which('zig'):
         return False
     for tgt in ('linux-x64', 'linux-arm64'):
+        build_exe(work, f'cross_env_{tgt}', ENV_PROGRAM, target=tgt)
         build_exe(work, f'cross_io_{tgt}', IO_DIR_PROGRAM, target=tgt)
         build_exe(work, f'cross_bf_{tgt}', BYTEBUF_FLOAT_PROGRAM, target=tgt)
         build_exe(work, f'cross_w3a_{tgt}', WAVE3A_PROGRAM, target=tgt)
@@ -2283,6 +2349,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-os-test-') as td:
         work = Path(td)
         test_cli_entrypoints(work)
+        test_cli_env_host(work)
         test_io_dir_stat(work)
         test_bytebuf_lit_float(work)
         test_bytebuf_pool(work, require_r5=args.require_r5, require_r7=args.require_r7)

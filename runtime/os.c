@@ -70,18 +70,36 @@ static void buf_ensure_cap(FireByteBuf *b, uint64_t need) {
     b->data = p; b->cap = cap;
 }
 
+static FireByteBuf *buf_assign(FireByteBuf *b, const char *s) {
+    uint64_t n = (uint64_t)strlen(s); b->len = 0; buf_ensure_cap(b, n);
+    if (n > 0) memcpy(b->data, s, (size_t)n);
+    b->len = n; return b;
+}
+
 /* Cli */
 void fire_os_init_args(int argc, char **argv) { g_argc = (argc > 0 && argv) ? (uint64_t)argc : 0; g_argv = (argc > 0 && argv) ? (const char *const *)argv : NULL; }
 uint64_t fire_os_argc(void) { return g_argc; }
 const char *fire_os_argv_raw(uint64_t i) { return (i < g_argc && g_argv) ? g_argv[i] : NULL; }
 FireByteBuf *fire_os_arg_copy(uint64_t i, FireByteBuf *dst) {
     if (i >= g_argc || !g_argv) os_fatal("argv index out of bounds");
-    const char *s = g_argv[i] ? g_argv[i] : ""; uint64_t n = (uint64_t)strlen(s);
-    if (n > FIRE_OS_MAX_BYTES) os_fatal("argv string too long");
-    FireByteBuf *out = dst ? dst : fire_os_buf_alloc(n);
-    if (dst) { out->len = 0; buf_ensure_cap(out, n); }
-    if (n > 0) memcpy(out->data, s, (size_t)n);
-    out->len = n; out->error = 0; return out;
+    return buf_assign(dst ? dst : fire_os_buf_alloc(0), g_argv[i] ? g_argv[i] : "");
+}
+uint64_t fire_os_env(const FireBytes *name, FireByteBuf *dst) {
+    char key[256];
+    if (!dst || !name || !name->ptr || !name->len || name->len >= sizeof(key) ||
+        memchr(name->ptr, '\0', (size_t)name->len) || memchr(name->ptr, '=', (size_t)name->len)) return FIRE_OS_ERR_INVALID;
+    memcpy(key, name->ptr, (size_t)name->len); key[name->len] = '\0';
+    const char *v = getenv(key); buf_assign(dst, v ? v : "");
+    return v ? 0 : FIRE_OS_ERR_MISSING;
+}
+uint64_t fire_os_host(void) {
+#if defined(__linux__)
+    return FIRE_HOST_LINUX;
+#elif defined(__APPLE__)
+    return FIRE_HOST_DARWIN;
+#else
+    return FIRE_HOST_OTHER;
+#endif
 }
 _Noreturn void fire_os_exit(uint64_t code) { fflush(NULL); exit((int)(code & 0xffU)); }
 
@@ -232,9 +250,8 @@ uint64_t fire_os_getcwd(FireByteBuf *dst) {
         if (!np) { if (p != stack) free(p); return FIRE_OS_ERR_FAILURE; }
         p = np;
     }
-    uint64_t n = (uint64_t)strlen(p); dst->len = 0; buf_ensure_cap(dst, n);
-    if (n > 0) memcpy(dst->data, p, (size_t)n);
-    dst->len = n; if (p != stack) free(p); return 0;
+    buf_assign(dst, p); if (p != stack) free(p);
+    return 0;
 }
 
 static uint64_t mode_to_kind(mode_t m) {

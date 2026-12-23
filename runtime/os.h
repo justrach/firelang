@@ -69,6 +69,14 @@ typedef struct FireMutBytes {
 } FireMutBytes;
 #endif
 
+/* Host families reported by fire_os_host (Cli.LINUX, Cli.DARWIN, Cli.WINDOWS). */
+enum {
+    FIRE_HOST_OTHER   = 0,
+    FIRE_HOST_LINUX   = 1,
+    FIRE_HOST_DARWIN  = 2,
+    FIRE_HOST_WINDOWS = 3
+};
+
 /* Owned growable byte buffer. Leading (data, len) layout matches FireBytes/FireMutBytes. */
 typedef struct FireByteBuf {
     uint8_t *data;
@@ -95,6 +103,8 @@ uint64_t fire_os_argc(void);
 const char *fire_os_argv_raw(uint64_t index);
 FireByteBuf *fire_os_arg_copy(uint64_t index, FireByteBuf *dst);
 _Noreturn void fire_os_exit(uint64_t code);
+uint64_t fire_os_env(const FireBytes *name, FireByteBuf *dst);
+uint64_t fire_os_host(void);
 
 /* ByteBuf */
 FireByteBuf *fire_os_buf_alloc(uint64_t len);

@@ -333,6 +333,17 @@ uint64_t fire_os_isatty(uint64_t fd) {
     if (h == INVALID_HANDLE_VALUE) return 0;
     BOOL ok = GetConsoleMode(h, &mode); CloseHandle(h); return !!ok;
 }
+uint64_t fire_os_env(const FireBytes *name, FireByteBuf *dst) {
+    char key[256]; wchar_t wkey[256];
+    if (!dst || !name || !name->ptr || !name->len || name->len >= sizeof(key) ||
+        memchr(name->ptr, '\0', name->len) || memchr(name->ptr, '=', name->len)) return FIRE_OS_ERR_INVALID;
+    memcpy(key, name->ptr, name->len); key[name->len] = '\0';
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key, -1, wkey, 256)) return FIRE_OS_ERR_INVALID;
+    const wchar_t *v = _wgetenv(wkey); dst->len = 0;
+    if (!v) return FIRE_OS_ERR_MISSING;
+    return !*v || utf8(dst, v, (int)wcslen(v)) ? 0 : FIRE_OS_ERR_INVALID;
+}
+uint64_t fire_os_host(void) { return FIRE_HOST_WINDOWS; }
 FireBuffer *fire_os_fdopendir(uint64_t fd) {
     BY_HANDLE_FILE_INFORMATION info;
     AcquireSRWLockExclusive(&lock);

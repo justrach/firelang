@@ -114,6 +114,33 @@ static void test_cli(void) {
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 42);
 }
 
+static uint64_t env_of(const char *name, uint64_t len, FireByteBuf *dst) {
+    FireBytes n = {(uint8_t *)name, len};
+    return fire_os_env(&n, dst);
+}
+
+static void test_env_and_host(void) {
+    char big[300];
+    memset(big, 'B', sizeof(big) - 1); big[sizeof(big) - 1] = '\0';
+    CHECK(setenv("FIRE_T_SET", "value", 1) == 0 && setenv("FIRE_T_EMPTY", "", 1) == 0 && setenv("FIRE_T_BIG", big, 1) == 0);
+    CHECK(unsetenv("FIRE_T_UNSET") == 0);
+    FireByteBuf *b = fire_os_buf_alloc(2);
+    CHECK(env_of("FIRE_T_BIG", 10, b) == 0 && b->len == 299 && memcmp(b->data, big, 299) == 0);
+    CHECK(env_of("FIRE_T_SETtrailing", 10, b) == 0 && b->len == 5 && memcmp(b->data, "value", 5) == 0);
+    CHECK(env_of("FIRE_T_EMPTY", 12, b) == 0 && b->len == 0);
+    CHECK(env_of("FIRE_T_SET", 10, b) == 0 && env_of("FIRE_T_UNSET", 12, b) == FIRE_OS_ERR_MISSING && b->len == 0);
+    CHECK(env_of("", 0, b) == FIRE_OS_ERR_INVALID && env_of("FIRE_T_SET=", 11, b) == FIRE_OS_ERR_INVALID);
+    CHECK(env_of("FIRE\0T", 6, b) == FIRE_OS_ERR_INVALID && env_of(big, 255, b) == FIRE_OS_ERR_MISSING);
+    CHECK(env_of(big, 256, b) == FIRE_OS_ERR_INVALID && env_of(NULL, 4, b) == FIRE_OS_ERR_INVALID);
+    CHECK(fire_os_env(NULL, b) == FIRE_OS_ERR_INVALID && env_of("FIRE_T_SET", 10, NULL) == FIRE_OS_ERR_INVALID);
+    CHECK(fire_os_buf_free(b) == 0);
+#if defined(__linux__)
+    CHECK(fire_os_host() == FIRE_HOST_LINUX);
+#elif defined(__APPLE__)
+    CHECK(fire_os_host() == FIRE_HOST_DARWIN);
+#endif
+}
+
 static void test_bytebuf(void) {
     CHECK(fire_os_buf_free(NULL) == 0);
     FireByteBuf *b = fire_os_buf_alloc(0);
@@ -707,6 +734,7 @@ int main(void) {
     CHECK(root != NULL);
 
     test_cli();
+    test_env_and_host();
     test_bytebuf();
     test_float();
     test_float_parse_parity();

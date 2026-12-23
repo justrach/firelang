@@ -29,7 +29,7 @@ Capabilities in `D[15]` (`uses [...]`):
 | Bit | Capability | Scope |
 |---:|---|---|
 | `1`..`64` | `Console.Write`, `Disk.Read`, `Disk.Write`, `Disk.Test`, `Lock`, `Atomic`, `Files.Read` | Existing capabilities |
-| `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.exit` |
+| `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.env`, `Cli.host`, `Cli.exit` |
 | `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.isatty` |
 | `512` | `Dir` | `Dir.opendir`, `Dir.fdopendir`, `Dir.dirfd`, `Dir.readdir`, `Dir.readbulk`, `Dir.closedir` |
 
@@ -55,7 +55,7 @@ The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console
 
 ## 4. Exact Constants, Ops & Signatures
 
-### 4.1 Pure `Io.*` Constants
+### 4.1 Pure `Io.*` and `Cli.*` Constants
 
 Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure functions and contracts without `uses [Io]`):
 - `Io.cwd` = `18446744073709551615` (`FIRE_OS_AT_FDCWD`)
@@ -64,8 +64,9 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 - `Io.O_CREAT` = `4`, `Io.O_EXCL` = `8`, `Io.O_TRUNC` = `16`, `Io.O_APPEND` = `32`
 - `Io.O_DIRECTORY` = `64`, `Io.O_NOFOLLOW` = `128`, `Io.O_NONBLOCK` = `256`, `Io.O_CLOEXEC` = `512`
 - `Io.AT_SYMLINK_NOFOLLOW` = `1`
+- `Cli.LINUX` = `1`, `Cli.DARWIN` = `2`, `Cli.WINDOWS` = `3` (values of `Cli.host()`; `0` is any other host)
 
-### 4.2 `Cli`, `Io`, and `Dir` Service Ops (`100..119`, `128..129`)
+### 4.2 `Cli`, `Io`, and `Dir` Service Ops (`100..119`, `128..129`, `148..149`)
 
 | Op ID | Exact Fire Spelling & Signature | Cap | Throws (`try ... catch ...`) | `errPayload` | C Symbol (`runtime/os.h`) |
 |---:|---|---|---|---|---|
@@ -73,6 +74,8 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 | `101` | `Cli.arg(i: u64) : ByteBuf` (req `i < Cli.argc()`) | `Cli` | — | — | `fire_os_arg_copy(i, NULL)` |
 | `102` | `Cli.argCopy(i: u64, dst: ByteBuf) : ByteBuf` (req `i < Cli.argc()`) | `Cli` | — | — | `fire_os_arg_copy(i, dst)` |
 | `103` | `Cli.exit(code: u64) : u64` | `Cli` | — | — | `fire_os_exit` |
+| `148` | `Cli.env(name: Bytes, dst: MutByteBuf) : u64` (replaces `dst` with the value; an unset variable is `Io.Missing` and leaves `dst` empty, a set but empty one succeeds; a name that is empty, over 255 bytes, or holds `=` or NUL is `Io.Invalid`) | `Cli` | `Io.Missing, Io.Invalid` | `0` | `fire_os_env` |
+| `149` | `Cli.host() : u64` (which kind of system the program runs on; the prover assumes nothing about the result) | `Cli` | — | — | `fire_os_host` |
 | `104` | `Io.open(path: Bytes, flags: u64, mode: u64) : u64` | `Io` | `Io.Missing, Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_open` |
 | `105` | `Io.openat(dirfd: u64, path: Bytes, flags: u64, mode: u64) : u64` | `Io` | `Io.Missing, Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_openat` |
 | `106` | `Io.close(fd: u64) : u64` | `Io` | `Io.Invalid, Io.Failure` | `0` | `fire_os_close` |
