@@ -3677,6 +3677,9 @@ partial def nameFrom(s: Bytes, i: u64, end: u64) : u64 :=
   if i >= end then end
   else if byteAt(s, i) = 47 || (byteAt(s, i) = 46 && (i + 1 >= end || byteAt(s, i + 1) = 47)) then nameFrom(s, i + 1, end) else i
 
+-- Where the path s[p..end) of a result ends for a command: directories have no slash there.
+def resultEnd(s: Bytes, p: u64, end: u64) : u64 := if end > Bit.add(p, 1) && byteAt(s, Bit.sub(end, 1)) = 47 then Bit.sub(end, 1) else end
+
 -- Append the names in s[i..end) with the text at cfg[sep] in between.
 partial def pushNames(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes, sep: u64) : ByteBuf :=
   if i >= end then to else
@@ -3831,7 +3834,7 @@ partial def takePath(c: Atomics) : ByteBuf uses [Atomic] requires len(c) >= 192 
   let words := pathWords(byteBuf(0), c, Bit.add(atomicLoad(c, xPaths()), from / 8), skip);
   let n := Bit.sub(nulFrom(byteBufBytes(words), skip), skip);
   if atomicCas(c, xNext(), from, Bit.add(from, Bit.add(n, 1))) != from then takePath(c) else
-  appendRange(byteBuf(0), byteBufBytes(words), skip, n)
+  appendRange(byteBuf(0), byteBufBytes(words), skip, Bit.sub(resultEnd(byteBufBytes(words), skip, Bit.add(skip, n)), skip))
 
 -- Write the output of the commands for one result, and with `n` why the program `argv` was not started.
 partial def deliver(c: Atomics, cfg: Bytes, out: ByteBuf, err: ByteBuf, ends: ByteBuf, argv: Bytes, n: u64) : u64 uses [Atomic, Io] requires len(c) >= 192 :=
@@ -3986,14 +3989,14 @@ partial def eachBuilder(st: ByteBuf, cfg: Bytes, i: u64, all: u64, longest: u64)
     put(st, uFailed(), 2)
   else
   let s1 := pushWord(pushWord(pushWord(pushWord(st, i), arg), after), stop);
-  let s2 := pushWord(pushWord(pushWord(pushWord(pushWord(s1, behind), most - before), most - before), 0), 0);
+  let s2 := pushWord(pushWord(pushWord(pushWord(pushWord(s1, behind), most - before), most - before), oLines()), 0);
   eachBuilder(s2, cfg, Bit.add(stop, 1), all, longest)
 
 -- Append the argument of the command at cfg[arg..after) for each path in s[i..stop).
 partial def expandPaths(argv: ByteBuf, cfg: Bytes, arg: u64, after: u64, s: Bytes, i: u64, stop: u64) : ByteBuf :=
   if i >= stop then argv else
   let end := nulFrom(s, i);
-  expandPaths(expandArgs(argv, cfg, arg, after, s, i, end), cfg, arg, after, s, Bit.add(end, 1), stop)
+  expandPaths(expandArgs(argv, cfg, arg, after, s, i, resultEnd(s, i, end)), cfg, arg, after, s, Bit.add(end, 1), stop)
 
 -- Run the command that word `u` of `st` begins to describe with its paths up to s[..stop).
 partial def runBatch(st: ByteBuf, u: u64, cfg: Bytes, s: Bytes, stop: u64) : ByteBuf uses [Io, Proc] :=
@@ -4016,6 +4019,11 @@ partial def runBatch(st: ByteBuf, u: u64, cfg: Bytes, s: Bytes, stop: u64) : Byt
   let room := at(byteBufBytes(s1), Bit.add(u, uRoom()));
   put(put(put(s1, Bit.add(u, uLeft()), room), Bit.add(u, uFirst()), stop), Bit.add(u, uCount()), 0)
 
+-- The length of the argument at cfg[arg..after) for the path at s[i..].
+partial def argLength(cfg: Bytes, arg: u64, after: u64, s: Bytes, i: u64) : u64 :=
+  let text := expandArgs(byteBuf(0), cfg, arg, after, s, i, resultEnd(s, i, nulFrom(s, i)));
+  Bit.sub(byteBufLen(text), 1)
+
 -- Give the path at s[i..], or at the end what is left, to the command at word `u` and those after it.
 partial def runBatches(st: ByteBuf, u: u64, cfg: Bytes, s: Bytes, i: u64, end: u64, longest: u64) : u64 uses [Io, Proc] :=
   let over := at(byteBufBytes(st), uFailed()) = 2;
@@ -4029,8 +4037,7 @@ partial def runBatches(st: ByteBuf, u: u64, cfg: Bytes, s: Bytes, i: u64, end: u
   let most := at(cfg, cBatch());
   let s1 := if most != 0 && at(byteBufBytes(st), Bit.add(u, uCount())) >= most then runBatch(st, u, cfg, s, i) else st;
   let arg := at(byteBufBytes(s1), Bit.add(u, uArg()));
-  let text := expandArgs(byteBuf(0), cfg, arg, at(byteBufBytes(s1), Bit.add(u, uArgEnd())), s, i, nulFrom(s, i));
-  let n := Bit.sub(byteBufLen(text), 1);
+  let n := argLength(cfg, arg, at(byteBufBytes(s1), Bit.add(u, uArgEnd())), s, i);
   let after := at(byteBufBytes(s1), Bit.add(u, uAfter()));
   let need := Bit.add(stringSize(n), after);
   let fits := n <= longest && after != none() && need <= at(byteBufBytes(s1), Bit.add(u, uLeft()));
