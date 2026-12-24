@@ -3454,6 +3454,12 @@ partial def lineEdge(a: MutBytes, kind: u64) : u64
   let more := mk(a, T_LOOK(), mk(a, T_ASSERT(), A_END(), 0), NOT_AHEAD());
   pairOfNodes(a, T_ALT(), here, pairOfNodes(a, T_CAT(), mk(a, T_LOOK(), feed, BEHIND()), more))
 
+-- Does the brace at i begin an interval, like {2} or {2,} or {2,3}?
+partial def isInterval(p: Bytes, i: u64, stop: u64) : bool :=
+  let e1 := numEnd(p, Bit.add(i, 1), stop);
+  let e2 := if e1 < stop && at(p, e1) = 44 then numEnd(p, Bit.add(e1, 1), stop) else e1;
+  e1 != Bit.add(i, 1) && e2 < stop && at(p, e2) = 125
+
 -- The item that starts with the backslash at i.
 partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
   requires byteLen(a) >= AR()
@@ -3465,7 +3471,7 @@ partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u
   if d = 256 then perr(a, 101)
   else if d > 127 then perlAtom(a, f, perlChar(a, codeOf(a, p, Bit.add(i, 1), stop, false)))
   else if oneOf(lit("dDhHsSvVwW"), d) then perlAtom(a, f, typeNode(a, d))
-  else if d = 78 && at(p, Bit.add(i, 2)) != 123 then perlAtom(a, f, allBut(a, 10))
+  else if d = 78 && (at(p, Bit.add(i, 2)) != 123 || isInterval(p, Bit.add(i, 2), stop)) then perlAtom(a, f, allBut(a, 10))
   else if d = 78 && at(p, Bit.add(i, 3)) != 85 then perr(a, 137)
   else if d = 82 then perlAtom(a, f, lineBreak(a))
   else if d = 65 then perlPoint(a, f, mk(a, T_ASSERT(), if split then A_TOP() else A_BOL(), 0))
@@ -3694,7 +3700,7 @@ partial def perlOperator(a: MutBytes, p: Bytes, i: u64, stop: u64, f: u64) : u64
   let comma := e1 < stop && at(p, e1) = 44;
   let e2 := if comma then numEnd(p, Bit.add(e1, 1), stop) else e1;
   let brace := c = 123;
-  if brace && (e1 = Bit.add(i, 1) || e2 >= stop || at(p, e2) != 125) then (let u := advance(a, Bit.add(i, 1)); perlAtom(a, f, perlChar(a, 123))) else
+  if brace && !isInterval(p, i, stop) then (let u := advance(a, Bit.add(i, 1)); perlAtom(a, f, perlChar(a, 123))) else
   let lo := if brace then numVal(p, Bit.add(i, 1), e1, 0) else if c = 43 then 1 else 0;
   let hi := if !brace then (if c = 63 then 1 else 65535) else if !comma then lo else if e2 = Bit.add(e1, 1) then 65535 else numVal(p, Bit.add(e1, 1), e2, 0);
   if lo > 65535 || hi > 65535 then perr(a, 105) else
@@ -3853,6 +3859,7 @@ def SPLITS_LINES() : u64 := 4  -- the same for lines with bytes that belong to n
 def STEADY() : u64 := 8     -- the first match that Perl's order finds is always the longest one
 def TOP_END() : u64 := 16   -- \A, \Z or \z
 def EARLY() : u64 := 32     -- what selects the lines begins before the match
+def INNER() : u64 := 64     -- it has a \B or its like, which hold between the bytes of a character
 
 def noted(a: MutBytes, bit: u64) : bool
   requires byteLen(a) >= AR()
@@ -3887,7 +3894,7 @@ partial def forAutomata(a: MutBytes, n: u64, edge: u64, list: u64, head: u64, ta
     else if op = T_KEEP() then mk(a, T_EMPTY(), 0, 0)
     else if op = T_BREF() then (let u := note(a, LOOKS()); mk(a, op, if y = 0 then x else 0, 0))
     else if op = T_ASSERT() && (x = A_TOP() || x = A_END()) then (let u := note(a, TOP_END()); mk(a, op, if x = A_TOP() then A_BOL() else A_EOL(), 0))
-    else if op != T_LOOK() then mk(a, op, x, 0)
+    else if op != T_LOOK() then (let u := if op = T_ASSERT() && (x = A_INNER() || x = A_NWL() || x = A_NWR()) then note(a, INNER()) else 0; mk(a, op, x, 0))
     else if y = AHEAD() && Bit.and(mine, 2) != 0 then forAutomata(a, x, 2, 0, 0, 0)
     else if y = BEHIND() && Bit.and(mine, 1) != 0 then (let u := note(a, EARLY()); forAutomata(a, x, 1, 0, 0, 0))
     else (
@@ -11411,6 +11418,8 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let looks := noted(a, LOOKS());
   let p9 := if perl then byteSet64(a, G_PERL(), IS_PERL()) else 0;
   let lines := if perl then forAutomata(a, tree, if byteGet64(a, O_LINE()) != 0 then 0 else 3, 0, 0, 0) else head;
+  -- the automata may find a match of nothing between the bytes of a character
+  let o0 := if perl && utf8 && noted(a, INNER()) && mayEmpty(a, lines, 0) then note(a, LOOKS()) else 0;
   let odd := perl && utf8 && (noted(a, TOP_END()) || (mayEmpty(a, tree, 0) && (byteGet64(a, O_LINE()) != 0 || !isNullable(a, lines, 0))));
   let o1 := if odd then note(a, SPLITS_LINES()) else 0;
   let o2 := if perl then byteSet64(a, P_BREF(), if odd || noted(a, LOOKS()) then 1 else 0) else 0;
