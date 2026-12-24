@@ -14766,7 +14766,8 @@ partial def drive(m: ByteBuf) : ByteBuf uses [Io] :=
   if r = 2 then (let g := flush(m); drive(g)) else
   if r = 3 then (let g := growArena(m); drive(g)) else
   if r = 8 then
-    let a := setCell(byteBufMutBytes(m), 1320, Float.fromU64(Io.now()));
+    let t := Io.nowMicros();
+    let a := setCell(byteBufMutBytes(m), 1320, Float.add(Float.fromU64(t / 1000000), Float.div(Float.fromU64(t % 1000000), Float.fromU64(1000000))));
     drive(m)
   else
   if r = 9 then

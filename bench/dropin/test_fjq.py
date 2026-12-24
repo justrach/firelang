@@ -1798,6 +1798,23 @@ def check_cuts(ref_jq, candidate, work, env):
     return passed
 
 
+def check_clock(candidate, work, env):
+    """`now` has microseconds."""
+    passed = parts = 0
+    for _ in range(8):
+        before = time.time()
+        out = run_tool(candidate, ['-nc', '[now, ([range(1000) | now] | .[-1] - .[0]), (now | todate | length)]'], work, env, None)
+        after = time.time()
+        moment, last, size = json.loads(out.stdout)
+        if out.returncode or not before - 0.01 <= moment <= after + 0.01 or not -1 < last < 5 or size != 20:
+            differ(f'now: {out!r} between {before} and {after}')
+        parts += moment % 1 != 0
+        passed += 1
+    if parts < 6:
+        differ('now: only whole seconds')
+    return passed
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -2043,6 +2060,7 @@ def run_suite(candidate):
         passed += check_shapes(agree)
         passed += check_whole_numbers(agree)
         passed += check_special_functions(ref_jq, candidate, work, env)
+        passed += check_clock(candidate, work, env)
         passed += check_cuts(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
         passed += check_fields(agree)

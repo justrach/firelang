@@ -115,7 +115,6 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 
 ### Where `fjq` differs from jq 1.7.1
 
-- `now` is a whole number of seconds: the runtime has no finer clock.
 - The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
 - With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
 - `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
