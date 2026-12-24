@@ -84,7 +84,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_fgrep import dense_text, find_ref_grep, resolve_bin, run_found, write_found  # noqa: E402
+from test_fgrep import dense_text, find_ref_grep, is_gnu, resolve_bin, run_found, write_found  # noqa: E402
 
 BLOCK = 98304  # GNU grep looks for NUL bytes in blocks of this size
 PAGE = 4096
@@ -1088,6 +1088,23 @@ def entry(case):
             f"'threads': {case['threads']!r},\n     'files': {{{files}}}}},")
 
 
+def gnu_grep():
+    """The reference: grep, or what Homebrew calls ggrep where grep is another one."""
+    found = find_ref_grep()
+    other = shutil.which('ggrep')
+    return found if is_gnu(found) or not other else Path(other).resolve()
+
+
+def other_rules(grep):
+    """What this GNU grep judges by other tables than the ones that fgrep follows: {reason: [kind or locale]}."""
+    rules = {}
+    if sys.platform != 'linux':
+        rules['the C library here has its own tables of characters'] = ['characters', 'C.UTF-8']
+    if b'PCRE2 10.42' not in subprocess.run([str(grep), '-V'], capture_output=True).stdout:
+        rules['-P follows PCRE2 10.42'] = ['perl']
+    return rules
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('candidate', help='path or name of the fgrep binary')
@@ -1095,19 +1112,26 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--kind', choices=KINDS, help='only this kind')
     parser.add_argument('--only', type=int, metavar='NUMBER', help='only this case')
-    parser.add_argument('--ref-grep', type=Path, help='the reference (default: grep)')
+    parser.add_argument('--ref-grep', type=Path, help='the reference (default: grep, or ggrep if that is not GNU grep)')
     args = parser.parse_args()
-    tools = resolve_bin(args.candidate), args.ref_grep or find_ref_grep()
+    tools = resolve_bin(args.candidate), args.ref_grep or gnu_grep()
     version = subprocess.run([str(tools[1]), '--version'], capture_output=True).stdout.split(b'\n')[0].decode()
     if 'GNU grep' not in version:
         raise SystemExit(f'fuzz_fgrep: the reference has to be GNU grep, not {version or tools[1]}')
+    left_out = other_rules(tools[1])
+    for reason in left_out:
+        print(f'NOTE: left out {" and ".join(left_out[reason])}: {reason}')
+    left_out = {kind for kinds in left_out.values() for kind in kinds}
     env = {'PATH': os.environ.get('PATH', ''), 'LC_ALL': 'C'}
-    failed = slow = 0
+    failed = slow = skipped = 0
     numbers = [args.only] if args.only is not None else range(args.cases)
     with tempfile.TemporaryDirectory(prefix='fuzz-fgrep-') as root:
         work = Path(root).resolve() / 'work'
         for number in numbers:
             case = generate(args.seed, number, args.kind)
+            if case['kind'] in left_out or 'C.UTF-8' in left_out and case.get('locale') == 'C.UTF-8':
+                skipped += 1
+                continue
             try:
                 results = difference(case, tools, work, env)
             except Slow:
@@ -1129,7 +1153,8 @@ def main():
                           + (f' --kind {args.kind}' if args.kind else ''), flush=True)
                 difference.known = known
     print(f'fuzz_fgrep: {len(numbers)} cases of seed {args.seed} against {version}: {failed} differ, '
-          f'{difference.known} known differences, {slow} without an answer from the reference in time')
+          f'{difference.known} known differences, {slow} without an answer from the reference in time'
+          + (f', {skipped} left out' if skipped else ''))
     return 1 if failed else 0
 
 

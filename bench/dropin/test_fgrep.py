@@ -1376,7 +1376,9 @@ def build_tree(root):
     put('empty/a', b'')
     put('noeol/a', b'needle without an end')
     put('binary/early', b'\0\1\2 needle\nneedle\n')
-    put('binary/late', b'needle in text\n' * 9000 + b'\0\n' + b'needle in binary\n' * 10)
+    # Not in the tree: GNU grep keeps the larger buffer that a long line needed, and then finds the NUL byte with its first read
+    # of this file. Whether a long line comes before it in a directory depends on the file system. See check_threads.
+    put('../late/text', b'needle in text\n' * 9000 + b'\0\n' + b'needle in binary\n' * 10)
     put('binary/quiet', b'\0 nothing\n' * 100)
     # more output than a thread can hold back, a long file without a match, a long line
     put('big/all.txt', b''.join(b'%07d needle in a line of a long file, all lines are selected\n' % i for i in range(60000)))
@@ -2409,7 +2411,7 @@ def check_perl(candidate, ref_grep, root, env):
 def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
-    settle(root / 'tree')
+    settle(root)
     files = [f'tree/many/f{i}.txt' for i in range(300)]
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
@@ -2455,9 +2457,14 @@ def check_threads(candidate, ref_grep, root, env):
         ('--include with a class', ['-r', '--include=[[:lower:]][[:digit:]]*.[ch]', 'needle', 'tree']),
         ('-I and context', ['-r', '-I', '-A', '1', 'needle', 'tree']),
         ('-I -c', ['-r', '-I', '-c', 'needle', 'tree']),
-        ('context into binary input', ['-r', '-A', '9', 'needle', 'tree/binary', 'tree/many']),
+        ('context into binary input', ['-r', '-A', '9', 'needle', 'late', 'tree/binary', 'tree/many']),
         ('long pattern list', ['-r', '-c', '-F', '-f', 'many_patterns', 'tree']),
         ('long pattern list, words', ['-r', '-o', '-w', '-F', '-f', 'many_patterns', 'tree/many', 'tree/d1']),
+        # NUL bytes behind the first 96 KiB: the lines before them are printed, if the file comes before a long line
+        *((f'late NUL bytes {" ".join(flags)}', ['-r', *flags, 'needle', 'late', 'tree']) for flags in
+          ([], ['-c'], ['-l'], ['-n', '-b', '-H'], ['-h', '-o'], ['-c', '-v'], ['-m', '3', '-A', '1'], ['-A', '9'], ['-a'], ['-I'], ['-I', '-c'],
+           ['-z', '-c'], ['-i'], ['-w'], ['--color=always', '-n'], ['-q'])),
+        ('late NUL bytes among files', ['needle', *files[:90], 'late/text', *files[90:200], 'late/text', 'tree/binary/early']),
         ('-R --include', ['-R', '-D', 'skip', '--include=*.c', '-c', 'needle', 'tree']),
         ('-R', ['-R', '-D', 'skip', 'needle', 'tree']),
         ('-R -s', ['-R', '-D', 'skip', '-s', '-l', 'needle', 'tree']),
