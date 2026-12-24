@@ -96,7 +96,7 @@ partial def move(m: MutBytes, k: u64, x: u64) : u64 :=
 # The compiler without register loops: (file, text, text that never compiles one)
 NO_LOOPS = [
     ('loop.fire', '!(ce(e)!=7&&ce(e)!=8)&&e3(d)!=3&&e8(d)<=8&&', 'ce(e)>999&&e3(d)!=3&&e8(d)<=8&&'),
-    ('xloop.fire', 'ce(4)<=1&&ce(d)=2&&!(e3(d)!=1', 'ce(4)>99&&ce(d)=2&&!(e3(d)!=1'),
+    ('xloop.fire', 'ce(4)<=1&&ce(d)=2&&!(t!=1', 'ce(4)>99&&ce(d)=2&&!(t!=1'),
 ]
 
 PROOFS = 'let j:=if a4()then 0 else proveAll(a);', 'let j:=0;'  # a compiler without proofs, for programs that other checks prove
