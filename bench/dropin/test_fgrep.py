@@ -10,6 +10,8 @@ that these cases agree:
   where fgrep, as POSIX describes it, finds "abab". The same with a group that has to repeat, if its text can be
   empty: `grep -E '(a*){2}x\\1'` finds nothing in "x", but `(a*)(a*)x\\2` does. And with a group that has such a
   one in it: `((a*)+)x\\1` finds nothing in "x" either.
+- Two back-references to a group that may repeat: `printf 'b1b\\n' | grep -E '^(b*)*1\\1\\1$'` finds "b1b", though the line would
+  have to end with twice the text of the group. GNU grep takes b for one of them and nothing for the other.
 - In a UTF-8 locale: a range with an end that is not ASCII, like [а-я], goes by code point; GNU grep sorts by the
   locale or reports an invalid collation character. A UTF-8 locale that is not installed is UTF-8 all the same, not C.
   U+1C80 to U+1C88, old forms of Cyrillic letters, stand for themselves only, also with -i. GNU grep does not select
@@ -38,7 +40,8 @@ only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions d
   the conditions about them, (?(DEFINE)...) and (?(VERSION...)...), verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a
   back-reference inside its own group or in a group that looks behind, and the interval {65535}.
 - Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
-  fgrep has the answer.
+  fgrep has the answer. The same with patterns of some 10,000 characters for which GNU grep says "regular
+  expression is too large".
 - `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
   group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
 - `printf xxccb | grep -P '(?>.+b|)cc'` finds "cc", though the group has taken "ccb" and does not give it back. That is the

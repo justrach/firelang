@@ -752,7 +752,8 @@ def selected(binary, case, work, env, threads):
 
 
 def backref_missed(case, tools, work, env):
-    """Known difference 2: a line that does match, by a back-reference to a repeated group, is one GNU grep misses."""
+    """Known difference 2, back-references to a repeated group: GNU grep misses a line that matches, or selects one that no text
+    of the group fits. Python's `re` tries every way, and has to select the same lines as fgrep."""
     extended = case['options'][0] == '-E'
     if case['options'][0] == '-F' or not repeated(case['patterns'], extended) or list(case['files']) != ['f']:
         return False
@@ -778,7 +779,7 @@ def backref_missed(case, tools, work, env):
             hit = i in theirs
         if hit:
             right.add(i)
-    return ours == right and theirs < ours
+    return ours == right and theirs != ours
 
 
 def line_before(case, tools, work, env):
