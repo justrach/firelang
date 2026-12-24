@@ -101,32 +101,6 @@ NO_LOOPS = [
 
 PROOFS = 'let j:=if a4()then 0 else proveAll(a);', 'let j:=0;'  # a compiler without proofs, for programs that other checks prove
 
-# What the compiler clears before a function: (where, cells, program, program before it whose cells would change its code)
-CLEARED = {'lRe': ('loop.fire', 'linux-arm64'), 'xlZ': ('xloop.fire', 'linux-x64')}
-LEFT = [
-    ('lRe', (171,), 'random_states 9', 'calls_6_2'),
-    ('lRe', (172, 173, 174, 175, 176, 177, 178, 179), 'store_in_value', 'random_guards 15'),
-    ('lRe', (183, 218, 219), 'random_loop 2', 'random_buffers 12'),
-    ('lRe', (184,), 'random_loop 5', 'random_calls 8'),
-    ('lRe', (190,), 'random_loop 101', 'random_loop 128'),
-    ('lRe', (192,), 'saved_once', 'bool_calls'),
-    ('lRe', (195,), 'nested_sub', 'block_call'),
-    ('lRe', (197,), 'turned_60', 'random_inlined 12'),
-    ('lRe', (226,), 'moved_wrap', 'calls_6_2'),
-    ('lRe', (268,), 'random_loop 15', 'call_between'),
-    ('lRe', (279,), 'random_loop 9', 'random_states 5'),
-    ('lRe', (280,), 'random_calls 11', 'random_buffers 5'),
-    ('lRe', (281,), 'call_every_round', 'random_buffers 14'),
-    ('lRe', (285,), 'random_fields 124', 'random_loop 142'),
-    ('xlZ', (266,), 'random_states 115', 'random_fields 110'),
-    ('xlZ', (270,), 'random_loop 9', 'random_states 5'),
-    ('xlZ', (277,), 'compare_in_float_index', 'turned_81'),
-    ('xlZ', (283,), 'random_states 6', 'saved_once'),
-]
-AFTER = [('random_fields 115', 'random_loop 168'), ('random_fields 169', 'random_fields 135'), ('random_arms 105', 'random_loop 132')]
-# A fact without a key, left by the function before, must not count in a comparison of facts.
-VOID = 'loop.fire', 'bool:=cell(s)=0||lGe(s,c,n)', 'bool:=lSn(s,c,n)'
-
 # (what went wrong, target, with loops, file, text, text with the fault)
 FAULTS = [
     ('a ByteBuf store loses the handle', 'linux-x64', True, 'xloop.fire', 'let Q:=xlHold(o);let B', 'let Q:=ce(259);let B'),
@@ -1213,7 +1187,9 @@ def differences(cmd, want):
     return bad
 
 
-KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states
+KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states, random_fields, random_arms
+# Later programs that show a fault which the first ones do not: always run.
+SEEN = {random_loop: [207, 827, 1261], random_guards: [940, 1089], random_arms: [370, 397, 565, 880]}
 
 
 def main() -> int:
