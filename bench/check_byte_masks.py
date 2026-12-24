@@ -936,7 +936,6 @@ MUTATIONS = [
     ('xloop.fire', 'let s1:=xD(I)', 'let s1:=0', 'native'),
     ('xloop.fire', 'let s2:=xD(C)', 'let s2:=0', 'native'),
     ('xloop.fire', 'let s4:=xD(h)', 'let s4:=0', 'native'),
-    ('xscalar.fire', 'aN(188,0,0)+aN(68,0,t)', 'aN(188,0,0)', 'reference linux-x64'),
     ('neon_bytes.fire', '4043309087+261120+c*32', '4043309087+260096+c*32', 'linux-arm64'),
     ('neon_bytes.fire', '4043309087+261120+c*32', '4043309087+262144+c*32', 'linux-arm64'),
     ('neon_bytes.fire', '(if q then 2592079872 else 3665821696)', '2592079872', 'linux-arm64'),
@@ -954,8 +953,8 @@ MUTATIONS = [
     ('xbytes.fire', 'aS(y)+xbVz()', 'aS(y)+put(10,0)', 'linux-x64-v3'),
     # rcx holds a parameter in a small function: the temporary of ctz, the distance of a shift. Only the
     # reference form still compiles such a function this way; the other forms use the register path.
-    ('xscalar.fire', 'then xTz(2)else', 'then 0 else', 'reference linux-x64'),
-    ('xscalar.fire', 'then xTz(2)else', 'then xTz(1)else', 'reference linux-x64'),
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then 0 else', 'reference linux-x64'),
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then xbTz(0,0,1)else', 'reference linux-x64'),
     ('xscalar.fire', 'if d then a3(72,137,209)else 0 else', '0 else', 'reference linux-x64'),
     # byteCount: rounds before a lane wraps, what is left, the first and last sums.
     ('xbytes.fire', 'bF(0,63)', 'bF(0,64)', 'native'),

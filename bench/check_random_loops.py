@@ -103,7 +103,7 @@ partial def move(m: MutBytes, k: u64, x: u64) : u64 :=
 # The compiler without register loops: (file, text, text that never compiles one)
 NO_LOOPS = [
     ('loop.fire', 'e6(d);if(ce(e)!=7&&ce(e)!=8)||e3(d)=', 'e6(d);if ce(e)<999||e3(d)='),
-    ('xloop.fire', 'ce(4)<=1&&ce(d)=2&&!(t!=1', 'ce(4)>99&&ce(d)=2&&!(t!=1'),
+    ('xloop.fire', 'ce(4)<=1&&ce(d)<3&&!(t!=1', 'ce(4)>99&&ce(d)<3&&!(t!=1'),
 ]
 
 # Register loops of x64 that save every register: emitted once, and always twice

@@ -11,7 +11,7 @@ def y2(a):bool:=a=1||a=5||(a>=10&&a<=22)||(a>=136&&a<=144)
 def foldPure(e):bool:=e=0||(let o:=ce(e);y2(o)||o=43||o=81||o=84)&&e6(e)!=3&&foldPure(e2(e))&&foldPure(e3(e))&&foldPure(e5(e))
 def foSO(a):bool:=a=6||a>=34
 -- Simplify a new node with constant operands. Returns the node that replaces it.
-def foldPick(e):=let a:=ce(e);let x:=e2(e);let y:=e3(e);let p:=ce(x);if a=8&&p=2||a=21&&p=2||a=22&&p=3 then y else if a=8&&p=3 then e4(e)else if a=21&&(p=3||ce(y)=2)||a=22&&(p=2||ce(y)=3)then x else if a<10||a>20||p!=1||ce(y)!=1 then e else let v:=a5(x);let w:=a5(y);if a>14 then(let t:=if a=15 then v=w else if a=16 then v!=w else if a=17 then v<w else if a=18 then v<=w else if a=19 then v>w else v>=w;let b:=Cl(e+2)+Cl(e+3)+put(e,if t then 2 else 3);e)else if a>12&&w=0 then e else foldLiteral(e,foldWord(a,v,w))
+def foldPick(e):=let a:=ce(e);let x:=e2(e);let g:=a=142||a=143;let y:=if g then e5(x)else e3(e);let p:=ce(x);if a=8&&p=2||a=21&&p=2||a=22&&p=3 then y else if a=8&&p=3 then e4(e)else if a=21&&(p=3||ce(y)=2)||a=22&&(p=2||ce(y)=3)then x else if a<10||(a>20&&!g)||p!=1||ce(y)!=1 then e else let v:=a5(x);let w:=a5(y);if g then(if a=143&&v<w then e else foldLiteral(e,foldWord(a-132,v,w)))else if a>14 then(let t:=if a=15 then v=w else if a=16 then v!=w else if a=17 then v<w else if a=18 then v<=w else if a=19 then v>w else v>=w;let b:=Cl(e+2)+Cl(e+3)+put(e,if t then 2 else 3);e)else if a>12&&w=0 then e else foldLiteral(e,foldWord(a,v,w))
 def foldMove(e,a,i):=if i=9 then e else let b:=if i=5 then 0 else put(e+i,ce(a+i));foldMove(e,a,i+1)
 -- Substitute only refs to this helper's parameters. Outer-function refs
 -- keep their binders. Sibling links always come from the helper tree so
