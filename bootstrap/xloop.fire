@@ -40,6 +40,18 @@ partial def xlM(r:u64):bool:=r<16&&cell(259)/xlP2(r)%2=1
 partial def xlHold(r:u64):u64:=let s:=cell(259);let a:=if r<16&&s/xlP2(r)%2=0 then put(259,s+xlP2(r))else 0;s
 partial def xlH(a:u64,b:u64,e:u64,i:u64,f:u64):u64:=let s:=xlHold(a);let t:=xlHold(b);let v:=if f=2 then xlT(i)else if f=1 then xlAG(aT(e,i),i)else aT(e,i);let z:=put(259,s);v
 partial def xlCl(a:u64,b:u64,v:u64):u64:=if a>b then 0 else let x:=put(a,v);xlCl(a+1,b,v)
+-- Which clears matter. 248 (jumps to the exit) in xlJF and xlTryET: xlProbe pushes a jump and may give up; its code
+-- is written again, so whoever binds the list later would write into other instructions. 244 after the counting loop:
+-- the loop behind it would not test the length. Both give wrong results (count_* in check_loop_registers.py). The
+-- others:
+-- 149, 230, 241, 263, 264, 265, 270, 283 are sets of registers and lets in use: what is left keeps registers away,
+-- saves more of them or refuses the loop. The lets of the caller that are read later are in 259 too, so xlSpill1
+-- leaves them.
+-- 237, 276, 278 and 248 elsewhere: lists that are restored after use or not read again. A jump that is bound twice
+-- goes where the last one says, as xPatch writes the whole distance.
+-- 225, 233, 238, 244, 271..276 in xlInlineLoop hold expressions, parameters and pcs of the caller: none of the
+-- inlined loop is the same, and xlRsA restores them.
+-- 228, 235, 236, 249, 261, 272, 273, 282 are written before they are read in each xlEmit.
 partial def xlZ():u64:=let a:=xlCl(259,278,0);xlCl(264,265,32)+xlCl(272,273,32)+put(282,0)+put(283,0)+put(228,0)
 -- Taken for a reason other than a let: rsp, r15, pins, param homes, cell(259)
 -- in-flight mask, ScaleC, preheader pins. A let may share such a register.

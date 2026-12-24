@@ -1849,6 +1849,22 @@ partial def go(m: MutBytes, j: u64, n: u64, x: u64) : u64 :=
   u64 x = q;
   for (u64 j = 0; j < n && j * 8 + 24 <= m->n; j++) x = x * 31 + (load(m, j * 8) ^ load(m, j * 8 + 16));
   return x;'''),
+    # The loop keeps both constants in registers, the function behind it has to make its own.
+    'constant_of_loop_before': (f'''
+partial def go(b: Bytes, i: u64, x: u64, acc: u64) : u64 :=
+  if i >= byteLen(b) then Bit.xor(acc, x) else
+  let u := byteGet(b, i);
+  let v := Bit.xor(Bit.mul(Bit.xor(acc, u), 1099511628211), 81985529216486895);
+  if u < 77 then go(b, i + 1, Bit.add(x, 81985529216486895), v)
+  else go(b, i + 1, Bit.xor(x, v), Bit.add(Bit.mul(v, 1099511628211), 1))
+partial def leaf(x: u64, y: u64) : u64 := Bit.xor(Bit.mul(x, 1099511628211), Bit.xor(y, 81985529216486895))
+{MAIN}Bit.add(go(b, 0, p, q), leaf(p, q))''', '''
+  u64 x = p, acc = q;
+  for (u64 i = 0; i < b->n; i++) {
+    u64 u = b->p[i], v = (acc ^ u) * 1099511628211u ^ 81985529216486895u;
+    if (u < 77) { x += 81985529216486895u; acc = v; } else { x ^= v; acc = v * 1099511628211u + 1; }
+  }
+  return (acc ^ x) + (p * 1099511628211u ^ q ^ 81985529216486895u);'''),
     # A new Stat is 64 bytes of the frame that are cleared through a pointer, next to stored parameters.
     'buffer_stat': (f'''
 partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
@@ -2271,6 +2287,7 @@ MUTATIONS = [
     ('xloop.fire', 'let a:=cell(248);let b:=put(248,0);if!xlET(xl2(e),i)then', 'let a:=cell(248);let b:=0;if!xlET(xl2(e),i)then', 'native', 'count_given_up_exit'),
     ('xloop.fire', 'let p:=xlSv();let a:=put(248,0);if xlET(e,i)', 'let p:=xlSv();let a:=0;if xlET(e,i)', 'native', 'count_given_up_exit'),
     ('xloop.fire', 'let B:=put(244,0);if!xlRt(d,e,L)', 'let B:=0;if!xlRt(d,e,L)', 'native', 'count_then_test'),
+    ('loop.fire', 'let z:=put(286,0);if w||!o', 'let z:=0;if w||!o', 'linux-arm64', 'constant_of_loop_before'),
     ('bytebuf.fire', 'if b>3 then 0 else if e>=32 then b else if f>=32 then b-1 else b-2', '0', 'linux-arm64', 'multiply_sub'),
     ('bytebuf.fire', '||lFt(d))then 32', '||cell(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
     ('xloop.fire', 'if g>=16||xlFix(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)then 32', 'native', 'let_in_pinned_register'),
