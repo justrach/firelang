@@ -19,7 +19,7 @@ Case number i of a seed is always the same, whatever the other options are. Nine
               lines, some with bytes that are no characters
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Eight differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Nine differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -52,6 +52,9 @@ are known. They are not passed over because of how a case looks, each has to be 
 8. PCRE2 10.42 looks for the last byte that every match must have only behind the first one, also where a group that
    looks ahead has named that: `grep -P '(?=cb)x?c'` does not find "cb". `start_missed` accepts a difference only if GNU
    grep gives fgrep's result for the pattern with (*NO_START_OPT) before it, which turns that off.
+9. The machine code that PCRE2 10.42 makes finds "cc" with `grep -P '(?>.+b|)cc'` in "xxccb", though the group has taken
+   "ccb" for good. Its interpreter does not. `machine_code_wrong` accepts a difference only for a pattern with such a
+   group, and if GNU grep gives fgrep's result with (*NO_JIT) before the pattern, which has the interpreter do the work.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -275,12 +278,15 @@ def character_text(rng, letters):
     return data + b'\n' if rng.random() < .85 else data
 
 
+PROPERTIES = ['\\p{L}', '\\pL', '\\P{L}', '\\p{Lu}', '\\p{^Ll}', '\\p{Xwd}', '\\p{Latin}', '\\p{Cyrillic}', '\\pN', '\\P{Xan}', '\\p{L&}', '\\p{sc:Greek}', '\\p{Any}']
+
+
 def perl_bracket(rng, letters):
     text = '[' + rng.choice(['', '', '^'])
     for _ in range(rng.randint(1, 3)):
         text += quoted(rng.choice(letters), True).replace('-', '\\-') if rng.random() < .4 else rng.choice(
             ['a-c', 'A-Z', '0-9', '\\w', '\\W', '\\d', '\\D', '\\s', '\\S', '\\h', '\\x41', '\\b', '_', '.', '*', '[:alpha:]', '[:^alpha:]',
-             '[:upper:]', '[:^lower:]', '[:punct:]', '[:word:]', '\\Qa-\\E', ']' if text in ('[', '[^') else 'y'])
+             '[:upper:]', '[:^lower:]', '[:punct:]', '[:word:]', '\\Qa-\\E', rng.choice(PROPERTIES), ']' if text in ('[', '[^') else 'y'])
     return text + rng.choice(['', '', '-']) + ']'
 
 
@@ -300,7 +306,7 @@ def perl_expression(rng, letters, state, depth=0, fixed=False):
             elif r < .52:
                 part = perl_bracket(rng, letters)
             elif r < .6:
-                part = rng.choice(['\\w', '\\W', '\\d', '\\D', '\\s', '\\S', '\\h', '\\H', '\\V', '\\N', '\\x61', '\\x{41}'] + ['\\R', '\\v'] * (not fixed))
+                part = rng.choice(['\\w', '\\W', '\\d', '\\D', '\\s', '\\S', '\\h', '\\H', '\\V', '\\N', '\\x61', '\\x{41}', *PROPERTIES[::4]] + ['\\R', '\\v'] * (not fixed))
             elif r < .68:
                 part, loop = rng.choice(['\\b', '\\b', '\\B', '^', '$', '\\A', '\\z', '\\Z']), 0
             elif r < .72 and state['ended'] and not fixed:
@@ -917,14 +923,23 @@ def gave_up(case, want):
     return case['options'][0] == '-P' and want[0] == 2 and b"exceeded PCRE's backtracking limit" in want[2]
 
 
-def start_missed(case, got, tools, work, env):
+def same_with(verb, sign, case, got, tools, work, env):
+    """Does GNU grep -P give what fgrep has given for a pattern with this sign in it, once the verb is before it?"""
     options, pattern = case['options'], case['patterns'][0]
-    if options[0] != '-P' or '(?=' not in pattern or len(case['patterns']) > 1:
+    if options[0] != '-P' or sign not in pattern or len(case['patterns']) > 1:
         return False
     pattern = f'^(?:{pattern})$' if '-x' in options else f'(?<!\\w)(?:{pattern})(?!\\w)' if '-w' in options else pattern
-    plain = {**case, 'options': without(options, '-x', '-w'), 'patterns': ['(*NO_START_OPT)' + pattern]}
+    plain = {**case, 'options': without(options, '-x', '-w'), 'patterns': [verb + pattern]}
     want = run_found(tools[1], {**plain, 'args': arguments(plain)}, work, env, None)
     return got[:2] == want[:2] and (got[2] == b'') == (want[2] == b'')
+
+
+def start_missed(*found):
+    return same_with('(*NO_START_OPT)', '(?=', *found)
+
+
+def machine_code_wrong(*found):
+    return same_with('(*NO_JIT)', '(?>', *found)
 
 
 def difference(case, tools, work, env, tries=1):
@@ -945,7 +960,7 @@ def difference(case, tools, work, env, tries=1):
             return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
             rules = () if case['options'][0] == '-P' else (backref_missed, matches_missed, line_before, assertion_lost)
-            if gave_up(case, want) or start_missed(case, got, tools, work, env) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
+            if gave_up(case, want) or start_missed(case, got, tools, work, env) or machine_code_wrong(case, got, tools, work, env) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
                 difference.known += 1
                 return None
             return want, got

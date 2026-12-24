@@ -32,13 +32,17 @@ that these cases agree:
 -P follows PCRE2 10.42, which GNU grep 3.11 uses in Ubuntu 24.04. There \\w, \\d, \\s, \\b and [[:alpha:]] know
 only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions differ. The known differences:
 
-- Refused with exit code 2 and a message that names it: \\p, \\P, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
+- \\p and \\P know the general categories, the scripts, Any, L&, Xan, Xps, Xsp, Xwd and Xuc, all with the characters of
+  Unicode 14.0.0 as in PCRE2 10.42, but not the other properties, like Alphabetic, Emoji or bidi classes.
+- Refused with exit code 2 and a message that names it: those properties, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
   groups, verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a back-reference inside its own group or in a group that looks
   behind, and the interval {65535}.
 - Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
   fgrep has the answer.
 - `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
   group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
+- `printf xxccb | grep -P '(?>.+b|)cc'` finds "cc", though the group has taken "ccb" and does not give it back. That is the
+  machine code of PCRE2. With (*NO_JIT) before the pattern its interpreter finds nothing, and neither does fgrep.
 """
 import argparse
 import os
@@ -52,6 +56,7 @@ import sys
 import tempfile
 import termios
 import time
+import unicodedata
 
 
 def resolve_bin(arg):
@@ -1949,6 +1954,8 @@ PERL_TEXT = (
     '中文 日本\n'
     'aaaaaaaaaaaaaaaaaaaab\n'
     '(paren) [brack] {brace} a+b a*b a.b a\\b $x ^y\n'
+    'FOO fOo aBb ABB cB aBB abb aba ababc\n'
+    'a\u00a0b\u3000c\u180ed\u2003e\u2028f g\u0301 \u01c5 Ωμέγα १२ Ⅷ² €\n'
     '\n'
     'end\n'
 ).encode()
@@ -1992,10 +1999,27 @@ PERL_PATTERNS = [
     '(?i)[[:upper:]]+', '[[:upper:]]+', '(?i)[[:^upper:]]+', '(?i)[^[:upper:]]+', '(?i)\\x{212a}', '(?i)[\\x{212a}]', '(?i)[^\\x{212a}]',
     '(?i)\\x{17f}', '(?i)ẞ', '(?i)(k)\\1', '(?i)(é)\\1', '(?i)(\\w+) \\1', '((?i)a)\\1', '\\bé', 'é\\b', 'é\\w', '\\wé', '\\N{2}',
     '\\N{1,2}Ba', '\\N{2,}b', '\\N{2', '(?=c\\B)|\\Bx', '(?<=a)(?=b)', 'x*+x', '(?=.*bar)f\\w+', '(?!.*bar)f\\w+', '(?=\\w*?o)\\w', '(?>\\w+)\\s',
-    '\\B(?!x)', '(?<!\\w)(?!\\w)',
+    '\\B(?!x)', '(?<!\\w)(?!\\w)', '\\ci', '\\cI', '(?i)(?^)foo', '(?iU)(?^)a+', '(?i)(?^)foo|x', '(?n)(\\w)(?<d>\\w)\\1', '(?<ab>a)(?<a>b)\\k<a>',
+    '(x)?(?:\\g{+1}c|(ab))+', '(?=a){2}b', '(?!a){3}a', '(?:(?i)f)oo', '(?:(?i)a|b)B', '\\p{L}+', '\\pL\\d', '\\p{Lu}\\p{Ll}+', '(?i)\\p{Lu}', '(?i)[\\p{Lu}]+',
+    '(?i)[^\\p{Lu}]+', '[\\p{L}\\p{N}]+', '[^\\p{L}\\s]+', '\\P{L}+', '\\p{^L}+', '\\P{^L}+', '\\p{Han}+', '\\p{Cyrillic}+', '\\p{script=greek}+', '[\\P{L}]+',
+    '[\\p{Lu}-z]', '[a-\\p{Lu}]', '[\\p{Lu}-]+', '\\p', '\\p{', '\\p{L', '\\p1', '\\pé', '\\p{L&}{2}', '(?<=\\p{Lu})\\w', '\\p{Xps}+', '\\P{Xsp}+', '\\p{Xwd}+',
+    '\\p{ L _u- }', '(?x)\\p{ Lu } x', '\\p{Any}+', '\\P{Any}', '\\p{L}++\\P{L}', '\\pLu', '\\p{' + 'x' * 60 + '}', '\\p{L}*+a', '\\p{Mn}', '\\p{Nd}+', '\\p{No}|\\p{Nl}',
+    '\\p{Sc}', '\\p{Lt}', '[[:alpha:]\\p{Han}]+', '\\p{Xan}+', '\\p{Xuc}+', '\\p{Common}+', '\\p{sc:Latin}+\\b', '(\\p{L})\\1', '(?i)(\\p{L})\\1',
     # the first way through the pattern is not the longest
     'a+(?:ab)*', 'a*(?:ab)?', '(?i)a+(?:ab|c)*', '\\w+(?: b)?', 'a?(?:ab)*', '(?:a|b)*(?:bc)?', '(?:ab)*(?:abc)?', 'a+(?:b?ab)*', '[ab]+(?:bcd?)*(?:a|$)*',
+    # a kind like \\D takes the characters above 255 along, unless one like \\d or [:alpha:] comes later
+    '[\\D[:alpha:]]+', '[^\\D[:alpha:]]+', '[[:alpha:]\\D]+', '[^[:alpha:]\\D]+', '[\\W[:^digit:]]+', '[[:^digit:][:alpha:]]+', '[^\\W\\p{Lu}]+', '[\\S\\p{Lu}]+',
+    '[^\\S\\P{L}]+', '[\\D\\w]+', '[^\\D\\w]+', '[\\D[:word:]Ж]+', '(?i)[^\\D[:alpha:]ж]+', '[^\\D\\x{4e2d}]+', '[^[:^alpha:]\\H]+',
 ]
+# The names of all general categories, of what stands for several, and of the scripts, as \\p has them.
+PERL_CATEGORIES = 'Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co Cn L M N P S Z C LC L& Any Xan Xps Xsp Xwd Xuc'.split()
+PERL_SCRIPTS = '''
+    Adlm Aghb Ahom Arab Armi Armn Avst Bali Bamu Bass Batk Beng Bhks Bopo Brah Brai Bugi Buhd Cakm Cans Cari Cham Cher Chrs Copt Cpmn Cprt Cyrl Deva Diak
+    Dogr Dsrt Dupl Egyp Elba Elym Ethi Geor Glag Gong Gonm Goth Gran Grek Gujr Guru Hang Hani Hano Hatr Hebr Hira Hluw Hmng Hmnp Hung Ital Java Kali Kana
+    Khar Khmr Khoj Kits Knda Kthi Lana Laoo Latn Lepc Limb Lina Linb Lisu Lyci Lydi Mahj Maka Mand Mani Marc Medf Mend Merc Mero Mlym Modi Mong Mroo Mtei
+    Mult Mymr Nand Narb Nbat Newa Nkoo Nshu Ogam Olck Orkh Orya Osge Osma Ougr Palm Pauc Perm Phag Phli Phlp Phnx Plrd Prti Rjng Rohg Runr Samr Sarb Saur
+    Sgnw Shaw Shrd Sidd Sind Sinh Sogd Sogo Sora Soyo Sund Sylo Syrc Tagb Takr Tale Talu Taml Tang Tavt Telu Tfng Tglg Thaa Thai Tibt Tirh Tnsa Toto Ugar
+    Vaii Vith Wara Wcho Xpeo Xsux Yezi Yiii Zanb Zinh Zyyy Zzzz Qaai Qaac Latin Old_Italic SignWriting nko Phags-Pa'''.split()
 PERL_FLAGS = [['--color=always'], ['-c', '-i'], ['-o', '-i'], ['-o', '-w'], ['-o', '-x'], ['-n', '-v'], ['-z', '-o'], ['-o', '-w', '-i'], ['-z', '-c'],
               ['-x', '-n'], ['-l'], ['-q'], ['-m2', '-A1', '-n']]
 PERL_TORN_PATTERNS = [
@@ -2012,8 +2036,6 @@ PERL_REFUSED = {
     '(?1)(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(*FAIL)': 'verbs, like (*FAIL)',
     '(*atomic:a)': 'verbs, like (*FAIL)',
-    '\\p{L}': '\\p and \\P',
-    '\\pL': '\\p and \\P',
     '\\X': '\\X',
     '\\G': '\\G',
     '\\C': '\\C',
@@ -2028,9 +2050,9 @@ PERL_REFUSED = {
     '\\g<1>(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(a)?(?(1)b|c)': 'conditions, like (?(1)...)',
     '(*UCP)\\w': 'verbs, like (*FAIL)',
-    '\\P{Lu}': '\\p and \\P',
-    '[\\p{L}]': '\\p and \\P',
 }
+# GNU grep knows some of these properties, too.
+PERL_UNKNOWN = ['\\p{Alphabetic}', '\\p{Emoji}', '[\\p{Emoji}]', '\\p{bc:L}', '\\P{Letter}', '\\p{}', '\\p{^}', '\\p{sc:L}', '\\p{ ^Lu}', '\\p{L:Greek}', '\\p{sc:}', '\\p{:Greek}', '\\p{Hrkt}']
 # Each tries the same again and again if nothing is remembered: in seconds for GNU grep's limit, or in years.
 PERL_LONG = [(r'(a+)+$', 'a!'), (r'(a|a)*b', 'a'), (r'(?:a*)*b', 'a'), (r'(?>a+)+b', 'a'), (r'(?=(a+)+b)a', 'a'), (r'(?!(a+)+b)c', 'a'), (r'(?<=a)(a+)+b', 'a'),
              (r'a*+a', 'a'), (r'a*+[ab]', 'a'), (r'(?:a+?)+?b', 'a'), (r'(?:(?=a+b)|a)*b', 'a'), (r'(?:(?!a+b)a)*b', 'a'), (r'(?=(a*))(?=(a*))\1\2b', 'a'),
@@ -2081,6 +2103,21 @@ def check_perl(candidate, ref_grep, root, env):
         if got != (2, b'', messages(f'fgrep: -P does not support {said}\n'.encode())):
             raise AssertionError(f'-P {pattern}: {got}, not a message that {said} is missing')
         passed += 1
+    for pattern in PERL_UNKNOWN:
+        got = run(candidate, ['-P', '-e', pattern, 'text'], 'C.UTF-8')
+        if got != (2, b'', messages(b'fgrep: unknown property after \\P or \\p, or one that -P does not support\n')):
+            raise AssertionError(f'-P {pattern}: {got}')
+        passed += 1
+    # characters next to others of another category, and every 16th one, each on a line
+    kinds = [unicodedata.category(chr(c)) for c in range(0x110000)]
+    some = [c for c in range(1, 0x110000) if c != 10 and not 0xd800 <= c < 0xe000 and (kinds[c] != kinds[c - 1] or kinds[c] != kinds[min(c + 1, 0x10ffff)] or c % 16 == 0 and c < 0x20000)]
+    (work / 'signs').write_text(''.join(chr(c) + '\n' for c in some), encoding='utf-8')
+    (work / 'bytes').write_bytes(b''.join(b'%c\n' % c for c in range(256) if c != 10))
+    for i, name in enumerate(PERL_CATEGORIES + PERL_SCRIPTS):
+        if i % few == 0:
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'[^\\p{{sc:{name}}}]' if name in PERL_SCRIPTS else f'\\P{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'bytes'], 'C')
     for pattern, unit in PERL_LONG:
         (work / 'long').write_text((unit * (20000 // len(unit) + 1))[:20000] + '\nfoo\n')
         for flags in (['-c'], ['-o']):
