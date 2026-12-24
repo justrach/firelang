@@ -701,6 +701,22 @@ WHOLE = ['map(E)', '[.[] | E]', 'length', '.[N] | E', '.[R] | W', 'sort_by(E) | 
          'sort_by(E) | .[N] | E', 'unique_by(E) | .[R] | .[N] | E', '.[N], .[N] | E']
 
 
+# Programs that go over the elements once, so that they can run while these are read, and
+# some that cannot. S is a filter that does not matter to jq's error messages about labels.
+MEANWHILE = [
+    '[.[] | E]', 'map(E)', 'map(select(E))', 'map(select(E) | E)', 'reduce .[] as $x (0; . + 1)', 'reduce .[] as $x (null; [$x | E] | .[0])',
+    'reduce .[] as $x ({}; .[$x | E | tostring] += 1)', 'reduce .[] as $x ([]; if length < 9 then . + [$x | E] else . end)', '[foreach .[] as $x (0; . + 1; select(. % 97 == 1) | [., ($x | E)])]',
+    'foreach .[] as $x (null; $x | E; select(. == 1))', 'first(.[] | E)', '[limit(5; .[] | E)]', '[limit(3000; .[] | E)]', 'any(.[]; E)', 'all(.[]; E)', 'try (.[] | E) catch .', '[.[] | try error(E) catch .]',
+    'label $o | .[] | (E), break $o', '[label $o | .[] | if E then ., break $o else 1 end]', '(.[] | select(E)) // "none"', '[.[]?]', '[.[]? | .a?]', '.[] | E', '.[] | select(E) | E', '[[.[] | E]]', '{a: 1, b: [.[] | E]}',
+    '"a\\([.[] | E] | length)"', '[.[] | E] as $q | $q | length', '[.[] | [.[]?] | length]', '[.[] | [E, E]]', '[.[] | {a: ., b: [.]}]', '[.[] | ., .]', '[.[] | (E), .]', '[.[] | ., (E)]', '5 as $n | [.[] | select(E) | $n]',
+    '"c" as $k | map(.[$k]?)', '[.[] | [E] | length] | add', '(map(E) | length) as $n | $n + 1', 'map(E) | length', '[.[] | select(E)] | length', 'map(select(E) | {a, b}) | length', 'map({a, b: .c?}) | length', 'map("\\(.a?)") | length',
+    '[.[] | if E then {a} else {b} end] | length', '[.[] | {a} | .a] | length', 'map({(.a): 1}) | length', '[.[] | E] | length as $n | [$n, .[0]]', 'map(E) | sort | .[0:3]', 'map(E) | group_by(.) | map([.[0], length])',
+    'map(E) | first, last', 'map(select(E)) | sort_by(E) | .[0:2]', 'map(select(E)) | map(E)', '[.[] | select(E)] | .[0], .[-1]', '. as $r | [.[] | E] | [length, ($r | length)]', '[.[] | E], [.[] | E]', '[.[], .[]] | length',
+    '[range(2) as $i | .[] | E] | length', '(1, 2) as $i | [.[] | E] | length', '[.[] | . as [$x] ?// $x | $x]', '[.[] | E] | add', 'map(E) | tojson', '[.[] | E | tojson] | .[-1]', '(.[] | E) as $x | 1', 'map(.a.b.c)', 'map(.a[0])', 'map(-(.a | numbers))',
+    '[.[] | input_line_number] | unique', '[.[] | input?] | length', '[.[] | E | error]', '.[] | error', '[.[] | keys?] | length', 'map(to_entries?) | length', 'map(.b? | strings | .[1:3])', 'map(.a? | tostring | ltrimstr("x"))', 'map(tojson | fromjson)', 'length']
+TALLEST = ['"' + 'y' * 100000 + '"', '"' + 'y' * 300000 + '"', '[' + ','.join(['{"a":1,"b":"q"}'] * 12000) + ']']
+
+
 def part_program(rng, depth=0):
     text = rng.choice(WHOLE)
     if depth > 2:
@@ -741,6 +757,23 @@ def check_parts(agree):
         agree('long array', ['-c', rng.choice(['.[] | .a?', '[.[] | .a? | numbers] | add', 'map(type) | group_by(.) | map([.[0], length])', '.foo', '.[100:110] | length', 'input', '[., input] | length',
                                                'input_line_number', '[paths(type == "number")] | length', '.a.b?'])], text)
         passed += 1
+    for _ in range(30):
+        size, plain, elements = rng.choice([140000, 200000, 300000]), rng.random() < 0.5, []
+        while size > 0:
+            elements.append(record_text(rng) if plain or rng.random() < 0.85 else rng.choice(['1', 'null', '"x"', '"\\u00e9\\n"', '[]', '[1,[2]]', '-1.50', '{}', '1e500', '[{"a":[{"b":2}]}]', '"' + 'z' * rng.choice([10, 300, 5000]) + '"',
+                                                                                            '{"a":{"b":{"c":[1,2,{"d":"\\u0041"}]}},"a\\u0062":3,"c":"0123456789012345678901234567890"}', '[' + record_text(rng, 0) + ']']))
+            size -= len(elements[-1])
+        if rng.random() < 0.25:
+            elements[rng.randrange(len(elements))] = rng.choice(TALLEST)
+        slurp = rng.random() < 0.35
+        text = '\n'.join(elements) if slurp else gap() + '[' + ','.join(gap() + element for element in elements) + gap() + ']'
+        if rng.random() < 0.3:
+            at = rng.randrange(len(text))
+            text = text[:at] + rng.choice(['', '"', '\\', ',', ':', '}', '[', ']', '\0', ' 1', ',]', 'nul']) + text[at + rng.choice([0, 1, 1, 2]):]
+        for _ in range(9):
+            program = re.sub(r'(?<![\w$])E(?!\w)', lambda piece: '(' + rng.choice(ELEMENT) + ')', rng.choice(MEANWHILE))
+            agree('elements as they come', [rng.choice(['-c', '-c', '-r', '-ec', '-Sc'])] + ['-s'] * slurp + [program], text.encode())
+            passed += 1
     # where jq is after the last value: a line end after it keeps the file open
     for body in (b'[1,2]', b'7', b'[' + b','.join([b'{"a":1}'] * 9000) + b']', b'[\n' + b',\n'.join([b'{"a":1}'] * 20000) + b'\n]'):
         for end in (b'', b'\n', b'\n\n', b' ', b'\n ', b' \n', b' \n \t', b'\n3', b' 3 ', b'\n[4]\n '):
