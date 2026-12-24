@@ -1,0 +1,50 @@
+[
+ {
+  "name": "prev-not-checked",
+  "description": "A record follows another when only its number fits; prev is not compared with chk.",
+  "old": " and next_prev == chk",
+  "new": ""
+ },
+ {
+  "name": "chain-longer-than-image",
+  "description": "A chain is followed to its end even when its records need more than N bytes and overlap.",
+  "old": "j = bisect_left(sums, sums[-1] - n)",
+  "new": "j = 0"
+ },
+ {
+  "name": "only-first-records-start",
+  "description": "Only records that follow no other record are tried as the start of a chain.",
+  "old": "if best is None or key > best[0]:",
+  "new": "if p not in leaders and (best is None or key > best[0]):"
+ },
+ {
+  "name": "seq-wraps",
+  "description": "seq + 1 is computed modulo 2^64, so number 0 follows number 2^64 - 1.",
+  "old": "next_seq == seq + 1",
+  "new": "next_seq == (seq + 1) % 2**64"
+ },
+ {
+  "name": "signed-seq-order",
+  "description": "The last numbers of two equally long chains are compared as signed 64-bit integers.",
+  "old": "records[path[j]][1], -p)",
+  "new": "(records[path[j]][1] ^ 1 << 63) - (1 << 63), -p)"
+ },
+ {
+  "name": "tie-takes-last-start",
+  "description": "Of two chains with equal count and last number, the one with the larger start wins.",
+  "old": "[1], -p)",
+  "new": "[1], p)"
+ },
+ {
+  "name": "header-not-wrapped",
+  "description": "The scan stops where a header no longer fits before the end of the image.",
+  "old": "    for p in range(n):\n",
+  "new": "    for p in range(n - HEADER + 1):\n"
+ },
+ {
+  "name": "scan-jumps-over-records",
+  "description": "Offsets inside a valid record that was already found are not looked at.",
+  "old": "        if size > n:\n",
+  "new": "        if size > n or any(q < p < q + found[0] for q, found in records.items()):\n"
+ }
+]

@@ -1,0 +1,7 @@
+
+-- with lock(slot) do body holds a lock while the body runs, and releases it when the body throws too.
+def locked(x: u64) : u64 uses [Lock] throws [Zero] := with lock(x % 4) do (if x = 0 then throw Zero else 100 / x)
+def lockedOr(x: u64) : u64 uses [Lock] := try locked(x) catch Zero then 7
+def again() : u64 uses [Lock] := let a := lockedOr(0); let b := lockedOr(0); let c := lockedOr(4); a *% 10000 +% b *% 100 +% c
+#eval lockedOr(5) -- = 20
+#eval again() -- = 70725

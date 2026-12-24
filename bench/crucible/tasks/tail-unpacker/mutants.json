@@ -1,0 +1,50 @@
+[
+  {
+    "name": "margin_from_ends_only",
+    "description": "Uses only the sizes (stream minus decoded) and ignores peaks inside the stream.",
+    "old": "                    peak = max(peak, len(out) + n - pos)\n",
+    "new": "                    peak = max(peak, len(out))\n"
+  },
+  {
+    "name": "margin_counts_header_unread",
+    "description": "Measures the unread bytes from the start of the copy token instead of after its header.",
+    "old": "len(out) + n - pos)\n",
+    "new": "len(out) + n - start)\n"
+  },
+  {
+    "name": "overlap_as_block_copy",
+    "description": "An overlapping copy takes the bytes past the old end as zeros instead of repeating.",
+    "old": "(block * (length // dist + 1))[:length]",
+    "new": "block + bytes(length - dist)"
+  },
+  {
+    "name": "length_wraps",
+    "description": "The extended length is reduced modulo 2^64.",
+    "old": "length = 127 + extra",
+    "new": "length = (127 + extra) & M64"
+  },
+  {
+    "name": "tenth_varint_byte_unchecked",
+    "description": "High bits of the tenth varint byte are dropped without a fault.",
+    "old": "            if value > M64:\n                raise Fault\n            return value, pos",
+    "new": "            return value & M64, pos"
+  },
+  {
+    "name": "reuse_leaks_between_streams",
+    "description": "The remembered distance is not cleared at the start of a stream.",
+    "old": "        last = 0            #",
+    "new": "        last = last if k else 0  #"
+  },
+  {
+    "name": "short_output_accepted",
+    "description": "No check that the declared size was reached.",
+    "old": "            if len(out) != size:\n                raise Fault\n",
+    "new": "            size = len(out)\n"
+  },
+  {
+    "name": "farthest_distance_rejected",
+    "description": "Off by one in the distance check: the first output byte is out of reach.",
+    "old": "dist > len(out):",
+    "new": "dist >= len(out):"
+  }
+]

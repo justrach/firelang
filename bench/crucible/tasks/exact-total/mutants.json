@@ -1,0 +1,50 @@
+[
+  {
+    "name": "half-up",
+    "description": "An exact tie always rounds away from zero instead of to even.",
+    "old": "if rest > half or (rest == half and kept & 1):",
+    "new": "if rest >= half:"
+  },
+  {
+    "name": "short-tail",
+    "description": "Only the 64 bits below the kept bits are looked at, so a total just above a tie counts as a tie.",
+    "old": "rest = size & ((1 << drop) - 1)",
+    "new": "rest = size & ((1 << drop) - 1) & -(1 << max(0, drop - 64))"
+  },
+  {
+    "name": "rounded-products",
+    "description": "Each product is rounded to binary64 before the exact sum.",
+    "old": "total = sum(map(mul, counts, xs))",
+    "new": "total = sum(decode(encode(a * x)) for a, x in zip(counts, xs))"
+  },
+  {
+    "name": "product-wraps-64",
+    "description": "The product of the 53-bit significand and the count wraps in a signed 64-bit integer.",
+    "old": "total = sum(map(mul, counts, xs))",
+    "new": "total = sum(((a * (x >> max(0, x.bit_length() - 53)) + SIGN) % (1 << 64) - SIGN) << max(0, x.bit_length() - 53) for a, x in zip(counts, xs))"
+  },
+  {
+    "name": "narrow-sum",
+    "description": "The running total has 33 words of 64 bits, one too few for large counts of large values, and wraps.",
+    "old": "total = sum(map(mul, counts, xs))",
+    "new": "total = (sum(map(mul, counts, xs)) + (1 << 2111)) % (1 << 2112) - (1 << 2111)"
+  },
+  {
+    "name": "subnormal-as-zero",
+    "description": "Subnormal input values are read as zero.",
+    "old": "size = fraction\n",
+    "new": "size = 0\n"
+  },
+  {
+    "name": "no-overflow-check",
+    "description": "A total beyond the finite range runs into the exponent and sign bits instead of becoming infinity.",
+    "old": "return sign | min(bits, INFINITY)",
+    "new": "return sign | bits"
+  },
+  {
+    "name": "lost-round-carry",
+    "description": "When rounding up reaches the next power of two, the exponent is not raised.",
+    "old": "bits = (drop << 52) + kept",
+    "new": "bits = ((drop + 1) << 52) | (kept & ((1 << 52) - 1))"
+  }
+]

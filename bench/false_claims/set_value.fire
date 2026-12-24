@@ -1,0 +1,7 @@
+-- false claim: the stored value does not matter
+-- expect: cannot prove theorem
+def mk(b: ByteBuf, x: u64) : ByteBuf requires byteBufLen(b) = 1 := byteBufSet(b, 0, x)
+def rd(x: u64) : u64 := let b := mk(byteBuf(1), x); byteBufGet(b, 0)
+theorem t(x: u64) : rd(x) = rd(0) := by decide
+#eval rd(3)
+#eval rd(0)

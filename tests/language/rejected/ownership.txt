@@ -1,0 +1,238 @@
+### 4:7 use of moved ByteBuf; ownership already transferred or dropped
+def f(): u64 := {
+  let b := byteBuf(4);
+  let c := b;
+  len(b) + len(c)
+}
+
+### 4:17 use of moved ByteBuf; ownership already transferred or dropped
+def size(b: ByteBuf): u64 := len(push(b, 1))
+def f(): u64 := {
+  let b := byteBuf(4);
+  size(b) + len(b)
+}
+
+### 4:7 use of moved ByteBuf; ownership already transferred or dropped
+def f(flush: bool): u64 := {
+  let b := byteBuf(4);
+  if flush { byteBufDrop(b); }
+  len(b)
+}
+
+### 4:7 use of moved Buffer; ownership already transferred or dropped
+def f(): u64 := {
+  let b := buffer(8);
+  let c := set(b, 0, 1);
+  get(b, 0) + len(c)
+}
+
+### 4:7 use of moved Buffer; ownership already transferred or dropped
+def f(): u64 := {
+  let b := buffer(8);
+  drop(b);
+  len(b)
+}
+
+### 2:46 use of moved Buffer; ownership already transferred or dropped
+def add(a: Buffer, b: Buffer): u64 := len(a) +% len(b)
+def f(): u64 := { let b := buffer(4); add(b, b) }
+
+### 2:40 cannot borrow or move while mutably borrowed
+partial def fill(b: ByteBuf, out: MutBytes): u64 := byteLen(out) +% len(push(b, 1))
+partial def f(b: ByteBuf): u64 := fill(b, byteBufMutBytes(b))
+
+### 4:41 cannot borrow or move while mutably borrowed
+def copy(out: MutBytes, src: Bytes): u64 := byteLen(out) +% len(src)
+def f(): u64 := {
+  let b := byteBuf(4);
+  copy(byteBufMutBytes(b), byteBufBytes(b))
+}
+
+### 4:10 cannot move or write a ByteBuf while shared reads are live
+def f(): u64 := {
+  let b := byteBuf(0);
+  append(b, "ab");
+  append(b, b);
+  len(b)
+}
+
+### 4:8 cannot move or write a ByteBuf while shared reads are live
+def f(): u64 := {
+  let b := byteBuf(4);
+  let v := byteBufBytes(b);
+  push(b, 1);
+  len(v) +% len(b)
+}
+
+### 4:15 cannot move or write a ByteBuf while shared reads are live
+def f(): u64 := {
+  let b := byteBuf(4);
+  let v := b[0..2];
+  byteBufDrop(b);
+  len(v)
+}
+
+### 4:16 cannot move or write a Buffer while shared reads are live
+def f(): u64 := {
+  let b := buffer(4);
+  let v := borrow(b);
+  let c := set(b, 0, 1);
+  get(v, 0) +% len(c)
+}
+
+### 4:8 cannot move or write a Buffer while shared reads are live
+def f(): u64 := {
+  let b := buffer(4);
+  let v := borrow(b);
+  drop(b);
+  len(v)
+}
+
+### 2:27 cannot mutably borrow a borrowed Stat parameter; use MutStat
+def open(st: Stat): u64 uses [Io] :=
+  try Io.fstat(0, mutStat(st)) catch _ then 1
+
+### 4:44 cannot mutably borrow while already borrowed
+def both(a: MutBytes, b: MutBytes): u64 := byteLen(a) +% byteLen(b)
+def f(): u64 := {
+  let b := byteBuf(4);
+  both(byteBufMutBytes(b), byteBufMutBytes(b))
+}
+
+### 2:63 cannot mutably borrow while already borrowed
+def both(a: MutByteBuf, b: MutByteBuf): u64 := 0
+def f(): u64 := { let b := byteBuf(4); both(mutBuf(b), mutBuf(b)) }
+
+### 4:15 a View cannot escape an expression; borrow a named owner
+def first(v: View): u64 := len(v)
+def f(): u64 := {
+  let b := buffer(4);
+  first({ let n := 0; borrow(b) })
+}
+
+### 3:18 borrowed slice cannot escape an expression
+def f(): u64 := {
+  let b := byteBuf(4);
+  let v := { let c := byteBuf(2); byteBufBytes(c) };
+  len(v) +% len(b)
+}
+
+### 5:8 borrowed slice cannot escape an expression
+def size(out: MutBytes): u64 := byteLen(out)
+def f(left: bool): u64 := {
+  let a := byteBuf(4);
+  let b := byteBuf(4);
+  size(if left then byteBufMutBytes(a) else byteBufMutBytes(b))
+}
+
+### 2:35 a loop cannot pass a part of a text to itself; pass the place where it begins
+partial def skip(s: Bytes, n: u64): u64 :=
+  if len(s) = 0 then n else skip(s[1..], n +% 1)
+
+### 1:36 cannot alias a MutWords slice in let
+def f(out: MutWords): u64 := { let w := out; len(w) }
+
+### 1:36 cannot alias a MutBytes slice in let
+def f(out: MutBytes): u64 := { let m := out; byteLen(m) }
+
+### 3:7 cannot bind MutByteBuf in let
+def f(): u64 := {
+  let b := byteBuf(4);
+  let m := mutBuf(b);
+  len(b)
+}
+
+### 1:43 cannot bind MutStat in let
+def f(): u64 := { let s := statNew(); let m := mutStat(s); 0 }
+
+### 1:43 cannot alias a Stat in let
+def f(): u64 := { let s := statNew(); let t := s; statSize(t) }
+
+### 3:8 `&&` and `||` cannot move `b`; use `if`
+def f(done: bool): bool := {
+  let b := byteBuf(4);
+  done && byteBufDrop(b) = 0
+}
+
+### 3:8 `&&` and `||` cannot move `b`; use `if`
+def f(keep: bool): bool := {
+  let b := buffer(4);
+  keep || drop(b) = 0
+}
+
+### 4:14 parMap cannot read and write the same Buffer
+def inc(x: u64): u64 := x +% 1
+def f(): u64 := {
+  let b := buffer(4);
+  let out := parMap(b, b, inc);
+  len(out)
+}
+
+### 1:5 a borrowed slice or View cannot escape its scope
+def view(b: Buffer): View := borrow(b)
+
+### 1:5 a borrowed slice or View cannot escape its scope
+def head(s: Bytes): Bytes := s[0..0]
+
+### 1:83 cannot move or write a ByteBuf while shared reads are live
+def f(b: ByteBuf): ByteBuf requires len(b) > 3 := { let t := b[0..3]; byteBufCopy(b, 1, t, 0, 3); push(b, len(t)); b }
+
+### 1:78 use of moved ByteBuf; ownership already transferred or dropped
+def f(b: ByteBuf): ByteBuf requires len(b) > 3 := byteBufCopy(push(b, 1), 1, b, 0, 3)
+
+### 1:63 use of moved ByteBuf; ownership already transferred or dropped
+def f(b: ByteBuf): ByteBuf requires len(b) > 3 := byteBufCopy(b, 1, push(b, 1), 0, 3)
+
+### 1:38 cannot move or write a ByteBuf while shared reads are live
+def f(b: ByteBuf): ByteBuf := append(b, b)
+
+### 6:14 use of moved ByteBuf; ownership already transferred or dropped
+def add(b: ByteBuf, x: u64): u64 := { push(b, x); return len(b); }
+def f(): u64 := {
+  let b := byteBuf(4);
+  let c := b;
+  add(c, 1);
+  return len(b);
+}
+
+### 2:55 use of moved ByteBuf; ownership already transferred or dropped
+def both(a: ByteBuf, b: ByteBuf): u64 := { push(a, 1); push(b, 2); return len(a); }
+def f(): u64 := { let b := byteBuf(4); return both(b, b); }
+
+### 5:7 cannot move or write a ByteBuf while shared reads are live
+def add(b: ByteBuf, x: u64): u64 := { push(b, x); return len(b); }
+def f(): u64 := {
+  let b := byteBuf(4);
+  let s := b[1..3];
+  add(b, 1);
+  return len(s);
+}
+
+### 2:76 use of moved ByteBuf; ownership already transferred or dropped
+def grow(b: ByteBuf, x: u64): u64 ensures result > 0 := { push(b, x); return 1; }
+def f(): u64 := { let b := byteBuf(4); let n := grow(b, 1); return n + len(b); }
+
+### 2:99 use of moved ByteBuf; ownership already transferred or dropped
+def grow(b: ByteBuf, x: u64): u64 throws [Full] := { if len(b) > 9 { throw Full; } push(b, x); return 1; }
+def f(): u64 := { let b := byteBuf(4); let n := try grow(b, 1) catch Full then 0; return n +% len(b); }
+
+### 2:28 mutating operation cannot be used in contracts or theorems
+def grow(b: ByteBuf, x: u64): u64 := { push(b, x); return 1; }
+theorem one(x: u64) : grow(byteBuf(0), x) = 1 := by decide
+def f(): u64 := { let b := byteBuf(4); let n := grow(b, 1); return n +% len(b); }
+
+### 6:77 use of moved ByteBuf; ownership already transferred or dropped
+def next(b: ByteBuf, n: u64): u64 := {
+  push(b, n);
+  if n = 0 { return len(b); }
+  return next(byteBuf(1), n - 1);
+}
+def f(): u64 := { let b := byteBuf(4); let n := next(b, 3); return n +% len(b); }
+
+### 2:75 use of moved ByteBuf; ownership already transferred or dropped
+def other(b: ByteBuf): u64 := { push(b, 1); let c := b; push(c, 2); return len(c); }
+def f(): u64 := { let b := byteBuf(4); let n := other(b); return n +% len(b); }
+
+### 2:79 use of moved ByteBuf; ownership already transferred or dropped
+def give(b: ByteBuf): ByteBuf := { push(b, 1); return b; }
+def f(): u64 := { let b := byteBuf(4); let c := give(b); return len(c) +% len(b); }

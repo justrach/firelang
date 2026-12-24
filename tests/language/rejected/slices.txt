@@ -1,0 +1,80 @@
+### 1:33 cannot prove shift amount < 64
+def f(x: u64, n: u64): u64 := x << n
+
+### 1:25 cannot prove shift amount < 64
+def top(x: u64): u64 := Bit.shr(x, 64)
+
+### 1:17 missing word slice argument
+def f(): u64 := wordLen()
+
+### 1:17 missing slice argument
+def f(): u64 := byteLen()
+
+### 1:33 wordSet cannot be used in contracts or theorems
+def f(w: MutWords): u64 ensures wordSet(w, 0, 1) = 1 := 0
+
+### 1:33 byteSet cannot be used in contracts or theorems
+def f(m: MutBytes): u64 ensures byteSet(m, 0, 1) = 1 := 0
+
+### 1:26 bytesWordsLt requires read-only Bytes slice
+def f(a: Bytes): bool := bytesWordsLt("abc", a)
+
+### 1:17 expected a named Words or MutWords parameter
+def f(): u64 := wordGet(7, 0)
+
+### 1:25 expected a named slice parameter
+def f(s: Bytes): u64 := byteLen(byteSlice(s, 1, 2))
+
+### 1:45 wordSet requires MutWords slice
+def f(w: Words): u64 requires len(w) > 0 := wordSet(w, 0, 1)
+
+### 1:48 wordGet requires read-only Words slice
+def f(w: MutWords): u64 requires len(w) > 0 := wordGet(w, 0)
+
+### 1:25 wordLen requires Words or MutWords
+def f(s: Bytes): u64 := wordLen(s)
+
+### 1:24 byteLen requires Bytes or MutBytes
+def f(v: View): u64 := byteLen(v)
+
+### 1:25 byteGet requires Bytes or MutBytes
+def f(w: Words): u64 := byteGet(w, 0)
+
+### 1:45 byteSet requires MutBytes
+def f(s: Bytes): u64 requires len(s) > 0 := byteSet(s, 0, 'a')
+
+### 1:25 atomicLen requires AtomicWords
+def f(s: Bytes): u64 := atomicLen(s)
+
+### 2:30 byteGet on MutBytes cannot be used in contracts or theorems
+def f(m: MutBytes): u64
+  requires byteLen(m) > 0 && byteGet(m, 0) = 1
+:= 0
+
+### 2:32 cannot pass the same MutWords slice more than once in a call
+def add(a: MutWords, b: MutWords): u64 := len(a) +% len(b)
+def f(w: MutWords): u64 := add(w, w)
+
+### 2:32 cannot pass the same MutBytes slice more than once in a call
+def add(a: MutBytes, b: MutBytes): u64 := byteLen(a) +% byteLen(b)
+def f(m: MutBytes): u64 := add(m, m)
+
+### 2:34 cannot pass the same MutByteBuf more than once in a call
+def two(a: MutByteBuf, b: MutByteBuf): u64 := 0
+def f(m: MutByteBuf): u64 := two(m, m)
+
+### 2:31 cannot pass the same MutStat more than once in a call
+def two(a: MutStat, b: MutStat): u64 := 0
+def f(s: MutStat): u64 := two(s, s)
+
+### 1:1 [--lib sym] library build requires a 'main' definition
+def helper(x: u64): u64 := x
+
+### 1:5 [--lib sym] library entry must return u64 or bool
+def main(n: u64): ByteBuf := byteBuf(n % 8)
+
+### 1:5 [--lib sym] library parameters must be u64, bool, Words, MutWords, Bytes, MutBytes, or AtomicWords
+def main(b: ByteBuf): u64 := len(b)
+
+### 1:5 [--lib sym] library entry may use at most [Atomic]
+def main(x: u64): u64 uses [Io] := print("hi")

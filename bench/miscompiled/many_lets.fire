@@ -1,0 +1,43 @@
+-- wrong in 0.0.3.12 on: x86-64, arm64 (crash)
+-- expect: 1029086882398911755 14121922196354928877
+partial def f(m: MutBytes, i: u64, n: u64, j: u64, s: u64) : u64
+  requires byteLen(m) >= 64
+:=
+  let d0 := 2;
+  if i = 0 then s else
+  if d0 >= byteLen(m) then s else
+  let g0 := 24;
+  let g1 := 24;
+  let g2 := 32;
+  let g3 := 12;
+  let g4 := 56;
+  let g5 := 60;
+  let g6 := 24;
+  let g7 := 20;
+  let g8 := 48;
+  let g9 := 4;
+  let g10 := 56;
+  let g11 := 12;
+  let g12 := 8;
+  let w0 := byteSet32(m, 56, g0);
+  let w1 := byteSet32(m, 40, g2);
+  let w2 := byteSet32(m, 56, g3);
+  let w3 := byteSet64(m, 24, g5);
+  let w4 := byteSet32(m, 48, g6);
+  let w5 := byteSet32(m, 40, g7);
+  let w6 := byteSet32(m, 24, g8);
+  let w7 := byteSet32(m, 0, g9);
+  let w8 := byteSet(m, 40, g10);
+  let w9 := byteSet64(m, 56, g11);
+  let w10 := byteSet64(m, 0, g12);
+  f(m, i - 1, Bit.and(g4, g1), j, Bit.mul(s, 31))
+partial def sum(m: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(m) then s else sum(m, i + 1, Bit.add(Bit.mul(s, 31), byteGet(m, i)))
+partial def run(i: u64) : u64 :=
+  let b := byteBuf(64);
+  let r := f(byteBufMutBytes(b), i, 4, 1, 1);
+  let h := sum(byteBufMutBytes(b), 0, r);
+  let d := byteBufDrop(b);
+  h
+#eval run(33)
+#eval run(3000000)

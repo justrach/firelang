@@ -1,0 +1,45 @@
+### 1:13 [--package half] packages allow only pure total definitions, refinements and theorems
+partial def half.of(x: u64): u64 := x / 2
+theorem half.le(x: u64) : half.of(x) <= x := by decide
+
+### 1:5 [--package half] expected a qualified declaration in the package namespace
+def of(x: u64): u64 := x / 2
+theorem half.le(x: u64) : of(x) <= x := by decide
+
+### - [--lib my-lib] invalid export name
+def double(x: u64): u64 := x *% 2
+
+### - [--lib a_very_long_export_name_for_the_library_that_goes_on_and_on_and_on_far_beyond_anything_that_a_person_would_type_because_the_limit_is_one_hundred_and_twenty_seven_characters_of_it] export name too long
+def double(x: u64): u64 := x *% 2
+
+### - [--typecheck] expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments
+def double(x: u64): u64 := x *% 2
+
+### 1:1 [--incremental] invalid proof cache reply
+def next(x: u64): u64 requires x < 5 := x + 1
+
+### 1:1 [--linux-x64] add #eval or main() :u64 to build an executable
+def double(x: u64): u64 := x *% 2
+
+### 1:5 [--linux-x64] standalone main must be a 0-argument u64 definition without requires or throws
+def main(): bool := true
+
+### 2:1 [--linux-arm64] map evaluations require the Apple backend
+def square(x: u64): u64 := x *% x
+#eval range(10).map(square)
+
+### 2:1 [--macos-x64] map evaluations require the Apple backend
+def square(x: u64): u64 := x *% x
+#eval range(10).map(square)
+
+### 1:1 [--windows-x64] this service requires macOS or Linux
+def main(): u64 uses [Store, Files.Read] := Files.mmapOpen(0, 0, 0)
+
+### 1:1 [--windows-x64] disk and lock services require POSIX
+def main(): u64 uses [Lock] := with lock(0) do 0
+
+### 1:1 [--macos-x64] Files operations require macOS arm64 or Linux (x64/arm64)
+def main(): u64 uses [Files.Read] := { let p := bytes("a.log"); try Files.countLines(borrow(p), borrow(p)) catch _ then 0 }
+
+### 1:1 [--linux-x64] Metal services require macOS
+def main(): u64 uses [Metal] := Metal.open()

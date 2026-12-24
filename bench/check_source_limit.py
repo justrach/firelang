@@ -14,7 +14,7 @@ theorem lateStep() : late(3) = 4 := by decide
 partial def count(i: u64, n: u64) : u64 := if i >= n then i else count(i + 1, n)
 partial def main() : u64 uses [Io] :=
   let n := try Io.write(Io.stdout, lit("behind the border\\n"))
-    catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1;
+    catch Io.Denied then return 1 catch Io.Invalid then return 1 catch Io.Failure then return 1;
   if late(count(0, 3)) = 4 && n = 18 then 0 else 1
 """
 

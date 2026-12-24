@@ -1,0 +1,360 @@
+-- byteBuf(n) is n zero bytes. byteBuf(0) is empty.
+def size(s: Bytes) : u64 := len(s)
+def lengthOf(n: u64) : u64
+  requires n <= 1000000
+:= size(byteBuf(n))
+def zeros(n: u64) : u64
+  requires n <= 1000000
+:= {
+  let b := byteBuf(n);
+  let sum := 0;
+  for i in 0..len(b) { sum += b[i] + 1; }
+  sum
+}
+#eval zeros(0) -- = 0
+#eval zeros(5) -- = 5
+
+-- push adds one byte and keeps the low 8 bits of its argument.
+def pushed(x: u64) : u64 := {
+  let b := byteBuf(0);
+  push(b, x);
+  len(b) *% 1000 +% at(b, 0)
+}
+#eval pushed(65) -- = 1065
+#eval pushed(0) -- = 1000
+#eval pushed(255) -- = 1255
+#eval pushed(256) -- = 1000
+#eval pushed(513) -- = 1001
+
+-- append adds a text, also an empty one and one with zero bytes.
+def appended(s: Bytes, t: Bytes) : u64 := {
+  let b := byteBuf(0);
+  append(b, s);
+  append(b, t);
+  len(b) *% 1000000 +% at(b, 0) *% 1000 +% at(b, len(b) -% 1)
+}
+#eval appended("", "") -- = 0
+#eval appended("ab", "") -- = 2097098
+#eval appended("", "ab") -- = 2097098
+#eval appended("a\0", "c") -- = 3097099
+
+-- A part of one buffer can be appended to another.
+def copyPart(n: u64) : u64 := {
+  let a := append(byteBuf(0), "0123456789");
+  let b := byteBuf(0);
+  if n <= len(a) { append(b, a[n..]); }
+  len(b) *% 1000 +% at(b, 0)
+}
+#eval copyPart(0) -- = 10048
+#eval copyPart(7) -- = 3055
+#eval copyPart(10) -- = 0
+
+-- push64 adds 8 bytes, the lowest first. byteBufGet64 counts numbers, not bytes.
+def byteOf64(x: u64, i: u64) : u64 := {
+  let b := push64(byteBuf(0), x);
+  at(b, i)
+}
+#eval byteOf64(258, 0) -- = 2
+#eval byteOf64(258, 1) -- = 1
+#eval byteOf64(258, 2) -- = 0
+#eval byteOf64(18446744073709551615, 7) -- = 255
+#eval byteOf64(18446744073709551615, 8) -- = 0
+def pick(i: u64) : u64 := {
+  let b := push64(push64(push64(byteBuf(0), 7), 0), 18446744073709551615);
+  if len(b) >= 24 && i < 3 then byteBufGet64(b, i) else 1
+}
+#eval pick(0) -- = 7
+#eval pick(1) -- = 0
+#eval pick(2) -- = 18446744073709551615
+#eval pick(3) -- = 1
+
+-- Numbers need not start at a multiple of 8: after one byte, byteGet64 finds the number at byte 1.
+def readAt1(s: Bytes) : u64 := if len(s) = 9 then byteGet64(s, 1) else 1
+def shifted(x: u64) : u64 := {
+  let b := push64(push(byteBuf(0), 9), x);
+  readAt1(b)
+}
+#eval shifted(123456789012345) -- = 123456789012345
+
+-- byteBufSet64 changes one number and leaves its neighbours.
+def rewrite(i: u64, x: u64) : u64
+  requires i < 3
+:= {
+  let b := byteBuf(24);
+  b := byteBufSet64(b, i, x);
+  byteBufGet64(b, 0) *% 10000 +% byteBufGet64(b, 1) *% 100 +% byteBufGet64(b, 2)
+}
+#eval rewrite(0, 42) -- = 420000
+#eval rewrite(1, 42) -- = 4200
+#eval rewrite(2, 42) -- = 42
+
+-- set changes one byte, the first or the last, and keeps the low 8 bits.
+def setOne(i: u64, x: u64) : u64
+  requires i < 3
+:= {
+  let b := append(byteBuf(0), "abc");
+  if len(b) = 3 then
+    let c := set(b, i, x);
+    at(c, 0) *% 1000000 +% at(c, 1) *% 1000 +% at(c, 2)
+  else 0
+}
+#eval setOne(0, 65) -- = 65098099
+#eval setOne(2, 65) -- = 97098065
+#eval setOne(1, 256) -- = 97000099
+
+-- setAt does nothing outside of the buffer.
+def setSafe(i: u64) : u64 := {
+  let b := append(byteBuf(0), "abc");
+  b := setAt(b, i, 'z');
+  len(b) *% 1000000000 +% at(b, 0) *% 1000000 +% at(b, 1) *% 1000 +% at(b, 2)
+}
+#eval setSafe(2) -- = 3097098122
+#eval setSafe(3) -- = 3097098099
+#eval setSafe(18446744073709551615) -- = 3097098099
+
+-- byteBufTrunc cuts off the end. What is pushed afterwards follows the cut.
+def cutPush(n: u64) : u64
+  requires n <= 4
+:= {
+  let b := byteBuf(4);
+  b := set(b, 0, 'a');
+  b := set(b, 3, 'd');
+  b := byteBufTrunc(b, n);
+  push(b, 'z');
+  len(b) *% 1000000 +% at(b, 0) *% 1000 +% at(b, 3)
+}
+#eval cutPush(0) -- = 1122000
+#eval cutPush(3) -- = 4097122
+#eval cutPush(4) -- = 5097100
+
+-- byteBufGrow adds zeros up to the length. It never makes a buffer shorter, and the bytes that
+-- were cut off before do not come back.
+def grown(n: u64) : u64
+  requires n <= 100000
+:= {
+  let b := append(byteBuf(0), "abc");
+  b := byteBufGrow(b, n);
+  len(b) *% 1000000 +% at(b, 2) *% 1000 +% at(b, 3)
+}
+#eval grown(0) -- = 3099000
+#eval grown(3) -- = 3099000
+#eval grown(4) -- = 4099000
+#eval grown(100000) -- = 100000099000
+def cutGrow(n: u64) : u64
+  requires n <= 8
+:= {
+  let b := append(byteBuf(0), "abcdefgh");
+  if len(b) = 8 then
+    let c := byteBufGrow(byteBufTrunc(b, n), 8);
+    at(c, 0) *% 1000 +% at(c, 7)
+  else 1
+}
+#eval cutGrow(1) -- = 97000
+#eval cutGrow(0) -- = 0
+#eval cutGrow(8) -- = 97104
+
+-- byteBufDrop frees a buffer at once and gives 0.
+def dropped(n: u64) : u64
+  requires n <= 100
+:= byteBufDrop(byteBuf(n))
+#eval dropped(0) -- = 0
+#eval dropped(100) -- = 0
+
+-- byteBufCopy(to, i, from, j, n) copies n bytes from place j to place i. The length stays.
+def copied(i: u64, j: u64, n: u64) : u64
+  requires i <= 5 && n <= 5 - i && j <= 6 && n <= 6 - j
+:= {
+  let b := append(byteBuf(0), "-----");
+  let s := "ABCDEF";
+  if len(b) = 5 then
+    let c := byteBufCopy(b, i, s, j, n);
+    len(c) *% 10000000000 +% at(c, 0) *% 100000000 +% at(c, 1) *% 1000000 +% at(c, 2) *% 10000 +% at(c, 3) *% 100 +% at(c, 4)
+  else 0
+}
+#eval copied(1, 2, 2) -- = 54567684545
+#eval copied(0, 0, 0) -- = 54545454545
+#eval copied(5, 6, 0) -- = 54545454545
+#eval copied(3, 4, 2) -- = 54545456970
+
+-- byteBufFill(n, c) is n bytes c.
+def filled(n: u64, c: u64) : u64
+  requires n <= 100000
+:= {
+  let b := byteBufFill(n, c);
+  let sum := 0;
+  for i in 0..len(b) { sum += b[i]; }
+  len(b) *% 100000000 +% sum
+}
+#eval filled(0, 7) -- = 0
+#eval filled(3, 7) -- = 300000021
+#eval filled(1000, 255) -- = 100000255000
+#eval filled(2, 257) -- = 200000002
+
+-- byteBufReserve makes room. The length and the contents stay as they are.
+def reserved(n: u64) : u64
+  requires n <= 1000000
+:= {
+  let b := append(byteBuf(0), "hi");
+  b := byteBufReserve(b, n);
+  let before := len(b);
+  push(b, '!');
+  before *% 1000000000 +% len(b) *% 1000000 +% at(b, 0) *% 1000 +% at(b, 2)
+}
+#eval reserved(0) -- = 2003104033
+#eval reserved(1000000) -- = 2003104033
+
+-- A function that takes a buffer and returns it gives it back to the same name.
+def line(b: ByteBuf, x: u64) : ByteBuf := {
+  pushNumber(b, x);
+  push(b, ';');
+  b
+}
+def three(a: u64, b: u64, c: u64) : u64 := {
+  let out := byteBuf(0);
+  line(out, a);
+  out := line(out, b);
+  let last := line(out, c);
+  if equal(last, "1;22;333;") then len(last) else 0
+}
+#eval three(1, 22, 333) -- = 9
+#eval three(1, 22, 334) -- = 0
+
+-- A function that only reads takes Bytes, and the caller keeps the buffer.
+def bytesSum(s: Bytes) : u64 := {
+  let t := 0;
+  for i in 0..len(s) { t += s[i]; }
+  t
+}
+def kept(x: u64) : u64 := {
+  let b := push(byteBuf(0), x);
+  let first := bytesSum(b);
+  let second := bytesSum(b);
+  push(b, x);
+  first +% second *% 1000 +% bytesSum(b) *% 1000000
+}
+#eval kept(3) -- = 6003003
+
+-- An owned buffer can go through a chain of functions, each of which adds to it.
+def digit(b: ByteBuf, d: u64) : ByteBuf := push(b, '0' + d % 10)
+def twice(b: ByteBuf, d: u64) : ByteBuf := digit(digit(b, d), d +% 1)
+def chain(d: u64) : u64 := {
+  let b := twice(twice(byteBuf(0), d), 7);
+  number(b, 0)
+}
+#eval chain(1) -- = 1278
+#eval chain(9) -- = 9078
+
+-- In branches: one branch changes the buffer, the other does not, and both may replace it.
+def branch(k: u64) : u64 := {
+  let b := append(byteBuf(0), "x");
+  if k = 0 {
+    push(b, 'a');
+  } else if k = 1 {
+    b := append(byteBuf(0), "yz!");
+  } else if k = 2 {
+    b := byteBufTrunc(b, 0);
+  }
+  len(b) *% 1000 +% at(b, 0)
+}
+#eval branch(0) -- = 2120
+#eval branch(1) -- = 3121
+#eval branch(2) -- = 0
+#eval branch(3) -- = 1120
+
+-- A buffer that one arm of an if consumes is gone afterwards in both.
+def consume(b: ByteBuf) : u64 := len(b)
+def oneArm(c: bool) : u64 := {
+  let b := push(byteBuf(0), 'q');
+  let n := if c then consume(b) else 7;
+  n
+}
+#eval oneArm(true) -- = 1
+#eval oneArm(false) -- = 7
+
+-- Buffers that live in one round of a loop each.
+def rounds(n: u64) : u64 := {
+  let total := 0;
+  for i in 0..n {
+    let b := pushMany(byteBuf(0), 'a', i % 7);
+    total += len(b);
+  }
+  total
+}
+#eval rounds(0) -- = 0
+#eval rounds(100000) -- = 299995
+
+-- A buffer grows from empty to megabytes and keeps every byte.
+def big(n: u64) : u64 := {
+  let b := byteBuf(0);
+  for i in 0..n { push(b, i % 251); }
+  let sum := 0;
+  for i in 0..len(b) { sum += b[i]; }
+  len(b) *% 1000000000 +% sum
+}
+#eval big(3000000) -- = 3000000374995128
+def manyNumbers(n: u64) : u64 := {
+  let xs := byteBuf(0);
+  for i in 0..n { push64(xs, i *% 1000000007 % 1000003); }
+  let sum := 0;
+  for i in 0..count(xs) { sum += item(xs, i); }
+  sum
+}
+#eval manyNumbers(500000) -- = 250041369510
+-- byteGet64, byteGet32 and byteLen read a ByteBuf with a name too.
+def reads(x: u64) : u64 := { let b := push64(byteBuf(0), x); if byteLen(b) = 8 then byteGet64(b, 0) +% byteGet32(b, 4) else 1 }
+#eval reads(12884901893)  -- = 12884901896
+
+-- byteBuf(n) needs no proof about n. The program would stop if n were too large, so behind it n + 1 cannot be.
+def room(n: u64) : u64 := { let b := byteBuf(n); len(b) + n + 1 }
+#eval room(5) -- = 11
+#eval room(100000) -- = 200001
+def wider(n: u64) : u64 := { let b := push(byteBuf(2), 9); let c := byteBufGrow(b, n); len(c) * 1000 + at(c, 2) }
+#eval wider(1) -- = 3009
+#eval wider(12) -- = 12009
+def ones(n: u64) : u64 := { let b := byteBufFill(n, 1); let t := 0; for i in 0..n { t += b[i]; } t }
+#eval ones(1234) -- = 1234
+-- With a proof about n the function has a value for theorems too.
+def fewZeros(n: u64) : u64 requires n < 1000 := { let b := byteBuf(n); len(b) }
+theorem fewZerosAll(n: u64) : (if n < 1000 then fewZeros(n) = n else true) := by decide
+-- Functions that call one with such a byteBuf: they know what it promises, and otherwise only its type.
+def sevens(n: u64, x: u64) : ByteBuf ensures len(result) = n := byteBufFill(n, x)
+def middle(n: u64) : u64 := { let b := sevens(n, 7); if n > 9 { b[n / 2] } else 1 }
+#eval middle(5) -- = 1
+#eval middle(50) -- = 7
+def seven(n: u64) : u64 ensures result = 7 := { let b := byteBuf(n); 7 }
+def eleven(n: u64) : u64 := seven(n) + 4
+#eval eleven(3) -- = 11
+def sizes(n: u64) : u64 := { let t := 0; for i in 0..n { if room(i) % 2 = 1 { t += room(i) % 9; } } t }
+#eval sizes(10) -- = 37
+def checkedSize(n: u64) : u64 throws [Odd] ensures result <= n := { let b := byteBuf(n); if n % 2 = 1 then throw Odd else n / 2 }
+def halfOr(n: u64) : u64 := try checkedSize(n) catch Odd then return 99
+#eval halfOr(8) -- = 4
+#eval halfOr(9) -- = 99
+
+-- byteBufCopy may read the buffer that it changes, also where the two parts overlap.
+def is(b: ByteBuf, t: Bytes): bool := equal(b, t)
+def slide(d: u64, s: u64, n: u64): ByteBuf := {
+  let b := append(byteBuf(0), "abcdefgh");
+  if d <= 8 && n <= 8 - d && s <= 8 && n <= 8 - s { byteBufCopy(b, d, b, s, n); }
+  b
+}
+#eval is(slide(2, 0, 6), "ababcdef")  -- = true
+#eval is(slide(0, 2, 6), "cdefghgh")  -- = true
+#eval is(slide(4, 0, 4), "abcdabcd")  -- = true
+#eval is(slide(3, 3, 5), "abcdefgh")  -- = true
+#eval is(slide(8, 8, 0), "abcdefgh")  -- = true
+def ends(b: ByteBuf): ByteBuf requires len(b) > 9 := byteBufCopy(b, len(b) - 3, b[1..5], 1, 3)
+#eval is(ends(append(byteBuf(0), "0123456789")), "0123456234")  -- = true
+
+-- An argument has its value before the function starts, also when the function then changes the byte that it came from.
+def putAfter(old: u64, b: ByteBuf) : ByteBuf
+  requires len(b) = 8
+:= let c := set(b, 0, 7);
+   if len(c) = 8 then set(c, 1, old) else c
+def firstMoves(first: u64) : u64
+  requires first < 256
+:= let b := byteBufSet64(byteBuf(8), 0, first);
+   let c := if len(b) = 8 then putAfter(b[0], b) else b;
+   if len(c) >= 2 then c[0] *% 1000 +% c[1] else 1
+#eval firstMoves(3) -- = 7003
+#eval firstMoves(200) -- = 7200

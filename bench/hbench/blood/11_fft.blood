@@ -1,0 +1,88 @@
+// hbench 11_fft: 12 passes of an in-place radix-2 FFT over 262,144 complex f64 values.
+// Differences from the C program:
+// - cos and sin are Blood's own std.f64 functions instead of libm's;
+// - the arrays start zeroed, as in the Rust program;
+// - indexing is bounds-checked and integer arithmetic is overflow-checked (Blood's defaults).
+namespace app
+
+priv const FFT_N: u64 = 262144
+priv const FFT_PASSES: u64 = 12
+priv const PI: f64 = 3.14159265358979323846
+
+priv fn fft_inplace(mut re: [f64], mut im: [f64], n: u64) {
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while (j & bit) != 0 {
+            j ^= bit
+            bit >>= 1
+        }
+        j ^= bit
+        if i < j {
+            re.swap(i, j)
+            im.swap(i, j)
+        }
+    }
+
+    let len: u64 = 2
+    while len <= n {
+        let half = len >> 1
+        let ang = -2.0 * PI / len.to_f64()
+        let wlen_r = ang.cos()
+        let wlen_i = ang.sin()
+        let i: u64 = 0
+        while i < n {
+            let wr: f64 = 1.0
+            let wi: f64 = 0.0
+            for k in 0..half {
+                let u = i + k
+                let v = u + half
+                let vr = re[v] * wr - im[v] * wi
+                let vi = re[v] * wi + im[v] * wr
+                let ur = re[u]
+                let ui = im[u]
+                re[u] = ur + vr
+                im[u] = ui + vi
+                re[v] = ur - vr
+                im[v] = ui - vi
+                let nwr = wr * wlen_r - wi * wlen_i
+                let nwi = wr * wlen_i + wi * wlen_r
+                wr = nwr
+                wi = nwi
+            }
+            i += len
+        }
+        len <<= 1
+    }
+}
+
+pub fn main() -> () fails { std.sys.IoError } {
+    let re: Vec<f64> = Vec.filled(FFT_N, 0.0)
+    let im: Vec<f64> = Vec.filled(FFT_N, 0.0)
+
+    let sum_r: f64 = 0.0
+    let sum_i: f64 = 0.0
+    for p in 0..FFT_PASSES {
+        for i in 0..FFT_N {
+            let v1 = (i * 73 + p * 31 + 19) & 1023
+            let v2 = (i * 19 + p * 97 + 7) & 1023
+            re[i] = (v1.to_f64() - 512.0) / 512.0
+            im[i] = (v2.to_f64() - 512.0) / 1024.0
+        }
+        fft_inplace(mut re, mut im, FFT_N)
+        let i: u64 = 0
+        while i < FFT_N {
+            sum_r += re[i]
+            sum_i += im[i]
+            i += 17
+        }
+    }
+
+    let hr: f64 = if sum_r < 0.0 { -0.5 } else { 0.5 }
+    let hi: f64 = if sum_i < 0.0 { -0.5 } else { 0.5 }
+    let qr = (sum_r * 100.0 + hr).to_i64()
+    let qi = (sum_i * 100.0 + hi).to_i64()
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("RESULT=$qr:$qi\n")?
+    }
+}

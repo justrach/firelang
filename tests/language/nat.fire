@@ -1,0 +1,96 @@
+-- nat is a number without a largest value. + - * / % and comparisons work on it.
+
+-- nat has no largest number. Literals are nat where a nat is expected.
+def same(n: nat) : nat := n
+def plus(a: nat, b: nat) : nat := a + b
+def minus(a: nat, b: nat) : nat := a - b
+def times(a: nat, b: nat) : nat := a * b
+def quot(a: nat, b: nat) : nat requires b > 0 := a / b
+def rem(a: nat, b: nat) : nat requires b > 0 := a % b
+#eval same(0) -- = 0
+#eval same(18446744073709551616) -- = 18446744073709551616
+#eval same(123456789012345678901234567890123456789) -- = 123456789012345678901234567890123456789
+#eval same(1_000_000_000_000_000_000_000) -- = 1000000000000000000000
+#eval plus(18446744073709551615, 1) -- = 18446744073709551616
+#eval plus(99999999999999999999999999999999999999, 1) -- = 100000000000000000000000000000000000000
+#eval times(18446744073709551616, 18446744073709551616) -- = 340282366920938463463374607431768211456
+#eval times(123456789012345678901234567890, 0) -- = 0
+#eval minus(340282366920938463463374607431768211456, 1) -- = 340282366920938463463374607431768211455
+
+-- nat subtraction stops at zero.
+#eval minus(3, 5) -- = 0
+#eval minus(18446744073709551616, 18446744073709551617) -- = 0
+#eval minus(18446744073709551617, 18446744073709551616) -- = 1
+
+-- Division and remainder of big numbers.
+#eval quot(100000000000000000000000000000000000007, 10000000000000000000) -- = 10000000000000000000
+#eval rem(100000000000000000000000000000000000007, 10000000000000000000) -- = 7
+#eval quot(5, 18446744073709551616) -- = 0
+#eval rem(5, 18446744073709551616) -- = 5
+#eval quot(340282366920938463463374607431768211456, 18446744073709551616) -- = 18446744073709551616
+#eval rem(123456789012345678901234567890, 97) -- = 52
+
+-- Comparisons of nat give bool, also where only the last digit or the high part differs.
+def less(a: nat, b: nat) : bool := a < b
+def atMost(a: nat, b: nat) : bool := a <= b
+def more(a: nat, b: nat) : bool := a > b
+def atLeast(a: nat, b: nat) : bool := a >= b
+def equalNat(a: nat, b: nat) : bool := a = b
+def differs(a: nat, b: nat) : bool := a != b
+#eval less(18446744073709551615, 18446744073709551616) -- = true
+#eval less(18446744073709551616, 1) -- = false
+#eval atMost(18446744073709551616, 18446744073709551616) -- = true
+#eval more(36893488147419103232, 18446744073709551617) -- = true
+#eval atLeast(18446744073709551616, 18446744073709551617) -- = false
+#eval equalNat(100000000000000000000000000001, 100000000000000000000000000002) -- = false
+#eval equalNat(100000000000000000000000000001, 100000000000000000000000000001) -- = true
+#eval differs(18446744073709551616, 0) -- = true
+
+-- nat in a condition, a let and a recursion.
+def clamp(n: nat) : nat := if n > 100000000000000000000 then 100000000000000000000 else n
+def cube(n: nat) : nat := let square := n * n; square * n
+partial def factorial(n: nat) : nat := if n = 0 then 1 else n * factorial(n - 1)
+partial def fib(n: nat, a: nat, b: nat) : nat := if n = 0 then a else fib(n - 1, b, a + b)
+#eval clamp(100000000000000000001) -- = 100000000000000000000
+#eval clamp(99999999999999999999) -- = 99999999999999999999
+#eval cube(10000000000) -- = 1000000000000000000000000000000
+#eval factorial(0) -- = 1
+#eval factorial(30) -- = 265252859812191058636308480000000
+#eval fib(100, 0, 1) -- = 354224848179261915075
+
+-- Contracts and theorems on nat hold for numbers of any size.
+def pred(n: nat) : nat requires n > 0 ensures result + 1 = n := n - 1
+def atLeastOne(n: nat) : nat ensures result > 0 := if n = 0 then 1 else n
+theorem predOfNext(n: nat) : pred(n + 1) = n := by decide
+theorem grows(n: nat) : n < plus(n, 1) := by decide
+theorem stops(n: nat) : n <= 5 → minus(n, 5) = 0 := by decide
+#eval pred(18446744073709551616) -- = 18446744073709551615
+#eval pred(1) -- = 0
+#eval pred(atLeastOne(0)) -- = 0
+
+-- Statements work on nat too.
+def power(base: nat, n: u64) : nat := {
+  let r: nat := 1;
+  for i in 0..n { r := r * base; }
+  r
+}
+#eval power(2, 0) -- = 1
+#eval power(2, 100) -- = 1267650600228229401496703205376
+#eval power(10, 30) -- = 1000000000000000000000000000000
+def decimals(n: nat) : u64 := {
+  let count := 1;
+  while n >= 10 {
+    n := n / 10;
+    count += 1;
+  }
+  count
+}
+#eval decimals(0) -- = 1
+#eval decimals(340282366920938463463374607431768211456) -- = 39
+
+-- A function that throws can return nat, of any size.
+def checkedPred(n: nat) : nat throws [Underflow] := if n = 0 then throw Underflow else n - 1
+def predOr(n: nat) : nat := try checkedPred(n) catch Underflow then 42
+#eval predOr(0) -- = 42
+#eval predOr(1) -- = 0
+#eval predOr(340282366920938463463374607431768211456) -- = 340282366920938463463374607431768211455

@@ -1,0 +1,147 @@
+-- isDigit, isLetter and isSpace at the borders of their ranges.
+#eval isDigit('0') && isDigit('9') -- = true
+#eval isDigit('/') || isDigit(':') -- = false
+#eval isDigit(0) || isDigit(304) -- = false
+#eval isLetter('a') && isLetter('z') && isLetter('A') && isLetter('Z') -- = true
+#eval isLetter('@') || isLetter('[') || isLetter('`') || isLetter('{') -- = false
+#eval isLetter('5') || isLetter('_') -- = false
+#eval isSpace(' ') && isSpace('\t') && isSpace('\n') && isSpace('\r') && isSpace(11) && isSpace(12) -- = true
+#eval isSpace(0) || isSpace(8) || isSpace(14) || isSpace(31) || isSpace('!') -- = false
+
+-- toLower and toUpper change letters only.
+#eval toLower('A') * 1000 + toLower('Z') -- = 97122
+#eval toLower('a') * 1000 + toLower('@') -- = 97064
+#eval toLower('[') -- = 91
+#eval toUpper('a') * 1000 + toUpper('z') -- = 65090
+#eval toUpper('Q') * 1000 + toUpper('`') -- = 81096
+#eval toUpper('{') -- = 123
+#eval toUpper(353) -- = 353
+
+-- find is the place of the first such byte from i on, or the length.
+#eval find("banana", 0, 'b') -- = 0
+#eval find("banana", 0, 'a') -- = 1
+#eval find("banana", 2, 'a') -- = 3
+#eval find("banana", 5, 'a') -- = 5
+#eval find("banana", 6, 'a') -- = 6
+#eval find("banana", 100, 'a') -- = 6
+#eval find("banana", 0, 'x') -- = 6
+#eval find("", 0, 'x') -- = 0
+#eval find("a\0b", 0, 0) -- = 1
+
+-- lineEnd is the place of the next '\n', or the length. The next line starts one later.
+#eval lineEnd("ab\ncd", 0) -- = 2
+#eval lineEnd("ab\ncd", 2) -- = 2
+#eval lineEnd("ab\ncd", 3) -- = 5
+#eval lineEnd("\n\n", 1) -- = 1
+#eval lineEnd("", 0) -- = 0
+#eval lineEnd("ab", 9) -- = 2
+def lines(s: Bytes) : u64 := {
+  let i := 0;
+  let n := 0;
+  let longest := 0;
+  while i < len(s) {
+    let e := lineEnd(s, i);
+    longest := max(longest, e -% i);
+    n += 1;
+    i := e +% 1;
+  }
+  n *% 100 +% longest
+}
+#eval lines("a\nbbb\n\ncc") -- = 403
+#eval lines("a\n") -- = 101
+#eval lines("") -- = 0
+
+-- skipSpace goes over spaces, wordEnd over everything else.
+#eval skipSpace("  \t\r\n x", 0) -- = 6
+#eval skipSpace("x  ", 0) -- = 0
+#eval skipSpace("x  ", 1) -- = 3
+#eval skipSpace("", 0) -- = 0
+#eval skipSpace("ab", 5) -- = 2
+#eval wordEnd("one two", 0) -- = 3
+#eval wordEnd("one two", 3) -- = 3
+#eval wordEnd("one two", 4) -- = 7
+#eval wordEnd("one\ttwo", 1) -- = 3
+#eval wordEnd("", 0) -- = 0
+#eval wordEnd("ab", 9) -- = 2
+def words(s: Bytes) : u64 := {
+  let i := skipSpace(s, 0);
+  let n := 0;
+  let chars := 0;
+  while i < len(s) {
+    let e := wordEnd(s, i);
+    n += 1;
+    chars += e -% i;
+    i := skipSpace(s, e);
+  }
+  n *% 100 +% chars
+}
+#eval words("  the  quick\nfox ") -- = 311
+#eval words(" \n\t ") -- = 0
+
+-- findText is the place where a text starts, or the length.
+#eval findText("hello world", 0, "hello") -- = 0
+#eval findText("hello world", 0, "world") -- = 6
+#eval findText("hello world", 0, "o") -- = 4
+#eval findText("hello world", 5, "o") -- = 7
+#eval findText("hello world", 0, "d") -- = 10
+#eval findText("hello world", 0, "worlds") -- = 11
+#eval findText("aaab", 0, "aab") -- = 1
+#eval findText("ababac", 0, "abac") -- = 2
+#eval findText("abc", 0, "abcd") -- = 3
+#eval findText("abc", 1, "") -- = 1
+#eval findText("abc", 3, "") -- = 3
+#eval findText("", 0, "a") -- = 0
+#eval findText("abc", 9, "a") -- = 3
+
+-- startsWith.
+#eval startsWith("firefly", "fire") -- = true
+#eval startsWith("fire", "fire") -- = true
+#eval startsWith("fir", "fire") -- = false
+#eval startsWith("fire", "") -- = true
+#eval startsWith("", "") -- = true
+#eval startsWith("", "a") -- = false
+#eval startsWith("Fire", "fire") -- = false
+#eval startsWith("0123456789abcdef", "0123456789abcdeX") -- = false
+
+-- equal compares the length and every byte, also behind the first 8.
+#eval equal("", "") -- = true
+#eval equal("a", "") -- = false
+#eval equal("abcdefgh", "abcdefgh") -- = true
+#eval equal("abcdefgh", "abcdefgH") -- = false
+#eval equal("abcdefghi", "abcdefghj") -- = false
+#eval equal("0123456789abcdef!", "0123456789abcdef!") -- = true
+#eval equal("0123456789abcdef!", "0123456789abcdef?") -- = false
+#eval equal("abcdefgh", "abcdefghi") -- = false
+
+-- compare gives 0 if a comes first, 1 if they are equal and 2 if a comes after b.
+#eval compare("", "") -- = 1
+#eval compare("", "a") -- = 0
+#eval compare("a", "") -- = 2
+#eval compare("abc", "abd") -- = 0
+#eval compare("abd", "abc") -- = 2
+#eval compare("abc", "abc") -- = 1
+#eval compare("ab", "abc") -- = 0
+#eval compare("abc", "ab") -- = 2
+#eval compare("Z", "a") -- = 0
+#eval compare("10", "9") -- = 0
+#eval compare("\0", "") -- = 2
+-- Bytes have no sign: 200 comes after 'a'.
+def highByte(c: u64) : u64 := compare(push(byteBuf(0), c), "a")
+#eval highByte(200) -- = 2
+#eval highByte(10) -- = 0
+
+-- hash depends on every byte and on the length. The same text has the same hash, also as a part.
+#eval hash("") = hash("") -- = true
+#eval hash("fire") = hash("fire") -- = true
+#eval hash("a") != hash("b") -- = true
+#eval hash("") != hash("\0") -- = true
+#eval hash("0123456789") != hash("0123456780") -- = true
+#eval hash("ab") != hash("ba") -- = true
+def partHash(s: Bytes) : bool := if len(s) >= 5 then hash(s[1..5]) = hash("fire") else false
+#eval partHash("afirez") -- = true
+-- pushZeros and pushText, the functions behind {n:05} and {s:5}.
+def zeros(x: u64, w: u64) : ByteBuf := pushZeros(byteBuf(0), x, w)
+def behind(s: Bytes, w: u64) : ByteBuf := pushText(byteBuf(0), s, w)
+#eval equal(zeros(7, 3), "007") && equal(zeros(0, 1), "0") && equal(zeros(0, 0), "0") && equal(zeros(1234, 2), "1234")  -- = true
+#eval equal(zeros(18446744073709551615, 22), "0018446744073709551615")  -- = true
+#eval equal(behind("ab", 4), "ab  ") && equal(behind("", 2), "  ") && equal(behind("abc", 2), "abc")  -- = true

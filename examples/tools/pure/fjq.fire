@@ -14444,7 +14444,7 @@ def openRead(path: Bytes) : u64 uses [Io] :=
 def closeFd(fd: u64) : u64 uses [Io] := try Io.close(fd) catch Io.Invalid then 0 catch Io.Failure then 0
 partial def fileSize(fd: u64) : u64 uses [Io] :=
   let st := statNew();
-  let r := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 0 catch Io.Failure then 0;
+  let r := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then return 0 catch Io.Failure then return 0;
   if r = 0 && statKind(st) = 8 then statSize(st) else 0
 
 -- Writes arena bytes [from, stop); false if that fails.

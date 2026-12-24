@@ -1,0 +1,10 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 381 260
+partial def f(a: Bytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(a) then s else
+  f(a, i + 1, Bit.add(Bit.mul(s, 3), Bit.add(byteGet(a, i), Float.cmp(Float.fromU64(i), Float.fromU64(2)))))
+partial def cnt(n: u64, x: u64, s: u64) : u64 :=
+  if n = 0 then s else cnt(n - 1, Float.add(x, 4607182418800017408), Bit.add(Bit.mul(s, 3), Float.cmp(x, 4611686018427387904)))
+partial def main() : u64 := let b := byteBufFill(5, 1); f(byteBufBytes(b), 0, 1)
+#eval main()
+#eval cnt(5, 0, 1)

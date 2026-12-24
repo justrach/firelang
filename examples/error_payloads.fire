@@ -12,7 +12,7 @@ def make(n: u64) : Buffer throws [Empty]
 := if n = 0 then throw Empty else set(buffer(n), 0, 42)
 
 def firstOrZero(n: u64) : u64 :=
-  let buf := try make(n) catch Empty then 0;
+  let buf := try make(n) catch Empty then return 0;
   get(buf, 0)
 
 theorem yes(n: u64) : n > 0 -> positive(n) := by decide

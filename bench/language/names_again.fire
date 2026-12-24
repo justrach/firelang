@@ -1,0 +1,35 @@
+-- A let may use a name again, also in a loop, in an inner let and for a buffer that has moved. The exit status is 42.
+def twice(x: u64) : u64 requires x < 1000 ensures result = x * 4 := let x := x + x; let x := x + x; x
+partial def loop(b: ByteBuf, i: u64, n: u64) : ByteBuf
+  ensures len(result) >= len(b)
+:= if i >= n then b
+  else
+    let b := push(b, 'a' +% i % 26);
+    let b := if i % 3 = 0 then push(b, '\n') else b;
+    let i := i +% 1;
+    loop(b, i, n)
+partial def sum(s: Bytes, i: u64, t: u64) : u64 :=
+  if i >= len(s) then t
+  else
+    let c := s[i];
+    let c := if c = '\n' then 0 else c;
+    let t := t +% c;
+    let i := i + 1;
+    sum(s, i, t)
+partial def local(n: u64) : u64 :=
+  let a := buffer(4);
+  let a := set(a, 1, n);
+  let a := set(a, 2, a[1] / 2);
+  let v := borrow(a);
+  let n := v[1] / 2 + v[2] / 2;
+  let v := n / 2;
+  let a := v / 2;
+  a
+def nest(x: u64) : u64 := let y := (let x := 3; x); let z := (let y := x; let x := 9; x +% y); let x := x +% y; x +% z
+def pick(s: Bytes, i: u64, j: u64) : u64 := if i <= j && j <= len(s) then (let s := s[i..j]; let s := s[0..]; len(s)) else 0
+partial def main() : u64 :=
+  let b := byteBuf(0);
+  let b := loop(b, 0, 100);
+  let t := sum(b, 0, 0);
+  let t2 := t - t % 1000;
+  if len(b) = 134 && t = 10906 && twice(5) = 20 && local(400) = 75 && nest(1) = 14 && pick("hello", 1, 4) = 3 then 42 else local(400)

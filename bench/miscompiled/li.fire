@@ -1,0 +1,8 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 1 1 1
+partial def a(k: u64, q1: u64, q2: u64) : u64 := if k = 0 then q2 else a(Bit.sub(k, 1), 1, q1)
+partial def b(k: u64, q1: u64, q2: u64) : u64 := if k = 0 then q2 else if q2 > 1000 then b(Bit.sub(k, 1), Bit.or(q2, k), 0) else b(Bit.sub(k, 1), 1, q1)
+partial def c(k: u64, q1: u64, q2: u64) : u64 := if k = 0 then q2 else if q2 > 1000 then c(Bit.sub(k, 1), q2, 0) else c(Bit.sub(k, 1), 1, q1)
+#eval a(8, 107, 0)
+#eval b(8, 107, 0)
+#eval c(8, 107, 0)

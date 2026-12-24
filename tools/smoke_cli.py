@@ -40,15 +40,23 @@ def smoke(dist, work):
     assert run('run', 'ported.fire') == 'high(low(41)) = 42'
     run('ainit', 'hello')
     project = work / 'hello'
-    assert 'fire lint' in (project / 'AGENTS.md').read_text()
+    assert '# Fire in one page' in (project / 'AGENTS.md').read_text()
+    assert run('guide') in (project / 'AGENTS.md').read_text()
+    assert 'pushNumber(b: ByteBuf, x: u64) : ByteBuf' in run('std', 'decimal')
     run('-C', 'hello', 'fmt', '--check')
-    assert json.loads(run('-C', 'hello', 'lint', '--strict', '--json')) == []
     for action in ['check', 'test']:
         assert json.loads(run('-C', 'hello', action, '--json'))['ok']
-    assert run('-C', 'hello', 'run') == 'main() = 42'
+    assert run('-C', 'hello', 'run') == 'the answer is 42'
+    (work / 'wrong.fire').write_text('partial def main() : u64 uses [Io] := prnt("hi")\n')
+    wrong = json.loads(run('check', '--json', 'wrong.fire', status=1))['diagnostic']
+    assert 'wrong.fire:1:39: unknown function `prnt`' in wrong and 'print(s: Bytes) : u64 uses [Io]' in wrong
     run('-C', 'hello', 'build', '--release')
     binary = project / 'target/release' / ('hello.exe' if windows else 'hello')
-    assert sp.check_output([binary], text=True, timeout=10).strip() == 'main() = 42'
+    assert sp.check_output([binary], text=True, timeout=10).strip() == 'the answer is 42'
+    # The linter reads scalar programs.
+    (project / 'src/main.fire').write_text('def main() : u64 := 42\n\n#eval main()\n')
+    (project / 'tests/main.fire').write_text('theorem answer() : main() = 42 := by decide\n')
+    assert json.loads(run('-C', 'hello', 'lint', '--strict', '--json')) == []
     warning = project / 'tests/warning.fire'
     warning.write_text('def keep(x: u64) : u64 := main()\n')
     item, = json.loads(run('-C', 'hello', 'lint', '--json', '--strict', status=1))

@@ -1,0 +1,27 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 162 6912
+-- A name lived in the register that caches products: the next product replaced it.
+partial def f(m: ByteBuf, i: u64, n: u64, j: u64, q: u64, p: u64, s: u64) : ByteBuf :=
+  if i = 0 then m else
+  if j >= byteBufLen(m) then m else
+  let w := Bit.mul(j, 3);
+  f(byteBufSet(m, j, if j != 7 then Bit.add(n, p) else 0), i - 1, w, j, q, w, Bit.mul(s, 31))
+partial def g(m: ByteBuf, i: u64, n: u64, j: u64) : ByteBuf :=
+  if i = 0 then m else
+  if i >= byteBufLen(m) then m else
+  let w := (let z := (let y := 1; Bit.mul(y, 8)); Bit.mul(z, 8));
+  g(byteBufSet(m, i, w), i - 1, n, w)
+partial def total(b: Bytes, i: u64, n: u64) : u64 :=
+  if i >= byteLen(b) then n else total(b, i + 1, Bit.add(Bit.mul(n, 3), byteGet(b, i)))
+partial def ff(j: u64) : u64 :=
+  let c := f(byteBuf(6), 5, 1, j, 1, 0, 1);
+  let r := total(byteBufBytes(c), 0, 0);
+  let d := byteBufDrop(c);
+  r
+partial def gg(i: u64) : u64 :=
+  let c := g(byteBuf(6), i, 4, 50);
+  let r := total(byteBufBytes(c), 0, 0);
+  let d := byteBufDrop(c);
+  r
+#eval ff(3)
+#eval gg(2)

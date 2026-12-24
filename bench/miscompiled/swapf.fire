@@ -1,0 +1,8 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 30 16
+partial def go(n: u64, a: u64, b: u64, t: u64) : u64 :=
+  if n = 0 then t else go(Bit.sub(n, 1), b, a, Float.add(t, Float.mul(a, b)))
+partial def alt(n: u64, a: u64, b: u64, t: u64) : u64 :=
+  if n = 0 then t else alt(Bit.sub(n, 1), b, a, Float.add(t, a))
+#eval Float.toI64(go(2, Float.fromI64(3), Float.fromI64(5), 0))
+#eval Float.toI64(alt(4, Float.fromI64(3), Float.fromI64(5), 0))

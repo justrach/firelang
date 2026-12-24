@@ -1,0 +1,18 @@
+-- expect: 738 738 2 18 4
+-- wrong in 0.0.3.12 on: x86-64
+-- `if x = 0 then 0 else x - 1` in the registers of an x86-64 loop: SUB replaced the flags of the test, so 0 gave
+-- 2^64 - 1 and 1 gave 1.
+partial def inSum(n: u64, x: u64, h: u64): u64 := if n = 0 then h else
+  inSum(n - 1, Bit.shr(x, 1), Bit.add(Bit.mul(h, 3), if x = 0 then 0 else x - 1))
+partial def wraps(n: u64, x: u64, h: u64): u64 := if n = 0 then h else
+  wraps(n - 1, Bit.shr(x, 1), Bit.add(Bit.mul(h, 3), if x = 0 then 0 else Bit.sub(x, 1)))
+partial def named(n: u64, x: u64, h: u64): u64 := if n = 0 then h else
+  let k := x % 4; let y := if k = 0 then 0 else k - 1; named(n - 1, Bit.shr(x, 1), Bit.add(h, Bit.mul(y, y)))
+partial def other(n: u64, x: u64, h: u64): u64 := if n = 0 then h else
+  other(n - 1, Bit.shr(x, 1), Bit.add(Bit.mul(h, 2), if x != 0 then x - 1 else 0))
+partial def itself(n: u64, x: u64): u64 := if n = 0 then x else itself(n - 1, if x = 0 then 0 else x - 1)
+#eval inSum(5, 9, 0)
+#eval wraps(5, 9, 0)
+#eval named(9, 41, 0)
+#eval other(3, 5, 0)
+#eval itself(5, 9)

@@ -1,0 +1,293 @@
+-- hbench 06_sha256: SHA-256 of a 1 MiB pattern buffer fed 128 times (128 MiB).
+-- Algorithm matches hlangdev/hbench (BSD-3-Clause) C kernel.
+--
+-- Differences from the C program:
+--   * The Sha256 struct is two byte buffers: `s` (h[8] at 0, the working
+--     a..h at 32, total_len at 64, buf_len at 72) and `buf` (the 64-byte block).
+--   * w[64] and K[64] are heap buffers. K is written once at the start,
+--     where C has it in .rodata.
+--   * The big-endian message words are read two at a time (one 64-bit load
+--     and a byte swap by masks) instead of with four byte loads each.
+--   * The 64 rounds run four per loop step. Between steps a..h are in `s`.
+--   * t1 adds the same five terms in another order, and ch and maj use the
+--     equal forms g^(e&(f^g)) and (a&b)^(c&(a^b)). The results are the same.
+--   * 32-bit words are held in u64 and masked where a high bit could matter.
+--   * a..h leave each step as four 64-bit stores of word pairs.
+-- One thread, no other difference in the work.
+
+def lo32(x: u64) : u64 := Bit.and(x, 4294967295)
+-- Two clean 32-bit words as one little-endian 64-bit word.
+def pair(lo: u64, hi: u64) : u64 := Bit.or(lo, Bit.shl(hi, 32))
+-- A clean 32-bit x rotated right by n.
+def ror(x: u64, n: u64) : u64
+  requires n > 0 && n < 32
+:= Bit.or(Bit.shr(x, n), Bit.shl(x, 32 - n)) % 4294967296
+
+def big1(x: u64) : u64 := Bit.xor(Bit.xor(ror(x, 6), ror(x, 11)), ror(x, 25))
+def big0(x: u64) : u64 := Bit.xor(Bit.xor(ror(x, 2), ror(x, 13)), ror(x, 22))
+def small0(x: u64) : u64 := Bit.xor(Bit.xor(ror(x, 7), ror(x, 18)), Bit.shr(x, 3))
+def small1(x: u64) : u64 := Bit.xor(Bit.xor(ror(x, 17), ror(x, 19)), Bit.shr(x, 10))
+def ch(e: u64, f: u64, g: u64) : u64 := Bit.xor(g, Bit.and(e, Bit.xor(f, g)))
+def maj(a: u64, b: u64, c: u64) : u64 := Bit.xor(Bit.and(a, b), Bit.and(c, Bit.xor(a, b)))
+
+theorem ch_same(e: u64, f: u64, g: u64) :
+  ch(e, f, g) = Bit.xor(Bit.and(e, f), Bit.and(Bit.xor(e, 18446744073709551615), g)) := by decide
+theorem maj_same(a: u64, b: u64, c: u64) :
+  maj(a, b, c) = Bit.xor(Bit.xor(Bit.and(a, b), Bit.and(a, c)), Bit.and(b, c)) := by decide
+
+-- swap2(swap1(x)) reverses the bytes of both 32-bit halves of x.
+def swap1(x: u64) : u64 := Bit.or(Bit.and(Bit.shr(x, 8), 71777214294589695), Bit.shl(Bit.and(x, 71777214294589695), 8))
+def swap2(x: u64) : u64 := Bit.or(Bit.and(Bit.shr(x, 16), 281470681808895), Bit.shl(Bit.and(x, 281470681808895), 16))
+
+-- w[0..16]
+partial def load(w: MutBytes, blk: MutBytes, off: u64, i: u64) : u64
+  requires byteLen(w) = 256 && byteLen(blk) >= 64 && off <= byteLen(blk) - 64
+:= if i > 56 then 0 else
+   let p := byteGet64(blk, off + i);
+   let q := swap1(p);
+   let x := byteSet64(w, i, swap2(q));
+   load(w, blk, off, i + 8)
+
+-- w[16..64]. i is the byte offset of w[n - 16].
+partial def expand(w: MutBytes, i: u64) : u64
+  requires byteLen(w) = 256
+:= if i > 188 then 0 else
+   let p := byteGet32(w, i + 4);
+   let q := byteGet32(w, i + 56);
+   let x := byteSet32(w, i + 64, Bit.add(Bit.add(byteGet32(w, i), small0(p)),
+     Bit.add(byteGet32(w, i + 36), small1(q))));
+   expand(w, i + 4)
+
+-- Rounds i/4 .. 63, four per step, on the working variables at s[32..64].
+partial def rounds(s: MutBytes, w: MutBytes, k: Bytes, i: u64) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256
+:= if i > 240 then 0 else
+   let a := byteGet32(s, 32);
+   let b := byteGet32(s, 36);
+   let c := byteGet32(s, 40);
+   let d := byteGet32(s, 44);
+   let e := byteGet32(s, 48);
+   let f := byteGet32(s, 52);
+   let g := byteGet32(s, 56);
+   let h := byteGet32(s, 60);
+   let t0 := Bit.add(Bit.add(Bit.add(h, byteGet32(k, i)), Bit.add(byteGet32(w, i), ch(e, f, g))), big1(e));
+   let e0 := lo32(Bit.add(d, t0));
+   let a0 := lo32(Bit.add(Bit.add(t0, maj(a, b, c)), big0(a)));
+   let t1 := Bit.add(Bit.add(Bit.add(g, byteGet32(k, i + 4)), Bit.add(byteGet32(w, i + 4), ch(e0, e, f))), big1(e0));
+   let e1 := lo32(Bit.add(c, t1));
+   let a1 := lo32(Bit.add(Bit.add(t1, maj(a0, a, b)), big0(a0)));
+   let t2 := Bit.add(Bit.add(Bit.add(f, byteGet32(k, i + 8)), Bit.add(byteGet32(w, i + 8), ch(e1, e0, e))), big1(e1));
+   let e2 := lo32(Bit.add(b, t2));
+   let a2 := lo32(Bit.add(Bit.add(t2, maj(a1, a0, a)), big0(a1)));
+   let t3 := Bit.add(Bit.add(Bit.add(e, byteGet32(k, i + 12)), Bit.add(byteGet32(w, i + 12), ch(e2, e1, e0))), big1(e2));
+   let e3 := lo32(Bit.add(a, t3));
+   let a3 := lo32(Bit.add(Bit.add(t3, maj(a2, a1, a0)), big0(a2)));
+   let x0 := byteSet64(s, 32, pair(a3, a2));
+   let x1 := byteSet64(s, 40, pair(a1, a0));
+   let x2 := byteSet64(s, 48, pair(e3, e2));
+   let x3 := byteSet64(s, 56, pair(e1, e0));
+   rounds(s, w, k, i + 16)
+
+-- a..h := h[0..8]
+partial def start(s: MutBytes, i: u64) : u64
+  requires byteLen(s) = 80
+:= if i > 24 then 0 else let x := byteSet64(s, i + 32, byteGet64(s, i)); start(s, i + 8)
+
+-- h[0..8] += a..h
+partial def finishBlock(s: MutBytes, i: u64) : u64
+  requires byteLen(s) = 80
+:= if i > 28 then 0 else
+   let x := byteSet32(s, i, Bit.add(byteGet32(s, i), byteGet32(s, i + 32)));
+   finishBlock(s, i + 4)
+
+partial def compress(s: MutBytes, w: MutBytes, k: Bytes, blk: MutBytes, off: u64) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256
+  requires byteLen(blk) >= 64 && off <= byteLen(blk) - 64
+:= let x0 := load(w, blk, off, 0);
+   let x1 := expand(w, 0);
+   let x2 := start(s, 0);
+   let x3 := rounds(s, w, k, 0);
+   finishBlock(s, 0)
+
+-- Compress every whole block of data[off..]. The result is where the rest starts.
+partial def blocks(s: MutBytes, w: MutBytes, k: Bytes, data: MutBytes, off: u64) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256
+  requires off <= byteLen(data)
+  ensures off <= result && result <= byteLen(data) && byteLen(data) - result < 64
+:= if byteLen(data) - off < 64 then off else
+   let x := compress(s, w, k, data, off);
+   blocks(s, w, k, data, off + 64)
+
+-- memcpy(dst + d, src + i, end - i)
+partial def copy(dst: MutBytes, d: u64, src: MutBytes, i: u64, end: u64) : u64
+  requires i <= end && end <= byteLen(src) && d <= byteLen(dst) && end - i <= byteLen(dst) - d
+:= if i >= end then 0 else
+   let x := byteSet(dst, d, byteGet(src, i));
+   copy(dst, d + 1, src, i + 1, end)
+
+partial def fillZero(b: MutBytes, i: u64, end: u64) : u64
+  requires i <= end && end <= byteLen(b)
+:= if i >= end then 0 else let x := byteSet(b, i, 0); fillZero(b, i + 1, end)
+
+partial def update(s: MutBytes, w: MutBytes, k: Bytes, buf: MutBytes, data: MutBytes) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256 && byteLen(buf) = 64
+:= let len := byteLen(data);
+   let x0 := byteSet64(s, 64, Bit.add(byteGet64(s, 64), len));
+   let held := byteGet64(s, 72);
+   let take := if held = 0 || held >= 64 then 0 else if len < 64 - held then len else 64 - held;
+   let x1 := if held = 0 || held >= 64 then 0 else
+     let y0 := copy(buf, held, data, 0, take);
+     if held + take = 64 then
+       let y1 := compress(s, w, k, buf, 0);
+       byteSet64(s, 72, 0)
+     else byteSet64(s, 72, held + take);
+   let off := blocks(s, w, k, data, take);
+   if off = len then 0 else
+   let kept := byteGet64(s, 72);
+   if kept > 64 || len - off > 64 - kept then 0 else
+   let y2 := copy(buf, kept, data, off, len);
+   byteSet64(s, 72, kept + (len - off))
+
+partial def finish(s: MutBytes, w: MutBytes, k: Bytes, buf: MutBytes) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256 && byteLen(buf) = 64
+:= let bits := Bit.shl(byteGet64(s, 64), 3);
+   let held := byteGet64(s, 72);
+   if held >= 64 then 0 else
+   let x0 := byteSet(buf, held, 128);
+   let x1 := if held + 1 > 56 then
+     let y0 := fillZero(buf, held + 1, 64);
+     let y1 := compress(s, w, k, buf, 0);
+     fillZero(buf, 0, 56)
+   else fillZero(buf, held + 1, 56);
+   let r := swap2(swap1(bits));
+   let x2 := byteSet64(buf, 56, Bit.or(Bit.shr(r, 32), Bit.shl(r, 32)));
+   compress(s, w, k, buf, 0)
+
+partial def pattern(b: MutBytes, i: u64) : u64
+  requires i <= byteLen(b) && byteLen(b) <= 1048576
+:= if i >= byteLen(b) then 0 else
+   let x := byteSet(b, i, Bit.and(Bit.xor(Bit.add(Bit.mul(i, 31), 17), Bit.shr(i, 7)), 255));
+   pattern(b, i + 1)
+
+partial def repeat(s: MutBytes, w: MutBytes, k: Bytes, buf: MutBytes, data: MutBytes, n: u64) : u64
+  requires byteLen(s) = 80 && byteLen(w) = 256 && byteLen(k) = 256 && byteLen(buf) = 64
+:= if n = 0 then 0 else let x := update(s, w, k, buf, data); repeat(s, w, k, buf, data, n - 1)
+
+def hexDigit(x: u64) : u64
+  requires x < 16
+:= if x < 10 then x + 48 else x + 87
+
+-- The digest: h[0..8] as big-endian words, two hex digits per byte.
+partial def hex(out: ByteBuf, s: Bytes, i: u64) : ByteBuf
+  requires byteLen(s) >= 32 && i <= 32 && byteBufLen(out) = 7 + 2 * i
+  ensures byteBufLen(result) = 71
+:= if i = 32 then out else
+   let c := byteGet(s, Bit.xor(i, 3));
+   let a := byteBufPush(out, hexDigit(Bit.shr(c, 4)));
+   hex(byteBufPush(a, hexDigit(Bit.and(c, 15))), s, i + 1)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : u64 uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then 0 else
+   let n := writeSome(byteSlice(s, at, byteLen(s)));
+   if n = 0 then 1 else writeAll(s, at + n)
+
+def constants(k: MutBytes) : u64
+  requires byteLen(k) = 256
+:= let k0 := byteSet32(k, 0, 1116352408);
+   let k1 := byteSet32(k, 4, 1899447441);
+   let k2 := byteSet32(k, 8, 3049323471);
+   let k3 := byteSet32(k, 12, 3921009573);
+   let k4 := byteSet32(k, 16, 961987163);
+   let k5 := byteSet32(k, 20, 1508970993);
+   let k6 := byteSet32(k, 24, 2453635748);
+   let k7 := byteSet32(k, 28, 2870763221);
+   let k8 := byteSet32(k, 32, 3624381080);
+   let k9 := byteSet32(k, 36, 310598401);
+   let k10 := byteSet32(k, 40, 607225278);
+   let k11 := byteSet32(k, 44, 1426881987);
+   let k12 := byteSet32(k, 48, 1925078388);
+   let k13 := byteSet32(k, 52, 2162078206);
+   let k14 := byteSet32(k, 56, 2614888103);
+   let k15 := byteSet32(k, 60, 3248222580);
+   let k16 := byteSet32(k, 64, 3835390401);
+   let k17 := byteSet32(k, 68, 4022224774);
+   let k18 := byteSet32(k, 72, 264347078);
+   let k19 := byteSet32(k, 76, 604807628);
+   let k20 := byteSet32(k, 80, 770255983);
+   let k21 := byteSet32(k, 84, 1249150122);
+   let k22 := byteSet32(k, 88, 1555081692);
+   let k23 := byteSet32(k, 92, 1996064986);
+   let k24 := byteSet32(k, 96, 2554220882);
+   let k25 := byteSet32(k, 100, 2821834349);
+   let k26 := byteSet32(k, 104, 2952996808);
+   let k27 := byteSet32(k, 108, 3210313671);
+   let k28 := byteSet32(k, 112, 3336571891);
+   let k29 := byteSet32(k, 116, 3584528711);
+   let k30 := byteSet32(k, 120, 113926993);
+   let k31 := byteSet32(k, 124, 338241895);
+   let k32 := byteSet32(k, 128, 666307205);
+   let k33 := byteSet32(k, 132, 773529912);
+   let k34 := byteSet32(k, 136, 1294757372);
+   let k35 := byteSet32(k, 140, 1396182291);
+   let k36 := byteSet32(k, 144, 1695183700);
+   let k37 := byteSet32(k, 148, 1986661051);
+   let k38 := byteSet32(k, 152, 2177026350);
+   let k39 := byteSet32(k, 156, 2456956037);
+   let k40 := byteSet32(k, 160, 2730485921);
+   let k41 := byteSet32(k, 164, 2820302411);
+   let k42 := byteSet32(k, 168, 3259730800);
+   let k43 := byteSet32(k, 172, 3345764771);
+   let k44 := byteSet32(k, 176, 3516065817);
+   let k45 := byteSet32(k, 180, 3600352804);
+   let k46 := byteSet32(k, 184, 4094571909);
+   let k47 := byteSet32(k, 188, 275423344);
+   let k48 := byteSet32(k, 192, 430227734);
+   let k49 := byteSet32(k, 196, 506948616);
+   let k50 := byteSet32(k, 200, 659060556);
+   let k51 := byteSet32(k, 204, 883997877);
+   let k52 := byteSet32(k, 208, 958139571);
+   let k53 := byteSet32(k, 212, 1322822218);
+   let k54 := byteSet32(k, 216, 1537002063);
+   let k55 := byteSet32(k, 220, 1747873779);
+   let k56 := byteSet32(k, 224, 1955562222);
+   let k57 := byteSet32(k, 228, 2024104815);
+   let k58 := byteSet32(k, 232, 2227730452);
+   let k59 := byteSet32(k, 236, 2361852424);
+   let k60 := byteSet32(k, 240, 2428436474);
+   let k61 := byteSet32(k, 244, 2756734187);
+   let k62 := byteSet32(k, 248, 3204031479);
+   let k63 := byteSet32(k, 252, 3329325298);
+   0
+
+def initial(s: MutBytes) : u64
+  requires byteLen(s) = 80
+:= let h0 := byteSet32(s, 0, 1779033703);
+   let h1 := byteSet32(s, 4, 3144134277);
+   let h2 := byteSet32(s, 8, 1013904242);
+   let h3 := byteSet32(s, 12, 2773480762);
+   let h4 := byteSet32(s, 16, 1359893119);
+   let h5 := byteSet32(s, 20, 2600822924);
+   let h6 := byteSet32(s, 24, 528734635);
+   let h7 := byteSet32(s, 28, 1541459225);
+   0
+
+partial def main() : u64 uses [Io] :=
+  let chunk := byteBuf(1048576);
+  let p := pattern(byteBufMutBytes(chunk), 0);
+  let k := byteBuf(256);
+  let k0 := constants(byteBufMutBytes(k));
+  let s := byteBuf(80);
+  let s0 := initial(byteBufMutBytes(s));
+  let w := byteBuf(256);
+  let buf := byteBuf(64);
+  let r := repeat(byteBufMutBytes(s), byteBufMutBytes(w), byteBufBytes(k), byteBufMutBytes(buf), byteBufMutBytes(chunk), 128);
+  let f := finish(byteBufMutBytes(s), byteBufMutBytes(w), byteBufBytes(k), byteBufMutBytes(buf));
+  let out := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let line := byteBufPush(hex(out, byteBufBytes(s), 0), 10);
+  writeAll(byteBufBytes(line), 0)

@@ -1,0 +1,15 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 417
+-- i * 3 was read after `i + 1` had moved the cached product on.
+partial def f(m: ByteBuf, i: u64, n: u64, j: u64) : ByteBuf :=
+  if i >= n then m else
+  if i >= byteBufLen(m) then m else
+  f(byteBufSet(m, i, j), i + 1, n, Bit.mul(i, 3))
+partial def total(b: Bytes, i: u64, n: u64) : u64 :=
+  if i >= byteLen(b) then n else total(b, i + 1, Bit.add(Bit.mul(n, 3), byteGet(b, i)))
+partial def main() : u64 :=
+  let c := f(byteBuf(6), 0, 6, 1);
+  let r := total(byteBufBytes(c), 0, 0);
+  let d := byteBufDrop(c);
+  r
+#eval main()

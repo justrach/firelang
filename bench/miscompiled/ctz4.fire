@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: --reference, x86-64
+-- expect: 30 8
+def f(a: u64, b: u64, c: u64, d: u64) : u64
+  requires d < 100
+  ensures result < 164
+:= Bit.add(ctz(a), d)
+partial def lp(n: u64, a: u64, s: u64, d: u64) : u64 := if n = 0 then s else lp(Bit.sub(n, 1), Bit.shr(a, 1), Bit.add(Bit.add(s, ctz(a)), d), d)
+#eval lp(3, 64, 0, 5)
+#eval f(8, 0, 0, 5)

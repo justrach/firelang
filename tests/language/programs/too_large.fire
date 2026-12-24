@@ -1,0 +1,9 @@
+-- A buffer of more than 2^44 bytes stops the program, before anything behind it runs.
+-- stdout: "3\n"
+-- stderr: "Fire os: ByteBuf size overflow\n"
+-- status: 1
+def size(n: u64) : u64 := { let b := byteBuf(n); len(b) }
+def main() : u64 uses [Io] := {
+  print(f"{size(3)}\n");
+  print(f"{size(17592186044417)}\n")
+}

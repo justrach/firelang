@@ -1,0 +1,4 @@
+-- len, s[i] and s[i..j] on Words, Buffer and lists. The exit status is 42.
+def f(w: Words, i: u64) : u64 := if i < len(w) then w[i] else 9
+def g(b: Buffer) : u64 := if len(b) > 1 then b[1] else 3
+partial def main() : u64 := let a := [5, 6, 7]; let k := a[1..3]; let b := set(buffer(2), 1, 30); g(b) + a[2] + k[1] + len(k) + 'A' - 65 - 4

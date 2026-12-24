@@ -10,7 +10,7 @@ Each script takes a candidate binary path (or command name on `PATH`) on `argv[1
 |---|---|---|
 | `test_fdu.py` | `/usr/bin/du` (and `gdu` or Python GNU `-b` oracle) | `-s`, `-k`, `-a`, `-c`, `-d N`, `-b` apparent bytes (regular files and symlinks only, as GNU coreutils >= 9.2), multi-path args, `<size>\t<path>\n`, hardlink inode dedup, symlinks not followed, missing path exit `> 0` |
 | `test_ffd.py` | `fd` | `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f\|d\|l`, `-e ext` (excluding `foo.jpg.bak`), `-F`, `-g`, `-i`/`-s`/smart-case, `-d N`, `-p`, `.gitignore` + negation, regex, exit codes |
-| `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
+| `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-b`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
 | `test_fjq.py` | `/usr/bin/jq` | `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `null` on missing keys / out-of-range array indices (not exit 2), >2.5 MiB pretty mixed-key JSON, NDJSON streams, `\|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, `{}`/`[]`, escapes & Unicode surrogates |
 | `test_fawk.py` | `/usr/bin/awk` | `-F` (char & regex), `-v var=val`, `-f progfile`, multi-file `NR`/`FNR`, `BEGIN`/`END`, pattern-action, `$0..$NF`, `NF`/`FS`/`OFS`, floats/negatives/string-to-0 coercion, associative arrays + `for (k in a)`, `if`/`else`/`while`/`for`, `print`/`printf`, `length`/`substr`/`split`/`sub`/`gsub` |
 
@@ -26,7 +26,7 @@ python3 -B bench/dropin/test_fawk.py /usr/bin/awk
 
 Notes:
 - **Emulators**: `test_fawk.py` gives a program that runs in an emulator more time, and `test_fgrep.py` leaves out one limit of its memory. They see an emulated program by the processor that it is for. Set `FIRE_EMULATED=1` where that does not show it, as for x64 programs that `qemu-x86_64 -cpu qemu64` runs on an x64 host.
-- **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file/symlink/directory `st_size` + `(st_dev, st_ino)` hardlink dedup) for `fdu` and all other candidates.
+- **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file and symlink `st_size`, nothing for directories, hard links once) for `fdu` and all other candidates.
 - **`fgrep` vs `rg`**: `fgrep` targets POSIX/GNU `grep` semantics (`/usr/bin/grep`). If `/opt/homebrew/bin/rg` is passed to `test_fgrep.py`, grep-only colliding flags (`-E` encoding vs ERE, `-r` replace vs recursive, zero-count `-c`, multi-file `<stdin>` prefix) are explicitly skipped and logged; `fdu`/`fgrep` candidates run 100% of cases with zero skips.
 
 ### Real-World & Differential Fuzz Suite (`test_realworld_fuzz.py`)
@@ -69,7 +69,9 @@ python3 -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd --trees 2000 --seed 7
 
 ### Random Programs for `fawk` (`fuzz_fawk.py`)
 
-`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. The docstring has the exact rule for differences that are known between the awks, among them that GNU awk 5.2.1 leaves an infinite field out of `$0` and ends the record with undefined bytes instead (`printf 'a 1e999 b\n' | gawk '{ $2 += 1; print }'`); more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
+`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. Where `gawk` decides only its answer counts: that another awk does as `fawk` is not enough, or `fawk` could become a mixture of all of them. The few kinds of programs for which it is enough are in `AGREED`, each with the reason (`sub()` without a match on an element or a field that does not exist, an element without a value that is printed or given to a function, a field that is given to a function that changes the record, `split()` at a match of nothing at the start, `RS` set between a paragraph and the first use of its fields). The smallest part that still differs has to be of that kind, another awk has to do as `fawk`, and the difference has to be gone when the program is changed so that the reason is. The run prints how often each came up. The docstring has the other two differences that are known, one of them that GNU awk 5.2.1 leaves an infinite field out of `$0` and ends the record with undefined bytes instead (`printf 'a 1e999 b\n' | gawk '{ $2 += 1; print }'`); more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
+
+On macOS its awk decides. It has faults of its own; the search looks for each with a small program first and leaves out what that awk gets wrong (`getline x` at the end of the input changes `x`, `0x10` is 16) and the programs about characters, and prints that with the reason. The candidate has to be the `fawk` for macOS.
 
 ```sh
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk                         # 4,000 cases, about a minute
@@ -77,6 +79,10 @@ python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --cases 50000 --seed
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --kind keys --cases 500 # one kind of programs only
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --seed 7 --case 4711    # one case again
 ```
+
+`fawk` does as GNU awk on Linux and Windows and as the awk of the BSDs when it is built for macOS, whose awk that is: in `-Ft`, in the name of standard input, in the order in which commands end, in when the output is written if commands or files are opened or closed in between, and in the status when the output cannot be written. One thing is not followed: in a UTF-8 locale the awk of macOS (version 20200816) counts bytes in `length()` and `substr()`, although it matches and compares characters; `fawk` counts characters there, as POSIX wants and as the later versions of that awk do. `isBsd()` in `fawk.fire` says which, by the target and not by what the system has at run time, so a container without `/proc` changes nothing. `test_fawk.py` builds `fawk` for Linux with this one line changed too and compares it with `original-awk`; `--as-bsd` runs the whole suite on such a program.
+
+What does not fit is told, not cut: a width, a precision or a text of 1 GiB or more ends the program with status 2. `test_fawk.py --large` checks that, which takes up to 12 GB of memory. `CONVFMT` and `OFMT` may ask for up to 4,000 digits.
 
 ## Normalized Benchmark Runner
 
@@ -130,6 +136,36 @@ python3 -B bench/dropin/bench_corpora.py run --root DIR --split blood --fire-dir
 ```
 
 Two differences from Blood's runner: every tool gets the same `-j`, and `rg` and `bgrep` get `--include-zero` in `tree_count`, because `grep -c` names every file it reads. The files are synthetic and uniform, so by `AGENTS.md` Rule 6 they are neither for tuning nor for a headline. Name the split wherever a number from it appears.
+
+## Held-Out 3-Way Results (Linux x86-64, `--threads 1`, `--seed 73914682`, December 2026)
+
+Fire at commit `3ad6fd6`, Blood's tools (bawk 0.2.0, bdu 0.1.3, bfd 0.1.5, bgrep 0.1.9, bjq 0.1.2), and the host's GNU Awk 5.2.1, jq 1.7, ripgrep 14.1.0, fd 10.5.2 and GNU du 9.4, on an Intel Xeon at 2.3 GHz with nothing else running. 6 rounds after 2 warmups in rotated order, one run with a seed that no earlier run had used. Median milliseconds; above 1× Fire is faster. Raw samples and checksums: [`results_linux_x86_64.json`](results_linux_x86_64.json).
+
+| Workload | Fire | Blood | Reference | Reference / Fire | Blood / Fire |
+|---|---:|---:|---:|---:|---:|
+| `awk-access-filter-sum` | 8.78 | 11.02 | 32.86 | 3.74× | 1.26× |
+| `awk-access-status-hist` | 7.77 | 10.74 | 26.97 | 3.47× | 1.38× |
+| `awk-access-coerce-regex` | 10.71 | 14.84 | 29.85 | 2.79× | 1.38× |
+| `jq-pretty-filter` | 9.66 | 8.65 | 77.50 | 8.02× | 0.90× |
+| `jq-ndjson-construct` | 10.32 | 20.72 | 57.25 | 5.55× | 2.01× |
+| `jq-pretty-sort-keys` | 15.58 | 48.06 | 68.94 | 4.43× | 3.09× |
+| `grep-short-literal-1t` | 1.53 | 1.95 | 3.25 | 2.13× | 1.27× |
+| `grep-long-literal-1t` | 2.22 | 2.06 | 2.91 | 1.31× | 0.93× |
+| `grep-regex-1t` | 2.66 | 2.50 | 4.14 | 1.56× | 0.94× |
+| `grep-multifile-matched` | 1.91 | 2.68 | 3.94 | 2.06× | 1.40× |
+| `fd-ext-fire` | 1.39 | 1.64 | 3.96 | 2.86× | 1.18× |
+| `fd-regex-hidden-path` | 1.96 | 2.09 | 4.56 | 2.33× | 1.07× |
+| `fd-noignore-glob` | 1.43 | 1.60 | 3.09 | 2.17× | 1.12× |
+| `du-posix-summary-k` | 1.93 | 2.07 | 2.82 | 1.46× | 1.07× |
+| `du-posix-depth-c` | 1.62 | 1.73 | 2.90 | 1.79× | 1.07× |
+| `du-posix-depth-k-c` | 1.53 | 1.89 | 3.43 | 2.24× | 1.24× |
+| `du-apparent-bytes` | 2.16 | 2.21 | 2.94 | 1.36× | 1.02× |
+
+All 17 Fire outputs are the same bytes as the reference's. So are Blood's.
+
+- Against the reference tools Fire is more than 5% faster in 17 of 17 workloads and slower in none.
+- Against Blood it is more than 5% faster in 13 and more than 5% slower in 3: `jq-pretty-filter`, `grep-long-literal-1t`, `grep-regex-1t`.
+- Most of these runs take one to three milliseconds, and starting a process is a good part of that.
 
 ## Held-Out 3-Way Results (Apple Silicon, `--threads 1`, `--seed 20261231`)
 

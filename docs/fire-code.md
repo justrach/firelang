@@ -1,6 +1,6 @@
 # Fire Code
 
-[Fire](../README.md) · [Fire language and native compiler](language.md) · [Compiler tools and benchmarks](tools.md)
+[Fire](../README.md) · [The Fire language](language.md) · [Projects, builds and targets](native.md) · [Compiler tools and benchmarks](tools.md)
 
 `./firec code` extends [Microsoft FreeHand’s model-facing loop](https://github.com/microsoft/FreeHand/tree/a5e3ebefb17393649549ff855551e4fd74bccadc#the-idea) with named tools, parallel advisers and a JSONL interface. The model picks the strategy and ends a task by replying without tool calls. [Fire](../harness/agent.fire) owns the conversation loop. The [executor](../harness/execution.fire) runs interactive, headless, JSONL and adviser requests through the same provider boundary. Providers propose work; Fire checks the batch, enforces budgets and asks for approval locally. The launcher builds the agent and [file operations](../harness/workspace.fire) with the self-hosted Fire compiler and Apple linker. This native kit targets Apple Silicon macOS and uses system APIs, [system libcurl](../runtime/http.c), a [bundled timeout helper](../runtime/deadline.c) and static cJSON (`brew install cjson` to build).
 

@@ -1,0 +1,35 @@
+-- Io.fstat, Io.lstat and Io.fstatat fill a Stat through mutStat: the size, the number of names and
+-- the mode of a file.
+-- stdout: "0 11 1 true\n0 11 true\n0 11\nmissing\n"
+def fill(path: Bytes, out: MutStat) : u64 uses [Io] :=
+  let _ := try Io.lstat(path, out) catch Io.Missing then return 1 catch _ then return 2;
+  0
+def size(st: Stat) : u64 := statSize(st)
+def main() : u64 uses [Io] := {
+  let fd := try createFile("s.txt") catch _ then return 2;
+  let _ := writeAll(fd, "hello world", 0);
+  let st := statNew();
+  let status := try Io.fstat(fd, mutStat(st)) catch _ then 9;
+  let _ := try Io.close(fd) catch _ then 0;
+  let out := pushNumber(byteBuf(0), status);
+  push(out, ' ');
+  pushNumber(out, size(st));
+  push(out, ' ');
+  pushNumber(out, statNlink(st));
+  -- The file was made with mode 420 (rw-r--r--), of which the system may take bits away.
+  append(out, if statMode(st) & 384 = 384 then " true\n" else " false\n");
+  let other := statNew();
+  let found := fill("s.txt", mutStat(other));
+  pushNumber(out, found);
+  push(out, ' ');
+  pushNumber(out, size(other));
+  append(out, if statIno(other) = statIno(st) && statDev(other) = statDev(st) then " true\n" else " false\n");
+  let third := statNew();
+  let at := try Io.fstatat(Io.cwd, "s.txt", mutStat(third), 0) catch _ then 9;
+  pushNumber(out, at);
+  push(out, ' ');
+  pushNumber(out, size(third));
+  push(out, '\n');
+  if fill("none", mutStat(third)) = 1 { append(out, "missing\n"); }
+  print(out)
+}

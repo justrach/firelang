@@ -1,0 +1,17 @@
+-- wrong in 0.0.3.12 on: arm64, x86-64
+-- ARM64 compared `i` instead of `i * 8` with the length, so the loop ran past the end of the buffer. x86-64 crashed.
+-- expect: 8 8
+partial def f(m: MutBytes, i: u64, n: u64, j: u64, q: u64, p: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:= let d0 := Bit.mul(i, 8);
+  if i >= n then s else
+  if d0 > byteLen(m) - 8 then s else f(m, i + 1, n, i, q, 1, Bit.add(s, 1))
+partial def g(m: MutBytes, i: u64, n: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:= if i >= n then s else
+  let d0 := Bit.mul(i, 8);
+  if d0 > byteLen(m) - 8 then s else g(m, i + 1, n, Bit.add(s, 1))
+partial def run(i: u64) : u64 := let b := byteBuf(64); f(byteBufMutBytes(b), i, 50, 0, 3, 7, 0)
+partial def rug(i: u64) : u64 := let b := byteBuf(64); g(byteBufMutBytes(b), i, 50, 0)
+#eval run(0)
+#eval rug(0)

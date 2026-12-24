@@ -1,0 +1,20 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 195392907305 30579506713
+-- `p * 24` was computed in the first arm and only read in the second.
+partial def fill(m: MutBytes, i: u64) : u64 :=
+  if i >= byteLen(m) then 0 else
+  let w := byteSet(m, i, i * 7 % 251);
+  fill(m, i + 1)
+partial def arms(m: MutBytes, i: u64, p: u64, s: u64) : u64
+  requires byteLen(m) = 256
+:= if i = 0 || p > 9 then s else
+  if i % 2 = 0 then arms(m, i - 1, p + 1, Bit.add(s, byteGet32(m, p * 24)))
+  else arms(m, i - 1, p + 1, Bit.add(Bit.mul(s, 3), byteGet32(m, p * 24 + 4)))
+partial def run(i: u64, p: u64, s: u64) : u64 :=
+  let b := byteBuf(256);
+  let f := fill(byteBufMutBytes(b), 0);
+  let r := arms(byteBufMutBytes(b), i, p, s);
+  let d := byteBufDrop(b);
+  r
+#eval run(7, 1, 1)
+#eval run(4, 2, 9)

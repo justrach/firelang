@@ -1,0 +1,5 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 77
+partial def f(a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, n: u64, x: u64) : u64 :=
+  if n = 0 then b else f(0, x, 0, 0, 0, 0, Bit.sub(n, 1), 1)
+#eval f(0, 0, 0, 0, 0, 0, 1, 77)

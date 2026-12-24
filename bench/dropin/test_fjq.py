@@ -102,6 +102,64 @@ def build_ndjson_stream():
     return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
+def wide_object(count, distinct, value=lambda i: i):
+    """An object with `count` members but only `distinct` different keys, as raw text."""
+    return '{' + ','.join(f'"k\\u00e9{i % distinct}":{json.dumps(value(i))}' for i in range(count)) + '}'
+
+
+def scaling_cases():
+    """Values large enough to leave the paths meant for a few keys or a shallow stack."""
+    cases = []
+    for count, distinct in ((31, 7), (32, 32), (33, 7), (33, 33), (65, 64), (200, 7), (5000, 1700)):
+        doc = wide_object(count, distinct).encode() + b'\n'
+        cases += [
+            (f'{count} members, {distinct} keys', ['-c', '.'], doc, True),
+            (f'{count} members, {distinct} keys, length', ['-c', 'length, (keys | length), ."k\u00e93"'], doc, True),
+            (f'{count} members, {distinct} keys, merge', ['-c', '. + {"new": 1} + .'], doc, True),
+        ]
+    entries = json.dumps([{'key': f'k{i % 40}', 'value': i} for i in range(500)]).encode()
+    cases.append(('from_entries with repeated keys', ['-c', 'from_entries'], entries, True))
+    # Printing needs a stack frame per open container and an index per object key.
+    big = {f'k{i}': i for i in range(30000)}
+    cases += [
+        ('40000-key object', ['-c', '.'], wide_object(40000, 40000).encode(), True),
+        ('40000-key object sorted', ['-S', '.'], wide_object(40000, 40000).encode(), True),
+        ('large objects nested in both kinds', ['-c', '.'], json.dumps({'x': [big, {'y': big}], 'z': 1}).encode(), True),
+        ('nested tostring', ['-r', 'tostring'], json.dumps({'a': {'b': [1, {f'k{i}': [i] for i in range(60)}, 2]}, 'c': 3}).encode(), True),
+        ('nested join of tostring', ['-r', 'map(tostring) | join(";")'], json.dumps([[[i, {'a': [i]}]] for i in range(50)]).encode(), True),
+    ]
+    tree = json.dumps([1, [2, {'a': 3, 'b': [4, [5]]}], {}, [], 'six']).encode()
+    cases += [
+        ('.. on a flat array', ['-c', '..'], b'[1,2,3]\n', True),
+        ('.. visits children in order', ['-c', '..'], tree, True),
+        ('.. collected', ['-c', '[..] | length, .[5]'], tree, True),
+        ('.. below an iterator', ['-c', '[.[] | ..] | length'], tree, True),
+    ]
+    mixes = {
+        'strings': ['a', '', None, 'b\u00e9', 'c"\n'],
+        'arrays': [[1], [], None, [2, [3]], [4]],
+        'objects': [{'a': 1}, {}, None, {'b': 2, 'a': 3}, {'c': None}],
+        'numbers': [1, None, 2.5, -4],
+        'nulls': [None, None, None],
+    }
+    for name, items in mixes.items():
+        for count in (0, 1, 2, 3, len(items), 200):
+            doc = json.dumps([items[i % len(items)] for i in range(count)]).encode()
+            cases.append((f'add {count} {name}', ['-c', 'add'], doc, True))
+    return cases
+
+
+def check_add_memory(candidate, cwd, env):
+    """Joining n strings must not keep every partial result: that took 4 GB here."""
+    doc = json.dumps([f'string {i}' for i in range(40000)]).encode()
+    (cwd / 'strings.json').write_bytes(doc)
+    with open(os.devnull, 'wb') as null:
+        child = subprocess.Popen([str(candidate), 'add | length', 'strings.json'], cwd=cwd, env=env, stdout=null)
+        _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    peak = usage.ru_maxrss * (1 if os.uname().sysname == 'Darwin' else 1024)
+    if child.returncode or peak > 256 << 20:
+        raise AssertionError(f'add over 40000 strings: rc {child.returncode}, peak memory {peak >> 20} MiB')
 # Programs by feature, each run with -c on the documents in the last column. The
 # candidate has to match jq in stdout, exit status and what it says on stderr.
 RECORD = b'{"id":7,"user":{"name":"Ann Lee","tags":["x","y"]},"n":-2.5,"ok":true,"none":null}'
@@ -1748,7 +1806,7 @@ def run_suite(candidate):
 
             # File vs stdin equivalence
             ('pretty file input with -S', ['-S', '.nested', 'pretty.json'], None, True),
-        ]
+        ] + scaling_cases()
 
         passed = 0
         for label, args, stdin_data, _ in cases:
@@ -1770,6 +1828,9 @@ def run_suite(candidate):
                     f'got_len     ={len(cand.stdout)} head={cand.stdout[:200]!r}'
                 )
             passed += 1
+
+        check_add_memory(candidate, work, env)
+        passed += 1
 
         error_cases = [
             ('invalid JSON trailing comma', ['.'], b'{"a":1,}\n'),

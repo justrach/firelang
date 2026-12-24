@@ -50,8 +50,8 @@ def closeDir(d: u64) : u64 uses [Dir] :=
 
 def kindOf(path: Bytes, st: MutStat) : bool uses [Io] :=
   let r := try Io.lstat(path, st)
-           catch Io.Missing then false catch Io.Denied then false
-           catch Io.Invalid then false catch Io.Failure then false;
+           catch Io.Missing then return false catch Io.Denied then return false
+           catch Io.Invalid then return false catch Io.Failure then return false;
   r = 0
 
 def writeSome(fd: u64, s: Bytes) : u64 uses [Io] :=

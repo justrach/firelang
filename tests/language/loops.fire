@@ -1,0 +1,585 @@
+-- while runs as long as its condition is true, and not at all if it is false at the start.
+def sumBelow(n: u64) : u64 := {
+  let sum := 0;
+  let i := 0;
+  while i < n {
+    sum += i;
+    i += 1;
+  }
+  sum
+}
+#eval sumBelow(0) -- = 0
+#eval sumBelow(1) -- = 0
+#eval sumBelow(5) -- = 10
+-- A million rounds need no stack.
+#eval sumBelow(1000000) -- = 499999500000
+def digitSum(n: u64) : u64 := {
+  let sum := 0;
+  while n > 0 {
+    sum += n % 10;
+    n /= 10;
+  }
+  sum
+}
+#eval digitSum(0) -- = 0
+#eval digitSum(18446744073709551615) -- = 87
+-- Behind the loop its condition is false, so n - 10 needs no test.
+def pastTen(n: u64) : u64 := {
+  while n < 10 { n += 3; }
+  n - 10
+}
+#eval pastTen(0) -- = 2
+#eval pastTen(9) -- = 2
+#eval pastTen(10) -- = 0
+#eval pastTen(25) -- = 15
+
+-- for i in a..b goes from a to b - 1.
+def range(a: u64, b: u64) : u64 := {
+  let count := 0;
+  let sum := 0;
+  for i in a..b {
+    count += 1;
+    sum += i;
+  }
+  count *% 1000 +% sum
+}
+#eval range(0, 4) -- = 4006
+#eval range(3, 6) -- = 3012
+#eval range(7, 8) -- = 1007
+#eval range(5, 5) -- = 0
+#eval range(9, 2) -- = 0
+#eval range(18446744073709551615, 0) -- = 0
+-- The last numbers there are.
+def topRange() : u64 := {
+  let n := 0;
+  for i in 18446744073709551612..18446744073709551615 { n = n *% 10 +% (18446744073709551615 - i); }
+  n
+}
+#eval topRange() -- = 321
+-- The order of the rounds.
+def order(a: u64, b: u64) : u64 := {
+  let n := 0;
+  for i in a..b { n = n *% 10 +% i % 10; }
+  n
+}
+#eval order(1, 6) -- = 12345
+-- The end is read once: a change of n in the body does not move it.
+def endOnce(n: u64) : u64 := {
+  let rounds := 0;
+  for i in 0..n {
+    n += 1;
+    rounds += 1;
+  }
+  rounds *% 100 +% n
+}
+#eval endOnce(3) -- = 306
+-- A change of the loop name in the body moves on.
+def skipping(n: u64) : u64 := {
+  let seen := 0;
+  for i in 0..n {
+    seen = seen *% 10 +% i;
+    i += 1;
+  }
+  seen
+}
+#eval skipping(6) -- = 24
+#eval skipping(7) -- = 246
+def jump(n: u64) : u64 := {
+  let seen := 0;
+  for i in 0..n {
+    seen = seen *% 10 +% i % 10;
+    if i = 2 { i := 6; }
+  }
+  seen
+}
+#eval jump(10) -- = 12789
+#eval jump(4) -- = 12
+
+-- break leaves the loop, continue starts its next round.
+def firstSquareAbove(x: u64) : u64 := {
+  let k := 0;
+  while true {
+    if k *% k > x { break; }
+    if k >= 1000 { break; }
+    k += 1;
+  }
+  k
+}
+#eval firstSquareAbove(0) -- = 1
+#eval firstSquareAbove(24) -- = 5
+#eval firstSquareAbove(25) -- = 6
+def stopAt(n: u64, stop: u64) : u64 := {
+  let sum := 0;
+  for i in 0..n {
+    if i = stop { break; }
+    sum += i;
+  }
+  sum
+}
+#eval stopAt(10, 0) -- = 0
+#eval stopAt(10, 4) -- = 6
+#eval stopAt(10, 9) -- = 36
+#eval stopAt(10, 10) -- = 45
+def odds(n: u64) : u64 := {
+  let seen := 0;
+  for i in 0..n {
+    if i % 2 = 0 { continue; }
+    seen = seen *% 10 +% i;
+  }
+  seen
+}
+#eval odds(0) -- = 0
+#eval odds(1) -- = 0
+#eval odds(8) -- = 1357
+def whileContinue(n: u64) : u64 := {
+  let i := 0;
+  let kept := 0;
+  while i < n {
+    i += 1;
+    if i % 3 = 0 { continue; }
+    kept += i;
+  }
+  kept
+}
+#eval whileContinue(7) -- = 19
+def both(n: u64) : u64 := {
+  let sum := 0;
+  for i in 0..n {
+    if i = 1 { continue; } else if i = 4 { break; }
+    sum = sum *% 10 +% i +% 1;
+  }
+  sum
+}
+#eval both(9) -- = 134
+#eval both(3) -- = 13
+
+-- In nested loops break and continue belong to the inner one.
+def triangle(n: u64) : u64 := {
+  let count := 0;
+  for i in 0..n {
+    for j in 0..i + 1 { count += 1; }
+  }
+  count
+}
+#eval triangle(0) -- = 0
+#eval triangle(4) -- = 10
+def innerBreak(n: u64) : u64 := {
+  let seen := 0;
+  for i in 1..n {
+    for j in 1..n {
+      if j > i { break; }
+      if j = 2 { continue; }
+      seen += j;
+    }
+    seen += 100;
+  }
+  seen
+}
+#eval innerBreak(5) -- = 414
+def threeDeep(n: u64) : u64 := {
+  let c := 0;
+  for i in 0..n {
+    for j in i..n {
+      let k := j;
+      while k < n {
+        c += 1;
+        k += 1;
+      }
+    }
+  }
+  c
+}
+#eval threeDeep(1) -- = 1
+#eval threeDeep(4) -- = 20
+
+-- return leaves the function from inside of one loop and of two.
+def smallestDivisor(n: u64) : u64 := {
+  let d := 2;
+  while d < n {
+    if n % d = 0 { return d; }
+    d += 1;
+  }
+  n
+}
+#eval smallestDivisor(2) -- = 2
+#eval smallestDivisor(91) -- = 7
+#eval smallestDivisor(97) -- = 97
+def pair(sum: u64, n: u64) : u64 := {
+  for a in 1..n {
+    for b in a..n {
+      if a *% b = sum { return a *% 100 +% b; }
+    }
+  }
+  0
+}
+#eval pair(1, 10) -- = 101
+#eval pair(12, 10) -- = 206
+#eval pair(81, 10) -- = 909
+#eval pair(97, 10) -- = 0
+def afterReturnLoop(n: u64) : u64 := {
+  let sum := 0;
+  for i in 0..n {
+    for j in 0..i {
+      if j = 3 { return sum +% 1000; }
+      sum += 1;
+    }
+    sum += 10;
+  }
+  sum
+}
+#eval afterReturnLoop(3) -- = 33
+#eval afterReturnLoop(9) -- = 1049
+def isPrime(n: u64) : bool := {
+  if n < 2 { return false; }
+  for d in 2..n {
+    if n % d = 0 { return false; }
+  }
+  true
+}
+def primes(n: u64) : u64 := {
+  let c := 0;
+  for i in 0..n {
+    if isPrime(i) { c += 1; }
+  }
+  c
+}
+#eval isPrime(1) -- = false
+#eval isPrime(2) -- = true
+#eval primes(100) -- = 25
+
+-- A loop can change several names, and all of them are there behind it.
+def minMax(n: u64) : u64 := {
+  let low := 1000;
+  let high := 0;
+  let x := 7;
+  for i in 0..n {
+    x := (x *% 31 +% 11) % 100;
+    if x < low { low := x; }
+    if x > high { high := x; }
+  }
+  low *% 1000000 +% high *% 1000 +% x
+}
+#eval minMax(0) -- = 1000000007
+#eval minMax(1) -- = 28028028
+#eval minMax(5) -- = 12079012
+def fib(n: u64) : u64 := {
+  let a := 0;
+  let b := 1;
+  for i in 0..n {
+    let next := a +% b;
+    a := b;
+    b := next;
+  }
+  a
+}
+#eval fib(0) -- = 0
+#eval fib(1) -- = 1
+#eval fib(90) -- = 2880067194370816120
+
+-- A loop over a text.
+def countByte(s: Bytes, c: u64) : u64 := {
+  let n := 0;
+  for i in 0..len(s) {
+    if s[i] = c { n += 1; }
+  }
+  n
+}
+#eval countByte("", 'a') -- = 0
+#eval countByte("banana", 'a') -- = 3
+#eval countByte("banana", 'b') -- = 1
+def value(s: Bytes) : u64 := {
+  let x := 0;
+  let i := 0;
+  while i < len(s) && s[i] >= '0' && s[i] <= '9' {
+    x := x *% 10 +% (s[i] - '0');
+    i += 1;
+  }
+  x
+}
+#eval value("") -- = 0
+#eval value("407") -- = 407
+#eval value("12a3") -- = 12
+def lastPlace(s: Bytes, c: u64) : u64 := {
+  let i := len(s);
+  while i > 0 {
+    i -= 1;
+    if at(s, i) = c { return i; }
+  }
+  len(s)
+}
+#eval lastPlace("abcabc", 'a') -- = 3
+#eval lastPlace("abc", 'a') -- = 0
+#eval lastPlace("abc", 'z') -- = 3
+#eval lastPlace("", 'z') -- = 0
+
+-- A counter that goes up by one behind a scan loop gives a part s[i..j] without a test.
+def fields(s: Bytes) : u64 := {
+  let i := 0;
+  let n := 0;
+  while i <= len(s) && i < 1000 {
+    let start := min(i, len(s));
+    let j := start;
+    while j < len(s) && s[j] != ',' { j += 1; }
+    let part := s[start..j];
+    n := n *% 10 +% len(part);
+    i := j + 1;
+  }
+  n
+}
+#eval fields("ab,c,,def") -- = 2103
+#eval fields("abc") -- = 3
+#eval fields("") -- = 0
+#eval fields("a,") -- = 10
+def firstWord(s: Bytes) : u64 := {
+  let j := 0;
+  while j < len(s) && s[j] != ' ' { j += 1; }
+  let w := s[0..j];
+  let rest := s[j..];
+  len(w) *% 100 +% len(rest)
+}
+#eval firstWord("hello world") -- = 506
+#eval firstWord("hello") -- = 500
+#eval firstWord(" x") -- = 2
+#eval firstWord("") -- = 0
+
+-- A loop that builds a ByteBuf.
+def stars(n: u64) : u64 := {
+  let b := byteBuf(0);
+  for i in 0..n {
+    for j in 0..i { push(b, '*'); }
+    push(b, '\n');
+  }
+  let lines := 0;
+  for k in 0..len(b) {
+    if b[k] = '\n' { lines += 1; }
+  }
+  len(b) *% 100 +% lines
+}
+#eval stars(0) -- = 0
+#eval stars(1) -- = 101
+#eval stars(4) -- = 1004
+def reversed(s: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  let i := len(s);
+  while i > 0 {
+    i -= 1;
+    push(b, at(s, i));
+  }
+  b
+}
+def isReverse(s: Bytes, t: Bytes) : bool := let r := reversed(s); equal(r, t)
+#eval isReverse("abc", "cba") -- = true
+#eval isReverse("", "") -- = true
+#eval isReverse("ab", "ab") -- = false
+
+-- A loop in both branches of an if.
+def either(up: bool, n: u64) : u64 := {
+  let seen := 0;
+  if up {
+    for i in 1..n { seen = seen *% 10 +% i; }
+  } else {
+    let i := n;
+    while i > 1 {
+      i -= 1;
+      seen = seen *% 10 +% i;
+    }
+  }
+  seen
+}
+#eval either(true, 5) -- = 1234
+#eval either(false, 5) -- = 4321
+-- Two loops one after the other, the second starts where the first stopped.
+def twoLoops(n: u64) : u64 := {
+  let i := 0;
+  let a := 0;
+  while i < n / 2 {
+    a += 1;
+    i += 1;
+  }
+  let b := 0;
+  while i < n {
+    b += 1;
+    i += 1;
+  }
+  a *% 100 +% b
+}
+#eval twoLoops(7) -- = 304
+#eval twoLoops(1) -- = 1
+
+-- A loop can use eight names from outside of it.
+def eight(n: u64) : u64 := {
+  let a := 0;
+  let b := 0;
+  let c := 0;
+  let d := 0;
+  let e := 0;
+  let f := 0;
+  let i := 0;
+  while i < n {
+    a += 1;
+    b += a;
+    c += b;
+    d += c;
+    e += d;
+    f += e;
+    i += 1;
+  }
+  f *% 100000 +% e *% 10000 +% d *% 1000 +% c *% 100 +% b *% 10 +% a
+}
+#eval eight(1) -- = 111111
+#eval eight(3) -- = 3026063
+-- What is known about the limit of a loop holds inside of it: from requires, from an if around it, and from the value of its let.
+def thousands(n: u64) : u64 requires n <= 1000 := { let s := 0; for i in 0..n { s += i * 1000; } s }
+def guarded(n: u64) : u64 := { let s := 0; if n <= 1000 { for i in 0..n { s += i * 1000; } } s }
+def rest(n: u64) : u64 := { let m := n % 1000; let s := 0; for i in 0..m { s += i * 1000; } s }
+def smaller(n: u64) : u64 := { let m := min(n / 2, 1000); let s := 0; for i in 0..m { s += i * 1000; } s }
+def cut(n: u64) : u64 := { let m := n; if m > 1000 { m := 1000; } let s := 0; for i in 0..m { s += i * 1000; } s }
+def masked(n: u64) : u64 := { let m := n & 1023; let k := m; let s := 0; let i := 0; while i < k { s += i * 1000; i += 1; } s }
+def oneOf(q: bool) : u64 := { let m := if q then 5 else 1000; let s := 0; for i in 0..m { s += i * 1000; } s }
+def emptyRest(b: bool) : u64 := { let xs := byteBuf(0); let n := 0; if b { n := 1; } else { for i in 0..count(xs) % 8 { n += i; } } n }
+#eval thousands(4)  -- = 6000
+#eval guarded(4)  -- = 6000
+#eval guarded(1001)  -- = 0
+#eval rest(1004)  -- = 6000
+#eval smaller(9)  -- = 6000
+#eval smaller(1000000)  -- = 499500000
+#eval cut(4)  -- = 6000
+#eval masked(1028)  -- = 6000
+#eval oneOf(true)  -- = 10000
+#eval emptyRest(false)  -- = 0
+-- The limit of a for is taken once, even if its name changes in the body.
+def once(n: u64) : u64 := { let k := n; let s := 0; for i in 0..k { k -= 1; s += 1; } s *% 10 +% k }
+#eval once(8)  -- = 80
+-- Many names, and as many results.
+def eleven(n: u64, q: u64) : u64 := {
+  let a := 1; let b := 2; let c := 3; let d := 4; let e := 5; let g := 6; let h := 7; let i := 8; let j := 9; let k := 10; let l := 11;
+  for z in 0..n {
+    a += 1; b += a; c += b; d += c; e += d; g += e; h += g; i += h; j += i; k += j; l += k;
+    if z = q { return l *% 1000 +% a; }
+  }
+  a +% b *% 3 +% c *% 5 +% d *% 7 +% e *% 11 +% g *% 13 +% h *% 17 +% i *% 19 +% j *% 23 +% k *% 29 +% l *% 31
+}
+#eval eleven(3, 9)  -- = 83570
+#eval eleven(3, 1)  -- = 298003
+#eval eleven(0, 1)  -- = 1292
+-- More names than registers, up to 32 with the counter, its limit and what the loop gives back.
+def wide(n: u64, q: u64): u64 := {
+  let v0 := 1; let v1 := 2; let v2 := 3; let v3 := 4; let v4 := 5; let v5 := 6; let v6 := 7; let v7 := 8; let v8 := 9;
+  let v9 := 10; let v10 := 11; let v11 := 12; let v12 := 13; let v13 := 14; let v14 := 15; let v15 := 16; let v16 := 17; let v17 := 18;
+  let v18 := 19; let v19 := 20; let v20 := 21; let v21 := 22; let v22 := 23; let v23 := 24; let v24 := 25; let v25 := 26; let v26 := 27;
+  for z in 0..n {
+    v0 := v0 +% v1; v1 := v1 +% v2; v2 := v2 +% v3; v3 := v3 +% v4; v4 := v4 +% v5; v5 := v5 +% v6; v6 := v6 +% v7; v7 := v7 +% v8; v8 := v8 +% v9;
+    v9 := v9 +% v10; v10 := v10 +% v11; v11 := v11 +% v12; v12 := v12 +% v13; v13 := v13 +% v14; v14 := v14 +% v15; v15 := v15 +% v16; v16 := v16 +% v17; v17 := v17 +% v18;
+    v18 := v18 +% v19; v19 := v19 +% v20; v20 := v20 +% v21; v21 := v21 +% v22; v22 := v22 +% v23; v23 := v23 +% v24; v24 := v24 +% v25; v25 := v25 +% v26; v26 := v26 +% v0;
+    if z = q { return v26 *% 1000 +% v0; }
+  }
+  v0 *% 2 +% v1 *% 3 +% v2 *% 4 +% v3 *% 5 +% v4 *% 6 +% v5 *% 7 +% v6 *% 8 +% v7 *% 9 +% v8 *% 10 +% v9 *% 11 +% v10 *% 12 +% v11 *% 13 +% v12 *% 14 +% v13 *% 15 +% v14 *% 16 +% v15 *% 17 +% v16 *% 18 +% v17 *% 19 +% v18 *% 20 +% v19 *% 21 +% v20 *% 22 +% v21 *% 23 +% v22 *% 24 +% v23 *% 25 +% v24 *% 26 +% v25 *% 27 +% v26 *% 28
+}
+#eval wide(0, 9)  -- = 7308
+#eval wide(1, 9)  -- = 14321
+#eval wide(5, 9)  -- = 214456
+#eval wide(5, 3)  -- = 106048
+#eval wide(40, 99)  -- = 11520455921753448
+-- A second loop with the same counter, behind one that gives back two values.
+def loopTwice(n: u64) : u64 := {
+  let a := 0;
+  let b := 0;
+  for p in 0..n { a := p; b += p; }
+  let t := 0;
+  for p in 0..n { t += p *% p; }
+  a *% 10000 +% b *% 100 +% t
+}
+#eval loopTwice(5)  -- = 41030
+#eval loopTwice(0)  -- = 0
+-- A name of type bool that a loop changes: with comparisons, with `!`, and from other flags.
+def wordsAndLongest(s: Bytes) : u64 := {
+  let words := 0;
+  let n := 0;
+  let longest := 0;
+  let inside := false;
+  for c in bytes(s) {
+    if c = ' ' || c = '\n' {
+      longest = max(longest, n);
+      n = 0;
+      inside = false;
+    } else {
+      if !inside { words += 1; inside = true; }
+      n += 1;
+    }
+  }
+  words *% 100 +% max(longest, n)
+}
+#eval wordsAndLongest("") -- = 0
+#eval wordsAndLongest("a bc  def\ng") -- = 403
+#eval wordsAndLongest("  ") -- = 0
+def flags(n: u64) : u64 := {
+  let odd := false;
+  let third := false;
+  let both := 0;
+  let either := 0;
+  let turns := 0;
+  for i in 0..n {
+    let old := odd;
+    odd = !odd;
+    third = i % 3 = 2 || third && i % 7 != 0;
+    if odd && third { both += 1; }
+    if old || third { either += 1; }
+    if odd != third { turns += i; }
+  }
+  both *% 1000000 +% either *% 1000 +% turns
+}
+#eval flags(0) -- = 0
+#eval flags(1) -- = 0
+#eval flags(50) -- = 21046596
+partial def startsOver(i: u64, x: u64, was: bool) : u64 :=
+  if i = 0 then x else
+  if !was then startsOver(i - 1, i, was || i != 1)
+  else startsOver(i - 1, x, i > 0)
+#eval startsOver(9, 1, false) -- = 9
+#eval startsOver(1, 5, false) -- = 1
+#eval startsOver(2, 5, true) -- = 5
+-- The arms of a choice may use the name that gets the result.
+def bounce(n: u64) : u64 := {
+  let x := 0;
+  let up := true;
+  let seen := 0;
+  for i in 0..n {
+    x = if up then x +% 3 else x -% 2;
+    up = if x > 10 then false else if x < 4 then true else up;
+    seen = seen *% 31 +% x;
+  }
+  seen
+}
+#eval bounce(0) -- = 0
+#eval bounce(5) -- = 2958340
+#eval bounce(40) -- = 13188697170438177317
+-- setItem and item in a loop that hands the list on, with the last value from before the change.
+def shiftedSums(n: u64) : u64 := {
+  let xs := byteBuf(0);
+  for i in 0..n { push64(xs, i *% i); }
+  let before := 7;
+  for i in 0..n {
+    let x := item(xs, i);
+    setItem(xs, i, x +% min(before, item(xs, i +% 1)));
+    before = x;
+  }
+  let h := 0;
+  for x in items(xs) { h = h *% 31 +% x; }
+  h
+}
+#eval shiftedSums(0) -- = 0
+#eval shiftedSums(6) -- = 29714920
+-- A condition that never changes: asked before the first round, the loop may not run at all.
+def gated(p: u64, n: u64) : u64 := {
+  let t := 7;
+  let i := p;
+  while 1 < n {
+    t = t ^ i;
+    if t > 9 { break; }
+    i = i +% 2;
+  }
+  t
+}
+#eval gated(1, 0) -- = 7
+#eval gated(1, 1) -- = 7
+#eval gated(1, 2) -- = 14

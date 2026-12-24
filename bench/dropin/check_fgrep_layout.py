@@ -45,6 +45,10 @@ plan set aside        | KEPT                  | 9 * 256              | search
 its scalars           | KEPT2                 | L_NS + 8 - L_MODE    | search
 staged output         | OUT_LO                | OUT_CAP              | search
 parser frames         | 262144                | 2002 * 40            | parse
+names of groups (-P)  | NAMES                 | NAME_MAX * 12        | parse
+ranges of a set (-P)  | PAIRS                 | (PAIR_MAX + 1) * 8   | parse
+name of a property    | PROP_AT               | 64                   | parse
+kinds of characters   | KINDS_AT              | 32                   | parse
 items of a sequence   | 262144                | 24 + ITEM_MAX * 4    | build
 PLACES                | PLACES                | SAMPLE_MAX * 4       | plan
 WORDS                 | WORDS                 | SAMPLE_MAX * 4       | plan

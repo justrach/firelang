@@ -1,23 +1,23 @@
 -- Bounded search over pure expression trees. The cost model proposes a
 -- direction; only the proof engine can admit a move. No codegen in this pass.
 -- 156: expansion fuel, 157: attempts, 158: steps accepted (per definition).
-partial def explainLine(b:u64):u64:=if cell(4)!=5 then 0 else let a:=say(b);let c:=setByte(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
+def xLn(b):=if ce(4)!=5 then 0 else let a:=say(b);let c:=sBt(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
 -- Reject even unused effectful bindings before inlining. Only expand
 -- nonrecursive, first-order trees, and never reuse a source operator node.
-partial def z8(g:u64,f:u64,a:u64,b:u64,c:u64,h:u64):u64:=let e:=aI(g,cell(f+1),a,b,c);let d:=put(e+6,h);e
-partial def zi(e:u64):bool:=let a:=cell(e);if cell(e+6)!=1&&cell(e+6)!=2 then false else if a=1||a=2||a=3||a=5 then true else(a=7||a=8||(a>=10&&a<=12)||(a>=15&&a<=22))&&zi(cell(e+2))&&zi(cell(e+3))&&(a!=8||zi(cell(e+4)))
-partial def z7(e:u64):u64:=let b:=cell(e);if b<=5 then 1 else let a:=z7(cell(e+2))+z7(cell(e+3));if b=8 then a+3+z7(cell(e+4))else a+1
-partial def z6(e:u64):u64:=if cell(156)=0 then 0 else let d:=put(156,cell(156)-1);let g:=cell(e);let f:=cell(e+7);if g=5&&cell(f)=7 then z6(cell(f+2))else if g<=5 then e else if g=7 then z6(cell(e+3))else let a:=z6(cell(e+2));let b:=z6(cell(e+3));let c:=if g=8 then z6(cell(e+4))else 0;if a=0||b=0||(g=8&&c=0)then 0 else z8(g,e,a,b,c,cell(e+6))
-partial def zw(c:u64,b:u64):bool:=let a:=bE();let d:=Zy("(= ",c,b);bD(a,c,0)=1
+def z8(g,f,a,b,c,h):=let e:=aI(g,e1(f),a,b,c);let d:=put(e+6,h);e
+def zi(e):bool:=let a:=ce(e);!(e6(e)!=1&&e6(e)!=2)&&(a=1||a=2||a=3||a=5||(a=7||a=8||(a>=10&&a<=12)||(a>=15&&a<=22))&&zi(e2(e))&&zi(e3(e))&&(a!=8||zi(e4(e))))
+def z7(e):=let b:=ce(e);if b<=5 then 1 else let a:=z7(e2(e))+z7(e3(e));if b=8 then a+3+z7(e4(e))else a+1
+def z6(e):=if ce(156)=0 then 0 else let d:=put(156,ce(156)-1);let g:=ce(e);let f:=e7(e);if g=5&&ce(f)=7 then z6(e2(f))else if g<=5 then e else if g=7 then z6(e3(e))else let a:=z6(e2(e));let b:=z6(e3(e));let c:=if g=8 then z6(e4(e))else 0;if a=0||b=0||(g=8&&c=0)then 0 else z8(g,e,a,b,c,e6(e))
+def zw(c,b):bool:=let a:=bE();let d:=Zy("(= ",c,b);bD(a,c,0)=1
 -- Search for a predicated increment in place of a branch between two
 -- additions. Only speculate variable comparisons and a bounded +0/+1.
 -- The winning comparison, if any, depends on the proved input domain.
-partial def zd(h:u64,g:u64,f:u64):u64:=if cell(157)>=16||z7(g)>=z7(h)then h else let b:=put(157,cell(157)+1);let c:=zw(h,g);let d:=if cell(4)!=5 then 0 else(let e:=say(if c then"  proved: "else"  not proved: ");explainLine(f));if!c then h else let a:=put(158,cell(158)+1);g
-partial def zc(e:u64,i:u64,h:u64,j:u64):u64:=let a:=cell(i+2);let b:=cell(i+3);let c:=z8(j,e,h,a,0,2);let d:=z8(21,e,cell(b+2),c,0,2);let g:=z8(8,b,d,cell(b+3),cell(b+4),1);let f:=z8(10,i,a,g,0,1);zd(e,f,if j=19 then"fuse increment with >"else"fuse increment with >=")
+def zd(h,g,f):=if ce(157)>=16||z7(g)>=z7(h)then h else let b:=put(157,ce(157)+1);let c:=zw(h,g);let d:=if ce(4)!=5 then 0 else(let e:=say(if c then"  proved: "else"  not proved: ");xLn(f));if!c then h else let a:=put(158,ce(158)+1);g
+def zc(e,i,h,j):=let a:=e2(i);let b:=e3(i);let c:=z8(j,e,h,a,0,2);let d:=z8(21,e,e2(b),c,0,2);let g:=z8(8,b,d,e3(b),e4(b),1);let f:=z8(10,i,a,g,0,1);zd(e,f,if j=19 then"fuse increment with >"else"fuse increment with >=")
 -- Replacing arithmetic by an operand is safe (both already execute).
 -- For ifs only hoist atoms: equality alone cannot justify speculation.
-partial def zX(e:u64,a:u64,b:u64):u64:=if cell(a)!=10||cell(b)!=10||cell(cell(a+2))!=5||cell(cell(b+2))!=5 then e else if cell(cell(a+3))!=8||!gridTerm(a,0)||a5(cell(b+3))!=1 then e else let c:=cell(b+2);let d:=zc(e,a,c,19);if d!=e then d else zc(e,a,c,20)
-partial def zj(e:u64,g:bool):u64:=let h:=cell(e);if h<=5||cell(157)>=16 then e else let a:=put(e+2,zj(cell(e+2),g));let b:=put(e+3,zj(cell(e+3),g));if h=8 then(let c:=put(e+4,zj(cell(e+4),g));let d:=if g then zX(e,b,c)else e;if d!=e then d else if g&&a5(b)=1&&a5(c)=0 then e else let f:=if cell(b)<=5 then zd(e,b,"replace branch by first value")else e;if f!=e||cell(c)>5 then f else zd(e,c,"replace branch by second value"))else if h<10||h>12||(g&&a5(b)=1)then e else if g&&cell(b)=8 then e else let f:=zd(e,a,"keep left operand");if f!=e then f else zd(e,b,"keep right operand")
-partial def zQ(i:u64,j:u64):u64:=if cell(4)!=5 then 0 else let a:=say("  search: ");let b:=sayNumber(cell(158));let c:=say("/");let d:=sayNumber(cell(157));let e:=say(" moves proved; tree cost ");let h:=sayNumber(i);let f:=say(" -> ");let g:=sayNumber(j);explainLine("")
-partial def climbSearch(m:u64,l:bool):u64:=if!zi(m)then(let a:=explainLine("  kept source: outside the pure arithmetic search");m)else let b:=put(156,192);let c:=put(157,0);let d:=put(158,0);let e:=z6(m);if e=0 then(let a:=explainLine("  expansion limit; kept source");m)else let k:=z7(m);let f:=zj(e,l);let g:=z7(f);let h:=zQ(k,g);if g>=k||!zw(m,f)then(let i:=explainLine("  kept source: no proven whole-tree improvement");m)else let j:=smCheck(f);let n:=explainLine("  proved: whole expression equivalent and arithmetic safe");f
-partial def climbScalar(d:u64,b:u64):u64:=if cell(4)=6||cell(4)=2 then 0 else let a:=if cell(4)=5 then explainLine(tokenString(cell(d+1)))else 0;put(d+6,climbSearch(b,false))
+def zX(e,a,b):=if ce(a)!=10||ce(b)!=10||ce(e2(a))!=5||ce(e2(b))!=5 then e else if ce(e3(a))!=8||!grTe(a,0)||a5(e3(b))!=1 then e else let c:=e2(b);let d:=zc(e,a,c,19);if d!=e then d else zc(e,a,c,20)
+def zj(e,g:bool):=let h:=ce(e);if h<=5||ce(157)>=16 then e else let a:=put(e+2,zj(e2(e),g));let b:=put(e+3,zj(e3(e),g));if h=8 then(let c:=put(e+4,zj(e4(e),g));let d:=if g then zX(e,b,c)else e;if d!=e then d else if g&&a5(b)=1&&a5(c)=0 then e else let f:=if ce(b)<=5 then zd(e,b,"replace branch by first value")else e;if f!=e||ce(c)>5 then f else zd(e,c,"replace branch by second value"))else if h<10||h>12||(g&&a5(b)=1)then e else if g&&ce(b)=8 then e else let f:=zd(e,a,"keep left operand");if f!=e then f else zd(e,b,"keep right operand")
+def zQ(i,j):=if ce(4)!=5 then 0 else let a:=say("  search: ");let b:=saNu(ce(158));let c:=say("/");let d:=saNu(ce(157));let e:=say(" moves proved; tree cost ");let h:=saNu(i);let f:=say(" -> ");let g:=saNu(j);xLn("")
+def clSe(m,l:bool):=if!zi(m)then(let a:=xLn("  kept source: outside the pure arithmetic search");m)else let b:=put(156,192)+Cl(157)+Cl(158);let e:=z6(m);if e=0 then(let a:=xLn("  expansion limit; kept source");m)else let k:=z7(m);let f:=zj(e,l);let g:=z7(f);let h:=zQ(k,g);if g>=k||!zw(m,f)then(let i:=xLn("  kept source: no proven whole-tree improvement");m)else let j:=sCk(f);let n:=xLn("  proved: whole expression equivalent and arithmetic safe");f
+def clSc(d,b):=if ce(4)=6||ce(4)=2 then 0 else let a:=if ce(4)=5 then xLn(toS(e1(d)))else 0;put(d+6,clSe(b,false))

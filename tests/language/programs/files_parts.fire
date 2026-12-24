@@ -1,0 +1,38 @@
+-- writeAll writes from place i on, Io.write gives the number of bytes, Io.read fills a part of a
+-- buffer and gives 0 at the end. Io.open takes flags: with O_APPEND it writes behind, and with
+-- O_EXCL it fails with Io.Failure if the file is there.
+-- stdout: "4 4:cdef 4:ghXY 2:Z! 0 there\n"
+def chunk(out: ByteBuf, fd: u64, into: ByteBuf) : ByteBuf uses [Io] := {
+  if len(into) >= 4 {
+    let n := try Io.read(fd, byteBufMut(into, 0, 4)) catch _ then 99;
+    push(out, ' ');
+    pushNumber(out, n);
+    if n > 0 {
+      push(out, ':');
+      append(out, into[0..min(n, 4)]);
+    }
+  }
+  out
+}
+def add(fd: u64, s: Bytes) : u64 uses [Io] := try Io.write(fd, s) catch _ then 99
+partial def main() : u64 uses [Io] := {
+  let fd := try createFile("parts.txt") catch _ then return 2;
+  let _ := writeAll(fd, "abcdefgh", 2);
+  let _ := writeAll(fd, "abc", 3);
+  let _ := writeAll(fd, "abc", 100);
+  let _ := try Io.close(fd) catch _ then 0;
+  let more := try Io.open("parts.txt", Io.O_WRONLY + Io.O_APPEND, 0) catch _ then return 3;
+  let wrote := add(more, "XYZ!");
+  let _ := try Io.close(more) catch _ then 0;
+  let out := pushNumber(byteBuf(0), wrote);
+  let from := try openFile("parts.txt") catch _ then return 4;
+  let into := byteBuf(4);
+  out := chunk(out, from, byteBuf(4));
+  out := chunk(out, from, byteBuf(4));
+  out := chunk(out, from, byteBuf(4));
+  out := chunk(out, from, byteBuf(4));
+  let _ := try Io.close(from) catch _ then 0;
+  let again := try Io.open("parts.txt", Io.O_WRONLY + Io.O_CREAT + Io.O_EXCL, 420) catch Io.Failure then 1000000 catch _ then 2000000;
+  append(out, if again = 1000000 then " there\n" else " not there\n");
+  print(out)
+}

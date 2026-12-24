@@ -1,0 +1,181 @@
+-- A character literal is the number of its byte. The escapes are \n \t \r \0 \\ \" \'.
+#eval 'a' -- = 97
+#eval 'Z' - 'A' -- = 25
+#eval '\n' -- = 10
+#eval '\t' -- = 9
+#eval '\r' -- = 13
+#eval '\0' -- = 0
+#eval '\\' -- = 92
+#eval '\'' -- = 39
+#eval '\"' -- = 34
+#eval '"' -- = 34
+#eval ' ' -- = 32
+
+-- len counts bytes. An escape is one byte, and a zero byte does not end a text.
+def size(s: Bytes) : u64 := len(s)
+#eval size("") -- = 0
+#eval size("abc") -- = 3
+#eval size("\n\t\r\0\\\"\'") -- = 7
+#eval size("a\0b") -- = 3
+#eval size("-- not a comment") -- = 16
+
+-- at(s, i) reads one byte and is 0 outside.
+#eval at("abc", 0) -- = 97
+#eval at("abc", 2) -- = 99
+#eval at("abc", 3) -- = 0
+#eval at("abc", 18446744073709551615) -- = 0
+#eval at("", 0) -- = 0
+#eval at("a\0b", 2) -- = 98
+#eval at("x\\n", 1) -- = 92
+#eval at("say \"hi\"", 4) -- = 34
+
+-- s[i] needs a proof that i is inside. A test or a requires gives it.
+def byteAt(s: Bytes, i: u64) : u64
+  requires i < len(s)
+:= s[i]
+def first(s: Bytes) : u64 := if 0 < len(s) then s[0] else 256
+def final(s: Bytes) : u64 := if len(s) > 0 then s[len(s) - 1] else 256
+def total(s: Bytes) : u64 := {
+  let sum := 0;
+  for i in 0..len(s) { sum += s[i]; }
+  sum
+}
+#eval byteAt("fire", 3) -- = 101
+#eval first("fire") -- = 102
+#eval first("") -- = 256
+#eval final("fire") -- = 101
+#eval final("") -- = 256
+#eval total("abc") -- = 294
+#eval total("") -- = 0
+
+-- A part s[i..j] goes from i up to j, without j. Both ends may be the length.
+def partLen(s: Bytes, i: u64, j: u64) : u64
+  requires i <= j && j <= len(s)
+:= size(s[i..j])
+def partByte(s: Bytes, i: u64, j: u64, k: u64) : u64
+  requires i <= j && j <= len(s)
+:= at(s[i..j], k)
+#eval partLen("hello", 1, 4) -- = 3
+#eval partLen("hello", 0, 5) -- = 5
+#eval partLen("hello", 5, 5) -- = 0
+#eval partLen("", 0, 0) -- = 0
+#eval partByte("hello", 1, 4, 0) -- = 101
+#eval partByte("hello", 1, 4, 2) -- = 108
+-- The part ends at j, so the byte behind it reads as 0.
+#eval partByte("hello", 1, 4, 3) -- = 0
+
+-- s[i..] goes to the end.
+def restLen(s: Bytes, i: u64) : u64
+  requires i <= len(s)
+:= size(s[i..])
+def restFirst(s: Bytes, i: u64) : u64
+  requires i <= len(s)
+:= at(s[i..], 0)
+#eval restLen("hello", 0) -- = 5
+#eval restLen("hello", 3) -- = 2
+#eval restLen("hello", 5) -- = 0
+#eval restFirst("hello", 4) -- = 111
+
+-- A part of a part counts from the start of the outer part.
+def inner(s: Bytes) : u64 :=
+  if len(s) >= 8 then
+    let a := s[2..8];
+    let b := a[1..4];
+    at(b, 0) * 1000000 + at(b, 2) * 1000 + len(b)
+  else 0
+def innerRest(s: Bytes) : u64 :=
+  if len(s) >= 8 then
+    let a := s[2..];
+    let b := a[3..];
+    at(b, 0) * 1000 + len(b)
+  else 0
+#eval inner("abcdefghij") -- = 100102003
+#eval innerRest("abcdefghij") -- = 102005
+
+-- Without a proof, clamp the ends with min.
+def cut(s: Bytes, i: u64, j: u64) : u64 := {
+  let j := min(j, len(s));
+  let i := min(i, j);
+  size(s[i..j])
+}
+#eval cut("abc", 1, 99) -- = 2
+#eval cut("abc", 7, 9) -- = 0
+#eval cut("abc", 2, 1) -- = 0
+
+-- equal, startsWith and compare work on parts and do not look outside of them.
+def middleIs(s: Bytes, t: Bytes) : bool := if len(s) >= 4 then equal(s[1..4], t) else false
+def restStarts(s: Bytes, t: Bytes) : bool := if len(s) >= 2 then startsWith(s[2..], t) else false
+def samePart(s: Bytes) : bool := if len(s) >= 6 then equal(s[0..3], s[3..6]) else false
+#eval middleIs("abcde", "bcd") -- = true
+#eval middleIs("abcde", "bcde") -- = false
+#eval restStarts("abcde", "cd") -- = true
+#eval restStarts("abcde", "bc") -- = false
+#eval samePart("abcabc") -- = true
+#eval samePart("abcabd") -- = false
+#eval equal("a\0b", "a\0c") -- = false
+#eval equal("a\0", "a") -- = false
+
+-- A ByteBuf can be passed where a text is expected, and it stays usable afterwards.
+def lenTwice(n: u64) : u64 := {
+  let b := pushMany(byteBuf(0), 'x', n);
+  let a := len(b);
+  let same := equal(b, "xxx");
+  let c := at(b, 0);
+  push(b, '!');
+  if same { a * 10000 + len(b) * 100 + c } else { len(b) }
+}
+def built(n: u64) : u64 := size(push(push(byteBuf(0), 'a'), n))
+def chosen(c: bool) : u64 := at(if c then append(byteBuf(0), "yes") else append(byteBuf(0), "no"), 0)
+#eval lenTwice(3) -- = 30520
+#eval lenTwice(2) -- = 3
+#eval built(0) -- = 2
+#eval chosen(true) -- = 121
+#eval chosen(false) -- = 110
+
+-- byteGet64 and byteGet32 read 8 and 4 bytes from any place, the lowest byte first.
+def word(s: Bytes, i: u64) : u64 := if len(s) >= 8 && i <= len(s) - 8 then byteGet64(s, i) else 1
+def half(s: Bytes, i: u64) : u64 := if len(s) >= 4 && i <= len(s) - 4 then byteGet32(s, i) else 1
+#eval word("abcdefgh", 0) -- = 7523094288207667809
+#eval word("abcdefghi", 1) -- = 7595434461045744482
+#eval word("abcdefg", 0) -- = 1
+#eval word("\0\0\0\0\0\0\0\0", 0) -- = 0
+#eval half("abcd", 0) -- = 1684234849
+#eval half("xabcd", 1) -- = 1684234849
+#eval half("abcd", 1) -- = 1
+-- A part of a text is read from its own start.
+def halfOfPart(s: Bytes) : u64 := if len(s) >= 5 then half(s[1..5], 0) else 0
+#eval halfOfPart("xabcdy") -- = 1684234849
+
+-- lit("text") is the same as "text".
+#eval size(lit("")) -- = 0
+#eval size(lit("a\tb")) -- = 3
+#eval equal(lit("fire"), "fire") -- = true
+#eval at(lit("\n"), 0) -- = 10
+
+-- A function with one loop may return the ends of a part instead of the part.
+partial def wordStart(s: Bytes, i: u64) : u64
+  requires i <= len(s)
+  ensures result <= len(s)
+:= if i >= len(s) then len(s) else if s[i] = ' ' then wordStart(s, i + 1) else i
+def secondWord(s: Bytes) : u64 := {
+  let i := wordStart(s, 0);
+  while i < len(s) && s[i] != ' ' { i += 1; }
+  let i := min(i, len(s));
+  let a := wordStart(s, i);
+  let e := a;
+  while e < len(s) && s[e] != ' ' { e += 1; }
+  size(s[a..e])
+}
+#eval secondWord("one three five") -- = 5
+#eval secondWord("  one  ") -- = 0
+#eval secondWord("") -- = 0
+-- len takes any text or buffer, not only a name.
+def tail(s: Bytes) : u64 := if len(s) > 2 then len(s[1..]) else 0
+def longEnough(s: Bytes, k: u64) : bool := k <= len(s) && len(s[k..]) > 2
+#eval len("abc")  -- = 3
+#eval len("")  -- = 0
+#eval len(append(byteBuf(3), "xy"))  -- = 5
+#eval len(buffer(4))  -- = 4
+#eval tail("hello")  -- = 4
+#eval longEnough("hello", 2)  -- = true
+#eval longEnough("hello", 3)  -- = false

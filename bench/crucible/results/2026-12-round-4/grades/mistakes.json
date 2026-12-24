@@ -1,0 +1,2249 @@
+{
+"seed": 1598791934,
+"each": 2,
+"versions": {
+"fire": "fire 0.0.3.12"
+},
+"edits": [
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 102,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"stopped",
+"random-ab-0: status 101"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 118,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 115,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 118,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 144,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 135,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 135,
+"old": "1024",
+"new": "1025",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 95,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 146,
+"old": "depth",
+"new": "k",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5297: expected a local array or slice name (line 146, column 23):   let fail := byteBuf(len(k));\n/main.fire:146:23: expected a local array or slice name\n    let fail := byteBuf(len(k));\n                        ^\nhelp:\n  len and [i] need a name: let x := ...; len(x).\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 66,
+"old": "ends",
+"new": "f",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2684: expected Bytes (line 66, column 17):         if item(f, v) = 0 { setItem(ends, v, item(ends, w)); }\n/main.fire:66:17: expected Bytes\n          if item(f, v) = 0 { setItem(ends, v, item(ends, w)); }\n                  ^\nhelp:\n  Bytes is a text \"abc\", a part s[i..j], or a ByteBuf with"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 119,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 41,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 30,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 83,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 22,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 34,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 24,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 114,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 53,
+"old": "z",
+"new": "count",
+"results": {
+"fire": [
+"silent",
+"plain-many"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 86,
+"old": "lo",
+"new": "out",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2376: expected u64 (line 86, column 26):       w := Float.sub(hi, out);\n/main.fire:86:26: expected u64\n        w := Float.sub(hi, out);\n                           ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 62,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"stopped",
+"no-pairs-00: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 90,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 12,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 11,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 17,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"single-04: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 25,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"no-count-lists-01: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 11,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 78,
+"old": "10",
+"new": "11",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 112,
+"old": "i",
+"new": "k",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 101,
+"old": "i",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4021: expected u64 (line 101, column 28):     push64(head, number(s, s));\n/main.fire:101:28: expected u64\n      push64(head, number(s, s));\n                             ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n  number(s: "
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 44,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 78,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 29,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 72,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 73,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 46,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 207,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 172,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 183,
+"old": "t",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4464: expected u64 (line 183, column 8):     if s > now { now := t; }\n/main.fire:183:8: expected u64\n      if s > now { now := t; }\n         ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 150,
+"old": "e",
+"new": "p",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 97,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 72,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 91,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 78,
+"old": " && ",
+"new": " || ",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 86,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 34,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"only-zeros: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 31,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 84,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 5,
+"old": "p",
+"new": "a",
+"results": {
+"fire": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 35,
+"old": "mid",
+"new": "lo",
+"results": {
+"fire": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 77,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 10,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 110,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"random-4"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 215,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"random-1"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 196,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 107,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 139,
+"old": "6",
+"new": "7",
+"results": {
+"fire": [
+"hangs",
+"random-tight-1"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 113,
+"old": "4",
+"new": "5",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 44,
+"old": "tab",
+"new": "c",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1439: expected Bytes (line 44, column 51): def step(tab: Bytes, r: u64, c: u64): u64 := item(c, (r ^ c) & 255) ^ (r >> 8)\n/main.fire:44:51: expected Bytes\n  def step(tab: Bytes, r: u64, c: u64): u64 := item(c, (r ^ c) & 255) ^ (r >> 8)\n                                                    "
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 139,
+"old": "u",
+"new": "v",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 99,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 18,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 27,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 37,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 101,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"note: line 35, column 17: cannot prove multiplication fits u64; the program checks it when it runs\nnote: line 36, column 16: cannot prove ByteBuf index < length; the program checks it when it runs\nnote: line 38, column 13: cannot prove call requirement; the program checks it when it runs\nnote: line "
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 94,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"no-blocks: status 101"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 80,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 20,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 79,
+"old": "p",
+"new": "tab",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2243: expected u64 (line 79, column 30):         let slot := item(xs, tab);\n/main.fire:79:30: expected u64\n          let slot := item(xs, tab);\n                               ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n  item"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 39,
+"old": "score",
+"new": "s2",
+"results": {
+"fire": [
+"silent",
+"corner-singles"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 68,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"stopped",
+"small-2: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 26,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 9,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 126,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 66,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"medium-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 10,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 10,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 71,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 66,
+"old": "before",
+"new": "size",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2079: expected u64 (line 66, column 67):   if lo > 0 { size := item(fr, lo * 2 - 2) + item(fr, lo * 2 - 1) = a; }\n/main.fire:66:67: expected u64\n    if lo > 0 { size := item(fr, lo * 2 - 2) + item(fr, lo * 2 - 1) = a; }\n                                                                    "
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 61,
+"old": "hi",
+"new": "a",
+"results": {
+"fire": [
+"hangs",
+"small-0"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 47,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"stopped",
+"no-keys: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 18,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 61,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 13,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"stopped",
+"no-blocks: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 76,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"zero-quotas"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 89,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 20,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 35,
+"old": "3",
+"new": "4",
+"results": {
+"fire": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 76,
+"old": "quota",
+"new": "k",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2153: expected ByteBuf (line 76, column 26):   for i in 0..k { push64(k, item(xs, 5 + i)); }\n/main.fire:76:26: expected ByteBuf\n    for i in 0..k { push64(k, item(xs, 5 + i)); }\n                           ^\nhelp:\n  A ByteBuf is made by byteBuf(0), push, append and others. To make one fro"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 46,
+"old": "i",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1345: expected u64 (line 46, column 30):     let key := item(xs, at + st * 3);\n/main.fire:46:30: expected u64\n      let key := item(xs, at + st * 3);\n                               ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 69,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 66,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 58,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 57,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 80,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 68,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"full_pool-2"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 40,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 52,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 9,
+"old": "x",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 199: expected Bytes (line 4, column 22): def num(st: ByteBuf, s: Bytes): u64 := {\n/main.fire:4:22: expected Bytes\n  def num(st: ByteBuf, s: Bytes): u64 := {\n                       ^\nhelp:\n  Bytes is a text \"abc\", a part s[i..j], or a ByteBuf with a name. A number becomes text with\n  push"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 91,
+"old": "x",
+"new": "n",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 95,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 87,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"stopped",
+"01-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 133,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"02-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 143,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 52,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 93,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"39-top"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 104,
+"old": "2",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 108,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 12,
+"old": "n",
+"new": "v",
+"results": {
+"fire": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 73,
+"old": "size",
+"new": "x",
+"results": {
+"fire": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 35,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 10,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 90,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 8,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 54,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 109,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"one-tick-3"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 98,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 20,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 11,
+"old": "s",
+"new": "st",
+"results": {
+"fire": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 55,
+"old": "end",
+"new": "ts",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1803: expected u64 (line 55, column 22):   if h >= p { return ts; }\n/main.fire:55:22: expected u64\n    if h >= p { return ts; }\n                       ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 203,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 115,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 141,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"silent",
+"high-2"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 165,
+"old": "!=",
+"new": "=",
+"results": {
+"fire": [
+"silent",
+"two-halves"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 50,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"low-0: status 101"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 62,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 84,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 34,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"high-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 46,
+"old": "b",
+"new": "a",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 145,
+"old": "k",
+"new": "p",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 71,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 51,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 93,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 36,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"margin-long-headers"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 95,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 55,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 116,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 24,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 94,
+"old": "v",
+"new": "good",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2989: expected Bytes (line 94, column 17):       i := item(good, 0);\n/main.fire:94:17: expected Bytes\n        i := item(good, 0);\n                  ^\nhelp:\n  Bytes is a text \"abc\", a part s[i..j], or a ByteBuf with a name. A number becomes text with\n  pushNumber(byteBuf(0), x).\n  item(xs"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 116,
+"old": "st",
+"new": "t",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3556: expected Bytes (line 116, column 20):     let at := item(t, 0) + 1;\n/main.fire:116:20: expected Bytes\n      let at := item(t, 0) + 1;\n                     ^\nhelp:\n  Bytes is a text \"abc\", a part s[i..j], or a ByteBuf with a name. A number becomes text with\n  pushNumber(byteBuf(0), "
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 13,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 3,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 3,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 21,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 64,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"04-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 54,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"10-one-row"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 61,
+"old": "6",
+"new": "5",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 51,
+"old": "2",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"10-one-row"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 64,
+"old": "hh",
+"new": "grid",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2012: a loop cannot give away a buffer from outside, as its next round needs it (line 64, column 13):       store(grid, tmp, W, H, item(cmds, c * 6 + 2) % W, item(cmds, c * 6 + 3) % H, ww, grid);\n/main.fire:64:13: a loop cannot give away a buffer from outside, as its next round needs it\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 63,
+"old": "grid",
+"new": "ww",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1929: expected Bytes (line 63, column 17):       load(tmp, ww, W, H, item(cmds, c * 6) % W, item(cmds, c * 6 + 1) % H, ww, hh);\n/main.fire:63:17: expected Bytes\n        load(tmp, ww, W, H, item(cmds, c * 6) % W, item(cmds, c * 6 + 1) % H, ww, hh);\n                  ^\nhelp:\n  Bytes is a t"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 34,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 52,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"distance-20"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 116,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"one-word-02"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 117,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 93,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 60,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 12,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"stopped",
+"no-runs-00: status 101"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 89,
+"old": "9",
+"new": "8",
+"results": {
+"fire": [
+"silent",
+"target-22"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 141,
+"old": "r",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5377: expected u64 (line 141, column 20):       setItem(mem, s, v);\n/main.fire:141:20: expected u64\n        setItem(mem, s, v);\n                     ^\nhelp:\n  u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.\n  setItem(xs: ByteBuf, i: u64, x"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 127,
+"old": "st",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4998: expected ByteBuf (line 127, column 16):   let n := num(s, s);\n/main.fire:127:16: expected ByteBuf\n    let n := num(s, s);\n                 ^\nhelp:\n  A ByteBuf is made by byteBuf(0), push, append and others. To make one from a text: f\"abc\" or f\"{s}\".\n  num(st: ByteBuf, s: Bytes): u6"
+]
+}
+}
+]
+}

@@ -1,15 +1,25 @@
-partial def leafAtom(e:u64):bool:=let op:=cell(e);cell(e+6)!=3&&(op=1||op=2||op=3||op=5)
-partial def leafParams(p:u64,reg:u64):u64:=if p=0 then 0 else let a:=put(p+3,reg);leafParams(cell(p+2),reg+1)
-partial def leafValue(e:u64,reg:u64):u64:=let op:=cell(e);if op=5 then movReg(reg,cell(cell(e+7)+3))else if op=1 then imm(reg,aA(cell(e+1)))else imm(reg,if op=2 then 1 else 0)
+-- Straight-line scalar expressions need neither a frame nor spill slots.
+-- Use parameter registers directly and leave x0..x7 intact until the final
+-- instruction. Intermediate values use x9; right-hand constants use x10.
+def leA(e):bool:=let op:=ce(e);e6(e)!=3&&(op=1||op=2||op=3||op=5)
+def leFi(e):bool:=let op:=ce(e);if op<10||op>20 then leA(e)else leA(e3(e))&&leFi(e2(e))
+def lePa(p,reg):=if p=0 then 0 else let a:=put(p+3,reg);lePa(e2(p),reg+1)
+def leV(e,reg):=let op:=ce(e);if op=5 then mRg(reg,ce(e7(e)+3))else if op=1 then imm(reg,eN(e))else imm(reg,if op=2 then 1 else 0)
 -- Shared by all three word emitters. A shifted ADD/SUB can consume a
 -- scale directly; return the shift field plus one (zero means no fold).
-partial def leafFlip(e:u64):bool:=(cell(e)=10||cell(e)=12)&&cell(cell(e+2))=1
-partial def leafShift(e:u64):u64:=if cell(e)!=12&&cell(e)!=13 then 0 else let k:=cell(e+(if leafFlip(e)then 2 else 3));if cell(k)!=1||cell(k+6)!=1 then 0 else let n:=scalarShift(aA(cell(k+1)),0);if n=64 then 0 else 1+n*1024+(if cell(e)=13 then 4194304 else 0)
-partial def leafBase(e:u64):u64:=cell(e+(if leafFlip(e)then 3 else 2))
-partial def leafShifted(op:u64,shift:u64,rd:u64,a:u64,b:u64):u64:=emit((if op=10 then 2332033024 else 3405774848)+shift-1+b*65536+a*32+rd)
+def leFl(e):bool:=(ce(e)=10||ce(e)=12)&&ce(e2(e))=1
+-- Where the operand of E that is no literal is stored, if one is.
+def leKi(e):=e+(if leFl(e)then 2 else 3)
+def leSa(e):=if ce(e)!=12&&ce(e)!=13 then 0 else let k:=ce(leKi(e));if ce(k)!=1||e6(k)!=1 then 0 else let n:=scS(eN(k),0);if n=64 then 0 else 1+n*1024+(if ce(e)=13 then 4194304 else 0)
+def leB(e):=ce(e+(if leFl(e)then 3 else 2))
+def leSh(op,shift,rd,a,b):=emit((if op=10 then 2332033024 else 3405774848)+shift-1+b*65536+a*32+rd)
 -- Return an immediate or shift, 4096 for no match, or a UBFX opcode
 -- (>4096) that consumes the dividend directly. MUL encodes 2^k+1 as 64+k.
-partial def leafImmediate(op:u64,lhs:u64,rhs:u64):u64:=if cell(rhs)!=1||cell(rhs+6)!=1 then 4096 else let a:=aA(cell(rhs+1));if op<=11||op>=15 then(if a<4096 then a else 4096)else let n:=scalarShift(a,0);if n=64 then(if op!=12||a<3 then 4096 else let b:=scalarShift(a-1,0);if b=64 then 4096 else 64+b)else if op!=14||n=0||cell(lhs)!=13 then n else let c:=cell(lhs+3);if cell(c)!=1 then n else let k:=scalarShift(aA(cell(c+1)),0);
+def leIm(op,lhs,rhs):=if ce(rhs)!=1||e6(rhs)!=1 then 4096 else let a:=eN(rhs);if op<=11||op>=15 then(if a<4096 then a else 4096)else let n:=scS(a,0);if n=64 then(if op!=12||a<3 then 4096 else let b:=scS(a-1,0);if b=64 then 4096 else 64+b)else if op!=14||n=0||ce(lhs)!=13 then n else let c:=e3(lhs);if ce(c)!=1 then n else let k:=scS(eN(c),0);
 -- UBFM immr=k, imms=k+n-1. Positive n also rules out k=64 (no match).
 if k+n>64 then n else 3544186880+k*65536+(k+n-1)*1024
-partial def leafApply(op:u64,arg:u64,rd:u64,a:u64):u64:=if arg>4096 then emit(arg+a*32+rd)else if op<=11 then emit((if op=10 then 2432696320 else 3506438144)+arg*1024+a*32+rd)else if op>=15 then(let b:=emit(4043309087+arg*1024+a*32);armSet(rd,armCondition(op,false)))else if op=12&&arg>=64 then leafShifted(10,1+(arg-64)*1024,rd,a,a)else scalarScale(op,arg,rd,a)
+def leAa(op,arg,rd,a):=if arg>4096 then emit(arg+a*32+rd)else if op<=11 then emit((if op=10 then 2432696320 else 3506438144)+arg*1024+a*32+rd)else if op>=15 then(let b:=emit(4043309087+arg*1024+a*32);arSe(rd,aCc(op,false)))else if op=12&&arg>=64 then leSh(10,1+(arg-64)*1024,rd,a,a)else scSc(op,arg,rd,a)
+def leEx(e,rd):=let op:=ce(e);if op<10 then leV(e,rd)else let h:=leB(e);let b:=ce(leKi(e));let i:=leIm(op,h,b);let c:=if op=10&&i=4096&&ce(b)=5 then leSa(h)else 0;let a:=if i>4096 then e2(h)else if c!=0 then leB(h)else h;let d:=if ce(a)=5 then ce(e7(a)+3)else(let f:=leEx(a,9);9);if i!=4096 then leAa(op,i,rd,d)else let g:=if ce(b)=5 then ce(e7(b)+3)else(let f:=leV(b,10);10);if c!=0 then leSh(op,c,rd,g,d)else woOp(op,e8(e),rd,d,g)
+def leFu(d):=let a:=put(d+10,pc());let b:=lePa(e2(d),0);let c:=leEx(e6(d),0);
+-- ret
+emit(3596551104)

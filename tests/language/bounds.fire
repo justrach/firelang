@@ -1,0 +1,187 @@
+-- What the compiler finds out about loops by itself: these functions index directly, and have no
+-- contract. In rejected/bounds.txt the same functions are wrong by one.
+def is(a: Bytes, b: Bytes): bool := equal(a, b)
+
+-- A counter that goes up to the length, or a part of it.
+def front(s: Bytes, t: Bytes): bool := { if len(t) > len(s) { return false; } for i in 0..len(t) { if s[i] != t[i] { return false; } } true }
+def back(s: Bytes, t: Bytes): bool := { let n := len(s); let m := len(t); if m > n { return false; } for i in 0..m { if s[n - m + i] != t[i] { return false; } } true }
+def find(s: Bytes, t: Bytes): u64 := { let n := len(s); let m := len(t); if m > n { return n; } for i in 0..n - m + 1 { let j := 0; while j < m && s[i + j] = t[j] { j += 1; } if j = m { return i; } } n }
+def common(s: Bytes, t: Bytes): u64 := { let n := min(len(s), len(t)); let i := 0; while i < n && s[i] = t[i] { i += 1; } i }
+def falls(s: Bytes): u64 := { let c := 0; let i := 0; while i + 1 < len(s) { if s[i] > s[i + 1] { c += 1; } i += 1; } c }
+def pairs2(s: Bytes): u64 := { let c := 0; let i := 0; while i + 1 < len(s) { if s[i] = s[i + 1] { c += 1; } i += 2; } c }
+#eval front("firelang", "fire")  -- = true
+#eval front("firelang", "fine")  -- = false
+#eval front("fi", "fire")  -- = false
+#eval back("firelang", "lang")  -- = true
+#eval back("firelang", "land")  -- = false
+#eval back("firelang", "")  -- = true
+#eval find("firelang", "lang")  -- = 4
+#eval find("firelang", "log")  -- = 8
+#eval find("firelang", "")  -- = 0
+#eval common("format", "forest")  -- = 3
+#eval common("", "forest")  -- = 0
+#eval falls("abacb")  -- = 2
+#eval falls("a")  -- = 0
+#eval pairs2("aabbcda")  -- = 2
+
+-- A counter that goes down.
+def turned(s: Bytes): ByteBuf := { let b := byteBuf(0); let i := len(s); while i > 0 { i = i - 1; push(b, s[i]); } b }
+def same(s: Bytes): bool := { let n := len(s); for i in 0..n / 2 { if s[i] != s[n - 1 - i] { return false; } } true }
+def lastOf(s: Bytes, c: u64): u64 := { let i := len(s); while i > 0 { if s[i - 1] = c { return i; } i -= 1; } 0 }
+#eval is(turned("abc"), "cba")  -- = true
+#eval is(turned(""), "")  -- = true
+#eval same("abcba")  -- = true
+#eval same("abca")  -- = false
+#eval same("")  -- = true
+#eval lastOf("banana", 'n')  -- = 5
+#eval lastOf("banana", 'x')  -- = 0
+
+-- Two ends that move towards each other.
+def ends(s: Bytes): bool := { let i := 0; let j := len(s); while i < j { j -= 1; if s[i] != s[j] { return false; } i += 1; } true }
+def inner(s: Bytes): ByteBuf := { let i := 0; let j := len(s); while i < j && s[i] = ' ' { i += 1; } while j > i && s[j - 1] = ' ' { j -= 1; } f"{s[i..j]}" }
+def partner(s: Bytes, t: u64): u64 := { let i := 0; let j := len(s); while i + 1 < j { let x := s[i] + s[j - 1]; if x = t { return i * 1000 + j - 1; } if x < t { i += 1; } else { j -= 1; } } 0 }
+#eval ends("abba")  -- = true
+#eval ends("abca")  -- = false
+#eval ends("")  -- = true
+#eval len(inner("  a b "))  -- = 3
+#eval len(inner("    "))  -- = 0
+#eval is(inner(" abc"), "abc")  -- = true
+#eval partner("abcdeg", 'b' + 'e')  -- = 1004
+#eval partner("abcdef", 1)  -- = 0
+
+-- Binary search, with the middle written in both ways.
+def firstFrom(s: Bytes, x: u64): u64 := { let lo := 0; let hi := len(s); while lo < hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = mid; } } lo }
+def firstOver(s: Bytes, x: u64): u64 := { let lo := 0; let hi := len(s); while lo < hi { let mid := lo + (hi - lo) / 2; if s[mid] <= x { lo = mid + 1; } else { hi = mid; } } lo }
+#eval firstFrom("aaccdd", 'c')  -- = 2
+#eval firstFrom("aaccdd", 'z')  -- = 6
+#eval firstFrom("aaccdd", 1)  -- = 0
+#eval firstFrom("", 'a')  -- = 0
+#eval firstOver("aaccdd", 'c')  -- = 4
+#eval firstOver("aaccdd", 'z')  -- = 6
+
+-- Loops in loops: an outer fact holds in the inner loop too.
+def runs(s: Bytes): ByteBuf := { let b := byteBuf(0); let i := 0; while i < len(s) { let j := i; while j < len(s) && s[j] = s[i] { j += 1; } append(b, f"{j - i}"); push(b, s[i]); i = j; } b }
+def twins(s: Bytes): u64 := { let n := len(s); let c := 0; for i in 0..n { for j in i + 1..n { if s[i] = s[j] { c += 1; } } } c }
+def least(s: Bytes, w: u64): u64 := { let n := len(s); let t := 0; if w > n { return 0; } for i in 0..n - w + 1 { let m := 255; for j in i..i + w { if s[j] < m { m = s[j]; } } t = t *% 31 +% m; } t }
+#eval is(runs("aaab"), "3a1b")  -- = true
+#eval twins("abcabca")  -- = 5
+#eval least("bca", 2)  -- = 3135
+#eval least("bca", 4)  -- = 0
+
+-- The names in the limit of a loop come along with it.
+def window(s: Bytes, i: u64): u64 := { let t := 0; let n := len(s); if i < n && i + 3 <= n { for j in i..i + 3 { t = t *% 1000 +% s[j]; } } t }
+def apart(s: Bytes, k: u64): u64 := { let c := 0; if k > len(s) { return 0; } for i in 0..len(s) - k { if s[i] = s[i + k] { c += 1; } } c }
+def middle(s: Bytes, a: u64, b: u64): u64 := { let c := 0; if b > len(s) || a > b { return 0; } let m := b - a; for i in 0..m { c = c *% 1000 +% s[b - 1 - i]; } c }
+#eval window("abcd", 1)  -- = 98099100
+#eval window("abcd", 2)  -- = 0
+#eval apart("abcabca", 3)  -- = 4
+#eval apart("abc", 3)  -- = 0
+#eval middle("abcd", 1, 3)  -- = 99098
+#eval middle("abcd", 3, 1)  -- = 0
+
+-- A name that is at least 1 divides, and a remainder or a mask has a ceiling.
+def share(n: u64, w: u64): u64 := { let k := max(w, 1); let t := 0; for i in 0..n % 100 { t += i / k; } t }
+def share2(n: u64, w: u64): u64 := { let k := if w = 0 { 1 } else { w }; let t := 0; for i in 0..n % 100 { t += i % k; } t }
+def check(s: Bytes): u64 := { let a := 1; let b := 0; for x in bytes(s) { a = (a + x) % 65521; b = (b + a) % 65521; } b * 65536 + a }
+def shift(s: Bytes, k: u64): ByteBuf := { let b := byteBuf(0); for c in bytes(s) { if c >= 'a' && c <= 'z' { push(b, (c - 'a' + k % 26) % 26 + 'a'); } else { push(b, c); } } b }
+def whole(n: u64): bool := { if n < 2 { return false; } let d := 2; while d <= n / d { if n % d = 0 { return false; } d += 1; } true }
+#eval share(10, 0)  -- = 45
+#eval share(10, 3)  -- = 12
+#eval share2(10, 0)  -- = 0
+#eval share2(10, 4)  -- = 13
+#eval check("abc")  -- = 38600999
+#eval is(shift("xyz", 29), "abc")  -- = true
+#eval whole(97)  -- = true
+#eval whole(91)  -- = false
+-- An inner loop that sets the name says nothing about it.
+def later(s: Bytes): u64 := { let z := 7; for i in 0..3 { for x in bytes(s) { z = x % 5; } } z }
+def kept(s: Bytes): u64 := { let z := 7; for i in 0..3 { for x in bytes(s) { z = z; } } z }
+#eval later("abc")  -- = 4
+#eval later("")  -- = 7
+#eval kept("abc")  -- = 7
+
+-- The length of a text is known where its name is.
+def hexa(n: u64): ByteBuf := { let b := byteBuf(0); let d := "0123456789abcdef"; for i in 0..4 { push(b, d[(n >> (12 - i * 4)) & 15]); } b }
+def names(s: Bytes): u64 := { let t := "aeiou"; let c := 0; for x in bytes(s) { for i in 0..5 { if t[i] = x { c = (c *% 10 +% i +% 1) % 100000; } } } c }
+#eval is(hexa(48879), "beef")  -- = true
+#eval names("education")  -- = 25134
+
+-- A buffer keeps its length in loops that change its bytes, and behind them.
+def primes(n: u64): u64 := {
+  let b := byteBufFill(n, 1);
+  let t := 0;
+  for i in 2..n {
+    if b[i] = 1 {
+      t += 1;
+      let j := i +% i;
+      while j < n { set(b, j, 0); j +%= i; }
+    }
+  }
+  t
+}
+#eval primes(100)  -- = 25
+#eval primes(0)  -- = 0
+def twoLoops(n: u64): u64 := { let b := byteBuf(n); for i in 0..n { set(b, i, i % 7); } let t := 0; for i in 0..n { t += b[i]; } t }
+#eval twoLoops(20)  -- = 57
+def one(n: u64): u64 requires n > 3 := { let b := byteBuf(n); for i in 0..n { set(b, i, 5); } b[3] }
+#eval one(4)  -- = 5
+def table(s: Bytes, n: u64): u64 requires n < 1000 := {
+  let w := n + 1;
+  let b := byteBuf(w);
+  set(b, 0, 1);
+  for i in 0..len(s) { for j in 1..w { set(b, j, (b[j - 1] + b[j]) % 100); } }
+  b[n]
+}
+#eval table("abc", 3)  -- = 10
+#eval table("abcd", 2)  -- = 10
+def counts(s: Bytes): u64 := { let b := byteBuf(2048); for x in bytes(s) { byteBufSet64(b, x, byteBufGet64(b, x) +% 1); } byteBufGet64(b, 'a') }
+#eval counts("banana")  -- = 3
+def needs(b: Bytes): u64 requires len(b) = 2048 := b[2047] + 1
+def lends(n: u64): u64 := { let b := byteBuf(2048); let t := 0; for i in 0..n { t += needs(b); } t }
+#eval lends(5)  -- = 5
+-- The limit of the loop is the length of the buffer that it changes.
+def backwards(b: ByteBuf): ByteBuf := {
+  let i := 0;
+  let j := len(b);
+  while i < j { j -= 1; let x := b[i]; set(b, i, b[j]); set(b, j, x); i += 1; }
+  b
+}
+#eval is(backwards(append(byteBuf(0), "abcde")), "edcba")  -- = true
+def ordered(b: ByteBuf): ByteBuf := {
+  for i in 0..len(b) { for j in i + 1..len(b) { if b[j] < b[i] { let x := b[i]; set(b, i, b[j]); set(b, j, x); } } }
+  b
+}
+#eval is(ordered(append(byteBuf(0), "banana")), "aaabnn")  -- = true
+-- What was known about a name before a loop that changes it: from requires, from a test, from an `if` or from its start.
+def back1(s: Bytes, i: u64): u64 requires i <= len(s) := { let t := 0; while i > 0 { i -= 1; t = t *% 10 +% s[i] % 10; } t }
+def back2(s: Bytes, i: u64): u64 := { if i > len(s) { return 7; } let t := 0; while i > 0 { i -= 1; t = t *% 10 +% s[i] % 10; } t }
+def back3(s: Bytes, i: u64): u64 := { let t := 0; if i <= len(s) { while i > 0 { i -= 1; t = t *% 10 +% s[i] % 10; } } t }
+def back4(s: Bytes): u64 := { let t := 0; for i in 0..len(s) { let j := i; while j > 0 { j -= 1; if s[j] > s[i] { t += 1; } } } t }
+#eval back1("abc", 3)  -- = 987
+#eval back2("abc", 2)  -- = 87
+#eval back2("abc", 4)  -- = 7
+#eval back3("abc", 1)  -- = 7
+#eval back3("abc", 9)  -- = 0
+#eval back4("dcba")  -- = 6
+-- The result of a binary search is not behind the end.
+def firstNot(s: Bytes, x: u64): u64 ensures result <= len(s) := {
+  let lo := 0;
+  let hi := len(s);
+  while lo < hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = mid; } }
+  lo
+}
+def notSmaller(s: Bytes, x: u64): u64 := { let i := firstNot(s, x); let t := s[i..len(s)]; len(t) }
+#eval notSmaller("aabbcc", 'b')  -- = 4
+#eval notSmaller("aabbcc", 'z')  -- = 0
+-- An inner loop that returns a buffer gives it back in any length, so the outer loop knows none.
+def given(p: u64, q: u64): ByteBuf := {
+  let l := byteBuf(0);
+  let i := 0;
+  while i < p { i += 1; for k in 0..q { if k = 2 { return l; } } push(l, 'a' + i % 26); }
+  l
+}
+def givenBack(p: u64, q: u64): u64 := { let l := byteBuf(3); for i in 0..p { for x in bytes(l) { if x = q { return i +% len(l); } } } 99 }
+#eval is(given(3, 2), "bcd")  -- = true
+#eval len(given(3, 3))  -- = 0
+#eval givenBack(3, 0)  -- = 3
+#eval givenBack(3, 1)  -- = 99

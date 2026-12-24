@@ -66,7 +66,7 @@ UNSAVED = {'no answer': b'\x31\xc0\x90', 'XMM only': b'\xb0\x03\x90', 'YMM only'
 
 # (what is broken, code, broken code)
 MUTATIONS = [
-    ('no test at all', '(if cell(9)=0 then 0 else xCpu())', '0'),
+    ('no test at all', '(if ce(9)=0 then 0 else xCpu())', '0'),
     ('MOVBE', 'xNeed(1,415236096)', 'xNeed(1,411041792)'),
     ('POPCNT', 'xNeed(1,415236096)', 'xNeed(1,406847488)'),
     ('AVX and OSXSAVE', 'xNeed(1,415236096)', 'xNeed(1,12582912)'),
@@ -87,20 +87,19 @@ MUTATIONS = [
 ]
 
 # VFMADD231SD g, y, z for x + y * z with y and z in registers
-FUSED = ('''let y:=xlEI(b,i,g,0);if y=32 then 32 else if k=4&&cell(j)=127&&cell(j+8)=6&&cell(xl2(j))=5&&xlXm(xlR(xl2(j)))&&cell(xl5(xl2(j)))=5&&xlXm(xlR(xl5(xl2(j))))then '''
-         '''(let fa:=xlR(xl2(j))-16;let fb:=xlR(xl5(xl2(j)))-16;let fc:=a3(196,66+(1-g/8)*128+(1-fb/8)*32,(15-fa)*8+129);let fd:=bA(185,192+g%8*8+fb%8);0)else if xlSR(b,j)''')
+FUSED = ('''let y:=xlEI(b,i,g,0);if y=32 then 32 else if k=4&&ce(j)=127&&e8(j)=6&&ce(e2(j))=5&&xlX(xlR(e2(j)))&&ce(e5(e2(j)))=5&&xlX(xlR(e5(e2(j))))then '''
+         '''(let fa:=xlR(e2(j))-16;let fb:=xlR(e5(e2(j)))-16;let fc:=a3(196,66+(1-g/8)*128+(1-fb/8)*32,(15-fa)*8+129);let fd:=bA(185,192+g%8*8+fb%8);0)else if xlSR(b,j)''')
 # An instruction of a wrong level or a wrong result: (what, target whose code shows it or None, file, code, broken code)
 WRONG_CODE = [
-    ('AVX for a Float operation', 'linux-x64', 'xloop.fire', 'if cell(9)=1 then xlVex(f,g,n,m,3)', 'if true then xlVex(f,g,n,m,3)'),
-    ('AVX2 wherever the system is Windows', 'windows-x64', 'xloop.fire', 'let E:=cell(9);', 'let E:=if aP()then 1 else 0;'),
-    ('FMA', 'linux-x64-v3', 'xloop.fire', 'xlVex(89,1,1,0,5)+xlVex(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
-    ('ROUNDSD', 'macos-x64', 'bytebuf.fire', 'partial def xFlr():u64:=if cell(9)=1 then', 'partial def xFlr():u64:=if true then'),
-    ('POPCNT and TZCNT in a scan of bits', 'linux-x64', 'xloop.fire', 'if cell(9)=0||cell(c)!=19||', 'if cell(c)!=19||'),
-    ('TZCNT for ctz', 'windows-x64', 'xbytes.fire', 'if cell(9)=1 then a7(243)+aN(188,r,q)', 'if true then a7(243)+aN(188,r,q)'),
-    ('LSE outside macOS', 'linux-arm64', 'atomics.fire', 'else if targetMac()then atomLoopLse(b,a,c,j,e)', 'else if true then atomLoopLse(b,a,c,j,e)'),
-    ('x + s * a in vectors is rounded once', None, 'xloop.fire', 'xlVex(89,1,1,0,5)+xlVex(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
+    ('AVX for a Float operation', 'linux-x64', 'xloop.fire', 'if ce(9)=1 then xlVe(f,g,n,m,3)', 'if true then xlVe(f,g,n,m,3)'),
+    ('AVX2 wherever the system is Windows', 'windows-x64', 'xloop.fire', 'let E:=ce(9);', 'let E:=if aP()then 1 else 0;'),
+    ('FMA', 'linux-x64-v3', 'xloop.fire', 'xlVe(89,1,1,0,5)+xlVe(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
+    ('ROUNDSD', 'macos-x64', 'bytebuf.fire', 'def xFlr():=if ce(9)=1 then', 'def xFlr():=if true then'),
+    ('POPCNT and TZCNT in a scan of bits', 'linux-x64', 'xloop.fire', 'ce(9)=1&&ce(c)=19&&', 'ce(c)=19&&'),
+    ('LSE outside macOS', 'linux-arm64', 'atomics.fire', 'else if taM()then atLL(b,a,c,j,e)', 'else if true then atLL(b,a,c,j,e)'),
+    ('x + s * a in vectors is rounded once', None, 'xloop.fire', 'xlVe(89,1,1,0,5)+xlVe(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
     ('x + y * z is rounded once', None, 'xloop.fire', 'let y:=xlEI(b,i,g,0);if y=32 then 32 else if xlSR(b,j)', FUSED),
-    ('the second operand overwritten', None, 'xloop.fire', 'else xlMovapd(g,n)+xlSd(f,g,m)', 'else xlMovapd(g,m)+xlSd(f,g,n)'),
+    ('the second operand overwritten', None, 'xloop.fire', 'xlPd(40,g,n)+xlSd(f,g,m)', 'xlPd(40,g,m)+xlSd(f,g,n)'),
     ('floor rounds to zero', None, 'bytebuf.fire', '+a3(72,131,217)+a7(0)', ''),
     ('floor makes -0.0 to 0', None, 'bytebuf.fire', '+a3(72,9,200)', '+a3(72,137,200)'),
     ('floor of 2^63 and more', None, 'bytebuf.fire', '+b4(1075)', '+b4(1088)'),
@@ -120,12 +119,13 @@ int main(int argc, char **argv) {
 }
 '''
 
-# The instructions of each level, as objdump names them. x86-64-v1 ends with SSE2.
+# The instructions of each level, as objdump names them. x86-64-v1 ends with SSE2. A CPU without TZCNT runs it as BSF, which
+# leaves the target alone for 0; the compiler puts 64 there first, so the answer is the same.
 X64 = set('''
     adc add addpd addsd and bsf btc bts call cmova cmovae cmovb cmovbe cmove cmovl cmovne cmp cmpq cmpxchg cvtsi2sd cvttsd2si div divsd imul ja jae jb
-    jbe je jge jl jmp jne jp js lea leave mov movabs movapd movd movdqa movdqu movq movsd movupd movzbl mul mulpd mulsd neg nop not or paddb paddq
-    pand pcmpeqb pminub pmovmskb pop por psadbw pshufd pslld psubb punpcklbw punpcklqdq punpcklwd push pxor ret sbb seta setae setb setbe sete setl
-    setne shl shr sqrtsd sub subsd test ucomisd unpcklpd xadd xchg xor xorpd'''.split())
+    jbe je jge jl jmp jne jp js lea leave mov movabs movapd movd movdqa movdqu movq movsd movupd movzbl movzbq mul mulpd mulsd neg nop not or paddb paddq
+    pand pcmpeqb pminub pmovmskb pop por psadbw pshufd pslld psubb punpcklbw punpcklqdq punpcklwd push pxor ret ror sbb seta setae setb setbe sete setl
+    setne shl shr sqrtsd sub subsd test tzcnt ucomisd unpcklpd xadd xchg xor xorpd'''.split())
 # AVX with SSE4.1, AVX2, BMI1, BMI2 and POPCNT, and what the test at the start needs. FMA is not one of the features that it asks for.
 V3 = set('''
     cpuid lzcnt popcnt roundsd shlx syscall tzcnt vaddpd vaddsd vbroadcastsd vextracti128 vmovd vmovdqa vmovdqu vmovupd vmulpd vmulsd vpaddb vpaddq
@@ -134,11 +134,11 @@ V3 = set('''
 ARM = set('''
     add adds adr and b b.cc b.cs b.eq b.ge b.gt b.hi b.le b.ls b.lt b.mi b.ne b.pl bl cbnz cbz ccmp cinc clrex clz cmeq cmhi cmn cmp cnt csel cset
     csinc csinv dup eor fadd fcmp fcsel fcvtzs fdiv fmadd fmla fmov fmsub fmul fneg fnmsub frintm fsqrt fsub ld1 ld4 ldar ldaxr ldp ldr ldrb ldur lsl
-    lsr madd mov movi movk msub mul mvn neg nop orr rbit ret scvtf shrn sri stlr stlxr stp str strb stur sub subs uaddlv ubfx ucvtf udiv umaxv uminv
+    lsr madd mov movi movk msub mul mvn neg nop orr rbit ret ror scvtf shrn sri stlr stlxr stp str strb stur sub subs uaddlv ubfx ucvtf udiv umaxv uminv
     umov umulh'''.split())
 # The atomic instructions of ARMv8.1 (LSE), which every Apple CPU has, and the system call of macOS.
 APPLE = set('''
-    casal ldaddal ldclral ldsetal lduminal svc swpal'''.split())
+    casal ldaddal ldclral ldeoral ldsetal lduminal svc swpal'''.split())
 LEVELS = {'linux-x64': X64, 'windows-x64': X64, 'macos-x64': X64, 'linux-x64-v3': X64 | V3,
           'linux-arm64': ARM, 'windows-arm64': ARM, 'macos-arm64': ARM | APPLE}
 
@@ -320,7 +320,7 @@ def check_levels(quick, work, targets=LEVELS, pool=None):
 
         def compiled(case):
             res = subprocess.run([str(quick), f'--{target}', *case[1]], input=case[2].encode(), capture_output=True, timeout=600)
-            if target.startswith('windows') and b'POSIX' in res.stderr:
+            if target.startswith('windows') and b'requires macOS or Linux' in res.stderr:
                 return b''
             assert res.returncode == 0, f'{case[0]} for {target}: {res.stderr.decode().strip()}'
             return code_of(res.stdout, arm) + (b'' if arm else b'\x90' * 16)
@@ -370,7 +370,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--firec', type=Path, default=DEFAULT_FIREC)
     parser.add_argument('--mutations', action='store_true', help='also check that broken tests of the CPU and wrong code are caught')
-    parser.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)))
+    parser.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())
     args = parser.parse_args()
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         print('SKIP needs an x86-64 Linux host')

@@ -1,20 +1,20 @@
 -- Integer Newton iteration. Match resolved bindings and operators, never
 -- a function name or observed inputs. In the recursive arm q<y<=2^32,
 -- so q+y cannot wrap even without externally checked contracts.
-partial def rootRef(e:u64,binder:u64):bool:=cell(e)=5&&cell(e+6)=1&&cell(e+7)=binder
-partial def rootNum(e:u64,value:u64):bool:=cell(e)=1&&cell(e+6)=1&&aA(cell(e+1))=value
-partial def rootPair(e:u64,op:u64,a:u64,b:u64):bool:=if cell(e)!=op&&wordExchange(cell(e))!=op then false else let x:=cell(e+2);let y:=cell(e+3);cell(x)=5&&cell(x+6)=1&&cell(y)=5&&cell(y+6)=1&&wordPairIs(cell(e),cell(x+7),cell(y+7),op,a,b)
+def roR(e,binder):bool:=ce(e)=5&&e6(e)=1&&e7(e)=binder
+def roNu(e,value):bool:=ce(e)=1&&e6(e)=1&&eN(e)=value
+def roPa(e,op,a,b):bool:=!(ce(e)!=op&&woEx(ce(e))!=op)&& let x:=e2(e);let y:=e3(e);ce(x)=5&&e6(x)=1&&ce(y)=5&&e6(y)=1&&woPI(ce(e),e7(x),e7(y),op,a,b)
 -- Propagate an inclusive range down the initial-guess tree. At every leaf,
 -- the guess must cover the entire interval. Avoid squaring 2^32 in a u64.
-partial def rootBound(e:u64,x:u64,low:u64,high:u64):bool:=if cell(e+6)!=1 then false else if cell(e)=1 then(let y:=aA(cell(e+1));y=4294967296||(y<=4294967295&&y*y>=high))else if cell(e)!=8 then false else let a:=splitCut(cell(e+2),x);a>low&&a<=high&&rootBound(splitArm(e,true),x,low,a-1)&&rootBound(splitArm(e,false),x,a,high)
+def roBo(e,x,low,high):bool:=e6(e)=1&& if ce(e)=1 then(let y:=eN(e);y=4294967296||(y<=4294967295&&y*y>=high))else ce(e)=8&& let a:=spCu(e2(e),x);a>low&&a<=high&&roBo(spAr(e,true),x,low,a-1)&&roBo(spAr(e,false),x,a,high)
 -- Both calls must pass (n, y, n/y) to the same pure helper.
-partial def rootCall(e:u64,fn:u64,n:u64,y:u64):bool:=if cell(e)!=6||cell(e+7)!=fn then false else let a:=cell(e+2);let b:=cell(a+5);let c:=cell(b+5);rootRef(a,n)&&rootRef(b,y)&&rootPair(c,13,n,y)&&cell(c+5)=0
-partial def rootStep(fn:u64):bool:=if cell(fn)!=2||cell(fn+8)!=3||cell(fn+3)!=1||cell(fn+13)!=0||cell(fn+15)!=0 then false else let n:=cell(fn+2);let y:=cell(n+2);let q:=cell(y+2);if cell(n+1)!=1||cell(y+1)!=1||cell(q+1)!=1 then false else let a:=cell(fn+6);if cell(a)!=8||!rootPair(cell(a+2),20,q,y)||!rootRef(cell(a+3),y)then false else let b:=cell(a+4);if cell(b)!=7 then false else let e:=cell(b+2);if cell(e)!=13||!rootPair(cell(e+2),10,q,y)||!rootNum(cell(e+3),2)then false else let c:=cell(b+3);if cell(c)!=7 then false else let d:=cell(c+2);cell(d)=8&&splitCut(cell(d+2),b)=1&&rootNum(splitArm(d,true),1)&&rootRef(splitArm(d,false),b)&&rootCall(cell(c+3),fn,n,c)
+def roCa(e,fn,n,y):bool:=ce(e)=6&&e7(e)=fn&& let a:=e2(e);let b:=e5(a);let c:=e5(b);roR(a,n)&&roR(b,y)&&roPa(c,13,n,y)&&e5(c)=0
+def roSt(fn):bool:=ce(fn)=2&&e8(fn)=3&&e3(fn)=1&&eD(fn)=0&&eF(fn)=0&& let n:=e2(fn);let y:=e2(n);let q:=e2(y);e1(n)=1&&e1(y)=1&&e1(q)=1&& let a:=e6(fn);ce(a)=8&&roPa(e2(a),20,q,y)&&roR(e3(a),y)&& let b:=e4(a);ce(b)=7&& let e:=e2(b);ce(e)=13&&roPa(e2(e),10,q,y)&&roNu(e3(e),2)&& let c:=e3(b);ce(c)=7&& let d:=e2(c);ce(d)=8&&spCu(e2(d),b)=1&&roNu(spAr(d,true),1)&&roR(spAr(d,false),b)&&roCa(e3(c),fn,n,c)
 -- For x>=2, floor((y+floor(x/y))/2) stays at least floor(sqrt(x)).
 -- It decreases while y exceeds that root, then the helper returns y.
-partial def rootMatches(d:u64):bool:=let x:=cell(d+2);let a:=cell(d+6);if cell(a)!=8||splitCut(cell(a+2),x)!=2||!rootRef(splitArm(a,true),x)then false else let y:=splitArm(a,false);if cell(y)!=7 then false else let b:=cell(y+3);if cell(b)!=6||cell(b+7)=0 then false else let fn:=cell(b+7);rootCall(b,fn,x,y)&&rootStep(fn)&&rootBound(cell(y+2),x,2,18446744073709551615)
+def roMa(d):bool:=let x:=e2(d);let a:=e6(d);ce(a)=8&&spCu(e2(a),x)=2&&roR(spAr(a,true),x)&& let y:=spAr(a,false);ce(y)=7&& let b:=e3(y);ce(b)=6&&e7(b)!=0&& let fn:=e7(b);roCa(b,fn,x,y)&&roSt(fn)&&roBo(e2(y),x,2,18446744073709551615)
 -- ARM64 binary64 conversion and sqrt introduce less than 2^-18 absolute
 -- error in the root (root<=2^32). Rounding to nearest integer therefore
 -- gives the floor or one above it. Check with integer arithmetic, treating
 -- 2^32 separately because its square would wrap. SBC subtracts !carry.
-partial def rootFunction(d:u64):bool:=if!rootMatches(d)then false else if aO()then xRoot()else let a:=put(d+10,pc());let b:=emit(2657288192);let c:=emit(509722624);let e:=emit(2657157121);let f:=emit(2600565794);let g:=emit(4066377791);let h:=emit(4198629376);let i:=emit(3659464736);let j:=emit(3596551104);true
+def roFu(d):bool:=roMa(d)&& if aO()then xRoot()else let a:=put(d+10,pc());let b:=emit(2657288192);let c:=emit(509722624);let e:=emit(2657157121);let f:=emit(2600565794);let g:=emit(4066377791);let h:=emit(4198629376);let i:=emit(3659464736);let j:=emit(3596551104);true

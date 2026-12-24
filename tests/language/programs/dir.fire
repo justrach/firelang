@@ -1,0 +1,32 @@
+-- Dir.readdir writes the name of the next entry into a buffer that it gets through mutBuf, and gives
+-- 0 after the last one.
+-- stdout: "2 one two\n"
+def make(path: Bytes) : u64 uses [Io] := {
+  let fd := try createFile(path) catch _ then return 1;
+  let _ := try Io.close(fd) catch _ then 0;
+  0
+}
+def next(dir: u64, name: MutByteBuf) : u64 uses [Dir] := try Dir.readdir(dir, name) catch _ then 0
+partial def collect(dir: u64, found: ByteBuf) : ByteBuf uses [Dir] := {
+  let name := byteBuf(0);
+  let kind := next(dir, mutBuf(name));
+  if kind = 0 then found
+  else
+    let found := if startsWith(name, ".") then found else mapAdd(found, name, 1);
+    collect(dir, found)
+}
+partial def main() : u64 uses [Io, Dir] := {
+  let _ := make("two");
+  let _ := make("one");
+  let dir := try Dir.opendir(".") catch _ then return eprint("cannot open\n");
+  let found := collect(dir, byteBuf(0));
+  let _ := try Dir.closedir(dir) catch _ then 0;
+  let out := pushNumber(byteBuf(0), mapCount(found));
+  let names := mapByKey(found);
+  for i in 0..count(names) {
+    push(out, ' ');
+    pushKey(out, found, item(names, i));
+  }
+  push(out, '\n');
+  print(out)
+}

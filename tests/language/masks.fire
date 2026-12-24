@@ -1,0 +1,69 @@
+-- byteEqMask and byteLtMask look at 64 bytes at once: bit j of the result belongs to byte i + j. byteCount counts the bytes
+-- of a range that have a value. All of them read a Bytes or MutBytes parameter.
+def equal(s: Bytes, i: u64, x: u64) : u64
+  requires byteLen(s) >= 64 && i <= byteLen(s) - 64
+:= byteEqMask(s, i, x)
+def less(s: Bytes, i: u64, x: u64) : u64
+  requires byteLen(s) >= 64 && i <= byteLen(s) - 64
+:= byteLtMask(s, i, x)
+-- 64 bytes from place i on in a text of 70: byte k is k.
+def seventy() : ByteBuf ensures byteBufLen(result) = 70 := {
+  let b := byteBuf(70);
+  for i in 0..70 { setAt(b, i, i); }
+  b
+}
+def equalAt(i: u64, x: u64) : u64 := { let b := seventy(); if i > 6 then 99 else equal(b, i, x) }
+def lessAt(i: u64, x: u64) : u64 := { let b := seventy(); if i > 6 then 99 else less(b, i, x) }
+#eval equalAt(0, 0) -- = 1
+#eval equalAt(0, 5) -- = 32
+#eval equalAt(3, 5) -- = 4
+#eval equalAt(0, 63) -- = 9223372036854775808
+#eval equalAt(6, 69) -- = 9223372036854775808
+#eval equalAt(0, 64) -- = 0
+#eval equalAt(6, 5) -- = 0
+-- No byte is 256 or more, and nothing is cut off from the number: 256 is not 0.
+#eval equalAt(0, 256) -- = 0
+#eval equalAt(0, 261) -- = 0
+#eval lessAt(0, 0) -- = 0
+#eval lessAt(0, 3) -- = 7
+#eval lessAt(2, 3) -- = 1
+#eval lessAt(0, 64) -- = 18446744073709551615
+#eval lessAt(1, 64) -- = 9223372036854775807
+#eval lessAt(0, 256) -- = 18446744073709551615
+#eval lessAt(0, 18446744073709551615) -- = 18446744073709551615
+-- Bytes from 128 on are large, not negative.
+def high(x: u64) : u64 := { let b := byteBuf(64); setAt(b, 1, 200); setAt(b, 2, 127); setAt(b, 63, 255); less(b, 0, x) }
+#eval high(1) -- = 9223372036854775801
+#eval high(128) -- = 9223372036854775805
+#eval high(201) -- = 9223372036854775807
+-- Several bytes at once: the masks go together with | and ^.
+def digits(s: Bytes) : u64 requires byteLen(s) >= 64 := byteLtMask(s, 0, 58) ^ byteLtMask(s, 0, 48)
+def digitsIn(s: Bytes) : u64 := if len(s) < 64 then 99 else digits(s)
+#eval digitsIn("a1b22/:0.......................................................9") -- = 9223372036854775962
+
+def count(s: Bytes, i: u64, stop: u64, x: u64) : u64
+  requires i <= stop && stop <= byteLen(s)
+:= byteCount(s, i, stop, x)
+def countIn(s: Bytes, i: u64, stop: u64, x: u64) : u64 := if i <= stop && stop <= len(s) then count(s, i, stop, x) else 99
+#eval countIn("banana", 0, 6, 'a') -- = 3
+#eval countIn("banana", 0, 5, 'a') -- = 2
+#eval countIn("banana", 1, 6, 'a') -- = 3
+#eval countIn("banana", 2, 6, 'a') -- = 2
+#eval countIn("banana", 3, 3, 'a') -- = 0
+#eval countIn("", 0, 0, 0) -- = 0
+#eval countIn("banana", 0, 6, 353) -- = 0
+-- Long enough for the vectors, whose byte lanes overflow after 255 hits.
+def many(n: u64, i: u64) : u64 := {
+  let b := byteBuf(0);
+  while len(b) < n && len(b) < 100000 { push(b, 7); }
+  countIn(b, i, len(b), 7)
+}
+#eval many(5000, 0) -- = 5000
+#eval many(33333, 1) -- = 33332
+#eval many(100000, 31) -- = 99969
+-- The prover knows that no more bytes can be there than the range has.
+def share(s: Bytes, x: u64) : u64
+  requires byteLen(s) <= 1000
+  ensures result <= 1000
+:= byteCount(s, 0, byteLen(s), x)
+#eval (let b := byteBuf(1000); share(b, 0)) -- = 1000

@@ -1,0 +1,66 @@
+### 1:31 expected a nonempty string literal
+#eval tools.countLines("src", log)
+
+### 1:24 expected a visible relative path
+#eval tools.findFiles("../src", ".fire")
+
+### 1:24 expected a visible relative path
+#eval tools.findFiles("/usr/include", ".h")
+
+### 1:29 empty path component
+#eval tools.countLines("src/", ".log")
+
+### 1:35 column numbers start at 1
+#eval tools.sumColumn("data.tsv", 0)
+
+### 1:32 expected a column number
+#eval tools.sumCsv("data.csv", "price")
+
+### 1:30 expected a second tool argument
+#eval tools.sumCsv("data.csv")
+
+### 1:37 JSON filters start with '.'
+#eval tools.selectJson("data.json", "name")
+
+### 1:23 expected '(' after tool name
+#eval tools.fileBytes "data.json"
+
+### 1:34 expected ')' after tool arguments
+#eval tools.fileBytes("data.json", "x")
+
+### 1:24 [--windows-x64] tool evaluations require macOS arm64 or Linux (x64/arm64)
+#eval tools.countLines("src", ".log")
+
+### 1:1 [--grid] --grid expects one vectorizable checked matrix or @grid def on Apple Silicon
+def double(x: u64): u64 := x *% 2
+
+### 1:47 @grid parameters must be u64
+@grid def edit(d: u64, above: u64, left: u64, x: bool, y: u64): u64
+  requires d <= 1498
+:= d + (if above >= d && left >= d then 1 else 0)
+
+### 1:11 @grid expects five u64 inputs and a pure u64 result
+@grid def edit(d: u64, above: u64, left: u64): u64
+  requires d <= 1498
+:= d + (if above >= d && left >= d then 1 else 0)
+
+### 1:11 unsupported @grid expression: use addition and conditional 1/0 increments
+@grid def edit(d: u64, above: u64, left: u64, x: u64, y: u64): u64
+  requires d <= 1498
+:= if x = y then d else d + 1
+#eval ["kitten", "sitting"].pairs.map(edit)
+
+### 2:14 cannot prove @grid requirement for every cell
+@grid def edit(d: u64, above: u64, left: u64, x: u64, y: u64): u64
+  requires d <= 100
+:= d + (if x != y then 1 else 0)
+#eval ["kitten", "sitting"].pairs.map(edit)
+
+### 3:6 cannot prove @grid cell <= row + column
+@grid def edit(d: u64, above: u64, left: u64, x: u64, y: u64): u64
+  requires d <= 1498
+:= d + 3
+#eval ["kitten", "sitting"].pairs.map(edit)
+
+### 1:23 tool argument too long
+#eval tools.fileBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

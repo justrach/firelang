@@ -1,0 +1,7 @@
+-- false claim: byteBufFill has the bytes of byteBuf
+-- expect: cannot prove subtraction stays nonnegative
+partial def boom(k: u64) : u64 :=
+  let b1 := byteBuf(8);
+  let b2 := byteBufFill(8, 255);
+  if byteBufGet(b1, 0) = byteBufGet(b2, 0) then 7 else (0 - 1)
+#eval boom(0)

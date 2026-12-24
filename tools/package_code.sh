@@ -38,6 +38,9 @@ done
 cp "$(command -v z3)" "$work/lib/z3"
 cp fire syntax.py check.py proof.py verify.py lint.py backend.py native.py leaf.py arm64.py macho.py darwin.py \
    zig_port.py zig_bindings.py wasm.py wasm_bindings.py "$work/"
+mkdir -p "$work/std/new"
+cp std/std.fire std/builtins.txt std/help.txt std/help.awk std/list.awk std/guide.md "$work/std/"
+cp std/new/main.fire std/new/test.fire std/new/AGENTS.md "$work/std/new/"
 cp harness/launch.sh "$work/harness/"
 for name in agent answer anthropic base codegraff codemode codetext context demo events execution files http interactions local main models preview process provider routes stream swarm swarmpatch swarmplan swarmtool swarmview terminal tool toolbox websocket wire workspace wsadvisers; do
     cp "harness/$name.fire" "$work/harness/"

@@ -1,0 +1,10 @@
+[
+ {"name": "budget-checked-after-decode", "description": "An opcode is fetched and validated before the step budget is checked, so an exhausted budget is reported as another trap.", "old": "    if run.steps == run.budget:\n", "new": "    if run.steps == run.budget and pc < len(code) and code[pc] <= RET:\n"},
+ {"name": "mul-overflow-by-comparison", "description": "MUL detects overflow by comparing the product modulo 2^64 with a factor, which misses many overflows.", "old": "stack[-2] * stack[-1] > MAX", "new": "(stack[-2] * stack[-1] & MAX) < stack[-2]"},
+ {"name": "lt-signed", "description": "LT compares its operands as signed 64-bit integers.", "old": "1 if a < b else 0)\n    return None", "new": "1 if a ^ 1 << 63 < b ^ 1 << 63 else 0)\n    return None"},
+ {"name": "trapped-instruction-counted", "description": "The step counter is increased before the checks of the instruction, so an instruction that traps is counted.", "old": "% (fault, run.pc, run.steps)", "new": "% (fault, run.pc, run.steps + (fault > 2))"},
+ {"name": "pick-full-stack-first", "description": "The check for a full stack comes before the check that the stack has enough values.", "old": "    if len(stack) < (arg + 1 if op == PICK else POPS[op]):\n        return 4\n    if op in PUSHES_ONLY and len(stack) >= size:\n        return 5\n", "new": "    if op in PUSHES_ONLY and len(stack) >= size:\n        return 5\n    if len(stack) < (arg + 1 if op == PICK else POPS[op]):\n        return 4\n"},
+ {"name": "jz-target-always-checked", "description": "JZ traps on a target outside the program also when it does not jump.", "old": "if op == JZ and stack[-1] == 0 and arg >= len(code):", "new": "if op == JZ and arg >= len(code):"},
+ {"name": "registers-not-cleared", "description": "Registers without a given value keep what the previous run left in them.", "old": "self.regs = values + [0] * (8 - len(values))", "new": "self.regs = Run.last = values + getattr(Run, 'last', [0] * 8)[len(values):]"},
+ {"name": "budget-cut-to-32-bits", "description": "The step budget loses its upper 32 bits.", "old": "Run(budget, ", "new": "Run(budget & 0xFFFFFFFF, "}
+]

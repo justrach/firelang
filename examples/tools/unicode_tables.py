@@ -24,6 +24,12 @@ the highest digit first, with 45 added to all digits but the last. Digit 0 is "!
 without the backslash. Each run of the script reads back all it writes and stops if that is something else.
 
 The tables of fjq are those of Oniguruma 6.9.9, the library of jq, as test_fjq.py checks for every character.
+
+Version 14.0.0 is that of PCRE2 10.42, which GNU grep -P asks for \\p. It has tables of its own: `categories` are runs
+as in `kinds`, with the general categories as in CATEGORIES. `scripts` are runs, too. Their numbers are those of the
+names in `scriptNames`, where a script has all its names in small letters and a bar behind them, and then those of the
+sets in `scriptSets`: the number of names, and for each set the script of the characters, how many others use them, and
+those. DIR may have a folder for each version, with the version as its name.
 """
 import argparse
 import ctypes
@@ -38,17 +44,26 @@ SHA256 = {
         'DerivedCoreProperties.txt': 'f55d0db69123431a7317868725b1fcbf1eab6b265d756d1bd7f0f6d9f9ee108b',
         'CaseFolding.txt': '4e55acfdc32825a22e87670e9056a3bf94ad7c5400065778e9e10f8314372bcf',
     },
+    '14.0.0': {
+        'UnicodeData.txt': '36018e68657fdcb3485f636630ffe8c8532e01c977703d2803f5b89d6c5feafb',
+        'Scripts.txt': '52db475c4ec445e73b0b16915448c357614946ad7062843c563e00d7535c6510',
+        'ScriptExtensions.txt': 'd37eedf63ff9c48bac863d5f76862373d6cf5269fd21253d499e2430d638c01d',
+        'PropertyValueAliases.txt': 'eb755757e20b72b330b2948df3cf2ff7adb0e31bb060140dc09dafb132ace2cd',
+    },
 }
 # Characters of one kind have the same general category and the same properties behind the +: a alphabetic, u upper
 # case, l lower case, t tab, s other white space, 1 a digit of Latin-1 that counts as a word character by itself.
 KINDS = ('pairs Lu+au Ll+al Lt+a Lm+a Lm+al Lo+a Lo+al Mn Mn+a Mn+al Mc Mc+a Me Nd Nl+a Nl+au Nl+al No No+1 '
          'Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So So+au So+al Zs+s Zl+s Zp+s Cc Cc+t Cc+s Cf Cs Co Cn').split()
+# The first one stands for pairs of a Lu and an Ll.
+CATEGORIES = 'pairs Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co Cn'.split()
 MARK = re.compile(r'\s*-- Unicode (\d+\.\d+\.\d+): (\w+)$')
 
 
 def read(folder, version):
     """The files of the database as text, or an error if they are not those of the version."""
     texts = {}
+    folder = folder / version if (folder / version).is_dir() else folder
     for name, digest in SHA256[version].items():
         data = (folder / name).read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
@@ -69,8 +84,58 @@ def properties(text):
     return found
 
 
+def categories(text):
+    """The general category of each character that has one, from UnicodeData.txt."""
+    found, first = {}, 0
+    for line in text.splitlines():
+        field = line.split(';')
+        code = int(field[0], 16)
+        if field[1].endswith(', First>'):
+            first = code
+            continue
+        found.update(dict.fromkeys(range(first or code, code + 1), field[2]))
+        first = 0
+    return found
+
+
+def pcre_tables(texts):
+    """The tables for the properties of PCRE2."""
+    category = categories(texts['UnicodeData.txt'])
+    names = {'Unknown': ['zzzz', 'unknown']}
+    for line in texts['PropertyValueAliases.txt'].splitlines():
+        field = [part.strip() for part in line.split('#')[0].split(';')]
+        if field[0] == 'sc' and field[1] not in ('Hrkt', 'Zzzz'):
+            names[field[2]] = [re.sub('[-_ ]', '', name.lower()) for name in dict.fromkeys(field[1:])]
+    short = {name: script for script, some in names.items() for name in some}
+    script, users = ['Unknown'] * 0x110000, [()] * 0x110000
+    for name, codes in properties(texts['Scripts.txt']).items():
+        for c in codes:
+            script[c] = name
+    for some, codes in properties(texts['ScriptExtensions.txt']).items():
+        for c in codes:
+            users[c] = tuple(short[name.lower()] for name in some.split())
+    each = [(own, more) if more else own for own, more in zip(script, users)]
+    often = {}
+    for c, key in enumerate(each):
+        often[key] = often.get(key, 0) + (c == 0 or each[c - 1] != key)
+    for name in names:
+        often.setdefault(name, 0)
+    # the sets come last, and what has the most runs gets the shortest numbers
+    order = sorted(often, key=lambda key: (isinstance(key, tuple), -often[key], str(key)))
+    number_of = {key: i + 1 for i, key in enumerate(order)}
+    sets = [key for key in order if isinstance(key, tuple)]
+    return {
+        'categories': [CATEGORIES.index(category.get(c, 'Cn')) for c in range(0x110000)],
+        'scripts': [number_of[key] for key in each],
+        'scriptNames': ''.join(' '.join(names[key]) + '|' for key in order if not isinstance(key, tuple)),
+        'scriptSets': [len(names)] + [n for own, more in sets for n in (number_of[own], len(more), *(number_of[name] for name in more))],
+    }
+
+
 def tables(texts):
     """All sets and mappings by name."""
+    if 'Scripts.txt' in texts:
+        return pcre_tables(texts)
     category, blank, to_upper, to_lower, first = {}, set(), {}, {}, 0
     for line in texts['UnicodeData.txt'].splitlines():
         field = line.split(';')
@@ -213,7 +278,7 @@ def reread(paths):
                 name = mark.group(2)
             elif name and (literal := re.search(r'lit\("([^"]*)"\)', line)):
                 text = literal.group(1)
-                if name != 'asciiKinds' and ''.join(map(number, numbers(text))) != text:
+                if name not in ('asciiKinds', 'scriptNames') and ''.join(map(number, numbers(text))) != text:
                     sys.exit(f'unicode_tables: {path}: {name} is not read as it was written')
                 count, name = count + 1, None
     return count
@@ -300,7 +365,7 @@ def main():
     if not args.ucd:
         parser.error('--ucd is needed')
     if args.libc:
-        raise SystemExit(compare(tables(read(args.ucd, max(SHA256)))) != 0)
+        raise SystemExit(compare(tables(read(args.ucd, '15.1.0'))) != 0)
     for path in args.files:
         lines, before = path.read_text().split('\n'), wrong
         wanted = None

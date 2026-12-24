@@ -1,0 +1,8 @@
+-- false claim: the same for a field in the arguments before and after the call that fills it
+-- expect: cannot prove postcondition
+def read(fd: u64, m: MutStat) : u64 uses [Io] :=
+  try Io.fstat(fd, m) catch Io.Invalid then 1 catch Io.Failure then 1
+def differ(a: u64, r: u64, b: u64) : u64 ensures a != b || result = 0 := if a = b then 0 else 1
+def g(fd: u64) : u64 uses [Io] ensures result = 0 :=
+  let st := statNew(); differ(statSize(st), read(fd, mutStat(st)), statSize(st))
+#eval 1
