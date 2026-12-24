@@ -28,7 +28,7 @@ def coRo():=let a:=put(207,pc()+1);
 -- sub sp,sp,#48
 let b:=emit(3506488319);
 -- stp x0,x30,[sp]
-let c:=emit(2835381216);let d:=emit(0);let r:=aE(0,0);
+let c:=emit(2835381216);let d:=callSlot();let r:=aE(0,0);
 -- add x4,sp,#48
 let s:=emit(2432746468);
 -- sub x1,x4,#1
@@ -46,7 +46,7 @@ let j:=emit(941620263);let k:=mRg(0,6);
 -- cbnz x0,g
 let l:=emit(3053453152);
 -- sub x2,x4,x1
-let m:=emit(3405840514);let n:=emit(0);let o:=aE(30,8);
+let m:=emit(3405840514);let n:=callSlot();let o:=aE(30,8);
 -- add sp,sp,#48
 let t:=emit(2432746495);let u:=emit(3596551104);let p:=arCa(d,pc());let q:=arCa(n,pc());coWr()
-def coPr(value,start,bytes):=let a:=neB(bytes+4);let b:=sys_memcpy(a,source()+start,bytes);let c:=sys_memcpy(a+bytes," = ",3);let f:=aE(0,value);let d:=literal(1,a,bytes+3);let e:=imm(2,bytes+3);arCa(emit(0),ce(207)-1)
+def coPr(value,start,bytes):=let a:=neB(bytes+4);let b:=sys_memcpy(a,source()+start,bytes);let c:=sys_memcpy(a+bytes," = ",3);let f:=aE(0,value);let d:=literal(1,a,bytes+3);let e:=imm(2,bytes+3);arCa(callSlot(),ce(207)-1)
