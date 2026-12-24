@@ -1,0 +1,28 @@
+### 1:37 atomic operations cannot appear in contracts or theorems
+def f(c: AtomicWords): u64 requires atomicLoad(c, 0) = 0 := 0
+
+### 1:39 atomic operations require uses [Atomic]
+def count(i: u64, c: Atomics): u64 := atomicAdd(c, 0, 1)
+def f(): u64 := { let c := parFor(buffer(4), 10, count); len(c) }
+
+### 3:3 expected a named Atomics value or AtomicWords slice
+def f(): u64 uses [Atomic] := {
+  let b := buffer(4);
+  atomicAdd(b, 0, 1)
+}
+
+### 2:64 a parallel worker takes (u64, Atomics) for parFor, (u64, MutBytes) for parRows or (u64) for parSum, then up to four u64, Bytes or View, and returns u64; it uses at most [Atomic, Files.Read, Cli, Io, Dir]
+def count(i: u64, c: Buffer): u64 uses [Atomic] := 0
+def f(): u64 uses [Atomic] := { let c := parFor(buffer(4), 10, count); len(c) }
+
+### 1:53 cannot prove atomic index < len(counters)
+def count(i: u64, c: Atomics): u64 uses [Atomic] := atomicAdd(c, i, 1)
+
+### 1:49 cannot prove atomic index < len(counters)
+def first(c: AtomicWords): u64 uses [Atomic] := atomicLoad(c, 0)
+
+### 1:72 read Atomics with atomicLoad
+def peek(i: u64, c: Atomics): u64 uses [Atomic] requires len(c) = 1 := get(c, 0)
+
+### 1:48 read Atomics with atomicLoad
+def f(c: Atomics): u64 requires len(c) = 1 := c[0]

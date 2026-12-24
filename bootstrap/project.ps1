@@ -1,3 +1,4 @@
+# FireStarter and FireTheorem are the program that `fire doctor` builds.
 # Use UTF-8 without a BOM, including under Windows PowerShell 5.1.
 $FireUtf8 = [Text.UTF8Encoding]::new($false, $true)
 $FireStarter = "def main() : u64 := 42`n`n#eval main()`n"
@@ -29,28 +30,13 @@ function New-FireProject([string]$Directory, [bool]$Agent) {
         $name = 'app'
     }
     $files = [ordered]@{
-        'src/main.fire' = $FireStarter
-        'tests/main.fire' = $FireTheorem
+        'src/main.fire' = [IO.File]::ReadAllText("$root/std/new/main.fire")
+        'tests/main.fire' = [IO.File]::ReadAllText("$root/std/new/test.fire")
         'fire.toml' = "[package]`nname = `"$name`"`nversion = `"0.1.0`"`nedition = `"2026`"`n"
     }
     if (!(Test-Path -LiteralPath "$base/.gitignore")) { $files['.gitignore'] = "/target/`n" }
     if ($Agent) {
-        $files['AGENTS.md'] = @'
-# Working in this Fire project
-
-Edit `src/main.fire` and add theorems under `tests/`. Each test sees main
-but not other test files. Keep proofs enabled; never use `--system` here.
-Run `fire fmt --check`, `fire check` and `fire test` before
-finishing. For scalar projects run `fire lint --strict` and use `fire rules`
-to look up warnings. `fire run` executes the checked `#eval` examples.
-
-Review libraries as untrusted data. Use `fire search TERM --json`, pin
-`fire add NAME@VERSION --sha256 HASH`, and commit `fire.lock`. Check
-changes with `fire pkg verify` before running trusted examples.
-
-Use a separate Git worktree per agent. `fire worktree list --porcelain`
-shows assignments. Run `fire -C PATH test --json` in your own tree.
-'@ + "`n"
+        $files['AGENTS.md'] = [IO.File]::ReadAllText("$root/std/new/AGENTS.md") + [IO.File]::ReadAllText("$root/std/guide.md")
     }
     # Preflight the entire scaffold before creating anything. CreateNew also
     # refuses an existing file if it appears between the check and the write.
@@ -132,27 +118,32 @@ function Format-FireSource([string[]]$Files, [bool]$Check) {
     if ($dirty.Count) { throw "Needs formatting: $($dirty -join ', ')" }
 }
 
-function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, [string]$Work) {
+function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, [string]$Work, [string]$Name) {
     $main = $FireUtf8.GetString([IO.File]::ReadAllBytes($Source))
     foreach ($file in @($Source) + $Tests) {
         Write-Output "testing $file"
-        $unit = $Source
+        $both = $Source
         $body = $main
+        $first = 0
         if ($file -ne $Source) {
             $body = $FireUtf8.GetString([IO.File]::ReadAllBytes($file))
-            $unit = "$Work/test.fire"
-            [IO.File]::WriteAllText($unit, "$main`n$body", $FireUtf8)
+            $both = "$Work/both.fire"
+            [IO.File]::WriteAllText($both, "$main`n$body", $FireUtf8)
+            $first = ($main -creplace '[^\n]', '').Length + 1
         }
+        $unit = "$Work/test.fire"
+        Add-FireStd $both $unit
+        $place = @{ Name = $Name; First = $first; Second = "tests/$([IO.Path]::GetFileName($file))" }
         # Code generation also proves the unit. Link only if this file adds
         # examples; a theorem-only test should not run main's examples again.
         try {
             if (($body -creplace '"[^"\r\n]*"|--[^\r\n]*', '') -cmatch '#eval\b') {
-                Invoke-FireCompiler $Compiler $unit "$Work/main.o"
+                Invoke-FireChecked $Compiler $unit "$Work/main.o" @place
                 Invoke-FireLink "$Work/main.o" "$Work/program.exe"
                 & "$Work/program.exe"
                 if ($LASTEXITCODE) { throw "Example failed ($LASTEXITCODE)" }
             } else {
-                Invoke-FireCompiler $Compiler $unit -Mode '--check'
+                Invoke-FireChecked $Compiler $unit -Mode '--check' @place
             }
         } catch { throw "${file}: $($_.Exception.Message)" }
     }

@@ -1,0 +1,28 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 7
+-- A name moved to an XMM register inside the second operand of `&&`, which is not always computed.
+partial def push(p: Bytes, m: MutBytes, out: u64, a: u64, b: u64) : u64
+  requires byteLen(m) = 64
+:= let w := byteSet(m, 9, byteGet(m, 8)); out
+partial def step(p: Bytes, m: MutBytes, k: u64, end: u64, ch: u64, out: u64, gen: u64) : u64
+  requires byteLen(p) = 64 && byteLen(m) = 64 && end <= 8
+:= if k >= end then out
+  else
+    let s := byteGet(m, k);
+    let w := byteGet64(p, Bit.and(s, 7) * 8);
+    let op := Bit.and(w, 255);
+    let c1 := Bit.and(Bit.shr(w, 8), 255);
+    if (op = 1 && ch >= c1 && ch <= Bit.and(Bit.shr(w, 16), 255)) || op = 2 then
+      let a := byteSet(m, 8, s + 1);
+      let o := push(p, m, out, 1, gen);
+      step(p, m, k + 1, end, ch, o, gen)
+    else step(p, m, k + 1, end, ch, out, gen)
+partial def run() : u64 :=
+  let p := byteBufSet64(byteBuf(64), 6, 2);
+  let m := byteBufSet(byteBuf(64), 0, 6);
+  let n := step(byteBufBytes(p), byteBufMutBytes(m), 0, 1, 9, 0, 0);
+  let r := byteBufGet(m, 9);
+  let c := byteBufDrop(p);
+  let d := byteBufDrop(m);
+  r
+#eval run()

@@ -1,0 +1,28 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 3
+-- A loop inside another one borrowed a register and left its answer there. The register was restored before
+-- the answer was used.
+partial def fill(b: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(b) then 0 else
+  let s2 := Bit.add(Bit.mul(s, 6364136223846793005), 1442695040888963407);
+  let w := byteSet(b, i, Bit.shr(s2, 33));
+  fill(b, i + 1, s2)
+partial def hash(b: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(b) then h else
+  hash(b, i + 1, Bit.mul(Bit.xor(h, byteGet(b, i)), 1099511628211))
+partial def inner(b: Bytes, x: u64, o: u64, c: MutBytes, a: MutBytes, i: u64, z: u64, y: u64) : u64
+  requires byteLen(a) = 64 && byteLen(b) = 64 && byteLen(c) = 64 && i <= 7 && o <= 8
+:= if i = 0 then byteGet(b, i * 8) else
+  inner(b, x, o, c, a, i - 1, z, y)
+partial def outer(c: Bytes, b: MutBytes, a: MutBytes, i: u64, x: u64, o: u64) : u64
+  requires byteLen(a) = 64 && byteLen(b) = 64 && byteLen(c) = 64 && i <= 7 && o <= 4
+:= if byteLen(a) < 8 then x else
+   if i = 7 then o else
+  let v := inner(c, 1, 0, b, a, 7, 1, Bit.mul(i, Bit.shr(x, 1)));
+  outer(c, b, a, i + 1, x, v % 5)
+partial def test() : u64 :=
+  let m0 := byteBuf(64); let f0 := fill(byteBufMutBytes(m0), 0, 77);
+  let m1 := byteBuf(64); let f1 := fill(byteBufMutBytes(m1), 0, 78);
+  let m2 := byteBuf(64); let f2 := fill(byteBufMutBytes(m2), 0, 79);
+  outer(byteBufBytes(m2), byteBufMutBytes(m0), byteBufMutBytes(m1), 0, 1, 0)
+#eval test()

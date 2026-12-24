@@ -1,0 +1,28 @@
+-- wrong in a development version on: ARM64
+-- A comparison kept 5.0 in d4, where a deeply nested expression put a part of its result.
+-- expect: 13781261150358339584 8498116574987681792
+partial def fill(v: MutBytes, i: u64, x: u64) : u64
+  requires byteLen(v) = 512 && x < 101
+:= if i >= 64 then 0 else
+  let z := byteSet64(v, i * 8, Float.div(Float.fromU64(x), Float.fromU64(64)));
+  fill(v, i + 1, (x * 7 + 3) % 101)
+partial def hash(v: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(v) / 8 then h else hash(v, i + 1, Bit.add(Bit.mul(h, 31), byteGet64(v, i * 8)))
+partial def loop(m: MutBytes, i: u64, j: u64) : u64
+  requires byteLen(m) = 512
+:= if i >= 4 then 0 else
+  if j >= 4 then loop(m, i + 1, 0) else
+  let x := Float.add(4602678819172646912, Float.mul(4602678819172646912, Float.add(4611686018427387904, Float.mul(4602678819172646912, Float.add(4602678819172646912, byteGet64(m, i * 56 + 16))))));
+  let s := byteSet64(m, i * 56 + 8, x);
+  if Float.cmp(byteGet64(m, j * 56), 4617315517961601024) = 0 then loop(m, i, j + 1) else
+  let t := byteSet64(m, j * 56, Float.mul(byteGet64(m, j * 56), 4602678819172646912));
+  loop(m, i, j + 1)
+partial def run(x: u64) : u64
+  requires x < 101
+:= let a := byteBuf(512);
+  let f := fill(byteBufMutBytes(a), 0, x);
+  if byteBufLen(a) != 512 then 1 else
+  let r := loop(byteBufMutBytes(a), 0, 0);
+  Bit.add(hash(byteBufBytes(a), 0, 0), r)
+#eval run(5)
+#eval run(17)

@@ -1,0 +1,5 @@
+-- false claim: a sum of a product is not what it is when a name holds the product
+-- expect: cannot prove subtraction stays nonnegative
+partial def f(a: u64, b: u64, c: u64) : u64 :=
+  let p := Float.mul(a, b); if Float.add(p, c) = Float.add(Float.mul(a, b), c) then (0 - 1) else 7
+#eval f(4591870180066957722, 4591870180066957722, 13800290266158863483)

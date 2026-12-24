@@ -1,0 +1,24 @@
+-- wrong in a development version on: x86-64, ARM64 (crash)
+-- expect: 42
+-- One arm of an `if` moves the owner that a `let` holds, the other one drops it. The drop took the kind of the
+-- owner from the result of the function: a Buffer was released as a ByteBuf, and the program crashed.
+partial def marks(a: Buffer, k: u64, o: ByteBuf) : ByteBuf :=
+  if k = 0 || byteBufLen(o) > 99 then o
+  else
+    let a1 := set(buffer(8), 3, if len(a) = 8 then get(a, 3) else 0);
+    let c := get(a1, 3);
+    if c = 0 then o else marks(set(a1, 3, c - 1), k - 1, byteBufPush(o, 10))
+
+partial def words(a: ByteBuf, k: u64, o: Buffer) : Buffer :=
+  if k = 0 || byteBufLen(a) > 99 then o
+  else
+    let a1 := byteBufPush(a, 7);
+    if byteBufLen(a1) > 5 then o else words(a1, k - 1, buffer(k))
+
+partial def test() : u64 :=
+  let b := marks(set(buffer(8), 3, 5), 9, byteBuf(0));
+  let c := words(byteBuf(0), 9, buffer(1));
+  let d := marks(buffer(8), 9, byteBuf(0));
+  if byteBufLen(b) = 5 && len(c) = 5 && byteBufLen(d) = 0 then 42 else 1
+
+#eval test()

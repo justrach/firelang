@@ -3491,16 +3491,30 @@ partial def rarely(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, t: u64, f
 -- noLine(), and the size of the entry before it.
 def entryWord(t: u64, n: u64, flags: u64, back: u64) : u64 := Bit.or(Bit.or(t, Bit.shl(n, 8)), Bit.or(flags, Bit.shl(back, 32)))
 
-theorem entryWordsKeepTheirParts(t: u64, n: u64, back: u64) :
-  t < 256 && n < 65536 && back < 65536 →
-    Bit.and(entryWord(t, n, leaf(), back), 255) = t && nameLength(entryWord(t, n, leaf(), back)) = n &&
-    Bit.shr(entryWord(t, n, noLine(), back), 32) = back && Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
+theorem entryWordsKeepTheirType(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → Bit.and(entryWord(t, n, leaf(), back), 255) = t := by decide
 
-theorem flagsLeaveTheRestAlone(t: u64, n: u64, back: u64) :
+theorem entryWordsKeepTheirLength(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → nameLength(entryWord(t, n, leaf(), back)) = n := by decide
+
+theorem entryWordsKeepTheirDistance(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → Bit.shr(entryWord(t, n, noLine(), back), 32) = back := by decide
+
+theorem entryWordsKeepTheirFlags(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
+
+theorem flagsLeaveTheTypeAlone(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → Bit.and(entryWord(t, n, leaf() + elsewhere(), back), leaf() + 255) = leaf() + t := by decide
+
+theorem flagsLeaveSlowEntriesAlone(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →
-    Bit.and(entryWord(t, n, leaf() + elsewhere(), back), leaf() + 255) = leaf() + t &&
-    Bit.and(entryWord(t, n, leaf() + elsewhere(), back), slowEntry()) = Bit.and(entryWord(t, n, leaf(), back), slowEntry()) &&
-    nameLength(entryWord(t, n, leaf() + elsewhere(), back)) = n && lostLink(entryWord(10, n, 0, back)) && !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
+    Bit.and(entryWord(t, n, leaf() + elsewhere(), back), slowEntry()) = Bit.and(entryWord(t, n, leaf(), back), slowEntry()) := by decide
+
+theorem flagsLeaveTheLengthAlone(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 → nameLength(entryWord(t, n, leaf() + elsewhere(), back)) = n := by decide
+
+theorem onlySlowLinksAreLost(n: u64, back: u64) :
+  n < 65536 && back < 65536 → lostLink(entryWord(10, n, 0, back)) && !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
 
 -- At the end nAnswer() is decided() plus where the last entry is, which has `size` bytes, and
 -- nDirs() how many directories there are to go into.

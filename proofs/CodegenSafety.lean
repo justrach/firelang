@@ -4,7 +4,7 @@ import Lean
 Model-level Lean 4 soundness theorems and negative counterexamples for the
 Wave 1 compiler security & soundness fixes:
 
-1. `ByteBuf.grow` capacity modeling on `Io.mapFile` buffers (`cap = 0 < len`).
+1. What the proof model of a `ByteBuf` must depend on, and why it has no capacity.
 2. ARM64 `FCMP` NZCV flag decoding for `Float.cmp(a, b) = 0` (`B.MI` vs `B.LT`).
 3. `--lib` C-ABI canonical `bool` entry validation (`b <= 1` vs `b = 2`).
 
@@ -17,40 +17,69 @@ namespace Fire.CodegenSafety
 set_option autoImplicit false
 set_option warningAsError true
 
-/-- Exact runtime capacity transition of `fire_os_buf_grow(b, req)`:
-    when `req <= oldLen`, `b` is returned unchanged (preserving `oldCap`, which
-    is `0` for `Io.mapFile` buffers). When `req > oldLen`, capacity grows to at
-    least `req` (preserving `oldCap` if already `>= req`). -/
-def runtimeGrowCap (oldLen oldCap req : Nat) : Nat :=
-  if req ≤ oldLen then oldCap
-  else if oldCap ≥ req then oldCap
-  else req
+/-! ### The proof model of a `ByteBuf` (`bootstrap/bytebuf.fire`: `ZK`, `smBufMut`, `smBufCat`)
 
-/-- Fixed SMT capacity model matching `bootstrap/bytebuf.fire:smByteBufGrowTerm`. -/
-def fixedSmtGrowCap (oldLen oldCap req : Nat) : Nat :=
-  if req ≤ oldLen then oldCap
-  else if oldCap ≥ req then oldCap
-  else req
+The solver sees a buffer as its length and one word that stands for its bytes. After a
+write that word is `bbmut op old x y`, for an uninterpreted `bbmut`. This is sound if every
+run has a reading of `bbmut` and `bbget` under which the terms have the values of the run.
+It has one when the term is given everything that the new bytes depend on. -/
 
-/-- Old (buggy) SMT capacity model: forced `newCap >= max req oldLen` even when
-    `req <= oldLen`, contradicting `Io.mapFile` buffers (`oldCap = 0 < oldLen`). -/
-def oldSmtGrowCap (oldLen oldCap req : Nat) : Nat :=
-  let nl := max req oldLen
-  if oldCap ≥ nl then oldCap else nl
+abbrev Bytes := List Nat
 
-theorem growCap_fixed_matches_runtime (oldLen oldCap req : Nat) :
-    fixedSmtGrowCap oldLen oldCap req = runtimeGrowCap oldLen oldCap req := rfl
+/-- `apply op old x y` is what the runtime leaves in the buffer. The run visits finitely
+many buffers, so distinct ones can have distinct words (`hcode`). -/
+theorem bufferTerm_sound {Op Word : Type} [Inhabited Word]
+    (apply : Op → Bytes → Nat → Nat → Bytes) (code : Bytes → Word) (run : Bytes → Prop)
+    (hcode : ∀ a b, run a → run b → code a = code b → a = b) :
+    ∃ (bbmut : Op → Word → Nat → Nat → Word) (bbget : Word → Nat → Nat),
+      (∀ op old x y, run old → bbmut op (code old) x y = code (apply op old x y)) ∧
+      (∀ b i, run b → bbget (code b) i = b.getD i 0) := by
+  classical
+  refine ⟨fun op w x y => if h : ∃ b, run b ∧ code b = w then code (apply op h.choose x y) else default,
+          fun w i => if h : ∃ b, run b ∧ code b = w then h.choose.getD i 0 else 0, ?_, ?_⟩
+  · intro op old x y hr
+    have h : ∃ b, run b ∧ code b = code old := ⟨old, hr, rfl⟩
+    have e : h.choose = old := hcode _ _ h.choose_spec.1 hr h.choose_spec.2
+    simp only [dite_eq_left h, e]
+  · intro b i hr
+    have h : ∃ c, run c ∧ code c = code b := ⟨b, hr, rfl⟩
+    have e : h.choose = b := hcode _ _ h.choose_spec.1 hr h.choose_spec.2
+    simp only [dite_eq_left h, e]
 
-theorem growCap_fixed_preserves_mmap_zero (oldLen : Nat) (_h : oldLen > 0) :
-    fixedSmtGrowCap oldLen 0 0 = 0 := by
-  simp [fixedSmtGrowCap]
+/-- 0.0.3.12: the term for `byteBufSet(b, i, v)` left out `v`. No reading of it is right for
+a definition that stores its argument, so the solver could prove anything from two calls. -/
+theorem setTerm_without_value_unsound {Word : Type} (code : Bytes → Word) :
+    ¬ ∃ (bbmut : Word → Word) (bbget : Word → Nat → Nat),
+      ∀ v, bbget (bbmut (code [0])) 0 = ([0].set 0 v).getD 0 0 := by
+  rintro ⟨m, g, h⟩
+  have h1 := h 1
+  have h2 := h 2
+  simp at h1 h2
+  omega
 
-theorem old_growCap_unsound_on_mmap :
-    ∃ (oldLen oldCap req : Nat),
-      oldLen > 0 ∧ oldCap = 0 ∧
-      oldSmtGrowCap oldLen oldCap req ≥ oldLen ∧
-      runtimeGrowCap oldLen oldCap req < oldLen :=
-  ⟨5, 0, 0, by decide, rfl, by decide, by decide⟩
+/-- 0.0.3.12: `byteBuf(n)` and `byteBufFill(n, v)` had the same term. -/
+theorem fillTerm_without_value_unsound :
+    ¬ ∃ (term : Nat → Nat → Nat), ∀ n v i, i < n → term n i = (List.replicate n v).getD i 0 := by
+  rintro ⟨t, h⟩
+  have h1 := h 1 1 0 (by decide)
+  have h2 := h 1 2 0 (by decide)
+  simp at h1 h2
+  omega
+
+/-- `buf_alloc_fill` in `runtime/os.c`: a freed buffer is used again with its capacity. -/
+def allocCap (pool : List Nat) (n : Nat) : Nat :=
+  match pool with
+  | [] => n
+  | c :: _ => max c n
+
+/-- So a capacity is no function of the program's values, and every `byteBufCap` is a new
+unknown. 0.0.3.12 took it to be the length that was asked for. -/
+theorem capacity_of_length_unsound : ¬ ∃ f : Nat → Nat, ∀ pool n, allocCap pool n = f n := by
+  rintro ⟨f, h⟩
+  have h1 := h [] 1
+  have h2 := h [500] 1
+  simp [allocCap] at h1 h2
+  omega
 
 /-- IEEE-754 comparison outcome. -/
 inductive FcmpRel where
@@ -158,9 +187,10 @@ theorem andEager_unsound : andEager false none ≠ andBranch false none := by de
 
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
-    ``growCap_fixed_matches_runtime,
-    ``growCap_fixed_preserves_mmap_zero,
-    ``old_growCap_unsound_on_mmap,
+    ``bufferTerm_sound,
+    ``setTerm_without_value_unsound,
+    ``fillTerm_without_value_unsound,
+    ``capacity_of_length_unsound,
     ``condMI_iff_floatCmp_zero,
     ``condLT_unsound_on_nan,
     ``canonical_bool_exclusive_exhaustive,

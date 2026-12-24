@@ -1,0 +1,5 @@
+-- false claim: a mapped callback that reads a filled buffer gives equal elements
+-- expect: cannot prove array index < length
+def cb(x: u64) : u64 := let b := byteBufFill(8, x); let v := byteBufGet(b, 0); let d := byteBufDrop(b); v
+def main() : u64 := let s := set(set(buffer(2), 0, 1), 1, 2); let d := parMap(buffer(2), s, cb);
+  if get(d, 0) = get(d, 1) then 0 else let z := [1,2,3]; get(z, 100000000)

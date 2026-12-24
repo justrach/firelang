@@ -1,0 +1,19 @@
+-- wrong in 0.0.3.12 on: arm64
+-- expect: 35
+partial def f(m: MutBytes, i: u64, n: u64, j: u64, q: u64, p: u64, s: u64) : u64
+  requires byteLen(m) >= 32
+:=
+  if i = 0 then s else
+  if n > 7 then f(m, i - 1, p, i, j, p, s) else
+  f(m, i - 1, Bit.mul(q, 3), j, n, p, Bit.add(Bit.add(31, byteGet(m, Bit.add(8, 1))), byteGet(m, Bit.add(12, 1))))
+partial def fill(m: MutBytes, i: u64) : u64 :=
+  if i >= byteLen(m) then 0 else
+  let w := byteSet(m, i, if i = 9 then 1 else if i = 13 then 3 else 0);
+  fill(m, i + 1)
+partial def run(i: u64, n: u64, j: u64, q: u64, p: u64) : u64 :=
+  let b := byteBuf(64);
+  let g := fill(byteBufMutBytes(b), 0);
+  let r := f(byteBufMutBytes(b), i, n, j, q, p, 1);
+  let d := byteBufDrop(b);
+  r
+#eval run(3, 4, 3, 5, 6)

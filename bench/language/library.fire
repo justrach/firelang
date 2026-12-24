@@ -1,0 +1,90 @@
+-- Prints what the library makes of standard input. bench/check_std.py does the same in Python and compares.
+partial def signedList(xs: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i >= count(xs) then push(b, '\n') else signedList(xs, i + 1, push(pushSigned(b, item(xs, i)), ' '))
+partial def list(xs: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i >= count(xs) then push(b, '\n') else list(xs, i + 1, push(pushNumber(b, item(xs, i)), ' '))
+partial def words(s: Bytes, i: u64, m: ByteBuf) : ByteBuf :=
+  let i := skipSpace(s, i);
+  if i >= len(s) then m else let e := wordEnd(s, i); words(s, e, mapAdd(m, s[i..e], e -% i))
+partial def places(s: Bytes, i: u64, m: ByteBuf) : ByteBuf :=
+  let i := skipSpace(s, i);
+  if i >= len(s) then m else let e := wordEnd(s, i); places(s, e, mapSet(m, s[i..e], i))
+partial def show(m: Bytes, es: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i >= count(es) then push(b, '\n')
+  else let e := item(es, i); show(m, es, i + 1, push(pushNumber(push(pushKey(b, m, e), '='), mapValue(m, e)), ' '))
+partial def inOrder(m: Bytes, e: u64, b: ByteBuf) : ByteBuf :=
+  if e = 0 then push(b, '\n') else inOrder(m, mapNext(m, e), push(pushKey(b, m, e), ' '))
+partial def lines(s: Bytes, i: u64, xs: ByteBuf) : ByteBuf :=
+  if i >= len(s) then xs else let e := lineEnd(s, i); lines(s, e +% 1, push64(push64(xs, i), e))
+partial def texts(s: Bytes, xs: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i +% 1 >= count(xs) then b
+  else let p := item(xs, i); let q := item(xs, i +% 1); texts(s, xs, i +% 2, push(append(b, if p <= q && q <= len(s) then s[p..q] else "?"), '\n'))
+partial def parsed(s: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  let i := skipSpace(s, i);
+  if i >= len(s) then push(b, '\n')
+  else
+    let e := wordEnd(s, i);
+    let b := if (try parseNumber(s[i..e]) catch _ then 1) = (try parseNumber(s[i..e]) catch _ then 2) then push(b, '=') else push(b, '!');
+    parsed(s, e, push(pushNumber(b, try parseNumber(s[i..e]) catch BadNumber(k) then k), ' '))
+partial def cased(s: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i >= len(s) then push(b, '\n')
+  else
+    let c := s[i];
+    cased(s, i + 1, push(push(b, if isLetter(c) then toUpper(c) else toLower(c)), if isDigit(c) then '#' else if isSpace(c) then '_' else toLower(c)))
+partial def found(s: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i > 40 then push(b, '\n')
+  else
+    let b := push(pushNumber(b, find(s, i, '1')), ' ');
+    let b := push(pushNumber(b, findText(s, i, "1 ")), ' ');
+    let b := push(pushNumber(b, findText(s, i, "")), ' ');
+    let b := push(pushNumber(b, numberEnd(s, i)), ' ');
+    let b := push(pushNumber(b, number(s, i)), ' ');
+    let b := push(pushSigned(b, signed(s, i)), ' ');
+    found(s, i + 1, push(pushNumber(b, at(s, i)), ' '))
+partial def forms(xs: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  if i >= count(xs) then push(b, '\n')
+  else
+    let x := item(xs, i);
+    forms(xs, i + 1, push(pushPadded(push(pushHex(push(pushPadded(b, x, 12), '|'), x, 4), '|'), min(x, max(7, i)), 0), '|'))
+partial def pops(xs: ByteBuf, n: u64, b: ByteBuf) : ByteBuf :=
+  if n = 0 then push(b, '\n') else let x := last(xs); pops(pop(xs), n - 1, push(pushNumber(b, x), ' '))
+partial def doubled(xs: ByteBuf, i: u64) : ByteBuf :=
+  if i >= count(xs) then xs else let x := item(xs, i); doubled(setItem(xs, i, x *% 2), i + 1)
+partial def orders(s: Bytes, i: u64, b: ByteBuf) : ByteBuf :=
+  let e := lineEnd(s, i);
+  let n := lineEnd(s, min(e +% 1, len(s)));
+  if i >= len(s) || e >= len(s) then push(b, '\n')
+  else
+    let x := s[i..e];
+    let t := if e +% 1 <= n && n <= len(s) then s[e +% 1..n] else "";
+    let b := push(b, '0' +% compare(x, t));
+    let b := push(push(b, if equal(x, t) then '=' else '#'), if startsWith(x, t) then '<' else '-');
+    orders(s, e +% 1, b)
+
+partial def main() : u64 uses [Io] :=
+  let s := readStdin();
+  let xs := numbers(s);
+  let b := list(xs, 0, byteBuf(0));
+  let b := forms(xs, 0, b);
+  let b := signedList(signedNumbers(s), 0, b);
+  let b := list(doubled(numbers(s), 0), 0, b);
+  let b := list(sort(numbers(s)), 0, b);
+  let b := list(sortRows(numbers(s), 2), 0, b);
+  let b := list(sortRows(numbers(s), 3), 0, b);
+  let b := pops(numbers(s), 5, b);
+  let b := texts(s, sortTexts(s, lines(s, 0, byteBuf(0)), 2), 0, b);
+  let m := words(s, 0, byteBuf(0));
+  let b := push(pushNumber(b, mapCount(m)), '\n');
+  let b := inOrder(m, mapNext(m, 0), b);
+  let b := show(m, mapByKey(m), 0, b);
+  let b := show(m, mapByValue(m), 0, b);
+  let p := places(s, 0, byteBuf(0));
+  let b := show(p, mapByKey(p), 0, b);
+  let b := push(pushNumber(push(pushNumber(b, mapGet(p, "12")), ' '), mapGet(p, "")), '\n');
+  let b := parsed(s, 0, b);
+  let b := cased(s, 0, b);
+  let b := found(s, 0, b);
+  let b := orders(s, 0, b);
+  let b := pushMany(b, '=', 5);
+  let b := push(b, '\n');
+  if print(b) = 0 && eprint("done\n") = 1 then 42 else 1

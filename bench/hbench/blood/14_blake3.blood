@@ -1,0 +1,143 @@
+namespace app
+
+// Kernel 14_blake3: hand-written scalar BLAKE3 of 128 MiB (a 1 MiB buffer hashed 128 times).
+// Differences from the C program: the seven rounds are written out instead of looped, with the message
+// permutation between them as in C, and the compression function is always inlined. Message words are
+// read with std.bytes.load_u32_le instead of four byte loads and shifts. No SIMD types.
+
+const IV: [u32; 8] = [
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+]
+const MSG_PERM: [u8; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+
+const FLAG_CHUNK_START: u32 = 1
+const FLAG_CHUNK_END: u32 = 2
+const FLAG_PARENT: u32 = 4
+const FLAG_ROOT: u32 = 8
+
+const BUF_LEN: u64 = 1_048_576
+
+@inline(always)
+@overflow(wrap)
+priv fn g_fn(mut st: [u32; 16], a: u64, b: u64, c: u64, d: u64, mx: u32, my: u32) {
+    st[a] = st[a] + st[b] + mx
+    st[d] = (st[d] ^ st[a]).rotate_right(16)
+    st[c] = st[c] + st[d]
+    st[b] = (st[b] ^ st[c]).rotate_right(12)
+    st[a] = st[a] + st[b] + my
+    st[d] = (st[d] ^ st[a]).rotate_right(8)
+    st[c] = st[c] + st[d]
+    st[b] = (st[b] ^ st[c]).rotate_right(7)
+}
+
+@inline(always)
+priv fn round_fn(mut st: [u32; 16], m: [u32; 16]) {
+    g_fn(mut st, 0, 4, 8, 12, m[0], m[1])
+    g_fn(mut st, 1, 5, 9, 13, m[2], m[3])
+    g_fn(mut st, 2, 6, 10, 14, m[4], m[5])
+    g_fn(mut st, 3, 7, 11, 15, m[6], m[7])
+    g_fn(mut st, 0, 5, 10, 15, m[8], m[9])
+    g_fn(mut st, 1, 6, 11, 12, m[10], m[11])
+    g_fn(mut st, 2, 7, 8, 13, m[12], m[13])
+    g_fn(mut st, 3, 4, 9, 14, m[14], m[15])
+}
+
+@inline(always)
+priv fn permute(m: [u32; 16]) -> [u32; 16] {
+    let tmp: [u32; 16] = [0u32; 16]
+    for i in 0..16 { tmp[i] = m[MSG_PERM[i].to_u64()] }
+    tmp
+}
+
+@inline(always)
+priv fn blake3_compress(cv: [u32; 8], block_words: [u32; 16], counter: u64, block_len: u32, flags: u32) -> [u32; 16] {
+    let st: [u32; 16] = [
+        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+        IV[0], IV[1], IV[2], IV[3],
+        counter.to_u32(), (counter >> 32).to_u32(), block_len, flags,
+    ]
+    let m: [u32; 16] = block_words
+
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+
+    let out: [u32; 16] = [0u32; 16]
+    for i in 0..8 {
+        out[i] = st[i] ^ st[i + 8]
+        out[i + 8] = st[i + 8] ^ cv[i]
+    }
+    out
+}
+
+priv fn hash_chunk_1024(chunk: [u8], chunk_counter: u64) -> [u32; 8] requires chunk.len() == 1024 {
+    let cv: [u32; 8] = IV
+    let words: [u32; 16] = [0u32; 16]
+    for b in 0..16 {
+        let bp = chunk[b * 64..(b + 1) * 64]
+        for i in 0..16 { words[i] = std.bytes.load_u32_le(bp, i * 4) }
+        let fl: u32 = 0
+        if b == 0 { fl |= FLAG_CHUNK_START }
+        if b == 15 { fl |= FLAG_CHUNK_END }
+        let out = blake3_compress(cv, words, chunk_counter, 64, fl)
+        for i in 0..8 { cv[i] = out[i] }
+    }
+    cv
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf: Vec<u8> = Vec.zeroed_u8(BUF_LEN)
+    for i in 0..BUF_LEN { buf[i] = ((i * 31 + 17) ^ (i >> 7)).to_u8() }
+
+    let cv_stack: [[u32; 8]; 54] = [[0u32; 8]; 54]
+    let stack_len: u64 = 0
+    let chunk_counter: u64 = 0
+
+    for _ in 0..128 {
+        let off: u64 = 0
+        while off < BUF_LEN {
+            let new_cv = hash_chunk_1024(buf[off..off + 1024], chunk_counter)
+            chunk_counter += 1
+            let total_chunks = chunk_counter
+            while total_chunks & 1 == 0 {
+                stack_len -= 1
+                let words: [u32; 16] = [0u32; 16]
+                for i in 0..8 { words[i] = cv_stack[stack_len][i] }
+                for i in 0..8 { words[8 + i] = new_cv[i] }
+                let fl = FLAG_PARENT
+                if total_chunks == 131_072 && stack_len == 0 { fl |= FLAG_ROOT }
+                let out = blake3_compress(IV, words, 0, 64, fl)
+                for i in 0..8 { new_cv[i] = out[i] }
+                total_chunks >>= 1
+            }
+            cv_stack[stack_len] = new_cv
+            stack_len += 1
+            off += 1024
+        }
+    }
+
+    let digest: [u8; 32] = [0u8; 32]
+    for i in 0..8 {
+        let w = cv_stack[0][i]
+        digest[i * 4] = w.to_u8()
+        digest[i * 4 + 1] = (w >> 8).to_u8()
+        digest[i * 4 + 2] = (w >> 16).to_u8()
+        digest[i * 4 + 3] = (w >> 24).to_u8()
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("RESULT=")
+    for b in digest { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out)?
+}

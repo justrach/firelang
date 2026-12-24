@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 4
+partial def f(b: ByteBuf, i: u64, n: u64) : ByteBuf :=
+  if i >= n then b else
+  if i >= byteBufLen(b) then b else
+  let c := byteBufSet(b, i, 7);
+  if i + 1 >= byteBufLen(c) then c else f(c, i + 1, n)
+partial def main() : u64 := let r := f(byteBuf(4), 1, 1); byteBufLen(r)
+#eval main()

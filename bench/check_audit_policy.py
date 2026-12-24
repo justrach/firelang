@@ -29,6 +29,21 @@ HBENCH = (
     '03_matmul',
     '04_mandelbrot',
     '05_quicksort',
+    '06_sha256',
+    '07_hashmap',
+    '08_binary_trees',
+    '09_json_parse',
+    '10_dijkstra',
+    '11_fft',
+    '12_raytrace',
+    '13_lz77',
+    '14_blake3',
+    '15_regex_nfa',
+    '16_mt_mandelbrot',
+    '17_mt_matmul',
+    '18_mt_raytrace',
+    '19_mt_blake3',
+    '20_mt_binary_trees',
 )
 PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
 BOOTSTRAP_LIMIT = 524288
@@ -561,6 +576,26 @@ def check_lean_source_hygiene(rep):
         rep.add('lean hygiene', 'PASS', f'zero sorry/admit/axiom across {len(proofs)} files')
 
 
+def check_proof_citations(rep):
+    """A model is tied to the compiler only by the function names in its documentation."""
+    doc = (ROOT / 'docs' / 'formal-compiler-proofs.md').read_text(encoding='utf-8')
+    source = '\n'.join(p.read_text(encoding='utf-8') for p in (ROOT / 'bootstrap').glob('*.fire'))
+    defined = set(re.findall(r'(?m)^(?:partial )?def (\w+)', source))
+    rows = [line.split(' | ') for line in doc.splitlines() if line.startswith('| [`proofs/')]
+    listed = {re.search(r'proofs/(\w+\.lean)', row[0]).group(1) for row in rows}
+    bad = [f'{p.name} is not in the table' for p in sorted((ROOT / 'proofs').glob('*.lean')) if p.name not in listed]
+    ours = re.compile(r'(?:xl[A-Z]|loop[A-Z]|cg[A-Z]|sm[A-Z]|nb[A-Z]|neon[A-Z]|wh[A-Z]|fold[A-Z]|l[A-Z][a-z]\b)\w*')
+    count = 0
+    for row in rows:
+        for quoted in re.findall(r'`([\w/]+)`', row[1]):
+            for name in quoted.split('/'):
+                if ours.fullmatch(name):
+                    count += 1
+                    if name not in defined:
+                        bad.append(f'{name} is not defined in bootstrap/*.fire')
+    rep.add('proof citations', 'FAIL' if bad else 'PASS', '; '.join(bad) or f'{count} compiler functions named in the table exist')
+
+
 def check_lean(rep, required=False):
     proofs = sorted((ROOT / 'proofs').glob('*.lean'))
     if not proofs:
@@ -604,6 +639,7 @@ def main():
 
     if args.lean_only:
         check_lean_source_hygiene(rep)
+        check_proof_citations(rep)
         check_lean(rep, required=args.require_lean)
     else:
         check_agents_md(rep)
@@ -614,6 +650,7 @@ def main():
         check_blood_guard(rep)
         check_tools_os_compile(rep)
         check_lean_source_hygiene(rep)
+        check_proof_citations(rep)
 
     if not args.lean_only and not args.source_only:
         hbench_src = [ROOT / 'bench' / 'hbench' / f'{n}.fire' for n in HBENCH]

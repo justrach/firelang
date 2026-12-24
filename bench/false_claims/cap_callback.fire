@@ -1,0 +1,5 @@
+-- false claim: a mapped callback that reads a capacity is a function of its argument
+-- expect: a parallel callback cannot depend on byteBufCap
+def cb(x: u64) : u64 := let b := byteBuf(8); let v := byteBufCap(b); let d := byteBufDrop(b); if x > v then x else v
+def main() : u64 := let s := set(set(buffer(2), 0, 1), 1, 200); let d := parMap(buffer(2), s, cb);
+  if get(d, 0) = get(d, 0) then 0 else let z := [1,2,3]; get(z, 100000000)

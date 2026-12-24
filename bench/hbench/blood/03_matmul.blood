@@ -1,0 +1,49 @@
+// hbench 03_matmul: 512 x 512 f64 matrix product, i-k-j loops.
+// Differences from the C program:
+// - all three matrices start zeroed, as in the Rust program (C zeroes only the result);
+// - indexing is bounds-checked and integer arithmetic is overflow-checked (Blood's defaults).
+namespace app
+
+priv fn run_matmul(n: u64) -> (i64, i64) {
+    let nn = n * n
+    let a: Vec<f64> = Vec.filled(nn, 0.0)
+    let b: Vec<f64> = Vec.filled(nn, 0.0)
+    let c: Vec<f64> = Vec.filled(nn, 0.0)
+
+    for i in 0..n {
+        for j in 0..n {
+            a[i * n + j] = (((i * 131 + j * 17) % 1024).to_f64() - 512.0) / 512.0
+            b[i * n + j] = (((i * 37 + j * 97) % 1024).to_f64() - 512.0) / 512.0
+        }
+    }
+
+    for i in 0..n {
+        for k in 0..n {
+            let aik = a[i * n + k]
+            for j in 0..n {
+                c[i * n + j] += aik * b[k * n + j]
+            }
+        }
+    }
+
+    let trace: f64 = 0.0
+    for i in 0..n {
+        trace += c[i * n + i]
+    }
+    let sample: f64 = 0.0
+    let idx: u64 = 0
+    while idx < nn {
+        sample += c[idx]
+        idx += 7
+    }
+    let ht: f64 = if trace < 0.0 { -0.5 } else { 0.5 }
+    let hs: f64 = if sample < 0.0 { -0.5 } else { 0.5 }
+    ((trace * 1000000.0 + ht).to_i64(), (sample * 1000000.0 + hs).to_i64())
+}
+
+pub fn main() -> () fails { std.sys.IoError } {
+    let (tr, sp) = run_matmul(512)
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("RESULT=$tr:$sp\n")?
+    }
+}

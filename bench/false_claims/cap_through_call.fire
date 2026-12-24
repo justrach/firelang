@@ -1,0 +1,10 @@
+-- false claim: the same through a second function
+-- expect: cannot prove subtraction stays nonnegative
+partial def f(k: u64) : u64 := let b := byteBuf(8); let c := byteBufCap(b); let d := byteBufDrop(b); c
+partial def g(k: u64) : u64 := f(k)
+partial def boom(k: u64) : u64 :=
+  let x := g(0);
+  let big := byteBuf(500); let e := byteBufDrop(big);
+  let y := g(0);
+  if x = y then 7 else (0 - 1)
+#eval boom(1)

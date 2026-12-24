@@ -1,7 +1,7 @@
 """Type-check Fire and discharge proof obligations before emitting any code."""
 from dataclasses import dataclass
 
-from proof import Solver, ZERO, apply
+from proof import SORT, Solver, ZERO, apply
 from syntax import Def, Theorem, Eval, FireError
 
 
@@ -31,6 +31,8 @@ class Checker:
             for key, ty in self.solver.params:
                 if key == 'result' or key in self.env:
                     raise FireError(d.pos, f"reserved or duplicate parameter '{key}'")
+                if ty not in SORT:
+                    raise FireError(d.pos, f"'{ty}' is native-only; use the native fire check command")
                 self.env[key] = Term(ty, f'arg_{key}')
 
             if isinstance(d, Eval):
@@ -54,7 +56,7 @@ class Checker:
 
     def definition(self, d):
         if d.partial and d.ensures:
-            raise FireError(d.pos, 'partial definitions cannot promise postconditions')
+            raise FireError(d.pos, 'the portable checker does not support postconditions on partial definitions; use the native fire check')
         for i, clause in enumerate(d.requires):
             term = self.expr(clause, 'bool').smt
             self.solver.define(f'pre_{i}_{d.name}', 'bool', term)

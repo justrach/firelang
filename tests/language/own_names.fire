@@ -1,0 +1,30 @@
+-- A program may define a function with the name of a function of the library. Its own calls take its own function, and the
+-- library goes on with the one it knows.
+def push(b: ByteBuf, x: u64) : ByteBuf := pushNumber(b, x)
+def len(x: u64) : u64 := x +% 1
+def pop(n: u64) : u64 := n *% 2
+def append(a: u64, b: u64) : u64 := a *% 10 +% b
+def set(a: u64, i: u64, x: u64) : u64 := a +% i *% x
+def reverse(a: u64) : u64 := a ^ 255
+def sort(a: u64) : u64 := a / 2
+def lines(a: u64) : u64 := a % 7
+def clear(a: u64) : u64 := 0
+def swap(a: u64, b: u64) : u64 := b *% 1000 +% a
+
+def own(n: u64) : u64 {
+  pop(n); clear(n); reverse(n); append(n, 1); len(n);
+  let a := pop(n) +% clear(n) +% len(n);
+  return append(a, set(n, 3, 5)) +% reverse(sort(n)) +% swap(lines(n), 2);
+}
+#eval own(5) -- = 2438
+#eval own(12) -- = 2651
+
+def library(x: u64) : u64 {
+  let b := f"{x},{x +% 1};";
+  b := push(b, 9);
+  let n := 0;
+  for part in split(b, ',') { n := n *% 100 +% number(part, 0); }
+  return n;
+}
+#eval library(41) -- = 4142
+#eval library(9) -- = 910

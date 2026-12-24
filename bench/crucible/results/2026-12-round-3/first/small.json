@@ -1,0 +1,416 @@
+{
+ "seed": 202652737,
+ "tasks": [
+  "chunk-redactor",
+  "edge-histogram",
+  "exact-total",
+  "leaky-hierarchy",
+  "one-slip",
+  "ouroboros-log",
+  "photo-finish",
+  "quarantine-shelf",
+  "quota-sift",
+  "residue-dividends",
+  "seam-calendar",
+  "smear-clock",
+  "span-ledger",
+  "tail-unpacker",
+  "torus-blit",
+  "trap-vm"
+ ],
+ "versions": {
+  "fire": "fire 0.0.3.12"
+ },
+ "rows": [
+  {
+   "task": "chunk-redactor",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [
+    [
+     "random-ab-0",
+     "timeout"
+    ],
+    [
+     "random-ab-1",
+     "timeout"
+    ],
+    [
+     "random-ab-3",
+     "timeout"
+    ],
+    [
+     "random-ab-4",
+     "timeout"
+    ],
+    [
+     "random-ab-5",
+     "timeout"
+    ],
+    [
+     "random-star-0",
+     "timeout"
+    ],
+    [
+     "random-star-1",
+     "timeout"
+    ],
+    [
+     "random-star-2",
+     "timeout"
+    ],
+    [
+     "random-star-3",
+     "timeout"
+    ],
+    [
+     "random-star-4",
+     "timeout"
+    ],
+    [
+     "random-star-5",
+     "timeout"
+    ],
+    [
+     "random-abcd-0",
+     "timeout"
+    ],
+    [
+     "random-abcd-1",
+     "timeout"
+    ],
+    [
+     "random-abcd-2",
+     "timeout"
+    ],
+    [
+     "random-abcd-3",
+     "timeout"
+    ],
+    [
+     "random-bytes-0",
+     "timeout"
+    ],
+    [
+     "random-bytes-1",
+     "timeout"
+    ],
+    [
+     "random-bytes-2",
+     "timeout"
+    ],
+    [
+     "empty-chunks-between",
+     "timeout"
+    ],
+    [
+     "prefix-family-0",
+     "timeout"
+    ],
+    [
+     "prefix-family-1",
+     "timeout"
+    ],
+    [
+     "prefix-family-2",
+     "timeout"
+    ],
+    [
+     "periodic-1",
+     "timeout"
+    ],
+    [
+     "periodic-2",
+     "timeout"
+    ],
+    [
+     "periodic-3",
+     "timeout"
+    ],
+    [
+     "inner-match-0",
+     "timeout"
+    ],
+    [
+     "inner-match-1",
+     "timeout"
+    ],
+    [
+     "inner-match-2",
+     "timeout"
+    ],
+    [
+     "open-end-match",
+     "timeout"
+    ],
+    [
+     "open-end-plain",
+     "timeout"
+    ],
+    [
+     "open-end-stars",
+     "timeout"
+    ],
+    [
+     "longer-than-text",
+     "timeout"
+    ],
+    [
+     "duplicates",
+     "timeout"
+    ],
+    [
+     "longest-0",
+     "timeout"
+    ],
+    [
+     "longest-1",
+     "timeout"
+    ],
+    [
+     "longest-2",
+     "timeout"
+    ],
+    [
+     "longest-3",
+     "timeout"
+    ],
+    [
+     "full-set-0",
+     "timeout"
+    ],
+    [
+     "full-set-1",
+     "timeout"
+    ],
+    [
+     "full-set-2",
+     "timeout"
+    ],
+    [
+     "full-set-3",
+     "timeout"
+    ]
+   ],
+   "source_bytes": 3876,
+   "binary_bytes": 43144,
+   "cases": 50,
+   "verdict": "wrong"
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4294,
+   "binary_bytes": 47240,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 1032.9,
+   "perf_samples": [
+    1045.53,
+    1027.96,
+    1008.72,
+    1038.32,
+    1032.9
+   ]
+  },
+  {
+   "task": "exact-total",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 6003,
+   "binary_bytes": 47240,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 1666.57,
+   "perf_samples": [
+    1669.95,
+    1677.77,
+    1666.57,
+    1635.13,
+    1636.55
+   ]
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7859,
+   "binary_bytes": 55432,
+   "cases": 56,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 595.54,
+   "perf_samples": [
+    585.54,
+    583.2,
+    599.56,
+    595.54,
+    604.16
+   ]
+  },
+  {
+   "task": "one-slip",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 5062,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 1714: cannot prove divisor is nonzero (line 40, column 22):     R := push64(R, m % P);\nmain.fire:40:22: cannot prove divisor is nonzero\n      R := push64(R, m % P);\n                       ^\nhelp:\n  Test it first: if b = 0 then 0 else a / b, or if b = 0 { return 0; } before it.\n"
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6913,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 3245: byteSet requires MutBytes (line 90, column 9):         byteSet32(sz, 4 *% o, size);\nmain.fire:90:9: byteSet requires MutBytes\n          byteSet32(sz, 4 *% o, size);\n          ^\n"
+  },
+  {
+   "task": "photo-finish",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4291,
+   "binary_bytes": 47240,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 342.98,
+   "perf_samples": [
+    349.05,
+    342.98,
+    333.87,
+    338.52,
+    365.08
+   ]
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 3955,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 429: cannot prove divisor is nonzero (line 8, column 8):   if x % al = 0 then x\nmain.fire:8:8: cannot prove divisor is nonzero\n    if x % al = 0 then x\n         ^\nhelp:\n  Test it first: if b = 0 then 0 else a / b, or if b = 0 { return 0; } before it.\n"
+  },
+  {
+   "task": "quota-sift",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3874,
+   "binary_bytes": 43144,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 266.79,
+   "perf_samples": [
+    267.81,
+    256.09,
+    269.3,
+    266.79,
+    258.4
+   ]
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3391,
+   "binary_bytes": 47240,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 241.87,
+   "perf_samples": [
+    243.91,
+    241.3,
+    240.7,
+    242.25,
+    241.87
+   ]
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8754,
+   "binary_bytes": 51336,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 197.15,
+   "perf_samples": [
+    200.58,
+    194.19,
+    194.29,
+    197.15,
+    197.24
+   ]
+  },
+  {
+   "task": "smear-clock",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 4493,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 4170: cannot prove subtraction stays nonnegative (line 147, column 33):             let y := tickIn(cnt - 1, r, C, T, E, P, D);\nmain.fire:147:33: cannot prove subtraction stays nonnegative\n              let y := tickIn(cnt - 1, r, C, T, E, P, D);\n                                  ^\nhelp:\n  Numbers have no sign: a - b needs a proof of b <= a. Test it (if b <= a then a - b else 0), or write\n  a -% b, which wraps: negative numbers are then in two's complement.\n"
+  },
+  {
+   "task": "span-ledger",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6785,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 6501: expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b (line 180, column 25):         for ch in bytes(\"18446744073709551616\") {\nmain.fire:180:25: expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b\n          for ch in bytes(\"18446744073709551616\") {\n                          ^\nhelp:\n  for i in 0..count(xs) { ... } goes from the first number up to, not including, the second. for line in lines(s) { ... },\n  words(s) and split(s, ',') go through the parts of a text, bytes(s) through its bytes, items(xs) through a list of numbers.\n  let name, amount := words(line); names the first parts.\n"
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 4552,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 635: cannot prove addition fits u64 (line 10, column 19):   if i >= 10 || p + i >= n then 0\nmain.fire:10:19: cannot prove addition fits u64\n    if i >= 10 || p + i >= n then 0\n                    ^\nhelp:\n  A sum must be proved to stay below 2^64. If it may wrap, write a +% b, or x += b; for x := x + b;. If it cannot get\n  that large, say why: while i < len(s) { ... i + 1 ... }, or `requires x <= 1000` at the function.\n"
+  },
+  {
+   "task": "torus-blit",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 2301,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 1816: cannot prove divisor is nonzero (line 58, column 67):         tmp := setAt(tmp, j *% ww +% i, at(g, srow +% ((sxm +% i) % Wd)));\nmain.fire:58:67: cannot prove divisor is nonzero\n          tmp := setAt(tmp, j *% ww +% i, at(g, srow +% ((sxm +% i) % Wd)));\n                                                                    ^\nhelp:\n  Test it first: if b = 0 then 0 else a / b, or if b = 0 { return 0; } before it.\n"
+  },
+  {
+   "task": "trap-vm",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3952,
+   "binary_bytes": 51336,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 7503.47,
+   "perf_samples": [
+    7548.93,
+    7536.51,
+    7345.92,
+    7228.58,
+    7503.47
+   ]
+  }
+ ]
+}

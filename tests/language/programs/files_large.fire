@@ -1,0 +1,25 @@
+-- A file of 1000003 bytes of all values, more than one read takes, comes back the same.
+-- stdout: "0 1000003 0\n"
+def pattern(n: u64) : ByteBuf := {
+  let b := byteBuf(0);
+  for i in 0..n { push(b, i *% 7 % 256); }
+  b
+}
+partial def main() : u64 uses [Io] := {
+  let data := pattern(1000003);
+  let fd := try createFile("big.bin") catch _ then return eprint("cannot create\n");
+  let status := writeAll(fd, data, 0);
+  let _ := try Io.close(fd) catch _ then 0;
+  let from := try openFile("big.bin") catch _ then return eprint("cannot open\n");
+  let back := readAll(from, byteBuf(0));
+  let _ := try Io.close(from) catch _ then 0;
+  let wrong := 0;
+  for i in 0..len(back) { if back[i] != at(data, i) { wrong += 1; } }
+  let out := pushNumber(byteBuf(0), status);
+  push(out, ' ');
+  pushNumber(out, len(back));
+  push(out, ' ');
+  pushNumber(out, wrong);
+  push(out, '\n');
+  print(out)
+}

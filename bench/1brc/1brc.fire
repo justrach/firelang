@@ -1,0 +1,628 @@
+-- One Billion Row Challenge: `1brc FILE` reads lines `name;temperature` and prints
+-- {name=min/mean/max, ...}, sorted by the bytes of the names.
+--
+-- The file is mapped and cut in segments, which parRows gives to the processors. Each segment
+-- counts in a table of its own; then one thread adds the tables, sorts the names and prints.
+
+-- Part 1: words of 8 bytes
+
+def semi() : u64 := 0x3b3b3b3b3b3b3b3b
+
+-- The lowest set bit marks the first zero byte of x (bit 7 of that byte).
+def zeros(x: u64) : u64 :=
+  Bit.and(Bit.and(Bit.sub(x, 0x0101010101010101), Bit.xor(x, 0x8080808080808080)), 0x8080808080808080)
+
+-- Bit 7 of each byte that is ';' or 0xbb. The hot loop looks for ';' in the low 7 bits, because
+-- that takes fewer steps; the few names with a byte 0xbb go another way.
+def marks(w: u64) : u64 :=
+  Bit.and(Bit.add(Bit.and(Bit.xor(w, 0x4444444444444444), 0x7f7f7f7f7f7f7f7f), 0x0101010101010101), 0x8080808080808080)
+
+-- The bytes of w up to the first mark, all if there is none. The others become zeros.
+def upto(w: u64, m: u64) : u64 := Bit.and(w, Bit.xor(m, Bit.sub(m, 1)))
+
+-- All ones if c, the ctz of the marks, says that there are none, else 0.
+def none(c: u64) : u64 := Bit.sub(0, Bit.shr(c, 6))
+
+-- The bytes before the first mark in two words. c and e are the ctz of their marks, z is none(c).
+partial def lengthOf(c: u64, e: u64, z: u64) : u64
+  requires c <= 64 && e <= 64
+  ensures result <= 16
+:= Bit.shr(Bit.add(c, Bit.and(e, z)), 3)
+
+partial def gather(d: Bytes, i: u64, j: u64, x: u64) : u64
+  requires i <= j && j <= byteLen(d)
+:= if i = j then x else gather(d, i, j - 1, Bit.or(Bit.shl(x, 8), byteGet(d, j - 1)))
+
+-- The 8 bytes at i. The file ends with newlines, as many as needed.
+partial def word(d: Bytes, i: u64) : u64
+  requires i <= byteLen(d)
+:= if byteLen(d) - i >= 8 then byteGet64(d, i) else gather(d, i, byteLen(d), 0x0a0a0a0a0a0a0a0a)
+
+partial def findSemi(d: Bytes, i: u64) : u64
+  requires i <= byteLen(d)
+  ensures i <= result && result <= byteLen(d)
+:= if byteLen(d) - i >= 8 then
+    let m := zeros(Bit.xor(byteGet64(d, i), semi()));
+    if m = 0 then findSemi(d, i + 8)
+    else
+      let k := Bit.shr(ctz(m), 3);
+      if k < 8 then i + k else i
+  else if i = byteLen(d) then i
+  else if byteGet(d, i) = 59 then i
+  else findSemi(d, i + 1)
+
+-- One past the first newline at or after i.
+partial def lineAfter(d: Bytes, i: u64) : u64
+  requires i <= byteLen(d)
+  ensures i <= result && result <= byteLen(d)
+:= if i = byteLen(d) then i else if byteGet(d, i) = 10 then i + 1 else lineAfter(d, i + 1)
+
+-- The first row that starts after byte i, or 0 for i = 0.
+partial def rowAt(d: Bytes, i: u64) : u64
+  ensures result <= byteLen(d)
+:= if i = 0 then 0 else if i >= byteLen(d) then byteLen(d) else lineAfter(d, i)
+
+-- Part 2: the table of a segment
+--
+--   0        three places in the file and, from 24 on, the ends of the parts that they are in
+--   64       how to read a number, see `forms`
+--   192      the index: 32768 places of entries, 32 bits each, 0 if free
+--   131312   the entries of 64 bytes, in the order of their first use. The place of an entry is
+--            72 less than that of its fields:
+--              72, 80, 88    the key: two words of the name and the state of the search
+--              96, 104, 112  count and sum in one word, minimum, maximum; 0 if not a name
+--              120, 128      where the name is in the file, its length
+--   1667328  the number of entries, and a word that is not 0 if there are too many
+--
+-- A name of less than 16 bytes has one entry: the bytes of `name;`, filled with zeros, and state 0.
+-- A name of 16 to 31 bytes has two: its first 16 bytes with state 0, and the bytes from there on
+-- with a state that stands for the first entry. A search that finds another key goes on at the next
+-- place of the index and adds 4 to the state. The state is in the key, so a match is exact.
+-- Other names have one entry with a word that is in no such key, and the hash of the name.
+def nodes() : u64 := 24000
+def entries() : u64 := 131240
+def used() : u64 := 1667328
+def full() : u64 := 1667336
+def width() : u64 := 2097280
+
+-- An entry is not after this place. It is also a mask.
+def last() : u64 := 2097144
+
+def hash(a: u64, b: u64) : u64 := Bit.shr(Bit.mul(Bit.add(a, Bit.shl(b, 1)), 0x9e3779b97f4a7c15), 46)
+
+-- The state for what comes after the first 16 bytes, whose entry is e.
+def after(e: u64) : u64 := Bit.mul(e, 0x100001)
+
+-- How to read a number. Let w be the 8 bytes from the ';' on. The bits 12 and 28 of w tell the
+-- four forms -a.b -ab.c ab.c a.b apart: they are 1 where the byte is a digit. Then
+-- (w * scale + shift) >> 54 is the number in tenths (1023 minus it for the negative forms):
+-- scale moves the digits to bit 54, times 100, 10 and 1, and shift takes away what the
+-- other bits of the characters add. What follows the newline is moved out of the word.
+-- Each form has 32 bytes, the last 8 not used: scale, shift, and what to add to count it: 1000
+-- more than the tenths, plus 2^36, so that count and sum fit one word (a segment has less than
+-- 2^25 rows). The low 3 bits of shift are the length of `;number\n`; they do not change the
+-- result. A free place of the index leads to entry 0, whose key starts with the first shift: no
+-- name has it, because it has a byte 0x3b with another byte after it.
+def forms(t: MutBytes) : u64
+  requires byteLen(t) = width()
+:= let a0 := byteSet64(t, 64, 0xfffffd7fffc00000);
+  let a1 := byteSet64(t, 72, 0x047c9f8b4ebf3b06);
+  let a2 := byteSet64(t, 80, 0xfffffffe9);
+  let b0 := byteSet64(t, 96, 0xffffe6fd7fffc000);
+  let b1 := byteSet64(t, 104, 0xb8eec01f8b4e8007);
+  let b2 := byteSet64(t, 112, 0xfffffffe9);
+  let c0 := byteSet64(t, 128, 0x0019028000400000);
+  let c1 := byteSet64(t, 136, 0x45b8e073f1400006);
+  let c2 := byteSet64(t, 144, 0x10000003e8);
+  let d0 := byteSet64(t, 160, 0x0002800040000000);
+  let d1 := byteSet64(t, 168, 0xfb60f3f140000005);
+  let d2 := byteSet64(t, 176, 0x10000003e8);
+  0
+
+def one() : u64 := 0x1000000000
+
+-- The place of the form of w, less 64.
+def form(w: u64) : u64
+  ensures result <= 96
+:= Bit.and(Bit.shr(Bit.mul(Bit.and(w, 0x10001000), 0x20001), 23), 96)
+
+-- The place after `;number\n` at q, if its form has the word shift.
+partial def next(q: u64, shift: u64) : u64
+  requires q <= 17592186044432
+  ensures result <= q + 7
+:= q + Bit.and(shift, 7)
+
+-- Part 3: one row at a time
+
+partial def hashName(d: Bytes, p: u64, n: u64, h: u64) : u64
+  requires p <= byteLen(d) && n <= byteLen(d) - p
+:= if n > 8 then hashName(d, p + 8, n - 8, Bit.mul(Bit.xor(Bit.xor(h, Bit.shr(h, 32)), byteGet64(d, p)), 0x9e3779b97f4a7c15))
+  else
+    let w := if n = 0 then 0 else word(d, p);
+    let k := if n < 8 then Bit.and(w, Bit.sub(Bit.shl(1, n * 8), 1)) else w;
+    let g := Bit.mul(Bit.xor(Bit.xor(h, Bit.shr(h, 32)), Bit.add(k, n)), 0xbf58476d1ce4e5b9);
+    Bit.xor(g, Bit.shr(g, 29))
+
+partial def same(d: Bytes, a: u64, b: u64, n: u64) : bool
+  requires a <= byteLen(d) && b <= byteLen(d) && n <= byteLen(d) - a && n <= byteLen(d) - b
+:= if n = 0 then true
+  else if n >= 8 then
+    if byteGet64(d, a) = byteGet64(d, b) then same(d, a + 8, b + 8, n - 8) else false
+  else if byteGet(d, a) = byteGet(d, b) then same(d, a + 1, b + 1, n - 1) else false
+
+-- A new entry at the place x of the index, or 0 if there are too many.
+partial def newEntry(t: MutBytes, x: u64, ka: u64, kb: u64, s: u64, p: u64, n: u64) : u64
+  requires byteLen(t) = width() && x <= 131068
+  ensures result <= last()
+:= let c := byteGet64(t, used());
+  if c >= nodes() then (let u := byteSet64(t, full(), 1); 0)
+  else
+    let e := entries() + c * 64;
+    let a0 := byteSet64(t, used(), c + 1);
+    let a1 := byteSet32(t, 192 + x, e);
+    let a2 := byteSet64(t, e + 72, ka);
+    let a3 := byteSet64(t, e + 80, kb);
+    let a4 := byteSet64(t, e + 88, s);
+    let a5 := byteSet64(t, e + 120, p);
+    let a6 := byteSet64(t, e + 128, n);
+    e
+
+-- The entry for a key, from state s on. `whole` is 1 if the key does not have all of the name, so
+-- that the n bytes at p must be compared.
+partial def place(d: Bytes, t: MutBytes, p: u64, n: u64, whole: u64, ka: u64, kb: u64, s: u64) : u64
+  requires byteLen(t) = width() && p <= byteLen(d) && n <= byteLen(d) - p
+  ensures result <= last()
+:= let x := Bit.and(Bit.add(hash(ka, kb), s), 131068);
+  let e := Bit.and(byteGet32(t, 192 + x), last());
+  if e = 0 then newEntry(t, x, ka, kb, s, p, n)
+  else
+    let q := byteGet64(t, e + 120);
+    if byteGet64(t, e + 72) = ka && byteGet64(t, e + 80) = kb && byteGet64(t, e + 88) = s
+      && (whole = 0 || byteGet64(t, e + 128) = n && q <= byteLen(d) && n <= byteLen(d) - q && same(d, p, q, n))
+    then e
+    else place(d, t, p, n, whole, ka, kb, Bit.add(s, 4))
+
+-- Count v for the entry e, which is the name of n bytes at p.
+partial def count(t: MutBytes, e: u64, v: u64, p: u64, n: u64) : u64
+  requires byteLen(t) = width() && e <= last()
+:= if e = 0 then 0
+  else if byteGet64(t, e + 96) = 0 then
+    let a0 := byteSet64(t, e + 96, v);
+    let a1 := byteSet64(t, e + 104, v);
+    let a2 := byteSet64(t, e + 112, v);
+    let a3 := byteSet64(t, e + 120, p);
+    byteSet64(t, e + 128, n)
+  else
+    let b0 := byteSet64(t, e + 96, Bit.add(byteGet64(t, e + 96), v));
+    let b1 := if v < byteGet64(t, e + 104) then byteSet64(t, e + 104, v) else 0;
+    if v > byteGet64(t, e + 112) then byteSet64(t, e + 112, v) else 0
+
+-- The entry for a name with the hot loop's key for the bytes from i on, or last() + 1 if the loop
+-- cannot find the name because of a byte 0xbb.
+partial def short(d: Bytes, t: MutBytes, p: u64, n: u64, i: u64, s: u64) : u64
+  requires byteLen(t) = width() && p <= byteLen(d) && n <= byteLen(d) - p && i <= n && n - i < 16
+  ensures result <= last() + 1
+:= let a := word(d, p + i);
+  let b := if n - i >= 8 then word(d, p + i + 8) else semi();
+  let m := marks(a);
+  let z := none(ctz(m));
+  if lengthOf(ctz(m), ctz(marks(b)), z) != n - i then last() + 1
+  else place(d, t, p, n, 0, upto(a, m), Bit.and(upto(b, marks(b)), z), s)
+
+partial def anyEntry(d: Bytes, t: MutBytes, p: u64, n: u64) : u64
+  requires byteLen(t) = width() && p <= byteLen(d) && n <= byteLen(d) - p
+  ensures result <= last()
+:= let e := if n < 16 then short(d, t, p, n, 0, 0)
+    else if n >= 32 || Bit.or(marks(word(d, p)), marks(word(d, p + 8))) != 0 then last() + 1
+    else (let f := place(d, t, p, 16, 0, word(d, p), word(d, p + 8), 0); short(d, t, p, n, 16, after(f)));
+  if e <= last() then e else place(d, t, p, n, 1, semi() + 1, hashName(d, p, n, 0), 0)
+
+-- Any row, also at the end of the file. The result is the start of the next one.
+partial def anyRow(d: Bytes, t: MutBytes, p: u64) : u64
+  requires byteLen(t) = width() && p <= byteLen(d) && byteLen(d) <= 17592186044416
+  ensures result <= byteLen(d)
+:= let q := findSemi(d, p);
+  if q = byteLen(d) then q
+  else
+    let w := word(d, q);
+    let i := form(w);
+    let shift := byteGet64(t, i + 72);
+    let v := Bit.add(Bit.shr(Bit.add(Bit.mul(w, byteGet64(t, i + 64)), shift), 54), byteGet64(t, i + 80));
+    let u := count(t, anyEntry(d, t, p, q - p), v, p, q - p);
+    let r := next(q, shift);
+    if r < byteLen(d) then r else byteLen(d)
+
+partial def rest(d: Bytes, t: MutBytes, p: u64, e: u64) : u64
+  requires byteLen(t) = width() && p <= byteLen(d) && byteLen(d) <= 17592186044416
+:= if p >= e then 0 else rest(d, t, anyRow(d, t, p), e)
+
+-- Part 4: the hot loop
+
+-- It works on three places in turn, so that the processor can overlap their rows, and does not
+-- depend on the length of a name with a jump. s is the state of the search for the name at p0.
+-- It stops when k is 0, or at a row for anyRow. Then it returns k and leaves the places in t, the
+-- first one in the row to do. A row takes 1 from k, or 4 if its name has 16 bytes or more.
+partial def fast(p0: u64, p1: u64, p2: u64, d: Bytes, t: MutBytes, k: u64, s: u64) : u64
+  requires byteLen(t) = width() && k <= 3000000000000 && byteLen(d) <= 17592186044416
+  requires p0 <= byteLen(d) && 32 * ((k + 2) / 3) <= byteLen(d) - p0
+  requires p1 <= byteLen(d) && 32 * ((k + 1) / 3) <= byteLen(d) - p1
+  requires p2 <= byteLen(d) && 32 * (k / 3) <= byteLen(d) - p2
+  ensures result <= k
+:= if k = 0 then
+    let u0 := byteSet64(t, 0, p0);
+    let u1 := byteSet64(t, 8, p1);
+    let u2 := byteSet64(t, 16, p2);
+    0
+  else
+    let a := byteGet64(d, p0);
+    let m := marks(a);
+    let b := byteGet64(d, p0 + 8);
+    let n := marks(b);
+    let c := ctz(m);
+    let z := none(c);
+    let len := lengthOf(c, ctz(n), z);
+    let ka := upto(a, m);
+    let kb := Bit.and(upto(b, n), z);
+    let e := Bit.and(byteGet32(t, 192 + Bit.and(Bit.add(hash(ka, kb), s), 131068)), last());
+    if byteGet64(t, e + 72) = ka && byteGet64(t, e + 80) = kb && byteGet64(t, e + 88) = s then
+      if len != 16 then
+        let q := p0 + len;
+        let w := byteGet64(d, q);
+        let i := form(w);
+        let shift := byteGet64(t, i + 72);
+        let v := Bit.add(Bit.shr(Bit.add(Bit.mul(w, byteGet64(t, i + 64)), shift), 54), byteGet64(t, i + 80));
+        let j := byteSet64(t, e + 96, Bit.add(byteGet64(t, e + 96), v));
+        let p3 := next(q, shift);
+        if v < byteGet64(t, e + 104) then
+          let lo := byteSet64(t, e + 104, v);
+          fast(p1, p2, p3, d, t, k - 1, 0)
+        else if v > byteGet64(t, e + 112) then
+          let hi := byteSet64(t, e + 112, v);
+          fast(p1, p2, p3, d, t, k - 1, 0)
+        else fast(p1, p2, p3, d, t, k - 1, 0)
+      else if k > 3 then fast(p0 + 16, p1, p2, d, t, k - 3, after(e))
+      else
+        let w0 := byteSet64(t, 0, p0);
+        let w1 := byteSet64(t, 8, p1);
+        let w2 := byteSet64(t, 16, p2);
+        k
+    else if e != 0 then fast(p0, p1, p2, d, t, k, Bit.add(s, 4))
+    else
+      let v0 := byteSet64(t, 0, p0);
+      let v1 := byteSet64(t, 8, p1);
+      let v2 := byteSet64(t, 16, p2);
+      k
+
+-- The start of the row that has the byte i.
+partial def rowStart(d: Bytes, i: u64) : u64
+  requires i <= byteLen(d)
+  ensures result <= i
+:= if i = 0 then 0 else if byteGet(d, i - 1) = 10 then i else rowStart(d, i - 1)
+
+-- What is left of the part at i, in bytes.
+def left(t: MutBytes, i: u64) : u64
+  requires byteLen(t) = width() && i <= 16
+:= let p := byteGet64(t, i);
+  let e := byteGet64(t, i + 24);
+  if p < e then e - p else 0
+
+-- The part with the least and the one with the most left.
+def least(t: MutBytes) : u64
+  requires byteLen(t) = width()
+  ensures result <= 16
+:= let i := if left(t, 8) < left(t, 0) then 8 else 0;
+  if left(t, 16) < left(t, i) then 16 else i
+
+def most(t: MutBytes) : u64
+  requires byteLen(t) = width()
+  ensures result <= 16
+:= let i := if left(t, 8) > left(t, 0) then 8 else 0;
+  if left(t, 16) > left(t, i) then 16 else i
+
+partial def restOf(d: Bytes, t: MutBytes, i: u64) : u64
+  requires byteLen(t) = width() && byteLen(d) <= 17592186044416 && i <= 16
+:= let p := byteGet64(t, i);
+  let u := byteSet64(t, i, byteGet64(t, i + 24));
+  if p <= byteLen(d) then rest(d, t, p, byteGet64(t, i + 24)) else 0
+
+partial def setPart(t: MutBytes, i: u64, p: u64, e: u64) : u64
+  requires byteLen(t) = width() && i <= 16
+:= let u := byteSet64(t, i, p);
+  byteSet64(t, i + 24, e)
+
+-- Change the order of the ends, as the hot loop did with the places in n rows.
+partial def turn(t: MutBytes, n: u64) : u64
+  requires byteLen(t) = width()
+:= if n = 0 then 0
+  else
+    let e := byteGet64(t, 24);
+    let u0 := byteSet64(t, 24, byteGet64(t, 32));
+    let u1 := byteSet64(t, 32, byteGet64(t, 40));
+    let u2 := byteSet64(t, 40, e);
+    turn(t, n - 1)
+
+-- Read the three parts.
+partial def drive(d: Bytes, t: MutBytes) : u64
+  requires byteLen(t) = width() && byteLen(d) <= 17592186044416
+:= let p0 := byteGet64(t, 0);
+  let p1 := byteGet64(t, 8);
+  let p2 := byteGet64(t, 16);
+  let i := least(t);
+  let rows := left(t, i) / 32;
+  if rows = 0 then
+    -- This part is done, up to a few rows. It gets half of the largest one.
+    let a := restOf(d, t, i);
+    let j := most(t);
+    let end := byteGet64(t, j + 24);
+    let half := rowAt(d, Bit.add(byteGet64(t, j), left(t, j) / 2));
+    if left(t, j) < 2048 || half >= end then
+      let b0 := restOf(d, t, 0);
+      let b1 := restOf(d, t, 8);
+      restOf(d, t, 16)
+    else
+      let c0 := setPart(t, i, half, end);
+      let c1 := byteSet64(t, j + 24, half);
+      drive(d, t)
+  else if p0 <= byteLen(d) && p1 <= byteLen(d) && p2 <= byteLen(d) && rows <= 1000000000000
+    && 32 * rows <= byteLen(d) - p0 && 32 * rows <= byteLen(d) - p1 && 32 * rows <= byteLen(d) - p2 then
+    let k := fast(p0, p1, p2, d, t, rows * 3, 0);
+    let p := byteGet64(t, 0);
+    let u := turn(t, (rows * 3 - k) % 3);
+    let v := if k = 0 || p > byteLen(d) then 0
+      else
+        let r := anyRow(d, t, rowStart(d, p));
+        -- r is after p, but for a file that is not as it should be.
+        byteSet64(t, 0, if r > p then r else lineAfter(d, p));
+    drive(d, t)
+  else byteSet64(t, full(), 1)
+
+-- Where segment i starts. Segment 0 has head bytes: it is short, because parRows runs the first
+-- one alone. The other n have 2n - 1, 2n - 3, ... 1 units: the last ones are short too, so that
+-- all processors end at about the same time.
+def border(i: u64, head: u64, unit: u64, n: u64) : u64 :=
+  if i = 0 then 0 else Bit.add(head, Bit.mul(unit, Bit.mul(i - 1, Bit.sub(Bit.add(Bit.shl(n, 1), 1), i))))
+
+partial def segment(i: u64, t: MutBytes, d: Bytes, head: u64, unit: u64, n: u64) : u64
+  requires byteLen(t) = width() && i < 1000000 && n < 1000000 && byteLen(d) <= 17592186044416
+:= let lo := rowAt(d, border(i, head, unit, n));
+  let hi := rowAt(d, border(i + 1, head, unit, n));
+  if lo >= hi then 0
+  else
+    let u := forms(t);
+    let m1 := rowAt(d, lo + (hi - lo) / 3);
+    let m2 := rowAt(d, lo + (hi - lo) / 3 * 2);
+    let v0 := setPart(t, 0, lo, m1);
+    let v1 := setPart(t, 8, m1, m2);
+    let v2 := setPart(t, 16, m2, hi);
+    drive(d, t)
+
+-- Part 5: all names
+
+-- The table of all names: 0 their number, 64 the index (16384 words of 32 bits), then 64 bytes for
+-- each: place, length, hash, sum, count, minimum, maximum.
+def names() : u64 := 12000
+def allBytes() : u64 := 833600
+def entry(i: u64) : u64
+  requires i < names()
+  ensures result = 65600 + i * 64
+:= 65600 + i * 64
+
+partial def findAll(d: Bytes, g: MutBytes, p: u64, n: u64, h: u64, i: u64) : u64
+  requires byteLen(g) = allBytes() && p <= byteLen(d) && n <= byteLen(d) - p && i < 16384
+  ensures result < 16384
+:= let id := byteGet32(g, 64 + i * 4);
+  if id = 0 || id > names() then i
+  else
+    let e := entry(id - 1);
+    let q := byteGet64(g, e);
+    if byteGet64(g, e + 16) = h && byteGet64(g, e + 8) = n && q <= byteLen(d) && n <= byteLen(d) - q && same(d, p, q, n) then i
+    else findAll(d, g, p, n, h, Bit.and(i + 1, 16383))
+
+-- Add the statistics at `at` in t to those of the name at p. 0 if the table is full.
+partial def merge(d: Bytes, g: MutBytes, t: Bytes, p: u64, n: u64, at: u64) : u64
+  requires byteLen(g) = allBytes() && p <= byteLen(d) && n <= byteLen(d) - p && byteLen(t) = width() && at <= width() - 24
+:= let h := hashName(d, p, n, 0);
+  let i := findAll(d, g, p, n, h, Bit.and(h, 16383));
+  let id := byteGet32(g, 64 + i * 4);
+  let c := byteGet64(g, 0);
+  -- one() + 1000 is in every number.
+  if id > names() || id = 0 && c >= names() then 0
+  else
+    let e := entry(if id = 0 then c else id - 1);
+    let sum := Bit.and(byteGet64(t, at), 0xfffffffff);
+    let count := Bit.shr(byteGet64(t, at), 36);
+    let lo := Bit.sub(byteGet64(t, at + 8), one());
+    let hi := Bit.sub(byteGet64(t, at + 16), one());
+    if id = 0 then
+      let a0 := byteSet64(g, 0, c + 1);
+      let a1 := byteSet32(g, 64 + i * 4, c + 1);
+      let a2 := byteSet64(g, e, p);
+      let a3 := byteSet64(g, e + 8, n);
+      let a4 := byteSet64(g, e + 16, h);
+      let a5 := byteSet64(g, e + 24, sum);
+      let a6 := byteSet64(g, e + 32, count);
+      let a7 := byteSet64(g, e + 40, lo);
+      let a8 := byteSet64(g, e + 48, hi);
+      1
+    else
+      let b5 := byteSet64(g, e + 24, Bit.add(byteGet64(g, e + 24), sum));
+      let b6 := byteSet64(g, e + 32, Bit.add(byteGet64(g, e + 32), count));
+      let b7 := if lo < byteGet64(g, e + 40) then byteSet64(g, e + 40, lo) else 0;
+      let b8 := if hi > byteGet64(g, e + 48) then byteSet64(g, e + 48, hi) else 0;
+      1
+
+-- Merge the entries i to n - 1 of t.
+partial def mergeOne(d: Bytes, g: MutBytes, t: Bytes, i: u64, n: u64) : u64
+  requires byteLen(g) = allBytes() && byteLen(t) = width() && n <= nodes() && i <= n
+:= if i = n then 1
+  else
+    let e := entries() + i * 64;
+    let p := byteGet64(t, e + 120);
+    let m := byteGet64(t, e + 128);
+    if byteGet64(t, e + 96) = 0 then mergeOne(d, g, t, i + 1, n)
+    else if p > byteLen(d) || m > byteLen(d) - p then 0
+    else if merge(d, g, t, p, m, e + 96) = 0 then 0
+    else mergeOne(d, g, t, i + 1, n)
+
+-- Merge the tables of the segments i to count - 1.
+partial def mergeAll(d: Bytes, g: MutBytes, ts: Bytes, i: u64, count: u64) : u64
+  requires byteLen(g) = allBytes() && i <= count && count <= 1000000 && byteLen(ts) = count * width()
+:= if i = count then 1
+  else
+    let t := byteSlice(ts, i * width(), i * width() + width());
+    let n := byteGet64(t, used());
+    if byteGet64(t, full()) != 0 || n > nodes() then 0
+    else if mergeOne(d, g, t, 0, n) = 0 then 0
+    else mergeAll(d, g, ts, i + 1, count)
+
+-- True if name a comes before name b. They agree in the first i bytes.
+partial def before(d: Bytes, a: u64, na: u64, b: u64, nb: u64, i: u64) : bool
+  requires a <= byteLen(d) && na <= byteLen(d) - a && b <= byteLen(d) && nb <= byteLen(d) - b && i <= na && i <= nb
+:= if i = nb then false
+  else if i = na then true
+  else if na - i >= 8 && nb - i >= 8 && byteGet64(d, a + i) = byteGet64(d, b + i) then before(d, a, na, b, nb, i + 8)
+  else if byteGet(d, a + i) = byteGet(d, b + i) then before(d, a, na, b, nb, i + 1)
+  else byteGet(d, a + i) < byteGet(d, b + i)
+
+partial def less(d: Bytes, g: Bytes, i: u64, j: u64) : bool
+  requires byteLen(g) = allBytes()
+:= if i >= names() || j >= names() then false
+  else
+    let a := byteGet64(g, entry(i));
+    let na := byteGet64(g, entry(i) + 8);
+    let b := byteGet64(g, entry(j));
+    let nb := byteGet64(g, entry(j) + 8);
+    if a > byteLen(d) || b > byteLen(d) || na > byteLen(d) - a || nb > byteLen(d) - b then false
+    else before(d, a, na, b, nb, 0)
+
+-- Heap sort of the n names in s, 8 bytes each. Put x in the place i or below.
+partial def sift(d: Bytes, g: Bytes, s: MutBytes, i: u64, n: u64, x: u64) : u64
+  requires byteLen(g) = allBytes() && n <= names() && byteLen(s) >= n * 8 && i < n
+:= let l := i * 2 + 1;
+  if l >= n then byteSet64(s, i * 8, x)
+  else
+    let r := if l + 1 < n then l + 1 else l;
+    let c := if less(d, g, byteGet64(s, l * 8), byteGet64(s, r * 8)) then r else l;
+    let y := byteGet64(s, c * 8);
+    if less(d, g, x, y) then (let m := byteSet64(s, i * 8, y); sift(d, g, s, c, n, x))
+    else byteSet64(s, i * 8, x)
+
+partial def heap(d: Bytes, g: Bytes, s: MutBytes, i: u64, n: u64) : u64
+  requires byteLen(g) = allBytes() && n <= names() && byteLen(s) >= n * 8 && i <= n
+:= if i = 0 then 0
+  else
+    let a := sift(d, g, s, i - 1, n, byteGet64(s, (i - 1) * 8));
+    heap(d, g, s, i - 1, n)
+
+partial def unheap(d: Bytes, g: Bytes, s: MutBytes, n: u64) : u64
+  requires byteLen(g) = allBytes() && n <= names() && byteLen(s) >= n * 8
+:= if n <= 1 then 0
+  else
+    let x := byteGet64(s, (n - 1) * 8);
+    let a := byteSet64(s, (n - 1) * 8, byteGet64(s, 0));
+    let b := sift(d, g, s, 0, n - 1, x);
+    unheap(d, g, s, n - 1)
+
+partial def number(s: MutBytes, i: u64, n: u64) : u64
+  requires i <= n && n <= names() && byteLen(s) >= n * 8
+:= if i = n then 0 else let a := byteSet64(s, i * 8, i); number(s, i + 1, n)
+
+-- v is a number in tenths plus 1000.
+def pushTenths(b: ByteBuf, v: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000000000
+  ensures byteBufLen(result) <= byteBufLen(b) + 6
+:= let x := (if v < 1000 then 1000 - v else v - 1000) % 10000;
+  let b1 := if v < 1000 then byteBufPush(b, 45) else b;
+  let b2 := if x >= 1000 then byteBufPush(b1, 48 + x / 1000) else b1;
+  let b3 := if x >= 100 then byteBufPush(b2, 48 + x / 100 % 10) else b2;
+  byteBufPush(byteBufPush(byteBufPush(b3, 48 + x / 10 % 10), 46), 48 + x % 10)
+
+partial def pushName(d: Bytes, p: u64, n: u64, b: ByteBuf) : ByteBuf
+  requires byteBufLen(b) <= 1000000000
+  ensures byteBufLen(result) <= byteBufLen(b) + 65535
+:= if p > byteLen(d) || n > byteLen(d) - p || n > 65535 then b
+  else byteBufAppend(b, byteSlice(d, p, p + n))
+
+-- `name=min/mean/max` for the statistics at e in g.
+partial def station(d: Bytes, g: Bytes, e: u64, b: ByteBuf) : ByteBuf
+  requires byteLen(g) >= 64 && e <= byteLen(g) - 64 && byteBufLen(b) <= 1000000000
+  ensures byteBufLen(result) <= byteBufLen(b) + 65598
+:= let sum := byteGet64(g, e + 24);
+  let k := byteGet64(g, e + 32);
+  -- The exact mean, rounded to the nearest tenth, and up if it is halfway.
+  let mean := if k = 0 || k > 1000000000000 then 0 else Bit.add(Bit.mul(sum, 2), k) / (k * 2);
+  let b1 := byteBufPush(pushName(d, byteGet64(g, e), byteGet64(g, e + 8), b), 61);
+  let b2 := byteBufPush(pushTenths(b1, byteGet64(g, e + 40)), 47);
+  let b3 := byteBufPush(pushTenths(b2, mean), 47);
+  pushTenths(b3, byteGet64(g, e + 48))
+
+partial def print(d: Bytes, g: Bytes, s: Bytes, i: u64, n: u64, b: ByteBuf) : ByteBuf
+  requires byteLen(g) = allBytes() && n <= names() && byteLen(s) >= n * 8 && i <= n && byteBufLen(b) <= 1 + i * 65600
+  ensures byteBufLen(result) <= 1 + n * 65600
+:= if i = n then b
+  else
+    let c := byteGet64(s, i * 8);
+    let b1 := if i > 0 then byteBufPush(byteBufPush(b, 44), 32) else b;
+    print(d, g, s, i + 1, n, station(d, g, entry(if c < names() then c else 0), b1))
+
+def writeSome(f: u64, s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(f, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(f: u64, s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(f, byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(f, s, at + n)
+
+partial def fail(s: Bytes) : u64 uses [Io] :=
+  let w := writeAll(Io.stderr, s, 0);
+  2
+
+partial def report(d: Bytes, g: ByteBuf) : u64 uses [Io]
+  requires byteBufLen(g) = allBytes()
+:= let n := byteBufGet64(g, 0);
+  if n > names() then fail(lit("1brc: bad table\n"))
+  else
+    let s := byteBuf(n * 8);
+    let a := number(byteBufMutBytes(s), 0, n);
+    let b := heap(d, byteBufBytes(g), byteBufMutBytes(s), n / 2, n);
+    let c := unheap(d, byteBufBytes(g), byteBufMutBytes(s), n);
+    let out := print(d, byteBufBytes(g), byteBufBytes(s), 0, n, byteBufPush(byteBuf(0), 123));
+    let end := byteBufPush(byteBufPush(out, 125), 10);
+    if writeAll(Io.stdout, byteBufBytes(end), 0) then 0 else 1
+
+partial def solve(d: Bytes) : u64 uses [Io] :=
+  let n := byteLen(d);
+  if n > 17592186044416 then fail(lit("1brc: the file is too large\n"))
+  else
+    let head := if n <= 1000000 then n else 262144;
+    -- No segment has more than 2^27 bytes, that is 2^25 rows.
+    let parts := if n = head then 0 else 16 + (n - head) / 67108864;
+    let unit := if n = head then 0 else (n - head) / (parts * parts) + 1;
+    let segments := parts + 1;
+    let ts := parRows(byteBuf(segments * width()), segments, width(), segment, d, head, unit, parts);
+    let g := byteBuf(allBytes());
+    if byteBufLen(ts) != segments * width() then fail(lit("1brc: bad table\n"))
+    else if mergeAll(d, byteBufMutBytes(g), byteBufBytes(ts), 0, segments) = 0 then fail(lit("1brc: too many names\n"))
+    else report(d, g)
+
+def open(path: Bytes) : u64 uses [Io] :=
+  try Io.open(path, Io.O_RDONLY, 0)
+  catch Io.Missing then 0 catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def run(fd: u64) : u64 uses [Io] :=
+  let file := try Io.mapFile(fd)
+    catch Io.Denied then return fail(lit("1brc: cannot read the file\n"))
+    catch Io.Invalid then return fail(lit("1brc: cannot read the file\n"))
+    catch Io.Failure then return fail(lit("1brc: cannot read the file\n"));
+  solve(byteBufBytes(file))
+
+partial def main() : u64 uses [Cli, Io] :=
+  if Cli.argc() < 2 then fail(lit("usage: 1brc FILE\n"))
+  else
+    let path := Cli.arg(1);
+    let fd := open(byteBufBytes(path));
+    if fd = 0 then fail(lit("1brc: cannot open the file\n")) else run(fd)

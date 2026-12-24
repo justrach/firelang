@@ -1,0 +1,27 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- `let b := a` gave b the register of a, which counted as free as soon as a itself was not used any more:
+-- the difference was then written over b before b was read.
+-- expect: 14666464767741263872 8483831719919616000
+partial def fill(v: MutBytes, i: u64, x: u64) : u64
+  requires byteLen(v) = 512 && x < 101
+:= if i >= 64 then 0 else
+  let z := byteSet64(v, i * 8, Float.div(Float.fromU64(x), Float.fromU64(64)));
+  fill(v, i + 1, (x * 7 + 3) % 101)
+partial def hash(v: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(v) / 8 then h else hash(v, i + 1, Bit.add(Bit.mul(h, 31), byteGet64(v, i * 8)))
+partial def loop(m: MutBytes, i: u64) : u64
+  requires byteLen(m) = 512
+:= if i >= 64 then 0 else
+  let a := Float.add(byteGet64(m, i * 8), 4607182418800017408);
+  let b := a;
+  let s := byteSet64(m, i * 8, Float.sub(4617315517961601024, b));
+  loop(m, i + 1)
+partial def run(x: u64) : u64
+  requires x < 101
+:= let a := byteBuf(512);
+  let f := fill(byteBufMutBytes(a), 0, x);
+  if byteBufLen(a) != 512 then 1 else
+  let r := loop(byteBufMutBytes(a), 0);
+  Bit.add(hash(byteBufBytes(a), 0, 0), r)
+#eval run(5)
+#eval run(17)

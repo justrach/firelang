@@ -1,0 +1,28 @@
+-- Arguments keep their spaces, quotes and bytes above 127, and can be empty.
+-- args: "a b" "" "-x" "say \"hi\"" "\u00e9" "123"
+-- stdout: "6\n[a b] 3\n[] 0\n[-x] 2\n[say \"hi\"] 8\n[\xc3\xa9] 2\n[123] 3\nsum 123\n"
+def shown(out: ByteBuf, arg: Bytes) : ByteBuf := {
+  push(out, '[');
+  append(out, arg);
+  append(out, "] ");
+  pushNumber(out, len(arg));
+  push(out, '\n');
+  out
+}
+def argument(i: u64) : ByteBuf uses [Cli] := if i < Cli.argc() then Cli.arg(i) else byteBuf(0)
+def main() : u64 uses [Io, Cli] := {
+  let n := Cli.argc();
+  let out := byteBuf(0);
+  pushNumber(out, n - min(n, 1));
+  push(out, '\n');
+  let sum := 0;
+  for i in 1..Cli.argc() {
+    let arg := argument(i);
+    shown(out, arg);
+    if i = 6 { sum := number(arg, 0); }
+  }
+  append(out, "sum ");
+  pushNumber(out, sum);
+  push(out, '\n');
+  print(out)
+}

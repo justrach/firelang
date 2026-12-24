@@ -1,0 +1,15 @@
+-- Text literals, characters and wrapping operators. The exit status is 42.
+def sum(s: Bytes, i: u64, n: u64) : u64 := if i < len(s) && n > 0 then s[i] else 0
+partial def total(s: Bytes, i: u64, t: u64) : u64 := if i >= len(s) then t else total(s, i + 1, t +% s[i])
+def first(b: Bytes) : u64 := if len(b) > 0 then b[0] else 0
+def digit(c: u64) : bool := c >= '0' && c <= '9'
+def mid(s: Bytes) : u64 := if len(s) < 3 then 0 else
+  let t := s[1..len(s)];
+  let u := s[2..];
+  len(t) * 10 + len(u)
+partial def main() : u64 :=
+  let b := append(push(byteBuf(0), 'a'), "bc\n");
+  let c := set(b, 0, 'z');
+  let x := total(c, 0, 5 -% 6);
+  let y := "hello";
+  if x = 122 + 98 + 99 + 10 - 1 && y[1] = 'e' && first(c) = 'z' && digit('7') && !digit('x') && mid("hello") = 43 && 3 *% 5 +% 1 = 16 && '\n' = 10 then 42 else 1

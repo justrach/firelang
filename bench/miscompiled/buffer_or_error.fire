@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: x86-64 (1007777), ARM64 (does not compile)
+-- expect: 1000000
+-- A function that returns a Buffer or throws: `throws` wraps the result in a call with one operand, and
+-- reading the error in another. Both were taken for a write and a length written in place, so an error
+-- read as a length, and later compilers also put a 3 into the buffer at index 3.
+def make(n: u64) : Buffer throws [Empty] := if n = 0 then throw Empty else buffer(n)
+def at(n: u64, i: u64) : u64 := let b := try make(n) catch Empty then return 0; if i < len(b) then get(b, i) else 7777
+partial def run() : u64 := 1000000 + at(8, 3) + at(0, 0)
+#eval run()

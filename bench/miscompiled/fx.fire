@@ -1,0 +1,6 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 510 510
+partial def f(p1: u64) : u64 :=
+  if p1 = 0 then Bit.sub(Bit.xor(512, p1), Float.cmp(Float.fromI64(289), Float.fromI64(63))) else f(p1 - 1)
+#eval f(13)
+#eval f(0)

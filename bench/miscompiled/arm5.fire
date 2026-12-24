@@ -1,0 +1,4 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 0
+partial def f(st: u64) : u64 := if st = 0 then (if 0 < 1 then 0 else f(1)) else f(0)
+#eval f(1)

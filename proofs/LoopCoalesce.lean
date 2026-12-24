@@ -485,7 +485,7 @@ theorem monotone_cs_homes_disjoint (pCount lCount : Nat)
   have hval : i.val = pCount + j.val := congrArg Fin.val hidx
   omega
 
-/-- SysV outgoing stack-argument byte offset `xArgOffset(i) = (i - 6) * 8`
+/-- SysV outgoing stack-argument byte offset `xAOf(i) = (i - 6) * 8`
     for argument index `i ≥ 6`. -/
 def sysvArgOffset (i : Nat) : Nat := (i - 6) * 8
 
@@ -505,7 +505,7 @@ theorem sysv_saveCS_disjoint_outgoingArgs (i slot : Nat)
   omega
 
 /-- Negative Counterexample 3a: a 10-arg SysV call (`i = 9`) writes argument 10
-    to `xArgOffset(9) = 24(%rsp)`, directly clobbering saved `%rbx` at `24(%rsp)`. -/
+    to `xAOf(9) = 24(%rsp)`, directly clobbering saved `%rbx` at `24(%rsp)`. -/
 theorem sysv_saveCS_arg10_overlap_unsound :
     sysvArgOffset 9 = 24 ∧ 24 ∈ sysvSaveCSSlots := by
   decide

@@ -1,0 +1,157 @@
+-- Numbers can be written in hexadecimal.
+#eval 0xFF -- = 255
+#eval 0x7ff0_0000_0000_0000 -- = 9218868437227405312
+#eval 0xffffffffffffffff +% 1 -- = 0
+
+-- ctz counts the zero bits at the low end, and is 64 for 0.
+#eval ctz(0) -- = 64
+#eval ctz(1) -- = 0
+#eval ctz(12) -- = 2
+#eval ctz(0x8000000000000000) -- = 63
+#eval ctz(0xffffffffffffffff) -- = 0
+#eval ctz(0x100000000) -- = 32
+
+-- leadingZeros counts them at the high end, also for numbers that a double would round up.
+#eval leadingZeros(0) -- = 64
+#eval leadingZeros(1) -- = 63
+#eval leadingZeros(2) -- = 62
+#eval leadingZeros(3) -- = 62
+#eval leadingZeros(0xffffffff) -- = 32
+#eval leadingZeros(0x100000000) -- = 31
+#eval leadingZeros(0x1fffffffffffff) -- = 11
+#eval leadingZeros(0x3fffffffffffff) -- = 10
+#eval leadingZeros(0x7fffffffffffffff) -- = 1
+#eval leadingZeros(0x8000000000000000) -- = 0
+#eval leadingZeros(0xffffffffffffffff) -- = 0
+
+-- Every single bit is found by both.
+def singleBits(x: u64) : u64 := {
+  let good := x;
+  for i in 0..64 {
+    if i < 64 {
+      if ctz(1 << i) = i && leadingZeros(1 << i) = 63 -% i { good += 1; }
+    }
+  }
+  good
+}
+#eval singleBits(0) -- = 64
+
+-- Bit.and, Bit.or, Bit.xor, Bit.shl and Bit.shr are the operators by name. Bit.shr fills with zeros.
+#eval Bit.and(12, 10) -- = 8
+#eval Bit.or(12, 10) -- = 14
+#eval Bit.xor(12, 10) -- = 6
+#eval Bit.shl(3, 4) -- = 48
+#eval Bit.shl(3, 63) -- = 9223372036854775808
+#eval Bit.shr(0x8000000000000000, 63) -- = 1
+#eval Bit.shr(48, 4) -- = 3
+#eval Bit.shl(5, 0) + Bit.shr(5, 0) -- = 10
+
+-- Bit.add, Bit.sub and Bit.mul wrap at 2^64.
+#eval Bit.add(0xffffffffffffffff, 2) -- = 1
+#eval Bit.sub(1, 2) -- = 18446744073709551615
+#eval Bit.mul(0x100000000, 0x100000000) -- = 0
+#eval Bit.mul(0x100000001, 0x100000001) -- = 8589934593
+
+-- The same operations have names without a dot.
+#eval bitAnd(12, 10) * 100 + bitOr(12, 10) -- = 814
+#eval bitXor(12, 10) * 100 + bitShl(1, 5) * 10 + bitShr(64, 5) -- = 922
+#eval bitAdd(1, 2) * 100 + bitSub(9, 4) * 10 + bitMul(6, 7) -- = 392
+
+-- Rotations are two shifts. The distance is proved to be below 64.
+def rotl(x: u64, n: u64) : u64
+  requires n < 64
+:= if n = 0 then x else x << n | x >> (64 - n)
+def rotr(x: u64, n: u64) : u64
+  requires n < 64
+:= if n = 0 then x else x >> n | x << (64 - n)
+#eval rotl(0x8000000000000001, 1) -- = 3
+#eval rotr(3, 1) -- = 9223372036854775809
+#eval rotl(5, 0) -- = 5
+#eval rotl(1, 63) -- = 9223372036854775808
+#eval rotl(0x0123456789abcdef, 8) -- = 2541551405711093505
+#eval rotr(0x0123456789abcdef, 16) -- = 14839080548208970155
+
+-- A distance that is only known when the program runs, kept below 64 with %.
+def shiftBoth(x: u64, n: u64) : u64 := (x << n % 64) +% (x >> n % 64)
+#eval shiftBoth(256, 4) -- = 4112
+#eval shiftBoth(256, 68) -- = 4112
+#eval shiftBoth(1, 64) -- = 2
+
+-- Counting set bits by clearing the lowest one.
+def popcount(x: u64) : u64 := {
+  let n := 0;
+  let rest := x;
+  while rest != 0 {
+    rest := rest & (rest -% 1);
+    n += 1;
+  }
+  n
+}
+#eval popcount(0) -- = 0
+#eval popcount(0xff00ff) -- = 16
+#eval popcount(0xffffffffffffffff) -- = 64
+
+-- Float values are the bits of a double. fromU64 reads a number without a sign, fromI64 with one.
+#eval Float.fromU64(0) -- = 0
+#eval Float.fromU64(1) -- = 4607182418800017408
+#eval Float.fromI64(0 -% 1) -- = 13830554455654793216
+#eval Float.fromU64(0xffffffffffffffff) -- = 4895412794951729152
+#eval Float.fromI64(0x8000000000000000) -- = 14114281232179134464
+-- 2^53 + 1 is no double. It rounds to the even neighbour.
+#eval Float.fromU64(9007199254740993) -- = 4845873199050653696
+
+-- Float.toI64 cuts towards zero, saturates and gives 0 for NaN.
+def dbl(x: u64) : u64 := Float.fromI64(x)
+def ratio(a: u64, b: u64) : u64 := Float.div(Float.fromI64(a), Float.fromI64(b))
+#eval Float.toI64(ratio(5, 2)) -- = 2
+#eval Float.toI64(ratio(0 -% 5, 2)) -- = 18446744073709551614
+#eval Float.toI64(ratio(1, 0)) -- = 9223372036854775807
+#eval Float.toI64(ratio(0 -% 1, 0)) -- = 9223372036854775808
+#eval Float.toI64(ratio(0, 0)) -- = 0
+
+-- Arithmetic on doubles.
+#eval Float.add(ratio(1, 10), ratio(2, 10)) -- = 4599075939470750516
+#eval Float.sub(dbl(1), dbl(3)) -- = 13835058055282163712
+#eval Float.mul(ratio(5, 2), ratio(5, 2)) -- = 4618722892845154304
+#eval ratio(1, 3) -- = 4599676419421066581
+#eval ratio(1, 0) -- = 9218868437227405312
+#eval Float.mod(dbl(7), ratio(5, 2)) -- = 4611686018427387904
+#eval Float.mod(dbl(0 -% 7), ratio(5, 2)) -- = 13835058055282163712
+#eval Float.pow(dbl(2), dbl(10)) -- = 4652218415073722368
+#eval Float.neg(0) -- = 9223372036854775808
+#eval Float.neg(dbl(1)) -- = 13830554455654793216
+#eval Float.sqrt(dbl(2)) -- = 4609047870845172685
+#eval Float.floor(ratio(5, 2)) -- = 4611686018427387904
+#eval Float.floor(ratio(0 -% 5, 2)) -- = 13837309855095848960
+
+-- Float.cmp gives 0 for less, 1 for equal, 2 for greater and 3 if one side is NaN.
+#eval Float.cmp(dbl(1), dbl(2)) -- = 0
+#eval Float.cmp(dbl(2), dbl(2)) -- = 1
+#eval Float.cmp(dbl(2), dbl(0 -% 2)) -- = 2
+#eval Float.cmp(Float.neg(0), 0) -- = 1
+#eval Float.cmp(ratio(0, 0), ratio(0, 0)) -- = 3
+#eval Float.cmp(Float.sqrt(dbl(0 -% 1)), 0) -- = 3
+
+-- Float.parse reads a number from a text, and 0 from a text without one.
+#eval Float.parse("1.5") -- = 4609434218613702656
+#eval Float.parse("-2") -- = 13835058055282163712
+#eval Float.parse("  12.5") -- = 4623226492472524800
+#eval Float.parse("1e2") -- = 4636737291354636288
+#eval Float.parse("0.1") -- = 4591870180066957722
+#eval Float.parse("0.30000000000000004") -- = 4599075939470750516
+#eval Float.parse("") -- = 0
+#eval Float.parse("abc") -- = 0
+
+-- Float.format writes a double as printf does. An empty format is %.6g.
+def shows(x: u64, format: Bytes, want: Bytes) : bool := {
+  let b := byteBuf(0);
+  let status := Float.format(x, format, mutBuf(b));
+  status = 0 && equal(b, want)
+}
+#eval shows(ratio(1, 3), "%.6g", "0.333333") -- = true
+#eval shows(ratio(1, 3), "", "0.333333") -- = true
+#eval shows(dbl(100000000), "", "1e+08") -- = true
+#eval shows(ratio(5, 2), "%.2f", "2.50") -- = true
+#eval shows(ratio(3, 2), "%5.1f", "  1.5") -- = true
+#eval shows(ratio(0 -% 3, 2), "%.3e", "-1.500e+00") -- = true
+#eval shows(dbl(255), "%x", "ff") -- = true

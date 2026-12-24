@@ -1,0 +1,12 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 16
+partial def fillGrow(m: MutBytes, i: u64, n: u64) : u64 :=
+  if i >= n || i >= byteLen(m) then i else
+  let w := byteSet(m, i, 65);
+  fillGrow(m, i + 1, Bit.add(n, 2))
+partial def main() : u64 :=
+  let b := byteBuf(16);
+  let r := fillGrow(byteBufMutBytes(b), 0, 4);
+  let d := byteBufDrop(b);
+  r
+#eval main()

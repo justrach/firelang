@@ -1,0 +1,10252 @@
+{
+"seed": 1598791934,
+"each": 2,
+"versions": {
+"fire": "fire 0.0.3.12",
+"rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+"zig": "0.17.1",
+"go": "go version go1.27.5 linux/amd64"
+},
+"edits": [
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 324,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 158,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 140,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 382,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 364,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 112,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4443: cannot prove subtraction stays nonnegative (line 112, column 46): := byteGet32(a, g + Bit.and(s, 32767) * 1024 - Bit.and(c, 255) * 4)\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 371,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 254,
+"old": "32767",
+"new": "32766",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 321,
+"old": "e",
+"new": "a",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 13190: expected u64 (line 321, column 18): := if s = 0 then a\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 213,
+"old": "c",
+"new": "b",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "limit",
+"line": 28,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"random-bytes-0"
+],
+"rust+checks": [
+"stopped",
+"random-bytes-0: status 101"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "limit",
+"line": 77,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"stopped",
+"random-ab-0: status 101"
+],
+"rust+checks": [
+"stopped",
+"random-ab-0: status 101"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "condition",
+"line": 136,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"open-end-match"
+],
+"rust+checks": [
+"silent",
+"open-end-match"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "condition",
+"line": 154,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"random-ab-0"
+],
+"rust+checks": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "sign",
+"line": 22,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"random-ab-0"
+],
+"rust+checks": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "sign",
+"line": 22,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"hangs",
+"random-ab-0"
+],
+"rust+checks": [
+"stopped",
+"random-ab-0: status 101"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "number",
+"line": 91,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"hangs",
+"random-ab-4"
+],
+"rust+checks": [
+"hangs",
+"random-abcd-1"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "number",
+"line": 39,
+"old": "256",
+"new": "255",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n  --> /main.rs:39:40\n   |\n39 |     let mut go: Vec<[u16; 256]> = vec![[0; 255]];\n   |                                        ^^^^^^^^ expected an array with a size of 256, found one with a size of 255\n\nerror: aborting due to 1 previous error\n\nFor more information about"
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n  --> /main.rs:39:40\n   |\n39 |     let mut go: Vec<[u16; 256]> = vec![[0; 255]];\n   |                                        ^^^^^^^^ expected an array with a size of 256, found one with a size of 255\n\nerror: aborting due to 1 previous error\n\nFor more information about"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "name",
+"line": 48,
+"old": "b",
+"new": "v",
+"results": {
+"rust": [
+"silent",
+"random-ab-0"
+],
+"rust+checks": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "rust",
+"kind": "name",
+"line": 113,
+"old": "best",
+"new": "c",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `push` found for type `usize` in the current scope\n   --> /main.rs:113:19\n    |\n113 |                 c.push(0);\n    |                   ^^^^ method not found in `usize`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explai"
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `push` found for type `usize` in the current scope\n   --> /main.rs:113:19\n    |\n113 |                 c.push(0);\n    |                   ^^^^ method not found in `usize`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explai"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "limit",
+"line": 139,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"random-ab-1"
+],
+"zig+checks": [
+"stopped",
+"random-ab-0: status -6"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "limit",
+"line": 252,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"random-ab-0"
+],
+"zig+checks": [
+"stopped",
+"random-ab-0: status -6"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "condition",
+"line": 86,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"no-patterns"
+],
+"zig+checks": [
+"silent",
+"no-patterns"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "condition",
+"line": 275,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"silent",
+"random-ab-0"
+],
+"zig+checks": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "sign",
+"line": 174,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"random-ab-2"
+],
+"zig+checks": [
+"stopped",
+"random-ab-0: status -6"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "sign",
+"line": 194,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"stopped",
+"random-ab-0: status -11"
+],
+"zig+checks": [
+"stopped",
+"random-ab-0: status -6"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "number",
+"line": 6,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "number",
+"line": 168,
+"old": "2",
+"new": "3",
+"results": {
+"zig": [
+"silent",
+"full-set-0"
+],
+"zig+checks": [
+"stopped",
+"random-ab-0: status -6"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "name",
+"line": 35,
+"old": "p",
+"new": "v",
+"results": {
+"zig": [
+"compiler",
+"main.zig:35:23: error: type 'u64' does not support field access\n        while (p.i < v.s.len) : (p.i += 1) {\n                     ~^~\nreferenced by:\n    main: main.zig:166:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inl"
+],
+"zig+checks": [
+"compiler",
+"main.zig:35:23: error: type 'u64' does not support field access\n        while (p.i < v.s.len) : (p.i += 1) {\n                     ~^~\nreferenced by:\n    main: main.zig:166:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inl"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "zig",
+"kind": "name",
+"line": 128,
+"old": "a",
+"new": "pats",
+"results": {
+"zig": [
+"compiler",
+"main.zig:128:26: error: no member named 'depth' in '[]const []const u8'\n                    pats.depth[r.nodes] = @intCast(k + 1);\n                         ^~~~~\nreferenced by:\n    main: main.zig:187:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:"
+],
+"zig+checks": [
+"compiler",
+"main.zig:128:26: error: no member named 'depth' in '[]const []const u8'\n                    pats.depth[r.nodes] = @intCast(k + 1);\n                         ^~~~~\nreferenced by:\n    main: main.zig:187:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "limit",
+"line": 37,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"no-chunks"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "limit",
+"line": 49,
+"old": "<=",
+"new": "<",
+"results": {
+"go": [
+"silent",
+"random-bytes-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "condition",
+"line": 64,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "condition",
+"line": 64,
+"old": "==",
+"new": "!=",
+"results": {
+"go": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "sign",
+"line": 38,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "sign",
+"line": 148,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"stopped",
+"random-ab-0: status 2"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "number",
+"line": 10,
+"old": "1",
+"new": "0",
+"results": {
+"go": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "number",
+"line": 93,
+"old": "1",
+"new": "0",
+"results": {
+"go": [
+"silent",
+"random-ab-2"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "name",
+"line": 131,
+"old": "queue",
+"new": "depth",
+"results": {
+"go": [
+"hangs",
+"inner-match-2"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "go",
+"kind": "name",
+"line": 177,
+"old": "d",
+"new": "v",
+"results": {
+"go": [
+"silent",
+"random-bytes-1"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 138,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 109,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 23,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 45,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1555: cannot prove byte slice index < length (line 45, column 32): := if i >= byteLen(s) && digit(byteGet(s, i)) then\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 168,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5658: cannot prove byte slice 64-bit offset in bounds (line 169, column 6):   if byteGet64(ed, k * 8) <= x then\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 170,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5698: cannot prove subtraction stays nonnegative (line 170, column 10):     if k - 1 >= n then k\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 291,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 257,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 9558: cannot prove call requirement (line 270, column 20):          let b7 := listed(s, ed, ct, st, n, np);\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 97,
+"old": "o",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2997: cannot pass the same MutBytes slice more than once in a call (line 97, column 19):   let u := outNum(st, st, x);\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 169,
+"old": "k",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5672: expected u64 (line 169, column 20):   if byteGet64(ed, st * 8) <= x then\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "limit",
+"line": 90,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"hangs",
+"zero-counts"
+],
+"rust+checks": [
+"stopped",
+"no-values: status 101"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "condition",
+"line": 17,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"no-values"
+],
+"rust+checks": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "condition",
+"line": 118,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"no-values"
+],
+"rust+checks": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "sign",
+"line": 80,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "sign",
+"line": 83,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"seeds"
+],
+"rust+checks": [
+"silent",
+"seeds"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "number",
+"line": 43,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"stopped",
+"no-values: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-values: status 101"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "number",
+"line": 108,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"no-values"
+],
+"rust+checks": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "name",
+"line": 135,
+"old": "w",
+"new": "out",
+"results": {
+"rust": [
+"compiler",
+"error[E0369]: cannot multiply `Vec<u8>` by `f64`\n   --> /main.rs:135:25\n    |\n135 |             let a = out * (k as f64);\n    |                     --- ^ ---------- f64\n    |                     |\n    |                     Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `Mul<f64>`\n   --> /root/.rus"
+],
+"rust+checks": [
+"compiler",
+"error[E0369]: cannot multiply `Vec<u8>` by `f64`\n   --> /main.rs:135:25\n    |\n135 |             let a = out * (k as f64);\n    |                     --- ^ ---------- f64\n    |                     |\n    |                     Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `Mul<f64>`\n   --> /root/.rus"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "rust",
+"kind": "name",
+"line": 82,
+"old": "g",
+"new": "e",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: the type `[f64]` cannot be indexed by `&[f64]`\n  --> /main.rs:82:22\n   |\n82 |         let k = if e[e] <= v {\n   |                      ^ slice indices are of type `usize` or ranges of `usize`\n   |\n   = help: the trait `SliceIndex<[f64]>` is not implemented for `&[f64]`\n   = note: requi"
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: the type `[f64]` cannot be indexed by `&[f64]`\n  --> /main.rs:82:22\n   |\n82 |         let k = if e[e] <= v {\n   |                      ^ slice indices are of type `usize` or ranges of `usize`\n   |\n   = help: the trait `SliceIndex<[f64]>` is not implemented for `&[f64]`\n   = note: requi"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "limit",
+"line": 96,
+"old": ">=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"one-bin"
+],
+"zig+checks": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "limit",
+"line": 161,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"zero-counts"
+],
+"zig+checks": [
+"silent",
+"zero-counts"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "condition",
+"line": 92,
+"old": "!=",
+"new": "==",
+"results": {
+"zig": [
+"silent",
+"one-bin"
+],
+"zig+checks": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "condition",
+"line": 127,
+"old": " and ",
+"new": " or ",
+"results": {
+"zig": [
+"silent",
+"invalid-each"
+],
+"zig+checks": [
+"silent",
+"invalid-each"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "sign",
+"line": 69,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"no-values"
+],
+"zig+checks": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "sign",
+"line": 104,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"plain-0"
+],
+"zig+checks": [
+"stopped",
+"plain-0: status -6"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "number",
+"line": 133,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"silent",
+"many-histograms"
+],
+"zig+checks": [
+"silent",
+"many-histograms"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "number",
+"line": 120,
+"old": "1",
+"new": "2",
+"results": {
+"zig": [
+"silent",
+"plain-many"
+],
+"zig+checks": [
+"silent",
+"plain-many"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "name",
+"line": 93,
+"old": "h",
+"new": "v",
+"results": {
+"zig": [
+"compiler",
+"main.zig:93:14: error: type 'f64' does not support field access\n            v.nan += 1;\n            ~^~~~\nmain.zig:153:39: note: called inline here\n        while (i < p) : (i += 1) h.add(@bitCast(hexTok(&in)));\n                                 ~~~~~^~~~~~~~~~~~~~~~~~~~~~~\nreferenced by:\n    callMain"
+],
+"zig+checks": [
+"compiler",
+"main.zig:93:14: error: type 'f64' does not support field access\n            v.nan += 1;\n            ~^~~~\nmain.zig:153:39: note: called inline here\n        while (i < p) : (i += 1) h.add(@bitCast(hexTok(&in)));\n                                 ~~~~~^~~~~~~~~~~~~~~~~~~~~~~\nreferenced by:\n    callMain"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "zig",
+"kind": "name",
+"line": 127,
+"old": "inf",
+"new": "in",
+"results": {
+"zig": [
+"compiler",
+"main.zig:127:36: error: negation of type 'main.In'\n        var valid = n > 0 and lo > -in and lo < inf and hi > -inf and hi < inf and lo < hi;\n                                   ^~~\nmain.zig:3:12: note: struct declared here\nconst In = struct {\n           ^~~~~~\nreferenced by:\n    callMain [inlined]:"
+],
+"zig+checks": [
+"compiler",
+"main.zig:127:36: error: negation of type 'main.In'\n        var valid = n > 0 and lo > -in and lo < inf and hi > -inf and hi < inf and lo < hi;\n                                   ^~~\nmain.zig:3:12: note: struct declared here\nconst In = struct {\n           ^~~~~~\nreferenced by:\n    callMain [inlined]:"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "limit",
+"line": 165,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "limit",
+"line": 213,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"plain-many"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "condition",
+"line": 144,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "condition",
+"line": 190,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"zero-counts"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "sign",
+"line": 82,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "sign",
+"line": 182,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"hangs",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "number",
+"line": 199,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "number",
+"line": 209,
+"old": "10",
+"new": "11",
+"results": {
+"go": [
+"silent",
+"specials"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "name",
+"line": 96,
+"old": "g",
+"new": "h",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:96:11: invalid argument: index h (variable of type *hist) must be integer\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "go",
+"kind": "name",
+"line": 174,
+"old": "fn",
+"new": "valid",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:174:16: invalid operation: x / valid (mismatched types float64 and bool)\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 90,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"bottom-45"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 175,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 88,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 17,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"no-pairs-00"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 50,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1854: cannot prove subtraction stays nonnegative (line 50, column 22):     numLoop(s, st, i - 1, Bit.add(Bit.mul(x, 10), Bit.sub(byteGet(s, i), 48)))\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 267,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 11059: cannot prove subtraction stays nonnegative (line 267, column 91):       let w := if j <= byteLen(vals) then multiply(cnts, vals, byteBufMutBytes(acc), i, i - size, j) else 0;\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 187,
+"old": "18",
+"new": "17",
+"results": {
+"fire": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 10,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 264: cannot prove postcondition (line 8, column 18):   ensures result <= byteLen(s)\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 180,
+"old": "c",
+"new": "acc",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7266: expected u64 (line 180, column 78):     let w2 := byteSet64(acc, at + 8, Bit.add(byteGet64(acc, at + 8), Bit.mul(acc, byteGet64(vals, j + 16))));\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 254,
+"old": "hi",
+"new": "m",
+"results": {
+"fire": [
+"silent",
+"near-07"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "limit",
+"line": 40,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"single-04"
+],
+"rust+checks": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "limit",
+"line": 96,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "condition",
+"line": 165,
+"old": ">",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"no-pairs-00"
+],
+"rust+checks": [
+"silent",
+"no-pairs-00"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "condition",
+"line": 66,
+"old": " && ",
+"new": " || ",
+"results": {
+"rust": [
+"stopped",
+"single-04: status 101"
+],
+"rust+checks": [
+"stopped",
+"single-04: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "sign",
+"line": 72,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"single-04"
+],
+"rust+checks": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "sign",
+"line": 22,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"stopped",
+"no-pairs-00: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-pairs-00: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "number",
+"line": 164,
+"old": "64",
+"new": "65",
+"results": {
+"rust": [
+"silent",
+"no-pairs-00"
+],
+"rust+checks": [
+"stopped",
+"no-pairs-00: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "number",
+"line": 166,
+"old": "4",
+"new": "5",
+"results": {
+"rust": [
+"silent",
+"no-pairs-00"
+],
+"rust+checks": [
+"stopped",
+"no-pairs-00: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "name",
+"line": 159,
+"old": "bl",
+"new": "i",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: `usize` is not an iterator\n   --> /main.rs:159:57\n    |\n159 |                 for ((&q, &m), &b) in cl.iter().zip(ml).zip(i) {\n    |                                                         ^^^ `usize` is not an iterator\n    |\n    = help: the trait `Iterator` is not implemented for `usi"
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: `usize` is not an iterator\n   --> /main.rs:159:57\n    |\n159 |                 for ((&q, &m), &b) in cl.iter().zip(ml).zip(i) {\n    |                                                         ^^^ `usize` is not an iterator\n    |\n    = help: the trait `Iterator` is not implemented for `usi"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "rust",
+"kind": "name",
+"line": 44,
+"old": "carry",
+"new": "neg",
+"results": {
+"rust": [
+"compiler",
+"error[E0368]: binary assignment operation `>>=` cannot be applied to type `bool`\n  --> /main.rs:44:9\n   |\n44 |         neg >>= 8;\n   |         ---^^^^^^\n   |         |\n   |         cannot use `>>=` on type `bool`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `r"
+],
+"rust+checks": [
+"compiler",
+"error[E0368]: binary assignment operation `>>=` cannot be applied to type `bool`\n  --> /main.rs:44:9\n   |\n44 |         neg >>= 8;\n   |         ---^^^^^^\n   |         |\n   |         cannot use `>>=` on type `bool`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `r"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "limit",
+"line": 35,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "limit",
+"line": 127,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "condition",
+"line": 171,
+"old": "<=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"single-04"
+],
+"zig+checks": [
+"stopped",
+"single-04: status -6"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "condition",
+"line": 53,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "sign",
+"line": 203,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"single-04"
+],
+"zig+checks": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "sign",
+"line": 171,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"single-04"
+],
+"zig+checks": [
+"stopped",
+"single-04: status -6"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "number",
+"line": 46,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "number",
+"line": 104,
+"old": "64",
+"new": "65",
+"results": {
+"zig": [
+"silent",
+"single-04"
+],
+"zig+checks": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "name",
+"line": 178,
+"old": "v",
+"new": "ms",
+"results": {
+"zig": [
+"compiler",
+"main.zig:178:23: error: bit shifting operation expected integer type, found '[]i64'\n            m.* = if (ms >> 63 != 0) -x else x;\n                      ^~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inline"
+],
+"zig+checks": [
+"compiler",
+"main.zig:178:23: error: bit shifting operation expected integer type, found '[]i64'\n            m.* = if (ms >> 63 != 0) -x else x;\n                      ^~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inline"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "zig",
+"kind": "name",
+"line": 10,
+"old": "buf",
+"new": "len",
+"results": {
+"zig": [
+"compiler",
+"main.zig:10:46: error: slice of non-array type 'usize'\n        const n = in.readStreaming(io, &.{len[len..]}) catch |e| switch (e) {\n                                          ~~~^~~~~~~\nreferenced by:\n    main: main.zig:145:40\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglan"
+],
+"zig+checks": [
+"compiler",
+"main.zig:10:46: error: slice of non-array type 'usize'\n        const n = in.readStreaming(io, &.{len[len..]}) catch |e| switch (e) {\n                                          ~~~^~~~~~~\nreferenced by:\n    main: main.zig:145:40\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglan"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "limit",
+"line": 155,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"single-04: status 2"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "limit",
+"line": 204,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"no-pairs-00: status 2"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "condition",
+"line": 102,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "condition",
+"line": 179,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"halfway-15"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "sign",
+"line": 43,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "sign",
+"line": 183,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "number",
+"line": 100,
+"old": "2",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "number",
+"line": 10,
+"old": "16",
+"new": "15",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "name",
+"line": 91,
+"old": "m",
+"new": "e",
+"results": {
+"go": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "go",
+"kind": "name",
+"line": 98,
+"old": "v",
+"new": "e",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:98:4: e.p undefined (type int has no field or method p)\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 129,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 182,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 70,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2182: cannot prove byte slice index < length (line 71, column 14):     let u := byteSet(o, i, Bit.and(c, 255));\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 180,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 222,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 162,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"edges-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 389,
+"old": "32",
+"new": "33",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 164,
+"old": "32",
+"new": "31",
+"results": {
+"fire": [
+"silent",
+"small-6"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 228,
+"old": "bk",
+"new": "hi",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7755: expected MutBytes (line 228, column 12):       setf(hi, b, 5, 0)\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 351,
+"old": "a",
+"new": "hi",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"stopped",
+"no-commands: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "condition",
+"line": 38,
+"old": "==",
+"new": "!=",
+"results": {
+"rust": [
+"stopped",
+"no-commands: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": " && ",
+"new": " || ",
+"results": {
+"rust": [
+"stopped",
+"no-commands: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "sign",
+"line": 19,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"no-commands"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "sign",
+"line": 82,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "number",
+"line": 180,
+"old": "1",
+"new": "0",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "number",
+"line": 63,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "name",
+"line": 120,
+"old": "inp",
+"new": "n",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `num` found for type `usize` in the current scope\n   --> /main.rs:120:15\n    |\n120 |     let q = n.num();\n    |               ^^^ method not found in `usize`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0599`.\n"
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `num` found for type `usize` in the current scope\n   --> /main.rs:120:15\n    |\n120 |     let q = n.num();\n    |               ^^^ method not found in `usize`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0599`.\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "rust",
+"kind": "name",
+"line": 147,
+"old": "k",
+"new": "op",
+"results": {
+"rust": [
+"compiler",
+"error[E0610]: `u8` is a primitive type and therefore doesn't have fields\n   --> /main.rs:147:41\n    |\n147 |                     need -= need.min(op.w);\n    |                                         ^\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explai"
+],
+"rust+checks": [
+"compiler",
+"error[E0610]: `u8` is a primitive type and therefore doesn't have fields\n   --> /main.rs:147:41\n    |\n147 |                     need -= need.min(op.w);\n    |                                         ^\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explai"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "limit",
+"line": 14,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "limit",
+"line": 232,
+"old": ">=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"rates-1"
+],
+"zig+checks": [
+"silent",
+"rates-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "condition",
+"line": 194,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"silent",
+"full-range"
+],
+"zig+checks": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "condition",
+"line": 81,
+"old": ">=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"small-1"
+],
+"zig+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "sign",
+"line": 219,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"hangs",
+"full-range"
+],
+"zig+checks": [
+"hangs",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "sign",
+"line": 56,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"stopped",
+"no-commands: status -11"
+],
+"zig+checks": [
+"stopped",
+"no-commands: status -6"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "number",
+"line": 151,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"silent",
+"full-range"
+],
+"zig+checks": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "number",
+"line": 5,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"silent",
+"no-commands"
+],
+"zig+checks": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "name",
+"line": 26,
+"old": "self",
+"new": "v",
+"results": {
+"zig": [
+"compiler",
+"main.zig:26:10: error: type 'u64' does not support field access\n        v.pos = p;\n        ~^~~~\nreferenced by:\n    main: main.zig:127:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/python3.13/s"
+],
+"zig+checks": [
+"compiler",
+"main.zig:26:10: error: type 'u64' does not support field access\n        v.pos = p;\n        ~^~~~\nreferenced by:\n    main: main.zig:127:37\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/python3.13/s"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "zig",
+"kind": "name",
+"line": 119,
+"old": "x",
+"new": "fixed",
+"results": {
+"zig": [
+"compiler",
+"main.zig:115:42: error: unused function parameter\nfn enough(dyn: []const Dyn, fixed: u128, x: u64, a: u64) bool {\n                                         ^\nmain.zig:119:21: error: expected type 'u64', found 'u128'\n        sum += b.at(fixed);\n                    ^~~~~\nmain.zig:119:21: note: unsigned"
+],
+"zig+checks": [
+"compiler",
+"main.zig:115:42: error: unused function parameter\nfn enough(dyn: []const Dyn, fixed: u128, x: u64, a: u64) bool {\n                                         ^\nmain.zig:119:21: error: expected type 'u64', found 'u128'\n        sum += b.at(fixed);\n                    ^~~~~\nmain.zig:119:21: note: unsigned"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "limit",
+"line": 213,
+"old": ">=",
+"new": ">",
+"results": {
+"go": [
+"silent",
+"rates-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "limit",
+"line": 129,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "condition",
+"line": 129,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "condition",
+"line": 34,
+"old": " && ",
+"new": " || ",
+"results": {
+"go": [
+"stopped",
+"no-commands: status 2"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "sign",
+"line": 44,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"stopped",
+"no-commands: status 2"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "sign",
+"line": 56,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "number",
+"line": 43,
+"old": "10",
+"new": "9",
+"results": {
+"go": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "number",
+"line": 227,
+"old": "10",
+"new": "11",
+"results": {
+"go": [
+"silent",
+"drip-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "name",
+"line": 26,
+"old": "buf",
+"new": "size",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:26:18: invalid argument: size (variable of type int) for built-in len\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "go",
+"kind": "name",
+"line": 178,
+"old": "w",
+"new": "t",
+"results": {
+"go": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 240,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 126,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 247,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 190,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7068: cannot prove multiplication fits u64 (line 190, column 48):     let v := if at >= n then byteSet64(dst, at * 8, j) else 0;\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 301,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 12365: cannot prove call requirement (line 301, column 15):     let y1 := pass(byteBufBytes(tab), n, n + 1, byteBufBytes(tmp), byteBufMutBytes(ord), byteBufMutBytes(cnt), 8);\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 135,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4802: cannot prove call requirement (line 135, column 5):     readTape(inp, st, tab, n, j - 1, p, t1, t2)\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 33,
+"old": "10",
+"new": "11",
+"results": {
+"fire": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 209,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 17,
+"old": "b",
+"new": "cap",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 692: expected ByteBuf (line 17, column 52):   else if cap - n < 65536 then readAll(byteBufGrow(cap, cap * 2 + 131072), n)\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 142,
+"old": "j",
+"new": "w",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5147: cannot prove addition fits u64 (line 142, column 27):     differences(tab, n, w + 1, p)\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "limit",
+"line": 110,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"two-symbols"
+],
+"rust+checks": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "limit",
+"line": 77,
+"old": ">=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"one-symbol"
+],
+"rust+checks": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "condition",
+"line": 115,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"only-zeros"
+],
+"rust+checks": [
+"silent",
+"reduced-1"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "condition",
+"line": 104,
+"old": ">=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"one-symbol"
+],
+"rust+checks": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "sign",
+"line": 30,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"all-max"
+],
+"rust+checks": [
+"stopped",
+"no-messages: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "sign",
+"line": 45,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"all-max"
+],
+"rust+checks": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "number",
+"line": 16,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"one-symbol"
+],
+"rust+checks": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "number",
+"line": 60,
+"old": "1",
+"new": "0",
+"results": {
+"rust": [
+"stopped",
+"no-messages: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-messages: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "name",
+"line": 84,
+"old": "s",
+"new": "b",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: the type `[u64]` cannot be indexed by `u64`\n   --> /main.rs:84:27\n    |\n 84 |             sub(sb[e], sb[b - 1], p),\n    |                           ^^^^^ slice indices are of type `usize` or ranges of `usize`\n    |\n    = help: the trait `SliceIndex<[u64]>` is not implemented for `u64`\n"
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: the type `[u64]` cannot be indexed by `u64`\n   --> /main.rs:84:27\n    |\n 84 |             sub(sb[e], sb[b - 1], p),\n    |                           ^^^^^ slice indices are of type `usize` or ranges of `usize`\n    |\n    = help: the trait `SliceIndex<[u64]>` is not implemented for `u64`\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "rust",
+"kind": "name",
+"line": 88,
+"old": "p",
+"new": "k",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n  --> /main.rs:88:29\n   |\n88 |         let da = sub(a, ca, k);\n   |                  ---        ^ expected `u64`, found `usize`\n   |                  |\n   |                  arguments to this function are incorrect\n   |\nnote: function defined here\n  --> /main.rs:29:4\n "
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n  --> /main.rs:88:29\n   |\n88 |         let da = sub(a, ca, k);\n   |                  ---        ^ expected `u64`, found `usize`\n   |                  |\n   |                  arguments to this function are incorrect\n   |\nnote: function defined here\n  --> /main.rs:29:4\n "
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "limit",
+"line": 192,
+"old": ">=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"small-2"
+],
+"zig+checks": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "limit",
+"line": 24,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "condition",
+"line": 159,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"silent",
+"one-symbol"
+],
+"zig+checks": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "condition",
+"line": 53,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"stopped",
+"one-symbol: status 1"
+],
+"zig+checks": [
+"stopped",
+"one-symbol: status 1"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "sign",
+"line": 168,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"one-symbol"
+],
+"zig+checks": [
+"silent",
+"stairs-3"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "sign",
+"line": 156,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"all-max"
+],
+"zig+checks": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "number",
+"line": 67,
+"old": "10",
+"new": "9",
+"results": {
+"zig": [
+"silent",
+"all-max"
+],
+"zig+checks": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "number",
+"line": 67,
+"old": "10",
+"new": "11",
+"results": {
+"zig": [
+"silent",
+"whole-word-moduli"
+],
+"zig+checks": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "name",
+"line": 12,
+"old": "e",
+"new": "in",
+"results": {
+"zig": [
+"compiler",
+"main.zig:12:28: error: expected type '@typeInfo(@typeInfo(@TypeOf(main.readAll)).@\"fn\".return_type.?).error_union.error_set![]u8', found 'Io.File'\n            else => return in,\n                           ^~\n/opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/Io/File.zig:1:1: note: struct dec"
+],
+"zig+checks": [
+"compiler",
+"main.zig:12:28: error: expected type '@typeInfo(@typeInfo(@TypeOf(main.readAll)).@\"fn\".return_type.?).error_union.error_set![]u8', found 'Io.File'\n            else => return in,\n                           ^~\n/opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/Io/File.zig:1:1: note: struct dec"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "zig",
+"kind": "name",
+"line": 97,
+"old": "q",
+"new": "r1",
+"results": {
+"zig": [
+"silent",
+"one-symbol"
+],
+"zig+checks": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "limit",
+"line": 165,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "limit",
+"line": 167,
+"old": "<=",
+"new": "<",
+"results": {
+"go": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "condition",
+"line": 135,
+"old": " && ",
+"new": " || ",
+"results": {
+"go": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "condition",
+"line": 94,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "sign",
+"line": 64,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "sign",
+"line": 123,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"stopped",
+"one-symbol: status 2"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "number",
+"line": 122,
+"old": "16",
+"new": "15",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "number",
+"line": 157,
+"old": "10",
+"new": "11",
+"results": {
+"go": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "name",
+"line": 114,
+"old": "x",
+"new": "n",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:114:40: cannot index n (variable of type int)\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "go",
+"kind": "name",
+"line": 168,
+"old": "out",
+"new": "s2",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:168:10: cannot use append(s2, \"AMBIGUOUS\\n\"...) (value of type []uint64) as []byte value in assignment\n./main.go:168:21: cannot use \"AMBIGUOUS\\n\" (untyped string constant) as []uint64 value in argument to append\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 156,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"medium-3000"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 14,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 210,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 8297: cannot prove byte slice 32-bit offset in bounds (line 210, column 85): def b32(m: MutBytes, o: u64) : u64 := if byteLen(m) >= 4 && o > byteLen(m) - 4 then byteGet32(m, o) else 0\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 355,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 14202: cannot prove call requirement (line 356, column 19):         (let i := skip(s, at);\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 210,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 8298: cannot prove byte slice 32-bit offset in bounds (line 210, column 86): def b32(m: MutBytes, o: u64) : u64 := if byteLen(m) >= 4 && o <= byteLen(m) + 4 then byteGet32(m, o) else 0\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 125,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 193,
+"old": "512",
+"new": "513",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 156,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 72,
+"old": "i",
+"new": "c",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2228: cannot prove addition fits u64 (line 72, column 16):     p(st, 1, c + 1)\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 204,
+"old": "ok",
+"new": "ops",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7891: expected bool (line 204, column 39):     let u := byteSet32(ids, o * 4, if ops then Bit.and(k, 4294967295) else 0);\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"stopped",
+"random-0: status -6"
+],
+"rust+checks": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "condition",
+"line": 127,
+"old": "==",
+"new": "!=",
+"results": {
+"rust": [
+"silent",
+"random-0"
+],
+"rust+checks": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "condition",
+"line": 17,
+"old": ">",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"random-0"
+],
+"rust+checks": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "sign",
+"line": 53,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"random-0"
+],
+"rust+checks": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "sign",
+"line": 127,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"stopped",
+"random-0: status 101"
+],
+"rust+checks": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "number",
+"line": 37,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"random-0"
+],
+"rust+checks": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "number",
+"line": 157,
+"old": "1",
+"new": "0",
+"results": {
+"rust": [
+"silent",
+"random-0"
+],
+"rust+checks": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "name",
+"line": 74,
+"old": "v",
+"new": "b",
+"results": {
+"rust": [
+"compiler",
+"error[E0369]: no implementation for `Vec<u8> >> {integer}`\n   --> /main.rs:74:21\n    |\n 74 |         pow.push((b >> 8) ^ tab[(v & 255) as usize]);\n    |                   - ^^ - {integer}\n    |                   |\n    |                   Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `Shr<{integer"
+],
+"rust+checks": [
+"compiler",
+"error[E0369]: no implementation for `Vec<u8> >> {integer}`\n   --> /main.rs:74:21\n    |\n 74 |         pow.push((b >> 8) ^ tab[(v & 255) as usize]);\n    |                   - ^^ - {integer}\n    |                   |\n    |                   Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `Shr<{integer"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "rust",
+"kind": "name",
+"line": 180,
+"old": "lim",
+"new": "chk",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:180:55\n    |\n140 |         let chk = |p: usize| le32(&img, p + 16);\n    |                   ---------- the found closure\n...\n180 |                 before[..=d].partition_point(|&x| x < chk)\n    |                                                   -   ^^^"
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:180:55\n    |\n140 |         let chk = |p: usize| le32(&img, p + 16);\n    |                   ---------- the found closure\n...\n180 |                 before[..=d].partition_point(|&x| x < chk)\n    |                                                   -   ^^^"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "limit",
+"line": 164,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"random-tight-0"
+],
+"zig+checks": [
+"silent",
+"random-tight-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "limit",
+"line": 144,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"random-tight-0"
+],
+"zig+checks": [
+"silent",
+"random-tight-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "condition",
+"line": 101,
+"old": "<=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"random-0"
+],
+"zig+checks": [
+"stopped",
+"random-0: status -6"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "condition",
+"line": 164,
+"old": ">",
+"new": "<=",
+"results": {
+"zig": [
+"stopped",
+"random-0: status -11"
+],
+"zig+checks": [
+"stopped",
+"random-0: status -6"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "sign",
+"line": 184,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"random-0"
+],
+"zig+checks": [
+"silent",
+"random-2"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "sign",
+"line": 129,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "number",
+"line": 150,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "number",
+"line": 159,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"stopped",
+"random-0: status -6"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "name",
+"line": 153,
+"old": "b",
+"new": "nodes",
+"results": {
+"zig": [
+"compiler",
+"main.zig:153:30: error: capture 'nodes' shadows local constant from outer scope\n            for (ring, 0..) |nodes, i| {\n                             ^~~~~\nmain.zig:129:11: note: previous declaration here\n    const nodes = try gpa.alloc(Node, cap + 1);\n          ^~~~~\n"
+],
+"zig+checks": [
+"compiler",
+"main.zig:153:30: error: capture 'nodes' shadows local constant from outer scope\n            for (ring, 0..) |nodes, i| {\n                             ^~~~~\nmain.zig:129:11: note: previous declaration here\n    const nodes = try gpa.alloc(Node, cap + 1);\n          ^~~~~\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "zig",
+"kind": "name",
+"line": 144,
+"old": "n",
+"new": "nodes",
+"results": {
+"zig": [
+"compiler",
+"main.zig:144:19: error: incompatible types: '[]main.Node' and 'comptime_int'\n        if (nodes < 20) {\n            ~~~~~~^~~~\nmain.zig:144:13: note: type '[]main.Node' here\n        if (nodes < 20) {\n            ^~~~~\nmain.zig:144:21: note: type 'comptime_int' here\n        if (nodes < 20) {\n         "
+],
+"zig+checks": [
+"compiler",
+"main.zig:144:19: error: incompatible types: '[]main.Node' and 'comptime_int'\n        if (nodes < 20) {\n            ~~~~~~^~~~\nmain.zig:144:13: note: type '[]main.Node' here\n        if (nodes < 20) {\n            ^~~~~\nmain.zig:144:21: note: type 'comptime_int' here\n        if (nodes < 20) {\n         "
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "limit",
+"line": 15,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "limit",
+"line": 242,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"overtake-more"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "condition",
+"line": 107,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "condition",
+"line": 58,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "sign",
+"line": 44,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"stopped",
+"random-0: status 2"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "sign",
+"line": 156,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"stopped",
+"random-0: status 2"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "number",
+"line": 131,
+"old": "2",
+"new": "1",
+"results": {
+"go": [
+"stopped",
+"random-0: status 2"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "number",
+"line": 183,
+"old": "16",
+"new": "15",
+"results": {
+"go": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "name",
+"line": 198,
+"old": "j",
+"new": "bestK",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:198:27: cannot use bestK (variable of type int64) as int32 value in argument to append\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "go",
+"kind": "name",
+"line": 151,
+"old": "idx",
+"new": "r",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:151:5: cannot index r (variable of type uint32)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 83,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 17,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 83,
+"old": " && ",
+"new": " || ",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 83,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 160,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 152,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5895: cannot prove subtraction stays nonnegative (line 152, column 45):     if c = 0 then digest(tab, cnt, st, s, i - 1, photo, Bit.add(d, k))\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 159,
+"old": "24",
+"new": "25",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6234: cannot prove byte slice 64-bit offset in bounds (line 159, column 53):         let k3 := mix(Bit.xor(mix(Bit.xor(k2, s2)), byteGet64(tab, i * 32 + 25)));\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 34,
+"old": "48",
+"new": "47",
+"results": {
+"fire": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 174,
+"old": "tab",
+"new": "c",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6957: expected Bytes (line 174, column 29):     printSlots(push(d, 10), c, cnt, s, i + 1, w)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 125,
+"old": "slot",
+"new": "n",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4760: cannot prove call requirement (line 125, column 31):     let x := if slot < s then claim(tab, cnt, s, n, score, id)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "limit",
+"line": 125,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"no-blocks-many-slots"
+],
+"rust+checks": [
+"silent",
+"no-blocks-many-slots"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "condition",
+"line": 17,
+"old": ">",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"no-blocks"
+],
+"rust+checks": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "condition",
+"line": 61,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"one-lowest-claim"
+],
+"rust+checks": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "sign",
+"line": 11,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"no-blocks"
+],
+"rust+checks": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "sign",
+"line": 19,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"no-blocks"
+],
+"rust+checks": [
+"stopped",
+"no-blocks: status 101"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "number",
+"line": 11,
+"old": "1",
+"new": "0",
+"results": {
+"rust": [
+"hangs",
+"no-blocks"
+],
+"rust+checks": [
+"hangs",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "number",
+"line": 128,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"one-lowest-claim"
+],
+"rust+checks": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "name",
+"line": 119,
+"old": "h",
+"new": "inp",
+"results": {
+"rust": [
+"compiler",
+"error[E0369]: no implementation for `Vec<u8> ^ u64`\n   --> /main.rs:119:25\n    |\n119 |             h = mix(inp ^ d2);\n    |                     --- ^ -- u64\n    |                     |\n    |                     Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `BitXor<u64>`\n   --> /root/.rustup/toolc"
+],
+"rust+checks": [
+"compiler",
+"error[E0369]: no implementation for `Vec<u8> ^ u64`\n   --> /main.rs:119:25\n    |\n119 |             h = mix(inp ^ d2);\n    |                     --- ^ -- u64\n    |                     |\n    |                     Vec<u8>\n    |\nnote: `Vec<u8>` does not implement `BitXor<u64>`\n   --> /root/.rustup/toolc"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "rust",
+"kind": "name",
+"line": 114,
+"old": "h",
+"new": "b",
+"results": {
+"rust": [
+"silent",
+"one-lowest-claim"
+],
+"rust+checks": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "limit",
+"line": 167,
+"old": ">=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"one-lowest-claim"
+],
+"zig+checks": [
+"silent",
+"one-lowest-claim"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "limit",
+"line": 173,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"no-blocks-many-slots"
+],
+"zig+checks": [
+"silent",
+"no-blocks-many-slots"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "condition",
+"line": 91,
+"old": " and ",
+"new": " or ",
+"results": {
+"zig": [
+"silent",
+"corner-pairs"
+],
+"zig+checks": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "condition",
+"line": 91,
+"old": ">",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"corner-singles"
+],
+"zig+checks": [
+"silent",
+"corner-singles"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "sign",
+"line": 66,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"no-blocks"
+],
+"zig+checks": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "sign",
+"line": 58,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"stopped",
+"no-blocks: status 1"
+],
+"zig+checks": [
+"stopped",
+"no-blocks: status -6"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "number",
+"line": 50,
+"old": "16",
+"new": "17",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "number",
+"line": 167,
+"old": "1",
+"new": "0",
+"results": {
+"zig": [
+"silent",
+"no-blocks"
+],
+"zig+checks": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "name",
+"line": 66,
+"old": "t",
+"new": "o",
+"results": {
+"zig": [
+"compiler",
+"main.zig:66:14: error: type '*main.Out' does not support indexing\n            o[k] = @intCast('0' + v % 10);\n            ~^~~\nmain.zig:66:14: note: operand must be an array, slice, tuple, or vector\nreferenced by:\n    main: main.zig:174:24\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-pac"
+],
+"zig+checks": [
+"compiler",
+"main.zig:66:14: error: type '*main.Out' does not support indexing\n            o[k] = @intCast('0' + v % 10);\n            ~^~~\nmain.zig:66:14: note: operand must be an array, slice, tuple, or vector\nreferenced by:\n    main: main.zig:174:24\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-pac"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "zig",
+"kind": "name",
+"line": 123,
+"old": "s",
+"new": "w",
+"results": {
+"zig": [
+"silent",
+"no-blocks-many-slots"
+],
+"zig+checks": [
+"stopped",
+"no-blocks-many-slots: status -6"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "limit",
+"line": 214,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "limit",
+"line": 276,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "condition",
+"line": 276,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "condition",
+"line": 15,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "sign",
+"line": 144,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"void-mixed"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "sign",
+"line": 67,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"stopped",
+"void-mixed: status 2"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "number",
+"line": 192,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "number",
+"line": 225,
+"old": "1",
+"new": "2",
+"results": {
+"go": [
+"stopped",
+"void-mixed: status 2"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "name",
+"line": 112,
+"old": "e",
+"new": "k",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:112:12: k.i1 undefined (type int has no field or method i1)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "go",
+"kind": "name",
+"line": 104,
+"old": "c",
+"new": "k",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:104:10: k.slot undefined (type int has no field or method slot)\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 141,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 62,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2032: cannot prove byte slice index < length (line 64, column 7):       byteGet(s, j)\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 35,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 261,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 312,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 11689: cannot prove addition fits u64 (line 312, column 26):     let u2 := p(st, 4, k + 1);\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 46,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1587: cannot prove subtraction stays nonnegative (line 46, column 14):     num(s, i - 1, Bit.add(Bit.mul(x, 10), Bit.sub(byteGet(s, i), 48)), st)\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 35,
+"old": "57",
+"new": "58",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 306,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 11689: cannot prove subtraction stays nonnegative (line 312, column 26):     let u2 := p(st, 4, k - 1);\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 290,
+"old": "size",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 10870: expected u64 (line 290, column 29):         let b := Bit.add(a, st);\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 327,
+"old": "o",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 12357: cannot pass the same MutBytes slice more than once in a call (line 327, column 13):     outLine(st, st, evict(ch, st, blocks, bytes))\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "limit",
+"line": 49,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"stopped",
+"small-0: status 101"
+],
+"rust+checks": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "limit",
+"line": 96,
+"old": ">=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"small-0"
+],
+"rust+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "condition",
+"line": 11,
+"old": "<=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"small-0"
+],
+"rust+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "condition",
+"line": 39,
+"old": "==",
+"new": "!=",
+"results": {
+"rust": [
+"stopped",
+"small-0: status 101"
+],
+"rust+checks": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "sign",
+"line": 53,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"small-0"
+],
+"rust+checks": [
+"silent",
+"single-bytes"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "sign",
+"line": 93,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"small-0"
+],
+"rust+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "number",
+"line": 38,
+"old": "10",
+"new": "9",
+"results": {
+"rust": [
+"silent",
+"small-0"
+],
+"rust+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "number",
+"line": 18,
+"old": "32",
+"new": "31",
+"results": {
+"rust": [
+"silent",
+"no-operations"
+],
+"rust+checks": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "name",
+"line": 38,
+"old": "v",
+"new": "out",
+"results": {
+"rust": [
+"compiler",
+"error[E0368]: binary assignment operation `/=` cannot be applied to type `&mut Vec<u8>`\n  --> /main.rs:38:9\n   |\n38 |         out /= 10;\n   |         ---^^^^^^\n   |         |\n   |         cannot use `/=` on type `&mut Vec<u8>`\n\nerror: aborting due to 1 previous error\n\nFor more information about this"
+],
+"rust+checks": [
+"compiler",
+"error[E0368]: binary assignment operation `/=` cannot be applied to type `&mut Vec<u8>`\n  --> /main.rs:38:9\n   |\n38 |         out /= 10;\n   |         ---^^^^^^\n   |         |\n   |         cannot use `/=` on type `&mut Vec<u8>`\n\nerror: aborting due to 1 previous error\n\nFor more information about this"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "rust",
+"kind": "name",
+"line": 112,
+"old": "free",
+"new": "n",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `remove` found for type `u64` in the current scope\n   --> /main.rs:112:27\n    |\n112 |                         n.remove(i);\n    |                           ^^^^^^\n    |\nhelp: there is a method `rem` with a similar name\n    |\n112 -                         n.remove(i);\n112"
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `remove` found for type `u64` in the current scope\n   --> /main.rs:112:27\n    |\n112 |                         n.remove(i);\n    |                           ^^^^^^\n    |\nhelp: there is a method `rem` with a similar name\n    |\n112 -                         n.remove(i);\n112"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "limit",
+"line": 46,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "limit",
+"line": 150,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"no-space"
+],
+"zig+checks": [
+"silent",
+"no-space"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "condition",
+"line": 114,
+"old": " and ",
+"new": " or ",
+"results": {
+"zig": [
+"stopped",
+"small-0: status -11"
+],
+"zig+checks": [
+"stopped",
+"small-0: status -6"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "condition",
+"line": 46,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "sign",
+"line": 178,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"count-limit-only"
+],
+"zig+checks": [
+"stopped",
+"small-0: status -6"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "sign",
+"line": 117,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"small-0"
+],
+"zig+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "number",
+"line": 150,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"stopped",
+"small-0: status -11"
+],
+"zig+checks": [
+"stopped",
+"small-0: status -6"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "number",
+"line": 111,
+"old": "2",
+"new": "3",
+"results": {
+"zig": [
+"hangs",
+"small-0"
+],
+"zig+checks": [
+"hangs",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "name",
+"line": 176,
+"old": "blk",
+"new": "m",
+"results": {
+"zig": [
+"compiler",
+"main.zig:176:27: error: expected type 'main.Block', found 'usize'\n            queue[tail] = m;\n                          ^\nmain.zig:130:15: note: struct declared here\nconst Block = struct { a: u64, size: u64 };\n              ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zi"
+],
+"zig+checks": [
+"compiler",
+"main.zig:176:27: error: expected type 'main.Block', found 'usize'\n            queue[tail] = m;\n                          ^\nmain.zig:130:15: note: struct declared here\nconst Block = struct { a: u64, size: u64 };\n              ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zi"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "zig",
+"kind": "name",
+"line": 98,
+"old": "right",
+"new": "alignment",
+"results": {
+"zig": [
+"silent",
+"small-0"
+],
+"zig+checks": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "limit",
+"line": 173,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "limit",
+"line": 14,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "condition",
+"line": 120,
+"old": "==",
+"new": "!=",
+"results": {
+"go": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "condition",
+"line": 110,
+"old": " || ",
+"new": " && ",
+"results": {
+"go": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "sign",
+"line": 176,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"count-limit-only"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "sign",
+"line": 172,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"silent",
+"count-limit-only"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "number",
+"line": 179,
+"old": "10",
+"new": "11",
+"results": {
+"go": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "number",
+"line": 139,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"stopped",
+"small-0: status 2"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "name",
+"line": 171,
+"old": "b",
+"new": "n",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:171:26: cannot use n (variable of type uint64) as block value in argument to append\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "go",
+"kind": "name",
+"line": 189,
+"old": "out",
+"new": "m",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:189:16: invalid append: argument must be a slice; have m (variable of type int)\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 164,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 50,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1800: cannot prove byte slice index < length (line 50, column 26): := if i <= byteLen(s) && byteGet(s, i) > 32 then\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 151,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5568: cannot prove call requirement (line 155, column 5):     printItems(b, st, j + 1, n)\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 17,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 105,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3681: cannot prove addition fits u64 (line 105, column 45):         let w := byteSet64(q, key * 8, left + 1);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 153,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5483: cannot prove subtraction stays nonnegative (line 153, column 49):     let a := push(pushNum(out, byteGet64(st, 64 - j * 16)), 32);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 166,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5991: cannot prove call requirement (line 166, column 6):   if writeAll(byteBufBytes(d), 1) then 0 else 1\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 166,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 71,
+"old": "i",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2429: expected u64 (line 71, column 33):       let w := byteSet64(st, 0, s + 1);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 124,
+"old": "size",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4414: expected u64 (line 124, column 35):     let x := offer(q, st, k, key, st, id);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "limit",
+"line": 51,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"zero-quotas"
+],
+"rust+checks": [
+"stopped",
+"zero-quotas: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "limit",
+"line": 67,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"zero-capacity"
+],
+"rust+checks": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "condition",
+"line": 67,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": "<=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "sign",
+"line": 18,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"hangs",
+"stray-mixed"
+],
+"rust+checks": [
+"stopped",
+"no-blocks: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "sign",
+"line": 66,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"stopped",
+"empty-blocks: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "number",
+"line": 33,
+"old": "33",
+"new": "34",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "number",
+"line": 34,
+"old": "14181476777654086739",
+"new": "14181476777654086740",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "name",
+"line": 68,
+"old": "id",
+"new": "key",
+"results": {
+"rust": [
+"silent",
+"empty-blocks"
+],
+"rust+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "rust",
+"kind": "name",
+"line": 105,
+"old": "tk",
+"new": "_threads",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `num` found for type `u64` in the current scope\n   --> /main.rs:105:34\n    |\n105 |             let mut z = _threads.num();\n    |                                  ^^^ method not found in `u64`\n\nerror: aborting due to 1 previous error\n\nFor more information about this erro"
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `num` found for type `u64` in the current scope\n   --> /main.rs:105:34\n    |\n105 |             let mut z = _threads.num();\n    |                                  ^^^ method not found in `u64`\n\nerror: aborting due to 1 previous error\n\nFor more information about this erro"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "limit",
+"line": 145,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"hangs",
+"no-keys"
+],
+"zig+checks": [
+"hangs",
+"no-keys"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "limit",
+"line": 134,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"zero-quotas"
+],
+"zig+checks": [
+"stopped",
+"zero-quotas: status -6"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "condition",
+"line": 53,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"stopped",
+"zero-capacity: status 1"
+],
+"zig+checks": [
+"stopped",
+"zero-capacity: status 1"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "condition",
+"line": 24,
+"old": "<=",
+"new": ">",
+"results": {
+"zig": [
+"silent",
+"empty-blocks"
+],
+"zig+checks": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "sign",
+"line": 35,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"empty-blocks"
+],
+"zig+checks": [
+"stopped",
+"no-blocks: status -6"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "sign",
+"line": 103,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"empty-blocks"
+],
+"zig+checks": [
+"stopped",
+"empty-blocks: status -6"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "number",
+"line": 34,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"silent",
+"no-blocks"
+],
+"zig+checks": [
+"stopped",
+"no-blocks: status -6"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "number",
+"line": 24,
+"old": "1",
+"new": "2",
+"results": {
+"zig": [
+"silent",
+"fit-skip-then-small"
+],
+"zig+checks": [
+"silent",
+"fit-skip-then-small"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "name",
+"line": 130,
+"old": "n",
+"new": "p",
+"results": {
+"zig": [
+"compiler",
+"main.zig:130:30: error: expected integer or vector, found 'main.Parser'\n            for (0..@intCast(p)) |_| {\n                             ^\nmain.zig:19:16: note: struct declared here\nconst Parser = struct {\n               ^~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/s"
+],
+"zig+checks": [
+"compiler",
+"main.zig:130:30: error: expected integer or vector, found 'main.Parser'\n            for (0..@intCast(p)) |_| {\n                             ^\nmain.zig:19:16: note: struct declared here\nconst Parser = struct {\n               ^~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/s"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "zig",
+"kind": "name",
+"line": 58,
+"old": "b",
+"new": "o",
+"results": {
+"zig": [
+"silent",
+"no-blocks"
+],
+"zig+checks": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "limit",
+"line": 119,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "limit",
+"line": 254,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"no-blocks: status 2"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "condition",
+"line": 232,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "condition",
+"line": 184,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "sign",
+"line": 49,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"stopped",
+"no-blocks: status 2"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "sign",
+"line": 122,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"silent",
+"full-then-empty-items"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "number",
+"line": 199,
+"old": "1",
+"new": "2",
+"results": {
+"go": [
+"stopped",
+"long-one-key: status 2"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "number",
+"line": 196,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "name",
+"line": 240,
+"old": "workers",
+"new": "kind",
+"results": {
+"go": [
+"stopped",
+"no-keys: status 2"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "go",
+"kind": "name",
+"line": 185,
+"old": "workers",
+"new": "start",
+"results": {
+"go": [
+"stopped",
+"empty-blocks: status 2"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 219,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 178,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"no-commands-weights"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 178,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"no-commands-weights"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 143,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"silent",
+"wide-4"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 182,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 116,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 125,
+"old": "8",
+"new": "7",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 143,
+"old": "4294967296",
+"new": "4294967295",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 46,
+"old": "s",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1582: expected Bytes (line 46, column 9):     num(st, i + 1, Bit.add(Bit.mul(x, 10), Bit.sub(byteGet(s, i), 48)), st)\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 14,
+"old": "n",
+"new": "b",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 488: expected ByteBuf (line 14, column 10):   if b > 1000000000 then b\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "limit",
+"line": 10,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "limit",
+"line": 125,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"zero-weight-only"
+],
+"rust+checks": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"zero-weight-only"
+],
+"rust+checks": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": " && ",
+"new": " || ",
+"results": {
+"rust": [
+"stopped",
+"no-commands: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "sign",
+"line": 36,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"zero-weight-only"
+],
+"rust+checks": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "sign",
+"line": 130,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"single-claimant"
+],
+"rust+checks": [
+"silent",
+"drought-2"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "number",
+"line": 17,
+"old": "32",
+"new": "31",
+"results": {
+"rust": [
+"silent",
+"zero-weight-only"
+],
+"rust+checks": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "number",
+"line": 99,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"drought-1"
+],
+"rust+checks": [
+"silent",
+"drought-1"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "name",
+"line": 66,
+"old": "weight",
+"new": "q",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `iter` found for type `u64` in the current scope\n  --> /main.rs:66:26\n   |\n66 |     let mut sum: u64 = q.iter().sum();\n   |                          ^^^^ method not found in `u64`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rust"
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `iter` found for type `u64` in the current scope\n  --> /main.rs:66:26\n   |\n66 |     let mut sum: u64 = q.iter().sum();\n   |                          ^^^^ method not found in `u64`\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rust"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "rust",
+"kind": "name",
+"line": 132,
+"old": "i",
+"new": "deposits",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: the type `[u64]` cannot be indexed by `u64`\n   --> /main.rs:132:22\n    |\n132 |                 paid[deposits] += x;\n    |                      ^^^^^^^^ slice indices are of type `usize` or ranges of `usize`\n    |\n    = help: the trait `SliceIndex<[u64]>` is not implemented for `u64`\nhe"
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: the type `[u64]` cannot be indexed by `u64`\n   --> /main.rs:132:22\n    |\n132 |                 paid[deposits] += x;\n    |                      ^^^^^^^^ slice indices are of type `usize` or ranges of `usize`\n    |\n    = help: the trait `SliceIndex<[u64]>` is not implemented for `u64`\nhe"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "limit",
+"line": 14,
+"old": "<=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"zero-weight-only"
+],
+"zig+checks": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "limit",
+"line": 21,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "condition",
+"line": 46,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "condition",
+"line": 14,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"zero-weight-only"
+],
+"zig+checks": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "sign",
+"line": 116,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"full_weight-1"
+],
+"zig+checks": [
+"stopped",
+"product-2-64: status -6"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "sign",
+"line": 148,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"product-2-64"
+],
+"zig+checks": [
+"silent",
+"product-2-64"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "number",
+"line": 68,
+"old": "64",
+"new": "63",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "number",
+"line": 8,
+"old": "16",
+"new": "17",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "name",
+"line": 92,
+"old": "q",
+"new": "deposits",
+"results": {
+"zig": [
+"compiler",
+"main.zig:82:9: error: local variable is never mutated\n    var q = in.num();\n        ^\nmain.zig:82:9: note: consider using 'const'\n"
+],
+"zig+checks": [
+"compiler",
+"main.zig:82:9: error: local variable is never mutated\n    var q = in.num();\n        ^\nmain.zig:82:9: note: consider using 'const'\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "zig",
+"kind": "name",
+"line": 98,
+"old": "a",
+"new": "cs",
+"results": {
+"zig": [
+"compiler",
+"main.zig:98:20: error: incompatible types: '[]main.Claimant' and 'u64'\n            if (cs > max - deposits) {\n                ~~~^~~~~~~~~~~~~~~~\nmain.zig:98:17: note: type '[]main.Claimant' here\n            if (cs > max - deposits) {\n                ^~\nmain.zig:98:26: note: type 'u64' here\n        "
+],
+"zig+checks": [
+"compiler",
+"main.zig:98:20: error: incompatible types: '[]main.Claimant' and 'u64'\n            if (cs > max - deposits) {\n                ~~~^~~~~~~~~~~~~~~~\nmain.zig:98:17: note: type '[]main.Claimant' here\n            if (cs > max - deposits) {\n                ^~\nmain.zig:98:26: note: type 'u64' here\n        "
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "limit",
+"line": 87,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"hangs",
+"no-commands"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "limit",
+"line": 33,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "condition",
+"line": 114,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "condition",
+"line": 111,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "sign",
+"line": 105,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"silent",
+"full_pool-2"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "sign",
+"line": 142,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"silent",
+"crumbs-1"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "number",
+"line": 91,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "number",
+"line": 42,
+"old": "10",
+"new": "11",
+"results": {
+"go": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "name",
+"line": 138,
+"old": "i",
+"new": "q",
+"results": {
+"go": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "go",
+"kind": "name",
+"line": 154,
+"old": "x",
+"new": "weights",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:154:10: invalid operation: final[j] + weights (mismatched types uint64 and []uint64)\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 167,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"14-round"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 148,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 209,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 237,
+"old": "<=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 198,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"08-round"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 299,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 12073: cannot prove addition fits u64 (line 299, column 44):         operations(o3, inp, d, st, c, left + 1)\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 271,
+"old": "8",
+"new": "7",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 279,
+"old": "3",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 308,
+"old": "b",
+"new": "n",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 19,
+"old": "b",
+"new": "n",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 757: expected ByteBuf (line 19, column 36):     let got := readSome(byteBufMut(n, n, cap));\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "limit",
+"line": 268,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"34-top"
+],
+"rust+checks": [
+"silent",
+"34-top"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "limit",
+"line": 226,
+"old": ">=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"01-tiny"
+],
+"rust+checks": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "condition",
+"line": 80,
+"old": "<=",
+"new": ">",
+"results": {
+"rust": [
+"stopped",
+"01-tiny: status 101"
+],
+"rust+checks": [
+"stopped",
+"01-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "condition",
+"line": 96,
+"old": "==",
+"new": "!=",
+"results": {
+"rust": [
+"silent",
+"03-tiny"
+],
+"rust+checks": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "sign",
+"line": 275,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"02-tiny"
+],
+"rust+checks": [
+"stopped",
+"02-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "sign",
+"line": 159,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"06-tiny"
+],
+"rust+checks": [
+"silent",
+"06-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "number",
+"line": 233,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"03-tiny"
+],
+"rust+checks": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "number",
+"line": 231,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"03-tiny"
+],
+"rust+checks": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "name",
+"line": 139,
+"old": "l",
+"new": "r",
+"results": {
+"rust": [
+"stopped",
+"03-tiny: status 101"
+],
+"rust+checks": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "rust",
+"kind": "name",
+"line": 115,
+"old": "mid",
+"new": "v",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:115:16\n    |\n115 |         if b > v {\n    |            -   ^ expected `u32`, found `usize`\n    |            |\n    |            expected because this is `u32`\n    |\nhelp: you can convert a `usize` to a `u32` and panic if the converted value doesn't fit\n "
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:115:16\n    |\n115 |         if b > v {\n    |            -   ^ expected `u32`, found `usize`\n    |            |\n    |            expected because this is `u32`\n    |\nhelp: you can convert a `usize` to a `u32` and panic if the converted value doesn't fit\n "
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "limit",
+"line": 192,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "limit",
+"line": 121,
+"old": ">=",
+"new": ">",
+"results": {
+"zig": [
+"stopped",
+"03-tiny: status -11"
+],
+"zig+checks": [
+"stopped",
+"03-tiny: status -6"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "condition",
+"line": 186,
+"old": ">=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"01-tiny"
+],
+"zig+checks": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "condition",
+"line": 175,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"01-tiny"
+],
+"zig+checks": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "sign",
+"line": 154,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"04-tiny"
+],
+"zig+checks": [
+"silent",
+"04-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "sign",
+"line": 140,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"stopped",
+"04-tiny: status -11"
+],
+"zig+checks": [
+"stopped",
+"04-tiny: status -6"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "number",
+"line": 191,
+"old": "1",
+"new": "2",
+"results": {
+"zig": [
+"silent",
+"01-tiny"
+],
+"zig+checks": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "number",
+"line": 88,
+"old": "0",
+"new": "1",
+"results": {
+"zig": [
+"silent",
+"01-tiny"
+],
+"zig+checks": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "name",
+"line": 96,
+"old": "r",
+"new": "tr",
+"results": {
+"zig": [
+"compiler",
+"main.zig:96:38: error: incompatible types: '*main.Tree' and 'u32'\n            tr.uniform(2 * x + 1, tr - m, f != 0);\n                                  ~~~^~~\nmain.zig:96:35: note: type '*main.Tree' here\n            tr.uniform(2 * x + 1, tr - m, f != 0);\n                                  ^~\nmain.zig:"
+],
+"zig+checks": [
+"compiler",
+"main.zig:96:38: error: incompatible types: '*main.Tree' and 'u32'\n            tr.uniform(2 * x + 1, tr - m, f != 0);\n                                  ~~~^~~\nmain.zig:96:35: note: type '*main.Tree' here\n            tr.uniform(2 * x + 1, tr - m, f != 0);\n                                  ^~\nmain.zig:"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "zig",
+"kind": "name",
+"line": 143,
+"old": "r",
+"new": "m",
+"results": {
+"zig": [
+"silent",
+"03-tiny"
+],
+"zig+checks": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "limit",
+"line": 192,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "limit",
+"line": 220,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "condition",
+"line": 137,
+"old": " || ",
+"new": " && ",
+"results": {
+"go": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "condition",
+"line": 71,
+"old": " || ",
+"new": " && ",
+"results": {
+"go": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "sign",
+"line": 125,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"silent",
+"06-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "sign",
+"line": 121,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "number",
+"line": 186,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "number",
+"line": 220,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"04-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "name",
+"line": 220,
+"old": "p",
+"new": "c",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:220:24: cannot use c (variable of type uint64) as int value in argument to anyFree\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "go",
+"kind": "name",
+"line": 110,
+"old": "b",
+"new": "m",
+"results": {
+"go": [
+"silent",
+"04-tiny"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 197,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 194,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"hangs",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 149,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4829: cannot prove divisor is nonzero (line 150, column 26):   else if hi = 0 then lo / d\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 14,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 527: cannot prove ByteBuf length <= 2^44 (line 16, column 14):     let g := byteBufGrow(b, n + 65536);\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 162,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"wide-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 207,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 202,
+"old": "2",
+"new": "3",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 63,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 30,
+"old": "m",
+"new": "i",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 995: byteLen requires Bytes or MutBytes (line 30, column 10):   if i < byteLen(i) / 8 then byteGet64(m, i * 8) else 0\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 132,
+"old": "c",
+"new": "x",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3748: cannot prove postcondition (line 119, column 18):   ensures result < 64\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "limit",
+"line": 10,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "limit",
+"line": 10,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"small-4"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "condition",
+"line": 17,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"stopped",
+"small-1: status 101"
+],
+"rust+checks": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "condition",
+"line": 17,
+"old": ">",
+"new": "<=",
+"results": {
+"rust": [
+"stopped",
+"small-1: status 101"
+],
+"rust+checks": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "sign",
+"line": 35,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"stopped",
+"small-1: status 101"
+],
+"rust+checks": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "sign",
+"line": 126,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "number",
+"line": 126,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"small-1"
+],
+"rust+checks": [
+"silent",
+"wide-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "number",
+"line": 19,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"dense-1"
+],
+"rust+checks": [
+"silent",
+"dense-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "name",
+"line": 163,
+"old": "k",
+"new": "segs",
+"results": {
+"rust": [
+"compiler",
+"error[E0369]: binary operation `>` cannot be applied to type `Vec<Seg>`\n   --> /main.rs:163:29\n    |\n163 |                     if segs > 0 && x >= t0 && x <= e {\n    |                        ---- ^ - {integer}\n    |                        |\n    |                        Vec<Seg>\n    |\nnote: `Vec<Seg>"
+],
+"rust+checks": [
+"compiler",
+"error[E0369]: binary operation `>` cannot be applied to type `Vec<Seg>`\n   --> /main.rs:163:29\n    |\n163 |                     if segs > 0 && x >= t0 && x <= e {\n    |                        ---- ^ - {integer}\n    |                        |\n    |                        Vec<Seg>\n    |\nnote: `Vec<Seg>"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "rust",
+"kind": "name",
+"line": 105,
+"old": "j",
+"new": "x",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:105:32\n    |\n105 |         self.tick(self.reading(x, x)).unwrap() - x\n    |                        ------- ^ expected `usize`, found `u64`\n    |                        |\n    |                        arguments to this method are incorrect\n    |\nnote: met"
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:105:32\n    |\n105 |         self.tick(self.reading(x, x)).unwrap() - x\n    |                        ------- ^ expected `usize`, found `u64`\n    |                        |\n    |                        arguments to this method are incorrect\n    |\nnote: met"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "limit",
+"line": 164,
+"old": "<=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"small-1"
+],
+"zig+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "limit",
+"line": 86,
+"old": "<=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"small-1"
+],
+"zig+checks": [
+"silent",
+"small-6"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "condition",
+"line": 106,
+"old": " or ",
+"new": " and ",
+"results": {
+"zig": [
+"silent",
+"ceiling-3"
+],
+"zig+checks": [
+"stopped",
+"small-3: status -6"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "condition",
+"line": 164,
+"old": ">",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"small-1"
+],
+"zig+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "sign",
+"line": 97,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"ceiling-3"
+],
+"zig+checks": [
+"stopped",
+"small-1: status -6"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "sign",
+"line": 171,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"silent",
+"wide-1"
+],
+"zig+checks": [
+"stopped",
+"one-tick-2: status -6"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "number",
+"line": 68,
+"old": "64",
+"new": "63",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "number",
+"line": 8,
+"old": "1",
+"new": "2",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "name",
+"line": 107,
+"old": "g",
+"new": "i",
+"results": {
+"zig": [
+"compiler",
+"main.zig:107:40: error: type 'usize' does not support field access\n        const lim = div(@as(u128, r - i.c + 1) * g.d - 1, g.p);\n                                      ~^~\nreferenced by:\n    main: main.zig:157:47\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/sta"
+],
+"zig+checks": [
+"compiler",
+"main.zig:107:40: error: type 'usize' does not support field access\n        const lim = div(@as(u128, r - i.c + 1) * g.d - 1, g.p);\n                                      ~^~\nreferenced by:\n    main: main.zig:157:47\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/sta"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "zig",
+"kind": "name",
+"line": 168,
+"old": "slack",
+"new": "q",
+"results": {
+"zig": [
+"silent",
+"small-1"
+],
+"zig+checks": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "limit",
+"line": 170,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "limit",
+"line": 73,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"hangs",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "condition",
+"line": 166,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "condition",
+"line": 27,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"many-2"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "sign",
+"line": 141,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"hangs",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "sign",
+"line": 16,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "number",
+"line": 90,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "number",
+"line": 157,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "name",
+"line": 170,
+"old": "at",
+"new": "q",
+"results": {
+"go": [
+"silent",
+"steps-back-2"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "go",
+"kind": "name",
+"line": 73,
+"old": "lo",
+"new": "from",
+"results": {
+"go": [
+"hangs",
+"small-1"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 323,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 138,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"low-1"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 293,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 11443: cannot prove multiplication fits u64 (line 293, column 53):     let x := if at >= 524288 then byteSet64(dst, at * 8, v) else 0;\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 357,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 45,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1646: cannot prove subtraction stays nonnegative (line 45, column 62): := if i < byteLen(s) && byteGet(s, i) <= 32 then skipWs(s, i - 1) else i\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 154,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"hangs",
+"most-runs-touching"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 187,
+"old": "6",
+"new": "7",
+"results": {
+"fire": [
+"silent",
+"wide-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 102,
+"old": "8",
+"new": "9",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3656: cannot prove byte slice 64-bit offset in bounds (line 102, column 32): := byteSet64(d, w * 8, Bit.add(byteGet64(d, w * 9), v))\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 107,
+"old": "w",
+"new": "d",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3860: expected u64 (line 107, column 30): := wget(d, 1048576 + Bit.and(d, 8191))\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 294,
+"old": "dst",
+"new": "shift",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 11475: expected MutBytes (line 294, column 18):     scatter(src, shift, cnt, shift, m, i + 1)\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "limit",
+"line": 114,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"marks-0"
+],
+"rust+checks": [
+"silent",
+"marks-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "limit",
+"line": 71,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"silent",
+"marks-1"
+],
+"rust+checks": [
+"stopped",
+"high-1: status 101"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "condition",
+"line": 114,
+"old": "<=",
+"new": ">",
+"results": {
+"rust": [
+"silent",
+"low-0"
+],
+"rust+checks": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "condition",
+"line": 71,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"low-0"
+],
+"rust+checks": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "sign",
+"line": 39,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"low-0"
+],
+"rust+checks": [
+"silent",
+"touch-up"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "sign",
+"line": 72,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"low-0"
+],
+"rust+checks": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "number",
+"line": 20,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"silent",
+"low-1"
+],
+"rust+checks": [
+"silent",
+"low-1"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "number",
+"line": 81,
+"old": "1",
+"new": "0",
+"results": {
+"rust": [
+"silent",
+"low-0"
+],
+"rust+checks": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "name",
+"line": 48,
+"old": "a",
+"new": "Some",
+"results": {
+"rust": [
+"compiler",
+"error[E0369]: cannot subtract `{integer}` from `fn(_) -> Option<_> {Option::<_>::Some}`\n  --> /main.rs:48:28\n   |\n48 |                 r.0 = Some - 1;\n   |                       ---- ^ - {integer}\n   |                       |\n   |                       fn(_) -> Option<_> {Option::<_>::Some}\n\nerror: "
+],
+"rust+checks": [
+"compiler",
+"error[E0369]: cannot subtract `{integer}` from `fn(_) -> Option<_> {Option::<_>::Some}`\n  --> /main.rs:48:28\n   |\n48 |                 r.0 = Some - 1;\n   |                       ---- ^ - {integer}\n   |                       |\n   |                       fn(_) -> Option<_> {Option::<_>::Some}\n\nerror: "
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "rust",
+"kind": "name",
+"line": 114,
+"old": "b",
+"new": "m",
+"results": {
+"rust": [
+"silent",
+"high-0"
+],
+"rust+checks": [
+"silent",
+"high-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "limit",
+"line": 24,
+"old": "<=",
+"new": "<",
+"results": {
+"zig": [
+"silent",
+"low-0"
+],
+"zig+checks": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "limit",
+"line": 115,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"hangs",
+"low-0"
+],
+"zig+checks": [
+"stopped",
+"low-0: status -6"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "condition",
+"line": 176,
+"old": "!=",
+"new": "==",
+"results": {
+"zig": [
+"silent",
+"low-0"
+],
+"zig+checks": [
+"silent",
+"everything"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "condition",
+"line": 68,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"hangs",
+"low-0"
+],
+"zig+checks": [
+"silent",
+"most-runs-apart"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "sign",
+"line": 220,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"stopped",
+"no-operations: status 1"
+],
+"zig+checks": [
+"stopped",
+"no-operations: status -6"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "sign",
+"line": 53,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "number",
+"line": 190,
+"old": "1",
+"new": "0",
+"results": {
+"zig": [
+"silent",
+"low-0"
+],
+"zig+checks": [
+"stopped",
+"low-0: status -6"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "number",
+"line": 257,
+"old": "1",
+"new": "0",
+"results": {
+"zig": [
+"silent",
+"low-2"
+],
+"zig+checks": [
+"stopped",
+"low-0: status -6"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "name",
+"line": 232,
+"old": "cnt",
+"new": "p",
+"results": {
+"zig": [
+"compiler",
+"main.zig:232:26: error: expected type 'main.Parser', found 'comptime_int'\n                    p += 1;\n                         ^\nmain.zig:19:16: note: struct declared here\nconst Parser = struct {\n               ^~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/"
+],
+"zig+checks": [
+"compiler",
+"main.zig:232:26: error: expected type 'main.Parser', found 'comptime_int'\n                    p += 1;\n                         ^\nmain.zig:19:16: note: struct declared here\nconst Parser = struct {\n               ^~~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "zig",
+"kind": "name",
+"line": 215,
+"old": "gpa",
+"new": "init",
+"results": {
+"zig": [
+"compiler",
+"main.zig:215:45: error: expected type 'mem.Allocator', found 'process.Init'\n    var p: Parser = .{ .s = try readAll(io, init) };\n                                            ^~~~\n/opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/process.zig:31:18: note: struct declared here\npub const Init = "
+],
+"zig+checks": [
+"compiler",
+"main.zig:215:45: error: expected type 'mem.Allocator', found 'process.Init'\n    var p: Parser = .{ .s = try readAll(io, init) };\n                                            ^~~~\n/opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/process.zig:31:18: note: struct declared here\npub const Init = "
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "limit",
+"line": 249,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "limit",
+"line": 193,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"high-1: status 2"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "condition",
+"line": 13,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "condition",
+"line": 225,
+"old": "!=",
+"new": "==",
+"results": {
+"go": [
+"silent",
+"high-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "sign",
+"line": 124,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"wide-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "sign",
+"line": 233,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "number",
+"line": 141,
+"old": "2",
+"new": "1",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "number",
+"line": 141,
+"old": "2",
+"new": "3",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "name",
+"line": 242,
+"old": "w",
+"new": "i",
+"results": {
+"go": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "go",
+"kind": "name",
+"line": 164,
+"old": "ops",
+"new": "m",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:164:4: cannot index m (variable of type int)\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 115,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 91,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 189,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 83,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2643: cannot prove subtraction stays nonnegative (line 85, column 32):     let u := byteSet(o, at + k - 1, 48 + x % 10);\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 156,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5166: cannot prove addition fits u64 (line 156, column 10):     if x + y > g(st, 4) then p(st, 4, x - y) else 0\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 85,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2638: cannot prove subtraction stays nonnegative (line 85, column 28):     let u := byteSet(o, at - k - 1, 48 + x % 10);\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 200,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 55,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 190,
+"old": "len",
+"new": "extra",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 230,
+"old": "out",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7991: cannot pass the same MutBytes slice more than once in a call (line 230, column 14):   streams(s, st, o, b, st, q)\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "limit",
+"line": 10,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "limit",
+"line": 66,
+"old": ">",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "condition",
+"line": 56,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "sign",
+"line": 129,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"empty-streams"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "sign",
+"line": 72,
+"old": "+",
+"new": "-",
+"results": {
+"rust": [
+"stopped",
+"random-small-0: status 101"
+],
+"rust+checks": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "number",
+"line": 113,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "number",
+"line": 10,
+"old": "32",
+"new": "31",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "name",
+"line": 89,
+"old": "dist",
+"new": "buf",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: cannot subtract `&mut [u8]` from `usize`\n   --> /main.rs:89:30\n    |\n 89 |                 let from = o - buf;\n    |                              ^ no implementation for `usize - &mut [u8]`\n    |\n    = help: the trait `Sub<&mut [u8]>` is not implemented for `usize`\nhelp: the following "
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: cannot subtract `&mut [u8]` from `usize`\n   --> /main.rs:89:30\n    |\n 89 |                 let from = o - buf;\n    |                              ^ no implementation for `usize - &mut [u8]`\n    |\n    = help: the trait `Sub<&mut [u8]>` is not implemented for `usize`\nhelp: the following "
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "rust",
+"kind": "name",
+"line": 74,
+"old": "l",
+"new": "at",
+"results": {
+"rust": [
+"silent",
+"random-small-0"
+],
+"rust+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "limit",
+"line": 124,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "limit",
+"line": 77,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"varint-too-long"
+],
+"zig+checks": [
+"stopped",
+"varint-too-long: status -6"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "condition",
+"line": 126,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "condition",
+"line": 127,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "sign",
+"line": 103,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"stopped",
+"random-small-0: status -6"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "sign",
+"line": 66,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"stopped",
+"random-small-0: status -6"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "number",
+"line": 77,
+"old": "1",
+"new": "0",
+"results": {
+"zig": [
+"silent",
+"random-wide-0"
+],
+"zig+checks": [
+"silent",
+"random-wide-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "number",
+"line": 103,
+"old": "1",
+"new": "2",
+"results": {
+"zig": [
+"silent",
+"random-small-0"
+],
+"zig+checks": [
+"silent",
+"random-wide-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "name",
+"line": 116,
+"old": "s",
+"new": "first",
+"results": {
+"zig": [
+"compiler",
+"main.zig:116:56: error: slice of non-array type 'u8'\n            @memcpy(buf[out..][0..len], first[st.pos..][0..len]);\n                                        ~~~~~~~~~~~~~~~^~~~~~~~\nreferenced by:\n    main: main.zig:165:23\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/l"
+],
+"zig+checks": [
+"compiler",
+"main.zig:116:56: error: slice of non-array type 'u8'\n            @memcpy(buf[out..][0..len], first[st.pos..][0..len]);\n                                        ~~~~~~~~~~~~~~~^~~~~~~~\nreferenced by:\n    main: main.zig:165:23\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/l"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "zig",
+"kind": "name",
+"line": 82,
+"old": "g",
+"new": "v",
+"results": {
+"zig": [
+"silent",
+"margin-long-headers"
+],
+"zig+checks": [
+"silent",
+"margin-long-headers"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "limit",
+"line": 154,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"random-small-0: status 2"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "limit",
+"line": 110,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "condition",
+"line": 110,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "condition",
+"line": 154,
+"old": "<",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "sign",
+"line": 152,
+"old": "+",
+"new": "-",
+"results": {
+"go": [
+"silent",
+"empty-streams"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "sign",
+"line": 42,
+"old": "++",
+"new": "--",
+"results": {
+"go": [
+"stopped",
+"random-small-0: status 2"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "number",
+"line": 155,
+"old": "4",
+"new": "5",
+"results": {
+"go": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "number",
+"line": 155,
+"old": "1",
+"new": "2",
+"results": {
+"go": [
+"stopped",
+"random-small-0: status 2"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "name",
+"line": 138,
+"old": "nib",
+"new": "i",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:138:4: cannot index i (variable of type int)\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "go",
+"kind": "name",
+"line": 170,
+"old": "out",
+"new": "h",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:170:10: range over h (variable of type uint64) permits only one iteration variable\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 116,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 16,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 16,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 129,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 143,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 129,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5128: cannot prove subtraction stays nonnegative (line 129, column 43):     let c2 := if n1 < w then copy(tmp, at - n1, grid, row, w - n1) else 0;\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 176,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6754: cannot prove postcondition (line 175, column 18):   ensures result <= lim\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 136,
+"old": "1099511628211",
+"new": "1099511628210",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 97,
+"old": "n",
+"new": "a",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3519: cannot prove byte slice index < length (line 99, column 30):     let w := byteSet(dst, b, byteGet(src, a));\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 45,
+"old": "i",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1619: expected u64 (line 45, column 36): := if i < byteLen(s) && byteGet(s, s) <= 32 then skipWs(s, i + 1) else i\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "limit",
+"line": 27,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"00-small"
+],
+"rust+checks": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "limit",
+"line": 10,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "condition",
+"line": 63,
+"old": " && ",
+"new": " || ",
+"results": {
+"rust": [
+"stopped",
+"01-small: status 101"
+],
+"rust+checks": [
+"stopped",
+"01-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "condition",
+"line": 87,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"00-small"
+],
+"rust+checks": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "sign",
+"line": 18,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"stopped",
+"00-small: status 101"
+],
+"rust+checks": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "sign",
+"line": 101,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"stopped",
+"00-small: status 101"
+],
+"rust+checks": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "number",
+"line": 110,
+"old": "0",
+"new": "1",
+"results": {
+"rust": [
+"silent",
+"00-small"
+],
+"rust+checks": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "number",
+"line": 85,
+"old": "1",
+"new": "2",
+"results": {
+"rust": [
+"stopped",
+"00-small: status 101"
+],
+"rust+checks": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "name",
+"line": 59,
+"old": "tk",
+"new": "out",
+"results": {
+"rust": [
+"compiler",
+"error[E0599]: no method named `num` found for struct `Vec<u8>` in the current scope\n  --> /main.rs:59:23\n   |\n59 |         let dy = (out.num() % h as u64) as usize;\n   |                       ^^^ method not found in `Vec<u8>`\n\nerror: aborting due to 1 previous error\n\nFor more information about this "
+],
+"rust+checks": [
+"compiler",
+"error[E0599]: no method named `num` found for struct `Vec<u8>` in the current scope\n  --> /main.rs:59:23\n   |\n59 |         let dy = (out.num() % h as u64) as usize;\n   |                       ^^^ method not found in `Vec<u8>`\n\nerror: aborting due to 1 previous error\n\nFor more information about this "
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "rust",
+"kind": "name",
+"line": 116,
+"old": "out",
+"new": "w",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:116:18\n    |\n116 |     so.write_all(&w).unwrap();\n    |        --------- ^^ expected `&[u8]`, found `&usize`\n    |        |\n    |        arguments to this method are incorrect\n    |\n    = note: expected reference `&[u8]`\n               found reference `"
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:116:18\n    |\n116 |     so.write_all(&w).unwrap();\n    |        --------- ^^ expected `&[u8]`, found `&usize`\n    |        |\n    |        arguments to this method are incorrect\n    |\n    = note: expected reference `&[u8]`\n               found reference `"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "limit",
+"line": 35,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "limit",
+"line": 37,
+"old": ">",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"02-small"
+],
+"zig+checks": [
+"silent",
+"02-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "condition",
+"line": 149,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"00-small"
+],
+"zig+checks": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "condition",
+"line": 37,
+"old": ">",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"00-small"
+],
+"zig+checks": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "sign",
+"line": 53,
+"old": "-",
+"new": "+",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "sign",
+"line": 75,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"00-small"
+],
+"zig+checks": [
+"stopped",
+"00-small: status -6"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "number",
+"line": 79,
+"old": "14695981039346656037",
+"new": "14695981039346656038",
+"results": {
+"zig": [
+"silent",
+"00-small"
+],
+"zig+checks": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "number",
+"line": 50,
+"old": "16",
+"new": "17",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "name",
+"line": 115,
+"old": "p",
+"new": "grid",
+"results": {
+"zig": [
+"compiler",
+"main.zig:115:27: error: no member named 's' in '[]u8'\n        const text = grid.s[p.i..][0 .. 2 * w];\n                          ^\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/pytho"
+],
+"zig+checks": [
+"compiler",
+"main.zig:115:27: error: no member named 's' in '[]u8'\n        const text = grid.s[p.i..][0 .. 2 * w];\n                          ^\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/pytho"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "zig",
+"kind": "name",
+"line": 144,
+"old": "at",
+"new": "every",
+"results": {
+"zig": [
+"compiler",
+"main.zig:144:13: error: cannot assign to constant\n            every = 0;\n            ^~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/sta"
+],
+"zig+checks": [
+"compiler",
+"main.zig:144:13: error: cannot assign to constant\n            every = 0;\n            ^~~~~\nreferenced by:\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/start.zig:827:30\n    callMainWithArgs [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/sta"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "limit",
+"line": 126,
+"old": "<",
+"new": "<=",
+"results": {
+"go": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "limit",
+"line": 161,
+"old": ">=",
+"new": ">",
+"results": {
+"go": [
+"stopped",
+"01-small: status 2"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "condition",
+"line": 209,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"stopped",
+"37-no-commands: status 2"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "condition",
+"line": 44,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "sign",
+"line": 200,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"stopped",
+"03-small: status 2"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "sign",
+"line": 101,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "number",
+"line": 59,
+"old": "14695981039346656037",
+"new": "14695981039346656036",
+"results": {
+"go": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "number",
+"line": 194,
+"old": "1",
+"new": "0",
+"results": {
+"go": [
+"stopped",
+"03-small: status 2"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "name",
+"line": 131,
+"old": "y",
+"new": "i",
+"results": {
+"go": [
+"stopped",
+"00-small: status 2"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "go",
+"kind": "name",
+"line": 11,
+"old": "fi",
+"new": "size",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:11:19: size.Size undefined (type int has no field or method Size)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 40,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"one-word-01"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 70,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2182: cannot prove byte slice index < length (line 71, column 14):     let u := byteSet(o, i, Bit.and(c, 255));\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 217,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 132,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 141,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4883: cannot prove byte slice 64-bit offset in bounds (line 141, column 46):           let u := byteSet64(m, sp * 8 + 64, byteGet64(m, (sp - 1 + x) * 8 + 64));\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 165,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 83,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 155,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 155,
+"old": "budget",
+"new": "code",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5460: expected u64 (line 155, column 72):             run(code, m, Bit.add(p, 1), Bit.add(s, 1), sp - 1, n, cap, code)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 190,
+"old": "sp",
+"new": "code",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7118: expected u64 (line 190, column 40):         run(code, m, x, Bit.add(s, 1), code + 1, n, cap, budget)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "limit",
+"line": 235,
+"old": "<=",
+"new": "<",
+"results": {
+"rust": [
+"silent",
+"budget-10"
+],
+"rust+checks": [
+"silent",
+"budget-10"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "limit",
+"line": 17,
+"old": "<",
+"new": "<=",
+"results": {
+"rust": [
+"no effect",
+""
+],
+"rust+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "condition",
+"line": 10,
+"old": " && ",
+"new": " || ",
+"results": {
+"rust": [
+"stopped",
+"no-runs-00: status 101"
+],
+"rust+checks": [
+"stopped",
+"no-runs-00: status 101"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "condition",
+"line": 144,
+"old": "<",
+"new": ">=",
+"results": {
+"rust": [
+"silent",
+"budget-06"
+],
+"rust+checks": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "sign",
+"line": 29,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"stopped",
+"one-word-01: status 101"
+],
+"rust+checks": [
+"stopped",
+"one-word-01: status 101"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "sign",
+"line": 73,
+"old": "-",
+"new": "+",
+"results": {
+"rust": [
+"silent",
+"budget-06"
+],
+"rust+checks": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "number",
+"line": 122,
+"old": "7",
+"new": "6",
+"results": {
+"rust": [
+"silent",
+"budget-06"
+],
+"rust+checks": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "number",
+"line": 182,
+"old": "4",
+"new": "3",
+"results": {
+"rust": [
+"silent",
+"order-23"
+],
+"rust+checks": [
+"silent",
+"order-23"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "name",
+"line": 198,
+"old": "n",
+"new": "code",
+"results": {
+"rust": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:198:25\n    |\n198 |                 if x >= code {\n    |                    -    ^^^^ expected `u64`, found `&[Ins]`\n    |                    |\n    |                    expected because this is `u64`\n    |\n    = note:   expected type `u64`\n            fo"
+],
+"rust+checks": [
+"compiler",
+"error[E0308]: mismatched types\n   --> /main.rs:198:25\n    |\n198 |                 if x >= code {\n    |                    -    ^^^^ expected `u64`, found `&[Ins]`\n    |                    |\n    |                    expected because this is `u64`\n    |\n    = note:   expected type `u64`\n            fo"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "rust",
+"kind": "name",
+"line": 32,
+"old": "v",
+"new": "out",
+"results": {
+"rust": [
+"compiler",
+"error[E0277]: can't compare `&mut Vec<u8>` with `{integer}`\n   --> /main.rs:32:16\n    |\n 32 |         if out == 0 {\n    |                ^^ no implementation for `&mut Vec<u8> == {integer}`\n    |\n    = help: the trait `PartialEq<{integer}>` is not implemented for `&mut Vec<u8>`\nhelp: `Vec<u8>` imple"
+],
+"rust+checks": [
+"compiler",
+"error[E0277]: can't compare `&mut Vec<u8>` with `{integer}`\n   --> /main.rs:32:16\n    |\n 32 |         if out == 0 {\n    |                ^^ no implementation for `&mut Vec<u8> == {integer}`\n    |\n    = help: the trait `PartialEq<{integer}>` is not implemented for `&mut Vec<u8>`\nhelp: `Vec<u8>` imple"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "limit",
+"line": 118,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"silent",
+"budget-06"
+],
+"zig+checks": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "limit",
+"line": 21,
+"old": "<",
+"new": "<=",
+"results": {
+"zig": [
+"no effect",
+""
+],
+"zig+checks": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "condition",
+"line": 145,
+"old": "==",
+"new": "!=",
+"results": {
+"zig": [
+"silent",
+"budget-08"
+],
+"zig+checks": [
+"silent",
+"budget-08"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "condition",
+"line": 151,
+"old": "<",
+"new": ">=",
+"results": {
+"zig": [
+"silent",
+"arithmetic-13"
+],
+"zig+checks": [
+"silent",
+"arithmetic-13"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "sign",
+"line": 115,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"budget-11"
+],
+"zig+checks": [
+"silent",
+"budget-11"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "sign",
+"line": 94,
+"old": "+",
+"new": "-",
+"results": {
+"zig": [
+"silent",
+"budget-06"
+],
+"zig+checks": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "number",
+"line": 117,
+"old": "5",
+"new": "4",
+"results": {
+"zig": [
+"compiler",
+"main.zig:117:17: error: duplicate switch value '4'\n                4 => {\n                ^\nmain.zig:109:17: note: previous value here\n                4 => {\n                ^\nreferenced by:\n    main: main.zig:235:29\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/"
+],
+"zig+checks": [
+"compiler",
+"main.zig:117:17: error: duplicate switch value '4'\n                4 => {\n                ^\nmain.zig:109:17: note: previous value here\n                4 => {\n                ^\nreferenced by:\n    main: main.zig:235:29\n    callMain [inlined]: /opt/zig-venv/lib/python3.13/site-packages/ziglang/lib/std/"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "number",
+"line": 127,
+"old": "2",
+"new": "3",
+"results": {
+"zig": [
+"silent",
+"random-37"
+],
+"zig+checks": [
+"silent",
+"random-37"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "name",
+"line": 89,
+"old": "s",
+"new": "prog",
+"results": {
+"zig": [
+"compiler",
+"main.zig:89:60: error: incompatible types: '*const main.Program' and 'comptime_int'\n                    return .{ .code = 0, .p = p, .s = prog + 1, .v = stack[sp - 1] };\n                                                      ~~~~~^~~\nmain.zig:89:55: note: type '*const main.Program' here\n             "
+],
+"zig+checks": [
+"compiler",
+"main.zig:89:60: error: incompatible types: '*const main.Program' and 'comptime_int'\n                    return .{ .code = 0, .p = p, .s = prog + 1, .v = stack[sp - 1] };\n                                                      ~~~~~^~~\nmain.zig:89:55: note: type '*const main.Program' here\n             "
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "zig",
+"kind": "name",
+"line": 127,
+"old": "stack",
+"new": "s",
+"results": {
+"zig": [
+"compiler",
+"main.zig:127:32: error: type 'u64' does not support indexing\n                    const a = s[sp - 2];\n                              ~^~~~~~~~\nmain.zig:127:32: note: operand must be an array, slice, tuple, or vector\nreferenced by:\n    main: main.zig:235:29\n    callMain [inlined]: /opt/zig-venv/lib/py"
+],
+"zig+checks": [
+"compiler",
+"main.zig:127:32: error: type 'u64' does not support indexing\n                    const a = s[sp - 2];\n                              ~^~~~~~~~\nmain.zig:127:32: note: operand must be an array, slice, tuple, or vector\nreferenced by:\n    main: main.zig:235:29\n    callMain [inlined]: /opt/zig-venv/lib/py"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "limit",
+"line": 272,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"silent",
+"no-runs-00"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "limit",
+"line": 41,
+"old": ">",
+"new": ">=",
+"results": {
+"go": [
+"stopped",
+"no-runs-00: status 2"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "condition",
+"line": 253,
+"old": ">",
+"new": "<=",
+"results": {
+"go": [
+"silent",
+"one-word-01"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "condition",
+"line": 228,
+"old": ">=",
+"new": "<",
+"results": {
+"go": [
+"silent",
+"budget-10"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "sign",
+"line": 226,
+"old": "-",
+"new": "+",
+"results": {
+"go": [
+"silent",
+"order-23"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "sign",
+"line": 232,
+"old": "--",
+"new": "++",
+"results": {
+"go": [
+"silent",
+"budget-11"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "number",
+"line": 190,
+"old": "0",
+"new": "1",
+"results": {
+"go": [
+"silent",
+"arithmetic-13"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "number",
+"line": 116,
+"old": "4",
+"new": "3",
+"results": {
+"go": [
+"silent",
+"any-start-29"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "name",
+"line": 168,
+"old": "left",
+"new": "limit",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:168:19: invalid operation: budget - limit (mismatched types uint64 and int)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "go",
+"kind": "name",
+"line": 92,
+"old": "in",
+"new": "left",
+"results": {
+"go": [
+"compiler",
+"# command-line-arguments\n./main.go:92:15: left.op undefined (type uint64 has no field or method op)\n"
+]
+}
+}
+]
+}

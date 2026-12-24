@@ -1,0 +1,7 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 103 104
+partial def f(n: u64, st: u64) : u64 :=
+  if st = 0 then f(Bit.add(n, 1), 1) else
+  if n > 100 then n else f(Bit.add(n, 7), 1)
+#eval f(5, 1)
+#eval f(5, 0)

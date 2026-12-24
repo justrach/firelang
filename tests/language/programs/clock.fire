@@ -1,0 +1,16 @@
+-- Clock.ns never goes back, and it goes forward while the program works.
+-- stdout: "forward\n"
+def now() : u64 uses [Clock] := Clock.ns()
+def main() : u64 uses [Io, Clock] := {
+  let start := now();
+  let last := start;
+  let back := 0;
+  let work := 0;
+  for i in 0..100000 {
+    let t := now();
+    if t < last { back += 1; }
+    last := t;
+    work += i;
+  }
+  if back = 0 && last > start && work = 4999950000 then print("forward\n") else eprint("wrong\n")
+}

@@ -1,0 +1,36 @@
+-- Parallel loops over data that the threads share or split.
+-- parRows cuts a ByteBuf into rows. Each row belongs to one worker, so no two threads can
+-- write the same byte. What comes after the worker's name is shared: all workers read it.
+-- parSum adds up what the workers return.
+
+-- A picture of 640 x 480 grey pixels.
+partial def shade(row: MutBytes, y: u64, x: u64) : u64
+  requires byteLen(row) = 640 && x <= 640
+:= if x = 640 then 0 else let s := byteSet(row, x, Bit.xor(x, y) % 256); shade(row, y, x + 1)
+
+partial def paint(y: u64, row: MutBytes) : u64
+  requires byteLen(row) = 640
+:= shade(row, y, 0)
+
+-- Row y of the result is row y of the picture, brighter by `more`.
+partial def brighten(row: MutBytes, picture: Bytes, more: u64, start: u64, x: u64) : u64
+  requires byteLen(picture) = 307200 && byteLen(row) = 640 && start <= 306560 && x <= 640 && more <= 255
+:= if x = 640 then 0
+  else
+    let v := byteGet(picture, start + x) + more;
+    let s := byteSet(row, x, if v > 255 then 255 else v);
+    brighten(row, picture, more, start, x + 1)
+
+partial def brighter(y: u64, row: MutBytes, picture: Bytes, more: u64) : u64
+  requires y < 480 && byteLen(picture) = 307200 && byteLen(row) = 640 && more <= 255
+:= brighten(row, picture, more, y * 640, 0)
+
+def isWhite(i: u64, picture: Bytes) : u64
+  requires i < byteLen(picture)
+:= if byteGet(picture, i) = 255 then 1 else 0
+
+partial def main() : u64 uses [Console.Write] :=
+  let a := parRows(byteBuf(307200), 480, 640, paint);
+  let b := parRows(byteBuf(307200), 480, 640, brighter, a, 100);
+  let white := printWord(parSum(307200, isWhite, b));
+  0

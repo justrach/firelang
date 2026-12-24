@@ -952,7 +952,7 @@ def variants():
     info = Path('/proc/cpuinfo')
     if platform.machine() == 'x86_64' and info.exists() and ' avx2 ' in info.read_text():
         yield 'linux-x64-v3', ['--linux-x64-v3'], [cc], []
-    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static')
+    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')
     if platform.machine() == 'x86_64' and cross and qemu:
         yield 'linux-arm64', ['--linux-arm64'], [cross, '-static'], [qemu]
 

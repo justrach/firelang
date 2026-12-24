@@ -25,11 +25,13 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #define PIPE(ends) pipe(ends)
 #define ONLY_THESE POSIX_SPAWN_CLOEXEC_DEFAULT /* a program gets no descriptors but those that are named */
 #define CLOEXEC ""
+#define QUIET(fd) fcntl(fd, F_SETNOSIGPIPE, 1) /* the signal would go to all threads, so none can block it */
 #else
 #include <sys/syscall.h>
 #define PIPE(ends) pipe2(ends, O_CLOEXEC)
 #define ONLY_THESE 0
 #define CLOEXEC "e"
+#define QUIET(fd) ((void)0)
 #endif
 
 enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
@@ -138,7 +140,7 @@ FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
     if (n > b->len) { buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; }
     return b;
 }
-FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap || b->error) buf_ensure_cap(b, cap > b->len ? cap : b->len); return b; }
+FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap) buf_ensure_cap(b, cap); return b; }
 uint64_t fire_os_buf_free(FireByteBuf *b) {
     if (!b) return 0;
     BufPool *pl = pool();
@@ -217,14 +219,14 @@ static FireBuffer *do_io(int kind, uint64_t fd, void *buf, uint64_t len, uint64_
     uint8_t dummy = 0; void *p = len ? buf : &dummy;
     size_t n = len > INT_MAX ? INT_MAX : len; ssize_t rc;
     if (kind == 2 && __atomic_fetch_add(&g_writes, 1, __ATOMIC_SEQ_CST) >> 32) { __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST); for (;;) pause(); }
-    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : (kind == 2) ? write((int)fd, p, n) : lseek((int)fd, (off_t)off, len ? len == 1 ? SEEK_CUR : SEEK_END : SEEK_SET); }
+    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : (kind == 2) ? write((int)fd, p, n) : lseek((int)fd, (off_t)off, len == 0 ? SEEK_SET : len == 1 ? SEEK_CUR : len == 2 ? SEEK_END : SEEK_HOLE); }
     while (rc < 0 && errno == EINTR);
     if (kind == 2) __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST);
     return rc < 0 ? make_pair(0, clamp_err(map_errno(errno), 0, 1)) : make_pair((uint64_t)rc, 0);
 }
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *d) { return d ? do_io(0, fd, d->ptr, d->len, 0) : invalid(); }
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *d, uint64_t off) { return d ? do_io(1, fd, d->ptr, d->len, off) : invalid(); }
-FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) { return from < 3 ? do_io(3, fd, "", from, off) : invalid(); }
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) { return from < 4 ? do_io(3, fd, "", from, off) : invalid(); }
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *s) { return s ? do_io(2, fd, (void *)(uintptr_t)s->ptr, s->len, 0) : invalid(); }
 
 FireBuffer *fire_os_map_file(uint64_t fd) {
@@ -423,7 +425,7 @@ FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t out) {
     if (out > 1 || !is_command(cmd)) return invalid();
     FILE *fp = popen((const char *)cmd->ptr, out ? "w" CLOEXEC : "r" CLOEXEC); if (!fp) return waited(-1);
     DirSlot *s = dir_slot(fileno(fp), 1); if (!s) { pclose(fp); return make_pair(0, FIRE_OS_ERR_FAILURE); }
-    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
+    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); QUIET(fileno(fp)); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
 }
 FireBuffer *fire_os_pclose(uint64_t h) { return waited(finish(h, 1)); }
 FireBuffer *fire_os_pipe_write(uint64_t h, const FireBytes *src) { /* that nobody reads any more is an error here, no signal */

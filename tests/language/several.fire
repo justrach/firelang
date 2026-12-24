@@ -1,0 +1,56 @@
+-- let a, b := words(s): several names at once, also with lines, split, bytes and items.
+def is(a: Bytes, b: Bytes) : bool := equal(a, b)
+def three(s: Bytes) : ByteBuf := { let a, b, c := words(s); f"<{a}|{b}|{c}>" }
+def parts(s: Bytes, c: u64) : ByteBuf := { let x, y, z := split(s, c); f"<{x}|{y}|{z}>" }
+def two(s: Bytes) : ByteBuf := { let first, second := lines(s); f"<{first}|{second}>" }
+-- More words than names: the rest is ignored. Fewer: the names get an empty text.
+#eval is(three("open bob 12"), "<open|bob|12>")  -- = true
+#eval is(three("  open \t bob 12 x"), "<open|bob|12>")  -- = true
+#eval is(three("open "), "<open||>")  -- = true
+#eval is(three(""), "<||>")  -- = true
+#eval is(parts("a,b,c,d", ','), "<a|b|c>")  -- = true
+#eval is(parts("a,,c", ','), "<a||c>")  -- = true
+#eval is(parts(",", ','), "<||>")  -- = true
+#eval is(parts("a", ','), "<a||>")  -- = true
+#eval is(parts("", ','), "<||>")  -- = true
+#eval is(two("ab\ncd\nef"), "<ab|cd>")  -- = true
+#eval is(two("\ncd"), "<|cd>")  -- = true
+#eval is(two("ab"), "<ab|>")  -- = true
+-- Numbers and bytes that are not there are 0.
+def place(s: Bytes) : u64 := { let a, b, c := items(numbers(s)); a *% 100 +% b *% 10 +% c }
+#eval place("1 2 3 4")  -- = 123
+#eval place("7")  -- = 700
+def pair(s: Bytes) : u64 := { let a, b := bytes(s); a *% 1000 +% b }
+#eval pair("abc")  -- = 97098
+#eval pair("a")  -- = 97000
+-- A new name can hide the text, the separator or a name of the function.
+def hideFirst(line: Bytes) : ByteBuf := { let line, rest := split(line, '#'); f"<{line}|{rest}>" }
+def hideSecond(line: Bytes) : ByteBuf := { let rest, line := split(line, '#'); f"<{line}|{rest}>" }
+def hideMark(c: Bytes, d: u64) : ByteBuf := { let c, d := split(c, d); f"<{c}|{d}>" }
+#eval is(hideFirst("ab#cd"), "<ab|cd>")  -- = true
+#eval is(hideSecond("ab#cd"), "<cd|ab>")  -- = true
+#eval is(hideMark("ab#cd", '#'), "<ab|cd>")  -- = true
+-- _ is a name for a part that nobody needs. The text can be made on the spot.
+def swap(x: u64) : ByteBuf := { let a, _, b := words(f"{x} and {x +% 1}"); f"{b} {a}" }
+#eval is(swap(3), "4 3")  -- = true
+-- In an expression, and in a block of a loop, where the names end with the block.
+def lengths(s: Bytes) : u64 := let a, b := words(s); len(a) *% 10 +% len(b)
+#eval lengths("abc de")  -- = 32
+def pairs(s: Bytes) : ByteBuf := {
+  let out := byteBuf(0);
+  let key := 1;
+  for line in lines(s) {
+    if len(line) > 2 { let key, value := split(line, '='); append(out, f"{value}:{key} "); }
+    key += 1;
+  }
+  append(out, f"{key}")
+}
+#eval is(pairs("k=v\nx\nab=cde\n"), "v:k cde:ab 4")  -- = true
+-- The separator is computed once.
+def marks(s: Bytes, t: Bytes) : ByteBuf := {
+  let out := byteBuf(0);
+  let c := 0;
+  for part in split(s, at(t, c)) { append(out, part); push(out, '/'); c += 1; }
+  out
+}
+#eval is(marks("a;b;c", ";,"), "a/b/c/")  -- = true

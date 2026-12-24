@@ -1,0 +1,19 @@
+-- A missing directory is Io.Missing, a file that is no open one gives Io.Invalid, and writeAll to it
+-- gives 1. Writing to standard output gives 0.
+-- stdout: "0\nmissing invalid invalid 1\n"
+def noDirectory(x: u64) : u64 uses [Io] :=
+  try createFile("no/such/file") catch Io.Missing then x catch _ then 0
+def badWrite(fd: u64) : u64 uses [Io] :=
+  try Io.write(fd, "x") catch Io.Invalid then 7 catch _ then 0
+def badClose(fd: u64) : u64 uses [Io] :=
+  try Io.close(fd) catch Io.Invalid then 7 catch _ then 0
+partial def main() : u64 uses [Io] := {
+  let out := pushNumber(byteBuf(0), print(""));
+  push(out, '\n');
+  append(out, if noDirectory(5) = 5 then "missing " else "? ");
+  append(out, if badWrite(1000) = 7 then "invalid " else "? ");
+  append(out, if badClose(1000) = 7 then "invalid " else "? ");
+  pushNumber(out, writeAll(1000, "x", 0));
+  push(out, '\n');
+  print(out)
+}

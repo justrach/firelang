@@ -1,0 +1,6 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 0 0
+partial def f(n: u64, st: u64) : u64 :=
+  if st = 0 then (if n < 5 then Bit.shl(st, 9) else f(Bit.sub(n, 1), 1)) else f(n, 0)
+#eval f(3, 1)
+#eval f(7, 1)

@@ -1,0 +1,3 @@
+-- A loop over nat that throws. The exit status is 42.
+partial def down(n: nat) : nat throws [Odd] := if n = 0 then 7 else if n = 1 then throw Odd else try down(n - 2)
+partial def main() : u64 := let x := try down(1000) catch Odd then 1; let y := try down(1001) catch Odd then 100; if x + y = 107 then 42 else 1

@@ -1,0 +1,8 @@
+-- Sum the decimal numbers on standard input: `printf '12 x 30\n' | ./stdin`
+-- prints `2 numbers, sum 42`. Any byte that is not a digit is a separator.
+def main() : u64 uses [Io] := {
+  let xs := numbers(readStdin());
+  let sum := 0;
+  for x in items(xs) { sum += x; }
+  print(f"{count(xs)} numbers, sum {sum}\n")
+}

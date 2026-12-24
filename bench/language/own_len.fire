@@ -1,0 +1,4 @@
+-- Own functions named len and push win over the ones of the language. The exit status is 42.
+def len(x: u64) : u64 := x + 0
+def push(x: u64, y: u64) : u64 := if x < 10 && y < 10 then x + y else 0
+partial def main() : u64 := let x := len(push(3, 4)); if x = 7 then 42 else 1

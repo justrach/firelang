@@ -1,0 +1,10 @@
+-- printWord writes a number on a line of its own and gives it back.
+-- stdout: "7\n18446744073709551615\n0\n8\n"
+def show(x: u64) : u64 uses [Console.Write] := printWord(x)
+def main() : u64 uses [Console.Write] := {
+  let a := show(7);
+  let _ := show(18446744073709551615);
+  let _ := show(0);
+  let _ := show(a + 1);
+  0
+}

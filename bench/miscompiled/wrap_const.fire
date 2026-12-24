@@ -1,0 +1,8 @@
+-- wrong in 0.0.3.12 on: x86-64 (does not end)
+-- expect: 63
+partial def f(i: u64, n: u64, j: u64, s: u64) : u64 :=
+  let d := 8;
+  if i >= n then s else
+  let w := Bit.add(j, d);
+  if w < d then 0 else f(i + 1, w, 56, i)
+#eval f(33, 18446744073709551615, 50, 1)

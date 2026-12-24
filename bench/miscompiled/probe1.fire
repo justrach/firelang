@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 7777
+partial def f(a: Bytes, i: u64, n: u64, s: u64) : u64 :=
+  if i >= n then s else
+  let j := Bit.sub(9, i);
+  if j >= byteLen(a) then 7777 else
+  f(a, i + 1, n, Bit.add(s, byteGet(a, j)))
+partial def main() : u64 := let b := byteBuf(4); f(byteBufBytes(b), 0, 10, 0)
+#eval main()

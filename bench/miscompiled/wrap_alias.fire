@@ -1,0 +1,14 @@
+-- wrong in 0.0.3.12 on: x86-64 (does not end)
+-- expect: 3 5254
+partial def up(i: u64, n: u64, j: u64, p: u64) : u64 :=
+  if i >= n then j else
+  let w1 := p;
+  let w2 := Bit.add(j, p);
+  if w2 < p then 0 else up(i + 1, n, w2, w1)
+partial def both(i: u64, n: u64, j: u64, s: u64) : u64 :=
+  if i >= n then Bit.add(Bit.mul(j, 100), s) else
+  let a := s;
+  let w := Bit.add(a, i);
+  if w < a then 0 else both(i + 1, n, s, w)
+#eval up(0, 3, 0, 1)
+#eval both(0, 3, 0, 51)

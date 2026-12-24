@@ -1,0 +1,48 @@
+-- Exact results above 64 bits. A number of 128 bits is two u64, its high and its low half: (h, l) = h * 2^64 + l.
+--   number                 high half                      low half
+--   a * b                  mulHigh(a, b)                  a *% b
+--   (ah, al) + (bh, bl)    wideAddHigh(ah, al, bh, bl)    al +% bl
+--   (ah, al) - (bh, bl)    wideSubHigh(ah, al, bh, bl)    al -% bl
+--   (h, l) / d             wideDivHigh(h, d)              divWide(h, l, d), the remainder is modWide(h, l, d)
+--   wideLess(ah, al, bh, bl)    true if (ah, al) < (bh, bl)
+--   mulMod(a, b, m), powMod(a, e, m)    a * b mod m and a^e mod m
+--   pushWide(out, h, l)         adds (h, l) in decimal to the ByteBuf out
+-- The functions that start with wide are in the block below, the library has the others.
+-- Example: let h := mulHigh(a, b); let l := a *% b; pushWide(out, h, l);
+-- Every u64 is allowed. Sums and differences wrap at 2^128. Dividing by 0 gives 0, and so does mod 0.
+-- Cost: O(1), powMod one or two mulMod for each bit of e. The time depends on the numbers, so do not use this with
+-- secret keys.
+-- To use it, copy everything above the line "-- Example and test".
+
+def wideAddHigh(ah: u64, al: u64, bh: u64, bl: u64) : u64 := ah +% bh +% carry(al, bl)
+def wideSubHigh(ah: u64, al: u64, bh: u64, bl: u64) : u64 := ah -% bh -% (if al < bl then 1 else 0)
+def wideLess(ah: u64, al: u64, bh: u64, bl: u64) : bool := ah < bh || (ah = bh && al < bl)
+def wideDivHigh(h: u64, d: u64) : u64 := if d = 0 then 0 else h / d
+
+-- Example and test
+-- Input: a command on each line, a letter with its numbers. A missing number is 0, other lines are skipped. A result
+-- of 128 bits is printed as high and low half.
+--   m a b    a * b            a ah al bh bl  sum           s ah al bh bl  difference
+--   x a b m  a * b mod m      l ah al bh bl  1 if (ah, al) < (bh, bl), else 0
+--   p a e m  a^e mod m        d h l d        (h, l) / d, then the remainder
+--   w h l    (h, l) as one decimal number
+-- printf 'm 18446744073709551615 3\nw 2 5\nd 1 0 10\n' | ./wide
+-- prints 2 18446744073709551613 36893488147419103237 0 1844674407370955161 6
+def runWide(s: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for line in lines(s) {
+    let c := at(line, 0);
+    let w, x, y, z := items(numbers(line));
+    if c = 'm' { append(b, f"{mulHigh(w, x)} {w *% x}\n"); }
+    if c = 'a' { append(b, f"{wideAddHigh(w, x, y, z)} {x +% z}\n"); }
+    if c = 's' { append(b, f"{wideSubHigh(w, x, y, z)} {x -% z}\n"); }
+    if c = 'l' { append(b, if wideLess(w, x, y, z) then "1\n" else "0\n"); }
+    if c = 'd' { append(b, f"{wideDivHigh(w, y)} {divWide(w, x, y)} {modWide(w, x, y)}\n"); }
+    if c = 'x' { append(b, f"{mulMod(w, x, y)}\n"); }
+    if c = 'p' { append(b, f"{powMod(w, x, y)}\n"); }
+    if c = 'w' { pushWide(b, w, x); push(b, '\n'); }
+  }
+  b
+}
+
+def main() : u64 uses [Io] := print(runWide(readStdin()))

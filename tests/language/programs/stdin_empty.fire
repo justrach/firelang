@@ -1,0 +1,19 @@
+-- No input at all: readStdin gives an empty buffer, and everything that reads it finds nothing.
+-- stdin: ""
+-- stdout: "0 0 0 0 0\n"
+def main() : u64 uses [Io] := {
+  let s := readStdin();
+  let b := byteBuf(0);
+  pushNumber(b, len(s));
+  push(b, ' ');
+  let xs := numbers(s);
+  pushNumber(b, count(xs));
+  push(b, ' ');
+  pushNumber(b, number(s, 0));
+  push(b, ' ');
+  pushNumber(b, lineEnd(s, 0));
+  push(b, ' ');
+  pushNumber(b, at(s, 0));
+  push(b, '\n');
+  print(b)
+}

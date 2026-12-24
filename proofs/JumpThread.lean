@@ -3,7 +3,7 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 -- Model-level soundness theorems and negative counterexamples for tail-recursive
--- state-machine jump-threading in bootstrap/loop.fire (cell 165, loopInvCond,
+-- state-machine jump-threading in bootstrap/loop.fire (cell 165, loIC,
 -- loopArmPush) and bootstrap/xloop.fire + xgenerate.fire (xlTR, xlIv, xlBI).
 set_option autoImplicit false
 set_option warningAsError true
@@ -88,7 +88,7 @@ theorem stepArms_append_skipped (pre disp : List Arm) (fb : State → Outcome) (
     rw [ha]
     exact ih (fun x hx => hskip x (by simp [hx]))
 
--- Theorem 1: Top-level jump-threading (loop.fire cell 165 + loopInvCond;
+-- Theorem 1: Top-level jump-threading (loop.fire cell 165 + loIC;
 -- xloop.fire xlTR + xlIv + xlBI) preserves semantics for all fuel and states.
 theorem jumpThread_topLevel_sound (L : Loop) (tbl : JumpTable) (Inv : State → Prop)
     (hpre : PreambleSkipped L.preamble Inv)

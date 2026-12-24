@@ -1,0 +1,65 @@
+-- f"..." is a new ByteBuf. {e} is a number in decimal, or a text of any kind.
+def is(a: Bytes, b: Bytes) : bool := equal(a, b)
+def numbered(n: u64, s: Bytes) : ByteBuf := f"{n}: {s}\n"
+#eval is(numbered(12, "ab"), "12: ab\n")  -- = true
+#eval is(numbered(18446744073709551615, ""), "18446744073709551615: \n")  -- = true
+#eval is(f"", "")  -- = true
+#eval is(f"plain", "plain")  -- = true
+#eval is(f"{0}", "0")  -- = true
+#eval is(f"{1}{2}", "12")  -- = true
+#eval is(f"{"x"}{3}", "x3")  -- = true
+-- Escapes work as in other texts, and {{ and }} are single braces.
+#eval is(f"\t{7}\\\"{8}\"\0", "\t7\\\"8\"\0")  -- = true
+#eval is(f"{{{5}}} {{}} }}{{", "{5} {} }{")  -- = true
+-- Any expression can stand in the braces.
+def parts(s: Bytes, k: u64) : ByteBuf := {
+  let b := append(byteBuf(0), s);
+  if len(s) < 3 { return b; }
+  f"[{s[0]}|{s[1..]}|{s[1..2]}|{b}|{len(s)}|{k *% 2 +% 1}|{if k > 3 then k else 0}|{if k > 3 then "big" else "small"}|{at(s, 1)}|{'a'}]"
+}
+#eval is(parts("xyz", 4), "[120|yz|y|xyz|3|9|4|big|121|97]")  -- = true
+#eval is(parts("xyz", 2), "[120|yz|y|xyz|3|5|0|small|121|97]")  -- = true
+-- {n:5} puts spaces in front of a number, {n:05} zeros. {s:5} puts spaces behind a text.
+#eval is(f"{7:3}|{1234:3}|{7:03}|{1234:03}|{0:2}|{0:02}|{5:0}", "  7|1234|007|1234| 0|00|5")  -- = true
+#eval is(f"{"ab":4}|{"abcde":4}|{"":2}|", "ab  |abcde|  |")  -- = true
+def wide(n: u64, w: u64) : ByteBuf := f"<{n:w}>"
+#eval is(wide(42, 6), "<    42>")  -- = true
+#eval is(wide(42, 1), "<42>")  -- = true
+-- append(b, f"...") adds the parts to b, also if one of them reads b: that is b from before.
+def twice(n: u64) : ByteBuf := {
+  let b := byteBuf(0);
+  append(b, f"a{n}");
+  append(b, f"{len(b)}{b}{len(b)}");
+  append(b, f"{b}");
+  append(b, f"");
+  b
+}
+#eval is(twice(1), "a12a12a12a12")  -- = true
+def line(b: ByteBuf, n: u64) : ByteBuf := append(b, f"{n};")
+def many(n: u64) : ByteBuf := { let b := byteBuf(0); for i in 0..n { line(b, i); if i % 2 = 1 { append(b, f"({i})"); } } b }
+#eval is(many(4), "0;1;(1)2;3;(3)")  -- = true
+-- As a value, an argument, a key of a map and in a branch.
+def used(n: u64) : u64 := {
+  let m := byteBuf(0);
+  mapAdd(m, f"k{n}", 5);
+  mapAdd(m, f"k{n}", 6);
+  let s := if n > 1 then f"{n}{n}" else f"one";
+  mapGet(m, "k3") *% 10 +% len(s)
+}
+#eval used(3)  -- = 112
+#eval used(1)  -- = 3
+-- A value in braces that throws leaves the function.
+def half(n: u64) : u64 throws [Odd] := if n % 2 = 1 then throw Odd else n / 2
+def halves(n: u64) : u64 throws [Odd] := { let b := byteBuf(0); append(b, f"<{try half(n)}>"); len(b) }
+#eval try halves(20) catch Odd then 99  -- = 4
+#eval try halves(21) catch Odd then 99  -- = 99
+-- f without a text behind it is a name.
+def f(f: u64) : u64 := f +% 1
+#eval f(4)  -- = 5
+-- Texts within the braces may have any sign in them.
+def nested(p: u64) : ByteBuf := { let t := byteBuf(0); t = f"{if p > 2 then f"a;}}{{" else f"{p},"}}} {{ \"{'"'}{"\""}"; t }
+#eval is(nested(1), "1,} { \"34\"")  -- = true
+#eval is(nested(3), "a;}{} { \"34\"")  -- = true
+def after(b: ByteBuf, p: u64) : ByteBuf := append(b, f"{p}")
+def quoted(p: u64) : ByteBuf := { let b := byteBuf(0); append(b, f"{'"'}{"),"}"); after(b, p); b }
+#eval is(quoted(5), "34),5")  -- = true

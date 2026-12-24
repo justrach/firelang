@@ -1,0 +1,77 @@
+// hbench 17_mt_matmul: 1024 x 1024 f64 matrix product on 16 threads, 64 rows each.
+// Differences from the C program:
+// - Blood's public library has no call that starts a thread; threads come from its pool
+//   (std.tasks.PoolTasks), which normally starts one per CPU. To get the C program's 16, a small
+//   layer asks the pool for 16 workers, and each worker waits at a barrier until all 16 blocks have
+//   been taken. So 16 threads start and each computes one block. C has no barrier;
+// - a and b start zeroed, as in the Rust program. c does too, but lazily (calloc): the worker's
+//   clearing of each row, which the C program also does, is the first write to it;
+// - indexing is bounds-checked and integer arithmetic is overflow-checked (Blood's defaults).
+namespace app
+
+priv const MAT_N: u64 = 1024
+priv const THREADS: u64 = 16
+
+priv fn worker(r0: u64, a: [f64], b: [f64], mut c: [f64]) {
+    let n = MAT_N
+    for i in 0..c.len() / n {
+        for j in 0..n { c[i * n + j] = 0.0 }
+        for k in 0..n {
+            let aik = a[(r0 + i) * n + k]
+            for j in 0..n {
+                c[i * n + j] += aik * b[k * n + j]
+            }
+        }
+    }
+}
+
+// The pool, with 16 workers per parallel loop instead of one per CPU; `..` forwards the rest.
+priv layer SixteenWorkers: std.tasks.Tasks needs { std.tasks.Tasks } {
+    fn width() -> u64 { THREADS }
+    ..
+}
+
+pub fn main() -> () fails { std.sys.IoError } {
+    let n = MAT_N
+    let nn = n * n
+    let a: Vec<f64> = Vec.filled(nn, 0.0)
+    let b: Vec<f64> = Vec.filled(nn, 0.0)
+    let c: Vec<f64> = Vec.filled(nn, 0.0)
+
+    for i in 0..n {
+        for j in 0..n {
+            a[i * n + j] = (((i * 131 + j * 17) % 1024).to_f64() - 512.0) / 512.0
+            b[i * n + j] = (((i * 37 + j * 97) % 1024).to_f64() - 512.0) / 512.0
+        }
+    }
+
+    let rows_per = n / THREADS
+    let av: [f64] = a.view_of()
+    let bv: [f64] = b.view_of()
+    let gate = std.sync.Barrier.new(THREADS)
+    provide { std.tasks.PoolTasks } {
+        provide { SixteenWorkers } {
+            std.tasks.par_for_chunks_mut(mut c.view_of_mut(), rows_per * n, { t, mut block =>
+                let _ = gate.wait()
+                worker(t * rows_per, av, bv, mut block)
+            })
+        }
+    }
+
+    let trace: f64 = 0.0
+    for i in 0..n { trace += c[i * n + i] }
+    let sample: f64 = 0.0
+    let idx: u64 = 0
+    while idx < nn {
+        sample += c[idx]
+        idx += 7
+    }
+
+    let ht: f64 = if trace < 0.0 { -0.5 } else { 0.5 }
+    let hs: f64 = if sample < 0.0 { -0.5 } else { 0.5 }
+    let tr = (trace * 1000000.0 + ht).to_i64()
+    let sp = (sample * 1000000.0 + hs).to_i64()
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("RESULT=$tr:$sp\n")?
+    }
+}
