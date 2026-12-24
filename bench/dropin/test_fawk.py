@@ -218,7 +218,7 @@ def filling(candidate, work, env):
             yield f'{n} {label}: status {r.returncode}, {r.stdout[:60]!r}, {r.stderr[:100]!r}', ok
 
 
-def streams(candidate, work, env):
+def streams(candidate, as_bsd, work, env):
     """Files, descriptors and failures of the system: (label, passed) for each check. The awks differ in
     messages and in how many files they can keep open, so these follow GNU awk and POSIX."""
     def go(program, *operands, stdin=b'', **more):
@@ -239,7 +239,7 @@ def streams(candidate, work, env):
     yield 'an output file that cannot be made', (done.returncode, done.stdout, bool(done.stderr)) == (2, b'', True)
     if Path('/dev/full').exists():
         with open('/dev/full', 'wb') as full:
-            for program, code in (('BEGIN { print "x" }', 1 if Path('/proc/self/stat').exists() else 2), ('BEGIN { for (;;) print "xyzzy" }', 2), ('BEGIN { print "x"; fflush(); print "y" > "/dev/stderr" }', 2)):
+            for program, code in (('BEGIN { print "x" }', 2 if as_bsd else 1), ('BEGIN { for (;;) print "xyzzy" }', 2), ('BEGIN { print "x"; fflush(); print "y" > "/dev/stderr" }', 2)):
                 done = subprocess.run([str(candidate), program], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=full, stderr=subprocess.PIPE, timeout=LIMIT)
                 yield f'no space for the output of {program}', done.returncode == code and done.stderr and b'y\n' != done.stderr
 
@@ -1409,7 +1409,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                 if (r.returncode, r.stdout, bool(r.stderr)) != (code, out.encode(), code != 0 and code != 3):
                     failures.append(f'as GNU awk: {label}: {args!r}\n  expected {code}, {out!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}, {r.stderr!r:.200}')
 
-        for label, ok in streams(candidate, work, env):
+        for label, ok in streams(candidate, as_bsd, work, env):
             extra += 1
             if not ok:
                 failures.append(f'streams: {label}')

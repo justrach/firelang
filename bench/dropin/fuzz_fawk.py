@@ -634,8 +634,8 @@ AGREED = [
      re.compile(r'\bg?sub\([^;\n]*, *\$')),
     ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
      re.compile(r'\bsplit\([^/]*/\^')),
-    ('an element of an array that does not exist, given to a function, is empty; GNU awk 5.2.1 has it as 0 when it is given to one again',
-     re.compile(r'function (\w+)\(.*\b\1\(\w+\[', re.S)),
+    ('an element of an array that was never given a value is 0 and "" at once; GNU awk 5.2.1 makes one of the two of it when it is printed or given to a function',
+     re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S)),
     ('a record is split as it was read, also if a rule sets RS before it uses a field; GNU awk splits a paragraph as if RS had been the new one',
      re.compile(r'\bRS = "".*\bRS = "[^"]', re.S)),
 ]
