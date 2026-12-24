@@ -2534,9 +2534,10 @@ partial def pushError(b: ByteBuf, n: u64) : ByteBuf :=
   let text := append(b, if n = 1 then lit("Operation not permitted") else if n = 2 then lit("No such file or directory")
     else if n = 5 then lit("Input/output error") else if n = 7 then lit("Argument list too long") else if n = 8 then lit("Exec format error")
     else if n = 9 then lit("Bad file descriptor") else if n = 12 then lit("Cannot allocate memory") else if n = 13 then lit("Permission denied")
+    else if n = 14 then lit("Bad address") else if n = 22 then lit("Invalid argument") else if n = 23 then lit("Too many open files in system")
     else if n = 20 then lit("Not a directory") else if n = 21 then lit("Is a directory") else if n = 24 then lit("Too many open files")
     else if n = 26 then lit("Text file busy") else if n = 27 then lit("File too large") else if n = 28 then lit("No space left on device")
-    else if n = 32 then lit("Broken pipe") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
+    else if n = 32 then lit("Broken pipe") else if n = 86 && isMac() then lit("Bad CPU type in executable") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
     else if n = (if isMac() then 63 else 36) then lit("File name too long") else if n = (if isMac() then 62 else 40) then lit("Too many levels of symbolic links")
     else lit("Unknown error"));
   push(pushNumber(append(text, lit(" (os error ")), n), 41)
