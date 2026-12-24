@@ -1662,6 +1662,104 @@ partial def one(b: Bytes, x: u64, y: u64, z: u64, v: u64, w: u64, s: u64, t: u64
                  : (x ^ t) * 5 + y + s - (z ^ v + w));
   }
   return r;'''),
+    # What was known about the register of a variable that a new value replaces, or only behind one side of a test.
+    # v > 0 is not known although x was tested against 0.
+    'tested_then_replaced': (f'''
+partial def go(b: Bytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 then acc else
+  if x = 0 then go(b, 1, Bit.add(y, 1), n - 1, Bit.add(acc, 2)) else
+  let v := if y < 3 then 0 else x;
+  if v = 0 || n > acc then go(b, y, Bit.and(acc, 7), n - 1, Bit.add(acc, 5))
+  else go(b, v, y, n - 1, Bit.add(Bit.mul(acc, 3), 1))
+{MAIN}go(b, Bit.and(p, 7), Bit.and(q, 7), n, p)''', '''
+  u64 x = p & 7, y = q & 7, acc = p;
+  for (; n; n--) {
+    if (!x) { x = 1; y++; acc += 2; continue; }
+    u64 v = y < 3 ? 0 : x;
+    if (!v || n > acc) { x = y; y = acc & 7; acc += 5; } else { x = v; acc = acc * 3 + 1; }
+  }
+  return acc;'''),
+    # j takes the register of i: the address b + i is not the address b + j.
+    'address_of_replaced': (f'''
+partial def go(b: Bytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 || byteLen(b) < 64 then acc else
+  let i := Bit.and(x, 15);
+  let w := byteGet64(b, i + 8);
+  let v := byteGet64(b, i + 16);
+  if v = w then go(b, y, i, n - 1, 7) else
+  let j := Bit.add(i, 7);
+  let u := byteGet64(b, j + 16);
+  go(b, Bit.add(y, u), Bit.xor(j, y), n - 1, Bit.add(Bit.mul(acc, 3), u))
+{MAIN}go(b, p, q, n, p)''', '''
+  u64 x = p, y = q, acc = p;
+  for (; n && b->n >= 64; n--) {
+    u64 i = x & 15, j = i + 7, u = load(b, j + 16);
+    if (load(b, i + 8) == load(b, i + 16)) { x = y; y = i; acc = 7; continue; }
+    x = y + u; y ^= j; acc = acc * 3 + u;
+  }
+  return acc;'''),
+    # The address b + i is computed only when the first test fails.
+    'address_after_or': (f'''
+partial def go(b: Bytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 || byteLen(b) < 64 then acc else
+  let i := Bit.and(x, 15);
+  if acc < y || byteGet64(b, i + 8) = y then
+    (let u := byteGet64(b, i + 16);
+     go(b, Bit.add(x, u), Bit.xor(acc, y), n - 1, Bit.add(Bit.mul(acc, 3), u)))
+  else go(b, Bit.add(x, 1), Bit.add(y, 3), n - 1, Bit.shr(acc, 1))
+{MAIN}go(b, p, q, n, p)''', '''
+  u64 x = p, y = q, acc = p;
+  for (; n && b->n >= 64; n--) {
+    u64 i = x & 15, u = load(b, i + 16);
+    if (acc < y || load(b, i + 8) == y) { x += u; y ^= acc; acc = acc * 3 + u; } else { x++; y += 3; acc >>= 1; }
+  }
+  return acc;'''),
+    # The same for the second address, of a product that was computed before the test.
+    'second_address_after_or': (f'''
+partial def go(m: MutBytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 || byteLen(m) < 72 then acc else
+  if x >= 3 || y >= 3 then go(m, 0, 1, n - 1, acc) else
+  let a := byteGet64(m, x * 24 + 8);
+  let c := byteGet64(m, y * 24);
+  if acc < a || byteGet64(m, y * 24 + 8) = c then
+    (let u := byteGet64(m, y * 24 + 16);
+     go(m, y, x, n - 1, Bit.add(Bit.mul(acc, 3), Bit.xor(c, u))))
+  else go(m, y, Bit.add(x, 1), n - 1, Bit.shr(acc, 1))
+{MAIN}go(m, 1, 2, n, p)''', '''
+  u64 x = 1, y = 2, acc = p;
+  for (; n && m->n >= 72; n--) {
+    if (x >= 3 || y >= 3) { x = 0; y = 1; continue; }
+    u64 c = load(m, y * 24), u = load(m, y * 24 + 16), t = y;
+    if (acc < load(m, x * 24 + 8) || load(m, y * 24 + 8) == c) { y = x; acc = acc * 3 + (c ^ u); } else { y = x + 1; acc >>= 1; }
+    x = t;
+  }
+  return acc;'''),
+    # The lets of the inlined loop take the registers of both addresses.
+    'inlined_over_addresses': (f'''
+partial def mix(k: u64, h: u64) : u64 :=
+  if k = 0 then h else
+  let r := Bit.xor(Bit.mul(h, 5), k);
+  let s := Bit.xor(Bit.mul(r, 7), k);
+  let t := Bit.xor(Bit.mul(s, 9), k);
+  let u := Bit.xor(Bit.mul(t, 11), k);
+  mix(k - 1, Bit.add(Bit.add(Bit.add(Bit.add(h, r), s), t), u))
+partial def go(m: MutBytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 || byteLen(m) < 72 then acc else
+  if x >= 3 || y >= 3 then go(m, 0, 1, n - 1, acc) else
+  let a := byteGet64(m, x * 24 + 8);
+  let c := byteGet64(m, y * 24 + 8);
+  let s := mix(3, a);
+  let u := byteGet64(m, y * 24 + 16);
+  let v := byteGet64(m, x * 24 + 16);
+  go(m, y, x, n - 1, Bit.add(Bit.mul(acc, 3), Bit.xor(Bit.add(s, c), Bit.add(u, v))))
+{MAIN}go(m, 1, 2, n, p)''', '''
+  u64 x = 1, y = 2, acc = p;
+  for (; n && m->n >= 72; n--) {
+    u64 h = load(m, x * 24 + 8), c = load(m, y * 24 + 8), w = load(m, y * 24 + 16) + load(m, x * 24 + 16);
+    for (u64 k = 3; k; k--) { u64 r = h * 5 ^ k, s = r * 7 ^ k, t = s * 9 ^ k; h += r + s + t + (t * 11 ^ k); }
+    u64 z = x; x = y; y = z; acc = acc * 3 + ((h + c) ^ w);
+  }
+  return acc;'''),
     # A new Stat is 64 bytes of the frame that are cleared through a pointer, next to stored parameters.
     'buffer_stat': (f'''
 partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
@@ -2074,6 +2172,11 @@ MUTATIONS = [
     ('loop.fire', 'loopStateBody(e,d,8,pc(),0)', 'loopStateBody(e,d,8,b,0)', 'linux-arm64', 'saved_once'),
     ('loop.fire', 'if cell(215)=e then r else let mv', 'if cell(215)!=0 then r else let mv', 'linux-arm64', 'store_in_value'),
     ('loop.fire', 'if cell(215)=e then r else let mv', 'if cell(215)!=0 then r else let mv', 'linux-arm64', 'store_in_index'),
+    ('loop.fire', 'if cell(192)=v+1 then put(192,0)else 0', '0', 'linux-arm64', 'tested_then_replaced'),
+    ('loop.fire', 'let a:=if cell(189)=b+1 then put(188,0)else 0;let c', 'let c', 'linux-arm64', 'address_of_replaced'),
+    ('loop.fire', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else put(188,0)', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else 0', 'linux-arm64', 'address_after_or'),
+    ('loop.fire', 'if lGe(s+7,216,2)then 0 else put(216,0)', '0', 'linux-arm64', 'second_address_after_or'),
+    ('loop.fire', 'lTop()+lCr(185,5)+put(216,0)+put(217,0)+lIx(0)', 'lTop()+lCr(185,5)+lIx(0)', 'linux-arm64', 'inlined_over_addresses'),
     ('bytebuf.fire', 'if b>3 then 0 else if e>=32 then b else if f>=32 then b-1 else b-2', '0', 'linux-arm64', 'multiply_sub'),
     ('bytebuf.fire', '||lFt(d))then 32', '||cell(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
     ('xloop.fire', 'if g>=16||xlFix(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)then 32', 'native', 'let_in_pinned_register'),
