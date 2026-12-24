@@ -157,6 +157,7 @@ def ownBit() : u64 := 562949953421312         -- 2 << 48
 def span(off: u64, len: u64) : u64 := Bit.or(Bit.shl(off, 30), len)
 def spanOff(s: u64) : u64 := Bit.shr(s, 30)
 def spanLen(s: u64) : u64 := Bit.and(s, 1073741823)
+def tooLong() : u64 := 1073741824 -- no span is for as many bytes
 def assignedSpan() : u64 := 18446744073709551615
 
 -- Reasons for returning to drive.
@@ -375,11 +376,17 @@ partial def tmpOpen(m: MutBytes, k: u64, n: u64) : u64
     else 0;
   if k = 1 then tmpOpen(m, k, never()) else r
 
+-- To be told of a text of n bytes that is made: if it is too long for a span, the program ends.
+partial def tellSize(m: MutBytes, n: u64) : u64
+  requires byteLen(m) > 4194303
+:= if n < tooLong() then 0 else byteSet64(m, sOom(), 2)
+
 -- Commits the temporary at d with n bytes and returns its value.
 partial def tmpClose(m: MutBytes, k: u64, d: u64, n: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if d = 0 then 0 else
+  let q0 := tellSize(m, n);
   let q1 := byteSet64(m, Bit.and(d, k), span(Bit.add(d, 8), n));
   let q2 := byteSet64(m, sTmp(), Bit.and(Bit.add(Bit.add(d, n), 23), 18446744073709551608));
   let q3 := byteSet64(m, sTmpLast(), d);
@@ -791,8 +798,8 @@ partial def appendUInt(b: ByteBuf, v: u64) : ByteBuf :=
 partial def pushIf(b: ByteBuf, on: bool, c: u64) : ByteBuf :=
   if on && byteBufLen(b) < 64 then byteBufPush(b, Bit.and(c, 255)) else b
 
--- Appends v formatted by the C library to the open temporary d after w bytes. flags: 1 '#',
--- 2 '+', 4 ' '; prec is never() when absent. Returns the byte count.
+-- Writes v at `at` as the C library formats it. flags: 1 '#', 2 '+', 4 ' ', 8 '-', 16 '0', and the width from bit 8 on;
+-- prec is never() when absent. The width and the precision are at most 4000. Returns the byte count.
 partial def formatC(m: MutBytes, k: u64, at: u64, v: u64, flags: u64, prec: u64, conv: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -800,8 +807,12 @@ partial def formatC(m: MutBytes, k: u64, at: u64, v: u64, flags: u64, prec: u64,
   let b1 := pushIf(b0, Bit.and(flags, 1) != 0, 35);
   let b2 := pushIf(b1, Bit.and(flags, 2) != 0, 43);
   let b3 := pushIf(b2, Bit.and(flags, 4) != 0, 32);
-  let b4 := if prec = never() then b3 else appendUInt(pushIf(b3, true, 46), if prec > 4000 then 4000 else prec);
-  let spec := pushIf(b4, true, conv);
+  let b4 := if flags < 8 then b3 else
+    (let c1 := pushIf(b3, Bit.and(flags, 8) != 0, 45);
+     let c2 := pushIf(c1, Bit.and(flags, 16) != 0, 48);
+     if flags < 256 then c2 else appendUInt(c2, Bit.shr(flags, 8)));
+  let b5 := if prec = never() then b4 else appendUInt(pushIf(b4, true, 46), prec);
+  let spec := pushIf(b5, true, conv);
   let out := byteBuf(0);
   let bad := Float.format(v, byteBufBytes(spec), mutBuf(out));
   copyBuf(m, k, at, byteBufBytes(out), 0)
@@ -824,39 +835,38 @@ partial def fillBytes(m: MutBytes, k: u64, p: u64, e: u64, c: u64) : u64
 -- The precision of a format as sConvG has it.
 def precFor(g: u64) : u64 := if g < 1000 then Bit.sub(g, 1) else Bit.sub(g, 1000)
 
--- A parsed CONVFMT or OFMT other than "%.Pg": [flags][width][precision][letter][text before][after].
--- flags as for formatC, and 8 for '-'.
+-- A parsed CONVFMT or OFMT other than "%.Pg": [flags and width as for formatC][precision][letter][text before][after].
 partial def numByFormat(m: MutBytes, k: u64, v: u64, at: u64, f: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let before := byteGet64(m, Bit.and(Bit.add(f, 32), k));
-  let after := byteGet64(m, Bit.and(Bit.add(f, 40), k));
   let flags := byteGet64(m, Bit.and(f, k));
-  let width := byteGet64(m, Bit.and(Bit.add(f, 8), k));
-  let conv := byteGet64(m, Bit.and(Bit.add(f, 24), k));
-  let isInt := conv = 100 || conv = 105;
-  let mag := truncMag(v);
-  let whole := if !isInt then v else if mag = 0 then 0 else Bit.or(Float.fromU64(mag), Bit.and(v, signBit()));
-  -- The number is formatted behind the area's first half, then moved down to its place.
-  let text := Bit.add(at, 4600);
-  let prec := byteGet64(m, Bit.and(Bit.add(f, 16), k));
-  -- "%s" shows the number as CONVFMT does, if that is one of the usual formats.
-  let c := byteGet64(m, sConvG());
-  let g := if c < 1009 then c else 7;
-  let long := if conv = 0 then 0
-    else if conv = 99 then (let q5 := byteSet(m, Bit.and(text, k), Bit.and(truncMag(v), 255)); 1)
-    else if conv = 115 then formatC(m, k, text, v, 0, precFor(g), if g < 1000 then 103 else 102)
-    else formatC(m, k, text, whole, flags, if isInt then 0 else prec, if isInt then 102 else conv);
-  let n := if conv = 115 && prec < long then prec else long;
-  let pad := if width > n then Bit.sub(width, n) else 0;
-  let p0 := Bit.add(at, spanLen(before));
-  let p1 := if Bit.and(flags, 8) = 0 then Bit.add(p0, pad) else p0;
-  let end := Bit.add(p0, Bit.add(n, pad));
+  let prec := byteGet64(m, Bit.and(Bit.add(f, 8), k));
+  let conv := byteGet64(m, Bit.and(Bit.add(f, 16), k));
+  let before := byteGet64(m, Bit.and(Bit.add(f, 24), k));
+  let after := byteGet64(m, Bit.and(Bit.add(f, 32), k));
+  let p := Bit.add(at, spanLen(before));
   let q0 := copyWords(m, k, at, spanOff(before), Bit.add(spanOff(before), spanLen(before)));
-  let q1 := fillBytes(m, k, p0, Bit.add(p0, pad), 32);
-  let q2 := copyWords(m, k, p1, text, Bit.add(text, n));
-  let q3 := if p1 = p0 then fillBytes(m, k, Bit.add(p0, n), end, 32) else 0;
-  let q4 := copyWords(m, k, end, spanOff(after), Bit.add(spanOff(after), spanLen(after)));
+  let n := if conv = 0 then 0
+    else if conv != 99 && conv != 115 then formatC(m, k, p, v, flags, prec, conv)
+    else
+      let text := Bit.add(at, 4600);
+      -- "%s" shows the number as CONVFMT does, if that is one of the usual formats.
+      let c := byteGet64(m, sConvG());
+      let g := if c < 1009 then c else 7;
+      let code := if v >= signBit() then Bit.sub(0, truncMag(v)) else truncMag(v);
+      let long := if conv = 99 then (let q1 := byteSet(m, Bit.and(text, k), Bit.and(code, 255)); 1)
+        else formatC(m, k, text, v, 0, precFor(g), if g < 1000 then 103 else 102);
+      let size := if conv = 115 && prec < long then prec else long;
+      let width := Bit.shr(flags, 8);
+      let all := if width > size then width else size;
+      let q2 := fillBytes(m, k, p, Bit.add(p, all), 32);
+      let to := if Bit.and(flags, 8) != 0 then p else Bit.add(p, Bit.sub(all, size));
+      let last := byteGet64(m, Bit.and(Bit.add(to, size), k));
+      let q3 := copyWords(m, k, to, text, Bit.add(text, size));
+      let q4 := byteSet64(m, Bit.and(Bit.add(to, size), k), last);
+      all;
+  let end := Bit.add(p, n);
+  let q5 := copyWords(m, k, end, spanOff(after), Bit.add(spanOff(after), spanLen(after)));
   Bit.sub(Bit.add(end, spanLen(after)), at)
 
 -- How the text of number v is made up, as one word for putParts: bits 0 to 26 the number before the point,
@@ -4366,6 +4376,7 @@ partial def freshRecord(m: MutBytes, k: u64) : u64
   let p := Bit.add(v, 8);
   let end := joinFields(m, k, 0, p, nextField(), 0);
   let s := span(p, Bit.sub(end, p));
+  let q0 := tellSize(m, Bit.sub(end, p));
   let q1 := st(m, k, v, s);
   let q2 := keepRecord(m, k, Bit.or(Bit.add(tagOwned(), 281474976710656), v));
   let q3 := st(m, k, byteGet64(m, sFields()), s);
@@ -6765,7 +6776,7 @@ partial def fmtSpec(m: MutBytes, k: u64, p: u64, e: u64, part: u64) : u64
     fmtSpec(m, k, Bit.add(p, 1), e, if part = 0 then 1 else part)
   else if isDigit(c) then
     let old := if part = 0 then 0 else byteGet64(m, at);
-    let q3 := byteSet64(m, at, if old > 100000000 then old else Bit.add(Bit.mul(old, 10), Bit.sub(c, 48)));
+    let q3 := byteSet64(m, at, if old = never() then old else if old > 107374182 then tooLong() else Bit.add(Bit.mul(old, 10), Bit.sub(c, 48)));
     fmtSpec(m, k, Bit.add(p, 1), e, if part = 0 then 1 else part)
   else if c = 36 && part = 1 then
     -- "%2$s": the number was an argument position.
@@ -7494,6 +7505,22 @@ partial def zerosBefore(m: MutBytes, k: u64, from: u64, p: u64) : u64
   let c := byteGet(m, Bit.and(Bit.sub(p, 1), k));
   if c = 48 then zerosBefore(m, k, from, Bit.sub(p, 1)) else if c = 46 then Bit.sub(p, 1) else p
 
+-- No number has more digits than that behind the point, or in the mantissa of the forms with an exponent; the C library
+-- does not write the zeros that follow.
+def allDigits() : u64 := 1100
+
+-- Adds n zeros to the digits of the number that has `len` bytes at `text`: before the exponent, if it has one. Its new length.
+partial def addZeros(m: MutBytes, k: u64, text: u64, len: u64, conv: u64, n: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let e := Bit.add(text, len);
+  let mark := if conv = 97 || conv = 65 then Bit.add(conv, 15) else if conv = 103 || conv = 71 then Bit.sub(conv, 2) else conv; -- %a: p, P
+  let p := findByte(m, k, text, e, repeatByte(mark));
+  let end := byteGet64(m, Bit.and(p, k));
+  let q0 := fillBytes(m, k, p, Bit.add(p, n), 48);
+  let q1 := byteSet64(m, Bit.and(Bit.add(p, n), k), end);
+  Bit.add(len, n)
+
 partial def moveBytes(m: MutBytes, k: u64, d: u64, s: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -7535,7 +7562,8 @@ partial def fmtFloat(m: MutBytes, k: u64, v: u64, conv: u64) : u64
       else if conv = 103 && Bit.and(flags, 1) = 0 then writeGeneral(m, k, end, mag, if n = 0 then 1 else n) else 0;
     if p != 0 then fmtPad(m, k, sign, plen, fmtZeros(m, k, Bit.add(plen, Bit.sub(end, p))), span(p, Bit.sub(end, p)))
     else
-      let len := Bit.add(if n > 4000 then 4000 else n, 700);
+      let more := if n > allDigits() then Bit.sub(n, allDigits()) else 0;
+      let len := Bit.add(n, 700);
       let save := byteGet64(m, sTmp());
       -- The text goes past the temporary being built, far enough that appending it moves it down.
       let gap := Bit.add(Bit.add(byteGet64(m, sFmtWidth()), 64), 0);
@@ -7544,8 +7572,10 @@ partial def fmtFloat(m: MutBytes, k: u64, v: u64, conv: u64) : u64
       let q2 := byteSet64(m, sBufLen(), Bit.sub(byteGet64(m, sBufLen()), Bit.add(gap, len)));
       let text := Bit.add(at, gap);
       let isHex := conv = 97 || conv = 65;
-      let raw := formatC(m, k, text, mag, Bit.and(flags, 1), if isHex && prec = never() then 13 else n, conv);
-      let got := if isHex && prec = never() then trimHex(m, k, text, raw) else raw;
+      let raw := formatC(m, k, text, mag, Bit.and(flags, 1), if isHex && prec = never() then 13 else Bit.sub(n, more), conv);
+      let got := if isHex && prec = never() then trimHex(m, k, text, raw)
+        else if more = 0 || ((conv = 103 || conv = 71) && Bit.and(flags, 1) = 0) then raw
+        else addZeros(m, k, text, raw, conv, more);
       fmtPad(m, k, sign, plen, fmtZeros(m, k, Bit.add(plen, got)), span(text, got))
 
 partial def fmtInteger(m: MutBytes, k: u64, v: u64, conv: u64) : u64
@@ -7621,7 +7651,9 @@ partial def fmtOne(m: MutBytes, k: u64, conv: u64, from: u64, p: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let q0 := byteSet64(m, sFmtUpper(), if conv < 97 then 1 else 0);
-  if conv = 115 then
+  if byteGet64(m, sFmtWidth()) >= tooLong() || (conv != 115 && byteGet64(m, sFmtPrec()) != never() && byteGet64(m, sFmtPrec()) >= tooLong()) then
+    fatal(m, k, lit("a width or precision of 1 GiB or more"))
+  else if conv = 115 then
     let s := textOf(m, k, takeArg(m, k), sNumBuf());
     let prec := byteGet64(m, sFmtPrec());
     let cut := if prec >= spanLen(s) then spanLen(s)
@@ -8347,7 +8379,7 @@ partial def atan2Of(y: u64, x: u64) : u64 :=
   let r := if x >= signBit() then Float.sub(pi, Float.sub(a, 4368955796522032135)) else a;
   if y >= signBit() then Bit.xor(r, signBit()) else r
 
--- x ^ y by repeated squaring for small integral y, as gawk does; other powers go to the C library.
+-- x ^ y by repeated squaring for integral y, as gawk does; other powers go to the C library.
 partial def powLoop(x: u64, n: u64, acc: u64) : u64 :=
   if n = 0 then acc else
   let next := if Bit.and(n, 1) = 1 then Float.mul(acc, x) else acc;
@@ -8355,7 +8387,7 @@ partial def powLoop(x: u64, n: u64, acc: u64) : u64 :=
 
 partial def power(x: u64, y: u64) : u64 :=
   let n := intOf(y);
-  if n > 1024 then Float.pow(x, y)
+  if n = never() then Float.pow(x, y)
   else if y >= signBit() then Float.div(f1(), powLoop(x, n, f1())) else powLoop(x, n, f1())
 
 -- The additive generator of BSD random() with 63 words of state, seeded and scaled like gawk's.
@@ -8600,31 +8632,37 @@ partial def substrSlow(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let q := pointer(m, k, slotA(w), if take = 0 || left = 0 then noText() else span(at, Bit.sub(end, at)));
   after
 
--- Where the first conversion from p on starts, with "%%" being text; e if there is none.
+-- True for the letters that make a conversion out of a % and what follows it.
+def isConversion(c: u64) : bool := c = 97 || (c >= 99 && c <= 103) || c = 105 || c = 111 || c = 115 || c = 117 || c = 120 || c = 65 || (c >= 69 && c <= 71) || c = 88
+
+-- Where the first conversion from p on starts, with "%%", "%5%" and "%z" being text; e if there is none.
 partial def firstSpec(m: MutBytes, k: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let q := findByte(m, k, p, e, repeatByte(37));
-  if Bit.add(q, 1) >= e then e
-  else if byteGet(m, Bit.and(Bit.add(q, 1), k)) != 37 then q
-  else firstSpec(m, k, Bit.add(q, 2), e)
+  if Bit.add(q, 1) >= e then e else
+  let at := fmtSpec(m, k, Bit.add(q, 1), e, 0);
+  let c := if at < e then byteGet(m, Bit.and(at, k)) else 0;
+  if isConversion(c) then q else firstSpec(m, k, Bit.add(if c = 37 then at else q, 1), e)
 
--- Copies the text p..e of a format to `to`, with "%%" as "%"; the end of the copy.
+-- Copies the text p..e of a format to `to`, with "%%" and "%5%" as "%"; the end of the copy. There is no value for a
+-- conversion here.
 partial def putPlain(m: MutBytes, k: u64, p: u64, e: u64, to: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if p >= e then to else
   let c := byteGet(m, Bit.and(p, k));
   let q := byteSet(m, Bit.and(to, k), c);
-  let two := c = 37 && Bit.add(p, 1) < e && byteGet(m, Bit.and(Bit.add(p, 1), k)) = 37;
-  putPlain(m, k, Bit.add(p, if two then 2 else 1), e, Bit.add(to, 1))
+  let at := if c = 37 then fmtSpec(m, k, Bit.add(p, 1), e, 0) else e;
+  let end := if at < e then byteGet(m, Bit.and(at, k)) else 0;
+  let w := if isConversion(end) then fatal(m, k, lit("not enough arguments to satisfy format string")) else 0;
+  putPlain(m, k, Bit.add(if end = 37 then at else p, 1), e, Bit.add(to, 1))
 
 partial def plainPart(m: MutBytes, k: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let n := if e < p || Bit.sub(e, p) > 200 then 0 else Bit.sub(e, p);
-  let to := alloc(m, k, Bit.add(n, 8));
-  span(to, Bit.sub(putPlain(m, k, p, Bit.add(p, n), to), to))
+  let to := alloc(m, k, Bit.add(Bit.sub(e, p), 8));
+  span(to, Bit.sub(putPlain(m, k, p, e, to), to))
 
 -- Splits "%5.2f" and the like into the parts numByFormat uses; the address of the description.
 partial def parseFormat(m: MutBytes, k: u64, s: u64) : u64
@@ -8632,32 +8670,32 @@ partial def parseFormat(m: MutBytes, k: u64, s: u64) : u64
 :=
   let p := spanOff(s);
   let e := Bit.add(p, spanLen(s));
+  let w0 := byteSet64(m, sFmtArg(), 0);
+  let w1 := byteSet64(m, sFmtArgEnd(), 0);
   let q := firstSpec(m, k, p, e);
-  let w0 := byteSet64(m, sFmtFlags(), 0);
-  let w1 := byteSet64(m, sFmtWidth(), 0);
-  let w2 := byteSet64(m, sFmtPrec(), never());
-  let w3 := byteSet64(m, sFmtArg(), 0);
-  let w4 := byteSet64(m, sFmtArgEnd(), 0);
+  let w2 := byteSet64(m, sFmtFlags(), 0);
+  let w3 := byteSet64(m, sFmtWidth(), 0);
+  let w4 := byteSet64(m, sFmtPrec(), never());
   let at := if q < e then fmtSpec(m, k, Bit.add(q, 1), e, 0) else e;
-  let c := if at < e then byteGet(m, Bit.and(at, k)) else 0;
-  -- What is no conversion of a number or a text is text itself, and the number is left out.
-  let conv := if c = 97 || (c >= 99 && c <= 103) || c = 105 || c = 111 || c = 115 || c = 117 || c = 120 || c = 65 || (c >= 69 && c <= 71) || c = 88 then c else 0;
+  let conv := if at < e then byteGet(m, Bit.and(at, k)) else 0;
   let flags := byteGet64(m, sFmtFlags());
+  let width := byteGet64(m, sFmtWidth());
   let prec := byteGet64(m, sFmtPrec());
-  let bare := flags = 0 && byteGet64(m, sFmtWidth()) = 0 && q = p && Bit.add(at, 1) = e;
+  let bare := flags = 0 && width = 0 && q = p && Bit.add(at, 1) = e;
   let plain := bare && conv = 103;
   if bare && (conv = 102 || conv = 70) && (prec = never() || prec <= 8) then Bit.add(1000, if prec = never() then 6 else prec)
   else if plain && prec < 60 then Bit.add(if prec = 0 then 1 else prec, 1)
   else if plain && prec = never() then 7
+  -- The text of a number has 8 KB.
+  else if spanLen(s) > 400 || width > 4000 || (prec != never() && prec > 4000 && conv != 99 && conv != 115) then
+    (let bad := fatal(m, k, lit("CONVFMT or OFMT is too long")); 7)
   else
-    let f := alloc(m, k, 48);
-    let a := if conv = 0 then e else Bit.add(at, 1);
-    let v0 := st(m, k, f, flags);
-    let v1 := st(m, k, Bit.add(f, 8), if byteGet64(m, sFmtWidth()) > 1000 then 1000 else byteGet64(m, sFmtWidth()));
-    let v2 := st(m, k, Bit.add(f, 16), prec);
-    let v3 := st(m, k, Bit.add(f, 24), if conv = 70 then 102 else conv);
-    let v4 := st(m, k, Bit.add(f, 32), plainPart(m, k, p, if conv = 0 then e else q));
-    let v5 := st(m, k, Bit.add(f, 40), plainPart(m, k, a, e));
+    let f := alloc(m, k, 40);
+    let v0 := st(m, k, f, Bit.or(Bit.and(flags, 31), Bit.shl(width, 8)));
+    let v1 := st(m, k, Bit.add(f, 8), prec);
+    let v2 := st(m, k, Bit.add(f, 16), if conv = 70 then 102 else conv);
+    let v3 := st(m, k, Bit.add(f, 24), plainPart(m, k, p, q));
+    let v4 := st(m, k, Bit.add(f, 32), if conv = 0 then noText() else plainPart(m, k, Bit.add(at, 1), e));
     f
 
 -- Escapes a separator byte so that it means itself in a regex.
@@ -8944,6 +8982,7 @@ partial def recordDone(m: MutBytes, k: u64, len: u64, p: u64) : u64
 :=
   if len = never() then 0
   else if p != 0 then -- the block
+    let q0 := tellSize(m, len);
     let q1 := byteSet64(m, Bit.and(p, k), span(Bit.add(p, 8), len));
     let q2 := byteSet64(m, sRecOld(), byteGet64(m, sRecBuf()));
     let q3 := byteSet64(m, sRecBuf(), Bit.add(Bit.or(tagOwned(), Bit.shl(1, 48)), p));
@@ -8992,6 +9031,7 @@ partial def subOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
         subOp(m, k, never(), Bit.add(pc, 16))
       else
         let at := Bit.add(byteGet64(m, sFieldVal()), slotB(w));
+        let q7 := tellSize(m, q0);
         let q2 := if byteGet64(m, sSwapTo()) != Bit.add(byteGet64(m, sTmp()), 8) then
             (let p := Bit.sub(byteGet64(m, sSwapTo()), 8);
              let q6 := byteSet64(m, Bit.and(p, k), span(Bit.add(p, 8), q0));
@@ -10987,6 +11027,14 @@ partial def badName(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
 := byteSet64(m, sBadOpt(), textBlock(m, k, lit("not a variable that can be assigned to: an array, a function or a word of the language")))
 
+-- hookOp for a special variable that the command line has given a value. A value that cannot be is told like a bad name.
+partial def setSpecial(m: MutBytes, k: u64, slot: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let q := hookOp(m, k, 8, Bit.shl(slot, 16));
+  let bad := byteGet64(m, sErrText());
+  if bad = 0 then 0 else byteSet64(m, sBadOpt(), bad)
+
 partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -11004,7 +11052,7 @@ partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   if ld(m, k, Bit.add(y, yType())) = tyArray() then badName(m, k) else
   let v := unescape(m, k, text, e, alloc(m, k, Bit.add(spanLen(s), 16)), 0);
   let q0 := storeText(m, k, Bit.and(slot, 65535) * 8, v, 1);
-  let q1 := if slot >= slotFs() && slot <= slotSubsep() then hookOp(m, k, 8, Bit.shl(slot, 16)) else 0;
+  let q1 := if slot >= slotFs() && slot <= slotSubsep() then setSpecial(m, k, slot) else 0;
   release(m, k, spanOff(v))
 
 partial def assignAll(m: MutBytes, k: u64, list: u64) : u64
@@ -11054,7 +11102,7 @@ partial def begin(m: MutBytes, k: u64) : u64
   let q0 := if fs = 0 then 0 else
     (let t := unescape(m, k, spanOff(fs), Bit.add(spanOff(fs), spanLen(fs)), alloc(m, k, Bit.add(spanLen(fs), 16)), 0);
      let q1 := storeText(m, k, slotFs() * 8, t, 1);
-     hookOp(m, k, 8, Bit.shl(slotFs(), 16)));
+     setSpecial(m, k, slotFs()));
   assignAll(m, k, byteGet64(m, sVars()))
 
 -- ---------------------------------------------------------------------------------------------
@@ -11111,6 +11159,7 @@ partial def makeSpace(m: MutBytes, k: u64) : u64
   let pos := byteGet64(m, sInPos());
   let end := byteGet64(m, sInEnd());
   let have := Bit.sub(end, pos);
+  let q9 := tellSize(m, have);
   let grown := Bit.shl(have, 1) > cap;
   if grown && !spare(m, k, Bit.shl(cap, 2)) then 0 else
   let size := Bit.add(Bit.shl(cap, 1), 16);
@@ -11638,16 +11687,11 @@ partial def openInput(path: Bytes) : u64 uses [Io] :=
   let known := standard(path);
   if known != never() then known else openPath(path, Io.O_RDONLY)
 
--- 1 if there is a file of this name, else 0.
-partial def exists(path: Bytes) : u64 uses [Io] :=
-  let st := statNew();
-  let rc := try Io.lstat(path, mutStat(st)) catch Io.Missing then 0 catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
-  1
+-- True if fawk does as the awk of the BSDs where that and gawk differ: on macOS, whose awk it is. Elsewhere it does as
+-- gawk. bench/dropin/test_fawk.py changes this line to look at both on every system.
+def isBsd() : bool := Io.target = 0 || Io.target = 3
 
--- Whether the kernel has /proc, which tells Linux from the BSDs and macOS.
-partial def hasProc() : bool uses [Io] := exists(lit("/proc/self/stat")) = 1
-
--- The awks of Linux call standard input "-", those of the BSDs leave FILENAME empty.
+-- gawk and mawk call standard input "-", the awk of the BSDs leaves FILENAME empty.
 partial def nameStdin(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -11681,7 +11725,7 @@ partial def finishRun(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
   let out := word(byteBufBytes(mem), sStdout());
   let list := word(byteBufBytes(mem), sOutputs());
   let pipes := word(byteBufBytes(mem), sPipes());
-  let gnu := pipes != 0 && hasProc();
+  let gnu := pipes != 0 && !isBsd();
   let isFirst := gnu && word(byteBufBytes(mem), sTty()) = 0;
   let ended := if isFirst then endPipes(flushFrom(mem, k, list), k, pipes) else mem;
   let broken := word(byteBufBytes(ended), sIoErr());
@@ -11694,7 +11738,7 @@ partial def finishRun(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
   let failed := word(byteBufBytes(whole), sIoErr());
   let shown := if failed = 0 then whole else complain(whole, lit("error writing output"), 0);
   let gone := discard(shown);
-  if failed = 0 then code else if early = 0 then 2 else if code != 0 then code else if hasProc() then 1 else 2
+  if failed = 0 then code else if early = 0 then 2 else if code != 0 then code else if isBsd() then 2 else 1
 
 -- Where a read into the selected input buffer from lo on may end. Large reads are for large inputs, where
 -- they cost less than the pages of a large buffer do.
@@ -11741,7 +11785,8 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
   -- Whatever is opened or assigned below needs some of the arena.
   -- Every operation asks for room before it allocates. If one asked for too little, stop here: its
   -- result is wrong and has not been written yet.
-  if word(byteBufBytes(mem), sOom()) = 1 then (let told := complain(mem, lit("out of memory within an operation"), 0); 2) else
+  let oom := word(byteBufBytes(mem), sOom());
+  if oom != 0 then (let told := complain(mem, if oom = 2 then lit("fatal: a text of 1 GiB or more") else lit("out of memory within an operation"), 0); 2) else
   if why = exitGrow() || (why >= exitOpenIn() && !spare(byteBufMutBytes(mem), k, 4194304)) then
     let big := biggerMask(k, need);
     if big = k then (let out := complain(flushAll(mem, k), lit("out of memory"), 0); 2) else
@@ -11781,7 +11826,7 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
       let gone := complain(flushAll(next, k), lit("fatal: cannot open file for reading"), name);
       2
     else
-      let named := if name = 1 && hasProc() then nameStdin(byteBufMutBytes(next), k) else 0;
+      let named := if name = 1 && !isBsd() then nameStdin(byteBufMutBytes(next), k) else 0;
       let w := startFile(byteBufMutBytes(next), k, fd);
       drive(next, k)
   else if why = exitOpenIn() || why = exitOpenOut() then
@@ -11944,7 +11989,7 @@ partial def options(mem: ByteBuf, k: u64, i: u64, pos: u64, haveProg: u64) : Byt
         options(next, k, at + 1, 0, 1)
       else
         let s := textBlock(byteBufMutBytes(mem), k, byteBufSlice(v, from, byteBufLen(v)));
-        let q4 := option(byteBufMutBytes(mem), k, o, s, if o = 70 && !hasProc() then 1 else 0);
+        let q4 := option(byteBufMutBytes(mem), k, o, s, if o = 70 && isBsd() then 1 else 0);
         options(mem, k, at + 1, 0, haveProg)
     else
       -- Options of gawk that change nothing here: nothing is warned about, and there is no optimizer to turn off.
