@@ -1152,7 +1152,7 @@ def look_suite(candidate, ref_fd, base):
 
     looks = [['--color=always'], ['--hyperlink=always'], ['--color=always', '--hyperlink'], ['--color', 'always', '--hyper=always', '--format', '<{}|{/.}>'], ['--format', '{//}:{/}:{.}:{{}}'], []]
     searches = [[], ['-j1'], ['-j4', '.'], ['.', '.'], ['.', './'], ['.', 'd.ir', 'kinds'], ['.', 'kinds//'], ['.', 'd.ir/../names/.'], ['.', '../' + place.name], ['.', str(place)], ['-a'], ['-H'], ['-0'], ['-L'], ['-j1', '-L', '.', 'kinds'],
-                ['--path-separator=+-'], ['--path-separator', '\x1b'], ['--path-separator=/', '.', 'kinds//'], ['--strip-cwd-prefix=never'], ['--strip-cwd-prefix', '-0'], ['-C', 'kinds'], ['-C', 'd.ir', '-a'], ['-t', 'd'], ['-t', 'l'], ['-1', 'README'],
+                ['--path-separator=+-'], ['--path-separator', '\x1b'], ['--path-separator=/', '.', 'kinds//'], ['--strip-cwd-prefix=never'], ['--strip-cwd-prefix', '-0'], ['-C', 'kinds'], ['-C', 'd.ir', '-a'], ['-t', 'd'], ['-t', 'l'], ['-1', '-j1', 'README'],
                 ['nothing'], ['-q']]
     for look in looks:
         for search in searches:
