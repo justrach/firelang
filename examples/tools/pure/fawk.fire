@@ -145,6 +145,9 @@ def sLitLead() : u64 := 1632   -- 8 if the best literal run was the first
 def sTryEnd() : u64 := 4080    -- where tryAt gives up
 def sTryStart() : u64 := 4088  -- start state for tryPlaces, 0 if it depends on the place
 def sFree() : u64 := 1664   -- free list heads by size class (0 to 127)
+def sSpare() : u64 := 4536  -- memory to make small blocks from before the heap is made longer, its end, and a list of blocks
+def sSpareEnd() : u64 := 4544 -- to go on with. These were the tables of arrays that have grown: nothing else asks for a
+def sSpares() : u64 := 4552 -- block of their size again, unless another array grows
 
 -- Awk values. A number is its IEEE bits; everything else is a quiet-NaN pattern no operation
 -- produces, with an arena address in the low 48 bits. A string value points at its span word.
@@ -206,10 +209,23 @@ partial def alloc(m: MutBytes, k: u64, n: u64) : u64
         let q := byteSet64(m, sFree() + c * 8, byteGet64(m, Bit.and(h, k)));
         h
       else
-        let p := byteGet64(m, sHeap());
         let size := classSize(c);
+        let was := byteGet64(m, sSpare());
+        let to := Bit.add(Bit.add(was, 8), size);
+        if to <= byteGet64(m, sSpareEnd()) then
+          let q1 := byteSet64(m, Bit.and(was, k), Bit.or(Bit.shl(size, 8), c));
+          let q2 := byteSet64(m, sSpare(), to);
+          Bit.add(was, 8)
+        else
+        let p := byteGet64(m, sHeap());
         let e := Bit.add(Bit.add(p, 8), size);
-        if e <= byteGet64(m, sLimit()) then
+        let next := byteGet64(m, sSpares());
+        if next != 0 && size <= 512 then
+          let q4 := byteSet64(m, sSpare(), Bit.sub(next, 8));
+          let q5 := byteSet64(m, sSpareEnd(), Bit.add(next, Bit.shr(byteGet64(m, Bit.and(Bit.sub(next, 8), k)), 8)));
+          let q6 := byteSet64(m, sSpares(), byteGet64(m, Bit.and(next, k)));
+          alloc(m, k, n)
+        else if e <= byteGet64(m, sLimit()) then
           let q1 := byteSet64(m, Bit.and(p, k), Bit.or(Bit.shl(size, 8), c));
           let q2 := byteSet64(m, sHeap(), e);
           Bit.add(p, 8)
@@ -227,6 +243,17 @@ partial def release(m: MutBytes, k: u64, p: u64) : u64
   let q1 := byteSet64(m, Bit.and(p, k), byteGet64(m, sFree() + c * 8));
   let q2 := byteSet64(m, sFree() + c * 8, p);
   if k = 1 then release(m, k, 0) else 0
+
+-- As release, for a block of which nobody may need another one as large. No more than two wait at a time, so that arrays
+-- that grow and go away again and again do not use up memory.
+partial def recycle(m: MutBytes, k: u64, p: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let next := byteGet64(m, sSpares());
+  if p = 0 then 0
+  else if Bit.shr(byteGet64(m, Bit.and(Bit.sub(p, 8), k)), 8) < 1024 || (next != 0 && byteGet64(m, Bit.and(next, k)) != 0) then release(m, k, p) else
+  let q1 := byteSet64(m, Bit.and(p, k), next);
+  byteSet64(m, sSpares(), p)
 
 -- Makes the block at p fit n bytes without moving it, which is possible while it is the last one in the
 -- heap. Returns 1, or 0 if it stays as it was.
@@ -1679,8 +1706,8 @@ partial def arrGrow(m: MutBytes, k: u64, a: u64) : u64
   let texts := byteGet64(m, Bit.and(Bit.add(a, 48), k));
   let q9 := if texts != 0 then byteSet64(m, Bit.and(texts, k), never()) else 0; -- no longer as split made it
   if oldEntries = 0 then 0 else
-  let q8 := release(m, k, oldIndex);
-  release(m, k, oldEntries)
+  let q8 := recycle(m, k, oldIndex);
+  recycle(m, k, oldEntries)
 
 -- Adds an uninitialized entry for the key in sKey; its value cell, or 0 if the arena must grow.
 partial def arrInsert(m: MutBytes, k: u64, a: u64, h: u64) : u64
@@ -1694,7 +1721,7 @@ partial def arrInsert(m: MutBytes, k: u64, a: u64, h: u64) : u64
   let n := byteGet64(m, Bit.and(Bit.add(a, 24), k));
   let e := Bit.add(byteGet64(m, Bit.and(Bit.add(a, 16), k)), Bit.mul(n, 24));
   let own := if h >= intKey() then key else
-    (let p := alloc(m, k, Bit.add(len, 8));
+    (let p := alloc(m, k, if len = 0 then 8 else Bit.and(Bit.add(len, 7), 1073741816)); -- as many words as copyWords writes
      let q2 := copyWords(m, k, p, spanOff(key), Bit.add(spanOff(key), len));
      span(p, len));
   let q3 := byteSet64(m, Bit.and(e, k), own);
