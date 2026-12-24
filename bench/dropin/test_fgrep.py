@@ -23,6 +23,9 @@ that these cases agree:
 - Numbers above U+10FFFF, which are no characters: GNU grep does not select a line for them where the pattern has a dot,
   but prints them as a match for it once the line is selected. So does fgrep. The two differ about some of these
   lines if there is a back-reference, or something like \\W next to the dot.
+- With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
+  but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
+  fgrep leaves it at the end of a block of 96 KiB.
 """
 import argparse
 import os
@@ -96,7 +99,7 @@ def run_tool(binary, args, cwd, env, stdin_data=None):
 EMPTY = b'a a\nxyz\nab\nb b\n' + b'\n' * 7 + b'_x9k\n' + b'\n' * 3
 
 # Cases of the kind that fuzz_fgrep.py prints for a difference: 'how' is file, stdin or pipe, and `files` is what to
-# search. Each of these has told a broken fgrep from a right one. The searches for places that stand out are only
+# search. Standard input is read from 'start' on, if there is one. Each of these has told a broken fgrep from a right one. The searches for places that stand out are only
 # planned for more than 8 KiB, and only what is well before the end of the file is searched with them.
 FOUND = [
     # what selects lines may leave out the beginning of a match, but -o prints all of it
@@ -147,17 +150,23 @@ def write_found(case, work):
 
 
 def run_found(binary, case, work, env, threads):
-    """Exit code, output and messages of one case; `threads` is None for the reference."""
+    """Exit code, output, messages, and the place where standard input is left if that is a file, for one case.
+    `threads` is None for the reference."""
     argv = [str(binary), *([] if threads is None else ['-j', threads]), *case['args']]
     data = case['files'][case['names'][0]] if case['how'] == 'pipe' else None
-    source = open(work / case['names'][0], 'rb') if case['how'] == 'stdin' else subprocess.DEVNULL if data is None else None
+    source = open(work / case['names'][0], 'rb', buffering=0) if case['how'] == 'stdin' else subprocess.DEVNULL if data is None else None
+    place = None
     try:
+        if case['how'] == 'stdin':
+            source.seek(case.get('start', 0))
         done = subprocess.run(argv + case['names'] if case['how'] == 'file' else argv, cwd=work, env=env, timeout=30,
                               capture_output=True, **({'stdin': source} if data is None else {'input': data}))
+        if case['how'] == 'stdin':
+            place = source.tell()
     finally:
         if case['how'] == 'stdin':
             source.close()
-    return done.returncode, done.stdout, done.stderr
+    return done.returncode, done.stdout, done.stderr, place
 
 
 def check_found(candidate, ref_grep, root, env):
@@ -169,9 +178,10 @@ def check_found(candidate, ref_grep, root, env):
         want = run_found(ref_grep, case, work, place, None)
         for threads in dict.fromkeys(('1', case['threads'])):
             got = run_found(candidate, case, work, place, threads)
-            if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
+            if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b'') or got[3] != want[3]:
                 raise AssertionError(f'FOUND[{number}], threads {threads}, {case["args"]}: exit {got[0]} for {want[0]}, '
-                                     f'{got[1][:200]!r} for {want[1][:200]!r}, messages {got[2][:80]!r} for {want[2][:80]!r}')
+                                     f'{got[1][:200]!r} for {want[1][:200]!r}, messages {got[2][:80]!r} for {want[2][:80]!r}, '
+                                     f'standard input left at {got[3]} for {want[3]}')
     return len(FOUND)
 
 
@@ -833,6 +843,60 @@ def check_redirected(ref_grep, candidate, work, env):
     return len(cases)
 
 
+def check_left_input(ref_grep, candidate, work, env):
+    """What the next program finds in the same standard input: `(grep -m1 5; head -1) < file` goes on behind the line."""
+    numbers = b''.join(b'%d\n' % i for i in range(1, 200001))
+    files = {'numbers': numbers, 'few': numbers[:5000], 'open_end': b'a\n5\nb\n5', 'nul': b'x\n5\n\0\n5\n' + numbers, 'none': b'',
+             'letters': b'q\n' * 90000 + b'5 k\n' + b'k\n' * 9000}
+    for name, data in files.items():
+        (work / f'in_{name}').write_bytes(data)
+
+    def left(binary, args, name, start, null):
+        with open(work / f'in_{name}', 'rb', buffering=0) as source, open(os.devnull, 'wb') as nowhere:
+            source.seek(start)
+            done = subprocess.run([str(binary), *args], cwd=work, env=env, stdin=source, timeout=30,
+                                  stdout=nowhere if null else subprocess.PIPE, stderr=subprocess.PIPE)
+            return done.returncode, done.stdout, messages(done.stderr), source.tell()
+
+    def writer(binary, args, name, null):
+        # what becomes of the program that writes the pipe: 0, or SIGPIPE if nobody has read all of it
+        with subprocess.Popen(['cat', f'in_{name}'], cwd=work, stdout=subprocess.PIPE) as cat, open(os.devnull, 'wb') as nowhere:
+            done = subprocess.run([str(binary), *args], cwd=work, env=env, stdin=cat.stdout, timeout=30,
+                                  stdout=nowhere if null else subprocess.PIPE, stderr=subprocess.PIPE)
+            cat.stdout.close()
+            return done.returncode, done.stdout, messages(done.stderr), cat.wait(30)
+    cases = [args.split() for args in (
+        '5', '-m1 5', '-m2 5', '-m3 -c 5', '-m1 -A2 5', '-m2 -C1 5', '-m1 -v 5', '-m2 -v 5', '-m5000 -v 5', '-m1 -n -o 5', '-m1 -b 5', '-m2 -v 7', '-m1 -z 5',
+        '-m1 k', '-m9000 k', '-m9001 k', '-m1 zz', '-m9 -A1 1999[89]', '-m300000 5', '-m0 5', '-m0 -L 5', '-m0 -c 5', '-c 5', '-c -v 5', '-a -m2 5', '-I 5', '-I -m1 5', '-q 5', '-l 5', '-L 5',
+        '-q -m1 5', '-l -m2 5', '-l -v 5', '-L zz', '-q k', '-l k', '-L -m1 k', '-q 199999', '-l 98766', '-m1 5 - -', '-m2 -H 5 - in_few', '-l 5 - -', '-m1 -f in_open_end')]
+    passed = 0
+    for args in cases:
+        for name in files:
+            for start, null in ((0, False), (3, False), (0, True)):
+                want = left(ref_grep, args, name, start, null)
+                for more in ([], ['-j4']) if name in ('numbers', 'letters') else ([],):
+                    got = left(candidate, more + args, name, start, null)
+                    if got != want:
+                        raise AssertionError(f'{more + args} < {name} from {start}{" > /dev/null" * null}: standard input left at {got[3]} for {want[3]}, '
+                                             f'exit {got[0]} for {want[0]}, {str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
+                    passed += 1
+        for name in ('numbers', 'nul'):
+            for null in (False, True):
+                want, got = writer(ref_grep, args, name, null), writer(candidate, args, name, null)
+                if got != want:
+                    raise AssertionError(f'cat {name} | {args}{" > /dev/null" * null}: cat ends with {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
+                                         f'{str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
+                passed += 1
+    for script in ('"$0" -m1 5; head -1', '"$0" -m2 -A3 7; "$0" -m1 7; tail -n 1', 'n=0; while "$0" -m1 1; do n=$((n+1)); done; echo $n',
+                   'while "$0" -m1 "1$"; do read x; echo "then $x"; done', '"$0" -c 5; cat', '"$0" -q 5; cat', '"$0" 9 > /dev/null; cat', 'cat in_few | ("$0" -m1 5; cat >/dev/null)'):
+        want, got = (subprocess.run(['/bin/sh', '-c', script, str(binary)], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
+                     for binary in (ref_grep, candidate) for source in [open(work / 'in_few', 'rb')])
+        if (got.returncode, got.stdout) != (want.returncode, want.stdout):
+            raise AssertionError(f'{script}: exit {got.returncode} for {want.returncode}, {got.stdout[:200]!r} for {want.stdout[:200]!r}')
+        passed += 1
+    return passed
+
+
 def check_denied(ref_grep, candidate, root, env):
     """Files and directories without read permission; as root the tools run as another user."""
     root.chmod(0o755)
@@ -1008,6 +1072,7 @@ def run_suite(candidate):
                 passed += 1
             passed += check_messages(ref_grep, candidate, work, env)
             passed += check_redirected(ref_grep, candidate, work, env)
+            passed += check_left_input(ref_grep, candidate, work, env)
             passed += check_denied(ref_grep, candidate, root, env)
 
     if not gnu:

@@ -190,6 +190,8 @@ def F_NGLOB() : u64 := 66400  -- patterns not looked at yet
 def F_SIZE() : u64 := 66408
 def F_DEV() : u64 := 66416
 def F_INO() : u64 := 66424
+def F_FROM() : u64 := 66960  -- where standard input was when its search began, plus one; NONE if it has no such place, 0 in other files
+def F_AFTER() : u64 := 66968  -- the end of the line that ended the search, counted from there
 
 -- Whole run.
 def G_OUT() : u64 := 66432  -- bytes waiting in the output area
@@ -634,7 +636,13 @@ def readInto(a: MutBytes, fd: u64, dst: MutBytes) : u64 uses [Io]
   catch Io.Invalid then (let e := setErr(a, 15); 0)
   catch Io.Failure then (let e := setErr(a, 12); 0)
 
--- The same for the bytes at position `at` of a file; the position that Io.read uses stays where it is.
+-- Move the place in fd where the next read begins, from 0 the start of the file, 1 where it is or 2 the end. Returns
+-- it plus one, or 0 where there is none, as in a pipe.
+def seekTo(fd: u64, at: u64, from: u64) : u64 uses [Io] :=
+  let p := try Io.seek(fd, at, from) catch Io.Invalid then 0 catch Io.Failure then 0;
+  Bit.add(p, 1)
+
+-- The same as readInto for the bytes at position `at` of a file; the position that Io.read uses stays where it is.
 def readAt(a: MutBytes, fd: u64, dst: MutBytes, at: u64) : u64 uses [Io]
   requires byteLen(a) >= AR()
   ensures result <= byteLen(dst)
@@ -8145,13 +8153,61 @@ partial def searchHeld(a: MutBytes, io: ByteBuf, c: Atomics, stop: u64) : ByteBu
   let v := byteSet64(a, G_HALT(), 0);
   search(a, awaitTurn(a, i2, c), stop, 0)
 
+-- The end of the n-th selected line in b[pos .. stop).
+partial def selectedEnd(a: MutBytes, b: Bytes, pos: u64, stop: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 || pos >= stop || stop > byteLen(b) then pos else
+  let eol := byteGet64(a, O_EOL());
+  let m := nextMatch(a, b, pos, stop);
+  let le := if m >= stop then stop else Bit.add(byteFind(b, m, stop, eol), 1);
+  if byteGet64(a, O_INVERT()) = 0 then selectedEnd(a, b, le, stop, n - 1) else
+  let ls := if m >= stop then stop else lineStart(b, pos, m, eol);
+  if pos < ls then selectedEnd(a, b, Bit.add(byteFind(b, pos, ls, eol), 1), stop, n - 1) else
+  selectedEnd(a, b, le, stop, n)
+
+-- What GNU grep has read of a file when it has the byte before n: blocks of 96 KiB.
+def blocksTo(n: u64) : u64 := Bit.mul(Bit.add((if n = 0 then 0 else n - 1) / BLOCK(), 1), BLOCK())
+
+-- The search of standard input ends with the line that ends at p, see leaveInput.
+def endsAt(a: MutBytes, p: u64) : u64
+  requires byteLen(a) >= AR()
+:= if byteGet64(a, F_FROM()) = 0 then 0 else byteSet64(a, F_AFTER(), Bit.add(byteGet64(a, F_BASE()), least(p, byteGet64(a, F_FILL()))))
+
+-- Selected lines are in b[pos .. stop), and n of them have ended the search: note where. With -v GNU grep takes the
+-- lines up to the next match, or to the end of its block, for one, so -m is reached though the first was enough.
+partial def endedIn(a: MutBytes, b: Bytes, pos: u64, stop: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let p := selectedEnd(a, b, pos, stop, n);
+  let left := byteGet64(a, F_LEFT());
+  let u := endsAt(a, p);
+  if left = 0 || byteGet64(a, O_INVERT()) = 0 || byteGet64(a, O_LIST()) != 0 || byteGet64(a, O_QUIET()) != 0 then 0 else
+  let most := Bit.sub(blocksTo(byteGet64(a, F_AFTER())), byteGet64(a, F_BASE()));
+  let hi := least(stop, most);
+  if hi > byteLen(b) || p >= hi then 0 else
+  let eol := byteGet64(a, O_EOL());
+  let m := nextMatch(a, b, p, hi);
+  let ls := if m >= hi then hi else lineStart(b, p, m, eol);
+  if p > ls || ls > byteLen(b) || byteCount(b, p, ls, eol) < left then 0 else
+  let v := byteSet64(a, F_LEFT(), 0);
+  endsAt(a, selectedEnd(a, b, p, ls, left))
+
 -- Search every line that is complete before position hi. Only bytes from lo on can end one.
 partial def searchTo(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, hi: u64) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   if hi <= lo || hi > byteBufLen(io) then io else
   let stop := lineStart(byteBufBytes(io), lo, hi, byteGet64(a, O_EOL()));
-  if stop = lo then io else searchHeld(a, io, c, stop)
+  if stop = lo then io else
+  if byteGet64(a, F_FROM()) = 0 then searchHeld(a, io, c, stop) else
+  let pos := byteGet64(a, F_POS());
+  let left := byteGet64(a, F_LEFT());
+  let i2 := searchHeld(a, io, c, stop);
+  let n := Bit.sub(left, byteGet64(a, F_LEFT()));
+  let u := if n = 0 || (byteGet64(a, F_LEFT()) != 0 && byteGet64(a, F_STOP()) = 0) || stop > byteBufLen(i2) then 0
+           else endedIn(a, byteBufBytes(i2), pos, stop, n);
+  i2
 
 -- Look for a match in the lines that b[lo .. hi) completes. Moves to the line of the first one, or past
 -- all of them.
@@ -8175,7 +8231,7 @@ partial def seek(a: MutBytes, b: Bytes, lo: u64, hi: u64) : bool
 partial def foundNul(a: MutBytes, io: ByteBuf, z: u64, stop: u64) : ByteBuf
   requires byteLen(a) >= AR()
 :=
-  if byteGet64(a, O_BINARY()) = 1 then (let u := byteSet64(a, F_HITS(), 0); let v := byteSet64(a, F_STOP(), 1); io) else
+  if byteGet64(a, O_BINARY()) = 1 then (let u := byteSet64(a, F_HITS(), 0); let v := byteSet64(a, F_STOP(), 1); let w := endsAt(a, Bit.add(z, 1)); io) else
   let u0 := byteSet64(a, F_BIN(), 1);
   let u1 := byteSet64(a, F_BINAT(), byteGet64(a, F_HITS()));
   let u2 := zapNuls(byteBufMutBytes(io), z, stop, byteGet64(a, O_EOL()));
@@ -8231,6 +8287,7 @@ partial def lineCounts(a: MutBytes, io: ByteBuf, lo: u64, hi: u64) : ByteBuf
     let v := took(a, 1);
     let w := byteSet64(a, G_USED(), 1);
     let x := byteSet64(a, F_STOP(), 1);
+    let y := endsAt(a, le);
     io
   ) else
   let v := moveTo(a, le, le);
@@ -8346,7 +8403,9 @@ partial def readLoop(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64) : ByteBuf us
   let u := filled(a, stop, n < size, len);
   let e := lastRead(a, n < size, Bit.add(byteGet64(a, F_BASE()), stop));
   let w := countBytes(a, n);
-  readLoop(a, digest(a, i1, c, fill, stop), c, fd)
+  let i2 := digest(a, i1, c, fill, stop);
+  let x := if byteGet64(a, O_MAX()) = 0 then byteSet64(a, F_STOP(), 1) else 0;
+  readLoop(a, i2, c, fd)
 
 -- What comes after the lines of a file: 0 nothing, 1 its name, 2 its count, 3 the note about a binary match.
 def ending(a: MutBytes) : u64
@@ -9407,6 +9466,38 @@ partial def walk(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, dir0: u64, en
     )
   )
 
+-- Read all that is left of a pipe, or its writer would find it closed.
+partial def drain(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  if byteBufLen(io) < IO_LO() + 65536 then io else
+  if readInto(a, fd, byteBufMut(io, IO_LO(), IO_LO() + 65536)) = 0 then io else drain(a, io, fd)
+
+-- After the search of standard input: the next program that reads the same open file goes on behind the last selected
+-- line if -m has ended the search, though context behind it is printed. A search that ended for another reason
+-- leaves nothing: neither in the file, nor in a pipe. With -q, -l and -L GNU grep stays where the last of its reads
+-- has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
+partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let from := if byteGet64(a, F_FROM()) = NONE() then 0 else byteGet64(a, F_FROM());
+  let after := byteGet64(a, F_AFTER());
+  let start := Bit.sub(from, 1);
+  let early := byteGet64(a, F_STOP()) != 0;
+  let u := byteSet64(a, F_FROM(), 0);
+  if byteGet64(a, G_HALT()) != 0 then io else
+  if byteGet64(a, O_QUIET()) != 0 || byteGet64(a, O_LIST()) != 0 then (
+    if from = 0 || !early || statFd(a, fd) != 8 then io else
+    let to := least(Bit.add(start, blocksTo(after)), byteGet64(a, F_SIZE()));
+    let v := if to <= start then 0 else seekTo(fd, to, 0);
+    io
+  ) else
+  if byteGet64(a, F_LEFT()) = 0 then (let v := if from = 0 then 0 else seekTo(fd, Bit.add(start, after), 0); io) else
+  if !early || (from != 0 && seekTo(fd, 0, 2) != 0) then io else
+  let v := byteSet64(a, F_ERR(), 0);
+  let i2 := drain(a, io, fd);
+  if byteGet64(a, F_ERR()) = 0 then i2 else failFile(a, i2)
+
 -- Reading standard input, a pipe or a device uses it up, so workers do that in the order of the output.
 partial def shared(name: Bytes) : bool := byteLen(name) > 5 && sameBytes(name, 0, lit("/dev/"), 0, 5)
 
@@ -9462,6 +9553,11 @@ partial def operand(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, name: Byte
     let v := byteSet64(a, W_SHARE(), if more then 1 else 0);
     let s := setSplit(a, mode = 0 || kind != 8 || std, byteGet64(a, F_SIZE()));
     let w := byteSet64(a, F_WHOLE(), if kind = 8 && !std && onDisk(byteGet64(a, F_DEV())) then 1 else 0);
+    let from := if std then seekTo(fd, 0, 1) else 0;
+    let u1 := byteSet64(a, F_FROM(), if std && from = 0 then NONE() else from);
+    let u2 := byteSet64(a, F_AFTER(), 0);
+    let u3 := byteSet64(a, F_STOP(), 0);
+    let u4 := byteSet64(a, F_LEFT(), byteGet64(a, O_MAX()));
     let i2 := searchOpen(a, i1, c, fd, kind);
     let paused := byteGet64(a, W_PAUSE()) != 0;
     let y := if !paused || mode != 2 then 0 else (
@@ -9476,12 +9572,13 @@ partial def operand(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, name: Byte
       i2
     ) else if paused then (
       let i3 := restOfFile(a, i2, c, fd);
-      let x := if std then 0 else closeFile(fd);
+      if std then leaveInput(a, i3, fd) else
+      let x := closeFile(fd);
       i3
-    ) else (
-      let x := if std then 0 else closeFile(fd);
-      i2
-    )
+    ) else
+    if std then leaveInput(a, i2, fd) else
+    let x := closeFile(fd);
+    i2
   )
 
 -- The operands in the records W_NEXTOP .. W_STOPOP.
