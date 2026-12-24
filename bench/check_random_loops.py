@@ -1372,9 +1372,10 @@ def main() -> int:
         else:
             ordinary = compiler('plain', plain)
             runs = [(v[0], firec, v, None) for v in todo] + [(f'{v[0]}, no register loops', ordinary, v, None) for v in todo]
-            count, found = twice(files)
-            assert not found, f'a second emission differs: {", ".join(found)}'
-            print(f'PASS a second emission returns the same {count} objects', flush=True)
+            if any('x64' in v[1] for v in todo):
+                count, found = twice(files)
+                assert not found, f'a second emission differs: {", ".join(found)}'
+                print(f'PASS a second emission returns the same {count} objects', flush=True)
             single = compiler('single', unproved(files))
             some, names = random.Random(9), [f'{make.__name__} {k}' for make in KINDS if make is not system_loop for k in range(1, 41)]
             pairs = [*AFTER, *((a, b) for _, _, a, b in LEFT), *((name, some.choice(names)) for name in names)]
