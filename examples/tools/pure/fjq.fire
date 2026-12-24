@@ -3181,6 +3181,19 @@ partial def spliceArr(m: MutBytes, a: u64, from: u64, to: u64, b: u64) : u64
   let w := wr(m, r, len);
   arrVal(r)
 
+-- v, which may have got something newer than itself in place, stays whole for the forks
+-- since it was made.
+partial def raiseSince(m: MutBytes, k: u64, off: u64, top: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if k = 0 || rd(m, add(k, 32)) <= off then 0 else
+  let z := wr(m, add(k, 32), top);
+  raiseSince(m, rd(m, add(k, 8)), off, top)
+partial def grown(m: MutBytes, v: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if !owned(v) || full(m) then v else
+  let z := if tagOf(v) < 65532 then 0 else raiseSince(m, get(m, 96), offOf(v), get(m, 48));
+  v
+
 -- t with t[k] = x, as jq's jv_set.
 partial def setKey(m: MutBytes, t: u64, k: u64, x: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -3188,7 +3201,7 @@ partial def setKey(m: MutBytes, t: u64, k: u64, x: u64) : u64
   let kk := kindOf(m, k);
   if kk = 5 && (kt = 7 || kt = 1) then
     let o := if kt = 1 then objVal(objNew(m, 4)) else force(m, t);
-    objPut(m, o, k, x)
+    grown(m, objPut(m, o, k, x))
   else if kk = 4 && (kt = 6 || kt = 1) then
     let d := numOf(m, k);
     if isNan(d) then failLit(m, lit("Cannot set array element at NaN index")) else
@@ -3196,7 +3209,7 @@ partial def setKey(m: MutBytes, t: u64, k: u64, x: u64) : u64
     let a := if kt = 1 then arrVal(arrNew(m, 4)) else force(m, t);
     let j := if neg64(i) then add(i, arrLen(m, a)) else i;
     if neg64(j) then failLit(m, lit("Out of bounds negative array index")) else
-    if j > 536870911 then failLit(m, lit("Array index too large")) else arrSet(m, a, j, x)
+    if j > 536870911 then failLit(m, lit("Array index too large")) else grown(m, arrSet(m, a, j, x))
   else if kk = 7 && (kt = 6 || kt = 1) then
     let a := if kt = 1 then arrVal(arrNew(m, 4)) else force(m, t);
     let b := sliceBounds(m, keyPart(m, k, lit("start")), keyPart(m, k, lit("end")), arrLen(m, a));
@@ -5058,10 +5071,13 @@ partial def apart(m: MutBytes, n: u64) : bool
   if n = 0 then true else
   let k := nKind(m, n);
   if k = N_CONST() || k = N_VAR() then true else
-  if k = N_INDEX() || k = N_BIN() then apart(m, nA(m, n)) && apart(m, nB(m, n)) else
-  if k = N_PIPE() || k = N_NEG() then apart(m, nA(m, n)) else
+  if k = N_INDEX() || k = N_BIN() || k = N_COMMA() || k = N_AND() || k = N_OR() || k = N_ALT() then apart(m, nA(m, n)) && apart(m, nB(m, n)) else
+  if k = N_PIPE() || k = N_NEG() || k = N_ARR() || k = N_OBJ() || k = N_EACH() then apart(m, nA(m, n)) else
   if k = N_STR() then apart(m, nB(m, n)) else
-  k = L_ITEM() && apart(m, nA(m, n)) && apart(m, nB(m, n))
+  if k = N_SLICE() then apart(m, nA(m, n)) && apart(m, nB(m, n)) && apart(m, nC(m, n)) else
+  if k = N_IF() then nC(m, n) != 0 && apart(m, nA(m, n)) && apart(m, nB(m, n)) && apart(m, nC(m, n)) else
+  -- a key without a value is one of the input
+  (k = L_ITEM() || k = L_PAIR() && nB(m, n) != 0) && apart(m, nA(m, n)) && apart(m, nB(m, n))
 -- Number of steps of a path, or NONE if it is another kind of path.
 partial def countSteps(m: MutBytes, n: u64, env: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -5231,8 +5247,8 @@ partial def genAssign(m: MutBytes, n: u64, env: u64) : u64
   requires byteLen(m) >= 65536 :=
   let op := nC(m, n);
   let steps := countSteps(m, nA(m, n), env);
-  let direct := steps != 0 && steps != NONE();
-  if op = TK_UPDATE() then (if direct then change(m, nA(m, n), env, nB(m, n), 0, 0, steps) else modify(m, nA(m, n), env, nB(m, n), 0, 0)) else
+  let direct := steps != NONE();
+  if op = TK_UPDATE() then (if direct && steps != 0 then change(m, nA(m, n), env, nB(m, n), 0, 0, steps) else modify(m, nA(m, n), env, nB(m, n), 0, 0)) else
   let s := slots(m, 2);
   -- a value that has nothing to do with the input leaves that the only reference
   let a := ins(m, if apart(m, nB(m, n)) then OP_STORE() else OP_DUP(), s);
@@ -5291,6 +5307,10 @@ partial def genSlice(m: MutBytes, n: u64, env: u64, f: u64, p: u64) : u64
   let j := if nD(m, n) != 0 then op1(m, G_BUMP(), 0) else 0;
   insAll(m, OP_SLICE(), f, add(s, 8), add(s, 16), 0)
 
+-- Whether the first operand of all is the input itself.
+partial def growsInput(m: MutBytes, n: u64) : bool
+  requires byteLen(m) >= 65536 :=
+  if nKind(m, n) = N_BIN() then growsInput(m, nA(m, n)) else nKind(m, n) = N_ID()
 partial def genBin(m: MutBytes, n: u64, env: u64) : u64
   requires byteLen(m) >= 65536 :=
   let op := nC(m, n);
@@ -5304,7 +5324,8 @@ partial def genBin(m: MutBytes, n: u64, env: u64) : u64
     insAll(m, OP_KBIN(), op, 0, 0, nA(m, nA(m, n)))
   else
   let s := slots(m, 2);
-  let a := keepIn(m, s);
+  -- `. + [$x]` adds to an array that nothing else refers to in place
+  let a := if growsInput(m, n) && apart(m, nB(m, n)) then ins(m, OP_STORE(), s) else keepIn(m, s);
   let b := subUnit(m, nB(m, n), env, 0);
   let c := ins(m, OP_STORE(), add(s, 8));
   let d := again(m, s);
@@ -7972,7 +7993,7 @@ partial def arith(m: MutBytes, op: u64, a: u64, b: u64) : u64
     if ka = 1 then b else if kb = 1 then a else
     if ka != kb || ka < 5 then failType2(m, a, b, lit(" cannot be added")) else
     if ka = 5 then concatStr(m, a, b) else
-    if ka = 6 then concatArr(m, a, b) else mergeObj(m, a, b)
+    grown(m, if ka = 6 then concatArr(m, a, b) else mergeObj(m, a, b))
   else if op = 45 then
     if nums then Float.sub(numOf(m, a), numOf(m, b)) else
     if ka = 6 && kb = 6 then without(m, force(m, a), force(m, b), 0, arrVal(arrNew(m, 8))) else
@@ -7981,7 +8002,7 @@ partial def arith(m: MutBytes, op: u64, a: u64, b: u64) : u64
     if nums then Float.mul(numOf(m, a), numOf(m, b)) else
     if ka = 5 && kb = 4 then repeatStr(m, a, numOf(m, b)) else
     if ka = 4 && kb = 5 then repeatStr(m, b, numOf(m, a)) else
-    if ka = 7 && kb = 7 then mergeDeep(m, force(m, a), force(m, b), 0) else
+    if ka = 7 && kb = 7 then grown(m, mergeDeep(m, force(m, a), force(m, b), 0)) else
     failType2(m, a, b, lit(" cannot be multiplied"))
   else if op = 47 then
     if nums then
@@ -11699,17 +11720,27 @@ partial def popFork(m: MutBytes, k: u64) : u64
   requires byteLen(m) >= 65536 :=
   set(m, 96, rd(m, add(k, 8)))
 
--- A loop's state v, just set, has to survive backtracking to the forks that are
--- newer than the loop, the ones above `base`: those older than v, or all of them if
--- something newer may have been put into v, keep what is on the heap now.
-partial def raiseTop(m: MutBytes, k: u64, base: u64, off: u64, top: u64) : u64
+-- What backtracking to a fork frees: all that was allocated since, for its heap top is
+-- never below that of an older fork, and nothing older than it refers to anything newer.
+-- `grown` keeps that true when a value gets something new in place, by `raiseTop`: what is
+-- on the heap now stays for these forks.
+partial def raiseTop(m: MutBytes, k: u64, base: u64, top: u64) : u64
   requires byteLen(m) >= 65536 :=
   if k <= base then 0 else
-  let z := if rd(m, add(k, 32)) <= off then wr(m, add(k, 32), top) else 0;
-  raiseTop(m, rd(m, add(k, 8)), base, off, top)
+  let z := wr(m, add(k, 32), top);
+  raiseTop(m, rd(m, add(k, 8)), base, top)
+-- The oldest fork above `base`.
+partial def oldestFork(m: MutBytes, k: u64, base: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let older := rd(m, add(k, 8));
+  if older <= base || older >= k then k else oldestFork(m, older, base)
+-- A loop's state v, just set, has to survive backtracking to the forks that are newer than
+-- the loop, the ones above `base`.
 partial def hold(m: MutBytes, v: u64, base: u64) : u64
   requires byteLen(m) >= 65536 :=
-  if tagOf(v) < 65530 then 0 else raiseTop(m, get(m, 96), base, if owned(v) then NONE() else offOf(v), get(m, 48))
+  let k := get(m, 96);
+  if tagOf(v) < 65530 || k <= base then 0 else
+  if !owned(v) && rd(m, add(oldestFork(m, k, base), 32)) > offOf(v) then 0 else raiseTop(m, k, base, get(m, 48))
 
 -- Path tracking: the path is a chain of (key, previous) cells.
 partial def pathPush(m: MutBytes, key: u64, v: u64) : u64
@@ -11879,7 +11910,7 @@ partial def stepUp(m: MutBytes, v: u64, key: u64, x: u64, f: u64) : u64
   if f = 2 && x = V_NULL() then v else
   let k := kindOf(m, v);
   -- the first complaint would be about reading it
-  let r := if f != 1 || k = 1 || k = 7 && isStr(key) || k = 6 && isNum(key) then 0 else getKey(m, v, key);
+  let r := if f != 1 || k = 7 && isStr(key) || k = 6 && isNum(key) then 0 else getKey(m, v, key);
   if r >= V_FAIL() then r else setKey(m, v, key, x)
 partial def startLoop(m: MutBytes, v: u64, at: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -12180,7 +12211,7 @@ partial def runFold(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
     if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
     let z := wr(m, slot, v);
     let base := rd(m, add(if b = 0 then slot else add(fp, b), 8));
-    let y := if v != old then raiseTop(m, get(m, 96), base, NONE(), get(m, 48)) else hold(m, acc, base);
+    let y := if v != old then raiseTop(m, get(m, 96), base, get(m, 48)) else hold(m, acc, base);
     go(m, 1, acc, fp)
   else
   if op = OP_FINISH() then
@@ -12303,7 +12334,9 @@ partial def runRest(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
     if rd(m, add(slot, 8)) >= rd(m, offOf(v)) then go(m, b, v, fp) else go(m, next, rd(m, loopSlot(m, v, slot)), fp)
   else
   if op = OP_PLACE() then
-    let z := wr(m, loopSlot(m, rd(m, slot), slot), acc);
+    let v := rd(m, slot);
+    let z := wr(m, loopSlot(m, v, slot), acc);
+    let g := grown(m, v);
     let y := wr(m, add(slot, 8), add(rd(m, add(slot, 8)), 1));
     go(m, b, acc, fp)
   else
@@ -12515,7 +12548,7 @@ partial def partStep(m: MutBytes) : u64
     if get(m, 952) = 0 then (let d := set(m, 1832, ST_PART()); let e := set(m, 496, PART_STOPS()); partStep(m)) else
     let k := stackTop(m, add(STACK_BASE(), 72));
     let d := set(m, 96, k);
-    let e := raiseTop(m, k, STACK_BASE(), NONE(), get(m, 48));
+    let e := raiseTop(m, k, STACK_BASE(), get(m, 48));
     let f := set(m, 96, rd(m, add(k, 8)));
     let g := set(m, 496, PART_NEXT());
     S_MORE()

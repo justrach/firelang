@@ -667,7 +667,7 @@ def check_changes(agree):
         agree('changes', ['-c', *args, '. as $root | ' + changes], '\n'.join(update_text(rng) for _ in range(8)).encode())
         passed += 1
     for program in ['.a |= empty', '.a[] |= empty', '.[0] |= empty', '.a.b |= select(. != null)', '.b[-1][1:] = "x"', '.a.b.c.d = 1 | del(.a.b.c.d)', 'reduce range(3000) as $i (.; .["k\\($i % 20)"] += $i)',
-                    '.[nan] = 1', '.[5000000000] = 1', '.a[1.7] |= [.]', '.a["b"] += {c: 1}', '.a[$ENV.x]? = 1', 'del(.a.b?)', 'del(.[-1])', 'del(.a[0].b, .c)']:
+                    '.[nan] = 1', '.[5000000000] = 1', '.a[1.7] |= [.]', '.a["b"] += {c: 1}', '.a[$ENV.x]? = 1', '[0] as $k | .[$k] = 1', 'null as $k | .[$k] = 1', 'true as $k | .[$k] += 1', '.[[0]] = 1', '. += 1', '. //= [1]', '. -= [1]', '. = [.]', 'del(.a.b?)', 'del(.[-1])', 'del(.a[0].b, .c)']:
         for text in [b'null', b'{}', b'[]', b'[1,[2]]', b'{"a":null,"b":[]}', b'{"a":[{"b":1},{"b":[2]},3]}', b'{"a":{"b":{"c":{}}}}', b'7', b'"s"']:
             agree('change', ['-c', program], text)
             passed += 1
@@ -675,6 +675,41 @@ def check_changes(agree):
     for constant in values:
         tests = ', '.join(f'. {test} {constant}, {constant} {test} .' for test in ['<', '<=', '>', '>=', '==', '!='])
         agree('comparison', ['-c', f'[{tests}, . < nan, . > nan, nan < ., . == nan]'], '\n'.join(values).encode())
+        passed += 1
+    return passed
+
+
+# Steps of a `reduce` that make its value longer, in place if nothing else refers to it.
+PIECE = ['[$x]', '[$x.a?]', '[$x, 1]', '$x', '{a: $x}', '{b: 1, "k\\($x.b? // 0)": $x}', '($x, [1])', 'null', '[[$x]]', '($x.c? // [2])', '[.]', '{a: .}', '.', '[length?]', '{a}', '($x | tojson)',
+         '(if $x then [1] else [2] end)', '(if $x == 1 then [7] end)', '[$x | arrays | .[1:]]', '($x | (.c? // .)[]?)', '[$x == 1 and $x]', '($x.b? // $x)', '[$x.a?] + [$x]', '"q"', '1', '[1, 2, 3][(. += [9] | length):]', '[1, 2, 3][:(. += [9] | length)]', '[(length, $x)]', '($x, [length])', '[$x and .]', '[. or $x]',
+         '(if (. += [9] | length) > 3 then [$x] else [2] end)', '(if $x then [. += [9] | length] else [2] end)',
+         '(if $x == 1 then [7] else [. += [9] | length] end)', '([-$x]?)', '"\\(length)"', '{(tojson): $x}', '[.[]?]']
+GROW = ['. + P', '. + P + P', 'P + .', '. += P', '. -= P', '. *= P', '. //= P', '. = P', '. - P', '.a += P', '.a = P', '.[0] += P', '.[-1] = P', '.[$x.b? // 0] += P', '.[$x.c? // 0] = P', '. as $s | (. + P) | [$s, .]',
+        '. as $s | . + P + $s', '[., . + P]', '(. + P), (. + P)', '(. + P) | (. + P)', 'try (. + P) catch [.]', '(. + P)? // .', 'first(. + P, .)', '[limit(2; . + P, .)] | .[-1]', 'reduce ($x, 3) as $x (.; . + P)',
+        'if $x then . + P else . + P end', '[foreach ($x, 2) as $x (.; . + P)] | .[-1]', 'label $o | (. + P) | ., break $o', '. + P | .[0:2]?', '. + (P as $y | $y)', '[(. + P), .] | .[1]', 'def f: . + P; f | f', '(. + P) as $t | $t + P']
+
+
+def check_growing(agree):
+    """Values that get longer in every step."""
+    rng, passed = random.Random(6174), 0
+    texts = [b'[{"a":0,"b":"0","c":[0]},{"a":[1],"b":"b"},{"a":null},1]', b'[1,"x",null,[2]]', b'[[1],[2,3],[4]]', b'["ab","cd","\xc3\xa9"]', b'[{"a":{"b":1},"b":{"c":2}},{"a":{"c":3},"b":{"c":4}}]']
+    for step in GROW:
+        for start in ['[]', '{}', '""', 'null', '[1,2]', '{a: []}', '{"a":[1]}', '.', '.[0]']:
+            made = [re.sub(r'\bP\b', lambda piece: rng.choice(PIECE), step) for _ in range(4)]
+            agree('growing', ['-c', ', '.join(f'(try reduce .[] as $x ({start}; {one}) catch ["E", .])' for one in made)], b'\n'.join(texts))
+            passed += 1
+    # something new in something old that has room for it, when a fork made in between goes on
+    for start, step in [('[1,2,3]', '.[length] = N'), ('[1,2,3]', '. + N'), ('[1,2,3]', '. += N'), ('{a: [1,2,3]}', '.a += N'), ('({a: 1} | .b = 2)', '. + {"k\\($x | length)": N}'), ('({a: 1} | .b = 2)', '. * {"k\\($x | length)": N}'),
+                        ('({a: {b: 1}} | .a.c = 2)', '.a |= . * {"k\\($x | length)": N}'), ('({a: 1} | .b = 2)', '.["k\\($x | length)"] = N'), ('({a: {b: 1}} | .a.c = 2)', '.a["k\\($x | length)"] = N'), ('{a: [1,2,3]}', 'setpath(["a", (.a | length)]; N)'),
+                        ('{a: [1,2,3]}', '.a[length:] = N'), ('{a: [1,2,3]}', '(.a, .b) += N'), ('[[1,2,3],[4,5,6]]', '.[] += N'), ('[1,2,3,4]', '.[] |= [., N]'), ('{a: [1,2,3], b: 5}', '.[] |= [., N]')]:
+        for after in ['label $o | (S) | ., break $o', 'first((S) | ., 1)', '[limit(1; (S) | ., 1)] | .[0]', 'label $o | [S] | .[0] | ., break $o', 'label $o | {z: .} | (.z |= (S)) | .z | ., break $o', '(S) as $t | [[range(9)]] as $u | $t',
+                      '(S) | . as $t | [[range(9)]] | $t', '[S, [[1]]] | .[0]', 'S']:
+            new = rng.choice(['($x | [[.]])', '[[$x]]', '[$x, [$x]]', '($x | [{a: .}])'])
+            agree('new in old', ['-c', f'reduce .[] as $x ({start}; {after})'.replace('S', step).replace('N', new) + ', ([.[] as $x | ' + f'{start} | {after}]'.replace('S', step).replace('N', new) + ')'], b'["ab",[1],{"b":1,"c":[2],"d":null},"abcd",[1,2,3,4,5]]')
+            passed += 1
+    # far too slow, or too big for the memory, if every step makes a new array
+    for step, size in [('. + [$i]', 70000), ('. + {"k\\($i)": $i}', 70000), ('. + "ab"', 70000), ('. + (if $i % 2 == 0 then [$i] else [] end)', 70000), ('. += [$i]', 3000), ('. + [$i] + [1, 2]', 3000), ('.a += [$i]', 3000)]:
+        agree('growing', ['-nc', f'reduce range({size}) as $i (null; {step}) | length, (.a? // . | .[-2:]? // length)'], b'')
         passed += 1
     return passed
 
@@ -1712,6 +1747,7 @@ def run_suite(candidate):
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
+        passed += check_growing(agree)
         passed += check_equal_strings(agree)
         passed += check_comparisons(agree)
         passed += check_parts(agree)
