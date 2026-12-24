@@ -1545,6 +1545,35 @@ def check_modules(ref_jq, candidate, work, env):
     return passed
 
 
+def check_module_facts(ref_jq, candidate, work, env):
+    """modulemeta: what a module says about itself, its imports and the names of its functions."""
+    top = (work / 'facts').resolve()
+    (top / 'sub').mkdir(parents=True)
+    constants = ['-1', '3-1', '(2*3)', '7/2', '7%3', '(1==1)', '(1<2)', '("a"+"b")', '(1/0)', '(1+1+1)', '[1,2+3]', '{b:(1+2)}', '([1]+[2])', '1.10', '(1.10+0)', '(100000000000000000000+0)', '({a:1}+{b:2})', '("a"*2)',
+                 '(1|2)', '(null+1)', '("a,b"/",")', '"x\\(1)"', '$x', '[]', '{}', 'null']
+    texts = {'b': 'def b: 1;', 'c': 'module {};', 'e': ' ', 'comment': '# c', 'sum': '1+1', 'main': 'def x: 1; .', 'sub/c': 'module {a:1};', 'bad': 'syntax error (', 'three': 'module 3; def x: 1;', 'sub/sub': 'def q: 1;',
+             'a': 'module {"name":"a","version":1.50,"k":[1,{"x":"\\u0061"}],"deps":3,"defs":4}; import "b" as b; import "./sub/c" as c {"search":"./","z":1}; import "d" as $d; import "d" as $e {search:["../q","x"]};'
+                  'include "b" {"as":"zz","relpath":7,"is_data":0}; def f: 1; def g(x): def h: 2; x; def f(a;b;$c): 3; def f: 4;',
+             'none': 'import "nope" as n; def x: y;', 'names': 'def z: 1; def a: z; def z: 2; def b(x; $y; $z): 1; def _x: 1; def m::x: 1;', 'late': 'import "b" as b; module {};'}
+    texts |= {f'constant{i}': 'module {a:%s};' % text for i, text in enumerate(constants)}
+    for name, text in texts.items():
+        (top / f'{name}.jq').write_text(text)
+    calls = [(['-nc', '--arg', 'x', name, '$x | modulemeta', *flags], b'') for name in [*texts, 'nope', './a', '../facts/b', '/nope', '', 'sub/sub', 'sub', 'b.jq', 'q\\b'] for flags in ([], ['-L', '.'], ['-L', 'nonex', '-L', str(top)])]
+    calls += [(['-L', '.', '-c', *args], data) for args, data in [
+        (['-n', '[range(300) as $i | ("a", "b", "e") | modulemeta | .defs | length] | add'], b''), (['-n', 'def f($n): if $n == 0 then ("a" | modulemeta) else (f($n - 1) | {x: .}) end; f(50)'], b''),
+        (['.x as $x | .n | modulemeta | [$x, .deps[0]]'], b'{"n":"a","x":[1,2]}\n{"n":"b","x":3}\n{"n":"zz"}\n{"n":"e"}\n[1]\n'), (['[.[] | try modulemeta catch .]'], b'["a","b",null,"nope","../x"]'),
+        (['-n', 'reduce ("a", "b", "c") as $m ([]; . + [$m | modulemeta]) | ., (.[0].deps |= length)'], b''), (['-n', '[inputs | modulemeta]'], b'"a" "b" "c"'), (['-n', 'input as $a | ($a | modulemeta), input'], b'"a" "b" "c"'),
+        (['-n', 'import "b" as b; b::b, ("b" | modulemeta)'], b''), (['-n', 'def modulemeta: 7; "b" | modulemeta'], b''), (['-n', '[builtins | .[] | select(startswith("module"))]'], b''), (['-n', 'path("b" | modulemeta)'], b''),
+        (['-n', 'try ("b" | modulemeta | error) catch .'], b''), (['map(modulemeta | .defs) | length'], b'[' + b'"a",' * 3000 + b'"b"]'), (['-n', 'first("a" | modulemeta), ("three", "b" | modulemeta)'], b''),
+        (['-n', '("b" | modulemeta | .defs[0]) |= ascii_upcase'], b''), (['-n', '3 | modulemeta'], b''), (['modulemeta'], b'"a\\u0000b"\n"b"'), (['try modulemeta catch .'], b'"\\u0000" "b\\u0000"'), (['-n', '"b" as $x | $x | modulemeta as {defs: [$a]} | $a, $x'], b'')]]
+    for args, data in calls:
+        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env={**env, 'HOME': str(top / 'none')}, input=data, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        # the message about a text that is no module may have other words
+        if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or (ref.returncode or not ref.stderr) and ref.stderr != cand.stderr:
+            differ(f'modulemeta: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+    return len(calls)
+
+
 def check_shapes(agree):
     """Objects one after the other with the same keys, nearly the same or others, for what is remembered about keys."""
     rng = random.Random(4243)
@@ -1833,6 +1862,7 @@ def run_suite(candidate):
                 differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
             passed += 1
         passed += check_modules(ref_jq, candidate, work, env)
+        passed += check_module_facts(ref_jq, candidate, work, env)
         passed += check_shapes(agree)
         passed += check_whole_numbers(agree)
         passed += check_records(agree, work)

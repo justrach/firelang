@@ -110,7 +110,7 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 ### Where `fjq` differs from jq 1.7.1
 
 - `now` is a whole number of seconds: the runtime has no finer clock.
-- Missing: `modulemeta`, and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1` and `yn`.
+- Missing: the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1` and `yn`.
 - The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
 - With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
 - `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
@@ -119,7 +119,7 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 - `TZ` is read by the rules of glibc, and `mktime` knows the years before 1900, on every system: jq leaves both to the C library, so that of macOS answers differently for `TZ=nonsense`, and refuses such years with `invalid gmtime representation`.
 - `--help` and `--build-configuration` have texts of their own.
 - A variable of the environment without `=`, which no shell makes, is left out.
-- What `--seq` says about malformed texts, and some of what stands after `jq: error:` on standard error, can differ in wording.
+- What `--seq` says about malformed texts, what `modulemeta` writes to standard error about a module with a mistake in it, and some of what stands after `jq: error:` on standard error, can differ in wording.
 
 ### Blood's own benchmark
 
