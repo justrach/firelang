@@ -1354,6 +1354,67 @@ SOURCES = ['. as $__loc__ | 1', 'def f($__loc__): 1; f(2)', '. as [$__loc__] | 1
            '{"a":$__loc__}', '$__loc__$__loc__', '1\r', '1,\r\n2', '"a\rb"', '# c\r\n2', '\r1', '.\ra', '1 # a\r', '1 \x0c', '1 # a\\\n+2']
 
 
+MODULES = {
+    'lib/a.jq': 'module {"name":"a","version":1,"x":[1,{"y":null}]};\nimport "b" as b;\nimport "b" as c {search:"./"};\ninclude "inc";\n'
+                'import "d" as $d {"extra":true};\ndef f: "a.f" + b::g;\ndef f($x): $x + 1;\ndef h(g): [g, g];\ndef _p: 1;\n'
+                'def loc: $__loc__;\ndef dd: $d;\ndef dd2: $d::d;\ndef k: inc1;\n',
+    'lib/b.jq': 'def g: "b.g"; def same: "b";\n', 'lib/inc.jq': '# all of\n# this\ndef inc1: "inc1"; def same: "inc"; def map(f): "mymap";',
+    'lib/d.json': '{"k":[1,2]} 3 "x"\n', 'lib/pack/pack.jq': 'def p: "pack";\n', 'home/.jq': 'def fromhome: "home"; def keys: "homekeys";\n',
+    'lib/bad.jq': 'def nn: nosuch; def q: 1;\n', 'lib/syn.jq': 'def x: ;\n', 'lib/main.jq': '1\n', 'lib/meta.jq': 'module 1; def z: 1;\n',
+    'lib/badd.json': '{"a":\n', 'lib/empty.jq': '', 'lib/empty.json': '', 'lib/rea.jq': 'include "a"; def viaa: f;\n',
+    'lib/cy1.jq': 'import "cy2" as y; def u: 1;\n', 'lib/cy2.jq': 'import "cy1" as x; def v: 2;\n', 'lib/isdir.jq/x': '', 'lib/dd.json/x': '',
+    'lib/args.jq': 'def aa: $x, $__prog_args; def ab: $x; def ac: input; def ad: $ENV.HOME == env.HOME;\n', 'lib/late.jq': 'def one: 1;\nimport "b" as b;',
+    'lib/unf.jq': 'def one: 1', 'lib/twice.jq': 'def f: 1; def g: f; def f: 2; def h: f; def r: if . > 3 then . else . + 1 | r end;\n',
+    'sub/prog.jq': 'import "sib" as s; s::t, get_prog_origin\n', 'sub/prog2.jq': 'import "sib" as s {search:"./"}; s::t, get_prog_origin\n', 'sub/sib.jq': 'def t: "sib";\n',
+}
+MODULE_CALLS = [
+    ['import "a" as a; a::f, a::f(3), a::h(1,2), a::loc.line, a::dd, a::dd2, a::k, a::_p'], ['import "a" as a; a::b::g'], ['include "a"; f, k'], ['include "a"; g'],
+    ['include "a"; b::g'], ['include "a"; inc1'], ['import "a" as a; f'], ['import "nosuch" as a; f'], ['import "pack" as a; a::p'], ['fromhome, ({}|keys)'],
+    ['keys, ({a: 1} | to_entries)'], ['include "inc"; [1] | map(.), with_entries(.)'], ['include "inc"; include "b"; same'], ['include "b"; include "inc"; same'],
+    ['import "b" as a; import "inc" as a; a::same'], ['import "d" as $d; $d, $d::d'], ['import "d" as $d; 1 as $d | $d, $d::d'], ['import "d" as $d; def f: $d; f, $d::d[1]'],
+    ['--arg', 'd', '5', 'import "d" as $d; $d, $ARGS.named'], ['import "d" as $d; . as $x | [$d[0].k[] as $q | $q + 1], ({} | .a = $d[1]), $d[0].k'],
+    ['import "badd" as $d; $d'], ['import "bad" as d; d::q'], ['import "bad" as d; d::nn'], ['import "syn" as d; d::x'], ['import "main" as d; 1'], ['import "meta" as d; d::z'],
+    ['import "empty" as d; 1'], ['import "empty" as $d; $d'], ['import "rea" as d; d::viaa'], ['import "rea" as d; d::f'], ['import "isdir" as d; 1'], ['import "dd" as $d; 1'],
+    ['import "cy1" as d; d::u'], ['--arg', 'x', '7', 'import "args" as d; d::ab, d::ad'], ['--arg', 'x', '7', 'import "args" as d; d::aa'], ['import "args" as d; d::ab'],
+    ['import "d" as d; 1'], ['import "d" as $d {raw:true}; $d'], ['import "a" as $a {search:"lib"}; $a'], ['include "a" ; include "d"; 1'], ['import "x/pack" as d; 1'],
+    ['import "twice" as t; t::f, t::g, t::h, (0 | t::r)'], ['import "a" as a; import "a" as z; a::f(1), z::f(2)'], ['import "a" as a; def f: 5; f, a::f'],
+    ['import "b" as b; def g: b::g; [limit(1; repeat(g))], (def z: b::same; z)'], ['module {a:1}; 1'], ['module 1; 1'], ['module {a:$x}; 1'], ['module {"x":[1,"a",null,{"q":true}]}; include "a"; [f(1)], $__loc__'],
+    ['import "a" as a;'], [''], ['import "a\\(1)" as a; 1'], ['import "a" as a {search:.x}; 1'], ['import "a" as a [1]; 1'], ['import "a" as a {search:3}; a::f'], ['1; import "a" as a; 1'],
+    ['def f: 1; import "b" as b; f'], ['import "b" as if; if::g'], ['include "b" as x; 1'], ['import "b"; 1'], ['import b as b; 1'], ['include "late"; one'], ['include "unf"; one'],
+    ['include "nosuch1"; include "nosuch"; zzz'], ['include "bad"; include "bad"; nn'], ['import "a" as a {"optional":true}; a::f'], ['import "q" as a {"optional":true}; 1'],
+    ['import "q" as a {"optional":true}; a::x'], ['include ""; 1'], ['include "."; 1'], ['include "b" {"search":["","lib",3]}; g'], ['include "b" {search:"x"}; g'],
+    ['def a::b: 3; a::b'], ['1 as $a::b | $a::b'], ['get_search_list, get_prog_origin'], ['include "a" {search:"./lib"}; f'], ['import "a" as a; a::loc.file, input_filename'],
+]
+
+
+def check_modules(ref_jq, candidate, work, env):
+    """import, include, data files, -L and ~/.jq."""
+    top = (work / 'modules').resolve()
+    for name, text in MODULES.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(text)
+    here = {**env, 'HOME': str(top / 'home')}
+    calls = [['-L', 'lib', '-nc', *call] for call in MODULE_CALLS]
+    calls += [['-nc', *call, *flags] for call in MODULE_CALLS[:12] for flags in ([], ['-Llib/pack', '-L', './sub/../lib'], ['-L', str(top / 'lib')])]
+    calls += [['-nc', '-f', 'sub/prog.jq'], ['-nc', '-f', 'sub/prog2.jq'], ['-L', 'sub', '-nc', '-f', 'sub/prog.jq'], ['-nc', '1', '-L'], ['-nL', 'lib', '1'], ['--library-path', 'lib', '-n', '1'],
+              ['-nc', 'include "lib/b"; g'], ['-nc', f'include "{top}/lib/b"; g'], ['-nc', 'include "b" {search:"%s/lib"}; g' % top], ['-L', 'nonex', '-nc', 'get_search_list'],
+              ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
+    passed = 0
+    for args in calls:
+        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        # a message without a place in a program is the same as well
+        alone = ref.returncode == 3 and b' at /' not in ref.stderr and b'top-level' not in ref.stderr
+        if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr:
+            raise AssertionError(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    for home in ({}, {'HOME': str(top / 'lib')}, {'HOME': str(top / 'none')}, {'HOME': ''}, {'HOME': 'home'}):
+        ref, cand = (subprocess.run([str(tool), '-nc', '[1] | keys'], cwd=top, env={**{k: v for k, v in env.items() if k != 'HOME'}, **home}, capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            raise AssertionError(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    return passed
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -1583,6 +1644,7 @@ def run_suite(candidate):
             if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
                 raise AssertionError(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
             passed += 1
+        passed += check_modules(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
