@@ -1,7 +1,7 @@
 name: Regression tests
 
-# The compiler, the runtime and the five command line tools on x64 Linux, with qemu also ARM64 Linux.
-# downloads.yml has the checks that need macOS; it runs for releases only.
+# The compiler, the runtime and the five command line tools on x64 Linux, ARM64 Linux and macOS, each on such a machine.
+# To test another branch: gh workflow run regressions.yml --ref BRANCH
 on:
   pull_request:
     paths:
@@ -29,10 +29,29 @@ on:
 permissions:
   contents: read
 
+# One run per branch at a time; the newest push waits for it.
+concurrency:
+  group: regressions-${{ github.ref }}
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+  test:
+    name: ${{ matrix.part }} (${{ matrix.host.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04}
+          - {name: linux-arm64, os: ubuntu-24.04-arm}
+          - {name: macos-arm64, os: macos-15}
+        part: [checks, tools]
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,21 +59,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install the references, qemu and the linkers
+      # The cross compilers only recommend the headers of the C library, so those are named here.
+      - name: Install the references, qemu and the cross compilers
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gawk jq pkg-config qemu-user-static gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends gawk original-awk mawk jq strace pkg-config qemu-user-static gcc-mingw-w64-x86-64
+          if [ "$(uname -m)" = x86_64 ]; then sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross; fi
+          # Some cases hide /proc in a namespace of their own.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: Install the references
+        if: runner.os == 'macOS'
+        run: brew install pkgconf coreutils
+      - name: Install fd and Zig
+        run: |
           cargo install fd-find --version 10.5.2 --locked --root "$RUNNER_TEMP/fd"
           echo "$RUNNER_TEMP/fd/bin" >> "$GITHUB_PATH"
           python -m pip install --only-binary=:all: ziglang==0.15.2
           python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
       - name: Install the pinned Z3
         run: |
-          python - <<'EOF'
+          python - "${{ matrix.host.name }}" <<'PY'
           import hashlib, pathlib, subprocess, sys, zipfile
           sys.path.insert(0, 'tools')
           from release_solvers import ARCHIVES
-          platform, digest = ARCHIVES['linux-x64']
+          platform, digest = ARCHIVES[sys.argv[1]]
           name = 'z3-4.15.4-' + platform
           url = f'https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/{name}.zip'
           archive = pathlib.Path('.fire-build/z3.zip'); archive.parent.mkdir(exist_ok=True)
@@ -62,53 +91,73 @@ jobs:
           assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, 'Z3 archive has another digest'
           zipfile.ZipFile(archive).extractall('.fire-build')
           (pathlib.Path('.fire-build') / name).rename('.fire-build/z3-host')
-          EOF
+          PY
           z3="$PWD/.fire-build/z3-host"
           mkdir -p "$z3/lib/pkgconfig"
-          mv "$z3/bin/libz3.so" "$z3/lib/"
+          mv "$z3"/bin/libz3.* "$z3/lib/"
           chmod 755 "$z3/bin/z3"
+          if [ "$RUNNER_OS" = macOS ]; then
+            install_name_tool -id "$z3/lib/libz3.dylib" "$z3/lib/libz3.dylib"
+            codesign -f -s - "$z3/lib/libz3.dylib"
+            codesign -f -s - "$z3/bin/z3"
+          else
+            echo "LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
+          fi
           printf 'Name: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
-          {
-            echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig"
-            echo "LIBRARY_PATH=$z3/lib"
-            echo "LD_LIBRARY_PATH=$z3/lib"
-          } >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "$z3/bin" >> "$GITHUB_PATH"
-      - run: sh bootstrap/build.sh --seed
-      - name: Compiler
+      - name: Build the compiler from its C seed
+        run: sh bootstrap/build.sh --seed
+      # Every check runs, also after one that failed; the step ends with the names of those that did.
+      - name: Compiler and runtime
+        if: matrix.part == 'checks'
         run: |
-          python -B bench/check_random_loops.py
-          python -B bench/check_loop_registers.py
-          python -B bench/check_general_code.py
-          python -B bench/check_regloop_bugs.py
-          python -B bench/check_frame_slots.py
-          python -B bench/check_inline.py
-          python -B bench/check_byte_masks.py
-          python -B bench/check_cpu_level.py
-          python -B bench/check_hbench.py
-          python -B bench/check_languages.py
-          python -B bench/check_source_limit.py
-      - name: Runtime
-        run: |
-          python -B bench/check_os_fire.py --require-r5 --require-r7
-          python -B bench/check_os_win.py
-          python -B bench/check_atomics.py
-          python -B bench/check_partial_heap.py
-          python -B bench/check_parallel_walk.py
+          # These need Metal, the NEON emitters or the object files of macOS.
+          mac=' bytes_neon call_loop checked_bytes_atomics checked_slices compiled_security edit_batches frame_fold grid_emitter indexed_mem neon_safety neon_word root system_while word_mem '
+          failed=
+          for file in bench/check_*.py; do
+            name=$(basename "$file" .py); name=${name#check_}
+            [ "$RUNNER_OS" = macOS ] || case "$mac" in *" $name "*) echo "SKIP $name needs macOS"; continue;; esac
+            case $name in
+              audit_policy) set -- --source-only;;
+              os_fire) set -- --require-r5 --require-r7;;
+              regloop_bugs) set -- --require-regloop --require-r4 --require-r5 --require-r6 --require-r7 --require-r8;;
+              *) set --;;
+            esac
+            echo "::group::$name"; start=$SECONDS
+            if python -B "$file" "$@"; then end=PASS; else end=FAIL; failed="$failed $name"; fi
+            echo "::endgroup::"; echo "$end $name $((SECONDS - start)) s"
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - name: Build the five tools
+        if: matrix.part == 'tools'
         run: |
-          mkdir -p .fire-build/regressions
-          for tool in fdu ffd fgrep fjq fawk; do
-            ./firec build --release --target linux-x64 "examples/tools/pure/$tool.fire" -o ".fire-build/regressions/$tool"
+          targets=native; [ "$RUNNER_OS" = macOS ] || targets=${{ matrix.host.name }}
+          [ "$targets" != linux-x64 ] || targets='linux-x64 linux-x64-v3'
+          echo "TARGETS=$targets" >> "$GITHUB_ENV"
+          for target in $targets; do
+            mkdir -p ".fire-build/regressions/$target"
+            for tool in fdu ffd fgrep fjq fawk; do
+              if [ "$target" = native ]; then set --; else set -- --target "$target"; fi
+              ./firec build --release "$@" "examples/tools/pure/$tool.fire" -o ".fire-build/regressions/$target/$tool"
+            done
           done
       - name: The five tools against their references
+        if: matrix.part == 'tools'
         run: |
-          python -B bench/check_fdu_limits.py
-          for tool in fdu ffd fgrep fjq fawk; do
-            python -B "bench/dropin/test_$tool.py" ".fire-build/regressions/$tool"
-          done
+          failed=
+          for target in $TARGETS; do for tool in fdu ffd fgrep fjq fawk; do
+            echo "::group::$tool $target"; start=$SECONDS
+            if python -B "bench/dropin/test_$tool.py" ".fire-build/regressions/$target/$tool"; then end=PASS; else end=FAIL; failed="$failed $tool($target)"; fi
+            echo "::endgroup::"; echo "$end $tool $target $((SECONDS - start)) s"
+          done; done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - name: The five tools on random input
+        if: matrix.part == 'tools' && !cancelled()
         run: |
-          python -B bench/dropin/fuzz_walk.py .fire-build/regressions/ffd .fire-build/regressions/fdu
-          python -B bench/dropin/fuzz_fgrep.py .fire-build/regressions/fgrep
-          python -B bench/dropin/fuzz_fawk.py .fire-build/regressions/fawk
+          bin=.fire-build/regressions/${TARGETS%% *}; failed=
+          python -B bench/dropin/fuzz_walk.py "$bin/ffd" "$bin/fdu" || failed="$failed walk"
+          python -B bench/dropin/fuzz_fgrep.py "$bin/fgrep" || failed="$failed fgrep"
+          python -B bench/dropin/fuzz_fawk.py "$bin/fawk" || failed="$failed fawk"
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
