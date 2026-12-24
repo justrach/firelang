@@ -508,21 +508,26 @@ partial def tok(m: MutBytes, p: u64, n: u64, cur: u64, at: u64, s: u64, hits: u6
         tok(m, f + 3, n + 16, cur, at, f + 3, Bit.and(third, Bit.sub(third, 1)))
       else
       if Bit.and(w, 65535) = 14882 then
-        let c := Bit.shr(w, 16);
-        if Bit.sub(Bit.and(c, 255), 48) < 10 then
-          -- a number of up to 8 bytes: digits, and a point with more of them
-          let x := Bit.xor(byteGet64(m, e + 2), 3472328296227680304);
+        let i := if Bit.and(w, 16711680) = 2949120 then e + 1 else e;
+        let x := Bit.xor(byteGet64(m, i + 2), 3472328296227680304);
+        if Bit.and(x, 255) < 10 then
+          -- a number of up to 8 bytes after its sign: digits, and a point with more of them
           let h := Bit.and(Bit.or(Bit.add(x, 8536140394893047414), x), 9259542123273814144);
-          let a := e + Bit.and(Bit.shr(ctz(h), 3), 15);
-          let b := e + Bit.and(Bit.shr(ctz(Bit.and(h, Bit.sub(h, 1))), 3), 15);
+          let a := i + Bit.and(Bit.shr(ctz(h), 3), 15);
+          let b := i + Bit.and(Bit.shr(ctz(Bit.and(h, Bit.sub(h, 1))), 3), 15);
           let v := byteGet32(m, a + 2);
-          let f := if Bit.and(v, 255) = 46 && b > a + 1 && (Bit.and(x, 255) != 0 || a = e + 1 && byteGet32(m, a + 3) != 808464432) then b else a;
+          let f := if Bit.and(v, 255) = 46 && b > a + 1 && (Bit.and(x, 255) != 0 || a = i + 1 && byteGet32(m, a + 3) != 808464432) then b else a;
           let u := if f = a then v else byteGet32(m, f + 2);
+          if Bit.and(u, 65535) = 8748 && (Bit.and(x, 255) != 0 || a = i + 1) then
+            let y := byteSet64(m, n + 8, Bit.add(Bit.add(Bit.shl(Bit.sub(f, e), 32), e), 3458764513820540930));
+            tok(m, f + 4, n + 16, cur, at, f + 4, Bit.and(rest, Bit.sub(rest, 1)))
+          else
           let last := Bit.and(u, 255);
-          if Bit.and(x, 255) = 0 && a != e + 1 || last != 44 && last != 125 && last != 93 && last != 10 then tok(m, f + 2, n + 8, cur, Bit.add(block, if f = a then 9 else 11), e + 2, rest) else
+          if Bit.and(x, 255) = 0 && a != i + 1 || last != 44 && last != 125 && last != 93 && last != 10 then tok(m, f + 2, n + 8, cur, Bit.add(block, if f = a then 9 else 11), e + 2, rest) else
           let y := byteSet64(m, n + 8, Bit.add(Bit.add(Bit.shl(Bit.sub(f, e), 32), e), 3458764513820540930));
-          if Bit.and(u, 65535) = 8748 then tok(m, f + 4, n + 16, cur, at, f + 4, Bit.and(rest, Bit.sub(rest, 1))) else tok(m, f + 2, n + 16, cur, Bit.add(block, 4), s, rest)
+          tok(m, f + 2, n + 16, cur, Bit.add(block, 4), s, rest)
         else
+        let c := Bit.shr(w, 16);
         if Bit.and(c, 255) != 32 then tok(m, e + 2, n + 8, cur, block, s, rest) else
         let y := byteSet64(m, 1640, 1);
         if c = 8736 then tok(m, e + 4, n + 8, cur, Bit.add(block, 32), e + 4, Bit.and(rest, Bit.sub(rest, 1))) else tok(m, e + 3, n + 8, cur, block, s, rest)
