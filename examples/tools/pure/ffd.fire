@@ -228,7 +228,25 @@ def cTailText() : u64 := 27    -- and what they have to be: see `tails`
 def cAction() : u64 := 28      -- what to do with the paths: print them, or one of the two below
 def cCommands() : u64 := 29    -- byte offset of the commands to run
 def cBatch() : u64 := 30       -- --batch-size, or 0
-def cNul() : u64 := 31         -- 1: -0 was given with a command
+def cNul() : u64 := 31         -- 1: -0 was given
+def cLook() : u64 := 32        -- what to do to the paths before they are written: the flags below, or 0
+def lookFormat() : u64 := 1    -- put them into the text of --format
+def lookColor() : u64 := 2
+def lookLink() : u64 := 4      -- --hyperlink
+def lookTerminal() : u64 := 8  -- they go to a terminal, which must not take them for commands
+def cFormat() : u64 := 33      -- byte offset of the text of --format
+def cHost() : u64 := 34        -- byte offset of the name of this computer
+def cHere() : u64 := 35        -- byte offset of the current directory with a slash, or 0 if that was deleted
+def cColors() : u64 := 36      -- the word that begins the colors
+def cColor() : u64 := 37       -- --color: 0 auto, 1 always, 2 never
+def cLink() : u64 := 38        -- --hyperlink: 0 never, 1 auto, 2 always
+def cOwner() : u64 := 39       -- what --owner asks for: the flags below, or 0
+def ownerUser() : u64 := 1     -- this user, or with the next flag any other
+def ownerNotUser() : u64 := 2
+def ownerGroup() : u64 := 4
+def ownerNotGroup() : u64 := 8
+def cUser() : u64 := 40
+def cGroup() : u64 := 41
 def cStrings() : u64 := 512    -- byte offset of the tagged strings from the command line
 
 def actEach() : u64 := 1       -- run a command for each
@@ -2308,6 +2326,13 @@ def refusal(dir: u64, path: Bytes) : u64 uses [Io] :=
   catch Io.Invalid then 11
   catch Io.Failure then 12
 
+-- Whether `owner`, a user and above bit 32 a group, is one that --owner asks for.
+def ownerFits(cfg: Bytes, owner: u64) : bool :=
+  let asks := at(cfg, cOwner());
+  let user := Bit.and(owner, 4294967295) = at(cfg, cUser());
+  let group := Bit.shr(owner, 32) = at(cfg, cGroup());
+  (!has(asks, ownerUser()) || user != has(asks, ownerNotUser())) && (!has(asks, ownerGroup()) || group != has(asks, ownerNotGroup()))
+
 -- The filters that need more than the entry's name and type; `path` is relative to `dir`, and
 -- `long` says that the whole path is too long. The answer is the same as that of emptyDir.
 partial def statFits(cfg: Bytes, dir: u64, path: Bytes, t: u64, long: bool) : u64 uses [Io, Dir] :=
@@ -2318,10 +2343,10 @@ partial def statFits(cfg: Bytes, dir: u64, path: Bytes, t: u64, long: bool) : u6
   -- No size fits what is certainly no file.
   if sizes != 0 && t != 8 && t != 10 && t != 0 then 0 else
   if has(types, typeExecutable()) && (long || refusal(dir, path) != 0) then 0 else
-  if sizes = 0 && times = 0 && !has(types, typeEmpty()) then 1 else
+  if sizes = 0 && times = 0 && !has(types, typeEmpty()) && at(cfg, cOwner()) = 0 then 1 else
   let follow := has(at(cfg, cBits()), bFollow());
   let target := statNew();
-  let e1 := if long then 11 else if t = 4 && times = 0 then 0 else statAt(dir, path, mutStat(target), true);
+  let e1 := if long then 11 else if t = 4 && times = 0 && at(cfg, cOwner()) = 0 then 0 else statAt(dir, path, mutStat(target), true);
   -- Only for a link that is not followed, or leads nowhere, is there more to ask.
   let same := e1 = 0 && (follow || (t != 10 && t != 0));
   let own := statNew();
@@ -2333,7 +2358,8 @@ partial def statFits(cfg: Bytes, dir: u64, path: Bytes, t: u64, long: bool) : u6
                else if long then 0 else emptyDir(dir, path);
   if empty != 1 then empty
   else if sizes != 0 && !(typeOf(mode) = 8 && e2 = 0 && sizeFits(cfg, from, Bit.add(from, Bit.shl(sizes, 1)), size)) then 0
-  else if e2 != 0 && times != 0 then 0
+  else if e2 != 0 && (times != 0 || at(cfg, cOwner()) != 0) then 0
+  else if at(cfg, cOwner()) != 0 && !ownerFits(cfg, if same then statOwner(target) else statOwner(own)) then 0
   else if (has(times, 1) && time <= at(cfg, cAfter())) || (has(times, 2) && time >= at(cfg, cBefore())) then 0 else 1
 
 -- The descriptor of record `q` while its directory is open.
@@ -2343,7 +2369,7 @@ def openFd(a: Bytes, q: u64) : u64 := Bit.sub(at(a, q), 2)
 -- show them: control characters but for the tab, and most of those that only have to do with layout.
 def unseen(c: u64) : bool :=
   (c < 32 && c != 9) || (c >= 127 && c < 160) || c = 173 || c = 6158 || (c >= 8203 && c <= 8207) || (c >= 8234 && c <= 8238) ||
-    (c >= 8288 && c <= 8303) || c = 65279 || (c >= 917504 && c <= 917631)
+    (c >= 8288 && c <= 8303) || c = 65279 || (c >= 65529 && c <= 65531) || (c >= 917504 && c <= 917631)
 
 partial def pushHex(b: ByteBuf, c: u64, digits: u64) : ByteBuf :=
   if digits = 0 then b else
@@ -2367,6 +2393,8 @@ def tagAnd() : u64 := 38          -- &
 def tagExclude() : u64 := 69      -- E
 def tagRoot() : u64 := 47         -- /
 def tagIgnoreFile() : u64 := 64   -- @
+def tagFormat() : u64 := 102      -- f
+def tagOwner() : u64 := 111       -- o
 
 -- The offset of the n-th string with this tag, or 0.
 partial def stringAt(cfg: Bytes, t: u64, tag: u64, n: u64) : u64 :=
@@ -2492,6 +2520,82 @@ partial def sameDevice(a: Bytes, q: u64, names: Bytes, i: u64, bits: u64) : bool
   let c := if e = 0 then 0 else complainOf(a, q, names, i, e, bits);
   e = 0 && statDev(st) = at(a, Bit.add(q, qDevice()))
 
+partial def isUtf8(s: Bytes, end: u64) : bool :=
+  if end = 0 then true else
+  let a := lastChar(s, end);
+  if a = none() then false else isUtf8(s, a)
+
+-- Placeholders in commands and in the text of --format. A byte stands for each, and two more for the ends:
+-- none of them occurs in UTF-8, which these texts are.
+
+def partPath() : u64 := 248    -- {}
+def partName() : u64 := 249    -- {/}
+def partDir() : u64 := 250     -- {//}
+def partBare() : u64 := 251    -- {.}
+def partStem() : u64 := 252    -- {/.}
+def argEnd() : u64 := 253
+def commandEnd() : u64 := 254
+
+-- Where the next name of a path begins at `i` or after it: a "." that is not the first is no name.
+partial def nameFrom(s: Bytes, i: u64, end: u64) : u64 :=
+  if i >= end then end
+  else if byteAt(s, i) = 47 || (byteAt(s, i) = 46 && (i + 1 >= end || byteAt(s, i + 1) = 47)) then nameFrom(s, i + 1, end) else i
+
+-- Where the path s[p..end) of a result ends for a command: directories have no slash there.
+def resultEnd(s: Bytes, p: u64, end: u64) : u64 := if end > Bit.add(p, 1) && byteAt(s, Bit.sub(end, 1)) = 47 then Bit.sub(end, 1) else end
+
+-- Append the names in s[i..end) with the text at cfg[sep] in between.
+partial def pushNames(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes, sep: u64) : ByteBuf :=
+  if i >= end then to else
+  let stop := find(s, i, end, 47);
+  let next := nameFrom(s, stop, end);
+  let t1 := appendRange(to, s, i, Bit.sub(stop, i));
+  pushNames(if next < end then appendRange(t1, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep)) else t1, s, next, end, cfg, sep)
+
+-- Append the path s[i..end). With --path-separator it is taken apart and put together again.
+partial def pushPart(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes) : ByteBuf :=
+  let sep := at(cfg, cSeparator());
+  if sep = 0 || i >= end then appendRange(to, s, i, Bit.sub(end, i))
+  else if byteAt(s, i) = 47 then pushNames(appendRange(to, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep)), s, nameFrom(s, i, end), end, cfg, sep)
+  else pushNames(to, s, i, end, cfg, sep)
+
+-- Where the path of the directory ends that is s[p..end) with something behind it, or `p`: without
+-- the slashes and dots at the end.
+partial def dirEnd(s: Bytes, p: u64, end: u64) : u64 :=
+  if end <= p || end - p < 2 then end
+  else if byteAt(s, end - 1) = 47 || (byteAt(s, end - 1) = 46 && byteAt(s, end - 2) = 47) then dirEnd(s, p, end - 1) else end
+
+-- Where the name s[from..end) without its extension ends. A dot in front does not begin one.
+partial def stemEnd(s: Bytes, from: u64, end: u64) : u64 :=
+  let dot := afterLast(s, from, end, 46);
+  if dot <= Bit.add(from, 1) then end else dot - 1
+
+-- Append the path s[p..end), whose name begins at `from`, without extension and without "./".
+partial def pushBare(to: ByteBuf, s: Bytes, p: u64, from: u64, end: u64, cfg: Bytes) : ByteBuf :=
+  let d0 := if from = p then push(byteBuf(0), 46) else appendRange(byteBuf(0), s, p, Bit.sub(dirEnd(s, p, from), p));
+  let slash := byteAt(byteBufBytes(d0), Bit.sub(byteBufLen(d0), 1)) = 47;
+  let d1 := appendRange(if slash then d0 else push(d0, 47), s, from, Bit.sub(stemEnd(s, from, end), from));
+  let n := byteBufLen(d1);
+  if byteAt(byteBufBytes(d1), 0) != 46 || byteAt(byteBufBytes(d1), 1) != 47 then pushPart(to, byteBufBytes(d1), 0, n, cfg) else
+  let i := nameFrom(byteBufBytes(d1), 1, n);
+  -- The stem of "..x" is ".", which is no name either.
+  pushPart(to, byteBufBytes(d1), i, dirEnd(byteBufBytes(d1), i, n), cfg)
+
+-- Append what placeholder `c` stands for with the path s[p..end).
+partial def pushToken(to: ByteBuf, cfg: Bytes, c: u64, s: Bytes, p: u64, end: u64) : ByteBuf :=
+  if c = partPath() then pushPart(to, s, p, end, cfg) else
+  let from := afterLast(s, p, end, 47);
+  if c = partName() then pushPart(to, s, from, end, cfg)
+  else if c = partBare() then pushBare(to, s, p, from, end, cfg)
+  else if c = partStem() then pushBare(to, s, from, from, end, cfg)
+  else if from = p then push(to, 46) else pushPart(to, s, p, dirEnd(s, p, from), cfg)
+
+-- Append the arguments at cfg[i..stop) with a NUL after each.
+partial def expandArgs(argv: ByteBuf, cfg: Bytes, i: u64, stop: u64, s: Bytes, p: u64, end: u64) : ByteBuf :=
+  if i >= stop then argv else
+  let c := byteAt(cfg, i);
+  expandArgs(if c < partPath() then push(argv, c) else if c = argEnd() then push(argv, 0) else pushToken(argv, cfg, c, s, p, end), cfg, i + 1, stop, s, p, end)
+
 -- Output. `out` begins with the words below, then come lines. fd sorts its output when there are
 -- at most 1000 results. Up to then lines end in NUL, which no path contains, so they can still be
 -- told apart.
@@ -2616,12 +2720,12 @@ partial def lineWords(w: ByteBuf, s: Bytes, from: u64, i: u64, n: u64) : ByteBuf
   let stop := nulFrom(s, from);
   lineWords(put(w, i, Bit.or(Bit.shl(from, 32), stop)), s, Bit.add(stop, 1), i + 1, n)
 
--- Append s[i..end) with the text at cfg[sep] in place of each slash and U+FFFD in place of what is
--- not UTF-8, which fd does too when it has a separator to put in.
+-- Append s[i..end) with the text at cfg[sep] in place of each slash, unless `sep` is 0, and U+FFFD in
+-- place of what is not UTF-8, which fd does too when it has a separator to put in.
 partial def replaceSlashes(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes, sep: u64) : ByteBuf :=
   if i >= end then to else
   let n := scanChar(s, i, end);
-  let t1 := if byteAt(s, i) = 47 then appendRange(to, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep))
+  let t1 := if byteAt(s, i) = 47 && sep != 0 then appendRange(to, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep))
             else if n < 8 then appendRange(to, s, i, n) else push(push(push(to, 239), 191), 189);
   replaceSlashes(t1, s, Bit.add(i, Bit.and(n, 7)), end, cfg, sep)
 
@@ -2638,17 +2742,222 @@ partial def writeBlock(out: ByteBuf, off: u64, end: u64) : ByteBuf uses [Io] :=
   let n := writeOnce(Io.stdout, byteBufSlice(out, off, end));
   if n = 0 || n > end - off then put(out, oFailed(), 1) else writeBlock(out, off + n, end)
 
-partial def putLines(cfg: Bytes, out: ByteBuf) : ByteBuf uses [Io] :=
+-- How paths are shown. Mostly they are written as the walk found them. Where there is more to do, putLines
+-- gets new lines, which are made here. The first ones all end in NUL then.
+
+partial def appendText(b: ByteBuf, cfg: Bytes, from: u64) : ByteBuf := appendRange(b, cfg, from, Bit.sub(nulFrom(cfg, from), from))
+
+-- Append s[i..end) for people: as replaceSlashes does, and for a terminal without what it would act upon.
+partial def pushReadable(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64, sep: u64) : ByteBuf :=
+  if !has(at(cfg, cLook()), lookTerminal()) then replaceSlashes(to, s, i, end, cfg, sep) else
+  let text := replaceSlashes(byteBuf(0), s, i, end, cfg, sep);
+  pushShown(to, byteBufBytes(text), 0)
+
+-- Append the slash after a directory.
+partial def pushSlash(to: ByteBuf, cfg: Bytes) : ByteBuf := if at(cfg, cSeparator()) = 0 then push(to, 47) else appendText(to, cfg, at(cfg, cSeparator()))
+
+-- Colors. At word cColors() are the styles of the kinds of files below, then colorPlain() and what follows.
+-- A style is the number of the word where it begins, or 0 for none. It has two words that tell it from
+-- others, the length of the text that switches it on and that text.
+def kindOther() : u64 := 0       -- no: what has no style of its own
+def kindFile() : u64 := 1        -- fi
+def kindDir() : u64 := 2         -- di
+def kindLink() : u64 := 3        -- ln
+def kindPipe() : u64 := 4        -- pi
+def kindSocket() : u64 := 5      -- so
+def kindBlock() : u64 := 6       -- bd
+def kindCharacter() : u64 := 7   -- cd
+def kindLost() : u64 := 8        -- or: a link that leads nowhere
+def kindSetuid() : u64 := 9      -- su
+def kindSetgid() : u64 := 10     -- sg
+def kindSticky() : u64 := 11     -- st: a directory in which only owners may remove files
+def kindOpen() : u64 := 12       -- ow: one in which all may write
+def kindOpenSticky() : u64 := 13 -- tw
+def kindProgram() : u64 := 14    -- ex
+def kindMissing() : u64 := 15    -- mi: of an unknown type
+def kindShared() : u64 := 16     -- mh: a file with several names
+def colorPlain() : u64 := 24     -- 1: files have no style, not even that of kindOther()
+def colorAny() : u64 := 25       -- the last entry for the ending "", or 0
+def colorEnds() : u64 := 32      -- for each last byte, in lower case, the last entry for an ending with it
+def colorSize() : u64 := 288
+-- An entry for an ending has the one before it with the same last byte, or 0, and above bit 32 its style, then
+-- its length and its text.
+
+def endingText(r: u64) : u64 := Bit.shl(Bit.add(r, 2), 3)
+
+partial def sameBytes(a: Bytes, i: u64, b: Bytes, j: u64, n: u64) : bool :=
+  if n = 0 then true else if byteAt(a, i) != byteAt(b, j) then false else sameBytes(a, Bit.add(i, 1), b, Bit.add(j, 1), n - 1)
+
+-- The first entry from `r` on whose ending is that of entry `k`, or the same but for capitals.
+partial def likeEntry(cfg: Bytes, r: u64, k: u64, fold: bool) : u64 :=
+  if r = 0 then 0 else
+  let n := at(cfg, Bit.add(k, 1));
+  let like := n = at(cfg, Bit.add(r, 1)) && (if fold then equalFold(cfg, endingText(r), cfg, endingText(k), n) else sameBytes(cfg, endingText(r), cfg, endingText(k), n));
+  if like then r else likeEntry(cfg, Bit.and(at(cfg, r), 4294967295), k, fold)
+
+def sameStyle(cfg: Bytes, a: u64, b: u64) : bool :=
+  a = b || (a != 0 && b != 0 && at(cfg, a) = at(cfg, b) && at(cfg, Bit.add(a, 1)) = at(cfg, Bit.add(b, 1)))
+
+def styleOfEntry(cfg: Bytes, r: u64) : u64 := if r = 0 then 0 else Bit.shr(at(cfg, r), 32)
+
+-- Whether capitals matter in the ending of entry `k`: when it is there with others, and with another style.
+-- Of several entries that are the same the last one counts. `first` begins the list, `r` is where to go on.
+partial def capitalsMatter(cfg: Bytes, first: u64, r: u64, k: u64) : bool :=
+  let e := likeEntry(cfg, r, k, true);
+  if e = 0 then false
+  else if likeEntry(cfg, first, e, false) = e && !sameStyle(cfg, styleOfEntry(cfg, e), styleOfEntry(cfg, likeEntry(cfg, first, k, true))) then true
+  else capitalsMatter(cfg, first, Bit.and(at(cfg, e), 4294967295), k)
+
+-- The first entry from `r` on whose ending s[..end) has, not before `from`.
+partial def entryFor(cfg: Bytes, first: u64, r: u64, s: Bytes, from: u64, end: u64) : u64 :=
+  if r = 0 then 0 else
+  let n := at(cfg, Bit.add(r, 1));
+  let i := Bit.sub(end, n);
+  let fits := n <= Bit.sub(end, from) && equalFold(cfg, endingText(r), s, i, n) && (sameBytes(cfg, endingText(r), s, i, n) || !capitalsMatter(cfg, first, first, r));
+  if fits then r else entryFor(cfg, first, Bit.and(at(cfg, r), 4294967295), s, from, end)
+
+-- The style for what the name s[from..end) of a file ends in, or 0.
+partial def styleOfName(cfg: Bytes, s: Bytes, from: u64, end: u64) : u64 :=
+  let table := at(cfg, cColors());
+  let first := at(cfg, Bit.add(Bit.add(table, colorEnds()), lower(byteAt(s, Bit.sub(end, 1)))));
+  let a := entryFor(cfg, first, first, s, from, end);
+  let b := at(cfg, Bit.add(table, colorAny()));
+  styleOfEntry(cfg, if a > b then a else b)
+
+def hasStyle(cfg: Bytes, kind: u64) : bool := at(cfg, Bit.add(at(cfg, cColors()), kind)) != 0
+
+def styleOfKind(cfg: Bytes, kind: u64) : u64 :=
+  let instead := if kind = kindSetuid() || kind = kindSetgid() || kind = kindProgram() || kind = kindShared() then kindFile()
+                 else if kind = kindSticky() || kind = kindOpen() || kind = kindOpenSticky() then kindDir()
+                 else if kind = kindLost() then kindLink() else if kind = kindMissing() then kindLost() else kind;
+  let table := at(cfg, cColors());
+  if hasStyle(cfg, kind) then at(cfg, Bit.add(table, kind))
+  else if hasStyle(cfg, instead) then at(cfg, Bit.add(table, instead))
+  else if kind = kindFile() && at(cfg, Bit.add(table, colorPlain())) != 0 then 0
+  else at(cfg, Bit.add(table, kindOther()))
+
+def kindOfDir(cfg: Bytes, mode: u64) : u64 :=
+  if hasStyle(cfg, kindOpenSticky()) && Bit.and(mode, 514) = 514 then kindOpenSticky()
+  else if hasStyle(cfg, kindOpen()) && Bit.and(mode, 2) != 0 then kindOpen()
+  else if hasStyle(cfg, kindSticky()) && Bit.and(mode, 512) != 0 then kindSticky()
+  else kindDir()
+
+def kindOfFile(cfg: Bytes, mode: u64, names: u64) : u64 :=
+  if hasStyle(cfg, kindSetuid()) && Bit.and(mode, 2048) != 0 then kindSetuid()
+  else if hasStyle(cfg, kindSetgid()) && Bit.and(mode, 1024) != 0 then kindSetgid()
+  else if hasStyle(cfg, kindProgram()) && Bit.and(mode, 73) != 0 then kindProgram()
+  else if hasStyle(cfg, kindShared()) && names > 1 then kindShared()
+  else kindFile()
+
+-- What the kind of the result `path` is. Whether it is a directory is known.
+partial def kindOfPath(cfg: Bytes, path: Bytes, dir: bool) : u64 uses [Io] :=
+  if dir && !hasStyle(cfg, kindOpenSticky()) && !hasStyle(cfg, kindOpen()) && !hasStyle(cfg, kindSticky()) then kindDir() else
+  let st := statNew();
+  let e1 := if has(at(cfg, cBits()), bFollow()) then statAt(Io.cwd, path, mutStat(st), true) else 9;
+  let e2 := if e1 = 0 then 0 else statAt(Io.cwd, path, mutStat(st), false);
+  let mode := if e2 = 0 then statMode(st) else 0;
+  let t := typeOf(mode);
+  if dir then kindOfDir(cfg, mode)
+  else if t = 8 || e2 != 0 then kindOfFile(cfg, mode, if e2 = 0 then statNlink(st) else 0)
+  else if t = 10 then
+    let target := statNew();
+    if hasStyle(cfg, kindLost()) && statAt(Io.cwd, path, mutStat(target), true) != 0 then kindLost() else kindLink()
+  else if t = 1 then kindPipe() else if t = 12 then kindSocket() else if t = 6 then kindBlock() else if t = 2 then kindCharacter()
+  else if t = 4 then kindOfDir(cfg, mode) else kindMissing()
+
+def styleOn(to: ByteBuf, cfg: Bytes, style: u64) : ByteBuf :=
+  if style = 0 then to else appendRange(to, cfg, Bit.shl(Bit.add(style, 3), 3), at(cfg, Bit.add(style, 2)))
+
+def styleOff(to: ByteBuf, cfg: Bytes, style: u64) : ByteBuf :=
+  if style = 0 || at(cfg, Bit.add(style, 2)) = 0 then to else append(push(to, 27), lit("[0m"))
+
+partial def slashesEnd(s: Bytes, i: u64, end: u64) : u64 := if i < end && byteAt(s, i) = 47 then slashesEnd(s, i + 1, end) else i
+
+-- The style of the name s[from..end) of the result s[i..end).
+partial def styleOf(cfg: Bytes, s: Bytes, i: u64, from: u64, end: u64, dir: bool) : u64 uses [Io] :=
+  let text := appendRange(byteBuf(0), s, i, Bit.sub(end, i));
+  let path := pathTo(cfg, byteBufBytes(text), lit(""));
+  let kind := kindOfPath(cfg, byteBufBytes(path), dir);
+  if kind != kindFile() then styleOfKind(cfg, kind) else
+  let name := appendRange(byteBuf(0), s, from, Bit.sub(end, from));
+  let n := byteBufLen(name);
+  if !isUtf8(byteBufBytes(name), n) then 0 else
+  let own := styleOfName(cfg, byteBufBytes(name), 0, n);
+  if own != 0 then own else styleOfKind(cfg, kind)
+
+-- Append the path s[i..end) in colors: what comes before the name has that of a directory, and so has the slash after it.
+partial def pushColored(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64, dir: bool) : ByteBuf uses [Io] :=
+  let from := afterLast(s, i, end, 47);
+  let name := if from = i then i else slashesEnd(s, dirEnd(s, i, from), end);
+  let above := styleOfKind(cfg, kindDir());
+  let t1 := if name = i then to else styleOff(pushReadable(styleOn(to, cfg, above), cfg, s, i, name, at(cfg, cSeparator())), cfg, above);
+  let own := styleOf(cfg, s, i, from, end, dir);
+  let t2 := styleOff(pushReadable(styleOn(t1, cfg, own), cfg, s, name, end, 0), cfg, own);
+  if dir then styleOff(pushSlash(styleOn(t2, cfg, above), cfg), cfg, above) else t2
+
+-- Append s[i..end) as the path in a URL.
+partial def pushEncoded(to: ByteBuf, s: Bytes, i: u64, end: u64) : ByteBuf :=
+  if i >= end then to else
+  let c := byteAt(s, i);
+  let plain := isWord(c) || (c >= 45 && c <= 47) || c = 58 || c = 126;
+  pushEncoded(if plain then push(to, c) else pushHex(push(to, 37), c, 2), s, i + 1, end)
+
+-- Append what begins the link to the path s[i..end).
+partial def pushLink(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64) : ByteBuf :=
+  let t1 := appendText(append(push(to, 27), lit("]8;;file://")), cfg, at(cfg, cHost()));
+  let here := at(cfg, cHere());
+  let t2 := if byteAt(s, i) = 47 then t1 else pushEncoded(t1, cfg, here, nulFrom(cfg, here));
+  push(push(pushEncoded(t2, s, if byteAt(s, i) = 47 then i else nameFrom(s, i, end), end), 27), 92)
+
+-- Append the text of --format for the path s[i..end).
+partial def pushFormat(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64) : ByteBuf :=
+  let from := at(cfg, cFormat());
+  let stop := find(cfg, from, byteLen(cfg), argEnd());
+  if !has(at(cfg, cLook()), lookTerminal()) then expandArgs(to, cfg, from, stop, s, i, end) else
+  let text := expandArgs(byteBuf(0), cfg, from, stop, s, i, end);
+  pushShown(to, byteBufBytes(text), 0)
+
+partial def pushPlain(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64, dir: bool) : ByteBuf :=
   let sep := at(cfg, cSeparator());
-  let end := at(byteBufBytes(out), oEnd());
-  let o1 := if sep = 0 then writeBlock(out, oLines(), end) else
-    let l1 := replaceSlashes(byteBuf(oLines()), byteBufBytes(out), oLines(), end, cfg, sep);
-    let size := byteBufLen(l1);
-    let l2 := writeBlock(l1, oLines(), size);
-    let failed := at(byteBufBytes(l2), oFailed());
-    let d := byteBufDrop(l2);
-    put(out, oFailed(), failed);
-  let all := Bit.add(at(byteBufBytes(o1), oWritten()), Bit.sub(end, oLines()));
+  let t1 := if sep = 0 && !has(at(cfg, cLook()), lookTerminal()) then appendRange(to, s, i, Bit.sub(end, i)) else pushReadable(to, cfg, s, i, end, sep);
+  if dir then pushSlash(t1, cfg) else t1
+
+-- Append a line for each path in s[i..end).
+partial def showPaths(to: ByteBuf, cfg: Bytes, s: Bytes, i: u64, end: u64) : ByteBuf uses [Io] :=
+  if i >= end then to else
+  let stop := nulFrom(s, i);
+  let e := resultEnd(s, i, stop);
+  let look := at(cfg, cLook());
+  let linked := has(look, lookLink()) && (byteAt(s, i) = 47 || at(cfg, cHere()) != 0);
+  let t1 := if linked then pushLink(to, cfg, s, i, e) else to;
+  let t2 := if has(look, lookFormat()) then pushFormat(t1, cfg, s, i, e)
+            else if has(look, lookColor()) then pushColored(t1, cfg, s, i, e, e != stop) else pushPlain(t1, cfg, s, i, e, e != stop);
+  let t3 := if linked then push(push(append(push(t2, 27), lit("]8;;")), 27), 92) else t2;
+  showPaths(push(t3, if at(cfg, cNul()) != 0 then 0 else 10), cfg, s, Bit.add(stop, 1), end)
+
+-- The lines of `out` the way they are to be written, after oLines() other bytes, or nothing if they are fine.
+partial def shown(cfg: Bytes, out: Bytes) : ByteBuf uses [Io] :=
+  let sep := at(cfg, cSeparator());
+  let end := at(out, oEnd());
+  if at(cfg, cLook()) != 0 then showPaths(byteBuf(oLines()), cfg, out, oLines(), end)
+  else if sep = 0 then byteBuf(0) else replaceSlashes(byteBuf(oLines()), out, oLines(), end, cfg, sep)
+
+-- How much there is to write.
+def linesSize(out: Bytes, text: Bytes) : u64 := Bit.sub(if byteLen(text) = 0 then at(out, oEnd()) else byteLen(text), oLines())
+
+-- Write the lines, or `text` in place of them unless that is empty.
+partial def putLines(out: ByteBuf, text: ByteBuf) : ByteBuf uses [Io] :=
+  let size := linesSize(byteBufBytes(out), byteBufBytes(text));
+  let end := Bit.add(oLines(), size);
+  let o1 := if byteBufLen(text) = 0 then
+      let d := byteBufDrop(text);
+      writeBlock(out, oLines(), end)
+    else
+      let l1 := writeBlock(text, oLines(), end);
+      let failed := at(byteBufBytes(l1), oFailed());
+      let d := byteBufDrop(l1);
+      put(out, oFailed(), failed);
+  let all := Bit.add(at(byteBufBytes(o1), oWritten()), size);
   put(put(o1, oEnd(), oLines()), oWritten(), all)
 
 -- fd only says that it could not write when it fails before the end, which is after its buffer of
@@ -2664,7 +2973,8 @@ partial def roomier(out: ByteBuf) : ByteBuf :=
 -- Write the lines out.
 partial def flush(cfg: Bytes, out: ByteBuf) : ByteBuf uses [Io] :=
   if at(cfg, cAction()) != 0 then roomier(out) else
-  let o1 := putLines(cfg, out);
+  let text := shown(cfg, byteBufBytes(out));
+  let o1 := putLines(out, text);
   let m := sayLost(byteBufBytes(o1));
   o1
 
@@ -3661,76 +3971,7 @@ partial def putWords(b: Buffer, s: Bytes, i: u64, end: u64, to: u64) : Buffer :=
 -- still walks, but in no order that could be relied upon.
 --
 -- cCommands() is where the commands from the command line are: for each the texts of its arguments, with
--- argEnd() after each and commandEnd() after the last one, and a NUL after all. None of these bytes and of
--- those that stand for a placeholder occurs in UTF-8, which the arguments are.
-
-def partPath() : u64 := 248    -- {}
-def partName() : u64 := 249    -- {/}
-def partDir() : u64 := 250     -- {//}
-def partBare() : u64 := 251    -- {.}
-def partStem() : u64 := 252    -- {/.}
-def argEnd() : u64 := 253
-def commandEnd() : u64 := 254
-
--- Where the next name of a path begins at `i` or after it: a "." that is not the first is no name.
-partial def nameFrom(s: Bytes, i: u64, end: u64) : u64 :=
-  if i >= end then end
-  else if byteAt(s, i) = 47 || (byteAt(s, i) = 46 && (i + 1 >= end || byteAt(s, i + 1) = 47)) then nameFrom(s, i + 1, end) else i
-
--- Where the path s[p..end) of a result ends for a command: directories have no slash there.
-def resultEnd(s: Bytes, p: u64, end: u64) : u64 := if end > Bit.add(p, 1) && byteAt(s, Bit.sub(end, 1)) = 47 then Bit.sub(end, 1) else end
-
--- Append the names in s[i..end) with the text at cfg[sep] in between.
-partial def pushNames(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes, sep: u64) : ByteBuf :=
-  if i >= end then to else
-  let stop := find(s, i, end, 47);
-  let next := nameFrom(s, stop, end);
-  let t1 := appendRange(to, s, i, Bit.sub(stop, i));
-  pushNames(if next < end then appendRange(t1, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep)) else t1, s, next, end, cfg, sep)
-
--- Append the path s[i..end). With --path-separator it is taken apart and put together again.
-partial def pushPart(to: ByteBuf, s: Bytes, i: u64, end: u64, cfg: Bytes) : ByteBuf :=
-  let sep := at(cfg, cSeparator());
-  if sep = 0 || i >= end then appendRange(to, s, i, Bit.sub(end, i))
-  else if byteAt(s, i) = 47 then pushNames(appendRange(to, cfg, sep, Bit.sub(nulFrom(cfg, sep), sep)), s, nameFrom(s, i, end), end, cfg, sep)
-  else pushNames(to, s, i, end, cfg, sep)
-
--- Where the path of the directory ends that is s[p..end) with something behind it, or `p`: without
--- the slashes and dots at the end.
-partial def dirEnd(s: Bytes, p: u64, end: u64) : u64 :=
-  if end <= p || end - p < 2 then end
-  else if byteAt(s, end - 1) = 47 || (byteAt(s, end - 1) = 46 && byteAt(s, end - 2) = 47) then dirEnd(s, p, end - 1) else end
-
--- Where the name s[from..end) without its extension ends. A dot in front does not begin one.
-partial def stemEnd(s: Bytes, from: u64, end: u64) : u64 :=
-  let dot := afterLast(s, from, end, 46);
-  if dot <= Bit.add(from, 1) then end else dot - 1
-
--- Append the path s[p..end), whose name begins at `from`, without extension and without "./".
-partial def pushBare(to: ByteBuf, s: Bytes, p: u64, from: u64, end: u64, cfg: Bytes) : ByteBuf :=
-  let d0 := if from = p then push(byteBuf(0), 46) else appendRange(byteBuf(0), s, p, Bit.sub(dirEnd(s, p, from), p));
-  let slash := byteAt(byteBufBytes(d0), Bit.sub(byteBufLen(d0), 1)) = 47;
-  let d1 := appendRange(if slash then d0 else push(d0, 47), s, from, Bit.sub(stemEnd(s, from, end), from));
-  let n := byteBufLen(d1);
-  if byteAt(byteBufBytes(d1), 0) != 46 || byteAt(byteBufBytes(d1), 1) != 47 then pushPart(to, byteBufBytes(d1), 0, n, cfg) else
-  let i := nameFrom(byteBufBytes(d1), 1, n);
-  -- The stem of "..x" is ".", which is no name either.
-  pushPart(to, byteBufBytes(d1), i, dirEnd(byteBufBytes(d1), i, n), cfg)
-
--- Append what placeholder `c` stands for with the path s[p..end).
-partial def pushToken(to: ByteBuf, cfg: Bytes, c: u64, s: Bytes, p: u64, end: u64) : ByteBuf :=
-  if c = partPath() then pushPart(to, s, p, end, cfg) else
-  let from := afterLast(s, p, end, 47);
-  if c = partName() then pushPart(to, s, from, end, cfg)
-  else if c = partBare() then pushBare(to, s, p, from, end, cfg)
-  else if c = partStem() then pushBare(to, s, from, from, end, cfg)
-  else if from = p then push(to, 46) else pushPart(to, s, p, dirEnd(s, p, from), cfg)
-
--- Append the arguments at cfg[i..stop) with a NUL after each.
-partial def expandArgs(argv: ByteBuf, cfg: Bytes, i: u64, stop: u64, s: Bytes, p: u64, end: u64) : ByteBuf :=
-  if i >= stop then argv else
-  let c := byteAt(cfg, i);
-  expandArgs(if c < partPath() then push(argv, c) else if c = argEnd() then push(argv, 0) else pushToken(argv, cfg, c, s, p, end), cfg, i + 1, stop, s, p, end)
+-- argEnd() after each and commandEnd() after the last one, and a NUL after all.
 
 -- Messages.
 
@@ -4111,11 +4352,13 @@ partial def finish(cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses [Atomic, Cli,
 partial def flushShared(c: Atomics, cfg: Bytes, out: ByteBuf) : ByteBuf uses [Atomic, Io] requires len(c) >= 2097152 :=
   if at(byteBufBytes(out), oEnd()) <= oLines() then out else
   if at(cfg, cAction()) != 0 then roomier(out) else
+  let text := shown(cfg, byteBufBytes(out));
   let l := lock(c, hPrint());
   let before := atomicLoad(c, hWritten());
-  let all := Bit.add(before, Bit.sub(at(byteBufBytes(out), oEnd()), oLines()));
-  let o1 := if atomicLoad(c, hFailed()) != 0 then put(put(put(out, oFailed(), 1), oWritten(), all), oEnd(), oLines())
-            else putLines(cfg, put(out, oWritten(), before));
+  let all := Bit.add(before, linesSize(byteBufBytes(out), byteBufBytes(text)));
+  let o1 := if atomicLoad(c, hFailed()) = 0 then putLines(put(out, oWritten(), before), text) else
+    let d := byteBufDrop(text);
+    put(put(put(out, oFailed(), 1), oWritten(), all), oEnd(), oLines());
   let failed := at(byteBufBytes(o1), oFailed());
   let w := atomicStore(c, hWritten(), at(byteBufBytes(o1), oWritten()));
   let e := if failed = 0 then 0 else Bit.or(atomicStore(c, hFailed(), 1), atomicStore(c, hStop(), 1));
@@ -4690,6 +4933,7 @@ def sAll() : u64 := 1024          -- -u
 def sEach() : u64 := 2048         -- -x
 def sBatch() : u64 := 4096        -- -X
 def sBatchSize() : u64 := 8192
+def sList() : u64 := 16384        -- -l
 def cSkip() : u64 := 22           -- how many of the next arguments the last option took too
 
 def setTo(cfg: ByteBuf, i: u64, flag: u64, on: bool) : ByteBuf :=
@@ -5099,6 +5343,8 @@ partial def applyFlag(cfg: ByteBuf, c: u64) : ByteBuf uses [Cli, Io] :=
   else if c = 81 then bit(cfg, bShowErrors(), true)
   else if c = 87 then bit(cfg, bOneSystem(), true)
   else if c = 90 then put(seen(cfg, sPrefix()), cPrefix(), 1)
+  else if c = 89 then put(cfg, cLink(), 1)
+  else if c = 108 then seen(cfg, sList())
   else if c = 104 then put(cfg, cSkip(), help())
   else if c = 86 then put(cfg, cSkip(), version())
   else cfg
@@ -5108,11 +5354,6 @@ partial def isLetterOf(c: u64, set: Bytes, i: u64) : bool :=
 
 partial def wrongValue(cfg: ByteBuf, v: Bytes, option: Bytes) : ByteBuf uses [Cli, Io] :=
   put(cfg, cSkip(), usage(lit("invalid value '"), v, option))
-
-partial def isUtf8(s: Bytes, end: u64) : bool :=
-  if end = 0 then true else
-  let a := lastChar(s, end);
-  if a = none() then false else isUtf8(s, a)
 
 partial def invalidUtf8(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
   put(cfg, cSkip(), usage(lit("invalid UTF-8 was detected in one or more arguments"), lit(""), lit("")))
@@ -5176,6 +5417,8 @@ partial def addCommand(cfg: ByteBuf, c: u64, text: ByteBuf) : ByteBuf uses [Cli,
   let all := push(t1, commandEnd());
   setTo(addString(cfg, 120, byteBufBytes(all)), cSeen(), if batch then sBatch() else sEach(), true)
 
+partial def whenOf(v: Bytes) : u64 := if same(v, lit("auto")) then 0 else if same(v, lit("always")) then 1 else if same(v, lit("never")) then 2 else 3
+
 partial def applyValue(cfg: ByteBuf, c: u64, v: Bytes) : ByteBuf uses [Cli, Io] :=
   let n := wholeNumber(v);
   -- Only paths may have any bytes.
@@ -5200,16 +5443,14 @@ partial def applyValue(cfg: ByteBuf, c: u64, v: Bytes) : ByteBuf uses [Cli, Io] 
     let t := typeNamed(v);
     if t = 0 then wrongValue(cfg, v, lit("' for '--type <filetype>'")) else setTo(cfg, cTypes(), t, true)
   else if c = 99 then
-    if same(v, lit("always")) then put(cfg, cSkip(), fail(lit("colored output is not supported"), lit(""), lit("")))
-    else if same(v, lit("auto")) || same(v, lit("never")) then cfg
-    else wrongValue(cfg, v, lit("' for '--color <when>'"))
+    let when := whenOf(v);
+    if when = 3 then wrongValue(cfg, v, lit("' for '--color <when>'")) else put(cfg, cColor(), when)
   else if c = 90 then
-    let when := if same(v, lit("auto")) then 0 else if same(v, lit("always")) then 1 else if same(v, lit("never")) then 2 else 3;
+    let when := whenOf(v);
     if when = 3 then wrongValue(cfg, v, lit("' for '--strip-cwd-prefix[=<when>]'")) else put(seen(cfg, sPrefix()), cPrefix(), when)
   else if c = 89 then
-    if same(v, lit("always")) then put(cfg, cSkip(), fail(lit("hyperlinks are not supported"), lit(""), lit("")))
-    else if same(v, lit("auto")) || same(v, lit("never")) then cfg
-    else wrongValue(cfg, v, lit("' for '--hyperlink[=<when>]'"))
+    let when := whenOf(v);
+    if when = 3 then wrongValue(cfg, v, lit("' for '--hyperlink[=<when>]'")) else put(cfg, cLink(), if when = 2 then 0 else if when = 1 then 2 else 1)
   else if c = 101 then
     let dots := if byteAt(v, 0) != 46 then 0 else if byteAt(v, 1) != 46 then 1 else 2;
     let e := byteBuf(0);
@@ -5235,10 +5476,6 @@ partial def letterOf(name: Bytes) : u64 :=
 
 partial def takesValue(c: u64) : bool := isLetterOf(c, lit("dmnEteSwbofx@ckjvzCy/&X#"), 0)
 
-partial def unsupported(cfg: ByteBuf, c: u64) : ByteBuf uses [Cli, Io] :=
-  if !isLetterOf(c, lit("lof"), 0) then cfg
-  else put(cfg, cSkip(), fail(lit("long listings, --format and --owner are not supported"), lit(""), lit("")))
-
 -- Give option `c` the argument after the i-th one for its value.
 partial def applyNext(cfg: ByteBuf, c: u64, i: u64) : ByteBuf uses [Cli, Io] :=
   if i >= 4294967296 || i + 1 >= Cli.argc() then put(cfg, cSkip(), usage(lit("a value is required for an option but none was supplied"), lit(""), lit(""))) else
@@ -5247,7 +5484,7 @@ partial def applyNext(cfg: ByteBuf, c: u64, i: u64) : ByteBuf uses [Cli, Io] :=
     put(addCommand(cfg, c, takeArguments(byteBuf(0), i + 1, end)), cSkip(), Bit.sub(end, i))
   else
   let v := Cli.arg(i + 1);
-  let option := byteBufLen(v) > 1 && byteAt(byteBufBytes(v), 0) = 45 && !isLetterOf(c, lit("&S"), 0);
+  let option := byteBufLen(v) > 1 && byteAt(byteBufBytes(v), 0) = 45 && !isLetterOf(c, lit("&Sf"), 0);
   let e := if option then usage(lit("a value is required for an option but none was supplied before '"), byteBufBytes(v), lit("'")) else 0;
   put(applyValue(cfg, c, byteBufBytes(v)), cSkip(), 1)
 
@@ -5257,26 +5494,24 @@ partial def applyShorts(cfg: ByteBuf, arg: Bytes, i: u64, k: u64) : ByteBuf uses
   if !isLetterOf(c, lit("HIusigFalLp0dEteSoxXcj1qChV"), 0) then
     put(cfg, cSkip(), usage(lit("unexpected argument '"), arg, lit("' found")))
   else
-  let c0 := unsupported(cfg, c);
-  if !takesValue(c) then applyShorts(applyFlag(c0, c), arg, i, k + 1)
-  else if k + 1 >= byteLen(arg) then applyNext(c0, c, i)
+  if !takesValue(c) then applyShorts(applyFlag(cfg, c), arg, i, k + 1)
+  else if k + 1 >= byteLen(arg) then applyNext(cfg, c, i)
   else
     let from := if byteAt(arg, k + 1) = 61 then k + 2 else k + 1;
     let v := appendRange(byteBuf(0), arg, from, Bit.sub(byteLen(arg), from));
-    applyValue(c0, c, byteBufBytes(v))
+    applyValue(cfg, c, byteBufBytes(v))
 
 partial def applyLong(cfg: ByteBuf, arg: Bytes, i: u64) : ByteBuf uses [Cli, Io] :=
   let eq := find(arg, 2, byteLen(arg), 61);
   let name := appendRange(byteBuf(0), arg, 2, Bit.sub(eq, 2));
   let c := letterOf(byteBufBytes(name));
   if c = 0 then put(cfg, cSkip(), usage(lit("unexpected argument '"), arg, lit("' found"))) else
-  let c0 := unsupported(cfg, c);
   let given := eq < byteLen(arg);
   let v := if given then appendRange(byteBuf(0), arg, Bit.add(eq, 1), Bit.sub(byteLen(arg), Bit.add(eq, 1))) else byteBuf(0);
-  if given && (takesValue(c) || c = 90 || c = 89) then applyValue(c0, c, byteBufBytes(v))
-  else if given then put(c0, cSkip(), usage(lit("unexpected value for '"), arg, lit("' found; no more were expected")))
-  else if takesValue(c) then applyNext(c0, c, i)
-  else applyFlag(c0, c)
+  if given && (takesValue(c) || c = 90 || c = 89) then applyValue(cfg, c, byteBufBytes(v))
+  else if given then put(cfg, cSkip(), usage(lit("unexpected value for '"), arg, lit("' found; no more were expected")))
+  else if takesValue(c) then applyNext(cfg, c, i)
+  else applyFlag(cfg, c)
 
 partial def parseArgs(cfg: ByteBuf, i: u64, options: bool) : ByteBuf uses [Cli, Io] :=
   if i >= Cli.argc() || i > 4294967296 then cfg else
@@ -5303,8 +5538,10 @@ partial def clash(cfg: Bytes) : u64 uses [Cli, Io] :=
   let paths := stringAt(cfg, cStrings(), tagPositional(), 1) != 0;
   let sizes := stringAt(cfg, cStrings(), 83, 0) != 0;
   let command := has(s, sEach()) || has(s, sBatch());
+  let list := has(s, sList());
+  let format := stringAt(cfg, cStrings(), tagFormat(), 0) != 0;
   let limited := has(s, sResults()) || at(cfg, cMaxResults()) != none() || has(bits, bQuiet());
-  let wrong := (has(s, sEach()) && has(s, sBatch())) || (command && limited) || (has(s, sBatchSize()) && !command) || kinds > 1 || (has(s, sExact()) && (has(s, sDepth()) || has(bits, bPrune()))) || (has(bits, bPrune()) && sizes)
+  let wrong := (has(s, sEach()) && has(s, sBatch())) || ((command || list) && limited) || (list && (command || format || has(bits, bAbsolute()) || has(bits, bPrint0()))) || (has(s, sBatchSize()) && !command && !list) || kinds > 1 || (has(s, sExact()) && (has(s, sDepth()) || has(bits, bPrune()))) || (has(bits, bPrune()) && sizes)
     || (has(bits, bQuiet()) && has(s, sResults())) || (paths && has(s, sRoots())) || (has(s, sPrefix()) && (paths || has(s, sRoots())));
   if wrong then usage(lit("these options cannot be used together"), lit(""), lit("")) else 0
 
@@ -5755,22 +5992,290 @@ partial def addCommands(cfg: ByteBuf, n: u64) : ByteBuf :=
   let text := stringOf(byteBufBytes(cfg), from);
   addCommands(append(cfg, byteBufBytes(text)), Bit.add(n, 1))
 
+-- What --owner asks for.
+
+-- The number after the second colon of the line of s[i..) that begins with `name` and a colon, or none().
+-- That is where the files of users and of groups have it.
+partial def idIn(s: Bytes, i: u64, name: Bytes) : u64 :=
+  if i >= byteLen(s) then none() else
+  let end := find(s, i, byteLen(s), 10);
+  let colon := Bit.add(i, byteLen(name));
+  if !equalAt(s, i, name, 0) || byteAt(s, colon) != 58 || colon >= end then idIn(s, Bit.add(end, 1), name) else
+  let from := Bit.add(find(s, Bit.add(colon, 1), end, 58), 1);
+  let stop := find(s, from, end, 58);
+  if stop <= from then none() else number(s, from, stop, 0)
+
+-- The system knows more users and groups than those in its files, and only a program or the C library can
+-- ask for them. What dscacheutil writes on macOS has the number after "uid: " or "gid: ".
+partial def idFromSystem(name: Bytes, user: bool) : u64 uses [Io, Proc] :=
+  let a0 := if isMac() then append(append(byteBuf(0), lit("dscacheutil\0-q\0")), if user then lit("user\0-a\0name\0") else lit("group\0-a\0name\0"))
+            else append(append(byteBuf(0), lit("getent\0")), if user then lit("passwd\0") else lit("group\0"));
+  let argv := push(append(a0, name), 0);
+  let out := byteBuf(0);
+  let err := byteBuf(0);
+  let status := startIt(byteBufBytes(argv), 1, mutBuf(out), mutBuf(err));
+  if status != 0 then none()
+  else if !isMac() then idIn(byteBufBytes(out), 0, name)
+  else
+  let i := lineWith(byteBufBytes(out), 0, if user then lit("uid: ") else lit("gid: "));
+  let end := digitsEnd(byteBufBytes(out), Bit.add(i, 5));
+  if end <= Bit.add(i, 5) then none() else number(byteBufBytes(out), Bit.add(i, 5), end, 0)
+
+partial def fileText(path: Bytes) : ByteBuf uses [Io] :=
+  let fd := openRead(Io.cwd, path);
+  if fd >= noFd() then byteBuf(0) else
+  let s := readAll(fd, byteBuf(0));
+  let c := closeFd(fd);
+  s
+
+partial def idOf(name: Bytes, user: bool) : u64 uses [Cli, Io, Proc] :=
+  let n := wholeNumber(name);
+  if n <= 4294967295 then n else
+  let file := fileText(if user then lit("/etc/passwd") else lit("/etc/group"));
+  let own := if byteLen(name) = 0 then none() else idIn(byteBufBytes(file), 0, name);
+  let id := if own != none() || byteLen(name) = 0 then own else idFromSystem(name, user);
+  if id != none() then id
+  else usage(lit("invalid value for '--owner <user:group>': '"), name, if user then lit("' is not a recognized user name") else lit("' is not a recognized group name"))
+
+-- Note what s[i..end) asks for in word `to`: nothing, a name or number, or any other than that after a "!".
+partial def addOwner(cfg: ByteBuf, s: Bytes, i: u64, end: u64, user: bool) : ByteBuf uses [Cli, Io, Proc] :=
+  let old := at(byteBufBytes(cfg), cOwner());
+  let kept := Bit.and(old, if user then ownerGroup() + ownerNotGroup() else ownerUser() + ownerNotUser());
+  if i >= end then put(cfg, cOwner(), kept) else
+  let not := byteAt(s, i) = 33;
+  let from := if not then Bit.add(i, 1) else i;
+  let name := appendRange(byteBuf(0), s, from, Bit.sub(end, from));
+  let id := idOf(byteBufBytes(name), user);
+  let asks := (if user then ownerUser() else ownerGroup()) + (if !not then 0 else if user then ownerNotUser() else ownerNotGroup());
+  put(put(cfg, cOwner(), Bit.or(kept, asks)), if user then cUser() else cGroup(), id)
+
+-- The last --owner counts, but all have to be right.
+partial def addOwners(cfg: ByteBuf, n: u64) : ByteBuf uses [Cli, Io, Proc] :=
+  let from := stringAt(byteBufBytes(cfg), cStrings(), tagOwner(), n);
+  if from = 0 then cfg else
+  let s := stringOf(byteBufBytes(cfg), from);
+  let end := byteBufLen(s);
+  let colon := find(byteBufBytes(s), 0, end, 58);
+  let e := if find(byteBufBytes(s), Bit.add(colon, 1), end, 58) >= end then 0
+           else usage(lit("more than one ':' present in owner string '"), byteBufBytes(s), lit("'. See 'fd --help'."));
+  let c1 := addOwner(cfg, byteBufBytes(s), 0, colon, true);
+  addOwners(addOwner(c1, byteBufBytes(s), Bit.add(colon, 1), end, false), Bit.add(n, 1))
+
+-- The colors, from LS_COLORS: entries with a colon after each, "ex=01;32" for a kind of files and "*.gz=01;31" for an
+-- ending. The style is a list of numbers like that after ESC and "[", except that a later one replaces an
+-- earlier one of its kind here.
+
+-- Append the numbers in s[i..end) to `to`, a word for each, or a word more than 255 if that is no list of
+-- numbers below 256.
+partial def styleNumbers(to: ByteBuf, s: Bytes, i: u64, end: u64) : ByteBuf :=
+  let stop := find(s, i, end, 59);
+  let from := if byteAt(s, i) = 43 && i < stop then Bit.add(i, 1) else i;
+  let n := if from >= stop then none() else number(s, from, stop, 0);
+  if n > 255 then pushWord(trunc(to, 0), none())
+  else if stop >= end then pushWord(to, n) else styleNumbers(pushWord(to, n), s, Bit.add(stop, 1), end)
+
+-- A color is 0 for none, a number below 256 plus colorBasic() or colorOfMany(), or its three parts plus colorMixed().
+def colorBasic() : u64 := 16777216
+def colorOfMany() : u64 := 33554432
+def colorMixed() : u64 := 50331648
+
+-- Append four words for the numbers s[i..): the colors of the text, what is behind it and the line below it, and a bit for each
+-- of the numbers from 1 to 9.
+partial def styleWords(to: ByteBuf, s: Bytes, i: u64, front: u64, back: u64, line: u64, font: u64) : ByteBuf :=
+  let c := at(s, i);
+  let next := Bit.add(i, 1);
+  let left := Bit.sub(wordCount(s), next);
+  let wide := c = 38 || c = 48 || c = 58;
+  let many := wide && left >= 2 && at(s, next) = 5;
+  let mixed := wide && left >= 4 && at(s, next) = 2;
+  if i >= wordCount(s) || (wide && !many && !mixed) then pushWord(pushWord(pushWord(pushWord(to, front), back), line), font)
+  else if wide then
+    let color := if many then Bit.add(colorOfMany(), at(s, i + 2)) else Bit.add(colorMixed(), Bit.add(Bit.shl(at(s, i + 2), 16), Bit.add(Bit.shl(at(s, i + 3), 8), at(s, i + 4))));
+    styleWords(to, s, Bit.add(i, if many then 3 else 5), if c = 38 then color else front, if c = 48 then color else back, if c = 58 then color else line, font)
+  else if c = 0 then styleWords(to, s, next, front, back, line, 0)
+  else if c <= 9 then styleWords(to, s, next, front, back, line, Bit.or(font, Bit.shl(1, c)))
+  else if c >= 22 && c <= 29 && c != 26 then
+    let off := if c = 22 then 6 else if c = 25 then 96 else Bit.shl(1, c - 20);
+    styleWords(to, s, next, front, back, line, Bit.sub(font, Bit.and(font, off)))
+  else if c = 39 then styleWords(to, s, next, 0, back, line, font)
+  else if c = 49 then styleWords(to, s, next, front, 0, line, font)
+  else if c = 59 then styleWords(to, s, next, front, back, 0, font)
+  else if (c >= 30 && c <= 37) || (c >= 90 && c <= 97) then styleWords(to, s, next, colorBasic() + c, back, line, font)
+  else if (c >= 40 && c <= 47) || (c >= 100 && c <= 107) then styleWords(to, s, next, front, colorBasic() + c, line, font)
+  else styleWords(to, s, next, front, back, line, font)
+
+-- Append number `n` and a semicolon.
+partial def pushCode(to: ByteBuf, n: u64) : ByteBuf := push(pushNumber(to, n), 59)
+
+partial def pushFont(to: ByteBuf, font: u64, c: u64) : ByteBuf :=
+  if c > 9 then to else
+  let on := if c = 5 then Bit.and(font, 96) != 0 else c != 6 && has(font, Bit.shl(1, c));
+  pushFont(if on then pushCode(to, c) else to, font, c + 1)
+
+-- Append the codes for a color. The library that fd uses writes the bright ones as some of the 256, which begin with `wide`.
+partial def pushColor(to: ByteBuf, color: u64, wide: u64) : ByteBuf :=
+  let n := Bit.and(color, 16777215);
+  if color = 0 then to
+  else if color >= colorMixed() then pushCode(pushCode(pushCode(pushCode(pushCode(to, wide), 2), Bit.shr(n, 16)), Bit.and(Bit.shr(n, 8), 255)), Bit.and(n, 255))
+  else if color >= colorOfMany() then pushCode(pushCode(pushCode(to, wide), 5), n)
+  else if n >= 90 then pushCode(pushCode(pushCode(to, wide), 5), n % 10 + 8)
+  else pushCode(to, n)
+
+-- Append the style that s[i..end) is about, if there is one: then word `wordCount` was before begins it.
+partial def addStyle(cfg: ByteBuf, s: Bytes, i: u64, end: u64) : ByteBuf :=
+  let last := Bit.sub(end, 1);
+  let zero := Bit.sub(last, i) <= 1 && byteAt(s, i) = 48 && byteAt(s, last) = 48;
+  if i >= end || zero then cfg else
+  let numbers := styleNumbers(byteBuf(0), s, i, end);
+  if at(byteBufBytes(numbers), 0) > 255 then cfg else
+  let w := styleWords(byteBuf(0), byteBufBytes(numbers), 0, 0, 0, 0, 0);
+  let t1 := pushFont(append(push(byteBuf(0), 27), lit("[")), at(byteBufBytes(w), 3), 1);
+  let t2 := pushColor(pushColor(t1, at(byteBufBytes(w), 1), 48), at(byteBufBytes(w), 0), 38);
+  let n := byteBufLen(t2);
+  let c1 := pushWord(cfg, Bit.or(Bit.shl(at(byteBufBytes(w), 0), 32), at(byteBufBytes(w), 1)));
+  let c2 := pushWord(c1, Bit.or(Bit.shl(at(byteBufBytes(w), 2), 32), at(byteBufBytes(w), 3)));
+  -- Without any code, all that was appended is ESC and "[".
+  let text := setByte(t2, Bit.sub(n, 1), 109);
+  if n <= 2 then pushWord(c2, 0) else align(append(pushWord(c2, n), byteBufBytes(text)))
+
+-- Add an entry for the ending s[i..end).
+partial def addEnding(cfg: ByteBuf, s: Bytes, i: u64, end: u64, style: u64) : ByteBuf :=
+  let r := wordCount(byteBufBytes(cfg));
+  let table := at(byteBufBytes(cfg), cColors());
+  let list := Bit.add(table, if i >= end then colorAny() else Bit.add(colorEnds(), lower(byteAt(s, Bit.sub(end, 1)))));
+  let last := at(byteBufBytes(cfg), list);
+  let c1 := pushWord(pushWord(cfg, Bit.or(Bit.shl(style, 32), last)), Bit.sub(end, i));
+  put(align(appendRange(c1, s, i, Bit.sub(end, i))), list, r)
+
+-- Which kind the letters s[i..end) stand for, or none().
+partial def kindNamed(s: Bytes, i: u64, end: u64, k: u64) : u64 :=
+  let names := lit("nofidilnpisobdcdorsusgstowtwexmimh");
+  if k >= 17 || Bit.sub(end, i) != 2 then none()
+  else if sameBytes(names, k * 2, s, i, 2) then k else kindNamed(s, i, end, k + 1)
+
+partial def addColors(cfg: ByteBuf, s: Bytes, i: u64) : ByteBuf :=
+  if i >= byteLen(s) then cfg else
+  let end := find(s, i, byteLen(s), 58);
+  let eq := find(s, i, end, 61);
+  let from := Bit.add(eq, 1);
+  let k := kindNamed(s, i, eq, 0);
+  let ending := byteAt(s, i) = 42 && i < eq;
+  let next := Bit.add(end, 1);
+  if eq >= end || !(ending || k != none()) then addColors(cfg, s, next) else
+  let table := at(byteBufBytes(cfg), cColors());
+  let r := wordCount(byteBufBytes(cfg));
+  let c1 := addStyle(cfg, s, from, find(s, from, end, 61));
+  let style := if wordCount(byteBufBytes(c1)) > r then r else 0;
+  if ending then addColors(addEnding(c1, s, Bit.add(i, 1), eq, style), s, next) else
+  let c2 := put(c1, Bit.add(table, k), style);
+  addColors(if k = kindFile() && style = 0 then put(c2, Bit.add(table, colorPlain()), 1) else c2, s, next)
+
+partial def addEndings(cfg: ByteBuf, names: Bytes, i: u64, style: u64) : ByteBuf :=
+  if i >= byteLen(names) then cfg else
+  let end := find(names, i, byteLen(names), 32);
+  addEndings(addEnding(cfg, names, i, end, style), names, Bit.add(end, 1), style)
+
+-- The same style for several endings.
+partial def addGroup(cfg: ByteBuf, style: Bytes, names: Bytes) : ByteBuf :=
+  let r := wordCount(byteBufBytes(cfg));
+  addEndings(addStyle(cfg, style, 0, byteLen(style)), names, 0, r)
+
+-- The colors of fd 10.5.2 when there is no LS_COLORS. What it says about ow and *.xml has no effect there, because
+-- a line ends in the middle of it.
+partial def addDefaults(cfg: ByteBuf) : ByteBuf :=
+  let c0 := addColors(cfg, lit("or=0;38;5;16;48;5;203:no=0:ex=1;38;5;203:cd=0;38;5;203;48;5;236:mi=0;38;5;16;48;5;203:st=0:pi=0;38;5;16;48;5;81:fi=0:di=0;38;5;81:so=0;38;5;16;48;5;203:bd=0;38;5;81;48;5;236:tw=0:ln=0;38;5;203"), 0);
+  let c1 := addGroup(c0, lit("0;38;5;48"), lit(".m .r .c .d .t .h .p .cc .ll .jl css .nb .mn .go .rb .pm .py .as .pl .rs .sh .cs .el .hs .td .ex .js .cp .cr .kt .ml .vb .gv .ts .hh .pp .di .fs .zsh .dot .inc .gvy .csx .hpp .bsh .sql .php .ps1 .htc .mli .ipp .fsi .tcl .exs .pod .lua .epp .dpr .cxx .tex .erl .clj .elm .tsx .cpp .vim .ltx .hxx .pas .mir .asa .awk .sbt .kts .c++ .def .cgi .fsx .h++ .inl .java .dart .psm1 .fish .bash .psd1 .lisp .diff .purs .less .scala .swift .patch .cabal .ipynb .gradle .matlab .groovy .applescript"));
+  let c2 := addGroup(c1, lit("0;38;5;185"), lit(".md .txt .csv .htm .rst .html .mdown .shtml .xhtml .markdown"));
+  let c3 := addGroup(c2, lit("0;38;5;149"), lit(".ui .xmp .ini hgrc .bst .nix .yml .pro .bib .dox .cfg .tml .yaml .hgrc .conf .make .json .toml .cmake passwd shadow .config .flake8 .ignore Doxyfile setup.py Makefile .gemspec .desktop .rgignore configure .kdevelop .fdignore .cmake.in SConscript CODEOWNERS .gitignore Dockerfile .gitconfig SConstruct .gitmodules MANIFEST.in Makefile.am configure.ac .clang-format CMakeLists.txt .gitattributes requirements.txt"));
+  let c4 := addGroup(c3, lit("4;38;5;203"), lit(".z .gz .xz .7z .bz .iso .tbz .img .pkg .jar .apk .rpm .deb .bin .bag .rar .dmg .tar .tgz .bz2 .vcd .arj .zip .tbz2 .toast"));
+  let c5 := addGroup(c4, lit("0;38;5;243"), lit("~ .o .bc .la .lo .hi .pid .git .log .ilg .pyc .swp .out .aux .ind .sty .tmp .bcf .fls .bak .toc .blg .bbl .idx .orig .rlib .lock .dyn_o .class .cache .dyn_hi .DS_Store .localized .scons_opt .synctex.gz Makefile.in .fdb_latexmk CMakeCache.txt .sconsign.dblite package-lock.json"));
+  let c6 := addGroup(c5, lit("0;38;5;186"), lit(".ps .ods .sxw .pps .ics .xls .doc .pdf .kex .xlr .sxi .odt .odp .ppt .rtf .docx .epub .xlsx .pptx .travis.yml appveyor.yml"));
+  let c7 := addGroup(c6, lit("1"), lit("TODO TODO.md TODO.txt"));
+  let c8 := addGroup(c7, lit("0;38;5;16;48;5;186"), lit("README INSTALL README.md INSTALL.md README.txt INSTALL.txt CONTRIBUTORS CONTRIBUTORS.md CONTRIBUTORS.txt"));
+  let c9 := addGroup(c8, lit("1;38;5;203"), lit(".a .so .ko .dll .exe .bat .com"));
+  let c10 := addGroup(c9, lit("0;38;5;208"), lit(".rm .png .mpg .m4v .aif .ico .vob .pgm .fon .psd .ppm .eps .wma .ogg .otf .fnt .pbm .xcf .gif .mkv .svg .bmp .flv .wav .m4a .mid .wmv .tif .mp4 .swf .jpg .mov .mp3 .avi .ttf .mpeg .h264 .flac .tiff .jpeg"));
+  addGroup(c10, lit("0;38;5;249"), lit("COPYING LICENSE COPYRIGHT LICENSE-MIT LICENSE-APACHE"))
+
+partial def addTable(cfg: ByteBuf) : ByteBuf uses [Cli] :=
+  let c1 := align(cfg);
+  let table := wordCount(byteBufBytes(c1));
+  let c2 := addColors(put(zeros(c1, colorSize()), cColors(), table), lit("ex=01;32:sg=30;43:su=37;41:di=01;34:st=37;44:ow=34;42:tw=30;42:ln=01;36:bd=01;33:cd=01;33:pi=33:so=01;35"), 0);
+  let env := environment();
+  let given := variable(byteBufBytes(env), lit("LS_COLORS="));
+  if variableAt(byteBufBytes(env), 0, lit("LS_COLORS=")) = none() || !isUtf8(byteBufBytes(given), byteBufLen(given)) then addDefaults(c2)
+  else addColors(c2, byteBufBytes(given), 0)
+
+partial def wantsColor(cfg: Bytes, terminal: bool) : bool uses [Cli] :=
+  let when := at(cfg, cColor());
+  if when != 0 || !terminal then when = 1 else
+  let env := environment();
+  let no := variable(byteBufBytes(env), lit("NO_COLOR="));
+  byteBufLen(no) = 0
+
+-- The name of this computer, or nothing if it is not UTF-8.
+partial def hostName() : ByteBuf uses [Io, Proc] :=
+  let text := byteBuf(0);
+  let err := byteBuf(0);
+  let e := if isMac() then startIt(lit("hostname\0"), 1, mutBuf(text), mutBuf(err)) else 0;
+  let name := if isMac() then text else
+    let d := byteBufDrop(text);
+    if Io.target = 2 || Io.target = 5 then append(byteBuf(0), lit("/")) else fileText(lit("/proc/sys/kernel/hostname"));
+  let end := find(byteBufBytes(name), 0, byteBufLen(name), 10);
+  if isUtf8(byteBufBytes(name), end) then trunc(name, end) else trunc(name, 0)
+
+-- What links need: this computer's name and the current directory, which --base-directory changes.
+partial def settleLink(cfg: ByteBuf, where: Bytes) : ByteBuf uses [Io, Dir, Proc] :=
+  let host := hostName();
+  let from := byteBufLen(cfg);
+  let c1 := push(append(put(cfg, cHost(), from), byteBufBytes(host)), 0);
+  let here := realPath(where);
+  let next := byteBufLen(c1);
+  push(append(put(c1, cHere(), next), byteBufBytes(here)), 0)
+
+-- Settle how paths are to be shown.
+partial def settleLook(cfg: ByteBuf, where: Bytes) : ByteBuf uses [Cli, Io, Dir, Proc] :=
+  let terminal := Io.isatty(Io.stdout) = 1;
+  let color := wantsColor(byteBufBytes(cfg), terminal);
+  let format := stringCount(byteBufBytes(cfg), tagFormat(), 0);
+  let when := at(byteBufBytes(cfg), cLink());
+  let link := when = 2 || (when = 1 && color);
+  let look := (if format > 0 then lookFormat() else 0) + (if color then lookColor() else 0) + (if link then lookLink() else 0) + (if terminal then lookTerminal() else 0);
+  if look = 0 then cfg else
+  let c1 := put(cfg, cLook(), look);
+  let c2 := if format = 0 then c1 else
+    let text := stringOf(byteBufBytes(c1), stringAt(byteBufBytes(c1), cStrings(), tagFormat(), format - 1));
+    let from := byteBufLen(c1);
+    pushArgument(put(c1, cFormat(), from), byteBufBytes(text));
+  let c3 := if link then settleLink(c2, where) else c2;
+  if color && format = 0 then addTable(c3) else c3
+
 def changeDir(path: Bytes) : u64 uses [Io] :=
   try Io.chdir(path) catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1
 
+-- The command that -l stands for. On macOS fd takes the ls of GNU, which has another name there, if it can.
+partial def listCommand(color: bool) : ByteBuf uses [Io, Proc] :=
+  let out := byteBuf(0);
+  let err := byteBuf(0);
+  let gnu := !isMac() || startIt(lit("gls\0--version\0"), 1, mutBuf(out), mutBuf(err)) < notStarted();
+  let b1 := pushArgument(byteBuf(0), if isMac() && gnu then lit("gls") else lit("ls"));
+  let b2 := pushArgument(pushArgument(pushArgument(b1, lit("-l")), lit("-h")), lit("-d"));
+  let b3 := if gnu then pushArgument(b2, if color then lit("--color=always") else lit("--color=never")) else if color then pushArgument(b2, lit("-G")) else b2;
+  push(pushArgument(b3, lit("{}")), commandEnd())
+
 -- Commands run in the --base-directory, so that becomes the current one. The paths for them end in NUL,
 -- so what -0 means then is noted elsewhere.
-partial def settleCommands(cfg: ByteBuf, where: Bytes) : ByteBuf uses [Cli, Io] :=
+partial def settleCommands(cfg: ByteBuf, where: Bytes) : ByteBuf uses [Cli, Io, Proc] :=
   let s := at(byteBufBytes(cfg), cSeen());
-  let action := if has(s, sEach()) then actEach() else if has(s, sBatch()) then actBatch() else 0;
+  let action := if has(s, sEach()) then actEach() else if has(s, sBatch()) || has(s, sList()) then actBatch() else 0;
   if action = 0 then cfg else
   let e := if byteLen(where) = 0 then 0 else changeDir(where);
   let from := byteBufLen(cfg);
-  let nul := if has(at(byteBufBytes(cfg), cBits()), bPrint0()) then 1 else 0;
-  let c1 := addCommands(put(put(cfg, cAction(), action), cCommands(), from), 0);
-  put(put(c1, cNul(), nul), cWhere(), 0)
+  let c1 := put(put(put(cfg, cAction(), action), cCommands(), from), cWhere(), 0);
+  if !has(s, sList()) then addCommands(c1, 0) else
+  let command := listCommand(wantsColor(byteBufBytes(c1), Io.isatty(Io.stdout) = 1));
+  push(append(c1, byteBufBytes(command)), 0)
 
-partial def settle(cfg: ByteBuf) : ByteBuf uses [Cli, Io, Dir] :=
+partial def settle(cfg: ByteBuf) : ByteBuf uses [Cli, Io, Dir, Proc] :=
   let e := clash(byteBufBytes(cfg));
   let s := at(byteBufBytes(cfg), cSeen());
   let given := at(byteBufBytes(cfg), cBits());
@@ -5791,7 +6296,9 @@ partial def settle(cfg: ByteBuf) : ByteBuf uses [Cli, Io, Dir] :=
   let cwd := if has(bits, bFullPath()) then realPath(byteBufBytes(where)) else byteBuf(0);
   let from := byteBufLen(c3);
   let c3b := if has(bits, bFullPath()) then push(append(put(c3, cCwd(), from), byteBufBytes(cwd)), 0) else c3;
-  let c4 := settleCommands(c3b, byteBufBytes(where));
+  let c3c := put(settleCommands(c3b, byteBufBytes(where)), cNul(), if has(bits, bPrint0()) then 1 else 0);
+  let writes := at(byteBufBytes(c3c), cAction()) = 0 && !has(bits, bQuiet());
+  let c4 := addOwners(if writes then settleLook(c3c, byteBufBytes(where)) else c3c, 0);
   let types := at(byteBufBytes(c4), cTypes());
   let some := if has(types, typeExecutable()) then Bit.or(types, typeFile()) else types;
   let all := if has(some, typeEmpty()) && !has(some, typeFile()) && !has(some, typeDir()) then Bit.or(some, typeFile() + typeDir()) else some;
@@ -5799,10 +6306,10 @@ partial def settle(cfg: ByteBuf) : ByteBuf uses [Cli, Io, Dir] :=
   let prefix := at(byteBufBytes(c4), cPrefix());
   let strip := rootless && !has(bits, bAbsolute()) && (prefix = 1 || (prefix = 0 && !has(bits, bPrint0()) && at(byteBufBytes(c4), cAction()) = 0));
   let rules := !has(bits, bNoIgnore()) || stringAt(byteBufBytes(c4), cStrings(), tagExclude(), 0) != 0 || stringAt(byteBufBytes(c4), cStrings(), tagIgnoreFile(), 0) != 0;
-  let stats := all >= typeExecutable() || at(byteBufBytes(c4), cSizes()) != 0 || at(byteBufBytes(c4), cTimes()) != 0;
+  let stats := all >= typeExecutable() || at(byteBufBytes(c4), cSizes()) != 0 || at(byteBufBytes(c4), cTimes()) != 0 || at(byteBufBytes(c4), cOwner()) != 0;
   let rare := stats || has(bits, bContains()) || has(bits, bPrune()) || has(bits, bOneSystem());
   let m1 := Bit.or(if strip then bStrip() else 0, Bit.or(if rules then bRules() else 0, if stats then bStats() else 0));
-  let more := Bit.or(Bit.or(m1, if rare then bRare() else 0), if at(byteBufBytes(c4), cAction()) = 0 then 0 else bPrint0());
+  let more := Bit.or(Bit.or(m1, if rare then bRare() else 0), if at(byteBufBytes(c4), cAction()) = 0 && at(byteBufBytes(c4), cLook()) = 0 then 0 else bPrint0());
   let c5 := if has(bits, bQuiet()) then put(c4, cMaxResults(), 1) else c4;
   let kinds := Bit.shl(if all = 0 then 65535 else Bit.and(all, 65535), typeShift());
   align(put(put(c5, cTypes(), all), cBits(), Bit.or(Bit.or(bits, more), kinds)))
