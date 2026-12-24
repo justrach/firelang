@@ -1644,6 +1644,14 @@ def run_suite(candidate):
 
         passed += check_system(ref_jq, candidate, work, env)
         passed += check_stream(ref_jq, candidate, work, env)
+        # what stands in front of an escape and behind it decides whether the text can be printed as it is
+        pieces = ['', 'a', 'eight888', '\\/', '\\n', '\\"', '\\u001f', '\\u001F', '\\u007f', '\\u00e9', '\\ud83d\\ude00', '\u00e9', '\\u0041', '\x7f']
+        strings = ['"' + a + b + c + '"' for a in pieces for b in pieces for c in pieces]
+        for form in ('%s\n', '{"a":%s}\n', '{%s:1}\n', '[%s,2]'):
+            text = ''.join(form % x for x in strings).encode()
+            for args in (['-c', '.'], ['-c', '.[]?'], ['-r', '.a?'], ['-c', '--stream', '.']):
+                agree('escapes', args, text)
+                passed += 1
         for program in SOURCES:
             ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
             if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):

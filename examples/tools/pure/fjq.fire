@@ -660,8 +660,8 @@ partial def tok(m: MutBytes, p: u64, n: u64, cur: u64, at: u64, s: u64, hits: u6
 
 -- Finds the end of a string from p on, checking escapes and UTF-8. Returns
 -- p | code << 40 with code 0..2 for the string kinds at the closing quote, or a
--- stop for strSlow: 3 for a \u escape or invalid UTF-8, 4 for a control byte,
--- 5 for a bad escape.
+-- stop for strSlow: 3 for a \u escape, with the kind up to there at bit 48, or for
+-- invalid UTF-8, 4 for a control byte, 5 for a bad escape.
 partial def strFind(m: MutBytes, p: u64, top: u64, k: u64) : u64
   requires byteLen(m) >= 65536 && top = byteLen(m) - 64
 :=
@@ -677,7 +677,7 @@ partial def strFind(m: MutBytes, p: u64, top: u64, k: u64) : u64
       let e := byteGet(m, p + 1);
       if e = 110 || e = 34 || e = 92 || e = 116 || e = 114 || e = 98 || e = 102 then strFind(m, p + 2, top, if k = 0 then 1 else k) else
       if e = 47 then strFind(m, p + 2, top, 2) else
-      if e = 117 then Bit.or(p, 3298534883328) else Bit.or(p, 5497558138880)
+      if e = 117 then Bit.or(Bit.or(p, 3298534883328), Bit.shl(k, 48)) else Bit.or(p, 5497558138880)
     else Bit.or(p, 4398046511104)
   else
   let w := Bit.and(x, 4294967295);
@@ -710,12 +710,11 @@ partial def strSlow(m: MutBytes, p: u64, stop: u64, k: u64) : u64
   if byteLen(m) < 64 then 0 else
   let r := strFind(m, p, byteLen(m) - 64, k);
   let q := Bit.and(r, 1099511627775);
-  let c := Bit.shr(r, 40);
+  let c := Bit.and(Bit.shr(r, 40), 255);
   if q >= stop then 4611686018427387904 else
   if c < 3 then r else
   if c = 4 then 9223372036854775808 else
   if c = 5 then (if q + 1 >= stop then 4611686018427387904 else 9223372036854775808) else
-  let k2 := if c = 3 && k = 0 then 0 else k;
   if rb(m, q) = 92 then
     if add(q, 6) > stop then (if cutEscape(m, q, stop, 6) then 4611686018427387904 else 9223372036854775808) else
     let u := hex4(m, add(q, 2));
@@ -724,7 +723,7 @@ partial def strSlow(m: MutBytes, p: u64, stop: u64, k: u64) : u64
       if add(q, 12) > stop && cutEscape(m, add(q, 6), stop, 6) then 4611686018427387904 else
       let v := if rb(m, add(q, 6)) = 92 && rb(m, add(q, 7)) = 117 then hex4(m, add(q, 8)) else 0;
       if v < 56320 || v > 57343 then 9223372036854775808 else strSlow(m, add(q, 12), stop, 2)
-    else strSlow(m, add(q, 6), stop, if ownEscape(m, q, u) && k2 < 2 then 1 else 2)
+    else strSlow(m, add(q, 6), stop, if ownEscape(m, q, u) && Bit.shr(r, 48) < 2 then 1 else 2)
   else
   let n := utf8At(m, q, stop);
   if n >= 8 && add(q, n - 8) >= stop then 4611686018427387904 else
