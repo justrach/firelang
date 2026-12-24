@@ -77,3 +77,33 @@ uint64_t fire_sys_f32_to_f16_bits(uint64_t a) {
     return r.value;
 }
 #endif
+
+#ifdef FIRE_SYS_CODEC_BF16
+extern FireCodecResult fire_codec_f32_to_bf16(uint64_t a);
+uint64_t fire_sys_f32_to_bf16_bits(uint64_t a) {
+    FireCodecResult r = fire_codec_f32_to_bf16(a);
+    if (!r.ok) fire_sys_fatal("F32.bf16Bits failed");
+    return r.value;
+}
+#endif
+
+#ifdef FIRE_SYS_CODEC_B64DEC
+extern FireCodecResult fire_codec_base64_decode(const FireCodecBytes *src, FireCodecMutBytes *dst);
+uint64_t fire_sys_store_base64_decode(uint64_t h, uint64_t off, uint64_t len) {
+    const uint8_t *p = (const uint8_t *)fire_sys_store_ptr(h, off, len, 0);
+    if ((len % 4u) != 0) return 0;
+    uint64_t out_cap = (len / 4u) * 3u;
+    if (out_cap > (uint64_t)SIZE_MAX) return 0;
+    uint8_t *out = (uint8_t *)calloc(1, out_cap ? (size_t)out_cap : 1u);
+    if (!out) fire_sys_fatal("out of memory in Store.base64Decode");
+    if (len == 0) return fire_sys_store_register_owned(out, 0);
+    FireCodecBytes src = { p, len };
+    FireCodecMutBytes dst = { out, out_cap };
+    FireCodecResult r = fire_codec_base64_decode(&src, &dst);
+    if (!r.ok || r.value == UINT64_MAX || r.value > out_cap) {
+        free(out);
+        return 0;
+    }
+    return fire_sys_store_register_owned(out, r.value);
+}
+#endif

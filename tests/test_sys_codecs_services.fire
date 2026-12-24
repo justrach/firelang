@@ -1,0 +1,163 @@
+-- Checked test for runtime codecs and services:
+--   F32.bf16Bits (IEEE-754 RNE + quiet-NaN), F32.log,
+--   Store.base64 <-> Store.base64Decode (strict RFC 4648),
+--   and in-memory 2x2 RGBA PNG via Store.decodeImage.
+
+def mLitBad1() : u64 uses [Store] := Store.lit("abc")
+def mLitBad2() : u64 uses [Store] := Store.lit("!!!!")
+def mLitBad3() : u64 uses [Store] := Store.lit("AB==")
+def mLitBad4() : u64 uses [Store] := Store.lit("AA=A")
+def mLitBad5() : u64 uses [Store] := Store.lit("AA==AAAA")
+def mLitEmpty() : u64 uses [Store] := Store.lit("")
+
+def mSetBE32(s: u64, off: u64, v: u64) : u64 uses [Store]
+  requires off < 1000000
+:=
+  let b0 := Store.setU8(s, off, (v / 16777216) % 256);
+  let b1 := Store.setU8(s, off + 1, (v / 65536) % 256);
+  let b2 := Store.setU8(s, off + 2, (v / 256) % 256);
+  Store.setU8(s, off + 3, v % 256)
+
+def mTestBf16() : u64 :=
+  let z0 := F32.bf16Bits(0);
+  let zm := F32.bf16Bits(2147483648);
+  let ip := F32.bf16Bits(2139095040);
+  let im := F32.bf16Bits(4286578688);
+  let one := F32.bf16Bits(1065353216);
+  let tie0 := F32.bf16Bits(1065385984);
+  let tie1 := F32.bf16Bits(1065451520);
+  let qnan := F32.bf16Bits(2139095041);
+  if z0 = 0 && zm = 32768 && ip = 32640 && im = 65408 &&
+     one = 16256 && tie0 = 16256 && tie1 = 16258 && qnan = 32704
+  then 1 else 0
+
+def mTestLog() : u64 :=
+  let l1 := F32.log(1065353216);
+  let e2 := F32.exp(F32.fromU64(2));
+  let le2 := F32.log(e2);
+  let diff := F32.abs(F32.sub(le2, F32.fromU64(2)));
+  let eps := F32.div(F32.fromU64(1), F32.fromU64(100000));
+  if l1 = 0 && F32.lt(diff, eps) = 1 then 1 else 0
+
+partial def mFillPattern(s: u64, i: u64, n: u64) : u64 uses [Store]
+  requires n < 10000
+:=
+  if i >= n then 0 else
+  let w := Store.setU8(s, i, (i * 37 + 13) % 256);
+  mFillPattern(s, i + 1, n)
+
+partial def mRoundtripLen(n: u64) : u64 uses [Store]
+  requires n < 10000
+:=
+  let src := Store.alloc(if n = 0 then 1 else n);
+  let f := mFillPattern(src, 0, n);
+  let enc := Store.base64(src, 0, n);
+  let dec := Store.base64Decode(enc, 0, Store.len(enc));
+  let ok := if dec != 0 && Store.len(dec) = n && (n = 0 || Store.cmp(src, 0, dec, 0, n) = 0) then 1 else 0;
+  let u1 := if dec != 0 then Store.free(dec) else 0;
+  let u2 := Store.free(enc);
+  let u3 := Store.free(src);
+  ok
+
+partial def mTestBase64() : u64 uses [Store] :=
+  let r0 := mRoundtripLen(0);
+  let r1 := mRoundtripLen(1);
+  let r2 := mRoundtripLen(2);
+  let r3 := mRoundtripLen(3);
+  let r4 := mRoundtripLen(4);
+  let r17 := mRoundtripLen(17);
+  let r257 := mRoundtripLen(257);
+  let de := Store.base64Decode(mLitEmpty(), 0, 0);
+  let eOk := if de != 0 && Store.len(de) = 0 then 1 else 0;
+  let fe := if de != 0 then Store.free(de) else 0;
+  let b1 := Store.base64Decode(mLitBad1(), 0, 3);
+  let b2 := Store.base64Decode(mLitBad2(), 0, 4);
+  let b3 := Store.base64Decode(mLitBad3(), 0, 4);
+  let b4 := Store.base64Decode(mLitBad4(), 0, 4);
+  let b5 := Store.base64Decode(mLitBad5(), 0, 8);
+  if r0 = 1 && r1 = 1 && r2 = 1 && r3 = 1 && r4 = 1 && r17 = 1 && r257 = 1 &&
+     eOk = 1 && b1 = 0 && b2 = 0 && b3 = 0 && b4 = 0 && b5 = 0
+  then 1 else 0
+
+partial def mBuildPng2x2() : u64 uses [Store] :=
+  let p := Store.alloc(86);
+  let s0 := Store.setU8(p, 0, 137);
+  let s1 := Store.setU8(p, 1, 80);
+  let s2 := Store.setU8(p, 2, 78);
+  let s3 := Store.setU8(p, 3, 71);
+  let s4 := Store.setU8(p, 4, 13);
+  let s5 := Store.setU8(p, 5, 10);
+  let s6 := Store.setU8(p, 6, 26);
+  let s7 := Store.setU8(p, 7, 10);
+  -- IHDR chunk (offset 8, len 13, total 25 -> ends 33)
+  let ih0 := mSetBE32(p, 8, 13);
+  let ih1 := Store.setU8(p, 12, 73);
+  let ih2 := Store.setU8(p, 13, 72);
+  let ih3 := Store.setU8(p, 14, 68);
+  let ih4 := Store.setU8(p, 15, 82);
+  let ihw := mSetBE32(p, 16, 2);
+  let ihh := mSetBE32(p, 20, 2);
+  let ihd := Store.setU8(p, 24, 8);
+  let ihc := Store.setU8(p, 25, 6);
+  let ihcrc := mSetBE32(p, 29, Store.crc32(p, 12, 17));
+  -- IDAT chunk (offset 33, zlib len 29, total 41 -> ends 74)
+  let id0 := mSetBE32(p, 33, 29);
+  let id1 := Store.setU8(p, 37, 73);
+  let id2 := Store.setU8(p, 38, 68);
+  let id3 := Store.setU8(p, 39, 65);
+  let id4 := Store.setU8(p, 40, 84);
+  let z0 := Store.setU8(p, 41, 120);
+  let z1 := Store.setU8(p, 42, 1);
+  let z2 := Store.setU8(p, 43, 1);
+  let z3 := Store.setU8(p, 44, 18);
+  let z4 := Store.setU8(p, 45, 0);
+  let z5 := Store.setU8(p, 46, 237);
+  let z6 := Store.setU8(p, 47, 255);
+  -- row 0: filter=0, red, green
+  let r0p0 := mSetBE32(p, 49, 4278190335);
+  let r0p1 := mSetBE32(p, 53, 16711935);
+  -- row 1: filter=0, blue, yellow
+  let r1p0 := mSetBE32(p, 58, 65535);
+  let r1p1 := mSetBE32(p, 62, 4294902015);
+  let zadl := mSetBE32(p, 66, Store.adler32(p, 48, 18));
+  let idcrc := mSetBE32(p, 70, Store.crc32(p, 37, 33));
+  -- IEND chunk (offset 74, len 0, total 12 -> ends 86)
+  let ie1 := Store.setU8(p, 78, 73);
+  let ie2 := Store.setU8(p, 79, 69);
+  let ie3 := Store.setU8(p, 80, 78);
+  let ie4 := Store.setU8(p, 81, 68);
+  let iecrc := mSetBE32(p, 82, Store.crc32(p, 78, 4));
+  p
+
+partial def mTestDecodeImage() : u64 uses [Store] :=
+  let png := mBuildPng2x2();
+  let enc := Store.base64(png, 0, 86);
+  let dec := Store.base64Decode(enc, 0, Store.len(enc));
+  let img := if dec != 0 then Store.decodeImage(dec, 0, Store.len(dec)) else 0;
+  let w := if img != 0 && Store.len(img) = 24 then Store.u32(img, 0) else 0;
+  let h := if img != 0 && Store.len(img) = 24 then Store.u32(img, 4) else 0;
+  let p00 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 8) = 255 && Store.u8(img, 9) = 0 && Store.u8(img, 10) = 0 && Store.u8(img, 11) = 255 else false;
+  let p10 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 12) = 0 && Store.u8(img, 13) = 255 && Store.u8(img, 14) = 0 && Store.u8(img, 15) = 255 else false;
+  let p01 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 16) = 0 && Store.u8(img, 17) = 0 && Store.u8(img, 18) = 255 && Store.u8(img, 19) = 255 else false;
+  let p11 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 20) = 255 && Store.u8(img, 21) = 255 && Store.u8(img, 22) = 0 && Store.u8(img, 23) = 255 else false;
+  let f1 := if img != 0 then Store.free(img) else 0;
+  let f2 := if dec != 0 then Store.free(dec) else 0;
+  let f3 := Store.free(enc);
+  let f4 := Store.free(png);
+  let bad := Store.decodeImage(mLitBad1(), 0, 3);
+  let f5 := if bad != 0 then Store.free(bad) else 0;
+  if w = 2 && h = 2 && p00 && p10 && p01 && p11 && bad = 0 then 1 else 0
+
+theorem f32_log_congr(x: u64) : F32.log(x) = F32.log(x) := by decide
+theorem f32_bf16_congr(x: u64) : F32.bf16Bits(x) = F32.bf16Bits(x) := by decide
+
+partial def main() : u64 uses [Console.Write, Store] :=
+  let tBf := mTestBf16();
+  let tLg := mTestLog();
+  let tB64 := mTestBase64();
+  let tImg := mTestDecodeImage();
+  if tBf = 1 && tLg = 1 && tB64 = 1 && tImg = 1 then
+    Console.exit(0)
+  else
+    let e := Console.exit(if tBf = 0 then 11 else if tLg = 0 then 12 else if tB64 = 0 then 13 else 14);
+    1

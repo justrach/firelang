@@ -98,8 +98,8 @@ EOF
             case $imports in *fire_os_*) os=yes ;; esac
             case $imports in *fire_sys_store_*) sys_store=yes ;; esac
             case $imports in *fire_sys_cli_*|*fire_sys_clock_*|*fire_sys_console_*|*fire_sys_mmap_*|*fire_sys_read_store*|*fire_sys_file_*|*fire_sys_dir_*) sys_io=yes; sys_store=yes; os=yes ;; esac
-            case $imports in *fire_sys_store_crc32*|*fire_sys_store_adler32*|*fire_sys_store_base64*|*fire_sys_store_fnv1a64*|*fire_sys_f32_to_f16_bits*) sys_codec=yes; sys_store=yes ;; esac
-            if printf '%s\n' "$imports" | grep -qE 'fire_sys_f32_(rsqrt|parse|add|sub|mul|div|sqrt|sin|cos|tan|atan2|acos|pow|exp|floor|abs|neg|min|max|lt|le|from|to_i64|to_u64|format)'; then
+            case $imports in *fire_sys_store_crc32*|*fire_sys_store_adler32*|*fire_sys_store_base64*|*fire_sys_store_fnv1a64*|*fire_sys_f32_to_f16_bits*|*fire_sys_f32_to_bf16_bits*) sys_codec=yes; sys_store=yes ;; esac
+            if printf '%s\n' "$imports" | grep -qE 'fire_sys_f32_(rsqrt|parse|add|sub|mul|div|sqrt|sin|cos|tan|atan2|acos|pow|exp|log|floor|abs|neg|min|max|lt|le|from|to_i64|to_u64|format)'; then
                 sys_math=yes; sys_store=yes
             fi
             case $imports in *fire_tools_*)
@@ -224,9 +224,9 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
     case $imports in *_fire_f64_*) flt=yes ;; esac
     case $imports in *_fire_sys_store_*) sys_store=yes ;; esac
     case $imports in *_fire_sys_cli_*|*_fire_sys_clock_*|*_fire_sys_console_*|*_fire_sys_mmap_*|*_fire_sys_read_store*|*_fire_sys_file_*|*_fire_sys_dir_*) sys_io=yes; sys_store=yes; os=yes ;; esac
-    case $imports in *_fire_sys_decode_image_store*) sys_store=yes; sys_img=yes ;; esac
-    case $imports in *_fire_sys_store_crc32*|*_fire_sys_store_adler32*|*_fire_sys_store_base64*|*_fire_sys_store_fnv1a64*|*_fire_sys_f32_to_f16_bits*) sys_codec=yes; sys_store=yes ;; esac
-    if printf '%s\n' "$imports" | grep -qE '_fire_sys_f32_(rsqrt|parse|add|sub|mul|div|sqrt|sin|cos|tan|atan2|acos|pow|exp|floor|abs|neg|min|max|lt|le|from|to_i64|to_u64|format)'; then
+    case $imports in *_fire_sys_decode_image_store*|*_fire_sys_store_decode_image*) sys_store=yes; sys_img=yes ;; esac
+    case $imports in *_fire_sys_store_crc32*|*_fire_sys_store_adler32*|*_fire_sys_store_base64*|*_fire_sys_store_fnv1a64*|*_fire_sys_f32_to_f16_bits*|*_fire_sys_f32_to_bf16_bits*) sys_codec=yes; sys_store=yes ;; esac
+    if printf '%s\n' "$imports" | grep -qE '_fire_sys_f32_(rsqrt|parse|add|sub|mul|div|sqrt|sin|cos|tan|atan2|acos|pow|exp|log|floor|abs|neg|min|max|lt|le|from|to_i64|to_u64|format)'; then
         sys_math=yes; sys_store=yes
     fi
     case $imports in *_fire_sys_metal_*) sys_metal=yes; sys_store=yes; sys_io=yes; os=yes ;; esac

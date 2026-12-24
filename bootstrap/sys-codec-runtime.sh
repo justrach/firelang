@@ -76,6 +76,14 @@ if need_sym fire_sys_f32_to_f16_bits; then
     set -- "$@" -DFIRE_SYS_CODEC_F16
     build_codec fire_codec_f32_to_f16 '(a: u64) : u64' 'codecF32ToF16(a)'
 fi
+if need_sym fire_sys_f32_to_bf16_bits; then
+    set -- "$@" -DFIRE_SYS_CODEC_BF16
+    build_codec fire_codec_f32_to_bf16 '(a: u64) : u64' 'codecF32ToBf16(a)'
+fi
+if need_sym fire_sys_store_base64_decode; then
+    set -- "$@" -DFIRE_SYS_CODEC_B64DEC
+    build_codec fire_codec_base64_decode '(src: Bytes, dst: MutBytes) : u64' 'codecBase64Decode(src, dst)'
+fi
 
 [ "$#" -gt 0 ] || { echo 'sys-codec-runtime: no matching imports' >&2; exit 1; }
 

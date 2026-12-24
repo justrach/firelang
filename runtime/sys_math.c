@@ -52,6 +52,7 @@ uint64_t fire_sys_f32_acos(uint64_t a) {
 
 uint64_t fire_sys_f32_pow(uint64_t a, uint64_t b) { return f32_to_u64(powf(f32_from_u64(a), f32_from_u64(b))); }
 uint64_t fire_sys_f32_exp(uint64_t a) { return f32_to_u64(expf(f32_from_u64(a))); }
+uint64_t fire_sys_f32_log(uint64_t a) { return f32_to_u64(logf(f32_from_u64(a))); }
 uint64_t fire_sys_f32_floor(uint64_t a) { return f32_to_u64(floorf(f32_from_u64(a))); }
 uint64_t fire_sys_f32_abs(uint64_t a) { return f32_to_u64(fabsf(f32_from_u64(a))); }
 uint64_t fire_sys_f32_neg(uint64_t a) { return f32_to_u64(-f32_from_u64(a)); }
