@@ -19,7 +19,7 @@ Case number i of a seed is always the same, whatever the other options are. Nine
               lines, some with bytes that are no characters
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Seven differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Eight differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -49,6 +49,9 @@ are known. They are not passed over because of how a case looks, each has to be 
 7. With -P GNU grep gives up with the message that it "exceeded PCRE's backtracking limit", and exit code 2, for a
    pattern like (a+)+$ and a line that it needs too many steps for. fgrep finds the answer. `gave_up` accepts a
    difference only with this message.
+8. PCRE2 10.42 looks for the last byte that every match must have only behind the first one, also where a group that
+   looks ahead has named that: `grep -P '(?=cb)x?c'` does not find "cb". `start_missed` accepts a difference only if GNU
+   grep gives fgrep's result for the pattern with (*NO_START_OPT) before it, which turns that off.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -892,6 +895,16 @@ def gave_up(case, want):
     return case['options'][0] == '-P' and want[0] == 2 and b"exceeded PCRE's backtracking limit" in want[2]
 
 
+def start_missed(case, got, tools, work, env):
+    options, pattern = case['options'], case['patterns'][0]
+    if options[0] != '-P' or '(?=' not in pattern or len(case['patterns']) > 1:
+        return False
+    pattern = f'^(?:{pattern})$' if '-x' in options else f'(?<!\\w)(?:{pattern})(?!\\w)' if '-w' in options else pattern
+    plain = {**case, 'options': without(options, '-x', '-w'), 'patterns': ['(*NO_START_OPT)' + pattern]}
+    want = run_found(tools[1], {**plain, 'args': arguments(plain)}, work, env, None)
+    return got[:2] == want[:2] and (got[2] == b'') == (want[2] == b'')
+
+
 def difference(case, tools, work, env, tries=1):
     """None if both agree or the difference is known, else both results. `known` counts the latter."""
     env = {**env, 'LC_ALL': case.get('locale', 'C')}
@@ -910,7 +923,7 @@ def difference(case, tools, work, env, tries=1):
             return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
             rules = () if case['options'][0] == '-P' else (backref_missed, matches_missed, line_before, assertion_lost)
-            if gave_up(case, want) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
+            if gave_up(case, want) or start_missed(case, got, tools, work, env) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
                 difference.known += 1
                 return None
             return want, got

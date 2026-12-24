@@ -208,6 +208,8 @@ def L_NEXT() : u64 := 67392   -- what the automaton selects next behind L_NEXTAT
 def L_NEXTAT() : u64 := 67400
 def L_NEXTTO() : u64 := 67408
 def G_BASE() : u64 := 67416   -- where the piece of the last match begins, see plNext
+def G_PIECE() : u64 := 67424  -- the number of the piece
+def G_NOTES() : u64 := 67432  -- how many T_LOOKs there are, see notes
 
 -- Whole run.
 def G_OUT() : u64 := 66432  -- bytes waiting in the output area
@@ -838,8 +840,8 @@ partial def printVersion(a: MutBytes) : u64 uses [Io]
 partial def printHelp(a: MutBytes) : u64 uses [Io]
   requires byteLen(a) >= AR()
 :=
-  let u := writeOnce(Io.stdout, lit("Usage: fgrep [OPTION]... PATTERNS [FILE]...\nSearch for PATTERNS in each FILE.\nExample: fgrep -i 'hello world' menu.h main.c\nPATTERNS can contain multiple patterns separated by newlines.\n\nPattern selection and interpretation:\n  -E, --extended-regexp     PATTERNS are extended regular expressions\n  -F, --fixed-strings       PATTERNS are strings\n  -G, --basic-regexp        PATTERNS are basic regular expressions\n  -e, --regexp=PATTERNS     use PATTERNS for matching\n  -f, --file=FILE           take PATTERNS from FILE\n  -i, --ignore-case         ignore case distinctions in patterns and data\n      --no-ignore-case      do not ignore case distinctions (default)\n  -w, --word-regexp         match only whole words\n  -x, --line-regexp         match only whole lines\n  -z, --null-data           a data line ends in 0 byte, not newline\n\nMiscellaneous:\n  -s, --no-messages         suppress error messages\n  -v, --invert-match        select non-matching lines\n  -V, --version             display version information and exit\n      --help                display this help text and exit\n\nOutput control:\n  -m, --max-count=NUM       stop after NUM selected lines\n  -b, --byte-offset         print the byte offset with output lines\n  -n, --line-number         print line number with output lines\n      --line-buffered       flush output on every line\n  -H, --with-filename       print file name with output lines\n  -h, --no-filename         suppress the file name prefix on output\n      --label=LABEL         use LABEL as the standard input file name prefix\n  -o, --only-matching       show only nonempty parts of lines that match\n  -q, --quiet, --silent     suppress all normal output\n"));
-  let w := writeOnce(Io.stdout, lit("      --binary-files=TYPE   assume that binary files are TYPE;\n                            TYPE is 'binary', 'text', or 'without-match'\n  -a, --text                equivalent to --binary-files=text\n  -I                        equivalent to --binary-files=without-match\n  -d, --directories=ACTION  how to handle directories;\n                            ACTION is 'read', 'recurse', or 'skip'\n  -D, --devices=ACTION      how to handle devices, FIFOs and sockets;\n                            ACTION is 'read' or 'skip'\n  -r, --recursive           like --directories=recurse\n  -R, --dereference-recursive  likewise, but follow all symlinks\n      --include=GLOB        search only files that match GLOB (a file pattern)\n      --exclude=GLOB        skip files that match GLOB\n      --exclude-from=FILE   skip files that match any file pattern from FILE\n      --exclude-dir=GLOB    skip directories that match GLOB\n  -L, --files-without-match  print only names of FILEs with no selected lines\n  -l, --files-with-matches  print only names of FILEs with selected lines\n  -c, --count               print only a count of selected lines per FILE\n  -T, --initial-tab         make tabs line up (if needed)\n  -Z, --null                print 0 byte after FILE name\n  -j, --threads=NUM         search on NUM threads; 0, the default, chooses\n\nContext control:\n  -B, --before-context=NUM  print NUM lines of leading context\n  -A, --after-context=NUM   print NUM lines of trailing context\n  -C, --context=NUM         print NUM lines of output context\n  -NUM                      same as --context=NUM\n      --group-separator=SEP  print SEP on line between matches with context\n      --no-group-separator  do not print separator for matches with context\n\nWhen FILE is '-', read standard input.  With no FILE, read '.' if\nrecursive, '-' otherwise.  With fewer than two FILEs, assume -h.\nExit status is 0 if any line is selected, 1 otherwise;\nif any error occurs and -q is not given, the exit status is 2.\n"));
+  let u := writeOnce(Io.stdout, lit("Usage: fgrep [OPTION]... PATTERNS [FILE]...\nSearch for PATTERNS in each FILE.\nExample: fgrep -i 'hello world' menu.h main.c\nPATTERNS can contain multiple patterns separated by newlines.\n\nPattern selection and interpretation:\n  -E, --extended-regexp     PATTERNS are extended regular expressions\n  -F, --fixed-strings       PATTERNS are strings\n  -G, --basic-regexp        PATTERNS are basic regular expressions\n  -P, --perl-regexp         PATTERNS are Perl regular expressions\n  -e, --regexp=PATTERNS     use PATTERNS for matching\n  -f, --file=FILE           take PATTERNS from FILE\n  -i, --ignore-case         ignore case distinctions in patterns and data\n      --no-ignore-case      do not ignore case distinctions (default)\n  -w, --word-regexp         match only whole words\n  -x, --line-regexp         match only whole lines\n  -z, --null-data           a data line ends in 0 byte, not newline\n\nMiscellaneous:\n  -s, --no-messages         suppress error messages\n  -v, --invert-match        select non-matching lines\n  -V, --version             display version information and exit\n      --help                display this help text and exit\n\nOutput control:\n  -m, --max-count=NUM       stop after NUM selected lines\n  -b, --byte-offset         print the byte offset with output lines\n  -n, --line-number         print line number with output lines\n      --line-buffered       flush output on every line\n  -H, --with-filename       print file name with output lines\n  -h, --no-filename         suppress the file name prefix on output\n      --label=LABEL         use LABEL as the standard input file name prefix\n  -o, --only-matching       show only nonempty parts of lines that match\n  -q, --quiet, --silent     suppress all normal output\n"));
+  let w := writeOnce(Io.stdout, lit("      --binary-files=TYPE   assume that binary files are TYPE;\n                            TYPE is 'binary', 'text', or 'without-match'\n  -a, --text                equivalent to --binary-files=text\n  -I                        equivalent to --binary-files=without-match\n  -d, --directories=ACTION  how to handle directories;\n                            ACTION is 'read', 'recurse', or 'skip'\n  -D, --devices=ACTION      how to handle devices, FIFOs and sockets;\n                            ACTION is 'read' or 'skip'\n  -r, --recursive           like --directories=recurse\n  -R, --dereference-recursive  likewise, but follow all symlinks\n      --include=GLOB        search only files that match GLOB (a file pattern)\n      --exclude=GLOB        skip files that match GLOB\n      --exclude-from=FILE   skip files that match any file pattern from FILE\n      --exclude-dir=GLOB    skip directories that match GLOB\n  -L, --files-without-match  print only names of FILEs with no selected lines\n  -l, --files-with-matches  print only names of FILEs with selected lines\n  -c, --count               print only a count of selected lines per FILE\n  -T, --initial-tab         make tabs line up (if needed)\n  -Z, --null                print 0 byte after FILE name\n  -j, --threads=NUM         search on NUM threads; 0, the default, chooses\n\nContext control:\n  -B, --before-context=NUM  print NUM lines of leading context\n  -A, --after-context=NUM   print NUM lines of trailing context\n  -C, --context=NUM         print NUM lines of output context\n  -NUM                      same as --context=NUM\n      --group-separator=SEP  print SEP on line between matches with context\n      --no-group-separator  do not print separator for matches with context\n      --color[=WHEN],\n      --colour[=WHEN]       use markers to highlight the matching strings;\n                            WHEN is 'always', 'never', or 'auto'\n  -U, --binary              do not strip CR characters at EOL (MSDOS/Windows)\n\nWhen FILE is '-', read standard input.  With no FILE, read '.' if\nrecursive, '-' otherwise.  With fewer than two FILEs, assume -h.\nExit status is 0 if any line is selected, 1 otherwise;\nif any error occurs and -q is not given, the exit status is 2.\n"));
   seti(a, P_FAIL(), 2)
 
 partial def setColor(a: MutBytes, v: Bytes) : u64 uses [Io]
@@ -3454,6 +3456,12 @@ partial def lineEdge(a: MutBytes, kind: u64) : u64
   let more := mk(a, T_LOOK(), mk(a, T_ASSERT(), A_END(), 0), NOT_AHEAD());
   pairOfNodes(a, T_ALT(), here, pairOfNodes(a, T_CAT(), mk(a, T_LOOK(), feed, BEHIND()), more))
 
+-- Does the brace at i begin an interval, like {2} or {2,} or {2,3}?
+partial def isInterval(p: Bytes, i: u64, stop: u64) : bool :=
+  let e1 := numEnd(p, Bit.add(i, 1), stop);
+  let e2 := if e1 < stop && at(p, e1) = 44 then numEnd(p, Bit.add(e1, 1), stop) else e1;
+  e1 != Bit.add(i, 1) && e2 < stop && at(p, e2) = 125
+
 -- The item that starts with the backslash at i.
 partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
   requires byteLen(a) >= AR()
@@ -3465,7 +3473,7 @@ partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u
   if d = 256 then perr(a, 101)
   else if d > 127 then perlAtom(a, f, perlChar(a, codeOf(a, p, Bit.add(i, 1), stop, false)))
   else if oneOf(lit("dDhHsSvVwW"), d) then perlAtom(a, f, typeNode(a, d))
-  else if d = 78 && at(p, Bit.add(i, 2)) != 123 then perlAtom(a, f, allBut(a, 10))
+  else if d = 78 && (at(p, Bit.add(i, 2)) != 123 || isInterval(p, Bit.add(i, 2), stop)) then perlAtom(a, f, allBut(a, 10))
   else if d = 78 && at(p, Bit.add(i, 3)) != 85 then perr(a, 137)
   else if d = 82 then perlAtom(a, f, lineBreak(a))
   else if d = 65 then perlPoint(a, f, mk(a, T_ASSERT(), if split then A_TOP() else A_BOL(), 0))
@@ -3649,7 +3657,7 @@ partial def perlOpen(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
   else if d = 39 then namedGroup(a, p, Bit.add(i, 3), stop, 39, depth)
   else if d = 80 && e = 60 then namedGroup(a, p, Bit.add(i, 4), stop, 62, depth)
   else if d = 80 && e = 61 then (let u := perlAtom(a, frame(depth), nameRef(a, p, Bit.add(i, 4), stop, 41, depth)); depth)
-  else if d = 80 then perr(a, 141)
+  else if d = 80 then perr(a, if e = 256 then 114 else 141)
   else if d = 94 then perlFlags(a, p, Bit.add(i, 3), stop, depth, true, Bit.and(flags, FL_LAZY()))
   else perlFlags(a, p, Bit.add(i, 2), stop, depth, true, flags)
 
@@ -3694,7 +3702,7 @@ partial def perlOperator(a: MutBytes, p: Bytes, i: u64, stop: u64, f: u64) : u64
   let comma := e1 < stop && at(p, e1) = 44;
   let e2 := if comma then numEnd(p, Bit.add(e1, 1), stop) else e1;
   let brace := c = 123;
-  if brace && (e1 = Bit.add(i, 1) || e2 >= stop || at(p, e2) != 125) then (let u := advance(a, Bit.add(i, 1)); perlAtom(a, f, perlChar(a, 123))) else
+  if brace && !isInterval(p, i, stop) then (let u := advance(a, Bit.add(i, 1)); perlAtom(a, f, perlChar(a, 123))) else
   let lo := if brace then numVal(p, Bit.add(i, 1), e1, 0) else if c = 43 then 1 else 0;
   let hi := if !brace then (if c = 63 then 1 else 65535) else if !comma then lo else if e2 = Bit.add(e1, 1) then 65535 else numVal(p, Bit.add(e1, 1), e2, 0);
   if lo > 65535 || hi > 65535 then perr(a, 105) else
@@ -3853,6 +3861,7 @@ def SPLITS_LINES() : u64 := 4  -- the same for lines with bytes that belong to n
 def STEADY() : u64 := 8     -- the first match that Perl's order finds is always the longest one
 def TOP_END() : u64 := 16   -- \A, \Z or \z
 def EARLY() : u64 := 32     -- what selects the lines begins before the match
+def INNER() : u64 := 64     -- it has a \B or its like, which hold between the bytes of a character
 
 def noted(a: MutBytes, bit: u64) : bool
   requires byteLen(a) >= AR()
@@ -3887,7 +3896,7 @@ partial def forAutomata(a: MutBytes, n: u64, edge: u64, list: u64, head: u64, ta
     else if op = T_KEEP() then mk(a, T_EMPTY(), 0, 0)
     else if op = T_BREF() then (let u := note(a, LOOKS()); mk(a, op, if y = 0 then x else 0, 0))
     else if op = T_ASSERT() && (x = A_TOP() || x = A_END()) then (let u := note(a, TOP_END()); mk(a, op, if x = A_TOP() then A_BOL() else A_EOL(), 0))
-    else if op != T_LOOK() then mk(a, op, x, 0)
+    else if op != T_LOOK() then (let u := if op = T_ASSERT() && (x = A_INNER() || x = A_NWL() || x = A_NWR()) then note(a, INNER()) else 0; mk(a, op, x, 0))
     else if y = AHEAD() && Bit.and(mine, 2) != 0 then forAutomata(a, x, 2, 0, 0, 0)
     else if y = BEHIND() && Bit.and(mine, 1) != 0 then (let u := note(a, EARLY()); forAutomata(a, x, 1, 0, 0, 0))
     else (
@@ -3900,7 +3909,7 @@ partial def forAutomata(a: MutBytes, n: u64, edge: u64, list: u64, head: u64, ta
   forAutomata(a, nNext(a, n), left, list, if head = 0 then node else head, node)
 
 -- Nodes of the NFA that only plRun walks, which tries the branches of a split in Perl's order: the first out first.
-def Q_LOOK() : u64 := 11     -- x = NFA of what is looked for, second out = kind
+def Q_LOOK() : u64 := 11     -- x = NFA of what is looked for, second out = kind | 128 if loopNoted | number of its notes << 8
 def Q_RETREAT() : u64 := 12  -- go back x characters
 def Q_STAY() : u64 := 13     -- x = slot with the position where a round of a loop began: the second out if that is here
 
@@ -3915,6 +3924,23 @@ partial def markOf(a: MutBytes, n: u64) : u64
   let u := byteSet64(a, G_NMARK(), Bit.add(k, 1));
   let v := p32(a, Bit.add(n, 16), slot);
   slot
+
+def isItem(op: u64) : bool := op = Q_BYTE() || op = Q_SET() || op = Q_CHAR()
+
+-- What is found from one place in a loop over one character is found from every place of that loop. Does the NFA at x
+-- begin with such a loop? Then the node behind it notes in the notes k where the loop has ended, and plRun keeps what it
+-- finds. Groups that are referred to would have to be kept as well.
+partial def loopNoted(a: MutBytes, x: u64, k: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let s := if isItem(g32(a, x)) then qOut(a, x) else x;
+  if byteGet64(a, P_CAPS()) != 0 || byteGet64(a, P_KEEP()) != 0 || s = 0 || g32(a, s) != Q_SPLIT() then false else
+  let lazy := qAlt(a, s) != 0 && isItem(g32(a, qAlt(a, s))) && qOut(a, qAlt(a, s)) = s;
+  let item := if lazy then qAlt(a, s) else qOut(a, s);
+  let end := if lazy then qOut(a, s) else qAlt(a, s);
+  if item = 0 || end = 0 || !isItem(g32(a, item)) || qOut(a, item) != s || g32(a, end) != Q_JUMP() || (x != s && x != item) then false else
+  let v := p32(a, Bit.add(end, 4), k);
+  true
 
 def PL_NODE() : u64 := 0
 def PL_SEQ() : u64 := 1
@@ -4010,12 +4036,20 @@ partial def plCompile(a: MutBytes, what: u64, n: u64, f: u64, k: u64, m: u64) : 
       let e := mkQ(a, Q_SAVE(), Bit.add(Bit.mul(y, 2), 1));
       join(a, frag(s, s), join(a, g, frag(e, e), false), false)
     )
+    else if op = T_LOOK() then (
+      let e := plCompile(a, PL_WHOLE(), x, 0, y, 0);
+      let q := mkQ(a, Q_LOOK(), e);
+      let number := Bit.add(byteGet64(a, G_NOTES()), 1);
+      let v := byteSet64(a, G_NOTES(), number);
+      let loops := e != 0 && y != BEHIND() && y != NOT_BEHIND() && loopNoted(a, e, number);
+      let u := setAlt(a, q, Bit.or(Bit.or(y, if loops then 128 else 0), Bit.shl(number, 8)));
+      frag(q, q)
+    )
     else (
       let q := if op = T_BYTE() then mkQ(a, Q_BYTE(), x) else if op = T_SET() then mkQ(a, Q_SET(), x) else if op = T_CHAR() then mkQ(a, Q_CHAR(), x)
                else if op = T_ASSERT() then mkQ(a, Q_ASSERT(), x) else if op = T_BREF() then mkQ(a, Q_BREF(), x)
-               else if op = T_KEEP() then mkQ(a, Q_SAVE(), 0) else if op != T_LOOK() then mkQ(a, Q_JUMP(), 0)
-               else mkQ(a, Q_LOOK(), plCompile(a, PL_WHOLE(), x, 0, y, 0));
-      let u := if op = T_BREF() || op = T_LOOK() then setAlt(a, q, y) else 0;
+               else if op = T_KEEP() then mkQ(a, Q_SAVE(), 0) else mkQ(a, Q_JUMP(), 0);
+      let u := if op = T_BREF() then setAlt(a, q, y) else 0;
       frag(q, q)
     )
   )
@@ -5290,6 +5324,18 @@ partial def plSeen(a: MutBytes, b: Bytes, q: u64, pos: u64) : bool
   let marks := byteGet64(a, G_NMARK());
   explored(a, b, q, if marks = 0 then 0 else Bit.shl(marksAt(a, marks, pos, 0), 4), pos)
 
+-- The seven notes with number k > 0 about what a T_LOOK looks for: where its first loop was left last; for the last time
+-- that it was found, from where to where that loop has gone, the piece, and the end + 1; the generation that explored
+-- has for it, and the piece that this belongs to.
+def notes(a: MutBytes, k: u64) : u64
+  requires byteLen(a) >= AR()
+:= capSlot(a, Bit.add(Bit.add(Bit.mul(Bit.add(byteGet64(a, P_GROUP()), 1), 2), byteGet64(a, G_NMARK())), Bit.mul(Bit.sub(k, 1), 7)))
+
+-- What plRun returns for the NFA x at pos if the notes at w know it, or 0. `next` is where its loop begins.
+def noticed(a: MutBytes, w: u64, next: u64, none: bool) : u64
+  requires byteLen(a) >= AR()
+:= if none || g64(a, Bit.add(w, 24)) != byteGet64(a, G_PIECE()) || next < g64(a, Bit.add(w, 8)) || next > g64(a, Bit.add(w, 16)) then 0 else g64(a, Bit.add(w, 32))
+
 -- Go on at node q and position pos; q = 0 resumes the newest record above `base`. Returns the end + 1 of the first match in
 -- Perl's order, and leaves the end of the records in G_SP, or returns 0. To look around it calls itself.
 partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) : u64
@@ -5359,16 +5405,39 @@ partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) :
     plRun(a, b, if e = NONE() then 0 else out, e, sp, base)
   )
   else if op = Q_LOOK() then (
-    let kind := qAlt(a, q);
+    let kind := Bit.and(qAlt(a, q), 127);
+    let loops := Bit.and(qAlt(a, q), 128) != 0;
+    let w := notes(a, Bit.shr(qAlt(a, q), 8));
+    let split := g32(a, x) = Q_SPLIT();
+    let next := if !loops || split then pos else stepOver(a, b, x, pos, hi);
+    let known := if loops then noticed(a, w, next, next = 0 && !split) else 0;
+    if known != 0 then (
+      let to := if kind = NOT_AHEAD() then 0 else out;
+      plRun(a, b, to, if kind = ATOMIC() then Bit.sub(known, 1) else pos, sp, base)
+    ) else
     let forks := Bit.add(byteGet64(a, G_FORKS()), 1);
     let u0 := byteSet64(a, G_FORKS(), forks);
     if forks > FORKS() && plSeen(a, b, q, pos) then plRun(a, b, 0, 0, sp, base) else
-    let gen := byteGet64(a, G_MEMOGEN());
-    let u1 := byteSet64(a, G_MEMOGEN(), byteGet64(a, G_GENS()));
-    let r := plRun(a, b, x, pos, sp, sp);
+    let piece := byteGet64(a, G_PIECE());
+    let old := if g64(a, Bit.add(w, 48)) = piece then g64(a, Bit.add(w, 40)) else 0;
+    let gen := if old != 0 then old else Bit.add(byteGet64(a, G_GENS()), 1);
+    let u1 := if old != 0 then 0 else (
+                let v1 := byteSet64(a, G_GENS(), gen);
+                let v2 := p64(a, Bit.add(w, 48), piece);
+                p64(a, Bit.add(w, 40), gen)
+              );
+    let outer := byteGet64(a, G_MEMOGEN());
     let u2 := byteSet64(a, G_MEMOGEN(), gen);
+    let r := plRun(a, b, x, pos, sp, sp);
+    let u3 := byteSet64(a, G_MEMOGEN(), outer);
     -- what was tried on the way to a match may be tried again
-    let u3 := if r = 0 then 0 else byteSet64(a, G_GENS(), Bit.add(byteGet64(a, G_GENS()), 1));
+    let u4 := if r = 0 then 0 else p64(a, Bit.add(w, 40), 0);
+    let u5 := if r = 0 || !loops then 0 else (
+                let v1 := p64(a, Bit.add(w, 8), next);
+                let v2 := p64(a, Bit.add(w, 16), g64(a, w));
+                let v3 := p64(a, Bit.add(w, 24), piece);
+                p64(a, Bit.add(w, 32), r)
+              );
     if kind = NOT_AHEAD() || kind = NOT_BEHIND() then (
       let v := if r = 0 then 0 else undo(a, byteGet64(a, G_SP()), sp);
       plRun(a, b, if r = 0 then out else 0, pos, sp, base)
@@ -5376,14 +5445,17 @@ partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) :
     if r = 0 then plRun(a, b, 0, 0, sp, base) else
     plRun(a, b, out, if kind = ATOMIC() then Bit.sub(r, 1) else pos, keepGroups(a, sp, byteGet64(a, G_SP()), sp), base)
   )
-  else plRun(a, b, out, pos, sp, base)
+  else (
+    -- a Q_JUMP
+    let u := if x = 0 then 0 else p64(a, notes(a, x), pos);
+    plRun(a, b, out, pos, sp, base)
+  )
 
 -- Does a match begin at p? Its start as \K may have moved it, or NONE, and its end is in X_LAST.
 partial def plFrom(a: MutBytes, b: Bytes, p: u64) : u64
   requires byteLen(a) >= AR()
 :=
   let base := byteGet64(a, G_BT());
-  let u := byteSet64(a, G_FORKS(), 0);
   let v := p64(a, capSlot(a, 0), p);
   let r := plRun(a, b, byteGet64(a, Q_PICK()), p, base, base);
   if r = 0 then NONE() else
@@ -5399,6 +5471,8 @@ def openPiece(a: MutBytes, top: u64, hi: u64, edge: u64) : u64
   let gen := Bit.add(byteGet64(a, G_GENS()), 1);
   let u0 := byteSet64(a, G_GENS(), gen);
   let u1 := byteSet64(a, G_MEMOGEN(), gen);
+  let u5 := byteSet64(a, G_PIECE(), gen);
+  let u4 := byteSet64(a, G_FORKS(), 0);
   let u2 := byteSet64(a, G_TOP(), top);
   let u3 := byteSet64(a, G_HI(), hi);
   byteSet64(a, G_EDGE(), edge)
@@ -9913,11 +9987,18 @@ def readSize(a: MutBytes, len: u64) : u64
   let room := len - PAD() - fill;
   if room < READ() then room else READ()
 
--- The first read of a file takes one block, as in GNU grep. Many searches of a folder end there: at the first match
--- with -l or -q, at a NUL byte with -I. Whoever needs the rest is better off with large pieces, see READ.
+-- Can the search of a file end long before the file does: at the first match with -l or -q, at a NUL byte with -I?
+def endsEarly(a: MutBytes) : bool
+  requires byteLen(a) >= AR()
+:=
+  byteGet64(a, O_LIST()) != 0 || byteGet64(a, O_QUIET()) != 0 || byteGet64(a, O_FIRST()) != 0 || byteGet64(a, O_BINARY()) = 1
+  || byteGet64(a, O_MAX()) < NONE()
+
+-- Then the first read takes one block, as in GNU grep. Whoever needs the rest is better off with large pieces, see READ,
+-- and a plan made from more of the file.
 def firstRead(a: MutBytes, fill: u64, most: u64) : u64
   requires byteLen(a) >= AR()
-:= if Bit.add(byteGet64(a, F_BASE()), fill) = 0 && most > BLOCK() then BLOCK() else most
+:= if Bit.add(byteGet64(a, F_BASE()), fill) = 0 && most > BLOCK() && endsEarly(a) then BLOCK() else most
 
 -- The buffer is now filled up to `stop`. A read that brought less than it asked for is probably the last
 -- one, so its bytes can stay where they are.
@@ -11053,8 +11134,8 @@ partial def drain(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
 
 -- After the search of standard input: the next program that reads the same open file goes on behind the last selected
 -- line if -m has ended the search, though context behind it is printed. A search that ended for another reason
--- leaves nothing: neither in the file, nor in a pipe. With -q, -l and -L GNU grep stays where the last of its reads
--- has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
+-- leaves nothing: neither in the file, nor in a pipe. With -l, -L and a match for -q GNU grep stays where the last of
+-- its reads has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
 partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
 :=
@@ -11064,7 +11145,7 @@ partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   let early := byteGet64(a, F_STOP()) != 0;
   let u := byteSet64(a, F_FROM(), 0);
   if byteGet64(a, G_HALT()) != 0 then io else
-  if byteGet64(a, O_QUIET()) != 0 || byteGet64(a, O_LIST()) != 0 then (
+  if (if byteGet64(a, O_QUIET()) != 0 then byteGet64(a, F_HITS()) != 0 else byteGet64(a, O_LIST()) != 0) then (
     if from = 0 || !early || statFd(a, fd) != 8 then io else
     let to := least(Bit.add(start, blocksTo(after)), byteGet64(a, F_SIZE()));
     let v := if to <= start then 0 else seekTo(fd, to, 0);
@@ -11411,6 +11492,8 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let looks := noted(a, LOOKS());
   let p9 := if perl then byteSet64(a, G_PERL(), IS_PERL()) else 0;
   let lines := if perl then forAutomata(a, tree, if byteGet64(a, O_LINE()) != 0 then 0 else 3, 0, 0, 0) else head;
+  -- the automata may find a match of nothing between the bytes of a character
+  let o0 := if perl && utf8 && noted(a, INNER()) && mayEmpty(a, lines, 0) then note(a, LOOKS()) else 0;
   let odd := perl && utf8 && (noted(a, TOP_END()) || (mayEmpty(a, tree, 0) && (byteGet64(a, O_LINE()) != 0 || !isNullable(a, lines, 0))));
   let o1 := if odd then note(a, SPLITS_LINES()) else 0;
   let o2 := if perl then byteSet64(a, P_BREF(), if odd || noted(a, LOOKS()) then 1 else 0) else 0;
@@ -11484,7 +11567,7 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let u9 := byteSet64(a, G_FREE(), if free then 1 else 0);
   -- capture positions and back-tracking stack
   let groups := Bit.add(Bit.add(byteGet64(a, P_GBASE()), byteGet64(a, P_GROUP())), 1);
-  let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.mul(byteGet64(a, G_NMARK()), 8) else 0));
+  let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.add(Bit.mul(byteGet64(a, G_NMARK()), 8), Bit.mul(byteGet64(a, G_NOTES()), 56)) else 0));
   let v4 := byteSet64(a, G_CAP(), m3);
   let v5 := byteSet64(a, G_CAPEND(), capEnd);
   let w6 := resetCaps(a, m3, capEnd);

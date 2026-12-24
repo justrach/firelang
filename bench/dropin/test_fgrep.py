@@ -26,6 +26,17 @@ that these cases agree:
 - With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
   but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
   fgrep leaves it at the end of a block of 96 KiB.
+
+-P follows PCRE2 10.42, which GNU grep 3.11 uses in Ubuntu 24.04. There \\w, \\d, \\s, \\b and [[:alpha:]] know
+only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions differ. The known differences:
+
+- Refused with exit code 2 and a message that names it: \\p, \\P, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
+  groups, verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a back-reference inside its own group or in a group that looks
+  behind, and the interval {65535}.
+- Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
+  fgrep has the answer.
+- `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
+  group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
 """
 import argparse
 import os
@@ -1824,6 +1835,177 @@ def check_characters(candidate, ref_grep, root, env):
     return passed
 
 
+# ---- -P ----------------------------------------------------------------------------------------------------------
+
+PERL_TEXT = (
+    'foo\n'
+    'foobar\n'
+    'barfoo\n'
+    'foo bar baz\n'
+    'Foo BAR\n'
+    'abcabc\n'
+    'abab\n'
+    'aaa\n'
+    'a\n'
+    'ab\n'
+    ' b\n'
+    '\t tab\n'
+    'x=1; y=22; z=333\n'
+    '"quoted" and "another" one\n'
+    '<b>bold</b><i>it</i>\n'
+    '2024-01-15 error: disk 5% full\n'
+    'key: value\n'
+    'fooKbarK kK\n'
+    'straße STRASSE ẞ ſ s S\n'
+    'été ÉTÉ naïve\n'
+    'Жж привет\n'
+    '中文 日本\n'
+    'aaaaaaaaaaaaaaaaaaaab\n'
+    '(paren) [brack] {brace} a+b a*b a.b a\\b $x ^y\n'
+    '\n'
+    'end\n'
+).encode()
+# Lines with bytes that are no characters: GNU grep has PCRE2 look at the pieces between them.
+PERL_TORN = b'\xc3a\n\x80a\na\x80\nab\xffcd\n\xed\xa0\x80\n\xf5\n\xc3\xa9a\xc3\n\xe4\xb8\n\n a\xffb \naa\xffaa\n\xff\n\xff\xff\nx\xe9y\nx\xe6\x9c\xacx\n'
+# Every one goes through PERL_TEXT with -n and with -o -b, and with one of PERL_FLAGS in turn. Many are errors.
+PERL_PATTERNS = [
+    'foo', 'foo(?=bar)', 'foo(?!bar)', '(?<=foo)bar', '(?<!foo)bar', '(?<=bar)foo', '\\bfoo\\b', '\\Bfoo', 'foo\\B', '^foo', 'foo$',
+    '^foo$', '^$', '^', '$', '\\Afoo', 'foo\\z', 'foo\\Z', '\\A\\z', 'a*', 'a*?', 'a+?', 'a??', 'a?', 'a{2}', 'a{2,}', 'a{2,}?',
+    'a{1,2}?', 'a{,3}', 'a{1,2', 'a++b', 'a*+a', 'a?+a', '(?>a+)b', '(?>a|ab)c', '(?>ab|a)b', '(ab|a)(bc|c)?', '(a|ab)(c|bcd)?',
+    '(?:a|ab)(?:c|bcabc)', '".*?"', '".*"', '"[^"]*"', '<.+?>', '<(\\w)>.*?</\\1>', '(\\w)\\1', '(\\w+)\\s\\1', '(ab)\\1', '(?i)foo',
+    '(?i:foo)bar', 'f(?i)oo', 'f(?i:o)o', '(?-i)foo', '((?i)f)oo', '(?i)k', '(?i)[k]', '(?i)[^k]+', '(?i)s', '(?i)[a-z]+', '(?i)ß',
+    '(?i)[ß]', '(?i)é', '(?i)É+t', '(?i)ж', '(?i)[а-я]+', '[а-я]+', '\\w+', '\\W+', '\\d+', '\\D+', '\\s+', '\\S+', '\\h+', '\\H+',
+    '\\v', '\\V+', '\\N+', '\\R', '.', '..', '.+', '.*', '\\d{4}-\\d{2}-\\d{2}', '(?<y>\\d{4})-(?<m>\\d\\d)', '(?P<w>\\w+) (?P=w)',
+    "(?'n'a)\\k'n'", '(?<n>a)\\k<n>', '(?<n>a)\\k{n}', '(?<n>a)\\g{n}', '(a)\\g1', '(a)\\g{1}', '(a)\\g{-1}', '(a)(b)\\g{-2}',
+    '\\g{+1}(a)', 'foo\\Kbar', 'foo\\K', '\\K', 'a\\Ka', '(?=foo)', '(?=foo)f', '(?=.*foo)(?=.*bar)', '^(?=.*foo)(?=.*bar).*$',
+    '^(?!.*foo)', '^(?!.*foo).*$', '^(?!foo).*', '(?!)', '(?=)', '(?<=)', '(?<!)', '()', '(|a)', '(a|)', '(?:|a)b', '(a*)*', '(a*)+',
+    '(a+)+$', '(?:a?)*?b', '(a|b)*?b', '(?:a|b)*', '(?:ab)+', '(?:ab)+?', '(?:ab)*c', '(a*?)*b', '(?:(a)|b)*', '(?:(a)|b\\1)+', 'x|y|z',
+    'foo|bar|baz', 'foo|foobar', 'foobar|foo', '[[:alpha:]]+', '[[:^alpha:]]+', '[[:word:]]+', '[[:digit:][:space:]]+', '[[:<:]]foo',
+    'foo[[:>:]]', '[]a]', '[^]a]+', '[a\\]b]', '[\\w-]', '[\\w.-]+', '[a-c-e]', '[\\d.]+', '[^\\W\\d_]+', '[\\x41-\\x43]', '[\\Qa-c\\E]',
+    '[\\b]', '[a-\\x63]+', '\\x41', '\\x{41}', '\\x{e9}', '\\x{4e2d}', '\\101', '\\o{101}', '\\0', '\\x', '\\x{}', '\\e', '\\cA', '\\t',
+    '\\Qa+b\\E', '\\Qa.b', '\\Q\\E', '\\E', 'a\\+b', 'a\\.b', '\\$x', '\\^y', '[$]x', '\\(paren\\)', '(?x) f o o', '(?x) foo # comment',
+    '(?x:f o o)bar', '(?x)a\\ b', '(?x)[a b]', '(?s).+', '(?m)^foo', '(?m)foo$', '(?U)a+', '(?U)a+?', '(?n)(a)', '(?^)foo', '(?i-i)foo',
+    '(?im-sx)foo', '(?#comment)foo', 'foo(?#c)*', 'fo(?#c)*', 'fo\\E*', 'a|b(?i)c|D', '(a(?i)b|c)B', '(?i)(?-i)Foo',
+    '\\bfoo\\b.*\\bbar\\b', '(?<=\\s)\\w+(?=\\s)', '(?<=[ =])\\d+', '(?<=x=|y=)\\d+', '(?<!\\d)\\d(?!\\d)', '(?<=a(?=b))b',
+    '(?<=(?<=a)b)c', '(?<=^|\\s)foo', '(?<=^)foo', '(?<=foo\\b) bar', '(?<!^)foo', '(?<=é)t', '(?<=É)T', '(?=a(?=b))ab', '(?!a(?!b))a',
+    '(?=(a+))\\1b', '(?=(a+))a*b\\1', '(?!(a)b)\\1', '(a)(?=\\1)', '^(?:(?=x)|a)+', '(?=a)*b', '(?=a)+a', '(?=a){2}a', '(?=a){0}b',
+    '(?!a)*b', '(?:(?=a))*a', '(?:(?=a)a)+', '(?<a>.)(?<b>.)\\k<b>\\k<a>', '(.)(.)\\2\\1', '(.)(.).\\1', '([a-c]+)x?\\1', '\\1(a)',
+    '(a)|b\\1', '(', ')', '(a', 'a)', '[', '[a', '[a-', '[z-a]', '[\\d-z]', '[a-\\d]', '[[:foo:]]', '[[.a.]]', '[[=a=]]', '[:alpha:]',
+    '[\\B]', '[\\N]', '[\\R]', '*', '+', '?', 'a**', 'a{2}{3}', 'a+*', '^*', '$*', '\\b*', '(?i)*', '|*', '(?', '(?a)', '(?z)', '(?<',
+    '(?<n', '(?<n>', '(?<1n>a)', '(?<n>a)(?<n>b)', '(?P', '(?P=n)', "(?'n", '(?#', '\\', 'a\\', '\\8', '\\9', '\\11', '\\81', '\\377',
+    '\\400', '\\777', '\\x{100}', '\\x{110000}', '\\x{d800}', '\\x{zz}', '\\x{4 1}', '\\xg', '\\o101', '\\o{8}', '\\c', '\\cé',
+    '\\N{U+41}', '\\N{U+e9}', '\\N{name}', '\\u0041', '\\L', '\\l', '\\U', '\\F', '\\i', '\\y', '\\g', '\\g{}', '\\g{0}', '\\g0',
+    '\\g{-1}', '\\k', '\\k<', '\\k<x>', '\\k{x', '(a)\\2', '(?<=a+)b', '(?<=a|bb)c', '(?<=a(b|cc))', '(?<=(?:a|bb))',
+    '(?<=a{2})b', '(?<=a{1,2})b', '(?<=\\R)', '(?<=\\K)', '(?=\\K)', 'a{65536}', 'a{2,1}', 'a{0}', 'a{0}b', '(a){0}b', '(a{0,2}){3}b',
+    '(?:a{1,2}){2}b', '(?:a{1,2}?){2}b', 'a{0,}b', 'a{1}', 'a{1}?', 'a{1}+', '{2}', 'x{', 'x{a}', 'x{1,a}', '(?:foo|bar)+?baz',
+    '(?:foo|bar)++', '\\w++\\W', '[a-z]++\\d', '\\d+(?=%)', '\\d++(?!%)', '\\d+(?!%)', '(?:(?:a|b)|c)+', '((a)|(b))+', '(?=((a)|b))\\1',
+    'error:?\\s+(\\w+)', '^\\s*$', '^\\s*\\S', '\\s*$', '(?<!\\w)foo(?!\\w)', '(?<!\\w)(?:a|ab)(?!\\w)', '(?<=\\w)(?=\\W)',
+    '(?<=\\W)(?=\\w)', '\\w+(?<!o)', '\\w+(?<=o)', '\\b\\w{3}\\b', '\\b(\\w)\\w*\\1\\b', '[^\\x00-\\x7F]', '[^\\x00-\\x7F]+',
+    '[\\x80-\\xff]', '[\\x{4e00}-\\x{9fff}]+', '[é-ï]', '[^é]+', '(?i)[é-ï]+', '(?i)[^é]+', '(?i)[\\w]+', '(?i)[\\W]+', '(?i)\\w+',
+    '(?i)[[:upper:]]+', '[[:upper:]]+', '(?i)[[:^upper:]]+', '(?i)[^[:upper:]]+', '(?i)\\x{212a}', '(?i)[\\x{212a}]', '(?i)[^\\x{212a}]',
+    '(?i)\\x{17f}', '(?i)ẞ', '(?i)(k)\\1', '(?i)(é)\\1', '(?i)(\\w+) \\1', '((?i)a)\\1', '\\bé', 'é\\b', 'é\\w', '\\wé', '\\N{2}',
+    '\\N{1,2}Ba', '\\N{2,}b', '\\N{2', '(?=c\\B)|\\Bx', '(?<=a)(?=b)', 'x*+x', '(?=.*bar)f\\w+', '(?!.*bar)f\\w+', '(?=\\w*?o)\\w', '(?>\\w+)\\s',
+    '\\B(?!x)', '(?<!\\w)(?!\\w)',
+]
+PERL_FLAGS = [['--color=always'], ['-c', '-i'], ['-o', '-i'], ['-o', '-w'], ['-o', '-x'], ['-n', '-v'], ['-z', '-o'], ['-o', '-w', '-i'], ['-z', '-c'],
+              ['-x', '-n'], ['-l'], ['-q'], ['-m2', '-A1', '-n']]
+PERL_TORN_PATTERNS = [
+    '^', '$', '^$', '^a*$', '\\A', '\\z', '\\Z', '\\Aa*', 'a*\\z', 'a*', 'a+', 'a', '.', '^.', '.$', '^.$', '.*', '^.*$', '(?<=a)b?',
+    '(?<!a)b', '(?<=^)a', '(?=a)', '(?!a)', '\\b', '\\B', '\\ba', 'a\\b', '\\W', '\\w', '[^a]', '\\N', '\\R', '(?s).', '(a)\\1', 'a\\K',
+    '\\Ka', 'foo(?=bar)', 'foo.*?bar', '(?<=\\0)b', '\\x00', '\\r$', '\\r?$', '\\s*$', '(?m)$', '(?m)^', 'é', '\\xe9', '\\x{e9}',
+    '(?>a+)b', '(?=\\z)', 'a(?!\\z)', '(foo|bar)+$', '(?:ab )+', '(\\w+) \\1',
+]
+PERL_TORN_FLAGS = [['-n'], ['-o', '-b'], ['-c', '-v'], ['-w', '-o'], ['-x', '-n'], ['-z', '-n'], ['-z', '-o'], ['-z', '-x', '-c'], ['-a', '-o'], ['-a', '-n'],
+                   ['-a', '-c', '-v'], ['-a', '--color=always'], ['-a', '-w'], ['-a', '-x'], ['-a', '-i', '-o'], ['--binary-files=without-match', '-c']]
+# Patterns that fgrep refuses, with what it says after "-P does not support ". GNU grep has an answer for them.
+PERL_REFUSED = {
+    '(?|(a)|(b))\\1': '(?|...)',
+    '(?1)(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(*FAIL)': 'verbs, like (*FAIL)',
+    '(*atomic:a)': 'verbs, like (*FAIL)',
+    '\\p{L}': '\\p and \\P',
+    '\\pL': '\\p and \\P',
+    '\\X': '\\X',
+    '\\G': '\\G',
+    '\\C': '\\C',
+    '(?C)': 'callouts, (?C)',
+    '(?J)a': '(?J)',
+    '(?xx)a': '(?xx)',
+    '(a\\1)': 'a back-reference within its own group',
+    '(?<=(a)\\1)b': 'a back-reference in a lookbehind assertion',
+    '(?R)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(?P>n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(?&n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '\\g<1>(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(a)?(?(1)b|c)': 'conditions, like (?(1)...)',
+    '(*UCP)\\w': 'verbs, like (*FAIL)',
+    '\\P{Lu}': '\\p and \\P',
+    '[\\p{L}]': '\\p and \\P',
+}
+# Each tries the same again and again if nothing is remembered: in seconds for GNU grep's limit, or in years.
+PERL_LONG = [(r'(a+)+$', 'a!'), (r'(a|a)*b', 'a'), (r'(?:a*)*b', 'a'), (r'(?>a+)+b', 'a'), (r'(?=(a+)+b)a', 'a'), (r'(?!(a+)+b)c', 'a'), (r'(?<=a)(a+)+b', 'a'),
+             (r'a*+a', 'a'), (r'a*+[ab]', 'a'), (r'(?:a+?)+?b', 'a'), (r'(?:(?=a+b)|a)*b', 'a'), (r'(?:(?!a+b)a)*b', 'a'), (r'(?=(a*))(?=(a*))\1\2b', 'a'),
+             (r'(?=(a+)+b)a|(?=a*c)a', 'a'), (r'(?:(?=(?:(?!b)a)*c)a|a)*d', 'a'), (r'(?=.*foo)[^a]z', 'x foo'), (r'(?!.*foo)[^a]q', 'x bar '),
+             (r'(?=.*?foo)[^a]z', 'x foo'), (r'(?<=\w)(?=\s)(?!.*foo)x', 'the quick brown fox '), (r'(?=\w)(?=(?:\w|\s)*foo)x', 'the quick brown fox '),
+             (r'(?>.*)z', 'x '), (r'x*yz', 'x'), (r'.*?.*?.*?q', 'x y')]
+
+
+def check_perl(candidate, ref_grep, root, env):
+    """Patterns for -P: the results of PCRE2, or a message that says what is missing."""
+    version = subprocess.run([str(ref_grep), '-V'], capture_output=True).stdout
+    probe = subprocess.run([str(ref_grep), '-P', '-o', '^.$'], input='é'.encode(), env={**env, 'LC_ALL': 'C.UTF-8'}, capture_output=True).stdout
+    if b'PCRE2 10.42' not in version or probe != 'é\n'.encode():
+        print(f'NOTE: {ref_grep} does not have PCRE2 10.42, whose rules -P follows; skipped the cases about -P.')
+        return 0
+    work = root / 'perl'
+    work.mkdir()
+    (work / 'text').write_bytes(PERL_TEXT)
+    (work / 'torn').write_bytes(PERL_TORN)
+    (work / 'none').write_bytes(b'')
+
+    def run(tool, argv, locale, limit=120):
+        r = subprocess.run([str(tool), *argv], cwd=work, env={**env, 'LC_ALL': locale}, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
+        return r.returncode, r.stdout, messages(r.stderr)
+
+    def same(argv, locale):
+        want, got = run(ref_grep, argv, locale), run(candidate, argv, locale)
+        if got != want:
+            raise AssertionError(f'-P {argv} in {locale}: exit {got[0]} for {want[0]}, {got[1][:200]!r} for {want[1][:200]!r}, {got[2]!r} for {want[2]!r}')
+        return 1
+
+    few = 7 if is_emulated(candidate) else 1
+    passed = 0
+    for i, pattern in enumerate(PERL_PATTERNS):
+        for k, locale in enumerate(('C.UTF-8', 'C')):
+            for flags in (['-n'], ['-o', '-b'], PERL_FLAGS[(i + 7 * k) % len(PERL_FLAGS)]):
+                if (i + k) % few == 0:
+                    passed += same(['-P', *flags, '-e', pattern, 'text'], locale)
+    for i, pattern in enumerate(PERL_TORN_PATTERNS):
+        for k, flags in enumerate(PERL_TORN_FLAGS):
+            if (i + k) % few == 0:
+                passed += same(['-P', *flags, '-e', pattern, 'torn'], 'C.UTF-8')
+    for argv in (['-P', '-e', 'a', '-e', 'b'], ['-P', '-e', 'a', '-e', 'a'], ['-P', 'a\nb'], ['-P', '-E', 'a'], ['-F', '-P', 'a'], ['-G', '-P', '-P', 'a'], ['-P', '-f', 'none'],
+                 ['-P', '-v', '-c', '-f', 'none'], ['-P', ''], ['-P', '-w', ''], ['-P', '-x', ''], ['--perl-regexp', 'fo(?=o)'], ['-P', '-x', '-w', 'a|ab'], ['-P', '-w', 'b|ab(?!c)']):
+        passed += same([*argv, 'text'], 'C.UTF-8')
+    for pattern, said in PERL_REFUSED.items():
+        got = run(candidate, ['-P', '-e', pattern, 'text'], 'C.UTF-8')
+        if got != (2, b'', messages(f'fgrep: -P does not support {said}\n'.encode())):
+            raise AssertionError(f'-P {pattern}: {got}, not a message that {said} is missing')
+        passed += 1
+    for pattern, unit in PERL_LONG:
+        (work / 'long').write_text((unit * (20000 // len(unit) + 1))[:20000] + '\nfoo\n')
+        for flags in (['-c'], ['-o']):
+            try:
+                got = run(candidate, ['-P', *flags, '-e', pattern, 'long'], 'C.UTF-8', 600 if few > 1 else 20)
+            except subprocess.TimeoutExpired:
+                raise AssertionError(f'-P {pattern} takes more than 20 s for a line of 20,000 bytes') from None
+            want = run(ref_grep, ['-P', *flags, '-e', pattern, 'long'], 'C.UTF-8')
+            if got != want and not any('backtracking limit' in str(line) for line in want[2]):
+                raise AssertionError(f'-P {flags} {pattern} in a long line: {str(got)[:200]} for {str(want)[:200]}')
+            passed += 1
+    return passed
+
+
 def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
@@ -1982,6 +2164,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_found(candidate, ref_grep, root, env)
     passed += check_first_match(candidate, ref_grep, root, env)
     passed += check_characters(candidate, ref_grep, root, env)
+    passed += check_perl(candidate, ref_grep, root, env)
     passed += check_nul_bytes(candidate, ref_grep, root, env)
     passed += check_vain_starts(candidate, root, env)
     passed += check_long_references(candidate, ref_grep, root, env)
