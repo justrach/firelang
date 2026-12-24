@@ -268,7 +268,7 @@ def W_SOLO() : u64 := 67224  -- hand nothing out: what comes later in the output
 def W_DIRS() : u64 := 67232  -- what is left may contain directories
 def W_KIND() : u64 := 67240  -- type of the entry opened last
 def W_STATE() : u64 := 67264  -- word with the state of the node; the lock, which is never 3, if there is none
-def W_CHAIN() : u64 := 67248  -- free blocks this thread has set aside, and their number
+def W_CHAIN() : u64 := 67248  -- free blocks of this thread, and their number
 def W_SPARE() : u64 := 67256
 def W_NEXT() : u64 := 67296  -- node taken while finishing the last one
 def W_QUICK() : u64 := 67288  -- regular files need no other checks, and nothing more once readStart has settled them
@@ -276,6 +276,10 @@ def W_SPLIT() : u64 := 67304  -- after so many bytes, look whether the current f
 def W_LANES() : u64 := 67312  -- threads that the parts of a divided file can keep busy
 def W_LOW() : u64 := 67336  -- depth of the first directory that this thread has opened itself, or got with its node
 def W_ENDED() : u64 := 67352  -- this thread has printed the last output of a group
+def W_MINE() : u64 := 67360  -- part of a file that this thread searches next, for it goes on in the run of the last one
+def W_RUN() : u64 := 67368  -- parts to come in that run after W_MINE, and the node of what follows them
+def W_AFTER() : u64 := 67376
+def W_STEP() : u64 := 67384  -- parts in the next run, unless the end of the file is near
 def W_AGAIN() : u64 := 67344  -- the current entry could not be opened once, for want of descriptors
 def W_PART() : u64 := 67328  -- searching a part of a file ahead of its turn: nothing found is certain yet
 def F_SEEK() : u64 := 67320  -- read the current file by position: other threads use its descriptor, too
@@ -7138,7 +7142,7 @@ partial def printGroups(a: MutBytes, io: ByteBuf, pos: u64, stop: u64) : ByteBuf
 --      0           lock for the lists and the pool of blocks
 --      8 ..   10   number of events, workers without work, workers waiting for their turn
 --     16           first node that is not printed yet
---     24 ..   27   first node of the work list, free blocks, blocks used so far, number of free blocks
+--     24 ..   27   first node of the work list, batches of free blocks, blocks used so far, number of free blocks
 --     32 ..   36   printed next: first and last node, size; 35 is 1 once anything was printed, 36 once the
 --                  first piece was
 --     40 ..   43   results: a line was selected, an error, stopped, number of threads to go on with
@@ -7259,30 +7263,73 @@ partial def awaitEvent(c: Atomics, seen: u64, n: u64) : u64 uses [Atomic]
   if atomicLoad(c, 8) != seen then 0 else
   if n = 0 then atomicWait(c, 8, seen) else awaitEvent(c, seen, n - 1)
 
--- === Blocks: the caller holds the lock ===
+-- === Blocks ===
 
--- Take n more blocks, chained by B_NEXT in front of `chain`. The caller has checked that they exist.
-partial def takeBlocks(c: Atomics, n: u64, chain: u64) : u64 uses [Atomic]
-  requires len(c) >= 1024
-:=
-  if n = 0 then chain else
-  let free := atomicLoad(c, 25);
-  let b := if free != 0 then free else atomicLoad(c, 26);
-  let u := if free != 0 then atomicStore(c, 25, bg(c, free, B_NEXT())) else atomicStore(c, 26, Bit.add(b, 1));
-  let v := atomicSub(c, 27, 1);
-  let w := bs(c, b, B_NEXT(), chain);
-  takeBlocks(c, n - 1, b)
+-- Each thread has free blocks of its own, chained by B_NEXT. They come from the pool and go back to it in
+-- batches, so that nobody touches a block while holding the lock but the first one of a batch. In the pool that
+-- one has the next batch in B_RIGHT and the last block of its own in B_LEFT.
+def BATCH() : u64 := 16
 
--- Give back a block and the blocks chained to it by B_MORE.
-partial def freeBlocks(c: Atomics, n: u64) : u64 uses [Atomic]
-  requires len(c) >= 1024
+-- Keep a block that is not used any more, and the blocks chained to it by B_MORE.
+partial def keepBlocks(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR()
 :=
   if n = 0 then 0 else
   let more := bg(c, n, B_MORE());
-  let u := bs(c, n, B_NEXT(), atomicLoad(c, 25));
-  let v := atomicStore(c, 25, n);
-  let w := atomicAdd(c, 27, 1);
-  freeBlocks(c, more)
+  let u := bs(c, n, B_NEXT(), byteGet64(a, W_CHAIN()));
+  let v := byteSet64(a, W_CHAIN(), n);
+  let w := byteSet64(a, W_SPARE(), Bit.add(byteGet64(a, W_SPARE()), 1));
+  keepBlocks(a, c, more)
+
+partial def nthBlock(c: Atomics, n: u64, k: u64) : u64 uses [Atomic] := if k = 0 then n else nthBlock(c, bg(c, n, B_NEXT()), k - 1)
+
+-- A thread that prints gets the blocks of all others: give back what it has no use for. Not with the lock held.
+partial def giveBack(a: MutBytes, c: Atomics) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  if byteGet64(a, W_SPARE()) < BATCH() * 2 then 0 else
+  let first := byteGet64(a, W_CHAIN());
+  let last := nthBlock(c, first, BATCH() - 1);
+  let u0 := byteSet64(a, W_CHAIN(), bg(c, last, B_NEXT()));
+  let u1 := byteSet64(a, W_SPARE(), Bit.sub(byteGet64(a, W_SPARE()), BATCH()));
+  let u2 := bs(c, first, B_LEFT(), last);
+  let l := lock(c);
+  let v0 := bs(c, first, B_RIGHT(), atomicLoad(c, 25));
+  let v1 := atomicStore(c, 25, first);
+  let v2 := atomicAdd(c, 27, BATCH());
+  let r := unlock(c);
+  giveBack(a, c)
+
+-- Chain the new blocks n .. last.
+partial def chainNew(c: Atomics, n: u64, last: u64) : u64 uses [Atomic] :=
+  if n >= last then 0 else
+  let u := bs(c, n, B_NEXT(), n + 1);
+  chainNew(c, n + 1, last)
+
+-- First of at least n free blocks of this thread, or 0 if there are not enough.
+partial def takeNodes(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  let have := byteGet64(a, W_SPARE());
+  if n = 0 || have >= n then (if n = 0 then 0 else byteGet64(a, W_CHAIN())) else
+  let need := n - have;
+  let l := lock(c);
+  let free := atomicLoad(c, 25);
+  let top := atomicLoad(c, 26);
+  let room := Bit.sub(BLOCKS(), top);
+  let used := free != 0;
+  let k := if atomicLoad(c, 27) < need then 0 else if used then BATCH() else least(Bit.and(Bit.add(need, 7), 65528), room);
+  let u0 := if k = 0 then 0 else atomicSub(c, 27, k);
+  let u1 := if k = 0 then 0 else if used then atomicStore(c, 25, bg(c, free, B_RIGHT())) else atomicStore(c, 26, Bit.add(top, k));
+  let r := unlock(c);
+  if k = 0 then 0 else
+  let first := if used then free else top;
+  let last := if used then bg(c, free, B_LEFT()) else Bit.sub(Bit.add(top, k), 1);
+  let v0 := if used then 0 else chainNew(c, first, last);
+  let v1 := bs(c, last, B_NEXT(), byteGet64(a, W_CHAIN()));
+  let v2 := byteSet64(a, W_CHAIN(), first);
+  let v3 := byteSet64(a, W_SPARE(), Bit.add(have, k));
+  takeNodes(a, c, n)
 
 -- === The two lists: the caller holds the lock ===
 
@@ -7430,20 +7477,18 @@ partial def printRecords(a: MutBytes, c: Atomics, b: Bytes, o: u64, out: ByteBuf
   let full := byteBufLen(out) != 0 && Bit.add(byteBufLen(out), n) > OUT_CAP();
   printRecords(a, c, b, next, appSpan(if full then writeBuf(a, out, 0) else out, b, o + 8, n))
 
--- Print the nodes from n to SH_LAST and give back their blocks.
-partial def printNodes(a: MutBytes, c: Atomics, n: u64, out: ByteBuf) : ByteBuf uses [Atomic, Io]
+-- Print the nodes from n to SH_LAST and keep their blocks. `b` is for the records of one node.
+partial def printNodes(a: MutBytes, c: Atomics, n: u64, b: ByteBuf, out: ByteBuf) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
 :=
-  if n = 0 then out else
-  let b := loadOutput(c, n, bg(c, n, B_WORDS()), byteBuf(0));
-  let o2 := printRecords(a, c, byteBufBytes(b), 0, out);
-  let d := byteBufDrop(b);
+  if n = 0 then (let d := byteBufDrop(b); out) else
+  let b2 := loadOutput(c, n, bg(c, n, B_WORDS()), byteBufTrunc(b, 0));
+  let o2 := printRecords(a, c, byteBufBytes(b2), 0, out);
   let u := if bg(c, n, B_USED()) = 0 then 0 else atomicStore(c, 35, 1);
   let next := if n = atomicLoad(c, 33) then 0 else bg(c, n, B_NEXT());
-  let l := lock(c);
-  let f := freeBlocks(c, n);
-  let r := unlock(c);
-  printNodes(a, c, next, o2)
+  let f := keepBlocks(a, c, n);
+  let g := giveBack(a, c);
+  printNodes(a, c, next, b2, o2)
 
 -- Print what completed nodes have left. Only the owner of the first node may do this.
 partial def printReady(a: MutBytes, c: Atomics) : u64 uses [Atomic, Io]
@@ -7451,29 +7496,29 @@ partial def printReady(a: MutBytes, c: Atomics) : u64 uses [Atomic, Io]
 :=
   let first := atomicLoad(c, 32);
   if first = 0 then 0 else
-  let out := writeBuf(a, printNodes(a, c, first, byteBuf(0)), 0);
+  let out := writeBuf(a, printNodes(a, c, first, byteBuf(0), byteBuf(0)), 0);
   let d := byteBufDrop(out);
   let u := atomicStore(c, 32, 0);
   atomicStore(c, 34, 0)
 
--- First node from n on that has output or is not done. Frees the ones before it. The caller holds the lock.
-partial def skipSilent(c: Atomics, n: u64) : u64 uses [Atomic]
-  requires len(c) >= 1024
+-- First node from n on that has output or is not done. Keeps the blocks of those before it. The caller holds the lock.
+partial def skipSilent(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   if n = 0 || bg(c, n, B_STATE()) != 2 || bg(c, n, B_WORDS()) != 0 || bg(c, n, B_USED()) != 0 then n else
   let next := bg(c, n, B_NEXT());
-  let u := freeBlocks(c, n);
-  skipSilent(c, next)
+  let u := keepBlocks(a, c, n);
+  skipSilent(a, c, next)
 
--- Give back node n, which leaves no output, and make the next one that matters the first. Returns that one
+-- Take the block of node n, which leaves no output, and make the next one that matters the first. Returns that one
 -- if it is done, so that this thread has to print it, NONE() if there is none, and otherwise 0. The caller
 -- holds the lock.
-partial def passSilent(c: Atomics, n: u64) : u64 uses [Atomic]
-  requires len(c) >= 1024
+partial def passSilent(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   let next := bg(c, n, B_NEXT());
-  let f := freeBlocks(c, n);
-  let after := skipSilent(c, next);
+  let f := keepBlocks(a, c, n);
+  let after := skipSilent(a, c, next);
   let v := atomicStore(c, 16, after);
   if after = 0 then NONE() else if bg(c, after, B_STATE()) = 2 then after else 0
 
@@ -7489,6 +7534,25 @@ partial def lastPrint(a: MutBytes, c: Atomics) : u64 uses [Atomic, Io]
   let p := printReady(a, c);
   byteSet64(a, W_ENDED(), 1)
 
+partial def moveWords(c: Atomics, i: u64, stop: u64, to: u64) : u64 uses [Atomic] :=
+  if i >= stop || i >= len(c) || to >= len(c) then 0 else
+  let u := atomicStore(c, to, atomicLoad(c, i));
+  moveWords(c, i + 1, stop, to + 1)
+
+-- Copy the `words` of output of node n behind that of the last node that waits to be printed, if its block has
+-- room for them: most nodes leave little, and so they do not take a block each.
+partial def joinLast(c: Atomics, n: u64, words: u64) : bool uses [Atomic]
+  requires len(c) >= 1024
+:=
+  let last := if atomicLoad(c, 32) = 0 then 0 else atomicLoad(c, 33);
+  if last = 0 || words > ROOM() || bg(c, n, B_USED()) != 0 || bg(c, last, B_USED()) != 0 then false else
+  let have := bg(c, last, B_WORDS());
+  if have > ROOM() - words then false else
+  let i := Bit.add(blockAt(n), B_DATA());
+  let u := moveWords(c, i, Bit.add(i, words), Bit.add(Bit.add(blockAt(last), B_DATA()), have));
+  let v := bs(c, last, B_WORDS(), Bit.add(have, words));
+  true
+
 -- Node n is done and the first of the list, and this thread owns it: pass its output on, and go on with
 -- the nodes after it that are done. Printing gives n back for use by other threads, so the first node is
 -- called NONE() meanwhile; a match with -q can end the run at any time by setting it to 0.
@@ -7498,27 +7562,29 @@ partial def commit(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic, Io]
   let next := bg(c, n, B_NEXT());
   let words := bg(c, n, B_WORDS());
   let own := atomicCas(c, 16, n, NONE());
-  let silent := words = 0 && bg(c, n, B_USED()) = 0;
+  let now := bg(c, n, B_NOW()) != 0;
+  let silent := (words = 0 && bg(c, n, B_USED()) = 0) || joinLast(c, n, words);
   let u := if silent then 0 else (
              let v := if atomicLoad(c, 32) = 0 then atomicStore(c, 32, n) else bs(c, atomicLoad(c, 33), B_NEXT(), n);
-             let w := atomicStore(c, 33, n);
-             -- a node with little output takes a whole block, too
-             atomicStore(c, 34, Bit.add(atomicLoad(c, 34), Bit.add(Bit.mul(words, 8), 512)))
+             atomicStore(c, 33, n)
            );
+  -- a node with little output takes a whole block, too, if it has one for itself
+  let w := atomicStore(c, 34, Bit.add(atomicLoad(c, 34), Bit.add(Bit.mul(words, 8), if silent then 0 else 512)));
   -- The first piece comes early and fits into an empty pipe. The next ones are large: whoever reads the
   -- other end may be slow, and this thread cannot search while it waits.
-  let much := atomicLoad(c, 34) >= (if atomicLoad(c, 36) = 0 then 49152 else 262144);
+  let much := atomicLoad(c, 34) >= (if atomicLoad(c, 36) = 0 then 49152 else 65536);
   let b := if much then atomicStore(c, 36, 1) else 0;
-  let due := next = 0 || much || byteGet64(a, O_FLUSH()) != 0 || bg(c, n, B_NOW()) != 0;
+  let due := next = 0 || much || byteGet64(a, O_FLUSH()) != 0 || now;
   let p := if due then printReady(a, c) else 0;
   let l := lock(c);
   let stop := byteGet64(a, G_HALT()) != 0 || atomicLoad(c, 16) = 0;
   let x := if stop then dropNodes(c, atomicLoad(c, 24)) else 0;
-  let y := if silent then freeBlocks(c, n) else 0;
-  let after := if stop then 0 else skipSilent(c, next);
+  let after := if stop then 0 else skipSilent(a, c, next);
   let v := atomicStore(c, 16, after);
   let mine := after != 0 && bg(c, after, B_STATE()) = 2;
   let r := unlock(c);
+  let y := if silent then keepBlocks(a, c, n) else 0;
+  let g := giveBack(a, c);
   if mine then commit(a, c, after) else
   let e := moved(c, after = 0);
   -- the last nodes had no output of their own, so what was collected before is still there
@@ -7644,7 +7710,7 @@ def setHeader(c: Atomics, n: u64, right: u64, kind: u64, dir: u64, place: u64, w
   atomicStore(c, i + 8, words)
 
 -- Fill the chained nodes from n on with the entries from o on; returns the last node. The blocks after it
--- stay set aside.
+-- stay with this thread.
 partial def fillNodes(a: MutBytes, c: Atomics, n: u64, dir: u64, ents: Bytes, o: u64, place: u64, cut: bool) : u64 uses [Atomic]
   requires byteLen(a) >= AR()
 :=
@@ -7663,23 +7729,6 @@ partial def fillNodes(a: MutBytes, c: Atomics, n: u64, dir: u64, ents: Bytes, o:
   if next = 0 || e <= o || e >= byteLen(ents) then n else
   let x := bs(c, next, B_LEFT(), n);
   fillNodes(a, c, next, dir, ents, e, place, cut)
-
--- First of at least n blocks set aside by this thread, or 0 if there are not enough. Takes a few more than
--- needed, so that most calls do without the lock.
-partial def takeNodes(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
-  requires byteLen(a) >= AR() && len(c) >= 1024
-:=
-  let have := byteGet64(a, W_SPARE());
-  if n = 0 || have >= n then (if n = 0 then 0 else byteGet64(a, W_CHAIN())) else
-  let want := Bit.add(Bit.sub(n, have), 16);
-  let l := lock(c);
-  let ok := atomicLoad(c, 27) >= want;
-  let first := if ok then takeBlocks(c, want, byteGet64(a, W_CHAIN())) else 0;
-  let r := unlock(c);
-  if !ok then 0 else
-  let u := byteSet64(a, W_CHAIN(), first);
-  let v := byteSet64(a, W_SPARE(), Bit.add(have, want));
-  first
 
 -- Put the chain first .. last after W_AT. A thread that leaves the rest of its work puts one behind the other.
 partial def publish(a: MutBytes, c: Atomics, first: u64, last: u64) : u64 uses [Atomic]
@@ -7758,24 +7807,25 @@ partial def parkWords(a: MutBytes, c: Atomics, n: u64, o: u64, stop: u64) : u64 
   let i := storeArena(c, Bit.add(blockAt(n), B_DATA()), a, o, Bit.add(o, k));
   parkWords(a, c, bg(c, n, B_MORE()), Bit.add(o, k), stop)
 
--- Chain blocks by B_MORE instead of B_NEXT.
-partial def chainMore(c: Atomics, n: u64, first: u64) : u64 uses [Atomic] :=
-  if first = 0 then bs(c, n, B_MORE(), 0) else
-  let next := bg(c, first, B_NEXT());
-  let u := bs(c, n, B_MORE(), first);
-  chainMore(c, first, next)
+-- Chain k free blocks of this thread to block n by B_MORE. The caller has made sure that it has them.
+partial def chainMore(a: MutBytes, c: Atomics, n: u64, k: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR()
+:=
+  if k = 0 then bs(c, n, B_MORE(), 0) else
+  let m := byteGet64(a, W_CHAIN());
+  let u := byteSet64(a, W_CHAIN(), bg(c, m, B_NEXT()));
+  let v := byteSet64(a, W_SPARE(), Bit.sub(byteGet64(a, W_SPARE()), 1));
+  let w := bs(c, n, B_MORE(), m);
+  chainMore(a, c, m, k - 1)
 
 -- Copy the `words` of output held back to node n, unless they need more blocks than there are to spare.
 partial def storeOutput(a: MutBytes, c: Atomics, n: u64, words: u64) : bool uses [Atomic]
   requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   let extra := if words > ROOM() then (words - 1) / ROOM() else 0;
-  let l := if extra = 0 then 0 else lock(c);
-  let fits := extra = 0 || atomicLoad(c, 27) > BLOCKS() / 2 + extra;
-  let more := if extra = 0 || !fits then 0 else takeBlocks(c, extra, 0);
-  let r := if extra = 0 then 0 else unlock(c);
+  let fits := extra = 0 || (atomicLoad(c, 27) > BLOCKS() / 2 + extra && takeNodes(a, c, extra) != 0);
   if !fits then false else
-  let u0 := chainMore(c, n, more);
+  let u0 := chainMore(a, c, n, extra);
   let u1 := parkWords(a, c, n, HOLD_LO(), Bit.add(HOLD_LO(), Bit.mul(words, 8)));
   let u2 := bs(c, n, B_WORDS(), words);
   true
@@ -7840,10 +7890,11 @@ partial def closeNode(a: MutBytes, c: Atomics, n: u64, used: bool, err: u64, any
   let mine := !gone && !all && atomicLoad(c, 16) = n;
   let plain := !gone && !quiet && bad = 0;
   let silent := mine && plain && !used && bg(c, n, B_WORDS()) = 0;
-  let after := if silent then passSilent(c, n) else 0;
+  let after := if silent then passSilent(a, c, n) else 0;
   -- go on with another node, unless there is something to print first
-  let more := if take && plain && after = 0 && silent = mine then takeWaiting(c) else 0;
+  let more := if take && plain && after = 0 && silent = mine && byteGet64(a, W_MINE()) = 0 then takeWaiting(c) else 0;
   let r := unlock(c);
+  let g := giveBack(a, c);
   let w3 := byteSet64(a, W_NEXT(), more);
   let x := if mine && !silent then commit(a, c, n)
            else if after = NONE() then (let e := moved(c, true); lastPrint(a, c))
@@ -8645,16 +8696,23 @@ partial def beginNode(a: MutBytes, n: u64) : u64
   byteSet64(a, G_USED(), 2)
 
 -- Forget the output of node n.
-partial def dropOutput(c: Atomics, n: u64) : u64 uses [Atomic]
-  requires len(c) >= 1024
+partial def dropOutput(a: MutBytes, c: Atomics, n: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   let more := bg(c, n, B_MORE());
   let u0 := bs(c, n, B_MORE(), 0);
   let u1 := bs(c, n, B_WORDS(), 0);
-  if more = 0 then 0 else
-  let l := lock(c);
-  let f := freeBlocks(c, more);
-  unlock(c)
+  let f := keepBlocks(a, c, more);
+  giveBack(a, c)
+
+-- What the parts behind that of node n would find does not count: the one that nobody has yet is not searched, and
+-- so there is no other after it. Word of that from part to part would never overtake the threads that take them.
+-- All of them get entry 2, so none is the one that goes on with the file, see `confirm`. The caller holds the lock.
+partial def callOff(c: Atomics, n: u64) : u64 uses [Atomic] :=
+  let heir := bg(c, n, B_HEIR());
+  if heir = 0 then 0 else
+  let u := if bg(c, heir, B_STATE()) = 0 then bs(c, heir, B_HI(), 0) else 0;
+  callOff(c, heir)
 
 -- Tell part n what comes before it, see B_ENTRY. True if its own search is over, so that the caller has to confirm it.
 partial def passOn(c: Atomics, n: u64, entry: u64, from: u64, hits: u64) : bool uses [Atomic]
@@ -8665,6 +8723,7 @@ partial def passOn(c: Atomics, n: u64, entry: u64, from: u64, hits: u64) : bool 
   let u0 := bs(c, n, B_FROM(), from);
   let u1 := bs(c, n, B_HITS(), hits);
   let u2 := bs(c, n, B_ENTRY(), entry);
+  let u3 := if entry = 2 then callOff(c, n) else 0;
   let ready := bg(c, n, B_READY()) != 0;
   let r := unlock(c);
   let e := if atomicLoad(c, 10) != 0 then tellEvent(c) else 0;
@@ -8675,7 +8734,7 @@ partial def finishParts(a: MutBytes, io: ByteBuf, c: Atomics, n: u64) : ByteBuf 
   requires byteLen(a) >= AR() && len(c) >= 1024
 :=
   let u := beginNode(a, n);
-  let d := dropOutput(c, n);
+  let d := dropOutput(a, c, n);
   let file := bg(c, n, B_DIR());
   let hits := bg(c, n, B_HITS());
   let u0 := newFile(a, IO_LO(), IO_LO());
@@ -8720,7 +8779,7 @@ partial def confirm(a: MutBytes, io: ByteBuf, c: Atomics, n: u64) : ByteBuf uses
   if gone || entry = 2 || fits then (
     let t := if heir = 0 then 0 else bs(c, heir, B_TORN0(), Bit.or(bg(c, n, B_TORN()), bg(c, n, B_TORN0())));
     let next := !gone && passOn(c, heir, entry, if lo = NONE() then from else hi, sum);
-    let d := if !gone && entry = 1 then 0 else dropOutput(c, n);
+    let d := if !gone && entry = 1 then 0 else dropOutput(a, c, n);
     let x := closeNode(a, c, n, false, 0, 0, 0, false);
     let y := leaveDir(c, file);
     if next then confirm(a, io, c, heir) else io
@@ -8745,6 +8804,49 @@ partial def leavePart(a: MutBytes, io: ByteBuf, c: Atomics, n: u64, lo: u64, hi:
   let r := unlock(c);
   if known then confirm(a, io, c, n) else io
 
+-- How many parts, beginning with the one at p, does this thread take at once? Neighbours read the page behind the
+-- end of a part at the same time, and at best that costs no more than a little: so rather few and long runs. But
+-- the output of a run waits for all runs in front of it, so they are short if there is much of it, or if others wait
+-- for the number of lines; and near the end they get shorter, so that all threads end together.
+partial def runLength(a: MutBytes, c: Atomics, p: u64, size: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  if byteGet64(a, O_NUM()) != 0 || byteGet64(a, O_FIRST()) != 0 || byteGet64(a, O_MAX()) != NONE() || p >= size then 1 else
+  let lanes := atomicLoad(c, 43);
+  let share := if lanes = 0 || lanes > 4096 then 1 else (size - p) / PART() / (lanes * 2);
+  let step := byteGet64(a, W_STEP());
+  if share < 2 || step < 2 then 1 else least(least(share, step), 8)
+
+-- The node of what comes after the part [p .. stop) of node n, or 0. This thread goes on with W_MINE itself, and
+-- others with what comes after the run, which is there from its first part on.
+partial def goOn(a: MutBytes, c: Atomics, n: u64, elsewhere: bool, file: u64, stop: u64, size: u64, flags: u64) : u64 uses [Atomic]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  let mine := byteGet64(a, W_MINE()) = n;
+  let u := byteSet64(a, W_MINE(), 0);
+  let after := if mine then byteGet64(a, W_AFTER()) else 0;
+  if elsewhere then 0 else
+  let more := if mine then byteGet64(a, W_RUN()) else Bit.sub(runLength(a, c, stop, size), 1);
+  if more = 0 then (
+    let heir := if mine then after else newPart(a, c, file, stop, size, flags);
+    let v0 := bs(c, n, B_HEIR(), heir);
+    let v1 := if mine || heir = 0 then 0 else publish(a, c, heir, heir);
+    heir
+  ) else
+  let last := if mine then after else newPart(a, c, file, Bit.add(stop, Bit.mul(more, PART())), size, flags);
+  if last = 0 then 0 else
+  let next := newPart(a, c, file, stop, size, flags);
+  if next = 0 then (let v0 := bs(c, n, B_HEIR(), last); let v1 := if mine then 0 else publish(a, c, last, last); last) else
+  let v0 := bs(c, next, B_STATE(), 1);
+  let v1 := byteSet64(a, W_MINE(), next);
+  let v2 := byteSet64(a, W_AFTER(), last);
+  let v3 := byteSet64(a, W_RUN(), more - 1);
+  let v4 := if mine then 0 else (let x := bs(c, next, B_NEXT(), last); let y := bs(c, next, B_RIGHT(), last); bs(c, last, B_LEFT(), next));
+  let v5 := bs(c, next, B_HEIR(), last);
+  let v6 := bs(c, n, B_HEIR(), next);
+  let v7 := publish(a, c, next, if mine then next else last);
+  next
+
 -- Take node n, a part of a file: leave the next part to others and search this one.
 partial def runPart(a: MutBytes, io: ByteBuf, c: Atomics, n: u64) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
@@ -8765,12 +8867,11 @@ partial def runPart(a: MutBytes, io: ByteBuf, c: Atomics, n: u64) : ByteBuf uses
   -- the end of the file is searched by a thread that has searched one of its parts
   let u7 := byteSet64(a, F_SIZE(), size);
   let stop := partEnd(p, size);
-  let heir := if bg(c, n, B_ENTRY()) = 2 then 0 else newPart(a, c, file, stop, size, Bit.and(place, 4294967296));
-  let v0 := bs(c, n, B_HEIR(), heir);
-  let v1 := if heir = 0 then 0 else publish(a, c, heir, heir);
+  let elsewhere := size = 0 || bg(c, n, B_ENTRY()) = 2;
+  let heir := goOn(a, c, n, elsewhere, file, stop, size, Bit.and(place, 4294967296));
   let top := Bit.add(IO_LO(), Bit.sub(stop, p));
-  let i1 := if heir = 0 then io else readPart(a, io, dirFd(file), p, IO_LO(), Bit.add(top, OVER()));
-  let fill := if heir = 0 then 0 else byteGet64(a, F_FILL());
+  let i1 := if heir = 0 || elsewhere then io else readPart(a, io, dirFd(file), p, IO_LO(), Bit.add(top, OVER()));
+  let fill := if heir = 0 || elsewhere then 0 else byteGet64(a, F_FILL());
   let eol := byteGet64(a, O_EOL());
   let lo := if Bit.and(place, EXACT()) != 0 then IO_LO() else Bit.add(byteFind(byteBufBytes(i1), IO_LO(), top, eol), 1);
   let through := fill != 0 && lo > top;
@@ -8783,6 +8884,7 @@ partial def runPart(a: MutBytes, io: ByteBuf, c: Atomics, n: u64) : ByteBuf uses
   let i3 := flushOut(a, searchPart(a, i2, c, n, dirFd(file), p, lo, end0));
   let seen := byteGet64(a, F_UNSEEN());
   let clean := !halted(a) && byteGet64(a, F_BIN()) = 0 && (seen = 0 || byteFind(byteBufBytes(i3), seen, end0, 0) >= end0);
+  let w0 := byteSet64(a, W_STEP(), if byteGet64(a, W_HELD()) > 4096 then 1 else least(Bit.mul(Bit.or(byteGet64(a, W_STEP()), 1), 2), 8));
   let at := Bit.sub(p, IO_LO());
   leavePart(a, i3, c, n, Bit.add(at, lo), Bit.add(at, end0), if clean then byteGet64(a, F_HITS()) else NONE())
 
@@ -8946,6 +9048,27 @@ partial def failFile(a: MutBytes, io: ByteBuf) : ByteBuf uses [Io]
   let e := byteGet64(a, F_ERR());
   let i2 := flushOut(a, io);
   let f := failName(a, e);
+  i2
+
+-- End of the name without its trailing slashes.
+partial def trimNameSlash(a: MutBytes, hi: u64) : u64 :=
+  if hi > NAME_LO() && g8(a, hi - 1) = 47 then trimNameSlash(a, hi - 1) else hi
+
+-- The names in a directory could not be read, or not all. One that was removed since it was opened is empty, though
+-- Linux gives an error for it.
+partial def failDir(a: MutBytes, io: ByteBuf, fd: u64, depth: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let st := statNew();
+  if fstatErr(fd, mutStat(st)) = 0 && statNlink(st) = 0 then io else
+  let len := byteGet64(a, F_NAME());
+  let hi := Bit.add(NAME_LO(), len);
+  -- if it is in another directory, there is a slash behind its name by now; of the slashes behind an operand one is shown
+  let n := if depth != 0 then Bit.sub(len, 1)
+           else if len > 2 && g8(a, Bit.sub(hi, 1)) = 47 then Bit.add(Bit.sub(trimNameSlash(a, hi), NAME_LO()), 1) else len;
+  let u := byteSet64(a, F_NAME(), n);
+  let i2 := failFile(a, io);
+  let v := byteSet64(a, F_NAME(), len);
   i2
 
 -- Set the current name to the first `base` bytes of the name area plus s.
@@ -9185,7 +9308,7 @@ partial def walk(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, dir0: u64, en
     let l := Bit.add(LOOP_LO(), Bit.mul(depth, 16));
     let w := if depth >= LOOP_MAX() then 0 else (let x := p64(a, l, byteGet64(a, F_DEV())); p64(a, Bit.add(l, 8), byteGet64(a, F_INO())));
     let n := readNames(a, dirFd(dir), mutBuf(ents));
-    let i2 := if byteGet64(a, F_ERR()) != 0 then failFile(a, io) else io;
+    let i2 := if byteGet64(a, F_ERR()) != 0 then failDir(a, io, dirFd(dir), depth) else io;
     let u0 := byteSet64(a, W_WAIT(), Bit.add(byteGet64(a, W_WAIT()), byteGet64(a, W_COUNT())));
     let u1 := byteSet64(a, W_WORDS(), Bit.add(byteGet64(a, W_WORDS()), byteBufLen(ents) / 8));
     let far := depth >= deepest(a, c) && base <= PATH_ROOM();
@@ -9283,10 +9406,6 @@ partial def walk(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, dir0: u64, en
       )
     )
   )
-
--- End of the name without its trailing slashes.
-partial def trimNameSlash(a: MutBytes, hi: u64) : u64 :=
-  if hi > NAME_LO() && g8(a, hi - 1) = 47 then trimNameSlash(a, hi - 1) else hi
 
 -- Reading standard input, a pipe or a device uses it up, so workers do that in the order of the output.
 partial def shared(name: Bytes) : bool := byteLen(name) > 5 && sameBytes(name, 0, lit("/dev/"), 0, 5)
@@ -9794,7 +9913,10 @@ partial def runNode(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, n: u64) : 
   let v0 := byteSet64(a, F_NAME(), base);
   let v1 := byteSet64(a, W_LOW(), Bit.shr(place, 32));
   let k := keepDir(a, dir, place);
-  let r := walk(a, io, c, log, dir, loadWords(c, i2, Bit.add(i2, words), byteBuf(0)), 0, place);
+  let size := if words > ROOM() then 0 else words * 8;
+  let ents := byteBuf(size);
+  let i3 := loadArena(byteBufMutBytes(ents), c, i2, 0, size);
+  let r := walk(a, io, c, log, dir, ents, 0, place);
   let x := leaveDir(c, heldDir(a, dir, Bit.shr(place, 32)));
   r
 
@@ -9802,7 +9924,10 @@ partial def runNode(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, n: u64) : 
 partial def serve(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes) : ByteBuf uses [Atomic, Io, Dir]
   requires byteLen(a) >= AR() && len(c) >= 1024
 :=
-  let next := byteGet64(a, W_NEXT());
+  let mine := byteGet64(a, W_MINE());
+  -- the search may be over before the run is
+  if mine != 0 && atomicLoad(c, 16) = 0 then io else
+  let next := if mine != 0 then mine else byteGet64(a, W_NEXT());
   let n := if next != 0 then next else nextNode(c);
   if n = 0 then io else
   serve(a, if bg(c, n, B_KIND()) = 2 then runPart(a, io, c, n) else finishNode(a, runNode(a, io, c, log, n), c, n), c, log)

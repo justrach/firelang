@@ -1208,7 +1208,7 @@ def check_large_files(candidate, ref_grep, root, env):
     files['long_end'] = text + b' end' * 200_000
     files['one_line'] = text.replace(b'\n', b' ')
     files['zeros'] = text.replace(b'\n', b'\0')
-    for name, places in {'nul_start': [70], 'nul_late': [40 * block + 5000], 'nul_inside': [29 * block + 90000], 'nul_border': [36 * block],
+    for name, places in {'nul_start': [70], 'nul_soon': [7 * block + 7], 'nul_early': [13 * block + 300], 'nul_late': [40 * block + 5000], 'nul_inside': [29 * block + 90000], 'nul_border': [36 * block],
                          'nul_before': [36 * block - 1], 'nul_block': [37 * block - 1], 'nul_two': [30 * block + 9, 50 * block + 9],
                          'nul_end': [len(text)]}.items():
         data = bytearray(text + b'\n')
@@ -1226,6 +1226,8 @@ def check_large_files(candidate, ref_grep, root, env):
     ]
     cases = [([*option, pattern], [name]) for option in options for pattern, name in (('needle', 'text'), ('foo 12$', 'open_end'))]
     cases += [([option, 'needle'], [name]) for name in files for option in ('-n', '-c', '-vb', '-oI', '-l')]
+    # little output, and so a thread takes several parts in a row
+    cases += [([option, 'Foo nil x nil', '-e', ' end'], [name]) for name in files for option in ('-b', '-oH', '-A1')]
     cases += [(['-n', pattern], ['text']) for pattern in ('^$', '', 'nothing like this', '^Foo', '\\(x\\) \\1', 'nil return nil return nil')]
     cases += [([option, 'needle', '-e', 'return nil'], ['small', 'text', 'nul_late', 'missing', 'second', 'small'])
               for option in ('-n', '-c', '-l', '-m2', '-A1', '-L')]
@@ -1249,7 +1251,28 @@ def check_large_files(candidate, ref_grep, root, env):
             raise AssertionError(f'threads 4, large {args} {redirect}: exit {got.returncode} for {want.returncode}, '
                                  f'{len(got.stdout)} for {len(want.stdout)} bytes, {got.stderr[:200]!r}')
         passed += 1
-    return passed + check_changing_file(candidate, ref_grep, work, env) + check_exhausted(candidate, root, env)
+    return passed + check_early_end(candidate, work, env) + check_changing_file(candidate, ref_grep, work, env) + check_exhausted(candidate, root, env)
+
+
+def check_early_end(candidate, work, env):
+    """Once the first match is found, no thread goes on with the rest of a large file."""
+    if is_emulated(candidate) or not shutil.which('strace') or subprocess.run(['strace', '-qq', '-o', os.devnull, 'true'], capture_output=True).returncode != 0:
+        return 0
+    path = work / 'early'
+    path.write_bytes(b'nothing to be found here\n' * 80_000 + b'needle\n' + b'nothing to be found here\n' * 2_400_000)
+    size = path.stat().st_size
+    log = work / 'calls'
+    passed = 0
+    for args in (['-l'], ['-q'], ['-L']):
+        for threads in ('1', '2', '4', '8'):
+            done = subprocess.run(['strace', '-f', '-qq', '-e', 'trace=read,pread64', '-o', str(log), str(candidate), '-j', threads, *args, 'needle', 'early'],
+                                  cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            read = sum(int(line.rsplit('= ', 1)[1]) for line in log.read_text(errors='replace').splitlines() if line.rsplit('= ', 1)[-1].isdigit())
+            if done.stderr or not 2_000_000 < read < size / 3:
+                raise AssertionError(f'threads {threads}, {args}: read {read} of {size} bytes, and the first match is behind 2000000: {done.stderr[:200]!r}')
+            passed += 1
+    path.unlink()
+    return passed
 
 
 def check_exhausted(candidate, root, env):
@@ -1368,6 +1391,56 @@ def check_read_error(candidate, ref_grep, root, env):
                                              f'expected {want.returncode}, {want.stderr[:200]!r}')
                     passed += 1
     return passed
+
+
+def check_unread_directory(candidate, ref_grep, root, env):
+    """A directory whose names cannot be read is reported by its name; one that is removed once it is open is empty."""
+    if not shutil.which('strace') or subprocess.run(['strace', '-qq', '-o', os.devnull, 'true'], capture_output=True).returncode != 0:
+        return 0
+    top = root / 'unread'
+    (top / 'one' / 'two').mkdir(parents=True)
+    for place in (top, top / 'one', top / 'one' / 'two'):
+        (place / 'file').write_bytes(b'needle\n')
+    passed = 0
+    # two calls for each directory: the second one brings nothing
+    for names in ([], ['.'], ['./'], ['one'], ['one/'], ['one//', 'file'], ['../unread///']):
+        for when in range(1, 5 if names and names[0].startswith('one') else 7):
+            strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', f'inject=getdents64:error=EIO:when={when}']
+            args = ['-r', 'needle', *names]
+            want, *found = [
+                subprocess.run([*strace, *argv], cwd=top, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                for argv in ([str(ref_grep), *args], *([str(candidate), *([] if t is None else ['-j', t]), *args] for t in THREADS))]
+            for threads, got in zip(THREADS, found):
+                if (got.returncode, sorted(got.stdout.splitlines()), messages(got.stderr)) != (
+                        want.returncode, sorted(want.stdout.splitlines()), messages(want.stderr)) or not want.stderr:
+                    raise AssertionError(f'threads {threads}, error {when} in a directory, {args}: exit {got.returncode}, {got.stderr[:200]!r}; '
+                                         f'expected {want.returncode}, {want.stderr[:200]!r}')
+                passed += 1
+    outer = root / 'removed'
+    gone = outer / 'gone'
+    for argv in ([str(ref_grep)], *([str(candidate), *([] if t is None else ['-j', t])] for t in THREADS)):
+        gone.mkdir(parents=True)
+        strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', 'inject=getdents64:delay_enter=300000:when=3']
+        child = subprocess.Popen([*strace, *argv, '-r', 'needle', '.'], cwd=outer, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        while child.poll() is None and not is_open(child.pid, gone):
+            time.sleep(0.005)
+        gone.rmdir()
+        out, err = child.communicate(timeout=60)
+        if (child.returncode, out, err) != (1, b'', b''):
+            raise AssertionError(f'{argv}, a directory that is removed: exit {child.returncode}, {out[:200]!r}, {err[:200]!r}; expected 1 and nothing')
+        passed += 1
+    return passed
+
+
+def is_open(parent, path):
+    """Whether a child of this process has the file or directory open."""
+    try:
+        for child in Path(f'/proc/{parent}/task/{parent}/children').read_text().split():
+            if any(os.readlink(entry) == str(path) for entry in Path(f'/proc/{child}/fd').iterdir()):
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def check_output_file(candidate, ref_grep, root, env):
@@ -1843,6 +1916,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_vain_starts(candidate, root, env)
     passed += check_long_references(candidate, ref_grep, root, env)
     passed += check_read_error(candidate, ref_grep, root, env)
+    passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)
