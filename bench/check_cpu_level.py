@@ -98,7 +98,7 @@ WRONG_CODE = [
     ('POPCNT and TZCNT in a scan of bits', 'linux-x64', 'xloop.fire', 'ce(9)=1&&ce(c)=19&&', 'ce(c)=19&&'),
     ('LSE outside macOS', 'linux-arm64', 'atomics.fire', 'else if taM()then atLL(b,a,c,j,e)', 'else if true then atLL(b,a,c,j,e)'),
     ('x + s * a in vectors is rounded once', None, 'xloop.fire', 'xlVe(89,1,1,0,5)+xlVe(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
-    ('x + y * z is rounded once', None, 'xloop.fire', 'let y:=xlEI(b,i,g,0);if y=32 then 32 else if xlSR(b,j)', FUSED),
+    ('x + y * z is rounded once', None, 'xloop.fire', 'let y:=xlEI(b,i,g,0);if y=32 then 32 else if loSP(b,j)', FUSED),
     ('the second operand overwritten', None, 'xloop.fire', 'xlPd(40,g,n)+xlSd(f,g,m)', 'xlPd(40,g,m)+xlSd(f,g,n)'),
     ('floor rounds to zero', None, 'bytebuf.fire', '+a3(72,131,217)+a7(0)', ''),
     ('floor makes -0.0 to 0', None, 'bytebuf.fire', '+a3(72,9,200)', '+a3(72,137,200)'),
@@ -267,7 +267,7 @@ def check(firec, work, qemu, native, quiet=False):
 
 def check_linked(firec, work, qemu, native):
     """What `firec build` makes with Zig: a static file that needs no loader."""
-    source, exe = work / 'program.fire', work / 'program'
+    sC, exe = work / 'program.fire', work / 'program'
     source.write_text(PROGRAM)
     tool(firec, 'build', '--release', '--target', 'linux-x64-v3', source, '-o', exe)
     text = tool('readelf', '-lWd', exe)

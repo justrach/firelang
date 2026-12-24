@@ -1,10 +1,10 @@
 -- b.cs to the place A.
-def emCs(a):=emit(1409286146+(a-pc())%524288*32)
+def emCs(a):=eI(1409286146+(a-pc())%524288*32)
 -- The scheduler supplies disjoint destination and five immutable slices
 -- of equal length. All loads and stores stay within those slices.
 -- Match the checked expression d+(if x!=y&&u>=d&&l>=d then 1 else 0).
 -- The five resolved argument positions matter, not the function name or inputs.
-def zq(i,d:bool):=if i=5 then 0 else let a:=i>=3;let e:=if d then(if a then 4232086528 else 1019282432)else(if a then 943723520 else 2017469440);let r:=if d then i else i+7;let b:=emit(e+(i+1)*32+r);let c:=if d&&a then emit(789095424+r*33)else 0;zq(i+1,d)
+def zq(i,d:bool):=if i=5 then 0 else let a:=i>=3;let e:=if d then(if a then 4232086528 else 1019282432)else(if a then 943723520 else 2017469440);let r:=if d then i else i+7;let b:=eI(e+(i+1)*32+r);let c:=if d&&a then eI(789095424+r*33)else 0;zq(i+1,d)
 def zm(e,c,a,b):bool:=ce(e)>=15&&ce(e)<=20&&woPI(ce(e),neIn(e2(e)),neIn(e3(e)),c,a,b)
 -- v0:1 hold diagonal, v2:3 above, v4:5 left. Sign extend each equality
 -- byte in v6 to a mask. Both neighbours>=d iff min(above,left)>=d.
@@ -15,7 +15,7 @@ def gridPairable(d):bool:=ce(d)=10&&neIn(e2(d))=0&& let a:=e3(d);ce(a)=8&&a5(e3(
 -- cmhs.8h
 -- bic.16b
 -- sub.8h
-def ze(i):=let a:=neO(1851812864,i+2,i+2,i+4);let c:=emit(if i=0 then 252224708 else 1325966533);let d:=neO(1851800576,i+2,i+2,i);let e:=neO(1314921472,i+2,i+2,i+4);neO(1851819008,i,i,i+2)
+def ze(i):=let a:=neO(1851812864,i+2,i+2,i+4);let c:=eI(if i=0 then 252224708 else 1325966533);let d:=neO(1851800576,i+2,i+2,i);let e:=neO(1314921472,i+2,i+2,i+4);neO(1851819008,i,i,i+2)
 -- ldr q6 or d6,[x4],#16 or #8
 -- ldr q7 or d7,[x5],#16 or #8
 -- ldp q2,q3 or ldr q2
@@ -26,10 +26,10 @@ def ze(i):=let a:=neO(1851812864,i+2,i+2,i+4);let c:=emit(if i=0 then 252224708 
 -- After at least one full vector, the final 1..15 cells can use the same
 -- loop at [length-16, length). Recomputing the overlap is safe: every lane
 -- reads only immutable inputs, and only the destination is written.
-def gridPackedBlock(b:bool):=let x:=emit(if b then 1019282566 else 4232086662);let y:=emit(if b then 1019282599 else 4232086695);let u:=emit(if b then 2898332738 else 1019282498);let l:=emit(if b then 2898334820 else 1019282532);let d:=emit(if b then 2898330656 else 1019282464);let a:=emit(if b then 1848085702 else 774343878);let e:=ze(0);let c:=if b then ze(1)else 0;emit(if b then 2894136320 else 1015088128)
+def gB(b:bool):=let x:=eI(if b then 1019282566 else 4232086662);let y:=eI(if b then 1019282599 else 4232086695);let u:=eI(if b then 2898332738 else 1019282498);let l:=eI(if b then 2898334820 else 1019282532);let d:=eI(if b then 2898330656 else 1019282464);let a:=eI(if b then 1848085702 else 774343878);let e:=ze(0);let c:=if b then ze(1)else 0;eI(if b then 2894136320 else 1015088128)
 -- halfwords then bytes
 -- add xi,xi,x7,lsl #a
-def z9(i):=if i=6 then 0 else let a:=if i<4 then 1024 else 0;let b:=emit(2332491776+a+i*33);z9(i+1)
+def z9(i):=if i=6 then 0 else let a:=if i<4 then 1024 else 0;let b:=eI(2332491776+a+i*33);z9(i+1)
 -- cmp x6,#16
 -- sub x6,x6,#16
 -- exact multiple of 16
@@ -39,7 +39,7 @@ def z9(i):=if i=6 then 0 else let a:=if i<4 then 1024 else 0;let b:=emit(2332491
 -- cmp x6,#8
 -- The four cells are independent. Visit 1,2,3 at fixed offsets, then 0
 -- with post-indexing to advance the halfword streams once per block.
-def gridPacked():=let a:=emit(4043325663);let b:=emit(0);let c:=pc();let d:=gridPackedBlock(true);let s:=emit(3506454726);let e:=emit(4043325663);let f:=emCs(c);let g:=emit(0);let h:=emit(3596551104);let i:=patch(g,3036676102+(pc()-g)*32);let j:=emit(3506454727);let k:=z9(0);let l:=imm(6,16);let m:=juT(c);let n:=neonExit(b);let o:=emit(4043317471);let p:=emit(0);let q:=gridPackedBlock(false);let r:=emit(3506446534);neonExit(p)
+def gridPacked():=let a:=eI(4043325663);let b:=eI(0);let c:=pc();let d:=gB(true);let s:=eI(3506454726);let e:=eI(4043325663);let f:=emCs(c);let g:=eI(0);let h:=eI(3596551104);let i:=pC(g,3036676102+(pc()-g)*32);let j:=eI(3506454727);let k:=z9(0);let l:=imm(6,16);let m:=juT(c);let n:=nE(b);let o:=eI(4043317471);let p:=eI(0);let q:=gB(false);let r:=eI(3506446534);nE(p)
 -- ldrh
 -- w7,[x1]
 -- w8,[x2]
@@ -49,13 +49,13 @@ def gridPacked():=let a:=emit(4043325663);let b:=emit(0);let c:=pc();let d:=grid
 -- w11,w13
 -- keep w12 and w13 live across cells
 -- strh
-def zg(g,i):bool:=let a:=if i=0 then 2017494016 else 2034237440+i*1024;let d:=emit(a+39);let u:=emit(a+72);let l:=emit(a+105);let b:=i*8;let f:=1392508928+b*65536+(b+7)*1024;let x:=emit(f+394);let y:=emit(f+427);let c:=aB(g,14);c!=32&& let e:=emit((if i=0 then 2013299712 else 2030043136+i*1024)+c);i=0||zg(g,(i+1)%4)
+def zg(g,i):bool:=let a:=if i=0 then 2017494016 else 2034237440+i*1024;let d:=eI(a+39);let u:=eI(a+72);let l:=eI(a+105);let b:=i*8;let f:=1392508928+b*65536+(b+7)*1024;let x:=eI(f+394);let y:=eI(f+427);let c:=aB(g,14);c!=32&& let e:=eI((if i=0 then 2013299712 else 2030043136+i*1024)+c);i=0||zg(g,(i+1)%4)
 -- cmp x6,#4
 -- ldr w12,[x4],#4
 -- ldr w13,[x5],#4
 -- sub x6,x6,#4
 -- cap unrolled code growth in instruction words
-def zv(k):bool:=let a:=pc();let b:=emit(4043313375);let c:=emit(0);let d:=pc();let e:=emit(3091219596);let f:=emit(3091219629);zg(k,1)&& let j:=emit(3506442438);let g:=emit(4043313375);let h:=emCs(d);let i:=neonExit(c);pc()-a<=64
+def zv(k):bool:=let a:=pc();let b:=eI(4043313375);let c:=eI(0);let d:=pc();let e:=eI(3091219596);let f:=eI(3091219629);zg(k,1)&& let j:=eI(3506442438);let g:=eI(4043313375);let h:=emCs(d);let i:=nE(c);pc()-a<=64
 -- cmp x6,#8
 -- keep scratch separate from the five input e
 -- Fall back to the one-cell h for large or register-heavy bodies.
@@ -63,5 +63,5 @@ def zv(k):bool:=let a:=pc();let b:=emit(4043313375);let c:=emit(0);let d:=pc();l
 -- cbz x6,done
 -- The native benchmark requests a descriptor, not an unchecked ABI for
 -- scalar Fire functions. The normal map and this export use identical code.
-def gridSweep(t,s:bool):=let b:=e6(t);let c:=pc();let d:=if!s then 0 else(let e:=lePa(e2(t),0);if gridPairable(b)then gridPacked()else let f:=emit(4043317471);let g:=emit(0);let h:=pc();let i:=zq(0,true);let j:=neVa(b,16);if j=32 then aC(eP(t),"@grid exceeds vector register limit")else let k:=emit(1015088128+j);let a:=emit(3506446534);let l:=emit(4043317471);let m:=emCs(h);neonExit(g));let n:=lePa(e2(t),7);let o:=if!s&&!zv(b)then put(250,c)else 0;let p:=emit(0);let h:=pc();let i:=zq(0,false);let j:=aB(b,12);if j=32 then aC(eP(t),"@grid exceeds scalar register limit")else let k:=emit(2013275136+j);let a:=emit(4043310278);let l:=emit(1409286145+(h-pc())%524288*32);let q:=patch(p,3019898886+(pc()-p)*32);let r:=emit(3596551104);c
-def grEx(i):=if ce(5)!=0||i=0||e7(i)!=0||(eD(i)!=5&&!(eD(i)=6&&ce(i+11)=1))then aC(0,"--grid expects one vectorizable checked matrix or @grid def on Apple Silicon")else let a:=put(258,"_fire_grid_descriptor");let b:=gridSweep(i,false);let c:=gridSweep(i,true);let d:=entry(pc());let s:=z5(4,b);let v:=z5(5,c);let e:=grSh(i);let f:=emit(4177526788);let g:=emit(4177527813);let h:=emit(4177528838);emit(3596551104)
+def gD(t,s:bool):=let b:=e6(t);let c:=pc();let d:=if!s then 0 else(let e:=lePa(e2(t),0);if gridPairable(b)then gridPacked()else let f:=eI(4043317471);let g:=eI(0);let h:=pc();let i:=zq(0,true);let j:=neVa(b,16);if j=32 then aC(eP(t),"@grid exceeds vector register limit")else let k:=eI(1015088128+j);let a:=eI(3506446534);let l:=eI(4043317471);let m:=emCs(h);nE(g));let n:=lePa(e2(t),7);let o:=if!s&&!zv(b)then put(250,c)else 0;let p:=eI(0);let h:=pc();let i:=zq(0,false);let j:=aB(b,12);if j=32 then aC(eP(t),"@grid exceeds scalar register limit")else let k:=eI(2013275136+j);let a:=eI(4043310278);let l:=eI(1409286145+(h-pc())%524288*32);let q:=pC(p,3019898886+(pc()-p)*32);let r:=eI(3596551104);c
+def grEx(i):=if ce(5)!=0||i=0||e7(i)!=0||(eD(i)!=5&&!(eD(i)=6&&ce(i+11)=1))then aC(0,"--grid expects one vectorizable checked matrix or @grid def on Apple Silicon")else let a:=put(258,"_fire_grid_descriptor");let b:=gD(i,false);let c:=gD(i,true);let d:=entry(pc());let s:=z5(4,b);let v:=z5(5,c);let e:=grSh(i);let f:=eI(4177526788);let g:=eI(4177527813);let h:=eI(4177528838);eI(3596551104)

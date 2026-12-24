@@ -3,7 +3,7 @@
 def foldWord(f,x,y):=if f=10 then x+y else if f=11 then x-y else if f=12 then x*y else if f=13 then x/y else x%y
 -- A synthetic zero-length decimal b keeps the source position but
 -- carries the computed u64 directly. Preserve the argument-list link.
-def foldLiteral(e,v):=let b:=alloc(3);let a:=put(b,eP(e));let c:=put(b+2,v);let f:=On(e);let g:=put(e+1,b);let h:=Cl(e+2)+Cl(e+3);let i:=Cl(e+7);e
+def foldLiteral(e,v):=let b:=aL(3);let a:=put(b,eP(e));let c:=put(b+2,v);let f:=On(e);let g:=put(e+1,b);let h:=Cl(e+2)+Cl(e+3);let i:=Cl(e+7);e
 -- Word arithmetic only: no binding, call, string, branch or memory access. Wrapping
 -- bit ops (136..144) have an argument list at E[2].
 def y2(a):bool:=a=1||a=5||(a>=10&&a<=22)||(a>=136&&a<=144)
@@ -17,27 +17,27 @@ def foldMove(e,a,i):=if i=9 then e else let b:=if i=5 then 0 else put(e+i,ce(a+i
 -- keep their binders. Sibling links always come from the helper tree so
 -- bitMul(x, 8) keeps the 8 after x is replaced.
 def ZM(p,b):bool:=p!=0&&b!=0&&(p=b||ZM(e2(p),b))
-def foldCopy(j,m,l:bool,k):=if j=0 then 0 else let b:=if ce(j)=5 then e7(j)else 0;if ZM(k,b)then(let e:=foldCopy(e3(b),m,false,0);let a:=if l then put(e+5,foldCopy(e5(j),0,true,k))else 0;e)else let e:=if m=0 then alloc(14)else m;let a:=ce(j);let n:=put(e,a);let c:=put(e+1,e1(j));let d:=put(e+2,foldCopy(e2(j),0,foSO(a),k));let q:=if a=7 then put(j+9,e)else 0;let f:=put(e+3,foldCopy(e3(j),0,false,k));let r:=if a=7 then Cl(j+9)else 0;let s:=put(e+4,foldCopy(e4(j),0,false,k));let o:=put(e+6,e6(j));let h:=put(e+7,if b!=0&&ce(b)=7&&ce(b+9)!=0 then ce(b+9)else e7(j));let g:=put(e+8,e8(j))+put(e+10,if a=7 then ce(j+10)else 0);let t:=foldPick(e);let u:=if t=e||m=0 then t else if ce(t)=7 then e else foldMove(e,t,0);let i:=if l then put(u+5,foldCopy(e5(j),0,true,k))else 0;u
+def fC(j,m,l:bool,k):=if j=0 then 0 else let b:=if ce(j)=5 then e7(j)else 0;if ZM(k,b)then(let e:=fC(e3(b),m,false,0);let a:=if l then put(e+5,fC(e5(j),0,true,k))else 0;e)else let e:=if m=0 then aL(14)else m;let a:=ce(j);let n:=put(e,a);let c:=put(e+1,e1(j));let d:=put(e+2,fC(e2(j),0,foSO(a),k));let q:=if a=7 then put(j+9,e)else 0;let f:=put(e+3,fC(e3(j),0,false,k));let r:=if a=7 then Cl(j+9)else 0;let s:=put(e+4,fC(e4(j),0,false,k));let o:=put(e+6,e6(j));let h:=put(e+7,if b!=0&&ce(b)=7&&ce(b+9)!=0 then ce(b+9)else e7(j));let g:=put(e+8,e8(j))+put(e+10,if a=7 then ce(j+10)else 0);let t:=foldPick(e);let u:=if t=e||m=0 then t else if ce(t)=7 then e else foldMove(e,t,0);let i:=if l then put(u+5,fC(e5(j),0,true,k))else 0;u
 -- e writes nothing and calls nobody; with w=false it does not read anything that a write could change either.
 def foQu(e,w:bool):bool:=e=0||(let o:=ce(e);((o<30&&o!=6)||o=43||o=81||o=84||o=86||o=87||o=127||(o>135&&o<145)||(w&&(o=44||o=82||o=88||o=121||o=132||o=134||o=146)))&&foQu(e2(e),w)&&foQu(e3(e),w)&&foQu(e4(e),w)&&foQu(e5(e),w))
 def y3(e):bool:=let o:=ce(e);o=1||o=2||o=3||o=5||((o=43||o=81||o=84||o=86||o=87)&&ce(e2(e))=5)
 -- Reads and arithmetic whose value does not depend on when, or whether, they run
 -- as long as nothing is written in between.
 def foOk(e,w:bool):bool:=if e=0 then true else let o:=ce(e);let a:=if e6(e)=3 then false else if o=1||o=2||o=3||o=5 then true else if o=9||o=43||o=81||o=84||o=86||o=87||o=99 then foOk(e2(e),false)else if o>=10&&o<=23 then foOk(e2(e),false)&&foOk(e3(e),false)else if o=44||o=82||o=88||o=121||o=132||o=134||(o>=136&&o<=144)||o=146||o>153||(o=127&&e8(e)!=15)then foOk(e2(e),true)else false;a&&(!w||foOk(e5(e),true))
-def Zq(p):=if p=0 then 0 else let a:=alloc(2);let v:=put(a,e3(p))+put(a+1,Zq(e2(p)));a
+def Zq(p):=if p=0 then 0 else let a:=aL(2);let v:=put(a,e3(p))+put(a+1,Zq(e2(p)));a
 def Z8(p,a):=if p=0 then 0 else let v:=put(p+3,ce(a));Z8(e2(p),e1(a))
--- Helpers may also branch, bind, and read or write bytes. foldSmall counts down n
+-- Helpers may also branch, bind, and read or write bytes. fD counts down n
 -- nodes and rejects calls, byteCount, heap buffers and nats; a ByteBuf must move out of the
 -- helper on every path, so nothing is dropped at its end. Constants and variables
 -- replace their parameter. If the body is arithmetic (foldPure) and no argument
 -- writes (foOk), so does a length or an argument that is used at most once. Every
 -- other argument becomes a let, so each is evaluated once and in order.
--- Cell 299 counts the nodes on one path through the caller: cgPlan needs a slot
+-- Cell 299 counts the nodes on one path through the caller: cP needs a slot
 -- for each, and a frame has 4080 bytes.
-def foldSmall(e,n,d):=if e=0||n=0 then n else let a:=ce(e);let t:=e6(e);let k:=e8(e);if a=4||(a>=23&&a<=42)||a=127&&(k=8||k=9||k>13||aO()&&(k=2||k=3||k=12))||t=0||t=3||t=4||(t>2&&t!=12&&a!=5)||a=6||a=156 then 0 else foldSmall(e5(e),foldSmall(e4(e),foldSmall(e3(e),foldSmall(e2(e),n-1,d),d),d),d)
-def foldLets(p,c,m,d,s:bool):=if p=0 then foldCopy(e6(d),m,false,e2(d))else let n:=e5(c);let a:=ce(c);if a<=3||a=5||s&&(y3(c)||y0(e6(d),p)<2)then(let b:=put(p+3,c);foldLets(e2(p),n,m,d,s))else let e:=if m=0 then alloc(14)else m;let v:=alloc(14);let f:=put(v,5)+put(v+1,ce(p))+put(v+6,e1(p))+put(v+7,e);let g:=put(p+3,v);let h:=Cl(c+5);let i:=put(e+3,foldLets(e2(p),n,0,d,s));let j:=put(e,7)+put(e+1,ce(p))+put(e+2,c)+put(e+6,e3(d))+Cl(e+7);e
+def fD(e,n,d):=if e=0||n=0 then n else let a:=ce(e);let t:=e6(e);let k:=e8(e);if a=4||(a>=23&&a<=42)||a=127&&(k=8||k=9||k>13||aO()&&(k=2||k=3||k=12))||t=0||t=3||t=4||(t>2&&t!=12&&a!=5)||a=6||a=156 then 0 else fD(e5(e),fD(e4(e),fD(e3(e),fD(e2(e),n-1,d),d),d),d)
+def foldLets(p,c,m,d,s:bool):=if p=0 then fC(e6(d),m,false,e2(d))else let n:=e5(c);let a:=ce(c);if a<=3||a=5||s&&(y3(c)||y0(e6(d),p)<2)then(let b:=put(p+3,c);foldLets(e2(p),n,m,d,s))else let e:=if m=0 then aL(14)else m;let v:=aL(14);let f:=put(v,5)+put(v+1,ce(p))+put(v+6,e1(p))+put(v+7,e);let g:=put(p+3,v);let h:=Cl(c+5);let i:=put(e+3,foldLets(e2(p),n,0,d,s));let j:=put(e,7)+put(e+1,ce(p))+put(e+2,c)+put(e+6,e3(d))+Cl(e+7);e
 def foldSize(e):=Z4(e4(e),Z4(e3(e),Z4(e2(e),0)))
-def foldHelper(e,d):bool:=let p:=e2(d);let n:=foldSmall(e6(d),32,d);let r:=32-n+e8(d);if n=0||(e3(d)>2&&e3(d)!=12)||ce(d+16)!=0||cgHH(p)||cgH(p)||ce(299)+r>340 then false else let f:=Zq(p);let a:=foldSize(e);let g:=foldLets(p,e2(e),e,d,foldPure(e6(d))&&foOk(e2(e),true));let h:=Z8(p,f);let i:=put(299,ce(299)+foldSize(e)-a);true
+def foldHelper(e,d):bool:=let p:=e2(d);let n:=fD(e6(d),32,d);let r:=32-n+e8(d);if n=0||(e3(d)>2&&e3(d)!=12)||ce(d+16)!=0||cgHH(p)||cgH(p)||ce(299)+r>340 then false else let f:=Zq(p);let a:=foldSize(e);let g:=foldLets(p,e2(e),e,d,foldPure(e6(d))&&foOk(e2(e),true));let h:=Z8(p,f);let i:=put(299,ce(299)+foldSize(e)-a);true
 -- Walk every checked word function so tiny helpers inline into large
 -- ByteBuf/float loops too. Skip maps, grids and captured environments.
 -- A ByteBuf that is lent as Bytes (123) is the same pointer: length and data are its first two words. Proofs and
@@ -52,12 +52,12 @@ def shNot(e):=let a:=ce(e);if a=9 then e2(e)else if a<15||a>22 then(let n:=nA(9,
 def shSe(e,d):bool:=let a:=ce(e);e!=0&&((a=6&&e7(e)=d)||(a=8&&shSe(e4(e),d))||((a=7||a=8||a=21||a=22)&&shSe(e3(e),d)))
 -- Is e the answer V, 1 or 0, also as true or false? The comparisons in vector instructions ask this of a loop.
 def shIs(e,v):bool:=ce(e)=3-v||ce(e)=1&&e6(e)!=3&&eN(e)=v
-def shWord(t,v):=let s:=erT(t);let u:=put(s+2,v);let n:=stL(1,s);let w:=On(n+6);n
-def shTail(e,d,b:bool):=let a:=ce(e);let t:=e1(e);let y:=e3(e);if(a=21||a=22)&&shSe(y,d)then(let k:=stL(24-a,t);let c:=put(k+6,2);let n:=aI(8,t,e2(e),if a=21 then y else k,if a=21 then k else y);let f:=put(n+6,2);shTail(n,d,b))else if a=7||a=8||(a=6&&e7(e)=d)then(let f:=if b then On(e+6)else 0;let s:=a=8&&shSe(y,d)&&!shSe(e4(e),d);let g:=if s then put(e+3,e4(e))+put(e+4,y)+put(e+2,shNot(e2(e)))else 0;let h:=if a=6 then 0 else put(e+3,shTail(e3(e),d,b));let i:=if a=8 then put(e+4,shTail(e4(e),d,b))else 0;e)else if!b then e else if a=2||a=3 then shWord(t,3-a)else let n:=aI(8,t,e,shWord(t,1),shWord(t,0));let f:=On(n+6);n
+def shWord(t,v):=let s:=eR(t);let u:=put(s+2,v);let n:=sT(1,s);let w:=On(n+6);n
+def shTail(e,d,b:bool):=let a:=ce(e);let t:=e1(e);let y:=e3(e);if(a=21||a=22)&&shSe(y,d)then(let k:=sT(24-a,t);let c:=put(k+6,2);let n:=aI(8,t,e2(e),if a=21 then y else k,if a=21 then k else y);let f:=put(n+6,2);shTail(n,d,b))else if a=7||a=8||(a=6&&e7(e)=d)then(let f:=if b then On(e+6)else 0;let s:=a=8&&shSe(y,d)&&!shSe(e4(e),d);let g:=if s then put(e+3,e4(e))+put(e+4,y)+put(e+2,shNot(e2(e)))else 0;let h:=if a=6 then 0 else put(e+3,shTail(e3(e),d,b));let i:=if a=8 then put(e+4,shTail(e4(e),d,b))else 0;e)else if!b then e else if a=2||a=3 then shWord(t,3-a)else let n:=aI(8,t,e,shWord(t,1),shWord(t,0));let f:=On(n+6);n
 def shLo(d):=if ce(d)>2||eD(d)!=0||!shSe(e6(d),d)then 0 else let b:=e3(d)=2;let a:=put(d+6,shTail(e6(d),d,b));if b then On(d+3)else 0
 -- Two functions of the library are one instruction each: field 13 marks them, so that nobody inlines their body.
 -- The body in Fire is what they mean, for the proofs, for --reference and for ARM64, which cannot divide 128 bits.
-def stOs(d):=if d=0 then 0 else let a:=e1(d);let b:=if ce(330)=0||pos(a)<ce(330)then 0 else if a6(a,"std.mulHigh")then put(d+13,7)else if aO()&&a6(a,"std.divWide")then put(d+13,8)else 0;stOs(e7(d))
+def stOs(d):=if d=0 then 0 else let a:=e1(d);let b:=if ce(330)=0||po(a)<ce(330)then 0 else if a6(a,"std.mulHigh")then put(d+13,7)else if aO()&&a6(a,"std.divWide")then put(d+13,8)else 0;stOs(e7(d))
 -- An `if c then a else b` in tail position, with a way round the loop in both arms, becomes `if !c then b else a` if a is
 -- the arm that is seldom taken, so that b follows the test and no branch is taken on the way there. Seldom is
 --   an index behind the end: x>=L, x>L, L<=x or L<x, where L is a length less literals (swE), alone or in an `||` (swG);

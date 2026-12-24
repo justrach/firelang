@@ -2,11 +2,11 @@
 -- arguments. All nat temporaries are initialized once, even across tail jumps.
 -- Globals: 200 size, 201 nat slots, 202 declaration, 203 loop head,
 -- 204 pending BLs, 205 incoming nat result pointer, 206 outgoing space.
-def cgSl(a):=let b:=ce(200);let f:=put(200,b+(if a=3 then 16 else 8));if a!=3 then b else let c:=alloc(2);let d:=put(c,4096+b);let e:=put(c+1,ce(201))+put(201,c);d
+def cgSl(a):=let b:=ce(200);let f:=put(200,b+(if a=3 then 16 else 8));if a!=3 then b else let c:=aL(2);let d:=put(c,4096+b);let e:=put(c+1,ce(201))+put(201,c);d
 def cgSB(a):=let b:=ce(200);let c:=put(200,b+a);b
 -- Give back every word from a on. 287 is the end of the largest frame so far.
 def cgFree(a):=let b:=put(287,xMx(ce(287),ce(200)));put(200,a)
-def cgPlanArgs(e):=if e=0 then 0 else let a:=cgPlan(e);cgPlanArgs(e5(e))
+def cgPlanArgs(e):=if e=0 then 0 else let a:=cP(e);cgPlanArgs(e5(e))
 def b6(e):=ce(e+9)
 def cgLU(e,a):bool:=e!=0&&(ce(e)=5&&e7(e)=a||cgLU(e2(e),a)||cgLU(e3(e),a)||cgLU(e4(e),a)||cgLU(e5(e),a))
 -- x64 homes: rbx, r12, r13, r14.
@@ -20,45 +20,45 @@ def xCsReg(i):=if i=0 then 3 else i+11
 def cgHead(e,k):=let a:=ce(e);if ce(298)=k&&(a=94||a=95||a=98||a=126)then put(e+13,cgSB(if a!=98 then 16 else if e8(e)=0 then 80 else e8(e)*8))else 0
 def cgPins(e):=if e=0 then 0 else let a:=ce(e);let b:=if e6(e)=3&&a!=5&&a!=7 then put(e+9,cgSl(3))else cgHead(e,1);let c:=cgPins(e2(e));let d:=if!aO()&&cgSN(e)then 0 else cgPins(e3(e));let f:=cgPins(e4(e));cgPins(e5(e))
 def cgBody(e):=let a:=put(298,if e!=0&&cgRe(e,ce(202))then 1 else 0);let b:=cgPins(e)+Cl(287);let c:=cgPlanArgs(e);put(200,xMx(ce(287),ce(200)))
-def cgPlan(e):=if e=0 then 0 else let a:=ce(e);if a=30 then arPl(e)else if a=7 then(let d:=e2(e);let f:=e3(e);let v:=ce(d)!=5&&ce(d)!=7&&!arLo(d)&&(e6(d)<=2||e6(d)=12);let s:=if v then cgSl(1)else 0;let b:=cgPlan(d);let h:=if!v then 0 else if ce(212)!=0&&ce(211)<(if aO()then 4 else 8)&&ce(e+10)=0&&cgLU(f,e)then(let i:=cgFree(s);let k:=put(d+9,16384+(if aO()then xCsReg(ce(211))else 19+ce(211)));put(211,ce(211)+1))else(let i:=cgFree(s+8);put(d+9,s));let g:=if aO()then 0 else put(e+13,b6(d));let i:=cgPlan(f);let l:=if ce(e+12)=0&&ce(e+10)=0&&e6(d)!=4&&e6(d)!=12&&(ce(d)=6||bbI(ce(d))||(!aO()&&slIO(ce(d))))then On(d+12)else 0;put(e+9,i))else let b:=if a=6||opAn(a)then cgPlanArgs(e2(e))else cgPlan(e2(e));let r:=ce(200);let s:=ce(211);let c:=if!aO()&&cgSN(e)then 0 else cgPlan(e3(e));let d:=if a=8 then(let t:=ce(200);let u:=ce(211);let v:=put(200,r)+put(211,s);let w:=cgPlan(e4(e));put(200,xMx(t,ce(200)))+put(211,xMx(u,ce(211))))else cgPlan(e4(e));let n:=e7(e);let o:=if a=5&&ce(n)=7 then On(n+12)else 0;let p:=cgHead(e,0);let m:=if a=5 then(if ce(n)=7 then b6(e2(n))else e3(n))else if e6(e)=3 then b6(e)else cgSl(1);put(e+9,m)
+def cP(e):=if e=0 then 0 else let a:=ce(e);if a=30 then arPl(e)else if a=7 then(let d:=e2(e);let f:=e3(e);let v:=ce(d)!=5&&ce(d)!=7&&!arLo(d)&&(e6(d)<=2||e6(d)=12);let s:=if v then cgSl(1)else 0;let b:=cP(d);let h:=if!v then 0 else if ce(212)!=0&&ce(211)<(if aO()then 4 else 8)&&ce(e+10)=0&&cgLU(f,e)then(let i:=cgFree(s);let k:=put(d+9,16384+(if aO()then xCsReg(ce(211))else 19+ce(211)));put(211,ce(211)+1))else(let i:=cgFree(s+8);put(d+9,s));let g:=if aO()then 0 else put(e+13,b6(d));let i:=cP(f);let l:=if ce(e+12)=0&&ce(e+10)=0&&e6(d)!=4&&e6(d)!=12&&(ce(d)=6||bbI(ce(d))||(!aO()&&slIO(ce(d))))then On(d+12)else 0;put(e+9,i))else let b:=if a=6||opAn(a)then cgPlanArgs(e2(e))else cP(e2(e));let r:=ce(200);let s:=ce(211);let c:=if!aO()&&cgSN(e)then 0 else cP(e3(e));let d:=if a=8 then(let t:=ce(200);let u:=ce(211);let v:=put(200,r)+put(211,s);let w:=cP(e4(e));put(200,xMx(t,ce(200)))+put(211,xMx(u,ce(211))))else cP(e4(e));let n:=e7(e);let o:=if a=5&&ce(n)=7 then On(n+12)else 0;let p:=cgHead(e,0);let m:=if a=5 then(if ce(n)=7 then b6(e2(n))else e3(n))else if e6(e)=3 then b6(e)else cgSl(1);put(e+9,m)
 -- Nat arguments are immutable borrows unless the self-tail loop rebinds them.
 def cgRe(e,d):bool:=let a:=ce(e);if a=7 then cgRe(e3(e),d)else if a=8 then cgRe(e3(e),d)||cgRe(e4(e),d)else a=6&&e7(e)=d
 def cgH(p):bool:=p!=0&&(e1(p)=3||cgH(e2(p)))
-def cgIR(e):bool:=let a:=ce(e);let t:=e1(e);(a=6&&(e7(e)!=0||(a4()&&e1(t)>4&&maT(pos(t),4,"sys_"))||!a4()))||(a>=34&&a<=41&&a!=39)||atIF(a)||atomIsWait(a)
+def cgIR(e):bool:=let a:=ce(e);let t:=e1(e);(a=6&&(e7(e)!=0||(a4()&&e1(t)>4&&maT(po(t),4,"sys_"))||!a4()))||(a>=34&&a<=41&&a!=39)||atIF(a)||ai(a)
 def cgCC(e,n):=if e=0||n>=2 then n else let a:=cgCC(e2(e),if cgIR(e)then n+1 else n);let b:=cgCC(e3(e),a);let c:=cgCC(e4(e),if ce(e)=8&&!aO()then a else b);cgCC(e5(e),if b>c then b else c)
 -- The next values of a nat, or of more parameters than registers, wait on the stack.
 def cgMany(d):bool:=e8(d)>16||cgH(e2(d))
-def cgRegParams(p,a:bool,b:bool,c):=if p=0 then c else let d:=e1(p);let x:=aO();let e:=b&&d!=3&&c<(if aO()then 4 else 8)&&(!x||!((d=4||d=12)&&e6(p)=0));let f:=put(p+5,if e then 16384+(if x then xCsReg(c)else 19+c)else cgSl(1));let g:=put(p+3,if d!=3 then f else if a then cgSl(3)else 8192+f);let h:=if a then put(p+4,cgSl(d))else 0;cgRegParams(e2(p),a,b,if e then c+1 else c)
+def cA(p,a:bool,b:bool,c):=if p=0 then c else let d:=e1(p);let x:=aO();let e:=b&&d!=3&&c<(if aO()then 4 else 8)&&(!x||!((d=4||d=12)&&e6(p)=0));let f:=put(p+5,if e then 16384+(if x then xCsReg(c)else 19+c)else cgSl(1));let g:=put(p+3,if d!=3 then f else if a then cgSl(3)else 8192+f);let h:=if a then put(p+4,cgSl(d))else 0;cA(e2(p),a,b,if e then c+1 else c)
 def cgMo(a,b):=if a>=4096&&a<16384 then let c:=aE(0,a);let d:=aE(1,b);eXt("__gmpz_set")else if a>=16384 then aE(a-16384,b)else if b>=16384&&b<1048576 then aH(b-16384,a)else let c:=aE(9,b);aH(9,a)
-def cgSave(p,i):=if p=0 then 0 else let a:=e2(p);let b:=e5(p);if i<7&&a!=0&&b<=504&&e5(a)=b+8 then(let c:=emit(2835349504+b*4096+(i+1)*1024+992+i);cgSave(e2(a),i+2))else let d:=if i>=8 then emit(4181722025+(i-6)*1024)else 0;let e:=aH(if i<8 then i else 9,e5(p));cgSave(e2(p),i+1)
+def cgSave(p,i):=if p=0 then 0 else let a:=e2(p);let b:=e5(p);if i<7&&a!=0&&b<=504&&e5(a)=b+8 then(let c:=eI(2835349504+b*4096+(i+1)*1024+992+i);cgSave(e2(a),i+2))else let d:=if i>=8 then eI(4181722025+(i-6)*1024)else 0;let e:=aH(if i<8 then i else 9,e5(p));cgSave(e2(p),i+1)
 -- STP's signed imm7 counts words. Staging slots can break adjacency.
 def cgIP(p):=if p=0 then 0 else let a:=if e1(p)=3 then cgMo(e3(p),e5(p))else 0;cgIP(e2(p))
 def cgNa(a,b):=if a=0 then 0 else let c:=aE(0,ce(a));let d:=eXt(b);cgNa(e1(a),b)
 def cgBI(a):=let b:=imm(0,a);let c:=imm(1,32768);eXt("_setmode")
-def cgSt(d):=let a:=put(d+10,pc())+(if aO()then 0 else lRe());let b:=put(200,ce(206));let c:=Cl(201);let s:=put(202,d);let e:=ce(d)!=4&&e3(d)=3;let t:=put(205,if e then cgSl(1)else 0);let z:=ce(d)=2&&cgRe(e6(d),d);let f:=z&&cgMany(d);let g:=!aO()&&(z||cgCC(e6(d),0)>=2);let h:=put(212,if g then 1 else 0);let i:=put(211,cgRegParams(e2(d),f,g,0));let j:=cgBody(e6(d));let k:=put(208,(ce(211)+1)/2);let l:=enFS(ce(200),k);let m:=if e then aH(0,t)else 0;let n:=cgSave(e2(d),if e then 1 else 0);let o:=if b5()&&a4()&&ce(258)=0&&ce(d)!=4&&a6(e1(d),"main")then(let p:=cgBI(0);cgBI(1))else 0;let q:=cgNa(ce(201),"__gmpz_init");let r:=if f then cgIP(e2(d))else 0;put(203,pc())+(if z then put(209,pc())else 0)
-def cgLi(d,a):=let e:=alloc(4);let b:=put(e,emit(a))+put(e+1,d)+put(e+2,ce(204))+put(e+3,a);put(204,e)
+def cgSt(d):=let a:=put(d+10,pc())+(if aO()then 0 else lRe());let b:=put(200,ce(206));let c:=Cl(201);let s:=put(202,d);let e:=ce(d)!=4&&e3(d)=3;let t:=put(205,if e then cgSl(1)else 0);let z:=ce(d)=2&&cgRe(e6(d),d);let f:=z&&cgMany(d);let g:=!aO()&&(z||cgCC(e6(d),0)>=2);let h:=put(212,if g then 1 else 0);let i:=put(211,cA(e2(d),f,g,0));let j:=cgBody(e6(d));let k:=put(208,(ce(211)+1)/2);let l:=enFS(ce(200),k);let m:=if e then aH(0,t)else 0;let n:=cgSave(e2(d),if e then 1 else 0);let o:=if b5()&&a4()&&ce(258)=0&&ce(d)!=4&&a6(e1(d),"main")then(let p:=cgBI(0);cgBI(1))else 0;let q:=cgNa(ce(201),"__gmpz_init");let r:=if f then cgIP(e2(d))else 0;put(203,pc())+(if z then put(209,pc())else 0)
+def cgLi(d,a):=let e:=aL(4);let b:=put(e,eI(a))+put(e+1,d)+put(e+2,ce(204))+put(e+3,a);put(204,e)
 def cgCa(d):=cgLi(d,2483027968)
 def cgFC(a):=if a=0 then 0 else let b:=arBr(ce(a),ce(e1(a)+10),e3(a));cgFC(e2(a))
 -- One evaluator, aB, compiles all inline word operations. It wants every variable in a register:
 -- those that live in the frame are loaded first, into x8 and up. 264 lists the cells to
 -- put back afterwards, as cell, value, next; cell 265 begins a group.
-def cgBind(h,v):=let u:=alloc(3);let a:=put(u,h)+put(u+1,ce(h))+put(u+2,ce(264))+put(264,u);put(h,v)
+def cgBind(h,v):=let u:=aL(3);let a:=put(u,h)+put(u+1,ce(h))+put(u+2,ce(264))+put(264,u);put(h,v)
 def cgUndo():=let u:=ce(264);let a:=put(264,e2(u))+put(ce(u),e1(u));if ce(u)=265 then 0 else cgUndo()
 def cgLift(e,r):=if e=0||r>17 then r else let o:=ce(e);cgLift(e5(e),if o=5 then(let a:=e7(e);let h:=a+(if ce(a)=7 then 13 else 3);let v:=ce(h);if v<32||v>4094 then r else let q:=slotReg(pc()-1,4177527776+v*128,64);let k:=q<14&&q!=11;let l:=if k then 0 else aE(r,v);let b:=cgBind(h,16384+(if k then q else r));aZ(if k&&q<r then r-1 else if k then q else r))else let b:=if o=7 then cgBind(e+13,0)else 0;cgLift(e4(e),cgLift(e3(e),cgLift(e2(e),r))))
 -- The register with the value of e, or if c the condition; 32 if they run out.
 def cgTry(e,c:bool):=let p:=pc();let s:=e5(e);let a:=cgBind(265,0)+Cl(e+5);let r:=cgLift(e,8);let v:=if r>17 then 32 else if c then aW(e,r)else aB(e,r);let b:=cgUndo()+put(e+5,s)+(if v=32 then put(250,p)else 0);v
 -- An operation that aB compiles without a call, and an expression of nothing else.
-def cgInl(e):bool:=let o:=ce(e);let f:=e8(e);(o>8&&o<21)||(o=35||o=36)&&f<60||(slIO(o)&&o!=146&&o!=156)||bitIsOp(o)||bbInl(o)||(atIO(o)&&!atomIsWait(o))||(o=127&&(f<8||(f>9&&f<14)))||(o=6&&e7(e)=0&&a4()&&lMw(e1(e))!=0)
+def cgInl(e):bool:=let o:=ce(e);let f:=e8(e);(o>8&&o<21)||(o=35||o=36)&&f<60||(slIO(o)&&o!=146&&o!=156)||bI(o)||bbInl(o)||(atIO(o)&&!ai(o))||(o=127&&(f<8||(f>9&&f<14)))||(o=6&&e7(e)=0&&a4()&&lMw(e1(e))!=0)
 def cgOK(e):bool:=let o:=ce(e);e6(e)!=3&&(o<4||o=5||o=8||o=21||o=22||(o=7&&ce(e+10)!=1)||cgInl(e))&&cgAll(e2(e))&&cgAll(e3(e))&&cgAll(e4(e))
 def cgAll(e):bool:=e=0||(cgOK(e)&&cgAll(e5(e)))
 -- Compute the operands that a later call could disturb, or if a all of them, in order. Each
 -- becomes a variable that lives in its slot, until cgUndo.
-def cgSpill(e,a:bool):=if e=0 then 0 else let b:=if ce(e)=5||(ce(e)<4&&e6(e)!=3)||(!a&&cgAll(e))then 0 else(let c:=cgE(e,false);let t:=alloc(14);let d:=put(t,7)+put(t+13,c);cgBind(e+7,t)+cgBind(e,5));cgSpill(e5(e),a)
+def cgSpill(e,a:bool):=if e=0 then 0 else let b:=if ce(e)=5||(ce(e)<4&&e6(e)!=3)||(!a&&cgAll(e))then 0 else(let c:=cgE(e,false);let t:=aL(14);let d:=put(t,7)+put(t+13,c);cgBind(e+7,t)+cgBind(e,5));cgSpill(e5(e),a)
 def cgAr(e,a:bool):=let b:=cgBind(265,0);cgSpill(e,a)
-def cgPass(e,i):=if e=0 then cgUndo()else let a:=cgInto(e,false,if i<8 then 16384+i else i*8-64);cgPass(e5(e),i+1)
+def cgPass(e,i):=if e=0 then cgUndo()else let a:=cG(e,false,if i<8 then 16384+i else i*8-64);cgPass(e5(e),i+1)
 -- Does e or an operand after it read the home h? An index i:=w*8 is read as w (loSO).
-def cgReads(e,h):bool:=e!=0&&((ce(e)=5&&(b6(e)=h||cgReads(loSO(e,8),h)))||cgReads(e2(e),h)||cgReads(e3(e),h)||cgReads(e4(e),h)||cgReads(e5(e),h))
+def cD(e,h):bool:=e!=0&&((ce(e)=5&&(b6(e)=h||cD(loSO(e,8),h)))||cD(e2(e),h)||cD(e3(e),h)||cD(e4(e),h)||cD(e5(e),h))
 -- The next round's parameters. One that a later argument still reads waits in x0..x7.
-def cgTail(p,a,i):=if p=0 then 0 else let h:=e5(p);let n:=e5(a);let k:=ce(a)=5&&e7(a)=p;let b:=cgReads(n,h);let c:=if k then 0 else cgInto(a,false,if b then 16384+i else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then aH(i,h)else 0
-def cgSw(p,a,b:bool):=if p=0 then 0 else let c:=if b then cgMo(e3(p),e4(p))else cgInto(a,false,e4(p));cgSw(e2(p),e5(a),b)
-def cgInvoke(e,a:bool,b):=let c:=e2(e);let d:=e7(e);let f:=a&&d=ce(202)&&ce(e+11)=0;let g:=f&&cgMany(d);let h:=cgAr(c,g||(f&&cgHO(e2(d))));if f then let i:=e2(d);let j:=cgHD(i);let k:=if g then cgSw(i,c,false)+cgSw(i,c,true)else cgTail(i,c,0);let l:=cgUndo();juT(ce(203))else let k:=b>=4096&&b<16384;let l:=a&&!k&&d!=0&&!aO()&&a4()&&ce(201)=0&&ce(205)=0&&!cgHO(e2(ce(202)))&&e3(d)<=2&&e8(d)<=8&&!cgH(e2(d));if l then(let m:=cgPass(c,0);let n:=cgCP(0,ce(208),true);let o:=emit(2432697279);let i:=emit(2831252477);cgLi(d,335544320))else let t:=if k then aE(0,b)else 0;let m:=cgPass(c,if k then 1 else 0);if d=0&&!a4()&&b7(e)!=0 then(let p:=seEx(b7(e));let i:=eXt(seSy(b7(e)));aH(0,b))else if d=0&&!a4()then(let q:=aH(0,8);let u:=if taM()then aH(0,0)else mRg(1,0);let v:=cSt(0,"%llu");let r:=eXt("printf");let i:=imm(0,10);eXt("putchar")+aE(0,8)+aH(0,b))else let s:=if d=0 then cgIc(e1(e))else cgCa(d);if k||ce(e+12)!=0 then 0 else aH(0,b)
+def cgTail(p,a,i):=if p=0 then 0 else let h:=e5(p);let n:=e5(a);let k:=ce(a)=5&&e7(a)=p;let b:=cD(n,h);let c:=if k then 0 else cG(a,false,if b then 16384+i else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then aH(i,h)else 0
+def cgSw(p,a,b:bool):=if p=0 then 0 else let c:=if b then cgMo(e3(p),e4(p))else cG(a,false,e4(p));cgSw(e2(p),e5(a),b)
+def cgInvoke(e,a:bool,b):=let c:=e2(e);let d:=e7(e);let f:=a&&d=ce(202)&&ce(e+11)=0;let g:=f&&cgMany(d);let h:=cgAr(c,g||(f&&cgHO(e2(d))));if f then let i:=e2(d);let j:=cgHD(i);let k:=if g then cgSw(i,c,false)+cgSw(i,c,true)else cgTail(i,c,0);let l:=cgUndo();juT(ce(203))else let k:=b>=4096&&b<16384;let l:=a&&!k&&d!=0&&!aO()&&a4()&&ce(201)=0&&ce(205)=0&&!cgHO(e2(ce(202)))&&e3(d)<=2&&e8(d)<=8&&!cgH(e2(d));if l then(let m:=cgPass(c,0);let n:=cgCP(0,ce(208),true);let o:=eI(2432697279);let i:=eI(2831252477);cgLi(d,335544320))else let t:=if k then aE(0,b)else 0;let m:=cgPass(c,if k then 1 else 0);if d=0&&!a4()&&b7(e)!=0 then(let p:=seEx(b7(e));let i:=eXt(seSy(b7(e)));aH(0,b))else if d=0&&!a4()then(let q:=aH(0,8);let u:=if taM()then aH(0,0)else mG(1,0);let v:=cSt(0,"%llu");let r:=eXt("printf");let i:=imm(0,10);eXt("putchar")+aE(0,8)+aH(0,b))else let s:=if d=0 then cgIc(e1(e))else cgCa(d);if k||ce(e+12)!=0 then 0 else aH(0,b)

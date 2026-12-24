@@ -5,48 +5,48 @@
 def woCo(d):bool:=ce(112)=0&&ce(113)=0&&ce(114)=0&&ce(115)=0&&ce(118)=0&&(d=0||!(ce(d)=4&&(eD(d)!=0||e3(d)!=1))&&!(ce(d)!=4&&eF(d)!=0)&&woCo(e7(d)))
 -- write(1, x1, x2) on Darwin. Retry EINTR and short writes. Scratch x9/x10
 -- keep the remaining slice across the trap. No calls into the C runtime.
-def coWr():=let c:=mRg(9,1);let d:=mRg(10,2);let e:=mRg(1,9);let f:=mRg(2,10);let g:=imm(0,1);let h:=imm(16,4);
+def coWr():=let c:=mG(9,1);let d:=mG(10,2);let e:=mG(1,9);let f:=mG(2,10);let g:=imm(0,1);let h:=imm(16,4);
 -- svc #0x80
-let i:=emit(3556773889);
+let i:=eI(3556773889);
 -- b.cs j
-let j:=emit(1409286338);
+let j:=eI(1409286338);
 -- cbz x0,o
-let k:=emit(3019899104);
+let k:=eI(3019899104);
 -- add x9,x9,x0
-let l:=emit(2332033321);
+let l:=eI(2332033321);
 -- subs x10,x10,x0
-let m:=emit(3942646090);
+let m:=eI(3942646090);
 -- b.ne e
-let n:=emit(1426063073);let o:=emit(3596551104);
+let n:=eI(1426063073);let o:=eI(3596551104);
 -- cmp x0,#EINTR
-let p:=emit(4043313183);
+let p:=eI(4043313183);
 -- b.eq e
-let q:=emit(1426062976);emit(3596551104)
+let q:=eI(1426062976);eI(3596551104)
 -- x0: value, x1/x2: label bytes including " = ". Save LR and the value
 -- below a 32-byte digit buffer. At most twenty digits and one newline fit.
 def coRo():=let a:=put(207,pc()+1);
 -- sub sp,sp,#48
-let b:=emit(3506488319);
+let b:=eI(3506488319);
 -- stp x0,x30,[sp]
-let c:=emit(2835381216);let d:=callSlot();let r:=aE(0,0);
+let c:=eI(2835381216);let d:=callSlot();let r:=aE(0,0);
 -- add x4,sp,#48
-let s:=emit(2432746468);
+let s:=eI(2432746468);
 -- sub x1,x4,#1
-let e:=emit(3506439297);let f:=imm(5,10);
+let e:=eI(3506439297);let f:=imm(5,10);
 -- strb w5,[x1]
-let nl:=emit(956301349);
+let nl:=eI(956301349);
 -- udiv x6,x0,x5
-let g:=emit(2596603910);
+let g:=eI(2596603910);
 -- msub x7,x6,x5,x0
-let h:=emit(2600829127);
+let h:=eI(2600829127);
 -- add w7,w7,#48
-let i:=emit(285262055);
+let i:=eI(285262055);
 -- strb w7,[x1,#-1]!
-let j:=emit(941620263);let k:=mRg(0,6);
+let j:=eI(941620263);let k:=mG(0,6);
 -- cbnz x0,g
-let l:=emit(3053453152);
+let l:=eI(3053453152);
 -- sub x2,x4,x1
-let m:=emit(3405840514);let n:=callSlot();let o:=aE(30,8);
+let m:=eI(3405840514);let n:=callSlot();let o:=aE(30,8);
 -- add sp,sp,#48
-let t:=emit(2432746495);let u:=emit(3596551104);let p:=arCa(d,pc());let q:=arCa(n,pc());coWr()
-def coPr(value,start,bytes):=let a:=neB(bytes+4);let b:=sys_memcpy(a,source()+start,bytes);let c:=sys_memcpy(a+bytes," = ",3);let f:=aE(0,value);let d:=literal(1,a,bytes+3);let e:=imm(2,bytes+3);arCa(callSlot(),ce(207)-1)
+let t:=eI(2432746495);let u:=eI(3596551104);let p:=arCa(d,pc());let q:=arCa(n,pc());coWr()
+def coPr(value,start,bytes):=let a:=neB(bytes+4);let b:=sys_memcpy(a,sC()+start,bytes);let c:=sys_memcpy(a+bytes," = ",3);let f:=aE(0,value);let d:=lA(1,a,bytes+3);let e:=imm(2,bytes+3);arCa(callSlot(),ce(207)-1)

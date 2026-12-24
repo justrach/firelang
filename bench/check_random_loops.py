@@ -140,15 +140,15 @@ VOID = 'loop.fire', 'bool:=ce(s)=0||lGe(s,c,n)', 'bool:=lSn(s,c,n)'
 # (what went wrong, target, with loops, file, text, text with the fault)
 FAULTS = [
     ('a store keeps the remembered word of its offset', 'arm64', True, 'loop.fire', '5)else 0;let l:=if ce(185)=g+1 then Cl', '5)else 0;let l:=if(!c||w!=8)&&ce(185)=g+1 then Cl'),
-    ('a length test of i * 8 tests i', 'arm64', True, 'loop.fire', 'else if q!=0&&eD(o)=qG(q)then(let', 'else if false then(let'),
+    ('a lE test of i * 8 tests i', 'arm64', True, 'loop.fire', 'else if q!=0&&eD(o)=qG(q)then(let', 'else if false then(let'),
     ('the second pointer register is a temporary too', 'arm64', True, 'loop.fire', '=let a:=if r>=19&&r=ce(184)+1 then Cl(216)+On(268)else 0;if r>=', '=let a:=0;if r>='),
     ('a loaded word moves on with the index', 'arm64', True, 'loop.fire', 'if ce(188)!=0&&ce(189)=b+1 then', 'if ce(189)=b+1 then'),
     ('an index in a temporary passes for a product', 'arm64', True, 'loop.fire', 'let pk:=(h=16||h=17)&&ce(277)=1;if g=11', 'let pk:=h=16||h=17;if g=11'),
     ('every round saves the callee-saved registers again', 'arm64', True, 'loop.fire', 'lSb2(e,d,8,pc(),0)then ', 'lSb2(e,d,8,b,0)then '),
-    ('a ByteBuf store loses the handle', 'linux-x64', True, 'xloop.fire', ';let Q:=xlHold(o);let B:', ';let Q:=ce(259);let B:'),
+    ('a ByteBuf store loses the handle', 'linux-x64', True, 'xloop.fire', ';let Q:=xD(o);let B:', ';let Q:=ce(259);let B:'),
     ('a call does not save r8', 'linux-x64', True, 'xloop.fire', '&&r<6)||!xlNd(r)', '&&r<6)||r=8||!xlNd(r)'),
     ('the search for a call ends at the first name', 'linux-x64', True, 'xloop.fire', ':=ce(e);(c<6||(c!=6||e7(e)=0&&a4())&&xlNE(e2(e))&&xlNE(e3(e))&&xlNE(e4(e)))&&xlNE', ':=ce(e);c<6||(c!=6||e7(e)=0&&a4())&&xlNE(e2(e))&&xlNE(e3(e))&&xlNE(e4(e))&&xlNE'),
-    ('a bound takes the register of another length', 'arm64', True, 'loop.fire', ' ce(n)=v&&e4(n)=b then(let', ' ce(n)=v then(let'),
+    ('a bound takes the register of another lE', 'arm64', True, 'loop.fire', ' ce(n)=v&&e4(n)=b then(let', ' ce(n)=v then(let'),
     ('a bound before the loop, of a slice that changes', 'arm64', True, 'loop.fire', '&&c<8&&lPk(e6(d),d,c)&&lHo(e6(d)', '&&c<8&&lHo(e6(d)'),
     ('an arm of || passes for the start of a round', 'arm64', True, 'loop.fire', 'let t0:=Cl(165);if!lSt(', 'let t0:=0;if!lSt('),
     ('the first arm of an if passes for the start of a round', 'arm64', True, 'loop.fire', 'let z0:=Cl(165);let nz1', 'let z0:=0;let nz1'),
@@ -163,7 +163,7 @@ FAULTS = [
     ('the opposite of > is < (linux-x64)', 'linux-x64', True, 'fold.fire', '31 else 37)-o)else', '31 else 36)-o)else'),
     ('the opposite of a && b is !a && !b (linux-x64)', 'linux-x64', True, 'fold.fire', '20 then 43 else if', '20 then o+o else if'),
     ('arms change places under half a condition (linux-x64)', 'linux-x64', True, 'fold.fire', 'c,false)&&swI(c,true)then put', 'c,false)then put'),
-    ('an argument overwrites a parameter that a later one reads scaled', 'arm64', False, 'frame.fire', 'ce(e)=5&&(b6(e)=h||cgReads(loSO(e,8),h)))||cgReads', 'ce(e)=5&&b6(e)=h)||cgReads'),
+    ('an argument overwrites a parameter that a later one reads scaled', 'arm64', False, 'frame.fire', 'ce(e)=5&&(b6(e)=h||cD(loSO(e,8),h)))||cD', 'ce(e)=5&&b6(e)=h)||cD'),
 ]
 
 # A wrong scale, in the generated code of linux-x64, for every address of the form [base + index * scale + offset]:

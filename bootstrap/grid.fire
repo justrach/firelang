@@ -2,14 +2,14 @@
 -- the matrix and offers only values, never raw storage or unchecked indices.
 -- Keep the old shorthand, but parse and prove it like a user declaration.
 def grNa(d):bool:=d!=0&&((ce(d)!=4&&a6(e1(d),"levenshtein"))||grNa(e7(d)))
-def grDe(first):=if grNa(first)then first else let a:="@grid def levenshtein(d:u64,u:u64,l:u64,x:u64,y:u64):u64 requires d <= 1498 := d + (if x != y && u >= d && l >= d then 1 else 0)";let i:=size()+1;let j:=neB(i+length(a)+3);let b:=sys_memcpy(j,source(),i);let c:=sys_memcpy(j+i,a,length(a));let e:=put(2,j)+put(3,i+length(a))+put(50,leN(i));let d:=pDecl();let h:=put(d+7,first);d
+def grDe(first):=if grNa(first)then first else let a:="@grid def levenshtein(d:u64,u:u64,l:u64,x:u64,y:u64):u64 requires d <= 1498 := d + (if x != y && u >= d && l >= d then 1 else 0)";let i:=size()+1;let j:=neB(i+lE(a)+3);let b:=sys_memcpy(j,sC(),i);let c:=sys_memcpy(j+i,a,lE(a));let e:=put(2,j)+put(3,i+lE(a))+put(50,leN(i));let d:=pDecl();let h:=put(d+7,first);d
 def grGu(e,depth):bool:=depth<=8&& let a:=e2(e);let b:=e3(e);if ce(e)=21 then grGu(a,depth+1)&&ce(b)!=21&&grGu(b,depth+1)else ce(e)>=15&&ce(e)<=20&&ce(a)=5&&ce(b)=5
 -- Restrict both lowerings to pure, lane-local terms. Comparisons never
 -- consume truncated intermediate results, and neither arm has effects.
 def grTe(e,depth):bool:=ce(e)=5|| if ce(e)=1 then a5(e)<=255 else if ce(e)=10&&depth<4 then grTe(e2(e),depth+1)&&grTe(e3(e),depth+1)else ce(e)=8&&a5(e3(e))=1&&a5(e4(e))=0&&grGu(e2(e),0)
 -- At diagonal k = row + column, edges equal their nonzero coordinate.
 -- Inductively the northwest neighbor is <= k-2, the other two <= k-1.
-def grBo(p,i):=if p=0 then 0 else if e1(p)!=1 then aC(pos(ce(p)),"@grid parameters must be u64")else
+def grBo(p,i):=if p=0 then 0 else if e1(p)!=1 then aC(po(ce(p)),"@grid parameters must be u64")else
 -- None of these inputs can exceed k <= 1500. Expose the known
 -- zero bits to Z3 without changing the width of any arithmetic.
 let a:=aV("(declare-const w",p);let b:=aV(" (_ BitVec 11)) (define-fun v",p);let c:=aV(" () ~ ((_ zero_extend 53) w",p);let e:=aV(")) (assert (bvule v",p);let d:=a2(if i=0 then" (bvsub k (_ bv2 64)))) "else if i<3 then" (bvsub k (_ bv1 64)))) "else" (_ bv127 64))) ");grBo(e2(p),i+1)
