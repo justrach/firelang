@@ -3098,6 +3098,147 @@ partial def typePairs(a: MutBytes, d: u64) : u64
     );
   if isLower(d) then 0 else invertPairs(a, from, byteGet64(a, P_SETN()), from, 0)
 
+-- === Properties of characters, \p ===
+
+-- The name of a property in small letters, and bits for the kinds of characters that have it.
+def PROP_AT() : u64 := 648256
+def KINDS_AT() : u64 := 648320
+def wanted(a: MutBytes, k: u64) : bool := Bit.and(Bit.shr(g64(a, Bit.add(KINDS_AT(), Bit.mul(Bit.shr(k, 6), 8))), Bit.and(k, 63)), 1) != 0
+def want(a: MutBytes, k: u64) : u64 :=
+  let o := Bit.add(KINDS_AT(), Bit.mul(Bit.shr(k, 6), 8));
+  if k > 255 then 0 else p64(a, o, Bit.or(g64(a, o), Bit.shl(1, Bit.and(k, 63))))
+
+-- Add those of 2 * n characters from c on whose kind is wanted, if they have the kinds 1 and 2 by turns.
+partial def pairedKinds(a: MutBytes, from: u64, c: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 then 0 else
+  let u := if wanted(a, 1) then addPair(a, from, c, c) else 0;
+  let v := if wanted(a, 2) then addPair(a, from, Bit.add(c, 1), Bit.add(c, 1)) else 0;
+  pairedKinds(a, from, Bit.add(c, 2), n - 1)
+
+-- Add the characters from c on whose kind is wanted; t[i ..] has their kinds, see unicode_tables.py.
+partial def kindPairs(a: MutBytes, t: Bytes, i: u64, from: u64, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= byteLen(t) || c > topChar(a) then 0 else
+  let x := numOf(t, i, 0);
+  let y := numOf(t, Bit.and(x, 4294967295), 0);
+  let k := Bit.shr(x, 32);
+  let n := Bit.add(Bit.shr(y, 32), 1);
+  let u := if k = 0 then pairedKinds(a, from, c, n) else if wanted(a, k) then addPair(a, from, c, Bit.sub(Bit.add(c, n), 1)) else 0;
+  kindPairs(a, t, Bit.and(y, 4294967295), from, Bit.add(c, if k = 0 then Bit.mul(n, 2) else n))
+
+partial def sameName(a: MutBytes, t: Bytes, i: u64, lo: u64, hi: u64) : bool :=
+  if lo >= hi then at(t, i) = 32 || at(t, i) = 124 else
+  if g8(a, lo) != at(t, i) then false else sameName(a, t, Bit.add(i, 1), Bit.add(lo, 1), hi)
+
+partial def pastName(t: Bytes, i: u64) : u64 :=
+  if i >= byteLen(t) || at(t, i) = 32 || at(t, i) = 124 then i else pastName(t, i + 1)
+
+-- The number of the entry with the name at lo .. hi, or 0. An entry of t has names with blanks between them and a bar at
+-- its end, and the one at i has the number k.
+partial def entryOf(a: MutBytes, t: Bytes, i: u64, lo: u64, hi: u64, k: u64) : u64 :=
+  if i >= byteLen(t) then 0 else
+  if sameName(a, t, i, lo, hi) then k else
+  let e := pastName(t, i);
+  entryOf(a, t, Bit.add(e, 1), lo, hi, if at(t, e) = 124 then Bit.add(k, 1) else k)
+
+-- Is k among the n numbers at t[i ..]? In the lower half where they end.
+partial def amongOf(t: Bytes, i: u64, n: u64, k: u64, found: u64) : u64 :=
+  if n = 0 then Bit.or(i, Bit.shl(found, 32)) else
+  let x := numOf(t, i, 0);
+  amongOf(t, Bit.and(x, 4294967295), n - 1, k, if Bit.shr(x, 32) = k then 1 else found)
+
+-- Some characters are used with several scripts. Take the kinds of those that are of script k, and with `all` of those
+-- that are used with it. The kind at t[i ..] is `id`.
+partial def wantSets(a: MutBytes, t: Bytes, i: u64, id: u64, k: u64, all: bool) : u64 :=
+  if i >= byteLen(t) then 0 else
+  let x := numOf(t, i, 0);
+  let y := numOf(t, Bit.and(x, 4294967295), 0);
+  let z := amongOf(t, Bit.and(y, 4294967295), Bit.shr(y, 32), k, 0);
+  let u := if Bit.shr(x, 32) = k || (all && Bit.shr(z, 32) != 0) then want(a, id) else 0;
+  wantSets(a, t, Bit.and(z, 4294967295), Bit.add(id, 1), k, all)
+
+partial def scriptPairs(a: MutBytes, from: u64, k: u64, all: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := want(a, k);
+  -- Unicode 14.0.0: scriptSets
+  let sets := lit("R=$#)$'P+0)G2$$G2$(P+0)G2QE*#B*$BR5$$.B8$8C,$,+*$.B*#(+$,+%$%R:$(%Q-PJP'R:P@$$A=$$B,$#B$$ER4*$%P'*&.B,5%$%PJ%%%P'R:%%%R:P@.%.PHR9$+P)%Q(P4R1P<PJR7P'$)P)%Q-PJP'R:P@$$%P/$$%Q-$7.BQMD?,/-5HR&>P:1Q%3R9Q>+4QA$6.BQMD?,/-5R&>P:1Q%3R9Q>+4QA$*.B,5P:14QA$#.$$PFP1$&QHR$P>Q;$%AP3=$%QKA=$$8C$-BQM/-Q$PNR&Q*Q%Q>QA$0BQM/-Q$5PNR&>Q*P:Q%Q>QA$/BQM/-Q$5PNR&Q*P:Q%Q>QA$$BP:$#F$$7&$%)G2$$)&$%Q!&P$$$&E$#P:8$8R-B$.BB&BQMPNR&B$B+/$/Q$-$-I*$%P/*/.B,/-5&>1R5+4QA*..B,/-5&>1+4QA*$P+)*$8&*$8P'*$B,*%B,5*%B,&*(B5>1+4*$,+*$G2*#&*#P'5$5P:P4$P4R1P$%PHP$Q<");
+  let n := numOf(sets, 0, 0);
+  let v := wantSets(a, sets, Bit.and(n, 4294967295), Bit.add(Bit.shr(n, 32), 1), k, all);
+  -- Unicode 14.0.0: scripts
+  kindPairs(a, lit("$P5&;$'&;$P#&!$0&!$&&8$!&@$!&XM$H&&$&P+#$5*P6RH!*#RH!*>T&.(%$!($##(%$!(!#%(!$!(!$!($#!(!#!(5#!(P3P//(18QJSA!RE!SK#RE!8RB#!LG##LP&##L$#!9P+#)9<#%9'#,%&$!%'RK!%/RK!S&!%#S*!%AS)!%+S#,%+S'+%'S#!%Q*S%!%)$!%CP'/#!P'P0##P'$%P$R:P&#/Q-P/##Q-$Q6P!##Q60#!Q(=##Q(!#!P',#&%@#!%##'%P>$!%>BPESH!SI!*#B0S.!S-!SC+B1.%#!.)##.###.7#!.(#!.!#$.%##.*##.###.%#).!#%.##!.&##S(+.0##-$#!-'#%-###-7#!-(#!-##!-##!-###-!#!-&#%-###-$#$-!#(-%#!-!#(SF+-(#+/$#!/*#!/$#!/7#!/(#!/##!/&##/+#!/$#!/$##/!#0/%##SE+/##(/(#!1$#!1)##1###17#!1(#!1##!1&##1*##1###1$#(1$#%1##!1&##13#++##!+'#$+$#!+%#$+##!+!#!+##$+##$+$#$+-#%+&#$+$#!+%##+!#'+!#/RI/+(#&4.#!4$#!48#!41##4*#!4$#!4%#(4##!4$##4!##4%##4+#(4*5.#!5$#!58#!5+#!5&##5*#!5$#!5%#(5##'5##!5%##T(+#!5##.>.#!>$#!>P'#!>$#!>'#%>1##>;#!3$#!33#$39#!3*#!3!##3(#$3!#%3'#!3!#!3)#'3+##3$#-Q@P.#%$!Q@=#F6##!6!#!6&#!69#!6!#!68##6&#!6!#!6'##6+##6%#A@P<#!@E#%@H#!@E#!@0#!@($%@##FP$P4T*+P$PJ7G#!7!#&7!##7LS;!7%0T@'P=#!'%##'(#!'!#!'%##'J#!'%##'B#!'%##'(#!'!#!'%##'0#!'P-#!'%##'P7##'A#$';#'P.PJ##P.'##P-^+R*>#$Q5P?$$Q5,#(Q;7#*Q;!R$6S2##*QH5#-P>.#!P>$#!P>##-P#Q%##P#+#'P#+#'E#S!#E!S!!E5#'EPM#(EL#&P-P:#+H@#!H-#%H-#%H!#$H-Q<?##Q<&#,P%M#%P%;#'P%,#$P%#P#APF=##PF#KP3#!K>##K,#'K+#'K/##*@#P%PBPA#$PBP##!Q:P4PEP(#)PE%P2P,#$P20#$P2$R+P$8*#(7L##7$Q:)#)S$!RB!S$!RM!RB!RG#RC!RG!RC!T#!RB!RC#RB#RC!RD!RB(S9!RD!RN#RG!RN%S/!RM!SN!RD#S0!SM#S@!#&&G(&8!&P%(&&%(&&.8!&P:(!RH#*P*SL!*!T'!*&&T@(7##('##(G##('##()#!(!#!(!#!(!#!(@##(P)#!(0#!(/##('#!(4##($#!(*#!$-*#$BS?!$P)#!$,&!##$,&!$0#!&.#$$B#0*AT!!#0$G(!$$&#$'&!$<&!$2&J$$#%$^B#:$,#6$d=QGT@$]L##$A#!$Q0CQ'&AP/Q;#&P/(7G#!7!#&7!##P?P,#(P?##/P?!'8#*'(#!'(#!'(#!'(#!'(#!'(#!'(#!'(#!8A$P7S5!$;#C);#!)PM#-)SC#;$-#%$!RA#R?!$!)!R>!)!RA+$!R?!RA)R?%$!)*SJ%0#R?!R@&$!R?!)%S<#R>##!GPJ##T%#R@#G$R@!2PNRA!R@!2$#&P+L#!0Q%#!R>1P+AR>E#-210@#!R>I$90@$!R>P%$0R>-$%2P#R>!2PLR>:$+R>&$Q'R>@$!)RZ7$P4)Y`7QEiI#$QEP+#*Q&P$R<U?#58P#RE!8P$PCPL#)S=)$;&Q-$$&P4#&&##!&!#!&&#9&/R9N#$S7$S8$S6%#'R4P,#)Q7P:#)Q7-#'B2SB!B!SD!B-Q!P!S>!Q!!Q4E#,Q4!0>#$P1PB#!S1!P1+#%P1#P$@#!NP+#*N/##N+##N%P$AQ=P7#9Q=&P68#+''##''##''#*'(#!'(#!&L$!&*(!&%$##%P.PDP6P!##P6+#'0Tg-#-08#%0P%#SVF)W'##)Q1#G&(#-L&#&9;#!9&#!9!#!9##!9##!9+%Q:#1%W$S,#%PD##%P*#(%!#A%#RJ!%+RJ!%#*1$+#'*/8#$6R?#$-#!$4#!$%#%%&#!%QN##$!#!$A&;$'&;$'RA&2+R@!2NR@#0@#$0'##0'##0'##0$#$$(#!$(#+$&##=-#!=;#!=4#!=##!=0##=/#C=QB#&S4#RL!#%S3N#$RL*(PC#!$.#$(!#P#$N*!#QIR%>#$QIP%#0SG!S+<#%Q/E#*Q/$R#<#&R-L#&QB?#!QB!Q0E#%Q0/#KQLPDR6P$Q2?##Q2+#'Q1E#%Q1E#%QNI#)PGP(#,PG!<,#!<0#!<(#!<##!<,#!<0#!<(#!<##P7P3UJ#*P37#+P3)#9&'#!&K#!&*#P9A'##A!#!AM#!A##$A!##A!PK7#!PK*R2AQ+@#)Q+*#P$P04#!P0##&P0&Q3=#$Q3!Q';#&Q'!#P4R)AP79#%P75##P7P!;%#!;##&;)#!;$#!;>##;$#%;+#(;*#(R/AR,A#AP4H#%P4(T)!P4%#*PAP*#$PA(PM7##PM)PL4#&PL)P<3#(P<%#-P<(#PDR0P=#P+P;P'#.P;P'#(P;'PJI#)PJ+#U9%@#!P@K#!P@$##P@##PBR.I#)R7K#7R1;#GQJ=#5R!8#*P,PB#%P,E#*P,!PNP7#+PN!##Q9:#(Q9+#'PHP)#!PH3#)R&H#*R5Q'#!35#,Q$3#!Q$M#P5I(#!I!#!I%#!I0#!I,#'Q%P/#&Q%+#',!RF!,!RF!#!,)##,###,7#!,(#!,##!,&#!T$!RF!,)##,###,$##,!#',!#&,(##,(#$,&#R%Q,Q##!Q,&#?QAP<#)QA+#R@Q8P*##Q8G#CQ*P9#,Q*+#'E.#4Q>P.#'Q>+#P*P*<##P*0#%P*8#S&QMP0#Q+QDPG#-QD!:(##:!##:)#!:##!:?#!:###:-#*:+#P:P:)##P:P!##P:,#<R=P<#)R8PG#.P-1R3P-#TGM*#!MN#!M/#+M>#$P5A##P57#!P5/#P=?(#!?##!?M#$?!#!?##!?*#)?+#'D'#!D##!DF#!D##!D'#(D+#UIR':#S$Q&!#0+1RI#+!RI!+?#.+!P!d7#Q-P!Q6#!P!&#,P!S1#P];QKQ*#.PIgE#!PI*#P|CQF[L#SZGPC[>#(P9@#!P9+#%P9#Q?PC#!Q?+#'PD?##PD'#+JP:#+J+#!J(#!J6#&J4#_.R(Q!#Q,P8P?#%P8P-#(P82#P4P(!Q.!)#Q#!#,)##/P(RP1#)P(a$Q#Y5#KP(*#Sb:2%#!2(#!2##!2!GU22$#NG$#22%#)Q.WE#PU.FQ2#&F.#$F*#(F+##F%S:%#Q^5*P!##*8#*$Q;#P0$T6#+$H##$P2*$$2*)$#*($?*%$P1#6(P:#R4$5#-$PK#*R>3$(#QN$PI#!$P;#!$###$!##$###$%#!$-!!#!$(#!$P5#!$%##$)#!$(#!$=#!$%#!$&!!#$$(#!$V:##$U7##$P&P=^7#0P=&#!P=0#h9&@#SNC(#!C2##C(#!C##!C&#SBP&N#$P&/##P&+#%P&##V&R;@#2QCP.#&QC!#kB'(#!'%#!'##!'0#!Q)S2##Q)1#JP)P@#%P)+#%P)##a5$P8#P@$P1#S/%%#!%<#!%##!%!##%!#!%+#!%%#!%!#!%!#'%!#%%!#!%!#!%!#!%$#!%##!%!##%!#!%!#!%!#!%!#!%!#!%##!%!##%%#!%(#!%%#!%%#!%!#!%+#!%2#&%$#!%&#!%2#P(%##TN$M#%$Q+#-$0##$0#!$0#!$F#+$RH#P,$;G!$##.$M#%$*#(R>##/$'#R4$eH#&$1#$$.#$$Q;#-$PM#($-#%$!#0$-#%$P,#)$+#'$I#)$?##$##PB$V:#-$/##$&#$$&#$$(#*$>#$$,#&$'#+$+#'$)#)$(#*$R-#!$P+#F$+#fI)eS0#A)QQ.#()SK##)Qv##/)Ro$#PgL)[##q6)QcC#Vvi)$!#?$Q'#QG*T0#QUv#"), 0, from, 0)
+
+-- Add the characters with the property number g of the list in propPairs.
+partial def generalPairs(a: MutBytes, from: u64, g: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if g = 39 then addPair(a, from, 0, 1114111) else
+  if g = 43 then (
+    let u0 := addPair(a, from, 36, 36);
+    let u1 := addPair(a, from, 64, 64);
+    let u2 := addPair(a, from, 96, 96);
+    let u3 := addPair(a, from, 160, 55295);
+    addPair(a, from, 57344, 1114111)
+  ) else
+  let kinds := if g < 31 then Bit.shl(1, Bit.and(g, 63)) else if g = 31 then 62 else if g = 32 then 448 else if g = 33 then 3584 else if g = 34 then 520192
+               else if g = 35 then 7864320 else if g = 36 || g = 41 then 58720256 else if g = 37 then 2080374784 else if g = 38 then 14 else 3646;
+  let u := p64(a, KINDS_AT(), kinds);
+  -- Unicode 14.0.0: categories
+  let v := kindPairs(a, lit("<A9!4$6!4$0!1!4!5!4!/!4#++4#5$4##;0!4!1!7!.!7!$;0!5!1!5!<B9!4!6%8!4!7!8!'!2!5!=!8!7!8!5!-#7!$!4#7!-!'!3!-$4!#85!#($95!$)!<#!$#!(#!$#!8##$!!!#!$$##$!!!##$!#$$##%$!##$!#$$$##$!##$!!###$!#!$#!!##$!#$$!!!##$#'!#!$$'%#!%!$!#!%!$!#!%!$!!(#!$#!)#!$##!%!$!!!#$$!!=#!$(##$!##$#!!#%$!!$#!$P9'!$<&37%&-7/&&7(&!7!&!72(Q7!#&!7!!!@#&!$$4!#!@%7##!4!#$@!#!@!##$!#2@!#*$D#!$##$$$!,#!$&!!5!!!##$##P'$P$!28!(&*#!<##$!!&#!$#!P$@!#G@#&!4'$J4!/!@#8#6!@!(N/!(!4!(#4!(#4!(!@)'<@%'%4#@,='5$4#6!4#8#(,4!=!4$'A&!'+(6++4%'#(!'Q*4!'!((=!8!('&#(#8!(%'#++'$8#'!4/@!=!'!(!'?(<@#'PM(,'!@/++'B(*&#8!4$&!@#(!6#'7(%&!(*&!($&!(&@#40@!':($@#4!@!',@&'97!''@!=#@'()'J&!(9=!(A)!'P*(!)!(!'!)$())%(!)#'!(('+(#4#++4!&!'0(!)#@!')@#'#@#'7@!'(@!'!@$'%@#(!'!)$(%@#)#@#)#(!'!@))!@%'#@!'$(#@#++'#6#-'8!6!'!4!(!@#(#)!@!''@%'#@#'7@!'(@!'#@!'#@!'#@#(!@!)$(#@%(#@#($@$(!@('%@!'!@(++(#'$(!4!@+(#)!@!'*@!'$@!'7@!'(@!'#@!'&@#(!'!)$(&@!(#)!@!)#(!@#'!@0'#(#@#++4!6!@('!('@!(!)#@!')@#'#@#'7@!'(@!'#@!'&@#(!'!)!(!)!(%@#)#@#)#(!@((#)!@%'#@!'$(#@#++8!'!-'@+(!'!@!''@$'$@!'%@$'#@!'!@!'#@$'#@$'$@$'-@%)#(!)#@$)$@!)$(!@#'!@')!@/++-$8'6!8!@&(!)$(!')@!'$@!'8@!'1@#(!'!($)%@!($@!(%@((#@!'$@#'!@#'#(#@#++@(4!-(8!'!(!)#4!')@!'$@!'8@!'+@!'&@#(!'!)!(!)&@!(!)#@!)#(#@()#@''#@!'#(#@#++@!'#@.(#)#'*@!'$@!'J(#'!)$(%@!)$@!)$(!'!8!@%'$)!-('$(#@#++-*8!''@!(!)#@!'3@$'9@!'*@!'!@#'(@$(!@%)$($@!(!@!))@'++@#)#4!@-'P$(!'#((@%6!''&!()4!++4#@F'#@!'!@!'&@!'9@!'!@!'+(!'#(*'!@#'&@!&!@!('@#++@#'%@A'!8$408!4!8$(#8'++-+8!(!8!(!8!(!0!1!0!1!)#')@!'E@%(/)!(&4!(#'&(,@!(E@!8)(!8'@!8#4&8%4#@F'L)#(%)!(')!(#)#(#'!++4''')#(#'%($'!)$'#)('$(%'.(!)#(#)'(!'!)!++)$(!8##G@!#!@&#!@#$L4!&!$$'V/@!'%@#'(@!'!@!'%@#'J@!'%@#'B@!'%@#'(@!'!@!'%@#'0@!'P-@!'%@#'P7@#($4*-5@$'18+@'#PJ@#$'@#/!']D8!4!'29!';0!1!@$'P?4$,$')@('3($)!@*'4(#)!4#@*'3(#@-'.@!'$@!(#@-'P((#)!(())(!)#(,4$&!4$6!'!(!@#++@'-+@'4'/!4%($=!(!++@''D&!'P)@('&(#'C(!'!@&'P:@+'@@!($)%(#)$@%)#(!)'($@%8!@$4#++'?@#'&@,'M@%';@'++-!@$8C'8(#)#(!@#4#'P))!(!)!((@!(!)!(!)#())'(+@#(!++@'++@'4(&!4'@#(/*!(1@P%(%)!'P#(!)!(&)!(!)&(!)#')@$++4(8+(*8*4#@!(#)!'?)!(%)#(#)!($'#++'M(!)!(#)$(!)!($)#@)4%'E))())#(#@$4&++@$'$++'?&'4#$*@(#L@##$4)@)($4!(.)!(('%(!''(!'#)!(#'!@&$M&P3$.&!$C&F(P4!P>#!$*!P$#!$*#)$'@##'@#$)#)$)#)$'@##'@#$)@!#!@!#!@!#!@!#!$)#)$/@#$)%)$)%)$)%)$&@!$##%%!7!$!7$$$@!$##%%!7$$%@#$##%@!7$$)#&7$@#$$@!$##%%!7#@!9,=&/'4#2!3!0!2#3!0!2!4):!;!=&9!4*2!3!4%.#4$5!0!1!4,5!4!.!4+9!=&@!=+-!&!@#-'5$0!1!&!-+5$0!1!@!&.@$6B@0(.*%(!*$(-@08##!8%#!8#$!#$$##$$!8!#!8#5!#&8'#!8!#!8!#!8!#%8!$!#%$!'%$!8#$###5&#!$%8!5!8#$!8!-1,D!!,%-!8#@%5&8&5#8%5!8#5!8#5!8(5!8@5#8#5!8!5!8@5TL8)0!1!0!1!855#8(0!1!8PE5!8?5:8I5'8P9@:8,@6-P08PB-78S$5!8*5!8P*5)8Q65!8T80!1!0!1!0!1!0!1!0!1!0!1!0!1!-?8M5&0!1!5@0!1!0!1!0!1!0!1!0!1!518T@5QJ0!1!0!1!0!1!0!1!0!1!0!1!0!1!0!1!0!1!0!1!0!1!5P30!1!0!1!5A0!1!5TB8P$568#5'8H@#8A@!8Q0#P$$P$!!#$$#!$#%$!#!$##!$'&##$$!!P$#!$#8'!#($!!@&4%-!4#$G@!$!@&$!@#'P,@(&!4!@/(!'8@*'(@!'(@!'(@!'(@!'(@!'(@!'(@!'(@!(A4#2!3!2!3!4$2!3!4!2!3!4*/!4#/!4!2!3!4#2!3!0!1!0!1!0!1!0!1!4&&!4+/#4%/!4!0!4.8#4$0!1!0!1!0!1!0!1!/!@C8;@!8PM@-8SC@;8-@%9!4$8!&!'!,!0!1!0!1!0!1!0!1!0!1!8#0!1!0!1!0!1!0!1!/!0!1#8!,*(%)#/!&&8#,$&!'!4!8#@!'PJ@#(#7#&#'!/!'PN4!&$'!@&'L@!'Q%@!8#-%8+'A8E@-'18@@!-+8?-)8!-08A-+8H-08V&'RZ78P4'Y`L&!'i3@$8P+@*'I&'4#'TL&!4$'1++'#@5!8'!(!*$4!(+4!&!!/&#(#'P:,+(#4'@)78&*7#!'#!$$!@&!$)!###$!!%&!7#!#'!!!#!$$!+#&$!#&$!!(#%$!!!@&!!@!$!@!$!!#@9&$!!'!&#$!'((!'$(!'%(!'8)#(#)!8%(!@$-'8#6!8!@''P(4%@))#'P&)1(#@)4#++@'(3''4$'!4!'#(!++'=()4#'8(,)#@,4!'>@$($)!'P#(!)#(%)#(#)$4.@!&!++@%4#'&(!&!'*++'&@!'J(')#(#)#(#@*'$(!')(!)!@#++@#4%'1&!''8$'!)!(!)!'P&(!'!($'#(#'&(#'!(!'!@9'#&!4#',)!(#)#4#'!&#)!(!@+''@#''@#''@*'(@!'(@!$L7!&%$*&!7#@%$PD'D)#(!)#(!)#4!)!(!@#++@''Tg-@-'8@%'P%@%>PO8?RV+'W'@#'Q1@G$(@-$&@&'!(!'+5!'.@!'&@!'!@!'#@!'#@!'Q372@1'W$1!0!81'P4@#'P*@(8!@A'-6!8$(14(0!1!4!@'(14!/#.#0!1!0!1!0!1!0!1!0!1!0!1!0!1!0!1!4#0!1!4%.$4$@!4%/!0!1!0!1!0!1!4$5!/!5$@!4!6!4#@%'&@!'QN@#=!@!4$6!4$0!1!4!5!4!/!4#++4#5$4##;0!4!1!7!.!7!$;0!5!1!5!0!1!4!0!1!4#'+&!'N&#'@@$''@#''@#''@#'$@$6#5!7!8!6#@!8!5%8#@+=$8#@#'-@!';@!'4@!'#@!'0@#'/@C'QB@&4$@%-N@$8*,P)-%82-#8$@!8.@$8!@P#8N(!@QI'>@$'P%@0(!-<@%'A-%@*'5,!'),!@&'G(&@&'?@!4!'E@%')4!,&@K#I$I'PB@#++@'#E@%$E@%'I@)'P(@,4!#,@!#0@!#(@!##@!$,@!$0@!$(@!$#@P7'UJ@*'7@+')@9&'@!&K@!&*@P9''@#'!@!'M@!'#@$'!@#'8@!4!-)'88#-('@@)-*@P$'4@!'#@&-&'7-'@$4!';@&4!@P4'P,@%-#'#-1@#-P!'!($@!(#@&(%'%@!'$@!'>@#($@%(!-*@(4*@('>-#4!'>-$@A')8!'=(#@%-&4(@*'P*@$4('7@#-)'4@&-)'3@(4%@--(@PD'P=@P+#P'@.$P'@(-''E(%@)++@U9-@@!'K@!(#/!@#'#@PB'>-+'!@)'7(,-%4&@7'3(%4%@G'6-(@5'8@*)!(!)!'P)(04(@%-5++(!'#(#'!@*($)!'N)$(%)#(#4#=!4%(!@+=!@#':@(++@'($'E(&)!()@!++4%'!)#'!@)'D(!4#'!@*(#)!'P$)$(*)#'%4%(%4!)!(!++'!4!'!4$@!-5@,'3@!':)$($)#(!)!(#4'(!@P5'(@!'!@!'%@!'0@!'+4!@''P#(!)$()@&++@'(#)#@!')@#'#@#'7@!'(@!'#@!'&@!(#'!)#(!)%@#)#@#)$@#'!@')!@&'&)#@#((@$(&@R%'P))$())#($)!(!'%4&++4#@!4!(!'$@?'P$)$(')!(!)%(#)!(#'#4!'!@)++@R@'P#)$(%@#)%(#)!(#48'%(#@C'P$)$())#(!)!(#4$'!@,++@'4.@4'L(!)!(!)#(')!(!'!4!@'++@P*'<@#($)#(%)!(&@%++-#4$8!'(@S&'M)$(*)!(#4!@Q+#A$A++-*@-')@#'!@#')@!'#@!'9)'@!)#@#(#)!(!'!)!'!)!(!4$@*++@P:')@#'H)$(%@#(#)%(!'!4!'!)!@<'!(+'I(')!'!(%4)(!@)'!(')#($'P!(.)!(#4$'!4&@.'P=@TG'*@!'F)!((@!(')!(!'!4&@+++-4@$4#'?@#(7@!)!(()!(#)!(#@P='(@!'#@!'G('@$(!@!(#@!(('!(!@)++@'''@!'#@!'A)&@!(#@!)#(!)!(!'!@(++@UI'4(#)#4#@S$'!@0-68)6%82@.4!'d7@Q-,Q6@!4&@,'S1@P];'Q(4#@.'gE@!=*@P|C'[L@SZG'[>@('@@!++@%4#'PC@!++@''?@#(&4!@+'P$((4&8%&%4!8!@+++@!-(@!'6@&'4@_.#A$A-84%@Q,'P?@%(!'!)P+@((%&.@P4&#4!&!(!@,)#@/'RP1@)'k8@K'*@Sb:&%@!&(@!&#@!'U6@N'$@2'%@)'WE@PU.'Q2@&'.@$'*@('+@#8!(#4!=%@Q^5(P!@#(8@*8Q;@P08T6@+8H@#8P0)#($8$)'=)()8#((8?(%8P1@68P6($8!@R4-5@-8PK@*-:@QN#;$;#;$(@!$3#;$;#!@!##@##!@###@##%@!#)$%@!$!@!$(@!$,#;$;##@!#%@##)@!#(@!$;##@!#%@!#&@!#!@$#(@!$;#;$;#;$;#;$;#;$;#;$;#;$=@##:5!$:5!$'#:5!$:5!$'#:5!$:5!$'#:5!$:5!$'#:5!$:5!$'!!@#+P&8Z2(P+8%(P&8)(!8/(!8#4&@0(&@!(0@h9$+'!$5@SN((@!(2@#((@!(#@!(&@SB'N@$((&(@#++@%'!8!@V&'?(!@2'M(%++@&6!@kB'(@!'%@!'#@!'0@!'S2@#-*((@J#C$C((&!@%++@%4#@a5-P/8!-$6!-%@P@-N8!-0@S/'%@!'<@!'#@!'!@#'!@!'+@!'%@!'!@!'!@''!@%'!@!'!@!'!@!'$@!'#@!'!@#'!@!'!@!'!@!'!@!'!@!'#@!'!@#'%@!'(@!'%@!'%@!'!@!'+@!'2@&'$@!'&@!'2@P(5#@TN8M@%8Q+@-80@#80@!80@!8F@+-.8R;@P,8>@.8M@%8*@(8#@/8'@R48T;7&8`)@&81@$8.@$8Q;@-8PM@(8-@%8!@08-@%8P,@)8+@'8I@)8?@#8#@PB8V:@-8/@#8&@$8&@$8(@*8>@$8,@&8'@+8+@'8)@)8(@*8R-@!8P+@F++@fI'eS0@A'QQ.@('SK@#'Qv#@/'Ro$@PgL'[#@q6'QcC@Vvi)=!@?=Q'@QG(T0@pT0?p`/@#?p`/@#"), 0, from, 0);
+  if g = 42 then addPair(a, from, 95, 95) else
+  if g != 41 then 0 else
+  let w := typePairs(a, 104);
+  typePairs(a, 118)
+
+-- Copy the name at p[i ..] in small letters behind the n bytes at PROP_AT; blanks, _ and - mean nothing in it. Returns
+-- its length, or NONE() if it does not end with a brace. P_POS is set behind that.
+partial def propName(a: MutBytes, p: Bytes, i: u64, stop: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= stop then NONE() else
+  let c := at(p, i);
+  if c = 32 || c = 45 || c = 95 || (c >= 9 && c <= 13) then propName(a, p, Bit.add(i, 1), stop, n) else
+  if c = 125 then (let u := advance(a, Bit.add(i, 1)); n) else
+  if n >= 48 || c = 0 then NONE() else
+  let u := p8(a, Bit.add(PROP_AT(), n), if isUpper(c) then c + 32 else c);
+  propName(a, p, Bit.add(i, 1), stop, n + 1)
+
+-- Where the name of n bytes has its first colon or equals sign, from byte i on, or n.
+partial def propValue(a: MutBytes, i: u64, n: u64) : u64 :=
+  if i >= n then n else
+  let c := g8(a, Bit.add(PROP_AT(), i));
+  if c = 58 || c = 61 then i else propValue(a, Bit.add(i, 1), n)
+
+-- Add the characters with the property that is named at i, behind \p, or all others.
+partial def propPairs(a: MutBytes, p: Bytes, i: u64, stop: u64, others: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := if i < stop then at(p, i) else 256;
+  let letter := isLower(c) || isUpper(c);
+  if c != 123 && !letter then perr(a, 146) else
+  let caret := !letter && at(p, Bit.add(i, 1)) = 94 && Bit.add(i, 1) < stop;
+  let n := if !letter then propName(a, p, Bit.add(i, if caret then 2 else 1), stop, 0) else (
+             let u0 := p8(a, PROP_AT(), Bit.or(c, 32));
+             let u1 := advance(a, Bit.add(i, 1));
+             1
+           );
+  if n >= 49 then perr(a, 146) else
+  let from := byteGet64(a, P_SETN());
+  let v := zero64(a, KINDS_AT(), Bit.add(KINDS_AT(), 32));
+  let mid := propValue(a, 0, n);
+  let end0 := Bit.add(PROP_AT(), n);
+  let g := entryOf(a, lit("lu|ll|lt|lm|lo|mn|mc|me|nd|nl|no|pc|pd|ps|pe|pi|pf|po|sm|sc|sk|so|zs|zl|zp|cc|cf|cs|co|cn|l|m|n|p|s|z|c|lc l&|any|xan|xps xsp|xwd|xuc|"), 0, PROP_AT(), end0, 1);
+  let way := if mid = n then 2 else entryOf(a, lit("script sc|scriptextensions scx|"), 0, PROP_AT(), Bit.add(PROP_AT(), mid), 1);
+  -- Unicode 14.0.0: scriptNames
+  let k := if g != 0 || way = 0 then 0 else entryOf(a, lit("zzzz unknown|zyyy common|arab arabic|latn latin|ethi ethiopic|grek greek|hani han|zinh inherited qaai|taml tamil|gran grantha|guru gurmukhi|beng bengali|gujr gujarati|hang hangul|orya oriya|kana katakana|sinh sinhala|telu telugu|knda kannada|laoo lao|geor georgian|cyrl cyrillic|hebr hebrew|diak divesakuru|khar kharoshthi|vith vithkuqi|linb linearb|mlym malayalam|gonm masaramgondi|tibt tibetan|cprt cypriot|deva devanagari|glag glagolitic|gong gunjalagondi|mong mongolian|dupl duployan|hira hiragana|limb limbu|mult multani|hmng pahawhhmong|lana taitham|armn armenian|bhks bhaiksuki|cham|xsux cuneiform|khmr khmer|mymr myanmar|talu newtailue|hmnp nyiakengpuachuehmong|syrc syriac|tang tangut|adlm adlam|ahom|bopo bopomofo|brah brahmi|cans canadianaboriginal|cher cherokee|copt coptic qaac|hatr hatran|java javanese|lepc lepcha|lina lineara|mani manichaean|marc marchen|mtei meeteimayek|merc meroiticcursive|plrd miao|mroo mro|nand nandinagari|hung oldhungarian|phlp psalterpahlavi|sgnw signwriting|tagb tagbanwa|tfng tifinagh|yezi yezidi|avst avestan|bali balinese|bamu bamum|bass bassavah|batk batak|bugi buginese|aghb caucasianalbanian|cakm chakma|egyp egyptianhieroglyphs|rohg hanifirohingya|armi imperialaramaic|phli inscriptionalpahlavi|prti inscriptionalparthian|kthi kaithi|kali kayahli|kits khitansmallscript|khoj khojki|sind khudawadi|lisu|lydi lydian|mand mandaic|mend mendekikakui|modi|nbat nabataean|newa|nkoo nko|nshu nushu|ital olditalic|xpeo oldpersian|osge osage|osma osmanya|phnx phoenician|rjng rejang|runr runic|samr samaritan|saur saurashtra|sidd siddham|sora sorasompeng|sund sundanese|tglg tagalog|tale taile|tavt taiviet|takr takri|tnsa tangsa|thai|tirh tirhuta|ugar ugaritic|wcho wancho|wara warangciti|yiii yi|hluw anatolianhieroglyphs|brai braille|buhd buhid|cari carian|chrs chorasmian|cpmn cyprominoan|dsrt deseret|dogr dogra|elba elbasan|elym elymaic|goth gothic|hano hanunoo|lyci lycian|mahj mahajani|maka makasar|medf medefaidrin|mero meroitichieroglyphs|ogam ogham|olck olchiki|narb oldnortharabian|perm oldpermic|sogo oldsogdian|sarb oldsoutharabian|orkh oldturkic|ougr olduyghur|palm palmyrene|pauc paucinhau|phag phagspa|shrd sharada|shaw shavian|sogd sogdian|soyo soyombo|sylo sylotinagri|thaa thaana|toto|vaii vai|zanb zanabazarsquare|"), 0, if mid = n then PROP_AT() else Bit.add(Bit.add(PROP_AT(), mid), 1), end0, 1);
+  if g = 0 && k = 0 then perr(a, 147) else
+  let w := if g != 0 then generalPairs(a, from, g) else scriptPairs(a, from, k, way = 2);
+  let x := tidyPairs(a, from);
+  if caret = others then 0 else invertPairs(a, from, byteGet64(a, P_SETN()), from, 0)
+
 partial def typeNode(a: MutBytes, d: u64) : u64
   requires byteLen(a) >= AR()
 :=
@@ -3276,7 +3417,7 @@ partial def setMember(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
   ) else
   if d = 98 then (let v := advance(a, Bit.add(i, 2)); 8) else
   if d = 66 || d = 82 || d = 88 then perr(a, 107) else
-  if d = 112 || d = 80 then perr(a, 206) else
+  if d = 112 || d = 80 then (let v := propPairs(a, p, Bit.add(i, 2), stop, d = 80); NONE()) else
   let code := codeOf(a, p, Bit.add(i, 1), stop, true);
   if code != NONE() then code else perr(a, if d = 78 then 171 else 103)
 
@@ -3495,7 +3636,11 @@ partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u
   else if d = 71 then perr(a, 208)
   else if d = 67 then perr(a, 209)
   else if d = 88 then perr(a, 207)
-  else if d = 112 || d = 80 then perr(a, 206)
+  else if d = 112 || d = 80 then (
+    let v := byteSet64(a, P_SETN(), 0);
+    let w := propPairs(a, p, Bit.add(i, 2), stop, d = 80);
+    perlAtom(a, f, pairNode(a))
+  )
   else if oneOf(lit("FLUlu"), d) then perr(a, 137)
   else if d = 103 then perlAtom(a, f, groupRef(a, p, Bit.add(i, 2), stop, depth))
   else if d = 107 then (
@@ -3819,6 +3964,8 @@ partial def reportPerl(a: MutBytes, e: u64) : u64 uses [Io]
   else if e = 142 then say(lit("syntax error in subpattern name (missing terminator?)\n"))
   else if e = 143 then say(lit("two named subpatterns have the same name (PCRE2_DUPNAMES not set)\n"))
   else if e = 144 then say(lit("subpattern name must start with a non-digit\n"))
+  else if e = 146 then say(lit("malformed \\P or \\p sequence\n"))
+  else if e = 147 then say(lit("unknown property after \\P or \\p, or one that -P does not support\n"))
   else if e = 148 then say(lit("subpattern name is too long (maximum 32 code units)\n"))
   else if e = 149 then say(lit("too many named subpatterns (maximum 10000)\n"))
   else if e = 150 then say(lit("invalid range in character class\n"))
@@ -3841,7 +3988,6 @@ partial def reportPerl(a: MutBytes, e: u64) : u64 uses [Io]
   else if e = 203 then say(lit("-P does not support (?|...)\n"))
   else if e = 204 then say(lit("-P does not support conditions, like (?(1)...)\n"))
   else if e = 205 then say(lit("-P does not support callouts, (?C)\n"))
-  else if e = 206 then say(lit("-P does not support \\p and \\P\n"))
   else if e = 207 then say(lit("-P does not support \\X\n"))
   else if e = 208 then say(lit("-P does not support \\G\n"))
   else if e = 209 then say(lit("-P does not support \\C\n"))
@@ -11134,8 +11280,8 @@ partial def drain(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
 
 -- After the search of standard input: the next program that reads the same open file goes on behind the last selected
 -- line if -m has ended the search, though context behind it is printed. A search that ended for another reason
--- leaves nothing: neither in the file, nor in a pipe. With -q, -l and -L GNU grep stays where the last of its reads
--- has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
+-- leaves nothing: neither in the file, nor in a pipe. With -l, -L and a match for -q GNU grep stays where the last of
+-- its reads has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
 partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
 :=
@@ -11145,7 +11291,7 @@ partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   let early := byteGet64(a, F_STOP()) != 0;
   let u := byteSet64(a, F_FROM(), 0);
   if byteGet64(a, G_HALT()) != 0 then io else
-  if byteGet64(a, O_QUIET()) != 0 || byteGet64(a, O_LIST()) != 0 then (
+  if (if byteGet64(a, O_QUIET()) != 0 then byteGet64(a, F_HITS()) != 0 else byteGet64(a, O_LIST()) != 0) then (
     if from = 0 || !early || statFd(a, fd) != 8 then io else
     let to := least(Bit.add(start, blocksTo(after)), byteGet64(a, F_SIZE()));
     let v := if to <= start then 0 else seekTo(fd, to, 0);
