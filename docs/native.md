@@ -398,19 +398,32 @@ An id is valid until `Metal.texFree` or `Metal.accelFree`. Both wait for the dis
 | Format | Name | Bytes per texel | What a shader reads |
 |---:|---|---:|---|
 | 10 | `R8Unorm` | 1 | Red from 0 to 1 |
+| 20 | `R16Unorm` | 2 | Red from 0 to 1 in 65,535 steps, for heights |
 | 25 | `R16Float` | 2 | Red as stored |
+| 30 | `RG8Unorm` | 2 | Red and green from 0 to 1 |
+| 55 | `R32Float` | 4 | Red as stored |
+| 60 | `RG16Unorm` | 4 | Red and green from 0 to 1 in 65,535 steps, for the two stored components of a normal |
+| 65 | `RG16Float` | 4 | Red and green as stored |
 | 70 | `RGBA8Unorm` | 4 | 0 to 1 without decoding, for normals, roughness and other data |
 | 71 | `RGBA8Unorm_sRGB` | 4 | 0 to 1 with red, green and blue decoded from sRGB, for colors |
+| 92 | `RG11B10Float` | 4 | Red, green and blue of 0 or more, for bright colors in half the memory of format 115 |
+| 93 | `RGB9E5Float` | 4 | Red, green and blue of 0 or more that share one exponent |
+| 105 | `RG32Float` | 8 | Red and green as stored |
+| 110 | `RGBA16Unorm` | 8 | 0 to 1 in 65,535 steps without decoding |
 | 115 | `RGBA16Float` | 8 | As stored, so values can be negative or above 1 |
 | 125 | `RGBA32Float` | 16 | As stored |
 
-A shader sees `texture2d<float>` for all of them. Where a format has only red, green and blue read as 0 and alpha as 1. `F32.f16Bits` converts a value for the two half precision formats.
+A shader sees `texture2d<float>` for all of them. A component that a format leaves out reads as 0, or as 1 if it is alpha. `F32.f16Bits` converts a value for the half precision formats 25, 65 and 115.
 
-An upload takes the rows from top to bottom without padding, so `bytes` must be `w * h` times the bytes per texel. It also records the work that makes the mipmaps, and later dispatches see every level without a `Metal.barrier`. `RGBA32Float` only has mipmaps if the GPU can filter 32-bit floats. If it can't, `get_num_mip_levels()` is 1 and a sampler must use `filter::nearest`.
+The 16-bit `Unorm` formats take each component as a `u16`, and 65,535 reads as 1.
+
+Formats 92 and 93 pack a texel into one 32-bit word and can't hold negative values. `RG11B10Float` has red in the lowest 11 bits, then 11 bits of green and 10 of blue. Each is a half precision value without its sign and its lowest mantissa bits. For a value from 0 to 65,504, `Bit.and(Bit.shr(F32.f16Bits(x), 4), 2047)` is the red or green part and `Bit.and(Bit.shr(F32.f16Bits(x), 5), 1023)` the blue one. The shift rounds down to a value that the part can hold, at most 65,024 for red and green and 64,512 for blue, and the mask drops the sign of a negative zero. From 65,520 up the part would be infinity. `RGB9E5Float` has 9 bits each of red, green and blue from the lowest, then the 5-bit exponent `e` that they share. A component `m` reads as `m * 2^(e - 24)`.
+
+An upload takes the rows from top to bottom without padding, so `bytes` must be `w * h` times the bytes per texel. It also records the work that makes the mipmaps, and later dispatches see every level without a `Metal.barrier`. The 32-bit float formats 55, 105 and 125 only have mipmaps if the GPU can filter 32-bit floats. If it can't, `get_num_mip_levels()` is 1 and a sampler must use `filter::nearest`.
 
 Each side can have up to 16,384 texels, or 32,768 when `Metal.info(ctx, 0)` is at least 10. Both calls return 0 for a format, size or byte count that they don't accept, and `Metal.errorStore()` holds the reason. Call `Metal.sync` before you upload to a texture that queued work still reads.
 
-`Metal.texAllocRgba8` and `Metal.texUploadRgba8` are the older names for format 71. That upload ignores extra bytes. `python3 -B bench/check_metal_residency.py` also runs the [test](../tests/metal_textures.fire) for all formats.
+`Metal.texAllocRgba8` and `Metal.texUploadRgba8` are the older names for format 71. That upload ignores extra bytes for formats 70 and 71. `python3 -B bench/check_metal_residency.py` also runs the [test](../tests/metal_textures.fire) for all formats.
 
 ### Metal shaders in several files
 

@@ -7,13 +7,19 @@
 static uint64_t texel_bytes(uint64_t format) {
     switch (format) {
         case MTLPixelFormatR8Unorm: return 1;
-        case MTLPixelFormatR16Float: return 2;
-        case MTLPixelFormatRGBA8Unorm: return 4;
-        case MTLPixelFormatRGBA8Unorm_sRGB: return 4;
-        case MTLPixelFormatRGBA16Float: return 8;
+        case MTLPixelFormatR16Unorm: case MTLPixelFormatR16Float: case MTLPixelFormatRG8Unorm: return 2;
+        case MTLPixelFormatR32Float: case MTLPixelFormatRG16Unorm: case MTLPixelFormatRG16Float: return 4;
+        case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB: return 4;
+        // Three components in one 32-bit word.
+        case MTLPixelFormatRG11B10Float: case MTLPixelFormatRGB9E5Float: return 4;
+        case MTLPixelFormatRG32Float: case MTLPixelFormatRGBA16Unorm: case MTLPixelFormatRGBA16Float: return 8;
         case MTLPixelFormatRGBA32Float: return 16;
         default: return 0;
     }
+}
+
+static BOOL is_float32(uint64_t format) {
+    return format == MTLPixelFormatR32Float || format == MTLPixelFormatRG32Float || format == MTLPixelFormatRGBA32Float;
 }
 
 uint64_t fire_sys_metal_tex_alloc(uint64_t ctx, uint64_t w, uint64_t h, uint64_t format) {
@@ -35,7 +41,7 @@ uint64_t fire_sys_metal_tex_alloc(uint64_t ctx, uint64_t w, uint64_t h, uint64_t
             for (int i = 1; i < FIRE_METAL_MAX_TEXS; ++i) { if (!c->texs[i]) { slot = i; break; } }
             if (!slot) { fire_metal_set_err("Metal texture table full"); return 0; }
             // Making mipmaps takes filtering, which is optional for 32-bit floats.
-            BOOL mips = format != MTLPixelFormatRGBA32Float || c->device.supports32BitFloatFiltering;
+            BOOL mips = !is_float32(format) || c->device.supports32BitFloatFiltering;
             MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)format
                                                                                           width:(NSUInteger)w
                                                                                          height:(NSUInteger)h
@@ -83,14 +89,15 @@ uint64_t fire_sys_metal_tex_upload(uint64_t ctx, uint64_t tex_h, uint64_t src_h,
     return 0;
 }
 
-// The same, except that it ignores bytes after the first four per texel.
+// The same, except that the two RGBA8 formats ignore bytes after the first four per texel.
 uint64_t fire_sys_metal_tex_upload_rgba8(uint64_t ctx, uint64_t tex_h, uint64_t src_h, uint64_t src_off, uint64_t bytes) {
     if (@available(macOS 26.0, *)) {
         FireMetalCtx *c = fire_metal_get_ctx(ctx);
         if (!c || tex_h == 0 || tex_h >= FIRE_METAL_MAX_TEXS || !c->texs[tex_h]) return 0;
         id<MTLTexture> tex = c->texs[tex_h];
+        BOOL rgba8 = tex.pixelFormat == MTLPixelFormatRGBA8Unorm || tex.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB;
         uint64_t need = 4ull * tex.width * tex.height;
-        if (bytes > need) bytes = need;
+        if (rgba8 && bytes > need) bytes = need;
     }
     return fire_sys_metal_tex_upload(ctx, tex_h, src_h, src_off, bytes);
 }

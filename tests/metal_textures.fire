@@ -21,6 +21,12 @@ partial def levels(ctx: u64, pso: u64, out: u64, tex: u64) : u64 uses [Metal] :=
   let a := Metal.setParam(ctx, 2, 1);
   if run(ctx, pso, out, tex, 1) = 0 then 0 else Metal.readU32(ctx, out, 0)
 
+-- One linear sample at the center of level 0. For a 2 by 2 texture that is the
+-- average of its texels, which is also what the second level holds.
+partial def center(ctx: u64, pso: u64, out: u64, tex: u64) : u64 uses [Metal] :=
+  let a := Metal.setParam(ctx, 2, 2);
+  run(ctx, pso, out, tex, 1)
+
 -- Whether texel i of the last read has exactly these float bits.
 partial def is(ctx: u64, out: u64, i: u64, r: u64, g: u64, b: u64, a: u64) : bool uses [Metal]
   requires i < 4
@@ -34,6 +40,20 @@ partial def byte(ctx: u64, out: u64, j: u64) : u64 uses [Metal]
 :=
   let scaled := F32.mul(Metal.readU32(ctx, out, j * 4), F32.fromU64(255));
   F32.toU64(F32.add(scaled, F32.div(one(), F32.fromU64(2))))
+
+-- Component j of the last read, scaled to 16 bits and rounded.
+partial def word(ctx: u64, out: u64, j: u64) : u64 uses [Metal]
+  requires j < 16
+:=
+  let scaled := F32.mul(Metal.readU32(ctx, out, j * 4), F32.fromU64(65535));
+  F32.toU64(F32.add(scaled, F32.div(one(), F32.fromU64(2))))
+
+-- Whether component j of the last read is within one step of a 16-bit value.
+partial def near(ctx: u64, out: u64, j: u64, v: u64) : bool uses [Metal]
+  requires j < 16
+:=
+  let got := word(ctx, out, j);
+  if got >= v then got - v <= 1 else v - got <= 1
 
 -- Float formats hold (v, -v, 1000 * v, 1) for v = 1, 2, 3 and 6. All of these
 -- are exact in half precision, and so is their average, which has v = 3.
@@ -73,9 +93,10 @@ partial def rgbaFloat(ctx: u64, pso: u64, out: u64, px: u64, format: u64, bytes:
   if Metal.texUpload(ctx, tex, px, 0, bytes) = 0 then format * 10 + 1 else
   if read(ctx, pso, out, tex, 0, 0, 4) = 0 then format * 10 + 2 else
   if !(same(ctx, out, 0, 1) && same(ctx, out, 1, 2) && same(ctx, out, 2, 3) && same(ctx, out, 3, 6)) then format * 10 + 3 else
-  -- Filtering makes the second level. It is optional for 32-bit floats.
+  -- Filtering makes the second level. Before family 9 a GPU may not filter
+  -- 32-bit floats, and then there is one level.
   let n := levels(ctx, pso, out, tex);
-  if n = 1 && format = 125 then 42 else
+  if n = 1 && format = 125 && Metal.info(ctx, 0) < 9 then 42 else
   if n != 2 || read(ctx, pso, out, tex, 1, 0, 1) = 0 || !same(ctx, out, 0, 3) then format * 10 + 4 else
   42
 
@@ -101,6 +122,7 @@ partial def redHalf(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, St
   if Metal.texUpload(ctx, tex, px, 0, 8) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then 211 else
   if !(is(ctx, out, 0, F32.neg(half), 0, 0, one()) && is(ctx, out, 1, F32.fromU64(2), 0, 0, one())) then 212 else
   if !(is(ctx, out, 2, F32.fromU64(4), 0, 0, one()) && is(ctx, out, 3, F32.add(F32.fromU64(1000), half), 0, 0, one())) then 213 else
+  if levels(ctx, pso, out, tex) != 2 then 215 else
   -- (-0.5 + 2 + 4 + 1000.5) / 4 = 251.5
   if read(ctx, pso, out, tex, 1, 0, 1) = 0 || !is(ctx, out, 0, F32.add(F32.fromU64(251), half), 0, 0, one()) then 214 else
   42
@@ -111,6 +133,7 @@ partial def redByte(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, St
   if Metal.texUpload(ctx, tex, px, 0, 4) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then 221 else
   if byte(ctx, out, 0) != 0 || byte(ctx, out, 4) != 80 || byte(ctx, out, 8) != 160 || byte(ctx, out, 12) != 240 then 222 else
   if Metal.readU32(ctx, out, 4) != 0 || Metal.readU32(ctx, out, 8) != 0 || Metal.readU32(ctx, out, 12) != one() then 223 else
+  if levels(ctx, pso, out, tex) != 2 then 225 else
   if read(ctx, pso, out, tex, 1, 0, 1) = 0 || byte(ctx, out, 0) != 120 then 224 else
   42
 
@@ -134,7 +157,214 @@ partial def older(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Stor
   if Metal.texUploadRgba8(ctx, tex, px, 0, 3) != 0 then 233 else
   -- Four bytes per texel are too many for one component. Don't guess.
   if Metal.texUploadRgba8(ctx, Metal.texAlloc(ctx, 1, 1, 10), px, 0, 4) != 0 then 234 else
+  -- One float has four bytes too, but only RGBA8 ignores the bytes after them.
+  if Metal.texUploadRgba8(ctx, Metal.texAlloc(ctx, 1, 1, 55), px, 0, 8) != 0 then 235 else
   42
+
+-- Component c of 16-bit texel k. The four texels average to 28672, 32768,
+-- 6144 and 65535. A 1 would be lost in eight bits.
+def wide(k: u64, c: u64) : u64
+  requires k < 4 && c < 4
+:=
+  if c = 0 then (if k = 0 then 1 else if k = 3 then 65535 else k * 16384) else
+  if c = 1 then (if k = 0 then 65535 else if k = 1 then 0 else if k = 2 then 4096 else 61441) else
+  if c = 2 then k * 4096 else 65535
+
+partial def fill16(px: u64, n: u64, k: u64) : u64 uses [Store]
+  requires k <= 4 && n >= 1 && n <= 4
+:=
+  if k = 4 then 1 else
+  let a := Store.setU16(px, k * n * 2, wide(k, 0));
+  let b := if n > 1 then Store.setU16(px, k * n * 2 + 2, wide(k, 1)) else 0;
+  let c := if n > 2 then Store.setU16(px, k * n * 2 + 4, wide(k, 2)) else 0;
+  let d := if n > 3 then Store.setU16(px, k * n * 2 + 6, wide(k, 3)) else 0;
+  fill16(px, n, k + 1)
+
+-- Whether texel k of the last read has its n components, and 0, 0 and 1 for
+-- the ones that the format leaves out.
+partial def has16(ctx: u64, out: u64, n: u64, k: u64) : bool uses [Metal]
+  requires k < 4 && n >= 1 && n <= 4
+:=
+  word(ctx, out, k * 4) = wide(k, 0) &&
+  (if n > 1 then word(ctx, out, k * 4 + 1) = wide(k, 1) else Metal.readU32(ctx, out, k * 16 + 4) = 0) &&
+  (if n > 2 then word(ctx, out, k * 4 + 2) = wide(k, 2) else Metal.readU32(ctx, out, k * 16 + 8) = 0) &&
+  (if n > 3 then word(ctx, out, k * 4 + 3) = wide(k, 3) else Metal.readU32(ctx, out, k * 16 + 12) = one())
+
+-- Whether the first texel of the last read is the average of the four, give
+-- or take one step. Eight bits would be 47 steps away in red.
+partial def mean16(ctx: u64, out: u64, n: u64) : bool uses [Metal]
+  requires n >= 1 && n <= 4
+:=
+  near(ctx, out, 0, 28672) && (n < 2 || near(ctx, out, 1, 32768)) &&
+  (n < 3 || near(ctx, out, 2, 6144)) && (n < 4 || near(ctx, out, 3, 65535))
+
+-- One, two and four components of 16 bits from 0 to 1.
+partial def norm16(ctx: u64, pso: u64, out: u64, px: u64, format: u64, n: u64) : u64 uses [Metal, Store]
+  requires (format = 20 && n = 1) || (format = 60 && n = 2) || (format = 110 && n = 4)
+:=
+  let f := fill16(px, n, 0);
+  let tex := Metal.texAlloc(ctx, 2, 2, format);
+  if Metal.texUpload(ctx, tex, px, 0, n * 8) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then format * 100 + 1 else
+  if !(has16(ctx, out, n, 0) && has16(ctx, out, n, 1) && has16(ctx, out, n, 2) && has16(ctx, out, n, 3)) then format * 100 + 2 else
+  if levels(ctx, pso, out, tex) != 2 then format * 100 + 3 else
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || !mean16(ctx, out, n) then format * 100 + 4 else
+  if center(ctx, pso, out, tex) = 0 || !mean16(ctx, out, n) then format * 100 + 5 else
+  42
+
+-- Two bytes: (0, 255), (80, 41), (160, 21) and (240, 3), with red in the first.
+-- The averages 120 and 80 stay whole numbers whichever two are averaged first.
+partial def twoBytes(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setU16(px, 0, 65280);
+  let b := Store.setU16(px, 2, 10576);
+  let c := Store.setU16(px, 4, 5536);
+  let d := Store.setU16(px, 6, 1008);
+  let tex := Metal.texAlloc(ctx, 2, 2, 30);
+  if Metal.texUpload(ctx, tex, px, 0, 8) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then 3001 else
+  if byte(ctx, out, 0) != 0 || byte(ctx, out, 1) != 255 || byte(ctx, out, 4) != 80 || byte(ctx, out, 5) != 41 then 3002 else
+  if byte(ctx, out, 8) != 160 || byte(ctx, out, 9) != 21 || byte(ctx, out, 12) != 240 || byte(ctx, out, 13) != 3 then 3003 else
+  if Metal.readU32(ctx, out, 8) != 0 || Metal.readU32(ctx, out, 12) != one() then 3004 else
+  if levels(ctx, pso, out, tex) != 2 then 3005 else
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || byte(ctx, out, 0) != 120 || byte(ctx, out, 1) != 80 then 3006 else
+  if center(ctx, pso, out, tex) = 0 || byte(ctx, out, 0) != 120 || byte(ctx, out, 1) != 80 then 3007 else
+  42
+
+-- Red of float texel k: -0.5, 2, 4 and 1000.5, which average to 251.5. Green is
+-- value(k), which averages to 3.
+partial def red(k: u64) : u64
+  requires k < 4
+:=
+  let half := F32.div(one(), F32.fromU64(2));
+  if k = 0 then F32.neg(half) else if k = 3 then F32.add(F32.fromU64(1000), half) else F32.fromU64(k * 2)
+
+partial def fillFloat(px: u64, format: u64, k: u64) : u64 uses [Store]
+  requires k <= 4 && (format = 55 || format = 65 || format = 105)
+:=
+  if k = 4 then 1 else
+  let a := if format = 65 then Store.setU16(px, k * 4, F32.f16Bits(red(k))) else
+           Store.setU32(px, if format = 55 then k * 4 else k * 8, red(k));
+  let b := if format = 65 then Store.setU16(px, k * 4 + 2, F32.f16Bits(F32.fromU64(value(k)))) else
+           if format = 105 then Store.setU32(px, k * 8 + 4, F32.fromU64(value(k))) else 0;
+  fillFloat(px, format, k + 1)
+
+partial def holds(ctx: u64, out: u64, k: u64, green: bool) : bool uses [Metal]
+  requires k < 4
+:=
+  is(ctx, out, k, red(k), if green then F32.fromU64(value(k)) else 0, 0, one())
+
+-- One float of 32 bits, and two floats of 16 or 32 bits.
+partial def lessFloat(ctx: u64, pso: u64, out: u64, px: u64, format: u64) : u64 uses [Metal, Store]
+  requires format = 55 || format = 65 || format = 105
+:=
+  let f := fillFloat(px, format, 0);
+  let green := format != 55;
+  let tex := Metal.texAlloc(ctx, 2, 2, format);
+  if Metal.texUpload(ctx, tex, px, 0, if format = 105 then 32 else 16) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then format * 100 + 1 else
+  if !(holds(ctx, out, 0, green) && holds(ctx, out, 1, green) && holds(ctx, out, 2, green) && holds(ctx, out, 3, green)) then format * 100 + 2 else
+  -- Filtering makes the second level. Before family 9 a GPU may not filter
+  -- 32-bit floats, and then there is one level.
+  let n := levels(ctx, pso, out, tex);
+  if n = 1 && format != 65 && Metal.info(ctx, 0) < 9 then 42 else
+  let half := F32.div(one(), F32.fromU64(2));
+  let mean := F32.add(F32.fromU64(251), half);
+  if n != 2 then format * 100 + 3 else
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || !is(ctx, out, 0, mean, if green then F32.fromU64(3) else 0, 0, one()) then format * 100 + 4 else
+  if center(ctx, pso, out, tex) = 0 || !is(ctx, out, 0, mean, if green then F32.fromU64(3) else 0, 0, one()) then format * 100 + 5 else
+  42
+
+-- Bits that half precision can't hold, in one and in two components.
+partial def fullFloat(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setU32(px, 0, 3226013659);
+  let b := Store.setU32(px, 4, 1343554297);
+  let single := Metal.texAlloc(ctx, 1, 1, 55);
+  if Metal.texUpload(ctx, single, px, 0, 4) = 0 || read(ctx, pso, out, single, 0, 0, 1) = 0 then 5511 else
+  if !is(ctx, out, 0, 3226013659, 0, 0, one()) then 5512 else
+  let pair := Metal.texAlloc(ctx, 1, 1, 105);
+  if Metal.texUpload(ctx, pair, px, 0, 8) = 0 || read(ctx, pso, out, pair, 0, 0, 1) = 0 then 10511 else
+  if !is(ctx, out, 0, 3226013659, 1343554297, 0, one()) then 10512 else
+  42
+
+-- One part of a format 92 texel, as the manual builds it: a half precision
+-- value without its sign and its lowest mantissa bits.
+partial def part11(x: u64) : u64 := Bit.and(Bit.shr(F32.f16Bits(x), 4), 2047)
+
+partial def part10(x: u64) : u64 := Bit.and(Bit.shr(F32.f16Bits(x), 5), 1023)
+
+-- Red in the lowest 11 bits, then 11 of green and 10 of blue.
+partial def pack92(r: u64, g: u64, b: u64) : u64 :=
+  Bit.or(Bit.or(part11(r), Bit.shl(part11(g), 11)), Bit.shl(part10(b), 22))
+
+-- Nine bits each from the lowest, then the exponent that they share. A
+-- component m reads as m * 2^(e - 24).
+partial def pack93(r: u64, g: u64, b: u64, e: u64) : u64 :=
+  Bit.or(Bit.or(r, Bit.shl(g, 9)), Bit.or(Bit.shl(b, 18), Bit.shl(e, 27)))
+
+-- The recipe without a GPU: a word worked out by hand, a negative zero that
+-- must not reach green, and the largest value before infinity.
+partial def recipe() : u64 :=
+  let half := F32.div(one(), F32.fromU64(2));
+  if pack92(one(), F32.fromU64(2), half) != 1881146304 then 9211 else
+  if pack92(2147483648, one(), one()) != pack92(0, one(), one()) then 9212 else
+  if part11(F32.fromU64(65504)) != 1983 || part10(F32.fromU64(65504)) != 991 then 9213 else
+  42
+
+-- Three floats in one 32-bit word. Texels 0 and 3 are equal, and so are 1 and
+-- 2, so the average is exact whichever two are averaged first.
+-- Format 92 gets (2.99, 16384, 0.76) and (1.04, 49152, 0.25). The shift rounds
+-- down, so they read as (95/32, 16384, 3/4) and (33/32, 49152, 1/4), which
+-- average to (2, 32768, 1/2).
+-- Format 93 gets (1, 2, 1/2) and (3, 6, 1/2) with four different exponents,
+-- which average to (2, 4, 1/2).
+partial def packed(ctx: u64, pso: u64, out: u64, px: u64, format: u64) : u64 uses [Metal, Store]
+  requires format = 92 || format = 93
+:=
+  let half := F32.div(one(), F32.fromU64(2));
+  let quarter := F32.div(one(), F32.fromU64(4));
+  let hundred := F32.fromU64(100);
+  let low := pack92(F32.div(F32.fromU64(299), hundred), F32.fromU64(16384), F32.div(F32.fromU64(76), hundred));
+  let high := pack92(F32.div(F32.fromU64(104), hundred), F32.fromU64(49152), quarter);
+  let w0 := Store.setU32(px, 0, if format = 92 then low else pack93(64, 128, 32, 18));
+  let w1 := Store.setU32(px, 4, if format = 92 then high else pack93(48, 96, 8, 20));
+  let w2 := Store.setU32(px, 8, if format = 92 then high else pack93(24, 48, 4, 21));
+  let w3 := Store.setU32(px, 12, if format = 92 then low else pack93(32, 64, 16, 19));
+  let r0 := if format = 92 then F32.div(F32.fromU64(95), F32.fromU64(32)) else one();
+  let g0 := F32.fromU64(if format = 92 then 16384 else 2);
+  let b0 := if format = 92 then F32.div(F32.fromU64(3), F32.fromU64(4)) else half;
+  let r1 := if format = 92 then F32.div(F32.fromU64(33), F32.fromU64(32)) else F32.fromU64(3);
+  let g1 := F32.fromU64(if format = 92 then 49152 else 6);
+  let b1 := if format = 92 then quarter else half;
+  let gm := F32.fromU64(if format = 92 then 32768 else 4);
+  let tex := Metal.texAlloc(ctx, 2, 2, format);
+  if Metal.texUpload(ctx, tex, px, 0, 16) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then format * 100 + 1 else
+  if !(is(ctx, out, 0, r0, g0, b0, one()) && is(ctx, out, 1, r1, g1, b1, one())) then format * 100 + 2 else
+  if !(is(ctx, out, 2, r1, g1, b1, one()) && is(ctx, out, 3, r0, g0, b0, one())) then format * 100 + 3 else
+  if levels(ctx, pso, out, tex) != 2 then format * 100 + 4 else
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || !is(ctx, out, 0, F32.fromU64(2), gm, half, one()) then format * 100 + 5 else
+  if center(ctx, pso, out, tex) = 0 || !is(ctx, out, 0, F32.fromU64(2), gm, half, one()) then format * 100 + 6 else
+  42
+
+-- The formats with fewer components, 16-bit steps or packed floats.
+partial def more(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := norm16(ctx, pso, out, px, 20, 1);
+  if a != 42 then a else
+  let b := norm16(ctx, pso, out, px, 60, 2);
+  if b != 42 then b else
+  let c := norm16(ctx, pso, out, px, 110, 4);
+  if c != 42 then c else
+  let d := twoBytes(ctx, pso, out, px);
+  if d != 42 then d else
+  let e := lessFloat(ctx, pso, out, px, 55);
+  if e != 42 then e else
+  let f := lessFloat(ctx, pso, out, px, 65);
+  if f != 42 then f else
+  let g := lessFloat(ctx, pso, out, px, 105);
+  if g != 42 then g else
+  let h := fullFloat(ctx, pso, out, px);
+  if h != 42 then h else
+  let r := recipe();
+  if r != 42 then r else
+  let i := packed(ctx, pso, out, px, 92);
+  if i != 42 then i else
+  packed(ctx, pso, out, px, 93)
 
 -- Whether the last error is exactly this text.
 partial def failed(text: u64) : bool uses [Metal, Store] :=
@@ -191,6 +421,8 @@ partial def cases(ctx: u64, pso: u64) : u64 uses [Metal, Store] :=
   if g != 42 then g else
   let h := older(ctx, pso, out, px);
   if h != 42 then h else
+  let m := more(ctx, pso, out, px);
+  if m != 42 then m else
   let i := refused(ctx, px);
   if i != 42 then i else
   let j := largest(ctx, pso, out, if Metal.info(ctx, 0) >= 10 then 32768 else 16384);
