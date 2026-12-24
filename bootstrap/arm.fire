@@ -6,14 +6,35 @@ def imHC(a):=(if a%65536!=0 then 1 else 0)+(if a/65536%65536!=0 then 1 else 0)+(
 def imNR(c,a,b):=if a=0||b>=4 then 0 else let d:=a%65536;let e:=if d=0 then 0 else emit(4068474880+b*2097152+(65535-d)*32+c);imNR(c,a/65536,b+1)
 def imNS(c,a,b):=if a!=0&&a%65536=0&&b<3 then imNS(c,a/65536,b+1)else let d:=emit(2457862144+b*2097152+a%65536*32+c);imNR(c,a/65536,b+1)
 def imSt(b,a,c):=if a!=0&&a%65536=0 then imSt(b,a/65536,c+1)else let d:=emit(3531603968+c*2097152+a%65536*32+b);imRe(b,a/65536,c+1)
-def imm(b,a):=let c:=18446744073709551615-a;if a!=0&&imHC(c)<imHC(a)then imNS(b,c,0)else imSt(b,a,0)
+-- The immediate field of AND, ORR and EOR for a: a rotated run of ones in an element of s bits
+-- that repeats. p is 2^(s/2), and r counts the rotations. 1 if a has no such form.
+def maskRun(a,s,p,r):=let k:=scS(a+1,0);if r=s then 1 else if k>0&&k<s then(if s=64 then 4194304 else 65536-s*2048)+(s-r)%s*65536+k*1024-1024 else maskRun(a/2+a%2*(p/2*p),s,p,r+1)
+def maskSize(a,s,p):=if s>2&&a%p=a/p then maskSize(a%p,s/2,if s=64 then 65536 else if s=32 then 256 else if s=16 then 16 else if s=8 then 4 else 2)else maskRun(a,s,p,0)
+def maskImm(a):=if a=0||a=18446744073709551615 then 1 else maskSize(a,64,4294967296)
+def imm(b,a):=let c:=18446744073709551615-a;let d:=imHC(a);let e:=imHC(c);let f:=if d>1&&e>1 then maskImm(a)else 1;let g:=a%4294967296;if f!=1 then emit(2986345440+f+b)else if d=4&&e>3&&g=a/4294967296 then(let h:=imm(b,g);emit(2852159488+b*65569))else if a!=0&&e<d then imNS(b,c,0)else imSt(b,a,0)
 def arBr(a,b,c):=patch(a,c+(b-a)%67108864)
 def juT(a):=arBr(emit(0),a,335544320)
-def jHr(a):=let b:=put(209,pc());arBr(a,pc(),335544320)
-def coH(a,b):=patch(a,1409286144+(pc()-a)*32+b)
-def arCa(a,b):=arBr(a,b,2483027968)
-def zeHe(a,b:bool):=if pc()-a>=262144 then aC(0,"conditional branch out of range")else let c:=put(209,pc());patch(a,(if b then 3036676105 else 3019898889)+(pc()-a)*32)
-def aE(b,a):=if a>=1048576 then leV(a-1048576,b)else if a>=16384 then mRg(b,a-16384)else if a>=4096&&a<8192 then emit(2432697312+(a-4096)*1024+b)else emit(4181722080+a%4096*128+b)
+def jHr(a):=arBr(a,pc(),335544320)
+-- A conditional branch whose target comes later. Its place holds 0, or the `cmp x,#0` that it
+-- replaces: then it becomes cbz or cbnz. c is a condition or an instruction without a target.
+-- The instruction at a, or 0 if nothing is there yet: pc()-1 is no place before the first one.
+def wordAt(a):=if a>=pc()then 0 else let f:=ce(251)+4*a;rtHalf(f)+rtHalf(f+2)*65536
+def brSlot(c):=let a:=pc()-1;let w:=wordAt(a);if c<1409286160&&c%8<2&&w/1024=3948544&&w%32=31&&pc()!=ce(209)then a else emit(0)
+def brTo(a,c,t):=let w:=wordAt(a);patch(a,(t-a)%524288*32+(if w=0 then c else w/32%32+(if c%16=1||c%16=8 then 3036676096 else 3019898880)))
+def coH(a,b):=brTo(a,1409286144+b,pc())
+-- The place of a call whose target comes later holds a call, as slotReg reads 0 as a branch.
+def callSlot():=emit(2483027968)
+def arCa(a,b):=if wordAt(a)!=2483027968 then aC(0,"not a call")else arBr(a,b,2483027968)
+def zeHe(a,b:bool):=if pc()-a>=262144 then aC(0,"conditional branch out of range")else patch(a,(if b then 3036676105 else 3019898889)+(pc()-a)*32)
+-- What an instruction can change: 0 nothing (a branch forward, or a place for one), 1 one general
+-- register, 2 the vector register or the general one that it names, 3 more or something else.
+def insKind(w):=let t:=w%32;let a:=w/16777216;if w=0||((a=84||a=180||a=181)&&w/8388608%2=0)then 0 else if w/33554432%8=5||(w/67108864%8=4&&(t<31||(a!=145&&a!=209)))||(a%64=57&&w/4194304%4=1)||(a%64=56&&w/2097152%8=3&&w/1024%4=2)then 1 else if w/33554432%8=7 then 2 else 3
+-- The register that still holds a frame slot, or 32. s is the store of the slot from register 0. The
+-- scan goes back from p over at most k instructions that write one register, the frame or nothing, and
+-- stops at the last label (209), at a call, and at a store through a pointer. The last one is only
+-- caution, as no emitter has a pointer to a slot that aE loads (scan_sound in proofs/SlotReg.lean).
+def slotReg(p,s,k):=let w:=wordAt(p);let t:=w%32;let a:=insKind(w);let q:=w-2835350496-(s-4177527776)*32;let c:=if s>4177593312||q/32%32!=0 then 65536 else q;if p<ce(209)||p=0||k=0 then 32 else if w-t=s||w-t=s+4194304||c<32768 then t else if c+32768<32768 then c/1024%32 else if a=0||((w/4194304=996||w/4194304=676)&&w/32%32=31)then slotReg(p-1,s,k-1)else if a<3 then(let r:=slotReg(p-1,s,k-1);if r=t then 32 else r)else 32
+def aE(b,a):=if a>=16384 then mRg(b,a-16384)else if a>=4096&&a<8192 then emit(2432697312+(a-4096)*1024+b)else let s:=a%4096*128;let r:=slotReg(pc()-1,4177527776+s,64);if r<32 then mRg(b,r)else emit(4181722080+s+b)
 def aH(b,a):=if a=4095 then mRg(0,b)else if a>=16384 then mRg(a-16384,b)else emit(4177527776+a*128+b)
 def cgCP(a,b,c:bool):=if a>=b then 0 else let d:=emit((if c then 2843694003 else 2839499699)-a*63486);cgCP(a+1,b,c)
 def frTL():=aC(if ce(202)=0 then 0 else eP(ce(202)),"function needs more than 4080 bytes of stack; split it")
@@ -24,7 +45,7 @@ def leFr():=leFS(0)
 def inBy(c,b,a):=if a>b then 0 else let d:=if a<b then byte(c,a)else 0;let e:=if a+1<b then byte(c,a+1)else 0;let f:=if a+2<b then byte(c,a+2)else 0;let g:=if a+3<b then byte(c,a+3)else 0;let h:=emit(d+256*e+65536*f+16777216*g);inBy(c,b,a+4)
 def literal(a,b,c):=let d:=qA(268435520+a,0);let e:=inBy(b,c,0);jHr(d)
 def cSt(b,a):=literal(b,a,length(a))
-def cgIc(a):=if a4()then if a6(a,"rtTarget")then imm(0,ce(5))else if a6(a,"rtRoot")then mRg(0,28)else if a6(a,"rtSetRoot")then mRg(28,0)else if raGe(a)!=0 then emit(cgMO(a,true))else if raSe(a)!=0 then let b:=emit(cgMO(a,false)+1);mRg(0,1)else if e1(a)>4&&maT(pos(a),4,"sys_")then let b:=if b5()&&a6(a,"sys_read")then"_read"else if b5()&&a6(a,"sys_write")then"_write"else toS(a)+4;eXt(b)else aC(pos(a),"unknown runtime function")else aC(pos(a),"intrinsic outside compiler")
+def cgIc(a):=if a4()then if a6(a,"rtTarget")then imm(0,ce(5))else if a6(a,"rtRoot")then mRg(0,28)else if a6(a,"rtSetRoot")then mRg(28,0)else if e1(a)>4&&maT(ce(a),4,"sys_")then let b:=if b5()&&a6(a,"sys_read")then"_read"else if b5()&&a6(a,"sys_write")then"_write"else toS(a)+4;eXt(b)else aC(ce(a),"unknown runtime function")else aC(ce(a),"intrinsic outside compiler")
 def aCc(a,b:bool):=if a=15 then 0 else if a=16 then 1 else if a=17 then if b then 11 else 3 else if a=18 then if b then 13 else 9 else if a=19 then if b then 12 else 8 else if b then 10 else 2
 def b3(a):=if a%2=0 then a+1 else a-1
 def arSe(a,b):=emit(2594113504+b3(b)*4096+a)

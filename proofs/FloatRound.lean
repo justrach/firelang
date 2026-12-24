@@ -6,15 +6,17 @@ import Lean.Util.CollectAxioms
 # Float operations: one rounding per operation, and only instructions of the target's level
 
 `xloop.fire` compiles `Float.add(x, Float.mul(y, z))` in a loop (`xlEI`), and `m[i] := m[i] + s * a[i]` for four vectors
-at a time (`xlAP`, `xlAxpyLoop`; on ARM64 `neonEmitF64Axpy` in `neon.fire`). `bytebuf.fire` (`xFlr`) has `Float.floor`. The rules:
+at a time (`xlAP`, `xlAxpyLoop`; on ARM64 `neEA` and `nbAx` in `neon.fire`). `bytebuf.fire` (`xFlr`) has `Float.floor`. The rules:
 
 1. The product is rounded, and then the sum, whatever form the code has. So vectors give the same bits as the loop that
    does one element after the other, and as the code of a function without a loop. A fused multiply-add rounds once.
 2. `floor(x)` is `trunc(x)`, minus 1 if that is above `x`.
 3. An instruction after SSE2 is chosen by the level of the target (`cell(9)`, x86-64-v3) and not by its system.
+4. The operands of the vectors have the order of the source. An operation on two NaNs has the left one as its result, so
+   neither the sum nor the product may be turned round.
 
 A finite Float is an integer times a power of two here. Aliasing of the two slices is not part of this model: a test at
-run time (`y0` in `xlAxpyLoop`) keeps the vectors to slices that do not overlap in a bad way.
+run time (`B` in `xlAxpyLoop`) keeps the vectors to slices that do not overlap in a bad way.
 -/
 
 set_option autoImplicit false
@@ -116,6 +118,34 @@ theorem wide_fused_unsound :
     wide (fun x v => once x (v * 10)) (fun x v => twice x (v * 10)) (fun _ => tenth) 1 1 1 0 (fun _ => -(2 ^ 55)) 0
       ≠ scalar (fun x v => twice x (v * 10)) (fun _ => tenth) 2 0 (fun _ => -(2 ^ 55)) 0 := by decide
 
+/-! ## The order of the operands -/
+
+/-- What the source has. `t % 2 = 1`: `k * b`, not `b * k`. `t / 2 = 1`: the product is the left term of the sum. -/
+def source (mul add : α → α → α) (t : Nat) (k b c : α) : α :=
+  let p := if t % 2 = 1 then mul k b else mul b k
+  if t / 2 = 1 then add p c else add c p
+
+/-- `xlAP`: `k` is in xmm0 and `b` is loaded into xmm1. The product goes to xmm(1 + t % 2), `c` to the other one of xmm1 and
+xmm2, and the sum to the one that has the left term. Each instruction writes over its left operand. -/
+def code (mul add : α → α → α) (t : Nat) (k b c : α) : α :=
+  let (r1, r2) := if t % 2 = 1 then (c, mul k b) else (mul b k, c)
+  if t % 3 = 0 then add r2 r1 else add r1 r2
+
+theorem order_sound (mul add : α → α → α) (t : Nat) (h : t < 4) (k b c : α) :
+    code mul add t k b c = source mul add t k b c := by
+  match t, h with
+  | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+
+/-- `none` is a number and `some n` the NaN with payload `n`; the left of two NaNs stays. -/
+def nan (x y : Option Nat) : Option Nat := x <|> y
+
+/-- One order for all four sources, as the vectors had it: `c + b * k` keeps the NaN of `c`, but `k * b + c` that of `k`. -/
+theorem one_order_unsound :
+    code nan nan 0 (some 1) (some 3) (some 2) = some 2 ∧ source nan nan 3 (some 1) (some 3) (some 2) = some 1 := by decide
+
+/-- With at most one NaN the order does not matter, so ordinary numbers do not show the fault. -/
+theorem order_needs_two_nans (x : Option Nat) : nan x none = nan none x := by cases x <;> rfl
+
 /-! ## Floor -/
 
 /-- CVTTSD2SI, UCOMISD and SBB for `x = n / d`. -/
@@ -188,6 +218,9 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``scalar_add,
     ``wide_sound,
     ``wide_fused_unsound,
+    ``order_sound,
+    ``one_order_unsound,
+    ``order_needs_two_nans,
     ``floor_sound,
     ``trunc_unsound,
     ``level_sound,

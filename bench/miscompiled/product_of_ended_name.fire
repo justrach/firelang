@@ -1,0 +1,10 @@
+-- expect: 944920
+-- The scope of y ends, x takes over its register, and x * 24 was y * 24.
+partial def f(m: ByteBuf, i: u64, a: u64, b: u64, c: u64) : ByteBuf :=
+  if i >= byteBufLen(m) then m else
+  f(byteBufSet(m, i, (let x := (let y := Bit.xor(a, b); Bit.mul(y, 24)); let w := Bit.mul(x, 24); Bit.add(x, Bit.mul(w, 5)))), i + 1, Bit.add(a, 1), b, c)
+partial def total(b: Bytes, i: u64, n: u64) : u64 := if i >= byteLen(b) then n else total(b, i + 1, Bit.add(Bit.mul(n, 3), byteGet(b, i)))
+partial def g(k: u64) : u64
+  requires k <= 64
+:= let c := f(byteBuf(k), 0, 100, 9, 7); let r := total(byteBufBytes(c), 0, 0); let d := byteBufDrop(c); r
+#eval g(9)
