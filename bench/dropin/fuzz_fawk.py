@@ -392,6 +392,7 @@ def substitutions(r):
             lambda: 't = $0; n = %s(/%s/, "%s", t); print n, t, length(t)' % (r.choice(['sub', 'gsub', 'gsub', 'gsub']), x, replacement(r)),
             lambda: 's = $0; n = %s(/%s/, "%s"); print n, $0, $1; $0 = s' % (r.choice(['sub', 'gsub']), x, replacement(r)),
             lambda: 'if (NF > 1) { s = $0; n = %s(/%s/, "%s", $2); print n, $0; $0 = s }' % (r.choice(['sub', 'gsub']), x, replacement(r)),
+            lambda: 's = $0; $%d = "%s"; n = %s(/%s/, "%s"); print n, $0, $1, NF; $0 = s' % (r.randint(1, 4), r.choice(['', '', 'a', 'xyz']), r.choice(['sub', 'gsub']), x, replacement(r)),
             lambda: 'n = match($0, /%s/); print n, RSTART, RLENGTH' % x,
             lambda: 'n = split($0, a, /%s/); printf "%%d:", n; for (i = 1; i <= n; i++) printf "<%%s>", a[i]; print ""' % x])()
     return Case([], '{ ', [one() for _ in range(r.randint(1, 10))], '; ', ' }', lines(r, lambda: text(r), 3, 60))
@@ -439,10 +440,12 @@ def searches(r):
     texts = ['needle', 'if', 'return', '"name":', 'zq', 'the longest text to look for', 'x', '-->']
     t, u = r.sample(texts, 2)
     plain = lambda s: '/%s/' % s
+    def loose(s):  # a pattern without a text that each match has
+        return ''.join(x if x in ' "' else r.choice(['[%s%s]' % (x, r.choice('aeqz')) if x != '-' else '[-+]', '(%s|%s)' % (x, r.choice('aeqz')), '[^0-9]', '.', '[a-z:"]' if x not in '->' else '[->]']) for x in s[:r.randint(2, 9)])
     rest = r.random() < .3  # the program sees something of the other records too: their number, or the next one
     def rule(t, u):
         when = r.choice([plain(t), plain(t) + ' && ' + plain(u), plain(t) + ' && $2 > 5', '$1 == "%s"' % t.replace('"', '\\"'), '$2 ~ ' + plain(t), 'NF > 2 && ' + plain(t), '/%s.*%s/' % (t, u), '/^%s/' % t, '/%s$/' % t,
-                         '!' + plain(t) + ' && ' + plain(u)])
+                         '!' + plain(t) + ' && ' + plain(u), plain(t) + ' || ' + plain(u), '/%s|%s/' % (t, u), '/%s/' % loose(t), '/%s|[0-9]%s/' % (loose(t), u), '$1 ~ /%s|%s$/' % (t, loose(u)), '(%s || $2 == "9") && NF' % plain(t)])
         acts = ['print', 'print $1, $NF', 'n++', 'gsub(/[a-e]/, "", $2); print $2', 'gsub(/%s/, "<&>"); print' % t, 's += $2', 'c[$1]++', 'print length($0)']
         acts += ['print NR', 'if ((getline) > 0) print "after:", $0'] * rest
         swap = '%s(%s, %s%s)' % (r.choice(['gsub', 'gsub', 'sub']), r.choice([plain(t), plain(t), '"%s"' % t.replace('"', '\\"'), '/%s[ a-z]*/' % t]), r.choice(['""', '"&"', '"-"', '"%s&"' % u.replace('"', '\\"'), '$1', 'NF']), r.choice(['', '', '', ', $0', ', $2']))
@@ -625,19 +628,83 @@ def lost_infinity(want, got):
     return len(lines) == len(others) and all(x == y or INFINITY.search(x) and len(x) == len(y) and y.startswith(INFINITY.sub(b'', x)) for x, y in zip(lines, others))
 
 
-# Where fawk does not do as GNU awk 5.2.1, and the other awks do as fawk: (what it is and why, how such a program looks).
-# That another awk does as fawk is no reason by itself: fawk would become a mixture of all of them.
+# An element, and what may stand before it and cannot be one or has to stay one.
+ELEMENT = re.compile(r'"(?:\\.|[^"\\])*"|(?<=[(,~{;&|!])\s*/(?:\\.|\[\^?\]?[^]\n]*\]|[^/\\\n])+/|(?<![\w"])(?P<array>[a-z]\w*)\[(?P<index>[^][]*)\](?!\s*(?:\+\+|--|(?:[-+*/%^]|)=(?!=)))')
+PLACE = re.compile(r'(?:\+\+|--|\bdelete|\bgetline|\bg?sub\([^;\n]*,)\s*$')
+
+
+def valued_elements(text):
+    """The program, in which each element without a value gets the value "" just before it is used."""
+    def value(g):
+        return g[0] if not g['array'] or PLACE.search(text, 0, g.start()) else f'valued_({g["array"]}, {g["index"]})'
+    return ELEMENT.sub(value, text) + '\nfunction valued_(x, i) { if (x[i] == 0 && x[i] == "") x[i] = ""; return x[i] }'
+
+
+def made_elements(text):
+    """The program, in which sub() and gsub() find an element that does not exist with the value ""."""
+    return re.sub(r'(\bg?sub\([^;\n]*?, *)("(?:\\.|[^"\\])*"|\$?\w+(?:\+\+)?)(, *(\w+)\[([^][]*)\] *\))', r'\1made_(\4, \5) \2\3', text) \
+        + '\nfunction made_(x, i) { if (x[i] == 0 && x[i] == "") x[i] = ""; return "" }'
+
+
+def made_fields(text):
+    """The program, in which sub() and gsub() find a field that does not exist with the value ""."""
+    return re.sub(r'(\bg?sub\([^;\n]*?, *)("(?:\\.|[^"\\])*"|\$?\w+(?:\+\+)?)(, *\$(\w+|\([^()]*\)) *\))', r'\1made_(\4) \2\3', text) \
+        + '\nfunction made_(i) { if (i > NF) $i = ""; return "" }'
+
+
+def split_records(text):
+    """The program, in which a record is split into fields before RS changes."""
+    return re.sub(r'\bRS = ', 'RS = split_(NF) ', text) + '\nfunction split_(n) { return "" }'
+
+
+def copied_fields(text):
+    """The program, in which functions get a copy of a field."""
+    names = '|'.join(re.findall(r'\bfunction (\w+)\(', text))
+    return re.sub(r'(?<!function )\b(?:%s)\([^()]*\)' % names, lambda g: re.sub(r'\$\w+', r'copy_(\g<0>)', g[0]), text) + '\nfunction copy_(s) { return s "" }'
+
+
+def everywhere(change, data=False):
+    """The same change to all of a case's program, and to its input."""
+    def changed(case):
+        return case._replace(options=[change(x) for x in case.options], before=change(case.before), body=[change(x) for x in case.body], after=change(case.after), data=change(case.data) if data else case.data)
+    return changed
+
+
+# What an awk other than GNU's may do wrong, or in its own way, and what the cases have in place of it then: the reason, a
+# program with its input and locale that shows it, what comes out if the awk does as fawk, and the change to a case. Only
+# what the deciding awk of this host does is left out. On macOS 27 that awk is version 20200816. It reads and compares
+# characters in UTF-8, but length() and substr() count bytes, as in no later version; fawk counts characters there too.
+FAULTS = [
+    ('at the end of the input "getline x" changes x', ['{ getline x; print x }'], 'a\nb\nc\n', 'C', b'b\nb\n',
+     everywhere(lambda t: re.sub(r'(?<![(|] )(?<![(|])\bgetline ([a-z])\b', r'if ((getline getl) > 0) \1 = getl', t))),
+    ('0x10 is 16', ['{ print $1 + 0 }'], '0x10\n', 'C', b'0\n', everywhere(lambda t: t.replace('0x', '1x'), data=True)),
+    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', 'C', b'-0\n', everywhere(lambda t: re.sub(r'(= |^)-0\b', r'\g<1>0', t))),
+    ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', 'C', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
+    ('there is no \\y, \\w, \\W, \\s and \\<', ['/a\\y/ && /^\\w\\W\\s\\</'], 'a  b a\n', 'C', b'a  b a\n', everywhere(lambda t: re.sub(r'\\[ywWs<]', '.', t))),
+    ('"" is in "" at 0, not at 1', ['BEGIN { print index("", "") }'], '', 'C', b'1\n', everywhere(lambda t: re.sub(r'\bindex\((?!f?\()((?:[^(),"]|"[^"]*"|\([^()]*\))*), ', r'index(\1 "+", ', t))),
+    ('[[:alpha:]] and its like know no character but those of ASCII', ['/^[[:alpha:]]$/'], 'é\n', 'C.UTF-8', 'é\n'.encode(),
+     lambda case: case if case.locale == 'C' else everywhere(lambda t: re.sub(r'\[\[:\w+:\]\]', '[a-f]', t))(case)),
+    ('length() and substr() count bytes in UTF-8 too', ['{ print length($0) substr($0, 2) }'], 'éa\n', 'C.UTF-8', b'2a\n', lambda case: case._replace(locale='C')),
+    ('bytes that are no character stay as they are, or end the program', ['{ x = toupper($0); print length(x), x }'], '\udce9a\n', 'C.UTF-8', '2 \ufffdA\n'.encode(),
+     lambda case: case if case.locale == 'C' else everywhere(lambda t: re.sub('[\udc80-\udcff]+', 'q', t), data=True)(case)),
+]
+
+# Where fawk does not do as GNU awk 5.2.1, and another awk does as fawk: what it is and why, how such a program looks, and
+# the program without the reason, with which fawk has to do as GNU awk. That another awk does as fawk is no reason by
+# itself: fawk would become a mixture of all of them.
 AGREED = [
     ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes the text "" of an element of an array that does not exist',
-     re.compile(r'\bg?sub\([^;\n]*, *\w+\[')),
+     re.compile(r'\bg?sub\([^;\n]*, *\w+\['), made_elements),
     ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes all fields up to one that does not exist',
-     re.compile(r'\bg?sub\([^;\n]*, *\$')),
+     re.compile(r'\bg?sub\([^;\n]*, *\$'), made_fields),
     ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
-     re.compile(r'\bsplit\([^/]*/\^')),
+     re.compile(r'\bsplit\([^/]*/\^'), None),
     ('an element of an array that was never given a value is 0 and "" at once; GNU awk 5.2.1 makes one of the two of it when it is printed or given to a function',
-     re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S)),
+     re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S), valued_elements),
+    ('a function that gets a field and changes the record with sub() or gsub() still has the field; GNU awk 5.2.1 shows freed memory then',
+     re.compile(r'\bfunction (\w+)\(.*\bg?sub\(.*\b\1\([^()]*\$', re.S), copied_fields),
     ('a record is split as it was read, also if a rule sets RS before it uses a field; GNU awk splits a paragraph as if RS had been the new one',
-     re.compile(r'\bRS = "".*\bRS = "[^"]', re.S)),
+     re.compile(r'\bRS = "".*\bRS = "[^"]', re.S), split_records),
 ]
 
 
@@ -648,6 +715,15 @@ class Host:
         self.judge = Path(reference or next((p for p in (found[0], found[1], '/usr/bin/awk') if p and os.path.exists(p)), '/usr/bin/awk')).resolve()
         self.others = [p for p in {Path(p).resolve() for p in found if p} if p != self.judge]
         self.why = self.reason = ''
+        self.faults = []
+
+    def look(self):
+        """Finds out which of FAULTS the deciding awk has."""
+        for fault in FAULTS:
+            why, arguments, data, locale, right, _ = fault
+            done = self.run(self.judge, Case(arguments, '', [], '', '', data, False, locale))
+            if done is None or done[:2] != (0, right):
+                self.faults.append(fault)
 
     def version(self):
         for flag in ('--version', '-W version'):
@@ -678,7 +754,7 @@ class Host:
             return 'FAIL'
         self.reason = ''
         if not got[2]:
-            self.reason = next((why for why, pattern in AGREED if GNU and pattern.search(program(case))), '')
+            self.reason = next((why for why, pattern, _ in AGREED if GNU and pattern.search(program(case))), '')
             if (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
@@ -691,14 +767,19 @@ class Host:
 
     def judged(self, case):
         """The verdict. If the case may be of a kind in AGREED, the smallest such case that still differs decides: the
-        other awks may do something else in another part of the program, and the reason is that of this case."""
+        other awks may do something else in another part of the program. It has to be the same without the reason."""
         verdict = self.verdict(case)
-        if self.reason and verdict in ('known', 'FAIL'):
-            if self.verdict(self.smaller(case, alike=('known', 'FAIL'))) == 'known':
-                return 'known'
-            self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + self.why
-            return 'FAIL'
-        return verdict
+        if not self.reason or verdict not in ('known', 'FAIL'):
+            return verdict
+        case = self.smaller(case, alike=('known', 'FAIL'))
+        verdict, why = self.verdict(case), self.why
+        if verdict == 'known':
+            for reason, pattern, without in AGREED:
+                if pattern.search(program(case)) and (not without or self.verdict(case._replace(before=without(program(case)), body=[], after='')) == 'same'):
+                    self.reason = reason
+                    return 'known'
+        self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + why
+        return 'FAIL'
 
     def smaller(self, case, seconds=20, alike=('FAIL',)):
         """The case with fewer statements and lines that still has such a verdict."""
@@ -762,13 +843,20 @@ def main():
     global GNU
     kinds = [k for k in KINDS if args.kind in (None, k.__name__)]
     count, reasons, failed, start = {k.__name__: Counter() for k in kinds}, Counter(), 0, time.monotonic()
+    left_out = Counter()
     with tempfile.TemporaryDirectory(prefix='fuzz-fawk-') as home:
         host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), make_env(home))
         version = host.version()
         GNU = 'GNU' in version
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)
+        if not GNU:
+            host.look()
         for i in range(args.cases) if args.case is None else [args.case]:
             name, case = generate(args.seed, i, kinds)
+            for why, _, _, _, _, change in host.faults:
+                without = change(case)
+                left_out[why] += without != case
+                case = without
             verdict = host.judged(case)
             count[name][verdict] += 1
             if verdict == 'known':
@@ -783,6 +871,8 @@ def main():
     total = sum(count.values(), Counter())
     for name, c in count.items():
         print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
+    for why, _, _, _, _, _ in host.faults:
+        print(f'  left out in {left_out[why]} cases, because the deciding awk has it otherwise: {why}')
     for reason, n in reasons.most_common():
         print(f'  known: {n} x {reason}')
     judged = total['same'] + total['known'] + total['FAIL']
