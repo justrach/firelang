@@ -8,6 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 import resource
+import select
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,11 @@ SIDES = [
     ('the output before a command that is read', ['BEGIN { print "a"; "echo c >&2; echo b" | getline x; print x }'], b'', 0, b'a\nc\nb\n', b'c\na\nb\n'),
     ('the output before a file that is read', ['BEGIN { print "a"; getline x < "key1.txt"; print "b" > "/dev/stderr"; print "c" }'], b'', 0, b'a\nb\nc\n', b'b\na\nc\n'),
     ('the output before a file that is written', ['BEGIN { print "a"; print "f" > "o6.txt"; print "b" > "/dev/stderr"; print "c" }'], b'', 0, b'a\nb\nc\n', b'b\na\nc\n'),
-    ('the output before a standard stream', ['BEGIN { print "a"; print "b" > "/dev/stderr"; getline x < "/dev/stdin"; print x > "/dev/stderr"; print "c" }'], b's\n', 0, b'b\ns\na\nc\n', b'b\ns\na\nc\n'),
+    ('the output before a standard stream', ['BEGIN { print "a"; print "b" > "/dev/stderr"; getline x < "/dev/stdin"; print x > "/dev/stderr"; print "c" }'], b's\n', 0, b'b\na\ns\nc\n', b'b\ns\na\nc\n'),
+    ('the output before getline', ['BEGIN { print "x" | "sort"; print "a"; getline y < "key1.txt"; print "b"; getline y < "key1.txt"; print "c"; close("sort") }'], b'', 0, b'a\nb\nx\nc\n', b'a\nb\nc\nx\n'),
+    ('the output before getline, with more after it was written', ['BEGIN { print "x" | "sort"; getline y < "key1.txt"; print "a"; getline y < "key1.txt"; fflush(); print "b"; close("sort") }'], b'', 0, b'a\nx\nb\n', b'a\nb\nx\n'),
+    ('the output before getline, and standard error', ['BEGIN { getline y < "key1.txt"; print "a"; getline y < "key1.txt"; print "b"; print "c" > "/dev/stderr"; print "d" }'], b'', 0, b'a\nc\nb\nd\n', b'c\na\nb\nd\n'),
+    ('commands end in the order of their places', ['BEGIN { getline x < "key1.txt"; print 1 | "sort"; print 2 | "sort -r"; close("key1.txt"); print 3 | "sort -n"; print 4 | "sort -k1" }'], b'', 0, b'3\n1\n2\n4\n', b'4\n3\n2\n1\n'),
     ('a command ends after the rest of the output', ['BEGIN { print "x" | "cat; exit 4"; print "y"; exit 3 }'], b'', 3, b'y\nx\n', b'x\ny\n'),
     ('several commands end in the order they began', ['BEGIN { print "1" | "cat > /dev/null; sleep 0.2; echo one"; print "2" | "cat > /dev/null; echo two"; print "last" }'], b'', 0,
      b'last\none\ntwo\n', b'two\none\nlast\n'),
@@ -425,6 +430,14 @@ def sides(candidate, as_bsd, ref_awk, gnu, work, env):
                 want = outputs[0 if bsd else 1]
                 r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=LIMIT)
                 yield (f'{label}, {where}: {args!r}\n  expected {code}, {want!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}', (r.returncode, r.stdout) == (code, want))
+            if bsd and awk == awks[0]:  # Older awks of the BSDs do not wait for a command that has a place after the first 16.
+                r = subprocess.run([str(awk), 'BEGIN { for (n = 0; n < 2; n++) for (i = 0; i < 70; i++) print i > ("many" i); print 1 | "sort"; close("many0"); close("many66"); print 2 | "sort -n"; print 3 | "sort -r"; print 4 | "sort -k1" }'],
+                                   cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT, preexec_fn=few_files)
+                yield f'the places of commands after many files: {r!r:.500}', r.stdout == b'2\n3\n1\n4\n'
+                with subprocess.Popen([str(awk), 'BEGIN { printf "name? "; getline x < "-"; print x }'], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                    asked = os.read(p.stdout.fileno(), 6) if select.select([p.stdout], [], [], LIMIT)[0] else b''
+                    said, _ = p.communicate(b'me\n')
+                yield f'a question before getline waits for the answer: {asked!r}, {said!r}', (asked, said) == (b'name? ', b'me\n')
             if Path('/dev/full').exists():
                 r = subprocess.run([*start, 'sh', '-c', '"$0" "$@" > /dev/full', str(awk), 'BEGIN { print "x" }'], cwd=work, env=env, input=b'', capture_output=True, timeout=LIMIT)
                 yield f'no space for the output, {where}: {awk} gives {r.returncode}, {r.stderr!r:.300}', r.returncode == (2 if bsd else 1) and r.stderr
@@ -531,6 +544,10 @@ AS_GNU = [
     # GNU awk makes an unsigned int of the number, which C does not define for one below 0: on x64 that leaves the low bits,
     # as in fawk everywhere, on ARM64 0.
     ('%c of numbers below 0', ['BEGIN { OFMT = "%-5c|"; print -191.5; printf "%c|%3c\\n", -191, -190.9 }'], None, 0, 'A    |\nA|  B\n', '\0    |\n\0|  \0\n'),
+    ('NF that is no integer', ['{ x = NF /= 2; print x, NF, $0; for (i = 1; i <= NF; i++) print i, $i; print $3 "|" $(NF + .5); $3 = "q"; print NF; NF = 1.5; $1 = "z"; print NF; $0 = $0; print NF; NF -= .5; NF++; print NF, $0 }'],
+     b'a b c\n', 0, '1.5 1.5 a\n1 a\n|\n3\n1.5\n1\n1.5 z\n'),
+    ('NF that is nearly below 0', ['{ NF = -.5; print NF, $0; $2 = "x"; print NF, $0 }'], b'a b\n', 0, '-0.5 \n2  x\n'),
+    ('NR that is no integer', ['NR == 1 { NR = 2.7 } { print NR; NR += 1.5; print NR }'], b'a\nb\n', 0, '2\n3\n4\n5\n'),
     ('-v FS that is no regular expression', ['-v', 'FS=((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-F that is no regular expression', ['-F', '((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-v RS that is no regular expression', ['-v', 'RS=((', '{ print $1 }'], b'a b\n', 2, ''),
@@ -1187,6 +1204,8 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             ('& and backslash in replacements',
              ['BEGIN { s = "hello"; gsub(/l/, "[&]", s); print s; gsub(/\\[l\\]/, "\\\\&", s); print s; t = "aaa"; print gsub(/x*/, "-", t), t }'], None),
             ('sub on a field rebuilds $0', ['{ n = gsub(/o/, "0", $2); print n, $0; sub(/^a/, "A"); print $1 }', '-'], b'a  foo   b\na bar c\n'),
+            ('NR below 0', ['BEGIN { NR = -3 } NR == -2, NR == -1 { print "in", $0 } NR < 0 { a[NR] = $1; s += NR } NR % 2 { print NR, NR "" } NR == 0 { print } END { print NR, FNR, -NR, NR + 1, a[-2], a[-1], s }'], b'a\nb\nc\nd\n'),
+            ('FNR and NR turned around', ['{ FNR = -FNR; NR = -NR; print FNR, NR; NR++; print NR }'], b'a\nb\nc\n'),
             ('arrays that grow while others do, with keys of all lengths', ['function key(i) { return substr("abcdefghijklmnopqrstuvwxyz0123456789", 1 + i % 20, 1 + i % 17) i }\nfunction f(n,  a, i) { for (i = 0; i < n; i++) a["k" i] = i; return length(a) }\nBEGIN {\nfor (i = 0; i < 60000; i++) { a[key(i)] = i "v"; if (i % 3 == 0) b[i % 5000, key(i)] = key(i); if (i % 6000 == 0) s += f(3000); if (i % 7 == 0) { c[key(i)]; delete c[key(i - 700)] } }\nfor (i = 0; i < 60000; i++) n += a[key(i)] == i "v"\nfor (k in b) { split(k, p, SUBSEP); m += b[k] == p[2] }\nfor (k in c) h += length(k)\nprint length(a), length(b), length(c), n, m, h, s\n}'], None),
             ('gsub with a longer and a shorter text',
              ['{ gsub(/[0-9]+/, "<number>"); print; gsub(/<number>/, ""); print }', '-'], b'a1b22c333\n12345\nnone\n'),
@@ -1506,7 +1525,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
         # What there is no room for is told, not cut.
         limits = [('a width of 1 GiB', ['BEGIN { printf "%1073741824d", 1 }']), ('a width beyond all numbers', ['BEGIN { printf "%99999999999999999999999d", 1 }']),
                   ('a width of 2 ^ 40 as an argument', ['BEGIN { x = sprintf("%-*d", -2 ^ 40, 1) }']), ('a precision of 5e9', ['BEGIN { printf "%.5000000000f", 1 }']),
-                  ('a long CONVFMT', ['BEGIN { CONVFMT = "%.4001f" }']), ('a long OFMT', ['-v', 'OFMT=%4001d', 'BEGIN { print 1.5 }']), ('a long text in OFMT', ['BEGIN { OFMT = sprintf("%400s%%.2f", "") }'])]
+                  ('a number of fields beyond the largest', ['{ NF = 16777217; print NF }']), ('a field beyond the largest', ['{ $16777217 = "x"; print NF }']), ('a long CONVFMT', ['BEGIN { CONVFMT = "%.4001f" }']), ('a long OFMT', ['-v', 'OFMT=%4001d', 'BEGIN { print 1.5 }']), ('a long text in OFMT', ['BEGIN { OFMT = sprintf("%400s%%.2f", "") }'])]
         if large:  # Texts of 1 GiB or more, of which all have to be told of; the first is just short enough.
             LIMIT = 300
             half = 'BEGIN { x = sprintf("%536870912s", "a"); y = sprintf("%536870911s", "b"); $0 = "a b c"; '
@@ -1521,7 +1540,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                 failures.append(f'a text of 1 GiB - 1: {r.returncode} {r.stdout[:200]!r} {r.stderr[:200]!r}')
         for label, args in limits:
             extra += 1
-            r = run_tool(candidate, args, work, env)
+            r = run_tool(candidate, args, work, env, b'a\n')
             if r.returncode != 2 or r.stdout or not r.stderr:
                 failures.append(f'{label}: expected status 2 and a message, got {r.returncode} {r.stdout[:200]!r} {r.stderr[:200]!r}')
 

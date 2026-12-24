@@ -12,14 +12,19 @@ takes more than TIMEOUT seconds or prints more than 20 MB says nothing and is le
 POSIX leaves room and where one of them has a fault. A difference is known, and does not fail the run, exactly
 if
 
-  1. it is of one of the kinds in AGREED below, each with its reason, and another awk of the host, out of
-     original-awk and mawk, exits with the same status as fawk and prints the same bytes, both for the smallest part
-     of the program and the input that still differs (where GNU awk does not decide, another awk is enough),
+  1. it is of one of the kinds in AGREED below, each with its reason. That holds for the smallest part of the program and
+     the input that still differs: it looks like that kind, another awk of the host, out of original-awk and mawk, exits
+     with the same status as fawk and prints the same bytes, and the difference is gone when the program is changed so
+     that the reason is (where GNU awk does not decide, another awk is enough),
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
      freed memory after some assignments to $0 inside an expression, or
   3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
      same bytes without that: GNU awk 5.2.1 leaves the text of a field out that became such a number when it puts
      $0 together, but not its length, so that the line ends with bytes that are not defined.
+
+If an awk of the BSDs decides, as on macOS, fawk has to be the one for macOS, which does as that awk where it and GNU
+awk differ. Before the first case each of FAULTS below is looked for in that awk. The programs do without those that it
+has, and without the kinds in NOT_BSD; the run says which and why.
 
 Everything else fails. So that these rules cannot hide a fault, the run fails too if more than 3 % of the cases
 are known differences. What the generators leave out on purpose, because the awks do not agree and more than one
@@ -204,7 +209,7 @@ def fields(r):
             lambda: '$0 = ' + r.choice(['$2 " " $1', 'substr($0, 2)', '$1', 's', '"a b  c"']),
             lambda: 'print ' + ', '.join(field(r) for _ in range(r.choice([1, 1, 2, 3]))),
             lambda: 'print',
-            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1']),
+            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1'] + ['NF / 2', '2.5'] * GNU),
             lambda: 'if (NF > 1) NF--; print NF',
             lambda: 's = s %s; if (length(s) > 200) s = ""' % field(r),
             lambda: 'print NF, (%s == %s), (%s < 5)' % (field(r), field(r), field(r)),
@@ -472,7 +477,7 @@ def searches(r):
 
 def counting(r):
     """Programs that look at no record but the last, or at none; record separators; inputs of several buffers."""
-    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
+    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'BEGIN { NR = -%d }\nNR %% 2 == 0 { s = s NR ";" }\nEND { print NR, FNR, substr(s, 1, 99) }' % r.choice([1, 2, 7, 30]), 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
                       'BEGIN { getline; print }\nEND { print NR, $0 }', 'BEGIN { FS = "," }\nEND { print NR, $2 }', 'function f() { return NR }\nEND { print f(), $1 }', '{ n++ }\nEND { print n, NR, $1 }',
                       'NR % 1000 == 1\nEND { print NR }', '{ w += NF; c += length($0) + 1 }\nEND { print NR, w, c }', 'length($0) > m { m = length($0); at = NR }\nEND { print m, at }'])
     n, out, size, longest = r.choice([0, 1, 50, 63, 64, 65, 1000, 30000, 524288, 600000, 1500000]), [], 0, r.choice([1, 5, 40, 63, 64, 200, 5000, 700000])
@@ -670,24 +675,27 @@ def everywhere(change, data=False):
     return changed
 
 
-# What an awk other than GNU's may do wrong, or in its own way, and what the cases have in place of it then: the reason, a
-# program with its input and locale that shows it, what comes out if the awk does as fawk, and the change to a case. Only
-# what the deciding awk of this host does is left out. On macOS 27 that awk is version 20200816. It reads and compares
-# characters in UTF-8, but length() and substr() count bytes, as in no later version; fawk counts characters there too.
+# What an awk of the BSDs, as macOS has one, may have wrong, and what the cases have in place of it then: the reason, a
+# program with its input that shows it, what comes out if the awk has it right, and the change to a case. Only what the
+# deciding awk of this host has wrong is left out.
 FAULTS = [
-    ('at the end of the input "getline x" changes x', ['{ getline x; print x }'], 'a\nb\nc\n', 'C', b'b\nb\n',
+    ('at the end of the input "getline x" changes x', ['{ getline x; print x }'], 'a\nb\nc\n', b'b\nb\n',
      everywhere(lambda t: re.sub(r'(?<![(|] )(?<![(|])\bgetline ([a-z])\b', r'if ((getline getl) > 0) \1 = getl', t))),
-    ('0x10 is 16', ['{ print $1 + 0 }'], '0x10\n', 'C', b'0\n', everywhere(lambda t: t.replace('0x', '1x'), data=True)),
-    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', 'C', b'-0\n', everywhere(lambda t: re.sub(r'(= |^)-0\b', r'\g<1>0', t))),
-    ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', 'C', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
-    ('there is no \\y, \\w, \\W, \\s and \\<', ['/a\\y/ && /^\\w\\W\\s\\</'], 'a  b a\n', 'C', b'a  b a\n', everywhere(lambda t: re.sub(r'\\[ywWs<]', '.', t))),
-    ('"" is in "" at 0, not at 1', ['BEGIN { print index("", "") }'], '', 'C', b'1\n', everywhere(lambda t: re.sub(r'\bindex\((?!f?\()((?:[^(),"]|"[^"]*"|\([^()]*\))*), ', r'index(\1 "+", ', t))),
-    ('[[:alpha:]] and its like know no character but those of ASCII', ['/^[[:alpha:]]$/'], 'é\n', 'C.UTF-8', 'é\n'.encode(),
-     lambda case: case if case.locale == 'C' else everywhere(lambda t: re.sub(r'\[\[:\w+:\]\]', '[a-f]', t))(case)),
-    ('length() and substr() count bytes in UTF-8 too', ['{ print length($0) substr($0, 2) }'], 'éa\n', 'C.UTF-8', b'2a\n', lambda case: case._replace(locale='C')),
-    ('bytes that are no character stay as they are, or end the program', ['{ x = toupper($0); print length(x), x }'], '\udce9a\n', 'C.UTF-8', '2 \ufffdA\n'.encode(),
-     lambda case: case if case.locale == 'C' else everywhere(lambda t: re.sub('[\udc80-\udcff]+', 'q', t), data=True)(case)),
+    ('0x10 is 16', ['{ print $1 + 0 }'], '0x10\n', b'0\n', everywhere(lambda t: t.replace('0x', '1x'), data=True)),
+    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', b'-0\n', everywhere(lambda t: re.sub(r'(= |^)-0\b', r'\g<1>0', t))),
+    ('getline at the end of the input has the record as it was read again', ['{ $2 = "x"; getline; print }'], 'a b\n', b'a x\n', everywhere(lambda t: re.sub(r'(?<!\| )\bgetline(?= *(?:[;})]|$))', 'getline getl', t))),
+    ('NF = NF does not put $0 together', ['{ OFS = "-"; NF = NF; print }'], 'a b\n', b'a-b\n', everywhere(lambda t: re.sub(r'\bNF = NF\b(?! \+)', '$1 = $1', t))),
+    ('a[1] f() has the a[1] that f() leaves', ['function f() { a[1] = a[1] "+"; return "!" } BEGIN { print a[1] f() }'], '', b'!\n', everywhere(lambda t: t.replace('a[1] = a[1] "+"; return', 'return'))),
+    ('END has the last record as it was read, not as a rule left it', ['{ $0 = "b"; $1 = "c" } END { print; print $1 }'], 'a\n', b'c\nc\n', everywhere(lambda t: t.replace('END { ', 'END { $0 = "a b c d"; '))),
+    ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
+    ('"" is in "" at 0, not at 1', ['BEGIN { print index("", "") }'], '', b'1\n', everywhere(lambda t: re.sub(r'\bindex\((?!f?\()((?:[^(),"]|"[^"]*"|\([^()]*\))*), ', r'index(\1 "+", ', t))),
 ]
+
+# Kinds of programs that say nothing if an awk of the BSDs decides.
+NOT_BSD = {
+    characters: 'the awk of macOS (version 20200816) counts bytes in length() and substr() in UTF-8 too, where fawk counts characters, as POSIX and the later versions have it; and '
+                'these have match(), split(), classes and bytes that are no character wrong there (20231127)',
+}
 
 # Where fawk does not do as GNU awk 5.2.1, and another awk does as fawk: what it is and why, how such a program looks, and
 # the program without the reason, with which fawk has to do as GNU awk. That another awk does as fawk is no reason by
@@ -720,8 +728,8 @@ class Host:
     def look(self):
         """Finds out which of FAULTS the deciding awk has."""
         for fault in FAULTS:
-            why, arguments, data, locale, right, _ = fault
-            done = self.run(self.judge, Case(arguments, '', [], '', '', data, False, locale))
+            why, arguments, data, right, _ = fault
+            done = self.run(self.judge, Case(arguments, '', [], '', '', data))
             if done is None or done[:2] != (0, right):
                 self.faults.append(fault)
 
@@ -851,9 +859,13 @@ def main():
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)
         if not GNU:
             host.look()
+            for kind in kinds if len(kinds) > 1 else []:
+                if kind in NOT_BSD:
+                    print(f'fuzz_fawk: no programs of the kind {kind.__name__}: {NOT_BSD[kind]}')
+            kinds = [k for k in kinds if k not in NOT_BSD] or kinds
         for i in range(args.cases) if args.case is None else [args.case]:
             name, case = generate(args.seed, i, kinds)
-            for why, _, _, _, _, change in host.faults:
+            for why, _, _, _, change in host.faults:
                 without = change(case)
                 left_out[why] += without != case
                 case = without
@@ -870,8 +882,9 @@ def main():
                     break
     total = sum(count.values(), Counter())
     for name, c in count.items():
-        print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
-    for why, _, _, _, _, _ in host.faults:
+        if c:
+            print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
+    for why, *_ in host.faults:
         print(f'  left out in {left_out[why]} cases, because the deciding awk has it otherwise: {why}')
     for reason, n in reasons.most_common():
         print(f'  known: {n} x {reason}')
