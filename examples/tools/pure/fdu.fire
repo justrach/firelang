@@ -230,18 +230,17 @@ partial def errText(e: u64, b: ByteBuf) : ByteBuf :=
   else appendU64(append(b, lit("Unknown error ")), n)
 
 -- Warn about one path. The caller makes the exit status 1.
-partial def report(what: Bytes, path: Bytes, id: u64) : u64 uses [Io] :=
+partial def report(what: Bytes, path: Bytes, e: u64) : u64 uses [Io] :=
+  if byteLen(path) = 0 then (let w := writeRange(Io.stderr, append(byteBuf(0), lit("fdu: invalid zero-length file name\n")), 0); 1) else
   let m1 := append(append(append(byteBuf(0), lit("fdu: ")), what), lit(" '"));
-  let m2 := errText(id, append(append(m1, path), lit("': ")));
-  let w := writeRange(Io.stderr, push(m2, 10), 0);
+  let m2 := append(append(m1, path), if e = 0 then lit("'") else lit("': "));
+  let w := writeRange(Io.stderr, push(if e = 0 then m2 else errText(e, m2), 10), 0);
   1
 
 partial def flush(out: ByteBuf) : ByteBuf uses [Cli, Io] :=
   let left := writeRange(Io.stdout, out, 0);
   let e := if byteBufLen(left) = 0 then 0 else fail(lit("write error"), lit(""), lit(""));
   left
-
-
 
 partial def appendPacked(b: ByteBuf, bytes: u64) : ByteBuf :=
   if bytes = 0 then b else appendPacked(push(b, Bit.and(bytes, 255)), Bit.shr(bytes, 8))
@@ -2286,7 +2285,11 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
     if excluded then walkLoop(cfg, trunc(path, keep), arena, ahead, out, seen, f, 0) else
     let ino := byteBufGet64(arena, rec + rIno());
     if byteBufGet64(arena, rec + rMode()) = 0 then
-      let e := report(lit("cannot access"), byteBufBytes(path), ino);
+      let follow := Bit.and(bits, if f = aBase() then bFollow() + bFollowRoots() else bFollow()) != 0;
+      let st := statNew();
+      -- GNU du has no reason to give for a link that leads nowhere.
+      let e1 := if follow && errorId(ino) = 9 then statPath(byteBufGet64(arena, f + fFd()), byteBufBytes(path), byteBufGet64(arena, f + fFdPath()), mutStat(st)) else 1;
+      let e := report(lit("cannot access"), byteBufBytes(path), if e1 = 0 && statKind(st) = kindLink() then 0 else ino);
       walkLoop(cfg, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
     else
     let dir := byteBufGet64(arena, rec + rKind()) = kindDir();
@@ -2452,10 +2455,17 @@ partial def setThreads(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let e := if good then 0 else fail(lit("invalid number of threads '"), s, lit("'"));
   cfgSet(cfg, cThreads(), digitsValue(s, 0, n, 10, 0))
 
-partial def readFile(path: Bytes) : ByteBuf uses [Cli, Io] :=
+-- The file that `flag` names, -X or --files0-from. GNU du has other words for each.
+partial def readFile(path: Bytes, patterns: bool) : ByteBuf uses [Cli, Io] :=
   let std := byteLen(path) = 1 && equalAt(path, 0, lit("-"), 0);
   let fd := if std then Io.stdin else openRead(path);
-  let e := if fd = none() then fail(lit("cannot open '"), path, lit("' for reading")) else 0;
+  let e1 := if fd = none() then lastError(12) else 0;
+  let st := statNew();
+  let isDir := e1 = 0 && statFd(fd, mutStat(st)) = 0 && statKind(st) = kindDir();
+  let why := if isDir then append(byteBuf(0), lit("Is a directory")) else errText(e1, byteBuf(0));
+  let w1 := append(byteBuf(0), if patterns then lit(": ") else if isDir then lit(": read error: ") else lit("' for reading: "));
+  let w2 := append(append(w1, byteBufBytes(why)), if patterns then lit("\nTry 'fdu --help' for more information.") else lit(""));
+  let e := if e1 != 0 || isDir then fail(if patterns || isDir then lit("") else lit("cannot open '"), path, byteBufBytes(w2)) else 0;
   let data := readAll(fd, byteBuf(0));
   let c := if std then 0 else closeFd(fd);
   data
@@ -2534,12 +2544,12 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes) : ByteBuf uses [Cli, Io] 
     set
   else if c = 101 then addPattern(cfg, s, 0, byteLen(s))
   else if c = 88 then
-    let data := readFile(s);
+    let data := readFile(s, true);
     addPatternLines(cfg, byteBufBytes(data), 0)
   else
     -- 70, --files0-from: the roots come from a NUL-separated list instead.
     let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then fail(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
-    let data := readFile(s);
+    let data := readFile(s, false);
     addRootList(cfgSet(cfg, cFiles0(), 1), byteBufBytes(data), 0)
 
 def isShort(c: u64) : bool :=
