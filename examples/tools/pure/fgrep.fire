@@ -197,6 +197,7 @@ def P_NAMES() : u64 := 66984  -- how many groups have a name
 def P_SETN() : u64 := 66992   -- how many pairs there are, see PAIRS
 def P_CAPS() : u64 := 67000   -- the pattern refers to groups
 def P_KEEP() : u64 := 67008   -- it has a \K
+def P_MORE() : u64 := 67440   -- for the set being read: 1 for all characters above 255, see lowKind; 2 for a \p in it
 def G_PERL() : u64 := 67016   -- what is known about it, see IS_PERL; 0 without -P
 def G_NMARK() : u64 := 67024  -- how many loops of it note where a round begins
 def G_GENS() : u64 := 67032   -- number of the last search, see plRun
@@ -3385,6 +3386,15 @@ partial def posixAt(p: Bytes, i: u64, stop: u64) : u64 :=
   let d := at(p, Bit.add(i, 1));
   if Bit.add(i, 1) >= stop || at(p, i) != 91 || (d != 58 && d != 46 && d != 61) then 0 else posixEnd(p, Bit.add(i, 2), stop, d)
 
+-- In a set PCRE2 counts what \D, \W, \S and [:^alpha:] stand for only up to 255. Characters above that are in the set if
+-- the last member of the kinds \d, \w, \s and [:alpha:] is a negated one. So [\D[:alpha:]] has none of them.
+def lowKind(a: MutBytes, from: u64, negated: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  let last := Bit.sub(byteGet64(a, P_SETN()), 1);
+  let u := if negated && byteGet64(a, P_SETN()) > from && pairHi(a, last) > 255 then setPair(a, last, pairLo(a, last), 255) else 0;
+  byteSet64(a, P_MORE(), Bit.or(Bit.and(byteGet64(a, P_MORE()), 2), if negated then 1 else 0))
+
 -- One member of a set at i: its number, or NONE() if it stands for several, which are added to the pairs. Sets P_POS.
 partial def setMember(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
   requires byteLen(a) >= AR()
@@ -3402,6 +3412,7 @@ partial def setMember(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
     -- (?i) makes any letter of a class for one case
     let u := namedPairs(a, from, if (k = 4 || k = 5) && flagged(a, FL_FOLD()) then 1 else k, 0);
     let v := if not then invertPairs(a, from, byteGet64(a, P_SETN()), from, 0) else 0;
+    let x := lowKind(a, from, not);
     let w := advance(a, Bit.add(e, 2));
     NONE()
   ) else
@@ -3412,12 +3423,18 @@ partial def setMember(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
   ) else
   if d < 128 && oneOf(lit("dDhHsSvVwW"), d) then (
     let v := advance(a, Bit.add(i, 2));
+    let from := byteGet64(a, P_SETN());
     let w := typePairs(a, d);
+    let x := if d = 68 || d = 83 || d = 87 then lowKind(a, from, true) else 0;
     NONE()
   ) else
   if d = 98 then (let v := advance(a, Bit.add(i, 2)); 8) else
   if d = 66 || d = 82 || d = 88 then perr(a, 107) else
-  if d = 112 || d = 80 then (let v := propPairs(a, p, Bit.add(i, 2), stop, d = 80); NONE()) else
+  if d = 112 || d = 80 then (
+    let u := byteSet64(a, P_MORE(), Bit.or(byteGet64(a, P_MORE()), 2));
+    let v := propPairs(a, p, Bit.add(i, 2), stop, d = 80);
+    NONE()
+  ) else
   let code := codeOf(a, p, Bit.add(i, 1), stop, true);
   if code != NONE() then code else perr(a, if d = 78 then 171 else 103)
 
@@ -3466,8 +3483,12 @@ partial def perlSet(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
 :=
   let not := i < stop && at(p, i) = 94;
   let u := byteSet64(a, P_SETN(), 0);
+  let w := byteSet64(a, P_MORE(), 0);
   let v := setMembers(a, p, if not then Bit.add(i, 1) else i, stop, 1);
   if byteGet64(a, P_ERR()) != 0 then 0 else
+  -- [^\D\p{L}] has the characters above 255 that are no letters
+  let more := byteGet64(a, P_MORE());
+  let m := if more = 1 || (more = 3 && !not) then addPair(a, 0, 256, topChar(a)) else 0;
   let x := tidyPairs(a, 0);
   let y := if not then invertPairs(a, 0, byteGet64(a, P_SETN()), 0, 0) else 0;
   pairNode(a)

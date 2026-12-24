@@ -26,17 +26,23 @@ that these cases agree:
 - With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
   but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
   fgrep leaves it at the end of a block of 96 KiB.
+- -z and a file in which one of GNU grep's reads brings nothing but NUL bytes: it drops them all, though the first one may
+  end a line, and that line then goes on behind them. Its reads have different sizes, so this comes and goes.
 
 -P follows PCRE2 10.42, which GNU grep 3.11 uses in Ubuntu 24.04. There \\w, \\d, \\s, \\b and [[:alpha:]] know
 only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions differ. The known differences:
 
-- Refused with exit code 2 and a message that names it: \\p, \\P, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
+- \\p and \\P know the general categories, the scripts, Any, L&, Xan, Xps, Xsp, Xwd and Xuc, all with the characters of
+  Unicode 14.0.0 as in PCRE2 10.42, but not the other properties, like Alphabetic, Emoji or bidi classes.
+- Refused with exit code 2 and a message that names it: those properties, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
   groups, verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a back-reference inside its own group or in a group that looks
   behind, and the interval {65535}.
 - Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
   fgrep has the answer.
 - `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
   group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
+- `printf xxccb | grep -P '(?>.+b|)cc'` finds "cc", though the group has taken "ccb" and does not give it back. That is the
+  machine code of PCRE2. With (*NO_JIT) before the pattern its interpreter finds nothing, and neither does fgrep.
 """
 import argparse
 import os
@@ -50,6 +56,7 @@ import sys
 import tempfile
 import termios
 import time
+import unicodedata
 
 
 def resolve_bin(arg):
@@ -898,6 +905,22 @@ def check_left_input(ref_grep, candidate, work, env):
                     raise AssertionError(f'cat {name} | {args}{" > /dev/null" * null}: cat ends with {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
                                          f'{str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
                 passed += 1
+    # lines, runs of lines for -v and NUL bytes at the borders of the blocks that GNU grep reads
+    for border in (98304, 196608):
+        for off in (-2, 0, 2):
+            at = border + off
+            lines, runs = b'q\n' * ((at - 4) // 2), b'k\n' * (at // 2 - 2)
+            shapes = ((lines + b'5 k\n' + b'q\n' * 70000, ('-q k', '-l k', '-L k', '-m1 k', '-q -v q')),
+                      (lines + b'\0\n5\n' + b'q\n' * 70000, ('-I -q 5', '-I -l 5', '-I -L 5', '-I 5', '-I -m1 5')),
+                      (runs + b'q\n' * 5 + b'k\n' + b'q\n' * 7 + b'k\n' * 70000, ('-v -m1 k', '-v -m2 k', '-v -m3 k', '-v -m4 k', '-v -m7 k')))
+            for data, some in shapes:
+                (work / 'in_border').write_bytes(data)
+                for args, null in [(args, null) for args in some for null in (False, True)]:
+                    want, got = (left(binary, args.split(), 'border', 0, null) for binary in (ref_grep, candidate))
+                    if got != want:
+                        raise AssertionError(f'{args}{" > /dev/null" * null}, a line that ends at {at}: standard input left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
+                                             f'{str(got[1])[:100]} for {str(want[1])[:100]}')
+                    passed += 1
     for script in ('"$0" -m1 5; head -1', '"$0" -m2 -A3 7; "$0" -m1 7; tail -n 1', 'n=0; while "$0" -m1 1; do n=$((n+1)); done; echo $n',
                    'while "$0" -m1 "1$"; do read x; echo "then $x"; done', '"$0" -c 5; cat', '"$0" -q 5; cat', '"$0" 9 > /dev/null; cat', 'cat in_few | ("$0" -m1 5; cat >/dev/null)'):
         want, got = (subprocess.run(['/bin/sh', '-c', script, str(binary)], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
@@ -958,6 +981,7 @@ def run_suite(candidate):
         home.mkdir()
         build_fixtures(work)
         build_block_fixtures(work)
+        settle(work)
         env = make_env(home)
 
         # Tuple: (label, args, stdin_data, sort_for_dir, grep_only)
@@ -1271,6 +1295,73 @@ def large_text(seed, size):
     return b'\n'.join(lines)
 
 
+def settle(folder):
+    """Have the large files in the folder on the disk. GNU grep and fgrep ask the file system whether a file goes on with a
+    hole behind the first 96 KiB. While new bytes are on their way to the disk some systems take them for one."""
+    for path in folder.rglob('*'):
+        if path.is_file() and not path.is_symlink() and path.stat().st_size > 98304 and os.access(path, os.R_OK):
+            with open(path, 'rb') as file:
+                os.fsync(file.fileno())
+
+
+def check_holes(candidate, ref_grep, root, env):
+    """A file with a hole behind its first 96 KiB is binary from its first line on, before anybody has read a NUL byte."""
+    work = root / 'holes'
+    (work / 'tree').mkdir(parents=True)
+    block, line = 98304, b'needle in text\n'
+
+    def lines(size):
+        return (line * (size // len(line) + 1))[:size - 1] + b'\n'
+    files = {
+        'middle': (lines(135000), 200000, b'\nneedle after\n' * 20), 'end': (lines(135000), 300000), 'small': (line * 10, 32768, b'\nneedle\n'),
+        'none': (lines(200000),), 'late': (lines(1400000), 200000, b'\nneedle x\n'), 'border': (lines(block), 8192, b'\nneedle\n'),
+        'behind_border': (lines(block + 1), 8192, b'\nneedle\n'), 'one_block': (lines(block),), 'vain': (b'nothing\n' * 30000, 65536, b'x\n'),
+        'only_behind': (b'nothing\n' * 30000, 65536, b'\nneedle\n'), 'large': (lines(6000000), 1048576, b'\nneedle z\n'),
+        'nul_first': (b'\0' + lines(150000), 65536, line), 'all': (400000,), 'first': (200000, line * 3)}
+    for name, parts in files.items():
+        for path in (work / name, work / 'tree' / name):
+            with open(path, 'wb') as out:
+                for part in parts:
+                    if isinstance(part, int):
+                        out.seek(part, os.SEEK_CUR)
+                    else:
+                        out.write(part)
+                out.truncate()
+    settle(work)
+
+    def from_input(tool, args, name, start):
+        with open(work / name, 'rb', buffering=0) as source:
+            source.seek(start)
+            done = subprocess.run([str(tool), *args], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
+            return done.returncode, done.stdout, messages(done.stderr), source.tell()
+    passed = 0
+    for args in ([], ['-n', '-m3'], ['-c'], ['-v'], ['-I'], ['-I', '-c'], ['-I', '-l'], ['-L'], ['-l'], ['-I', '-L'], ['-I', '-m1'], ['-a', '-m2', '-b'], ['-o', '-m2'], ['-A2', '-m2'], ['-q'],
+                 ['-z', '-l'], ['-v', '-m2'], ['-m1'], ['-P', '-n']):
+        for number, name in enumerate(files):
+            want = run_threads(ref_grep, [*args, 'needle', name], None, work, env)
+            for threads in ('1', '4'):
+                got = run_threads(candidate, [*args, 'needle', name], threads, work, env)
+                if got[:2] != want[:2] or messages(got[2]) != messages(want[2]):
+                    raise AssertionError(f'threads {threads}, {args} of a file with holes, {name}: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes, '
+                                         f'{got[1][:80]} for {want[1][:80]}, {got[2][:80]} for {want[2][:80]}')
+                passed += 1
+            if '-z' in args:  # behind long records the place depends on GNU grep's buffer
+                continue
+            start = (0, 7, block)[number % 3]
+            want, got = (from_input(tool, [*args, 'needle'], name, start) for tool in (ref_grep, candidate))
+            if got != want:
+                raise AssertionError(f'{args} < {name} with holes, from {start}: left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, {got[1][:80]} for {want[1][:80]}')
+            passed += 1
+        want = run_threads(ref_grep, [*args, '-r', 'needle', 'tree'], None, work, env)
+        for threads in ('1', '4'):
+            got = run_threads(candidate, [*args, '-r', 'needle', 'tree'], threads, work, env)
+            if got[0] != want[0] or sorted(got[1].splitlines()) != sorted(want[1].splitlines()):
+                raise AssertionError(f'threads {threads}, {args} -r of files with holes: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes')
+            passed += 1
+    shutil.rmtree(work)
+    return passed
+
+
 def check_large_files(candidate, ref_grep, root, env):
     """One file that several threads divide among themselves gives the same result as on one thread."""
     work = root / 'large'
@@ -1293,6 +1384,7 @@ def check_large_files(candidate, ref_grep, root, env):
         files[name] = bytes(data)
     for name, data in files.items():
         (work / name).write_bytes(data)
+    settle(work)
 
     options = [
         ['-n'], ['-b'], ['-nb'], ['-c'], ['-v'], ['-vn'], ['-vc'], ['-o'], ['-on'], ['-ob'], ['-l'], ['-L'], ['-q'], ['-H', '-n'], ['-h'],
@@ -1862,6 +1954,8 @@ PERL_TEXT = (
     '中文 日本\n'
     'aaaaaaaaaaaaaaaaaaaab\n'
     '(paren) [brack] {brace} a+b a*b a.b a\\b $x ^y\n'
+    'FOO fOo aBb ABB cB aBB abb aba ababc\n'
+    'a\u00a0b\u3000c\u180ed\u2003e\u2028f g\u0301 \u01c5 Ωμέγα १२ Ⅷ² €\n'
     '\n'
     'end\n'
 ).encode()
@@ -1905,8 +1999,25 @@ PERL_PATTERNS = [
     '(?i)[[:upper:]]+', '[[:upper:]]+', '(?i)[[:^upper:]]+', '(?i)[^[:upper:]]+', '(?i)\\x{212a}', '(?i)[\\x{212a}]', '(?i)[^\\x{212a}]',
     '(?i)\\x{17f}', '(?i)ẞ', '(?i)(k)\\1', '(?i)(é)\\1', '(?i)(\\w+) \\1', '((?i)a)\\1', '\\bé', 'é\\b', 'é\\w', '\\wé', '\\N{2}',
     '\\N{1,2}Ba', '\\N{2,}b', '\\N{2', '(?=c\\B)|\\Bx', '(?<=a)(?=b)', 'x*+x', '(?=.*bar)f\\w+', '(?!.*bar)f\\w+', '(?=\\w*?o)\\w', '(?>\\w+)\\s',
-    '\\B(?!x)', '(?<!\\w)(?!\\w)',
+    '\\B(?!x)', '(?<!\\w)(?!\\w)', '\\ci', '\\cI', '(?i)(?^)foo', '(?iU)(?^)a+', '(?i)(?^)foo|x', '(?n)(\\w)(?<d>\\w)\\1', '(?<ab>a)(?<a>b)\\k<a>',
+    '(x)?(?:\\g{+1}c|(ab))+', '(?=a){2}b', '(?!a){3}a', '(?:(?i)f)oo', '(?:(?i)a|b)B', '\\p{L}+', '\\pL\\d', '\\p{Lu}\\p{Ll}+', '(?i)\\p{Lu}', '(?i)[\\p{Lu}]+',
+    '(?i)[^\\p{Lu}]+', '[\\p{L}\\p{N}]+', '[^\\p{L}\\s]+', '\\P{L}+', '\\p{^L}+', '\\P{^L}+', '\\p{Han}+', '\\p{Cyrillic}+', '\\p{script=greek}+', '[\\P{L}]+',
+    '[\\p{Lu}-z]', '[a-\\p{Lu}]', '[\\p{Lu}-]+', '\\p', '\\p{', '\\p{L', '\\p1', '\\pé', '\\p{L&}{2}', '(?<=\\p{Lu})\\w', '\\p{Xps}+', '\\P{Xsp}+', '\\p{Xwd}+',
+    '\\p{ L _u- }', '(?x)\\p{ Lu } x', '\\p{Any}+', '\\P{Any}', '\\p{L}++\\P{L}', '\\pLu', '\\p{' + 'x' * 60 + '}', '\\p{L}*+a', '\\p{Mn}', '\\p{Nd}+', '\\p{No}|\\p{Nl}',
+    '\\p{Sc}', '\\p{Lt}', '[[:alpha:]\\p{Han}]+', '\\p{Xan}+', '\\p{Xuc}+', '\\p{Common}+', '\\p{sc:Latin}+\\b', '(\\p{L})\\1', '(?i)(\\p{L})\\1',
+    # a kind like \\D takes the characters above 255 along, unless one like \\d or [:alpha:] comes later
+    '[\\D[:alpha:]]+', '[^\\D[:alpha:]]+', '[[:alpha:]\\D]+', '[^[:alpha:]\\D]+', '[\\W[:^digit:]]+', '[[:^digit:][:alpha:]]+', '[^\\W\\p{Lu}]+', '[\\S\\p{Lu}]+',
+    '[^\\S\\P{L}]+', '[\\D\\w]+', '[^\\D\\w]+', '[\\D[:word:]Ж]+', '(?i)[^\\D[:alpha:]ж]+', '[^\\D\\x{4e2d}]+', '[^[:^alpha:]\\H]+',
 ]
+# The names of all general categories, of what stands for several, and of the scripts, as \\p has them.
+PERL_CATEGORIES = 'Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co Cn L M N P S Z C LC L& Any Xan Xps Xsp Xwd Xuc'.split()
+PERL_SCRIPTS = '''
+    Adlm Aghb Ahom Arab Armi Armn Avst Bali Bamu Bass Batk Beng Bhks Bopo Brah Brai Bugi Buhd Cakm Cans Cari Cham Cher Chrs Copt Cpmn Cprt Cyrl Deva Diak
+    Dogr Dsrt Dupl Egyp Elba Elym Ethi Geor Glag Gong Gonm Goth Gran Grek Gujr Guru Hang Hani Hano Hatr Hebr Hira Hluw Hmng Hmnp Hung Ital Java Kali Kana
+    Khar Khmr Khoj Kits Knda Kthi Lana Laoo Latn Lepc Limb Lina Linb Lisu Lyci Lydi Mahj Maka Mand Mani Marc Medf Mend Merc Mero Mlym Modi Mong Mroo Mtei
+    Mult Mymr Nand Narb Nbat Newa Nkoo Nshu Ogam Olck Orkh Orya Osge Osma Ougr Palm Pauc Perm Phag Phli Phlp Phnx Plrd Prti Rjng Rohg Runr Samr Sarb Saur
+    Sgnw Shaw Shrd Sidd Sind Sinh Sogd Sogo Sora Soyo Sund Sylo Syrc Tagb Takr Tale Talu Taml Tang Tavt Telu Tfng Tglg Thaa Thai Tibt Tirh Tnsa Toto Ugar
+    Vaii Vith Wara Wcho Xpeo Xsux Yezi Yiii Zanb Zinh Zyyy Zzzz Qaai Qaac Latin Old_Italic SignWriting nko Phags-Pa'''.split()
 PERL_FLAGS = [['--color=always'], ['-c', '-i'], ['-o', '-i'], ['-o', '-w'], ['-o', '-x'], ['-n', '-v'], ['-z', '-o'], ['-o', '-w', '-i'], ['-z', '-c'],
               ['-x', '-n'], ['-l'], ['-q'], ['-m2', '-A1', '-n']]
 PERL_TORN_PATTERNS = [
@@ -1923,8 +2034,6 @@ PERL_REFUSED = {
     '(?1)(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(*FAIL)': 'verbs, like (*FAIL)',
     '(*atomic:a)': 'verbs, like (*FAIL)',
-    '\\p{L}': '\\p and \\P',
-    '\\pL': '\\p and \\P',
     '\\X': '\\X',
     '\\G': '\\G',
     '\\C': '\\C',
@@ -1939,9 +2048,9 @@ PERL_REFUSED = {
     '\\g<1>(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(a)?(?(1)b|c)': 'conditions, like (?(1)...)',
     '(*UCP)\\w': 'verbs, like (*FAIL)',
-    '\\P{Lu}': '\\p and \\P',
-    '[\\p{L}]': '\\p and \\P',
 }
+# GNU grep knows some of these properties, too.
+PERL_UNKNOWN = ['\\p{Alphabetic}', '\\p{Emoji}', '[\\p{Emoji}]', '\\p{bc:L}', '\\P{Letter}', '\\p{}', '\\p{^}', '\\p{sc:L}', '\\p{ ^Lu}', '\\p{L:Greek}', '\\p{sc:}', '\\p{:Greek}', '\\p{Hrkt}']
 # Each tries the same again and again if nothing is remembered: in seconds for GNU grep's limit, or in years.
 PERL_LONG = [(r'(a+)+$', 'a!'), (r'(a|a)*b', 'a'), (r'(?:a*)*b', 'a'), (r'(?>a+)+b', 'a'), (r'(?=(a+)+b)a', 'a'), (r'(?!(a+)+b)c', 'a'), (r'(?<=a)(a+)+b', 'a'),
              (r'a*+a', 'a'), (r'a*+[ab]', 'a'), (r'(?:a+?)+?b', 'a'), (r'(?:(?=a+b)|a)*b', 'a'), (r'(?:(?!a+b)a)*b', 'a'), (r'(?=(a*))(?=(a*))\1\2b', 'a'),
@@ -1992,6 +2101,21 @@ def check_perl(candidate, ref_grep, root, env):
         if got != (2, b'', messages(f'fgrep: -P does not support {said}\n'.encode())):
             raise AssertionError(f'-P {pattern}: {got}, not a message that {said} is missing')
         passed += 1
+    for pattern in PERL_UNKNOWN:
+        got = run(candidate, ['-P', '-e', pattern, 'text'], 'C.UTF-8')
+        if got != (2, b'', messages(b'fgrep: unknown property after \\P or \\p, or one that -P does not support\n')):
+            raise AssertionError(f'-P {pattern}: {got}')
+        passed += 1
+    # characters next to others of another category, and every 16th one, each on a line
+    kinds = [unicodedata.category(chr(c)) for c in range(0x110000)]
+    some = [c for c in range(1, 0x110000) if c != 10 and not 0xd800 <= c < 0xe000 and (kinds[c] != kinds[c - 1] or kinds[c] != kinds[min(c + 1, 0x10ffff)] or c % 16 == 0 and c < 0x20000)]
+    (work / 'signs').write_text(''.join(chr(c) + '\n' for c in some), encoding='utf-8')
+    (work / 'bytes').write_bytes(b''.join(b'%c\n' % c for c in range(256) if c != 10))
+    for i, name in enumerate(PERL_CATEGORIES + PERL_SCRIPTS):
+        if i % few == 0:
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'[^\\p{{sc:{name}}}]' if name in PERL_SCRIPTS else f'\\P{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'bytes'], 'C')
     for pattern, unit in PERL_LONG:
         (work / 'long').write_text((unit * (20000 // len(unit) + 1))[:20000] + '\nfoo\n')
         for flags in (['-c'], ['-o']):
@@ -2009,6 +2133,7 @@ def check_perl(candidate, ref_grep, root, env):
 def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
+    settle(root / 'tree')
     files = [f'tree/many/f{i}.txt' for i in range(300)]
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
@@ -2172,6 +2297,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
+    passed += check_holes(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)
     passed += check_long_paths(candidate, ref_grep, root, env)
 
