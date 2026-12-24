@@ -353,8 +353,15 @@ def commands(candidate, ref_awk, gnu, work, env):
 
 
 # Built for macOS, fawk does as its awk, which is that of the BSDs, elsewhere as gawk: (label, arguments, standard input,
-# exit status, output of the awk of the BSDs, output of gawk).
+# exit status, output of the awk of the BSDs with standard error in between, that of gawk).
 SIDES = [
+    ('the output before close() of a command', ['BEGIN { print "x" | "sort"; print "end"; close("sort"); print "more" }'], b'', 0, b'x\nend\nmore\n', b'end\nx\nmore\n'),
+    ('the output before close() of a command, to the name of standard output', ['BEGIN { print "a"; print "x" | "sort"; print "b" > "/dev/stdout"; for (i = 0; i < 90; i++) print i + 0.5; close("sort"); print "c" }'],
+     b'', 0, b'a\nb\nx\n' + b''.join(b'%d.5\n' % i for i in range(90)) + b'c\n', b'a\nb\n' + b''.join(b'%d.5\n' % i for i in range(90)) + b'x\nc\n'),
+    ('the output before a command that is read', ['BEGIN { print "a"; "echo c >&2; echo b" | getline x; print x }'], b'', 0, b'a\nc\nb\n', b'c\na\nb\n'),
+    ('the output before a file that is read', ['BEGIN { print "a"; getline x < "key1.txt"; print "b" > "/dev/stderr"; print "c" }'], b'', 0, b'a\nb\nc\n', b'b\na\nc\n'),
+    ('the output before a file that is written', ['BEGIN { print "a"; print "f" > "o6.txt"; print "b" > "/dev/stderr"; print "c" }'], b'', 0, b'a\nb\nc\n', b'b\na\nc\n'),
+    ('the output before a standard stream', ['BEGIN { print "a"; print "b" > "/dev/stderr"; getline x < "/dev/stdin"; print x > "/dev/stderr"; print "c" }'], b's\n', 0, b'b\ns\na\nc\n', b'b\ns\na\nc\n'),
     ('a command ends after the rest of the output', ['BEGIN { print "x" | "cat; exit 4"; print "y"; exit 3 }'], b'', 3, b'y\nx\n', b'x\ny\n'),
     ('several commands end in the order they began', ['BEGIN { print "1" | "cat > /dev/null; sleep 0.2; echo one"; print "2" | "cat > /dev/null; echo two"; print "last" }'], b'', 0,
      b'last\none\ntwo\n', b'two\none\nlast\n'),
@@ -416,9 +423,8 @@ def sides(candidate, as_bsd, ref_awk, gnu, work, env):
             for label, args, stdin, code, *outputs in SIDES:
                 (work / 'o6.txt').unlink(missing_ok=True)
                 want = outputs[0 if bsd else 1]
-                r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, capture_output=True, timeout=LIMIT)
-                yield (f'{label}, {where}: {args!r}\n  expected {code}, {want!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}, {r.stderr!r:.300}',
-                       (r.returncode, r.stdout, r.stderr) == (code, want, b''))
+                r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=LIMIT)
+                yield (f'{label}, {where}: {args!r}\n  expected {code}, {want!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}', (r.returncode, r.stdout) == (code, want))
             if Path('/dev/full').exists():
                 r = subprocess.run([*start, 'sh', '-c', '"$0" "$@" > /dev/full', str(awk), 'BEGIN { print "x" }'], cwd=work, env=env, input=b'', capture_output=True, timeout=LIMIT)
                 yield f'no space for the output, {where}: {awk} gives {r.returncode}, {r.stderr!r:.300}', r.returncode == (2 if bsd else 1) and r.stderr
