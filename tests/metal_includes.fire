@@ -1,0 +1,106 @@
+-- Load a shader that is spread over several files, and some that are wrong.
+-- Run it from the checkout root. A successful #eval prints 42.
+
+-- Whether text occurs in s at offset i or later.
+partial def found(s: u64, i: u64, text: u64) : bool uses [Store]
+  requires i < 65536
+:=
+  let n := Store.len(s);
+  let m := Store.len(text);
+  if m > n || i = 65535 then false else
+  if i > n - m then false else
+  if Store.cmp(s, i, text, 0, m) = 0 then true else
+  found(s, i + 1, text)
+
+-- Whether the last error contains the text.
+partial def says(text: u64) : bool uses [Metal, Store] :=
+  let e := Metal.errorStore();
+  let r := found(e, 0, text);
+  let f := Store.free(e);
+  r
+
+partial def load(ctx: u64, path: u64) : u64 uses [Metal, Files.Read, Store] :=
+  Metal.loadLib(ctx, path, 0, Store.len(path), 4)
+
+partial def works(ctx: u64) : u64 uses [Metal, Files.Read, Store] :=
+  let lib := load(ctx, Store.lit("tests/metal_includes/main.metal"));
+  let pso := if lib = 0 then 0 else Metal.pipeline(ctx, lib, Store.lit("includes"), 0, 8);
+  let out := Metal.alloc(ctx, 64);
+  if pso = 0 || Metal.setBuf(ctx, 0, out, 0) = 0 then 10 else
+  -- One threadgroup of one thread, which writes 16 of the 64 bytes.
+  if Metal.dispatch(ctx, pso, 1, 1, 1, 1, 1, 1) = 0 || Metal.sync(ctx) = 0 then 11 else
+  if Metal.readU32(ctx, out, 0) != F32.fromU64(14) || Metal.readU32(ctx, out, 4) != F32.fromU64(10) then 12 else
+  if Metal.readU32(ctx, out, 8) != F32.fromU64(15) || Metal.readU32(ctx, out, 12) != F32.fromU64(7) then 13 else
+  42
+
+-- Compiler errors name the file and line that the mistake is in.
+partial def wrong(ctx: u64) : u64 uses [Metal, Files.Read, Store] :=
+  if load(ctx, Store.lit("tests/metal_includes/wrong.metal")) != 0 then 20 else
+  if !says(Store.lit("tests/metal_includes/lib/wrong.metal:3:24: error: ")) then 21 else
+  if !says(Store.lit("tests/metal_includes/wrong.metal:5:23: error: ")) then 22 else
+  42
+
+-- An absolute path, a path that leaves the directory, a cycle and no file.
+partial def bad(ctx: u64) : u64 uses [Metal, Files.Read, Store] :=
+  if load(ctx, Store.lit("tests/metal_includes/bad.metal")) != 0 then 30 else
+  if !says(Store.lit("tests/metal_includes/bad.metal:2:2: error: Cannot include ")) then 31 else
+  if !says(Store.lit("tests/metal_includes/bad.metal:3:2: error: Cannot include ")) then 32 else
+  if !says(Store.lit(": it is outside the directory of the loaded file")) then 33 else
+  if !says(Store.lit("tests/metal_includes/lib/back.metal:2:2: error: Cannot include ")) then 34 else
+  if !says(Store.lit(": include cycle")) then 35 else
+  if says(Store.lit("tests/metal_includes/bad.metal:6:")) then 36 else
+  if !says(Store.lit("tests/metal_includes/bad.metal:8:10: fatal error: ")) then 37 else
+  if load(ctx, Store.lit("tests/metal_includes/nowhere.metal")) != 0 then 38 else
+  if !says(Store.lit("Failed reading tests/metal_includes/nowhere.metal")) then 39 else
+  42
+
+partial def digits(s: u64, at: u64, k: u64) : u64 uses [Store]
+  requires at < 64 && k < 100
+:=
+  let a := Store.setU8(s, at, 48 + k / 10);
+  Store.setU8(s, at + 1, 48 + k % 10)
+
+-- Write files k to 43. Each one includes the next.
+partial def chain(path: u64, line: u64, k: u64) : bool uses [Store, Disk.Write]
+  requires k <= 43
+:=
+  let a := digits(path, 25, k);
+  let b := digits(line, 10, k + 1);
+  let f := Disk.openWrite(path, 0, 33);
+  if f = 0 then false else
+  let w := if k = 43 then Disk.writeStore(f, line, 19, 1) else Disk.writeStore(f, line, 0, 20);
+  let c := Disk.closeWrite(f);
+  if k = 43 then true else chain(path, line, k + 1)
+
+partial def deep(ctx: u64) : u64 uses [Metal, Files.Read, Disk.Write, Store] :=
+  let dir := Store.lit("/tmp/fire_metal_includes");
+  let path := Store.alloc(33);
+  let a := Store.copy(path, 0, Store.lit("/tmp/fire_metal_includes/00.metal"), 0, 33);
+  let line := Store.alloc(20);
+  let b := Store.copy(line, 0, Store.lit("#include *00.metal*"), 0, 19);
+  let c := Store.setU8(line, 9, 34);
+  let d := Store.setU8(line, 18, 34);
+  let e := Store.setU8(line, 19, 10);
+  if Disk.mkdirs(dir, 0, 24) = 0 || !chain(path, line, 10) then 50 else
+  -- From 11 to 43 is 32 deep, which is the limit.
+  let f := digits(path, 25, 11);
+  if load(ctx, path) = 0 then 51 else
+  let g := digits(path, 25, 10);
+  if load(ctx, path) != 0 then 52 else
+  if !says(Store.lit("/tmp/fire_metal_includes/42.metal:1:2: error: Cannot include ")) then 53 else
+  if !says(Store.lit(": includes are nested more than 32 deep")) then 54 else
+  let h := Store.free(path);
+  let i := Store.free(line);
+  42
+
+partial def probe() : u64 uses [Metal, Files.Read, Disk.Write, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let a := works(ctx);
+  let b := if a != 42 then a else wrong(ctx);
+  let c := if b != 42 then b else bad(ctx);
+  let d := if c != 42 then c else deep(ctx);
+  let e := Metal.close(ctx);
+  d
+
+#eval probe()

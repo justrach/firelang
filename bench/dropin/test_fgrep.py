@@ -1351,7 +1351,12 @@ def machines(candidate):
 
 
 def is_emulated(candidate):
-    """Is the candidate, or a program that this script starts, made for another processor than Python here?"""
+    """Is the candidate, or a program that this script starts, made for another processor than Python here?
+
+    FIRE_EMULATED=1 says so where it does not show: for x64 programs under qemu on an x64 host, to test an old CPU.
+    """
+    if os.environ.get('FIRE_EMULATED') == '1':
+        return True
     native = elf_machine(sys.executable)
     return native is not None and bool(machines(candidate) - {native})
 

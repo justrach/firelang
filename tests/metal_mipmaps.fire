@@ -1,0 +1,54 @@
+-- Mipmaps are recorded with the other GPU work. Eight textures are uploaded
+-- twice each, with two different colors and no sync. A dispatch right after
+-- that has to see the second color in every level. A successful #eval prints 42.
+
+-- Color i has red, green and blue at full or no intensity, one bit each.
+def pixel(i: u64) : u64
+  requires i < 8
+:= 4278190080 + i % 2 * 255 + i / 2 % 2 * 65280 + i / 4 * 16711680
+
+partial def paint(store: u64, at: u64, color: u64) : u64 uses [Store]
+  requires at <= 4096
+:= if at >= 4096 then 1 else
+   let w := Store.setU32(store, at * 4, color);
+   paint(store, at + 1, color)
+
+partial def upload(ctx: u64, image: u64, texture: u64, i: u64) : u64 uses [Metal, Store]
+  requires i < 8
+:= let p := paint(image, 0, pixel(i));
+   Metal.texUploadRgba8(ctx, texture, image, 0, 16384)
+
+-- One group of two threads for each texture. Eight times two results of 16 bytes
+-- are 256 bytes.
+partial def showAll(ctx: u64, pso: u64, image: u64, i: u64) : u64 uses [Metal, Store]
+:= if i >= 8 then 1 else
+   let texture := Metal.texAllocRgba8(ctx, 64, 64);
+   if texture = 0 || upload(ctx, image, texture, 7 - i) = 0 || upload(ctx, image, texture, i) = 0 then 0 else
+   let p := Metal.setParam(ctx, 0, i);
+   if Metal.setTex(ctx, 0, texture) = 0 || Metal.dispatch(ctx, pso, 1, 1, 1, 2, 1, 1) = 0 then 0 else
+   showAll(ctx, pso, image, i + 1)
+
+-- 1065353216 is 1.0. Full and no intensity stay exact in every level.
+partial def allRight(out: u64, i: u64, channel: u64) : u64 uses [Metal, Store]
+  requires channel <= 4
+:= if i >= 16 then 1 else
+   if channel = 4 then allRight(out, i + 1, 0) else
+   let on := if channel = 3 then 1 else Bit.and(Bit.shr(i / 2, channel), 1);
+   if Store.u32(out, i * 16 + channel * 4) != on * 1065353216 then 0 else allRight(out, i, channel + 1)
+
+partial def mipmaps() : u64 uses [Metal, Files.Read, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let path := Store.lit("tests/metal_mipmaps.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let name := Store.lit("read_levels");
+  let pso := Metal.pipeline(ctx, lib, name, 0, Store.len(name));
+  let levels := Metal.alloc(ctx, 256);
+  let out := Store.alloc(256);
+  if pso = 0 || Metal.setBuf(ctx, 0, levels, 0) = 0 then 2 else
+  if showAll(ctx, pso, Store.alloc(16384), 0) = 0 then 3 else
+  if Metal.sync(ctx) = 0 || Metal.download(ctx, out, 0, levels, 0, 256) = 0 then 4 else
+  let c := Metal.close(ctx);
+  if allRight(out, 0, 0) = 1 then 42 else 5
+
+#eval mipmaps()

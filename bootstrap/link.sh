@@ -164,7 +164,7 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
         fi
         set -- "$@" "$tool_work/tools.a" ;;
     esac
-    heap=no; maps=no; disk=no; os=no; flt=no; sys_store=no; sys_io=no; sys_math=no; sys_codec=no; sys_metal=no; sys_metal_rt=no; sys_img=no
+    heap=no; maps=no; disk=no; os=no; flt=no; sys_store=no; sys_io=no; sys_math=no; sys_codec=no; sys_metal=no; sys_metal_tex=no; sys_metal_rt=no; sys_metal_rt_dyn=no; sys_metal_graph=no; sys_metal_ane=no; sys_img=no
     case $imports in *_fire_disk_*) disk=yes ;; esac
     case $imports in *_fire_heap_*) heap=yes ;; esac
     case $imports in *_fire_os_*) os=yes ;; esac
@@ -177,7 +177,11 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
         sys_math=yes; sys_store=yes
     fi
     case $imports in *_fire_sys_metal_*) sys_metal=yes; sys_store=yes; sys_io=yes; os=yes ;; esac
-    case $imports in *_fire_sys_metal_tex_*|*_fire_sys_metal_accel_*) sys_metal_rt=yes ;; esac
+    case $imports in *_fire_sys_metal_tex_*|*_fire_sys_metal_set_tex*) sys_metal_tex=yes ;; esac
+    case $imports in *_fire_sys_metal_accel_*|*_fire_sys_metal_set_accel*) sys_metal_rt=yes ;; esac
+    case $imports in *_fire_sys_metal_dyn_*) sys_metal_rt=yes; sys_metal_rt_dyn=yes ;; esac
+    case $imports in *_fire_sys_metal_alloc_fast*|*_fire_sys_metal_exec_batch*) sys_metal_graph=yes ;; esac
+    case $imports in *_fire_sys_metal_ane_*) sys_metal_ane=yes ;; esac
     case $imports in *_fire_parallel*|*_fire_distances*) maps=yes ;; esac
     if [ "$maps" = no ]; then
         if [ "$kind" != program ]; then echo "firec $kind requires a checked map" >&2; exit 1; fi
@@ -239,11 +243,30 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
     fi
     if [ "$sys_metal" = yes ]; then
         runtime_object sys_metal_core -O2 -fobjc-arc -c "$root/runtime/sys_metal_core.m"
+        runtime_object sys_metal_queue -O2 -fobjc-arc -c "$root/runtime/sys_metal_queue.m"
         runtime_object sys_metal_buf -O2 -fobjc-arc -c "$root/runtime/sys_metal_buf.m"
-        set -- "$@" "$bridge/sys_metal_core.o" "$bridge/sys_metal_buf.o"
+        runtime_object sys_metal_src -O2 -fobjc-arc -c "$root/runtime/sys_metal_src.m"
+        set -- "$@" "$bridge/sys_metal_core.o" "$bridge/sys_metal_queue.o" "$bridge/sys_metal_buf.o" "$bridge/sys_metal_src.o"
+        if [ "$sys_metal_tex" = yes ]; then
+            runtime_object sys_metal_tex -O2 -fobjc-arc -c "$root/runtime/sys_metal_tex.m"
+            set -- "$@" "$bridge/sys_metal_tex.o"
+        fi
         if [ "$sys_metal_rt" = yes ]; then
             runtime_object sys_metal_rt -O2 -fobjc-arc -c "$root/runtime/sys_metal_rt.m"
             set -- "$@" "$bridge/sys_metal_rt.o"
+        fi
+        if [ "$sys_metal_rt_dyn" = yes ]; then
+            runtime_object sys_metal_rt_dyn -O2 -fobjc-arc -c "$root/runtime/sys_metal_rt_dyn.m"
+            set -- "$@" "$bridge/sys_metal_rt_dyn.o"
+        fi
+        if [ "$sys_metal_graph" = yes ]; then
+            runtime_object sys_metal_graph -O2 -fobjc-arc -c "$root/runtime/sys_metal_graph.m"
+            set -- "$@" "$bridge/sys_metal_graph.o"
+        fi
+        if [ "$sys_metal_ane" = yes ]; then
+            runtime_object sys_metal_ane_mil -std=c11 -O2 -c "$root/runtime/sys_metal_ane_mil.c"
+            runtime_object sys_metal_ane -O2 -fobjc-arc -c "$root/runtime/sys_metal_ane.m"
+            set -- "$@" "$bridge/sys_metal_ane_mil.o" "$bridge/sys_metal_ane.o" -framework CoreML -framework CoreVideo -framework IOSurface -framework CoreFoundation
         fi
         if [ "$maps" = no ] || [ "$arch" = x86_64 ]; then
             set -- "$@" -framework Foundation -framework Metal -lobjc

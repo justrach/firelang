@@ -46,6 +46,30 @@ theorem sib_scale8_trunc32_unsound :
     bad ≠ spec := by
   decide
 
+/-! ## 1a. A word of a `Buffer` in a register loop (`xlHeap` in `xloop.fire`)
+
+The handle is the address of the allocation: the length, a second word, then the words themselves. The proof of `get` and
+`set` gives `i < len`. The address is `[handle + i * 8 + 16]`, and the length is read at `[handle]`. -/
+
+/-- The address of word `i` as the instruction computes it, with a SIB scale of `2 ^ k`. -/
+def bufferWord (k : Nat) (handle i : BitVec 64) : BitVec 64 := handle + i <<< k + 16#64
+
+/-- The word lies in the allocation of `16 + 8 * len` bytes and behind the two header words. -/
+theorem bufferWord_sound (handle i : BitVec 64) (len : Nat) (fits : handle.toNat + (16 + 8 * len) ≤ 2 ^ 64)
+    (inBounds : i.toNat < len) :
+    (bufferWord 3 handle i).toNat = handle.toNat + 16 + 8 * i.toNat ∧
+    handle.toNat + 16 ≤ (bufferWord 3 handle i).toNat ∧
+    (bufferWord 3 handle i).toNat + 8 ≤ handle.toNat + (16 + 8 * len) := by
+  have e : (bufferWord 3 handle i).toNat = handle.toNat + 16 + 8 * i.toNat := by
+    simp only [bufferWord, BitVec.toNat_add, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+    omega
+  omega
+
+/-- With a scale of 4, word 1 begins in the middle of word 0. -/
+theorem bufferWord_scale4_unsound :
+    (bufferWord 2 0x1000#64 1#64).toNat < (bufferWord 2 0x1000#64 0#64).toNat + 8 := by
+  decide
+
 /-! ## 1b. A constant offset is applied once (`xlDO`/`xlDB` in `xloop.fire`)
 
 An index `i = x + k` may reach an access in two ways: as the parts `x` and `k`, when `k` becomes the
@@ -791,10 +815,67 @@ theorem eagerOr_reads_oob_unsound :
     evalOrEager b1 b2 ≠ evalOrSC b1 b2 := by
   decide
 
+/-! ## A loop that is written in place of its call calls nothing (`xlNE`, `xlAS`)
+
+An expression is a node with an operation, up to three operands and the next expression of an
+argument list. Operations below 6 are names and literals: they have no operands. 6 is a call. -/
+
+inductive Expr
+  | none
+  | node (op : Nat) (a b c next : Expr)
+
+/-- There is a call in the expression or in one behind it. -/
+def Calls : Expr → Prop
+  | .none => False
+  | .node op a b c next => op = 6 ∨ (6 < op ∧ (Calls a ∨ Calls b ∨ Calls c)) ∨ Calls next
+
+/-- `xlNE`. -/
+def noCall : Expr → Bool
+  | .none => true
+  | .node op a b c next => (decide (op < 6) || (decide (op ≠ 6) && noCall a && noCall b && noCall c)) && noCall next
+
+theorem noCall_iff (e : Expr) : noCall e = true ↔ ¬Calls e := by
+  induction e with
+  | none => simp [noCall, Calls]
+  | node op a b c next ha hb hc hn =>
+    simp only [noCall, Calls, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, ha, hb, hc, hn, not_or, not_and]
+    constructor
+    · rintro ⟨h | ⟨⟨⟨h, x⟩, y⟩, z⟩, n⟩
+      · exact ⟨by omega, fun g => by omega, n⟩
+      · exact ⟨h, fun _ => ⟨x, y, z⟩, n⟩
+    · rintro ⟨h, k, n⟩
+      refine ⟨?_, n⟩
+      by_cases g : op < 6
+      · exact Or.inl g
+      · obtain ⟨x, y, z⟩ := k (by omega)
+        exact Or.inr ⟨⟨⟨h, x⟩, y⟩, z⟩
+
+/-- The walk that ended at a name or a literal. -/
+def noCallUntilName : Expr → Bool
+  | .none => true
+  | .node op a b c next => decide (op < 6) ||
+      (decide (op ≠ 6) && noCallUntilName a && noCallUntilName b && noCallUntilName c && noCallUntilName next)
+
+/-- Negative Counterexample: the arguments `x, g()`. -/
+theorem noCallUntilName_unsound : ∃ e, noCallUntilName e = true ∧ Calls e :=
+  ⟨.node 5 .none .none .none (.node 6 .none .none .none .none), by decide, by simp [Calls]⟩
+
+/-- What a call in the loop leaves: it keeps the registers that it saves, here those that the
+    statement of the loop reads, and any other one may change. -/
+def afterCall (saved : Nat → Bool) (callee before : Nat → BitVec 64) : Nat → BitVec 64 :=
+  fun r => if saved r then before r else callee r
+
+/-- Negative Counterexample: register 1 holds a parameter that is read only behind the loop. -/
+theorem call_in_inlined_loop_unsound : ∃ (inLoop behind : Nat → Bool) (callee before : Nat → BitVec 64),
+    ∃ r, behind r = true ∧ afterCall inLoop callee before r ≠ before r :=
+  ⟨fun r => r = 0, fun r => r = 1, fun _ => 9, fun _ => 0, 1, by decide, by decide⟩
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
     ``sib_scale8_shl_eq_mul,
     ``sib_scale8_trunc32_unsound,
+    ``bufferWord_sound,
+    ``bufferWord_scale4_unsound,
     ``offset_once_sound,
     ``offset_twice_iff,
     ``offset_twice_unsound,
@@ -810,6 +891,9 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``inlineLeafLoop_sound,
     ``inlineLeafLoop_alias_mut_clobbers_outer_unsound,
     ``inlineLeafLoop_early_ret_exits_outer_unsound,
+    ``noCall_iff,
+    ``noCallUntilName_unsound,
+    ``call_in_inlined_loop_unsound,
     ``fill64_unrolled32_sound,
     ``fill64_unroll32_guard24_overwrites_unsound,
     ``shortCircuit_or_rotated_sound,

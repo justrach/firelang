@@ -22,7 +22,8 @@
 
 #define STORE "proof-cache"
 #define DB STORE "/checks.sqlite3"
-#define SOURCE_LIMIT 262144
+#define SOURCE_LIMIT 1048576
+#define DECLARATION_LIMIT 262144 // proofReuse sends no more for one declaration
 
 typedef unsigned char Digest[32];
 typedef struct { uint64_t id; Digest key; int hit; } Proof;
@@ -138,7 +139,7 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
         if (!exact(fd, header, sizeof header)) return 0;
         uint64_t id = header[0], bytes = header[1], deps = header[2];
         if (!id && !bytes && !deps) return 1;
-        if (!id || !bytes || bytes > SOURCE_LIMIT || deps > bytes || count >= SOURCE_LIMIT / 8 ||
+        if (!id || !bytes || bytes > DECLARATION_LIMIT || deps > bytes || count >= SOURCE_LIMIT / 8 ||
             (count && id <= proofs[count - 1].id)) return 0;
         // Fixed-length prefix and ordered transitive digests followed by the
         // framed source. IDs and whitespace between declarations are local.

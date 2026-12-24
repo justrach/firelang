@@ -7,22 +7,31 @@ the same; a program that prints in the order of `for (k in a)` has its lines sor
 is unspecified. The awk that decides is the first of these that the host has: gawk, original-awk (the BSD
 awk), /usr/bin/awk. The first line of the output names it with its version.
 
-A case in which the deciding awk writes to standard error, takes more than TIMEOUT seconds or prints more
-than 20 MB says nothing and is left out. Awks also differ where POSIX leaves room and where one of them has a fault. A
-difference is known, and does not fail the run, exactly if
+A case in which the deciding awk writes to standard error (but for its warning that bytes are no character),
+takes more than TIMEOUT seconds or prints more than 20 MB says nothing and is left out. Awks also differ where
+POSIX leaves room and where one of them has a fault. A difference is known, and does not fail the run, exactly
+if
 
   1. another awk of the host, out of gawk, original-awk and mawk, exits with the same status as fawk and
-     prints the same bytes for this program and this input, or
+     prints the same bytes for this program and this input,
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
-     freed memory after some assignments to $0 inside an expression.
+     freed memory after some assignments to $0 inside an expression, or
+  3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
+     same bytes without that: GNU awk 5.2.1 leaves the text of a field out that became such a number when it puts
+     $0 together, but not its length, so that the line ends with bytes that are not defined.
 
 Everything else fails. So that these rules cannot hide a fault, the run fails too if more than 3 % of the cases
 are known differences. What the generators leave out on purpose, because the awks do not agree and more than one
-is right: "nan" and "inf" as input, sub() on a field after the last one, a number assigned to $0,
+is right: "nan" and "inf" as input, sub() and getline on a field after the last one, a number assigned to $0,
 printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
-a[249999.875] next to a[250000], which are one element by CONVFMT but two in GNU awk 5.2.1.
-If the BSD awk decides, also numbers above 2^53, a minus before zero, texts compared after use as a number, an
-OFMT other than CONVFMT, and assignments inside of an expression that uses the variable twice; so a case is the same only on hosts where the same sort of awk decides.
+a[249999.875] next to a[250000], which are one element by CONVFMT but two in GNU awk 5.2.1, and \\B in all but
+simple patterns, because the C library of GNU misses some of these. In a UTF-8 locale also patterns that match
+nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), a
+width or precision for a text with bytes that are no character, which it cuts off there, index() of such bytes,
+which are all the same to it, and surrogates as three bytes, which are one character for "." in some of its
+patterns. If the BSD awk decides, also numbers above 2^53, a minus before zero, texts compared after use as a
+number, an OFMT other than CONVFMT, and assignments inside of an expression that uses the variable twice; so a
+case is the same only on hosts where the same sort of awk decides.
 
 A failing case is made smaller, then printed as an entry for `cases` in test_fawk.py.
 """
@@ -31,6 +40,7 @@ from collections import Counter, namedtuple
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -41,9 +51,10 @@ from test_fawk import make_env, resolve_bin
 
 TIMEOUT = 10
 GNU = True  # GNU awk decides
+BROKEN = b'warning: Invalid multibyte data detected. There may be a mismatch between your data and your locale\n'
 
 # The program is before + glue.join(body) + after; body holds the parts that can be left out one by one.
-Case = namedtuple('Case', 'options before body glue after data unordered', defaults=(False,))
+Case = namedtuple('Case', 'options before body glue after data unordered locale', defaults=(False, 'C'))
 
 
 def program(case):
@@ -52,6 +63,11 @@ def program(case):
 
 def arguments(case):
     return [*case.options, program(case), '-']
+
+
+def encoded(text):
+    """The bytes of a text, in which a byte that is no character stands as in the names of files."""
+    return text.encode('utf-8', 'surrogateescape')
 
 
 # ----------------------------------------------------------------------------------------------
@@ -112,14 +128,33 @@ def separator(r):
     return r.choice([' ', ' ', '\t', ',', '|', ':'])
 
 
+# In a third of the cases some letters become other characters, in the input and in patterns, texts and replacements,
+# and the locale has UTF-8. Of 1 to 4 bytes, with and without another case, letters, marks, digits, blanks and signs.
+OTHERS = 'éÉßçñøžſıİаЯжшΣσςאعभा日本語あア한ǆẞȺⱥ€…–“\u00a0\u3000\u2028\u0301\u20dd①٣𝄞𝐀😀𐐷\u00ad«½ªº'
+SWAPS = {}
+
+
+def swapped(x):
+    return x.translate(SWAPS)
+
+
 def byte_class(r):
+    if SWAPS and r.random() < .3:
+        c = r.choice(list(SWAPS.values()))
+        return r.choice([c, c, '[%s]' % c, '[^%s]' % c, '[%sab]' % c, '[%s-\U0010ffff]' % c, '[\u0080-%s]' % c, '[[:upper:]]', '[[:lower:]]', '[[:alpha:]%s]' % c, '[^[:punct:]]', '[[:blank:]]', '[^[:cntrl:]]',
+                         '[[:print:]]', '[[:graph:]]', '\\w', '\\W', '\\s', '\\S', '.'])
+    x = plain_class(r)
+    return x if '-' in x or ':' in x else swapped(x)
+
+
+def plain_class(r):
     return r.choice(['[0-9]', '[a-c]', '[ab]', '[^a]', '[^0-9]', '[ \\t]', '[[:space:]]', '[[:alpha:]]', '[[:alnum:]_]', '[aeiou]', '[a-zA-Z0-9]', '[.x]', '.',
                      '[[:punct:]]', '[^ab \\t0-9]', '[acegikmoqsuwy]', '[^[:alnum:]]', '[b-d5-7]', 'a', 'b', 'c', 'd', 'e', '0', '1', 'x', ' ', '\\.', '-', ','])
 
 
 def regex(r, depth=0):
     if depth < 2 and r.random() < .15:  # a plain text that can follow or overlap itself
-        return r.choice(['a', 'ab', 'aab', 'ab0', '01'])[:r.randint(1, 3)] * r.choice([1, 2, 2, 3, 5])
+        return swapped(r.choice(['a', 'ab', 'aab', 'ab0', '01'])[:r.randint(1, 3)] * r.choice([1, 2, 2, 3, 5]))
     def item():
         atom = byte_class(r) if depth > 1 or r.random() < .78 else '(' + regex(r, depth + 1) + ')'
         return atom + (r.choice(['+', '+', '*', '?', '{2}', '{1,3}', '{2,}']) if r.random() < .45 else '')
@@ -129,9 +164,15 @@ def regex(r, depth=0):
     return x
 
 
+def solid(x):
+    """The pattern, or in a UTF-8 locale one that cannot match nothing."""
+    plain = re.sub(r'\\.', 'q', re.sub(r'\[\^?(\[:\w+:\]|[^]])+\]', 'q', x))
+    return f'({x})[^,]' if SWAPS and re.search(f'^(?:{plain})$', '') else x
+
+
 def replacement(r):
-    return r.choice(['', '', 'X', '#', '&', '[&]', '&x', 'x&', "'&'", 'x&12345', '1234567&', '&1234567', '&-&', '&&', '\\\\&', '<longer than a word>', '<&:&:long text&>', 'ab',
-                     '0123456', '01234567', '012345678'])
+    return swapped(r.choice(['', '', 'X', '#', '&', '[&]', '&x', 'x&', "'&'", 'x&12345', '1234567&', '&1234567', '&-&', '&&', '\\\\&', '<longer than a word>', '<&:&:long text&>', 'ab',
+                     '0123456', '01234567', '012345678']))
 
 
 def field(r):
@@ -141,7 +182,7 @@ def field(r):
 def substitution(r, targets):
     """sub or gsub; on a field only if the record has it."""
     f, to = r.choice(['sub', 'gsub', 'gsub', 'gsub']), r.choice(targets)
-    call = '%s(/%s/, "%s"%s)' % (f, regex(r, 1), replacement(r), to and ', ' + to)
+    call = '%s(/%s/, "%s"%s)' % (f, solid(regex(r, 1)), replacement(r), to and ', ' + to)
     return '(NF >= %s && %s)' % (to[1:], call) if to[1:].isdigit() and to != '$0' else call
 
 
@@ -343,7 +384,7 @@ def regexes(r):
 def substitutions(r):
     """sub, gsub, match and split with one pattern each."""
     def one():
-        x = regex(r)
+        x = solid(regex(r))
         return r.choice([
             lambda: 't = $0; n = %s(/%s/, "%s", t); print n, t, length(t)' % (r.choice(['sub', 'gsub', 'gsub', 'gsub']), x, replacement(r)),
             lambda: 't = $0; n = %s(/%s/, "%s", t); print n, t, length(t)' % (r.choice(['sub', 'gsub', 'gsub', 'gsub']), x, replacement(r)),
@@ -402,14 +443,20 @@ def searches(r):
                          '!' + plain(t) + ' && ' + plain(u)])
         acts = ['print', 'print $1, $NF', 'n++', 'gsub(/[a-e]/, "", $2); print $2', 'gsub(/%s/, "<&>"); print' % t, 's += $2', 'c[$1]++', 'print length($0)']
         acts += ['print NR', 'if ((getline) > 0) print "after:", $0'] * rest
+        swap = '%s(%s, %s%s)' % (r.choice(['gsub', 'gsub', 'sub']), r.choice([plain(t), plain(t), '"%s"' % t.replace('"', '\\"'), '/%s[ a-z]*/' % t]), r.choice(['""', '"&"', '"-"', '"%s&"' % u.replace('"', '\\"'), '$1', 'NF']), r.choice(['', '', '', ', $0', ', $2']))
+        adds = ['n += ' + swap, 'n += ' + swap, 'n -= ' + swap, swap, 'if (%s) k++' % swap, 'if (%s) print' % plain(t), 'if (%s) n++' % when, 'if (%s) print; else k++' % plain(t), 'm += ' + swap]
+        if adding:
+            return r.choice(['', '', '', when + ' ', 'NF ']) + '{ ' + '; '.join(r.sample(adds, r.choice([1, 1, 1, 2]))) + r.choice([''] * 6 + ['; n = n ""', '; if (n > 9) n = "x"', '; print n']) + ' }'
         return when + ' { ' + '; '.join(r.sample(acts, r.randint(1, 3))) + ' }'
+    adding = r.random() < .4
     rules = [rule(*r.choice([(t, u), (u, t)])) for _ in range(r.choice([1, 1, 1, 2, 3]))]
     filler = [' '.join(r.choice(['a', 'bc', 'def', 'nee', 'dle', 'i', 'f', '12', '7', 'some words', '=', '"name"', 'ret urn']) for _ in range(r.randrange(12))) for _ in range(20)]
     hits = [' '.join(r.sample([t, u, t + ' ' + u, 'a' + t + 'b', '9', 'word', t.upper()], r.randint(1, 4))) for _ in range(8)]
     out, rare = [], r.choice([.5, .05, .005, .0005])
-    for _ in range(r.choice([5, 60, 600, 6000])):
+    for _ in range(r.choice([5, 60, 600, 6000] + [20000] * adding)):
         out += [r.choice(hits)] if r.random() < rare else [r.choice(filler)] * r.choice([1, 1, 3, 20])
-    return Case([], '', rules, '\n', '\nEND { print n, s, length(c)%s }' % r.choice(['', ', NR', ', $0'] if rest else ['']), '\n'.join(out) + r.choice(['\n', '\n', '']))
+    first = r.choice(['', 'BEGIN { n = 0 }\n', 'BEGIN { n = m = 0 }\n', 'BEGIN { n = "007" }\n', 'BEGIN { n = -0 }\n', 'BEGIN { n = 1.5 }\n', 'function f() { n = "f" }\nBEGIN { n = 1 }\n']) if adding else ''
+    return Case(r.choice([[], [], ['-v', 'n=007']]) if adding else [], first, rules, '\n', '\nEND { print n, s, length(c)%s }' % r.choice(['', ', NR', ', $0'] if rest else ['']), '\n'.join(out) + r.choice(['\n', '\n', '']))
 
 
 def counting(r):
@@ -427,12 +474,115 @@ def counting(r):
     return Case(r.choice([[], [], ['-F,'], ['-v', 'RS=;']]), '', [], '', after, data if r.random() < .7 else data.rstrip('\n'))
 
 
-KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting]
+def separators(r):
+    """Fields between texts, bytes of a set and runs of such bytes, that lie across the borders of blocks of 64 bytes."""
+    fs = r.choice([', ', ', ', '::', '=>', '-->', 'abab', 'a||a', '\\t\\t', '\\|', '\\.', '12345678', '123456789', '[,;]', '[a-c]', '[^x,;]', '[,\\n]', '[ \\n]+', '[,;]+', ' +', '[ \\t]+', '[0-9]+', '[^x,;]+', ',+', '[][ ":]+',
+                   '[aceg-ik-mo-qsu-wy0246 ]+', '(,|;)', ',|;;', ', *', '^,', ',$'])
+    end = r.choice(['\\n'] * 5 + [';', ',', 'a', ' ', ''] + [c for c in fs if c not in '\\[]^$()*+']) or ''
+    parts = {'\\t\\t': '\t', '\\|': '|', '\\.': '.'}.get(fs, fs.strip('[]+^$()*\\') if fs[0] in '[(^' else fs) or ','
+    noise = r.choice([.02, .1, .1, .4])
+    def cell(r):
+        n = r.choice([0, 1, 1, 2, 3, 5, 8, r.choice(EDGES), r.randrange(70)])
+        return ''.join(r.choice(parts) if r.random() < noise else r.choice('xyz') for _ in range(n))
+    between = r.choice([parts, parts, parts * 2, parts[0], parts[-1], ', ', ' '])
+    use = lambda: r.choice(['print $%d' % r.choice([1, 2, 3, 5, 9]), 'print NF', 'print $NF', 'print $1 "<" $2 ">"', 'print $%d, $%d' % (r.randint(1, 4), r.randint(1, 12)), 'n += NF', 'for (i = 1; i <= NF; i++) printf "%s|", $i; print ""',
+                            'if ($2 != "") print $4', '$2 = "new"; print', 'if (NR % 5 == 0) print $7', 'if ((getline t) > 0) print t, $2', 'if ((getline) > 0) print $3', 'k = split($0, p, FS); print k, p[2]', '$0 = $2 $1; print $1, NF',
+                            'if (NR == 7) FS = "%s"' % r.choice([',', ' ', ', ', '[,;]+']), 'if (NR == 9) RS = "%s"' % r.choice([';', ',', '\\n', 'xy']), 'print length($3), length', 'if (/yy/) next', 'print ($1 ~ /x/), $3'])
+    data = ''.join(between.join(cell(r) for _ in range(r.choice([0, 1, 2, 3, 5, 12, 40]))) + r.choice(['\n'] * 9 + ['\n\n', ';', ',']) for _ in range(r.choice([3, 20, 60])))
+    return Case(['-F', fs] if r.random() < .7 else ['-v', 'FS=' + fs], r.choice(['', 'BEGIN { RS = "%s" }\n' % end]) + '{ ', [use() for _ in range(r.randint(1, 4))], '; ', ' }\nEND { print NR, n, $2 }', data)
+
+
+def commands(r):
+    """Pipes to and from commands, and system(). What is written to goes to commands that say nothing before the end
+    of their input, since it is chance which of two that run at once is first. The output is short, because it goes
+    out in parts when it does not fit the buffer, and these differ in size. Commands that are read write once, since
+    a second time can be too late if the pipe is closed after the first line."""
+    status = lambda: r.choice(['0', '1', '3', '42', '127', '255'])
+    sinks = r.sample(['sort', 'sort -r', 'sort -n', 'tail -n 2', "sed -n '$p'", 'cat > /dev/null; exit ' + status(), 'cat > /dev/null; echo end; exit ' + status(), 'sort | uniq -c | sort -rn | tail -n 3'], r.randint(1, 3))
+    sources = r.sample(['echo one', "printf 'a b\\\\nc d e\\\\n'", "printf '5\\\\n6\\\\n'; exit " + status(), 'exit ' + status(), "echo ' x  y '", 'printf last', "printf '\\\\n\\\\nq r\\\\n'", 'yes | head -n 40'], 2)
+    sink, source = lambda: '"%s"' % r.choice(sinks), lambda: r.choice(['"%s"' % r.choice(sources), '"%s"' % r.choice(sources), '("echo " NR " " %s)' % r.choice(['NF', 'n', '"x"'])])
+    value = lambda: r.choice(['$1', '$2', '$0', 'NR', 'n', 'v', '"text"', 'length($0)', '$1 " " NR', 'k'])
+    result = (lambda c: 'print "r", %s' % c) if GNU else (lambda c: c)  # the BSD awk of 2020 says 0 for any status
+    def one():
+        return r.choice([
+            lambda: 'print %s | %s' % (', '.join(value() for _ in range(r.choice([1, 1, 2]))), sink()),
+            lambda: 'print %s | %s' % (value(), sink()),
+            lambda: 'printf "%%s-%%d\\n", %s, %s | %s' % (value(), value(), sink()),
+            lambda: result('close(%s)' % sink()),
+            lambda: 'n = close(%s)' % r.choice([sink(), source()]) if GNU else 'close(%s)' % source(),
+            lambda: 'print %s; printf "%%s;", %s' % (value(), value()),
+            lambda: 'print %s > "/dev/stdout"' % value(),
+            lambda: result('system("%s")' % r.choice(['echo s1; exit ' + status(), 'exit ' + status(), 'echo s2', ''])),
+            lambda: 'k = (%s | getline v); print k, v, NR' % source(),
+            lambda: 'k = (%s | getline); print k, $0, $1, NF, NR' % source(),
+            lambda: 'while (("%s" | getline v) > 0) n++; close(%s); print n' % (r.choice(sources), source()),
+            lambda: 'c = %s; if (NF > 1 && (c | getline $2) > 0) print; close(c)' % source(),
+            lambda: 'fflush()' if r.random() < .5 or not GNU else 'fflush(%s)' % sink(),
+            lambda: 'if (NR == %d) exit %s' % (r.randrange(1, 9), status()),
+            lambda: 'f(%s, %s)' % (value(), sink()),
+        ])()
+    before = 'function f(s, c) { print s | c; %s }\n' % r.choice(['close(c)', '"echo f" | getline s; print s', 'n++']) + r.choice(['', '', 'BEGIN { RS = "" }\n', 'BEGIN { ORS = "|\\n"; OFS = "-" }\n', 'BEGIN { "echo 1 2" | getline; print $2 }\n']) + '{ '
+    end = r.choice(['print "end"', 'print "end"; close(%s); print "more"' % sink(), 'print "end"; print "z" | %s' % sink(), 'print | %s; exit %s' % (sink(), status())])
+    return Case([], before, [one() for _ in range(r.randint(1, 6))], '; ', ' }\nEND { ' + end + ' }', table(r, ' ', word, 1, 2, 4, 9))
+
+
+def characters(r):
+    """Whatever counts characters or changes their case, on texts around the sizes of blocks, some with broken bytes."""
+    few = r.choice(['abcXYZ 019', 'ab', 'é', 'éÈaB ', 'жШяЁ ', '日本語 ', '𝄞😀a', 'ßſıİǆǅǄ', 'ΣσςαΆ', 'e\u0301o\u0308 n\u0303', 'ȺⱥꭰᏸẞK Å', OTHERS, OTHERS + 'abc ', '\u00a0\u3000\u2028 \t', '𐐷𐐏𞤢𞤀'])
+    bad = r.choice(['', '', '', '\udcff', '\udcc3', '\udca9', '\udce2\udc82', '\udcf0\udc9d\udc84', '\udcc0\udc80', '\udcf8\udc88\udc80\udc80\udc80', '\udce9'])
+    def line():
+        n = r.choice(EDGES + [5, 20, 100, 200])
+        if r.random() < .4:  # one other character at an edge
+            t = 'x' * n + r.choice(few) + 'y' * r.choice(EDGES)
+        else:
+            t = ''.join(r.choice(few) for _ in range(min(n, 80)))
+        for _ in range(r.randrange(3) if bad else 0):
+            i = r.randrange(len(t) + 1)
+            t = t[:i] + bad + t[i:]
+        return t
+    source = lambda: r.choice(['$0', '$0', '$0', '$1', '$2', 'x', '$0 $1', 'substr($0, 2)', 'toupper($0)', 'NR', '"%s"' % r.choice(few), '"a%sb"' % r.choice(few)])
+    place = lambda: r.choice(['1', '2', '0', '-1', '3', '1.5', '7', '8', '9', '16', '63', '64', '65', 'NR', 'length($0)', 'length($0) - 1', 'length($0) / 2', 'n', '1e9'])
+    c = lambda: r.choice(few)
+    def one():
+        return r.choice([
+            lambda: 'print length(%s)' % source(),
+            lambda: 'n = length; print n, length($1), length(x)',
+            lambda: 'x = substr(%s, %s); print x' % (source(), place()),
+            lambda: 'x = substr(%s, %s, %s); print x, length(x)' % (source(), place(), place()),
+            lambda: 'print index(%s, %s)' % (source(), r.choice(['"%s"' % c(), '"%s%s"' % (c(), c()), '"y"', '""', *([] if bad else ['$2', 'substr($0, 5, 2)'])])),
+            lambda: 'print %s(%s)' % (r.choice(['toupper', 'tolower']), source()),
+            lambda: 'print match(%s, /%s/), RSTART, RLENGTH; print substr($0, RSTART, RLENGTH)' % (source(), r.choice([c() + '+', '[^%s]+' % c(), '.$', '^..', '[[:upper:]]', '[[:space:]]+', '\\w+', '\\W', '\\y.', '%s|y' % c()])),
+            lambda: 'k = split(%s, a, ""); printf "%%d", k; for (i = 1; i <= k; i++) printf " %%s", a[i]; print ""' % source(),
+            lambda: 'k = split(%s, a, %s); print k, a[1], a[k]' % (source(), r.choice(['"%s"' % c(), '/%s/' % c(), '/[%s,]/' % c(), '/[^%s]/' % c(), '" "'])),
+            lambda: 'printf "%%%s%ss|\\n", %s' % (r.choice(['', '-']), r.choice(['1', '3', '10', '70', '.1', '.3', '5.2', '.0', '80.64', ''] if not bad else ['', '.0']), source()),
+            lambda: 'printf "%%c%%%dc|%%-3c|\\n", %s, %s, "%s"' % (r.randrange(1, 5), r.choice(['233', '8364', '256', '65 + NR', '127', '128', '55295', '57344', '119070', '1114111']), source() + ' "z"', c()),
+            lambda: 'y = $0; k = %s(/%s/, "<&>", y); print k, y' % (r.choice(['sub', 'gsub', 'gsub']), r.choice([c(), '.', '[^%s]' % c(), '[[:alpha:]]+', '[[:lower:]]', '\\s', '[%sx]+' % c(), '%s.' % c(), '\\<', '[[:punct:]]', '..'])),
+            lambda: 'print (%s < %s), (%s == $0), (x ~ /%s/), ($0 ~ x)' % (source(), source(), source(), c()) if not set(few) & set('\\[') else 'print',
+            lambda: '$2 = %s; print; print NF' % source(),
+            lambda: 'm[%s]++; print length(m), m[$1]' % source(),
+        ])()
+    before = r.choice(['', '', 'BEGIN { FS = "" }\n', 'BEGIN { FS = "%s" }\n' % c(), 'BEGIN { FS = "[%s]" }\n' % c(), 'BEGIN { RS = "%s" }\n' % c(), 'BEGIN { RS = "[%sy]|\\n" }\n' % c()]).replace('" "', '","')
+    return Case([], before + '{ ', [one() for _ in range(r.randint(1, 6))], '; ', ' }', lines(r, line, 1, 2, 5, 20), False, 'C' if r.random() < .15 else 'C.UTF-8')
+
+
+KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, commands, characters]
+
+
+WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys]
 
 
 # ----------------------------------------------------------------------------------------------
 # Running and judging
 # ----------------------------------------------------------------------------------------------
+
+INFINITY = re.compile(rb'[+-](?:inf|nan)')
+
+
+def lost_infinity(want, got):
+    """The third rule above."""
+    lines, others = got.split(b'\n'), want.split(b'\n')
+    return len(lines) == len(others) and all(x == y or INFINITY.search(x) and len(x) == len(y) and y.startswith(INFINITY.sub(b'', x)) for x, y in zip(lines, others))
+
 
 class Host:
     def __init__(self, candidate, reference, env):
@@ -452,10 +602,11 @@ class Host:
     def run(self, awk, case):
         """(exit status, output to compare, standard error), or None if it takes too long."""
         try:
-            p = subprocess.run([str(awk), *arguments(case)], input=case.data.encode(), capture_output=True, env=self.env, timeout=TIMEOUT)
+            p = subprocess.run([str(awk), *map(encoded, arguments(case))], input=encoded(case.data), capture_output=True, env={**self.env, 'LC_ALL': case.locale}, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             return None
-        return p.returncode, b'\n'.join(sorted(p.stdout.split(b'\n'))) if case.unordered else p.stdout, p.stderr
+        said = b''.join(x for x in p.stderr.splitlines(keepends=True) if not x.endswith(BROKEN))
+        return p.returncode, b'\n'.join(sorted(p.stdout.split(b'\n'))) if case.unordered else p.stdout, said
 
     def verdict(self, case):
         """'same', 'known', 'nothing' or 'FAIL' by the rules above; self.why says what differs."""
@@ -472,6 +623,8 @@ class Host:
             if any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
+                return 'known'
+            if want[0] == got[0] and lost_infinity(want[1], got[1]):
                 return 'known'
         at = next((i for i, (a, b) in enumerate(zip(want[1], got[1])) if a != b), min(len(want[1]), len(got[1])))
         self.why = f'exit status {want[0]} and {got[0]}, stderr {got[2][:200]!r}, output differs at byte {at}:\n  expected {want[1][max(0, at - 40):at + 80]!r}\n  got      {got[1][max(0, at - 40):at + 80]!r}'
@@ -510,14 +663,19 @@ def literal(data):
         else:
             runs.append([line, 1])
     if all(n < 4 for _, n in runs):
-        return repr(data.encode())
-    return ' + '.join(repr(line.encode()) + (f' * {n}' if n > 1 else '') for line, n in runs)
+        return repr(encoded(data))
+    return ' + '.join(repr(encoded(line)) + (f' * {n}' if n > 1 else '') for line, n in runs)
 
 
 def generate(seed, i, kinds):
-    r = random.Random(f'{seed}:{i}')
+    r, s = random.Random(f'{seed}:{i}'), random.Random(f'{seed}:{i}:characters')
     kind = kinds[i % len(kinds)]
-    return kind.__name__, kind(r)
+    SWAPS.clear()
+    if GNU and kind in WITH_OTHERS and s.random() < .34:
+        letters = s.sample('abcdefoxyz01.', s.randint(1, 5))
+        SWAPS.update({ord(x): s.choice(OTHERS) for x in letters})
+    case = kind(r)
+    return kind.__name__, case._replace(data=swapped(case.data), locale='C.UTF-8') if SWAPS else case
 
 
 def main():
@@ -546,7 +704,7 @@ def main():
             if verdict == 'FAIL':
                 failed += 1
                 case = host.smaller(case)
-                print(f'\nFAIL: case {i} of seed {args.seed}: {host.why}\nFor `cases` in test_fawk.py{", with the lines of the output sorted" if case.unordered else ""}:\n'
+                print(f'\nFAIL: case {i} of seed {args.seed} in the locale {case.locale}: {host.why}\nFor `cases` in test_fawk.py{", with the lines of the output sorted" if case.unordered else ""}:\n'
                       f'            ({f"fuzz: {name}, seed {args.seed}, case {i}"!r}, {arguments(case)!r},\n             {literal(case.data)}),', flush=True)
                 if failed >= args.failures:
                     break

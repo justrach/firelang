@@ -41,5 +41,17 @@ partial def foldHelper(e:u64,d:u64):bool:=let p:=cell(d+2);let n:=foldSmall(cell
 -- ByteBuf/float loops too. Skip maps, grids and captured environments.
 partial def Zb(e:u64):u64:=if e=0 then 0 else let a:=Zb(cell(e+2));let r:=cell(297);let b:=Zb(cell(e+3));let s:=cell(297);let h:=if cell(e)=8 then put(297,r)else 0;let d:=Zb(cell(e+4));let i:=put(297,xMx(s,cell(297)));let f:=Zb(cell(e+5));let c:=if cell(e)=6 then cell(e+7)else 0;let g:=c!=0&&cell(c)<=2&&cell(c+13)=0&&cell(c+15)=0&&(foldHelper(e,c));0
 -- System-mode constant folding & small pure helper inlining.
-partial def foldCheckedAll(d:u64):u64:=if d=0 then 0 else let a:=cell(d+6);let b:=cell(d)<=2&&cell(d+13)=0;let r:=put(297,Z4(a,0));let c:=if b then Zb(a)else 0;foldCheckedAll(cell(d+7))
+-- An `if c then a else b` in tail position, with a way round the loop in both arms, becomes `if !c then b else a` if a is
+-- the arm that is seldom taken, so that b follows the test and no branch is taken on the way there. Seldom is
+--   an index behind the end: x>=L, x>L, L<=x or L<x, where L is a length less literals (swE), alone or in an `||` (swG);
+--   a mere change of state: a is a self call with literals and parameters in their places (swM) and b is not. A test
+--   x=literal keeps its order: that is the chain of states, which JumpThread.lean and its passes follow.
+-- swI turns c round in place if w, or only says whether it can: comparisons under && and ||. proofs/ArmOrder.lean.
+partial def swE(e:u64):bool:=let o:=cell(e);o=43||o=81||o=84||o=86||(o=11&&cell(xl3(e))=1&&swE(xl2(e)))
+partial def swG(c:u64):bool:=let o:=cell(c);if o=22 then swG(xl2(c))||swG(xl3(c))else if o=19||o=20 then swE(xl3(c))else(o=17||o=18)&&swE(xl2(c))
+partial def swA(a:u64,p:u64):bool:=a=0||((cell(a)<4||(cell(a)=5&&xl7(a)=p))&&swA(xl5(a),xl2(p)))
+partial def swM(e:u64,d:u64):bool:=cell(e)=6&&swA(xl2(e),xl2(d))
+partial def swI(c:u64,w:bool):bool:=let o:=cell(c);let i:=if o=21||o=22 then swI(xl2(c),w)&&swI(xl3(c),w)else o>14&&o<21;let p:=if w then put(c,(if o>20 then 43 else if o<17 then 31 else 37)-o)else 0;i
+partial def swL(e:u64,d:u64):u64:=let o:=cell(e);let c:=xl2(e);let a:=xl3(e);let b:=xl4(e);if o=7 then swL(a,d)else if o!=8 then 0 else let s:=if qS(a,d)&&qS(b,d)&&(swG(c)||(swM(a,d)&&!swM(b,d)&&(cell(c)!=15||cell(xl3(c))!=1||cell(xl2(c))!=5)))&&swI(c,false)&&swI(c,true)then put(e+3,b)+put(e+4,a)else 0;swL(a,d)+swL(b,d)
+partial def foldCheckedAll(d:u64):u64:=if d=0 then 0 else let a:=cell(d+6);let b:=cell(d)<=2&&cell(d+13)=0;let r:=put(297,Z4(a,0));let c:=if b then Zb(a)else 0;let t:=if b&&cell(d)=2 then swL(a,d)else 0;foldCheckedAll(cell(d+7))
 partial def Z4(e:u64,n:u64):u64:=if e=0||n>=340 then n else let b:=Z4(cell(e+2),n+1);let c:=Z4(cell(e+3),b);Z4(cell(e+5),if cell(e)=8 then xMx(c,Z4(cell(e+4),b))else c)

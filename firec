@@ -415,8 +415,12 @@ case $action in
                 fire_sys_cli_*|fire_sys_clock_*|fire_sys_console_*|fire_sys_mmap_*|fire_sys_read_store|fire_sys_file_*|fire_sys_dir_*) origin='standard: runtime/sys_io.c' ;;
                 fire_sys_f32_*) origin='standard: runtime/sys_math.c' ;;
                 fire_sys_decode_image_store) origin='standard: runtime/sys_image.m' ;;
-                fire_sys_metal_tex_*|fire_sys_metal_accel_*|fire_sys_metal_set_tex|fire_sys_metal_set_accel) origin='standard: runtime/sys_metal_rt.m' ;;
-                fire_sys_metal_*) origin='standard: runtime/sys_metal_core.m+sys_metal_buf.m' ;;
+                fire_sys_metal_tex_*|fire_sys_metal_set_tex) origin='standard: runtime/sys_metal_tex.m' ;;
+                fire_sys_metal_accel_*|fire_sys_metal_set_accel) origin='standard: runtime/sys_metal_rt.m' ;;
+                fire_sys_metal_dyn_*) origin='standard: runtime/sys_metal_rt_dyn.m' ;;
+                fire_sys_metal_alloc_fast|fire_sys_metal_exec_batch) origin='standard: runtime/sys_metal_graph.m' ;;
+                fire_sys_metal_ane_*) origin='standard: runtime/sys_metal_ane.m' ;;
+                fire_sys_metal_*) origin='standard: runtime/sys_metal_core.m+sys_metal_queue.m+sys_metal_buf.m+sys_metal_src.m' ;;
                 fire_heap_*) origin='standard: runtime/heap.c' ;;
                 fire_disk_*) origin='standard: runtime/disk.c' ;;
                 fire_distances|fire_distances_cell) origin='standard: runtime/distances.c' ;;
@@ -475,7 +479,7 @@ new_work "$dir"
 if [ "$use_driver_link" != no ]; then
     # Hash exactly what was proved, even if the source changes mid-build.
     # One byte past the source limit lets the compiler reject oversized files.
-    /usr/bin/head -c 524289 < "$input" > "$work/source.fire"
+    /usr/bin/head -c 1048577 < "$input" > "$work/source.fire"
     input=$work/source.fire
 fi
 if [ -n "$lib_sym" ]; then

@@ -25,6 +25,7 @@ python3 -B bench/dropin/test_fawk.py /usr/bin/awk
 ```
 
 Notes:
+- **Emulators**: `test_fawk.py` gives a program that runs in an emulator more time, and `test_fgrep.py` leaves out one limit of its memory. They see an emulated program by the processor that it is for. Set `FIRE_EMULATED=1` where that does not show it, as for x64 programs that `qemu-x86_64 -cpu qemu64` runs on an x64 host.
 - **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file/symlink/directory `st_size` + `(st_dev, st_ino)` hardlink dedup) for `fdu` and all other candidates.
 - **`fgrep` vs `rg`**: `fgrep` targets POSIX/GNU `grep` semantics (`/usr/bin/grep`). If `/opt/homebrew/bin/rg` is passed to `test_fgrep.py`, grep-only colliding flags (`-E` encoding vs ERE, `-r` replace vs recursive, zero-count `-c`, multi-file `<stdin>` prefix) are explicitly skipped and logged; `fdu`/`fgrep` candidates run 100% of cases with zero skips.
 
@@ -66,7 +67,7 @@ python3 -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd --trees 2000 --seed 7
 
 ### Random Programs for `fawk` (`fuzz_fawk.py`)
 
-`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. The docstring has the exact rule for differences that are known between the awks; more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
+`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. The docstring has the exact rule for differences that are known between the awks, among them that GNU awk 5.2.1 leaves an infinite field out of `$0` and ends the record with undefined bytes instead (`printf 'a 1e999 b\n' | gawk '{ $2 += 1; print }'`); more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
 
 ```sh
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk                         # 4,000 cases, about a minute
@@ -85,6 +86,8 @@ python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --seed 7 --case 4711
 
 Concurrency defaults to `--threads 1` (single-threaded parity: `rg -j 1`, `fd -j 1`, 1v1 `awk`/`jq`/`du`), and `rg` is always passed `--no-config`.
 
+With several threads, name the size of the tree: an explicit `-j 4` costs `ffd` more time than `-j 1` between about 35 and 200 directories (x64 container under load, `ffd .`, median of 41 rounds, `-j 1` and `-j 4` in ms: 30 directories 1.01 and 1.12, 60: 1.19 and 2.06, 120: 1.49 and 1.90, 240: 2.28 and 2.20, 480: 2.77 and 2.60; `bfd` 0.1.5 for the same trees: 2.04 and 2.46, 2.23 and 2.57, 2.94 and 2.87, 4.19 and 3.22, 4.70 and 3.30); without `-j`, a tree of up to about 200 directories starts no threads.
+
 ```sh
 # Reference baseline smoke check (no candidate binaries required)
 python3 -B bench/dropin/bench_normalized.py --reference-only --quick
@@ -100,7 +103,7 @@ Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` 
 
 `bench/dropin/bench_corpora.py` covers public corpora at real sizes, in two splits that share no file: tune on `--split dev`, publish from `--split held` (`AGENTS.md` Rule 6). The held-out queries are packed in `bench/dropin/held_out.py`, which nobody who tunes the tools may open; one that was seen must be replaced by someone who does no tuning.
 
-Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py` and `fuzz_fgrep.py` about characters. With a UTF-8 locale `fawk` still works on bytes, where gawk and `bawk` work on characters: `length("é")` is 2 instead of 1, and `.` in a regular expression is one byte of it. On text that is all ASCII the results are the same. `awk-substr-length` is the one workload of the development split whose output differs for that reason. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
+Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py`, `fuzz_fgrep.py`, `test_fawk.py` and `fuzz_fawk.py` about characters. `fawk` has the output of GNU awk in both. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
 
 ### Blood's own benchmark
 

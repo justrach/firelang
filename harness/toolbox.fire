@@ -82,7 +82,7 @@ partial def kitRun(name: u64, args: u64) : u64 :=
   let expr := textOf(args, "expression");
   let run := if eq(name, "fgrep") then kitExec(name, data, "-Fn", "--", pattern, 0) else
     if eq(name, "fjq") && kitArg(filter) && rtByte(filter) = 46 then kitExec(name, data, "-r", filter, 0, 0) else
-    if eq(name, "fawk") && kitArg(sep) && len(sep) = 1 && kitArg(expr) && len(expr) > 0 then kitExec(name, data, "-F", sep, expr, 0) else
+    if eq(name, "fawk") && kitArg(sep) && len(sep) = 1 && kitArg(expr) && len(expr) > 0 && rtByte(expr) != 45 then kitExec(name, data, "-S", "-F", sep, expr) else
     kitError("Expected .key filter or one separator and field expression.");
   let release := sys_free(data);
   run

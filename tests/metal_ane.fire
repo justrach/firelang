@@ -1,0 +1,377 @@
+-- End-to-end public CoreML + IOSurface + Metal 4 ANE offload probe:
+--   1. CACHE_ONLY miss returns 0 quietly; cold "FANE" compile caches .mlmodelc;
+--      warm CACHE_ONLY hit loads without restaging weights.
+--   2. GPU prep kernel writes X/8 into zero-copy IOSurface -> aneSubmit(waitGpu=1)
+--      -> concurrent GPU execBatch work -> aneWait(mode=1) zero-stall GPU wait ->
+--      GPU combine kernel reads ANE output + GPU work -> verified against CPU FP32 SwiGLU.
+--   3. aneSubmit(waitGpu=0) + aneWait(mode=0) CPU wait verified identically.
+-- A successful #eval prints 42.
+
+def wgI8(r: u64, c: u64) : u64
+  requires r < 256 && c < 256
+  ensures result < 256
+:=
+  let v := (r * 7 + c * 11 + 3) % 15;
+  if v >= 6 then v - 6 else 256 - (6 - v)
+
+def wuI8(r: u64, c: u64) : u64
+  requires r < 256 && c < 256
+  ensures result < 256
+:=
+  let v := (r * 5 + c * 13 + 1) % 15;
+  if v >= 6 then v - 6 else 256 - (6 - v)
+
+def wdI8(r: u64, c: u64) : u64
+  requires r < 256 && c < 256
+  ensures result < 256
+:=
+  let v := (r * 3 + c * 17 + 5) % 15;
+  if v >= 6 then v - 6 else 256 - (6 - v)
+
+def i8ToF32(b: u64) : u64
+  requires b < 256
+:= if b < 128 then F32.fromU64(b) else F32.neg(F32.fromU64(256 - b))
+
+def xValF32(h: u64, s: u64) : u64
+  requires h < 256 && s < 512
+:=
+  let m := (h * 19 + s * 23 + 7) % 17;
+  let signed := if m >= 8 then F32.fromU64(m - 8) else F32.neg(F32.fromU64(8 - m));
+  F32.mul(signed, 1040187392) -- 0.125f
+
+def gpuValF32(h: u64, s: u64) : u64
+  requires h < 256 && s < 512
+:= F32.mul(F32.fromU64(((h + s * 3) % 13) + 1), 1048576000) -- 0.25f
+
+partial def fillMat(st: u64, base: u64, kind: u64, r: u64, c: u64) : u64 uses [Store]
+  requires base < 1000000 && r <= 256 && c <= 256
+:=
+  if r >= 256 then 0 else
+  if c >= 256 then fillMat(st, base, kind, r + 1, 0) else
+  let b := if kind = 0 then wgI8(r, c) else if kind = 1 then wuI8(r, c) else wdI8(r, c);
+  let w := Store.setU8(st, base + r * 256 + c, b);
+  fillMat(st, base, kind, r, c + 1)
+
+partial def fillScales(st: u64, base: u64, i: u64) : u64 uses [Store]
+  requires base < 1000000 && i <= 256
+:=
+  if i >= 256 then 0 else
+  -- FP16 0.0625 = 1/16 (0x2C00 = 11264)
+  let w := Store.setU16(st, base + i * 2, 11264);
+  fillScales(st, base, i + 1)
+
+partial def fillFaneHeader(st: u64, flags: u64, key: u64, cdir: u64, cdirLen: u64) : u64 uses [Store]
+  requires cdirLen <= 128
+:=
+  let wgOff := 256;
+  let sgOff := wgOff + 65536;
+  let wuOff := sgOff + 512;
+  let suOff := wuOff + 65536;
+  let wdOff := suOff + 512;
+  let sdOff := wdOff + 65536;
+  let a0 := Store.setU32(st, 0, 1162756422); -- "FANE" (0x454E4146)
+  let a1 := Store.setU32(st, 4, 1);          -- version 1 (Probe B2 Static W8 SwiGLU)
+  let a2 := Store.setU32(st, 8, flags);
+  let a3 := Store.setU32(st, 12, 256);       -- H
+  let a4 := Store.setU32(st, 16, 256);       -- F
+  let a5 := Store.setU32(st, 20, 512);       -- S
+  let a6 := Store.setU32(st, 24, cdirLen);
+  let a7 := Store.setU32(st, 28, 0);
+  let a8 := Store.setU64(st, 32, key);
+  let b0 := Store.setU32(st, 40, 0);         -- inline weights (buf_h = 0)
+  let b1 := Store.setU32(st, 44, 0);
+  let b2 := Store.setU32(st, 48, 0);
+  let b3 := Store.setU32(st, 52, 0);
+  let b4 := Store.setU32(st, 56, 0);
+  let b5 := Store.setU32(st, 60, 0);
+  let c0 := Store.setU64(st, 64, wgOff);
+  let c1 := Store.setU64(st, 72, sgOff);
+  let c2 := Store.setU64(st, 80, wuOff);
+  let c3 := Store.setU64(st, 88, suOff);
+  let c4 := Store.setU64(st, 96, wdOff);
+  let c5 := Store.setU64(st, 104, sdOff);
+  let d0 := Store.copy(st, 128, cdir, 0, cdirLen);
+  0
+
+partial def setBatch1(tape: u64, off: u64, pso: u64, b0: u64, p2: u64) : u64 uses [Store]
+  requires off <= 1280
+:=
+  let w0 := Store.setU32(tape, off + 0, pso);
+  let w1 := Store.setU32(tape, off + 4, 65544); -- PARAMS | buf0
+  let w2 := Store.setU32(tape, off + 8, 512);
+  let w3 := Store.setU32(tape, off + 12, 1);
+  let w4 := Store.setU32(tape, off + 16, 1);
+  let w5 := Store.setU32(tape, off + 20, 256);
+  let w6 := Store.setU32(tape, off + 24, 1);
+  let w7 := Store.setU32(tape, off + 28, 1);
+  let w8 := Store.setU32(tape, off + 32, b0);
+  let q0 := Store.setU32(tape, off + 192, 256);
+  let q1 := Store.setU32(tape, off + 196, 512);
+  let q2 := Store.setU32(tape, off + 200, p2);
+  0
+
+partial def setBatch3(tape: u64, off: u64, pso: u64, b0: u64, b1: u64, b2: u64, p2: u64) : u64 uses [Store]
+  requires off <= 1280
+:=
+  let w0 := Store.setU32(tape, off + 0, pso);
+  let w1 := Store.setU32(tape, off + 4, 65592); -- PARAMS | buf0 | buf1 | buf2
+  let w2 := Store.setU32(tape, off + 8, 512);
+  let w3 := Store.setU32(tape, off + 12, 1);
+  let w4 := Store.setU32(tape, off + 16, 1);
+  let w5 := Store.setU32(tape, off + 20, 256);
+  let w6 := Store.setU32(tape, off + 24, 1);
+  let w7 := Store.setU32(tape, off + 28, 1);
+  let w8 := Store.setU32(tape, off + 32, b0);
+  let w9 := Store.setU32(tape, off + 36, b1);
+  let wa := Store.setU32(tape, off + 40, b2);
+  let q0 := Store.setU32(tape, off + 192, 256);
+  let q1 := Store.setU32(tape, off + 196, 512);
+  let q2 := Store.setU32(tape, off + 200, p2);
+  0
+
+partial def dotRow(s: u64, f: u64, kind: u64, c: u64, acc: u64) : u64
+  requires s < 512 && f < 256 && c <= 256
+:=
+  if c >= 256 then F32.mul(acc, 1031798784) -- * 0.0625f
+  else
+  let w := i8ToF32(if kind = 0 then wgI8(f, c) else wuI8(f, c));
+  dotRow(s, f, kind, c + 1, F32.add(acc, F32.mul(xValF32(c, s), w)))
+
+partial def fillAct(act: u64, s: u64, f: u64) : u64 uses [Store]
+  requires s < 512 && f <= 256
+:=
+  if f >= 256 then 0 else
+  let g := dotRow(s, f, 0, 0, 0);
+  let u := dotRow(s, f, 1, 0, 0);
+  let denom := F32.add(1065353216, F32.exp(F32.neg(g))); -- 1.0 + exp(-g)
+  let silu := F32.div(g, denom);
+  let w := Store.setU32(act, f * 4, F32.mul(silu, u));
+  fillAct(act, s, f + 1)
+
+partial def refY(act: u64, h: u64, f: u64, acc: u64) : u64 uses [Store]
+  requires h < 256 && f <= 256
+:=
+  if f >= 256 then F32.mul(acc, 1031798784) -- * 0.0625f
+  else
+  let a := Store.u32(act, f * 4);
+  let w := i8ToF32(wdI8(h, f));
+  refY(act, h, f + 1, F32.add(acc, F32.mul(a, w)))
+
+partial def checkChans(outS: u64, act: u64, s: u64, addGpu: u64, hi: u64, sigCount: u64) : u64 uses [Store]
+  requires s < 512 && hi <= 8 && sigCount <= 48 + hi
+:=
+  if hi >= 8 then sigCount else
+  let h := (hi * 35) % 256;
+  let yRef := refY(act, h, 0, 0);
+  let want := if addGpu != 0 then F32.add(yRef, gpuValF32(h, s)) else yRef;
+  let got := Store.u32(outS, (h * 512 + s) * 4);
+  let diff := F32.abs(F32.sub(got, want));
+  -- Tolerance 0.02f (0x3ca3d70a = 1017370378) for FP16 conv/tanh accumulation
+  if F32.lt(1017370378, diff) != 0 then 999999 else
+  let sig := if F32.lt(1028443341, F32.abs(yRef)) != 0 then 1 else 0; -- |yRef| > 0.05f
+  checkChans(outS, act, s, addGpu, hi + 1, sigCount + sig)
+
+partial def checkTokens(outS: u64, act: u64, addGpu: u64, ti: u64, sigCount: u64) : u64 uses [Store]
+  requires ti <= 6 && sigCount <= 48
+:=
+  if ti >= 6 then sigCount else
+  let s := (ti * 97) % 512;
+  let fa := fillAct(act, s, 0);
+  let r := checkChans(outS, act, s, addGpu, 0, sigCount);
+  if r >= 999999 then r else
+  if r > 48 then 48 else checkTokens(outS, act, addGpu, ti + 1, r)
+
+partial def testPreloadBatch(ctx: u64, spec: u64, cdir: u64, cdirLen: u64) : u64 uses [Store, Metal]
+  requires cdirLen <= 128
+:=
+  -- Parallel PRELOAD_BATCH (flags=17 = CACHE_ONLY|PRELOAD_BATCH, reserved=3 keys: 2 hits + 1 miss)
+  let pBatch := fillFaneHeader(spec, 17, 0, cdir, cdirLen);
+  let pbN := Store.setU32(spec, 28, 3);
+  let pbK0 := Store.setU64(spec, 128 + cdirLen, 1);
+  let pbK1 := Store.setU64(spec, 128 + cdirLen + 8, 1);
+  let pbK2 := Store.setU64(spec, 128 + cdirLen + 16, 2);
+  let preCnt := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen + 24);
+  if preCnt != 2 then 129 else
+  let h3 := fillFaneHeader(spec, 1, 1, cdir, cdirLen);
+  let anePre1 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  let anePre2 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if anePre1 = 0 || anePre2 = 0 then 130 else
+  if Metal.aneFree(ctx, anePre1) = 0 || Metal.aneFree(ctx, anePre2) = 0 then 131 else
+  0
+
+partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Metal] :=
+  let pPrep := Store.word(args, 0);
+  let pGpu := Store.word(args, 1);
+  let pComb := Store.word(args, 2);
+  let aneX := Store.word(args, 3);
+  let aneY := Store.word(args, 4);
+  let gpuBuf := Store.word(args, 5);
+  let outBuf := Store.word(args, 6);
+  let outS := Store.word(args, 7);
+  let act := Store.word(args, 8);
+  -- Allocate second distinct IOSurface pair (X1, Y1) for 2-in-flight ANE job pipelining
+  let aneX1 := Metal.aneAllocBuf(ctx, 512, 256, 0);
+  let aneY1 := Metal.aneAllocBuf(ctx, 512, 256, 0);
+  if aneX1 = 0 || aneY1 = 0 then 132 else
+  let binds := Store.alloc(64);
+  let bi0 := Store.setU32(binds, 0, aneX);
+  let bi1 := Store.setU32(binds, 4, 0);
+  let bi2 := Store.setU64(binds, 8, 0);
+  let bo0 := Store.setU32(binds, 16, aneY);
+  let bo1 := Store.setU32(binds, 20, 1);
+  let bo2 := Store.setU64(binds, 24, 0);
+  let bi3 := Store.setU32(binds, 32, aneX1);
+  let bi4 := Store.setU32(binds, 36, 0);
+  let bi5 := Store.setU64(binds, 40, 0);
+  let bo3 := Store.setU32(binds, 48, aneY1);
+  let bo4 := Store.setU32(binds, 52, 1);
+  let bo5 := Store.setU64(binds, 56, 0);
+  let tape := Store.alloc(1536);
+  let t0 := setBatch1(tape, 0, pPrep, aneX, 0);
+  let t1 := setBatch1(tape, 256, pGpu, gpuBuf, 64);
+  let t2 := setBatch3(tape, 512, pComb, aneY, gpuBuf, outBuf, 1);
+  let t4 := setBatch1(tape, 1024, pPrep, aneX1, 0);
+  let t5 := setBatch3(tape, 1280, pComb, aneY1, gpuBuf, outBuf, 1);
+  if Metal.execBatch(ctx, tape, 0, 1) = 0 then 133 else
+  let jobA := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
+  if jobA = 0 then 134 else
+  if Metal.execBatch(ctx, tape, 1024, 1) = 0 then 135 else
+  if Metal.execBatch(ctx, tape, 256, 1) = 0 then 136 else
+  let jobB := Metal.aneSubmit(ctx, aneH, binds, 32, 2, 1);
+  if jobB = 0 then 137 else
+  if Metal.aneWait(ctx, jobA, 1) = 0 then 138 else
+  if Metal.execBatch(ctx, tape, 512, 1) = 0 then 139 else
+  if Metal.aneWait(ctx, jobB, 1) = 0 then 140 else
+  if Metal.execBatch(ctx, tape, 1280, 1) = 0 then 141 else
+  if Metal.sync(ctx) = 0 then 142 else
+  if Metal.aneWait(ctx, jobA, 0) = 0 then 143 else
+  if Metal.aneWait(ctx, jobB, 0) = 0 then 144 else
+  if Metal.download(ctx, outS, 0, outBuf, 0, 524288) = 0 then 145 else
+  let sig3 := checkTokens(outS, act, 1, 0, 0);
+  if sig3 >= 999999 then 146 else
+  if sig3 = 0 then 147 else
+  if Metal.freeBuf(ctx, aneX1) = 0 then 148 else
+  if Metal.freeBuf(ctx, aneY1) = 0 then 149 else
+  0
+
+partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 100 else
+  let mpath := Store.lit("tests/metal_ane.metal");
+  let lib := Metal.loadLib(ctx, mpath, 0, Store.len(mpath), 4);
+  if lib = 0 then 101 else
+  let pPrep := Metal.pipeline(ctx, lib, Store.lit("ane_prep_x"), 0, 10);
+  let pGpu  := Metal.pipeline(ctx, lib, Store.lit("ane_gpu_work"), 0, 12);
+  let pComb := Metal.pipeline(ctx, lib, Store.lit("ane_combine_f32"), 0, 15);
+  if pPrep = 0 || pGpu = 0 || pComb = 0 then 102 else
+
+  -- Allocate zero-copy IOSurface <-> MTLBuffer tensors for [1, H=256, 1, S=512] FP16
+  let aneX := Metal.aneAllocBuf(ctx, 512, 256, 0);
+  let aneY := Metal.aneAllocBuf(ctx, 512, 256, 0);
+  let gpuBuf := Metal.allocFast(ctx, 524288); -- 256 * 512 * 4B
+  let outBuf := Metal.alloc(ctx, 524288);
+  if aneX = 0 || aneY = 0 || gpuBuf = 0 || outBuf = 0 then 103 else
+
+  -- Build FANE v1 descriptor with inline weights
+  let cdir := Store.lit("/tmp/fire_metal_ane_test_cache");
+  let cdirLen := Store.len(cdir);
+  if cdirLen > 128 then 199 else
+  let specLen := 256 + 65536 + 512 + 65536 + 512 + 65536 + 512;
+  let spec := Store.alloc(specLen);
+  let f1 := fillMat(spec, 256, 0, 0, 0);
+  let f2 := fillScales(spec, 256 + 65536, 0);
+  let f3 := fillMat(spec, 256 + 65536 + 512, 1, 0, 0);
+  let f4 := fillScales(spec, 256 + 131072 + 512, 0);
+  let f5 := fillMat(spec, 256 + 131072 + 1024, 2, 0, 0);
+  let f6 := fillScales(spec, 256 + 196608 + 1024, 0);
+
+  -- 1. CACHE_ONLY (flags=1) on uncached key must miss cleanly (return 0)
+  let h0 := fillFaneHeader(spec, 1, 2, cdir, cdirLen);
+  let miss := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if miss != 0 then 104 else
+
+  -- 2. Cold compile (flags=8 FORCE_RECOMPILE) builds Probe B2 Static W8 1x1 conv & caches .mlmodelc
+  let h1 := fillFaneHeader(spec, 8, 1, cdir, cdirLen);
+  let aneH := Metal.aneLoad(ctx, spec, 0, specLen);
+  if aneH = 0 then 105 else
+
+  -- 3. Warm CACHE_ONLY (flags=1) on same key must hit cached .mlmodelc without weights
+  let h2 := fillFaneHeader(spec, 1, 1, cdir, cdirLen);
+  let aneWarm := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if aneWarm = 0 then 106 else
+  if Metal.aneFree(ctx, aneWarm) = 0 then 107 else
+
+  -- 3b. General UTF-8 .mlmodelc path load (non-FANE)
+  let rawPath := Store.lit("/tmp/fire_metal_ane_test_cache/fane_0000000000000001.mlmodelc");
+  let aneRaw := Metal.aneLoad(ctx, rawPath, 0, Store.len(rawPath));
+  if aneRaw = 0 then 127 else
+  if Metal.aneFree(ctx, aneRaw) = 0 then 128 else
+
+  -- 3c. Parallel PRELOAD_BATCH
+  let preRc := testPreloadBatch(ctx, spec, cdir, cdirLen);
+  if preRc != 0 then preRc else
+
+  -- Build 2x16B ANE binding table: input 0 ("x") = aneX, output 0 ("y") = aneY
+  let binds := Store.alloc(32);
+  let bi0 := Store.setU32(binds, 0, aneX);
+  let bi1 := Store.setU32(binds, 4, 0);
+  let bi2 := Store.setU64(binds, 8, 0);
+  let bo0 := Store.setU32(binds, 16, aneY);
+  let bo1 := Store.setU32(binds, 20, 1);
+  let bo2 := Store.setU64(binds, 24, 0);
+
+  -- Build execBatch command tapes (256B per command)
+  let tape := Store.alloc(1024);
+  let t0 := setBatch1(tape, 0, pPrep, aneX, 0);
+  let t1 := setBatch1(tape, 256, pGpu, gpuBuf, 64);
+  let t2 := setBatch3(tape, 512, pComb, aneY, gpuBuf, outBuf, 1);
+  let t3 := setBatch3(tape, 768, pComb, aneY, gpuBuf, outBuf, 0);
+
+  -- 4. GPU prep -> aneSubmit(waitGpu=1) -> concurrent GPU work -> aneWait(mode=1) -> GPU combine -> sync
+  if Metal.execBatch(ctx, tape, 0, 1) = 0 then 108 else
+  let job1 := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
+  if job1 = 0 then 109 else
+  if Metal.execBatch(ctx, tape, 256, 1) = 0 then 110 else
+  if Metal.aneWait(ctx, job1, 1) = 0 then 111 else
+  if Metal.execBatch(ctx, tape, 512, 1) = 0 then 112 else
+  if Metal.sync(ctx) = 0 then 113 else
+
+  let outS := Store.alloc(524288);
+  let act := Store.alloc(1024);
+  if Metal.download(ctx, outS, 0, outBuf, 0, 524288) = 0 then 114 else
+  let sig1 := checkTokens(outS, act, 1, 0, 0);
+  if sig1 >= 999999 then 115 else
+  if sig1 = 0 then 116 else
+
+  -- 5. Also verify aneSubmit(waitGpu=0) + aneWait(mode=0) CPU wait
+  let job2 := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 0);
+  if job2 = 0 then 117 else
+  if Metal.aneWait(ctx, job2, 0) = 0 then 118 else
+  if Metal.execBatch(ctx, tape, 768, 1) = 0 then 119 else
+  if Metal.sync(ctx) = 0 then 120 else
+  if Metal.download(ctx, outS, 0, outBuf, 0, 524288) = 0 then 121 else
+  let sig2 := checkTokens(outS, act, 0, 0, 0);
+  if sig2 >= 999999 then 122 else
+  if sig2 = 0 then 123 else
+
+  -- 6. 2-in-flight double-buffered ANE job pipelining
+  let pArgs := Store.alloc(72);
+  let pa0 := Store.setWord(pArgs, 0, pPrep);
+  let pa1 := Store.setWord(pArgs, 1, pGpu);
+  let pa2 := Store.setWord(pArgs, 2, pComb);
+  let pa3 := Store.setWord(pArgs, 3, aneX);
+  let pa4 := Store.setWord(pArgs, 4, aneY);
+  let pa5 := Store.setWord(pArgs, 5, gpuBuf);
+  let pa6 := Store.setWord(pArgs, 6, outBuf);
+  let pa7 := Store.setWord(pArgs, 7, outS);
+  let pa8 := Store.setWord(pArgs, 8, act);
+  let p2Rc := testPipeline2(ctx, aneH, pArgs);
+  if p2Rc != 0 then p2Rc else
+
+  if Metal.aneFree(ctx, aneH) = 0 then 124 else
+  if Metal.freeBuf(ctx, aneX) = 0 then 125 else
+  if Metal.freeBuf(ctx, aneY) = 0 then 126 else
+  let cl := Metal.close(ctx);
+  42
+
+#eval testAne()

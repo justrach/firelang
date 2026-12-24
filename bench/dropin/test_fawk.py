@@ -4,11 +4,13 @@ Each case runs the host's awk and the candidate and compares standard output and
 the candidate with an output written down here where an awk that hosts still ship is known to fail.
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from test_fgrep import is_emulated
@@ -237,9 +239,469 @@ def streams(candidate, work, env):
     yield 'an output file that cannot be made', (done.returncode, done.stdout, bool(done.stderr)) == (2, b'', True)
     if Path('/dev/full').exists():
         with open('/dev/full', 'wb') as full:
-            for program, code in (('BEGIN { print "x" }', 1), ('BEGIN { for (;;) print "xyzzy" }', 2), ('BEGIN { print "x"; fflush(); print "y" > "/dev/stderr" }', 2)):
+            for program, code in (('BEGIN { print "x" }', 1 if Path('/proc/self/stat').exists() else 2), ('BEGIN { for (;;) print "xyzzy" }', 2), ('BEGIN { print "x"; fflush(); print "y" > "/dev/stderr" }', 2)):
                 done = subprocess.run([str(candidate), program], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=full, stderr=subprocess.PIPE, timeout=LIMIT)
                 yield f'no space for the output of {program}', done.returncode == code and done.stderr and b'y\n' != done.stderr
+
+
+# Pipes to and from commands, and system(). An entry is a label, the program, its input, and either None, if any
+# awk of the host decides, or False, if GNU awk does and others are not asked, or the output and the exit
+# status, if awks of the BSDs differ: that of 2020 has no status from close(). GNU awk has to agree with these.
+COMMANDS = [
+    ('print to a command', '{ print $2 | "sort -n" } END { print NR }', b'x 30\ny 4\nz 100\n', None),
+    ('printf to a command', '{ printf "%s:%d\\n", $1, $2 | "sort -r" }', b'x 30\ny 4\nz 100\n', None),
+    ('the order of output around commands', 'BEGIN { printf "a"; system("printf b"); printf "c"; print "d" | "cat"; close("cat"); printf "e"; "printf f" | getline x; printf x; print "g"; system(""); print "h" }', b'', None),
+    ('all output is written before a command starts', 'BEGIN { print "1" > "o1.txt"; print "2" | "cat > o2.txt; sleep 0.2"; print "3"; system("cat o1.txt"); close("cat > o2.txt; sleep 0.2"); print "4" > "o1.txt"; print "5" | "cat o1.txt -"; '
+     'close("cat o1.txt -"); system("cat o2.txt") }', b'', None),
+    ('several pipes at once', '{ print $1 | "sort"; print $2 | "sort -n"; print $3 | "sort -r" } END { close("sort"); print "-"; close("sort -n"); print "-"; close("sort -r"); print "end" }',
+     b''.join(b'%d %d %d\n' % (i * 7919 % 997, i * 31 % 100, i * 17 % 89) for i in range(3000)), False),
+    ('as many pipes as lines', '{ c = "sort; echo " $1; print $2 | c } END { for (i = 1; i <= NR; i++) close("sort; echo " i); print "end" }', b''.join(b'%d v%d\n' % (i, i) for i in range(1, 41)), None),
+    ('a command used again after close', 'BEGIN { for (i = 0; i < 5; i++) { print i, "a" | "cat"; print i, "b" | "cat"; close("cat"); print "-" } while (("echo x" | getline v) > 0) n++; close("echo x"); while (("echo x" | getline v) > 0) n++; '
+     '"echo x" | getline v; print n, v }', b'', None),
+    ('pipes are closed and waited for at the end', '{ print $0 | "sort; sleep 0.2; echo done" }', b'b\na\n', None),
+    ('the end of several commands', 'BEGIN { print "1" | "cat > /dev/null; sleep 0.2; echo one"; print "2" | "cat > /dev/null; echo two"; "echo r; sleep 0.1; echo in" | getline x; print x > "/dev/stdout"; print "last" }', b'', None),
+    ('the exit status with open pipes', 'BEGIN { print "x" | "cat; exit 4"; print "y"; exit 3 }', b'', None),
+    ('getline from a command', 'BEGIN { while (("printf \'a b\\\\nc d e\\\\n\\\\nlast\'" | getline) > 0) print NF ":" $0 "," $2; print $0, NF }', b'', None),
+    ('getline from a command into a variable, a field and an element', 'NR == 1 { "echo 12 3" | getline v; "echo 7" | getline $2; "echo q r" | getline a[$1]; print v, $0, a["l1"], NF, NR, (v > 5), ($2 < 10); $2++; print $2 }', b'l1 x y\nl2\n', None),
+    ('getline from a command leaves NR alone', '{ "echo c" NR | getline; print $0, NR, FNR, NF }', b'a b\nc d\n', 'c1 1 1 1\nc2 2 2 1\n', 0),
+    ('RS and commands', 'BEGIN { RS = ""; while ("printf \'a b\\\\nc\\\\n\\\\n\\\\nd\\\\n\'" | getline) print NF ":" $0; RS = "x"; while ("printf 1x2x3" | getline z) print z }', b'', None),
+    ('much text to and from commands', '{ s += length($0); print | "sort | tail -n 1" } END { close("sort | tail -n 1"); while (("yes 0123456789 | head -n 40000" | getline v) > 0) { n++; s += length(v) } print n, s }', b'some words and more of them\n' * 30000, None),
+    ('a long record from a command', 'BEGIN { "yes 0123456789 | head -n 100000 | tr -d \\"\\\\n\\"" | getline v; print length(v), substr(v, 999991) }', b'', None),
+    ('a command that is not read to its end', 'BEGIN { "yes" | getline x; close("yes"); print x; "yes" | getline x; print x }', b'', None),
+    ('commands and the main input', 'NR % 2 { print | "sort -r"; next } { "echo " $1 | getline v; print v; getline; print "after", $0 } END { print NR }', b''.join(b'%d\n' % i for i in range(1, 12)), None),
+    ('commands that read what awk was given', 'BEGIN { system("cat"); print "-" }', b'one\ntwo\n', None),
+    ('a file and a command of one name', 'BEGIN { print "echo out" > "sh"; print "echo run" | "sh"; print close("sh"), close("sh") + 0; while ((getline x < "sh") > 0) print x }', b'', 'run\n0 0\necho out\n', 0),
+    ('one command that is read and one that is written', 'BEGIN { print "b" | "sort"; r = ("sort" | getline a); print "a" | "sort"; print r, close("sort"); print "mid"; print close("sort"); print close("sort") }', b'', '0 0\nmid\na\nb\n0\n-1\n', 0),
+    ('the status of system', 'BEGIN { print system("exit 0"), system("exit 3"), system("exit 255"), system("exit 256"), system("/no/such/command 2> /dev/null"), system("true") + system("false"); x = system("echo hi"); print x }', b'', None),
+    ('the status after a signal', 'BEGIN { print system("kill -9 $$"), system("kill -15 $$"); c = "cat > /dev/null; kill -9 $$"; print "x" | c; print close(c) }', b'', '265 271\n265\n', 0),
+    ('the status of close', 'BEGIN { c = "cat; exit 5"; print "x" | c; print close(c), close(c); d = "echo 1; echo 2; exit 6"; d | getline v; d | getline v; r = (d | getline v); print v, r, close(d), close(d); '
+     'print "k" > "o3.txt"; print close("o3.txt"), close("o3.txt"), close("none") }', b'', 'x\n5 -1\n2 0 6 -1\n0 -1 -1\n', 0),
+    ('a command that is not there', 'BEGIN { r = ("/no/such/command 2> /dev/null" | getline v); print r, v "."; print close("/no/such/command 2> /dev/null") }', b'', '0 .\n127\n', 0),
+    ('fflush', 'BEGIN { system("rm -f o5.txt"); c = "cat > o5.txt"; print "a" | c; print fflush(c); system("i=0; until [ -s o5.txt ] || [ $i = 500 ]; do i=$((i + 1)); sleep 0.02; done; cat o5.txt"); print "b"; print fflush(), fflush(""), fflush("/dev/stdout"); print "c" > "o4.txt"; print fflush("o4.txt"); system("cat o4.txt"); print "d"; close(c); print "e" }', b'', '0\na\nb\n0 0 0\n0\nc\nd\ne\n', 0),
+    ('commands that are numbers, or made of parts', 'BEGIN { system("echo " 1 + 1); c = "cat"; print "x", 2 | c " -"; close(c " -"); print "y" | (c); close("cat"); ("echo " "p") | getline v; "echo " "q" | getline w; print v, w }', b'', '2\nx 2\ny\np q\n', 0),
+    ('a command of several lines', 'BEGIN { system("echo a\\necho b"); "for i in 1 2 3\\ndo echo $i; done | tail -n 1" | getline x; print x }', b'', None),
+    ('a long command', 'BEGIN { s = "x"; while (length(s) < 60000) s = s s; system(": " s "; echo end"); (": " s "; echo two") | getline v; print v }', b'', None),
+    ('commands in functions', 'function run(c, l, s) { while ((c | getline l) > 0) s = s "<" l ">"; close(c); return s } function put(x) { print x | "sort"; return x + 1 } { print run("echo " $1 "; echo " $2), put(NR) }', b'a b\nc d\ne f\n', None),
+    ('print evaluates its operands before it writes', 'BEGIN { print "a", system("echo b"); print "c" system("echo d") > "/dev/stdout"; print system("echo e"), "f" | "cat"; close("cat") }', b'', 'b\na 0\nd\nc0\ne\n0 f\n', 0),
+]
+
+
+def commands(candidate, ref_awk, gnu, work, env):
+    """COMMANDS, and commands that fail, where the message differs: (label, passed) for each."""
+    def go(awk, program, stdin=b'', **more):
+        for name in ('o1.txt', 'o2.txt', 'o3.txt', 'o4.txt', 'sh'):
+            (work / name).unlink(missing_ok=True)
+        r = subprocess.run([str(awk), program], cwd=work, env=env, input=stdin, capture_output=True, timeout=LIMIT, **more)
+        return r.returncode, r.stdout, r.stderr
+
+    for label, program, stdin, *known in COMMANDS:
+        want = go(ref_awk, program, stdin) if gnu or known == [None] else None
+        if known == [False] and not gnu:
+            continue
+        if len(known) == 2:
+            text, code = known
+            if want and want[:2] != (code, text.encode()):
+                yield f'{label}: GNU awk prints {want!r}, not {text!r}', False
+            want = code, text.encode(), b''
+        got = go(candidate, program, stdin)
+        yield f'{label}: {program}\n  expected {want!r:.300}\n  got      {got!r:.300}', got == want
+
+    lines = b''.join(b'line %d\n' % i for i in range(60000))
+    for label, program, stdin, code, out in [
+        ('a command that ends early', '{ print | "head -n 1" } END { print "not reached" }', lines, 2, b'line 0\n'),
+        ('a command that has ended, at close', 'BEGIN { c = "exec <&-; sleep 0.4"; print "x" | c; system("sleep 0.2"); print "y" | c; r = close(c); print "not reached" }', b'', 2, b''),
+        ('a command that has ended, at the end', 'BEGIN { c = "exec <&-; sleep 0.4"; print "x" | c; system("sleep 0.2"); print "y" | c; exit 7 }', b'', 2, b''),
+        ('output to an empty command', 'BEGIN { print "a"; print "b" | ""; print "c" }', b'', 2, b'a\n'),
+        ('input from an empty command', 'BEGIN { print "a"; "" | getline; print "c" }', b'', 2, b'a\n'),
+        ('an error with open pipes', 'BEGIN { print "b" | "cat > o1.txt"; print "a"; print 1 % (x + 0) }', b'', 2, b'a\n'),
+    ]:
+        got = go(candidate, program, stdin)
+        yield f'{label}: {got!r:.300}', got[:2] == (code, out) and got[2]
+        if gnu and code == 2:
+            want = go(ref_awk, program, stdin)
+            yield f'{label}: GNU awk does {want!r:.300}', want[:2] == (code, out)
+    got = go(candidate, 'BEGIN { print "a" |& "cat" }')
+    yield f'a co-process is refused: {got!r:.300}', got[0] in (1, 2) and not got[1] and b'|&' in got[2]
+    got = go(candidate, 'BEGIN { for (i = 0; i < 60; i++) print i > ("many" i); print "x" | "cat"; close("cat"); "echo y" | getline v; print v; for (i = 0; i < 60; i++) print i, i > ("many" i); system("cat many7 many59 | wc -l | tr -d \\" \\"") }',
+             preexec_fn=few_files)
+    yield f'pipes when files have taken all descriptors: {got!r:.300}', got == (0, b'x\ny\n4\n', b'')
+
+    # With -S, or --sandbox, a program can do nothing but read its operands and write to standard output.
+    (work / 'secret.txt').write_text('secret\n')
+    for program, code, out in [
+        ('{ print "a"; print > "o1.txt" }', 2, b'a\n'), ('{ print >> "o1.txt" }', 2, b''), ('{ print > "/dev/stdout" }', 2, b''), ('{ print | "cat > o1.txt" }', 2, b''), ('{ printf "x" | "cat" }', 2, b''),
+        ('BEGIN { print "a"; system("echo b > o1.txt"); print "c" }', 2, b'a\n'), ('BEGIN { "echo b > o1.txt; echo c" | getline; print }', 2, b''), ('BEGIN { getline < "secret.txt"; print }', 2, b''),
+        ('BEGIN { ARGV[1] = "secret.txt" } { print }', 2, b''), ('BEGIN { ARGV[ARGC++] = "secret.txt" } END { print NR }', 2, b''), ('BEGIN { ARGV[2] = ARGV[1]; ARGC = 3 } { n++ } END { print n; if (0) system("x"); print close("x") }', 0, b'4\n-1\n'),
+        ('{ s = s $1; getline; s = s $2 } END { print s }', 0, b'k1y\n'),
+    ]:
+        for flag in ('-S', '--sandbox'):
+            (work / 'o1.txt').unlink(missing_ok=True)
+            for awk in (candidate, ref_awk) if gnu else (candidate,):
+                r = subprocess.run([str(awk), flag, program, 'key1.txt'], cwd=work, env=env, input=b'', capture_output=True, timeout=LIMIT)
+                yield f'{awk} {flag} {program}: {r!r:.500}', (r.returncode, r.stdout, bool(r.stderr)) == (code, out, code != 0) and not (work / 'o1.txt').exists()
+
+
+# Where there is no /proc, on macOS and the BSDs, fawk does as their awk, on Linux as gawk: (label, arguments, standard
+# input, exit status, output without /proc, output with it).
+PROC = [
+    ('a command ends after the rest of the output', ['BEGIN { print "x" | "cat; exit 4"; print "y"; exit 3 }'], b'', 3, b'y\nx\n', b'x\ny\n'),
+    ('several commands end in the order they began', ['BEGIN { print "1" | "cat > /dev/null; sleep 0.2; echo one"; print "2" | "cat > /dev/null; echo two"; print "last" }'], b'', 0,
+     b'last\none\ntwo\n', b'two\none\nlast\n'),
+    ('a command and a file at the end', ['BEGIN { print "to the file" > "o6.txt"; print "x" | "cat - o6.txt"; print "y" }'], b'', 0, b'y\nx\nto the file\n', b'x\nto the file\ny\n'),
+    ('the name of standard input', ['BEGIN { printf "<%s>", FILENAME } { printf "[%s]", FILENAME } END { print "(" FILENAME ")" }'], b'a\nb\n', 0, b'<>[][]()\n', b'<>[-][-](-)\n'),
+    ('the name of standard input after an assignment', ['{ print "[" FILENAME "]" x }', 'x=1'], b'a\n', 0, b'[]1\n', b'[-]1\n'),
+    ('-Ft', ['-Ft', '{ print $2; print NF }'], b'atb\tc\n', 0, b'c\n2\n', b'b\tc\n2\n'),
+]
+
+
+def without_proc(candidate, ref_awk, gnu, work, env):
+    """PROC: (label, passed) for each check. On Linux an empty /proc is put over the real one, if the system lets us."""
+    hidden = ['unshare', '-rm', 'sh', '-c', 'mount -t tmpfs none /proc && exec "$@"', 'sh']
+    if not Path('/proc/self/stat').exists():
+        ways = [([], 4, 2, [] if gnu else [ref_awk])]
+    else:
+        ways = [([], 5, 1, [ref_awk] if gnu else [])]
+        if shutil.which('unshare') and subprocess.run([*hidden, 'test', '!', '-e', '/proc/self'], capture_output=True).returncode == 0:
+            # What Debian calls original-awk is the awk of the BSDs.
+            ways.append((hidden, 4, 2, [awk for awk in [shutil.which('original-awk')] if awk]))
+        else:
+            print('test_fawk: what fawk does without /proc, as on macOS, is NOT checked, which needs unshare -rm')
+    for start, column, full, others in ways:
+        where = 'without /proc' if column == 4 else 'with /proc'
+        for awk in (candidate, *others):
+            for entry in PROC:
+                label, args, stdin, code = entry[:4]
+                (work / 'o6.txt').unlink(missing_ok=True)
+                r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, capture_output=True, timeout=LIMIT)
+                yield (f'{label}, {where}: {args!r}\n  expected {code}, {entry[column]!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}, {r.stderr!r:.300}',
+                       (r.returncode, r.stdout, r.stderr) == (code, entry[column], b''))
+            if Path('/dev/full').exists():
+                r = subprocess.run([*start, 'sh', '-c', '"$0" "$@" > /dev/full', str(awk), 'BEGIN { print "x" }'], cwd=work, env=env, input=b'', capture_output=True, timeout=LIMIT)
+                yield f'no space for the output, {where}: {awk} gives {r.returncode}, {r.stderr!r:.300}', r.returncode == full and r.stderr
+
+
+# The parts of Fire Code around kitRun: the fields of a request come from the environment instead of JSON, and a tool is
+# not started but its arguments are printed, one per line.
+FIRE_CODE = r"""
+partial def field(o: u64, name: u64) : u64 := name
+partial def textOf(o: u64, name: u64) : u64 := env(name)
+partial def workspaceFile(path: u64, before: u64, after: u64) : u64 := cat("data", "")
+partial def showWords(argv: u64, i: u64) : u64 :=
+  if ptr(argv, i) = 0 then 0 else
+  let word := writeBytes(1, ptr(argv, i), len(ptr(argv, i)));
+  let end := newline(1);
+  showWords(argv, i + 1)
+partial def capture(argv: u64, body: u64, limit: u64) : u64 :=
+  let shown := showWords(argv, 0);
+  let run := buf(24);
+  let text := store(run, 1, "");
+  run
+"""
+FIRE_CODE_MAIN = """
+partial def main(argc: u64, argv: u64) : u64 :=
+  let root := rtSetRoot(sys_calloc(1, 512));
+  sys_exit(ptr(kitRun(env("name"), 0), 0))
+"""
+
+
+def fire_code(candidate, work, env):
+    """What Fire Code starts for a field expression that a model wrote can only read: the functions of
+    harness/toolbox.fire make the arguments, and the candidate runs with them."""
+    root = Path(__file__).resolve().parents[2]
+    compiler, cc = root / '.fire-build/firec', shutil.which('cc')
+    if not compiler.exists() or not cc:
+        print('test_fawk: how Fire Code runs fawk is NOT checked, which needs .fire-build/firec and cc', flush=True)
+        return
+    base = (root / 'harness/base.fire').read_text().split('-- Use cJSON')[0]
+    box = (root / 'harness/toolbox.fire').read_text()
+    visible = 'partial def visibleCommand(' + (root / 'harness/tool.fire').read_text().split('partial def visibleCommand(')[1].split('\n\n')[0] + '\n'
+    names = 'partial def kitName(' + box.split('partial def kitName(')[1].split('\n\n')[0] + '\n'
+    tools = 'partial def kitError(' + box.split('partial def kitError(')[1].split('partial def kitDispatch(')[0]
+    built = subprocess.run([str(compiler), '--system'], input=(base + visible + FIRE_CODE + names + tools + FIRE_CODE_MAIN).encode(), capture_output=True, timeout=LIMIT)
+    (work / 'kit.o').write_bytes(built.stdout)
+    (work / 'kit.c').write_text('int cJSON_IsString(const void *item) { return item != 0; }\n')
+    linked = subprocess.run([cc, 'kit.o', 'kit.c', '-o', 'kit'], cwd=work, capture_output=True, timeout=LIMIT)
+    yield f'the toolbox of Fire Code compiles: {built.stderr!r:.300} {linked.stderr!r:.300}', built.returncode == 0 and linked.returncode == 0
+
+    def words(expression, separator=','):
+        request = {'name': 'fawk', 'path': 'key1.txt', 'separator': separator, 'expression': expression, 'FIRE_CODE_TOOLS': '/tools', 'FIRE_CODE_DEADLINE': '/deadline'}
+        r = subprocess.run([str(work / 'kit')], env=request, capture_output=True, timeout=LIMIT)
+        return r.returncode, r.stdout.decode().splitlines()
+
+    rows = b'a,b\nc,d\n'
+    for expression, code, out in [
+        ('{ print $2 }', 0, b'b\nd\n'), ('{ print > "o1.txt" }', 2, b''), ('{ print >> "o1.txt" }', 2, b''), ('{ print | "cat > o1.txt" }', 2, b''),
+        ('BEGIN { "echo x > o1.txt; echo y" | getline; print }', 2, b''), ('BEGIN { system("echo x > o1.txt") }', 2, b''), ('BEGIN { getline < "key1.txt"; print }', 2, b''),
+        ('BEGIN { ARGV[ARGC++] = "key1.txt" } { print }', 2, b''),
+    ]:
+        (work / 'o1.txt').unlink(missing_ok=True)
+        code_kit, argv = words(expression)
+        yield f'Fire Code starts {argv} ({code_kit}) for {expression}', code_kit == 0 and argv[:4] == ['/deadline', '--tool', '10', '/tools/fawk'] and argv[4:5] == ['-S'] and argv[-1] == expression
+        r = subprocess.run([str(candidate), *argv[4:]], cwd=work, env=env, input=rows, capture_output=True, timeout=LIMIT)
+        yield f'as Fire Code runs it, {expression}: {r!r:.400}', (r.returncode, r.stdout, bool(r.stderr)) == (code, out, code != 0) and not (work / 'o1.txt').exists()
+    # Nothing that fawk could take for an option gets that far.
+    for expression in ('-f', '-fkey1.txt', '-e', '--file=key1.txt', '-', ''):
+        yield f'Fire Code refuses the expression {expression!r}: {words(expression)}', words(expression) == (2, [])
+    for separator in ('', ',,', '\t'):
+        yield f'Fire Code refuses the separator {separator!r}: {words("1", separator)}', words('1', separator) == (2, [])
+
+
+# What other awks do differently or not at all: (label, arguments, standard input, exit status, standard output), all of
+# which GNU awk has to do too. A status that is not 0 needs a message on standard error.
+AS_GNU = [
+    ('next in BEGIN', ['BEGIN { next }'], None, 1, ''),
+    ('next in END', ['END { if (NR) while (1) next }'], b'a\n', 1, ''),
+    ('nextfile in BEGIN', ['BEGIN { nextfile } { print }'], b'a\n', 1, ''),
+    ('next in a function called from BEGIN', ['function f() { next } BEGIN { print "a"; f(); print "b" } { print }'], b'a\n', 2, 'a\n'),
+    ('next in a function called from END', ['function f() { next } { if (NR == 1) f(); print } END { print "e"; f() }'], b'a\nb\n', 2, 'b\ne\n'),
+    ('nextfile in a function', ['function f() { nextfile } BEGIN { print "b" } FNR == 2 { f() } { print FILENAME, $1 } END { print NR; f() }', 'file1.txt', 'file2.txt'], None, 2,
+     'b\nfile1.txt alpha\nfile2.txt epsilon\n4\n'),
+    ('exit in BEGIN, and next afterwards', ['function f() { next } BEGIN { exit 3 } { f() } END { print "e" }'], b'a\n', 3, 'e\n'),
+    ('letters for the size', ['BEGIN { printf "%hd|%ld|%Ld|%lhd|%hld|%zd|%jd|%td|%5ld|%lld|%hhd|%lf\\n", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }'], None, 0, '1|2|3|4|5|6|7|8|    9|%lld|%hhd|10.000000\n'),
+    ('a negative precision', ['BEGIN { printf "%.-1d|%.-12f|%5.-s|%.*d\\n", 65, 2.5, "abc", -3, 7 }'], None, 0, '65|2.500000|  abc|7\n'),
+    ('a parenthesis that closes nothing', ['{ print match($0, /b)/), match($0, ")|x"), sub(/(a)b)+/, "[&]"), $0 }', '-'], b'ab))c\nab\n', 0, '2 3 1 [ab))]c\n0 0 0 ab\n'),
+    ('a range that runs backwards', ['/[z-a]/'], b'a\n', 1, ''),
+    ('a range that runs backwards, made while running', ['{ print 1; print $0 ~ "[b-a]" }'], b'a\n', 2, '1\n'),
+    ('delete(a)', ['BEGIN { split("a b c", a); delete(a); print length(a); a[1]; delete (a); print length(a) }'], None, 0, '0\n0\n'),
+    ('-v with a line that goes on', ['-v', 'x=a\\\nb\\\\\\n', 'BEGIN { print x "." }'], None, 0, 'ab\\\n.\n'),
+    ('-v with a word of the language', ['-v', 'if=1', 'BEGIN { print 1 }'], None, 2, ''),
+    ('-v with a function of awk', ['-v', 'length=1', 'BEGIN { print 1 }'], None, 2, ''),
+    ('-v with an array', ['-v', 'a=1', 'BEGIN { a[1] = 1; print 1 }'], None, 2, ''),
+    ('an operand that assigns to a word of the language', ['{ print }', 'file1.txt', 'while=1'], None, 2, 'alpha 10 2.5\nbeta -3.5 4\ngamma nonnum -1.25\ndelta 0 100\n'),
+    ('an operand that assigns to a function', ['function f() { } { print }', 'f=1'], b'a\n', 2, ''),
+    ('an operand that assigns to an array', ['{ a[NR] = $1 } END { print a[1] }', 'a=1'], b'a\n', 2, ''),
+    ('OFMT and CONVFMT with other text', ['BEGIN { OFMT = "<%.2f%%>"; CONVFMT = "%%%d%%"; x = 3.14159; print x, x "", 7, 7 "" }'], None, 0, '<3.14%> %3% 7 7\n'),
+    ('OFMT without a number', ['BEGIN { x = 2.5; OFMT = "%s"; print x; OFMT = "[%6s]"; print x; OFMT = "[%.2s]"; print x; OFMT = "%c"; print x + 63; OFMT = "no"; print x; OFMT = "100%"; print x; OFMT = "%z"; print x; OFMT = ""; print x; OFMT = "%d"; print x }'],
+     None, 0, '2.5\n[   2.5]\n[2.]\nA\nno\n100%\n%z\n\n2\n'),
+    ('NF below 0', ['{ print; NF = -1; print "no" }'], b'a b\n', 2, 'a b\n'),
+    ('RLENGTH before a match', ['BEGIN { print RSTART, RLENGTH; match("abc", /x/); print RSTART, RLENGTH }'], None, 0, '0 0\n0 -1\n'),
+    ('a parameter with the name of the function', ['function f(f) { return f } BEGIN { print f(1) }'], None, 1, ''),
+    ('a parameter with the name of a special variable', ['function f(NR) { return NR } BEGIN { print f(1) }'], None, 1, ''),
+    ('index with a regular expression', ['BEGIN { print index("foo", /o/) }'], None, 2, ''),
+    *((f'an assignment inside {what}', [f'BEGIN {{ x = 3; print ({text}) }}'], None, 1, '') for what, text in [
+        ('a concatenation', '1 x = 5'), ('a concatenation with a field', '1 $1 = 5'), ('a sum', '1 + x = 5'), ('a sum, with an operator', '2 * x += 5'),
+        ('a sign', '-x = 5'), ('a negation', '!x = 5'), ('a power', '2 ^ x = 5')]),
+    ('assignments to the right of what binds less', ['BEGIN { print (1 && x = 5), x; print (0 || x = 0), x; print ("a" ~ x = "a"), x; print (4 < x = 5), x; print (1 ? x = 6 : y = 7), x; print -(x = 2), 1 (x = 3), !(x = 0) }'], None, 0,
+     '1 5\n0 0\n1 a\n1 5\n6 6\n-2 13 1\n'),
+    ('an array used as a scalar', ['BEGIN { x["a"] = 1; x = 2 }'], None, 2, ''),
+    ('a scalar used as an array', ['BEGIN { f = 1; f[1] = 2 }'], None, 2, ''),
+    ('long options', ['--field-separator=:', '--assign', 'x=1', '--assign=y=2', '--source', '{ print $2, x, y }', '--re-interval', '--', 'colon.txt'], None, 0, 'b 1 2\ne 1 2\n'),
+    ('long options, shortened', ['--fie', ':', '--as=x=1', '--fil=second.awk', '--sou={ print x }', 'colon.txt'], None, 0, 'c\n1\nf\n1\n'),
+    ('a long option that could be two', ['--no', '{ print }'], b'a\n', 1, ''),
+    ('a long option without its operand', ['--file'], None, 1, ''),
+    ('options without an operand in one word', ['-bOrSF:', '{ print $2 }', 'colon.txt'], None, 0, 'b\ne\n'),
+    ('-e and -f together', ['-e', 'BEGIN { x = 7 }', '-f', 'second.awk', '-e', '{ print x }', '-F:', 'colon.txt'], None, 0, 'c\n7\nf\n7\n'),
+]
+
+
+# Characters of more than a byte: (label, arguments, standard input, output in a UTF-8 locale, output in the locale C or
+# None for the same), as GNU awk 5.2.1 does it.
+CHARACTERS = [
+    ('length', ['{ print length, length($1), length($0 "é") }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '6 3 7\n12 5 13\n', '13 9 15\n14 6 16\n'),
+    ('length of bytes that are no character', ['BEGIN { print length("\\303"), length("\\351a"), length("\\342\\202x"), length("\\355\\240\\200"), length("\\300\\200"), length("\\364\\220\\200\\200"), length("\\370\\210\\200\\200\\200"), length("\\376\\377") }'], None,
+     '1 2 3 3 2 1 1 2\n', '1 2 3 3 2 4 5 2\n'),
+    ('substr', ['{ print substr($0, 2, 2), substr($0, 3), substr($0, 0, 2) "|" substr($0, 1.5, 1), substr($0, 99) "." substr($1, length($1)) }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '日𝄞 𝄞 Éa é日|é .𝄞\naï ïve Straße na|n .e\n', b'\xa9\xe6 \xe6\x97\xa5\xf0\x9d\x84\x9e \xc3\x89a \xc3\xa9|\xc3 .\x9e\na\xc3 \xc3\xafve Stra\xc3\x9fe na|n .e\n'),
+    ('substr of a number and a constant', ['BEGIN { x = "é1é"; print substr(x, 2) + 1, substr(1234, 2, 2), substr("日本語", 2, 1), substr("日本語", -1, 3) }'], None,
+     '2 23 本 日本語\n', b'1 23 \x97 \xe6\x97\xa5\n'),
+    ('substr with bytes that are no character', ['{ printf "%s|%s|%s\\n", substr($0, 2), substr($0, 2, 1), substr($0, 1) }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     b'\xe9b\xe9c|\xe9|a\xe9b\xe9c\n\xef\xbf\xbdx|\xef\xbf\xbd|\xc3\xa9\xef\xbf\xbdx\n', b'\xe9b\xe9c|\xe9|a\xe9b\xe9c\n\xa9\xe9x|\xa9|\xc3\xa9\xe9x\n'),
+    ('index', ['{ print index($0, "日"), index($0, "𝄞"), index($0, "a"), index($0, "é"), index($0, "") }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '2 3 6 1 1\n0 0 2 0 1\n', '3 6 13 1 1\n0 0 2 0 1\n'),
+    ('index of a part of a character', ['BEGIN { print index("é", "\\251"), index("éx\\251", "\\251"), index("a日", "\\227"), index("é\\303", "\\303") }'], None,
+     '0 3 0 1\n', '2 2 3 1\n'),
+    ('toupper and tolower', ['{ print toupper($0), tolower($0) }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     'É日𝄞 ÉA é日𝄞 éa\nNAÏVE STRAßE naïve straße\n', 'é日𝄞 ÉA é日𝄞 Éa\nNAïVE STRAßE naïve straße\n'),
+    ('toupper of characters without equal parts', ['BEGIN { print toupper("ß ſ ı ǆ ǅ ⱥ ς ÿ µ ꭰ 𐐷 ᾳ ŉ ⅷ ⓐ"); print tolower("İ K Å ǅ Ⱥ Σ ẞ Ω Ꭰ 𐐏 ᾼ Ⅷ Ⓐ") }'], None,
+     'ß S I Ǆ Ǆ Ⱥ Σ Ÿ Μ Ꭰ 𐐏 ᾼ ŉ Ⅷ Ⓐ\ni k å ǆ ⱥ σ ß ω ꭰ 𐐷 ᾳ ⅷ ⓐ\n', 'ß ſ ı ǆ ǅ ⱥ ς ÿ µ ꭰ 𐐷 ᾳ ŉ ⅷ ⓐ\nİ k Å ǅ Ⱥ Σ ẞ Ω Ꭰ 𐐏 ᾼ Ⅷ Ⓐ\n'),
+    ('toupper that grows and shrinks', ['BEGIN { x = "ⱥⱥⱥⱥⱥⱥⱥⱥ"; y = toupper(x); print y, length(y); s = "ⱥ"; for (i = 0; i < 12; i++) s = s s; print length(toupper(s)), length(tolower(toupper(s) s)), index(tolower(toupper(s) "x"), "x") }'], None,
+     'ȺȺȺȺȺȺȺȺ 8\n4096 8192 4097\n', 'ⱥⱥⱥⱥⱥⱥⱥⱥ 24\n12288 24576 12289\n'),
+    ('toupper with bytes that are no character', ['{ print toupper($0) tolower($0) }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     'A�B�Ca�b�c\nÉ�Xé�x\n', b'A\xe9B\xe9Ca\xe9b\xe9c\n\xc3\xa9\xe9X\xc3\xa9\xe9x\n'),
+    ('match', ['{ print match($0, /𝄞|ß/), RSTART, RLENGTH, match($0, /[é日]+/), RSTART, RLENGTH, match($0, / .*$/), RSTART, RLENGTH }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '3 3 1 1 1 2 4 4 3\n11 11 1 0 0 -1 6 6 7\n', '6 6 4 1 1 5 10 10 4\n12 12 2 3 3 1 7 7 8\n'),
+    ('match and substr', ['match($0, /[[:upper:]][[:alpha:]]*/) { print substr($0, RSTART, RLENGTH) }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     'Éa\nStraße\n', 'Stra\n'),
+    ('any character', ['{ n = gsub(/./, "<&>"); print n, $0 }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '6 <é><日><𝄞>< ><É><a>\n12 <n><a><ï><v><e>< ><S><t><r><a><ß><e>\n', b'13 <\xc3><\xa9><\xe6><\x97><\xa5><\xf0><\x9d><\x84><\x9e>< ><\xc3><\x89><a>\n14 <n><a><\xc3><\xaf><v><e>< ><S><t><r><a><\xc3><\x9f><e>\n'),
+    ('any character and broken bytes', ['{ n = gsub(/./, "<&>"); print n, $0 }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     b'3 <a>\xe9<b>\xe9<c>\n2 <\xc3\xa9>\xe9<x>\n', b'5 <a><\xe9><b><\xe9><c>\n4 <\xc3><\xa9><\xe9><x>\n'),
+    ('sets and broken bytes', ['{ x = $0; n = gsub(/[^a]/, "<&>", x); print n, x; n = gsub(/\\W/, "<&>"); print n, $0 }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     b'2 a\xe9<b>\xe9<c>\n0 a\xe9b\xe9c\n2 <\xc3\xa9>\xe9<x>\n0 \xc3\xa9\xe9x\n', b'4 a<\xe9><b><\xe9><c>\n2 a<\xe9>b<\xe9>c\n4 <\xc3><\xa9><\xe9><x>\n3 <\xc3><\xa9><\xe9>x\n'),
+    ('a broken byte as itself', ['{ x = $0; print gsub(/\\351/, "-", x), x; print gsub(/\\351|b/, "="), $0 }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     '2 a-b-c\n3 a===c\n1 é-x\n1 é=x\n', None),
+    ('a byte inside of a character', ['BEGIN { x = "é"; print ("é" ~ /\\303/), ("é" ~ /\\251/), ("é" ~ /^\\303\\251$/), gsub(/\\303\\251/, "e", x), x }'], None,
+     '1 1 1 1 e\n', None),
+    ('sets of characters', ['{ x = $0; gsub(/[àéîß日-本]/, "_", x); print x; x = $0; gsub(/[^é日a-z]/, "_", x); print x; print gsub(/[𝄞-𝄡]/, "&&"), $0 }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '__𝄞 Éa\né日___a\n1 é日𝄞𝄞 Éa\nnaïve Stra_e\nna_ve__tra_e\n0 naïve Straße\n', b'_____\xf0\x9d\x84\x9e _\x89a\n\xc3\xa9\xe6\x97\xa5_____\xc3_a\n9 \xc3\xc3\xa9\xa9\xe6\xe6\x97\xa5\xa5\xf0\xf0\x9d\x9d\x84\x84\x9e\x9e \xc3\xc3\x89a\nna__ve Stra__e\nna\xc3_ve__tra\xc3_e\n4 na\xc3\xc3\xaf\xafve Stra\xc3\xc3\x9f\x9fe\n'),
+    ('ranges from ASCII to others', ['{ print gsub(/[z-é]/, "."), $0; print gsub(/[ -~]/, "-"), $0 }'], 'xyz{éªÿ\n',
+     '4 xy....ÿ\n6 ------ÿ\n', '8 xy........\n10 ----------\n'),
+    ('classes', ['{ for (i = 1; i <= NF; i++) printf "%d%d%d%d%d%d%d%d%d%d%d%d ", $i ~ /[[:alpha:]]/, $i ~ /[[:upper:]]/, $i ~ /[[:lower:]]/, $i ~ /[[:digit:]]/, $i ~ /[[:alnum:]]/, $i ~ /[[:punct:]]/, $i ~ /[[:space:]]/, $i ~ /[[:blank:]]/, $i ~ /[[:cntrl:]]/, $i ~ /[[:graph:]]/, $i ~ /[[:print:]]/, $i ~ /[[:xdigit:]]/; print "" }'], 'é É ß ǅ ª ٣ ² — € \xa0 \u3000 \u2028 \x85 \xad \u0301 𝄞 😀 a 7 , \U000e0001 \ue000 \u0378\n',
+     '101010000110 110010000110 101010000110 111010000110 101010000110 100010000110 000001000110 000001000110 000001000110 000001000110 000000110010 000000101000 000000001000 000001000110 000001000110 000001000110 000001000110 101010000111 000110000111 000001000110 000001000110 000001000110 000000000000 \n', '000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 000000000000 101010000111 000110000111 000001000110 000000000000 000000000000 000000000000 \n'),
+    ('words', ['{ x = $0; gsub(/\\w+/, "[&]", x); print x; x = $0; gsub(/\\W/, "-", x); print x; x = $0; gsub(/\\</, "<", x); print x; x = $0; gsub(/\\>/, ">", x); print x; x = $0; gsub(/\\B/, ".", x); print x; print gsub(/\\y/, "|"), $0 }'], 'l’été à_Paris, 日本 e\u0301t x—é\n',
+     '[l]’[été] [à_Paris], [日本] [e]\u0301[t] [x]—[é]\nl-été-à_Paris--日本-e-t-x-é\n<l’<été <à_Paris, <日本 <e\u0301<t <x—<é\nl>’été> à_Paris>, 日本> e>\u0301t> x>—é>\nl’é.t.é à._.P.a.r.i.s,. 日.本 e\u0301t x—é\n16 |l|’|été| |à_Paris|, |日本| |e|\u0301|t| |x|—|é|\n', b'[l]\xe2\x80\x99\xc3\xa9[t]\xc3\xa9 \xc3\xa0[_Paris], \xe6\x97\xa5\xe6\x9c\xac [e]\xcc\x81[t] [x]\xe2\x80\x94\xc3\xa9\nl-----t-----_Paris---------e--t-x-----\n<l\xe2\x80\x99\xc3\xa9<t\xc3\xa9 \xc3\xa0<_Paris, \xe6\x97\xa5\xe6\x9c\xac <e\xcc\x81<t <x\xe2\x80\x94\xc3\xa9\nl>\xe2\x80\x99\xc3\xa9t>\xc3\xa9 \xc3\xa0_Paris>, \xe6\x97\xa5\xe6\x9c\xac e>\xcc\x81t> x>\xe2\x80\x94\xc3\xa9\nl\xe2.\x80.\x99.\xc3.\xa9t\xc3.\xa9. .\xc3.\xa0_.P.a.r.i.s,. .\xe6.\x97.\xa5.\xe6.\x9c.\xac. e\xcc.\x81t x\xe2.\x80.\x94.\xc3.\xa9.\n12 |l|\xe2\x80\x99\xc3\xa9|t|\xc3\xa9 \xc3\xa0|_Paris|, \xe6\x97\xa5\xe6\x9c\xac |e|\xcc\x81|t| |x|\xe2\x80\x94\xc3\xa9\n'),
+    ('words and broken bytes', ['BEGIN { x = "a\\303b \\303\\251\\303 \\200c"; y = x; print gsub(/\\y/, "|", x), x; print gsub(/\\<./, "<", y), y }'], None,
+     b'6 |a\xc3b| |\xc3\xa9\xc3| \x80|c|\n3 <\xc3b <\xc3 \x80<\n', b'6 |a|\xc3|b| \xc3\xa9\xc3 \x80|c|\n3 <\xc3< \xc3\xa9\xc3 \x80<\n'),
+    ('blanks', ['{ x = $0; print gsub(/[[:space:]]+/, "_", x), x; print gsub(/\\s/, "."), $0; print gsub(/\\S/, "o"), $0 }'], 'a\u3000b\xa0c \u2003\td\u2028\n',
+     '3 a_b\xa0c_d_\n5 a.b\xa0c...d.\n10 oooooooooo\n', '2 a\u3000b\xa0c_\u2003_d\u2028\n2 a\u3000b\xa0c.\u2003.d\u2028\n17 ooooooooooooooooo\n'),
+    ('intervals', ['{ print match($0, /é{2,3}/), RLENGTH, match($0, /(日本){2}/), RLENGTH, match($0, /[é日]{4}/), RLENGTH }'], 'éxéééé日本日本\n',
+     '3 3 7 4 3 4\n', '0 -1 12 12 4 4\n'),
+    ('one text that ends in a part of another', ['{ print ($0 ~ /é$/), ($0 ~ /^日/), ($0 ~ /.本$/), ($0 ~ /^.é$/), ($0 ~ /^..$/), ($0 ~ /^[^a][^a]$/) }'], '日é\nééé\n日本\naé\n',
+     '1 1 0 1 1 1\n1 0 0 0 0 0\n0 1 1 0 1 1\n1 0 0 1 1 0\n', '1 1 0 0 0 0\n1 0 0 0 0 0\n0 1 1 0 0 0\n1 0 0 1 0 0\n'),
+    ('gsub with a parenthesis and &', ['{ print gsub(/(é|日)+/, "(&)"), $0; print sub(/[^(]$/, "\\\\&&"), $0 }'], 'aéé日x日é\n',
+     '2 a(éé日)x(日é)\n1 a(éé日)x(日é&)\n', None),
+    ('FS of one character', ['-Fé', '{ print NF, $2, $NF; $2 = "ö"; print }'], 'aébéc\nxéé\n',
+     '3 b c\na ö c\n3  \nx ö \n', None),
+    ('FS of characters in a set', ['-F[é日]+', '{ print NF, $2; NF = 2; print }'], 'aé日bé日c\n日x\n',
+     '3 b\na b\n2 x\n x\n', None),
+    ('FS of any character that is not', ['BEGIN { FS = "[^a-z]" } { print NF, $2, $3 }'], 'aébéc\nx日𝄞\n',
+     '3 b c\n3  \n', '5  b\n8  \n'),
+    ('fields of many records between characters that are not', ['-F[^a-z]', '{ n += NF; if (NR > 57) print $2, $3 } END { print n }'], 'aébb-日c\nx日yé\n' * 30,
+     'y \nbb \ny \n210\n', ' \n bb\n \n390\n'),
+    ('fields of many records between sets of characters', ['-F[é-]+', '{ n += NF; if (NR > 57) print $2, $3 } END { print n }'], 'aébb-é日c\nxé-yé\n' * 30,
+     'y \nbb 日c\ny \n180\n', None),
+    ('fields of many records with broken bytes', ['-F[^é]+', '{ n += NF; if (NR > 58) print $1, $2 } END { print n }'], b'\xc3\xa9b\xe9\xc3\xa9\xc3\xa9c\nab\xc3\xa9\xff\xc3\xa9\n' * 30,
+     b'\xc3\xa9 \xe9\xc3\xa9\xc3\xa9\n \xc3\xa9\xff\xc3\xa9\n150\n', 'é éé\n é\n180\n'),
+    ('every character a field', ['BEGIN { FS = "" } { print NF, $1, $2, $NF; $2 = "."; print }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '6 é 日 a\né . 𝄞   É a\n12 n a e\nn . ï v e   S t r a ß e\n', b'13 \xc3 \xa9 a\n\xc3 . \xe6 \x97 \xa5 \xf0 \x9d \x84 \x9e   \xc3 \x89 a\n14 n a e\nn . \xc3 \xaf v e   S t r a \xc3 \x9f e\n'),
+    ('split into characters', ['{ n = split($0, a, ""); for (i = n; i; i--) printf "%s", a[i]; print n; print split($0, b, /[ïß]/), b[2] }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     'aÉ 𝄞日é6\n1 \neßartS evïan12\n3 ve Stra\n', b'a\x89\xc3 \x9e\x84\x9d\xf0\xa5\x97\xe6\xa9\xc313\n3 \xa9\xe6\x97\xa5\xf0\x9d\x84\x9e \ne\x9f\xc3artS ev\xaf\xc3an14\n5 \n'),
+    ('split of broken bytes', ['{ n = split($0, a, ""); print n, (a[2] == "\\351") }'], b'a\xe9b\xe9c\n\xc3\xa9\xe9x\n',
+     '5 1\n3 1\n', '5 1\n4 0\n'),
+    ('blanks between fields are of ASCII', ['{ print NF, $1 }'], 'a\xa0b\u3000c d\n',
+     '2 a\xa0b\u3000c\n', None),
+    ('RS of one character', ['BEGIN { RS = "日" } { print NR ": " $0 }'], 'aé日b日日c',
+     '1: aé\n2: b\n3: \n4: c\n', None),
+    ('RS of a set', ['BEGIN { RS = "[é日]" } { print NR ": " $0 }'], 'aéb日日c',
+     '1: a\n2: b\n3: \n4: c\n', '1: a\n2: \n3: b\n4: \n5: \n6: \n7: \n8: \n9: c\n'),
+    ('RS that needs characters', ['BEGIN { RS = "." } { n++ } END { print n }'], 'aéb日',
+     '1\n', None),
+    ('width and precision', ['{ printf "%5s|%-5s|%.2s|%4.1s|%-4.1s|%05s|\\n", $1, $1, $0, $0, $0, $2 }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '  é日𝄞|é日𝄞  |é日|   é|é   |   Éa|\nnaïve|naïve|na|   n|n   |Straße|\n', b'\xc3\xa9\xe6\x97\xa5\xf0\x9d\x84\x9e|\xc3\xa9\xe6\x97\xa5\xf0\x9d\x84\x9e|\xc3\xa9|   \xc3|\xc3   |  \xc3\x89a|\nna\xc3\xafve|na\xc3\xafve|na|   n|n   |Stra\xc3\x9fe|\n'),
+    ('%c', ['{ printf "%c|%3c|%-3c|", $0, $0, $1; printf "%c%c%c%c%c%c\\n", 233, 8364, 119070, 65, 57344, 1114111 }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     'é|  é|é  |é€𝄞A\ue000\U0010ffff\nn|  n|n  |é€𝄞A\ue000\U0010ffff\n', b'\xc3|  \xc3|\xc3  |\xe9\xac\x1eA\x00\xff\nn|  n|n  |\xe9\xac\x1eA\x00\xff\n'),
+    ('%c of numbers at the edges', ['BEGIN { printf "%c%c%c%c%c", 128, 255, 256, 2047, 2048 }'], None,
+     '\x80ÿĀ߿ࠀ', b'\x80\xff\x00\xff\x00'),
+    ('%c makes the first character of a program', ['{ x = sprintf("%c", $1); print length(x), length(x x), x ~ /^.$/, toupper(x), index("a" x, x), substr(x "b", 2) }'], '233\n65\n8364\n119070\n',
+     '1 2 1 É 2 b\n1 2 1 A 2 b\n1 2 1 € 2 b\n1 2 1 𝄞 2 b\n', b'1 2 1 \xe9 2 b\n1 2 1 A 2 b\n1 2 1 \xac 2 b\n1 2 1 \x1e 2 b\n'),
+    ('formats that are characters', ['{ printf "é%s日\\n", $1; printf "%s é %d\\n", $1, 7 }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     'éé日𝄞日\né日𝄞 é 7\nénaïve日\nnaïve é 7\n', None),
+    ('comparisons are of bytes', ['BEGIN { print ("é" < "z"), ("é" > "z"), ("日" < "é"), ("é" == "e\u0301"), ("𝄞" > "日") }'], None,
+     '0 1 0 0 1\n', None),
+    ('keys of arrays', ['{ for (i = 1; i <= NF; i++) c[$i]++; m[substr($1, 1, 1)] = NR } END { print c["é日𝄞"], c["Straße"], m["é"], m["n"], length(c), ("é" in m) }'], 'é日𝄞 Éa\nnaïve Straße\n',
+     '1 1 1 2 4 1\n', '1 1  2 4 1\n'),
+    ('a variable of the command line', ['-v', 'x=é日', '-v', 'y=\\303\\251', '{ print length(x), length(y), x ~ /^..$/, y == "é", z, length(z) }', 'z=ñé', '-'], 'a\n',
+     '2 1 1 1 ñé 2\n', '5 2 0 1 ñé 4\n'),
+    ('a regular expression from the input', ['{ print ("xéy" ~ $1), match("xéy", $1), RSTART, RLENGTH }'], 'é\n.y\n[é-ü]\n^.é.$\nx[^é]\n[[:alpha:]]+\nxy\n',
+     '1 2 2 1\n1 2 2 2\n1 2 2 1\n1 1 1 3\n0 0 0 -1\n1 1 1 3\n0 0 0 -1\n', '1 2 2 2\n1 3 3 2\n1 2 2 1\n1 1 1 4\n0 0 0 -1\n1 1 1 1\n0 0 0 -1\n'),
+    ('ASCII first, others later', ['{ n += gsub(/[^a-z ]/, "."); m += length; if (match($0, /[[:alpha:]]+$/)) s = s ";" RSTART "," RLENGTH; print toupper($0) } END { print n, m, s, "éé" ~ /^..$/ }'], 'plain text\nplain text\nplain text\nplain tëxt\n日 only\nplain\n',
+     'PLAIN TEXT\nPLAIN TEXT\nPLAIN TEXT\nPLAIN T.XT\n. ONLY\nPLAIN\n2 51 ;7,4;7,4;7,4;9,2;3,4;1,5 1\n', 'PLAIN TEXT\nPLAIN TEXT\nPLAIN TEXT\nPLAIN T..XT\n... ONLY\nPLAIN\n5 54 ;7,4;7,4;7,4;10,2;5,4;1,5 0\n'),
+    ('others only in END', ['{ n += length } END { x = "é"; print n, length(x), x ~ /^.$/, toupper(x) }'], 'ab\ncd\n',
+     '4 1 1 É\n', '4 2 0 é\n'),
+    ('others only from a command', ['BEGIN { while (("printf \\"a\\\\303\\\\251\\\\n\\"" | getline x) > 0) print length(x), x ~ /^a.$/, toupper(x) }'], None,
+     '2 1 AÉ\n', '3 0 Aé\n'),
+    ('others only from an escape', ['BEGIN { x = "\\303" "\\251"; print length(x), x ~ /^.$/, toupper(x), index(x "a", "a") }'], None,
+     '1 1 É 2\n', '2 0 é 3\n'),
+    ('getline into a field', ['{ getline $2; print length($2), length, $2 ~ /^.[é]$/ }'], 'a b c\ndé\n',
+     '2 6 1\n', '3 7 0\n'),
+    ('assignments to $0 and fields', ['{ $0 = "é ü"; $3 = "日"; print NF, length, toupper($0), substr($0, 3, 3) }'], 'a\n',
+     '3 5 É Ü 日 ü 日\n', '3 9 é ü 日  ü\n'),
+    ('one substitution for texts of both kinds', ['{ n += gsub(/.x/, "-"); print } END { print n }'], 'axbx\nab c\néxbx\naxéx\nxx\nбxá\naxbx dxe\nxé\nax\n',
+     '--\nab c\n--\n--\n-\n-á\n-- -e\nxé\n-\n12\n', b'--\nab c\n\xc3--\n-\xc3-\n-\n\xd0-\xc3\xa1\n-- -e\nx\xc3\xa9\n-\n12\n'),
+    ('substitutions of a variable and of a field', ['{ v = $0; n = gsub(/[^a-c]+/, "<&>", v); m = gsub(/.x/, "", $1); print n, v, m, $1, $0 }'], 'axbx\nab c\néxbx\naxéx\nxx\nбxá\naxbx dxe\nxé\nax\n',
+     '2 a<x>b<x> 2  \n1 ab< >c 0 ab ab c\n2 <éx>b<x> 2  \n1 a<xéx> 2  \n1 <xx> 1  \n1 <бxá> 1 á á\n2 a<x>b<x dxe> 2   dxe\n1 <xé> 0 xé xé\n1 a<x> 1  \n', b'2 a<x>b<x> 2  \n1 ab< >c 0 ab ab c\n2 <\xc3\xa9x>b<x> 2 \xc3 \xc3\n1 a<x\xc3\xa9x> 2 \xc3 \xc3\n1 <xx> 1  \n1 <\xd0\xb1x\xc3\xa1> 1 \xd0\xc3\xa1 \xd0\xc3\xa1\n2 a<x>b<x dxe> 2   dxe\n1 <x\xc3\xa9> 0 x\xc3\xa9 x\xc3\xa9\n1 a<x> 1  \n'),
+    ('substitutions with changing replacements', ['{ sub(/[a-zé]+/, NR % 3 ? "&&" : "-"); sub(/x.*/, NR % 2 ? "" : "+"); print; sub(/.$/, $1); print }'], 'axbx\nab c\néxbx\naxéx\nxx\nбxá\naxbx dxe\nxé\nax\n',
+     'a\na\nabab c\nabab abab\n-\n-\na+\naa+\n\n\nб-á\nб-б-á\na\na\n+\n+\n-\n-\n', b'a\na\nabab c\nabab abab\n-\n-\na+\naa+\n\n\n\xd0\xb1-\xa1\n\xd0\xb1-\xd0\xb1-\xa1\na\na\n+\n+\n-\n-\n'),
+    ('replacements that begin alike', ['BEGIN { r = "abcd" } { n = gsub(/[0-9x]./, substr(r, 1, NR > 1 ? 3 : 2)); print n, $0 }'], 'x1x2\né x1\nx1x2\nx1é\n',
+     '2 abab\n1 é abc\n2 abcabc\n1 abcé\n', None),
+    ('widths for texts of both kinds', ['{ printf "%-5s|%5s|%-3.2s|%.1s|%4c\\n", $1, $1, $1, $1, $1; printf "%-12s%s\\n", toupper($1), $1 }'], 'axbx\nab c\néxbx\naxéx\nxx\nбxá\naxbx dxe\nxé\nax\n',
+     'axbx | axbx|ax |a|   a\nAXBX        axbx\nab   |   ab|ab |a|   a\nAB          ab\néxbx | éxbx|éx |é|   é\nÉXBX        éxbx\naxéx | axéx|ax |a|   a\nAXÉX        axéx\nxx   |   xx|xx |x|   x\nXX          xx\nбxá  |  бxá|бx |б|   б\nБXÁ         бxá\naxbx | axbx|ax |a|   a\nAXBX        axbx\nxé   |   xé|xé |x|   x\nXÉ          xé\nax   |   ax|ax |a|   a\nAX          ax\n', b'axbx | axbx|ax |a|   a\nAXBX        axbx\nab   |   ab|ab |a|   a\nAB          ab\n\xc3\xa9xbx|\xc3\xa9xbx|\xc3\xa9 |\xc3|   \xc3\n\xc3\xa9XBX       \xc3\xa9xbx\nax\xc3\xa9x|ax\xc3\xa9x|ax |a|   a\nAX\xc3\xa9X       ax\xc3\xa9x\nxx   |   xx|xx |x|   x\nXX          xx\n\xd0\xb1x\xc3\xa1|\xd0\xb1x\xc3\xa1|\xd0\xb1 |\xd0|   \xd0\n\xd0\xb1X\xc3\xa1       \xd0\xb1x\xc3\xa1\naxbx | axbx|ax |a|   a\nAXBX        axbx\nx\xc3\xa9  |  x\xc3\xa9|x\xc3 |x|   x\nX\xc3\xa9         x\xc3\xa9\nax   |   ax|ax |a|   a\nAX          ax\n'),
+    ('split into characters', ['{ n = split($0, a, ""); for (i = 1; i <= n; i++) printf "%s,", a[i]; print n }'], 'axbx\nab c\néxbx\naxéx\nxx\nбxá\naxbx dxe\nxé\nax\n',
+     'a,x,b,x,4\na,b, ,c,4\né,x,b,x,4\na,x,é,x,4\nx,x,2\nб,x,á,3\na,x,b,x, ,d,x,e,8\nx,é,2\na,x,2\n', b'a,x,b,x,4\na,b, ,c,4\n\xc3,\xa9,x,b,x,5\na,x,\xc3,\xa9,x,5\nx,x,2\n\xd0,\xb1,x,\xc3,\xa1,5\na,x,b,x, ,d,x,e,8\nx,\xc3,\xa9,3\na,x,2\n'),
+    ('a pattern with a range', ['/é/, /[ß]/ { print NR, length }'], 'a\né\nb日\nß\nc\n',
+     '2 1\n3 2\n4 1\n', '2 2\n'),
+]
+
+# Where GNU awk 5.2.1 counts bytes in a UTF-8 locale although its manual says characters, or cuts a text off at a byte that
+# is no character, the BSD awk, the awk of Blood and fawk do as the manual says.
+CHARACTERS_NOT_GNU = [
+    ('gsub with nothing', ['{ x = $0; print gsub(//, "-", x), x; print gsub(/x*/, "."), $0 }'], 'é日x𝄞\n', '5 -é-日-x-𝄞-\n4 .é.日.𝄞.\n'),
+    ('match of nothing', ['BEGIN { print match("éa", /$/), RSTART, RLENGTH }'], None, '3 3 0\n'),
+    ('width of %c of a number', ['BEGIN { printf "%2c|%-3c|%4c|", 233, 8364, 119070 }'], None, ' é|€  |   𝄞|'),
+    ('width and precision with broken bytes', ['{ printf "%7s|%-7.3s|%.9s|\\n", $0, $0, $0 }'], b'a\xe9b\xe9c\n', b'  a\xe9b\xe9c|a\xe9b    |a\xe9b\xe9c|\n'),
+]
+
+# SHA-256 of what a program that tests all classes and both cases prints for the characters from U+0080 on
+# in the blocks with letters and for every 97th of the others. GNU awk 5.2.1
+# prints the same with the GNU C library 2.39 (Unicode 15.1).
+EVERY = 'e78d51b3cd319d83a8ea3d74ef9dcde169118937e9252c0b66885a11e999b22c'
+EVERY_PROGRAM = '{ s = ""; s = s ($0 ~ /^[[:alpha:]]$/); s = s ($0 ~ /^[[:upper:]]$/); s = s ($0 ~ /^[[:lower:]]$/); s = s ($0 ~ /^[[:punct:]]$/); s = s ($0 ~ /^[[:space:]]$/); s = s ($0 ~ /^[[:blank:]]$/); s = s ($0 ~ /^[[:cntrl:]]$/); s = s ($0 ~ /^[[:print:]]$/); s = s ($0 ~ /^[^[:graph:]]$/); s = s ($0 ~ /^\\w$/); s = s ($0 ~ /^\\W$/); s = s ($0 ~ /^[[:digit:][:xdigit:]]$/); print s, length, toupper($0), tolower($0) }'
+
+
+def characters(candidate, ref_awk, gnu, work, env):
+    """Yields (label, ok) for texts that are not ASCII, in both kinds of locale."""
+    utf8, c = {**env, 'LC_ALL': 'C.UTF-8'}, env
+    code = lambda x: x if isinstance(x, bytes) else (x or '').encode()
+    length = ['BEGIN { print length("é") }']
+    # What is a letter, and which one is its capital, GNU awk asks the C library; that of GNU knows the same Unicode.
+    judges = [ref_awk] if gnu and sys.platform == 'linux' and run_tool(ref_awk, length, work, utf8).stdout == b'1\n' else []
+    warned = b'There may be a mismatch between your data and your locale\n'
+    def ok(awk, args, data, home, want):
+        r = run_tool(awk, args, work, home, data)
+        return (r.returncode, r.stdout, b''.join(x for x in r.stderr.splitlines(True) if awk == candidate or not x.endswith(warned))) == (0, want, b'')
+    for label, args, data, wide, narrow in CHARACTERS:
+        for name, home, want in (('UTF-8', utf8, wide), ('C', c, wide if narrow is None else narrow)):
+            for awk in judges + [candidate]:
+                yield f'{label} in {name}: {awk} {args!r}', ok(awk, args, code(data), home, code(want))
+    for label, args, data, want in CHARACTERS_NOT_GNU:
+        yield f'{label}: {args!r}', ok(candidate, args, code(data), utf8, code(want))
+
+    # The locale is the first of LC_ALL, LC_CTYPE and LANG that is set and not empty. GNU awk needs it installed.
+    base = {k: v for k, v in env.items() if k not in ('LC_ALL', 'LC_CTYPE', 'LANG')}
+    for names, wide, installed in [
+        ({'LC_ALL': 'C.UTF-8', 'LANG': 'C'}, 1, 1), ({'LC_ALL': 'C.utf8'}, 1, 1), ({'LC_ALL': '', 'LC_CTYPE': 'C.UTF-8', 'LANG': 'C'}, 1, 1), ({'LC_ALL': 'C', 'LC_CTYPE': 'C.UTF-8', 'LANG': 'C.UTF-8'}, 0, 1),
+        ({'LC_CTYPE': 'POSIX', 'LANG': 'C.UTF-8'}, 0, 1), ({'LANG': 'C.UTF-8'}, 1, 1), ({}, 0, 1), ({'LC_ALL': '', 'LC_CTYPE': '', 'LANG': 'C.UTF-8'}, 1, 1), ({'LC_CTYPE': 'C.UTF-8', 'LANG': 'C'}, 1, 1),
+        ({'LANG': 'en_US.UTF-8'}, 1, 0), ({'LANG': 'de_DE.utf-8@euro'}, 1, 0), ({'LC_CTYPE': 'UTF-8'}, 1, 0), ({'LC_CTYPE': 'ja_JP.Utf8'}, 1, 0), ({'LANG': 'en_US.ISO-8859-1'}, 0, 0), ({'LANG': 'en_US'}, 0, 0),
+        ({'LANG': 'C.UTF-88'}, 0, 0), ({'LANG': 'C.UTF'}, 0, 0), ({'LANG': 'C.'}, 0, 0), ({'LANG': 'ja_JP.eucJP'}, 0, 0), ({'XLC_ALL': 'C.UTF-8', 'LANGUAGE': 'C.UTF-8'}, 0, 1)]:
+        for awk in judges * installed + [candidate]:
+            yield f'{awk}: the locale of {names}', ok(awk, length, b'', {**base, **names}, b'%d\n' % (2 - wide))
+    yield 'ENVIRON', ok(candidate, ['BEGIN { print length(ENVIRON["X"]), ENVIRON["X"] ~ /^.é$/ }'], b'', {**utf8, 'X': '日é'}, b'2 1\n')
+
+    # Around the edges of the blocks of 64 bytes, with whole characters and with parts of them.
+    data, want = [], []
+    for n in [*range(54, 68), *range(118, 131), 0, 1, 7, 8, 9, 255, 256]:
+        for x in (b'\xc3\xa9', b'\xe6\x97\xa5', b'\xf0\x9d\x84\x9e', b'\xc3', b'\xe6\x97', b'\xf0\x9d\x84', b'\xa9', b'\xc3\xa9\xe6\x97', b'e\xcc\x81', b'\xff\xc3\xa9'):
+            line = b'x' * n + x + b'y' * 70
+            t = line.decode('utf-8', 'surrogateescape')
+            data.append(line)
+            good = [i for i, ch in enumerate(t, 1) if ch != 'x' and not '\udc80' <= ch <= '\udcff']
+            want.append('%d %d %d %d %d %s %s' % (len(t), t.index('y') + 1, good[0], sum('x' not in ch and ch.isascii() for ch in t), len(t), t[-3:], 'X' * n))
+    program = '{ m = match($0, /[^x]/); y = $0; n = gsub(/[a-wy]/, "", y); u = toupper($0); print length, index($0, "y"), m, n, length(u), substr($0, length - 2), substr(u, 1, index(u, "Y") - 1 - (length($0) - 70 - gsub(/x/, "x"))) }'
+    for awk in judges + [candidate]:
+        yield f'{awk}: around the edges of blocks', ok(awk, [program], b'\n'.join(data), utf8, '\n'.join(want).encode() + b'\n')
+
+    # Characters that lie across the edges of what is read at a time, and the first one after much ASCII.
+    for lead in range(4):
+        text = b'x' * lead + ('é日𝄞' * 200 + '\n').encode() * 1000
+        yield f'a long input, {lead} bytes before it', ok(candidate, ['{ n += length; k += /^x*(é[日]𝄞)+$/; m += gsub(/[[:alpha:]]/, "") } END { print n, k, m, NR }'], text, utf8, b'%d 1000 %d 1000\n' % (600000 + lead, 400000 + lead))
+    for size in (65535, 65536, 524287, 524288, 1048575, 1048576, 1048577):
+        yield f'the first character after {size} bytes', ok(candidate, ['{ n += length; if (/^.日$/) k = NR } END { print n, k, NR }'], b'xxxxxxx\n' * (size // 8) + b'x' * (size % 8) + 'é日\n'.encode(), utf8,
+                                                                b'%d %s %d\n' % (size // 8 * 7 + size % 8 + 2, b'%d' % (size // 8 + 1) if size % 8 == 0 else b'', size // 8 + 1))
+    # The character is in what is left of one piece of the input, and the next piece is ASCII.
+    yield 'long records that start with a character', ok(candidate, ['{ print length, toupper(substr($0, 1, 2)), index($0, "y"), /^.x+y$/ }'], ('é' + 'x' * 99999 + 'y\n').encode() * 12, utf8, ('100001 ÉX 100001 1\n' * 12).encode())
+    for flags in (['-b'], ['-vx=é', '-b'], ['--characters-as-bytes'], ['-bF', 'é']):
+        yield 'bytes on request ' + ' '.join(flags), ok(candidate, [*flags, '{ print length, length(x), index($0, "b"), match($0, /b/), toupper($0), NF, $2 }'], 'aéb\n'.encode(), utf8,
+                                                        ('4 0 4 4 AéB 2 b\n' if flags[0] == '-bF' else '4 2 4 4 AéB 1 \n' if len(flags) == 2 else '4 0 4 4 AéB 1 \n').encode())
+    yield 'a separator that is set later', ok(candidate, ['NR == 2 { FS = "" } NR == 3 { FS = "[^a-z]" } NR == 4 { FS = " " } { n = split($0, a, NR == 2 ? "" : "x"); print NF, $2, n, a[2] }'], 'éaüxb c\n'.encode() * 6, utf8,
+                                              '2 c 2 b c\n2 c 7 a\n7 a 2 b c\n4 a 2 b c\n2 c 2 b c\n2 c 2 b c\n'.encode())
+    many = [chr(i) for i in range(0x4e00, 0x4e00 + 100)]
+    yield 'many different characters in one expression', ok(candidate, ['{ print gsub(/%s|[0-9]/, "."), $0 }' % '|'.join(many)], (''.join(many) + '一x1丿\u4f00\n').encode(), utf8, ('103 ' + '.' * 101 + 'x..\u4f00\n').encode())
+
+    every = ''.join(chr(i) + '\n' for i in range(128, 0x110000) if not 0xd800 <= i < 0xe000 and (i % 97 == 0 or i < 0x3400 or 0xa000 <= i < 0xac00 or 0xf900 <= i < 0x12000 or 0x16a00 <= i < 0x17000
+                                                                                                or 0x1bc00 <= i < 0x1fc00 or 0xe0000 <= i < 0xe0200)).encode()
+    r = run_tool(candidate, [EVERY_PROGRAM], work, utf8, every)
+    yield 'the classes and cases of many characters', r.returncode == 0 and hashlib.sha256(r.stdout).hexdigest() == EVERY
 
 
 def run_suite(candidate, ref_awk):
@@ -309,7 +771,26 @@ def run_suite(candidate, ref_awk):
             rare += [] if i % 4 == 0 else [('x' * 63 + ' ') * 6 if i % 3 else 'short']
             rare.append(('y' * i)[:i % 200] + (word if i % 5 else word[:i % 19] + '#' + word[i % 19 + 1:]) + 'z' * (i % 7))
         (work / 'rare.txt').write_text('\n'.join(rare) + '\n')
+        def cut(one, two='', end='\n'):
+            # Fields of all lengths up to 66 between separators, some of which follow each other, begin or end a record.
+            two, out = two or one, []
+            for i in range(201):
+                out.append((one if i % 7 == 0 else '') + 'x' * (i % 67) + two * (1 + (i % 5 == 0)) + 'y' * (i % 3) + one + 'z' * (i * 31 % 67) + two[:i % 3] + 'x' + (two if i % 4 == 0 else ''))
+            return end.join(['', one, two + 'x', *out, '']).encode()
+
+        both = '{ print NF ":" $2 "|" $3; for (i = 1; i <= NF; i++) printf "%s;", $i; print "" }\nEND { print NR, $1 }'
+        few = '{ print $1; print $2; if (NR % 3) print $4 "|" $NF }\nEND { print NR, $2 }'
         cases = [
+            # Fields between texts, bytes of a set and runs of them, at all places of a block; records that end otherwise.
+            *[(f'fields between {fs!r}, {name}', ['-F', fs, program, '-'], cut(*data or [fs])) for fs, *data in [
+                (', ',), ('::',), ('::', ':'), ('aa', 'aaa'), ('=>', '=='), ('abab', 'ababab'), ('12345678',), ('123456789',), (r'\\|', '|'), (r'\t\t', '\t'),
+                ('[,;]', ',', ';'), ('[a-c]', 'a', 'bc'), ('[^xyz]', ',', '--'), ('[02468acegikmoqsuw]', 'a', '8'), ('[,;]+', ',', ';,'), (' +', ' ', '   '), ('[^xyz]+', '-', '=>'),
+                ('[02468acegikmoqsuw]+', 'a', '82'), ('(,|;)', ',', ';'), (',|;;', ',', ';')] for name, program in (('all', both), ('some', few))],
+            *[(f'fields between {fs!r} and records that end at {end!r}', ['-F', fs, 'BEGIN { RS = "%s" }\n%s' % (end, both), '-'], cut(one, end=end)) for fs, one, end in [
+                ('[, \\n]', ',', ','), ('[,;\\n]+', ',;', ';'), (', ', ', ', ' '), (', ', ', ', ','), ('=>', '=>', '>'), (';;', ';', ';'), ('::', '::', ' '), ('[,;]+', ';,', 'x')]],
+            ('separators that change', ['{ print NF, $2 } NR % 40 == 0 { FS = NR % 80 ? "[,;]+" : ", " }', '-'], cut(', ', ';,')),
+            ('fields after those of every record', ['-F', '[,;]+', '{ print $2 } $2 == "" { print $3, $5 }', '-'], cut(',', ';;')),
+
             # -F single char + regex FS
             ('-F single char', ['-F', ',', '{print $1, $2}', 'mixed.csv'], None),
             ('-F regex char class', ['-F', '[,:]', '{OFS="|"; print NF, $1, $2, $3, $4}', 'mixed.csv'], None),
@@ -778,10 +1259,37 @@ def run_suite(candidate, ref_awk):
             extra += 1
             check(label, args, None, 0, out.encode())
 
+        (work / 'colon.txt').write_text('a:b:c\nd:e:f\n')
+        (work / 'second.awk').write_text('BEGIN { FS = ":" }\n{ print $3 }')
+        for label, args, stdin_data, code, out in AS_GNU:
+            extra += 1
+            for awk in [ref_awk] * gnu + [candidate]:
+                r = run_tool(awk, args, work, env, stdin_data)
+                if (r.returncode, r.stdout, bool(r.stderr)) != (code, out.encode(), code != 0 and code != 3):
+                    failures.append(f'as GNU awk: {label}: {args!r}\n  expected {code}, {out!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}, {r.stderr!r:.200}')
+
         for label, ok in streams(candidate, work, env):
             extra += 1
             if not ok:
                 failures.append(f'streams: {label}')
+
+        for label, ok in commands(candidate, ref_awk, gnu, work, env):
+            extra += 1
+            if not ok:
+                failures.append(f'commands: {label}')
+        for label, ok in without_proc(candidate, ref_awk, gnu, work, env):
+            extra += 1
+            if not ok:
+                failures.append(label)
+        for label, ok in fire_code(candidate, work, env):
+            extra += 1
+            if not ok:
+                failures.append(f'Fire Code: {label}')
+
+        for label, ok in characters(candidate, ref_awk, gnu, work, env):
+            extra += 1
+            if not ok:
+                failures.append(f'characters: {label}')
 
         for label, ok in nesting(candidate, work, env):
             extra += 1

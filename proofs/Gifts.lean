@@ -2,7 +2,13 @@ import Std
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
+set_option autoImplicit false
+set_option warningAsError true
+
 namespace Fire.Gifts
+
+universe u
+variable {α : Type u}
 
 /-! How the workers of `examples/tools/pure/ffd.fire` pass directories on and find out that all is done.
 
@@ -42,7 +48,7 @@ def set (f : Nat → α) (i : Nat) (v : α) : Nat → α := fun j => if j = i th
 
 variable (n : Nat) (countFirst keep : Bool)
 
-inductive Step : State → State → Prop
+inductive Step (s : State) : State → Prop
   | count (i) : i < n → countFirst = true → s.worker i = .busy → s.gift i = false →
       Step s { s with count := s.count + 1, worker := set s.worker i .counted }
   | lay (i) : i < n → s.worker i = .counted → Step s { s with gift := set s.gift i true, worker := set s.worker i .busy }
@@ -63,7 +69,7 @@ inductive Step : State → State → Prop
 /-- Worker 0 begins with everything there is to do. -/
 inductive Reach : State → Prop
   | start : Reach ⟨1, fun i => if i = 0 then .busy else .idle, fun _ => false, fun _ => .none⟩
-  | step : Reach s → Step n countFirst keep s s' → Reach s'
+  | step {s s'} : Reach s → Step n countFirst keep s s' → Reach s'
 
 /-- What is to be counted for a worker, and for a gift. -/
 def tokens : Worker → Nat
@@ -120,6 +126,8 @@ structure Fine (s : State) : Prop where
   early : ∀ i, i < n → s.worker i = .last ∨ s.word i = .over → s.count = 0
   late : s.count = 0 → (∃ i, i < n ∧ s.worker i = .last) ∨ Told n s
   free : ∀ i, Free (s.worker i) (s.gift i)
+
+variable {s s' : State}
 
 /-- While something is counted, nobody tells and nobody was told. -/
 theorem Fine.quiet (h : Fine n s) (some : s.count ≠ 0) (i : Nat) (lt : i < n) : s.worker i ≠ .last ∧ s.word i ≠ .over :=
@@ -279,9 +287,171 @@ theorem cleared_blindly_waits : ∃ s, Reach 1 true false s ∧ s.count = 0 ∧ 
   have r := r.step (.clear 0 (by omega) rfl (.inr rfl))
   exact ⟨_, r, rfl, rfl, rfl⟩
 
+/-! How the program ends. `left` (hLeft) counts the workers that have not ended (`worker`, `ending`):
+
+    write my lines, or leave them for the last one;  note it if that failed;  if (--left == 0) { write the rest; exit }
+
+So whoever ends the program is alone: all the others have written, and will only give back their memory.
+The exit code is that of all of them, whatever their order. `writeFirst` is true for the tool. -/
+
+inductive Phase
+  | works                -- has directories to read, or lines to write
+  | wrote                -- has written its lines and noted whether that failed
+  | gone                 -- took one from the count, and was not the last
+  | owes                 -- wrong order: took one from the count, and still has lines to write
+  | last                 -- brought the count to zero, about to end the program
+
+structure Run where
+  left : Nat
+  phase : Nat → Phase
+  fault : Nat → Bool     -- whether the lines of this worker could not be written
+  failed : Bool          -- hFailed
+
+inductive Ends (writeFirst : Bool) (r : Run) : Run → Prop
+  | write (i) (bad) : i < n → r.phase i = .works → Ends writeFirst r
+      { r with phase := set r.phase i .wrote, fault := set r.fault i bad, failed := r.failed || bad }
+  | leave (i) : i < n → r.phase i = .wrote → r.left ≠ 1 → Ends writeFirst r { r with left := r.left - 1, phase := set r.phase i .gone }
+  | leaveLast (i) : i < n → r.phase i = .wrote → r.left = 1 → Ends writeFirst r { r with left := 0, phase := set r.phase i .last }
+  | leaveFirst (i) : i < n → writeFirst = false → r.phase i = .works → r.left ≠ 1 →
+      Ends writeFirst r { r with left := r.left - 1, phase := set r.phase i .owes }
+
+inductive Runs (writeFirst : Bool) : Run → Prop
+  | start : Runs writeFirst ⟨n, fun _ => .works, fun _ => false, false⟩
+  | step {r r'} : Runs writeFirst r → Ends n writeFirst r r' → Runs writeFirst r'
+
+def stays : Phase → Nat
+  | .works | .wrote => 1
+  | .gone | .owes | .last => 0
+
+structure Sound (r : Run) : Prop where
+  counts : r.left = sum stays r.phase n
+  inOrder : ∀ i, r.phase i ≠ .owes
+  zero : 0 < n → r.left = 0 → ∃ i, i < n ∧ r.phase i = .last
+  alone : ∀ i, i < n → r.phase i = .last → r.left = 0 ∧ ∀ k, k < n → r.phase k = .last → k = i
+  told : r.failed = true ↔ ∃ i, i < n ∧ r.fault i = true
+  clean : ∀ i, r.phase i = .works → r.fault i = false
+
+variable {r r' : Run}
+
+theorem sound_step (h : Sound n r) (st : Ends n true r r') : Sound n r' := by
+  have c := h.counts
+  cases st with
+  | write i bad lt at_ =>
+    have t := le_sum stays r.phase lt; have a := sum_set stays r.phase .wrote lt
+    simp only [at_, stays] at t a
+    have some : ∀ k, k < n → r.phase k ≠ .last := fun k lk e => by have := (h.alone k lk e).1; omega
+    refine ⟨by simp only; omega, fun k => ?_, fun _ z => by simp only at z; omega, fun k lk e => ?_, ?_, fun k e => ?_⟩
+    · by_cases e : k = i
+      · subst e; simp [set]
+      · simpa [set, e] using h.inOrder k
+    · by_cases ne : k = i
+      · subst ne; simp [set] at e
+      · simp only [set, ne, ite_false] at e; exact (some k lk e).elim
+    · constructor
+      · intro f
+        rcases Bool.or_eq_true _ _ ▸ f with f | f
+        · obtain ⟨k, lk, e⟩ := h.told.1 f
+          refine ⟨k, lk, ?_⟩
+          have ne : k ≠ i := fun ne => by subst ne; simp [h.clean k at_] at e
+          simpa [set, ne] using e
+        · exact ⟨i, lt, by simpa [set] using f⟩
+      · rintro ⟨k, lk, e⟩
+        by_cases ne : k = i
+        · subst ne; simp only [set, ite_true] at e; simp [e]
+        · simp only [set, ne, ite_false] at e; simp [h.told.2 ⟨k, lk, e⟩]
+    · by_cases ne : k = i
+      · subst ne; simp [set] at e
+      · simp only [set, ne, ite_false] at e ⊢; exact h.clean k e
+  | leave i lt at_ more =>
+    have t := le_sum stays r.phase lt; have a := sum_set stays r.phase .gone lt
+    simp only [at_, stays] at t a
+    have some : ∀ k, k < n → r.phase k ≠ .last := fun k lk e => by have := (h.alone k lk e).1; omega
+    refine ⟨by simp only; omega, fun k => ?_, fun _ z => by simp only at z; omega, fun k lk e => ?_, h.told, fun k e => ?_⟩
+    · by_cases e : k = i
+      · subst e; simp [set]
+      · simpa [set, e] using h.inOrder k
+    · by_cases ne : k = i
+      · subst ne; simp [set] at e
+      · simp only [set, ne, ite_false] at e; exact (some k lk e).elim
+    · by_cases ne : k = i
+      · subst ne; simp [set] at e
+      · simp only [set, ne, ite_false] at e; exact h.clean k e
+  | leaveLast i lt at_ one =>
+    have a := sum_set stays r.phase .last lt
+    simp only [at_, stays] at a
+    have some : ∀ k, k < n → r.phase k ≠ .last := fun k lk e => by have := (h.alone k lk e).1; omega
+    have only : ∀ k, k < n → set r.phase i .last k = .last → k = i := fun k lk e => by
+      by_cases ne : k = i
+      · exact ne
+      · simp only [set, ne, ite_false] at e; exact (some k lk e).elim
+    refine ⟨by simp only; omega, fun k => ?_, fun _ _ => ⟨i, lt, by simp [set]⟩, fun k lk e => ⟨rfl, fun j lj f => ?_⟩, h.told, fun k e => ?_⟩
+    · by_cases e : k = i
+      · subst e; simp [set]
+      · simpa [set, e] using h.inOrder k
+    · rw [only j lj f, only k lk e]
+    · by_cases ne : k = i
+      · subst ne; simp [set] at e
+      · simp only [set, ne, ite_false] at e; exact h.clean k e
+  | leaveFirst i _ no => cases no
+
+theorem sound (runs : Runs n true r) : Sound n r := by
+  induction runs with
+  | start =>
+    have a : ∀ m, sum stays (fun _ => Phase.works) m = m := by
+      intro m; induction m with
+      | zero => rfl
+      | succ m ih => simp [sum, ih, stays]
+    exact ⟨(a n).symm, by simp, fun some z => by simp only at z; omega, by simp, by simp, by simp⟩
+  | step _ st ih => exact sound_step n ih st
+
+/-- Whoever ends the program is the only one to do so, all the others have written their lines and are gone, and it
+knows whether any of them could not. -/
+theorem ends_alone (runs : Runs n true r) {i : Nat} (lt : i < n) (at_ : r.phase i = .last) :
+    (∀ k, k < n → k ≠ i → r.phase k = .gone) ∧ (r.failed = true ↔ ∃ k, k < n ∧ r.fault k = true) := by
+  have h := sound n runs
+  refine ⟨fun k lk ne => ?_, h.told⟩
+  have t := le_sum stays r.phase lk
+  have c := h.counts; have z := (h.alone i lt at_).1
+  cases w : r.phase k with
+  | gone => rfl
+  | owes => exact (h.inOrder k w).elim
+  | last => exact (ne ((h.alone i lt at_).2 k lk w)).elim
+  | works | wrote => simp only [w, stays] at t; omega
+
+/-- When all workers are through, one of them ends the program. -/
+theorem somebody_ends (some : 0 < n) (runs : Runs n true r) (all : ∀ i, i < n → r.phase i = .gone ∨ r.phase i = .last) :
+    ∃ i, i < n ∧ r.phase i = .last := by
+  have h := sound n runs
+  have a : sum stays r.phase n = sum stays (fun _ => .gone) n :=
+    Nat.le_antisymm (by
+      have : ∀ m, m ≤ n → sum stays r.phase m ≤ sum stays (fun _ => Phase.gone) m := by
+        intro m; induction m with
+        | zero => intro _; exact Nat.le_refl _
+        | succ m ih => intro le; have := ih (by omega); rcases all m (by omega) with e | e <;> simp only [sum, e, stays] <;> omega
+      exact this n (Nat.le_refl n)) (by
+      have : ∀ m, sum stays (fun _ => Phase.gone) m = 0 := by
+        intro m; induction m with
+        | zero => rfl
+        | succ m ih => simp [sum, ih, stays]
+      rw [this]; omega)
+  have b : ∀ m, sum stays (fun _ => Phase.gone) m = 0 := by
+    intro m; induction m with
+    | zero => rfl
+    | succ m ih => simp [sum, ih, stays]
+  exact h.zero some (by rw [h.counts, a, b])
+
+/-- A worker that takes one from the count before it writes: worker 1 ends the program while worker 0 still has lines. -/
+theorem counted_before_written_loses : ∃ s, Runs 2 false s ∧ s.phase 1 = .last ∧ s.phase 0 = .owes := by
+  have r := Runs.start (n := 2) (writeFirst := false)
+  have r := r.step (.leaveFirst 0 (by omega) rfl rfl (by simp))
+  have r := r.step (.write 1 false (by omega) rfl)
+  have r := r.step (.leaveLast 1 (by omega) rfl rfl)
+  exact ⟨_, r, rfl, rfl⟩
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [``sum_set, ``le_sum, ``Fine.quiet, ``fine_of_quiet, ``fine_step, ``fine, ``none_too_early, ``none_forgotten,
-    ``counted_late_ends_early, ``cleared_blindly_waits]
+    ``counted_late_ends_early, ``cleared_blindly_waits, ``sound_step, ``sound, ``ends_alone, ``somebody_ends,
+    ``counted_before_written_loses]
   for name in thms do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
     for ax in ← Lean.collectAxioms name do

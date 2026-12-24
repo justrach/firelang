@@ -1,0 +1,124 @@
+-- Verify MSL 4.1 selection, Metal.info(ctx, 7) (Apple10 + MSL 4.1 source compile),
+-- FIRE_METAL_MSL40=1 opt-out, indirect dispatch, GPU addresses, and timestamps.
+-- Prints 42 when Apple10 + MSL 4.1 FP4 executes and matches all 512 elements,
+-- or 142 on a clean fallback/skip when Metal.info(ctx, 7) == 0.
+def mark(ctx: u64, i: u64) : u64 uses [Metal]
+  requires i < 64
+:= Metal.stat(ctx, 64 + i)
+
+def sample(ctx: u64, i: u64) : u64 uses [Metal]
+  requires i < 64
+:= Metal.stat(ctx, 128 + i)
+
+def aPairBits(m: u64) : u64 :=
+  let r := m % 4;
+  if r = 0 then 1006648320 else -- 1.0h, 1.0h (0x3c003c00)
+  if r = 1 then 1073758208 else -- 2.0h, 2.0h (0x40004000)
+  if r = 2 then 1107313152 else -- 3.0h, 3.0h (0x42004200)
+  1140868096                    -- 4.0h, 4.0h (0x44004400)
+
+def bPackedBits(n: u64) : u64 :=
+  let r := n % 4;
+  if r = 0 then 572662306 else  -- FP4 1.0 (0x22222222)
+  if r = 1 then 1145324612 else -- FP4 2.0 (0x44444444)
+  if r = 2 then 1431655765 else -- FP4 3.0 (0x55555555)
+  1717986918                    -- FP4 4.0 (0x66666666)
+
+partial def fillA(ctx: u64, buf: u64, idx: u64) : u64 uses [Metal]
+  requires idx <= 256
+:=
+  if idx >= 256 then 1 else
+  if Metal.writeU32(ctx, buf, idx * 4, aPairBits(idx / 16)) = 0 then 0 else
+  fillA(ctx, buf, idx + 1)
+
+partial def fillB(ctx: u64, buf: u64, idx: u64) : u64 uses [Metal]
+  requires idx <= 128
+:=
+  if idx >= 128 then 1 else
+  if Metal.writeU32(ctx, buf, idx * 4, bPackedBits(idx / 4)) = 0 then 0 else
+  fillB(ctx, buf, idx + 1)
+
+partial def fillS(ctx: u64, buf: u64, idx: u64) : u64 uses [Metal]
+  requires idx <= 8
+:=
+  if idx >= 8 then 1 else
+  -- Alternating UE8M0 bytes: even n = 127 (1.0), odd n = 128 (2.0) -> 0x807f807f.
+  if Metal.writeU32(ctx, buf, idx * 4, 2155839615) = 0 then 0 else
+  fillS(ctx, buf, idx + 1)
+
+partial def checkC(ctx: u64, buf: u64, idx: u64) : u64 uses [Metal]
+  requires idx <= 512
+:=
+  if idx >= 512 then 1 else
+  let m := idx / 32;
+  let n := idx % 32;
+  let aVal := 1 + (m % 4);
+  let bVal := 1 + (n % 4);
+  let sVal := if (n % 2) = 0 then 1 else 2;
+  let want := F32.fromU64(32 * aVal * bVal * sVal);
+  if Metal.readU32(ctx, buf, idx * 4) != want then 0 else
+  checkC(ctx, buf, idx + 1)
+
+partial def runFp4(ctx: u64, lib: u64) : u64 uses [Store, Metal] :=
+  let fn := Store.lit("probe_fp4_e2m1_16x32");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let bufA := Metal.alloc(ctx, 1024);
+  let bufB := Metal.alloc(ctx, 512);
+  let bufS := Metal.alloc(ctx, 32);
+  let bufC := Metal.alloc(ctx, 2048);
+  let bufInd := Metal.alloc(ctx, 16);
+  if pso = 0 || bufA = 0 || bufB = 0 || bufS = 0 || bufC = 0 || bufInd = 0 then 30 else
+  if Metal.bufGpuAddr(ctx, bufA) = 0 || Metal.bufGpuAddr(ctx, bufB) = 0 ||
+     Metal.bufGpuAddr(ctx, bufS) = 0 || Metal.bufGpuAddr(ctx, bufC) = 0 ||
+     Metal.bufGpuAddr(ctx, bufInd) = 0 then 31 else
+  if fillA(ctx, bufA, 0) = 0 then 32 else
+  if fillB(ctx, bufB, 0) = 0 then 33 else
+  if fillS(ctx, bufS, 0) = 0 then 34 else
+  if Metal.zero(ctx, bufC, 0, 2048) = 0 then 35 else
+  if Metal.writeU32(ctx, bufInd, 0, 1) = 0 ||
+     Metal.writeU32(ctx, bufInd, 4, 1) = 0 ||
+     Metal.writeU32(ctx, bufInd, 8, 1) = 0 then 36 else
+  if Metal.setBuf(ctx, 0, bufA, 0) = 0 || Metal.setBuf(ctx, 1, bufB, 0) = 0 ||
+     Metal.setBuf(ctx, 2, bufS, 0) = 0 || Metal.setBuf(ctx, 3, bufC, 0) = 0 then 37 else
+  if mark(ctx, 0) != 1 then 38 else
+  if Metal.dispatchIndirect(ctx, pso, bufInd, 0, 128, 1, 1) = 0 then 39 else
+  if mark(ctx, 1) != 1 || Metal.sync(ctx) = 0 then 40 else
+  if Metal.stat(ctx, 8) != 1 then 41 else
+  let t0 := sample(ctx, 0);
+  let t1 := sample(ctx, 1);
+  if t0 = 0 || t1 <= t0 then 43 else
+  if checkC(ctx, bufC, 0) = 0 then 44 else
+  42
+
+partial def runProbe(ctx: u64, lib: u64) : u64 uses [Store, Metal] :=
+  let featFn := Store.lit("probe_msl41_features");
+  let featPso := Metal.pipeline(ctx, lib, featFn, 0, Store.len(featFn));
+  let featBuf := Metal.alloc(ctx, 64);
+  if featPso = 0 || featBuf = 0 then 10 else
+  if Metal.bufGpuAddr(ctx, featBuf) = 0 then 11 else
+  if Metal.zero(ctx, featBuf, 0, 64) = 0 then 12 else
+  if Metal.setBuf(ctx, 0, featBuf, 0) = 0 then 13 else
+  if mark(ctx, 0) != 1 then 14 else
+  if Metal.dispatch(ctx, featPso, 1, 1, 1, 32, 1, 1) = 0 then 15 else
+  if mark(ctx, 1) != 1 || Metal.sync(ctx) = 0 then 16 else
+  let t0 := sample(ctx, 0);
+  let t1 := sample(ctx, 1);
+  if t0 = 0 || t1 <= t0 then 17 else
+  let mask := Metal.readU32(ctx, featBuf, 0);
+  let ver := Metal.readU32(ctx, featBuf, 4);
+  let ready := Metal.info(ctx, 7);
+  if ready = 1 then
+    if mask != 7 || ver < 410 then 20 else runFp4(ctx, lib)
+  else
+    if ver >= 410 && Metal.info(ctx, 0) >= 10 then 21 else 142
+
+partial def probe() : u64 uses [Store, Files.Read, Metal] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 100 else
+  let path := Store.lit("tests/metal_msl41_fp4.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let r := if lib = 0 then 101 else runProbe(ctx, lib);
+  let closed := Metal.close(ctx);
+  r
+
+#eval probe()

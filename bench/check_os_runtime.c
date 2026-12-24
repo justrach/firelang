@@ -19,6 +19,7 @@
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
+#include <signal.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,12 +121,14 @@ static void test_cli(void) {
 static long page_faults(void) { struct rusage u; CHECK(getrusage(RUSAGE_SELF, &u) == 0); return u.ru_minflt; }
 static void test_bytebuf_large(void) {
     enum { MIB = 1 << 20 };
-    for (uint64_t n = 31ULL * MIB; n <= 300ULL * MIB; n += 89ULL * MIB + 1) { /* 31, 120, 209 and 298 MiB */
+    static const uint64_t sizes[] = {MIB, 9 * MIB, 31 * MIB + 1, 120 * MIB, 298 * MIB + 5};
+    for (int i = 0; i < 5; ++i) {
+        const uint64_t n = sizes[i];
         long before = page_faults(); FireByteBuf *b = fire_os_buf_alloc(n);
         CHECK(fire_os_buf_len(b) == n && fire_os_buf_cap(b) >= n);
         for (uint64_t k = 0; k < n; k += 13ULL * MIB + 7) CHECK(fire_os_buf_get(b, k) == 0);
 #ifdef __linux__ /* calloc of macOS clears a block that it kept from an earlier free */
-        CHECK(n < 32ULL * MIB || page_faults() - before < 2000); /* 120 MiB have 30,720 pages of 4 KiB */
+        CHECK((uint64_t)(page_faults() - before) < 64 + n / 65536); /* pages have 4 KiB */
 #else
         CHECK(page_faults() >= before);
 #endif
@@ -877,6 +880,48 @@ static void test_wave3a_os(const char *root) {
     CHECK(unlink(p_map) == 0 && unlink(p_empty) == 0 && unlink(p_sparse) == 0 && unlink(p_fifo) == 0 && unlink(p_sticky) == 0);
 }
 
+/* A command with its NUL. */
+#define CMD(s) (&(FireBytes){(const uint8_t *)(s), sizeof(s)})
+static void test_proc(const char *root) {
+    enum { INVALID = FIRE_OS_ERR_INVALID };
+    CHECK(expect_ok(fire_os_system(CMD("exit 7"))) == 7 * 256 && expect_ok(fire_os_system(CMD(""))) == 0);
+    CHECK(expect_ok(fire_os_system(CMD("kill -TERM $$"))) == SIGTERM);
+    FireBytes cut = cbytes("exit 7"), none = {NULL, 0};
+    expect_err(fire_os_system(&cut), INVALID); expect_err(fire_os_system(&none), INVALID); expect_err(fire_os_system(NULL), INVALID);
+    expect_err(fire_os_popen(&cut, 0), INVALID); expect_err(fire_os_popen(NULL, 1), INVALID); expect_err(fire_os_popen(CMD("true"), 2), INVALID);
+
+    /* The low half of a handle is a descriptor that nothing but pclose closes. */
+    uint64_t in = expect_ok(fire_os_popen(CMD("printf abc; exit 2"), 0)), fd = in & 0xffffffffU, dir_fd;
+    CHECK(in >> 32 != 0 && fd > 2 && fire_os_close(fd) == INVALID && fire_os_closedir(in) == INVALID);
+    uint8_t got[8]; FireMutBytes dst = {got, sizeof got}; uint64_t n = 0;
+    while ((n = expect_ok(fire_os_read(fd, &dst))) != 0) CHECK(n == 3 && !memcmp(got, "abc", 3));
+    expect_err(fire_os_pclose(in + (1ULL << 32)), INVALID); expect_err(fire_os_pclose(fd), INVALID); expect_err(fire_os_pclose(UINT64_MAX), INVALID);
+    CHECK(expect_ok(fire_os_pclose(in)) == 2 * 256);
+    expect_err(fire_os_pclose(in), INVALID);
+
+    /* A directory in the same slot has another generation, and neither kind of handle works for the other. */
+    FireBytes where = cbytes(root), text = cbytes("some text\n");
+    uint64_t dir = expect_ok(fire_os_opendir(&where));
+    CHECK((dir_fd = expect_ok(fire_os_dirfd(dir))) == fd && dir != in);
+    expect_err(fire_os_pclose(dir), INVALID); expect_err(fire_os_pipe_write(dir, &text), INVALID); expect_err(fire_os_dirfd(in), INVALID);
+    CHECK(fire_os_closedir(dir) == 0);
+
+    /* No command gets the pipe of another one, or this one would wait for as long as sleep does. */
+    char cmd[200]; snprintf(cmd, sizeof cmd, "cat > %s/piped", root);
+    uint64_t out = expect_ok(fire_os_popen(&(FireBytes){(uint8_t *)cmd, sizeof cmd}, 1));
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    CHECK(expect_ok(fire_os_system(CMD("sleep 20 > /dev/null 2>&1 &"))) == 0);
+    CHECK(expect_ok(fire_os_pipe_write(out, &text)) == text.len && expect_ok(fire_os_pclose(out)) == 0);
+    clock_gettime(CLOCK_MONOTONIC, &t1); CHECK(t1.tv_sec - t0.tv_sec < 15);
+    struct stat st; snprintf(cmd, sizeof cmd, "%s/piped", root); CHECK(stat(cmd, &st) == 0 && (uint64_t)st.st_size == text.len && unlink(cmd) == 0);
+
+    /* Without a reader there is an error, and the signal is as before. */
+    uint64_t gone = expect_ok(fire_os_popen(CMD("exit 1"), 1)), err = 0;
+    while (!err) unwrap_pair(fire_os_pipe_write(gone, &text), &err);
+    CHECK(err == FIRE_OS_ERR_FAILURE && expect_ok(fire_os_pclose(gone)) == 256);
+    CHECK(signal(SIGPIPE, SIG_DFL) == SIG_DFL);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/fire-os-test.XXXXXX";
     char *root = mkdtemp(tmpl);
@@ -892,6 +937,7 @@ int main(void) {
     test_wave3a_os(root);
     test_threads(root);
     test_streams(root);
+    test_proc(root);
     cleanup_dir(root);
 
     printf("check_os_runtime: all tests passed\n");

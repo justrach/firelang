@@ -62,7 +62,7 @@ static const char entry[] =
     "#ifdef _WIN32\n_setmode(0,_O_BINARY); _setmode(1,_O_BINARY);\n#endif\n"
     "return (int)f_main(argc,(W)argv);\n}\n";
 
-enum { LIMIT = 524288, ARGS = 8 }; /* Same bounds as trusted system mode. */
+enum { LIMIT = 1048576, ARGS = 8 }; /* Same bounds as trusted system mode. */
 static char source[LIMIT + 2], spelling[2 * LIMIT + 1];
 static char *cursor, *free_text, *token;
 static FILE *out;
@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
     size_t n = fread(source, 1, LIMIT + 1, in);
     if (ferror(in) || fclose(in)) { perror(argv[1]); return 1; }
     if (n > LIMIT || memchr(source, 0, n)) {
-        fputs("seed: expected compiler source up to 512 KiB\n", stderr);
+        fputs("seed: expected compiler source up to 1 MiB\n", stderr);
         return 1;
     }
     out = fopen(argv[2], "wb");

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""End-to-end tests for pure-Fire OS CLIs (Cli, Io, Dir, ByteBuf, Stat, lit, Float, --axioms)."""
+"""End-to-end tests for pure-Fire OS CLIs (Cli, Io, Dir, Proc, ByteBuf, Stat, lit, Float, --axioms)."""
 import argparse
 from pathlib import Path
 import os
 import platform
 import re
 import shutil
+import signal
 import stat as pystat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -585,7 +587,121 @@ def test_wait_with_os(work):
     run_target_variants(work, 'wait_os', WAIT_OS_PROGRAM, check_wait)
 
 
+# Commands. main returns 0, or the number of the first check that fails.
+PROC_PROGRAM = r'''
+-- Status of a finished command, or 1000 + the error.
+def shell(cmd: Bytes) : u64 uses [Proc] := try Proc.system(cmd) catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def start(cmd: Bytes, write: u64) : u64 uses [Proc] := try Proc.popen(cmd, write) catch Io.Invalid then 11 catch Io.Failure then 12
+
+def finish(h: u64) : u64 uses [Proc] := try Proc.pclose(h) catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def send(h: u64, s: Bytes) : u64 uses [Proc] :=
+  try Proc.write(h, s) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def take(h: u64, dst: MutBytes) : u64 uses [Io] :=
+  try Io.read(h % 4294967296, dst) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def closeIt(fd: u64) : u64 uses [Io] := try Io.close(fd) catch Io.Invalid then 11 catch Io.Failure then 12
+
+-- Writes until there is an error and returns that.
+partial def fillUp(h: u64, s: Bytes) : u64 uses [Proc] :=
+  let n := send(h, s);
+  if n > 1000 then n else fillUp(h, s)
+
+partial def readAll(h: u64, b: ByteBuf, n: u64) : ByteBuf uses [Io] :=
+  if n >= byteBufLen(b) then b else
+  let got := take(h, byteBufMut(b, n, byteBufLen(b)));
+  if got = 0 || got > 1000 || got > byteBufLen(b) - n then byteBufTrunc(b, n) else readAll(h, b, n + got)
+
+partial def main() : u64 uses [Cli, Io, Proc] :=
+  -- system: the status, output, a signal, and what is no command
+  if shell(lit("exit 3\0")) != 768 then 1 else
+  if shell(lit("echo from-system\0")) != 0 then 2 else
+  if shell(lit("kill -9 $$\0")) != 9 then 3 else
+  if shell(lit("exit 3")) != 1011 || shell(lit("")) != 1011 then 4 else
+  -- a pipe to read: all of it, the status, and that its handle is gone
+  let r := start(lit("printf 'one two'; exit 5\0 this is not part of it"), 0);
+  if r <= 4294967296 then 5 else
+  let fd := r % 4294967296;
+  if closeIt(fd) != 11 then 6 else
+  let got := readAll(r, byteBuf(100), 0);
+  if byteBufLen(got) != 7 then 7 else
+  if byteBufGet(got, 0) != 111 || byteBufGet(got, 6) != 111 then 8 else
+  if finish(r) != 1280 then 9 else
+  if finish(r) != 1011 || send(r, lit("x")) != 1011 || closeIt(fd) = 0 then 10 else
+  -- pipes to write, two at a time, in the order in which they are closed
+  let a := start(lit("cat\0"), 1);
+  let b := start(lit("sed 's/^/b: /'; exit 1\0"), 1);
+  if a <= 4294967296 || b <= 4294967296 || a = b then 11 else
+  if send(a, lit("first\n")) != 6 || send(b, lit("second\n")) != 7 || send(a, lit("third\n")) != 6 then 12 else
+  if send(Bit.add(a, 4294967296), lit("x")) != 1011 || finish(Bit.add(a, 4294967296)) != 1011 || finish(a % 4294967296) != 1011 then 13 else
+  if finish(a) != 0 || finish(b) != 256 then 14 else
+  -- a reader that goes away is an error, not the end of this program, but Io.write keeps its signal
+  let gone := start(lit("exit 7\0"), 1);
+  if fillUp(gone, lit("0123456789abcdef")) != 1012 then 15 else
+  if finish(gone) != 1792 then 16 else
+  if start(lit("true\0"), 2) != 11 || start(lit("true"), 0) != 11 || start(lit("true"), 1) != 11 then 17 else
+  -- no command holds the pipe of another, so closing it is enough
+  let one := start(lit("cat\0"), 1);
+  let two := shell(lit("sleep 5 > /dev/null 2>&1 &\0"));
+  if send(one, lit("last\n")) != 5 || finish(one) != 0 then 18 else
+  if Cli.argc() > 1 then fillUp2(lit("0123456789abcdef")) else 0
+'''
+
+PROC_PROGRAM = PROC_PROGRAM.replace('partial def main()', '''partial def fillUp2(s: Bytes) : u64 uses [Io] :=
+  let n := try Io.write(1, s) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012;
+  if n > 1000 then 19 else fillUp2(s)
+
+partial def main()''')
+
+
+def test_proc(work):
+    def check_proc(exe, prefix):
+        t = time.monotonic()
+        res = subprocess.run([*prefix, str(exe)], capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, f'{prefix} Proc: check {res.returncode} failed: {res.stdout} {res.stderr}'
+        assert res.stdout == 'from-system\nfirst\nthird\nb: second\nlast\n', res.stdout
+        assert time.monotonic() - t < 5, 'a command still holds the pipe of another'
+        with subprocess.Popen([*prefix, str(exe), 'fill'], stdout=subprocess.PIPE) as p:
+            assert [p.stdout.readline() for _ in range(5)][4] == b'last\n'
+            p.stdout.close()
+            assert p.wait(60) == -signal.SIGPIPE, f'{prefix} Io.write after Proc.write: {p.returncode}'
+
+    if os.name == 'posix':
+        run_target_variants(work, 'proc', PROC_PROGRAM, check_proc)
+        src = work / 'proc.fire'
+        src.write_text(PROC_PROGRAM)
+        ax = run_firec(['--axioms', str(src)])
+        assert ax.returncode == 0, ax.stderr
+        assert 'capabilities: Proc, Io, Cli\n' in ax.stdout, ax.stdout
+        for name in ('popen', 'pclose', 'pipe_write', 'system'):
+            assert f'fire_os_{name} [standard: runtime/os.c]' in ax.stdout, ax.stdout
+        assert 'non_standard_symbols: none\n' in ax.stdout
+
+
+PROC_CATCH = 'catch Io.Invalid then 0 catch Io.Failure then 0'
 NEGATIVE_CASES = [
+    ('Proc.system without cap', f'def main() : u64 uses [Cli, Io, Dir] := try Proc.system(lit("true\\0")) {PROC_CATCH}', 'requires uses [Proc]'),
+    ('Proc.popen without cap', f'def main() : u64 uses [Cli, Io, Dir] := try Proc.popen(lit("true\\0"), 0) {PROC_CATCH}', 'requires uses [Proc]'),
+    ('Proc.pclose without cap', f'def main() : u64 uses [Cli, Io, Dir] := try Proc.pclose(4294967299) {PROC_CATCH}', 'requires uses [Proc]'),
+    ('Proc.write without cap', f'def main() : u64 uses [Cli, Io, Dir] := try Proc.write(4294967299, lit("x")) catch Io.Denied then 0 {PROC_CATCH}',
+     'requires uses [Proc]'),
+    ('Proc through a function', f'def run() : u64 uses [Proc] := try Proc.system(lit("true\\0")) {PROC_CATCH}\ndef main() : u64 uses [Cli, Io, Dir] := run()',
+     "missing service in caller's uses list"),
+    ('Proc in #eval', f'#eval (try Proc.system(lit("true\\0")) {PROC_CATCH})', 'requires uses [Proc]'),
+    ('Proc in #eval through a function', f'def run() : u64 uses [Proc] := try Proc.system(lit("true\\0")) {PROC_CATCH}\n#eval run()',
+     "missing service in caller's uses list"),
+    ('Proc in a worker',
+     f'def w(i: u64, c: Atomics) : u64 uses [Atomic, Proc] requires len(c) = 1 := try Proc.system(lit("true\\0")) {PROC_CATCH}\n'
+     'def main() : u64 uses [Atomic, Proc] := let b := parFor(buffer(1), 2, w); 0',
+     'parFor requires'),
+    ('Proc.write without Io.Denied', f'def main() : u64 uses [Proc] := try Proc.write(4294967299, lit("x")) {PROC_CATCH}', 'Io.Denied'),
+    ('Proc.system without handlers', 'def main() : u64 uses [Proc] := Proc.system(lit("true\\0"))', 'unhandled error Io.Invalid'),
+    ('Proc.write writes no more than there is',
+     'def main() : u64 uses [Proc] := let n := try Proc.write(4294967299, lit("abc")) catch Io.Denied then 0 '
+     'catch Io.Invalid then 0 catch Io.Failure then 0; if n <= 2 then 0 else 1 / 0',
+     'cannot prove divisor is nonzero'),
     ('Cli without cap',
      'def main() : u64 := Cli.argc()',
      'requires uses [Cli]'),
@@ -2462,7 +2578,7 @@ def main():
             parts.append(test_r5_bytebuf)
         if args.require_r7:
             parts.append(test_r7_slice_and_reserve)
-        parts += [test_wave3a, test_wave3b, test_jump_thread_guards, test_wave3c, test_wave3d, test_parfor_os, test_wait_with_os,
+        parts += [test_wave3a, test_wave3b, test_jump_thread_guards, test_wave3c, test_wave3d, test_parfor_os, test_wait_with_os, test_proc,
                   lambda work: test_negative_cases(), lambda work: test_operation_numbers(), lambda work: test_target_constant(), test_axioms]
         # Every part runs: one that fails must not hide what a later one would find.
         failures = 0
@@ -2481,7 +2597,7 @@ def main():
     linux_msg = ', linux-x64 + linux-arm64 cross-links' if linux_ok else ''
     r5_msg = ', R5 byteBuf(0)/Fill/Push64' if args.require_r5 else ''
     r7_msg = ', R7 bytesWordsLt/Reserve' if args.require_r7 else ''
-    print(f'PASS: pure-Fire OS runtime suite (Cli, Io, Dir, ByteBuf, Stat, lit, Float, parFor, negative checks, --axioms{rosetta_msg}{linux_msg}{r5_msg}{r7_msg})')
+    print(f'PASS: pure-Fire OS runtime suite (Cli, Io, Dir, Proc, ByteBuf, Stat, lit, Float, parFor, negative checks, --axioms{rosetta_msg}{linux_msg}{r5_msg}{r7_msg})')
 
 
 if __name__ == '__main__':

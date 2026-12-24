@@ -1,0 +1,211 @@
+-- Upload every texture format and read the texels back in a kernel.
+-- A successful #eval prints 42.
+
+def one() : u64 := 1065353216
+
+-- Run the kernel for n texels, in n threadgroups of one thread. The output has
+-- room for four. It starts out as zeros, so a dispatch that does nothing can't
+-- pass with what an earlier one left behind.
+partial def run(ctx: u64, pso: u64, out: u64, tex: u64, n: u64) : u64 uses [Metal] :=
+  if Metal.setTex(ctx, 0, tex) = 0 || Metal.setBuf(ctx, 0, out, 0) = 0 || Metal.zero(ctx, out, 0, 64) = 0 then 0 else
+  if Metal.dispatch(ctx, pso, n, 1, 1, 1, 1, 1) = 0 then 0 else Metal.sync(ctx)
+
+-- Read n texels of a mip level into out, starting at `first`.
+partial def read(ctx: u64, pso: u64, out: u64, tex: u64, level: u64, first: u64, n: u64) : u64 uses [Metal] :=
+  let a := Metal.setParam(ctx, 0, level);
+  let b := Metal.setParam(ctx, 1, first);
+  let c := Metal.setParam(ctx, 2, 0);
+  run(ctx, pso, out, tex, n)
+
+partial def levels(ctx: u64, pso: u64, out: u64, tex: u64) : u64 uses [Metal] :=
+  let a := Metal.setParam(ctx, 2, 1);
+  if run(ctx, pso, out, tex, 1) = 0 then 0 else Metal.readU32(ctx, out, 0)
+
+-- Whether texel i of the last read has exactly these float bits.
+partial def is(ctx: u64, out: u64, i: u64, r: u64, g: u64, b: u64, a: u64) : bool uses [Metal]
+  requires i < 4
+:=
+  Metal.readU32(ctx, out, i * 16) = r && Metal.readU32(ctx, out, i * 16 + 4) = g &&
+  Metal.readU32(ctx, out, i * 16 + 8) = b && Metal.readU32(ctx, out, i * 16 + 12) = a
+
+-- Component j of the last read, scaled to a byte and rounded.
+partial def byte(ctx: u64, out: u64, j: u64) : u64 uses [Metal]
+  requires j < 16
+:=
+  let scaled := F32.mul(Metal.readU32(ctx, out, j * 4), F32.fromU64(255));
+  F32.toU64(F32.add(scaled, F32.div(one(), F32.fromU64(2))))
+
+-- Float formats hold (v, -v, 1000 * v, 1) for v = 1, 2, 3 and 6. All of these
+-- are exact in half precision, and so is their average, which has v = 3.
+def value(k: u64) : u64
+  requires k < 4
+  ensures result <= 6
+:=
+  if k = 3 then 6 else k + 1
+
+partial def same(ctx: u64, out: u64, i: u64, v: u64) : bool uses [Metal]
+  requires i < 4 && v <= 6
+:=
+  is(ctx, out, i, F32.fromU64(v), F32.neg(F32.fromU64(v)), F32.fromU64(v * 1000), one())
+
+-- Store float j in the component size of the format.
+partial def put(px: u64, format: u64, j: u64, bits: u64) : u64 uses [Store]
+  requires j < 16
+:=
+  if format = 125 then Store.setU32(px, j * 4, bits) else Store.setU16(px, j * 2, F32.f16Bits(bits))
+
+partial def fill(px: u64, format: u64, k: u64) : u64 uses [Store]
+  requires k <= 4
+:=
+  if k = 4 then 1 else
+  let v := value(k);
+  let a := put(px, format, k * 4, F32.fromU64(v));
+  let b := put(px, format, k * 4 + 1, F32.neg(F32.fromU64(v)));
+  let c := put(px, format, k * 4 + 2, F32.fromU64(v * 1000));
+  let d := put(px, format, k * 4 + 3, one());
+  fill(px, format, k + 1)
+
+partial def rgbaFloat(ctx: u64, pso: u64, out: u64, px: u64, format: u64, bytes: u64) : u64 uses [Metal, Store]
+  requires format = 115 || format = 125
+:=
+  let f := fill(px, format, 0);
+  let tex := Metal.texAlloc(ctx, 2, 2, format);
+  if Metal.texUpload(ctx, tex, px, 0, bytes) = 0 then format * 10 + 1 else
+  if read(ctx, pso, out, tex, 0, 0, 4) = 0 then format * 10 + 2 else
+  if !(same(ctx, out, 0, 1) && same(ctx, out, 1, 2) && same(ctx, out, 2, 3) && same(ctx, out, 3, 6)) then format * 10 + 3 else
+  -- Filtering makes the second level. It is optional for 32-bit floats.
+  let n := levels(ctx, pso, out, tex);
+  if n = 1 && format = 125 then 42 else
+  if n != 2 || read(ctx, pso, out, tex, 1, 0, 1) = 0 || !same(ctx, out, 0, 3) then format * 10 + 4 else
+  42
+
+-- Bits that half precision can't hold, from an offset in the store.
+partial def fullPrecision(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setU32(px, 4, 3226013659);
+  let b := Store.setU32(px, 8, 1343554297);
+  let c := Store.setU32(px, 12, 1036831949);
+  let d := Store.setU32(px, 16, 2147483648);
+  let tex := Metal.texAlloc(ctx, 1, 1, 125);
+  if Metal.texUpload(ctx, tex, px, 4, 16) = 0 || read(ctx, pso, out, tex, 0, 0, 1) = 0 then 201 else
+  if !is(ctx, out, 0, 3226013659, 1343554297, 1036831949, 2147483648) then 202 else
+  42
+
+-- One component: the others read as 0, 0 and 1.
+partial def redHalf(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let half := F32.div(one(), F32.fromU64(2));
+  let a := Store.setU16(px, 0, F32.f16Bits(F32.neg(half)));
+  let b := Store.setU16(px, 2, F32.f16Bits(F32.fromU64(2)));
+  let c := Store.setU16(px, 4, F32.f16Bits(F32.fromU64(4)));
+  let d := Store.setU16(px, 6, F32.f16Bits(F32.add(F32.fromU64(1000), half)));
+  let tex := Metal.texAlloc(ctx, 2, 2, 25);
+  if Metal.texUpload(ctx, tex, px, 0, 8) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then 211 else
+  if !(is(ctx, out, 0, F32.neg(half), 0, 0, one()) && is(ctx, out, 1, F32.fromU64(2), 0, 0, one())) then 212 else
+  if !(is(ctx, out, 2, F32.fromU64(4), 0, 0, one()) && is(ctx, out, 3, F32.add(F32.fromU64(1000), half), 0, 0, one())) then 213 else
+  -- (-0.5 + 2 + 4 + 1000.5) / 4 = 251.5
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || !is(ctx, out, 0, F32.add(F32.fromU64(251), half), 0, 0, one()) then 214 else
+  42
+
+partial def redByte(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setU32(px, 0, 80 * 256 + 160 * 65536 + 240 * 16777216);
+  let tex := Metal.texAlloc(ctx, 2, 2, 10);
+  if Metal.texUpload(ctx, tex, px, 0, 4) = 0 || read(ctx, pso, out, tex, 0, 0, 4) = 0 then 221 else
+  if byte(ctx, out, 0) != 0 || byte(ctx, out, 4) != 80 || byte(ctx, out, 8) != 160 || byte(ctx, out, 12) != 240 then 222 else
+  if Metal.readU32(ctx, out, 4) != 0 || Metal.readU32(ctx, out, 8) != 0 || Metal.readU32(ctx, out, 12) != one() then 223 else
+  if read(ctx, pso, out, tex, 1, 0, 1) = 0 || byte(ctx, out, 0) != 120 then 224 else
+  42
+
+-- The same bytes (128, 0, 255, 128) in both RGBA8 formats. Only the sRGB one
+-- decodes 128 to about 0.216, and never in alpha.
+partial def rgbaByte(ctx: u64, pso: u64, out: u64, px: u64, format: u64, red: u64) : u64 uses [Metal, Store]
+  requires format = 70 || format = 71
+:=
+  let a := Store.setU32(px, 0, 2164195456);
+  let tex := Metal.texAlloc(ctx, 1, 1, format);
+  if Metal.texUpload(ctx, tex, px, 0, 4) = 0 || read(ctx, pso, out, tex, 0, 0, 1) = 0 then format * 10 + 1 else
+  if byte(ctx, out, 0) != red || byte(ctx, out, 1) != 0 || byte(ctx, out, 2) != 255 || byte(ctx, out, 3) != 128 then format * 10 + 2 else
+  42
+
+-- The older pair is the sRGB format and still ignores extra bytes.
+partial def older(ctx: u64, pso: u64, out: u64, px: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setU32(px, 0, 2164195456);
+  let tex := Metal.texAllocRgba8(ctx, 1, 1);
+  if Metal.texUploadRgba8(ctx, tex, px, 0, 64) = 0 || read(ctx, pso, out, tex, 0, 0, 1) = 0 then 231 else
+  if byte(ctx, out, 0) != 55 || byte(ctx, out, 3) != 128 then 232 else
+  if Metal.texUploadRgba8(ctx, tex, px, 0, 3) != 0 then 233 else
+  -- Four bytes per texel are too many for one component. Don't guess.
+  if Metal.texUploadRgba8(ctx, Metal.texAlloc(ctx, 1, 1, 10), px, 0, 4) != 0 then 234 else
+  42
+
+-- Whether the last error is exactly this text.
+partial def failed(text: u64) : bool uses [Metal, Store] :=
+  let e := Metal.errorStore();
+  let n := Store.len(e);
+  let r := n = Store.len(text) && Store.cmp(e, 0, text, 0, n) = 0;
+  let f := Store.free(e);
+  r
+
+partial def refused(ctx: u64, px: u64) : u64 uses [Metal, Store] :=
+  -- Zero, signed bytes, no such format, and RGBA8 with a high bit set.
+  if Metal.texAlloc(ctx, 1, 1, 0) != 0 || Metal.texAlloc(ctx, 1, 1, 72) != 0 then 241 else
+  if !failed(Store.lit("Unsupported Metal texture format 72")) then 242 else
+  if Metal.texAlloc(ctx, 1, 1, 9999) != 0 || Metal.texAlloc(ctx, 1, 1, 4294967366) != 0 then 243 else
+  if Metal.texAlloc(ctx, 0, 1, 70) != 0 || Metal.texAlloc(ctx, 1, 0, 70) != 0 then 244 else
+  if Metal.texAlloc(ctx, 32769, 1, 70) != 0 || Metal.texAlloc(ctx, 1, 4294967297, 70) != 0 then 245 else
+  let tex := Metal.texAlloc(ctx, 2, 1, 115);
+  if tex = 0 || Metal.texUpload(ctx, tex, px, 0, 8) != 0 || Metal.texUpload(ctx, tex, px, 0, 32) != 0 then 246 else
+  if !failed(Store.lit("Metal texture upload needs 16 bytes, got 32")) then 247 else
+  if Metal.texUpload(ctx, tex, px, 0, 15) != 0 || Metal.texUpload(ctx, tex, px, 0, 0) != 0 then 248 else
+  if Metal.texUpload(ctx, 0, px, 0, 16) != 0 || Metal.texUpload(ctx, 4096, px, 0, 16) != 0 then 249 else
+  if Metal.texFree(ctx, tex) = 0 || Metal.texUpload(ctx, tex, px, 0, 16) != 0 then 250 else
+  42
+
+-- The longest side that the GPU allows, and one more.
+partial def largest(ctx: u64, pso: u64, out: u64, side: u64) : u64 uses [Metal, Store]
+  requires side = 16384 || side = 32768
+:=
+  let tex := Metal.texAlloc(ctx, side, 1, 10);
+  let row := Store.alloc(side);
+  let a := Store.setU8(row, side - 1, 200);
+  if tex = 0 || Metal.texUpload(ctx, tex, row, 0, side) = 0 then 261 else
+  if read(ctx, pso, out, tex, 0, side - 2, 2) = 0 || byte(ctx, out, 0) != 0 || byte(ctx, out, 4) != 200 then 262 else
+  if Metal.texAlloc(ctx, side + 1, 1, 10) != 0 || Metal.texAlloc(ctx, 1, side + 1, 10) != 0 then 263 else
+  let f := Store.free(row);
+  42
+
+partial def cases(ctx: u64, pso: u64) : u64 uses [Metal, Store] :=
+  let out := Metal.alloc(ctx, 64);
+  let px := Store.alloc(64);
+  let a := rgbaFloat(ctx, pso, out, px, 125, 64);
+  if a != 42 then a else
+  let b := rgbaFloat(ctx, pso, out, px, 115, 32);
+  if b != 42 then b else
+  let c := fullPrecision(ctx, pso, out, px);
+  if c != 42 then c else
+  let d := redHalf(ctx, pso, out, px);
+  if d != 42 then d else
+  let e := redByte(ctx, pso, out, px);
+  if e != 42 then e else
+  let f := rgbaByte(ctx, pso, out, px, 70, 128);
+  if f != 42 then f else
+  let g := rgbaByte(ctx, pso, out, px, 71, 55);
+  if g != 42 then g else
+  let h := older(ctx, pso, out, px);
+  if h != 42 then h else
+  let i := refused(ctx, px);
+  if i != 42 then i else
+  let j := largest(ctx, pso, out, if Metal.info(ctx, 0) >= 10 then 32768 else 16384);
+  let k := Store.free(px);
+  j
+
+partial def textures() : u64 uses [Metal, Files.Read, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let path := Store.lit("tests/metal_textures.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let fn := Store.lit("read_texels");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let r := if pso = 0 then 2 else cases(ctx, pso);
+  let c := Metal.close(ctx);
+  r
+
+#eval textures()

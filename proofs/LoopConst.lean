@@ -15,6 +15,9 @@ import Lean.Util.CollectAxioms
 --      registers of constants lie above all others that the loop writes, and among those that a
 --      callee preserves. The trial finds the highest register the loop needs; the second pass
 --      counts only if it needs no higher one.
+--   4. A bound, a slice's length less a literal, waits in a register in the same way (`lKl`), if
+--      the length does: no round changes that slice, so the bound is the same in every round. The
+--      subtraction before the loop wraps when the length is smaller; then no round reads it.
 -- x86-64 has instructions with a 64-bit constant and does none of this.
 set_option autoImplicit false
 set_option warningAsError true
@@ -136,32 +139,45 @@ theorem halves_sound (a : Nat) (h : a % 2 ^ 32 = a / 2 ^ 32) :
   rw [Nat.or_comm, ← Nat.two_pow_add_eq_or_of_lt (Nat.mod_lt _ (by decide))]
   omega
 
--- 3. A loop: instructions that read a constant, and calls.
+-- 3. A loop: instructions that read a constant or a bound, and calls.
 abbrev File := Nat → Nat
 
 def set (m : File) (i v : Nat) : File := fun j => if j = i then v else m j
 
+-- What can wait in a register: a word, or the length in register h less k, modulo 2^64 as SUB computes it.
+inductive Key where
+  | word (c : Nat)
+  | bound (h k : Nat)
+  deriving DecidableEq
+
+def val (m : File) : Key → Nat
+  | .word c => c
+  | .bound h k => (m h + (2 ^ 64 - k)) % 2 ^ 64
+
 inductive Ins where
-  | op (dst : Nat) (c : Nat) (f : File → Nat → Nat)
+  | op (dst : Nat) (c : Key) (f : File → Nat → Nat)
   | call (out : File → File)
 
--- `at_ c` is the register of the constant c, if it has one.
-def step (at_ : Nat → Option Nat) (m : File) : Ins → File
-  | .op d c f => set m d (f m (match at_ c with | some r => m r | none => c))
+-- `at_ c` is the register of c, if it has one.
+def step (at_ : Key → Option Nat) (m : File) : Ins → File
+  | .op d c f => set m d (f m (match at_ c with | some r => m r | none => val m c))
   | .call out => fun x => if 19 ≤ x ∧ x ≤ 28 then m x else out m x
 
-def rounds (at_ : Nat → Option Nat) (body : List Ins) : Nat → File → File
+def rounds (at_ : Key → Option Nat) (body : List Ins) : Nat → File → File
   | 0, m => m
   | n + 1, m => rounds at_ body n (body.foldl (step at_) m)
 
-def Loaded (at_ : Nat → Option Nat) (m : File) : Prop := ∀ c r, at_ c = some r → m r = c
+def Loaded (at_ : Key → Option Nat) (m : File) : Prop := ∀ c r, at_ c = some r → m r = val m c
 
-def Below (high : Nat) : Ins → Prop
-  | .op d _ _ => d ≤ high
-  | .call _ => True
+-- The registers of words and bounds, and those of the lengths (`loopHoistLen`), which no instruction of the loop writes.
+def Placed (at_ : Key → Option Nat) (high : Nat) : Prop := ∀ c r, at_ c = some r → high < r ∧ 19 ≤ r ∧ r ≤ 28
 
-theorem step_sound (at_ : Nat → Option Nat) (high : Nat) (m : File) (i : Ins)
-    (place : ∀ c r, at_ c = some r → high < r ∧ 19 ≤ r ∧ r ≤ 28) (below : Below high i) (loaded : Loaded at_ m) :
+def Below (at_ : Key → Option Nat) (high : Nat) : Ins → Prop
+  | .op d _ _ => d ≤ high ∧ ∀ h k r, at_ (.bound h k) = some r → d ≠ h
+  | .call _ => ∀ h k r, at_ (.bound h k) = some r → 19 ≤ h ∧ h ≤ 28
+
+theorem step_sound (at_ : Key → Option Nat) (high : Nat) (m : File) (i : Ins)
+    (place : Placed at_ high) (below : Below at_ high i) (loaded : Loaded at_ m) :
     step at_ m i = step (fun _ => none) m i ∧ Loaded at_ (step at_ m i) := by
   cases i with
   | op d c f =>
@@ -170,15 +186,23 @@ theorem step_sound (at_ : Nat → Option Nat) (high : Nat) (m : File) (i : Ins)
       | none => rfl
       | some r => simp only [loaded c r h]
     · have := place c' r hr
-      simp only [Below] at below
-      simp only [step, set]; rw [ite_eq_right (by omega)]; exact loaded c' r hr
+      have low := below.1
+      have same : val (step at_ m (.op d c f)) c' = val m c' := by
+        cases c' with
+        | word c' => rfl
+        | bound h k => simp only [val, step, set]; rw [ite_eq_right (below.2 h k r hr).symm]
+      rw [same]; simp only [step, set]; rw [ite_eq_right (by omega)]; exact loaded c' r hr
   | call out =>
     refine ⟨rfl, fun c r hr => ?_⟩
     have := place c r hr
-    simp only [step]; rw [ite_eq_left ⟨this.2.1, this.2.2⟩]; exact loaded c r hr
+    have same : val (step at_ m (.call out)) c = val m c := by
+      cases c with
+      | word c => rfl
+      | bound h k => simp only [val, step]; rw [ite_eq_left (below h k r hr)]
+    rw [same]; simp only [step]; rw [ite_eq_left ⟨this.2.1, this.2.2⟩]; exact loaded c r hr
 
-theorem body_sound (at_ : Nat → Option Nat) (high : Nat) (body : List Ins) (m : File)
-    (place : ∀ c r, at_ c = some r → high < r ∧ 19 ≤ r ∧ r ≤ 28) (below : ∀ i ∈ body, Below high i) (loaded : Loaded at_ m) :
+theorem body_sound (at_ : Key → Option Nat) (high : Nat) (body : List Ins) (m : File)
+    (place : Placed at_ high) (below : ∀ i ∈ body, Below at_ high i) (loaded : Loaded at_ m) :
     body.foldl (step at_) m = body.foldl (step (fun _ => none)) m ∧ Loaded at_ (body.foldl (step at_) m) := by
   induction body generalizing m with
   | nil => exact ⟨rfl, loaded⟩
@@ -188,15 +212,23 @@ theorem body_sound (at_ : Nat → Option Nat) (high : Nat) (body : List Ins) (m 
     obtain ⟨e', l'⟩ := ih (step at_ m i) (fun j hj => below j (by simp [hj])) l
     exact ⟨by rw [e', e], l'⟩
 
--- Any number of rounds computes the same as with the constants in the instructions.
-theorem hoist_sound (at_ : Nat → Option Nat) (high : Nat) (body : List Ins) (n : Nat) (m : File)
-    (place : ∀ c r, at_ c = some r → high < r ∧ 19 ≤ r ∧ r ≤ 28) (below : ∀ i ∈ body, Below high i) (loaded : Loaded at_ m) :
+-- Any number of rounds computes the same as with the constants and subtractions in the instructions.
+theorem hoist_sound (at_ : Key → Option Nat) (high : Nat) (body : List Ins) (n : Nat) (m : File)
+    (place : Placed at_ high) (below : ∀ i ∈ body, Below at_ high i) (loaded : Loaded at_ m) :
     rounds at_ body n m = rounds (fun _ => none) body n m := by
   induction n generalizing m with
   | zero => rfl
   | succ n ih =>
     obtain ⟨e, l⟩ := body_sound at_ high body m place below loaded
     simp only [rounds]; rw [ih _ l, e]
+
+-- `lKz`: MOV of k and SUB before the loop load a bound, also when the length is below k and no round may use it.
+theorem bound_loaded (m : File) (h k r : Nat) (hk : k ≤ 2 ^ 64) (away : r ≠ h) :
+    let m' := set m r ((m h + (2 ^ 64 - k)) % 2 ^ 64)
+    m' r = val m' (.bound h k) ∧ (k ≤ m h → m h < 2 ^ 64 → m' r = m h - k) := by
+  simp only [val, set]
+  simp only [ite_true, ite_eq_right away.symm]
+  exact ⟨trivial, fun le lt => by omega⟩
 
 -- 2 is 1 after one turn, but as immr one turn stands for the word with only bit 63.
 theorem rotation_direction_counterexample :
@@ -210,22 +242,34 @@ theorem halves_counterexample :
 
 -- The loop needs one register more than the trial said, and it is the one of the constant.
 theorem high_register_counterexample :
-    ∃ (body : List Ins) (m : File), let at_ : Nat → Option Nat := fun c => if c = 7 then some 20 else none
+    ∃ (body : List Ins) (m : File), let at_ : Key → Option Nat := fun c => if c = .word 7 then some 20 else none
       Loaded at_ m ∧ rounds at_ body 2 m 8 ≠ rounds (fun _ => none) body 2 m 8 :=
-  ⟨[.op 8 7 (fun _ c => c), .op 20 1 (fun _ c => c)], fun _ => 7,
-    fun c r h => by simp only [Option.ite_none_right_eq_some] at h; exact h.1.symm, by decide⟩
+  ⟨[.op 8 (.word 7) (fun _ c => c), .op 20 (.word 1) (fun _ c => c)], fun _ => 7,
+    fun c r h => by simp only [Option.ite_none_right_eq_some] at h; rw [h.1]; rfl, by decide⟩
 
 -- A constant in x8 does not survive a call.
 theorem caller_saved_counterexample :
-    ∃ (body : List Ins) (m : File), let at_ : Nat → Option Nat := fun c => if c = 7 then some 8 else none
+    ∃ (body : List Ins) (m : File), let at_ : Key → Option Nat := fun c => if c = .word 7 then some 8 else none
       Loaded at_ m ∧ rounds at_ body 1 m 0 ≠ rounds (fun _ => none) body 1 m 0 :=
-  ⟨[.call (fun _ _ => 5), .op 0 7 (fun _ c => c)], fun _ => 7,
-    fun c r h => by simp only [Option.ite_none_right_eq_some] at h; exact h.1.symm, by decide⟩
+  ⟨[.call (fun _ _ => 5), .op 0 (.word 7) (fun _ c => c)], fun _ => 7,
+    fun c r h => by simp only [Option.ite_none_right_eq_some] at h; rw [h.1]; rfl, by decide⟩
+
+-- The loop goes on with another slice, so its length changes and the bound does not. `lPk` keeps such a length out of
+-- the registers, and `lKl` takes only lengths that are in one.
+theorem moving_length_counterexample :
+    ∃ (body : List Ins) (m : File), let at_ : Key → Option Nat := fun c => if c = .bound 19 8 then some 20 else none
+      Loaded at_ m ∧ rounds at_ body 2 m 0 ≠ rounds (fun _ => none) body 2 m 0 :=
+  ⟨[.op 0 (.bound 19 8) (fun _ c => c), .op 19 (.word 64) (fun _ c => c)], fun r => if r = 20 then 92 else 100,
+    fun c r h => by simp only [Option.ite_none_right_eq_some] at h; obtain ⟨rfl, h⟩ := h; cases h; decide, by decide⟩
+
+-- Two slices with bounds of the same k need two registers: the pool looks for the length as well as for k.
+theorem other_length_counterexample : ∃ m : File, val m (.bound 19 8) ≠ val m (.bound 21 8) :=
+  ⟨fun r => r + 8, by decide⟩
 
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [``element_sound, ``turn_lt, ``turn_bit, ``turns_bit, ``run_sound, ``field_sound, ``mask_sound, ``halves_sound,
-    ``step_sound, ``body_sound, ``hoist_sound, ``rotation_direction_counterexample, ``halves_counterexample,
-    ``high_register_counterexample, ``caller_saved_counterexample]
+    ``step_sound, ``body_sound, ``hoist_sound, ``bound_loaded, ``rotation_direction_counterexample, ``halves_counterexample,
+    ``high_register_counterexample, ``caller_saved_counterexample, ``moving_length_counterexample, ``other_length_counterexample]
   for name in thms do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
     for ax in ← Lean.collectAxioms name do

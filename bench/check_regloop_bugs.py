@@ -441,14 +441,16 @@ partial def main(a: Bytes, i: u64, n: u64, lim: u64) : u64
   let m2 := Bit.or(Bit.or(l0, l1), Bit.or(Bit.or(l2, l3), Bit.or(l4, l5)));
   Bit.or(m1, m2)
 ''',
+    # The general path keeps parameters in callee-saved registers over calls. Seven arguments keep main on it.
     'framed_cs_multicall': '''
-partial def mixRec(x: u64, y: u64, k: u64) : u64 :=
-  if k = 0 then x else mixRec(Bit.xor(Bit.add(x, Bit.mul(y, 13)), Bit.shr(x, 3)), Bit.add(y, 1), Bit.sub(k, 1))
+partial def mixRec(x: u64, y: u64, k: u64, p: u64, q: u64, r: u64, s: u64) : u64 :=
+  if k = 0 then Bit.xor(x, Bit.add(Bit.sub(p, q), Bit.mul(r, s))) else
+  mixRec(Bit.xor(Bit.add(x, Bit.mul(y, 13)), Bit.shr(x, 3)), Bit.add(y, 1), Bit.sub(k, 1), q, p, s, r)
 
 partial def main(a: u64, b: u64, c: u64, d: u64) : u64 :=
-  let r1 := mixRec(a, b, 2);
-  let r2 := mixRec(c, d, 2);
-  let r3 := mixRec(Bit.add(r1, a), Bit.add(r2, b), 2);
+  let r1 := mixRec(a, b, 2, c, d, a, b);
+  let r2 := mixRec(c, d, 2, a, b, c, d);
+  let r3 := mixRec(Bit.add(r1, a), Bit.add(r2, b), 2, r1, r2, c, d);
   Bit.add(Bit.xor(r3, c), d)
 ''',
     'framed_cs_selftail8': '''

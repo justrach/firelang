@@ -9,7 +9,7 @@ This document specifies the implemented standalone pure-Fire CLI runtime, compil
 1. **Runtime linkage ([bootstrap/link.sh](../bootstrap/link.sh) and [firec](../firec))**:
    - When an object imports any `fire_os_*` (macOS `_fire_os_*`) symbol, `link.sh` (and `--target` cross-linking in `firec`) compiles and links [runtime/os.c](../runtime/os.c) (`-std=c11 -O2 -pthread` on Linux; `-std=c11 -O2` with `-lSystem` on macOS).
    - When an object imports any `fire_f64_*` (macOS `_fire_f64_*`) symbol, `link.sh` (and `firec`) compiles and links [runtime/float.c](../runtime/float.c) (`-std=c11 -O2 -lm` on Linux; `-std=c11 -O2` on macOS).
-   - `Io`/`Dir` pair-returning ops return `FireBuffer *` (`[value, error]`, unpacked inline). The pair is one thread-local record that the next `Io` or `Dir` call on the same thread overwrites, so nothing is allocated or freed. Neither `runtime/os.c` nor `runtime/float.c` depends on `heap.c` or each other at link time.
+   - `Io`/`Dir`/`Proc` pair-returning ops return `FireBuffer *` (`[value, error]`, unpacked inline). The pair is one thread-local record that the next `Io`, `Dir` or `Proc` call on the same thread overwrites, so nothing is allocated or freed. Neither `runtime/os.c` nor `runtime/float.c` depends on `heap.c` or each other at link time.
    - On Linux x86-64, a `program` whose undefined symbols are a libc-shaped subset (`write`, `read`, `exit`, `malloc`/`calloc`/`free`, `strlen`, `printf`, … — no `fire_*` / `__gmp`) is linked with `ld -nostdlib -static -e _start` against the syscall runtime assembled by [bootstrap/linux_rt.py](../bootstrap/linux_rt.py). `_start` reads `argc`/`argv` off the stack; allocation is a bump pointer over anonymous `mmap` with LIFO `free`. The image has no `PT_INTERP` and maps neither `libc.so.6` nor `ld-linux`. Programs that import `fire_os_*` / `fire_heap_*` / `fire_f64_*` still take the gcc + allowlisted shim path above.
 2. **Process entry & `argv` initialization (`bootstrap/generate.fire`, `bootstrap/xfunction.fire`)**:
    - Global slot `114` tracks whether `[Cli]` (or any `Cli.*` operation) is used in the program.
@@ -32,8 +32,9 @@ Capabilities in `D[15]` (`uses [...]`):
 | `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.environ`, `Cli.exit` |
 | `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
 | `512` | `Dir` | `Dir.opendir`, `Dir.fdopendir`, `Dir.dirfd`, `Dir.readdir`, `Dir.readbulk`, `Dir.readnames`, `Dir.closedir` |
+| `16384` | `Proc` | `Proc.popen`, `Proc.pclose`, `Proc.write`, `Proc.system` |
 
-The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console.Write` through `Dir` plus PR #28 services), and the proof query buffer is `8 MiB` (`bootstrap/proof.fire`). Pure `Io.*` constants, `ByteBuf` ops, `Stat` ops, `lit(...)`, `Bit.*`/`bit*`/`ctz`, and `Float.*` require no capability.
+The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console.Write` through `Dir` plus PR #28 services, not `Proc`: an `#eval` starts no command), and the proof query buffer is `8 MiB` (`bootstrap/proof.fire`). Pure `Io.*` constants, `ByteBuf` ops, `Stat` ops, `lit(...)`, `Bit.*`/`bit*`/`ctz`, and `Float.*` require no capability.
 
 ---
 
@@ -66,7 +67,7 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 - `Io.AT_SYMLINK_NOFOLLOW` = `1`
 - `Io.target` = the target this program is compiled for: `0` macos-arm64, `1` linux-x64, `2` windows-x64, `3` macos-x64, `4` linux-arm64, `5` windows-arm64. `linux-x64-v3` is `1` too. For defaults that differ per OS (`fdu`'s block size: 512 bytes on macOS, 1024 with GNU du), decided at build time instead of with a runtime `uname`.
 
-### 4.2 `Cli`, `Io`, and `Dir` Service Ops (`100..119`, `128..129`)
+### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..161`)
 
 | Op ID | Exact Fire Spelling & Signature | Cap | Throws (`try ... catch ...`) | `errPayload` | C Symbol (`runtime/os.h`) |
 |---:|---|---|---|---|---|
@@ -97,6 +98,12 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 | `148` | `Dir.readnames(fd: u64, dst: MutByteBuf) : u64` (takes an open directory descriptor, not a `Dir` handle, and appends all of its entries that have not been read yet to `dst`, whose length has to be a multiple of 8; returns their count; each entry is one word `d_type + 256 * nameLen` then the name, zero-padded to 8 bytes; `.` and `..` are left out; `d_type` is `0` where the filesystem does not report it; the descriptor stays open and at its end; on macOS a stream belongs to it from then on, which `Io.close` closes) | `Dir` | `Io.Invalid, Io.Failure` | `1` | `fire_os_dir_readnames` |
 | `157` | `Io.faccessat(dirfd: u64, path: Bytes, access: u64) : u64` (`access` is a sum of 4 to read, 2 to write and 1 to run or search; 0 if the effective user may do all of that with what `path` leads to, links followed; `Io.Denied` if not; on Windows it goes by the mode that `Io.fstatat` gives) | `Io` | `Io.Missing, Io.Denied, Io.Invalid, Io.Failure` | `0` | `fire_os_faccessat` |
 | `152` | `Io.cpus() : u64` (processors this process may run on: the affinity mask on Linux, the online count elsewhere; never 0) | `Io` | — | — | `fire_os_cpus` |
+| `158` | `Proc.popen(cmd: Bytes, write: u64) : u64` (starts a command and returns the handle of a pipe that gives its output if `write` is 0 and is its input if `write` is 1; anything else is `Io.Invalid`) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_popen` |
+| `159` | `Proc.pclose(pipe: u64) : u64` (closes the pipe, waits for the command and returns its status) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_pclose` |
+| `160` | `Proc.write(pipe: u64, src: Bytes) : u64` (`Io.write` to the pipe, except that a command which reads no more is `Io.Failure` instead of a `SIGPIPE` that ends this program) | `Proc` | `Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_pipe_write` |
+| `161` | `Proc.system(cmd: Bytes) : u64` (runs a command and returns its status) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_system` |
+
+**Commands.** `cmd` is the text up to its first NUL, which it has to hold (`lit("sort -n\0")`), else the call is `Io.Invalid`; `/bin/sh` runs it, `cmd.exe` on Windows. A status is that of `waitpid`: 256 times the exit code, or the number of the signal that ended the command, plus 128 if it left a core. The shell reports a command that it cannot find as exit code 127. A pipe handle is `generation << 32 | fd` like that of a directory: `Io.read(pipe % 4294967296, dst)` reads from it, a closed or invented handle is `Io.Invalid`, and so is `Io.close` of its descriptor. The descriptor is not passed on to other commands, so `Proc.pclose` waits for no command but its own. The runtime keeps no output back: what a program has buffered itself it has to write before it starts a command, if the order matters. Workers of `parFor` cannot use `Proc`.
 
 ### 4.3 Types (`12..15`), `ByteBuf`, `Stat`, and `lit("...")`
 
@@ -142,7 +149,7 @@ Exact `ByteBuf`, `Stat`, and `lit` operations:
 
 ### 4.4 Pure IEEE-754 `Float.*` Operations (`runtime/float.h`, `runtime/float.c`)
 
-All `Float.*` values are `u64` IEEE-754 binary64 bit patterns and require no capability. Hardware-inlined on ARM64 (both `bbEmit` and frame-free `loopExpr`: `fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp`) and on x64 (`fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp` via SSE2); remaining ops call `runtime/float.c`. Frame-free ARM64 `loopFloatD` keeps a `Float.*` tree in `d0`–`d7`, fuses `add(mul(a,b), c)` to `FMADD` (`0x1F400000`) and `sub` of a mul to `FMSUB`/`FNMSUB` (`0x1F408000` / `0x1F608000`), and emits 1-source `FNEG`/`FSQRT`/`FRINTM` as `0x1E614000` / `0x1E61C000` / `0x1E654000` (the `Rm` field must stay zero; `0x1E62C000` is unallocated and traps):
+All `Float.*` values are `u64` IEEE-754 binary64 bit patterns and require no capability. Hardware-inlined on ARM64 (both `bbEmit` and frame-free `loopExpr`: `fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp`) and on x64 (`fromI64`, `fromU64`, `toI64`, `add`, `sub`, `mul`, `div`, `neg`, `sqrt`, `floor`, `cmp` via SSE2); remaining ops call `runtime/float.c`. On x64 each operation rounds its own result, in loops and in vectors too, so a program gives the same bits on `linux-x64`, `linux-x64-v3`, `macos-x64` and `windows-x64`. Frame-free ARM64 `loopFloatD` keeps a `Float.*` tree in `d0`–`d7`, fuses `add(mul(a,b), c)` to `FMADD` (`0x1F400000`) and `sub` of a mul to `FMSUB`/`FNMSUB` (`0x1F408000` / `0x1F608000`), and emits 1-source `FNEG`/`FSQRT`/`FRINTM` as `0x1E614000` / `0x1E61C000` / `0x1E654000` (the `Rm` field must stay zero; `0x1E62C000` is unallocated and traps):
 - `Float.fromI64(x: u64) : u64`, `Float.fromU64(x: u64) : u64`, `Float.toI64(bits: u64) : u64` (NaN -> `0`, saturates to `[INT64_MIN, INT64_MAX]`)
 - `Float.add(a: u64, b: u64) : u64`, `Float.sub(a, b)`, `Float.mul(a, b)`, `Float.div(a, b)`, `Float.mod(a, b)`, `Float.pow(a, b)`
 - `Float.neg(a: u64) : u64`, `Float.sqrt(a: u64) : u64`, `Float.floor(a: u64) : u64`
@@ -208,7 +215,7 @@ These optimizations are completely general (zero benchmark-shape matchers):
 - **In-place mutation tracking**: `mutBuf(b)`, `byteBufMut(b, ...)`, `byteBufMutBytes(b)`, and `mutStat(st)` advance the variable's SMT binding ID (joining across `if` / short-circuit branches) so Z3 never equates pre-mutation and post-mutation contents or lengths, while `byteBufMut` preserves `bblen` and `bbcap`.
 - **I/O & `Cli` post-facts**:
   - `Cli.argc()` maps to constant `fire_argc`; `Cli.arg`/`Cli.argCopy` check `(bvult i fire_argc)`.
-  - `Io.read`/`Io.pread` assert `(bvule (select ioN (_ bv0 64)) (wlen dst))`; `Io.write` asserts `(bvule (select ioN (_ bv0 64)) (wlen src))`.
+  - `Io.read`/`Io.pread` assert `(bvule (select ioN (_ bv0 64)) (wlen dst))`; `Io.write` and `Proc.write` assert `(bvule (select ioN (_ bv0 64)) (wlen src))`.
   - `Dir.readdir` asserts `(=> (and (= (select ioN (_ bv1 64)) (_ bv0 64)) (distinct (select ioN (_ bv0 64)) (_ bv0 64))) (bvugt (bblen nameNew) (_ bv0 64)))`.
   - `Dir.readbulk` asserts `(=> (= (select ioN (_ bv1 64)) (_ bv0 64)) (bvule (select ioN (_ bv0 64)) (bvudiv (bblen dstNew) (_ bv64 64))))`. `Dir.readnames` asserts the same with a divisor of 8.
   - Pair-returning OS ops constrain `(select ioN (_ bv1 64))` to `{0} ∪ errCallCases`.

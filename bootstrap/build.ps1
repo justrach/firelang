@@ -19,7 +19,7 @@ try {
     $source = "$work/compiler.fire"
     $files = [IO.Directory]::GetFiles($PSScriptRoot, '*.fire')
     [Array]::Sort($files, [StringComparer]::Ordinal)
-    # Keep the combined bootstrap input under the 512 KiB system limit without stripping inline text.
+    # Keep the combined bootstrap input under its 512 KiB budget without stripping inline text.
     $lines = foreach ($file in $files) {
         [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8) | Where-Object { $_ -notmatch '^[ \t]*--' }
     }

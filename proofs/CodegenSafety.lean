@@ -122,6 +122,40 @@ theorem unvalidated_bool_both_true :
       wordTruthy (x64Not b) = true :=
   ⟨2#64, by decide, by decide, by decide⟩
 
+/-! ## A bool as a word in a register (`aT`, `xlCmp` in `xloop.fire`) -/
+
+/-- The one form of a bool in a register, a frame slot, an argument and a result. -/
+def boolWord (b : Bool) : BitVec 64 := if b then 1#64 else 0#64
+
+/-- One arm of a value-if writes 1, the other 0. That word passes the entry's test, decides a later
+    `test r, r` as the bool does, and two of them are the same word exactly when the bools are equal. -/
+theorem boolWord_sound (a b : Bool) :
+    isCanonicalBool (boolWord a) = true ∧ wordTruthy (boolWord a) = a ∧
+      (boolWord a = boolWord b ↔ a = b) ∧ x64Not (boolWord a) = boolWord (!a) := by
+  cases a <;> cases b <;> decide
+
+/-- A bool result of which only the low byte is defined (the C convention) is no `boolWord`: this
+    false decides like true. Such a word may not enter a register loop as it is. -/
+theorem lowByte_bool_unsound :
+    ∃ w : BitVec 64, w.truncate 8 = (boolWord false).truncate 8 ∧ wordTruthy w = true ∧
+      w ≠ boolWord false :=
+  ⟨0x100#64, by decide, by decide, by decide⟩
+
+/-- `a && b` as a value: a branch around the right side, which may stop the program (`none`). -/
+def andBranch (a : Bool) (b : Option Bool) : Option (BitVec 64) :=
+  if a then b.map boolWord else some (boolWord false)
+
+/-- `a && b` with both sides computed first. -/
+def andEager (a : Bool) (b : Option Bool) : Option (BitVec 64) :=
+  b.map fun b => boolWord a &&& boolWord b
+
+theorem andBranch_sound (a : Bool) (b : Option Bool) :
+    andBranch a b = (if a then b else some false).map boolWord := by
+  cases a <;> rfl
+
+/-- With the right side first the program stops where the source does not. -/
+theorem andEager_unsound : andEager false none ≠ andBranch false none := by decide
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
     ``growCap_fixed_matches_runtime,
@@ -130,7 +164,11 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``condMI_iff_floatCmp_zero,
     ``condLT_unsound_on_nan,
     ``canonical_bool_exclusive_exhaustive,
-    ``unvalidated_bool_both_true
+    ``unvalidated_bool_both_true,
+    ``boolWord_sound,
+    ``lowByte_bool_unsound,
+    ``andBranch_sound,
+    ``andEager_unsound
   ]
   for name in thms do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"

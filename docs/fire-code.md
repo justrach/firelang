@@ -200,7 +200,7 @@ This returns the byte count, not the file. For a lookup, `print(grep(s,"target")
 ./fire code --local 'let path := trim(ffd("config", "target.json")); emit(fnav("src", "around", trim(fjq(path, ".symbol"))))'
 ```
 
-`trim` removes surrounding whitespace, including the trailing newline on a path or symbol. The program passes tool output directly, without an exit-status prefix, and stops on failure or truncated tool output. Local programs cannot write files or run shell commands. The individual `./fire code tool NAME JSON` commands still work.
+`trim` removes surrounding whitespace, including the trailing newline on a path or symbol. The program passes tool output directly, without an exit-status prefix, and stops on failure or truncated tool output. Local programs cannot write files or run shell commands. `fawk` runs with `-S`, so its expression cannot either: redirections, `system` and other files are errors. The individual `./fire code tool NAME JSON` commands still work.
 
 Model and local programs accept up to eight calls in total, including nested calls. Code Mode accepts both `let x := f(...)` and `let x = f(...)`; this alias does not change the Fire language. Arguments can be JSON strings, decimal digits, bound names or results of other calls. They stop on error without rolling back earlier actions. The usual workspace, approval, Plan and tool-budget rules still apply; `bash` stays a separate tool.
 

@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,9 +25,9 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #endif
 
 enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
-/* One slot per descriptor, so threads on different descriptors never contend. `own` is the stream that dir_readnames
-   made and fire_os_close closes. */
-typedef struct { pthread_mutex_t lock; _Atomic(DIR *) dp, own; uint32_t gen; } DirSlot;
+/* One slot per descriptor, and 128 bytes, a cache line on macOS, for each, so threads on different descriptors never
+   contend. `own` is the stream that dir_readnames made and fire_os_close closes, `fp` the pipe of a command. */
+typedef struct { pthread_mutex_t lock; _Atomic(DIR *) dp, own; _Atomic(FILE *) fp; uint32_t gen; char apart[124 - sizeof(pthread_mutex_t) - 3 * sizeof(DIR *)]; } DirSlot;
 static uint64_t g_argc;
 static const char *const *g_argv;
 static DirSlot *g_dir_chunks[DIR_CHUNKS];
@@ -55,8 +56,7 @@ static FireBuffer *make_pair(uint64_t v, uint64_t err) {
 static FireBuffer *invalid(void) { return make_pair(0, FIRE_OS_ERR_INVALID); }
 /* No system takes a path of PATH_MAX bytes, which is 4096 at most: what does not fit is what it calls invalid. */
 static uint64_t path_to_cstr(const FireBytes *path, char out[4096]) {
-    if (!path || (path->len > 0 && !path->ptr) || path->len >= 4096) return FIRE_OS_ERR_INVALID;
-    if (path->len > 0 && memchr(path->ptr, 0, path->len)) return FIRE_OS_ERR_INVALID;
+    if (!path || path->len >= 4096 || (path->len > 0 && (!path->ptr || memchr(path->ptr, 0, path->len)))) return FIRE_OS_ERR_INVALID;
     if (path->len > 0) memcpy(out, path->ptr, path->len);
     out[path->len] = '\0'; return FIRE_OS_OK;
 }
@@ -119,8 +119,8 @@ FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) {
     if (!b) os_fatal("cannot allocate ByteBuf");
     b->len = b->error = 0; v &= 0xffU;
     if (len > BULK_CAP && !v) { /* zero pages that take no memory before they are used */
-#ifdef MREMAP_MAYMOVE /* the largest come from the kernel itself: some C libraries clear even fresh pages in calloc */
-        if (len >= 1ULL << 25) {
+#ifdef MREMAP_MAYMOVE /* large ones come from the kernel itself: some C libraries clear even fresh pages in calloc */
+        if (len >= 1ULL << 20) {
             if ((b->data = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) os_fatal("cannot allocate ByteBuf data");
             if (len >= 1ULL << 28) madvise(b->data, (size_t)len, MADV_HUGEPAGE); /* advice: far fewer page faults and TLB misses */
             b->error = len;
@@ -220,9 +220,9 @@ static DirSlot *dir_slot(int fd, int create) {
 }
 uint64_t fire_os_close(uint64_t fd) {
     if (fd <= 2 || fd > INT_MAX) return FIRE_OS_ERR_INVALID;
-    DirSlot *s = dir_slot((int)fd, 0); if (s && !s->dp && !s->own) s = NULL; /* no stream has most of them: nothing to lock */
+    DirSlot *s = dir_slot((int)fd, 0); if (s && !s->dp && !s->own && !s->fp) s = NULL; /* no stream has most of them: nothing to lock */
     if (s) pthread_mutex_lock(&s->lock);
-    int owned = s && s->dp, rc, saved; DIR *own = s ? s->own : NULL; /* only closedir may close a stream's fd */
+    int owned = s && (s->dp || s->fp), rc, saved; DIR *own = s ? s->own : NULL; /* only closedir or pclose may close a stream's fd */
     if (own) s->own = NULL;
     rc = owned ? 0 : own ? closedir(own) : close((int)fd); saved = errno;
     if (s) pthread_mutex_unlock(&s->lock);
@@ -257,8 +257,7 @@ FireBuffer *fire_os_map_file(uint64_t fd) {
     return make_pair((uint64_t)(uintptr_t)b, 0);
 }
 uint64_t fire_os_getcwd(FireByteBuf *dst) {
-    if (!dst) return FIRE_OS_ERR_INVALID;
-    dst->len = 0;
+    if (!dst) return FIRE_OS_ERR_INVALID; else dst->len = 0;
     for (uint64_t cap = 4096;; cap *= 2) {
         buf_ensure_cap(dst, cap);
         if (getcwd((char *)dst->data, cap)) { dst->len = strlen((char *)dst->data); return 0; }
@@ -295,11 +294,10 @@ uint64_t fire_os_isatty(uint64_t fd) { return fd <= INT_MAX && isatty((int)fd) =
 
 /* Dir */
 /* A handle is generation << 32 | fd: a closed or invented one never matches its slot. */
-static DirSlot *dir_acquire(uint64_t h) {
+static DirSlot *acquire(uint64_t h, int proc) {
     DirSlot *s = (h & 0xffffffffU) > INT_MAX ? NULL : dir_slot((int)(h & 0xffffffffU), 0);
-    if (!s) return NULL;
-    pthread_mutex_lock(&s->lock);
-    if (s->dp && s->gen == h >> 32) return s;
+    if (!s) return NULL; else pthread_mutex_lock(&s->lock);
+    if ((proc ? s->fp != NULL : s->dp != NULL) && s->gen == h >> 32) return s;
     pthread_mutex_unlock(&s->lock); return NULL;
 }
 static FireBuffer *dir_adopt(int fd) {
@@ -316,14 +314,12 @@ FireBuffer *fire_os_opendir(const FireBytes *path) {
 }
 FireBuffer *fire_os_fdopendir(uint64_t fd) { return fd <= 2 || fd > INT_MAX ? invalid() : dir_adopt((int)fd); }
 FireBuffer *fire_os_dirfd(uint64_t h) {
-    DirSlot *s = dir_acquire(h);
-    if (!s) return invalid();
+    DirSlot *s = acquire(h, 0); if (!s) return invalid();
     int fd = dirfd(s->dp); pthread_mutex_unlock(&s->lock); return (fd < 0) ? invalid() : make_pair((uint64_t)fd, 0);
 }
 FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (!out) return invalid();
-    out->len = 0; DirSlot *s = dir_acquire(h);
-    if (!s) return invalid();
+    out->len = 0; DirSlot *s = acquire(h, 0); if (!s) return invalid();
     errno = 0; struct dirent *de = readdir(s->dp); uint64_t err = de || !errno ? 0 : clamp_err(map_errno(errno), 0, 0);
     if (de) fire_os_buf_append(out, &(FireBytes){(const uint8_t *)de->d_name, strlen(de->d_name)});
     uint64_t tag = de ? 1ULL + de->d_type : 0; pthread_mutex_unlock(&s->lock); return make_pair(tag, err);
@@ -436,11 +432,29 @@ FireBuffer *fire_os_dir_readnames(uint64_t fd, FireByteBuf *dst) {
 #endif
     return err ? make_pair(0, clamp_err(map_errno(err), 0, 0)) : make_pair(count, 0);
 }
-uint64_t fire_os_closedir(uint64_t h) {
-    DirSlot *s = dir_acquire(h);
-    if (!s) return FIRE_OS_ERR_INVALID;
-    DIR *dp = s->dp; s->dp = NULL;
-    if (++s->gen == 0) s->gen = 1;
-    int rc = closedir(dp), saved = errno; pthread_mutex_unlock(&s->lock); /* not earlier: the fd may be reused at once */
-    return rc == 0 ? 0 : clamp_err(map_errno(saved), 0, 0);
+static int finish(uint64_t h, int proc) {
+    DirSlot *s = acquire(h, proc); if (!s) { errno = EBADF; return -1; }
+    DIR *dp = s->dp; FILE *fp = s->fp; s->dp = NULL; s->fp = NULL; if (++s->gen == 0) s->gen = 1;
+    int rc = proc ? pclose(fp) : closedir(dp), saved = errno; pthread_mutex_unlock(&s->lock); /* not earlier: the fd may be reused at once */
+    errno = saved; return rc;
 }
+uint64_t fire_os_closedir(uint64_t h) { return finish(h, 0) ? clamp_err(map_errno(errno), 0, 0) : 0; }
+
+/* Proc */
+/* The pipe of a command has such a handle too, whose low half is the descriptor to read. A command ends with a NUL. The status
+   is that of waitpid: 256 times the exit code, or the signal. */
+static int is_command(const FireBytes *c) { return c && c->len && memchr(c->ptr, 0, c->len); }
+static FireBuffer *waited(int rc) { return rc < 0 ? make_pair(0, clamp_err(map_errno(errno), 0, 0)) : make_pair((uint64_t)rc, 0); }
+FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t out) {
+    if (out > 1 || !is_command(cmd)) return invalid();
+    FILE *fp = popen((const char *)cmd->ptr, out ? "w" : "r"); if (!fp) return waited(-1);
+    DirSlot *s = dir_slot(fileno(fp), 1); if (!s) { pclose(fp); return make_pair(0, FIRE_OS_ERR_FAILURE); }
+    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
+}
+FireBuffer *fire_os_pclose(uint64_t h) { return waited(finish(h, 1)); }
+FireBuffer *fire_os_pipe_write(uint64_t h, const FireBytes *src) { /* that nobody reads any more is an error here, no signal */
+    DirSlot *s = acquire(h, 1); if (!s) return invalid();
+    void (*old)(int) = signal(SIGPIPE, SIG_IGN); FireBuffer *r = fire_os_write(h & 0xffffffffU, src);
+    signal(SIGPIPE, old); pthread_mutex_unlock(&s->lock); return r;
+}
+FireBuffer *fire_os_system(const FireBytes *cmd) { return is_command(cmd) ? waited(system((const char *)cmd->ptr)) : invalid(); }

@@ -150,4 +150,11 @@ FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst);
 FireBuffer *fire_os_dir_readnames(uint64_t fd, FireByteBuf *dst);
 uint64_t fire_os_closedir(uint64_t dir_handle);
 
+/* Proc. A command is the text up to the first NUL, which cmd has to hold, and /bin/sh runs it. A status is
+   that of waitpid. The low half of a handle is the descriptor of the pipe, for fire_os_read. */
+FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t write);
+FireBuffer *fire_os_pclose(uint64_t pipe_handle);
+FireBuffer *fire_os_pipe_write(uint64_t pipe_handle, const FireBytes *src);
+FireBuffer *fire_os_system(const FireBytes *cmd);
+
 #endif
