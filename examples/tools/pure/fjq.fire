@@ -13461,6 +13461,23 @@ partial def pathOf(m: MutBytes, r: u64, i: u64, k: u64) : u64
   let base := baseOf(m, spanAt(rel), spanEnd(rel), spanAt(rel));
   let o4 := if Bit.and(k, 1) = 0 then o3 else putBytes(m, putLit(m, o3, lit("/"), 0), base, sub(spanEnd(rel), base));
   textEnd(m, at, putLit(m, o4, if rd(m, add(i, I_KIND())) = 0 then lit(".jq") else lit(".json"), 0))
+-- What is wrong with the parts of a path from p on: 0 nothing, 1 one is .., 2 one is the
+-- same as that before it, which starts at `last`.
+partial def badParts(m: MutBytes, p: u64, stop: u64, last: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let e := findByte(m, p, stop, 47);
+  let part := span(p, sub(e, p));
+  if spanIs(m, part, lit("..")) then 1 else
+  if last < p && eqSpan(m, part, span(last, sub(sub(p, 1), last))) then 2 else
+  if e >= stop then 0 else badParts(m, add(e, 1), stop, p)
+partial def checkPath(m: MutBytes, path: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let s := strSpan(m, path);
+  let from := spanAt(s);
+  if findByte(m, from, spanEnd(s), 92) < spanEnd(s) then badFile(m, lit("error: Modules must be named by relative paths using '/', not '\\' ("), path, lit(")\n")) else
+  let bad := badParts(m, from, spanEnd(s), from);
+  if bad = 0 then 0 else if bad = 1 then badFile(m, lit("error: Relative paths to modules may not traverse to parent directories ("), path, lit(")\n")) else
+  badFile(m, lit("error: module names must not have equal consecutive components: "), path, lit("\n"))
 -- Goes on until a file has to be read, the one named in H_MODPATH; false when there is none.
 partial def nextModule(m: MutBytes) : bool :=
   if byteLen(m) < 65536 then false else
@@ -13479,10 +13496,18 @@ partial def nextModule(m: MutBytes) : bool :=
   else
   let k := rd(m, add(r, M_TRIED()));
   let a := wr(m, add(r, M_TRIED()), add(k, 1));
+  let may := rd(m, add(i, I_OPTIONAL())) != 0;
+  let z := if k = 0 then checkPath(m, rd(m, add(i, I_PATH()))) else 0;
+  if isBad(m) && may then
+    let b := set(m, 344, 0);
+    let c := nextImport(m, r);
+    nextModule(m)
+  else
+  if isBad(m) then false else
   let path := pathOf(m, r, i, k);
   if path = V_NULL() then nextModule(m) else
   if path != V_NONE() then (let b := set(m, 408, path); true) else
-  let b := if rd(m, add(i, I_OPTIONAL())) != 0 then nextImport(m, r) else badFile(m, lit("error: module not found: "), rd(m, add(i, I_PATH())), lit("\n"));
+  let b := if may then nextImport(m, r) else badFile(m, lit("error: module not found: "), rd(m, add(i, I_PATH())), lit("\n"));
   nextModule(m)
 partial def knownModule(m: MutBytes, r: u64, path: u64) : u64
   requires byteLen(m) >= 65536 :=
