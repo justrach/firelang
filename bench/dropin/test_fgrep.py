@@ -34,15 +34,17 @@ only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions d
 
 - \\p and \\P know the general categories, the scripts, Any, L&, Xan, Xps, Xsp, Xwd and Xuc, all with the characters of
   Unicode 14.0.0 as in PCRE2 10.42, but not the other properties, like Alphabetic, Emoji or bidi classes.
-- Refused with exit code 2 and a message that names it: those properties, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
-  groups, verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a back-reference inside its own group or in a group that looks
-  behind, and the interval {65535}.
+- Refused with exit code 2 and a message that names it: those properties, \\X, \\G, \\C, recursion and calls of groups with
+  the conditions about them, (?(DEFINE)...) and (?(VERSION...)...), verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a
+  back-reference inside its own group or in a group that looks behind, and the interval {65535}.
 - Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
   fgrep has the answer.
 - `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
   group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
 - `printf xxccb | grep -P '(?>.+b|)cc'` finds "cc", though the group has taken "ccb" and does not give it back. That is the
   machine code of PCRE2. With (*NO_JIT) before the pattern its interpreter finds nothing, and neither does fgrep.
+- `printf xbb | grep -P 'x(?:b*(?>|cc))b'` finds nothing, because PCRE2 thinks that b* need not give anything back there.
+  With (*NO_AUTO_POSSESS) before it the pattern is found, and so it is by fgrep.
 """
 import argparse
 import os
@@ -1955,6 +1957,7 @@ PERL_TEXT = (
     'aaaaaaaaaaaaaaaaaaaab\n'
     '(paren) [brack] {brace} a+b a*b a.b a\\b $x ^y\n'
     'FOO fOo aBb ABB cB aBB abb aba ababc\n'
+    'aab\nacc\nbcb\nbba\ncac\nbbc\nac\nbc\nc\nb\naacab\nabcba\n1221 abba\n'
     'a\u00a0b\u3000c\u180ed\u2003e\u2028f g\u0301 \u01c5 Ωμέγα १२ Ⅷ² €\n'
     '\n'
     'end\n'
@@ -2010,6 +2013,30 @@ PERL_PATTERNS = [
     # a kind like \\D takes the characters above 255 along, unless one like \\d or [:alpha:] comes later
     '[\\D[:alpha:]]+', '[^\\D[:alpha:]]+', '[[:alpha:]\\D]+', '[^[:alpha:]\\D]+', '[\\W[:^digit:]]+', '[[:^digit:][:alpha:]]+', '[^\\W\\p{Lu}]+', '[\\S\\p{Lu}]+',
     '[^\\S\\P{L}]+', '[\\D\\w]+', '[^\\D\\w]+', '[\\D[:word:]Ж]+', '(?i)[^\\D[:alpha:]ж]+', '[^\\D\\x{4e2d}]+', '[^[:^alpha:]\\H]+',
+    # alternatives with the same groups, and conditions
+    '(?|(a)|(b))\\1', '(?|(a)|(b)|(c))\\1', '(?|(a)|b)\\1', '(?|a|(b))\\1', '(?|(a)(b)|(c))\\2', '(?|(a)(b)|(c))\\2(a)\\3', '(?|(a)|(b))(c)\\2',
+    '(?|(a)|(b)(c))(a)\\3', '(?|(a)|(b)(c))(a)\\2', '(?|(a)|(b))+\\1', '(?|(a)|(b))*c\\1', '(?|(?<n>a)|(?<n>b))\\k<n>', '(?|(?<n>a)|(?<m>b))\\k<n>',
+    '(?|(?<n>a)|(b))\\k<n>', '(?<n>a)(?|(?<n>b)|c)', '(?|(?|(a)|(b))|(c))\\1', '(?|(?|(a)|(b))(c)|(c))\\2', '(?|(a)|(?:(b)|(c)))\\1',
+    '(?|(a)|(?:(b)|(c)))\\2', '(?|a|b)c', '(?|)a', '(?||a)', '(?|(a)|(b)\\g{-1})', '(?|(a)|(b))\\g{-1}', '(?|(a)|(b))\\g{+1}(c)', '(?|((?i)a)|(b))\\1',
+    '(?i)(?|(a)|(b))\\1', '(?|a', '(?|(a)|(b){2})\\1', '(?<!(?|a|b))c', '(?<=(?|(a)|(b)))\\1', '(?=(?|(a)|(b)))\\1c', '(a)?(?(1)b|c)', '(a)?(?(1)b)',
+    '(a)?(?(1)b|)c', '(a)?(?(1)|b)c', '(a)?(?(1)b|c|a)', '(a)?(?(1)b|(?:c|a))', '(a)?(?(2)b|c)', '(a)?(?(0)b|c)', '(a)?(?(-1)b|c)', '(a)?(?(-2)b|c)',
+    '(a)?(?(+1)b|c)', '(a)?(?(+1)b|(c))', '(?:(?(+1)b|(c)))+', '(a)?(?(+0)b|c)', '(a)?(?(1b|c)', '(a)?(?(1 )b|c)', '(a)?(?(1)b|c', '(a)?(?(1', '(a)?(?(',
+    '(a)?(?()b)', '(?<n>a)?(?(<n>)b|c)', "(?<n>a)?(?('n')b|c)", '(?<n>a)?(?(n)b|c)', '(?<n>a)?(?(m)b|c)', '(?<n>a)?(?(<n)b|c)', '(?<n>a)?(?(<n>b|c)',
+    '(?<n>a)?(?(<n> )b|c)', '(?<n>a)?(?(n>)b|c)', '(?(<n>)b|(?<n>c))+', '(?(99999999)a)', '(?(70000)a)', '(?(-)a)', '(?(+)a)', '(?(a)b|(?<a>c))',
+    '(?(?=a)ab|c)', '(?(?=a)ab|b)', '(?(?!a)b|ac)', '(?(?=(a))\\1b|c)', '(?(?!(a))b|a\\1)', '(?(?!(a))b|\\1c)', '(?(?!(a))(?:b|c\\1)|.\\1)', '(?(?<=a)b|c)',
+    '(?(?<!a)b|c)', '(?(?<=(a))b\\1|c)', '(?(?<!(a))b|c\\1)', '(?(?=\\w)a|b)', '(?(?!\\w)|b)', '(?(?<!\\w)a|b)', '(?(?<!\\w)a|b)+', '(?(?=.*c)a|b)',
+    '(?(?=.*c)a|b)+', '(?(?=.*c)a)', '(?(?=.*c)a)*b', '(?(?=a)*b|c)', '(?(?=a){2}ab|c)', '(?(?:a)b|c)', '(?(?>a)b|c)', '(?(?i)b|c)', '(?(?a)b|c)', '(?(?=a)',
+    '(?(?=a', '(?(?=', '(?(?', '(?(?<a)b)', '(?(?=a)a|b|c)', '(?(?=a)(?(?=ab)ab|a)|c)', '(?(?=a)(?(?=ab)ab|a)|(?(?=b)bc|ca))', '(?(?=(?(?=a)ab|b))..|c)',
+    '(a)?(b)?(?(1)(?(2)c|a)|(?(2)b|c))', '^(a)?(b)?(?(1)(?(2)c|a)|(?(2)b|c))$', '^(?:(a)|b)*(?(1)c|a)$', '^(?:(a)|b)*?(?(1)c|a)$', '(a(?(1)b|c))+',
+    '((?(1)b|a))+', '((?(1)b|a)c?)+', '(?:(a)|(?(1)b|c))+', '(?:(a)|(b))+(?(1)c)(?(2)c)', '(?:(a)|(b))+(?(1)(?(2)c|b)|a)', '(a)*(?(1)a)', '(a)+(?(1)a)',
+    '(a)??(?(1)b|a)', '(?>(a)?)(?(1)b|c)', '(?>(a)?)(?(1)a|b)', '(?=(a)?)(?(1)a|b)', '(?=(a)?)(?(1)ab|ba)', '(?!(a))(?(1)a|b)', '(?:(a)b|a(b))(?(1)c|a)',
+    '(?(1)a|b)(c)', '(?:(?(1)a|b)(c))+', '(?<=(?(1)a|b)(c)', '(?<=(?(?=a)a|b))c', '(?<=(?(?=a)a|bc))c', '(a)?.(?<=(?(1)b|c))', '(a)?.(?<=(?(1)b))',
+    '(a)?.(?<=(?(1)b))c', '(a)?.(?<=(?(1)bc))', '(?(1)b)', '(?(?=a)b)', '(?(?=a)b)c', '(?(?=a))', '(?(?=a)|)', '(?x)(?( ?=a)a|b)', '(?x)(?(?=a) a | b )',
+    '(?i)(?(?=A)A|b)', '(a)?(?(1)\\Kb|\\Kc)', '(?(?=a)\\Ka|b)', '(?(?=\\Ka)a|b)', '(a)?(?(1)b|c){2}', '(a)?(?(1)b|c)*', '(a)?(?(1)b|c)+?c', '(a)?(?(1)b|c)++',
+    '(a)?(?:(?(1)b|c)|a)*', '(?:(a)|b)(?(1)b|c)*$', '(?:(a)|(b)|c)*(?(1)b|(?(2)c|a))$', '^(?(?=.*c$)a|b)', '(?|(a)|(b))(?(1)c)', '(?|(a)|b)(?(1)c|b)',
+    '(?|(a)|b)(?(1)c|b)+', '(?x)(?|(a) | b ) \\1', '(?|(?i)(a)|(b))\\1', '(a)(?|(b)|(c))(?(2)a|b)', '(?(?=.*b)\\w+|c)', '(?(?<=\\bfoo)bar|\\bfoo)',
+    '^(?(?=.*foo).*bar|.*x)$', '(")?\\w+(?(1)")', '(<)?\\w+(?(1)>|\\b)', '(?|\\"([^\\"]*)\\"|\'([^\']*)\'|(\\w+))', '(?|(\\w)(\\w)|(\\d)(\\d))\\2\\1',
+    '(?(?!^)x|f)', '(?|(a)|(b))(?(-1)c)', '(?|(a)|b(?|(c)|(d)(e)))\\2?f',
 ]
 # The names of all general categories, of what stands for several, and of the scripts, as \\p has them.
 PERL_CATEGORIES = 'Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co Cn L M N P S Z C LC L& Any Xan Xps Xsp Xwd Xuc'.split()
@@ -2032,7 +2059,6 @@ PERL_TORN_FLAGS = [['-n'], ['-o', '-b'], ['-c', '-v'], ['-w', '-o'], ['-x', '-n'
                    ['-a', '-c', '-v'], ['-a', '--color=always'], ['-a', '-w'], ['-a', '-x'], ['-a', '-i', '-o'], ['--binary-files=without-match', '-c']]
 # Patterns that fgrep refuses, with what it says after "-P does not support ". GNU grep has an answer for them.
 PERL_REFUSED = {
-    '(?|(a)|(b))\\1': '(?|...)',
     '(?1)(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(*FAIL)': 'verbs, like (*FAIL)',
     '(*atomic:a)': 'verbs, like (*FAIL)',
@@ -2048,7 +2074,14 @@ PERL_REFUSED = {
     '(?P>n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '(?&n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
     '\\g<1>(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
-    '(a)?(?(1)b|c)': 'conditions, like (?(1)...)',
+    '(?(R)a|b)': 'the conditions (?(DEFINE)...), (?(VERSION>=10)...), (?(R)...) and their like',
+    '(?(R1)a|b)': 'the conditions (?(DEFINE)...), (?(VERSION>=10)...), (?(R)...) and their like',
+    '(?(R&n)a|b)': 'the conditions (?(DEFINE)...), (?(VERSION>=10)...), (?(R)...) and their like',
+    '(?(DEFINE)a)': 'the conditions (?(DEFINE)...), (?(VERSION>=10)...), (?(R)...) and their like',
+    '(?(VERSION>=10.4)a|b)': 'the conditions (?(DEFINE)...), (?(VERSION>=10)...), (?(R)...) and their like',
+    '(?(*pla:a)a|b)': 'verbs, like (*FAIL)',
+    '(?(?C1)(?=a)a|b)': 'callouts, (?C)',
+    '(a(?(1)\\1|c))+': 'a back-reference within its own group',
     '(*UCP)\\w': 'verbs, like (*FAIL)',
 }
 # GNU grep knows some of these properties, too.
@@ -2058,7 +2091,8 @@ PERL_LONG = [(r'(a+)+$', 'a!'), (r'(a|a)*b', 'a'), (r'(?:a*)*b', 'a'), (r'(?>a+)
              (r'a*+a', 'a'), (r'a*+[ab]', 'a'), (r'(?:a+?)+?b', 'a'), (r'(?:(?=a+b)|a)*b', 'a'), (r'(?:(?!a+b)a)*b', 'a'), (r'(?=(a*))(?=(a*))\1\2b', 'a'),
              (r'(?=(a+)+b)a|(?=a*c)a', 'a'), (r'(?:(?=(?:(?!b)a)*c)a|a)*d', 'a'), (r'(?=.*foo)[^a]z', 'x foo'), (r'(?!.*foo)[^a]q', 'x bar '),
              (r'(?=.*?foo)[^a]z', 'x foo'), (r'(?<=\w)(?=\s)(?!.*foo)x', 'the quick brown fox '), (r'(?=\w)(?=(?:\w|\s)*foo)x', 'the quick brown fox '),
-             (r'(?>.*)z', 'x '), (r'x*yz', 'x'), (r'.*?.*?.*?q', 'x y')]
+             (r'(?>.*)z', 'x '), (r'(?:(a)|(b)|(?(1)a|b))*z', 'ab'), (r'(?(?=(a+)+b)a|a)*z', 'a'), (r'(?|(a)+|(a)+)*\1z', 'a'),
+             (r'(?:(?=(a))?(?(1)a|a))*z', 'a'), ('(?(?=' * 12 + 'x' + ')a|b)' * 12, 'ab'), ('(?(?!' * 12 + 'x' + ')a|b)' * 12, 'ba'), (r'x*yz', 'x'), (r'.*?.*?.*?q', 'x y')]
 
 
 def check_perl(candidate, ref_grep, root, env):

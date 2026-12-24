@@ -19,7 +19,7 @@ Case number i of a seed is always the same, whatever the other options are. Nine
               lines, some with bytes that are no characters
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Nine differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Ten differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -53,8 +53,12 @@ are known. They are not passed over because of how a case looks, each has to be 
    looks ahead has named that: `grep -P '(?=cb)x?c'` does not find "cb". `start_missed` accepts a difference only if GNU
    grep gives fgrep's result for the pattern with (*NO_START_OPT) before it, which turns that off.
 9. The machine code that PCRE2 10.42 makes finds "cc" with `grep -P '(?>.+b|)cc'` in "xxccb", though the group has taken
-   "ccb" for good. Its interpreter does not. `machine_code_wrong` accepts a difference only for a pattern with such a
-   group, and if GNU grep gives fgrep's result with (*NO_JIT) before the pattern, which has the interpreter do the work.
+   "ccb" for good. Its interpreter does not. With `(a)*+(?(1)b|c)` and "ac" it is the other way round.
+   `machine_code_wrong` accepts a difference only for a pattern with such a group, or one repeated like (a)*+, and if GNU
+   grep gives fgrep's result with (*NO_JIT) before the pattern, which has the interpreter do the work.
+10. PCRE2 10.42 lets a loop keep all it has if what follows cannot begin with the same, and is wrong about that before a
+   group like (?>|cc): `grep -P 'x(?:b*(?>|cc))b'` does not find "xbb". `loop_keeps` accepts a difference only for a
+   pattern with a (?>...) and if GNU grep gives fgrep's result with (*NO_AUTO_POSSESS) before it, which turns that off.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -349,9 +353,17 @@ def perl_loops(rng, depth=0):
     text = ''
     for _ in range(rng.choice([1, 2, 2, 3])):
         r = rng.random()
-        text += rng.choice('abc') if r < .55 or depth > 2 else rng.choice(['[ab]', '[^a]', '.']) if r < .65 else rng.choice(['(?:', '(?:', '(', '(?>'])
-        if r >= .65 and depth <= 2:
+        if r < .55 or depth > 2:
+            text += rng.choice('abc')
+        elif r < .65:
+            text += rng.choice(['[ab]', '[^a]', '.'])
+        elif r < .9:
+            text += rng.choice(['(?:', '(?:', '(', '(', '(?>', '(?|'])
             text += '|'.join(perl_loops(rng, depth + 1) for _ in range(rng.choice([1, 1, 2, 3]))) + ')'
+        else:
+            around = rng.choice(['(?=', '(?!']) + perl_loops(rng, depth + 2)
+            text += '(?' + rng.choice(['(1', '(1', '(2', '(-1', around, around, '(?<=a', '(?<!(b)']) + ')'
+            text += '|'.join(perl_loops(rng, depth + 1) for _ in range(rng.choice([1, 2, 2]))) + ')'
         text += rng.choice(['', '', '*', '*', '+', '?', '{0,2}', '{1,2}', '*?', '+?', '??', '*+'])
     return text
 
@@ -926,7 +938,7 @@ def gave_up(case, want):
 def same_with(verb, sign, case, got, tools, work, env):
     """Does GNU grep -P give what fgrep has given for a pattern with this sign in it, once the verb is before it?"""
     options, pattern = case['options'], case['patterns'][0]
-    if options[0] != '-P' or sign not in pattern or len(case['patterns']) > 1:
+    if options[0] != '-P' or not re.search(sign, pattern) or len(case['patterns']) > 1:
         return False
     pattern = f'^(?:{pattern})$' if '-x' in options else f'(?<!\\w)(?:{pattern})(?!\\w)' if '-w' in options else pattern
     plain = {**case, 'options': without(options, '-x', '-w'), 'patterns': [verb + pattern]}
@@ -935,11 +947,15 @@ def same_with(verb, sign, case, got, tools, work, env):
 
 
 def start_missed(*found):
-    return same_with('(*NO_START_OPT)', '(?=', *found)
+    return same_with('(*NO_START_OPT)', r'\(\?=', *found)
 
 
 def machine_code_wrong(*found):
-    return same_with('(*NO_JIT)', '(?>', *found)
+    return same_with('(*NO_JIT)', r'\(\?>|\)(?:[*+?]|\{[\d,]+\})\+', *found)
+
+
+def loop_keeps(*found):
+    return same_with('(*NO_AUTO_POSSESS)', r'\(\?>', *found)
 
 
 def difference(case, tools, work, env, tries=1):
@@ -960,7 +976,9 @@ def difference(case, tools, work, env, tries=1):
             return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
             rules = () if case['options'][0] == '-P' else (backref_missed, matches_missed, line_before, assertion_lost)
-            if gave_up(case, want) or start_missed(case, got, tools, work, env) or machine_code_wrong(case, got, tools, work, env) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
+            faults = (start_missed, machine_code_wrong, loop_keeps)
+            if (gave_up(case, want) or any(fault(case, got, tools, work, env) for fault in faults) or any(rule(case, tools, work, env) for rule in rules)
+                    or border_moved(case, want, got, tools, work, env)):
                 difference.known += 1
                 return None
             return want, got
