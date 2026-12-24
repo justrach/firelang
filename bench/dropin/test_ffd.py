@@ -892,6 +892,59 @@ ODD_NAMES = ['..a', '...', 'a..', '.a', '.a.b', 'a.b.c', 'a.', "it's", 'say "hi"
 PIECES = ['{}', '{/}', '{//}', '{.}', '{/.}', '{{', '}}', '{', '}', '{{}}', '{x}', '/', '.', 'a', ' ', '"', "'", 'é', '\\', '-', '']
 
 
+def around_suite(candidate, ref_fd, base):
+    """-E with several roots: what a pattern is about begins at the first one, also in a root around that. fd takes
+    its bytes from the front of each path, so that below `x x2` or `x .` the pattern `/2` is about `x2` too."""
+    home = base / 'nothing'
+    home.mkdir(parents=True)
+    env = make_env(home)
+    rng = random.Random(11)
+    names = ('x', 'xy', 'y', 'y2', '2', 'k', 'g', '.h', 'a.b')
+    passed = 0
+
+    def agree(args, place):
+        nonlocal passed
+        def run(binary, count):
+            done = subprocess.run([str(binary), count, *args], cwd=place, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            return done.returncode, sorted(done.stdout.splitlines()), sorted(done.stderr.splitlines())
+        want = run(ref_fd, '-j1')
+        for count in ('-j1', '-j4'):
+            got = run(candidate, count)
+            if got != want:
+                raise AssertionError(f'roots around the first: {count} {args!r} in {place.name}: expected rc={want[0]}, err={want[2][:4]!r}, got rc={got[0]}, '
+                                     f'err={got[2][:4]!r}, missing={sorted(set(want[1]) - set(got[1]))[:8]!r} extra={sorted(set(got[1]) - set(want[1]))[:8]!r}')
+            passed += 1
+
+    # The second one is large enough for several threads.
+    for place, count in ((base / 'few' / 'work', 0), (base / 'many' / 'work', 260)):
+        dirs = ['x', 'x/y', 'x/y/k', 'x/y2', 'x/y2/k', 'x/z', 'xy', 'xy/k', 'x/z/y']
+        for _ in range(count):
+            dirs.append(f'{rng.choice(dirs)}/{rng.choice(names)}')
+        for path in dirs:
+            (place / path).mkdir(parents=True, exist_ok=True)
+        for path in dirs:
+            for name in ('g', '2') if count == 0 else (rng.choice(('g', 'f')),):
+                if not (place / path / name).exists():
+                    write(place / path / name)
+        for path in ('x/y', 'x/z', 'xy'):
+            write(place / path / '.fdignore', 'f\n/k\n')
+        for glob in ('/', '/*', '/g', '/2', '/2/g', '2', '/y', '/y/g', '/y/k', 'y/k', '/k/', '!/y', '/z/y', '//', 'x/y', '/x/y/g', '/x/y2/g'):
+            for roots in (['x/y', 'x'], ['x/y/', 'x'], ['x/y', './x'], ['x/y', '.'], ['x', '.'], ['x/y', 'x/y2'], ['x/y/', 'x/y2'], ['x/z/y', 'x', '.']):
+                agree(['-E', glob, '.', *roots], place)
+            agree(['-HI', '-E', glob, '.', 'x/y', 'x'], place)
+            agree(['-a', '-E', glob, '.', 'x/y/', '.'], place)
+            agree(['-a', '-E', glob, '.', f'{place}/x/y/', 'x'], place)
+        everywhere = sorted(set(dirs))
+        for _ in range(250):
+            globs = [rng.choice(('', '/', '/', '!')) + '/'.join(rng.choice((*names, '*', '?', 'y*', '**', '[xy]', '{x,y2}')) for _ in range(rng.choice((1, 1, 2, 3))))
+                     + rng.choice(('', '', '/')) for _ in range(rng.choice((1, 1, 2)))]
+            first = rng.choice(everywhere)
+            roots = [first, first.rpartition('/')[0] or '.', *(rng.choice(everywhere) for _ in range(rng.choice((0, 0, 1, 2))))]
+            roots = [rng.choice(('', '', '', './', '././')) + x + rng.choice(('', '', '/', '/.')) for x in roots]
+            agree([*rng.choice(([], [], ['-I'], ['-H'], ['-u'], ['-a'], ['-td'], ['-p'])), *(x for glob in globs for x in ('-E', glob)), '--', rng.choice(('', 'y', 'g')), *roots], place)
+    return passed
+
+
 def command_suite(candidate, ref_fd, base):
     """-x and -X. The commands print their arguments or end with some status; whatever they write goes to `base`."""
     base.mkdir()
@@ -1338,6 +1391,9 @@ def run_suite(candidate, ref_fd):
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += thread_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += around_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += command_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
