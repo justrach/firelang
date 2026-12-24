@@ -15,6 +15,17 @@ import termios
 import time
 
 
+FOUND, LIMIT = [], [20]
+
+
+def differ(text):
+    """Keeps a difference and goes on, so that one run shows more than the first one."""
+    FOUND.append(text)
+    print('DIFFERENT:', text, flush=True)
+    if len(FOUND) >= LIMIT[0]:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences, the rest is not checked')
+
+
 def resolve_bin(arg):
     path = Path(arg)
     if path.exists() or os.sep in arg:
@@ -983,7 +994,7 @@ def check_numbers(ref_jq, candidate, agree, work, env, unfit):
             want = run_tool(ref_jq, ['-c', '.'], work, env, document)
             got = trickle(candidate, ['-c', '.'], work, env, [document[i:i + 1] for i in range(len(document))])
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'trickled {document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'trickled {document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
             passed += 1
     cuts = [(text, i) for text in short if text in good for i in range(len(text) + 1)]
     for text, i in rng.sample(cuts, 120):
@@ -1035,7 +1046,7 @@ def check_blocks(ref_jq, candidate, agree, work, env):
             pieces = [document[at:at + 1] for at in range(len(document))] if place is None else [document[:place], document[place:]]
             got = trickle(candidate, args, work, env, pieces)
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
         return len(places)
 
     # A string with quotes in it between two objects.
@@ -1207,7 +1218,9 @@ ZONES = [None, '', ':', 'UTC', 'Asia/Tokyo', ':Asia/Tokyo', '/usr/share/zoneinfo
          'XYZ-3', 'EST5EDT,M3.2.0,M11.1.0', 'ABC5DEF4,M4.1.0/3,M10.5.0/1', 'ABC3DEF,M10.1.0,M3.3.0', 'ABC5DEF,J60,J300', 'ABC5DEF',
          '<+0530>-5:30', 'AB5', 'nonsense', '../../../etc/passwd', 'Asia']
 ZONED = '. as [$t, $s] | [($t | strflocaltime("%H:%M %Z %z %c %s"), (localtime | mktime, strftime("%Z %z"))), ($s | strptime("%Y-%m-%d %H:%M") | mktime, strftime("%Z %z"), strflocaltime("%Z %z"))]'
-TIMES = b'[0, "2024-07-01 10:00"] [1720000000, "1999-12-31 23:59"] [1711000000, "2024-02-29 00:00"] [1698600000.5, "1970-01-01 00:00"] [4000000000, "2099-06-01 12:30"] [-5000000000.25, "1960-01-01 05:00"]'
+TIMES = b'[0, "2024-07-01 10:00"] [1720000000, "1999-12-31 23:59"] [1711000000, "2024-02-29 00:00"] [1698600000.5, "1970-01-01 00:00"] [4000000000, "2099-06-01 12:30"] [-2000000000.25, "1960-01-01 05:00"]'
+# The mktime of macOS and the BSDs refuses the years before 1900.
+EARLY = b' [-5000000000.25, "1899-12-31 23:00"]' if sys.platform == 'linux' else b''
 VARIABLES = [
     (program, more)
     for more in ({}, {'HOME': '/h'}, {'HOME': '/h', 'A': 'b=c', 'E': '', 'U': '\u00e9\udcff\udce3\udc81', 'N\udcff': '1'}, {'B' * 3000: 'x' * 100000})
@@ -1221,7 +1234,7 @@ INDENTS = ['-1', '-2', '0', '3', '7', '8', '', 'x', '3x', '8x', '-1x', '+3', ' 3
 
 def check_system(ref_jq, candidate, work, env):
     """The environment, time zones and the clock, also without /proc, as on macOS, and --indent."""
-    cases = [(['-c', ZONED], {} if zone is None else {'TZ': zone}, TIMES) for zone in ZONES]
+    cases = [(['-c', ZONED], {} if zone is None else {'TZ': zone}, TIMES + EARLY) for zone in ZONES]
     cases += [(['-nc', program], more, None) for program, more in VARIABLES]
     cases += [(['-c', program], {}, b'1 2') for program in CLOCK]
     for width in INDENTS:
@@ -1243,7 +1256,12 @@ def check_system(ref_jq, candidate, work, env):
             # through the same shell for both, which may add variables of its own
             ref, cand = (subprocess.run([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
             if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
-                raise AssertionError(f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r}\nhere={cand!r}')
+                text = f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r:.2000}\nhere={cand!r:.2000}'
+                # fjq reads TZ as the C library of Linux does, on every system
+                if sys.platform != 'linux' and more.get('TZ', 'UTC') != 'UTC':
+                    print('note: a time zone by the C library of this jq:', text)
+                else:
+                    differ(text)
             passed += 1
         # the time is right, and `now` looks at the clock each time
         for program, text in (('now', b'1'), ('now, ([range(300000)] | length | empty), now', b'1')):
@@ -1251,7 +1269,7 @@ def check_system(ref_jq, candidate, work, env):
             done = subprocess.run([*way, str(candidate), program], cwd=work, env=env, input=text, capture_output=True, timeout=30)
             times = [float(line) for line in done.stdout.split()]
             if done.returncode or not times or not early <= times[0] <= times[-1] <= time.time():
-                raise AssertionError(f'now{label}: {done!r}')
+                differ(f'now{label}: {done!r}')
             passed += 1
         with subprocess.Popen([*way, str(candidate), '--unbuffered', 'now'], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tool:
             tool.stdin.write(b'1\n')
@@ -1262,11 +1280,11 @@ def check_system(ref_jq, candidate, work, env):
             tool.stdin.close()
             second = float(tool.stdout.readline())
         if not 1 <= second - first < 60:
-            raise AssertionError(f'now{label}: {first} and {second} for inputs more than a second apart')
+            differ(f'now{label}: {first} and {second} for inputs more than a second apart')
         passed += 1
     built = subprocess.run([str(candidate), '--build-configuration'], cwd=work, env=env, capture_output=True, timeout=30)
     if built.returncode or built.stdout.count(b'\n') != 1:
-        raise AssertionError(f'--build-configuration: {built!r}')
+        differ(f'--build-configuration: {built!r}')
     return passed + 1
 
 
@@ -1314,7 +1332,7 @@ def check_stream(ref_jq, candidate, work, env):
         nonlocal passed
         ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
         if ref != cand and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
-            raise AssertionError(f'stream: args={args!r} text={text[:2000]!r}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
+            differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
         passed += 1
 
     for text in STREAM_ERRORS:
@@ -1410,12 +1428,12 @@ def check_modules(ref_jq, candidate, work, env):
         # a message without a place in a program is the same as well
         alone = ref.returncode == 3 and b' at /' not in ref.stderr and b'top-level' not in ref.stderr
         if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr:
-            raise AssertionError(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+            differ(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
         passed += 1
     for home in ({}, {'HOME': str(top / 'lib')}, {'HOME': str(top / 'none')}, {'HOME': ''}, {'HOME': 'home'}):
         ref, cand = (subprocess.run([str(tool), '-nc', '[1] | keys'], cwd=top, env={**{k: v for k, v in env.items() if k != 'HOME'}, **home}, capture_output=True, timeout=30) for tool in (ref_jq, candidate))
         if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
-            raise AssertionError(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
+            differ(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
         passed += 1
     return passed
 
@@ -1510,16 +1528,16 @@ def run_suite(candidate):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if cand.returncode != ref.returncode:
-                raise AssertionError(
+                differ(
                     f'{label}: exit code mismatch (expected {ref.returncode}, got {cand.returncode})\n'
                     f'args={args!r}\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stderr or ref.stderr:
-                raise AssertionError(
+                differ(
                     f'{label}: unexpected stderr\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stdout != ref.stdout:
-                raise AssertionError(
+                differ(
                     f'{label}: stdout mismatch\nargs={args!r}\n'
                     f'expected_len={len(ref.stdout)} head={ref.stdout[:200]!r}\n'
                     f'got_len     ={len(cand.stdout)} head={cand.stdout[:200]!r}'
@@ -1539,11 +1557,11 @@ def run_suite(candidate):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if ref.returncode <= 0 or cand.returncode <= 0:
-                raise AssertionError(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
+                differ(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
             if not cand.stderr:
-                raise AssertionError(f'{label}: expected non-empty stderr on error')
+                differ(f'{label}: expected non-empty stderr on error')
             if cand.stdout:
-                raise AssertionError(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
+                differ(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
             passed += 1
 
         cut = cuts_at_nul(ref_jq, work, env)
@@ -1564,7 +1582,7 @@ def run_suite(candidate):
             if got[0] == want[0] == 2 and got[1] == want[1] and got[2] and want[2]:
                 return
             if got != want:
-                raise AssertionError(f'{label}\nargs={args!r}\nstdin={stdin_data!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'{label}\nargs={args!r}\nstdin={stdin_data!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
 
         for program, documents in PROGRAMS:
             agree('program', ['-c', program], documents)
@@ -1639,7 +1657,7 @@ def run_suite(candidate):
                 args, document = ['-c', form % expression], b'{"a":{"b":1}}'
                 ref, cand = (run_tool(tool, args, work, env, document) for tool in (ref_jq, candidate))
                 if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or ref.returncode != 3 and ref.stderr != cand.stderr:
-                    raise AssertionError(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+                    differ(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
                 passed += 1
 
         passed += check_system(ref_jq, candidate, work, env)
@@ -1655,7 +1673,7 @@ def run_suite(candidate):
         for program in SOURCES:
             ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
             if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
-                raise AssertionError(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+                differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
             passed += 1
         passed += check_modules(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
@@ -1672,13 +1690,17 @@ def run_suite(candidate):
             agree('random', ['-c', *flags, program], b'\n'.join(random_text(rng) for _ in range(rng.choice([1, 1, 2, 5]))))
             passed += 1
 
+    if FOUND:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences for {candidate}')
     print(f'test_fjq: {passed}/{passed} checks passed for {candidate}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate jq/fjq binary')
+    parser.add_argument('--first', action='store_true', help='stop at the first difference')
     args = parser.parse_args()
+    LIMIT[0] = 1 if args.first else LIMIT[0]
     run_suite(resolve_bin(args.candidate))
 
 

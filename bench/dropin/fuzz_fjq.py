@@ -6,8 +6,8 @@ Case number I of seed S is always the same. A case is a text of several records 
 command line; standard output, standard error and exit status all have to be the same as
 those of jq. Nothing is rewritten and nothing is left out.
 
-The texts are made for the tokenizer, which looks at strings in blocks of 64 bytes that
-start where a token starts: records of every length next to each other, so that a record
+The texts are made for the tokenizer, which looks at strings in blocks of 64 bytes:
+records of every length next to each other, so that a record
 lies anywhere in the window, strings and keys that end shortly before, at and after 64,
 128 and 192 bytes from the start of the record, escapes and characters of several bytes
 across those borders, numbers in every spelling, blanks in every place, duplicate keys,

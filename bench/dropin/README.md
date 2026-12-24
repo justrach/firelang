@@ -39,6 +39,8 @@ python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --s
 python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --quick
 ```
 
+`fuzz_fjq.py` makes texts for the tokenizer of `fjq`, whole and broken, and compares output, messages and exit status with those of jq: `python3 -B bench/dropin/fuzz_fjq.py .fire-build/tools/fjq --cases 3000 --seed 1`.
+
 Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed in `~17s`, `739` quick in `~7s`):
 - `fjq`: `298 real + 736 fuzz = 1034` cases/seed (exact match vs `/usr/bin/jq` on all tracked repo JSON and valid fuzz docs; numbers beyond RFC 8259 such as `01`, `1.`, `.5`, `NaN` and `Infinity` match as well, and after a runtime error both go on with the next input).
 - `fawk`: `31 real + 481 fuzz = 512` cases/seed (exact match vs `/usr/bin/awk`).
@@ -117,7 +119,8 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 - With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
 - `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
 - The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number.
-- `break` inside `try` is not caught by it, as in later releases.
+- `break` inside `try`, or behind a pattern with `?//`, is not caught by it, as in later releases.
+- `TZ` is read by the rules of glibc, and `mktime` knows the years before 1900, on every system: jq leaves both to the C library, so that of macOS answers differently for `TZ=nonsense`, and refuses such years with `invalid gmtime representation`.
 - `--help` and `--build-configuration` have texts of their own.
 - A variable of the environment without `=`, which no shell makes, is left out.
 - What `--seq` says about malformed texts, and some of what stands after `jq: error:` on standard error, can differ in wording.
