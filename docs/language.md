@@ -195,6 +195,17 @@ Checked `+`, `-` and `*` on `u64` must prove they stay in range. `Bit.add`, `Bit
 
 On x64 the scalar backend keeps the left operand in `RAX` and the right operand in `R8+r` with REX.B, so `Bit.mul` is `IMUL RAX, r8` — never `IMUL RAX, RAX`. `bench/check_bit_wrap.py` checks wraparound identities for `Bit.add` / `Bit.sub` / `Bit.mul` and that a frame-free `Float.sqrt` loop emits a legal `fsqrt` (not the unallocated 1-source encoding `0x1E62C000`).
 
+### Rounding of Floats
+
+Each `Float` operation rounds its result to the nearest binary64, with one exception. On ARM64 a product written directly inside a sum or a difference, as in `Float.add(Float.mul(a, b), c)` or `Float.sub(c, Float.mul(a, b))`, is one fused operation and rounds once. x64 rounds twice, also on x86-64-v3, so the last digits of the two can differ:
+
+| `a = b = 0.1`, `c = -0.01` | ARM64 | x64 |
+|---|---|---|
+| `Float.add(Float.mul(a, b), c)` | 9.0205620750793972e-19 | 1.7347234759768071e-18 |
+| `let p := Float.mul(a, b); Float.add(p, c)` | 1.7347234759768071e-18 | 1.7347234759768071e-18 |
+
+If a result has to be the same on every machine, bind the product with `let`, as in the second row. `bench/check_float_rounding.py` checks both forms, straight and in loops.
+
 ### Byte masks
 
 A byte mask compares 64 bytes of a slice at once and returns one bit for each:
