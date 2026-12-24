@@ -117,23 +117,23 @@ ONCE, TWICE = 'xlEmit(d,g,0)', 'xlEmit(d,g,0)&&(let r:=xlRw(a,o);xlEmit(d,g,0))'
 # What the compiler clears before a function: (where, cells, program, program before it whose cells would change its code)
 CLEARED = {'lRe': ('loop.fire', 'linux-arm64'), 'xlZ': ('xloop.fire', 'linux-x64')}
 LEFT = [
-    ('lRe', (168, 226, 279), 'random_loop 9', 'random_states 5'),
     ('lRe', (171,), 'random_states 9', 'calls_6_2'),
-    ('lRe', (172, 173, 174, 175, 176, 177, 178, 179), 'random_guards 15', 'random_inlined 5'),
-    ('lRe', (181,), 'random_fields 100', 'random_loop 171'),
-    ('lRe', (183, 195, 218, 219), 'random_loop 2', 'random_buffers 12'),
+    ('lRe', (172, 173, 174, 175, 176, 177, 178, 179), 'store_in_value', 'random_guards 15'),
+    ('lRe', (183, 218, 219), 'random_loop 2', 'random_buffers 12'),
     ('lRe', (184,), 'random_loop 5', 'random_calls 8'),
-    ('lRe', (188, 216), 'random_fields 135', 'random_fields 130'),
     ('lRe', (190,), 'random_loop 101', 'random_loop 128'),
     ('lRe', (192,), 'saved_once', 'bool_calls'),
-    ('lRe', (194,), 'call_in_float_index', 'row_pointer_word'),
+    ('lRe', (195,), 'nested_sub', 'block_call'),
     ('lRe', (197,), 'turned_60', 'random_inlined 12'),
+    ('lRe', (226,), 'moved_wrap', 'calls_6_2'),
     ('lRe', (268,), 'random_loop 15', 'call_between'),
+    ('lRe', (279,), 'random_loop 9', 'random_states 5'),
     ('lRe', (280,), 'random_calls 11', 'random_buffers 5'),
-    ('lRe', (281,), 'random_buffers 5', 'random_states 8'),
-    ('xlZ', (265,), 'random_loop 2', 'random_buffers 12'),
+    ('lRe', (281,), 'call_every_round', 'random_buffers 14'),
+    ('lRe', (285,), 'random_fields 124', 'random_loop 142'),
+    ('xlZ', (266,), 'random_states 115', 'random_fields 110'),
     ('xlZ', (270,), 'random_loop 9', 'random_states 5'),
-    ('xlZ', (277,), 'axpy_header_let', 'random_buffers 12'),
+    ('xlZ', (277,), 'compare_in_float_index', 'turned_81'),
     ('xlZ', (283,), 'random_states 6', 'saved_once'),
 ]
 AFTER = [('random_fields 115', 'random_loop 168'), ('random_fields 169', 'random_fields 135'), ('random_arms 105', 'random_loop 132')]
@@ -1280,9 +1280,10 @@ def program(name):
 
 
 def code(compiler, target, text):
-    """What the compiler makes of a program: the code in its ELF object, without the zeros in front."""
+    """What the compiler makes of a program: the code in its ELF object, without the zeros in front. Empty if it refuses."""
     res = subprocess.run([str(compiler), f'--{target}', '--lib', 'k'], input=text.encode(), capture_output=True, timeout=600)
-    assert res.returncode == 0, res.stderr.decode()
+    if res.returncode:
+        return b''
     start, count = struct.unpack_from('<Q', res.stdout, 40)[0], struct.unpack_from('<H', res.stdout, 60)[0]
     for k in range(count):
         kind, flags, _, offset, size = struct.unpack_from('<IQQQQ', res.stdout, start + 64 * k + 4)
@@ -1295,20 +1296,28 @@ def depends(compiler, target, first, second):
     text, before = program(first), program(second).replace('#eval', '--')
     for name in set(re.findall(r'^\s*(?:partial )?def (\w+)', before, re.M)):
         before = re.sub(rf'(?<![\w.]){name}(?=\()', f'before_{name}', before)
-    return not code(compiler, target, f'{before}\n{text}').endswith(code(compiler, target, text))
+    alone = code(compiler, target, text)
+    assert alone, f'{first} does not compile for {target}'
+    return not code(compiler, target, f'{before}\n{text}').endswith(alone)
 
 
 def uncleared(source, function, cell):
-    """The source without the one cell in what this function clears."""
+    """The source without this one cell in what the function clears."""
     at = source.index(f'partial def {function}(')
     line = source[at:source.index('\n', at)]
-    for m in re.finditer(r'(?<!\w)(?:put\((\d+),\d+\)|(lCr|xlCl)\((\d+),(\d+)(,\d+)?\))', line):
+
+    def less(m):
         first = int(m[1] or m[3])
         last = first if m[1] else int(m[4]) if m[5] else first + int(m[4]) - 1
-        if first <= cell <= last:
-            less = '0' if m[1] else f'({m[2]}({first},{cell - 1}{m[5]})+{m[2]}({cell + 1},{last}{m[5]}))' if m[5] else f'(lCr({first},{cell - first})+lCr({cell + 1},{last - cell}))'
-            return source[:at] + line[:m.start()] + less + line[m.end():] + source[at + len(line):]
-    raise AssertionError(f'{function} does not clear {cell}')
+        if not first <= cell <= last:
+            return m[0]
+        if m[1]:
+            return '0'
+        return f'({m[2]}({first},{cell - 1}{m[5]})+{m[2]}({cell + 1},{last}{m[5]}))' if m[5] else f'(lCr({first},{cell - first})+lCr({cell + 1},{last - cell}))'
+
+    left = re.sub(r'(?<!\w)(?:put\((\d+),\d+\)|(lCr|xlCl)\((\d+),(\d+)(,\d+)?\))', less, line)
+    assert left != line, f'{function} does not clear {cell}'
+    return source[:at] + left + source[at + len(line):]
 
 
 KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states, random_fields, random_arms
