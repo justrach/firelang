@@ -1810,6 +1810,45 @@ partial def go(b: Bytes, i: u64, j: u64, n: u64, acc: u64, st: u64) : u64
       if (j < 9) { i = 0; j ^= 77; acc *= 5; st = 1; } else { acc = acc * 7 + i; i++; j--; }
     }
   }'''),
+    # The loop that counts is tried first and given up after its first jump: nothing may bind that jump later.
+    'count_given_up_not_and': (f'''
+partial def go(m: MutBytes, j: u64, k: u64, n: u64, x: u64) : u64 :=
+  if j >= n || Bit.add(k, j) > 2199023255551 || Bit.add(Bit.mul(Bit.add(k, j), 8), 8) > byteLen(m) || j > 2199023255551 || Bit.add(Bit.mul(j, 8), 8) > byteLen(m) then x else
+  let t := byteGet64(m, Bit.mul(Bit.add(k, j), 8));
+  let u := byteGet64(m, Bit.mul(j, 8));
+  if !(t < u && u > x) then go(m, j + 1, k, n, Bit.add(Bit.mul(x, 31), u)) else go(m, j + 1, k, n, Bit.xor(x, t))
+{MAIN}go(m, 0, Bit.and(p, 3), n, q)''', '''
+  u64 k = p & 3, x = q;
+  for (u64 j = 0; j < n && (k + j) * 8 + 8 <= m->n; j++) {
+    u64 t = load(m, (k + j) * 8), u = load(m, j * 8);
+    x = t < u && u > x ? x ^ t : x * 31 + u;
+  }
+  return x;'''),
+    'count_given_up_exit': (f'''
+partial def go(m: MutBytes, j: u64, k: u64, n: u64, x: u64) : u64 :=
+  if j >= n || Bit.add(k, j) > 2199023255551 || Bit.add(Bit.mul(Bit.add(k, j), 8), 8) > byteLen(m) || j > 2199023255551 || Bit.add(Bit.mul(j, 8), 8) > byteLen(m) then x else
+  let t := byteGet64(m, Bit.mul(Bit.add(k, j), 8));
+  let u := byteGet64(m, Bit.mul(j, 8));
+  if t < u && u > x then Bit.add(t, x) else go(m, j + 1, k, n, Bit.xor(x, t))
+{MAIN}go(m, 0, Bit.and(p, 3), n, q)''', '''
+  u64 k = p & 3, x = q;
+  for (u64 j = 0; j < n && (k + j) * 8 + 8 <= m->n; j++) {
+    u64 t = load(m, (k + j) * 8), u = load(m, j * 8);
+    if (t < u && u > x) return t + x;
+    x ^= t;
+  }
+  return x;'''),
+    # The loop that counts tests only j < n. The loop behind it tests the length again.
+    'count_then_test': (f'''
+partial def go(m: MutBytes, j: u64, n: u64, x: u64) : u64 :=
+  if j >= n || Bit.add(j, 2) > 4096 || Bit.add(Bit.mul(Bit.add(j, 2), 8), 8) > byteLen(m) || j > 2199023255551 || Bit.add(Bit.mul(j, 8), 8) > byteLen(m) then x else
+  let u := byteGet64(m, Bit.mul(j, 8));
+  let t := byteGet64(m, Bit.mul(Bit.add(j, 2), 8));
+  go(m, j + 1, n, Bit.add(Bit.mul(x, 31), Bit.xor(t, u)))
+{MAIN}go(m, 0, n, q)''', '''
+  u64 x = q;
+  for (u64 j = 0; j < n && j * 8 + 24 <= m->n; j++) x = x * 31 + (load(m, j * 8) ^ load(m, j * 8 + 16));
+  return x;'''),
     # A new Stat is 64 bytes of the frame that are cleared through a pointer, next to stored parameters.
     'buffer_stat': (f'''
 partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
@@ -2228,6 +2267,10 @@ MUTATIONS = [
     ('loop.fire', 'if lGe(s+7,216,2)then 0 else put(216,0)', '0', 'linux-arm64', 'second_address_after_or'),
     ('loop.fire', 'lTop()+lCr(185,5)+put(216,0)+put(217,0)+lIx(0)', 'lTop()+lCr(185,5)+lIx(0)', 'linux-arm64', 'inlined_over_addresses'),
     ('loop.fire', 'if cell(166)=v+1 then put(166,0)else 0', '0', 'linux-arm64', 'step_of_replaced'),
+    ('xloop.fire', 'let a:=cell(248);let b:=put(248,0);if!xlET(u,i)then', 'let a:=cell(248);let b:=0;if!xlET(u,i)then', 'native', 'count_given_up_not_and'),
+    ('xloop.fire', 'let a:=cell(248);let b:=put(248,0);if!xlET(xl2(e),i)then', 'let a:=cell(248);let b:=0;if!xlET(xl2(e),i)then', 'native', 'count_given_up_exit'),
+    ('xloop.fire', 'let p:=xlSv();let a:=put(248,0);if xlET(e,i)', 'let p:=xlSv();let a:=0;if xlET(e,i)', 'native', 'count_given_up_exit'),
+    ('xloop.fire', 'let B:=put(244,0);if!xlRt(d,e,L)', 'let B:=0;if!xlRt(d,e,L)', 'native', 'count_then_test'),
     ('bytebuf.fire', 'if b>3 then 0 else if e>=32 then b else if f>=32 then b-1 else b-2', '0', 'linux-arm64', 'multiply_sub'),
     ('bytebuf.fire', '||lFt(d))then 32', '||cell(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
     ('xloop.fire', 'if g>=16||xlFix(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)then 32', 'native', 'let_in_pinned_register'),
