@@ -39,6 +39,10 @@ itself without a jump back.
 x64 emits a function twice when it did not need every register it saved. The second emission must not see anything that
 the first one left behind: a compiler that always emits twice must return the same objects as one that emits once.
 
+The code of a function must not depend on the functions that were compiled before it in the same file: a pair of programs
+has the same code for the second one as that one alone. This holds only if every cell of the compiler that a function
+reads before it writes it is cleared; LEFT has one pair for each such cell.
+
 Each program gets 48 inputs. Slices end before a guard page or start after one, and the bytes around them are compared too.
 A ByteBuf and a Buffer end before one.
 Targets: native, linux-x64-v3, linux-arm64 under qemu and windows-x64 with ms_abi when the host can run them.
@@ -57,6 +61,8 @@ import argparse
 import itertools
 import os
 import random
+import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -107,6 +113,32 @@ NO_LOOPS = [
 FRAMED = 'xlEmit(d,g,0)&&(let u:=xlCs(0);u=cell(231)||(let r:=xlRw(a,o)+put(231,u);xlEmit(d,g,0)&&xlCs(0)=u))'
 PROOFS = 'let j:=if a4()then 0 else proveAll(a);', 'let j:=0;'  # these two never run a program
 ONCE, TWICE = 'xlEmit(d,g,0)', 'xlEmit(d,g,0)&&(let r:=xlRw(a,o);xlEmit(d,g,0))'
+
+# What the compiler clears before a function: (where, cells, program, program before it whose cells would change its code)
+CLEARED = {'lRe': ('loop.fire', 'linux-arm64'), 'xlZ': ('xloop.fire', 'linux-x64')}
+LEFT = [
+    ('lRe', (168, 226, 279), 'random_loop 9', 'random_states 5'),
+    ('lRe', (171,), 'random_states 9', 'calls_6_2'),
+    ('lRe', (172, 173, 174, 175, 176, 177, 178, 179), 'random_guards 15', 'random_inlined 5'),
+    ('lRe', (181,), 'random_fields 100', 'random_loop 171'),
+    ('lRe', (183, 195, 218, 219), 'random_loop 2', 'random_buffers 12'),
+    ('lRe', (184,), 'random_loop 5', 'random_calls 8'),
+    ('lRe', (188, 216), 'random_fields 135', 'random_fields 130'),
+    ('lRe', (190,), 'random_loop 101', 'random_loop 128'),
+    ('lRe', (192,), 'saved_once', 'bool_calls'),
+    ('lRe', (194,), 'call_in_float_index', 'row_pointer_word'),
+    ('lRe', (197,), 'turned_60', 'random_inlined 12'),
+    ('lRe', (268,), 'random_loop 15', 'call_between'),
+    ('lRe', (280,), 'random_calls 11', 'random_buffers 5'),
+    ('lRe', (281,), 'random_buffers 5', 'random_states 8'),
+    ('xlZ', (265,), 'random_loop 2', 'random_buffers 12'),
+    ('xlZ', (270,), 'random_loop 9', 'random_states 5'),
+    ('xlZ', (277,), 'axpy_header_let', 'random_buffers 12'),
+    ('xlZ', (283,), 'random_states 6', 'saved_once'),
+]
+AFTER = [('random_fields 115', 'random_loop 168'), ('random_fields 169', 'random_fields 135'), ('random_arms 105', 'random_loop 132')]
+# A fact without a key, left by the function before, must not count in a comparison of facts.
+VOID = 'loop.fire', 'bool:=cell(s)=0||lGe(s,c,n)', 'bool:=lSn(s,c,n)'
 
 # (what went wrong, target, with loops, file, text, text with the fault)
 FAULTS = [
@@ -1241,6 +1273,44 @@ def emitted_twice(once, twice, work, pool):
     return len(todo), [f'{case[1]} on {case[0]}' for case, bad in zip(todo, pool.map(differs, todo)) if bad]
 
 
+
+def program(name):
+    kind, _, seed = name.partition(' ')
+    return globals()[kind](int(seed)) if seed else shapes.PROGRAMS[name][0] if name in shapes.PROGRAMS else shapes.calls()[name]
+
+
+def code(compiler, target, text):
+    """What the compiler makes of a program: the code in its ELF object, without the zeros in front."""
+    res = subprocess.run([str(compiler), f'--{target}', '--lib', 'k'], input=text.encode(), capture_output=True, timeout=600)
+    assert res.returncode == 0, res.stderr.decode()
+    start, count = struct.unpack_from('<Q', res.stdout, 40)[0], struct.unpack_from('<H', res.stdout, 60)[0]
+    for k in range(count):
+        kind, flags, _, offset, size = struct.unpack_from('<IQQQQ', res.stdout, start + 64 * k + 4)
+        if kind == 1 and flags & 4:
+            return res.stdout[offset:offset + size].lstrip(b'\0')
+
+
+def depends(compiler, target, first, second):
+    """Whether the code of the first program changes when the functions of the second one stand before it."""
+    text, before = program(first), program(second).replace('#eval', '--')
+    for name in set(re.findall(r'^\s*(?:partial )?def (\w+)', before, re.M)):
+        before = re.sub(rf'(?<![\w.]){name}(?=\()', f'before_{name}', before)
+    return not code(compiler, target, f'{before}\n{text}').endswith(code(compiler, target, text))
+
+
+def uncleared(source, function, cell):
+    """The source without the one cell in what this function clears."""
+    at = source.index(f'partial def {function}(')
+    line = source[at:source.index('\n', at)]
+    for m in re.finditer(r'(?<!\w)(?:put\((\d+),\d+\)|(lCr|xlCl)\((\d+),(\d+)(,\d+)?\))', line):
+        first = int(m[1] or m[3])
+        last = first if m[1] else int(m[4]) if m[5] else first + int(m[4]) - 1
+        if first <= cell <= last:
+            less = '0' if m[1] else f'({m[2]}({first},{cell - 1}{m[5]})+{m[2]}({cell + 1},{last}{m[5]}))' if m[5] else f'(lCr({first},{cell - first})+lCr({cell + 1},{last - cell}))'
+            return source[:at] + line[:m.start()] + less + line[m.end():] + source[at + len(line):]
+    raise AssertionError(f'{function} does not clear {cell}')
+
+
 KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states, random_fields, random_arms
 # Later programs that show a fault which the first ones do not: always run.
 SEEN = {random_loop: [207, 827, 1261], random_guards: [940, 1089], random_arms: [370, 397, 565, 880]}
@@ -1278,15 +1348,27 @@ def main() -> int:
             (work / name).mkdir()
             return masks.mutant(firec, work / name, sources, file, old, new)
 
-        def twice(sources):
+        def unproved(sources):
             assert sources['core.fire'].count(PROOFS[0]) == 1
-            quick = sources | {'core.fire': sources['core.fire'].replace(*PROOFS)}
+            return sources | {'core.fire': sources['core.fire'].replace(*PROOFS)}
+
+        def twice(sources):
+            quick = unproved(sources)
             return emitted_twice(compiler('once', quick, 'xloop.fire', FRAMED, ONCE), compiler('twice', quick, 'xloop.fire', FRAMED, TWICE), work, pool)
 
         if args.faults:
             count, found = twice(files | {'xloop.fire': files['xloop.fire'].replace('+lCl(M);let z1', ';let z1')})
             assert found, 'NOT CAUGHT: the second emission sees the registers of the first one'
             print(f'CAUGHT the second emission sees the registers of the first one: {len(found)} of {count} objects differ', flush=True)
+            quick = unproved(files)
+            for where, cells, first, second in LEFT:
+                file, target = CLEARED[where]
+                for cell in cells:
+                    one = compiler(f'{where}{cell}', quick | {file: uncleared(files[file], where, cell)})
+                    assert depends(one, target, first, second), f'NOT CAUGHT: {where} leaves cell {cell}'
+                    print(f'CAUGHT {where} leaves cell {cell}: {first} after {second}', flush=True)
+            assert depends(compiler('void', quick, *VOID), 'linux-arm64', *AFTER[0]), 'NOT CAUGHT: words of a fact that says nothing are compared'
+            print('CAUGHT words of a fact that says nothing are compared', flush=True)
             faults = [(what, target, None, *rest) for what, target, *rest in FAULTS] + [('a wrong scale: ' + what, 'linux-x64', *rest) for what, *rest in SCALES]
             runs = [(what, compiler(f'fault{k}', files if with_loops else plain, *change), v, kind)
                     for k, (what, target, kind, with_loops, *change) in enumerate(faults) for v in todo if v[1].endswith(target)]
@@ -1297,6 +1379,13 @@ def main() -> int:
             count, found = twice(files)
             assert not found, f'a second emission differs: {", ".join(found)}'
             print(f'PASS a second emission returns the same {count} objects', flush=True)
+            single = compiler('single', unproved(files))
+            some, names = random.Random(9), [f'{make.__name__} {k}' for make in KINDS if make is not system_loop for k in range(1, 41)]
+            pairs = [*AFTER, *((a, b) for _, _, a, b in LEFT), *((name, some.choice(names)) for name in names)]
+            for target in ('linux-arm64', 'linux-x64', 'linux-x64-v3'):
+                found = [f'{a} after {b}' for (a, b), bad in zip(pairs, pool.map(lambda pair: depends(single, target, *pair), pairs)) if bad]
+                assert not found, f'{target}: the code depends on the function before it: {", ".join(found)}'
+                print(f'PASS {target}: the code of {len(pairs)} programs does not depend on the functions before them', flush=True)
         bad = {name: {} for name, *_ in runs}
         for part in [some[k:k + STEP] for some in sets for k in range(0, len(some), STEP)]:
             words, system = part[0][0] in (word_loop, system_loop), part[0][0] is system_loop  # a part has programs of one kind
