@@ -171,7 +171,8 @@ uint64_t fire_os_environ(FireByteBuf *dst) {
 }
 
 /* Io */
-uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_now_us(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000; }
+uint64_t fire_os_now(void) { return fire_os_now_us() / 1000000; }
 uint64_t fire_os_errno(void) { return (uint64_t)errno; }
 uint64_t fire_os_ignore_sigpipe(void) { signal(SIGPIPE, SIG_IGN); return 0; }
 uint64_t fire_os_chdir(const FireBytes *path) { char name[4096]; uint64_t err = path_to_cstr(path, name); return err ? err : chdir(name) ? map_errno(errno) : 0; }
@@ -287,9 +288,8 @@ FireBuffer *fire_os_opendir(const FireBytes *path) {
     return r;
 }
 FireBuffer *fire_os_fdopendir(uint64_t fd) { return fd <= 2 || fd > INT_MAX ? invalid() : dir_adopt((int)fd); }
-FireBuffer *fire_os_dirfd(uint64_t h) {
-    DirSlot *s = acquire(h, 0); if (!s) return invalid();
-    int fd = dirfd(s->dp); pthread_mutex_unlock(&s->lock); return (fd < 0) ? invalid() : make_pair((uint64_t)fd, 0);
+FireBuffer *fire_os_dirfd(uint64_t h) { /* the low half of a handle that is good */
+    DirSlot *s = acquire(h, 0); if (s) pthread_mutex_unlock(&s->lock); return s ? make_pair(h & 0xffffffffU, 0) : invalid();
 }
 FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (!out) return invalid();

@@ -2387,10 +2387,30 @@ partial def setThreshold(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
            else 0;
   cfgSet(cfgSet(cfg, cThreshold(), n), cThreshNeg(), if neg then 1 else 0)
 
+partial def blanksEnd(s: Bytes, i: u64) : u64 :=
+  if i < byteLen(s) && (byteGet(s, i) = 32 || (byteGet(s, i) >= 9 && byteGet(s, i) <= 13)) then blanksEnd(s, i + 1) else i
+
+partial def depthValue(s: Bytes, i: u64, base: u64, most: u64, acc: u64) : u64
+  requires base = 8 || base = 10 || base = 16
+:=
+  if i >= byteLen(s) then acc else
+  let d := digitOf(byteGet(s, i));
+  if d >= base || d > most || acc > (most - d) / base then none() else depthValue(s, i + 1, base, most, Bit.add(Bit.mul(acc, base), d))
+
+-- The depth is a number as strtoimax reads it, and may be negative: then there is no limit, as with the
+-- number as it is here, 2^64 less. BSD du takes none of these.
 partial def setMaxDepth(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
-  let n := if byteLen(s) > 0 && digitOf(byteGet(s, byteLen(s) - 1)) < 16 then parseSize(s, 0) else none();
-  let e := if n = none() then fail(lit("invalid maximum depth '"), s, lit("'")) else 0;
-  cfgSet(cfgSet(cfg, cMaxDepth(), n), cDepthSet(), 1)
+  let i := blanksEnd(s, 0);
+  let sign := if i < byteLen(s) then byteGet(s, i) else 0;
+  let neg := sign = 45;
+  let first := if neg || sign = 43 then Bit.add(i, 1) else i;
+  let zero := Bit.add(first, 1) < byteLen(s) && first < byteLen(s) && byteGet(s, first) = 48;
+  let hex := zero && first + 1 < byteLen(s) && (byteGet(s, first + 1) = 120 || byteGet(s, first + 1) = 88);
+  let from := if hex then first + 2 else first;
+  let n := if from >= byteLen(s) then none()
+           else depthValue(s, from, if hex then 16 else if zero then 8 else 10, if neg then 9223372036854775808 else 9223372036854775807, 0);
+  let e := if n = none() || (neg && isMac()) then fail(lit("invalid maximum depth '"), s, lit("'")) else 0;
+  cfgSet(cfgSet(cfg, cMaxDepth(), if neg then Bit.sub(0, n) else n), cDepthSet(), 1)
 
 partial def setThreads(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let n := byteLen(s);
@@ -2608,7 +2628,9 @@ partial def resolve(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
   let depth := setting(byteBufBytes(cfg), cMaxDepth());
   let deep := sum && setting(byteBufBytes(cfg), cDepthSet()) != 0;
   let e1 := if sum && setting(byteBufBytes(cfg), cAll()) != 0 then fail(lit("cannot both summarize and show all entries"), lit(""), lit("")) else 0;
-  let e2 := if deep && depth != 0 then fail(lit("warning: summarizing conflicts with --max-depth"), lit(""), lit("")) else 0;
+  let sign := if depth >= 9223372036854775808 then append(byteBuf(0), lit("-")) else byteBuf(0);
+  let shown := appendU64(sign, if depth >= 9223372036854775808 then Bit.sub(0, depth) else depth);
+  let e2 := if deep && depth != 0 then fail(lit("warning: summarizing conflicts with --max-depth="), byteBufBytes(shown), lit("")) else 0;
   let e3 := if deep then writeOnce(Io.stderr, lit("fdu: warning: summarizing is the same as using --max-depth=0\n")) else 0;
   let c1 := if sum then cfgSet(cfg, cMaxDepth(), 0) else cfg;
   let inodes := setting(byteBufBytes(c1), cInodes()) != 0;
