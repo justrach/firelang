@@ -1293,7 +1293,9 @@ def look_suite(candidate, ref_fd, base):
     env = {**plain, 'PATH': str(fake)}
     if root and platform.system() == 'Linux':
         for args, same in ((['-o', 'far.away'], ['-o', '1']), (['-o', '!far.away:far.away'], ['-o', '!1:2']), (['-o', ':far.away'], ['-o', ':2'])):
-            if run(candidate, args, kinds, env) != run(ref_fd, same, kinds, plain):
+            # Lines are in order only if a search takes less than 100 ms.
+            got, want = ((r[0], sorted(r[1].splitlines()), r[2]) for r in (run(candidate, args, kinds, env), run(ref_fd, same, kinds, plain)))
+            if got != want:
                 raise AssertionError(f'{args} with a user from getent')
             passed += 1
         if run(candidate, ['-o', 'near.by'], kinds, env)[0] != 2 or run(candidate, ['-o', 'near.by'], kinds, {**plain, 'PATH': str(base)})[0] != 2:
