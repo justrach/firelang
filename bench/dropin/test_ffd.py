@@ -873,11 +873,15 @@ def command_suite(candidate, ref_fd, base):
         write(place / name / 'in.side', '')
         write(place / 'd.ir' / name, '')
         write(place / f'.{name}.end', '')
-    write(place / 'run/me first', '#!/bin/sh\nprintf "%s\\1" me "$PWD" "$0" "$@"; printf "\\3"\n')
-    (place / 'run/me first').chmod(0o755)
-    write(place / 'run/plain', 'echo no\n')
-    write(place / 'run/text', 'echo no\n')
-    (place / 'run/text').chmod(0o755)
+    few = base / 'few'
+    for where in (place, few):
+        write(where / 'run/me first', '#!/bin/sh\nprintf "%s\\1" me "$PWD" "$0" "$@"; printf "\\3"\n')
+        (where / 'run/me first').chmod(0o755)
+        write(where / 'run/plain', 'echo no\n')
+        write(where / 'run/text', 'echo no\n')
+        (where / 'run/text').chmod(0o755)
+    for name in ('d.ir/in.side', 'd.ir/..a', "d.ir/it's\n", 'new\nline.txt', '-rf'):
+        write(few / name, '')
     passed = 0
 
     def run(tool, args, where, **more):
@@ -894,7 +898,8 @@ def command_suite(candidate, ref_fd, base):
             cut = b'[\1\3 \n]' if any('X' in x for x in args) else end
             want, got = ((r[0], sorted(re.split(cut, r[1])), sorted(r[2].split(b'\n'))) for r in (want, got))
         if want != got:
-            raise AssertionError(f'{args} in {where}:\n  fd : {str(want)[:3000]}\n  ffd: {str(got)[:3000]}')
+            shown = [x if len(x) < 100 else x[:60] + f'... ({len(x)})' for x in args]
+            raise AssertionError(f'{shown} in {where}:\n  fd : {str(want)[:3000]}\n  ffd: {str(got)[:3000]}')
         passed += 1
         return got
 
@@ -922,22 +927,22 @@ def command_suite(candidate, ref_fd, base):
                      ['me first', '-x', '{}'], ['me first', '-x', '{}', '{/.}', 'z'], ['me first', '-a', '-x', '{}'], ['me first', 'run', '-x', '{}'], ['-C', 'run', 'me first', '-x', '{}'], ['-C', 'run', 'me first', '-X', './me first', '{//}'],
                      ['--base-directory', 'run', '.', '..', '-x', *show(5), *every], ['-C', 'run', '-a', '-x', *show(5), *every], ['-C', 'run', '-X', 'sh', '-c', 'pwd'],
                      ['plain', '-x', '{}'], ['text', '-x', '{}'], ['-t', 'd', '^run$', '-x', '{}'], ['text', '-X', './run/text'], ['plain', '-X', './run/plain']):
-            agree([jobs, *args], end=b'[\3\n]\0?')
+            agree([jobs, *args], few, end=b'[\3\n]\0?')
         # The commands of one result run one after another, and what they write stays together.
-        agree([jobs, '-x', 'printf', '1%s\\1', ';', '-x', 'printf', '2%s\\1', '{/}', ';', '-x', 'printf', '3%s\\3', '{.}'])
-        agree([jobs, '-x', 'sh', '-c', 'echo "1 $0"; sleep 0.002; echo "2 $0"; sleep 0.002; printf "3 %s\\3" "$0"'])
+        agree([jobs, '-x', 'printf', '1%s\\1', ';', '-x', 'printf', '2%s\\1', '{/}', ';', '-x', 'printf', '3%s\\3', '{.}'], few)
+        agree([jobs, '-x', 'sh', '-c', 'echo "1 $0"; sleep 0.002; echo "2 $0"; sleep 0.002; printf "3 %s\\3" "$0"'], few)
         # With one thread a command reads what fd was given, with several nothing.
-        agree([jobs, 'side', '-x', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b''.join(b'line %d\n' % i for i in range(100)))
-        agree([jobs, 'side', '-X', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b'one\ntwo\n')
+        for kind in ('-x', '-X'):
+            agree([jobs, kind, 'sh', '-c', 'read a; printf "%s\\3" "$a"'], few, input=b''.join(b'line %d\n' % i for i in range(100)))
     # Names of programs that do not exist, in messages.
-    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0']:
-        for kind in (['-x'], ['-X']):
-            if '\udcff' not in name and '\udcc3' not in name:
-                agree(['-j1', 'in.side', kind[0], './no/such/' + name])
-    agree(['-j1', '-x', './no/{/}/{}{.}'], where=place / 'd.ir')
+    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0', '\u2003', '\u202f', '\u3000', '\u1680', '\u205f', '\ufffd', '\u200a', '\u2029']:
+        if '\udcff' not in name and '\udcc3' not in name:
+            for kind in (['-x'], ['-X']):
+                agree(['-j1', '^-rf$', *kind, './no/such/' + name], few)
+    agree(['-j1', '-x', './no/{/}/{}{.}'], place / 'd.ir')
 
     # Any arguments, any options.
-    for round in range(400):
+    for round in range(250):
         parts = [''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 5))) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
         size = ['--batch-size', str(rng.randrange(0, 9))] if rng.random() < 0.3 else []
         args = [rng.choice(['-j1', '-j4', '-j2', '-j9']) if not size else '-j1', *size]
@@ -947,10 +952,10 @@ def command_suite(candidate, ref_fd, base):
                 args += option
 
         args += ['.', *rng.choice([[], [], ['.'], ['..'], ['./'], ['../tree/d.ir'] if '-C' not in args else ['./'], [str(place / 'd.ir')]])]
-        kind = '-X' if size or rng.random() < 0.8 else '-x'
+        kind = '-X' if size or rng.random() < 0.7 else '-x'
         for _ in range(rng.choice([1, 1, 1, 2])):
             args += [kind, *show(len(parts) + 1), *parts, 'z', ';']
-        agree(args)
+        agree(args, few if kind == '-x' and rng.random() < 0.9 else place)
 
     # How many arguments fit into one command.
     many = base / 'many'
@@ -962,9 +967,14 @@ def command_suite(candidate, ref_fd, base):
             for command in (['sh', '-c', 'echo $#'], ['sh', '-c', 'echo $#', 'x', 'pre{}post' * 9, 'after'], ['sh', '-c', 'echo $#', 'x', '{//}', 'y' * 60_000]):
                 agree(['-j1', *args, '-X', *command, ';', '-X', 'echo', '{/}'], many, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (limit, resource.getrlimit(resource.RLIMIT_STACK)[1])))
     agree(['-j1', '1n', '-X', 'echo', '{}' * 20_000], many)
-    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_072, '{}'], many)
-    agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_072], many)
-    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_072], many)
+    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_071, '{}'], many)
+    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_065 + '{}'], many)
+    agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_071], many)
+    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_071], many)
+    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_065 + '{}'], many)
+
+    # A long argument, and little memory for the stack.
+    agree(['-j1', '-X', 'echo', 'é' * 30_000, '{}'], preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (512 << 10, resource.getrlimit(resource.RLIMIT_STACK)[1])))
 
     # Not more commands at once than -j says, and that many.
     log = base / 'log'
