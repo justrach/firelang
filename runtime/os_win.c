@@ -287,11 +287,12 @@ FireBuffer *fire_os_map_file(uint64_t fd) {
     if (GetFileType(h) != FILE_TYPE_DISK || !GetFileSizeEx(h, &size) || (uint64_t)size.QuadPart > FIRE_OS_MAX_BYTES) {
         CloseHandle(h); return invalid();
     }
-    FireByteBuf *b = fire_os_buf_alloc(0);
+    /* A view has no capacity, so that the first push copies it: its header is never one of the pool, which has one. */
+    FireByteBuf *b = size.QuadPart ? calloc(1, sizeof(FireByteBuf)) : fire_os_buf_alloc(0);
     if (size.QuadPart) {
-        HANDLE map = CreateFileMappingW(h, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+        HANDLE map = b ? CreateFileMappingW(h, NULL, PAGE_WRITECOPY, 0, 0, NULL) : NULL;
         if (map) { b->data = MapViewOfFile(map, FILE_MAP_COPY, 0, 0, size.QuadPart); CloseHandle(map); }
-        if (!b->data) { free(b); CloseHandle(h); return failure(); }
+        if (!b || !b->data) { free(b); CloseHandle(h); return failure(); }
         b->len = b->error = size.QuadPart;
     }
     CloseHandle(h); return make_pair((uintptr_t)b, 0);
