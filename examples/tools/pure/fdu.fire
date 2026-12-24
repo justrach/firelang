@@ -122,6 +122,9 @@ def kindDir() : u64 := 4
 def kindFile() : u64 := 8
 def kindLink() : u64 := 10
 def isMac() : bool := Io.target = 0 || Io.target = 3
+-- Whether Dir.readbulk gets the metadata of many entries in one call. bench/check_bulk.py sets this
+-- alone to true, to run that path on Linux.
+def hasBulk() : bool := isMac()
 def isLinux() : bool := Io.target = 1 || Io.target = 4
 def maxLen() : u64 := 17592186044416
 def none() : u64 := 18446744073709551615
@@ -199,27 +202,45 @@ partial def fail(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
   let w := writeRange(Io.stderr, msg, 0);
   Cli.exit(1)
 
-def errText(id: u64, b: ByteBuf) : ByteBuf :=
-  if id = 9 then append(b, lit("No such file or directory"))
-  else if id = 10 then append(b, lit("Permission denied"))
-  else if id = 11 then append(b, lit("Invalid argument"))
-  else append(b, lit("Input/output error"))
+partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let head := if n >= 10 then appendU64(b, n / 10) else b;
+  push(head, 48 + n % 10)
+
+-- An error is the id that Io gives it with the number of the system above, to be asked for at once.
+def lastError(id: u64) : u64 uses [Io] := Bit.add(Bit.shl(Io.errno(), 4), id)
+def errorId(e: u64) : u64 := Bit.and(e, 15)
+
+-- What the C library calls it. The numbers of Windows are others, so there the id has to do.
+partial def errText(e: u64, b: ByteBuf) : ByteBuf :=
+  let id := errorId(e);
+  let n := if isMac() || isLinux() then Bit.shr(e, 4) else 0;
+  if n = 0 then append(b, if id = 9 then lit("No such file or directory") else if id = 10 then lit("Permission denied")
+    else if id = 11 then lit("Invalid argument") else lit("Input/output error"))
+  else if n = (if isMac() then 62 else 40) then append(b, lit("Too many levels of symbolic links"))
+  else if n = (if isMac() then 63 else 36) then append(b, lit("File name too long"))
+  else if n = (if isMac() then 60 else 110) then append(b, if isMac() then lit("Operation timed out") else lit("Connection timed out"))
+  else if n = (if isMac() then 70 else 116) then append(b, if isMac() then lit("Stale NFS file handle") else lit("Stale file handle"))
+  else if n = (if isMac() then 57 else 107) then append(b, if isMac() then lit("Socket is not connected") else lit("Transport endpoint is not connected"))
+  else if n = 11 && isMac() then append(b, lit("Resource deadlock avoided"))
+  else if n = 1 then append(b, lit("Operation not permitted")) else if n = 2 then append(b, lit("No such file or directory"))
+  else if n = 5 then append(b, lit("Input/output error")) else if n = 12 then append(b, lit("Cannot allocate memory"))
+  else if n = 13 then append(b, lit("Permission denied")) else if n = 20 then append(b, lit("Not a directory"))
+  else if n = 22 then append(b, lit("Invalid argument")) else if n = 24 then append(b, lit("Too many open files"))
+  else if n = 23 then append(b, lit("Too many open files in system"))
+  else appendU64(append(b, lit("Unknown error ")), n)
 
 -- Warn about one path. The caller makes the exit status 1.
-partial def report(what: Bytes, path: Bytes, id: u64) : u64 uses [Io] :=
+partial def report(what: Bytes, path: Bytes, e: u64) : u64 uses [Io] :=
+  if byteLen(path) = 0 then (let w := writeRange(Io.stderr, append(byteBuf(0), lit("fdu: invalid zero-length file name\n")), 0); 1) else
   let m1 := append(append(append(byteBuf(0), lit("fdu: ")), what), lit(" '"));
-  let m2 := errText(id, append(append(m1, path), lit("': ")));
-  let w := writeRange(Io.stderr, push(m2, 10), 0);
+  let m2 := append(append(m1, path), if e = 0 then lit("'") else lit("': "));
+  let w := writeRange(Io.stderr, push(if e = 0 then m2 else errText(e, m2), 10), 0);
   1
 
 partial def flush(out: ByteBuf) : ByteBuf uses [Cli, Io] :=
   let left := writeRange(Io.stdout, out, 0);
   let e := if byteBufLen(left) = 0 then 0 else fail(lit("write error"), lit(""), lit(""));
   left
-
-partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
-  let head := if n >= 10 then appendU64(b, n / 10) else b;
-  push(head, 48 + n % 10)
 
 partial def appendPacked(b: ByteBuf, bytes: u64) : ByteBuf :=
   if bytes = 0 then b else appendPacked(push(b, Bit.and(bytes, 255)), Bit.shr(bytes, 8))
@@ -586,20 +607,20 @@ def closeFd(fd: u64) : u64 uses [Io] :=
 
 def statAt(dir: u64, name: Bytes, out: MutStat, flags: u64) : u64 uses [Io] :=
   try Io.fstatat(dir, name, out, flags)
-  catch Io.Missing then 9
-  catch Io.Denied then 10
-  catch Io.Invalid then 11
-  catch Io.Failure then 12
+  catch Io.Missing then lastError(9)
+  catch Io.Denied then lastError(10)
+  catch Io.Invalid then lastError(11)
+  catch Io.Failure then lastError(12)
 
--- What openDir returns: a descriptor, or an error id with noDir() added.
+-- What openDir returns: a descriptor, or an error with noDir() added.
 def noDir() : u64 := 9223372036854775808
 
 def openDir(at: u64, path: Bytes, follow: bool) : u64 uses [Io] :=
   try Io.openat(at, path, Io.O_RDONLY + Io.O_DIRECTORY + (if follow then 0 else Io.O_NOFOLLOW), 0)
-  catch Io.Missing then 9223372036854775808 + 9
-  catch Io.Denied then 9223372036854775808 + 10
-  catch Io.Invalid then 9223372036854775808 + 11
-  catch Io.Failure then 9223372036854775808 + 12
+  catch Io.Missing then Bit.add(9223372036854775808, lastError(9))
+  catch Io.Denied then Bit.add(9223372036854775808, lastError(10))
+  catch Io.Invalid then Bit.add(9223372036854775808, lastError(11))
+  catch Io.Failure then Bit.add(9223372036854775808, lastError(12))
 
 -- The offset of the last `/` before `i`, or 0.
 partial def lastSlash(s: Bytes, i: u64) : u64 :=
@@ -621,22 +642,22 @@ partial def openStepwise(at: u64, path: Bytes, from: u64, ours: bool, follow: bo
 -- After openDir gave `d`: the system refuses a path that is too long or leads through too many
 -- links. Going name by name still works then.
 partial def orStepwise(d: u64, at: u64, path: Bytes, from: u64, follow: bool) : u64 uses [Io] :=
-  if d = noDir() + 11 then openStepwise(at, path, from, false, follow) else d
+  if d >= noDir() && errorId(d) = 11 then openStepwise(at, path, from, false, follow) else d
 
 partial def openPath(path: Bytes, follow: bool) : u64 uses [Io] :=
   orStepwise(openDir(Io.cwd, path, follow), Io.cwd, path, 0, follow)
 
 def statFd(fd: u64, out: MutStat) : u64 uses [Io] :=
   try Io.fstat(fd, out)
-  catch Io.Invalid then 11
-  catch Io.Failure then 12
+  catch Io.Invalid then lastError(11)
+  catch Io.Failure then lastError(12)
 
 -- The stat of path[from..], which is relative to `at`, however long it is.
 partial def statPath(at: u64, path: Bytes, from: u64, out: MutStat) : u64 uses [Io] :=
   let name := appendRange(byteBuf(0), path, from, if from <= byteLen(path) then byteLen(path) - from else 0);
   let e := statAt(at, byteBufBytes(name), out, Io.AT_SYMLINK_NOFOLLOW);
   let slash := lastSlash(byteBufBytes(name), byteBufLen(name));
-  if e != 11 || slash = 0 || slash >= byteBufLen(name) then e else
+  if errorId(e) != 11 || slash = 0 || slash >= byteBufLen(name) then e else
   let last := append(byteBuf(0), byteBufSlice(name, slash + 1, byteBufLen(name)));
   let dir := openStepwise(at, byteBufSlice(name, 0, slash), 0, false, true);
   if dir >= noDir() then e else
@@ -684,7 +705,7 @@ def addRecord(arena: ByteBuf, name: Bytes, st: Stat, err: u64) : ByteBuf :=
   let a1 := byteBufPush64(byteBufPush64(arena, kind), if mode = 0 then lateMode() else if err = 0 then mode else 0);
   let a2 := byteBufPush64(byteBufPush64(a1, statNlink(st)), statDev(st));
   -- The size of a directory matters to workIn alone, and on macOS stands for a count (see scanBulk).
-  let size := if isMac() && kind = kindDir() then 0 else statSize(st);
+  let size := if hasBulk() && kind = kindDir() then 0 else statSize(st);
   let a3 := byteBufPush64(byteBufPush64(a2, if err = 0 then statIno(st) else err), size);
   let a4 := byteBufPush64(byteBufPush64(a3, statBlocks(st)), n);
   let end := byteBufLen(a4);
@@ -895,7 +916,7 @@ partial def scanList(arena: ByteBuf, names: ByteBuf, fd: u64, bits: u64, dev: u6
 
 -- Whether to read directories with Dir.readbulk, which on macOS gets the metadata of many entries in
 -- one call. It does not follow links.
-def inBulk(bits: u64) : bool := isMac() && Bit.and(bits, bFollow()) = 0
+def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow()) = 0
 
 def withCount(bits: u64, count: u64) : u64 := Bit.add(Bit.and(bits, 4294967295), Bit.shl(count, 32))
 
@@ -921,7 +942,7 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, de
 -- that is not known; Dir.readbulk gives it as the size of a directory. It saves the last call, which
 -- gives nothing, when it is reached exactly at the end of a batch that had room for more: a record is
 -- at most a third longer in the 32 KB that it is read to.
-partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Dir] :=
+partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Io, Dir] :=
   let len := byteBufLen(bulk);
   let simple := Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
@@ -930,9 +951,10 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   if off > 2199023255551 || off * 8 + 72 > len then
     let left := Bit.shr(bits, 32);
     let n := if left = 1 && off != 0 && len < 16384 then 0 else readBatch(d, mutBuf(bulk));
+    let e := if n = none() then lastError(12) else 0;
     if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg) else
     let b := byteBufDrop(bulk);
-    scanned(arena, sum, if n = 0 then 0 else 12)
+    scanned(arena, sum, e)
   else
   let kind := byteBufGet64(bulk, off);
   let from := off * 8 + 64;
@@ -1091,23 +1113,34 @@ partial def noteSorted(arena: ByteBuf, f: u64, fd: u64, n: u64, bits: u64) : Byt
   let b := if own then a else byteBufSet64(byteBufSet64(a, f + fFd(), Io.cwd), f + fFdPath(), 0);
   byteBufSet64(b, aSorts(), if first = 2 then sortsHere(fd, n, bits) else first)
 
--- The unit of work: append the records of the open directory `fd`, whose frame is `f`, to the arena, set aSum to the total of the entries that need no record and aScanErr to
--- an error id or 0. What it finds depends on nothing but the directory, its path and the options, so
--- workers can do the same in any order, each with its own arena.
-partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
-  if inBulk(bits) then scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg)
-  else
+-- scanDir with a list of the names.
+partial def scanByName(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
     let names := byteBuf(0);
     let got := readNames(fd, mutBuf(names));
+    let e := if got = none() then lastError(12) else 0;
     let large := got > sortsAbove() && got != none();
     let noted := if large then noteSorted(arena, f, fd, got, bits) else arena;
-    let a := scanned(noted, 0, if got = none() && !isRemoved(fd) then 12 else 0);
+    let a := scanned(noted, 0, if got = none() && !isRemoved(fd) then e else 0);
     let small := !large || wordAt(byteBufBytes(a), aSorts()) = 0;
     if small && Bit.and(bits, bPatterns() + bText()) = 0 then scanNames(a, names, 0, fd, 0, bits, dev, 0)
     else if small then scanList(a, names, fd, bits, dev, cfg, path) else
     let b := scanSorted(a, byteBufBytes(names), 0, got, fd, dev, cfg, path);
     let c := byteBufDrop(names);
     b
+
+-- The unit of work: append the records of the open directory `fd`, whose frame is `f`, to the arena,
+-- set aSum to the total of the entries that need no record and aScanErr to an error or 0. What it finds
+-- depends on nothing but the directory, its path and the options, so workers can do the same in any
+-- order, each with its own arena.
+partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
+  if !inBulk(bits) then scanByName(arena, f, fd, bits, dev, cfg, path) else
+  let len := byteBufLen(arena);
+  let a := scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg);
+  let e := wordAt(byteBufBytes(a), aScanErr());
+  -- Without the permission to look at the entries, macOS gives nothing with their metadata. The names
+  -- can be had, and then each is an error of its own.
+  if e = 0 || (Bit.shr(e, 4) != 13 && Bit.shr(e, 4) != 1) || byteBufLen(a) != len then a else
+  scanByName(a, f, fd, Bit.and(bits, 4294967295), dev, cfg, path)
 
 -- The traversal.
 
@@ -1149,7 +1182,7 @@ partial def isOpen(arena: Bytes, f: u64, dev: u64, ino: u64) : bool :=
 -- How much work a directory is likely to be, from its own size: 1 for a small one of about 16 names.
 -- Most filesystems store the names in it, so a big one has many entries. On macOS that does not
 -- matter, because Dir.readbulk leaves nothing to share.
-def workIn(size: u64) : u64 := if size <= 4096 || isMac() then 1 else size / 512
+def workIn(size: u64) : u64 := if size <= 4096 || hasBulk() then 1 else size / 512
 
 -- The work in the directories among the records from word `rec` on.
 partial def workFrom(arena: Bytes, rec: u64, sum: u64) : u64 :=
@@ -1388,7 +1421,7 @@ partial def openEntry(c: Atomics, top: Bytes, cfg: Bytes, entry: u64, bits: u64)
   let dir := loadAt(c, Bit.add(block, bDir()));
   let root := loadAt(c, Bit.add(block, bEntry())) = 0 && loadAt(c, Bit.add(block, bSum())) = 0;
   let follow := Bit.and(bits, if root then bFollow() + bFollowRoots() else bFollow()) != 0;
-  let match := Bit.and(bits, if root then bPatterns() else if isMac() then bWhole() else 0) != 0;
+  let match := Bit.and(bits, if root then bPatterns() else if hasBulk() then bWhole() else 0) != 0;
   let n := loadAt(c, Bit.add(rec, rNameLen()));
   let path := if dir = none() || match then entryPath(byteBuf(0), c, top, entry)
               else appendShared(byteBuf(0), c, Bit.add(rec, 8), n);
@@ -2066,7 +2099,7 @@ def recordSize(arena: Bytes, rec: u64, bits: u64) : u64 :=
 
 -- Whether --exclude still has to be applied to the records of frame `f`: to roots, and for whole paths
 -- to what Dir.readbulk gave.
-def isUnfiltered(f: u64, bits: u64) : bool := Bit.and(bits, if f = aBase() then bPatterns() else if isMac() then bWhole() else 0) != 0
+def isUnfiltered(f: u64, bits: u64) : bool := Bit.and(bits, if f = aBase() then bPatterns() else if hasBulk() then bWhole() else 0) != 0
 
 -- Whether the walk needs the path of a record that is no directory: to print, match or complain.
 def needsPath(arena: Bytes, f: u64, rec: u64, bits: u64) : bool :=
@@ -2140,7 +2173,7 @@ partial def openRecord(arena: ByteBuf, path: Bytes, name: Bytes, from: u64, f: u
   if d < noDir() then noteOpened(arena, path, f, rec, late, d, bits) else
   let first := orStepwise(d, at, path, from, follow);
   -- Too many open files look like this. Try again without the ones of the walk.
-  if first = noDir() + 12 && holdsOpen(byteBufBytes(arena), f) then
+  if first >= noDir() && errorId(first) = 12 && holdsOpen(byteBufBytes(arena), f) then
     noteOpened(closeFrames(arena, f), path, f, rec, late, openPath(path, follow), bits)
   else noteOpened(arena, path, f, rec, late, first, bits)
 
@@ -2252,7 +2285,11 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
     if excluded then walkLoop(cfg, trunc(path, keep), arena, ahead, out, seen, f, 0) else
     let ino := byteBufGet64(arena, rec + rIno());
     if byteBufGet64(arena, rec + rMode()) = 0 then
-      let e := report(lit("cannot access"), byteBufBytes(path), ino);
+      let follow := Bit.and(bits, if f = aBase() then bFollow() + bFollowRoots() else bFollow()) != 0;
+      let st := statNew();
+      -- GNU du has no reason to give for a link that leads nowhere.
+      let e1 := if follow && errorId(ino) = 9 then statPath(byteBufGet64(arena, f + fFd()), byteBufBytes(path), byteBufGet64(arena, f + fFdPath()), mutStat(st)) else 1;
+      let e := report(lit("cannot access"), byteBufBytes(path), if e1 = 0 && statKind(st) = kindLink() then 0 else ino);
       walkLoop(cfg, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
     else
     let dir := byteBufGet64(arena, rec + rKind()) = kindDir();
@@ -2418,10 +2455,17 @@ partial def setThreads(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let e := if good then 0 else fail(lit("invalid number of threads '"), s, lit("'"));
   cfgSet(cfg, cThreads(), digitsValue(s, 0, n, 10, 0))
 
-partial def readFile(path: Bytes) : ByteBuf uses [Cli, Io] :=
+-- The file that `flag` names, -X or --files0-from. GNU du has other words for each.
+partial def readFile(path: Bytes, patterns: bool) : ByteBuf uses [Cli, Io] :=
   let std := byteLen(path) = 1 && equalAt(path, 0, lit("-"), 0);
   let fd := if std then Io.stdin else openRead(path);
-  let e := if fd = none() then fail(lit("cannot open '"), path, lit("' for reading")) else 0;
+  let e1 := if fd = none() then lastError(12) else 0;
+  let st := statNew();
+  let isDir := e1 = 0 && statFd(fd, mutStat(st)) = 0 && statKind(st) = kindDir();
+  let why := if isDir then append(byteBuf(0), lit("Is a directory")) else errText(e1, byteBuf(0));
+  let w1 := append(byteBuf(0), if patterns then lit(": ") else if isDir then lit(": read error: ") else lit("' for reading: "));
+  let w2 := append(append(w1, byteBufBytes(why)), if patterns then lit("\nTry 'fdu --help' for more information.") else lit(""));
+  let e := if e1 != 0 || isDir then fail(if patterns || isDir then lit("") else lit("cannot open '"), path, byteBufBytes(w2)) else 0;
   let data := readAll(fd, byteBuf(0));
   let c := if std then 0 else closeFd(fd);
   data
@@ -2500,12 +2544,12 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes) : ByteBuf uses [Cli, Io] 
     set
   else if c = 101 then addPattern(cfg, s, 0, byteLen(s))
   else if c = 88 then
-    let data := readFile(s);
+    let data := readFile(s, true);
     addPatternLines(cfg, byteBufBytes(data), 0)
   else
     -- 70, --files0-from: the roots come from a NUL-separated list instead.
     let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then fail(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
-    let data := readFile(s);
+    let data := readFile(s, false);
     addRootList(cfgSet(cfg, cFiles0(), 1), byteBufBytes(data), 0)
 
 def isShort(c: u64) : bool :=
@@ -2675,7 +2719,7 @@ def optionBits(cfg: Bytes) : u64 :=
   let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else 0));
   let b5 := if Bit.and(b4, bOneFs() + bFollow() + bHashAll()) = 0 then Bit.or(b4, bLate()) else b4;
   let all := setting(cfg, cAll()) != 0;
-  let b6 := if twice || all || (isMac() && whole) then Bit.or(b5, bRecords()) else b5;
+  let b6 := if twice || all || (hasBulk() && whole) then Bit.or(b5, bRecords()) else b5;
   let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 then b6 else Bit.or(b6, bPairs()))
             else if isLinux() && !twice && Bit.and(b6, bOneFs()) = 0 then Bit.or(b6, bText()) else b6;
   -- A total cannot leave out what was seen before.
