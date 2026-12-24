@@ -4653,7 +4653,7 @@ partial def nativeCode(m: MutBytes, name: u64, n: u64) : u64
   if r9 != 0 then r9 else
   let r10 := findNative(m, name, n, lit("copysign/2 hypot/2 ldexp/2 scalb/2 scalbln/2 drem/2 remainder/2 nextafter/2 nexttoward/2 fma/3 "), 0, 101);
   if r10 != 0 then r10 else
-  findNative(m, name, n, lit("gamma/0 lgamma/0 tgamma/0 lgamma_r/0 modulemeta/0 "), 0, 111)
+  findNative(m, name, n, lit("gamma/0 lgamma/0 tgamma/0 lgamma_r/0 modulemeta/0 erf/0 erfc/0 j0/0 j1/0 y0/0 y1/0 jn/2 yn/2 "), 0, 111)
 
 -- Builtins written in jq, one to a line, compiled where a program uses them.
 partial def putPrelude(m: MutBytes, o: u64) : u64
@@ -9587,6 +9587,279 @@ partial def tgamma(m: MutBytes, x: u64) : u64
   let g := divDD(m, 24, 14, 24);
   scale2(hi(m, 24), sub(0, k))
 
+-- The error function. The sum of y^2k 2^k / (1 * 3 * ... (2k + 1)) in cell 2, for the
+-- number in cell 0 with its square in cell 1; the last term is in cell 4.
+partial def erfTerms(m: MutBytes, k: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if k > 200 || Float.cmp(hi(m, 4), Float.mul(hi(m, 2), 4113128866711215964)) = 0 then 0 else
+  let a := setDD(m, 5, Float.fromU64(add(Bit.mul(k, 2), 1)), 0);
+  let b := divDD(m, 5, 1, 5);
+  let c := mulDD(m, 4, 4, 5);
+  let d := scaleDD(m, 4, F_TWO());
+  let e := addDD(m, 2, 2, 4, F_ONE());
+  erfTerms(m, k + 1)
+-- y + (1 / 2) / (y + (2 / 2) / (y + (3 / 2) / ...)) in cell 2 for the number in cell 0.
+partial def erfFraction(m: MutBytes, k: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if k = 0 then 0 else
+  let a := setDD(m, 5, Float.div(Float.fromU64(k), F_TWO()), 0);
+  let b := divDD(m, 2, 5, 2);
+  let c := addDD(m, 2, 2, 0, F_ONE());
+  erfFraction(m, k - 1)
+-- erf(y) for 0 < y < 3, or erfc(y) for y >= 3, in cell 2 times a power of two, which is
+-- returned.
+partial def erfParts(m: MutBytes, y: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let small := Float.cmp(y, 4613937818241073152) = 0;
+  let a := setDD(m, 0, y, 0);
+  let b := mulDD(m, 1, 0, 0);
+  let c := setDD(m, 4, F_ONE(), 0);
+  let d := setDD(m, 2, if small then F_ONE() else y, 0);
+  let e := if small then erfTerms(m, 1) else erfFraction(m, 120);
+  let f := copyDD(m, 5, 1);
+  let g := scaleDD(m, 5, Float.neg(F_ONE()));
+  let k := expDD(m, 6, 5);
+  let h := addTo(m, 6, F_ONE());
+  let i := setDD(m, 7, 4610661241675116395, 13589076350055467657);
+  let j := divDD(m, 6, 6, 7);
+  let l := if small then (let n := mulDD(m, 6, 6, 0); let o := scaleDD(m, 6, F_TWO()); mulDD(m, 2, 2, 6)) else divDD(m, 2, 6, 2);
+  k
+partial def erf(m: MutBytes, x: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let y := fabs(x);
+  if isNan(x) || y = 0 then x else
+  if Float.cmp(y, Float.fromU64(6)) = 2 then Bit.or(F_ONE(), Bit.and(x, F_SIGN())) else
+  if y < powerOf2(sub(0, 40)) then
+    let a := setDD(m, 0, Float.mul(y, powerOf2(100)), 0);
+    let b := setDD(m, 1, 4607760587169110893, 4355453881213250944);
+    Bit.or(scale2(mulDD(m, 0, 0, 1), sub(0, 100)), Bit.and(x, F_SIGN()))
+  else
+  let k := erfParts(m, y);
+  let a := scaleDD(m, 2, powerOf2(k));
+  let r := if Float.cmp(y, 4613937818241073152) = 0 then a else Float.neg(addTo(m, 2, Float.neg(F_ONE())));
+  Bit.or(r, Bit.and(x, F_SIGN()))
+partial def erfc(m: MutBytes, x: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let y := fabs(x);
+  let minus := x != y;
+  if isNan(x) then x else
+  if y < powerOf2(sub(0, 60)) then F_ONE() else
+  if Float.cmp(y, Float.fromU64(28)) = 2 then (if minus then F_TWO() else 0) else
+  let k := erfParts(m, y);
+  let small := Float.cmp(y, 4613937818241073152) = 0;
+  if small then
+    let a := scaleDD(m, 2, powerOf2(k));
+    let b := if minus then 0 else scaleDD(m, 2, Float.neg(F_ONE()));
+    addTo(m, 2, F_ONE())
+  else
+  if !minus then scale2(hi(m, 2), k) else
+  if k > 9223372036854775807 && sub(0, k) > 100 then F_TWO() else
+  let a := scaleDD(m, 2, Float.neg(powerOf2(k)));
+  addTo(m, 2, F_TWO())
+
+-- Bessel functions J and Y of order n = 0 or 1 of y > 0, in cells 2 and 3. For y < 25 by
+-- their power series: cell 1 has -y^2 / 4, cell 4 the term k - 1, cell 5 the sum of 1 / j
+-- for j up to k - 1 and for j up to k - 1 + n.
+partial def besselTerms(m: MutBytes, n: u64, k: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if k > 200 || Float.cmp(fabs(hi(m, 4)), powerOf2(sub(0, 125))) = 0 then 0 else
+  let a := setDD(m, 6, Float.fromU64(Bit.mul(k, add(k, n))), 0);
+  let b := divDD(m, 6, 1, 6);
+  let c := mulDD(m, 4, 4, 6);
+  let one := setDD(m, 7, F_ONE(), 0);
+  let d := setDD(m, 6, Float.fromU64(k), 0);
+  let e := divDD(m, 6, 7, 6);
+  let f := addDD(m, 5, 5, 6, F_ONE());
+  let g := setDD(m, 6, Float.fromU64(add(k, n)), 0);
+  let h := divDD(m, 6, 7, 6);
+  let i := addDD(m, 5, 5, 6, F_ONE());
+  let j := addDD(m, 2, 2, 4, F_ONE());
+  let l := mulDD(m, 6, 4, 5);
+  let o := addDD(m, 3, 3, 6, F_ONE());
+  besselTerms(m, n, k + 1)
+partial def besselNear(m: MutBytes, n: u64, y: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let half := Float.mul(y, F_HALF());
+  let a := setDD(m, 0, half, 0);
+  let b := mulDD(m, 1, 0, 0);
+  let c := scaleDD(m, 1, Float.neg(F_ONE()));
+  let first := if n = 0 then 0 else F_ONE();
+  let d := setDD(m, 2, F_ONE(), 0);
+  let e := setDD(m, 3, first, 0);
+  let f := setDD(m, 4, F_ONE(), 0);
+  let g := setDD(m, 5, first, 0);
+  let h := besselTerms(m, n, 1);
+  let i := if n = 0 then 0 else (let z := mulDD(m, 2, 2, 0); mulDD(m, 3, 3, 0));
+  -- Y = (2 (ln(y / 2) + gamma) J - what cell 3 has - n / (y / 2)) / pi
+  let w := setDD(m, 8, y, 0);
+  let j := logDD(m, 4, 8);
+  let x := ln2DD(m, 8);
+  let aa := addDD(m, 4, 4, 8, Float.neg(F_ONE()));
+  let k := setDD(m, 5, 4603374316052002329, 13571258348344426411);
+  let l := addDD(m, 4, 4, 5, F_ONE());
+  let o := mulDD(m, 4, 4, 2);
+  let p := scaleDD(m, 4, F_TWO());
+  let q := addDD(m, 3, 4, 3, Float.neg(F_ONE()));
+  let one := setDD(m, 5, first, 0);
+  let r := if n = 0 then 0 else divDD(m, 5, 5, 0);
+  let t := addDD(m, 3, 3, 5, Float.neg(F_ONE()));
+  let u := halfPiDD(m, 5);
+  let v := scaleDD(m, 5, F_TWO());
+  divDD(m, 3, 3, 5)
+-- For y >= 25 by the asymptotic series: cell 1 has 1 / (8 y), cell 4 the term k - 1; the
+-- even terms go to cell 5, the odd ones to cell 6.
+partial def besselWaves(m: MutBytes, n: u64, k: u64, last: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if k > last || k > 200 || Float.cmp(fabs(hi(m, 4)), powerOf2(sub(0, 115))) = 0 then 0 else
+  let odd := Bit.mul(sub(Bit.mul(k, 2), 1), sub(Bit.mul(k, 2), 1));
+  let a := setDD(m, 7, Float.fromI64(sub(Bit.mul(n, 4), odd)), 0);
+  let b := mulDD(m, 4, 4, 7);
+  let c := mulDD(m, 4, 4, 1);
+  let d := setDD(m, 7, Float.fromU64(k), 0);
+  let e := divDD(m, 4, 4, 7);
+  let to := add(5, k % 2);
+  let f := addDD(m, to, to, 4, if k % 4 < 2 then F_ONE() else Float.neg(F_ONE()));
+  besselWaves(m, n, k + 1, last)
+-- r = a * b + sign * c * d. Uses 14.
+partial def crossDD(m: MutBytes, r: u64, a: u64, b: u64, c: u64, d: u64, sign: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let x := mulDD(m, 14, a, b);
+  let y := mulDD(m, r, c, d);
+  addDD(m, r, 14, r, sign)
+partial def besselFar(m: MutBytes, n: u64, y: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  -- a large y scaled by 2^-200
+  let large := Float.cmp(y, powerOf2(500)) = 2;
+  let a := setDD(m, 0, if large then Float.mul(y, powerOf2(sub(0, 200))) else y, 0);
+  let b := setDD(m, 1, powerOf2(sub(0, 3)), 0);
+  let c := divDD(m, 1, 1, 0);
+  let d := if large then scaleDD(m, 1, powerOf2(sub(0, 200))) else 0;
+  let e := setDD(m, 4, F_ONE(), 0);
+  let f := setDD(m, 5, F_ONE(), 0);
+  let g := setDD(m, 6, 0, 0);
+  let h := besselWaves(m, n, 1, if Float.cmp(y, Float.fromU64(60)) = 2 then 120 else Float.toI64(Float.mul(y, F_TWO())));
+  let q := reduceAngle(m, 7, y);
+  let i := sineDD(m, 8, 7, 1);
+  let j := sineDD(m, 9, 7, 0);
+  -- sine and cosine of y in cells 10 and 11, their sum and difference in 12 and 13
+  let k := copyDD(m, 10, if q % 2 = 0 then 8 else 9);
+  let l := copyDD(m, 11, if q % 2 = 0 then 9 else 8);
+  let o := if q >= 2 then scaleDD(m, 10, Float.neg(F_ONE())) else 0;
+  let p := if q = 1 || q = 2 then scaleDD(m, 11, Float.neg(F_ONE())) else 0;
+  let r := addDD(m, 12, 10, 11, F_ONE());
+  let t := addDD(m, 13, 10, 11, Float.neg(F_ONE()));
+  let u := if n = 0 then crossDD(m, 2, 5, 12, 6, 13, Float.neg(F_ONE())) else crossDD(m, 2, 5, 13, 6, 12, F_ONE());
+  let v := if n = 0 then crossDD(m, 3, 5, 13, 6, 12, F_ONE()) else crossDD(m, 3, 6, 13, 5, 12, Float.neg(F_ONE()));
+  let ww := sqrtDD(m, 7, 0);
+  let w := if large then scaleDD(m, 7, powerOf2(100)) else 0;
+  let z := setDD(m, 8, 4610661241675116395, 13589076350055467657);
+  let root := mulDD(m, 7, 7, 8);
+  let j1 := divDD(m, 2, 2, 7);
+  divDD(m, 3, 3, 7)
+partial def besselBoth(m: MutBytes, n: u64, y: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if Float.cmp(y, Float.fromU64(25)) = 0 then besselNear(m, n, y) else besselFar(m, n, y)
+-- J, or Y if `second`, of order 0 or 1.
+partial def bessel(m: MutBytes, n: u64, x: u64, second: bool) : u64
+  requires byteLen(m) >= 65536 :=
+  let y := fabs(x);
+  let sign := if n = 1 then Bit.and(x, F_SIGN()) else 0;
+  if isNan(x) then x else
+  if second && y = 0 then Float.neg(F_INF()) else
+  if second && x != y then F_NAN() else
+  if y = F_INF() then sign else
+  if n = 1 && y < powerOf2(sub(0, 60)) then
+    if second then Float.neg(Float.div(4603909380684499075, y)) else Float.mul(x, F_HALF())
+  else
+  let z := besselBoth(m, n, y);
+  if second then hi(m, 3) else Bit.xor(hi(m, 2), sign)
+
+-- Other orders. t(i + 1) = 2 i / y * t(i) - t(i - 1), with t(i - 1) in cell 11, t(i) in cell
+-- 12 and y in cell 0, up to t(n) in cell 12. What gets too large goes on in doubles.
+partial def besselUp(m: MutBytes, i: u64, n: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if i >= n then hi(m, 12) else
+  let two := Float.fromU64(Bit.mul(i, 2));
+  let a := setDD(m, 10, two, 0);
+  let b := if Float.cmp(hi(m, 0), powerOf2(500)) = 2 then setDD(m, 10, Float.div(two, hi(m, 0)), 0) else divDD(m, 10, 10, 0);
+  let p := Float.mul(hi(m, 12), b);
+  if Float.cmp(fabs(p), powerOf2(900)) = 2 then
+    let c := Float.sub(p, hi(m, 11));
+    if fabs(c) = F_INF() then c else
+    let d := copyDD(m, 11, 12);
+    let e := setDD(m, 12, c, 0);
+    besselUp(m, i + 1, n)
+  else
+  let c := mulDD(m, 10, 10, 12);
+  let d := addDD(m, 10, 10, 11, Float.neg(F_ONE()));
+  let e := copyDD(m, 11, 12);
+  let f := copyDD(m, 12, 10);
+  besselUp(m, i + 1, n)
+-- The same downwards from a small value at i to t(0) in cell 12 and t(1) in cell 11, for a
+-- multiple of the function that falls with growing i; its value at n goes to cell 13.
+partial def besselDown(m: MutBytes, i: u64, n: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let z := if i = n then copyDD(m, 13, 12) else 0;
+  if i = 0 then 0 else
+  let two := Float.fromU64(Bit.mul(i, 2));
+  let a := setDD(m, 10, two, 0);
+  let b := if Float.cmp(hi(m, 0), powerOf2(500)) = 2 then setDD(m, 10, Float.div(two, hi(m, 0)), 0) else divDD(m, 10, 10, 0);
+  let c := mulDD(m, 10, 10, 12);
+  let d := addDD(m, 10, 10, 11, Float.neg(F_ONE()));
+  let e := copyDD(m, 11, 12);
+  let f := copyDD(m, 12, 10);
+  if Float.cmp(fabs(hi(m, 12)), powerOf2(500)) != 2 then besselDown(m, i - 1, n) else
+  let g := scaleDD(m, 11, powerOf2(sub(0, 500)));
+  let h := scaleDD(m, 12, powerOf2(sub(0, 500)));
+  let j := scaleDD(m, 13, powerOf2(sub(0, 500)));
+  besselDown(m, i - 1, n)
+-- (y / 2)^n / n! for a very small y, whose half is in cell 0; the product is in cell 1.
+partial def besselTiny(m: MutBytes, i: u64, n: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if i > n || hi(m, 1) = 0 then hi(m, 1) else
+  let a := setDD(m, 2, Float.fromU64(i), 0);
+  let b := divDD(m, 2, 0, 2);
+  let c := mulDD(m, 1, 1, 2);
+  besselTiny(m, add(i, 1), n)
+partial def besselOf(m: MutBytes, order: u64, x: u64, second: bool) : u64
+  requires byteLen(m) >= 65536 :=
+  let y := fabs(x);
+  let d := fabs(order);
+  if isNan(x) || isNan(order) || Float.cmp(d, Float.fromU64(2147483648)) != 0 then F_NAN() else
+  let n := Float.toI64(d);
+  let odd := n % 2 = 1;
+  let minus := order != d;
+  if second && y = 0 then (if odd && minus then F_INF() else Float.neg(F_INF())) else
+  if second && x != y then F_NAN() else
+  let sign := if odd && minus != (x != y) then F_SIGN() else 0;
+  if n < 2 then Bit.xor(bessel(m, n, y, second), sign) else
+  if y = 0 || y = F_INF() then (if second then 0 else sign) else
+  let k := Float.fromU64(n);
+  -- far below the order J is close to 0 and Y to minus infinity
+  let l0 := setDD(m, 1, Float.div(Float.mul(y, 4608799845687514985), k), 0);
+  let l := if hi(m, 1) = 0 then Float.neg(F_INF()) else Float.mul(logDD(m, 0, 1), k);
+  if n > 100 && Float.cmp(l, Float.neg(Float.fromU64(900))) = 0 then (if second then Bit.xor(Float.neg(F_INF()), sign) else sign) else
+  if !second && y < powerOf2(sub(0, 60)) then
+    let a := setDD(m, 0, Float.mul(y, F_HALF()), 0);
+    let b := setDD(m, 1, F_ONE(), 0);
+    Bit.or(besselTiny(m, 1, n), sign)
+  else
+  if second && y < powerOf2(sub(0, 60)) && n > 20 then Bit.xor(Float.neg(F_INF()), sign) else
+  let a := besselBoth(m, 0, y);
+  let b := copyDD(m, 15, if second then 3 else 2);
+  let c := besselBoth(m, 1, y);
+  let e := copyDD(m, 12, if second then 3 else 2);
+  let f := copyDD(m, 11, 15);
+  let g := setDD(m, 0, y, 0);
+  if second || Float.cmp(y, k) != 0 then Bit.xor(besselUp(m, 1, n), sign) else
+  let h := copyDD(m, 9, 12);
+  let i := setDD(m, 11, 0, 0);
+  let j := setDD(m, 12, powerOf2(sub(0, 500)), 0);
+  let o := besselDown(m, add(n, add(30, Float.toI64(Float.mul(Float.fromU64(20), Float.pow(k, 4599676419421066581))))), n);
+  let one := Float.cmp(fabs(hi(m, 9)), fabs(hi(m, 15))) = 2;
+  let p := divDD(m, 13, 13, if one then 11 else 12);
+  Bit.xor(mulDD(m, 13, 13, if one then 9 else 15), sign)
+
 -- Rounding to an integer: 0 down, 1 up, 2 toward zero, 3 halves away from zero,
 -- 4 halves to even.
 partial def toWhole(x: u64, how: u64) : u64 :=
@@ -9816,6 +10089,7 @@ partial def math1(m: MutBytes, c: u64, x: u64) : u64
   if c = 94 then expLike(m, x, 75) else
   if c = 111 || c = 112 then lgamma(m, x) else
   if c = 113 then tgamma(m, x) else
+  if c >= 116 then (if c = 116 then erf(m, x) else if c = 117 then erfc(m, x) else bessel(m, Bit.and(c, 1), x, c >= 120)) else
   let v := lgamma(m, x);
   pairOf(m, v, get(m, 2816))
 
@@ -9860,6 +10134,7 @@ partial def math2(m: MutBytes, c: u64, x: u64, y: u64) : u64
     let g := addDD(m, 0, 0, 1, F_ONE());
     scale2(sqrtDD(m, 0, 0), e)
   else
+  if c >= 122 then besselOf(m, x, y, c = 123) else
   if c = 106 || c = 107 then remainder(x, y) else
   if c = 108 || c = 109 then nextAfter(x, y) else
   -- ldexp, scalb, scalbln
@@ -9871,10 +10146,10 @@ partial def math2(m: MutBytes, c: u64, x: u64, y: u64) : u64
 
 partial def math(m: MutBytes, c: u64, v: u64, a: u64, b: u64, d: u64) : u64
   requires byteLen(m) >= 65536 :=
-  if c <= 94 || c > 110 then (if isNum(v) then math1(m, c, numOf(m, v)) else failType(m, v, lit(" number required"))) else
+  if c <= 94 || c > 110 && c < 122 then (if isNum(v) then math1(m, c, numOf(m, v)) else failType(m, v, lit(" number required"))) else
   if !isNum(a) then failType(m, a, lit(" number required")) else
   if !isNum(b) then failType(m, b, lit(" number required")) else
-  if c < 110 then math2(m, c, numOf(m, a), numOf(m, b)) else
+  if c < 110 || c > 121 then math2(m, c, numOf(m, a), numOf(m, b)) else
   if !isNum(d) then failType(m, d, lit(" number required")) else
   let z0 := setDD(m, 0, numOf(m, a), 0);
   let z1 := setDD(m, 1, numOf(m, b), 0);
@@ -11892,8 +12167,8 @@ partial def needPath(m: MutBytes, p: u64) : bool
 
 partial def builtinNames(m: MutBytes) : u64
   requires byteLen(m) >= 65536 :=
-  let a := strLit(m, lit("IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 all/0 all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0 atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0 combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 debug/0 debug/1 del/1 delpaths/1 drem/2 empty/0 endswith/1 env/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0 expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fma/3 fmax/2 fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0 fromstream/1 gamma/0 get_search_list/0 get_jq_origin/0 get_prog_origin/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 halt/0 halt_error/0 halt_error/1 has/1 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 input/0 input_filename/0 input_line_number/0 inputs/0 inside/1 isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 join/1 keys/0 keys_unsorted/0 last/0 last/1"));
-  let b := strLit(m, lit("ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2 localtime/0 log/0 log10/0 log1p/0 log2/0 logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1 match/1 match/2 max/0 max_by/1 min/0 min_by/1 mktime/0 modf/0 modulemeta/0 nan/0 nearbyint/0 nextafter/2 nexttoward/2 normals/0 not/0 now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0 path/1 paths/0 paths/1 pick/1 pow/2 pow10/0 range/1 range/2 range/3 recurse/0 recurse/1 recurse/2 remainder/2 repeat/1 reverse/0 rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1 scalars/0 scalb/2 scalbln/2 scan/1 scan/2 select/1 setpath/2 significand/0 sin/0 sinh/0 sort/0 sort_by/1 split/1 split/2 splits/1 splits/2 sqrt/0 startswith/1 stderr/0 strflocaltime/1 strftime/1 strings/0 strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2 tgamma/0 to_entries/0 toarray/0 todate/0 todateiso8601/0 tojson/0 tonumber/0 tostream/0 tostring/0 transpose/0 trim/0 trunc/0 truncate_stream/1 type/0 unique/0 unique_by/1 until/2 utf8bytelength/0 values/0 walk/1 while/2 with_entries/1"));
+  let a := strLit(m, lit("IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 all/0 all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0 atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0 combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 debug/0 debug/1 del/1 delpaths/1 drem/2 empty/0 endswith/1 env/0 erf/0 erfc/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0 expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fma/3 fmax/2 fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0 fromstream/1 gamma/0 get_search_list/0 get_jq_origin/0 get_prog_origin/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 halt/0 halt_error/0 halt_error/1 has/1 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 input/0 input_filename/0 input_line_number/0 inputs/0 inside/1 isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 j0/0 j1/0 jn/2 join/1 keys/0 keys_unsorted/0 last/0 last/1"));
+  let b := strLit(m, lit("ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2 localtime/0 log/0 log10/0 log1p/0 log2/0 logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1 match/1 match/2 max/0 max_by/1 min/0 min_by/1 mktime/0 modf/0 modulemeta/0 nan/0 nearbyint/0 nextafter/2 nexttoward/2 normals/0 not/0 now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0 path/1 paths/0 paths/1 pick/1 pow/2 pow10/0 range/1 range/2 range/3 recurse/0 recurse/1 recurse/2 remainder/2 repeat/1 reverse/0 rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1 scalars/0 scalb/2 scalbln/2 scan/1 scan/2 select/1 setpath/2 significand/0 sin/0 sinh/0 sort/0 sort_by/1 split/1 split/2 splits/1 splits/2 sqrt/0 startswith/1 stderr/0 strflocaltime/1 strftime/1 strings/0 strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2 tgamma/0 to_entries/0 toarray/0 todate/0 todateiso8601/0 tojson/0 tonumber/0 tostream/0 tostring/0 transpose/0 trim/0 trunc/0 truncate_stream/1 type/0 unique/0 unique_by/1 until/2 utf8bytelength/0 values/0 walk/1 while/2 with_entries/1 y0/0 y1/0 yn/2"));
   let sep := strLit(m, lit(" "));
   binop(m, 43, splitStr(m, a, sep), splitStr(m, b, sep))
 

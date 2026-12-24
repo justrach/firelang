@@ -1624,6 +1624,30 @@ def check_whole_numbers(agree):
     return len(programs)
 
 
+def check_special_functions(ref_jq, candidate, work, env):
+    """erf, erfc and the Bessel functions: near what the C library of jq says, whose last digits are not always right."""
+    rng = random.Random(4259)
+    points = [rng.choice([1, 1, 1, -1]) * (rng.uniform(0, 100) if rng.random() < 0.6 else 10 ** rng.uniform(-20, 2)) for _ in range(300)] + [1.0, 3.0, 25.0, 24.999999, 6.0]
+    pairs = [(rng.randint(-3, 20), abs(x)) for x in points]
+    calls = [(f'map({name})', points, 1e-15) for name in ('erf', 'erfc', 'j0', 'j1', 'y0', 'y1')] + [(f'map({name}(.[0]; .[1]))', pairs, 1e-14) for name in ('jn', 'yn')]
+    exact = ['0 | j0, j1, y0, y1, erf, erfc', 'infinite | j0, y1, erf, erfc', '(-infinite) | erf, erfc, y0', 'nan | j0, erf', '30, -30, 6, -6 | erf', '30, -30 | erfc', 'yn(3; 0), jn(3; 0), jn(0; 0), yn(3; -1), jn(1.9; 0)', '"a" | erf', 'jn("a"; 1)', 'yn(1; "b")', '(-0.0) | erf']
+    passed = 0
+    for program, values, least in calls:
+        ref, cand = (run_tool(tool, ['-c', program], work, env, json.dumps(values).encode()) for tool in (ref_jq, candidate))
+        if ref.returncode == 3:
+            continue
+        for x, a, b in zip(values, json.loads(ref.stdout), json.loads(cand.stdout), strict=True):
+            if (a is None) != (b is None) or a is not None and a != b and abs(a - b) > least + 1e-12 * abs(a):
+                differ(f'{program} of {x}: jq {a}, here {b}')
+            passed += 1
+    for program in exact:
+        ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
+        if ref.returncode != 3 and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    return passed
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -1865,6 +1889,7 @@ def run_suite(candidate):
         passed += check_module_facts(ref_jq, candidate, work, env)
         passed += check_shapes(agree)
         passed += check_whole_numbers(agree)
+        passed += check_special_functions(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
