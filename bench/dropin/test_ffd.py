@@ -988,6 +988,17 @@ def command_suite(candidate, ref_fd, base):
             args += [kind, *show(len(parts) + 1), *parts, 'z', ';']
         agree(args, few if kind == '-x' and rng.random() < 0.9 else place)
 
+    # What the system can have against a program: strace says it in place of the system, where it may.
+    echo = os.path.realpath(shutil.which('echo'))
+    for error in ('EPERM', 'EIO', 'E2BIG', 'ENOEXEC', 'ENOMEM', 'EACCES', 'EFAULT', 'ENOTDIR', 'EISDIR', 'EINVAL', 'ENFILE', 'EMFILE', 'ETXTBSY', 'EAGAIN', 'ENAMETOOLONG', 'ELOOP') if shutil.which('strace') else ():
+        want, got = (subprocess.run(['strace', '-f', '-qq', '-o', '/dev/null', '-P', echo, '-e', 'trace=execve', '-e', f'inject=execve:error={error}', str(tool), '-j1', '-X', echo],
+                                    cwd=few, capture_output=True, stdin=subprocess.DEVNULL, timeout=60) for tool in (ref_fd, candidate))
+        if b'(os error ' not in want.stderr:
+            break
+        if (want.returncode, want.stdout, want.stderr) != (got.returncode, got.stdout, got.stderr):
+            raise AssertionError(f'{error} for a program: fd {want}, ffd {got}')
+        passed += 1
+
     # How many arguments fit into one command.
     many = base / 'many'
     for i in range(3000):
@@ -1148,8 +1159,8 @@ def look_suite(candidate, ref_fd, base):
             agree([*look, *search])
             agree([*look, *search], runner=on_terminal)
     for args in (['--color=never'], ['--color=auto'], ['--color'], ['--color='], ['--color=Always'], ['-c', 'always'], ['-calways'], ['--color=always', '--color=never'], ['--hyperlink'], ['--hyperlink=auto'], ['--hyperlink=never'], ['--hyperlink=no'], ['--hyperlink', '--color=never'],
-                 ['--format'], ['--format', ''], ['--format='], ['--format', '-{}'], ['--format', '--'], ['--format', 'x', '--format={/}'], ['--format', 'a\nb{}\t'], ['--format', '\udcff'], ['--format', '{}', '-x', 'echo'], ['--format', '{}', '-X', 'echo'], ['--format', '{}', '-l'],
-                 ['--color=always', '-x', 'echo'], ['--hyperlink=always', '-X', 'echo']):
+                 ['--format'], ['--format', ''], ['--format='], ['--format', '-{}'], ['--format', '--'], ['--format', 'x', '--format={/}'], ['--format', 'a\nb{}\t'], ['--format', '\udcff'], ['--format', '{}', '-x', 'echo'], ['--format', '{}', '-X', 'echo', ';', '-j1'], ['--format', '{}', '-l'],
+                 ['--color=always', '-x', 'echo'], ['--hyperlink=always', '-X', 'echo', ';', '-j1']):  # with several threads the paths are in any order in the line
         agree(args)
         agree(args, runner=on_terminal)
     for _ in range(60):
