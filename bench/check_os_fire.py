@@ -1322,7 +1322,9 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   let r4 := readTry(f, byteBufMutBytes(two));
   if was != 0 || r1 != 2 || now2 != 2 || on != 6 || r2 != 3 || !okOn then 27 else
   if near != 1 || r3 != 3 || !okNear || far != 20 || r4 != 0 then 28 else
-  if seekTry(f, 0, 3) != 911 || seekTry(99999999999, 0, 1) != 911 || seekTry(f, 0, 1) != 20 then 29 else 0
+  if seekTry(f, 0, 4) != 911 || seekTry(99999999999, 0, 1) != 911 || seekTry(f, 0, 1) != 20 then 29 else
+  -- no hole but the end, and none behind that
+  if seekTry(f, 3, 3) != 11 || seekTry(f, 0, 1) != 11 || seekTry(f, 12, 3) < 911 || seekTry(f, 0, 1) != 11 then 30 else 0
 '''
 
 

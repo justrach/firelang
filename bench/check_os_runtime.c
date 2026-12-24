@@ -273,7 +273,9 @@ static void test_io_and_stat(const char *root) {
     CHECK(expect_ok(fire_os_read((uint64_t)copy, &pslice)) == 6 && memcmp(rb->data + 10, "abcdef", 6) == 0);
     CHECK(expect_ok(fire_os_seek(fd, 2, 1)) == 18 && expect_ok(fire_os_seek(fd, 5, 2)) == payload.len + 5);
     CHECK(expect_ok(fire_os_read(fd, &eof_slice)) == 0 && expect_ok(fire_os_seek(fd, 0, 2)) == payload.len);
-    expect_err(fire_os_seek(fd, 0, 3), FIRE_OS_ERR_INVALID);
+    expect_err(fire_os_seek(fd, 0, 4), FIRE_OS_ERR_INVALID);
+    // the first hole is the end of the file, and there is none behind it
+    CHECK(expect_ok(fire_os_seek(fd, 0, 3)) == payload.len); expect_err(fire_os_seek(fd, payload.len + 1, 3), FIRE_OS_ERR_FAILURE);
     expect_err(fire_os_seek(fd, (uint64_t)INT64_MAX + 1, 0), FIRE_OS_ERR_INVALID); expect_err(fire_os_seek(fd, UINT64_MAX, 1), FIRE_OS_ERR_INVALID);
     expect_err(fire_os_seek(1ULL << 40, 0, 1), FIRE_OS_ERR_INVALID);
     expect_err(fire_os_seek((uint64_t)ends[0], 0, 1), FIRE_OS_ERR_INVALID);
