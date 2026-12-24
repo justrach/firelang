@@ -1,4 +1,4 @@
-"""Random trees and random flags: ffd against fd, and fdu against GNU du, with one and with several threads.
+"""Random trees and random flags: ffd against fd, and fdu against du, with one and with several threads.
 
     python3 bench/dropin/fuzz_walk.py path/to/ffd path/to/fdu [--trees N] [--seed S] [--threads 1,4] [--fd FD] [--du DU]
 
@@ -12,7 +12,6 @@ import argparse
 import os
 from pathlib import Path
 import random
-import re
 import resource
 import shlex
 import shutil
@@ -20,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from test_fdu import find_mac_du, reasons, reference
 
 NOBODY = 65534
 
@@ -198,11 +199,7 @@ def du_flags(r, tree):
 TREE = Path('above/above/tree')
 
 
-def reasons(err):
-    """Why things could not be read, in the words of the system: '' where du has none. How a path is quoted is the
-    program's own affair."""
-    said = re.split(rb'(?:^|\n)[^\n ]*du: ', err)
-    return sorted(b'' if text.rstrip()[-1:] in b'\'"' else text.rstrip().rsplit(b': ', 1)[-1] for text in said if text.startswith((b'cannot access ', b'cannot read ', b'cannot open ')))
+
 
 
 class Tools:
@@ -220,9 +217,11 @@ class Tools:
             found = shutil.which(getattr(args, name[1:]) or ('gdu' if name == 'fdu' and shutil.which('gdu') else name[1:]))
             if not found: raise SystemExit(f'{name[1:]} not found: use --{name[1:]}')
             self.path[name[1:]] = shutil.copy(found, work / 'bin' / name[1:])
+        self.path['mac'] = args.mac_du or find_mac_du()
         # Root reads every directory, so somebody else has to run the tools, if he can get here.
         self.user = {}
         if os.geteuid() == 0:
+            if self.path['mac']: self.path['mac'] = shutil.copy(self.path['mac'], work / 'bin/mac-du')
             self.user = {'user': NOBODY, 'group': NOBODY, 'extra_groups': []}
             try: subprocess.run(['/bin/sh', '-c', ':'], cwd=work, check=True, **self.user)
             except (OSError, subprocess.SubprocessError):
@@ -266,7 +265,7 @@ class Tools:
             yield j, text if a != b or got[0] != code else 'another order'
 
     def du(self, flags):
-        code, out, err = self.reference('du', flags)
+        code, out, err = reference(flags, 'mac' if self.path['mac'] else None, 'du', lambda name: self.reference(name, flags))
         for j in self.threads:
             got = self.run('fdu', [f'-j{j}', *flags], self.seconds)
             if (got[0], got[1], reasons(got[2])) == (code, out, reasons(err)): continue
@@ -299,6 +298,7 @@ def main():
     parser.add_argument('--tree', type=int, help='only this one')
     parser.add_argument('--threads', default='1,4')
     for name in ('fd', 'du'): parser.add_argument(f'--{name}', help='the reference')
+    parser.add_argument('--mac-du', help='the du of macOS, to compare with it on another system')
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix='fuzz-walk-')).resolve()
     os.chmod(work, 0o755)

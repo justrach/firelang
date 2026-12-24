@@ -62,10 +62,14 @@ def make_tree(top):
         os.mkfifo(d / 'pipe')
         if i: os.link(top / f'd{i // 2}/link', d / 'again', follow_symlinks=False)
     for i in range(1500): (top / 'wide' / f'e{i}').mkdir(parents=True)
-    # A call of the stand-in gives 168 of these at most, so somewhere the last is alone.
+    # A call of the stand-in gives 168 of these at most, so somewhere the last is alone. Go on until the directory
+    # is one that mock_record in os_mac_mock.h says everything about.
     for n in range(166, 171):
-        (top / f'some{n}').mkdir()
-        for i in range(n): (top / f'some{n}' / f'{i:03}').touch()
+        for k in range(99):
+            d = top / f'some{n}-{k}'
+            d.mkdir()
+            for i in range(n): (d / f'{i:03}').touch()
+            if d.stat().st_ino % 13 > 3: break
     (top / 'no-search').mkdir()
     for name in ('a', 'b', 'c'): (top / 'no-search' / name).write_text(name)
     os.chmod(top / 'no-search', 0o744)

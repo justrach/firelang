@@ -774,7 +774,10 @@ def thread_suite(candidate, ref_fd, base):
     place.mkdir()
     build_thread_tree(place, 11, 300)
     dirs = sorted(Path(x) for x, _, _ in os.walk(place) if Path(x) != place)
-    shut = [x for k, x in enumerate(dirs) if k % 9 == 4 and '.git' not in x.parts]
+    shut = []  # None of them inside of another, where nobody would get to it.
+    for k, x in enumerate(reversed(dirs)):
+        if k % 5 == 0 and '.git' not in x.parts and not any(x in y.parents for y in shut):
+            shut.append(x)
     someone = {}
     binaries = {}
     if os.geteuid() == 0:
@@ -889,6 +892,59 @@ ODD_NAMES = ['..a', '...', 'a..', '.a', '.a.b', 'a.b.c', 'a.', "it's", 'say "hi"
 PIECES = ['{}', '{/}', '{//}', '{.}', '{/.}', '{{', '}}', '{', '}', '{{}}', '{x}', '/', '.', 'a', ' ', '"', "'", 'é', '\\', '-', '']
 
 
+def around_suite(candidate, ref_fd, base):
+    """-E with several roots: what a pattern is about begins at the first one, also in a root around that. fd takes
+    its bytes from the front of each path, so that below `x x2` or `x .` the pattern `/2` is about `x2` too."""
+    home = base / 'nothing'
+    home.mkdir(parents=True)
+    env = make_env(home)
+    rng = random.Random(11)
+    names = ('x', 'xy', 'y', 'y2', '2', 'k', 'g', '.h', 'a.b')
+    passed = 0
+
+    def agree(args, place):
+        nonlocal passed
+        def run(binary, count):
+            done = subprocess.run([str(binary), count, *args], cwd=place, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            return done.returncode, sorted(done.stdout.splitlines()), sorted(done.stderr.splitlines())
+        want = run(ref_fd, '-j1')
+        for count in ('-j1', '-j4'):
+            got = run(candidate, count)
+            if got != want:
+                raise AssertionError(f'roots around the first: {count} {args!r} in {place.name}: expected rc={want[0]}, err={want[2][:4]!r}, got rc={got[0]}, '
+                                     f'err={got[2][:4]!r}, missing={sorted(set(want[1]) - set(got[1]))[:8]!r} extra={sorted(set(got[1]) - set(want[1]))[:8]!r}')
+            passed += 1
+
+    # The second one is large enough for several threads.
+    for place, count in ((base / 'few' / 'work', 0), (base / 'many' / 'work', 260)):
+        dirs = ['x', 'x/y', 'x/y/k', 'x/y2', 'x/y2/k', 'x/z', 'xy', 'xy/k', 'x/z/y']
+        for _ in range(count):
+            dirs.append(f'{rng.choice(dirs)}/{rng.choice(names)}')
+        for path in dirs:
+            (place / path).mkdir(parents=True, exist_ok=True)
+        for path in dirs:
+            for name in ('g', '2') if count == 0 else (rng.choice(('g', 'f')),):
+                if not (place / path / name).exists():
+                    write(place / path / name)
+        for path in ('x/y', 'x/z', 'xy'):
+            write(place / path / '.fdignore', 'f\n/k\n')
+        for glob in ('/', '/*', '/g', '/2', '/2/g', '2', '/y', '/y/g', '/y/k', 'y/k', '/k/', '!/y', '/z/y', '//', 'x/y', '/x/y/g', '/x/y2/g'):
+            for roots in (['x/y', 'x'], ['x/y/', 'x'], ['x/y', './x'], ['x/y', '.'], ['x', '.'], ['x/y', 'x/y2'], ['x/y/', 'x/y2'], ['x/z/y', 'x', '.']):
+                agree(['-E', glob, '.', *roots], place)
+            agree(['-HI', '-E', glob, '.', 'x/y', 'x'], place)
+            agree(['-a', '-E', glob, '.', 'x/y/', '.'], place)
+            agree(['-a', '-E', glob, '.', f'{place}/x/y/', 'x'], place)
+        everywhere = sorted(set(dirs))
+        for _ in range(250):
+            globs = [rng.choice(('', '/', '/', '!')) + '/'.join(rng.choice((*names, '*', '?', 'y*', '**', '[xy]', '{x,y2}')) for _ in range(rng.choice((1, 1, 2, 3))))
+                     + rng.choice(('', '', '/')) for _ in range(rng.choice((1, 1, 2)))]
+            first = rng.choice(everywhere)
+            roots = [first, first.rpartition('/')[0] or '.', *(rng.choice(everywhere) for _ in range(rng.choice((0, 0, 1, 2))))]
+            roots = [rng.choice(('', '', '', './', '././')) + x + rng.choice(('', '', '/', '/.')) for x in roots]
+            agree([*rng.choice(([], [], ['-I'], ['-H'], ['-u'], ['-a'], ['-td'], ['-p'])), *(x for glob in globs for x in ('-E', glob)), '--', rng.choice(('', 'y', 'g')), *roots], place)
+    return passed
+
+
 def command_suite(candidate, ref_fd, base):
     """-x and -X. The commands print their arguments or end with some status; whatever they write goes to `base`."""
     base.mkdir()
@@ -944,7 +1000,7 @@ def command_suite(candidate, ref_fd, base):
                 agree([*search, '-X', 'printf', '%s\\1', ','.join(every)])
         for args in (['-x', 'echo'], ['-x', 'echo', ';'], ['-xecho'], ['-xecho', 'in'], ['-x=echo', 'in'], ['--exec=echo', 'in'], ['--exec=echo {}'], ['-Hx', 'echo'], ['-HX', 'echo'], ['--exec', 'echo', '{}', ';', 'in'],
                      ['-x'], ['-X'], ['-x', ';'], ['-X', ';'], ['--exec='], ['-x', ''], ['-X', ''], ['-x', 'echo', '--', '-j', '8', '-X'], ['-x', '--', 'echo'], ['-x', 'echo', '\udcff'],
-                     ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
+                     ['-x', 'echo', ';;', 'a', ';', 'in'], ['-X', 'echo', ';x', '\\;', ';'], ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
                      ['-x', 'echo', ';', '-q'], ['-x', 'echo', ';', '-1'], ['-x', 'echo', ';', '--max-results', '3'], ['-x', 'echo', ';', '--max-results=0'], ['-X', 'echo', ';', '-q'],
                      ['--batch-size', '3'], ['--batch-size', 'x', '-X', 'echo'], ['--batch-size', '-1', '-X', 'echo'], ['--batch-size=3', '-x', 'echo'], ['--batch-size'],
                      ['nothing', '-x', 'false'], ['nothing', '-X', 'false'], ['nothing', '-x', './no/such'], ['nothing', '-0', '-x', 'echo'],
@@ -985,6 +1041,17 @@ def command_suite(candidate, ref_fd, base):
             args += [kind, *show(len(parts) + 1), *parts, 'z', ';']
         agree(args, few if kind == '-x' and rng.random() < 0.9 else place)
 
+    # What the system can have against a program: strace says it in place of the system, where it may.
+    echo = os.path.realpath(shutil.which('echo'))
+    for error in ('EPERM', 'EIO', 'E2BIG', 'ENOEXEC', 'ENOMEM', 'EACCES', 'EFAULT', 'ENOTDIR', 'EISDIR', 'EINVAL', 'ENFILE', 'EMFILE', 'ETXTBSY', 'EAGAIN', 'ENAMETOOLONG', 'ELOOP') if shutil.which('strace') else ():
+        want, got = (subprocess.run(['strace', '-f', '-qq', '-o', '/dev/null', '-P', echo, '-e', 'trace=execve', '-e', f'inject=execve:error={error}', str(tool), '-j1', '-X', echo],
+                                    cwd=few, capture_output=True, stdin=subprocess.DEVNULL, timeout=60) for tool in (ref_fd, candidate))
+        if b'(os error ' not in want.stderr:
+            break
+        if (want.returncode, want.stdout, want.stderr) != (got.returncode, got.stdout, got.stderr):
+            raise AssertionError(f'{error} for a program: fd {want}, ffd {got}')
+        passed += 1
+
     # How many arguments fit into one command.
     many = base / 'many'
     for i in range(3000):
@@ -1000,6 +1067,14 @@ def command_suite(candidate, ref_fd, base):
     agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_071], many)
     agree(['-j1', '1n', '-x', 'echo', 'x' * 131_071], many)
     agree(['-j1', '1n', '-x', 'echo', 'x' * 131_065 + '{}'], many)
+    # Some paths make an argument that is too long. What came before them is still run.
+    lengths = base / 'lengths'
+    for i in range(1, 7):
+        for c in 'abc':
+            write(lengths / (c * i), '')
+    for more in range(131_063, 131_069):
+        for args in (['-X', 'printf', '%.9s|', '{}' + 'x' * more], ['-X', 'printf', '%.9s|', '{}' + 'x' * more, ';', '-X', 'echo', '{}']):
+            agree(['-j1', *args], lengths)
 
     # A long argument, and little memory for the stack.
     agree(['-j1', '-X', 'echo', 'é' * 30_000, '{}'], preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (512 << 10, resource.getrlimit(resource.RLIMIT_STACK)[1])))
@@ -1130,15 +1205,15 @@ def look_suite(candidate, ref_fd, base):
 
     looks = [['--color=always'], ['--hyperlink=always'], ['--color=always', '--hyperlink'], ['--color', 'always', '--hyper=always', '--format', '<{}|{/.}>'], ['--format', '{//}:{/}:{.}:{{}}'], []]
     searches = [[], ['-j1'], ['-j4', '.'], ['.', '.'], ['.', './'], ['.', 'd.ir', 'kinds'], ['.', 'kinds//'], ['.', 'd.ir/../names/.'], ['.', '../' + place.name], ['.', str(place)], ['-a'], ['-H'], ['-0'], ['-L'], ['-j1', '-L', '.', 'kinds'],
-                ['--path-separator=+-'], ['--path-separator', '\x1b'], ['--path-separator=/', '.', 'kinds//'], ['--strip-cwd-prefix=never'], ['--strip-cwd-prefix', '-0'], ['-C', 'kinds'], ['-C', 'd.ir', '-a'], ['-t', 'd'], ['-t', 'l'], ['-1', 'README'],
+                ['--path-separator=+-'], ['--path-separator', '\x1b'], ['--path-separator=/', '.', 'kinds//'], ['--strip-cwd-prefix=never'], ['--strip-cwd-prefix', '-0'], ['-C', 'kinds'], ['-C', 'd.ir', '-a'], ['-t', 'd'], ['-t', 'l'], ['-1', '-j1', 'README'],
                 ['nothing'], ['-q']]
     for look in looks:
         for search in searches:
             agree([*look, *search])
             agree([*look, *search], runner=on_terminal)
     for args in (['--color=never'], ['--color=auto'], ['--color'], ['--color='], ['--color=Always'], ['-c', 'always'], ['-calways'], ['--color=always', '--color=never'], ['--hyperlink'], ['--hyperlink=auto'], ['--hyperlink=never'], ['--hyperlink=no'], ['--hyperlink', '--color=never'],
-                 ['--format'], ['--format', ''], ['--format='], ['--format', '-{}'], ['--format', '--'], ['--format', 'x', '--format={/}'], ['--format', 'a\nb{}\t'], ['--format', '\udcff'], ['--format', '{}', '-x', 'echo'], ['--format', '{}', '-X', 'echo'], ['--format', '{}', '-l'],
-                 ['--color=always', '-x', 'echo'], ['--hyperlink=always', '-X', 'echo']):
+                 ['--format'], ['--format', ''], ['--format='], ['--format', '-{}'], ['--format', '--'], ['--format', 'x', '--format={/}'], ['--format', 'a\nb{}\t'], ['--format', '\udcff'], ['--format', '{}', '-x', 'echo'], ['--format', '{}', '-X', 'echo', ';', '-j1'], ['--format', '{}', '-l'],
+                 ['--color=always', '-x', 'echo'], ['--hyperlink=always', '-X', 'echo', ';', '-j1']):  # with several threads the paths are in any order in the line
         agree(args)
         agree(args, runner=on_terminal)
     for _ in range(60):
@@ -1190,7 +1265,9 @@ def look_suite(candidate, ref_fd, base):
             agree([*look, jobs], many)
             agree([*look, jobs, '--max-results', '3700'], many)
 
-    for args in ([], ['.'], ['-a'], ['-0'], ['-1'], ['-q'], ['--max-results=2'], ['-x', 'echo'], ['-X', 'echo'], ['--batch-size=2'], ['--color=always'], ['--color=never', '.', 'kinds'], ['--hyperlink=always'], ['nothing'], ['-C', 'kinds'], ['--path-separator=XX'],
+    # Which results are first, and which two ls gets at a time, is settled with one thread only: fd hands them on as
+    # they come. On a terminal ls aligns the names that it gets together.
+    for args in ([], ['.'], ['-a'], ['-0'], ['-1', '-j1'], ['-q'], ['--max-results=2', '-j1'], ['-x', 'echo'], ['-X', 'echo'], ['--batch-size=2', '-j1'], ['--color=always'], ['--color=never', '.', 'kinds'], ['--hyperlink=always'], ['nothing'], ['-C', 'kinds'], ['--path-separator=XX'],
                  ['-t', 'd'], ['-aT'], ['--strip-cwd-prefix'], ['.', 'kinds', '--list-details']):
         for more in ('-l', '--list-details'):
             agree([more, *args])
@@ -1314,6 +1391,9 @@ def run_suite(candidate, ref_fd):
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += thread_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += around_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += command_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')

@@ -284,6 +284,7 @@ def bFinal() : u64 := 8388608      -- a lack of descriptors is an error like any
 def bShared() : u64 := 67108864    -- several threads walk
 def bAlone() : u64 := 134217728    -- never start any
 def bNotes() : u64 := 268435456    -- instead of bShowErrors(): messages have to wait for a lock
+def bAround() : u64 := 1073741824  -- one root is around the first, from which patterns given with -E count
 
 -- Targets.
 def isMac() : bool := Io.target = 0 || Io.target = 3
@@ -1578,6 +1579,8 @@ def aDone() : u64 := 16        -- how many directories were read before threads 
 def aStuck() : u64 := 17       -- 1: what waits on the stack is too large to be given away
 def aLow() : u64 := 18         -- no directory of the stack waits below this
 def aMayHold() : u64 := 19     -- how many directories the stack may keep open
+def aFirst() : u64 := 20       -- byte offset of what fd takes from the front of a path for -E,
+def aFirstLen() : u64 := 21    -- and its length
 def aSize() : u64 := 24        -- how many words this takes
 
 -- The classes of rules, strongest first.
@@ -1621,6 +1624,13 @@ def tokSet() : u64 := 1024     -- plus the offset in the block of 256 bits
 def lGit() : u64 := 0
 def lCount() : u64 := 1
 def lFirst() : u64 := 2
+
+-- Added to lCount if the first root begins with the directory's path and goes on with the beginning
+-- of a name in it. The rest of such a name is all that -E sees of the entry. The first element is
+-- for these names: eText has that beginning, its offset above the length in the low byte. The second
+-- one is for the others.
+def lSplit() : u64 := 1048576
+def lNumber(count: u64) : u64 := Bit.and(count, 1048575)
 
 -- An element says how to get from an entry's path to the path a block's rules are about: skip so
 -- many bytes of the directory's prefix and put the text at eText before what is left.
@@ -2009,16 +2019,30 @@ partial def ask(a: Bytes, e: u64, last: u64, q: u64, s: Bytes, name: u64, slots:
   if b3 <= 1 then ask(a, e + 5, last, q, s, name, slots, kind)
   else if Bit.and(at(a, Bit.add(Bit.shr(b3, 1), uFlags())), uNegated()) != 0 then 2 else 1
 
--- What the list of record `q` says about the entry with the name s[from..from+n).
-partial def verdict(a: Bytes, q: u64, s: Bytes, from: u64, n: u64, kind: u64) : u64 :=
+-- The same about the name s[from..from+n).
+partial def askName(a: Bytes, e: u64, last: u64, q: u64, s: Bytes, from: u64, n: u64, kind: u64) : u64 :=
   let stop := Bit.add(from, n);
-  let list := at(a, Bit.add(q, qList()));
-  let first := Bit.add(list, lFirst());
-  let last := Bit.add(first, Bit.mul(at(a, Bit.add(list, lCount())), eSize()));
   let ends := Bit.add(tEnds(), slot(byteAt(s, Bit.sub(stop, 2)), byteAt(s, Bit.sub(stop, 1))));
   let starts := Bit.add(tStarts(), slot(byteAt(s, from), byteAt(s, Bit.add(from, 1))));
   let slots := if n < 2 then 0 else Bit.or(Bit.shl(ends, 3), Bit.shl(starts, 19));
-  ask(a, first, last, q, s, Bit.or(from, Bit.shl(stop, 32)), slots, kind)
+  ask(a, e, last, q, s, Bit.or(from, Bit.shl(stop, 32)), slots, kind)
+
+partial def equalRange(a: Bytes, i: u64, b: Bytes, j: u64, n: u64) : bool :=
+  n = 0 || (byteAt(a, i) = byteAt(b, j) && equalRange(a, Bit.add(i, 1), b, Bit.add(j, 1), n - 1))
+
+-- What the list of record `q` says about the entry with the name s[from..from+n).
+partial def verdict(a: Bytes, q: u64, s: Bytes, from: u64, n: u64, kind: u64) : u64 :=
+  let list := at(a, Bit.add(q, qList()));
+  let first := Bit.add(list, lFirst());
+  let count := at(a, Bit.add(list, lCount()));
+  if count < lSplit() then askName(a, first, Bit.add(first, Bit.mul(count, eSize())), q, s, from, n, kind) else
+  let last := Bit.add(first, Bit.mul(lNumber(count), eSize()));
+  let begin := at(a, Bit.add(first, eText()));
+  let len := Bit.and(begin, 255);
+  let second := Bit.add(first, eSize());
+  if n < len || !equalRange(a, Bit.shr(begin, 8), s, from, len) then askName(a, second, last, q, s, from, n, kind) else
+  let v := askName(a, first, second, q, s, Bit.add(from, len), Bit.sub(n, len), kind);
+  if v != 0 then v else askName(a, Bit.add(second, eSize()), last, q, s, from, n, kind)
 
 -- Paths.
 
@@ -2192,11 +2216,52 @@ partial def inherit(els: ByteBuf, a: Bytes, e: u64, last: u64, border: bool) : B
   let drop := border && (class = kGitignore() || class = kGitExclude());
   inherit(if drop then els else appendRange(els, a, Bit.shl(e, 3), 40), a, Bit.add(e, eSize()), last, border)
 
+-- How much of `prefix` a pattern given with -E is not about: a "./", and what aFirst says.
+partial def excludeSkip(prefix: Bytes, root: Bytes) : u64 :=
+  let i := if startsWith(prefix, lit("././")) then 4 else if startsWith(prefix, lit("./")) then 2 else 0;
+  let end := Bit.add(i, byteLen(root));
+  if byteLen(root) = 0 || !equalAt(prefix, i, root, 0) then i else if byteAt(prefix, end) = 47 then Bit.add(end, 1) else end
+
+-- How many bytes of `root` lead from the directory `prefix` to the beginning of a name in it, or 0.
+partial def leadsInto(prefix: Bytes, root: Bytes) : u64 :=
+  let i := if startsWith(prefix, lit("././")) then 4 else if startsWith(prefix, lit("./")) then 2 else 0;
+  let n := Bit.sub(byteLen(prefix), i);
+  -- fd takes nothing from a path that is a name alone.
+  if n = 0 || n >= byteLen(root) || !equalRange(prefix, i, root, 0, n) || find(root, n, byteLen(root), 47) < byteLen(root) then 0
+  else Bit.sub(byteLen(root), n)
+
+partial def firstRoot(a: Bytes) : ByteBuf := appendRange(byteBuf(0), a, at(a, aFirst()), at(a, aFirstLen()))
+
+-- Let the rules of -E in the list of record `q`, which is on top, begin where they do in its directory.
+partial def excludeHere(a: ByteBuf, q: u64) : ByteBuf :=
+  let list := at(byteBufBytes(a), Bit.add(q, qList()));
+  let first := Bit.add(list, lFirst());
+  let count := lNumber(at(byteBufBytes(a), Bit.add(list, lCount())));
+  let own := if count > 1 && at(byteBufBytes(a), Bit.add(first, eSize())) = kExclude() then 2 else 1;
+  let prefix := appendRange(byteBuf(0), byteBufBytes(a), Bit.shl(Bit.add(q, qPrefix()), 3), at(byteBufBytes(a), Bit.add(q, qLength())));
+  let root := firstRoot(byteBufBytes(a));
+  let skip := excludeSkip(byteBufBytes(prefix), byteBufBytes(root));
+  let into := leadsInto(byteBufBytes(prefix), byteBufBytes(root));
+  let split := into != 0 && into < 256;
+  if own = 1 && !split && at(byteBufBytes(a), Bit.add(first, eSkip())) = skip then a else
+  let block := at(byteBufBytes(a), Bit.add(first, eBlock()));
+  let begin := Bit.add(at(byteBufBytes(a), aFirst()), Bit.sub(byteBufLen(root), into));
+  let e1 := if split then pushElement(byteBuf(0), kExclude(), block, byteBufLen(prefix), Bit.or(Bit.shl(begin, 8), into), 0) else byteBuf(0);
+  let e2 := pushElement(e1, kExclude(), block, skip, 0, 0);
+  let others := Bit.shl(Bit.add(first, Bit.mul(own, eSize())), 3);
+  let els := appendRange(e2, byteBufBytes(a), others, Bit.mul(Bit.sub(count, own), 40));
+  let git := at(byteBufBytes(a), Bit.add(list, lGit())) != 0;
+  let outer := at(byteBufBytes(a), Bit.add(q, qOuter()));
+  let new := wordCount(byteBufBytes(a));
+  let a1 := newList(a, byteBufBytes(els), git);
+  let a2 := if split then add(a1, Bit.add(new, lCount()), lSplit()) else a1;
+  pushWord(put(put(a2, Bit.add(q, qList()), new), Bit.add(q, qOuter()), if outer = 0 then list else outer), q)
+
 -- Give record `q`, which is on top, the list for the entries of its directory, names[i..].
 partial def enter(a: ByteBuf, cfg: Bytes, names: Bytes, i: u64, q: u64, bits: u64) : ByteBuf uses [Io] :=
-  if Bit.and(bits, bRules() + bNoIgnore()) != bRules() then a else
+  if Bit.and(bits, bRules() + bNoIgnore()) != bRules() then (if has(bits, bAround()) then excludeHere(a, q) else a) else
   let there := special(names, i, 0);
-  if there = 0 then a else
+  if there = 0 then (if has(bits, bAround()) then excludeHere(a, q) else a) else
   let n := at(byteBufBytes(a), Bit.add(q, qLength()));
   let prefix := appendRange(byteBuf(0), byteBufBytes(a), Bit.shl(Bit.add(q, qPrefix()), 3), n);
   let found := followed(cfg, byteBufBytes(prefix), there);
@@ -2212,12 +2277,13 @@ partial def enter(a: ByteBuf, cfg: Bytes, names: Bytes, i: u64, q: u64, bits: u6
   let e1 := ownElements(byteBuf(0), byteBufBytes(a1), kFdignore(), skip, 0, 0);
   let changed := border || byteBufLen(e1) > 0;
   let first := Bit.add(list, lFirst());
-  let last := Bit.add(first, Bit.mul(at(byteBufBytes(a1), Bit.add(list, lCount())), eSize()));
+  let last := Bit.add(first, Bit.mul(lNumber(at(byteBufBytes(a1), Bit.add(list, lCount()))), eSize()));
   let e2 := inherit(e1, byteBufBytes(a1), first, last, border);
   let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), at(byteBufBytes(a1), aCwd()), 0, 0) else e2;
   let new := wordCount(byteBufBytes(a1));
   let a2 := if changed then put(put(newList(a1, byteBufBytes(e3), git), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list) else a1;
-  pushWord(a2, q)
+  let a3 := pushWord(a2, q);
+  if has(bits, bAround()) then excludeHere(a3, q) else a3
 
 -- Entry filters.
 
@@ -2534,9 +2600,10 @@ partial def pushError(b: ByteBuf, n: u64) : ByteBuf :=
   let text := append(b, if n = 1 then lit("Operation not permitted") else if n = 2 then lit("No such file or directory")
     else if n = 5 then lit("Input/output error") else if n = 7 then lit("Argument list too long") else if n = 8 then lit("Exec format error")
     else if n = 9 then lit("Bad file descriptor") else if n = 12 then lit("Cannot allocate memory") else if n = 13 then lit("Permission denied")
+    else if n = 14 then lit("Bad address") else if n = 22 then lit("Invalid argument") else if n = 23 then lit("Too many open files in system")
     else if n = 20 then lit("Not a directory") else if n = 21 then lit("Is a directory") else if n = 24 then lit("Too many open files")
     else if n = 26 then lit("Text file busy") else if n = 27 then lit("File too large") else if n = 28 then lit("No space left on device")
-    else if n = 32 then lit("Broken pipe") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
+    else if n = 32 then lit("Broken pipe") else if n = 86 && isMac() then lit("Bad CPU type in executable") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
     else if n = (if isMac() then 63 else 36) then lit("File name too long") else if n = (if isMac() then 62 else 40) then lit("Too many levels of symbolic links")
     else lit("Unknown error"));
   push(pushNumber(append(text, lit(" (os error ")), n), 41)
@@ -3308,7 +3375,7 @@ def recordEnd(a: Bytes, q: u64) : u64 := Bit.add(Bit.add(q, qPrefix() + 1), Bit.
 
 -- Where the data of a record ends whose rule list is at `list`: that and the record's number, which
 -- follows it, are the last of it.
-def listEnd(a: Bytes, list: u64) : u64 := Bit.add(Bit.add(list, lFirst() + 1), Bit.mul(at(a, Bit.add(list, lCount())), eSize()))
+def listEnd(a: Bytes, list: u64) : u64 := Bit.add(Bit.add(list, lFirst() + 1), Bit.mul(lNumber(at(a, Bit.add(list, lCount()))), eSize()))
 
 def add(a: ByteBuf, i: u64, n: u64) : ByteBuf :=
   if i >= Bit.shr(byteBufLen(a), 3) then a else
@@ -5941,17 +6008,34 @@ partial def aboveRules(a: ByteBuf, els: ByteBuf, cfg: Bytes, real: Bytes, end: u
   let e1 := ownElements(els, byteBufBytes(a1), kFdignore(), skip, Bit.add(text, end), Bit.sub(byteLen(real), end));
   aboveRules(a1, e1, cfg, real, afterLast(real, 0, end - 1, 47), repo, text, skip)
 
--- How much of `prefix` a pattern given with -E is not about: a "./", or the first root.
-partial def excludeSkip(prefix: Bytes, first: Bytes) : u64 :=
-  let i := if startsWith(prefix, lit("././")) then 4 else if startsWith(prefix, lit("./")) then 2 else 0;
-  let j := if startsWith(first, lit("./")) then 2 else 0;
-  let root := appendRange(byteBuf(0), first, j, Bit.sub(Bit.sub(byteLen(first), 1), j));
-  let n := byteBufLen(root);
-  if byteLen(first) <= Bit.add(j, 1) || !equalAt(prefix, i, byteBufBytes(root), 0) then i
-  else if byteAt(prefix, Bit.add(i, n)) = 47 then Bit.add(i, Bit.add(n, 1)) else Bit.add(i, n)
+-- Whether the first of the roots from the n-th on whose prefix is `first` was given with its slash.
+partial def slashed(cfg: Bytes, first: Bytes, n: u64) : bool :=
+  let from := rootAt(cfg, n);
+  if from = 0 then false else
+  let r := stringOf(cfg, from);
+  if same(byteBufBytes(r), first) then true
+  else if Bit.add(byteBufLen(r), 1) = byteLen(first) && startsWith(first, byteBufBytes(r)) then false
+  else slashed(cfg, first, Bit.add(n, 1))
+
+-- What fd takes from the front of a path before it compares it with a pattern given with -E: the
+-- first root as it was given, whether or not the path goes on with a slash.
+partial def excludeRoot(cfg: Bytes, first: Bytes) : ByteBuf :=
+  let i := if startsWith(first, lit("./")) then 2 else 0;
+  let whole := same(first, lit("/")) || (!has(at(cfg, cBits()), bAbsolute()) && slashed(cfg, first, 0));
+  let n := Bit.sub(byteLen(first), i);
+  appendRange(byteBuf(0), first, i, if whole || n = 0 then n else n - 1)
+
+-- Whether the first root, `root`, is below another one, or may begin with the path of an entry there.
+-- all[i..] are the prefixes of the roots, each with a NUL after it.
+partial def isInside(root: Bytes, all: Bytes, i: u64) : bool :=
+  if i >= byteLen(all) then false else
+  let end := nulFrom(all, i);
+  let from := if equalAt(all, i, lit("././"), 0) then Bit.add(i, 4) else if equalAt(all, i, lit("./"), 0) then Bit.add(i, 2) else i;
+  let n := Bit.sub(end, from);
+  (n < byteLen(root) && equalRange(all, from, root, 0, n)) || isInside(root, all, Bit.add(end, 1))
 
 -- Push the record of a search root, whose paths begin with `prefix`.
-partial def pushRoot(a: ByteBuf, cfg: Bytes, prefix: Bytes, first: Bytes) : ByteBuf uses [Io, Dir] :=
+partial def pushRoot(a: ByteBuf, cfg: Bytes, prefix: Bytes) : ByteBuf uses [Io, Dir] :=
   let base := wordCount(byteBufBytes(a));
   let bits := at(cfg, cBits());
   if has(bits, bContains()) && contains(cfg, prefix, cStrings()) then a else
@@ -5965,7 +6049,8 @@ partial def pushRoot(a: ByteBuf, cfg: Bytes, prefix: Bytes, first: Bytes) : Byte
   let cwd := if byteAt(prefix, 0) = 47 then realPath(lit(".")) else append(byteBuf(0), lit("./"));
   let a1 := put(align(append(a, byteBufBytes(real))), aCwd(), if startsWith(prefix, byteBufBytes(cwd)) then byteBufLen(cwd) else 0);
   let exclude := at(byteBufBytes(a1), Bit.add(aOwn(), kExclude()));
-  let els := pushElement(byteBuf(0), kExclude(), exclude, excludeSkip(prefix, first), 0, 0);
+  let root := firstRoot(byteBufBytes(a1));
+  let els := pushElement(byteBuf(0), kExclude(), exclude, excludeSkip(prefix, byteBufBytes(root)), 0, 0);
   let n := byteLen(prefix);
   let a2 := aboveRules(a1, els, cfg, byteBufBytes(real), up, repo, Bit.shl(base, 3), n);
   let list := at(byteBufBytes(a2), aBlock());
@@ -5978,8 +6063,7 @@ partial def pushRoots(a: ByteBuf, cfg: Bytes, all: Bytes, end: u64) : ByteBuf us
   if end = 0 then a else
   let from := afterLast(all, 0, end - 1, 0);
   let prefix := appendRange(byteBuf(0), all, from, Bit.sub(end - 1, from));
-  let first := appendRange(byteBuf(0), all, 0, nulFrom(all, 0));
-  pushRoots(pushRoot(a, cfg, byteBufBytes(prefix), byteBufBytes(first)), cfg, all, from)
+  pushRoots(pushRoot(a, cfg, byteBufBytes(prefix)), cfg, all, from)
 
 -- Settle the settings that depend on others.
 
@@ -6350,8 +6434,13 @@ partial def main() : u64 uses [Cli, Io, Dir, Atomic, Proc] :=
   let here := given || at(byteBufBytes(c1), cWhere()) != 0 || !deleted(lit(""));
   let e0 := if here then 0 else fail(lit("Could not retrieve current directory (has it been deleted?)."), lit(""), lit(""));
   let e := if byteBufLen(roots) = 0 then fail(lit("No valid search paths given."), lit(""), lit("")) else 0;
-  let cfg := addPatterns(c1);
-  let a0 := put(sharedRules(byteBuf(aSize() * 8), byteBufBytes(cfg)), aMayHold(), mostHeld());
+  let first := appendRange(byteBuf(0), byteBufBytes(roots), 0, nulFrom(byteBufBytes(roots), 0));
+  let root := excludeRoot(byteBufBytes(c1), byteBufBytes(first));
+  let around := stringAt(byteBufBytes(c1), cStrings(), tagExclude(), 0) != 0 && isInside(byteBufBytes(root), byteBufBytes(roots), 0);
+  let cfg := addPatterns(bit(c1, bAround(), around));
+  let s0 := put(sharedRules(byteBuf(aSize() * 8), byteBufBytes(cfg)), aMayHold(), mostHeld());
+  let where := byteBufLen(s0);
+  let a0 := put(put(align(append(s0, byteBufBytes(root))), aFirst(), where), aFirstLen(), byteBufLen(root));
   let bottom := wordCount(byteBufBytes(a0));
   let a1 := put(a0, aBottom(), bottom);
   let none1 := at(byteBufBytes(cfg), cMaxDepth()) = 0;
