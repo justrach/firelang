@@ -392,6 +392,7 @@ def substitutions(r):
             lambda: 't = $0; n = %s(/%s/, "%s", t); print n, t, length(t)' % (r.choice(['sub', 'gsub', 'gsub', 'gsub']), x, replacement(r)),
             lambda: 's = $0; n = %s(/%s/, "%s"); print n, $0, $1; $0 = s' % (r.choice(['sub', 'gsub']), x, replacement(r)),
             lambda: 'if (NF > 1) { s = $0; n = %s(/%s/, "%s", $2); print n, $0; $0 = s }' % (r.choice(['sub', 'gsub']), x, replacement(r)),
+            lambda: 's = $0; $%d = "%s"; n = %s(/%s/, "%s"); print n, $0, $1, NF; $0 = s' % (r.randint(1, 4), r.choice(['', '', 'a', 'xyz']), r.choice(['sub', 'gsub']), x, replacement(r)),
             lambda: 'n = match($0, /%s/); print n, RSTART, RLENGTH' % x,
             lambda: 'n = split($0, a, /%s/); printf "%%d:", n; for (i = 1; i <= n; i++) printf "<%%s>", a[i]; print ""' % x])()
     return Case([], '{ ', [one() for _ in range(r.randint(1, 10))], '; ', ' }', lines(r, lambda: text(r), 3, 60))
