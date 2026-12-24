@@ -71,7 +71,7 @@ def sSkipAt() : u64 := 1360 -- queue of the records found, as spans: next one, e
 def sSkipEnd() : u64 := 1368
 def sSkipBuf() : u64 := 1376
 def sUsual() : u64 := 4512 -- what sScan is when no records are left out
-def sScan() : u64 := 1384   -- how records are found: 0 at a byte, 4 in the queue, 5 several as one, else like sRsMode
+def sScan() : u64 := 1384   -- how records are found: 0 at a byte, 4 in the queue, 5 several as one, 6 at a byte and with RT, else like sRsMode
 def sSkipDense() : u64 := 1392 -- 1 if the last search found too many records to pay off
 def sSkipPause() : u64 := 1504 -- how many times 128 KB to scan normally after a search that did not pay
 def sSkipWait() : u64 := 1512  -- how many of them are left
@@ -91,7 +91,7 @@ def sMatchLo() : u64 := 392 -- latest regex match
 def sMatchHi() : u64 := 400
 def sEndPc() : u64 := 408   -- code of the END rules
 def sNextPc() : u64 := 416  -- code that fetches the next record
-def sEnding() : u64 := 424  -- 0 while the main rules run, 1 for the END and 2 for the BEGIN rules
+def sEnding() : u64 := 424  -- 0 while the main rules run, 1 for the END and 2 for the BEGIN rules, 3 for BEGINFILE and 4 for ENDFILE
 def sExitCode() : u64 := 432
 def sInputs() : u64 := 440  -- opened getline streams, linked
 def sOutputs() : u64 := 448 -- opened output streams, linked
@@ -1169,6 +1169,18 @@ def sFold() : u64 := 4672    -- 1 while IGNORECASE is true: regexes and texts ar
 def sMayFold() : u64 := 4680 -- 1 if the program or the command line mentions it; only then there is code that asks
 def sFoldeds() : u64 := 4688 -- as sRegexes, while sFold is 1
 def sPatterns() : u64 := 4696 -- the regexes in slots: [next][text][slot]
+def sKeepRt() : u64 := 4704  -- 1 if the program mentions RT
+def sBeginFile() : u64 := 4712 -- the instruction that calls the BEGINFILE rules, which are like a function; 0 if there are none
+def sEndFile() : u64 := 4720   -- and that for the ENDFILE rules
+def sFileStep() : u64 := 4728 -- what these have to do for the main input: 0 ENDFILE at its end, 1 nothing, 2 BEGINFILE, 3 the same
+                              -- for a file that cannot be read, 4 that is done, and the program ends unless nextfile was called
+def sFileWas() : u64 := 4736  -- sEnding before such a call
+def sFileTop() : u64 := 4744  -- and how much of the call stack was in use
+def sBeginRules() : u64 := 4752 -- the BEGINFILE rules, linked like those of sBegins, and the last one
+def sEndRules() : u64 := 4768   -- the same for ENDFILE
+def sBeginFunc() : u64 := 4784 -- the functions made of them, or 0
+def sEndFunc() : u64 := 4792
+def sBadFile() : u64 := 4800  -- why the file of step 3 or 4 cannot be read, as errorOf says
 
 -- Order of two byte strings: 0 less, 1 equal, 2 greater.
 partial def cmpWords(m: MutBytes, k: u64, a: u64, b: u64, na: u64, nb: u64) : u64
@@ -4661,6 +4673,8 @@ partial def scanOther(m: MutBytes, k: u64, from: u64) : u64
   let eof := byteGet64(m, sInEof()) = 1;
   if byteGet64(m, sRsMode()) = rsBlank() then
     let p := skipNewlines(m, k, byteGet64(m, sInPos()), e);
+    -- Newlines before a record are no part of RT, but if nothing follows them it is uninitialized, as in gawk.
+    let r0 := if p != byteGet64(m, sInPos()) && byteGet64(m, sKeepRt()) = 1 then storeValue(m, k, slotRt() * 8, tagUninit()) else 0;
     let q0 := byteSet64(m, sInPos(), p);
     let q := blankLine(m, k, if from > p then from else p, e);
     let found := Bit.add(q, 1) < e;
@@ -4757,6 +4771,8 @@ def tPrintf() : u64 := 318
 def tSwitch() : u64 := 319
 def tCase() : u64 := 320
 def tDefault() : u64 := 321
+def tBeginFile() : u64 := 322
+def tEndFile() : u64 := 323
 
 def fnLength() : u64 := 1
 def fnSubstr() : u64 := 2
@@ -4787,6 +4803,7 @@ def fnXor() : u64 := 26
 def fnLshift() : u64 := 27
 def fnRshift() : u64 := 28
 def fnCompl() : u64 := 29
+def fnTime() : u64 := 30
 
 def sSrcPos() : u64 := 664
 def sSrcEnd() : u64 := 672
@@ -4885,16 +4902,15 @@ partial def named(m: MutBytes, k: u64, before: Bytes, s: u64, after: Bytes) : u6
   let e := Bit.add(at, spanLen(s));
   span(p, Bit.sub(Bit.add(e, copyBuf(m, k, e, after, 0)), p))
 
--- True if s is a variable or the pattern of a rule that only gawk has. As a variable like any other it would make the
--- program do something else without a word, so it is refused. The awk of macOS has none of them.
+-- True if s is a variable that only gawk has and this awk has not. As one like any other it would make the program do
+-- something else without a word, so it is refused. The awk of macOS has none of them.
 partial def onlyGnu(m: MutBytes, k: u64, s: u64) : bool
   requires okMem(byteLen(m), k)
 :=
   let c := byteGet(m, Bit.and(spanOff(s), k));
-  if isBsd() || spanLen(s) < 2 || spanLen(s) > 11 || c < 65 || c > 83 then false else
-  spanIs(m, k, s, lit("RT"), 0) || spanIs(m, k, s, lit("FPAT"), 0) || spanIs(m, k, s, lit("FIELDWIDTHS"), 0)
-    || spanIs(m, k, s, lit("PROCINFO"), 0) || spanIs(m, k, s, lit("BEGINFILE"), 0) || spanIs(m, k, s, lit("ENDFILE"), 0) || spanIs(m, k, s, lit("ERRNO"), 0)
-    || spanIs(m, k, s, lit("ARGIND"), 0) || spanIs(m, k, s, lit("SYMTAB"), 0) || spanIs(m, k, s, lit("FUNCTAB"), 0)
+  if isBsd() || spanLen(s) < 4 || spanLen(s) > 11 || c < 70 || c > 83 then false else
+  spanIs(m, k, s, lit("FPAT"), 0) || spanIs(m, k, s, lit("FIELDWIDTHS"), 0) || spanIs(m, k, s, lit("PROCINFO"), 0)
+    || spanIs(m, k, s, lit("SYMTAB"), 0) || spanIs(m, k, s, lit("FUNCTAB"), 0)
 
 partial def refusal(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
@@ -4904,9 +4920,9 @@ partial def keyword(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let c := byteGet(m, Bit.and(spanOff(s), k));
-  if spanLen(s) < 2 || spanLen(s) > 8 then 0
-  else if c = 66 then (if spanIs(m, k, s, lit("BEGIN"), 0) then tBegin() else 0)
-  else if c = 69 then (if spanIs(m, k, s, lit("END"), 0) then tEnd() else 0)
+  if spanLen(s) < 2 || spanLen(s) > 9 then 0
+  else if c = 66 then (if spanIs(m, k, s, lit("BEGIN"), 0) then tBegin() else if !isBsd() && spanIs(m, k, s, lit("BEGINFILE"), 0) then tBeginFile() else 0)
+  else if c = 69 then (if spanIs(m, k, s, lit("END"), 0) then tEnd() else if !isBsd() && spanIs(m, k, s, lit("ENDFILE"), 0) then tEndFile() else 0)
   else if c = 98 then (if spanIs(m, k, s, lit("break"), 0) then tBreak() else 0)
   else if c = 99 then (if spanIs(m, k, s, lit("continue"), 0) then tContinue() else if spanIs(m, k, s, lit("case"), 0) then tCase() else 0)
   else if c = 100 then (if spanIs(m, k, s, lit("do"), 0) then tDo() else if spanIs(m, k, s, lit("delete"), 0) then tDelete() else if spanIs(m, k, s, lit("default"), 0) then tDefault() else 0)
@@ -4928,7 +4944,7 @@ partial def builtinS(m: MutBytes, k: u64, s: u64) : u64
   else if spanIs(m, k, s, lit("sub"), 0) then fnSub() else if spanIs(m, k, s, lit("sprintf"), 0) then fnSprintf()
   else if spanIs(m, k, s, lit("sin"), 0) then fnSin() else if spanIs(m, k, s, lit("sqrt"), 0) then fnSqrt()
   else if spanIs(m, k, s, lit("srand"), 0) then fnSrand() else if spanIs(m, k, s, lit("system"), 0) then fnSystem()
-  else if spanIs(m, k, s, lit("strtonum"), 0) then fnStrtonum() else 0
+  else if spanIs(m, k, s, lit("strtonum"), 0) then fnStrtonum() else if !isBsd() && spanIs(m, k, s, lit("systime"), 0) then fnTime() else 0
 
 partial def builtin(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
@@ -5326,6 +5342,11 @@ def slotEnviron() : u64 := 527
 def slotZero() : u64 := 528
 def slotOne() : u64 := 529
 def slotFold() : u64 := 572 -- IGNORECASE, a special variable from here on up to slotUser, unless isBsd()
+def slotRt() : u64 := 575
+def slotErrno() : u64 := 576
+def slotArgind() : u64 := 577
+def slotErrors() : u64 := 610 -- and 8 more: the texts that ERRNO can have, see errorOf
+def slotUnused() : u64 := 639   -- for a value nobody wants
 def slotUser() : u64 := 640
 def slotNone() : u64 := 0
 def sSlotDown() : u64 := 800 -- last global slot handed out
@@ -5435,10 +5456,10 @@ partial def infix(m: MutBytes, k: u64, flags: u64) : u64
 :=
   let t := byteGet64(m, sTok());
   if t = 43 then 7169 else if t = 45 then 7170 else if t = 42 then 8195 else if t = 47 then 8196 else if t = 37 then 8197
-  else if (t >= tNumber() && t <= tBuiltin()) || t = 36 || t = 33 || t = 40 || t = tIncr() || t = tDecr() then 6144
+  else if (t >= tNumber() && t <= tBuiltin()) || t = 36 || t = 33 || t = 40 || t = tIncr() || t = tDecr() || t = tGetline() then 6144
   else if t = 60 then 5121 else if t = tEq() then 5122 else if t = tLe() then 5123 else if t = tGe() then 5126 else if t = tNe() then 5133
   else if t = 62 then (if Bit.and(flags, 2) = 0 then 5124 else 0)
-  else if t = 124 then (if pipesToGetline(m, k) then 5136 else 0)
+  else if t = 124 then (if Bit.and(flags, 2) = 0 && pipesToGetline(m, k) then 5136 else 0)
   else if t = 126 then 4096 else if t = tNoMatch() then 4097
   else if t = tIn() then (if Bit.and(flags, 1) = 0 then 3072 else 0)
   else if t = tAnd() then 2048 else if t = tOr() then 1024 else 0
@@ -6117,6 +6138,10 @@ partial def program(m: MutBytes, k: u64) : u64
     let body := block(m, k);
     let q2 := addLast(m, k, if t = tBegin() then sBegins() else sEnds(), 2, body);
     program(m, k)
+  else if t = tBeginFile() || t = tEndFile() then
+    let q5 := next(m, k);
+    let q6 := addLast(m, k, if t = tBeginFile() then sBeginRules() else sEndRules(), 2, block(m, k));
+    program(m, k)
   else if t = tFunction() then (let q3 := functionDef(m, k); program(m, k))
   else (let q4 := ruleDef(m, k); program(m, k))
 
@@ -6197,8 +6222,9 @@ def oSystem() : u64 := 64
 def oRand() : u64 := 65
 def oSrand() : u64 := 66    -- a = srand(b), from the clock if x is 0
 def oArray() : u64 := 67    -- a = address of array b, to pass it
-def oEnding() : u64 := 68   -- the rules of sEnding x start
+def oEnding() : u64 := 68   -- the rules of sEnding x start; 255: those of BEGINFILE or ENDFILE end; 254: $0 is empty
 def oIterEnd() : u64 := 70  -- free iterator a
+def oTime() : u64 := 72      -- a = systime()
 def oFolded() : u64 := 71    -- as oCmp, while IGNORECASE is true without regard to case
 def opStop() : u64 := 255  -- leaves the interpreter
 
@@ -6208,7 +6234,8 @@ def sTempLow() : u64 := 888   -- temporaries below this belong to enclosing stat
 def sMakesTmp() : u64 := 896  -- 1 once the current statement can allocate temporary strings
 def sBreaks() : u64 := 904    -- jumps waiting for the end of the innermost loop
 def sConts() : u64 := 912     -- jumps waiting for its next iteration
-def sInLoop() : u64 := 920    -- 0 outside loops, 1 in a switch, 2 in a loop; 4 is added in BEGIN and END rules
+def sInLoop() : u64 := 920    -- 0 outside loops, 1 in a switch, 2 in a loop; 4 is added in BEGIN, END and ENDFILE rules, 8 in BEGINFILE rules
+                              -- and 16 in both of the last
 def sNexts() : u64 := 928     -- "next" jumps of the main rules
 def sNums() : u64 := 936      -- arrays: constant -> slot
 def sStrs() : u64 := 944
@@ -6391,7 +6418,7 @@ def gDone() : u64 := 7   -- nothing: x is the result, for what waits for it, see
 -- minimum + 16 * maximum number of arguments
 partial def arity(f: u64) : u64 :=
   if f = fnLength() || f = fnSrand() || f = fnFlush() then 16
-  else if f = fnRand() then 0
+  else if f = fnRand() || f = fnTime() then 0
   else if f = fnSubstr() || f = fnSplit() || f = fnSub() || f = fnGsub() then 50
   else if f = fnIndex() || f = fnMatch() || f = fnAtan2() || f = fnLshift() || f = fnRshift() then 34
   else if f = fnSprintf() then 1048561 -- 1 to 65535
@@ -6422,6 +6449,7 @@ partial def builtinOp(m: MutBytes, k: u64, f: u64, count: u64, a: u64, b: u64, c
   else if f = fnIndex() then newest(m, k, oIndex(), 0, a, b)
   else if f = fnLower() || f = fnUpper() then (let q2 := makesTmp(m, k); newest(m, k, oCase(), if f = fnUpper() then 1 else 0, a, 0))
   else if f = fnRand() then newest(m, k, oRand(), 0, 0, 0)
+  else if f = fnTime() then newest(m, k, oTime(), 0, 0, 0)
   else if f = fnSrand() then newest(m, k, oSrand(), count, a, 0)
   else if f = fnClose() then newest(m, k, oClose(), 0, a, 0)
   else if f = fnFlush() then newest(m, k, oFlush(), count, a, 0)
@@ -6568,6 +6596,7 @@ partial def getline(m: MutBytes, k: u64, n: u64, source: u64, key: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let target := partB(m, k, n);
+  let q2 := if Bit.and(byteGet64(m, sInLoop()), 16) != 0 && partA(m, k, n) = 0 then syntaxError(m, k, lit("getline without a file or command in a BEGINFILE or ENDFILE rule")) else 0;
   let status := getlineOp(m, k, partA(m, k, n), source, target);
   if target = 0 || isRecord(m, k, target) then status else
   let skip := emit(m, k, oJcmp(), 11, 0, status, slotZero());
@@ -7271,8 +7300,8 @@ partial def genStmt(m: MutBytes, k: u64, n: u64) : u64
     let t5 := patchHere(m, k, partD(m, k, n));
     let t6 := genStmt(m, k, b);
     genStmt(m, k, partC(m, k, n))
-  else if (t = nNext() || t = nNextFile()) && Bit.and(byteGet64(m, sInLoop()), 4) != 0 then
-    syntaxError(m, k, lit("next or nextfile in a BEGIN or END rule"))
+  else if (t = nNext() || t = nNextFile()) && Bit.and(byteGet64(m, sInLoop()), if t = nNext() then 12 else 4) != 0 then
+    syntaxError(m, k, lit("next or nextfile in a rule that no record belongs to"))
   else if t = nNext() then
     if byteGet64(m, sFunc()) != 0 then emit(m, k, oNextIn(), 0, 0, 0, 0) else jumpInto(m, k, sNexts())
   else if t = nNextFile() then emit(m, k, oNextFile(), 0, 0, 0, 0)
@@ -7296,6 +7325,15 @@ partial def genAll(m: MutBytes, k: u64, list: u64) : u64
   if list = 0 then 0 else
   let q := genStmt(m, k, partA(m, k, list));
   genAll(m, k, partB(m, k, list))
+
+-- The BEGINFILE or ENDFILE rules. Each of the first starts without a record.
+partial def genFileRules(m: MutBytes, k: u64, list: u64, begins: bool) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if list = 0 then 0 else
+  let q0 := if begins then emit(m, k, oEnding(), 254, 0, 0, 0) else 0;
+  let q1 := genStmt(m, k, partA(m, k, list));
+  genFileRules(m, k, partB(m, k, list), begins)
 
 -- Prints $0, the action of a rule without one.
 partial def genDefault(m: MutBytes, k: u64) : u64
@@ -7364,8 +7402,10 @@ partial def genFuncs(m: MutBytes, k: u64, f: u64) : u64
   let q2 := st(m, k, Bit.add(f, yLo()), lo);
   let q3 := st(m, k, Bit.add(f, yEntry()), here(m, k));
   let q4 := byteSet64(m, sFunc(), f);
-  let q5 := byteSet64(m, sInLoop(), 0);
-  let q6 := genStmt(m, k, ld(m, k, Bit.add(f, yBody())));
+  let ofFile := f = byteGet64(m, sBeginFunc()) || f = byteGet64(m, sEndFunc());
+  let q5 := byteSet64(m, sInLoop(), if f = byteGet64(m, sEndFunc()) then 20 else if ofFile then 24 else 0);
+  let q6 := if ofFile then genFileRules(m, k, ld(m, k, Bit.add(f, yBody())), f = byteGet64(m, sBeginFunc())) else genStmt(m, k, ld(m, k, Bit.add(f, yBody())));
+  let r1 := if ofFile then emit(m, k, oEnding(), 255, 0, 0, 0) else 0;
   let q7 := emit(m, k, oReturn(), 0, 0, 0, 0);
   let q8 := byteSet64(m, sFunc(), 0);
   let q9 := st(m, k, Bit.add(f, yHi()), byteGet64(m, sTempTop()));
@@ -7681,7 +7721,7 @@ partial def skipsNow(m: MutBytes, k: u64) : bool
 
 partial def scanMode(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
-:= byteSet64(m, sScan(), if byteGet64(m, sRsMode()) = 0 && skipsNow(m, k) then 4 else byteGet64(m, sRsMode()))
+:= byteSet64(m, sScan(), if byteGet64(m, sRsMode()) != 0 then byteGet64(m, sRsMode()) else if skipsNow(m, k) then 4 else if byteGet64(m, sKeepRt()) = 1 then 6 else 0)
 
 -- Decides whether records can be skipped without running the rules: all rules need something,
 -- nobody counts records or reads them by other means, and the END rules do not look at the last one.
@@ -7762,7 +7802,7 @@ partial def genProgram(m: MutBytes, k: u64) : u64
   let first := here(m, k);
   let rules := byteGet64(m, sRules());
   let ends := byteGet64(m, sEnds());
-  let q4 := if rules = 0 && ends = 0 then 0 else
+  let q4 := if rules = 0 && ends = 0 && byteGet64(m, sBeginFile()) = 0 && byteGet64(m, sEndFile()) = 0 then 0 else
     (let r9 := if begins = 0 then 0 else emit(m, k, oEnding(), 0, 0, 0, 0);
      let start := emit(m, k, oNext(), 0, 0, 0, 0);
      let finish := emit(m, k, oJump(), 0, 0, 0, 0);
@@ -9781,8 +9821,8 @@ partial def deepen(m: MutBytes, k: u64, n: u64) : u64
 
 -- A call leaves [saved slots of an active callee...][return address][function][result slot]
 -- [start of the caller's temporaries][bytes saved] on the stack. Frames are fixed slots, so only
--- recursion has anything to save.
-partial def callOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
+-- recursion has anything to save. This is the call w at pc that returns to `back`.
+partial def callFrom(m: MutBytes, k: u64, pc: u64, w: u64, back: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let f := byteGet64(m, slotC(w));
@@ -9801,7 +9841,7 @@ partial def callOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
     let from := if saved != 0 && args >= lo && args < hi then Bit.add(top, Bit.sub(args, lo)) else args;
     let q1 := zeroWords(m, k, lo, hi, 0);
     let r := Bit.add(top, saved);
-    let q2 := st(m, k, r, Bit.add(pc, 8));
+    let q2 := st(m, k, r, back);
     let q3 := st(m, k, Bit.add(r, 8), f);
     let q4 := st(m, k, Bit.add(r, 16), slotA(w));
     let q5 := st(m, k, Bit.add(r, 24), byteGet64(m, sTmpBase()));
@@ -9812,6 +9852,10 @@ partial def callOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
     let r0 := bindArgs(m, k, ld(m, k, Bit.add(f, yParams())), lo, from, n);
     let r1 := st(m, k, Bit.add(f, yActive()), Bit.add(active, 1));
     Bit.add(codeBase(), Bit.shl(ld(m, k, Bit.add(f, yEntry())), 3))
+
+partial def callOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
+  requires okMem(byteLen(m), k)
+:= callFrom(m, k, pc, w, Bit.add(pc, 8))
 
 partial def dropSlots(m: MutBytes, k: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
@@ -9867,7 +9911,8 @@ partial def exitOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let code := if v >= signBit() then Bit.sub(0, truncMag(v)) else truncMag(v);
   let q0 := if extra(w) = 1 then byteSet64(m, sExitCode(), Bit.and(code, 255)) else 0;
   let q1 := unwind(m, k);
-  if extra(w) = 2 || byteGet64(m, sEnding()) = 1 then stop(m, k, pc, exitDone()) else byteGet64(m, sEndPc())
+  let during := if byteGet64(m, sEnding()) >= 3 then byteGet64(m, sFileWas()) else byteGet64(m, sEnding());
+  if extra(w) = 2 || during = 1 then stop(m, k, pc, exitDone()) else byteGet64(m, sEndPc())
 
 -- ---------------------------------------------------------------------------------------------
 -- Streams
@@ -10007,6 +10052,64 @@ partial def unredirectOp(m: MutBytes, k: u64, pc: u64) : u64
   let q := selectOut(m, k, byteGet64(m, sStdout()));
   Bit.add(pc, 8)
 
+-- Nothing more is read of the current file of the main input.
+partial def endInput(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let q1 := byteSet64(m, sInPos(), byteGet64(m, sInEnd()));
+  let q2 := byteSet64(m, sInScan(), byteGet64(m, sInEnd()));
+  let q3 := byteSet64(m, sInEof(), 1);
+  resetSkip(m, k)
+
+-- Gives RT the text between the record s that was just read and the rest of the input. As in gawk that is also 0 if there is none.
+partial def setRt(m: MutBytes, k: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let e := Bit.add(spanOff(s), spanLen(s));
+  let n := Bit.sub(byteGet64(m, sInPos()), e);
+  if n = 0 then storeValue(m, k, slotRt() * 8, tagUninit()) else storeText(m, k, slotRt() * 8, span(e, n), 0)
+
+-- True if RT has to be kept and the arena must grow for that first. A separator is no longer than what is in the buffer.
+partial def noRoomForRt(m: MutBytes, k: u64) : bool
+  requires okMem(byteLen(m), k)
+:= byteGet64(m, sKeepRt()) = 1 && !spare(m, k, Bit.sub(byteGet64(m, sInEnd()), byteGet64(m, sInPos())))
+
+partial def setErrno(m: MutBytes, k: u64, code: u64) : u64
+  requires okMem(byteLen(m), k)
+:= if isBsd() || code > 8 then 0 else storeValue(m, k, slotErrno() * 8, byteGet64(m, (slotErrors() + code) * 8))
+
+-- The instruction at pc wants a record from the main input, which has none in its buffer. If a BEGINFILE or ENDFILE rule has
+-- to run first, calls it so that it returns to pc, else returns 0.
+partial def fileRule(m: MutBytes, k: u64, pc: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let step := byteGet64(m, sFileStep());
+  if step = 1 || step = 4 || (step = 0 && byteGet64(m, sInEof()) = 0) then 0 else
+  let w := if step = 0 then byteGet64(m, sEndFile()) else byteGet64(m, sBeginFile());
+  if w != 0 && (deepen(m, k, 64) = 0 || !spare(m, k, 2097152)) then stop(m, k, pc, exitGrow()) else
+  let q0 := byteSet64(m, sFileStep(), if step = 0 then 1 else if step = 2 then 0 else 4);
+  if w = 0 then 0 else
+  let q1 := byteSet64(m, sFileWas(), byteGet64(m, sEnding()));
+  let q2 := byteSet64(m, sEnding(), if step = 0 then 4 else 3);
+  let q3 := byteSet64(m, sFileTop(), Bit.sub(byteGet64(m, sStackTop()), byteGet64(m, sStack())));
+  callFrom(m, k, pc, w, pc)
+
+-- Leaves the functions down to n bytes of call stack, r being the call record of the last one left, and returns where that one
+-- was called from.
+partial def leaveTo(m: MutBytes, k: u64, n: u64, r: u64) : u64
+  requires okMem(byteLen(m), k)
+:= if Bit.sub(byteGet64(m, sStackTop()), byteGet64(m, sStack())) <= n then ld(m, k, r) else (let next := leave(m, k); leaveTo(m, k, n, next))
+
+-- nextfile while the BEGINFILE rules run: they end, and so does the file.
+partial def skipFile(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let pc := leaveTo(m, k, byteGet64(m, sFileTop()), 0);
+  let q0 := byteSet64(m, sEnding(), byteGet64(m, sFileWas()));
+  let q1 := if byteGet64(m, sFileStep()) = 4 then byteSet64(m, sFileStep(), 1) else 0;
+  let q2 := endInput(m, k);
+  pc
+
 -- Asks for more input for the selected stream after moving $0 out of its buffer.
 partial def refill(m: MutBytes, k: u64, pc: u64) : u64
   requires okMem(byteLen(m), k)
@@ -10018,6 +10121,7 @@ partial def gotLine(m: MutBytes, k: u64, pc: u64, w: u64, s: u64, status: u64) :
 :=
   let more := ld(m, k, Bit.add(pc, 8));
   let q0 := byteSet64(m, slotA(w), status);
+  let q6 := if s != 0 && byteGet64(m, sKeepRt()) = 1 then setRt(m, k, s) else 0;
   let q1 := if s = 0 then 0
     else if slotB(more) = 8 then loadRecord(m, k, s)
     else
@@ -10038,7 +10142,9 @@ partial def getlineOpRun(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let name := if kind = 0 then 0 else textOf(m, k, byteGet64(m, slotB(w)), sNumBuf());
   if !spare(m, k, Bit.shl(spanLen(name), 1)) then stop(m, k, pc, exitGrow())
   else if kind != 0 && byteGet64(m, sSandbox()) = 1 then fail(m, k, pc, lit("redirection not allowed in sandbox mode"))
+  else if kind = 0 && byteGet64(m, sEnding()) >= 3 then fail(m, k, pc, lit("getline without a file or command while a BEGINFILE or ENDFILE rule runs"))
   else if kind = 2 && spanLen(name) = 0 then fail(m, k, pc, lit("expression for input pipe has null string value"))
+  else if kind = 1 && spanLen(name) = 0 then fail(m, k, pc, lit("expression for input redirection has null string value"))
   else if kind != 0 && byteGet64(m, sOpenErr()) = 1 then
     let q0 := byteSet64(m, sOpenErr(), 0);
     gotLine(m, k, pc, w, 0, minus)
@@ -10050,10 +10156,15 @@ partial def getlineOpRun(m: MutBytes, k: u64, pc: u64, w: u64) : u64
       stop(m, k, pc, exitOpenIn())
     else
       let q2 := selectIn(m, k, s);
+      if noRoomForRt(m, k) then stop(m, k, pc, exitGrow()) else
       let line := scanRecord(m, k, byteGet64(m, sInScan()));
       if line != 0 then gotLine(m, k, pc, w, line, f1())
+      else if kind != 0 then (if byteGet64(m, sInEof()) = 0 then refill(m, k, pc) else gotLine(m, k, pc, w, 0, 0))
+      else if byteGet64(m, sDone()) = 1 then gotLine(m, k, pc, w, 0, 0)
+      else
+      let first := fileRule(m, k, pc);
+      if first != 0 then first
       else if byteGet64(m, sInEof()) = 0 then refill(m, k, pc)
-      else if kind != 0 || byteGet64(m, sDone()) = 1 then gotLine(m, k, pc, w, 0, 0)
       else if detachRecord(m, k) = 0 then stop(m, k, pc, exitGrow()) else stop(m, k, pc, exitNextFile())
 
 -- Moves $0 out of the buffer of stream s before that is freed; 0 if the arena must grow first.
@@ -10089,13 +10200,14 @@ partial def closeOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if byteGet64(m, sFinished()) = 1 then answer(m, k, pc, w, byteGet64(m, sResult())) else
+  if !spare(m, k, 4096) then stop(m, k, pc, exitGrow()) else
   let name := textOf(m, k, byteGet64(m, slotB(w)), sNumBuf());
   let pipe := findStream(m, k, byteGet64(m, sPipes()), name, anyKind());
   let out := findStream(m, k, byteGet64(m, sOutputs()), name, ofPipe());
   let isPipe := isOpen(m, k, pipe);
   let isOut := !isPipe && isOpen(m, k, out);
   let s := if isPipe then pipe else if isOut then out else findStream(m, k, byteGet64(m, sInputs()), name, ofPipe());
-  if !isOpen(m, k, s) then answer(m, k, pc, w, Bit.xor(f1(), signBit())) else
+  if !isOpen(m, k, s) then (let q0 := setErrno(m, k, 8); answer(m, k, pc, w, Bit.xor(f1(), signBit()))) else
   let isRead := if isPipe then ld(m, k, Bit.add(s, 72)) = ofReader() else !isOut;
   if isRead && detachFrom(m, k, s) = 0 then stop(m, k, pc, exitGrow()) else
   let q := byteSet64(m, sErrArg(), if isPipe then 2 else if isOut then 1 else 0);
@@ -10139,10 +10251,9 @@ partial def nextFileOp(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let q0 := unwind(m, k);
-  let q1 := byteSet64(m, sInPos(), byteGet64(m, sInEnd()));
-  let q2 := byteSet64(m, sInScan(), byteGet64(m, sInEnd()));
-  let q3 := byteSet64(m, sInEof(), 1);
-  let q4 := resetSkip(m, k);
+  let q1 := endInput(m, k);
+  -- As in gawk the ENDFILE rules run again if getline has read the last file to its end.
+  let q2 := if byteGet64(m, sDone()) = 1 && byteGet64(m, sEndFile()) != 0 then byteSet64(m, sFileStep(), 0) else 0;
   byteGet64(m, sNextPc())
 
 partial def assignAny(m: MutBytes, k: u64, pc: u64, w: u64) : u64
@@ -10209,7 +10320,8 @@ partial def plainOp(m: MutBytes, k: u64, w: u64) : u64
   else if op = oSize() then byteSet64(m, a, Float.fromU64(ld(m, k, Bit.add(Bit.and(b, k), 40))))
   else if op = oIterEnd() then (let q := dropValue(m, k, byteGet64(m, a)); byteSet64(m, a, 0))
   else if op = oArray() then byteSet64(m, a, Bit.or(tagStr(), Bit.and(b, k)))
-  else if op = oEnding() then byteSet64(m, sEnding(), extra(w))
+  else if op = oEnding() && extra(w) != 254 then byteSet64(m, sEnding(), if extra(w) = 255 then byteGet64(m, sFileWas()) else extra(w))
+  else if op = oEnding() then loadRecord(m, k, noText())
   else 0
 
 partial def slowOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
@@ -10241,7 +10353,8 @@ partial def slowOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   else if op = oCall() then callOp(m, k, pc, w)
   else if op = oReturn() then returnOp(m, k, pc, w)
   else if op = oExit() then exitOp(m, k, pc, w)
-  else if (op = oNextIn() || op = oNextFile()) && byteGet64(m, sEnding()) != 0 then fail(m, k, pc, lit("next or nextfile called from a BEGIN or END rule"))
+  else if op = oNextFile() && byteGet64(m, sEnding()) = 3 then skipFile(m, k)
+  else if (op = oNextIn() || op = oNextFile()) && byteGet64(m, sEnding()) != 0 then fail(m, k, pc, lit("next or nextfile called from a rule that no record belongs to"))
   else if op = oNextIn() then (let q := unwind(m, k); byteGet64(m, sNextPc()))
   else if op = oNextFile() then nextFileOp(m, k)
   else if op = oRedirect() then redirectOp(m, k, pc, w)
@@ -10255,6 +10368,7 @@ partial def slowOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
     let q := byteSet64(m, slotA(w), random(m, k));
     Bit.add(pc, 8)
   else if op = oSrand() then srandOp(m, k, pc, w)
+  else if op = oTime() then (if byteGet64(m, sFinished()) = 1 then answer(m, k, pc, w, byteGet64(m, sResult())) else askFor(m, k, pc, exitTime(), 0))
   else
     let q := plainOp(m, k, w);
     Bit.add(pc, 8)
@@ -10346,13 +10460,18 @@ partial def nextSlow(m: MutBytes, k: u64, pc: u64) : u64
   -- An empty queue leaves the start of an incomplete record.
   let q0 := if queued && byteGet64(m, sInPos()) < byteGet64(m, sSkipTail()) then (let q1 := byteSet64(m, sInScan(), byteGet64(m, sSkipTail())); byteSet64(m, sInPos(), byteGet64(m, sSkipTail()))) else 0;
   if queued && byteGet64(m, sInEof()) = 0 then refill(m, k, pc) else
+  if noRoomForRt(m, k) then stop(m, k, pc, exitGrow()) else
   let s := scanRecord(m, k, byteGet64(m, sInScan()));
   if s != 0 then
+    let q5 := if byteGet64(m, sKeepRt()) = 1 then setRt(m, k, s) else 0;
     let q2 := byteSet64(m, sNr(), Bit.add(byteGet64(m, sNr()), 1));
     let q3 := byteSet64(m, sFnr(), Bit.add(byteGet64(m, sFnr()), 1));
     let q4 := loadRecord(m, k, s);
     target(byteGet64(m, Bit.and(pc, k)))
-  else if byteGet64(m, sDone()) = 1 then Bit.add(pc, 8)
+  else if byteGet64(m, sDone()) = 1 && byteGet64(m, sFileStep()) != 0 then Bit.add(pc, 8)
+  else
+  let first := fileRule(m, k, pc);
+  if first != 0 then first
   else if byteGet64(m, sInEof()) = 0 then refill(m, k, pc)
   else if detachRecord(m, k) = 0 then stop(m, k, pc, exitGrow()) else stop(m, k, pc, exitNextFile())
 
@@ -11319,6 +11438,26 @@ partial def newInput(m: MutBytes, k: u64, s: u64, fd: u64, size: u64) : u64
   let q4 := st(m, k, Bit.add(s, 48), b);
   st(m, k, Bit.add(s, 56), 0)
 
+-- The variables that only gawk has.
+partial def setupGnu(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let q0 := special(m, k, lit("IGNORECASE"), slotFold(), 0);
+  let q1 := special(m, k, lit("RT"), slotRt(), textValue(m, k, lit("")));
+  let q2 := special(m, k, lit("ERRNO"), slotErrno(), textValue(m, k, lit("")));
+  let q3 := special(m, k, lit("ARGIND"), slotArgind(), 0);
+  let e := slotErrors() * 8;
+  let r0 := byteSet64(m, e, textValue(m, k, lit("")));
+  let r1 := byteSet64(m, e + 8, textValue(m, k, lit("No such file or directory")));
+  let r2 := byteSet64(m, e + 16, textValue(m, k, lit("Permission denied")));
+  let r3 := byteSet64(m, e + 24, textValue(m, k, lit("Not a directory")));
+  let r4 := byteSet64(m, e + 32, textValue(m, k, lit("File name too long")));
+  let r5 := byteSet64(m, e + 40, textValue(m, k, lit("Too many levels of symbolic links")));
+  let r6 := byteSet64(m, e + 48, textValue(m, k, lit("No such device or address")));
+  let r7 := byteSet64(m, e + 56, textValue(m, k, lit("Is a directory")));
+  let r8 := byteSet64(m, e + 64, textValue(m, k, lit("close of redirection that was never opened")));
+  byteSet64(m, sFileStep(), 1)
+
 -- Fills the state words of a fresh arena.
 partial def setup(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
@@ -11361,7 +11500,7 @@ partial def setup(m: MutBytes, k: u64) : u64
   let s6 := special(m, k, lit("ARGC"), slotArgc(), 0);
   let s7 := special(m, k, lit("ARGV"), slotArgv(), Bit.or(tagArray(), newArray(m, k)));
   let s8 := special(m, k, lit("ENVIRON"), slotEnviron(), Bit.or(tagArray(), newArray(m, k)));
-  let sb := if isBsd() then 0 else special(m, k, lit("IGNORECASE"), slotFold(), 0);
+  let sb := if isBsd() then 0 else setupGnu(m, k);
   let sd := byteSet64(m, sSeed(), f1());
   let s9 := byteSet64(m, slotOne() * 8, f1());
   let sa := byteSet64(m, slotEmpty() * 8, textValue(m, k, lit("")));
@@ -11398,6 +11537,25 @@ partial def givenName(m: MutBytes, k: u64, list: u64, name: Bytes) : u64
   let s := ld(m, k, Bit.add(list, 8));
   if spanLen(s) > byteLen(name) && spanIs(m, k, span(spanOff(s), byteLen(name)), name, 0) then 1 else givenName(m, k, ld(m, k, list), name)
 
+-- Makes a function of the BEGINFILE or ENDFILE rules in the list `rules`, and at `call` puts the instruction that calls it.
+partial def fileFunc(m: MutBytes, k: u64, rules: u64, call: u64, func: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if ld(m, k, rules) = 0 then 0 else
+  let f := newSymbol(m, k, 0, clFunction());
+  let q0 := st(m, k, Bit.add(f, yDefined()), 1);
+  let q1 := st(m, k, Bit.add(f, yBody()), ld(m, k, rules));
+  let q2 := st(m, k, Bit.add(f, yNext()), byteGet64(m, sFuncs()));
+  let q3 := byteSet64(m, sFuncs(), f);
+  let q4 := st(m, k, func, f);
+  let q5 := st(m, k, call, Bit.or(Bit.or(oCall(), Bit.shl(slotUnused(), 16)), Bit.or(Bit.shl(slotUnused(), 32), Bit.shl(newGlobal(m, k, f), 48))));
+  noteUse(m, k, 1) -- records are read elsewhere too
+
+-- 1 if the program mentions the variable `name`.
+partial def hasGlobal(m: MutBytes, k: u64, name: Bytes) : u64
+  requires okMem(byteLen(m), k)
+:= ld(m, k, Bit.add(globalSym(m, k, textBlock(m, k, name)), yActive()))
+
 -- Parses and compiles the program text; 0 if sSynErr was set.
 partial def compile(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
@@ -11408,8 +11566,10 @@ partial def compile(m: MutBytes, k: u64) : u64
   let q2 := byteSet64(m, sSrcEnd(), Bit.add(spanOff(s), spanLen(s)));
   let q3 := next(m, k);
   let q4 := program(m, k);
-  let fold := ld(m, k, Bit.add(globalSym(m, k, textBlock(m, k, lit("IGNORECASE"))), yActive()));
-  let q7 := if !isBsd() && (fold = 1 || givenName(m, k, byteGet64(m, sVars()), lit("IGNORECASE=")) = 1) then byteSet64(m, sMayFold(), 1) else 0;
+  let q7 := if !isBsd() && (hasGlobal(m, k, lit("IGNORECASE")) = 1 || givenName(m, k, byteGet64(m, sVars()), lit("IGNORECASE=")) = 1) then byteSet64(m, sMayFold(), 1) else 0;
+  let q8 := if !isBsd() && hasGlobal(m, k, lit("RT")) = 1 then (let q9 := byteSet64(m, sKeepRt(), 1); noteUse(m, k, 1)) else 0;
+  let r0 := fileFunc(m, k, sBeginRules(), sBeginFile(), sBeginFunc());
+  let r1 := fileFunc(m, k, sEndRules(), sEndFile(), sEndFunc());
   let q5 := if byteGet64(m, sSynErr()) = 0 && byteGet64(m, sOom()) = 0 then genProgram(m, k) else 0;
   let q6 := byteSet64(m, sPc(), codeBase() + 8);
   if byteGet64(m, sSynErr()) = 0 then 1 else 0
@@ -11547,6 +11707,7 @@ partial def nextInput(m: MutBytes, k: u64) : u64
     let cell := arrFind(m, k, Bit.and(byteGet64(m, slotArgv() * 8), k), intHash(i), intHash(i));
     let s := if cell = 0 then 0 else textOf(m, k, ld(m, k, cell), sNumBuf());
     let n := if spanLen(s) = 0 then 0 else nameLength(m, k, s);
+    let q6 := if isBsd() || spanLen(s) = 0 then 0 else storeValue(m, k, slotArgind() * 8, Float.fromU64(i));
     if spanLen(s) = 0 then nextInput(m, k)
     else if n != 0 then (let q3 := assign(m, k, s, n); nextInput(m, k))
     else
@@ -11677,6 +11838,8 @@ partial def closeFd(fd: u64) : u64 uses [Io] :=
   if fd <= 2 || fd > 2147483647 then 0 else
   try Io.close(fd) catch Io.Invalid then 0 catch Io.Failure then 0
 
+def maskOf(n: u64) : u64 := Bit.sub(n, slack()) -- the address mask of an arena of n bytes
+
 -- File type of a descriptor, 4 for a directory; 0 if it has none.
 partial def fileType(fd: u64) : u64 uses [Io] :=
   let st := statNew();
@@ -11686,9 +11849,16 @@ partial def fileType(fd: u64) : u64 uses [Io] :=
 -- The selected input cannot be read. For getline that is a result, each time; a directory among the
 -- operands is skipped, and anything else ends the program.
 partial def unreadable(mem: ByteBuf, fd: u64) : ByteBuf uses [Io] :=
-  if word(byteBufBytes(mem), sInCur()) != word(byteBufBytes(mem), sMainIn()) then setWord(mem, sOpenErr(), 1) else
-  let ended := setWord(mem, sInEof(), 1);
-  if fileType(fd) = 4 then
+  let k := maskOf(byteBufLen(mem));
+  let isDir := fileType(fd) = 4;
+  let q := if isDir && okMem(byteBufLen(mem), k) then setErrno(byteBufMutBytes(mem), k, 7) else 0;
+  -- gawk closes the directory at once, to the others it stays open.
+  let isKept := isBsd() || !isDir;
+  if word(byteBufBytes(mem), sInCur()) != word(byteBufBytes(mem), sMainIn()) then
+    let c := if isKept then 0 else closeFd(fd);
+    setWord(if isKept then mem else setWord(mem, sInFd(), never()), sOpenErr(), 1) else
+  let ended := setWord(setWord(mem, sInEof(), 1), sFileStep(), 1); -- the ENDFILE rules do not run for it
+  if isDir then
     let name := word(byteBufBytes(ended), Bit.and(word(byteBufBytes(ended), slotFilename() * 8), 281474976710655));
     complain(ended, lit("warning: skipping a directory"), name)
   else setWord(complain(ended, lit("fatal: error reading input"), 0), sIoErr(), 2)
@@ -11853,7 +12023,7 @@ partial def noteInput(m: MutBytes, k: u64, p: u64) : u64
   let w0 := byteSet64(m, sInReads(), Bit.add(byteGet64(m, sInReads()), 1));
   let w3 := if byteGet64(m, sOnlyCount()) = 1 && byteGet64(m, sRsMode()) = 0 then countOnly(m, k, p) else 0;
   let together := byteGet64(m, sRsMode()) = 0 && byteGet64(m, sJoin()) != 0 && joins(m, k, byteGet64(m, sJoin()), byteGet64(m, sNextPc()), 0);
-  let w4 := byteSet64(m, sUsual(), if together then 5 else byteGet64(m, sRsMode()));
+  let w4 := byteSet64(m, sUsual(), if together then 5 else if byteGet64(m, sRsMode()) = 0 && byteGet64(m, sKeepRt()) = 1 then 6 else byteGet64(m, sRsMode()));
   let w5 := if byteGet64(m, sScan()) = 4 then 0 else byteSet64(m, sScan(), byteGet64(m, sUsual()));
   if byteGet64(m, sRsMode()) != 0 || byteGet64(m, sSkipLit()) = 0 then 0 else
   if !skipsNow(m, k) then (if byteGet64(m, sScan()) != 4 then 0 else (let w2 := byteSet64(m, sInScan(), byteGet64(m, sInPos())); byteSet64(m, sScan(), byteGet64(m, sUsual())))) else
@@ -12079,8 +12249,6 @@ partial def enlarge(mem: ByteBuf, k: u64) : ByteBuf :=
   let top := Bit.add(word(byteBufBytes(mem), sHeap()), 64);
   setWord(copyArena(mem, byteBuf(k + slack()), top), sLimit(), Bit.sub(k, 4095))
 
-def maskOf(n: u64) : u64 := Bit.sub(n, slack()) -- the address mask of an arena of n bytes
-
 -- The arena, enlarged if need be to have n bytes free.
 partial def withRoom(mem: ByteBuf, n: u64) : ByteBuf :=
   let k := maskOf(byteBufLen(mem));
@@ -12125,6 +12293,7 @@ partial def attach(m: MutBytes, k: u64, s: u64, fd: u64, isOut: bool, raw: u64) 
 :=
   if fd = never() then byteSet64(m, sOpenErr(), 1) else
   let q := st(m, k, Bit.add(s, 48), raw);
+  let q0 := if isOut || isOpen(m, k, s) then 0 else release(m, k, ld(m, k, Bit.add(s, 24))); -- that of a directory
   let q1 := if isBsd() && !isOpen(m, k, s) then st(m, k, Bit.add(s, 64), freeNumber(m, k, 1)) else 0;
   if isOut then newOutput(m, k, s, fd) else newInput(m, k, s, fd, smallSize())
 
@@ -12189,6 +12358,51 @@ partial def openFile(mem: ByteBuf, k: u64, name: u64, flags: u64) : ByteBuf uses
   let fewer := park(setWord(mem, sParked(), 0), k, list);
   if word(byteBufBytes(fewer), sParked()) = 0 then setWord(fewer, sOpened(), never()) else openFile(fewer, k, name, flags)
 
+partial def discard(mem: ByteBuf) : u64 := 0
+
+-- File type of what a name means, 4 for a directory; never() if there is nothing, 1 less if looking for it is not allowed, 2
+-- less if there can be no such file, and 3 less after another error.
+partial def typeOf(path: Bytes, flags: u64) : u64 uses [Io] :=
+  let st := statNew();
+  let rc := try Io.fstatat(Io.cwd, path, mutStat(st), flags)
+    catch Io.Missing then return never()
+    catch Io.Denied then return 18446744073709551614
+    catch Io.Invalid then return 18446744073709551613
+    catch Io.Failure then return 18446744073709551612;
+  statKind(st)
+
+partial def isReadable(path: Bytes) : bool uses [Io] :=
+  let rc := try Io.faccessat(Io.cwd, path, 4) catch Io.Missing then return false catch Io.Denied then return false catch Io.Invalid then return false catch Io.Failure then return false;
+  true
+
+-- Which error it is that there can be no file with this name, whose part before i is in order.
+partial def wrongName(path: ByteBuf, i: u64) : u64 uses [Io] :=
+  if i >= byteBufLen(path) then (let gone := discard(path); 3) else
+  let e := byteFind(byteBufBytes(path), i, byteBufLen(path), 47);
+  if e < i || e > byteBufLen(path) || Bit.sub(e, i) > 255 then (let gone := discard(path); 4) else
+  let kind := if e = i then 0 else typeOf(byteBufSlice(path, 0, e), 0);
+  let own := if kind = 18446744073709551613 then typeOf(byteBufSlice(path, 0, e), Io.AT_SYMLINK_NOFOLLOW) else 0;
+  if kind != 18446744073709551613 then wrongName(path, Bit.add(e, 1)) else
+  let gone := discard(path);
+  if own < 18446744073709551612 then 5 else 3
+
+-- Why a file with this name could not be opened to read it, for setErrno.
+partial def errorOf(path: Bytes) : u64 uses [Io] :=
+  let kind := typeOf(path, 0);
+  if kind = never() then 1 else if kind = 18446744073709551614 then 2
+  else if kind = 18446744073709551613 then (if byteLen(path) > 4095 then 4 else wrongName(byteBufAppend(byteBuf(0), path), 0))
+  else if kind = 4 then 7 else if kind = 18446744073709551612 || isReadable(path) then 6 else 2
+
+-- Gives ERRNO the reason why the file with that name could not be opened.
+partial def noteError(mem: ByteBuf, k: u64, name: u64) : ByteBuf uses [Io] :=
+  let lo := spanOff(name);
+  let hi := Bit.add(lo, spanLen(name));
+  if isBsd() || lo > hi || hi > byteBufLen(mem) then mem else
+  let code := errorOf(byteBufSlice(mem, lo, hi));
+  if !okMem(byteBufLen(mem), k) then mem else
+  let q := setErrno(byteBufMutBytes(mem), k, code);
+  setWord(mem, sBadFile(), code)
+
 partial def openInput(path: Bytes) : u64 uses [Io] :=
   let known := standard(path);
   if known != never() then known else openPath(path, Io.O_RDONLY)
@@ -12199,8 +12413,6 @@ partial def nameStdin(m: MutBytes, k: u64) : u64
 :=
   let q := byteSet(m, sScratch(), 45);
   storeText(m, k, slotFilename() * 8, span(sScratch(), 1), 1)
-
-partial def discard(mem: ByteBuf) : u64 := 0
 
 -- Closes the pipes from s on, one after the other as their commands end.
 partial def endPipes(mem: ByteBuf, k: u64, s: u64) : ByteBuf uses [Io, Proc] :=
@@ -12313,21 +12525,35 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
     drive(flushOne(ready, k, out), k)
   else if why = exitNextFile() then
     let old := closeFd(word(byteBufBytes(mem), sInFd()));
-    let name := nextInput(byteBufMutBytes(mem), k);
-    let wrong := word(byteBufBytes(mem), sBadOpt());
-    if wrong != 0 then (let gone := complain(flushAll(mem, k), lit("fatal"), wrong); 2) else
-    let given := word(byteBufBytes(mem), sGiven());
-    let isNew := if name <= 1 || word(byteBufBytes(mem), sSandbox()) = 0 then false else findStream(byteBufMutBytes(mem), k, given, name, anyKind()) = 0;
-    if isNew then (let gone := complain(flushAll(mem, k), lit("fatal: a new file in ARGV is not allowed in sandbox mode"), name); 2) else
-    let next := if name <= 1 then setWord(mem, sOpened(), if name = 0 then never() else 0) else openFile(mem, k, name, Io.O_RDONLY);
+    let isBad := word(byteBufBytes(mem), sFileStep()) = 4; -- the BEGINFILE rules have run and did not go on to the next one
+    let file := if isBad then word(byteBufBytes(mem), Bit.and(word(byteBufBytes(mem), slotFilename() * 8), 281474976710655)) else 0;
+    if isBad && word(byteBufBytes(mem), sBadFile()) != 7 then (let gone := complain(flushAll(mem, k), lit("fatal: cannot open file for reading"), file); 2) else
+    let ready := if isBad then complain(mem, lit("warning: skipping a directory"), file) else mem;
+    if !okMem(byteBufLen(ready), k) then (let gone := discard(ready); 2) else
+    let name := nextInput(byteBufMutBytes(ready), k);
+    let wrong := word(byteBufBytes(ready), sBadOpt());
+    if wrong != 0 then (let gone := complain(flushAll(ready, k), lit("fatal"), wrong); 2) else
+    let given := word(byteBufBytes(ready), sGiven());
+    let isNew := if name <= 1 || word(byteBufBytes(ready), sSandbox()) = 0 then false else findStream(byteBufMutBytes(ready), k, given, name, anyKind()) = 0;
+    if isNew then (let gone := complain(flushAll(ready, k), lit("fatal: a new file in ARGV is not allowed in sandbox mode"), name); 2) else
+    let next := if name <= 1 then setWord(ready, sOpened(), if name = 0 then never() else 0) else openFile(ready, k, name, Io.O_RDONLY);
     let fd := word(byteBufBytes(next), sOpened());
-    if (name > 1 && fd = never()) || !okMem(byteBufLen(next), k) then
+    let begins := word(byteBufBytes(next), sBeginFile()) != 0;
+    let lost := name > 1 && (fd = never() || (begins && fileType(fd) = 4));
+    if (lost && !begins) || !okMem(byteBufLen(next), k) then
       let gone := complain(flushAll(next, k), lit("fatal: cannot open file for reading"), name);
       2
+    else if lost then
+      let c := closeFd(fd);
+      let noted := noteError(next, k, name);
+      if !okMem(byteBufLen(noted), k) then (let gone := discard(noted); 2) else
+      let w := startFile(byteBufMutBytes(noted), k, 0);
+      drive(setWord(setWord(setWord(noted, sInFd(), never()), sInEof(), 1), sFileStep(), 3), k)
     else
       let named := if name = 1 && !isBsd() then nameStdin(byteBufMutBytes(next), k) else 0;
       let w := startFile(byteBufMutBytes(next), k, fd);
-      drive(next, k)
+      let clean := if name = 0 then 0 else setErrno(byteBufMutBytes(next), k, 0);
+      drive(setWord(next, sFileStep(), if name = 0 then 1 else 2), k)
   else if why = exitOpenIn() || why = exitOpenOut() then
     let name := word(byteBufBytes(mem), Bit.add(s, 8));
     let how := word(byteBufBytes(mem), sErrArg());
@@ -12347,7 +12573,7 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
     if !okMem(byteBufLen(next), k) then (let gone := discard(next); 2) else
     let fd := word(byteBufBytes(next), sOpened());
     let w := attach(byteBufMutBytes(next), k, s, fd, why = exitOpenOut(), if fd = 2 then 1 else 0);
-    drive(next, k)
+    drive(if fd = never() && why = exitOpenIn() && how != 2 then noteError(next, k, name) else next, k)
   else if why = exitClose() then
     let how := word(byteBufBytes(mem), sErrArg());
     let fd := word(byteBufBytes(mem), Bit.add(s, 16));
