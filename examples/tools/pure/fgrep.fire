@@ -7684,7 +7684,8 @@ partial def countHits(a: MutBytes, b: Bytes, s: u64, i: u64, stop: u64, n: u64) 
   if p >= stop then n else countHits(a, b, s, p + 1, stop, n + 1)
 
 -- Note up to 16 hits in each quarter of b[lo .. hi), and add how many there are per 2^20 bytes of each to
--- HITS_RATE. Hits come in clusters, so these are not enough to tell.
+-- HITS_RATE. Hits come in clusters, so these are not enough to tell. Where hits are rare, to read much of a large
+-- block here takes longer than a better choice can save.
 partial def sampleHits(a: MutBytes, b: Bytes, s: u64, lo: u64, hi: u64, part: u64, n: u64) : u64
   requires byteLen(a) >= AR() && s <= 80000 && lo <= hi && hi <= 17592186044416
 :=
@@ -7693,7 +7694,7 @@ partial def sampleHits(a: MutBytes, b: Bytes, s: u64, lo: u64, hi: u64, part: u6
   -- checks its own bounds
   let size := Bit.shr(hi - lo, 2);
   let i := Bit.add(lo, Bit.mul(size, part));
-  let n1 := someHits(a, b, s, i, Bit.add(i, size), n, part * 16 + 16);
+  let n1 := someHits(a, b, s, i, Bit.add(i, least(size, 24576)), n, part * 16 + 16);
   let all := countHits(a, b, s, byteGet64(a, HITS_END()), Bit.add(i, least(size, 8192)), Bit.sub(n1, n));
   let span := Bit.sub(byteGet64(a, HITS_END()), i);
   let rate := if span = 0 then 0 else Bit.shl(all, 20) / span;
