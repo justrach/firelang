@@ -168,13 +168,13 @@ Keep the four tool implementations and their trust boundaries distinct:
 
 1. **Five standalone pure-Fire drop-in CLIs (`examples/tools/pure/{fdu,ffd,fgrep,fjq,fawk}.fire`)** — compiled directly via `./firec build --release` (`mode: checked`, `proof: verified`) on top of thin, **unproved** generic C11 shims: `runtime/os.c` on macOS and Linux or `runtime/os_win.c` on Windows, plus `runtime/float.c` and `runtime/heap.c`. Zero `tools_os.c`, zero `--lib`, zero `--system`. The historical `runtime/os.c` symbol counts below were verified on `136a751` (with the `fold.fire`, `loop.fire`, `xloop.fire`, `xgenerate.fire`, and `generate.fire` fixes in this commit) with `./firec --axioms examples/tools/pure/<tool>.fire` (at `d05db42`, each imported 1 extra `runtime/heap.c` symbol: `15`/`25`/`23`/`19`/`20`):
 
-   | CLI | Source bytes | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
-   |---|---:|---|---|---|---:|
-   | `fdu` | 32,415 | `checked` / `verified` | `Io, Dir, Cli` | 14 (13 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `ffd` | 160,286 | `checked` / `verified` | `Io, Dir, Cli` | 24 (23 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `fgrep` | 170,567 | `checked` / `verified` | `Io, Dir, Cli` | 22 (21 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `fjq` | 257,613 | `checked` / `verified` | `Io, Cli` | 18 (15 `runtime/os.c`, 2 `runtime/float.c`, 1 `runtime/heap.c`) | `none` |
-   | `fawk` | 261,372 | `checked` / `verified` | `Io, Cli` | 19 (14 `runtime/os.c`, 4 `runtime/float.c`, 1 `runtime/heap.c`) | `none` |
+   | CLI | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
+   |---|---|---|---|---|
+   | `fdu` | `checked` / `verified` | `Io, Cli, Dir, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Atomic, Proc` | 33 (28 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `fjq` | `checked` / `verified` | `Io, Cli` | 22 (18 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
+   | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 24 (20 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
 
 2. **`fnav` (`examples/tools/fnav.fire`)** — built by `examples/tools/build.sh` in trusted **`--system`** mode (skips proof checking except for `rank.fire` + `proof.fire` checked separately with `--check`; links `runtime/tools/linux_sys.c` on Linux). Never present `fnav` as formally proved Fire.
 3. **`Files.*` / `#eval tools.*` library runtime (`bootstrap/tools-runtime.sh`)** — links Z3-proved checked `examples/tools/core/*.fire` `--lib` modules alongside the slimmed, **unproved** 1,847-line `examples/tools/core/tools_os.c` (syscall/thread/allocation wrapper only; matching, formatting, and grep/awk parallel dispatch live in checked Fire; retired `FIRE_TOOL_*` CLI drivers removed). Not linked into `hbench` or `examples/tools/pure/*`.
