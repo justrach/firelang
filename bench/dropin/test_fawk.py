@@ -482,6 +482,8 @@ def fire_code(candidate, work, env):
 # What other awks do differently or not at all: (label, arguments, standard input, exit status, standard output), all of
 # which GNU awk has to do too. A status that is not 0 needs a message on standard error.
 AS_GNU = [
+    ('joined records: the start of a word, which the awk of the BSDs does not know', ['{ gsub(/\\<t/, "T"); print }', '-'],
+     b'the tt xt\n\nat t\nthe\n' * 40, 0, 'The Tt xt\n\nat T\nThe\n' * 40),
     ('next in BEGIN', ['BEGIN { next }'], None, 1, ''),
     ('next in END', ['END { if (NR) while (1) next }'], b'a\n', 1, ''),
     ('nextfile in BEGIN', ['BEGIN { nextfile } { print }'], b'a\n', 1, ''),
@@ -848,7 +850,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
               ['the', 'x', ';', 'aa', 'aba', 'abc', 'abab', 'thethet', 'thetheth', 'thethethe', '[a-c]', '[a-c]+', '[^a-c]', '[^a-c]+', '[^a-c\\n]+', '[^x\\n]', '[02468acegikmoqsuw]+', 'a|the', '^a', 'c$', 'c*', '.', '\\n', 't.e']],
             *[(f'counting /{x}/ in records that end at ;', ['BEGIN { RS = ";" } { n += gsub(/%s/, "-") } END { print n, NR }' % x, 'marks.txt'], None) for x in ['the', 'a;', 'c\\n', '\\n', '[a-c]', '[;c]', '[\\n ]+', '[^;]+', '[^c]+']],
             *[(f'counting /{x}/ from {n}', ['BEGIN { n = %s } { n += gsub(/%s/, "") } END { printf "%%.17g %%d\\n", n, NR }' % (n, x), 'marks.txt'], None) for x in ('x', '[ax]')
-              for n in ('0.1', '0.006', '0.015', '0.024', '0.033', '-0.7', '1e15', '2 ^ 53 - 3', '2 ^ 51 - 9', '"5x"', '-0', '-3', '1e300', 'log(0)')],
+              for n in ('0.1', '0.006', '0.015', '0.024', '0.033', '-0.7', '1e15', '2 ^ 53 - 3', '2 ^ 51 - 9', '"5x"', '-0', '-3', '1e300', '-2 ^ 1024')],
             ('counting in several files', ['{ n += gsub(/the/, "") } END { print n, NR, FNR, FILENAME }', 'marks.txt', 'n=1000', 'rare.txt', 'n=5x', 'marks.txt', 'RS=;', 'marks.txt'], None),
             ('counting in empty records', ['BEGIN { RS = "" } { n += gsub(/a+/, "") } END { print n, NR }', 'marks.txt'], None),
             ('counting one of each record', ['{ n += sub(/the/, ""); m += sub(/[a-c]+/, "-"); k += gsub(/x/, "-") } END { print n, m, k }', 'marks.txt'], None),
@@ -860,7 +862,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                 ('{ gsub(/x/, n); print; n += gsub(/a/, "b") }',), ('{ gsub(/;/, "\\n"); n += gsub(/a/, ORS); print } END { print n, NR, FNR }',), ('{ n -= gsub(/[ab]/, ""); print; n -= gsub(/c/, "") } END { print n }',),
                 ('{ gsub(/a/, "b"); print; n++ } END { print n }',), ('{ n = m + gsub(/a/, "b"); print } END { print n, m "" }',), ('{ n = 5 + gsub(/a/, "b"); print } END { print n }',), ('{ n = 5 - gsub(/a/, "b") } END { print n }',), ('{ gsub(/a/, "b"); print } END { print $0 }',), ('{ gsub(/a/, "b"); print } END { print NR }',), ('{ m = n + gsub(/a/, "b"); print } END { print m }',),
                 ('1',), ('0',), ('""',), ('1, 1',), ('1; 1',), ('1, /needle/',), ('1, 0',), ('0, 1',), ('/needle/, 0',), ('{ print } 2',), ('{ print; gsub(/a/, "") } END { print NF }',), ('{ sub(/a/, "b"); print }',), ('{ gsub(/a/, "b", $2); print }',), ('{ gsub(/$/, "$"); print }',),
-                ('{ gsub(/x*$/, "$"); print }',), ('{ gsub(/y*/, "-"); print }',), ('{ gsub(/(ab|a*)*/, "<&>"); print; n += gsub(//, ".") } END { print n }',), ('{ gsub(/a*$/, "$"); print }',), ('{ gsub(/^a*/, "^"); print }',), ('{ n += gsub(/a*/, "") } END { print n }',), ('{ gsub(/[^a]/, "-"); print }',), ('{ gsub(/[^a\\n]/, "-"); print }',), ('{ gsub(/a|\\n/, "-"); print }',), ('{ gsub(/\\<t/, "T"); print }',),
+                ('{ gsub(/x*$/, "$"); print }',), ('{ gsub(/y*/, "-"); print }',), ('{ gsub(/(ab|a*)*/, "<&>"); print; n += gsub(//, ".") } END { print n }',), ('{ gsub(/a*$/, "$"); print }',), ('{ gsub(/^a*/, "^"); print }',), ('{ n += gsub(/a*/, "") } END { print n }',), ('{ gsub(/[^a]/, "-"); print }',), ('{ gsub(/[^a\\n]/, "-"); print }',), ('{ gsub(/a|\\n/, "-"); print }',), 
                 ('{ gsub(/a/, "b"); print }', '-vORS=;'), ('{ gsub(/a/, "b"); print }', '-vORS=\\n\\n'), ('{ gsub(/a/, "b"); print }', '-vRS=;'), ('{ gsub(/;/, "b"); print }', '-vRS=;', '-vORS=;'), ('{ gsub(/a/, "b"); print }', '-vRS='),
                 ('{ gsub(/a/, "b"); print }', '-vRS=[;y]', '-vORS=;'), ('{ gsub(/a/, "b"); gsub(/\\n/, "|"); print } END { print NR }', '-vRS=;', '-vORS=;')]],
             *[(f'joined records: {what} at the end', ['{ gsub(/a/, "b"); n += gsub(/x/, "&") } END { print n; print %s }' % what, 'marks.txt', 'rare.txt'], None) for what in ('$0', 'NF', '$2', 'NR, FNR', 'length')],
@@ -1148,6 +1150,19 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             ('sub on a field rebuilds $0', ['{ n = gsub(/o/, "0", $2); print n, $0; sub(/^a/, "A"); print $1 }', '-'], b'a  foo   b\na bar c\n'),
             ('gsub with a longer and a shorter text',
              ['{ gsub(/[0-9]+/, "<number>"); print; gsub(/<number>/, ""); print }', '-'], b'a1b22c333\n12345\nnone\n'),
+            ('sub on a record that is put together first, 1', ['{ $1 = "q"; print substr($0, 1, 60), ($1 = "yy"), sub(/y/, "ZZZZ") , $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 2', ['{ $1 = "q"; print substr($0, 3, 60) ($1 = "yy") sub(/y/, "ZZZZ") $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 3', ['{ $1 = "q"; print substr($0, 1, 60), ($1 = "yy"), sub(/y/, "ZZZZ"), sub(/b/, "QQQ"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 4', ['{ $1 = "q"; print substr($0, 1, 60), sub(/q/, "RR"), ($1 = "yy"), sub(/y/, "ZZZZ"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 5', ['{ $1 = "q"; print substr($0, 1, 60), sub(/q/, "RR"), sub(/R/, "RT"), gsub(/T/, "UU"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 6', ['{ $1 = "q"; print $0, sub(/q/, "RR"), ($1 = "yy"), sub(/y/, "ZZZZ"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 7', ['{ $1 = "q"; x = substr($0, 1, 60) ($1 = "yy") sub(/y/, "ZZZZ"); print x; print }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 8', ['{ $1 = "q"; print $2, substr($2, 1, 5), ($1 = "yy"), sub(/y/, "ZZZZ"), $3, $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 9', ['{ print substr($0, 1, 60), ($1 = "yy"), sub(/y/, "ZZZZ"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 10', ['{ print substr($0, 1, 60), ($1 = "yy"), sub(/y/, "ZZZZ"), ($1 = "ab"), gsub(/b/, "ZZZZ"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 11', ['function f(a, b) { sub(/y/, "ZZZZ"); return a b } { $1 = "q"; print f(substr($0, 1, 60), $1 = "yy"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 12', ['{ $1 = "q"; $2 = "r"; print sub(/q/, $0), $0; $1 = "y"; print gsub(/y/, $0), $0; $1 = "z"; print gsub(/z/, "[" $0 "]"), $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
+            ('sub on a record that is put together first, 13', ['{ $1 = ""; print sub(/^ /, ""), $0, NF, $1; $2 = "k k"; print gsub(/k/, "&&"), $0, NF, $3; $9 = "e"; print sub(/ +e$/, ""), $0, NF }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
             ('gsub on the record without input', ['BEGIN { print gsub(/x/, "y"), NF; print gsub(/^/, "x"), $0; $0 = "a a"; print gsub(/a/, "b"), $1, $0 } END { print gsub(/a/, "c"), $0 }', '-'], b'a b a\n'),
             ('gsub with anchors and classes', ['{ gsub(/^[ \\t]+|[ \\t]+$/, ""); print "[" $0 "]" }', '-'], b'  a b \t\n\t\nx\n'),
 
