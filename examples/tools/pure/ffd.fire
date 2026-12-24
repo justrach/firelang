@@ -3764,7 +3764,7 @@ partial def pushQuoted(b: ByteBuf, s: Bytes, i: u64) : ByteBuf :=
   let digits := if c < 16 then 1 else if c < 256 then 2 else if c < 4096 then 3 else if c < 65536 then 4 else 5;
   let b1 := if short != 0 then push(push(b, 92), short)
             else if n >= 8 then push(push(push(b, 239), 191), 189)
-            else if unseen(c) || (c >= 768 && c < 880) then push(pushLowHex(append(b, lit("\\u{")), c, digits), 125)
+            else if unseen(c) || (c >= 768 && c < 880) || (c >= 57344 && c < 63744) || c >= 983040 then push(pushLowHex(append(b, lit("\\u{")), c, digits), 125)
             else appendRange(b, s, i, n);
   pushQuoted(b1, s, Bit.add(i, Bit.and(n, 7)))
 

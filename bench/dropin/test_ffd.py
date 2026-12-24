@@ -931,9 +931,9 @@ def command_suite(candidate, ref_fd, base):
         agree([jobs, 'side', '-X', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b'one\ntwo\n')
     # Names of programs that do not exist, in messages.
     for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0']:
-        for kind in (['-x'], ['-X']):
-            if '\udcff' not in name and '\udcc3' not in name:
-                agree(['-j1', 'in.side', kind[0], './no/such/' + name])
+        if '\udcff' not in name and '\udcc3' not in name:
+            for kind in (['-x'], ['-X']):
+                agree(['-j1', '^-rf$', *kind, './no/such/' + name])
     agree(['-j1', '-x', './no/{/}/{}{.}'], where=place / 'd.ir')
 
     # Any arguments, any options.
