@@ -1,17 +1,17 @@
 -- GMP arithmetic for checked Fire. Nat values never become negative.
-def cgDi(p,i,end,n):=if i=end then n else if src(i)=95 then cgDi(p,i+1,end,n)else let a:=sBt(p,n,src(i));cgDi(p,i+1,end,n+1)
+def cgDi(p,i,end,n):=if i=end then n else if src(i)=95 then cgDi(p,i+1,end,n)else let a:=sB(p,n,src(i));cgDi(p,i+1,end,n+1)
 -- Generated status constants have no decimal source span.
-def cgND(p,n):=let i:=if n<10 then 0 else cgND(p,n/10);let a:=sBt(p,i,48+n%10);i+1
-def cgNT(p,t):=if e1(t)=0 then cgND(p,aA(t))else cgDi(p,pos(t),pos(t)+e1(t),0)
-def cgNu(t,dst):=if dst>=16384 then imm(dst-16384,aA(t))else if dst<4096 then let v:=imm(9,aA(t));aH(9,dst)else let a:=aE(0,dst);if!b5()&&e1(t)<20 then let b:=imm(1,aA(t));eXt("__gmpz_set_ui")else let c:=neB(e1(t)+21);let n:=cgNT(c,t);let d:=literal(1,c,n);let e:=imm(2,10);eXt("__gmpz_set_str")
+def cgND(p,n):=let i:=if n<10 then 0 else cgND(p,n/10);let a:=sB(p,i,48+n%10);i+1
+def cgNT(p,t):=if e1(t)=0 then cgND(p,aA(t))else cgDi(p,po(t),po(t)+e1(t),0)
+def cgNu(t,dst):=if dst>=16384 then imm(dst-16384,aA(t))else if dst<4096 then let v:=imm(9,aA(t));aH(9,dst)else let a:=aE(0,dst);if!b5()&&e1(t)<20 then let b:=imm(1,aA(t));eXt("__gmpz_set_ui")else let c:=neB(e1(t)+21);let n:=cgNT(c,t);let d:=lA(1,c,n);let e:=imm(2,10);eXt("__gmpz_set_str")
 -- A decimal literal shorter than 20 bytes fits unsigned long on LP64 only.
 -- Use GMP's *_ui entry points without allocating a temporary mpz_t.
 def cgSN(e):bool:=let b:=e3(e);!b5()&&ce(e)>=10&&ce(e)<=20&&ce(b)=1&&e6(b)=3&&ce(e1(b)+1)<20
 def cgNA(b,reg,small:bool):=if small then imm(reg,eN(b))else aE(reg,b6(b))
 def cgNO(op,dst,a,b,small:bool):=if op>=15 then let x:=aE(0,a);let y:=cgNA(b,1,small);let c:=eXt(if small then"__gmpz_cmp_ui"else"__gmpz_cmp");
 -- sxtw x0,w0
-let d:=emit(2470476800);
+let d:=eI(2470476800);
 -- cmp x0,xzr
-let e:=emit(3944677407);let f:=arSe(9,aCc(op,true));aH(9,dst)else let g:=aE(0,dst);let x:=aE(1,a);let y:=cgNA(b,2,small);let fn:=if small then(if op=10 then"__gmpz_add_ui"else if op=11 then"__gmpz_sub_ui"else if op=12 then"__gmpz_mul_ui"else if op=13 then"__gmpz_fdiv_q_ui"else"__gmpz_fdiv_r_ui")else if op=10 then"__gmpz_add"else if op=11 then"__gmpz_sub"else if op=12 then"__gmpz_mul"else if op=13 then"__gmpz_fdiv_q"else"__gmpz_mod";let h:=eXt(fn);if op!=11 then 0 else let i:=aE(0,dst);let j:=imm(1,0);let o:=eXt("__gmpz_cmp_ui");let k:=emit(0);let l:=aE(0,dst);let m:=imm(1,0);let n:=eXt("__gmpz_set_ui");
+let e:=eI(3944677407);let f:=arSe(9,aCc(op,true));aH(9,dst)else let g:=aE(0,dst);let x:=aE(1,a);let y:=cgNA(b,2,small);let fn:=if small then(if op=10 then"__gmpz_add_ui"else if op=11 then"__gmpz_sub_ui"else if op=12 then"__gmpz_mul_ui"else if op=13 then"__gmpz_fdiv_q_ui"else"__gmpz_fdiv_r_ui")else if op=10 then"__gmpz_add"else if op=11 then"__gmpz_sub"else if op=12 then"__gmpz_mul"else if op=13 then"__gmpz_fdiv_q"else"__gmpz_mod";let h:=eXt(fn);if op!=11 then 0 else let i:=aE(0,dst);let j:=imm(1,0);let o:=eXt("__gmpz_cmp_ui");let k:=eI(0);let l:=aE(0,dst);let m:=imm(1,0);let n:=eXt("__gmpz_set_ui");
 -- tbz w0,#31,done
-patch(k,922222592+(pc()-k)*32)
+pC(k,922222592+(pc()-k)*32)

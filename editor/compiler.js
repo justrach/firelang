@@ -6,7 +6,7 @@ const path = require('node:path');
 const { URI } = require('vscode-uri');
 
 const suffix = process.platform === 'win32' ? '.exe' : '';
-const limit = 256 * 1024;
+const limit = 1024 * 1024; // what the compiler accepts
 
 // Never search relative to the document or run a project's launcher.
 function compilerPath(configured) {
@@ -77,7 +77,7 @@ async function projectPrefix(binary, project, documents, signal) {
     if (open) prefix += open.getText();
     else {
       const stat = await fs.promises.lstat(main);
-      if (!stat.isFile() || stat.size > limit) throw new Error('Expected a regular src/main.fire of at most 256 KiB.');
+      if (!stat.isFile() || stat.size > limit) throw new Error('Expected a regular src/main.fire of at most 1 MiB.');
       prefix += await fs.promises.readFile(main, { encoding: 'utf8', signal });
     }
     prefix += '\n';
@@ -109,7 +109,7 @@ async function check(state, configured, documents) {
   const base = Buffer.byteLength(prefix);
   const bytes = Buffer.from(state.text);
   if (base + bytes.length > limit || bytes.includes(0) || prefix.includes('\0')) {
-    throw new Error('Fire expects at most 256 KiB of source, including dependencies, with no NUL bytes.');
+    throw new Error('Fire expects at most 1 MiB of source, including dependencies, with no NUL bytes.');
   }
   signal.throwIfAborted();
   const { failed, stderr, stdout } = await run(binary, '--editor', prefix + state.text, path.dirname(binary), signal);

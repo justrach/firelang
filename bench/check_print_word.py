@@ -42,7 +42,7 @@ def main():
     if system == 'Linux' and machine == 'x86_64' and shutil.which('zig') and shutil.which('qemu-aarch64-static'):
         targets.append(('linux-arm64', ['qemu-aarch64-static']))
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='print-word-') as tmp:
-        source, program = Path(tmp) / 'p.fire', Path(tmp) / 'p'
+        sC, program = Path(tmp) / 'p.fire', Path(tmp) / 'p'
         source.write_text(PROGRAM)
         for target, run in targets:
             subprocess.run([ROOT / 'firec', 'build', source, '-o', program, *(['--target', target] if target else [])],

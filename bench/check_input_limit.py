@@ -1,7 +1,11 @@
-"""Compile sources of exactly 1 MiB in every mode and through both drivers, and refuse one byte more."""
+"""Compile sources of exactly 1 MiB in every mode and through both drivers, and refuse one byte more.
+Expressions that are too deep for the passes of the compiler are refused as well."""
 from pathlib import Path
+import hashlib
+import json
 import platform
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,6 +98,46 @@ def drivers(folder):
     expect(run(sys.executable, ROOT / 'fire', 'check', file), 'portable check, too large', 'source exceeds 1 Mi characters')
 
 
+def project(folder):
+    """The limit holds for the libraries of a project and its main program together, as the compiler gets them."""
+    if not shutil.which('go') and not (ROOT / '.fire-build/firepkg').exists():
+        print('SKIP a project with a library (needs go)')
+        return
+    library = 'def halfkit.half(x: u64) : u64 := x / 2\n\ntheorem halfkit.bounded(x: u64) : halfkit.half(x) <= x := by decide\n'
+    (folder / 'src').mkdir()
+    (folder / 'fire.toml').write_text('[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2026"\n')
+    (folder / 'fire.lock').write_text(json.dumps({'format': 1, 'libraries': [{
+        'name': 'halfkit', 'version': '0.1.0', 'description': 'Halve', 'example': '#eval halfkit.half(84)',
+        'source': library, 'sha256': hashlib.sha256(library.encode()).hexdigest()}]}))
+    room = LIMIT - len(library) - 2
+    for size, error in (room, None), (room + 1, 'libraries and main exceed 1 MiB'):
+        (folder / 'src/main.fire').write_text(padded('', 'def main() : u64 := halfkit.half(1)\n', size))
+        name = f'project of {size - room + LIMIT} bytes'
+        expect(run(ROOT / 'fire', '-C', folder, 'pkg', 'verify'), name, error)
+        expect(run(ROOT / 'fire', '-C', folder, 'run'), name, error)  # the result of main is the exit status
+
+
+CHAINS = {
+    # Each is a tree as deep as it is long.
+    'remainders': ('def f(x: u64) : u64 := x', ' % 7', '\n#eval f(1)\n'),
+    'conjunction': ('def f(x: u64) : u64 := if x < 9', ' && x < 9', ' then 1 else 0\n#eval f(1)\n'),
+    'behind parentheses': ('def f(x: u64) : u64 := ((((x', ' % 7', ' / 2) % 7) / 2) % 7)\n#eval f(1)\n'),
+}
+
+
+def depth():
+    """Later passes call themselves for each level of an expression, so one that is too deep is refused, not a crash."""
+    for name, (head, link, tail) in CHAINS.items():
+        for mode in '--check', '--linux-x64', '--linux-arm64', '--reference':
+            expect(run(COMPILER, mode, source=head + link * 2100 + tail), f'{name}, 2,100 {mode}', 'expression nesting too deep')
+            expect(run(COMPILER, mode, source=head + link * 100000 + tail), f'{name}, 100,000 {mode}', 'expression nesting too deep')
+        # The proof of a chain takes a time that grows with the square of its length.
+        expect(run(COMPILER, '--linux-x64', source=head + link * 500 + tail), f'{name}, 500')
+    chain = 'def f(x) := x' + ' % 7' * 2000 + '\ndef main(a: u64, b: u64) : u64 := f(a)\n'
+    for mode in '', '--linux-x64', '--linux-arm64':
+        expect(run(COMPILER, *mode.split(), '--system', source=chain), f'2,000 remainders {mode} --system')
+
+
 def main():
     if platform.system() not in ('Darwin', 'Linux'):
         raise SystemExit('check_input_limit requires macOS or Linux')
@@ -103,7 +147,10 @@ def main():
     compiler()
     with tempfile.TemporaryDirectory(prefix='input-limit-') as folder:
         drivers(Path(folder))
-    print('PASS: sources of 1 MiB compile in every mode and through both drivers, and larger ones are refused')
+    with tempfile.TemporaryDirectory(prefix='input-limit-project-') as folder:
+        project(Path(folder))
+    depth()
+    print('PASS: sources of 1 MiB compile in every mode and through both drivers, and larger ones and too deep ones are refused')
 
 
 if __name__ == '__main__':

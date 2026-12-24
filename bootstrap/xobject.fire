@@ -5,13 +5,13 @@
 def zH():=let a:=ce(258);if a=0 then"main"else if byte(a,0)!=95||byte(a,1)=0 then aC(0,"invalid export name")else a+1
 -- All buffers are zeroed. File offsets and sizes fit in the low word of
 -- ELF64 fields. Only .rela.text and .symtab need sh_link and sh_info.
-def xReloc(i,h):=if byte(h,0)=0 then aC(0,"empty external symbol")else let a:=if zn(h,zH())=0 then 0 else zL(253,h);let b:=alloc(3);let c:=put(b,ce(256))+put(b+1,i)+put(b+2,a)+put(256,b)+put(257,ce(257)+1);i
+def xReloc(i,h):=if byte(h,0)=0 then aC(0,"empty external symbol")else let a:=if zn(h,zH())=0 then 0 else zL(253,h);let b:=aL(3);let c:=put(b,ce(256))+put(b+1,i)+put(b+2,a)+put(256,b)+put(257,ce(257)+1);i
 -- ELF header, seven section headers (including null), 64 bytes for names.
 def z3(p,k,j,i,l,h,f,g):=let a:=aK(p,k);let m:=aK(p+4,j);let b:=aK(p+8,i);let c:=aK(p+24,l);let d:=aK(p+32,h);let e:=aK(p+48,f);aK(p+56,g)
 -- ELFCLASS64, little endian, d 1
 -- 20-byte COFF header and one 40-byte section header, padded to 64.
 -- Extended counts include the extra leading relocation holding the count.
-def zK(h,B,C,E,D,A):=let a:=aK(h,1179403647);let b:=aK(h+4,65794);let c:=aK(h+16,1+(if aO()then 62 else 183)*65536);let d:=aK(h+20,1);let e:=aK(h+40,64);let f:=aK(h+52,64);let g:=sBt(h,58,64);let i:=sBt(h,60,7);let j:=sBt(h,62,5);let k:=h+512;let l:=z4(k+1,".text")-k;let m:=z4(k+l,".rela.text")-k;let n:=z4(k+m,".symtab")-k;let o:=z4(k+n,".strtab")-k;let p:=z4(k+o,".shstrtab")-k;let q:=z4(k+p,".note.GNU-stack")-k;let r:=z3(h+128,1,1,6,576,B,16,0);let s:=z3(h+192,l,4,64,C,E-C,8,24);let t:=aK(h+192+40,3);let u:=aK(h+192+44,1);let v:=z3(h+256,m,2,0,E,D-E,8,24);let w:=aK(h+256+40,4);let x:=aK(h+256+44,1);let y:=z3(h+320,n,3,0,D,A,1,0);let z:=z3(h+384,o,3,0,512,q,1,0);z3(h+448,p,1,0,C,0,1,0)
+def zK(h,B,C,E,D,A):=let a:=aK(h,1179403647);let b:=aK(h+4,65794);let c:=aK(h+16,1+(if aO()then 62 else 183)*65536);let d:=aK(h+20,1);let e:=aK(h+40,64);let f:=aK(h+52,64);let g:=sB(h,58,64);let i:=sB(h,60,7);let j:=sB(h,62,5);let k:=h+512;let l:=z4(k+1,".text")-k;let m:=z4(k+l,".rela.text")-k;let n:=z4(k+m,".symtab")-k;let o:=z4(k+n,".strtab")-k;let p:=z4(k+o,".shstrtab")-k;let q:=z4(k+p,".note.GNU-stack")-k;let r:=z3(h+128,1,1,6,576,B,16,0);let s:=z3(h+192,l,4,64,C,E-C,8,24);let t:=aK(h+192+40,3);let u:=aK(h+192+44,1);let v:=z3(h+256,m,2,0,E,D-E,8,24);let w:=aK(h+256+40,4);let x:=aK(h+256+44,1);let y:=z3(h+320,n,3,0,D,A,1,0);let z:=z3(h+384,o,3,0,512,q,1,0);z3(h+448,p,1,0,C,0,1,0)
 -- Code, 16-byte alignment, executable, readable; optionally NRELOC_OVFL.
 -- Both formats store the value at +8. COFF inlines names of up to eight
 -- bytes; longer names use a zero word followed by the string table offset.
@@ -19,11 +19,11 @@ def zG(h,l,m,n,k:bool):=let b:=aK(h,(if aO()then 34404 else 43620)+65536);let c:
 -- GLOBAL, FUNC in d 1 or UND
 -- function
 -- EXTERNAL
-def zJ(p,i,k,j,h:bool):=let a:=aK(p+8,if h then obOf(ce(252)-1)else 0);if!b5()then(let b:=aK(p,k);let c:=aK(p+4,if h then 65536+18 else 16);z4(i+k,j)-i)else let d:=aK(p+12,32*65536+(if h then 1 else 0));let e:=sBt(p,16,2);if length(j)<=8 then(let f:=z4(p,j);k)else let g:=aK(p+4,k);z4(i+k,j)-i
+def zJ(p,i,k,j,h:bool):=let a:=aK(p+8,if h then obOf(ce(252)-1)else 0);if!b5()then(let b:=aK(p,k);let c:=aK(p+4,if h then 65536+18 else 16);z4(i+k,j)-i)else let d:=aK(p+12,32*65536+(if h then 1 else 0));let e:=sB(p,16,2);if lE(j)<=8 then(let f:=z4(p,j);k)else let g:=aK(p+4,k);z4(i+k,j)-i
 -- Fill backwards to restore emission order. x64 REL32/PLT32 use type 4;
 -- only PLT32 needs A = -4. ARM64 BRANCH26/CALL26 use the BL address.
 def zt(f,h,e,d,g):=if f=0 then g else let a:=put(f+2,d);let b:=if b5()then 18 else 24;let c:=zJ(h+b*d,e,g,e1(f),false);zt(ce(f),h,e,d+1,c)
-def zI(i,j,h):=if i=0 then 0 else let k:=e1(i);if k+4>obOf(pc())then aC(0,"invalid call relocation")else let a:=e2(i);let b:=if a=0 then h else e2(a);let p:=j-(if b5()then 10 else 24);let c:=aK(p,k);let d:=if b5()then sBt(p,8,if aO()then 4 else 3)else aK(p+8,if aO()then 4 else 283);let e:=if b5()then aK(p+4,b)else(let f:=aK(p+12,b);if!aO()then 0 else let g:=aK(p+16,4294967292);aK(p+20,4294967295));zI(ce(i),p,h)
+def zI(i,j,h):=if i=0 then 0 else let k:=e1(i);if k+4>obOf(pc())then aC(0,"invalid call relocation")else let a:=e2(i);let b:=if a=0 then h else e2(a);let p:=j-(if b5()then 10 else 24);let c:=aK(p,k);let d:=if b5()then sB(p,8,if aO()then 4 else 3)else aK(p+8,if aO()then 4 else 283);let e:=if b5()then aK(p+4,b)else(let f:=aK(p+12,b);if!aO()then 0 else let g:=aK(p+16,4294967292);aK(p+20,4294967295));zI(ce(i),p,h)
 -- ELF symbol zero is reserved
 -- objIntern budgets one Darwin prefix per import. COFF may also inline names.
-def xWr():=let a:=obOf(pc());if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else if a>4294967295 then aC(0,"object text too large")else let o:=b5();let b:=if o then 64 else 576;let p:=b+zx(a);let c:=o&&ce(257)>=65535;let q:=p+(if c then 10 else 0)+ce(257)*(if o then 10 else 24);let d:=if o then 0 else 1;let e:=if o then 18 else 24;let r:=q+e*(d+1+ce(254));let f:=zH();let g:=if o then 4 else 1;let i:=g+length(f)+1+ce(255)-ce(254);if r+i>4294967295 then aC(0,"object file too large")else let h:=neB(r+i);let j:=sys_memcpy(h+b,ce(251),a);let k:=zJ(h+q+e*d,h+r,g,f,true);let l:=zt(ce(253),h+q,h+r,d+1,k);let m:=zI(ce(256),h+q,d);let n:=if o then(let s:=aK(h+r,l);zG(h,a,p,q,c))else zK(h,a,p,q,r,l);obWr(h,r+l)
+def xWr():=let a:=obOf(pc());if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else if a>4294967295 then aC(0,"object text too large")else let o:=b5();let b:=if o then 64 else 576;let p:=b+zx(a);let c:=o&&ce(257)>=65535;let q:=p+(if c then 10 else 0)+ce(257)*(if o then 10 else 24);let d:=if o then 0 else 1;let e:=if o then 18 else 24;let r:=q+e*(d+1+ce(254));let f:=zH();let g:=if o then 4 else 1;let i:=g+lE(f)+1+ce(255)-ce(254);if r+i>4294967295 then aC(0,"object file too large")else let h:=neB(r+i);let j:=sys_memcpy(h+b,ce(251),a);let k:=zJ(h+q+e*d,h+r,g,f,true);let l:=zt(ce(253),h+q,h+r,d+1,k);let m:=zI(ce(256),h+q,d);let n:=if o then(let s:=aK(h+r,l);zG(h,a,p,q,c))else zK(h,a,p,q,r,l);obWr(h,r+l)

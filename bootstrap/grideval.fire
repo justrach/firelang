@@ -1,5 +1,5 @@
 -- x64 argument 4..7: sweep addresses, null shader and label. Only
 -- Windows passes the first two on the stack. No absolute addresses.
 def grPo(i,target):=let b:=bB(i);let c:=a3(72+b/8*4,141,5+b%8*8);let a:=b4(target-pc()-4);if b=0 then aM(0,xAOf(i))else 0
-def xGr(item):=if item=0 then 0 else let c:=e1(item);let n:=e1(c)-2;let a:=b4(n);let b:=sys_memcpy(ce(251)+xSp((n/4+1)*4),source()+pos(c)+1,n);xGr(e5(item))
+def xGr(item):=if item=0 then 0 else let c:=e1(item);let n:=e1(c)-2;let a:=b4(n);let b:=sys_memcpy(ce(251)+xSp((n/4+1)*4),sC()+po(c)+1,n);xGr(e5(item))
 def xri(d):=let fn:=ce(d+14);let a:=lePa(e2(fn),0);let b:=eD(fn)=6&&ce(fn+11)=0;let c:=if b then ce(fn+10)else xGSwe(e6(fn),false);let e:=if b then 0 else xGSwe(e6(fn),true);let z:=xSp((4-pc()%4)%4);let f:=pc();let g:=xGr(e6(d));let h:=put(d+10,pc());let i:=xEn(64);let a0:=grPo(0,f);let j:=xIm(eF(d));let k:=aM(0,0);let b0:=xIm(ce(d+11));let l:=aM(0,8);let m:=xIm(e4(d));let o:=aM(0,16);let n:=aJ(bB(1),0);let p:=aJ(bB(2),8);let q:=aJ(bB(3),16);let s:=grPo(4,c);let v:=if b then 0 else grPo(5,e);let r:=if b then 0 else(let t:=xIm(0);aM(0,xAOf(6)));let u:=if b then 5 else 7;let w:=xSt(bB(u),toS(e1(fn)));let x:=if bB(u)!=0 then 0 else aM(0,xAOf(u));let y:=xEt(if b then"fire_distances_cell"else"fire_distances");xLe()

@@ -15,7 +15,8 @@ if
   1. it is of one of the kinds in AGREED below, each with its reason. That holds for the smallest part of the program and
      the input that still differs: it looks like that kind, another awk of the host, out of original-awk and mawk, exits
      with the same status as fawk and prints the same bytes, and the difference is gone when the program is changed so
-     that the reason is (where GNU awk does not decide, another awk is enough),
+     that the reason is (where GNU awk does not decide, another awk is enough, and no other awk is asked about a
+     program with IGNORECASE, RT, BEGINFILE and the like, which only GNU awk has),
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
      freed memory after some assignments to $0 inside an expression, or
   3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
@@ -29,13 +30,21 @@ has, and without the kinds in NOT_BSD; the run says which and why.
 Everything else fails. So that these rules cannot hide a fault, the run fails too if more than 3 % of the cases
 are known differences. What the generators leave out on purpose, because the awks do not agree and more than one
 is right: "nan" and "inf" as input, sub() and getline on a field after the last one, a number assigned to $0,
-printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
+a number assigned to NF that is no integer, which GNU awk 5.2.1 leaves there for the next record if that has as many
+whole fields, printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
 a[249999.875] next to a[250000], which are one element by CONVFMT but two in GNU awk 5.2.1, and \\B in all but
 simple patterns, because the C library of GNU misses some of these. In a UTF-8 locale also patterns that match
-nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), a
+nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), the
+order of texts with IGNORECASE, for which it cuts the longer one after the bytes of the shorter one, be it in a character, a
 width or precision for a text with bytes that are no character, which it cuts off there, index() of such bytes,
 which are all the same to it, and surrogates as three bytes, which are one character for "." in some of its
-patterns. If the BSD awk decides, also numbers above 2^53, a minus before zero, texts compared after use as a
+patterns. With several files:
+  - "getline $2", for which GNU awk 5.2.1 keeps the place of the field while a BEGINFILE rule empties the record;
+  - with RS = "" assignments to RT and of RT itself: it only makes the text there shorter for the next record, and
+    so that of a variable that got it;
+  - a field as the argument of a function that calls getline: if an ENDFILE rule has set a field, its text
+    changes with the buffer of GNU awk 5.2.1.
+If the BSD awk decides, also numbers above 2^53, a minus before zero, texts compared after use as a
 number, an OFMT other than CONVFMT, and assignments inside of an expression that uses the variable twice; so a
 case is the same only on hosts where the same sort of awk decides.
 
@@ -60,7 +69,9 @@ GNU = True  # GNU awk decides
 BROKEN = b'warning: Invalid multibyte data detected. There may be a mismatch between your data and your locale\n'
 
 # The program is before + glue.join(body) + after; body holds the parts that can be left out one by one.
-Case = namedtuple('Case', 'options before body glue after data unordered locale', defaults=(False, 'C'))
+Case = namedtuple('Case', 'options before body glue after data unordered locale operands', defaults=(False, 'C', ('-',)))
+# What the operands can name besides the input. test_fawk.py has the same files.
+FILES = {'key1.txt': 'k1 11\nx y\n', 'half.txt': 'u v\nw', 'none.txt': ''}
 
 
 def program(case):
@@ -68,7 +79,7 @@ def program(case):
 
 
 def arguments(case):
-    return [*case.options, program(case), '-']
+    return [*case.options, program(case), *case.operands]
 
 
 def encoded(text):
@@ -614,10 +625,79 @@ def characters(r):
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 6))], '; ', ' }', lines(r, line, 1, 2, 5, 20), False, 'C' if r.random() < .15 else 'C.UTF-8')
 
 
-KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters]
+def ignoring(r):
+    """Programs of the other kinds that ignore case, always or for some records, with letters of the input in the other case."""
+    case = r.choice([record, regexes, substitutions, splitting, appending, searches] + [fields, comparisons, keys, separators, tallies] * (not SWAPS))(r)
+    if SWAPS:  # see above: no order of texts
+        case = everywhere(lambda t: re.sub(r' (?:<|[<>]=|>(?= [$\d])) ', ' == ', t))(case)
+        # Nor ranges that run backwards in upper case. fawk finds them when IGNORECASE is set, GNU awk not before they are used.
+        upper = lambda x: x.upper() if len(x.upper()) == 1 else x
+        case = everywhere(lambda t: re.sub(r'([^\x00-\x7f])-(.)|(.)-([^\x00-\x7f])', lambda m: m[0] if upper(m[0][0]) <= upper(m[0][2]) else m[0][0], t, flags=re.S))(case)
+    often = r.choice([.03, .3, .5])
+    data = ''.join(x.swapcase() if x.isascii() and r.random() < often else x for x in case.data)
+    options, rule = r.choice([(['-v', 'IGNORECASE=1'], ''), ([], 'BEGIN { IGNORECASE = 1 }\n'), ([], 'BEGIN { IGNORECASE = 1 }\n'), ([], '{ IGNORECASE = NR % 2 }\n'), ([], 'NR == 5 { IGNORECASE = !IGNORECASE }\n'),
+                              (['-v', 'IGNORECASE=1'], 'NR == 5 { IGNORECASE = 0 }\n'), (['-v', 'IGNORECASE=0'], '')])
+    return case._replace(options=[*options, *case.options], before=rule + case.before, data=data)
 
 
-WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys]
+def files(r):
+    """Several files, rules that run before and after each, and what GNU awk says about them: RT, ERRNO and ARGIND."""
+    separator = r.choice(['\\n', '\\n', '\\n', '', ' ', 'a', '[ab]+', '\\n+', '1|\\n'])
+    names = ['key1.txt', 'half.txt', 'none.txt', 'key1.txt', 'half.txt']
+    rt = 'RT' if separator else '(RT "")'
+    value = lambda: r.choice(['$0', '$1', '$2', 'NF', 'NR', 'FNR', 'FILENAME', 'ARGIND', rt, 'length(RT)', 'ERRNO', 'n', 'v', '(RT == "\\n")', '(NR > 3)', '(RT < 5)', 'a[ARGIND]', 'length(s)', '"t"'])
+    def some():
+        name = r.choice(names + ['nothing', 'place', 'half.txt/x'])
+        return r.choice([
+            lambda: 'print ' + ', '.join(value() for _ in range(r.randint(1, 4))),
+            lambda: 'print ' + ', '.join(value() for _ in range(r.randint(1, 4))),
+            lambda: 'printf "%%s;", %s' % value(),
+            lambda: 'v = ' + value(),
+            lambda: 's = s ' + value(),
+            lambda: 'a[%s]++' % r.choice(['ARGIND', 'FILENAME', rt]),
+            lambda: 'n = n + ' + r.choice(['1', 'FNR', 'ARGIND', 'length(RT)', 'f(NR)']),
+            lambda: 'print f(%s)' % value(),
+            lambda: 'k = (getline v < "%s"); print k, v, ERRNO, RT' % name,
+            lambda: 'k = ("printf \'a b\\\\nc\'" | getline); print k, $0, RT, NR',
+            lambda: 'print close("%s"), ERRNO' % name,
+            lambda: '$%d = %s' % (r.randint(1, 3), value()),
+            lambda: '$0 = %s "a b c"' % r.choice(['', 'FILENAME " "', 'n']),
+            lambda: r.choice(['ERRNO = "e"', 'ARGIND += 10', 'FILENAME = "o"'] + ['RT = "+" RT', 'RT = 5'] * (separator != '')),
+            lambda: 'if (%s) %s' % (r.choice(['ARGIND % 2', 'FNR == 1', 'NR == 4', 'RT', 'ERRNO', 'n > 9']), r.choice(['print "i", FILENAME', 'n = 0', 's = ""', 'exit 3', 'exit'] if r.random() < .3 else ['print "i", FILENAME', 'v = "w"'])),
+        ])()
+    def reading():
+        return r.choice([lambda: 'getline', lambda: 'getline v', lambda: 'k = getline; print k, $0, FILENAME, FNR', lambda: 'k = (getline v); print k, v, FILENAME', lambda: 'print g("" %s)' % value(),
+                         lambda: 'print n + getline + n, n', lambda: 'x = v (getline v) v; print x', lambda: 'if (NR %% 5 == %d) while ((getline v) > 0) n++' % r.randrange(5), lambda: 'if (FNR == %d) nextfile' % r.randint(1, 3),
+                         lambda: 'if (NR %% 4 == %d) next' % r.randrange(4)])()
+    several = lambda make, most: '; '.join(make() for _ in range(r.randint(1, most)))
+    operands = [r.choice(names) for _ in range(r.randint(0, 4))]
+    operands.insert(r.randint(0, len(operands)), '-')
+    guard = ''
+    if r.random() < .4:  # Without this rule a file that cannot be read ends the program, and a directory gives a warning.
+        operands.insert(r.randint(0, len(operands)), r.choice(['nothing', 'place', 'half.txt/x']))
+        guard = 'BEGINFILE { if (ERRNO) { %s; nextfile } }\n' % r.choice(['print FILENAME, ERRNO, ARGIND', 'n++', 'print NR, FNR, NF, $0, RT'])
+    if r.random() < .3:
+        operands.insert(r.randint(0, len(operands)), r.choice(['v=7', 'n=3', '', 'RS=a', 'FS=1', 'ERRNO=q'] + ['RT=2'] * (separator != '')))
+    rules = []
+    for _ in range(r.randint(1, 6)):
+        rules.append(r.choice([
+            lambda: '%s{ %s }' % (r.choice(['', '', 'FNR == 1 ', 'NR % 3 == 1 ', '/a/ ', 'ARGIND > 1 ', 'FNR == 1, /1/ ']), several(lambda: some() if r.random() < .6 else reading(), 3)),
+            lambda: '%s{ %s }' % (r.choice(['', '', 'FNR == 1 ', 'NR % 3 == 1 ', '/a/ ', 'ARGIND > 1 ', 'FNR == 1, /1/ ']), several(lambda: some() if r.random() < .6 else reading(), 3)),
+            lambda: 'BEGINFILE { %s }' % several(some, 3),
+            lambda: 'BEGINFILE { %s }' % r.choice(['FS = ARGIND % 2 ? "1" : " "', 'if (ARGIND == 2) nextfile', 'RS = ARGIND % 2 ? "\\n" : "[ab]"', 'delete a', 's = ""', 'n = f(n)']),
+            lambda: 'ENDFILE { %s }' % several(some, 3),
+            lambda: 'ENDFILE { %s }' % r.choice(['FNR = 0', 'NR += 100', 'print FILENAME, FNR', 'n = f(NR)', 's = s "|"']),
+            lambda: 'BEGIN { %s }' % (several(some, 2) if r.random() < .6 else reading()),
+        ])())
+    before = 'function f(x, y) { y = x; %s; return y "/" x }\nfunction g(x, y) { y = x; getline; return y $0 x }\n' % r.choice(['n++', 'v = x', 'if (n < 3) { n++; y = f(x + 1) y }', 's = s x'])
+    return Case(['-v', 'RS=' + separator], before + guard, rules, '\n', '\nEND { print NR, FNR, NF, ARGIND, FILENAME, n, v; print length(s), length(a), "[" RT "]", ERRNO }',
+                table(r, ' ', word, 0, 1, 3, 9, 40), operands=tuple(operands))
+
+
+KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters, ignoring, files]
+
+
+WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys, ignoring]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -625,6 +705,11 @@ WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, k
 # ----------------------------------------------------------------------------------------------
 
 INFINITY = re.compile(rb'[+-](?:inf|nan)')
+
+
+def only_gnu(case):
+    """True if no other awk can say what is right: the case has to be the same without the reason then."""
+    return any(re.search(r'IGNORECASE|\b(?:RT|ERRNO|ARGIND|BEGINFILE|ENDFILE)\b', x) for x in arguments(case))
 
 
 def lost_infinity(want, got):
@@ -682,12 +767,16 @@ FAULTS = [
     ('at the end of the input "getline x" changes x', ['{ getline x; print x }'], 'a\nb\nc\n', b'b\nb\n',
      everywhere(lambda t: re.sub(r'(?<![(|] )(?<![(|])\bgetline ([a-z])\b', r'if ((getline getl) > 0) \1 = getl', t))),
     ('0x10 is 16', ['{ print $1 + 0 }'], '0x10\n', b'0\n', everywhere(lambda t: t.replace('0x', '1x'), data=True)),
-    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', b'-0\n', everywhere(lambda t: re.sub(r'(= |^)-0\b', r'\g<1>0', t))),
+    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', b'-0\n', everywhere(lambda t: re.sub(r'\bint\(', '0 + int(', re.sub(r'(= |^)-0\b', r'\g<1>0', t)))),
+    ('split() at a single character splits at the ends of lines too', ['BEGIN { print split("a\\nb", p, "|") }'], '', b'1\n', everywhere(lambda t: t.replace('split($0, p, FS)', 'gsub(/\\n/, "_"); k = split($0, p, FS)').replace('k = gsub', 'gsub'))),
     ('getline at the end of the input has the record as it was read again', ['{ $2 = "x"; getline; print }'], 'a b\n', b'a x\n', everywhere(lambda t: re.sub(r'(?<!\| )\bgetline(?= *(?:[;})]|$))', 'getline getl', t))),
     ('NF = NF does not put $0 together', ['{ OFS = "-"; NF = NF; print }'], 'a b\n', b'a-b\n', everywhere(lambda t: re.sub(r'\bNF = NF\b(?! \+)', '$1 = $1', t))),
     ('a[1] f() has the a[1] that f() leaves', ['function f() { a[1] = a[1] "+"; return "!" } BEGIN { print a[1] f() }'], '', b'!\n', everywhere(lambda t: t.replace('a[1] = a[1] "+"; return', 'return'))),
     ('END has the last record as it was read, not as a rule left it', ['{ $0 = "b"; $1 = "c" } END { print; print $1 }'], 'a\n', b'c\nc\n', everywhere(lambda t: t.replace('END { ', 'END { $0 = "a b c d"; '))),
     ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
+    ('empty lines after the last paragraph are records if a rule has set RS to the end of a line', ['BEGIN { RS = "" } { RS = "\\n" } END { print NR }'], 'a\n\n\n', b'1\n',
+     everywhere(lambda t: t.replace('if (NR == 9) RS = "\\n"', 'if (NR == 9) sep = "\\n"'))),
+    ('FS that a rule sets splits the present record already', ['{ FS = ","; print $1 }'], 'a,b c\n', b'a,b\n', everywhere(lambda t: t.replace('if (NR == 7) FS = ', 'if (NR == 7) sep = '))),
     ('"" is in "" at 0, not at 1', ['BEGIN { print index("", "") }'], '', b'1\n', everywhere(lambda t: re.sub(r'\bindex\((?!f?\()((?:[^(),"]|"[^"]*"|\([^()]*\))*), ', r'index(\1 "+", ', t))),
 ]
 
@@ -695,6 +784,8 @@ FAULTS = [
 NOT_BSD = {
     characters: 'the awk of macOS (version 20200816) counts bytes in length() and substr() in UTF-8 too, where fawk counts characters, as POSIX and the later versions have it; and '
                 'these have match(), split(), classes and bytes that are no character wrong there (20231127)',
+    ignoring: 'only GNU awk has IGNORECASE',
+    files: 'only GNU awk has BEGINFILE, ENDFILE, RT, ERRNO and ARGIND',
 }
 
 # Where fawk does not do as GNU awk 5.2.1, and another awk does as fawk: what it is and why, how such a program looks, and
@@ -706,7 +797,7 @@ AGREED = [
     ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes all fields up to one that does not exist',
      re.compile(r'\bg?sub\([^;\n]*, *\$'), made_fields),
     ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
-     re.compile(r'\bsplit\([^/]*/\^'), None),
+     re.compile(r'\bsplit\([^/]*/\^'), lambda text: re.sub(r'(\bsplit\([^/]*/)\^', r'\1', text)),
     ('an element of an array that was never given a value is 0 and "" at once; GNU awk 5.2.1 makes one of the two of it when it is printed or given to a function',
      re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S), valued_elements),
     ('a function that gets a field and changes the record with sub() or gsub() still has the field; GNU awk 5.2.1 shows freed memory then',
@@ -717,8 +808,11 @@ AGREED = [
 
 
 class Host:
-    def __init__(self, candidate, reference, env):
-        self.candidate, self.env = candidate, env
+    def __init__(self, candidate, reference, home):
+        self.candidate, self.env, self.home = candidate, make_env(home), home
+        for name, content in FILES.items():
+            Path(home, name).write_text(content)
+        Path(home, 'place').mkdir()
         found = [shutil.which(name) for name in ('gawk', 'original-awk', 'mawk')]
         self.judge = Path(reference or next((p for p in (found[0], found[1], '/usr/bin/awk') if p and os.path.exists(p)), '/usr/bin/awk')).resolve()
         self.others = [p for p in {Path(p).resolve() for p in found if p} if p != self.judge]
@@ -743,7 +837,7 @@ class Host:
     def run(self, awk, case):
         """(exit status, output to compare, standard error), or None if it takes too long."""
         try:
-            p = subprocess.run([str(awk), *map(encoded, arguments(case))], input=encoded(case.data), capture_output=True, env={**self.env, 'LC_ALL': case.locale}, timeout=TIMEOUT)
+            p = subprocess.run([str(awk), *map(encoded, arguments(case))], input=encoded(case.data), capture_output=True, cwd=self.home, env={**self.env, 'LC_ALL': case.locale}, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             return None
         said = b''.join(x for x in p.stderr.splitlines(keepends=True) if not x.endswith(BROKEN))
@@ -763,7 +857,7 @@ class Host:
         self.reason = ''
         if not got[2]:
             self.reason = next((why for why, pattern, _ in AGREED if GNU and pattern.search(program(case))), '')
-            if (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
+            if self.reason and only_gnu(case) or (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
                 return 'known'
@@ -783,7 +877,7 @@ class Host:
         verdict, why = self.verdict(case), self.why
         if verdict == 'known':
             for reason, pattern, without in AGREED:
-                if pattern.search(program(case)) and (not without or self.verdict(case._replace(before=without(program(case)), body=[], after='')) == 'same'):
+                if pattern.search(program(case)) and self.verdict(case._replace(before=without(program(case)), body=[], after='')) == 'same':
                     self.reason = reason
                     return 'known'
         self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + why
@@ -853,7 +947,7 @@ def main():
     count, reasons, failed, start = {k.__name__: Counter() for k in kinds}, Counter(), 0, time.monotonic()
     left_out = Counter()
     with tempfile.TemporaryDirectory(prefix='fuzz-fawk-') as home:
-        host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), make_env(home))
+        host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), home)
         version = host.version()
         GNU = 'GNU' in version
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)

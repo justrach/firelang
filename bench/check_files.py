@@ -57,7 +57,7 @@ REJECTED = [
      '  let n := try Files.fileBytes(borrow(p)) catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Failure then return 0;\n'
      '  atomicAdd(c, 0, n)\n'
      'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(1), n, w)',
-     "missing service in caller's uses list"),
+     'operation requires uses [Files.Read]'),
     ('parFor worker cannot propagate throws',
      'def w(i: u64, c: Atomics) : u64 uses [Files.Read] throws [Files.Missing, Files.Denied, Files.Failure] requires len(c) = 1 :=\n'
      '  let p := bytes("a"); try Files.fileBytes(borrow(p))\n'

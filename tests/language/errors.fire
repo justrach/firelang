@@ -242,3 +242,7 @@ def carries(p: u64) : u64 throws [Low(u64)] := if p < 9 then throw Low(max(p, 1)
 def laterOne(p: u64) : u64 := p *% 10
 #eval try carries(4) catch Low(k) then k  -- = 44
 #eval try carries(9) catch Low(k) then k  -- = 9
+-- A comparison without a number, `a = b -% c`, decides in a loop whose body can throw.
+def turns(p: u64, q: u64) : u64 := { let s := 0; for i in 0..5 { if (p & 7) = p -% q { s += 1; } else { s += try step(i % 3 +% 3) catch One then 1 catch Two(k) then k; } } s }
+#eval turns(9, 8)  -- = 5
+#eval turns(9, 1)  -- = 190

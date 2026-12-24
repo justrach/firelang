@@ -50,13 +50,17 @@ Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed 
 
 ### Random Searches Against GNU grep (`fuzz_fgrep.py`)
 
-`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The five differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
+`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
 
 ```sh
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep                        # 1200 cases of seed 1, about a minute
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --cases 20000 --seed 7
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --kind large --seed 3
 ```
+
+Where `grep` is not GNU grep, as on macOS, the reference is `ggrep`, which is its name from Homebrew. Characters outside ASCII and `-P` are left out where the reference has other tables than fgrep follows, and a line of the output says so.
+
+One difference depends on more than the file: GNU grep keeps the larger buffer that a long line made necessary. A file whose first NUL byte is behind the first 96 KiB is searched as text up to there, unless a file with a long line came before it: `grep needle text-then-nul` prints lines of which `grep needle long-line text-then-nul` prints none. fgrep always prints them, with one thread or with many, and wherever the file stands.
 
 ### Random Trees for `ffd` and `fdu` (`fuzz_walk.py`)
 
@@ -115,17 +119,15 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 
 ### Where `fjq` differs from jq 1.7.1
 
-- `now` is a whole number of seconds: the runtime has no finer clock.
-- Missing: `modulemeta`, and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1` and `yn`.
 - The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
 - With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
 - `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
-- The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number.
+- The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number. Near the zeros of the Bessel functions more digits differ, since glibc has fewer that are right there.
 - `break` inside `try`, or behind a pattern with `?//`, is not caught by it, as in later releases.
 - `TZ` is read by the rules of glibc, and `mktime` knows the years before 1900, on every system: jq leaves both to the C library, so that of macOS answers differently for `TZ=nonsense`, and refuses such years with `invalid gmtime representation`.
 - `--help` and `--build-configuration` have texts of their own.
 - A variable of the environment without `=`, which no shell makes, is left out.
-- What `--seq` says about malformed texts, and some of what stands after `jq: error:` on standard error, can differ in wording.
+- What `--seq` says about malformed texts, what `modulemeta` writes to standard error about a module with a mistake in it, and some of what stands after `jq: error:` on standard error, can differ in wording.
 
 ### Blood's own benchmark
 

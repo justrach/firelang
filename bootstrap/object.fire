@@ -1,30 +1,30 @@
 -- Shared object state and Darwin MH_OBJECT. PCs count ARM words or x64 bytes.
 -- 250 pc, 251 text after reserved header, 252 main index + 1, 253..255 imports (head, count,
 -- name bytes), 256..257 relocations (head, count). All buffers start zeroed.
-def aK(p,v):=if v>4294967295 then aC(0,"object word too large")else let a:=sBt(p,0,v%256)+sBt(p,1,v/256%256)+sBt(p,2,v/65536%256)+sBt(p,3,v/16777216);v
+def aK(p,v):=if v>4294967295 then aC(0,"object word too large")else let a:=sB(p,0,v%256)+sB(p,1,v/256%256)+sB(p,2,v/65536%256)+sB(p,3,v/16777216);v
 def pc():=ce(250)
 def obOf(a):=if aO()then a else a*4
 def obTe():=put(251,neB(312+8388608)+312)
-def emit(e):=let a:=pc();if a>=2097152 then aC(0,"object text exceeds 8 MiB")else let b:=if a=0 then obTe()else ce(251);let c:=aK(b+4*a,e)+put(250,a+1);a
-def patch(a,b):=if a>=pc()then aC(0,"invalid instruction patch")else aK(ce(251)+4*a,b)
+def eI(e):=let a:=pc();if a>=2097152 then aC(0,"object text exceeds 8 MiB")else let b:=if a=0 then obTe()else ce(251);let c:=aK(b+4*a,e)+put(250,a+1);a
+def pC(a,b):=let l:=put(209,pc());if a>=pc()then aC(0,"invalid instruction patch")else aK(ce(251)+4*a,b)
 -- Compare C spellings by content: equal, before, after.
 def entry(b):=let a:=put(252,b+1);b
 -- A link is the arena slot pointing to the next sorted import [next, name, index].
 def zn(a,b):=let x:=byte(a,0);let y:=byte(b,0);if x<y then 1 else if x>y then 2 else if x=0 then 0 else zn(a+1,b+1)
-def zL(h,i):=let a:=ce(h);let b:=if a=0 then 1 else zn(i,e1(a));if b=0 then a else if b=2 then zL(a,i)else let c:=alloc(3);let d:=put(c,a)+put(c+1,i)+put(254,ce(254)+1)+put(255,ce(255)+length(i)+2);put(h,c)
+def zL(h,i):=let a:=ce(h);let b:=if a=0 then 1 else zn(i,e1(a));if b=0 then a else if b=2 then zL(a,i)else let c:=aL(3);let d:=put(c,a)+put(c+1,i)+put(254,ce(254)+1)+put(255,ce(255)+lE(i)+2);put(h,c)
 -- BL with zero displacement
 -- Copy into a zeroed buffer, returning the address past the terminator.
-def eXt(a):=let b:=emit(2483027968);let c:=xReloc(b*4,a);b
+def eXt(a):=let b:=eI(2483027968);let c:=xReloc(b*4,a);b
 -- 32-byte mach_header_64, LC_SEGMENT_64 with only __text, LC_BUILD_VERSION.
 -- No subsections: internal branch displacements are already final.
-def z4(p,s):=let c:=byte(s,0);if c=0 then p+1 else let a:=sBt(p,0,c);z4(p+1,s+1)
+def z4(p,s):=let c:=byte(s,0);if c=0 then p+1 else let a:=sB(p,0,c);z4(p+1,s+1)
 -- macOS 11
 -- LC_SYMTAB and LC_DYSYMTAB group locals, defined externals, then imports.
 def zY(h,A,B):=let a:=aK(h,4277009103)+aK(h+4,if aO()then 16777223 else 16777228)+aK(h+8,if aO()then 3 else 0)+aK(h+12,1)+aK(h+16,4)+aK(h+20,280)+aK(h+32,25)+aK(h+36,152)+aK(h+64,A)+aK(h+72,312)+aK(h+80,A)+aK(h+88,7)+aK(h+92,7)+aK(h+96,1)+z4(h+104,"__text")+z4(h+120,"__TEXT")+aK(h+144,A)+aK(h+152,312)+aK(h+156,2)+aK(h+160,if ce(257)=0 then 0 else B)+aK(h+164,ce(257))+aK(h+168,2147484672)+aK(h+184,50)+aK(h+188,24)+aK(h+192,1);aK(h+196,720896)
 -- nlist_64: info packs n_type and n_sect. Add exactly one Darwin prefix
 -- to each imported C name, preserving any leading underscores (e.g. GMP).
 def zZ(h,r,p,q,g,e):=let a:=aK(h+208,2)+aK(h+212,24)+aK(h+216,r)+aK(h+220,p)+aK(h+224,q)+aK(h+228,g)+aK(h+232,11)+aK(h+236,80)+aK(h+244,e)+aK(h+248,e)+aK(h+252,1)+aK(h+256,e+1);aK(h+260,ce(254))
-def zr(p,f,j,i,h,g):=let a:=aK(p,j)+aK(p+4,h)+aK(p+8,g);let d:=if h=1 then let e:=sBt(f,j,95);j+1 else j;z4(f+d,i)-f
+def zr(p,f,j,i,h,g):=let a:=aK(p,j)+aK(p+4,h)+aK(p+8,g);let d:=if h=1 then let e:=sB(f,j,95);j+1 else j;z4(f+d,i)-f
 def zy(e,g,d,c,f):=if e=0 then f else let a:=put(e+2,c);let b:=zr(g+16*c,d,f,e1(e),1,0);zy(ce(e),g,d,c+1,b)
 -- Prepending calls already put them in descending address order. The high byte
 -- encodes ARM64_RELOC_BRANCH26 or X86_64_RELOC_BRANCH (both type 2).
@@ -32,4 +32,4 @@ def zV(g,f,e):=let a:=if e=0 then 1 else zr(g,f,1,"ltmp0",270,0);let b:=obOf(ce(
 def zM(f,p,e):=if f=0 then 0 else let a:=e2(f);let b:=if a=0 then e else e2(a);let c:=aK(p,e1(f))+aK(p+4,754974720+b);zM(ce(f),p+8,e)
 def obWr(p,n):=if n=0 then 0 else let a:=sys_write(1,p,n);if a=0||a>n then aC(0,"cannot write object")else obWr(p+a,n-a)
 def zx(n):=(n+7)/8*8
-def writeObject():=if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else let a:=if ce(252)=1 then 0 else 1;let b:=a+1+ce(254);let c:=if ce(258)=0 then 6 else length(ce(258))+1;let d:=zx(1+6*a+c+ce(255));let e:=obOf(pc());let m:=312+zx(e);let n:=m+8*ce(257);let o:=n+16*b;if o+d>4294967295 then aC(0,"object file too large")else let f:=ce(251)-312;let g:=neB(o+d-m);let h:=zY(f,e,m)+zZ(f,n,b,o,d,a)+zV(g+n-m,g+o-m,a)+zM(ce(256),g,a)+obWr(f,m);obWr(g,o+d-m)
+def writeObject():=if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else let a:=if ce(252)=1 then 0 else 1;let b:=a+1+ce(254);let c:=if ce(258)=0 then 6 else lE(ce(258))+1;let d:=zx(1+6*a+c+ce(255));let e:=obOf(pc());let m:=312+zx(e);let n:=m+8*ce(257);let o:=n+16*b;if o+d>4294967295 then aC(0,"object file too large")else let f:=ce(251)-312;let g:=neB(o+d-m);let h:=zY(f,e,m)+zZ(f,n,b,o,d,a)+zV(g+n-m,g+o-m,a)+zM(ce(256),g,a)+obWr(f,m);obWr(g,o+d-m)
