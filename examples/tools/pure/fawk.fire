@@ -9010,8 +9010,10 @@ partial def subOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
       else if Bit.sub(byteGet64(m, sSubBase()), byteGet64(m, sPlainAt())) < byteGet64(m, sPlainLen()) then 0
       else highIn(m, k, byteGet64(m, sSubBase()), byteGet64(m, sSubEnd()));
     if slow = 1 then
-      let to := subSlow(m, k, pc, w);
-      subOp(m, k, never(), to)
+      -- A record of which a field was changed is put together first, then it is a text like others.
+      let ready := if extra(w) >= 2 && slotB(w) = 0 && byteGet64(m, sStale()) = 1 then freshRecord(m, k) else 0;
+      let to := if ready = 1 then 0 else subSlow(m, k, pc, w);
+      if ready = 1 then subOp(m, k, pc, w) else subOp(m, k, never(), to)
     else
       let end := if byteGet64(m, sSwapHow()) = 2 then swapText(m, k, Bit.sub(byteGet64(m, sSubBase()), 64), 0, byteGet64(m, sSubBase()), byteGet64(m, sSwapTo())) else swapAll(m, k, w);
       if byteGet64(m, sSubCount()) = 0 then
