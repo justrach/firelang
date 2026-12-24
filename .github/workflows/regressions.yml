@@ -12,6 +12,7 @@ on:
       - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
+      - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
   push:
     branches: [main, dropin-hillclimb]
@@ -23,6 +24,7 @@ on:
       - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
+      - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
   workflow_dispatch:
 
@@ -104,7 +106,7 @@ jobs:
             echo "LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
             echo "LD_LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
           fi
-          printf 'Name: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
+          printf 'libdir=%s/lib\nName: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
           echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "$z3/bin" >> "$GITHUB_PATH"
       - name: Build the compiler from its C seed
@@ -161,3 +163,46 @@ jobs:
           python -B bench/dropin/fuzz_fgrep.py "$bin/fgrep" || failed="$failed fgrep"
           python -B bench/dropin/fuzz_fawk.py "$bin/fawk" || failed="$failed fawk"
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      # Windows has no references, so its machines run the kits and the buffers of the runtime only.
+      - name: Build the kits and a test of the runtime for Windows
+        if: matrix.part == 'tools' && matrix.host.name == 'linux-x64' && !cancelled()
+        run: |
+          sh tools/package_tools.sh .fire-build/windows/kits --target windows-x64 --target windows-arm64
+          python -B bench/check_os_win.py --build .fire-build/windows/runtime
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'tools' && matrix.host.name == 'linux-x64' && !cancelled()
+        with:
+          name: windows
+          path: .fire-build/windows/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  windows:
+    needs: test
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: windows
+      - run: python -B bench/check_os_win.py --run windows/runtime
+      - name: The five tools
+        shell: python
+        run: |
+          import os, pathlib, shutil, subprocess, sys
+          archive, = pathlib.Path('windows/kits').glob(f"fire-tools-*-windows-{os.environ['RUNNER_ARCH'].lower()}.zip")
+          shutil.unpack_archive(archive, 'kit')
+          kit, = pathlib.Path('kit').iterdir()
+          subprocess.run([sys.executable, '-I', 'tools/portable/smoke.py', kit], check=True)
