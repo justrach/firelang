@@ -791,7 +791,8 @@ def thread_suite(candidate, ref_fd, base):
             path.chmod((0, 0o444, 0o111)[k % 3])
         plain = run
         run = lambda binary, args, where, **more: plain(binaries.get(binary, binary), args, where, **more)
-        for args in (['-u'], [], ['-L', '-u'], ['-t', 'e', '-u'], ['-S', '+1b', '-u'], ['--one-file-system', '-u'], ['-a', '-u'], ['.', 'top0', './top1', '-u']):
+        for args in (['-u'], [], ['-L', '-u'], ['-t', 'e', '-u'], ['-S', '+1b', '-u'], ['--one-file-system', '-u'], ['-a', '-u'], ['.', 'top0', './top1', '-u'],
+                     ['--owner', '65534', '-u'], ['--owner', '!65534', '-u'], ['--owner', ':!0', '-u']):
             check(args, place, wants=someone, **someone)
         # The same for the places a search begins in, which messages name as they were given.
         place = base / 'roots'
@@ -1197,8 +1198,8 @@ def look_suite(candidate, ref_fd, base):
     agree(['-l'], many)
 
     # Owners. Names are those of the machine at hand.
-    users = [pwd.getpwuid(0).pw_name, pwd.getpwuid(os.geteuid()).pw_name, *(x.pw_name for x in pwd.getpwall()[:4]), '0', '1', '2', '+1', '65534', '4294967000', '', 'no such user', '4294967296', '-1', '01', '0x1', 'root ']
-    groups = [grp.getgrgid(0).gr_name, *(x.gr_name for x in grp.getgrall()[:4]), '0', '1', '2', '65534', '', 'no such group']
+    users = [pwd.getpwuid(0).pw_name, pwd.getpwuid(os.geteuid()).pw_name, *(x.pw_name for x in pwd.getpwall()[:4]), '0', '1', '2', '+1', '65534', '4294967000', '', 'no such user', '4294967296', '-1', '01', '0x1', 'root ', pwd.getpwuid(0).pw_name[:-1]]
+    groups = [grp.getgrgid(0).gr_name, *(x.gr_name for x in grp.getgrall()[:4]), '0', '1', '2', '65534', '', 'no such group', grp.getgrgid(0).gr_name[:-1]]
     for user in users:
         for sign in ('', '!'):
             agree(['--owner=' + sign + user])
