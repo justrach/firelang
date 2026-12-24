@@ -38,13 +38,14 @@ def xEn(n):=if n>4080 then frTL()else let a:=a7(85);let d:=a3(72,137,229);let b:
 def xLe():=bA(201,195)
 -- 16384+r is a GPR home (rbx/r12-r14 on x64, x19+ on ARM).
 def xStack(e,d,c):=let a:=a3(72+d/8*4,e,(if c<128 then 68 else 132)+d%8*8);let b:=a7(36);if c<128 then a7(c)else b4(c)
-def aM(b,a):=if a>=16384 then aF(a-16384,b)else let p:=xPc();let r:=xStack(137,b,a);put(285,p)+put(286,a*16+b)+On(287)+put(284,xPc())
+def aM(b,a):=if a>=16384 then aF(a-16384,b)else let p:=xPc();let r:=xStack(137,b,a);put(285,p)+put(286,a*16+b)+put(284,xPc())
 def xLast(a):bool:=ce(284)=xPc()&&ce(286)/16=a
-def aJ(b,a):=if a>=1048576 then(let e:=a-1048576;bF(b,if ce(e)=1 then eN(e)else 3-ce(e)))else if a>=16384 then aF(b,a-16384)else if xLast(a)then aF(b,ce(286)%16)else xStack(if a>=4096&&a<8192 then 141 else 139,b,a%4096)
-def aJx(b,a):=let r:=ce(286)%16;if xLast(a)&&ce(287)=1 then(let z:=put(250,ce(285))+Cl(284);aF(b,r))else aJ(b,a)
-def xPair(f,g):=if xLast(g)&&f!=g then(let a:=aJx(1,g);aJx(0,f))else let a:=aJx(0,f);aJx(1,g)
-def xSaveCS():=let a:=aM(3,24);let b:=aM(12,32);let c:=aM(13,40);let d:=aM(14,48);if!aP()then 0 else(let e:=aM(6,56);aM(7,64))
-def xLoadCS():=let a:=if aP()then(let b:=aJ(7,64);aJ(6,56))else 0;let c:=aJ(14,48);let d:=aJ(13,40);let e:=aJ(12,32);aJ(3,24)
+def aJ(b,a):=if a>=16384 then aF(b,a-16384)else if xLast(a)then aF(b,ce(286)%16)else xStack(if a>=4096&&a<8192 then 141 else 139,b,a%4096)
+-- Load the value of e into r. If it was stored just now and no jump lands here, aJ uses the register; a temporary has no other
+-- reader, so its store is taken back too.
+def xTemp(e):bool:=if ce(e)=7 then xTemp(e3(e))else ce(e)!=5
+def xTake(r,e):=let a:=b6(e);if a<4096&&xLast(a)&&xTemp(e)then(let b:=put(250,ce(285))+Cl(284);aF(r,ce(286)%16))else aJ(r,a)
+def xCS(i,a:bool):=if i>=ce(211)then 0 else let b:=if a then aM(xCsReg(i),24+i*8)else aJ(xCsReg(i),24+i*8);xCS(i+1,a)
 def bB(i):=if aP()then(if i=0 then 1 else if i=1 then 2 else if i<4 then i+6 else 0)else if i=0 then 7 else if i=1 then 6 else if i=2 then 2 else if i=3 then 1 else if i<6 then i+4 else 0
 def xAOf(i):=if aP()then i*8 else(i-6)*8
 def xPa(i,c):=let b:=bB(i);let a:=aJ(b,c);if b=0 then aM(0,xAOf(i))else 0
