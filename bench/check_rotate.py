@@ -33,7 +33,7 @@ BROKEN = [
     ('or with a value below 2^32 counts as below 2^32', 'o=137||o=138 then y32(a,n-1)&&y32(v,n-1)', 'o=137||o=138 then y32(a,n-1)||y32(v,n-1)'),
     ('the shifts may add up to anything', 'w=0&&v=0&&k+m=64 then', 'w=0&&v=0 then'),
     ('the sum of 32-bit shifts is not reduced', 'w+v!=0&&k+m=32&&', 'k+m=32&&'),
-    ('two different names', 'k=0||m=0||!pureSame(x,e2(l))then', 'k=0||m=0 then'),
+    ('two different names', 'k=0||m=0||!pE(x,e2(l))then', 'k=0||m=0 then'),
     ('a shift by 31 leaves 32 bits', 'a5(v)<64&&a5(v)>31', 'a5(v)<64&&a5(v)>30'),
 ]
 FIXED = '''def ror(x: u64, n: u64) : u64

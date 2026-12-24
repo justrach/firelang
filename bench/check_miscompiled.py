@@ -29,9 +29,10 @@ UNUSED = 'partial def unused{0}(a: u64, b: u64) : u64 := if a = 0 then b else un
 MUTATIONS = [
     ('xloop.fire', 'if v=32||sv9=1&&v=9 then xlIB', 'if v=32 then xlIB', 'linux-x64', 'answer_in_a_saved_register'),
     ('loop.fire', 'if v!=16&&v!=17&&(v=0||v!=ce(184))then v', 'if v=0||v!=ce(184)then v', 'linux-arm64', 'product_name'),
-    ('scalar.fire', 'let k:=if c=a then lKv(c)else 0;', 'let k:=0;', 'linux-arm64', 'product_of_ended_name'),
-    ('neon.fire', 'nbAx(0,M/32%2=1,M>63)', 'nbAx(0,M/32%2=0,M>63)', 'linux-arm64', 'axpy_keeps_the_left_nan'),
-    ('neon.fire', 'nbAx(0,M/32%2=1,M>63)', 'nbAx(0,M/32%2=1,false)', 'linux-arm64', 'axpy_keeps_the_left_nan'),
+    ('scalar.fire', 'let g:=lNb(d,c,a)', 'let g:=put(d+13,c)', 'linux-arm64', 'product_of_ended_name'),
+    ('loop.fire', '(if v=w then lKv(v)else 0)', '0', 'linux-arm64', 'product_of_ended_name'),
+    ('neon.fire', 'nbAxpy(0,M/32%2=1,M>63)', 'nbAxpy(0,M/32%2=0,M>63)', 'linux-arm64', 'axpy_keeps_the_left_nan'),
+    ('neon.fire', 'nbAxpy(0,M/32%2=1,M>63)', 'nbAxpy(0,M/32%2=1,false)', 'linux-arm64', 'axpy_keeps_the_left_nan'),
     ('neon.fire', '1314968576+(if x then t*65536+a*32 else a*65536+t*32)+t', '1314966528+1048576+a*32+t', 'linux-arm64', 'axpy_rounds_once'),
     ('xloop.fire', 'let k:=t%2;let v:=c&&ce(9)=1;', 'let k:=0;let v:=c&&ce(9)=1;', 'linux-x64', 'axpy_keeps_the_left_nan'),
     ('xloop.fire', 'let x:=if t%3=0 then 2 else 1;', 'let x:=2-k;', 'linux-x64', 'axpy_keeps_the_left_nan'),

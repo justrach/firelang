@@ -79,7 +79,7 @@ MUTATIONS = [
     ('LZCNT as BSR', 'jF(243,15,189,219)', 'jF(144,15,189,219)'),
     ('subleaf of leaf 7', 'bF(0,7)+bF(1,0)', 'bF(0,7)+bF(1,1)'),
     ('stdout', 'bF(7,2)+bF(2', 'bF(7,1)+bF(2'),
-    ('end of the line', 'bF(2,length(s)+1)', 'bF(2,length(s))'),
+    ('end of the line', 'bF(2,lE(s)+1)', 'bF(2,lE(s))'),
     ('status', 'bF(7,127)', 'bF(7,126)'),
     ('rbx of the caller', 'let i:=a3(76,137,195)', 'let i:=0'),
     ('argc', 'let e:=a3(73,137,216)', 'let e:=a3(73,137,216)+bF(7,1)'),
