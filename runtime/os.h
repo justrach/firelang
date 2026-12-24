@@ -140,7 +140,8 @@ uint64_t fire_os_fstatat(uint64_t dirfd, const FireBytes *path, FireStat *out, u
 uint64_t fire_os_faccessat(uint64_t dirfd, const FireBytes *path, uint64_t access);
 uint64_t fire_os_isatty(uint64_t fd);
 uint64_t fire_os_cpus(void);
-uint64_t fire_os_now(void);
+uint64_t fire_os_now(void); /* seconds since the epoch, */
+uint64_t fire_os_now_us(void); /* and microseconds */
 
 /* Dir */
 FireBuffer *fire_os_opendir(const FireBytes *path);

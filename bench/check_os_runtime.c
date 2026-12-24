@@ -663,7 +663,11 @@ static void many_name(char *out, size_t size, const char *dir, int i) {
 static void test_wave3a_os(const char *root) {
     /* now: seconds since the epoch */
     uint64_t before = (uint64_t)time(NULL), now = fire_os_now();
-    CHECK(now >= before && now <= (uint64_t)time(NULL));
+    CHECK(now >= before && now <= (uint64_t)time(NULL) + 1); /* time() may lag behind the clock by a tick */
+
+    /* now_us: the same clock, and it moves by what a sleep takes */
+    uint64_t us = fire_os_now_us(), slept = (nanosleep(&(struct timespec){0, 3000000}, NULL), fire_os_now_us()) - us;
+    CHECK(us / 1000000 >= now && us / 1000000 - now < 60 && slept >= 2900 && slept < 60000000);
 
     /* environ: every NAME=value with its NUL, after what the buffer already holds */
     CHECK(setenv("FIRE_OS_TEST", "one two", 1) == 0);

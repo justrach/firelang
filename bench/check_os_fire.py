@@ -960,6 +960,7 @@ NEGATIVE_CASES = [
      'def main() : u64 := let b := byteBuf(0); try Io.getcwd(mutBuf(b)) catch Io.Invalid then 0 catch Io.Failure then 0',
      'requires uses [Io]'),
     ('Io.now missing cap', 'def main() : u64 := Io.now()', 'requires uses [Io]'),
+    ('Io.nowMicros missing cap', 'def main() : u64 := Io.nowMicros()', 'requires uses [Io]'),
     ('Io.seek missing cap', 'def main() : u64 := try Io.seek(0, 0, 1) catch Io.Invalid then 1 catch Io.Failure then 1', 'requires uses [Io]'),
     ('Io.seek without its errors', 'def main() : u64 uses [Io] := Io.seek(0, 0, 1)', 'unhandled error Io.Invalid'),
     ('Io.seek takes three arguments',
@@ -1296,6 +1297,9 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
             catch Io.Missing then 21 catch Io.Denied then 21 catch Io.Invalid then 21 catch Io.Failure then 21;
   let now := Io.now();
   if now < statMtime(made) || now - statMtime(made) > 86400 then 22 else
+  let us := Io.nowMicros();
+  let us2 := Io.nowMicros();
+  if us2 < us || us / 1000000 < now || us / 1000000 - now > 60 then 34 else
 
   -- Read and write, but not run; search a directory; a link leads to its target; nothing there; no such question.
   let name := lit("mapped.txt");
@@ -1353,6 +1357,7 @@ def test_wave3a(work):
     assert 'fire_os_dir_readnames [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_environ [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_now [standard: runtime/os.c]' in ax.stdout, ax.stdout
+    assert 'fire_os_now_us [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_faccessat [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_seek [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'non_standard_symbols: none\n' in ax.stdout, ax.stdout

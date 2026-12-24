@@ -338,7 +338,8 @@ uint64_t fire_os_faccessat(uint64_t d, const FireBytes *p, uint64_t access) { /*
 }
 uint64_t fire_os_lstat(const FireBytes *p, FireStat *out) { return fire_os_fstatat(FIRE_OS_AT_FDCWD, p, out, FIRE_AT_SYMLINK_NOFOLLOW); }
 uint64_t fire_os_cpus(void) { DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS); return n ? n : 1; }
-uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_now_us(void) { FILETIME t; GetSystemTimePreciseAsFileTime(&t); return (((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime) / 10 - 11644473600000000ULL; } /* counts tenths of them from 1601 on */
+uint64_t fire_os_now(void) { return fire_os_now_us() / 1000000; }
 uint64_t fire_os_isatty(uint64_t fd) {
     HANDLE h = borrow(fd); DWORD mode;
     if (h == INVALID_HANDLE_VALUE) return 0;
