@@ -25,6 +25,7 @@ struct attrlist { uint16_t bitmapcount, reserved; uint32_t commonattr, volattr, 
 #define ATTR_FILE_ALLOCSIZE 4U
 #define SF_FIRMLINK 0x800000U
 #define POSIX_SPAWN_CLOEXEC_DEFAULT 0
+#define F_SETNOSIGPIPE F_GETFD /* Linux has nothing like it, and fdu starts no programs */
 
 static char *mock_put(char *p, uint64_t v, size_t bytes) { memcpy(p, &v, bytes); return p + bytes; }
 /* The entries of a directory without . and .., or -1. */
