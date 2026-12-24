@@ -43,7 +43,7 @@ def sFieldCap() : u64 := 96
 def sFieldVal() : u64 := 104 -- boxed values of assigned fields, parallel to sFields; old ones stay for their blocks
 def sSplit() : u64 := 112   -- fields split so far
 def sSplitPos() : u64 := 120 -- where splitting resumes
-def sSplitAll() : u64 := 128 -- 1 when every field is split, so sSplit is NF
+def sSplitAll() : u64 := 128 -- 1 when every field is split, so sSplit is NF; 2 if NF is what was assigned to it, like 2.5
 def sRecEnd() : u64 := 136  -- end of the text being split
 def sAssigned() : u64 := 144 -- 1 when some field or NF was assigned
 def sStale() : u64 := 152   -- 1 when $0 must be rebuilt from its fields, 2 when it is up to date and a string
@@ -4228,7 +4228,7 @@ partial def splitTo(m: MutBytes, k: u64, n: u64) : u64
   if n = 0 then byteGet64(m, sSplitOk()) else
   let done := byteGet64(m, sSplit());
   let cap := byteGet64(m, sFieldCap());
-  if n <= done || byteGet64(m, sSplitAll()) = 1 then
+  if n <= done || byteGet64(m, sSplitAll()) != 0 then
     let q0 := byteSet64(m, sSplitOk(), 1);
     splitTo(m, k, 0)
   else if Bit.add(done, 1) >= cap then
@@ -4445,6 +4445,7 @@ partial def setFieldCount(m: MutBytes, k: u64, n: u64) : u64
   let q2 := byteSet64(m, sSplit(), n);
   let q3 := byteSet64(m, sAssigned(), 1);
   let q4 := byteSet64(m, sStale(), 1);
+  let q5 := byteSet64(m, sSplitAll(), 1);
   1
 
 -- Assigns v to field i; 0 if the arena must grow first.
@@ -8949,7 +8950,7 @@ partial def refreshText(m: MutBytes, k: u64, slot: u64, store: u64, at: u64) : u
 
 partial def countOf(m: MutBytes, k: u64, slot: u64) : u64
   requires okMem(byteLen(m), k)
-:= let v := numOf(m, k, byteGet64(m, Bit.and(slot, 65535) * 8)); if v >= signBit() then 0 else truncMag(v)
+:= let v := numOf(m, k, byteGet64(m, Bit.and(slot, 65535) * 8)); if v >= signBit() then Bit.sub(0, truncMag(v)) else truncMag(v)
 
 -- A special variable was assigned.
 partial def hookOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
@@ -8961,13 +8962,15 @@ partial def hookOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   -- The current record is still split, or rebuilt, the way it was read.
   else if slot = slotFs() && splitTo(m, k, never()) = 0 then stop(m, k, pc, exitGrow())
   else if slot = slotOfs() && freshRecord(m, k) = 0 then stop(m, k, pc, exitGrow())
-  else if slot = slotNf() && numOf(m, k, v) > signBit() then fail(m, k, pc, lit("NF set to a negative value"))
-  else if slot = slotNf() && setFieldCount(m, k, if countOf(m, k, slot) > 16777216 then 16777216 else countOf(m, k, slot)) = 0 then stop(m, k, pc, exitGrow())
+  else if slot = slotNf() && countOf(m, k, slot) >= signBit() then fail(m, k, pc, lit("NF set to a negative value"))
+  else if slot = slotNf() && countOf(m, k, slot) > 16777216 then fail(m, k, pc, lit("NF set to more than 16777216"))
+  else if slot = slotNf() && setFieldCount(m, k, countOf(m, k, slot)) = 0 then stop(m, k, pc, exitGrow())
   else
     let q := if slot = slotFs() then refreshFs(m, k)
       else if slot = slotRs() then Bit.add(refreshRs(m, k), refreshFs(m, k))
       else if slot = slotOfs() then refreshText(m, k, slot, sOfsText(), sOfs())
       else if slot = slotOrs() then refreshText(m, k, slot, sOrsText(), sOrs())
+      else if slot = slotNf() then (if Float.fromI64(countOf(m, k, slot)) = numOf(m, k, v) then 0 else byteSet64(m, sSplitAll(), 2))
       else if slot = slotNr() then byteSet64(m, sNr(), countOf(m, k, slot))
       else if slot = slotFnr() then byteSet64(m, sFnr(), countOf(m, k, slot))
       else if slot = slotConvfmt() then byteSet64(m, sConvG(), parseFormat(m, k, textOf(m, k, v, sNumBuf())))
@@ -9948,7 +9951,7 @@ partial def assignAny(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let i := numOf(m, k, byteGet64(m, slotA(w)));
   let at := truncMag(i);
   if i > signBit() then fail(m, k, pc, lit("attempt to access a negative field"))
-  else if at > 16777216 then fail(m, k, pc, lit("field number too large"))
+  else if at > 16777216 then fail(m, k, pc, lit("a field number of more than 16777216"))
   else if !spare(m, k, Bit.add(Bit.shl(n, 1), Bit.shl(at, 6))) then stop(m, k, pc, exitGrow())
   else if setField(m, k, at, v) = 0 then stop(m, k, pc, exitGrow())
   else Bit.add(pc, 8)
@@ -10635,7 +10638,8 @@ partial def countOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let ok := if extra(w) = 0 then splitTo(m, k, never()) else 1;
   let r := if ok = 0 then stop(m, k, pc, exitGrow()) else
     let n := if extra(w) = 0 then byteGet64(m, sSplit()) else if extra(w) = 1 then byteGet64(m, sNr()) else byteGet64(m, sFnr());
-    let q := byteSet64(m, slotA(w), Float.fromI64(n));
+    let given := extra(w) = 0 && byteGet64(m, sSplitAll()) = 2;
+    let q := byteSet64(m, slotA(w), if given then numOf(m, k, byteGet64(m, slotNf() * 8)) else Float.fromI64(n));
     Bit.add(pc, 8);
   if k = 1 then countOp(m, k, never(), w) else r
 

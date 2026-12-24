@@ -29,7 +29,8 @@ has, and without the kinds in NOT_BSD; the run says which and why.
 Everything else fails. So that these rules cannot hide a fault, the run fails too if more than 3 % of the cases
 are known differences. What the generators leave out on purpose, because the awks do not agree and more than one
 is right: "nan" and "inf" as input, sub() and getline on a field after the last one, a number assigned to $0,
-printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
+a number assigned to NF that is no integer, which GNU awk 5.2.1 leaves there for the next record if that has as many
+whole fields, printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
 a[249999.875] next to a[250000], which are one element by CONVFMT but two in GNU awk 5.2.1, and \\B in all but
 simple patterns, because the C library of GNU misses some of these. In a UTF-8 locale also patterns that match
 nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), a
@@ -477,7 +478,7 @@ def searches(r):
 
 def counting(r):
     """Programs that look at no record but the last, or at none; record separators; inputs of several buffers."""
-    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
+    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'BEGIN { NR = -%d }\nNR %% 2 == 0 { s = s NR ";" }\nEND { print NR, FNR, substr(s, 1, 99) }' % r.choice([1, 2, 7, 30]), 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
                       'BEGIN { getline; print }\nEND { print NR, $0 }', 'BEGIN { FS = "," }\nEND { print NR, $2 }', 'function f() { return NR }\nEND { print f(), $1 }', '{ n++ }\nEND { print n, NR, $1 }',
                       'NR % 1000 == 1\nEND { print NR }', '{ w += NF; c += length($0) + 1 }\nEND { print NR, w, c }', 'length($0) > m { m = length($0); at = NR }\nEND { print m, at }'])
     n, out, size, longest = r.choice([0, 1, 50, 63, 64, 65, 1000, 30000, 524288, 600000, 1500000]), [], 0, r.choice([1, 5, 40, 63, 64, 200, 5000, 700000])
@@ -688,6 +689,7 @@ FAULTS = [
     ('a[1] f() has the a[1] that f() leaves', ['function f() { a[1] = a[1] "+"; return "!" } BEGIN { print a[1] f() }'], '', b'!\n', everywhere(lambda t: t.replace('a[1] = a[1] "+"; return', 'return'))),
     ('END has the last record as it was read, not as a rule left it', ['{ $0 = "b"; $1 = "c" } END { print; print $1 }'], 'a\n', b'c\nc\n', everywhere(lambda t: t.replace('END { ', 'END { $0 = "a b c d"; '))),
     ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
+    ('FS that a rule sets splits the present record already', ['{ FS = ","; print $1 }'], 'a,b c\n', b'a,b\n', everywhere(lambda t: t.replace('if (NR == 7) FS = ', 'if (NR == 7) sep = '))),
     ('"" is in "" at 0, not at 1', ['BEGIN { print index("", "") }'], '', b'1\n', everywhere(lambda t: re.sub(r'\bindex\((?!f?\()((?:[^(),"]|"[^"]*"|\([^()]*\))*), ', r'index(\1 "+", ', t))),
 ]
 
