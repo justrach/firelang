@@ -378,7 +378,8 @@ def bsd_side():
             if made.returncode or linked.returncode:
                 raise SystemExit(f'test_fawk: fawk as for macOS cannot be built: {made.stderr!r:.500} {linked.stderr!r:.500}')
             for old in program.parent.glob('fawk-bsd-*'):
-                old.unlink(missing_ok=True)
+                if old != program:  # which another run may just have made
+                    old.unlink(missing_ok=True)
             (Path(tmp) / 'fawk').rename(program)
     return program
 
