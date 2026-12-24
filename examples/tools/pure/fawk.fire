@@ -1164,6 +1164,12 @@ partial def numericOf(m: MutBytes, k: u64, v: u64) : u64
       let x := parseWhole(m, k, byteGet64(m, Bit.and(v, k)));
       if k = 1 then numericOf(m, k, 0) else x
 
+-- State words behind the slots of the special variables.
+def sFold() : u64 := 4672    -- 1 while IGNORECASE is true: regexes and texts are compared without regard to case
+def sMayFold() : u64 := 4680 -- 1 if the program or the command line mentions it; only then there is code that asks
+def sFoldeds() : u64 := 4688 -- as sRegexes, while sFold is 1
+def sPatterns() : u64 := 4696 -- the regexes in slots: [next][text][slot]
+
 -- Order of two byte strings: 0 less, 1 equal, 2 greater.
 partial def cmpWords(m: MutBytes, k: u64, a: u64, b: u64, na: u64, nb: u64) : u64
   requires okMem(byteLen(m), k)
@@ -2163,6 +2169,86 @@ partial def classRanges(m: MutBytes, k: u64, c: u64) : u64
   let q3 := st(m, k, cell, at);
   at
 
+-- Once they were needed: the characters below 1536 in upper case, those in lower case, the numbers of groups for upper and
+-- for lower case, and the groups, those for lower case from caseLower on. The tables have about 240 of each.
+def sCases() : u64 := 4416
+def caseCounts() : u64 := 24576
+def caseUpper() : u64 := 24592
+def caseLower() : u64 := 36880
+
+partial def fillCases(m: MutBytes, k: u64, at: u64, c: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if c >= 1536 then at else
+  let q0 := st(m, k, Bit.add(at, Bit.shl(c, 3)), cased(m, k, Bit.add(at, caseUpper()), 0, ld(m, k, Bit.add(at, caseCounts())), c));
+  let q1 := st(m, k, Bit.add(at, Bit.add(12288, Bit.shl(c, 3))), cased(m, k, Bit.add(at, caseLower()), 0, ld(m, k, Bit.add(at, caseCounts() + 8)), c));
+  fillCases(m, k, at, Bit.add(c, 1))
+
+partial def caseTable(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if byteGet64(m, sCases()) != 0 then byteGet64(m, sCases()) else
+  let at := alloc(m, k, 49168);
+  let upper := Bit.add(at, caseUpper());
+  let lower := Bit.add(at, caseLower());
+  let q0 := st(m, k, Bit.add(at, caseCounts()), Bit.sub(upperTable(m, k, upper, 1), upper) / 24);
+  let q1 := st(m, k, Bit.add(at, caseCounts() + 8), Bit.sub(lowerTable(m, k, lower, 1), lower) / 24);
+  let q2 := fillCases(m, k, at, 128);
+  let q := byteSet64(m, sCases(), at);
+  at
+
+-- Character c in lower case; table is that of caseTable, or 0 where only ASCII letters have two cases.
+partial def lowerOf(m: MutBytes, k: u64, table: u64, c: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if c < 128 then (if Bit.sub(c, 65) < 26 then Bit.add(c, 32) else c)
+  else if table = 0 || c >= broken() then c
+  else if c < 1536 then ld(m, k, Bit.add(table, Bit.add(12288, Bit.shl(c, 3))))
+  else cased(m, k, Bit.add(table, caseLower()), 0, ld(m, k, Bit.add(table, caseCounts() + 8)), c)
+
+-- Order of the texts p..e and q..f by the lower case of their characters: 0 less, 1 equal, 2 greater, 3 if the first and
+-- 4 if the second begins with all of the other.
+partial def foldOrder(m: MutBytes, k: u64, p: u64, e: u64, q: u64, f: u64, table: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p >= e || q >= f then (if p >= e && q >= f then 1 else if p >= e then 4 else 3) else
+  let u := if table = 0 then Bit.or(byteGet(m, Bit.and(p, k)), 4294967296) else charAt(m, k, p, e);
+  let v := if table = 0 then Bit.or(byteGet(m, Bit.and(q, k)), 4294967296) else charAt(m, k, q, f);
+  let a := lowerOf(m, k, table, Bit.and(u, low32()));
+  let b := lowerOf(m, k, table, Bit.and(v, low32()));
+  if a != b then (if a < b then 0 else 2) else foldOrder(m, k, Bit.add(p, Bit.shr(u, 32)), e, Bit.add(q, Bit.shr(v, 32)), f, table)
+
+partial def foldTable(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:= if byteGet64(m, sUtf8()) = 1 then caseTable(m, k) else 0
+
+-- cmpSpans while IGNORECASE is true. Texts that differ in case alone and not in length are equal, as in gawk.
+partial def foldSpans(m: MutBytes, k: u64, a: u64, b: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let r := foldOrder(m, k, spanOff(a), Bit.add(spanOff(a), spanLen(a)), spanOff(b), Bit.add(spanOff(b), spanLen(b)), foldTable(m, k));
+  if r = 1 then (if spanLen(a) = spanLen(b) then 1 else if spanLen(a) < spanLen(b) then 0 else 2)
+  else if r = 3 then 2 else if r = 4 then 0 else r
+
+-- cmpValues in a program that mentions IGNORECASE.
+partial def cmpFolded(m: MutBytes, k: u64, x: u64, y: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let texts := isText(x) != 0 || isText(y) != 0 || numericOf(m, k, x) = tagUninit() || numericOf(m, k, y) = tagUninit();
+  if byteGet64(m, sFold()) = 0 || !texts then cmpValues(m, k, x, y) else
+  let a := textOf(m, k, x, sNumBuf());
+  let b := textOf(m, k, y, sNumBuf2());
+  foldSpans(m, k, a, b)
+
+-- The number of the character from p on, the n-th of its text, at which that has the text t, or 0.
+partial def foldIndex(m: MutBytes, k: u64, p: u64, e: u64, t: u64, n: u64, table: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p >= e then 0 else
+  let r := foldOrder(m, k, p, e, spanOff(t), Bit.add(spanOff(t), spanLen(t)), table);
+  if r = 1 || r = 3 then n else
+  foldIndex(m, k, Bit.add(p, if table = 0 then 1 else Bit.shr(charAt(m, k, p, e), 32)), e, t, Bit.add(n, 1), table)
+
 partial def rxNode(m: MutBytes, k: u64, kind: u64, a: u64, b: u64, c: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -2255,7 +2341,7 @@ partial def classAt(m: MutBytes, k: u64, p: u64) : u64
 :=
   let w := Bit.and(ld(m, k, p), 1099511627775);
   if w = 418364025953 || w = 470121606241 then clAlpha()
-  else if w = 491328139381 then clUpper() else if w = 491328597868 then clLower()
+  else if w = 491328139381 || w = 491328597868 then (if byteGet64(m, sFold()) = 1 then clAlpha() else if w = 491328139381 then clUpper() else clLower())
   else if w = 435459027059 then clSpace() else if w = 461413379170 then clBlank()
   else if w = 499884389744 then clPunct() else if w = 500068610672 then clPrint()
   else if w = 448562033255 then clGraph() else if w = 465776701027 then clCntrl() else 0
@@ -2265,7 +2351,7 @@ partial def addClass(m: MutBytes, k: u64, s: u64, p: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let w := Bit.and(ld(m, k, p), 1099511627775);
-  if w = 418364025953 then (let q1 := setAdd(m, k, s, 65, 90); let q2 := setAdd(m, k, s, 97, 122); 5) -- alpha
+  if w = 418364025953 || (byteGet64(m, sFold()) = 1 && (w = 491328139381 || w = 491328597868)) then (let q1 := setAdd(m, k, s, 65, 90); let q2 := setAdd(m, k, s, 97, 122); 5) -- alpha
   else if w = 499984591204 then (let q1 := setAdd(m, k, s, 48, 57); 5) -- digit
   else if w = 470121606241 then (let q1 := setAdd(m, k, s, 48, 57); let q2 := setAdd(m, k, s, 65, 90); let q3 := setAdd(m, k, s, 97, 122); 5) -- alnum
   else if w = 491328139381 then (let q1 := setAdd(m, k, s, 65, 90); 5) -- upper
@@ -2325,6 +2411,68 @@ partial def rxLimit(m: MutBytes, k: u64, text: Bytes) : u64
   requires okMem(byteLen(m), k)
 := let q := if byteGet64(m, sRxBad()) = 0 then byteSet64(m, sTooMuch(), 1) else 0; rxFail(m, k, text)
 
+-- True if character c is in set s, or in one of the ranges from item on. Classes are left out: they have all cases.
+partial def inSet(m: MutBytes, k: u64, s: u64, item: u64, c: u64) : bool
+  requires okMem(byteLen(m), k)
+:=
+  if c < 128 then setHas(m, k, s, c) = 1 else
+  if item = 0 then false else
+  if ld(m, k, Bit.add(item, 8)) <= c && c <= ld(m, k, Bit.add(item, 16)) then true else inSet(m, k, s, ld(m, k, item), c)
+
+-- Takes c, at which none of them begins and ends, out of the ranges from item on.
+partial def takeOut(m: MutBytes, k: u64, item: u64, c: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if item = 0 then 0 else
+  let lo := ld(m, k, Bit.add(item, 8));
+  let hi := ld(m, k, Bit.add(item, 16));
+  let next := ld(m, k, item);
+  let q := if c < lo || c > hi then 0
+    else if c = lo then st(m, k, Bit.add(item, 8), Bit.add(c, 1))
+    else
+      let q0 := if c = hi then 0 else st(m, k, item, rxNode(m, k, next, Bit.add(c, 1), hi, 0));
+      st(m, k, Bit.add(item, 16), Bit.sub(c, 1));
+  takeOut(m, k, next, c)
+
+-- Goes through the characters that have another one as upper case, c next, group i of n: they are in set s if that is.
+partial def foldChars(m: MutBytes, k: u64, s: u64, i: u64, n: u64, c: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if i >= n then 0 else
+  let at := Bit.add(Bit.add(byteGet64(m, sCases()), caseUpper()), Bit.mul(i, 24));
+  let x := ld(m, k, at);
+  let from := if c < Bit.and(x, low32()) then Bit.and(x, low32()) else c;
+  if from > Bit.shr(x, 32) then foldChars(m, k, s, Bit.add(i, 1), n, 0) else
+  let up := Bit.and(Bit.add(from, ld(m, k, Bit.add(at, 16))), low32());
+  let items := byteGet64(m, sRxItems());
+  let want := inSet(m, k, s, items, up);
+  let q := if inSet(m, k, s, items, from) = want then 0 else if want then rxItem(m, k, from, from) else takeOut(m, k, items, from);
+  foldChars(m, k, s, i, n, Bit.add(from, Bit.add(ld(m, k, Bit.add(at, 8)), 1)))
+
+-- Makes set s, and in UTF-8 sRxItems, one of all characters whose upper case is in it, if IGNORECASE is true. For
+-- characters the C library of GNU does it so, with the ends of ranges in upper case too, and for bytes a letter is in the
+-- set if one of its cases is: [A-z] has a "[" only there.
+partial def foldSet(m: MutBytes, k: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if byteGet64(m, sFold()) = 0 then 0 else
+  let w := ld(m, k, Bit.add(s, 8));
+  let utf := byteGet64(m, sUtf8()) = 1;
+  let capital := Bit.or(Bit.and(w, 134217726), if utf then 0 else Bit.and(Bit.shr(w, 32), 134217726));
+  let rest := Bit.and(w, Bit.xor(never(), 576460743847706622)); -- all but the letters
+  let q0 := st(m, k, Bit.add(s, 8), Bit.or(rest, Bit.or(capital, Bit.shl(capital, 32))));
+  -- Of the ASCII letters only I and S are the upper case of others.
+  if !utf || (byteGet64(m, sRxItems()) = 0 && setHas(m, k, s, 73) = 0 && setHas(m, k, s, 83) = 0) then 0 else
+  foldChars(m, k, s, 0, ld(m, k, Bit.add(caseTable(m, k), caseCounts())), 0)
+
+-- Character c of a pattern in UTF-8 in upper case if IGNORECASE is true, else c.
+partial def foldUp(m: MutBytes, k: u64, c: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if byteGet64(m, sFold()) = 0 || byteGet64(m, sUtf8()) = 0 || c >= broken() then c
+  else if c < 128 then (if Bit.sub(c, 97) < 26 then Bit.sub(c, 32) else c)
+  else cased(m, k, Bit.add(caseTable(m, k), caseUpper()), 0, ld(m, k, Bit.add(caseTable(m, k), caseCounts())), c)
+
 -- One bracket member at sRxPos: its number, or never() after adding a whole class.
 partial def bracketItem(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
@@ -2369,13 +2517,13 @@ partial def bracketRest(m: MutBytes, k: u64, s: u64, first: bool) : u64
   let c := rxPeek(m, k);
   if c = 256 then rxFail(m, k, lit("unterminated character class")) else
   if c = 93 && !first then rxSkip(m, k, 1) else
-  let lo := bracketItem(m, k, s);
+  let lo := foldUp(m, k, bracketItem(m, k, s));
   if lo = never() then bracketRest(m, k, s, false) else
   let p := byteGet64(m, sRxPos());
   let isRange := rxPeek(m, k) = 45 && Bit.add(p, 1) < byteGet64(m, sRxEnd()) && byteGet(m, Bit.and(Bit.add(p, 1), k)) != 93;
   if isRange then
     let q := rxSkip(m, k, 1);
-    let hi := bracketItem(m, k, s);
+    let hi := foldUp(m, k, bracketItem(m, k, s));
     let q4 := if hi < lo then rxFail(m, k, lit("Invalid range end")) else 0;
     let q2 := addChars(m, k, s, lo, if hi = never() then lo else hi);
     bracketRest(m, k, s, false)
@@ -2404,6 +2552,7 @@ partial def rxBracket(m: MutBytes, k: u64) : u64
   let invert := rxPeek(m, k) = 94;
   let q1 := if invert then rxSkip(m, k, 1) else 0;
   let q2 := bracketRest(m, k, s, true);
+  let q3 := foldSet(m, k, s);
   setNode(m, k, s, invert)
 
 partial def rxWordSet(m: MutBytes, k: u64, space: bool, invert: bool) : u64
@@ -2429,6 +2578,20 @@ partial def rxBytes(m: MutBytes, k: u64, p: u64, e: u64, left: u64) : u64
   let b := rxNode(m, k, rByte(), byteGet(m, Bit.and(p, k)), 0, 0);
   rxBytes(m, k, Bit.add(p, 1), e, if left = 0 then b else rxNode(m, k, rCat(), left, b, 0))
 
+-- `plain`, the node for character c, or if IGNORECASE is true one for all its cases.
+partial def foldNode(m: MutBytes, k: u64, c: u64, plain: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if byteGet64(m, sFold()) = 0 || (c < 128 && Bit.sub(Bit.or(c, 32), 97) >= 26) || c >= broken() || (c >= 128 && byteGet64(m, sUtf8()) = 0) then plain else
+  let wide := byteGet64(m, sRxWide());
+  let s := newSet(m, k);
+  let q0 := byteSet64(m, sRxItems(), 0);
+  let q1 := addChars(m, k, s, foldUp(m, k, c), foldUp(m, k, c));
+  let q2 := foldSet(m, k, s);
+  -- One that has no case is left alone.
+  if c >= 128 && ld(m, k, byteGet64(m, sRxItems())) = 0 && Bit.or(ld(m, k, s), ld(m, k, Bit.add(s, 8))) = 0 then (let q3 := byteSet64(m, sRxWide(), wide); plain)
+  else setNode(m, k, s, false)
+
 -- The character at sRxPos, or in the C locale the byte.
 partial def rxChar(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
@@ -2437,7 +2600,10 @@ partial def rxChar(m: MutBytes, k: u64) : u64
   let u := if byteGet64(m, sUtf8()) = 0 then 4294967296 else charAt(m, k, p, byteGet64(m, sRxEnd()));
   let next := Bit.add(p, Bit.shr(u, 32));
   let q0 := byteSet64(m, sRxPos(), next);
+  let c := if byteGet64(m, sUtf8()) = 0 then byteGet(m, Bit.and(p, k)) else Bit.and(u, low32());
   let node := rxBytes(m, k, p, next, 0);
+  let folded := foldNode(m, k, c, node);
+  if folded != node then folded else
   let q1 := if Bit.and(u, low32()) < 128 then 0 else rxNote(m, k, node, Bit.and(u, low32()), 0);
   node
 
@@ -2461,7 +2627,7 @@ partial def rxEscape(m: MutBytes, k: u64) : u64
   else
     let x := escape(m, k, p, byteGet64(m, sRxEnd()));
     let q3 := rxSkip(m, k, Bit.add(Bit.shr(x, 10), 1));
-    rxNode(m, k, rByte(), Bit.and(x, 255), 0, 0)
+    foldNode(m, k, Bit.and(x, 255), rxNode(m, k, rByte(), Bit.and(x, 255), 0, 0))
 
 -- Interval "{lo}", "{lo,}", "{,hi}" or "{lo,hi}" at sRxPos: lo + hi * 2^20 + length * 2^40, or 0
 -- when the brace is literal. An absent hi is 2^20 - 1.
@@ -4726,7 +4892,7 @@ partial def onlyGnu(m: MutBytes, k: u64, s: u64) : bool
 :=
   let c := byteGet(m, Bit.and(spanOff(s), k));
   if isBsd() || spanLen(s) < 2 || spanLen(s) > 11 || c < 65 || c > 83 then false else
-  spanIs(m, k, s, lit("IGNORECASE"), 0) || spanIs(m, k, s, lit("RT"), 0) || spanIs(m, k, s, lit("FPAT"), 0) || spanIs(m, k, s, lit("FIELDWIDTHS"), 0)
+  spanIs(m, k, s, lit("RT"), 0) || spanIs(m, k, s, lit("FPAT"), 0) || spanIs(m, k, s, lit("FIELDWIDTHS"), 0)
     || spanIs(m, k, s, lit("PROCINFO"), 0) || spanIs(m, k, s, lit("BEGINFILE"), 0) || spanIs(m, k, s, lit("ENDFILE"), 0) || spanIs(m, k, s, lit("ERRNO"), 0)
     || spanIs(m, k, s, lit("ARGIND"), 0) || spanIs(m, k, s, lit("SYMTAB"), 0) || spanIs(m, k, s, lit("FUNCTAB"), 0)
 
@@ -5159,7 +5325,8 @@ def slotArgv() : u64 := 526
 def slotEnviron() : u64 := 527
 def slotZero() : u64 := 528
 def slotOne() : u64 := 529
-def slotUser() : u64 := 572
+def slotFold() : u64 := 572 -- IGNORECASE, a special variable from here on up to slotUser, unless isBsd()
+def slotUser() : u64 := 640
 def slotNone() : u64 := 0
 def sSlotDown() : u64 := 800 -- last global slot handed out
 def sSlotUp() : u64 := 808   -- next free frame slot
@@ -6032,6 +6199,7 @@ def oSrand() : u64 := 66    -- a = srand(b), from the clock if x is 0
 def oArray() : u64 := 67    -- a = address of array b, to pass it
 def oEnding() : u64 := 68   -- the rules of sEnding x start
 def oIterEnd() : u64 := 70  -- free iterator a
+def oFolded() : u64 := 71    -- as oCmp, while IGNORECASE is true without regard to case
 def opStop() : u64 := 255  -- leaves the interpreter
 
 def sCode() : u64 := 864      -- number of the next instruction
@@ -6129,6 +6297,7 @@ partial def constRegex(m: MutBytes, k: u64, s: u64, late: bool) : u64
   let q0 := if !fits || re != 0 || byteGet64(m, sSynErr()) != 0 then 0 else byteSet64(m, sSynErr(), byteGet64(m, sRxBad()));
   let slot := newGlobal(m, k, re);
   let q := st(m, k, cell, slot);
+  let q1 := byteSet64(m, sPatterns(), rxNode(m, k, byteGet64(m, sPatterns()), s, slot, 0));
   slot
 
 -- Slot of a variable or array, allocated on first use.
@@ -6168,12 +6337,14 @@ partial def appendsTo(m: MutBytes, k: u64, n: u64, y: u64) : bool
 
 def skipQueue() : u64 := 2048 -- bytes in the queue of records to run the rules on; cleared for each search
 
+def isHooked(slot: u64) : bool := (slot >= slotFs() && slot <= slotSubsep()) || slot = slotFold()
+
 -- Special variables tell the interpreter when they change.
 partial def hook(m: MutBytes, k: u64, slot: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let q := if slot = slotRs() then noteUse(m, k, 8) else 0;
-  if slot >= slotFs() && slot <= slotSubsep() then emit(m, k, oHook(), 0, slot, 0, 0) else 0
+  if isHooked(slot) then emit(m, k, oHook(), 0, slot, 0, 0) else 0
 
 partial def snapIf(m: MutBytes, k: u64, slot: u64, n: u64, later: u64) : u64
   requires okMem(byteLen(m), k)
@@ -6285,7 +6456,7 @@ partial def isRecord(m: MutBytes, k: u64, n: u64) : bool
 
 partial def notSpecial(m: MutBytes, k: u64, y: u64) : bool
   requires okMem(byteLen(m), k)
-:= let s := scalarSlot(m, k, y); s < slotFs() || s > slotSubsep()
+:= !isHooked(scalarSlot(m, k, y))
 
 -- Emits op with its result in slot `to`, or in a new temporary if that is 0.
 partial def emitTo(m: MutBytes, k: u64, op: u64, to: u64, b: u64, c: u64) : u64
@@ -6459,7 +6630,7 @@ partial def finish1(m: MutBytes, k: u64, n: u64, x: u64, r: u64, s: u64, t: u64)
   let a := partA(m, k, n);
   let c := partC(m, k, n);
   if kind = nField() || kind = nElem() then readPlace(m, k, n, r)
-  else if kind = nCmp() then newest(m, k, oCmp(), c, r, s)
+  else if kind = nCmp() then newest(m, k, if byteGet64(m, sMayFold()) = 1 then oFolded() else oCmp(), c, r, s)
   else if kind = nMatch() then newest(m, k, oMatch(), Bit.xor(c, 1), r, s)
   else if kind = nConcat() then concat(m, k, r, s)
   else if kind = nList() then (if partB(m, k, n) = 0 then r else concat(m, k, concat(m, k, r, slotSubsep()), s))
@@ -6514,6 +6685,7 @@ partial def fetchNumber(m: MutBytes, k: u64, slot: u64, x: u64) : u64
 partial def compareTo(m: MutBytes, k: u64, x: u64, to: u64, b: u64, c: u64) : u64
   requires okMem(byteLen(m), k)
 :=
+  if byteGet64(m, sMayFold()) = 1 then emit(m, k, oJbool(), 1, to, newest(m, k, oFolded(), x, b, c), 0) else
   let p := Bit.add(codeBase(), Bit.shl(Bit.sub(byteGet64(m, sCode()), 1), 3));
   let w := ld(m, k, p);
   let at := Bit.and(Bit.shr(w, 16), 65535);
@@ -7013,7 +7185,7 @@ partial def genCases(m: MutBytes, k: u64, v: u64, n: u64) : u64
   let c := stripGroup(m, k, partA(m, k, n));
   let q := if c = 0 then 0
     else if kindOf(m, k, c) = nRe() then setPart(m, k, n, 4, emit(m, k, oJmatch(), 1, 0, v, constRegex(m, k, partA(m, k, c), false)))
-    else setPart(m, k, n, 4, emit(m, k, oJcmp(), 2, 0, v, gen(m, k, gValue(), c, 0)));
+    else setPart(m, k, n, 4, compareTo(m, k, 2, 0, v, gen(m, k, gValue(), c, 0)));
   genCases(m, k, v, partC(m, k, n))
 
 partial def defaultCase(m: MutBytes, k: u64, n: u64) : u64
@@ -7517,7 +7689,7 @@ partial def scanMode(m: MutBytes, k: u64) : u64
 partial def planSkip(m: MutBytes, k: u64, top: u64, funcs: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let need := if Bit.and(byteGet64(m, sUses()), 11) != 0 || byteGet64(m, sSynErr()) != 0 then 0 else commonText(m, k, byteGet64(m, sRules()), 1);
+  let need := if Bit.and(byteGet64(m, sUses()), 11) != 0 || byteGet64(m, sMayFold()) = 1 || byteGet64(m, sSynErr()) != 0 then 0 else commonText(m, k, byteGet64(m, sRules()), 1);
   -- One byte alone does not tell enough.
   let s := if need = 2 && needPlan(m, k, byteGet64(m, sNeeds()), 0) < 2 then 0 else need;
   let end := Bit.add(codeBase(), Bit.shl(byteGet64(m, sCode()), 3));
@@ -8303,12 +8475,36 @@ partial def copySpan(m: MutBytes, k: u64, s: u64) : u64
 partial def regexFor(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let cell := arrCell(m, k, byteGet64(m, sRegexes()), Bit.or(tagStr(), nameCell(m, k, s)));
+  let cell := arrCell(m, k, byteGet64(m, if byteGet64(m, sFold()) = 1 then sFoldeds() else sRegexes()), Bit.or(tagStr(), nameCell(m, k, s)));
   if cell = 0 then 0 else
   if ld(m, k, cell) != tagUninit() then ld(m, k, cell) else
   let re := rxCompile(m, k, copySpan(m, k, s));
   let q0 := if re = 0 then byteSet64(m, sErrText(), byteGet64(m, sRxBad())) else st(m, k, cell, re);
   re
+
+-- Puts the regexes of the program from p on into their slots, compiled as sFold says; 0 if there is no room or an error.
+partial def refold(m: MutBytes, k: u64, p: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p = 0 then 1 else
+  let s := ld(m, k, Bit.add(p, 8));
+  if !room(m, k, Bit.add(Bit.add(rxRoom(), 262144), Bit.shl(spanLen(s), 7))) then 0 else
+  let re := regexFor(m, k, s);
+  if re = 0 then 0 else
+  let q := byteSet64(m, Bit.and(ld(m, k, Bit.add(p, 16)), 65535) * 8, re);
+  refold(m, k, ld(m, k, p))
+
+-- IGNORECASE is true or not from now on. 0 if there is no room or an error; without room nothing has changed.
+partial def setFold(m: MutBytes, k: u64, on: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let old := byteGet64(m, sFold());
+  if on = old then 1 else
+  let q0 := byteSet64(m, sFold(), on);
+  let q1 := foldTable(m, k);
+  let ok := refold(m, k, byteGet64(m, sPatterns()));
+  let q2 := if ok = 1 then 0 else byteSet64(m, sFold(), old);
+  ok
 
 -- Splitting mode and pattern for separator text s, as sFsMode and sFsPat.
 partial def separator(m: MutBytes, k: u64, s: u64, mode: u64, pat: u64) : u64
@@ -8406,34 +8602,6 @@ partial def flipCase(m: MutBytes, k: u64, p: u64, e: u64, d: u64, first: u64) : 
   let mark := Bit.and(Bit.and(Bit.xor(ge, gt), Bit.xor(w, never())), highs());
   let q := byteSet64(m, Bit.and(d, k), Bit.xor(w, Bit.shr(mark, 2)));
   flipCase(m, k, Bit.add(p, 8), e, Bit.add(d, 8), first)
-
--- Once they were needed: the characters below 1536 in upper case, those in lower case, the numbers of groups for upper and
--- for lower case, and the groups, those for lower case from caseLower on. The tables have about 240 of each.
-def sCases() : u64 := 4416
-def caseCounts() : u64 := 24576
-def caseUpper() : u64 := 24592
-def caseLower() : u64 := 36880
-
-partial def fillCases(m: MutBytes, k: u64, at: u64, c: u64) : u64
-  requires okMem(byteLen(m), k)
-:=
-  if c >= 1536 then at else
-  let q0 := st(m, k, Bit.add(at, Bit.shl(c, 3)), cased(m, k, Bit.add(at, caseUpper()), 0, ld(m, k, Bit.add(at, caseCounts())), c));
-  let q1 := st(m, k, Bit.add(at, Bit.add(12288, Bit.shl(c, 3))), cased(m, k, Bit.add(at, caseLower()), 0, ld(m, k, Bit.add(at, caseCounts() + 8)), c));
-  fillCases(m, k, at, Bit.add(c, 1))
-
-partial def caseTable(m: MutBytes, k: u64) : u64
-  requires okMem(byteLen(m), k)
-:=
-  if byteGet64(m, sCases()) != 0 then byteGet64(m, sCases()) else
-  let at := alloc(m, k, 49168);
-  let upper := Bit.add(at, caseUpper());
-  let lower := Bit.add(at, caseLower());
-  let q0 := st(m, k, Bit.add(at, caseCounts()), Bit.sub(upperTable(m, k, upper, 1), upper) / 24);
-  let q1 := st(m, k, Bit.add(at, caseCounts() + 8), Bit.sub(lowerTable(m, k, lower, 1), lower) / 24);
-  let q2 := fillCases(m, k, at, 128);
-  let q := byteSet64(m, sCases(), at);
-  at
 
 -- Writes [p, e) in upper case, or for up = 0 in lower case, at d and returns the end. As in gawk a byte that is no
 -- character becomes U+FFFD.
@@ -8998,14 +9166,15 @@ partial def hookOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   let v := byteGet64(m, Bit.and(slot, 65535) * 8);
   if !spare(m, k, Bit.add(rxRoom(), Bit.shl(if v >= tagStr() then spanLen(byteGet64(m, Bit.and(v, k))) else 0, 7))) then stop(m, k, pc, exitGrow())
   -- The current record is still split, or rebuilt, the way it was read.
-  else if slot = slotFs() && splitTo(m, k, never()) = 0 then stop(m, k, pc, exitGrow())
+  else if (slot = slotFs() || slot = slotFold()) && splitTo(m, k, never()) = 0 then stop(m, k, pc, exitGrow())
+  else if slot = slotFold() && setFold(m, k, truth(m, k, v)) = 0 then stop(m, k, pc, if byteGet64(m, sErrText()) != 0 then exitFatal() else exitGrow())
   else if slot = slotOfs() && freshRecord(m, k) = 0 then stop(m, k, pc, exitGrow())
   else if slot = slotNf() && countOf(m, k, slot) >= signBit() then fail(m, k, pc, lit("NF set to a negative value"))
   else if slot = slotNf() && countOf(m, k, slot) > 16777216 then fail(m, k, pc, lit("NF set to more than 16777216"))
   else if slot = slotNf() && setFieldCount(m, k, countOf(m, k, slot)) = 0 then stop(m, k, pc, exitGrow())
   else
     let q := if slot = slotFs() then refreshFs(m, k)
-      else if slot = slotRs() then Bit.add(refreshRs(m, k), refreshFs(m, k))
+      else if slot = slotRs() || slot = slotFold() then Bit.add(refreshRs(m, k), refreshFs(m, k))
       else if slot = slotOfs() then refreshText(m, k, slot, sOfsText(), sOfs())
       else if slot = slotOrs() then refreshText(m, k, slot, sOrsText(), sOrs())
       else if slot = slotNf() then (if Float.fromI64(countOf(m, k, slot)) = numOf(m, k, v) then 0 else byteSet64(m, sSplitAll(), 2))
@@ -9528,6 +9697,7 @@ partial def indexOp(m: MutBytes, k: u64, w: u64) : u64
 :=
   let s := textOf(m, k, byteGet64(m, slotB(w)), sNumBuf());
   let t := textOf(m, k, byteGet64(m, slotC(w)), sNumBuf2());
+  if spanLen(t) != 0 && byteGet64(m, sFold()) = 1 then byteSet64(m, slotA(w), Float.fromU64(foldIndex(m, k, spanOff(s), Bit.add(spanOff(s), spanLen(s)), t, 1, foldTable(m, k)))) else
   if spanLen(t) != 0 && isHigh(m, k, s) then byteSet64(m, slotA(w), Float.fromU64(wideIndex(m, k, s, t, spanOff(s)))) else
   let at := if spanLen(t) = 0 then spanOff(s) else litFind(m, k, spanOff(s), Bit.add(spanOff(s), spanLen(s)), t, 0);
   byteSet64(m, slotA(w), if at = never() then 0 else Float.fromU64(Bit.add(Bit.sub(at, spanOff(s)), 1)))
@@ -10030,6 +10200,7 @@ partial def plainOp(m: MutBytes, k: u64, w: u64) : u64
   if op = oNeg() then setNum(m, k, a, Bit.xor(numOf(m, k, b), signBit()))
   else if op = oNum() then setNum(m, k, a, numOf(m, k, b))
   else if op = oBool() then byteSet64(m, a, truthBits(truth(m, k, b) = extra(w)))
+  else if op = oFolded() then byteSet64(m, a, truthBits(Bit.and(Bit.shr(extra(w), Bit.and(cmpFolded(m, k, b, c), 3)), 1) = 1))
   else if op = oIndex() then indexOp(m, k, w)
   else if op = oMath() && extra(w) = fnStrtonum() then byteSet64(m, a, strToNum(m, k, b))
   else if op = oMath() then byteSet64(m, a, mathOp(m, k, extra(w), numOf(m, k, b), numOf(m, k, c)))
@@ -11162,6 +11333,7 @@ partial def setup(m: MutBytes, k: u64) : u64
   let q5 := byteSet64(m, sStrs(), newArray(m, k));
   let q6 := byteSet64(m, sRegs(), newArray(m, k));
   let q7 := byteSet64(m, sRegexes(), newArray(m, k));
+  let qf := byteSet64(m, sFoldeds(), newArray(m, k));
   let q8 := byteSet64(m, sSlotUp(), slotUser());
   let q9 := byteSet64(m, sSlotDown(), 65536);
   let r0 := tmpChunk(m, k, 0);
@@ -11189,6 +11361,7 @@ partial def setup(m: MutBytes, k: u64) : u64
   let s6 := special(m, k, lit("ARGC"), slotArgc(), 0);
   let s7 := special(m, k, lit("ARGV"), slotArgv(), Bit.or(tagArray(), newArray(m, k)));
   let s8 := special(m, k, lit("ENVIRON"), slotEnviron(), Bit.or(tagArray(), newArray(m, k)));
+  let sb := if isBsd() then 0 else special(m, k, lit("IGNORECASE"), slotFold(), 0);
   let sd := byteSet64(m, sSeed(), f1());
   let s9 := byteSet64(m, slotOne() * 8, f1());
   let sa := byteSet64(m, slotEmpty() * 8, textValue(m, k, lit("")));
@@ -11217,6 +11390,14 @@ partial def setup(m: MutBytes, k: u64) : u64
   let v0 := selectOut(m, k, out);
   byteSet64(m, sArgNext(), 1)
 
+-- 1 if one of the "name=value" texts of the list begins with `name`.
+partial def givenName(m: MutBytes, k: u64, list: u64, name: Bytes) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if list = 0 then 0 else
+  let s := ld(m, k, Bit.add(list, 8));
+  if spanLen(s) > byteLen(name) && spanIs(m, k, span(spanOff(s), byteLen(name)), name, 0) then 1 else givenName(m, k, ld(m, k, list), name)
+
 -- Parses and compiles the program text; 0 if sSynErr was set.
 partial def compile(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
@@ -11227,6 +11408,8 @@ partial def compile(m: MutBytes, k: u64) : u64
   let q2 := byteSet64(m, sSrcEnd(), Bit.add(spanOff(s), spanLen(s)));
   let q3 := next(m, k);
   let q4 := program(m, k);
+  let fold := ld(m, k, Bit.add(globalSym(m, k, textBlock(m, k, lit("IGNORECASE"))), yActive()));
+  let q7 := if !isBsd() && (fold = 1 || givenName(m, k, byteGet64(m, sVars()), lit("IGNORECASE=")) = 1) then byteSet64(m, sMayFold(), 1) else 0;
   let q5 := if byteGet64(m, sSynErr()) = 0 && byteGet64(m, sOom()) = 0 then genProgram(m, k) else 0;
   let q6 := byteSet64(m, sPc(), codeBase() + 8);
   if byteGet64(m, sSynErr()) = 0 then 1 else 0
@@ -11266,7 +11449,8 @@ partial def setSpecial(m: MutBytes, k: u64, slot: u64) : u64
 :=
   let q := hookOp(m, k, 8, Bit.shl(slot, 16));
   let bad := byteGet64(m, sErrText());
-  if bad = 0 then 0 else byteSet64(m, sBadOpt(), bad)
+  if bad != 0 then byteSet64(m, sBadOpt(), bad)
+  else if q = never() then byteSet64(m, sBadOpt(), textBlock(m, k, lit("no memory for an assignment on the command line"))) else 0
 
 partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   requires okMem(byteLen(m), k)
@@ -11276,6 +11460,8 @@ partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   let name := span(spanOff(s), n);
   if keyword(m, k, name) != 0 || builtin(m, k, name) != 0 then badName(m, k) else
   if onlyGnu(m, k, name) then byteSet64(m, sBadOpt(), refusal(m, k, name)) else
+  if !isBsd() && byteGet64(m, sMayFold()) = 0 && spanIs(m, k, name, lit("IGNORECASE"), 0) then
+    byteSet64(m, sBadOpt(), textBlock(m, k, lit("IGNORECASE in ARGV is only supported if the program or the command line mentions it"))) else
   let h := textKey(m, k, span(spanOff(s), n));
   let cell := arrFind(m, k, byteGet64(m, sNames()), h, h);
   let y := if cell = 0 then 0 else ld(m, k, cell);
@@ -11286,7 +11472,7 @@ partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   if ld(m, k, Bit.add(y, yType())) = tyArray() then badName(m, k) else
   let v := unescape(m, k, text, e, alloc(m, k, Bit.add(spanLen(s), 16)), 0);
   let q0 := storeText(m, k, Bit.and(slot, 65535) * 8, v, 1);
-  let q1 := if slot >= slotFs() && slot <= slotSubsep() then setSpecial(m, k, slot) else 0;
+  let q1 := if isHooked(slot) then setSpecial(m, k, slot) else 0;
   release(m, k, spanOff(v))
 
 partial def assignAll(m: MutBytes, k: u64, list: u64) : u64
@@ -12400,6 +12586,12 @@ partial def readLocale(mem: ByteBuf) : ByteBuf uses [Cli] :=
   let n := Cli.environ(mutBuf(vars));
   setWord(setWord(mem, sUtf8(), usesUtf8(byteBufBytes(vars))), sPlainLen(), never())
 
+-- 1 if an operand from i on gives IGNORECASE a value.
+partial def namesFold(i: u64) : u64 uses [Cli] :=
+  if i >= Cli.argc() then 0 else
+  let a := Cli.arg(i);
+  if startsWith(byteBufBytes(a), lit("IGNORECASE="), 0) then 1 else namesFold(i + 1)
+
 -- Sets everything up in an arena with mask k and runs; starts over with a larger one if the
 -- program does not fit.
 partial def launch(k: u64) : u64 uses [Cli, Io, Proc] :=
@@ -12418,8 +12610,9 @@ partial def launch(k: u64) : u64 uses [Cli, Io, Proc] :=
     2
   else if bad != 0 then (let q4 := complain(opened, lit("error"), bad); 1)
   else if !okMem(byteBufLen(opened), k) then (let gone := discard(opened); noMemory()) else
-  let ok := compile(byteBufMutBytes(opened), k);
   let first := word(byteBufBytes(opened), sArgFirst());
+  let q0f := if namesFold(first) = 1 then st(byteBufMutBytes(opened), k, sMayFold(), if isBsd() then 0 else 1) else 0;
+  let ok := compile(byteBufMutBytes(opened), k);
   if word(byteBufBytes(opened), sOom()) = 1 then (let gone := discard(opened); launch(k * 2 + 1))
   else if ok = 0 then
     let what := word(byteBufBytes(opened), sSynErr());

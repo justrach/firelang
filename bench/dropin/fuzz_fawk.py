@@ -15,7 +15,8 @@ if
   1. it is of one of the kinds in AGREED below, each with its reason. That holds for the smallest part of the program and
      the input that still differs: it looks like that kind, another awk of the host, out of original-awk and mawk, exits
      with the same status as fawk and prints the same bytes, and the difference is gone when the program is changed so
-     that the reason is (where GNU awk does not decide, another awk is enough),
+     that the reason is (where GNU awk does not decide, another awk is enough, and no other awk is asked about a
+     program with IGNORECASE, which only GNU awk has),
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
      freed memory after some assignments to $0 inside an expression, or
   3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
@@ -33,7 +34,8 @@ a number assigned to NF that is no integer, which GNU awk 5.2.1 leaves there for
 whole fields, printf of 0 with the precision 0, %c of 0 or of more than a byte, escapes other than \\. in a dynamic regex, and
 a[249999.875] next to a[250000], which are one element by CONVFMT but two in GNU awk 5.2.1, and \\B in all but
 simple patterns, because the C library of GNU misses some of these. In a UTF-8 locale also patterns that match
-nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), a
+nothing, where GNU awk 5.2.1 cuts characters into bytes, loses some in split() and counts bytes in match(), the
+order of texts with IGNORECASE, for which it cuts the longer one after the bytes of the shorter one, be it in a character, a
 width or precision for a text with bytes that are no character, which it cuts off there, index() of such bytes,
 which are all the same to it, and surrogates as three bytes, which are one character for "." in some of its
 patterns. If the BSD awk decides, also numbers above 2^53, a minus before zero, texts compared after use as a
@@ -615,10 +617,25 @@ def characters(r):
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 6))], '; ', ' }', lines(r, line, 1, 2, 5, 20), False, 'C' if r.random() < .15 else 'C.UTF-8')
 
 
-KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters]
+def ignoring(r):
+    """Programs of the other kinds that ignore case, always or for some records, with letters of the input in the other case."""
+    case = r.choice([record, regexes, substitutions, splitting, appending, searches] + [fields, comparisons, keys, separators, tallies] * (not SWAPS))(r)
+    if SWAPS:  # see above: no order of texts
+        case = everywhere(lambda t: re.sub(r' (?:<|[<>]=|>(?= [$\d])) ', ' == ', t))(case)
+        # Nor ranges that run backwards in upper case. fawk finds them when IGNORECASE is set, GNU awk not before they are used.
+        upper = lambda x: x.upper() if len(x.upper()) == 1 else x
+        case = everywhere(lambda t: re.sub(r'([^\x00-\x7f])-(.)|(.)-([^\x00-\x7f])', lambda m: m[0] if upper(m[0][0]) <= upper(m[0][2]) else m[0][0], t, flags=re.S))(case)
+    often = r.choice([.03, .3, .5])
+    data = ''.join(x.swapcase() if x.isascii() and r.random() < often else x for x in case.data)
+    options, rule = r.choice([(['-v', 'IGNORECASE=1'], ''), ([], 'BEGIN { IGNORECASE = 1 }\n'), ([], 'BEGIN { IGNORECASE = 1 }\n'), ([], '{ IGNORECASE = NR % 2 }\n'), ([], 'NR == 5 { IGNORECASE = !IGNORECASE }\n'),
+                              (['-v', 'IGNORECASE=1'], 'NR == 5 { IGNORECASE = 0 }\n'), (['-v', 'IGNORECASE=0'], '')])
+    return case._replace(options=[*options, *case.options], before=rule + case.before, data=data)
 
 
-WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys]
+KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters, ignoring]
+
+
+WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys, ignoring]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -626,6 +643,11 @@ WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, k
 # ----------------------------------------------------------------------------------------------
 
 INFINITY = re.compile(rb'[+-](?:inf|nan)')
+
+
+def only_gnu(case):
+    """True if no other awk can say what is right: the case has to be the same without the reason then."""
+    return any('IGNORECASE' in x for x in arguments(case))
 
 
 def lost_infinity(want, got):
@@ -700,6 +722,7 @@ FAULTS = [
 NOT_BSD = {
     characters: 'the awk of macOS (version 20200816) counts bytes in length() and substr() in UTF-8 too, where fawk counts characters, as POSIX and the later versions have it; and '
                 'these have match(), split(), classes and bytes that are no character wrong there (20231127)',
+    ignoring: 'only GNU awk has IGNORECASE',
 }
 
 # Where fawk does not do as GNU awk 5.2.1, and another awk does as fawk: what it is and why, how such a program looks, and
@@ -711,7 +734,7 @@ AGREED = [
     ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes all fields up to one that does not exist',
      re.compile(r'\bg?sub\([^;\n]*, *\$'), made_fields),
     ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
-     re.compile(r'\bsplit\([^/]*/\^'), None),
+     re.compile(r'\bsplit\([^/]*/\^'), lambda text: re.sub(r'(\bsplit\([^/]*/)\^', r'\1', text)),
     ('an element of an array that was never given a value is 0 and "" at once; GNU awk 5.2.1 makes one of the two of it when it is printed or given to a function',
      re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S), valued_elements),
     ('a function that gets a field and changes the record with sub() or gsub() still has the field; GNU awk 5.2.1 shows freed memory then',
@@ -768,7 +791,7 @@ class Host:
         self.reason = ''
         if not got[2]:
             self.reason = next((why for why, pattern, _ in AGREED if GNU and pattern.search(program(case))), '')
-            if (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
+            if self.reason and only_gnu(case) or (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
                 return 'known'
@@ -788,7 +811,7 @@ class Host:
         verdict, why = self.verdict(case), self.why
         if verdict == 'known':
             for reason, pattern, without in AGREED:
-                if pattern.search(program(case)) and (not without or self.verdict(case._replace(before=without(program(case)), body=[], after='')) == 'same'):
+                if pattern.search(program(case)) and self.verdict(case._replace(before=without(program(case)), body=[], after='')) == 'same':
                     self.reason = reason
                     return 'known'
         self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + why

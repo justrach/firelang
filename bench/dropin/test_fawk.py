@@ -374,15 +374,50 @@ SIDES = [
     ('the name of standard input', ['BEGIN { printf "<%s>", FILENAME } { printf "[%s]", FILENAME } END { print "(" FILENAME ")" }'], b'a\nb\n', 0, b'<>[][]()\n', b'<>[-][-](-)\n'),
     ('the name of standard input after an assignment', ['{ print "[" FILENAME "]" x }', 'x=1'], b'a\n', 0, b'[]1\n', b'[-]1\n'),
     ('-Ft', ['-Ft', '{ print $2; print NF }'], b'atb\tc\n', 0, b'c\n2\n', b'b\tc\n2\n'),
+    ('IGNORECASE', ['BEGIN { IGNORECASE = 1 } /abc/'], b'ABC\nabc\n', 0, b'abc\n', b'ABC\nabc\n'),
+    ('IGNORECASE of -v', ['-v', 'IGNORECASE=1', '/abc/'], b'ABC\nabc\n', 0, b'abc\n', b'ABC\nabc\n'),
+    ('IGNORECASE of an operand', ['/abc/', '-', 'IGNORECASE=1', 'key1.txt', 'IGNORECASE=0', '-'], b'ABC\nabc\n', 0, b'abc\n', b'abc\n'),
+    ('IGNORECASE of an operand', ['/K/', 'key1.txt', 'IGNORECASE=1', 'key1.txt', 'IGNORECASE=0', 'key1.txt'], b'', 0, b'', b'k1 11\n'),
+]
+
+# What of GNU awk fawk has too, where it does as that: (label, arguments, standard input, output, locale).
+HAS_GNU = [
+    ('IGNORECASE and comparisons', ['BEGIN { IGNORECASE = 1; print "a" == "A", "a" != "A", "a" < "B", "B" < "a", "_" < "A", "[" < "B", "abc" < "ABD", "ab" < "ABC", ("ABC" > "ab"), "" < "a", "10" == 10.0, "1E1" < "1e2", "ab" == "ABC", "aBcDeFgHiJ" == "AbCdEfGhIj", '
+      '"aBcDeFgHiJ" < "AbCdEfGhIk", "@" == "`", "{" == "[" }'], b'', '1 0 1 0 1 1 1 1 1 1 1 1 0 1 1 0 0\n', 'C'),
+    ('IGNORECASE and comparisons that decide', ['BEGIN { IGNORECASE = 1 } $1 == "ZED" { print NR } $1 == $2, $1 == "last" { print "in", NR } { if ($1 != $2) print "n"; while ($1 == $2 && i++ < 2) print "w"; print $1 == "a" && $2 == "B" ? "t" : "f"; x[$1] } END { print length(x), "A" in x }'],
+     b'zed q\nA b\nab AB\nLast 1\n', '1\nn\nf\nn\nt\nin 3\nw\nw\nf\nin 4\nn\nf\n4 1\n', 'C'),
+    ('IGNORECASE and switch', ['BEGIN { IGNORECASE = 1; switch ("A") { case "b": print 1; break; case "a": print 2; break; default: print 3 } switch ("xAy") { case /b/: print 4; break; case /a/: print 5 } switch ("ab") { case "AC": print 6; break; case "AB": print 7 } }'], b'', '2\n5\n7\n', 'C'),
+    ('IGNORECASE and index(), match(), sub(), gsub()', ['BEGIN { IGNORECASE = 1; print index("xAb", "aB"), index("xAbc", "BCd"), index("aabaB", "AbAb"), index("Q", "q"), match("foo BAR", /bar$/), RSTART, RLENGTH, match("xYZ", "yz"); s = "Hello World"; n = gsub(/o/, "0", s); m = gsub("L", "<&>", s); print n, m, sub(/WO|0r/, "-", s), s }'],
+     b'', '2 0 2 1 5 5 3 2\n2 3 1 He<l><l>0 W-<l>d\n', 'C'),
+    ('IGNORECASE and expressions', ['BEGIN { IGNORECASE = 1; print "ab" ~ "A" "B", "a.B" ~ /A\\.b/, "aab" ~ /^A{2}B$/, "xyz" ~ /(X|q)Y*Z/, "a\\tb" ~ /A\\tB/, "K" ~ /[[:lower:]]/, "k" ~ /[[:upper:]]/, "k" ~ /[^K]/, "[" ~ /[A-z]/, "[" ~ /[a-c]/, "M" ~ /[l-n]/, "l" ~ /[L]/, "a" ~ /\\101/, "A" ~ "\\x61", "@" ~ /`/, "{" ~ /\\[/, "xK" ~ /\\<XK\\>/ }'],
+     b'', '1 1 1 1 1 1 1 0 1 0 1 1 1 1 0 0 1\n', 'C'),
+    ('IGNORECASE and separators of one character', ['-v', 'IGNORECASE=1', '-v', 'RS=q', '-F', 'b', '{ n = split($0, a, "x"); printf "%d %s %d %s|", NF, $1, n, a[1] }'], b'aBcbd1Q2q3X4x5', '2 aBc 1 aBcbd1Q2|1 3X4x5 2 3X4|', 'C'),
+    ('IGNORECASE and separators that are expressions', ['-v', 'IGNORECASE=1', '-v', 'RS=[q]', '-F', '[b]', '{ n = split($0, a, /x/); m = split($0, b, "x|y"); printf "%d %s %d %s %d|", NF, $1, n, a[1], m }'], b'aBcbd1Q2q3X4x5Y', '3 a 1 aBcbd1 1|1 2 1 2 1|1 3X4x5Y 3 3 4|', 'C'),
+    ('IGNORECASE that changes', ['{ IGNORECASE = NR % 2; print /ZED/, $1 ~ "zE" "d", $1 == "ZeD", index($1, "ED"), gsub(/e/, "&"), split($1, a, /E/) }'], b'zed\nzed\nZED\nZED\nZeD', '1 1 1 2 1 2\n0 0 0 0 1 1\n1 1 1 2 1 2\n1 0 0 2 0 2\n1 1 1 2 1 2\n', 'C'),
+    ('IGNORECASE that changes and FS', ['BEGIN { FS = "b+" } NR == 1 { IGNORECASE = 1; print NF; $0 = $0; print NF; next } NR == 2 { IGNORECASE = 0 } { print NF; $0 = $0; print NF }'], b'aBcbd\naBcbd\naBcbd\n', '2\n3\n3\n2\n2\n2\n', 'C'),
+    ('IGNORECASE that changes and RS', ['BEGIN { RS = "b|q"; IGNORECASE = 1 } { printf "%s;", $0 } NR == 2 { IGNORECASE = 0 } NR == 4 { IGNORECASE = 1 }'], b'1B2b3B4b5b6B7Q8', '1;2;3B4;5;6;7;8;', 'C'),
+    ('IGNORECASE and what is true', ['BEGIN { IGNORECASE = 0; printf "a" == "A"; IGNORECASE = "0"; printf "a" == "A"; IGNORECASE = ""; printf "a" == "A"; IGNORECASE = -1; printf "a" == "A"; IGNORECASE = none; printf "a" == "A"; IGNORECASE = 0.5; printf "a" == "A"; '
+      'IGNORECASE++; print IGNORECASE; IGNORECASE = "10"; sub(/1/, "", IGNORECASE); print "a" == "A"; sub(/0/, "", IGNORECASE); print "a" == "A"; "echo 0" | getline IGNORECASE; print "a" == "A", IGNORECASE + 0 }'], b'', '0101011.5\n1\n0\n0 0\n', 'C'),
+    ('IGNORECASE=0 of -v', ['-v', 'IGNORECASE=0', '-v', 'x=A', 'BEGIN { print "a" == x, IGNORECASE }'], b'', '0 0\n', 'C'),
+    ('IGNORECASE of -v that is a text', ['-v', 'IGNORECASE=no', '-v', 'x=A', 'BEGIN { print "a" == x, IGNORECASE }'], b'', '1 no\n', 'C'),
+    ('IGNORECASE and the characters in the middle of a pattern', ['BEGIN { IGNORECASE = 1 } /needle/ { n++ } /the long text/ && $3 == "LONG" { print } $1 ~ /^x|y$/ { m++ } END { print n, m, NR }'], b'a nEEdle\nin The LONG Text of it\nXa\naY\naYa\n' * 3, 'in The LONG Text of it\n' * 3 + '3 6 15\n', 'C'),
+    ('IGNORECASE and bytes', ['BEGIN { IGNORECASE = 1; print "\\303\\251" == "\\303\\211", "\\351" ~ /\\311/, "\\351" ~ /[\\311]/, "\\351a" == "\\351A" }'], b'', '0 0 0 1\n', 'C'),
+    ('IGNORECASE and characters', ['BEGIN { IGNORECASE = 1; print "é" ~ /É/, "é" == "É", "é" ~ /[É]/, "é" ~ /[^É]/, "É" ~ /^[é]$/, "[" ~ /[A-z]/, "K" ~ /[[:lower:]]/, "ſ" ~ /s/, "s" ~ /ſ/, "S" ~ /[ſ]/, "K" ~ /k/, "ı" ~ /i/, "i" ~ /İ/, "ß" ~ /ẞ/, "Σ" ~ /ς/, "ς" ~ /σ/, "ǆ" ~ /ǅ/, "ſ" == "s", "éa" < "ÉB" }'],
+     b'', '1 1 1 0 1 0 1 1 1 1 1 1 0 0 1 1 1 0 1\n', 'C.UTF-8'),
+    ('IGNORECASE and nothing but a comparison of characters', ['BEGIN { IGNORECASE = 1 } $1 == $2 { print NR }'], 'é É\né e\nжЖ Жж\nⱥ Ⱥ\nǆ ǅ\n'.encode(), '1\n3\n5\n', 'C.UTF-8'),
+    ('IGNORECASE and numbers', ['BEGIN { IGNORECASE = 1; print 10 < 9, 10 < "9", 1e1 == 10 } { print $1 < $2, $1 == $2, $1 < "b" }'], b'10 9\n1e1 10\n1E1 a\n', '0 1 1\n0 0 1\n0 1 1\n1 0 1\n', 'C'),
+    ('IGNORECASE and classes of characters', ['BEGIN { IGNORECASE = 1 } { print $1 ~ /[[:lower:]]/, $1 ~ /[[:upper:]]/, $1 ~ /[^[:lower:]]/, $1 ~ /[[:digit:]]/, $1 ~ /[¡-ÿ]/, $1 ~ /[°-ʯ]/, $1 ~ /[^°-ʯ]/ }'], 'É\né\nµ\nı\nɐ\nɑ\nɒ\nʙ\nʯ\n°\nª\n1\nⱥ\nⱯ\n'.encode(),
+     '1 1 0 0 1 1 0\n1 1 0 0 1 1 0\n1 1 0 0 0 0 1\n1 1 0 0 0 0 1\n1 1 0 0 0 0 1\n1 1 0 0 0 0 1\n1 1 0 0 0 0 1\n1 1 0 0 0 1 0\n1 1 0 0 0 1 0\n0 0 1 0 1 1 0\n1 1 0 0 1 0 1\n0 0 1 1 0 0 1\n1 1 0 0 0 1 0\n1 1 0 0 0 0 1\n', 'C.UTF-8'),
+    ('IGNORECASE and ranges of characters', ['BEGIN { IGNORECASE = 1 } { print /^[à-ý]$/, /^[À-Ý]$/, /^[^à-ý]$/, /^[a-é]$/, /^[ß]$/, /^[ǅ]$/, /^[ⱥ-ⱦ]$/ }'], 'à\nÞ\n÷\n×\nÿ\nŸ\nſ\ns\nẞ\nß\nZ\nǄ\nȺ\nȾ\né\n日\n'.encode(),
+     '1 1 0 1 0 0 0\n0 0 1 0 0 0 0\n0 0 1 0 0 0 0\n1 1 0 0 0 0 0\n0 0 1 0 0 0 0\n0 0 1 0 0 0 0\n0 0 1 1 0 0 0\n0 0 1 1 0 0 0\n0 0 1 0 0 0 0\n0 0 1 0 1 0 0\n0 0 1 1 0 0 0\n0 0 1 0 0 1 0\n0 0 1 0 0 0 1\n0 0 1 0 0 0 1\n1 1 0 1 0 0 0\n0 0 1 0 0 0 0\n', 'C.UTF-8'),
+    ('IGNORECASE, index() and others with characters', ['BEGIN { IGNORECASE = 1; FS = "[é]|ж+" } { print NF, $2, index($0, "éCOLE"), match($0, /ÉC/), split($0, a, /Л/), gsub(/[Б-Ж]/, "<&>"), $0 }'], '日École бЖ\nab école\nжЖлЛ\n'.encode(),
+     '3 cole б 2 2 1 2 日École <б><Ж>\n2 cole 4 4 1 0 ab école\n2 лЛ 0 0 3 2 <ж><Ж>лЛ\n', 'C.UTF-8'),
 ]
 
 # What only GNU awk has. Where fawk does as that, it stops with status 2 and names it, for otherwise a program would do
 # something else without a word. To the awk of the BSDs these are variables like any other: (name, arguments, standard
 # input, output there).
 ONLY_GNU = [
-    ('IGNORECASE', ['BEGIN { IGNORECASE = 1 } /abc/'], b'ABC\nabc\n', b'abc\n'),
-    ('IGNORECASE', ['-v', 'IGNORECASE=1', '/abc/'], b'ABC\nabc\n', b'abc\n'),
-    ('IGNORECASE', ['/abc/', 'IGNORECASE=1'], b'ABC\nabc\n', b'abc\n'),
     ('FPAT', ['-v', 'FPAT=[a-z]+', '{ print $1 }'], b'1ab\n', b'1ab\n'),
     ('FPAT', ['function f(x) { FPAT = x } { f("b"); print $1 }'], b'1ab\n', b'1ab\n'),
     ('FIELDWIDTHS', ['BEGIN { FIELDWIDTHS = "1 2" } { print $1 }'], b'1ab\n', b'1ab\n'),
@@ -460,6 +495,10 @@ def sides(candidate, as_bsd, ref_awk, gnu, work, env):
                 refused = name and not bsd
                 yield (f'{name}, {where}: {args!r}\n  {awk} gives {r!r:.300}', (r.returncode, r.stdout, (name or '?').encode() + b' of GNU awk is not supported\n' in r.stderr) == (2, b'', True) if refused
                        else (r.returncode, r.stdout, r.stderr) == (0, out, b''))
+            for label, args, stdin, out, locale in [] if bsd else HAS_GNU:
+                if awk == candidate or locale == 'C' or sys.platform == 'linux':
+                    r = subprocess.run([*start, str(awk), *args], cwd=work, env={**env, 'LC_ALL': locale}, input=stdin, capture_output=True, timeout=LIMIT)
+                    yield f'{label}, {where}: {args!r}\n  expected {out!r}\n  {awk} gives {r!r:.900}', (r.returncode, r.stdout, r.stderr) == (0, out.encode(), b'')
             if bsd and awk == awks[0]:  # Older awks of the BSDs do not wait for a command that has a place after the first 16.
                 r = subprocess.run([str(awk), 'BEGIN { for (n = 0; n < 2; n++) for (i = 0; i < 70; i++) print i > ("many" i); print 1 | "sort"; close("many0"); close("many66"); print 2 | "sort -n"; print 3 | "sort -r"; print 4 | "sort -k1" }'],
                                    cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT, preexec_fn=few_files)
