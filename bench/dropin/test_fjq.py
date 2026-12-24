@@ -763,6 +763,9 @@ FIELD_PROGRAMS = [
     'if .a then (if .b then . else .id end) else .ab end | {a, b, id}?', 'reduce (1, 2) as $x (.; {a: .b, b: .a})', 'foreach (1, 2, 3) as $x (.; {a: .b, b: .a}; [.a, .b, $x])', '. as {a: $x} ?// $x | [$x.a?, $x.b?] | if .[1] == null then error("x") else . end',
     # places that nothing gets to
     '{b: {a, c: .b}, name: (select(null) | .a)}', '{b: {id, c: .a[]?}, name: (empty | .a)}', '{b: (if null then .a else .b end), c: (if 1 then .a else .b end), id}', '[.a, .b, (select(false) | .a, .b)], .id', '(.a, .b, empty | .id?), (null // .a), (1 // .b)',
+    # a value kept for behind a way that leads out of the part
+    '.b = ((.a, .id) + {"zz": [limit(2; .abc)], "abc": .b})', '.b = ((.a, .longer_key[]) + {"pith", "zz": [limit(2; .abc)]})',
+    '(.b = ((select(.id? >= null) | (.a, .id[]?, .["longer_key"][])) + {"longer_kexlonger", "zz": ([limit(2; .abc?)]), "abc": (.b), "pith"}))',
     # and what is taken from a slot is needed again
     '(1, 2) as $i | .b, (.a | .[$i | tostring]? = 5)?', '(1, 2) as $i | .id, (.a | .[$i | tostring] |= 5)?, .b', '(1, 2) as $i | [.id, (.a | .[($i | tostring), "b"]? = 5)?]', '(1, 2) as $i | [.a, .b, .id] | .[1] = $i', '[limit(3; repeat({a: .b, b: .a}))]',
     ' | '.join('select(.%s != 404)' % key for key in FIELD_KEYS[:17]) + ' | {a, b, id}', '{' + ', '.join('k%d: [.a, .b, .id | tostring]' % i for i in range(40)) + '}', ', '.join(['.a', '.b', '.id', '.ab', '.abc'] * 12),
