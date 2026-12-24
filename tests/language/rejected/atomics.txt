@@ -11,7 +11,7 @@ def f(): u64 uses [Atomic] := {
   atomicAdd(b, 0, 1)
 }
 
-### 2:64 a parallel worker takes (u64, Atomics) for parFor, (u64, MutBytes) for parRows or (u64) for parSum, then up to four u64, Bytes or View, and returns u64; it uses at most [Atomic, Files.Read, Cli, Io, Dir]
+### 2:64 a parallel worker takes (u64, Atomics) for parFor, (u64, MutBytes) for parRows or (u64) for parSum, then up to four u64, Bytes or View, and returns u64; it uses at most [Atomic, Files.Read, Cli, Io, Dir, Proc]
 def count(i: u64, c: Buffer): u64 uses [Atomic] := 0
 def f(): u64 uses [Atomic] := { let c := parFor(buffer(4), 10, count); len(c) }
 
