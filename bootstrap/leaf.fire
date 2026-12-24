@@ -2,7 +2,6 @@
 -- Use parameter registers directly and leave x0..x7 intact until the final
 -- instruction. Intermediate values use x9; right-hand constants use x10.
 def leA(e):bool:=let op:=ce(e);e6(e)!=3&&(op=1||op=2||op=3||op=5)
-def leFi(e):bool:=let op:=ce(e);if op<10||op>20 then leA(e)else leA(e3(e))&&leFi(e2(e))
 def lePa(p,reg):=if p=0 then 0 else let a:=put(p+3,reg);lePa(e2(p),reg+1)
 def leV(e,reg):=let op:=ce(e);if op=5 then mRg(reg,ce(e7(e)+3))else if op=1 then imm(reg,eN(e))else imm(reg,if op=2 then 1 else 0)
 -- Shared by all three word emitters. A shifted ADD/SUB can consume a
@@ -19,7 +18,4 @@ def leIm(op,lhs,rhs):=if ce(rhs)!=1||e6(rhs)!=1 then 4096 else let a:=eN(rhs);if
 -- UBFM immr=k, imms=k+n-1. Positive n also rules out k=64 (no match).
 if k+n>64 then n else 3544186880+k*65536+(k+n-1)*1024
 def leAa(op,arg,rd,a):=if arg>4096 then emit(arg+a*32+rd)else if op<=11 then emit((if op=10 then 2432696320 else 3506438144)+arg*1024+a*32+rd)else if op>=15 then(let b:=emit(4043309087+arg*1024+a*32);arSe(rd,aCc(op,false)))else if op=12&&arg>=64 then leSh(10,1+(arg-64)*1024,rd,a,a)else scSc(op,arg,rd,a)
-def leEx(e,rd):=let op:=ce(e);if op<10 then leV(e,rd)else let h:=leB(e);let b:=ce(leKi(e));let i:=leIm(op,h,b);let c:=if op=10&&i=4096&&ce(b)=5 then leSa(h)else 0;let a:=if i>4096 then e2(h)else if c!=0 then leB(h)else h;let d:=if ce(a)=5 then ce(e7(a)+3)else(let f:=leEx(a,9);9);if i!=4096 then leAa(op,i,rd,d)else let g:=if ce(b)=5 then ce(e7(b)+3)else(let f:=leV(b,10);10);if c!=0 then leSh(op,c,rd,g,d)else woOp(op,e8(e),rd,d,g)
-def leFu(d):=let a:=put(d+10,pc());let b:=lePa(e2(d),0);let c:=leEx(e6(d),0);
 -- ret
-emit(3596551104)
