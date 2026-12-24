@@ -7,7 +7,9 @@ that these cases agree:
   measures the next try from where the search began and can skip a later match. `grep -w -o -E -e '(c) \\1b'
   -e 'a.' -e .` prints C and _ for the line "C.a._"; fgrep prints a, too.
 - A back-reference to a group that may repeat zero times: `grep -E '(ab){0,2}\\1'` finds nothing in "abab",
-  where fgrep, as POSIX describes it, finds "abab".
+  where fgrep, as POSIX describes it, finds "abab". The same with a group that has to repeat, if its text can be
+  empty: `grep -E '(a*){2}x\\1'` finds nothing in "x", but `(a*)(a*)x\\2` does. And with a group that has such a
+  one in it: `((a*)+)x\\1` finds nothing in "x" either.
 - In a UTF-8 locale: a range with an end that is not ASCII, like [а-я], goes by code point; GNU grep sorts by the
   locale or reports an invalid collation character. A UTF-8 locale that is not installed is UTF-8 all the same, not C.
   U+1C80 to U+1C88, old forms of Cyrillic letters, stand for themselves only, also with -i. GNU grep does not select
@@ -263,6 +265,43 @@ def check_vain_starts(candidate, root, env):
     if (got.returncode, got.stdout, got.stderr) != (0, b'ab\n', b''):
         raise AssertionError(f'starts.txt: exit {got.returncode}, {got.stdout[:60]!r}, {got.stderr[:80]!r}')
     return 1
+
+
+def check_long_references(candidate, ref_grep, root, env):
+    """Back-references in lines of some hundred characters: how many ways there are to try must not decide about the time.
+
+    Each of these takes GNU grep about a second at most. Tried one after the other, the ways to match the first pattern
+    in 800 bytes take 19 seconds, in twice as many more than a minute.
+    """
+    rng = random.Random(11)
+
+    def text(size, letters):
+        return ''.join(rng.choice(letters) for _ in range(size))
+
+    letters = 'abcdefghijklmnopqrstuvw'
+    lines = [text(1500, 'abcdefgh xyz_'), text(400, 'ab'), 'a' * 300, text(700, letters[:16]) + 'Z', ' '.join(text(rng.randint(2, 6), letters[:10]) for _ in range(250)),
+             f'{text(300, letters)} needle {text(900, letters)} neeDle {text(300, letters)} NEEDLE', 'é'.join(text(9, 'abcdef') for _ in range(80)),
+             'x\u212a' + text(200, 'kK\u212as\u017f ') + 'x', text(200, 'aéàb') + 'é' + text(300, 'éà bA')]
+    words = [text(rng.randint(2, 6), letters[:10]) for _ in range(60)]
+    lines += [' '.join([*words, words[-1], 'end']), text(20, letters[:10]) + 'ZZ%' + text(700, letters[:10])]
+    (root / 'references.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    patterns = ['\\b([^a].*b?).*\\1{2}$', '(a*)*b\\1c', '(.+).*\\1.*\\1Z', '([a-z]+) .* \\1$', '^(.*)\\1$', '(.)(.)(.).*\\3\\2\\1!', '([a-z]{6}).*\\1.*\\1$',
+                '( [a-z]+ ).*\\1', '(b(c|d*)e?)+.*\\2f\\1', '((a|b)*c).*\\1\\2', '([a-f]*)é[a-f]*é\\1$', '(.{4,}).*\\1', '(\\w+)\\W+(\\w+)\\W+\\2 \\1', '(\\w{3,}).*[^é]*\\1', '^([a-z]+ )+\\1end$', '^(([a-z]+) )+\\2 end$',
+                '^(.*)(\\w)\\2%', '(.){2}[ab]{1,2}(..*.*)\\1a']
+    passed = 0
+    known = subprocess.run([str(ref_grep), '-o', '.'], env={**env, 'LC_ALL': 'C.UTF-8'}, input='é'.encode(), capture_output=True).stdout == 'é\n'.encode()
+    for locale in ('C', 'C.UTF-8') if known else ('C',):
+        for flags in (['-n'], ['-o', '-n'], ['-i', '-n'], ['-i', '-o', '-b'], ['-w', '-n'], ['-w', '-o', '-b']):
+            for pattern in patterns:
+                if '-w' in flags and ',}' in pattern:
+                    continue  # GNU grep takes up to 14 seconds for these
+                args = [*flags, '-E', pattern, 'references.txt']
+                want, got = (subprocess.run([str(binary), *args], cwd=root, env={**env, 'LC_ALL': locale}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                             for binary in (ref_grep, candidate))
+                if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
+                    raise AssertionError(f'{args} in {locale}: exit {got.returncode} for {want.returncode}, {got.stdout[:200]!r} for {want.stdout[:200]!r}, {got.stderr[:80]!r}')
+                passed += 1
+    return passed
 
 
 def run_redirected(binary, args, cwd, env, redirect):
@@ -1529,18 +1568,26 @@ WORD_CASES = [
     ['-w', '-n', '-e', 'é', '-e', 'мир'], ['-w', '--color=always', 'é.*'], ['-w', '-m', '2', 'a'], ['-w', '-z', '-c', 'é'], ['-w', ''], ['-w', '-v', ''],
     *([*flags, '-E', p] for p in ('(é)\\1', '(.)\\1\\b', '\\b(.).*\\1', '(k|\u212a).*\\1', '(s).*\\1', '(σ).*\\1', '(п).*\\1', '(ß)\\1', '(ǆ).*\\1', '([^a])\\1',
                                   '(ⱥ) \\1', '(.)(.)\\2\\1') for flags in ([], ['-i'], ['-i', '-o'])),
+    # what the C library needs for one of several patterns, or for all of them
+    *([*flags, '-e', p, '-e', q] for p, q in (('\\bé*', 'a'), ('\\w*', 'a'), ('[[:alpha:]]', 'é'), ('[^a]', 'y'), ('\\W', '.y'), ('.', '\\<a'), ('\\(.\\)\\1', 'é*'), ('x*', '[[:punct:]]'))
+      for p, q in ((p, q), (q, p)) for flags in ([], ['-o', '-b'], ['-w'], ['-w', '-o', '-b'], ['-c', '-v'])),
+    *([*flags, '-E', p] for p in ('()', '()x*', '(()|é)', 'x*()') for flags in (['-w'], ['-w', '-o', '-b'], ['-w', '-c', '-v'])),
     *(['-c', *flags, p] for p in ('a\\b\\{1\\}', 'é\\b\\{1\\}', '\\ba', 'a\\b') for flags in ([], ['-v']))]
 # Lines with bytes that belong to no character, between others.
 TORN = CHARACTERS + (b'\xc3\naa\n\xe9\xc3\xa9\na\xc3\nx\xc3\xa9\xffy\n\xe4\xb8\n\xff\xfe\n\xe9 y\xaa y \xd7y\nk\xf4\x90\x80\x80k\n\xed\xa0\x80\n\xf0\x9f\x98 \xf0\x9f\x98\x80\n'
-                     b'\x80\x80\x80 a\nab\n\xc3\xa9\n\nword\xc3 word\naa b\naa\n\xc0\x80\n\xf8\x88\x80\x80\x80\nxay\n')
+                     b'\x80\x80\x80 a\nab\n\xc3\xa9\n\nword\xc3 word\naa b\naa\n\xc0\x80\n\xf8\x88\x80\x80\x80\nxay\n'
+                     b'\xf4\x90\x80\x80\n\xf4\x8f\xbf\xbf\na\xed\xa0\x80b\n\xc3\xa9\xc9 \xc3\xa9\xe9\n\xed\xa0\x80 \xc3\xa9 \xed\xa0\x80\n\xc3\xa9b\xe6\x97\xa5\xe6\x97\xa5 a\n')
 TORN_CASES = [
     *([*flags, p] for p in ('.', '^.$', 'a', '^a', '$', 'é', '[^a]', '^..$', '\\W', '\\w', '\\s', 'y', '\\by', '\\By', 'y\\>', '.y', 'k.k', 'word') for flags in (
         [], ['-c'], ['-n'], ['-o'], ['-o', '-b'], ['-v'], ['-a'], ['-a', '-o', '-b'], ['-a', '-w'], ['-w'], ['-w', '-o'], ['-m', '3'], ['-l'], ['-I'],
-        ['-A', '1'], ['-B', '1', '-n'], ['-C', '1', '-n'], ['--color=always'], ['-a', '--color=always'], ['-x'])),
+        ['-A', '1'], ['-B', '1', '-n'], ['-C', '1', '-n'], ['--color=always'], ['-a', '--color=always'], ['-x'], ['-i', '-o', '-b'], ['-i', '-a', '-o'])),
     *([*flags, '-E', p] for p in ('.*', 'a*', '.{0,2}', '(.)\\1', '(a).*\\1', '.*y', '[[:alpha:]]+', '[^[:alpha:]]+') for flags in ([], ['-o'], ['-a', '-o'], ['-a', '-w'], ['-v'])),
     ['-F', 'a'], ['-F', '-n', '-v', 'a'], ['-F', '-o', 'é'], ['-F', '-i', 'É'], ['-F', '-c', ''], ['-F', ''], ['-F', '-n', '-b', ''], ['-q', 'word'], ['-s', '-n', 'y'],
     ['-z', 'word'], ['-z', '-c', '.'], ['-L', 'zz'], ['--binary-files=text', '.y'], ['--binary-files=without-match', 'y'], ['-F', '-x', 'aa'],
-    ['-n', '-A', '2', '-m', '2', 'word']]
+    ['-n', '-A', '2', '-m', '2', 'word'],
+    *([*flags, '-e', '\\bé\\b', '-e', '.'] for flags in ([], ['-c'], ['-o'], ['-w'], ['-w', '-c'], ['-w', '-o', '-b'])),
+    *([*flags, '-E', '-e', 'x*', '-e', '.*.{2}\\<'] for flags in ([], ['-o'], ['-w'], ['-w', '-a'], ['-w', '-c'], ['-w', '-o', '-b'])),
+    *(['-i', *flags, '-E', p] for p in ('(.)\\1', '(é)\\1', '.{2,}', '.b', '.*b') for flags in ([], ['-c'], ['-o'], ['-a', '-o', '-b']))]
 # Patterns with such bytes; they match nothing but themselves, and in brackets nothing.
 TORN_PATTERNS = [b'\xff', b'y\xaa', b'\xc3', b'[\xff]', b'[a\xc3]', b'\xffy', b'(\xff)', b'\xff*', b'\xe9', b'^\xc3$', b'\xc3\xa9\xff', b'[^\xff]', b'.\xff', b'\xff+y',
                  b'\xff|ab', b'\\\xff']
@@ -1609,6 +1656,11 @@ def check_characters(candidate, ref_grep, root, env):
             spelled = ']' + spelled.replace('-', '') + '\\[^'
         for start, flags in (('[', ['-o']), ('[^', ['-o']), *([('[', ['-o', '-i'])] if ends == 'à-ö' else [])):
             passed += same([*flags, f'{start}{ends}]', 'f'], utf8, None, None, [*flags, f'{start}{spelled}]', 'f'])
+    # With -w and a pattern that can match nothing the locales differ: found by fuzzing.
+    passed += sum(same(['-E', '-w', '-e', pattern], place, b'x .x\n') for place in (utf8, {**env, 'LC_ALL': 'C'})
+                  for pattern in ('\\.?', '\\.?|zz', '\\.?|[^a]{1,2}\\w{1,2}(ab|a){2}'))
+    passed += sum(same(['-w', *flags, '-E', '-e', '[[:print:]ⱥ日]', '-e', 'x*', '-e', '.*.{2}\\<'], utf8, 'bⱥba日日 ⱥa\ue000\ue000日ⱥba\n'.encode())
+                  for flags in ([], ['-a'], ['-o'], ['-c', '-v']))
     bare = {name: value for name, value in env.items() if name not in ('LC_ALL', 'LANG')}
     passed += sum(same(args, {**bare, **names}) for names in LOCALES for args in (['-o', '.', 'f'], ['-c', '-i', 'é', 'f']))
     (work / 'patterns').write_bytes('é\nПРИВЕТ\n\u212a\n'.encode())
@@ -1789,6 +1841,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_characters(candidate, ref_grep, root, env)
     passed += check_nul_bytes(candidate, ref_grep, root, env)
     passed += check_vain_starts(candidate, root, env)
+    passed += check_long_references(candidate, ref_grep, root, env)
     passed += check_read_error(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)

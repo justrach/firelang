@@ -219,6 +219,11 @@ def P_FAR() : u64 := 66896  -- P_ANY and what else GNU grep takes for characters
 def P_DOT() : u64 := 66904  -- the one of the two that is compiled now
 def G_LONG() : u64 := 66840  -- btRun looks for the longest match
 def G_CUT() : u64 := 66848  -- the end for btRun, if the line goes on there
+def G_ASCII() : u64 := 66920  -- the line that btRun reads is ASCII: with -i its letters have no other cases
+def G_TWICE() : u64 := 66928  -- how much of the text at G_TWICEAT comes again later in the line G_TWICEIN
+def G_TWICEAT() : u64 := 66936
+def G_TWICEIN() : u64 := 66944
+def G_LIVE() : u64 := 66952  -- 1 the splits of the NFA know what the rest of a match needs of the groups, see liveSweep
 def G_HIGH() : u64 := 66856  -- the line that is printed is not ASCII, and P_WORDS is set
 def Q_PICK() : u64 := 66864  -- start node for btLine
 def O_CHARS() : u64 := 66872  -- lines are printed only if they consist of characters
@@ -3490,8 +3495,8 @@ def pushTrail(a: MutBytes, sp: u64, x: u64, y: u64) : u64
   let v := p64(a, Bit.add(sp, 8), y);
   Bit.add(sp, 16)
 
--- States already explored are remembered by a 64-bit hash of node, position and the groups that
--- back-references name, which keeps nested loops from being tried in every combination. Whether two
+-- States already explored are remembered by a 64-bit hash of node, position and what the rest of a match needs of the
+-- groups that back-references name, which keeps nested loops from being tried in every combination. Whether two
 -- states are the same is decided by that hash alone. Most lines are settled before that pays.
 def FORKS() : u64 := 64
 def REFS() : u64 := 120000
@@ -3500,12 +3505,26 @@ def mix(h: u64, v: u64) : u64 :=
   let x := Bit.mul(Bit.xor(h, v), 11400714819323198485);
   Bit.xor(x, Bit.shr(x, 32))
 
-partial def hashCaps(a: MutBytes, k: u64, h: u64) : u64
+-- The low n bytes of a word.
+def lowBytes(w: u64, n: u64) : u64 := if n >= 8 then w else Bit.and(w, Bit.sub(Bit.shl(1, Bit.shl(n, 3)), 1))
+
+-- `needs` has two bits for each group in REFS: does the rest depend on where it begins, and on where it ends? Both means
+-- that it is complete, and then only its text counts. If `needs` is NONE() all of it may count.
+partial def hashCaps(a: MutBytes, b: Bytes, k: u64, needs: u64, h: u64) : u64
   requires byteLen(a) >= AR()
 :=
   if k = 0 then h else
+  let bits := if k > 16 || needs = NONE() then 4 else Bit.and(Bit.shr(needs, Bit.sub(Bit.shl(k, 1), 2)), 3);
+  if bits = 0 then hashCaps(a, b, k - 1, needs, h) else
   let g := Bit.mul(g32(a, Bit.add(REFS(), Bit.mul(k - 1, 4))), 2);
-  hashCaps(a, k - 1, mix(mix(h, g64(a, capSlot(a, g))), g64(a, capSlot(a, Bit.add(g, 1)))))
+  let lo := g64(a, capSlot(a, g));
+  let hi := g64(a, capSlot(a, Bit.add(g, 1)));
+  let n := Bit.sub(hi, lo);
+  if bits = 3 && n <= 16 && byteLen(b) >= 16 && lo <= byteLen(b) - 16 then (
+    let x := lowBytes(byteGet64(b, lo), n);
+    let y := if n <= 8 then 0 else lowBytes(byteGet64(b, lo + 8), n - 8);
+    hashCaps(a, b, k - 1, needs, mix(mix(mix(h, Bit.or(n, 4611686018427387904)), x), y))
+  ) else hashCaps(a, b, k - 1, needs, mix(mix(h, if bits = 2 then 0 else lo), if bits = 1 then 0 else hi))
 
 partial def memoLoop(a: MutBytes, slot: u64, h: u64) : bool
   requires byteLen(a) >= AR()
@@ -3518,8 +3537,8 @@ partial def memoLoop(a: MutBytes, slot: u64, h: u64) : bool
   let w := byteSet64(a, G_MEMON(), Bit.add(byteGet64(a, G_MEMON()), 1));
   false
 
--- Was this state explored before? Records it if not.
-partial def explored(a: MutBytes, q: u64, pos: u64) : bool
+-- Was the split q explored before at pos? Records it if not. `way` tells different questions about it apart.
+partial def explored(a: MutBytes, b: Bytes, q: u64, way: u64, pos: u64) : bool
   requires byteLen(a) >= AR()
 :=
   let t := byteGet64(a, G_MEMO());
@@ -3527,12 +3546,17 @@ partial def explored(a: MutBytes, q: u64, pos: u64) : bool
   -- mix joins its arguments with an exclusive or, and both the number of the line and the node are small: the
   -- factor keeps two lines apart for every pair of nodes
   let line := Bit.mul(byteGet64(a, G_MEMOGEN()), 11400714819323198485);
-  let h := hashCaps(a, byteGet64(a, G_NREF()), mix(mix(line, q), pos));
+  let needs := if byteGet64(a, G_LIVE()) = 0 then NONE() else qX(a, q);
+  let h := hashCaps(a, b, byteGet64(a, G_NREF()), needs, mix(mix(line, Bit.add(q, way)), pos));
   memoLoop(a, h, if h = 0 then 1 else h)
+
+-- The place of group g in REFS from k on, or n, their number.
+partial def refAt(a: MutBytes, g: u64, k: u64, n: u64) : u64 :=
+  if k >= n || g32(a, Bit.add(REFS(), Bit.mul(k, 4))) = g then k else refAt(a, g, k + 1, n)
 
 partial def findRefs(a: MutBytes, q: u64, stop: u64, n: u64) : u64 :=
   if q >= stop || n >= 2048 then n else
-  if g32(a, q) != Q_BREF() then findRefs(a, Bit.add(q, 16), stop, n) else
+  if g32(a, q) != Q_BREF() || refAt(a, qX(a, q), 0, n) < n then findRefs(a, Bit.add(q, 16), stop, n) else
   let u := p32(a, Bit.add(REFS(), Bit.mul(n, 4)), qX(a, q));
   findRefs(a, Bit.add(q, 16), stop, n + 1)
 
@@ -3562,28 +3586,129 @@ partial def sameChars(a: MutBytes, b: Bytes, x: u64, stop: u64, y: u64, le: u64)
   if capitalAt(a, b, x, n) != capitalAt(a, b, y, k) then NONE() else
   sameChars(a, b, Bit.add(x, if n = 0 then 1 else n), stop, Bit.add(y, if k = 0 then 1 else k), le)
 
--- The node that tests the next byte if the search goes on at node q, 0 if there is no such single one. A record
+-- How the text of a group is compared: 0 byte by byte, 1 with ASCII letters alike in both cases, 2 character by
+-- character, alike in all their cases.
+def foldOf(a: MutBytes) : u64
+  requires byteLen(a) >= AR()
+:= if byteGet64(a, O_ICASE()) = 0 then 0 else if byteGet64(a, O_UTF8()) = 0 || byteGet64(a, G_ASCII()) != 0 then 1 else 2
+
+-- Where the text at y that is like b[x .. stop) ends, or NONE.
+partial def sameText(a: MutBytes, b: Bytes, x: u64, stop: u64, y: u64, le: u64, fold: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if fold = 2 then sameChars(a, b, x, stop, y, le) else
+  if x > stop || y > le || stop - x > le - y then NONE() else
+  if (if fold = 0 then sameBytes(b, x, b, y, stop - x) else sameLetters(b, x, y, stop - x)) then Bit.add(y, stop - x) else NONE()
+
+-- The node that tests what comes next if the search goes on at node q, 0 if there is no such single one. A record
 -- that fails there is not worth making.
 partial def testOf(a: MutBytes, q: u64, n: u64) : u64
   requires byteLen(a) >= AR()
 :=
   let op := g32(a, q);
-  if op = Q_BYTE() || op = Q_SET() then q
+  if op = Q_BYTE() || op = Q_SET() || op = Q_CHAR() then q
   else if n > 0 && (op = Q_JUMP() || op = Q_SAVE()) then testOf(a, qOut(a, q), n - 1)
   else 0
 
-def passes(a: MutBytes, test: u64, c: u64) : bool :=
-  if g32(a, test) = Q_BYTE() then qX(a, test) = c else inSet(a, qX(a, test), c)
+-- The position after the byte or character at i if the node `test` takes it, or 0.
+partial def stepOver(a: MutBytes, b: Bytes, test: u64, i: u64, le: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= le then 0 else
+  let c := at(b, i);
+  if g32(a, test) = Q_BYTE() then (if qX(a, test) = c then Bit.add(i, 1) else 0) else
+  if c > 127 && g32(a, test) = Q_CHAR() then memberAt(a, qX(a, test), b, i, le) else
+  if inSet(a, qX(a, test), c) then Bit.add(i, 1) else 0
 
--- The loop q over one byte or set, which stands in the node `item`, from pos on: a record for each place where the
--- rest may go on, and one for the loop itself at stop.
-partial def pushRun(a: MutBytes, b: Bytes, q: u64, item: u64, test: u64, pos: u64, stop: u64, sp: u64) : u64
+-- The loop q over one byte, set or character, which stands in the node `item`, from pos on: a record for each place
+-- where the rest may go on, and one for the loop itself at stop.
+partial def pushRun(a: MutBytes, b: Bytes, q: u64, test: u64, pos: u64, stop: u64, sp: u64, le: u64) : u64
   requires byteLen(a) >= AR()
 :=
   if pos >= stop then pushTrail(a, sp, q, pos) else
-  let c := at(b, pos);
-  let next := if test = 0 || passes(a, test, c) then pushTrail(a, sp, qAlt(a, q), pos) else sp;
-  if passes(a, item, c) then pushRun(a, b, q, item, test, Bit.add(pos, 1), stop, next) else next
+  let next := if test = 0 || stepOver(a, b, test, pos, le) != 0 then pushTrail(a, sp, qAlt(a, q), pos) else sp;
+  let after := stepOver(a, b, qOut(a, q), pos, le);
+  if after = 0 then next else pushRun(a, b, q, test, after, stop, next, le)
+
+-- The back-reference that comes next at node q, whatever else happens, or 0.
+partial def refOf(a: MutBytes, q: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:= if g32(a, q) = Q_BREF() then q else if n > 0 && g32(a, q) = Q_JUMP() then refOf(a, qOut(a, q), n - 1) else 0
+
+-- Where a loop over `item` gets from i on before its next step would begin at `stop` or behind it, or where `test`, if it
+-- is not 0, takes what comes next. NONE if it ends before.
+partial def runsTo(a: MutBytes, b: Bytes, item: u64, test: u64, i: u64, stop: u64, le: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= stop || (test != 0 && stepOver(a, b, test, i, le) != 0) then i else
+  let next := stepOver(a, b, item, i, le);
+  if next = 0 then NONE() else runsTo(a, b, item, test, next, stop, le)
+
+-- The first place from p on, but before `stop`, where a text like b[lo .. hi) begins, or NONE.
+partial def nextSame(a: MutBytes, b: Bytes, lo: u64, hi: u64, p: u64, stop: u64, le: u64, fold: u64) : u64
+  requires byteLen(a) >= AR() && lo < hi
+:=
+  if p >= stop || le > byteLen(b) || byteLen(b) > BIG() then NONE() else
+  if fold = 2 then (
+    if sameChars(a, b, lo, hi, p, le) != NONE() then p else
+    let n := charLen(b, p, le);
+    nextSame(a, b, lo, hi, Bit.add(p, if n = 0 then 1 else n), stop, le, fold)
+  ) else
+  let n := hi - lo;
+  if n > le || p > le - n then NONE() else
+  let end := least(stop, le - n + 1);
+  let c := at(b, lo);
+  let d := at(b, hi - 1);
+  let q := if fold = 0 then byteFind2(b, p, end, n - 1, c, d) else byteFindFold(b, p, end, n - 1, Bit.or(c, 32), Bit.or(d, 32));
+  if q >= end then NONE() else
+  if sameText(a, b, lo, hi, q, le, fold) != NONE() then q else nextSame(a, b, lo, hi, Bit.add(q, 1), stop, le, fold)
+
+-- Up to where the text at x is like the one at y, which is not before it.
+partial def alike(a: MutBytes, b: Bytes, x: u64, y: u64, le: u64, fold: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if y >= le then x else
+  if fold != 2 then (
+    let c := at(b, x);
+    let d := at(b, y);
+    if c = d || (fold = 1 && lower(c) = lower(d)) then alike(a, b, Bit.add(x, 1), Bit.add(y, 1), le, fold) else x
+  ) else
+  let n := charLen(b, x, le);
+  let k := charLen(b, y, le);
+  if capitalAt(a, b, x, n) != capitalAt(a, b, y, k) then x else
+  alike(a, b, Bit.add(x, if n = 0 then 1 else n), Bit.add(y, if k = 0 then 1 else k), le, fold)
+
+-- How many bytes at s have a text like them at p or behind it, if `best` do before.
+partial def longestTwice(a: MutBytes, b: Bytes, s: u64, p: u64, le: u64, best: u64, fold: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if p >= le || le > byteLen(b) || byteLen(b) > BIG() then best else
+  -- a text with more bytes has the same ones at both ends
+  if fold != 2 && best >= le - p then best else
+  let end := if fold = 2 then le else le - best;
+  let c := at(b, s);
+  let d := at(b, Bit.add(s, best));
+  let q := if fold = 2 then p else if fold = 0 then byteFind2(b, p, end, best, c, d) else byteFindFold(b, p, end, best, Bit.or(c, 32), Bit.or(d, 32));
+  if q >= end then best else
+  let n := Bit.sub(alike(a, b, s, q, le, fold), s);
+  let k := if fold = 2 then charLen(b, q, le) else 1;
+  longestTwice(a, b, s, Bit.add(q, if k = 0 then 1 else k), le, if n > best then n else best, fold)
+
+-- Can the text b[lo .. hi) come again before the line ends at le? To know it for all ends of a group costs one look at the
+-- line, which is only worth it if the search has done as much already.
+partial def comesAgain(a: MutBytes, b: Bytes, lo: u64, hi: u64, le: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let line := byteGet64(a, G_MEMOGEN());
+  let forks := byteGet64(a, G_FORKS());
+  if lo >= hi || hi > le then true else
+  if byteGet64(a, G_TWICEAT()) = lo && byteGet64(a, G_TWICEIN()) = line then hi - lo <= byteGet64(a, G_TWICE()) else
+  if forks <= FORKS() || forks < (le - lo) / 16 then true else
+  let n := longestTwice(a, b, lo, Bit.add(lo, 1), le, 0, foldOf(a));
+  let u := byteSet64(a, G_TWICE(), n);
+  let v := byteSet64(a, G_TWICEAT(), lo);
+  let w := byteSet64(a, G_TWICEIN(), line);
+  hi - lo <= n
 
 -- Continue at node q and position pos; q = 0 resumes the newest record. Returns the largest accepting
 -- position + 1 found, with best as the start value; with G_LONG off the first one ends the search.
@@ -3618,14 +3743,32 @@ partial def btRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, best: u64, l
     btRun(a, b, if next = 0 then 0 else out, next, sp, best, le)
   )
   else if op = Q_SPLIT() then (
-    let loops := qOut(a, out) = q && (g32(a, out) = Q_BYTE() || g32(a, out) = Q_SET()) && pos < le;
+    let item := g32(a, out);
+    let loops := qOut(a, out) = q && (item = Q_BYTE() || item = Q_SET() || item = Q_CHAR()) && pos < le;
     let forks := Bit.add(byteGet64(a, G_FORKS()), if loops then 8 else 1);
     let u := byteSet64(a, G_FORKS(), forks);
-    if forks > FORKS() && explored(a, q, pos) then btRun(a, b, 0, 0, sp, best, le) else
     let other := qAlt(a, q);
     let test := testOf(a, other, 8);
-    if loops && forks <= FORKS() then btRun(a, b, 0, 0, pushRun(a, b, q, out, test, pos, least(le, Bit.add(pos, 64)), sp), best, le) else
-    let goesOn := test = 0 || (pos < le && passes(a, test, at(b, pos)));
+    let ref := if loops then refOf(a, other, 8) else 0;
+    let lo := if ref = 0 then UNSET() else g64(a, capSlot(a, Bit.mul(qX(a, ref), 2)));
+    let hi := if ref = 0 then UNSET() else g64(a, capSlot(a, Bit.add(Bit.mul(qX(a, ref), 2), 1)));
+    let again := lo < hi && hi != UNSET();
+    if again || (loops && test != 0 && forks > FORKS()) then (
+      -- the loop can only end where the text of the group comes again, or where what comes next may follow; look for that
+      -- up to a place that does not depend on pos
+      let edge := Bit.add(Bit.or(pos, 255), 1);
+      let stop := least(le, edge);
+      let same := if again then nextSame(a, b, lo, hi, pos, stop, le, foldOf(a)) else NONE();
+      let p := runsTo(a, b, out, if again then 0 else test, pos, least(same, stop), le);
+      let here := if again then p = same else p < stop;
+      if p >= le || explored(a, b, q, if here then 0 else 1, p) then btRun(a, b, 0, 0, sp, best, le) else
+      if !here then btRun(a, b, q, p, sp, best, le) else
+      let next := stepOver(a, b, out, p, le);
+      btRun(a, b, other, p, if next = 0 then sp else pushTrail(a, sp, q, next), best, le)
+    ) else
+    if forks > FORKS() && explored(a, b, q, 0, pos) then btRun(a, b, 0, 0, sp, best, le) else
+    if loops && forks <= FORKS() then btRun(a, b, 0, 0, pushRun(a, b, q, test, pos, least(le, Bit.add(pos, 64)), sp, le), best, le) else
+    let goesOn := test = 0 || stepOver(a, b, test, pos, le) != 0;
     btRun(a, b, out, pos, if goesOn then pushTrail(a, sp, other, pos) else sp, best, le)
   )
   else if op = Q_ASSERT() then (
@@ -3635,6 +3778,7 @@ partial def btRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, best: u64, l
   )
   else if op = Q_SAVE() then (
     let slot := capSlot(a, x);
+    if qAlt(a, q) != 0 && x > 0 && !comesAgain(a, b, g64(a, capSlot(a, x - 1)), pos, le) then btRun(a, b, 0, 0, sp, best, le) else
     let sp2 := pushTrail(a, sp, Bit.add(CAPTURE(), x), g64(a, slot));
     let u := p64(a, slot, pos);
     btRun(a, b, out, pos, sp2, best, le)
@@ -3642,15 +3786,9 @@ partial def btRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, best: u64, l
   else if op = Q_BREF() then (
     let lo := g64(a, capSlot(a, Bit.mul(x, 2)));
     let hi := g64(a, capSlot(a, Bit.add(Bit.mul(x, 2), 1)));
-    let n := Bit.sub(hi, lo);
     let known := lo != UNSET() && hi != UNSET() && lo <= hi && pos <= le;
-    if byteGet64(a, O_ICASE()) != 0 && byteGet64(a, O_UTF8()) != 0 then (
-      let e := if known then sameChars(a, b, lo, hi, pos, le) else NONE();
-      btRun(a, b, if e = NONE() then 0 else out, e, sp, best, le)
-    ) else
-    let fits := known && n <= Bit.sub(le, pos);
-    let ok := fits && (if byteGet64(a, O_ICASE()) = 0 then sameBytes(b, lo, b, pos, n) else sameLetters(b, lo, pos, n));
-    btRun(a, b, if ok then out else 0, Bit.add(pos, if ok then n else 0), sp, best, le)
+    let e := if known then sameText(a, b, lo, hi, pos, le, foldOf(a)) else NONE();
+    btRun(a, b, if e = NONE() then 0 else out, e, sp, best, le)
   )
   else btRun(a, b, out, pos, sp, best, le)
 
@@ -3791,6 +3929,7 @@ partial def btLine(a: MutBytes, b: Bytes, p: u64, le: u64) : bool
 :=
   let u := btNew(a);
   let v := byteSet64(a, G_LONG(), byteGet64(a, G_EMPTY()));
+  let w := byteSet64(a, G_ASCII(), if byteGet64(a, O_UTF8()) = 0 || hasHigh(b, p, le) then 0 else 1);
   btAll(a, b, byteGet64(a, Q_FREE()), p, le) || btAll(a, b, byteGet64(a, Q_PICK()), p, le)
 
 -- ============================================================================
@@ -6548,7 +6687,9 @@ partial def putLine(a: MutBytes, io: ByteBuf, ls: u64, le: u64, sep: u64) : Byte
     else (
       let i2 := if only then io else putPrefix(a, io, ls, ls = le, sep);
       let m := beginMatches(a, le - ls);
-      let h := byteSet64(a, G_HIGH(), if byteGet64(a, P_WORDS()) != 0 && hasHigh(byteBufBytes(i2), ls, le) then 1 else 0);
+      let high := byteGet64(a, O_UTF8()) != 0 && (byteGet64(a, P_WORDS()) != 0 || byteGet64(a, P_BREF()) != 0) && hasHigh(byteBufBytes(i2), ls, le);
+      let h := byteSet64(a, G_HIGH(), if high && byteGet64(a, P_WORDS()) != 0 then 1 else 0);
+      let g := byteSet64(a, G_ASCII(), if high || byteGet64(a, O_UTF8()) = 0 then 0 else 1);
       let i3 := putMatches(a, i2, ls, le, ls, ls, sep, ls);
       let t := if byteGet64(a, F_TORN()) != 2 then 0 else (let v := byteSet64(a, F_LAST(), last); byteSet64(a, F_TORN(), 1));
       i3
@@ -6569,6 +6710,9 @@ def plainOut(a: MutBytes, stop: u64) : bool
      || byteGet64(a, O_TAB()) != 0 then false else
   if byteGet64(a, O_SHOWNAME()) != 0 && (byteGet64(a, O_NAMESEP()) = 0 || byteGet64(a, F_NAME()) > 4000) then false else
   byteGet64(a, O_NUM()) = 0 || Bit.add(byteGet64(a, F_LNO()), stop) < 99999999
+
+-- How many of the eight digits of eightDigits come before the number; the last one is always there.
+def noDigits(d: u64) : u64 := Bit.shr(ctz(Bit.or(d, 72057594037927936)), 3)
 
 -- What goes before a line that starts at ls: name and number as putPrefix has them, without colors and padding.
 -- Returns the end of the staged output.
@@ -6591,7 +6735,7 @@ partial def linePrefix(a: MutBytes, b: Bytes, ls: u64, o: u64) : u64
   let u := byteSet64(a, F_LNO(), k);
   let v := byteSet64(a, F_DIGITSOF(), k);
   let w := byteSet64(a, F_DIGITS(), d);
-  let zeros := Bit.shr(ctz(Bit.or(d, 72057594037927936)), 3);
+  let zeros := noDigits(d);
   let x := byteSet64(a, o1, Bit.shr(Bit.or(d, 3472328296227680304), Bit.mul(zeros, 8)));
   let e := o1 + least(Bit.sub(8, zeros), 8);
   let y := byteSet(a, e, 58);
@@ -9326,6 +9470,88 @@ partial def fixedChars(a: MutBytes, p: Bytes, i: u64, fold: bool) : bool
   if fold && n > 1 && (casesOf(a, c) != Bit.or(c, Bit.shl(c, 32)) || oddCases(c) != 0) then false else
   fixedChars(a, p, Bit.add(i, n), fold)
 
+-- What a match that goes on at node q needs of the groups in REFS, as hashCaps wants it: the table at `live` has a word
+-- for each node from lo on. A node outside of it needs everything.
+def liveAt(a: MutBytes, q: u64, lo: u64, live: u64) : u64 :=
+  if q = 0 then 0 else if q < lo then 4294967295 else g64(a, Bit.add(live, Bit.shr(Bit.sub(q, lo), 1)))
+
+-- One pass from node q back to lo. Returns 0 if nothing has changed: then the table is right.
+partial def liveSweep(a: MutBytes, q: u64, lo: u64, live: u64, changed: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if q <= lo || q < 16 then changed else
+  let r := q - 16;
+  let op := g32(a, r);
+  let out := if op = Q_ACCEPT() then 0 else liveAt(a, qOut(a, r), lo, live);
+  let k := if op = Q_BREF() then qX(a, r) else if op = Q_SAVE() then Bit.shr(qX(a, r), 1) else NONE();
+  let i := if k = NONE() then 16 else refAt(a, k, 0, byteGet64(a, G_NREF()));
+  let two := if i >= 16 then 0 else Bit.shl(3, Bit.shl(i, 1));
+  let one := if i >= 16 then 0 else Bit.shl(1, Bit.add(Bit.shl(i, 1), Bit.and(qX(a, r), 1)));
+  let needs := if op = Q_SPLIT() then Bit.or(out, liveAt(a, qAlt(a, r), lo, live))
+               else if op = Q_BREF() then Bit.or(out, two)
+               else if op = Q_SAVE() then Bit.and(out, Bit.xor(one, 4294967295))
+               else out;
+  let slot := Bit.add(live, Bit.shr(Bit.sub(r, lo), 1));
+  let old := g64(a, slot);
+  let u := if old = needs then 0 else p64(a, slot, needs);
+  liveSweep(a, r, lo, live, Bit.or(changed, Bit.xor(old, needs)))
+
+partial def tellSplits(a: MutBytes, q: u64, lo: u64, hi: u64, live: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if q >= hi then 1 else
+  let u := if g32(a, q) = Q_SPLIT() then p32(a, Bit.add(q, 4), liveAt(a, q, lo, live)) else 0;
+  tellSplits(a, Bit.add(q, 16), lo, hi, live)
+
+-- Tell the splits from lo to hi what the rest of a match needs. Returns 0 if that took too long.
+partial def liveAll(a: MutBytes, lo: u64, hi: u64, live: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 then 0 else
+  if liveSweep(a, hi, lo, live, 0) = 0 then tellSplits(a, lo, lo, hi, live) else liveAll(a, lo, hi, live, n - 1)
+
+-- Can the NFA get from the node on top of the stack to its end, or to where group g begins again, without a reference to
+-- it? The table at `seen` has a word for each node from lo on; k marks those that were met.
+partial def getsBy(a: MutBytes, sp: u64, g: u64, lo: u64, seen: u64, k: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  if sp <= byteGet64(a, G_BT()) || sp < 8 then false else
+  let q := g64(a, sp - 8);
+  let slot := Bit.add(seen, Bit.shr(Bit.sub(q, lo), 1));
+  let op := g32(a, q);
+  if q = 0 || g64(a, slot) = k || (op = Q_BREF() && qX(a, q) = g) then getsBy(a, sp - 8, g, lo, seen, k) else
+  if op = Q_ACCEPT() || op > Q_CHAR() || (op = Q_SAVE() && qX(a, q) = Bit.mul(g, 2)) then true else
+  let u := p64(a, slot, k);
+  let v := p64(a, sp - 8, qOut(a, q));
+  let w := if op != Q_SPLIT() then 0 else p64(a, sp, qAlt(a, q));
+  getsBy(a, if op = Q_SPLIT() then Bit.add(sp, 8) else sp, g, lo, seen, k)
+
+-- Mark the ends of groups whose text has to come again in every match.
+partial def markTwice(a: MutBytes, q: u64, lo: u64, hi: u64, k: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if q >= hi || k > 64 then 0 else
+  if g32(a, q) != Q_SAVE() || Bit.and(qX(a, q), 1) = 0 then markTwice(a, Bit.add(q, 16), lo, hi, k) else
+  let base := byteGet64(a, G_BT());
+  let u := p64(a, base, qOut(a, q));
+  let free := getsBy(a, Bit.add(base, 8), Bit.shr(qX(a, q), 1), lo, byteGet64(a, G_MEMO()), k);
+  let v := if free then 0 else setAlt(a, q, 1);
+  markTwice(a, Bit.add(q, 16), lo, hi, Bit.add(k, 1))
+
+-- Tell the nodes from lo to hi, which matchFrom uses, what they need to know of what comes after them. That takes a table
+-- with a word for each of them, which is left as it was, all zero. Returns 1 if the splits know it.
+partial def lookAhead(a: MutBytes, lo: u64, hi: u64, table: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if hi <= lo then 1 else
+  if hi - lo > 4194304 then 0 else
+  let end := Bit.add(table, Bit.shr(hi - lo, 1));
+  let u := liveAll(a, lo, hi, table, 64);
+  let v := zero64(a, table, end);
+  let w := markTwice(a, lo, lo, hi, 1);
+  let x := zero64(a, table, end);
+  if u = 0 then 0 else 1
+
 -- The set of word characters, made without a trace in what the parser has noted about the pattern.
 partial def wordSet(a: MutBytes) : u64
   requires byteLen(a) >= AR()
@@ -9417,12 +9643,14 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let revStart := if show then compileList(a, back, 1) else 0;
   let q3 := byteGet64(a, Q_TOP());
   let r3 := if show then openMiddle(a, M_REV()) else 0;
+  let tail := byteGet64(a, Q_TOP());
   let v3 := byteSet64(a, Q_FULL(), fullStart);
   let q9 := byteSet64(a, Q_PICK(), if split && (look || bref) then compileList(a, full, 0) else fullStart);
   let h0 := p64(a, frame(0), 0);
   let unbound := if bref then pickFree(a, full) else 0;
   let h1 := byteSet64(a, Q_FREE(), if unbound = 0 then 0 else compileList(a, unbound, 0));
   if byteGet64(a, P_ERR()) != 0 then (let r := reportPattern(a, 7); 0) else
+  let top := byteGet64(a, Q_TOP());
   let m1 := makeDfa(a, M_SEL(), 0, selStart, q0, q1, nfaEnd);
   let m2 := if show then makeDfa(a, M_FWD(), 1, fullStart, q4, q2, m1) else m1;
   let m3 := if show then makeDfa(a, M_REV(), 2, revStart, q5, q3, m2) else m2;
@@ -9438,7 +9666,8 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let v6 := byteSet64(a, G_BT(), Bit.add(capEnd, 8388608));
   let v9 := byteSet64(a, G_MEMO(), capEnd);
   let v7 := byteSet64(a, G_BTEND(), byteLen(a));
-  let v8 := byteSet64(a, G_NREF(), if bref then findRefs(a, q4, q2, 0) else 0);
+  let v8 := byteSet64(a, G_NREF(), if bref then findRefs(a, tail, top, findRefs(a, q4, q2, 0)) else 0);
+  let live := byteSet64(a, G_LIVE(), if bref then Bit.and(lookAhead(a, q4, q2, capEnd), lookAhead(a, tail, top, capEnd)) else 0);
   -- a pattern that can match nothing at all selects every line
   let w0 := newGen(a, M_SEL());
   let w1 := ms(a, M_SEL(), M_LISTN(), 0);
