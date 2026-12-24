@@ -24,7 +24,7 @@ import (
 
 const fireOrigin = "https://firelang.si"
 const lockName = "fire.lock"
-const unitLimit = 256 << 10
+const unitLimit = 1 << 20 // what the compiler accepts
 const packageLimit = 96 << 10
 const lockLimit = 1 << 20
 
@@ -202,7 +202,7 @@ func compose(l lock) (string, error) {
 		return "", err
 	}
 	if len(prefix)+len(src) > unitLimit {
-		return "", errors.New("libraries and main exceed 256 KiB")
+		return "", errors.New("libraries and main exceed 1 MiB")
 	}
 	return prefix + string(src), nil
 }

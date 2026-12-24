@@ -516,7 +516,9 @@ test "checked Fire zig-lib bindings across all examples and ABI defenses" {
     try std.testing.expectError(error.InvalidInput, has_target.call(has_target.Words.fromSlice(empty_u32), 11));
 }
 ''')
-        subprocess.run(['zig', 'test', str(zig_test), *objs], check=True)
+        # With a target Zig takes the libSystem it brings along; that of a newer SDK can be one it does not know.
+        target = ['-target', 'aarch64-macos'] if sys.platform == 'darwin' else []
+        subprocess.run(['zig', 'test', *target, str(zig_test), *objs], check=True)
 
 
 def check_cross_targets():

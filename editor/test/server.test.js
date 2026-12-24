@@ -145,6 +145,16 @@ test('tests use unsaved main, verified library signatures and watched lock chang
   assert.doesNotMatch((await request('hover', spec, proof, proof.indexOf('answer'))).contents.value, /Theorem proved/);
 });
 
+test('sources up to 1 MiB, as in the compiler', async t => {
+  const { open, change, diagnostics } = await start(t);
+  const uri = 'untitled:large.fire', code = 'def f(x: u64) : u64 := x / 2\n';
+  const sized = size => '-- ' + '.'.repeat(size - code.length - 4) + '\n' + code;
+  assert.deepEqual(await open(uri, sized(1 << 20)), []);
+  const refused = diagnostics(uri, 2, ds => ds.length > 0);
+  await change(uri, 2, sized((1 << 20) + 1));
+  assert.match((await refused)[0].message, /at most 1 MiB of source/);
+});
+
 test('restricted mode only indexes local source', async t => {
   const { open, request } = await start(t, { trusted: false, compilerPath: 'invalid' });
   const uri = 'untitled:restricted.fire', text = fixture('ring');

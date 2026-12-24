@@ -74,9 +74,13 @@ def pPrefix():=let t:=ce(50);let a:=e2(t);if a=2 then stL(1,pTa())else if a=3 th
 -- The bit operators bind as in Rust: | ^ & shifts + *, all closer than a comparison.
 def pLevel(a):=if a>33 then 9 else if a>30 then(if a=31 then 8 else a-26)else if a=30 then 11 else if a>27 then 10 else if a=23 then 1 else if a=22 then 2 else if a=21 then 3 else if a>=17 then 5 else if a>=15 then 4 else if a>=12 then 11 else if a>=10 then 10 else 0
 def pBias(t,x):=nB(10,t,x,stL(1,ce(70)+6))
-def pIn(a,b):=let c:=ce(52);let d:=pLevel(c);if d<a then b else let t:=pTa();let e:=pEx(if c=23 then d else d+1);let n:=if c>27 then(let f:=nA(6,t,b);let g:=put(f+8,c+(if c>30 then 105 else 114))+put(b+5,e);f)else if c>=24 then nB(c-7,t,pBias(t,b),pBias(t,e))else nB(c,t,b,e);pIn(a,n)
+-- Later passes call themselves once for each level of a tree. Cell 72 has a bound
+-- of the depth of what pEx has read: 1 for an operator, 2 for what pEx is
+-- called for. A chain of operators is a tree as deep as it is long.
+def pDeep(a):=if a>2048 then aC(pos(ce(50)),"expression nesting too deep")else put(72,a)
+def pIn(a,b):=let c:=ce(52);let d:=pLevel(c);if d<a then b else let t:=pTa();let e:=pEx(if c=23 then d else d+1);let n:=if c>27 then(let f:=nA(6,t,b);let g:=put(f+8,c+(if c>30 then 105 else 114))+put(b+5,e);f)else if c>=24 then nB(c-7,t,pBias(t,b),pBias(t,e))else nB(c,t,b,e);let h:=pDeep(ce(72)+1);pIn(a,n)
 -- Only implication associates to the b.
-def pEx(a):=let b:=ce(53);if b>=512 then aC(pos(ce(50)),"expression nesting too deep")else let c:=put(53,b+1);let e:=pIn(a,pBra(pPrefix()));let s:=if a=1&&a4()&&ce(e)=6&&pEa(":=")then pAs(e)else e;let d:=put(53,b);s
+def pEx(a):=let b:=ce(53);if b>=512 then aC(pos(ce(50)),"expression nesting too deep")else let m:=ce(72);let c:=put(53,b+1)+Cl(72);let e:=pIn(a,pBra(pPrefix()));let h:=pDeep(if ce(72)+2<m then m else ce(72)+2);let s:=if a=1&&a4()&&ce(e)=6&&pEa(":=")then pAs(e)else e;let d:=put(53,b);s
 def pSig(d,a):=let b:=put(d+8,a)+(if a4()&&!a6(ce(50),":")||!a4()&&pEa("->")then 0 else pNeed(":","expected ':' after parameters"));if ce(d)=3 then pTheorem(d)else pDe(d)
 def pPa(d,a,b):=let c:=pIde();if a4()&&!a6(ce(50),":")then let e:=put(a,alloc(8));let f:=put(e,c)+On(e+1)+Cl(e+6);if pEa(",")then pPa(d,e+2,b+1)else(let i:=pNeed(")","expected ')' after parameters");pSig(d,b+1))else let e:=pNeed(":","expected ':' after parameter name");if b=0&&!a4()&&ce(d)=1&&eD(d)=0&&a6(ce(50),"bytes")&&!pRef(ce(50),ce(54))then matrixDecl(d,c)else let f:=put(a,alloc(8));let g:=put(f,c)+put(f+1,pType())+put(f+6,ce(55));if pEa(",")then pPa(d,f+2,b+1)else let j:=pNeed(")","expected ')' after parameters");pSig(d,b+1)
 -- Contextual bytes: a user-defined refinement still takes precedence.
@@ -95,4 +99,4 @@ def pDeclKind():=if pEa("def")||!a4()&&pEa("fn")then(if a4()then 2 else 1)else i
 def pDecl():=let a:=ce(50);let d:=alloc(22);let b:=put(d+17,pos(a));if!a4()&&pEa("type")then pRe(d)else let c:=if!pEa("@")then 0 else if pEa("grid")then 5 else(let k:=pNeed("parallel","expected @parallel or @grid");1);let e:=put(d,pDeclKind());if c!=0&&(a4()||e!=1)then aC(pos(a),"map attributes require a checked def")else let f:=put(d+13,c);if e=4 then let g:=put(d+1,a);let h:=toOp();if h!=0 then toPe(d,h)else if!a4()&&pEa("[")then paLi(d)else let i:=pBody(d);if!a4()&&a6(ce(50),".")then paRa(d)else i else let i:=put(d+1,pGl())+pNeed("(","expected '(' after declaration name");let r:=if pEa(")")then pSig(d,0)else pPa(d,d+2,0);if ce(63)=0 then r else(let h:=put(d+7,ce(63))+Cl(63)+Cl(64);r)
 def pLast(d):=if e7(d)=0 then d else pLast(e7(d))
 def pDecls(a):=if ce(ce(50)+2)=0 then 0 else if!a4()&&ce(330)=0&&pEa("#std")then(let b:=put(330,ce(51));pDecls(a))else let d:=put(a,pDecl());pDecls(pLast(d)+7)
-def parseAll():=let a:=put(50,leN(0))+Cl(51)+Cl(53)+Cl(54)+put(61,size()+1)+Cl(62)+Cl(63)+Cl(64)+Cl(65)+put(71,inLi()+131072)+inSy()+(if a4()then 0 else Cl(341)+stFinds(0)+fsNa());let f:=alloc(1);let g:=pDecls(f);if ce(57)=0 then ce(f)else grDe(ce(f))
+def parseAll():=let a:=put(50,leN(0))+Cl(51)+Cl(53)+Cl(72)+Cl(54)+put(61,size()+1)+Cl(62)+Cl(63)+Cl(64)+Cl(65)+put(71,inLi()+131072)+inSy()+(if a4()then 0 else Cl(341)+stFinds(0)+fsNa());let f:=alloc(1);let g:=pDecls(f);if ce(57)=0 then ce(f)else grDe(ce(f))

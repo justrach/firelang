@@ -409,6 +409,8 @@ def run(args):
                 argv['blood'] = [str(args.blood_dir.resolve() / BLOOD[w['tool']]), *w['blood']]
             override = getattr(args, w['ref'][0])
             argv['ref'] = [override or w['ref'][0], *w['ref'][1:]]
+            if argv['ref'][0] == 'du' and sys.platform == 'darwin' and any(a in ('-b', '-sb') for a in argv['ref'][1:]):
+                argv['ref'][0] = 'gdu'  # the du of the system has no -b
             row = dict(tool=w['tool'], name=w['name'], argv=argv, unordered=w['sort'], status={})
             # Parity first. Each process also gets its warmup here.
             for role in sorted(argv, key=lambda r: r != 'ref'):
