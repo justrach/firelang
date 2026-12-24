@@ -930,7 +930,7 @@ def command_suite(candidate, ref_fd, base):
         agree([jobs, 'side', '-x', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b''.join(b'line %d\n' % i for i in range(100)))
         agree([jobs, 'side', '-X', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b'one\ntwo\n')
     # Names of programs that do not exist, in messages.
-    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0']:
+    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0', '\u2003', '\u202f', '\u3000', '\u1680', '\u205f', '\ufffd', '\u200a', '\u2029']:
         if '\udcff' not in name and '\udcc3' not in name:
             for kind in (['-x'], ['-X']):
                 agree(['-j1', '^-rf$', *kind, './no/such/' + name])

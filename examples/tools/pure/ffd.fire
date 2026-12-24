@@ -3755,6 +3755,13 @@ partial def pushLowHex(b: ByteBuf, c: u64, digits: u64) : ByteBuf :=
   let d := Bit.and(Bit.shr(c, (digits - 1) % 16 * 4), 15);
   pushLowHex(push(b, if d < 10 then d + 48 else d + 87), c, digits - 1)
 
+-- Characters that the Rust library writes as numbers in quotes: besides unseen() all blanks but for the
+-- usual one, the first block of combining marks and what is for private use. (Marks of single scripts and
+-- characters that Unicode has not assigned, which it writes as numbers too, are not in here.)
+def unquoted(c: u64) : bool :=
+  unseen(c) || c = 160 || (c >= 768 && c < 880) || c = 5760 || (c >= 8192 && c < 8208) || (c >= 8232 && c < 8240) || c = 8287 ||
+    c = 12288 || (c >= 57344 && c < 63744) || c >= 983040
+
 -- Append s[i..) up to a NUL in the way the Rust library shows a string in quotes.
 partial def pushQuoted(b: ByteBuf, s: Bytes, i: u64) : ByteBuf :=
   if byteAt(s, i) = 0 then b else
@@ -3764,7 +3771,7 @@ partial def pushQuoted(b: ByteBuf, s: Bytes, i: u64) : ByteBuf :=
   let digits := if c < 16 then 1 else if c < 256 then 2 else if c < 4096 then 3 else if c < 65536 then 4 else 5;
   let b1 := if short != 0 then push(push(b, 92), short)
             else if n >= 8 then push(push(push(b, 239), 191), 189)
-            else if unseen(c) || (c >= 768 && c < 880) || (c >= 57344 && c < 63744) || c >= 983040 then push(pushLowHex(append(b, lit("\\u{")), c, digits), 125)
+            else if unquoted(c) then push(pushLowHex(append(b, lit("\\u{")), c, digits), 125)
             else appendRange(b, s, i, n);
   pushQuoted(b1, s, Bit.add(i, Bit.and(n, 7)))
 
