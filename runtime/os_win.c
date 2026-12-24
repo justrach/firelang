@@ -273,6 +273,13 @@ static FireBuffer *transfer(uint64_t fd, void *buf, uint64_t len, int write, uin
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *s) { return s ? transfer(fd, (void *)s->ptr, s->len, 1, UINT64_MAX) : invalid(); }
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *d) { return d ? transfer(fd, d->ptr, d->len, 0, UINT64_MAX) : invalid(); }
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *d, uint64_t off) { return d && off <= INT64_MAX ? transfer(fd, d->ptr, d->len, 0, off) : invalid(); }
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) {
+    HANDLE h = off > INT64_MAX || from > 2 ? INVALID_HANDLE_VALUE : borrow(fd); LARGE_INTEGER to = {.QuadPart = (int64_t)off}, at = {0};
+    if (h == INVALID_HANDLE_VALUE) return invalid();
+    /* a handle that is copied shares its offset, and only a file on a disk has one */
+    BOOL ok = GetFileType(h) == FILE_TYPE_DISK && SetFilePointerEx(h, to, &at, from == 0 ? FILE_BEGIN : from == 1 ? FILE_CURRENT : FILE_END);
+    CloseHandle(h); return ok ? make_pair((uint64_t)at.QuadPart, 0) : invalid();
+}
 FireBuffer *fire_os_map_file(uint64_t fd) {
     HANDLE h = borrow(fd); LARGE_INTEGER size;
     if (h == INVALID_HANDLE_VALUE) return invalid();

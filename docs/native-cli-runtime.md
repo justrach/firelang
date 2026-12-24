@@ -30,7 +30,7 @@ Capabilities in `D[15]` (`uses [...]`):
 |---:|---|---|
 | `1`..`64` | `Console.Write`, `Disk.Read`, `Disk.Write`, `Disk.Test`, `Lock`, `Atomic`, `Files.Read` | Existing capabilities |
 | `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.environ`, `Cli.exit` |
-| `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
+| `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.seek`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
 | `512` | `Dir` | `Dir.opendir`, `Dir.fdopendir`, `Dir.dirfd`, `Dir.readdir`, `Dir.readbulk`, `Dir.readnames`, `Dir.closedir` |
 | `16384` | `Proc` | `Proc.popen`, `Proc.pclose`, `Proc.write`, `Proc.system` |
 
@@ -67,7 +67,7 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 - `Io.AT_SYMLINK_NOFOLLOW` = `1`
 - `Io.target` = the target this program is compiled for: `0` macos-arm64, `1` linux-x64, `2` windows-x64, `3` macos-x64, `4` linux-arm64, `5` windows-arm64. `linux-x64-v3` is `1` too. For defaults that differ per OS (`fdu`'s block size: 512 bytes on macOS, 1024 with GNU du), decided at build time instead of with a runtime `uname`.
 
-### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..161`)
+### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..162`)
 
 | Op ID | Exact Fire Spelling & Signature | Cap | Throws (`try ... catch ...`) | `errPayload` | C Symbol (`runtime/os.h`) |
 |---:|---|---|---|---|---|
@@ -102,6 +102,7 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 | `159` | `Proc.pclose(pipe: u64) : u64` (closes the pipe, waits for the command and returns its status) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_pclose` |
 | `160` | `Proc.write(pipe: u64, src: Bytes) : u64` (`Io.write` to the pipe, except that a command which reads no more is `Io.Failure` instead of a `SIGPIPE` that ends this program) | `Proc` | `Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_pipe_write` |
 | `161` | `Proc.system(cmd: Bytes) : u64` (runs a command and returns its status) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_system` |
+| `162` | `Io.seek(fd: u64, offset: u64, from: u64) : u64` (sets the offset for the next `Io.read` or `Io.write` and returns it, counted from the start of the file; `offset` counts from there if `from` is 0, from the old offset if it is 1, so `Io.seek(fd, 0, 1)` only asks, and from the end if it is 2; who shares the open file, like the parent of standard input, shares the offset; a pipe or a terminal has none and is `Io.Invalid`) | `Io` | `Io.Invalid, Io.Failure` | `1` | `fire_os_seek` |
 
 **Commands.** `cmd` is the text up to its first NUL, which it has to hold (`lit("sort -n\0")`), else the call is `Io.Invalid`; `/bin/sh` runs it, `cmd.exe` on Windows. A status is that of `waitpid`: 256 times the exit code, or the number of the signal that ended the command, plus 128 if it left a core. The shell reports a command that it cannot find as exit code 127. A pipe handle is `generation << 32 | fd` like that of a directory: `Io.read(pipe % 4294967296, dst)` reads from it, a closed or invented handle is `Io.Invalid`, and so is `Io.close` of its descriptor. The descriptor is not passed on to other commands, so `Proc.pclose` waits for no command but its own. The runtime keeps no output back: what a program has buffered itself it has to write before it starts a command, if the order matters. Workers of `parFor` cannot use `Proc`.
 
