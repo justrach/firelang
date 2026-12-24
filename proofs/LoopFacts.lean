@@ -211,6 +211,47 @@ theorem join_sound {c : Slices} {a b : State} {t u : Table} (ha : Sound c a t) (
 theorem back_edge_sound {c : Slices} {st : State} {t head : Table} (ht : Sound c st t)
     (h : ∀ f ∈ head, f ∈ t) : Sound c st head := fun f hf => ht f (h f hf)
 
+/-! ## `lSh` on the cells
+
+A group of cells says one thing. Its first word is the key, 0 if the group says nothing now; the others may then be
+left over from another function. Cells 185 to 187 are `[slice + 1, offset, register]`. The groups 188, 190, 216 and
+226 have the same form; the pair 193, 194 has its key second. -/
+
+def says : List Nat → List Fact
+  | [p, off, r] => if p = 0 then [] else [.word r (p - 1) (BitVec.ofNat 64 off)]
+  | _ => []
+
+/-- `lKh`: no claim in the head, or the same words now. -/
+def keep (head now : List Nat) : Bool := head.headD 0 == 0 || head == now
+
+/-- `lSn`, once the rule for all groups: each word of the head is 0 or the same now. -/
+def wordwise (head now : List Nat) : Bool := (head.zip now).all fun w => w.1 == 0 || w.1 == w.2
+
+theorem says_of_key_zero {g : List Nat} (h : g.headD 0 = 0) : says g = [] := by
+  match g with
+  | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
+  | [p, off, r] => simp only [List.headD_cons] at h; simp [says, h]
+
+/-- `lKh` lets the jump go only if every claim of the head is a claim now. -/
+theorem keep_sound {head now : List Nat} (h : keep head now = true) : ∀ f ∈ says head, f ∈ says now := by
+  simp only [keep, Bool.or_eq_true, beq_iff_eq] at h
+  cases h with
+  | inl hz => rw [says_of_key_zero hz]; intro f hf; cases hf
+  | inr he => rw [he]; exact fun f hf => hf
+
+theorem keep_back_edge {c : Slices} {st : State} {head now : List Nat} (h : keep head now = true)
+    (ht : Sound c st (says now)) : Sound c st (says head) := back_edge_sound ht (keep_sound h)
+
+/-- What is left over behind a key 0 does not matter. -/
+theorem keep_ignores_void (words now : List Nat) : keep (0 :: words) now = true := by simp [keep]
+
+/-- Cell 239 is the pointer + 1 and 240 + k the register + 1 of field k, 0 if it is not loaded: there a word is 0 only
+    if it says nothing, and word by word is enough. -/
+theorem fields_wordwise_sound {p f q g : Nat} (hp : p ≠ 0) (h : wordwise [p, f] [q, g] = true) (hf : f ≠ 0) :
+    q = p ∧ g = f := by
+  simp [wordwise, hp, hf] at h
+  exact ⟨h.1.symm, h.2.symm⟩
+
 /-! ## One counterexample for each fault: the event that ended a fact, and a table that kept it
 
 Slice 0 is the 64 bytes from address 0x1000. -/
@@ -254,6 +295,27 @@ theorem word_kept_over_store_unsound :
   by_cases h : 0x1000#64 ≤ x ∧ x < 0x1040#64
   · exact h
   · exact absurd (by simp [ones, zero, h]) hx
+
+def first : Memory := fun a => if a = 0x1000#64 then 1#8 else 0#8
+
+/-- Word by word, a head that knows the word at offset 0 lets a jump go that has the word at offset 8 in that
+    register: the 0 of the offset counts as nothing said. -/
+theorem wordwise_offset_zero_unsound :
+    ∃ (head now : List Nat) (st : State), wordwise head now = true ∧ Sound one st (says now) ∧
+      ¬ Sound one st (says head) := by
+  refine ⟨[1, 0, 20], [1, 8, 20], ⟨fun _ => 0#64, first⟩, by decide, ?_, fun h => ?_⟩
+  · intro f hf
+    have hf' : f = .word 20 0 8#64 := by simpa [says] using hf
+    subst hf'
+    have hz : 0#64 = loadWord first (one.base 0 + 8#64) := by decide
+    exact ⟨hz, in_one 8#64 (by decide)⟩
+  · have h1 : (0#64 : Word) = loadWord first (one.base 0 + 0#64) := (h (.word 20 0 0#64) (by simp [says])).1
+    exact absurd h1 (by decide)
+
+/-- Word by word, what another function left in the cells stops a jump that needs nothing. -/
+theorem wordwise_refuses_void :
+    ∃ head now : List Nat, wordwise head now = false ∧ keep head now = true ∧ says head = [] :=
+  ⟨[0, 8, 20], [0, 16, 20], by decide, by decide, by decide⟩
 
 /-- x21 = slice 0 + x16, x16 = 8. -/
 def row : State := ⟨fun r => if r = 21 then 0x1008#64 else if r = 16 then 8#64 else 0#64, zero⟩
@@ -350,8 +412,14 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``address_from_table,
     ``join_sound,
     ``back_edge_sound,
+    ``keep_sound,
+    ``keep_back_edge,
+    ``keep_ignores_void,
+    ``fields_wordwise_sound,
     ``word_kept_over_call_unsound,
     ``word_kept_over_store_unsound,
+    ``wordwise_offset_zero_unsound,
+    ``wordwise_refuses_void,
     ``pointer_kept_over_write_unsound,
     ``pointer_kept_over_new_index_unsound,
     ``word_moved_with_index_unsound,

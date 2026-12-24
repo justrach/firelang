@@ -195,6 +195,8 @@ partial def lMz(s:u64,c:u64,n:u64):u64:=if n=0 then 0 else let a:=if cell(s)=cel
 partial def lMt(s:u64,r:u64):u64:=let a:=if lGe(s,185,3)then 0 else put(185,0);let b:=if lGe(s+3,188,2)&&(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else put(188,0);let c:=if lGe(s+7,216,2)then 0 else put(216,0);lCp(190,s+5,2)+lCp(226,s+9,2)+lCp(193,s+20,2)+lMz(s+11,239,9)
 -- A jump target's code assumes the parked products, pointers and fields that were
 -- cached when it was bound (148 state arms, 149 inner header). Jump only if they hold.
+-- lKh: a group with key 0 says nothing, whatever its other words are; with a key, all count,
+-- also a 0 (an offset, a constant). In 239..247 each word is a claim of its own (lSn).
 partial def lSn(s:u64,c:u64,n:u64):bool:=n=0||((cell(s)=0||cell(s)=cell(c))&&lSn(s+1,c+1,n-1))
 partial def lKh(s:u64,c:u64,n:u64):bool:=cell(s)=0||lGe(s,c,n)
 partial def lSh(s:u64):bool:=lKh(s,185,3)&&lKh(s+3,188,2)&&lKh(s+5,190,2)&&lKh(s+7,216,2)&&lKh(s+9,226,2)&&lSn(s+11,239,9)&&(cell(s+21)=0||lGe(s+20,193,2))
