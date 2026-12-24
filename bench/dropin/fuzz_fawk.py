@@ -209,7 +209,7 @@ def fields(r):
             lambda: '$0 = ' + r.choice(['$2 " " $1', 'substr($0, 2)', '$1', 's', '"a b  c"']),
             lambda: 'print ' + ', '.join(field(r) for _ in range(r.choice([1, 1, 2, 3]))),
             lambda: 'print',
-            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1']),
+            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1'] + ['NF / 2', '2.5'] * GNU),
             lambda: 'if (NF > 1) NF--; print NF',
             lambda: 's = s %s; if (length(s) > 200) s = ""' % field(r),
             lambda: 'print NF, (%s == %s), (%s < 5)' % (field(r), field(r), field(r)),
@@ -477,7 +477,7 @@ def searches(r):
 
 def counting(r):
     """Programs that look at no record but the last, or at none; record separators; inputs of several buffers."""
-    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
+    after = r.choice(['END { print NR, FNR, NF, $0 }', 'BEGIN { NR = 5 }\nEND { print NR, FNR; print $1, $NF }', 'BEGIN { NR = -%d }\nNR %% 2 == 0 { s = s NR ";" }\nEND { print NR, FNR, substr(s, 1, 99) }' % r.choice([1, 2, 7, 30]), 'END { print NR; getline; print NR, $0 }', 'BEGIN { RS = "%s" }\nEND { print NR, NF, $2 }' % r.choice([';', 'a', '\\n', '', ' ']),
                       'BEGIN { getline; print }\nEND { print NR, $0 }', 'BEGIN { FS = "," }\nEND { print NR, $2 }', 'function f() { return NR }\nEND { print f(), $1 }', '{ n++ }\nEND { print n, NR, $1 }',
                       'NR % 1000 == 1\nEND { print NR }', '{ w += NF; c += length($0) + 1 }\nEND { print NR, w, c }', 'length($0) > m { m = length($0); at = NR }\nEND { print m, at }'])
     n, out, size, longest = r.choice([0, 1, 50, 63, 64, 65, 1000, 30000, 524288, 600000, 1500000]), [], 0, r.choice([1, 5, 40, 63, 64, 200, 5000, 700000])
