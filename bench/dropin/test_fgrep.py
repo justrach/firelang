@@ -26,6 +26,8 @@ that these cases agree:
 - With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
   but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
   fgrep leaves it at the end of a block of 96 KiB.
+- -z and a file in which one of GNU grep's reads brings nothing but NUL bytes: it drops them all, though the first one may
+  end a line, and that line then goes on behind them. Its reads have different sizes, so this comes and goes.
 
 -P follows PCRE2 10.42, which GNU grep 3.11 uses in Ubuntu 24.04. There \\w, \\d, \\s, \\b and [[:alpha:]] know
 only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions differ. The known differences:
@@ -898,6 +900,22 @@ def check_left_input(ref_grep, candidate, work, env):
                     raise AssertionError(f'cat {name} | {args}{" > /dev/null" * null}: cat ends with {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
                                          f'{str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
                 passed += 1
+    # lines, runs of lines for -v and NUL bytes at the borders of the blocks that GNU grep reads
+    for border in (98304, 196608):
+        for off in (-2, 0, 2):
+            at = border + off
+            lines, runs = b'q\n' * ((at - 4) // 2), b'k\n' * (at // 2 - 2)
+            shapes = ((lines + b'5 k\n' + b'q\n' * 70000, ('-q k', '-l k', '-L k', '-m1 k', '-q -v q')),
+                      (lines + b'\0\n5\n' + b'q\n' * 70000, ('-I -q 5', '-I -l 5', '-I -L 5', '-I 5', '-I -m1 5')),
+                      (runs + b'q\n' * 5 + b'k\n' + b'q\n' * 7 + b'k\n' * 70000, ('-v -m1 k', '-v -m2 k', '-v -m3 k', '-v -m4 k', '-v -m7 k')))
+            for data, some in shapes:
+                (work / 'in_border').write_bytes(data)
+                for args, null in [(args, null) for args in some for null in (False, True)]:
+                    want, got = (left(binary, args.split(), 'border', 0, null) for binary in (ref_grep, candidate))
+                    if got != want:
+                        raise AssertionError(f'{args}{" > /dev/null" * null}, a line that ends at {at}: standard input left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
+                                             f'{str(got[1])[:100]} for {str(want[1])[:100]}')
+                    passed += 1
     for script in ('"$0" -m1 5; head -1', '"$0" -m2 -A3 7; "$0" -m1 7; tail -n 1', 'n=0; while "$0" -m1 1; do n=$((n+1)); done; echo $n',
                    'while "$0" -m1 "1$"; do read x; echo "then $x"; done', '"$0" -c 5; cat', '"$0" -q 5; cat', '"$0" 9 > /dev/null; cat', 'cat in_few | ("$0" -m1 5; cat >/dev/null)'):
         want, got = (subprocess.run(['/bin/sh', '-c', script, str(binary)], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
@@ -958,6 +976,7 @@ def run_suite(candidate):
         home.mkdir()
         build_fixtures(work)
         build_block_fixtures(work)
+        settle(work)
         env = make_env(home)
 
         # Tuple: (label, args, stdin_data, sort_for_dir, grep_only)
@@ -1271,6 +1290,73 @@ def large_text(seed, size):
     return b'\n'.join(lines)
 
 
+def settle(folder):
+    """Have the large files in the folder on the disk. GNU grep and fgrep ask the file system whether a file goes on with a
+    hole behind the first 96 KiB. While new bytes are on their way to the disk some systems take them for one."""
+    for path in folder.rglob('*'):
+        if path.is_file() and not path.is_symlink() and path.stat().st_size > 98304 and os.access(path, os.R_OK):
+            with open(path, 'rb') as file:
+                os.fsync(file.fileno())
+
+
+def check_holes(candidate, ref_grep, root, env):
+    """A file with a hole behind its first 96 KiB is binary from its first line on, before anybody has read a NUL byte."""
+    work = root / 'holes'
+    (work / 'tree').mkdir(parents=True)
+    block, line = 98304, b'needle in text\n'
+
+    def lines(size):
+        return (line * (size // len(line) + 1))[:size - 1] + b'\n'
+    files = {
+        'middle': (lines(135000), 200000, b'\nneedle after\n' * 20), 'end': (lines(135000), 300000), 'small': (line * 10, 32768, b'\nneedle\n'),
+        'none': (lines(200000),), 'late': (lines(1400000), 200000, b'\nneedle x\n'), 'border': (lines(block), 8192, b'\nneedle\n'),
+        'behind_border': (lines(block + 1), 8192, b'\nneedle\n'), 'one_block': (lines(block),), 'vain': (b'nothing\n' * 30000, 65536, b'x\n'),
+        'only_behind': (b'nothing\n' * 30000, 65536, b'\nneedle\n'), 'large': (lines(6000000), 1048576, b'\nneedle z\n'),
+        'nul_first': (b'\0' + lines(150000), 65536, line), 'all': (400000,), 'first': (200000, line * 3)}
+    for name, parts in files.items():
+        for path in (work / name, work / 'tree' / name):
+            with open(path, 'wb') as out:
+                for part in parts:
+                    if isinstance(part, int):
+                        out.seek(part, os.SEEK_CUR)
+                    else:
+                        out.write(part)
+                out.truncate()
+    settle(work)
+
+    def from_input(tool, args, name, start):
+        with open(work / name, 'rb', buffering=0) as source:
+            source.seek(start)
+            done = subprocess.run([str(tool), *args], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
+            return done.returncode, done.stdout, messages(done.stderr), source.tell()
+    passed = 0
+    for args in ([], ['-n', '-m3'], ['-c'], ['-v'], ['-I'], ['-I', '-c'], ['-I', '-l'], ['-L'], ['-l'], ['-I', '-L'], ['-I', '-m1'], ['-a', '-m2', '-b'], ['-o', '-m2'], ['-A2', '-m2'], ['-q'],
+                 ['-z', '-l'], ['-v', '-m2'], ['-m1'], ['-P', '-n']):
+        for number, name in enumerate(files):
+            want = run_threads(ref_grep, [*args, 'needle', name], None, work, env)
+            for threads in ('1', '4'):
+                got = run_threads(candidate, [*args, 'needle', name], threads, work, env)
+                if got[:2] != want[:2] or messages(got[2]) != messages(want[2]):
+                    raise AssertionError(f'threads {threads}, {args} of a file with holes, {name}: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes, '
+                                         f'{got[1][:80]} for {want[1][:80]}, {got[2][:80]} for {want[2][:80]}')
+                passed += 1
+            if '-z' in args:  # behind long records the place depends on GNU grep's buffer
+                continue
+            start = (0, 7, block)[number % 3]
+            want, got = (from_input(tool, [*args, 'needle'], name, start) for tool in (ref_grep, candidate))
+            if got != want:
+                raise AssertionError(f'{args} < {name} with holes, from {start}: left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, {got[1][:80]} for {want[1][:80]}')
+            passed += 1
+        want = run_threads(ref_grep, [*args, '-r', 'needle', 'tree'], None, work, env)
+        for threads in ('1', '4'):
+            got = run_threads(candidate, [*args, '-r', 'needle', 'tree'], threads, work, env)
+            if got[0] != want[0] or sorted(got[1].splitlines()) != sorted(want[1].splitlines()):
+                raise AssertionError(f'threads {threads}, {args} -r of files with holes: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes')
+            passed += 1
+    shutil.rmtree(work)
+    return passed
+
+
 def check_large_files(candidate, ref_grep, root, env):
     """One file that several threads divide among themselves gives the same result as on one thread."""
     work = root / 'large'
@@ -1293,6 +1379,7 @@ def check_large_files(candidate, ref_grep, root, env):
         files[name] = bytes(data)
     for name, data in files.items():
         (work / name).write_bytes(data)
+    settle(work)
 
     options = [
         ['-n'], ['-b'], ['-nb'], ['-c'], ['-v'], ['-vn'], ['-vc'], ['-o'], ['-on'], ['-ob'], ['-l'], ['-L'], ['-q'], ['-H', '-n'], ['-h'],
@@ -2009,6 +2096,7 @@ def check_perl(candidate, ref_grep, root, env):
 def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
+    settle(root / 'tree')
     files = [f'tree/many/f{i}.txt' for i in range(300)]
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
@@ -2172,6 +2260,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
+    passed += check_holes(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)
     passed += check_long_paths(candidate, ref_grep, root, env)
 
