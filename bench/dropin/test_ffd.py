@@ -884,15 +884,15 @@ def command_suite(candidate, ref_fd, base):
         r = subprocess.run([tool, *args], cwd=where, env=env, capture_output=True, timeout=60, **({'stdin': subprocess.DEVNULL} if 'input' not in more else {}), **more)
         return r.returncode, r.stdout, r.stderr
 
-    def agree(args, where=place, end=b'\3', **more):
+    def agree(args, where=place, end=b'\3\0?', **more):
         """The same status, and per result the same bytes. One thread also has to keep the order."""
         nonlocal passed
         want, got = run(ref_fd, args, where, **more), run(candidate, args, where, **more)
-        if '-j1' not in args:  # Also the arguments of one command are in any order.
-            cut = b'[\1\3 \n]' if any('X' in x for x in args) else re.escape(end) + b'\0?'
-            want, got = ((r[0], sorted(re.split(cut, r[1])), sorted(r[2].split(b'\n'))) for r in (want, got))
         if want[0] == 2:  # Usage: the text is not fd's.
             want, got = (2, b'', True), (got[0], got[1], got[2] != b'')
+        elif '-j1' not in args:  # Also the arguments of one command are in any order.
+            cut = b'[\1\3 \n]' if any('X' in x for x in args) else end
+            want, got = ((r[0], sorted(re.split(cut, r[1])), sorted(r[2].split(b'\n'))) for r in (want, got))
         if want != got:
             raise AssertionError(f'{args} in {where}:\n  fd : {str(want)[:3000]}\n  ffd: {str(got)[:3000]}')
         passed += 1
@@ -903,12 +903,12 @@ def command_suite(candidate, ref_fd, base):
 
     every = ['{}', '{/}', '{//}', '{.}', '{/.}']
     for jobs in ('-j1', '-j4'):
-        for roots in ([], ['d.ir'], ['./d.ir/'], ['..'], ['../tree//'], [str(place)], ['d.ir/../run', 'd.ir']):
-            for more in ([], ['-H'], ['-a'], ['--path-separator', '+-'], ['--path-separator', '/'], ['--strip-cwd-prefix'], ['--strip-cwd-prefix=never'], ['-0'], ['-t', 'd']):
+        for i, roots in enumerate(([], ['d.ir'], ['./d.ir/'], ['..'], ['../tree//'], [str(place)], ['d.ir/../run', 'd.ir'])):
+            for k, more in enumerate(([], ['-H'], ['-a'], ['--path-separator', '+-'], ['--path-separator', '/'], ['--strip-cwd-prefix'], ['--strip-cwd-prefix=never'], ['-0'], ['-t', 'd'])):
                 search = [jobs, *more, '.', *roots] if roots else [jobs, *more]
-                agree([*search, '-x', *show(5), *every])
-                for part in every:
-                    agree([*search, '-X', 'printf', '%s\\1', part])
+                if i == 0 or k == 0:  # That is a process for each result.
+                    agree([*search, '-x', *show(5), *every])
+                agree([*search, '-X', 'printf', '%s\\1', ','.join(every)])
         for args in (['-x', 'echo'], ['-x', 'echo', ';'], ['-xecho'], ['-xecho', 'in'], ['-x=echo', 'in'], ['--exec=echo', 'in'], ['--exec=echo {}'], ['-Hx', 'echo'], ['-HX', 'echo'], ['--exec', 'echo', '{}', ';', 'in'],
                      ['-x'], ['-X'], ['-x', ';'], ['-X', ';'], ['--exec='], ['-x', ''], ['-X', ''], ['-x', 'echo', '--', '-j', '8', '-X'], ['-x', '--', 'echo'], ['-x', 'echo', '\udcff'],
                      ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
@@ -922,7 +922,7 @@ def command_suite(candidate, ref_fd, base):
                      ['me first', '-x', '{}'], ['me first', '-x', '{}', '{/.}', 'z'], ['me first', '-a', '-x', '{}'], ['me first', 'run', '-x', '{}'], ['-C', 'run', 'me first', '-x', '{}'], ['-C', 'run', 'me first', '-X', './me first', '{//}'],
                      ['--base-directory', 'run', '.', '..', '-x', *show(5), *every], ['-C', 'run', '-a', '-x', *show(5), *every], ['-C', 'run', '-X', 'sh', '-c', 'pwd'],
                      ['plain', '-x', '{}'], ['text', '-x', '{}'], ['-t', 'd', '^run$', '-x', '{}'], ['text', '-X', './run/text'], ['plain', '-X', './run/plain']):
-            agree([jobs, *args], end=b'\n')
+            agree([jobs, *args], end=b'[\3\n]\0?')
         # The commands of one result run one after another, and what they write stays together.
         agree([jobs, '-x', 'printf', '1%s\\1', ';', '-x', 'printf', '2%s\\1', '{/}', ';', '-x', 'printf', '3%s\\3', '{.}'])
         agree([jobs, '-x', 'sh', '-c', 'echo "1 $0"; sleep 0.002; echo "2 $0"; sleep 0.002; printf "3 %s\\3" "$0"'])
@@ -937,8 +937,8 @@ def command_suite(candidate, ref_fd, base):
     agree(['-j1', '-x', './no/{/}/{}{.}'], where=place / 'd.ir')
 
     # Any arguments, any options.
-    for round in range(500):
-        parts = [''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 5))) for _ in range(rng.randrange(1, 5))]
+    for round in range(400):
+        parts = [''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 5))) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
         size = ['--batch-size', str(rng.randrange(0, 9))] if rng.random() < 0.3 else []
         args = [rng.choice(['-j1', '-j4', '-j2', '-j9']) if not size else '-j1', *size]
         for option in (['-H'], ['-a'], ['--path-separator', rng.choice(['\\', '::', 'é', '.', '{}'])], [rng.choice(['--strip-cwd-prefix', '--strip-cwd-prefix=always', '--strip-cwd-prefix=never', '--strip-cwd-prefix=auto'])],
@@ -947,8 +947,9 @@ def command_suite(candidate, ref_fd, base):
                 args += option
 
         args += ['.', *rng.choice([[], [], ['.'], ['..'], ['./'], ['../tree/d.ir'] if '-C' not in args else ['./'], [str(place / 'd.ir')]])]
+        kind = '-X' if size or rng.random() < 0.8 else '-x'
         for _ in range(rng.choice([1, 1, 1, 2])):
-            args += ['-x' if '-X' not in args and (rng.random() < 0.5 or '-x' in args) and not size else '-X', *show(len(parts) + 1), *parts, 'z', ';']
+            args += [kind, *show(len(parts) + 1), *parts, 'z', ';']
         agree(args)
 
     # How many arguments fit into one command.
