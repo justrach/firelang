@@ -889,7 +889,7 @@ partial def addKey(arena: ByteBuf, name: Bytes, kind: u64, fd: u64, bits: u64) :
 def markMount(arena: ByteBuf, rec: u64, dev: u64, bits: u64) : ByteBuf :=
   if !asApple(bits) || Bit.and(bits, bOneFs()) = 0 || rec > 2199023255551 || rec * 8 + 64 > byteBufLen(arena) then arena else
   if byteBufGet64(arena, rec) = kindDir() && byteBufGet64(arena, rec + rMode()) != 0 && byteBufGet64(arena, rec + rDev()) != dev then
-    byteBufSet64(arena, rec, kindMount())
+    byteBufSet64(byteBufSet64(arena, rec, kindMount()), rec + rNlink(), 1)
   else arena
 
 -- A stat for each of the names from word `at` on. `pairs` is where the last record is if it is of
@@ -2267,6 +2267,22 @@ def isWorth(arena: Bytes) : bool :=
   word(arena, aUsed() * 8) < 1073741824 && byteLen(arena) < 4294967296
     && waiting >= 2 && Bit.add(waiting, word(arena, aScans() * 8)) >= 32
 
+-- Whether a file, or a directory where something is mounted, is shown. The du of macOS uses -t for directories only.
+def isEntryShown(cfg: Bytes, depth: u64, size: u64, mount: bool, bits: u64) : bool
+  requires byteLen(cfg) >= 256
+:=
+  if asApple(bits) && !mount then depth <= cfgGet(cfg, cMaxDepth()) else isShown(cfg, depth, size)
+
+-- Remember a file, for each name that it has or, as the du of macOS does, for as many names as it has.
+partial def seenOne(seen: ByteBuf, dev: u64, ino: u64, links: u64, bits: u64) : ByteBuf :=
+  if asApple(bits) then seenLink(seen, dev, ino, links) else seenAdd(seen, dev, ino)
+
+-- Print what there is and end, as the du of macOS does at some links.
+partial def endAt(out: ByteBuf, why: Bytes, path: Bytes) : ByteBuf uses [Cli, Io] :=
+  let o := flush(out);
+  let e := fail(why, path, lit(""));
+  o
+
 -- One step at a time: `f` is the open directory's frame and `rec` a record whose turn it is (0:
 -- none). `path` is the open directory, or the record's path once that is needed.
 partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, out: ByteBuf, seen: ByteBuf, f: u64, rec: u64) : u64 uses [Cli, Atomic, Io, Dir]
@@ -2363,30 +2379,26 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
       let link := e1 = 0 && statKind(st) = kindLink();
       if link && asApple(bits) then
         -- A link that leads nowhere counts itself, and one that leads round in circles ends it all.
-        let o := if Bit.shr(ino, 4) = tooManyLinks() then flush(out) else out;
-        let r := if Bit.shr(ino, 4) = tooManyLinks() then fail(lit("Too many symlinks at "), byteBufBytes(path), lit("")) else rec;
-        walkLoop(cfg, path, setRecord(arena, rec, st, 0), ahead, o, seen, f, r)
+        let o := if Bit.shr(ino, 4) = tooManyLinks() then endAt(out, lit("Too many symlinks at "), byteBufBytes(path)) else out;
+        walkLoop(cfg, path, setRecord(arena, rec, st, 0), ahead, o, seen, f, rec)
       else
       -- GNU du has no reason to give for a link that leads nowhere.
       let e := report(lit("cannot access"), byteBufBytes(path), if link then 0 else ino);
       walkLoop(cfg, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
     else
     let dir := byteBufGet64(arena, rec + rKind()) = kindDir();
-    let mount := asApple(bits) && byteBufGet64(arena, rec + rKind()) = kindMount();
+
     let dev := byteBufGet64(arena, rec + rDev());
     -- Whether it can turn up again, so that only the first time counts.
-    let links := byteBufGet64(arena, rec + rNlink());
-    let linked := !dir && !mount && links > 1;
+    let linked := !dir && byteBufGet64(arena, rec + rNlink()) > 1;
     let check := Bit.and(bits, bCountLinks()) = 0 && (linked || Bit.and(bits, bHashAll()) != 0);
-    let s := if !check then seen else if asApple(bits) then seenLink(seen, dev, ino, links) else seenAdd(seen, dev, ino);
+    let s := if check then seenOne(seen, dev, ino, byteBufGet64(arena, rec + rNlink()), bits) else seen;
     let again := check && word(byteBufBytes(s), 8) = 0;
     let loops := dir && Bit.and(bits, bFollow()) != 0 && isOpen(byteBufBytes(arena), f, dev, ino);
     let depth := Bit.add(byteBufGet64(arena, f + fDepth()), 1);
-    if loops && asApple(bits) then
-      let o := flush(out);
-      let end := fail(lit("Can't follow symlink cycle at "), byteBufBytes(path), lit(""));
-      walkLoop(cfg, path, arena, ahead, o, s, f, 0)
-    else if again || loops then walkLoop(cfg, trunc(path, keep), arena, ahead, out, s, f, 0)
+    if again || loops then
+      let o := if loops && asApple(bits) then endAt(out, lit("Can't follow symlink cycle at "), byteBufBytes(path)) else out;
+      walkLoop(cfg, trunc(path, keep), arena, ahead, o, s, f, 0)
     else if dir then
       let block := if byteBufGet64(arena, f + fAhead()) = 0 then 0 else blockOf(borrow(ahead), byteBufGet64(arena, rec + rScan()));
       if block != 0 then
@@ -2425,9 +2437,8 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
       walkLoop(cfg, p, if bad = 0 then a else failed(a, 1), ahead, out, s, words, 0)
     else
       let size := recordSize(byteBufBytes(arena), rec, bits);
-      -- The du of macOS uses -t for directories only.
-      let print := if asApple(bits) && !mount then (f = aBase() || Bit.and(bits, bAll()) != 0) && depth <= cfgGet(cfg, cMaxDepth())
-                   else (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
+      let mount := byteBufGet64(arena, rec + rKind()) = kindMount();
+      let print := (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && isEntryShown(cfg, depth, size, mount, bits);
       let o := if print then emitLine(out, cfg, size, byteBufBytes(path)) else out;
       walkLoop(cfg, trunc(path, keep), credit(arena, f, fOwn(), size), ahead, o, s, f, 0)
 
