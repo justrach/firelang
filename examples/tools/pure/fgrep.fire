@@ -654,8 +654,8 @@ def readInto(a: MutBytes, fd: u64, dst: MutBytes) : u64 uses [Io]
   catch Io.Invalid then (let e := setErr(a, 15); 0)
   catch Io.Failure then (let e := setErr(a, 12); 0)
 
--- Move the place in fd where the next read begins, from 0 the start of the file, 1 where it is or 2 the end. Returns
--- it plus one, or 0 where there is none, as in a pipe.
+-- Move the place in fd where the next read begins, from 0 the start of the file, 1 where it is or 2 the end, or 3 to the
+-- first hole behind `at`. Returns it plus one, or 0 where there is none, as in a pipe.
 def seekTo(fd: u64, at: u64, from: u64) : u64 uses [Io] :=
   let p := try Io.seek(fd, at, from) catch Io.Invalid then 0 catch Io.Failure then 0;
   Bit.add(p, 1)
@@ -10185,6 +10185,26 @@ def lastRead(a: MutBytes, short: bool, stop: u64) : u64
   requires byteLen(a) >= AR()
 := if short && byteGet64(a, F_WHOLE()) = 1 && Bit.and(stop, 511) != 0 then byteSet64(a, F_WHOLE(), 2) else 0
 
+-- Does the file have a hole behind the first block of its search, which began at `start`? Then it has NUL bytes, and GNU
+-- grep takes it for binary from its first line on, though it has not seen them yet. `read` bytes are read.
+partial def hasHole(a: MutBytes, fd: u64, start: u64, read: u64) : bool uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  if byteGet64(a, O_BINARY()) = 2 || byteGet64(a, O_EOL()) = 0 || firstOnly(a) then false else
+  let hole := seekTo(fd, Bit.add(start, BLOCK()), 3);
+  if hole = 0 then false else
+  let end0 := seekTo(fd, 0, 2);
+  let u := seekTo(fd, Bit.add(start, read), 0);
+  hole < end0
+
+-- The same for the current file, whose first bytes are b[lo .. F_FILL).
+partial def seeHole(a: MutBytes, io: ByteBuf, fd: u64, lo: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let read := Bit.sub(byteGet64(a, F_FILL()), lo);
+  let from := byteGet64(a, F_FROM());
+  if read < BLOCK() || from = NONE() || !hasHole(a, fd, if from = 0 then 0 else from - 1, read) then io else foundNul(a, io, lo, lo)
+
 -- Read and search until the end of the file, until nothing more can change the result, or until W_PAUSE.
 partial def readLoop(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
@@ -10208,7 +10228,8 @@ partial def readLoop(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64) : ByteBuf us
   let u := filled(a, stop, n < size, len);
   let e := lastRead(a, n < size, Bit.add(byteGet64(a, F_BASE()), stop));
   let w := countBytes(a, n);
-  let i2 := digest(a, i1, c, fill, stop);
+  let i0b := if Bit.add(byteGet64(a, F_BASE()), fill) = 0 then seeHole(a, i1, fd, fill) else i1;
+  let i2 := if byteGet64(a, F_STOP()) != 0 then i0b else digest(a, i0b, c, fill, stop);
   let x := if byteGet64(a, O_MAX()) = 0 then byteSet64(a, F_STOP(), 1) else 0;
   readLoop(a, i2, c, fd)
 
@@ -10294,7 +10315,8 @@ partial def searchFile(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, fill: u64,
   let u := newFile(a, fill, pos);
   let first := firstSize(firstOnly(a));
   let v := filled(a, fill, fill > IO_LO() && fill - IO_LO() < first, byteBufLen(io));
-  restOfFile(a, if fill > IO_LO() then digest(a, io, c, IO_LO(), fill) else io, c, fd)
+  let i2 := if fill > IO_LO() then seeHole(a, io, fd, IO_LO()) else io;
+  restOfFile(a, if fill > IO_LO() && byteGet64(a, F_STOP()) = 0 then digest(a, i2, c, IO_LO(), fill) else i2, c, fd)
 
 -- Does a file without a matching line leave no trace?
 def dropsMisses(a: MutBytes) : bool
@@ -12065,7 +12087,7 @@ partial def openLarge(a: MutBytes, log: Bytes, skipFirst: bool) : u64 uses [Io]
   let e := byteSet64(a, F_ERR(), 0);
   if !large || bad then NONE() else
   -- it may be another file by now
-  if statFd(a, fd) = 8 && byteGet64(a, F_SIZE()) >= LARGE() then fd else
+  if statFd(a, fd) = 8 && byteGet64(a, F_SIZE()) >= LARGE() && !hasHole(a, fd, 0, 0) then fd else
   let x := closeFile(fd);
   NONE()
 
