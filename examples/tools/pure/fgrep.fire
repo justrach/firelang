@@ -134,7 +134,7 @@ def Q_ACC() : u64 := 66024  -- accept node of the NFA compiled last
 
 -- Search plan. It belongs to the thread, not to the file: it is kept from one chunk and one file to the next, and
 -- what is written here never changes a result, so a chunk that is searched again needs none of it restored.
-def L_MODE() : u64 := 66032  -- how lines are found: 0 none, 1 all, 2 scans, 3 grams, 4 automaton
+def L_MODE() : u64 := 66032  -- how lines are found: 0 none, 1 all, 2 scans, 3 grams, 4 automaton, 5 by the ranges of L_LINES
 def L_EXACT() : u64 := 66040  -- there is one scan and its hits are matches: 1 = that start there, 2 = at S_AT, 3 = elsewhere,
                                 -- 4 = the same for several scans, whose hits are in the line of the match
 def L_SCANS() : u64 := 66048  -- number of scans
@@ -145,7 +145,7 @@ def L_LOOK() : u64 := 66080  -- window offsets without a later neighbour, << 8 t
 def L_GRAM() : u64 := 66088  -- bytes in a gram: 2, 3 or 4
 def L_HASH() : u64 := 66096  -- multiplier that maps a gram to its table slot
 def L_PATIENCE() : u64 := 66104  -- a plan is looked at again after so many times the effort of making it
-def L_LINES() : u64 := 66112  -- count the lines with one of two bytes, c + 1 | d << 16, block by block, 0 = match by match
+def L_LINES() : u64 := 66112  -- count the lines with one of two bytes, c + 1 | d << 16, block by block, 0 = match by match, or see LINES_BY()
 def L_LATELY() : u64 := 66120  -- bytes scanned in the time of L_FALSE
 def L_EFFORT() : u64 := 66128  -- picoseconds that making the plan took
 def L_LINE() : u64 := 66136  -- picoseconds that checking a line of the input takes
@@ -156,6 +156,7 @@ def L_FALSE() : u64 := 66168  -- picoseconds spent lately on rejected candidates
 def L_SEEN() : u64 := 66176  -- bytes scanned since the plan was made
 def L_BRANCHES() : u64 := 66184  -- branches of the selection tree, once their sources are known
 def L_NG() : u64 := 66192  -- number of window sources
+def L_RANGES() : u64 := 66216  -- with LINES_BY() in L_LINES, the first two ranges of bytes, as linesRange takes them
 def L_NS() : u64 := 66224  -- number of sampled places
 def L_ASCII() : u64 := 66784  -- the sources are those of the matches that are all ASCII; 2 = there are none
 def L_WATCH() : u64 := 66792  -- the plan is good for ASCII lines only, and this is its L_MODE plus 1; the automaton reads others
@@ -467,16 +468,24 @@ partial def linesWith2(b: Bytes, i: u64, stop: u64, c: u64, d: u64, flip: u64, h
   let n := Bit.shr(Bit.mul(Bit.and(Bit.add(q, Bit.shr(q, 4)), 1085102592571150095), 72340172838076673), 56);
   linesWith2(b, i + 64, stop, c, d, flip, if u < m || s < hit then 1 else 0, Bit.add(acc, n))
 
--- The same for the bytes from .. to of the block at i, which has to end before the buffer does.
-def linesIn(b: Bytes, i: u64, from: u64, to: u64, c: u64, d: u64, flip: u64, hit: u64) : u64
+-- The bytes of the block at i that are c or d, or that are in the ranges of w.
+def twoMask(b: Bytes, i: u64, c: u64, d: u64) : u64
+  requires byteLen(b) >= 64 && i <= byteLen(b) - 64
+:= Bit.or(byteEqMask(b, i, c), byteEqMask(b, i, d))
+def rangeMask(b: Bytes, i: u64, w: u64) : u64
+  requires byteLen(b) >= 64 && i <= byteLen(b) - 64
+:= Bit.or(Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535))),
+          Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535))))
+
+-- The same for the bytes from .. to of the block at i, which has to end before the buffer does. Those of e are hits.
+def linesIn(b: Bytes, i: u64, from: u64, to: u64, e: u64, flip: u64, hit: u64) : u64
   requires byteLen(b) >= 64 && i <= byteLen(b) - 64 && from < 64 && to <= 64
 :=
   let some := Bit.shl(18446744073709551615, from);
   let valid := if to = 64 then some else Bit.and(some, Bit.sub(Bit.shl(1, Bit.and(to, 63)), 1));
   let l := Bit.and(byteEqMask(b, i, 10), valid);
   let m := Bit.xor(l, 18446744073709551615);
-  let e := Bit.or(byteEqMask(b, i, c), byteEqMask(b, i, d));
-  let s := Bit.add(Bit.and(e, valid), hit);
+  let s := Bit.add(Bit.and(Bit.and(e, m), valid), hit);
   let u := Bit.add(s, m);
   let open := if to = 64 then u < m || s < hit else Bit.and(Bit.shr(u, Bit.and(to, 63)), 1) = 0;
   let n := bitCount(Bit.and(Bit.xor(u, flip), l));
@@ -489,12 +498,148 @@ partial def countLines(b: Bytes, i: u64, stop: u64, c: u64, d: u64, flip: u64) :
   if i >= stop then 0 else
   -- loads that cross no cache line are faster
   let lo := i / 16 * 16;
-  if stop - lo <= 64 then Bit.shr(linesIn(b, lo, i - lo, stop - lo, c, d, flip, 0), 1) else
-  let x := linesIn(b, lo, i - lo, 64, c, d, flip, 0);
+  if stop - lo <= 64 then Bit.shr(linesIn(b, lo, i - lo, stop - lo, twoMask(b, lo, c, d), flip, 0), 1) else
+  let x := linesIn(b, lo, i - lo, 64, twoMask(b, lo, c, d), flip, 0);
   let y := if c = d then linesLike(b, lo + 64, stop, c, flip, Bit.and(x, 1), 0) else linesWith2(b, lo + 64, stop, c, d, flip, Bit.and(x, 1), 0);
   let rest := Bit.and(Bit.sub(stop, lo), 63);
-  let z := if rest = 0 then 0 else linesIn(b, stop - rest, 0, rest, c, d, flip, Bit.and(y, 1));
+  let z := if rest = 0 then 0 else linesIn(b, stop - rest, 0, rest, twoMask(b, stop - rest, c, d), flip, Bit.and(y, 1));
   Bit.add(Bit.shr(x, 1), Bit.add(Bit.shr(y, 1), Bit.shr(z, 1)))
+
+-- The same as linesWith2 for ranges of bytes: w has the first byte of a range and, 16 bits up, the one behind its last, and
+-- 32 bits up the same for a second, v the third and the fourth. With inv = all ones it is the bytes outside of them. Three
+-- loops for one, two and four ranges, because every mask takes its time.
+partial def linesRange(b: Bytes, i: u64, stop: u64, w: u64, inv: u64, flip: u64, hit: u64, acc: u64) : u64
+  requires i <= stop && stop <= byteLen(b)
+:=
+  if stop - i < 64 then Bit.add(Bit.add(acc, acc), hit) else
+  let l := byteEqMask(b, i, 10);
+  let m := Bit.xor(l, 18446744073709551615);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 16)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let s := Bit.add(Bit.and(Bit.xor(e1, inv), m), hit);
+  let u := Bit.add(s, m);
+  let h := Bit.and(Bit.xor(u, flip), l);
+  let p := Bit.sub(h, Bit.and(Bit.shr(h, 1), 6148914691236517205));
+  let q := Bit.add(Bit.and(p, 3689348814741910323), Bit.and(Bit.shr(p, 2), 3689348814741910323));
+  let n := Bit.shr(Bit.mul(Bit.and(Bit.add(q, Bit.shr(q, 4)), 1085102592571150095), 72340172838076673), 56);
+  linesRange(b, i + 64, stop, w, inv, flip, if u < m || s < hit then 1 else 0, Bit.add(acc, n))
+partial def linesRanges2(b: Bytes, i: u64, stop: u64, w: u64, inv: u64, flip: u64, hit: u64, acc: u64) : u64
+  requires i <= stop && stop <= byteLen(b)
+:=
+  if stop - i < 64 then Bit.add(Bit.add(acc, acc), hit) else
+  let l := byteEqMask(b, i, 10);
+  let m := Bit.xor(l, 18446744073709551615);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let e2 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535)));
+  let s := Bit.add(Bit.and(Bit.xor(Bit.or(e1, e2), inv), m), hit);
+  let u := Bit.add(s, m);
+  let h := Bit.and(Bit.xor(u, flip), l);
+  let p := Bit.sub(h, Bit.and(Bit.shr(h, 1), 6148914691236517205));
+  let q := Bit.add(Bit.and(p, 3689348814741910323), Bit.and(Bit.shr(p, 2), 3689348814741910323));
+  let n := Bit.shr(Bit.mul(Bit.and(Bit.add(q, Bit.shr(q, 4)), 1085102592571150095), 72340172838076673), 56);
+  linesRanges2(b, i + 64, stop, w, inv, flip, if u < m || s < hit then 1 else 0, Bit.add(acc, n))
+partial def linesRanges4(b: Bytes, i: u64, stop: u64, w: u64, v: u64, flip: u64, hit: u64, acc: u64) : u64
+  requires i <= stop && stop <= byteLen(b)
+:=
+  if stop - i < 64 then Bit.add(Bit.add(acc, acc), hit) else
+  let l := byteEqMask(b, i, 10);
+  let m := Bit.xor(l, 18446744073709551615);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let e2 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535)));
+  let e3 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(v, 16), 65535)), byteLtMask(b, i, Bit.and(v, 65535)));
+  let e4 := Bit.xor(byteLtMask(b, i, Bit.shr(v, 48)), byteLtMask(b, i, Bit.and(Bit.shr(v, 32), 65535)));
+  let s := Bit.add(Bit.and(Bit.or(Bit.or(e1, e2), Bit.or(e3, e4)), m), hit);
+  let u := Bit.add(s, m);
+  let h := Bit.and(Bit.xor(u, flip), l);
+  let p := Bit.sub(h, Bit.and(Bit.shr(h, 1), 6148914691236517205));
+  let q := Bit.add(Bit.and(p, 3689348814741910323), Bit.and(Bit.shr(p, 2), 3689348814741910323));
+  let n := Bit.shr(Bit.mul(Bit.and(Bit.add(q, Bit.shr(q, 4)), 1085102592571150095), 72340172838076673), 56);
+  linesRanges4(b, i + 64, stop, w, v, flip, if u < m || s < hit then 1 else 0, Bit.add(acc, n))
+
+-- The same as countLines for ranges. inv != 0 is for at most two.
+def rangesMask(b: Bytes, i: u64, w: u64, v: u64, inv: u64) : u64
+  requires byteLen(b) >= 64 && i <= byteLen(b) - 64
+:= Bit.xor(if v = 0 then rangeMask(b, i, w) else Bit.or(rangeMask(b, i, w), rangeMask(b, i, v)), inv)
+partial def countRanges(b: Bytes, i: u64, stop: u64, w: u64, v: u64, inv: u64, flip: u64) : u64
+  requires stop <= 17592186044416 && stop + 64 <= byteLen(b)
+:=
+  if i >= stop then 0 else
+  let lo := i / 16 * 16;
+  if stop - lo <= 64 then Bit.shr(linesIn(b, lo, i - lo, stop - lo, rangesMask(b, lo, w, v, inv), flip, 0), 1) else
+  let x := linesIn(b, lo, i - lo, 64, rangesMask(b, lo, w, v, inv), flip, 0);
+  let y := if v != 0 then linesRanges4(b, lo + 64, stop, w, v, flip, Bit.and(x, 1), 0)
+           else if Bit.shr(w, 32) != 0 then linesRanges2(b, lo + 64, stop, w, inv, flip, Bit.and(x, 1), 0)
+           else linesRange(b, lo + 64, stop, w, inv, flip, Bit.and(x, 1), 0);
+  let rest := Bit.and(Bit.sub(stop, lo), 63);
+  let z := if rest = 0 then 0 else linesIn(b, stop - rest, 0, rest, rangesMask(b, stop - rest, w, v, inv), flip, Bit.and(y, 1));
+  Bit.add(Bit.shr(x, 1), Bit.add(Bit.shr(y, 1), Bit.shr(z, 1)))
+
+-- Lines of b[from .. to) of the block at i whose first byte is in the ranges of w, or with inv is not, times two, plus 1 if a
+-- line begins at `to`. c = 1 if one begins at `from`. The ranges may hold the line end, which is no byte of a line.
+def firstIn(b: Bytes, i: u64, from: u64, to: u64, w: u64, inv: u64, c: u64) : u64
+  requires byteLen(b) >= 64 && i <= byteLen(b) - 64 && from < 64 && to <= 64
+:=
+  let some := Bit.shl(18446744073709551615, from);
+  let valid := if to = 64 then some else Bit.and(some, Bit.sub(Bit.shl(1, Bit.and(to, 63)), 1));
+  let l := Bit.and(byteEqMask(b, i, 10), valid);
+  let e := Bit.and(Bit.and(Bit.xor(rangeMask(b, i, w), inv), valid), Bit.xor(l, 18446744073709551615));
+  let n := bitCount(Bit.and(Bit.or(Bit.shl(l, 1), Bit.shl(c, from)), e));
+  Bit.add(Bit.add(n, n), if to = 0 then c else Bit.and(Bit.shr(l, Bit.and(Bit.sub(to, 1), 63)), 1))
+
+-- The same for whole blocks from i on, acc = the count so far.
+partial def firstBlocks(b: Bytes, i: u64, stop: u64, w: u64, inv: u64, c: u64, acc: u64) : u64
+  requires i <= stop && stop <= byteLen(b)
+:=
+  if stop - i < 64 then Bit.add(Bit.add(acc, acc), c) else
+  let l := byteEqMask(b, i, 10);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let e2 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535)));
+  let h := Bit.and(Bit.and(Bit.or(Bit.shl(l, 1), c), Bit.xor(Bit.or(e1, e2), inv)), Bit.xor(l, 18446744073709551615));
+  let p := Bit.sub(h, Bit.and(Bit.shr(h, 1), 6148914691236517205));
+  let q := Bit.add(Bit.and(p, 3689348814741910323), Bit.and(Bit.shr(p, 2), 3689348814741910323));
+  let n := Bit.shr(Bit.mul(Bit.and(Bit.add(q, Bit.shr(q, 4)), 1085102592571150095), 72340172838076673), 56);
+  firstBlocks(b, i + 64, stop, w, inv, Bit.shr(l, 63), Bit.add(acc, n))
+
+-- Lines of b[i .. stop), which starts and ends with whole lines, whose first byte is in the ranges of w, or is not.
+partial def countFirst(b: Bytes, i: u64, stop: u64, w: u64, inv: u64) : u64
+  requires stop <= 17592186044416 && stop + 64 <= byteLen(b)
+:=
+  if i >= stop then 0 else
+  let lo := i / 16 * 16;
+  if stop - lo <= 64 then Bit.shr(firstIn(b, lo, i - lo, stop - lo, w, inv, 1), 1) else
+  let x := firstIn(b, lo, i - lo, 64, w, inv, 1);
+  let y := firstBlocks(b, lo + 64, stop, w, inv, Bit.and(x, 1), 0);
+  let rest := Bit.and(Bit.sub(stop, lo), 63);
+  let z := if rest = 0 then 0 else firstIn(b, stop - rest, 0, rest, w, inv, Bit.and(y, 1));
+  Bit.add(Bit.shr(x, 1), Bit.add(Bit.shr(y, 1), Bit.shr(z, 1)))
+
+-- The first byte from i on that begins a line and is in the ranges of w, or with inv is not, or NONE. c = 1 if a line begins
+-- at i.
+partial def nextFirst(b: Bytes, i: u64, stop: u64, w: u64, inv: u64, c: u64) : u64
+  requires stop <= 17592186044416 && stop + 64 <= byteLen(b)
+:=
+  if i >= stop then 18446744073709551615 else
+  let l := byteEqMask(b, i, 10);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let e2 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535)));
+  let h := Bit.and(Bit.and(Bit.or(Bit.shl(l, 1), c), Bit.xor(Bit.or(e1, e2), inv)), Bit.xor(l, 18446744073709551615));
+  if h != 0 then (let p := Bit.add(i, ctz(h)); if p < stop then p else 18446744073709551615) else
+  nextFirst(b, i + 64, stop, w, inv, Bit.shr(l, 63))
+
+-- The end of the first line from i on without a byte of the ranges, or with inv without one outside of them, or NONE. i is the
+-- start of a line, or hit = 1 says that its line has such a byte before i.
+partial def nextBare(b: Bytes, i: u64, stop: u64, w: u64, inv: u64, hit: u64) : u64
+  requires stop <= 17592186044416 && stop + 64 <= byteLen(b)
+:=
+  if i >= stop then 18446744073709551615 else
+  let l := byteEqMask(b, i, 10);
+  let m := Bit.xor(l, 18446744073709551615);
+  let e1 := Bit.xor(byteLtMask(b, i, Bit.and(Bit.shr(w, 16), 65535)), byteLtMask(b, i, Bit.and(w, 65535)));
+  let e2 := Bit.xor(byteLtMask(b, i, Bit.shr(w, 48)), byteLtMask(b, i, Bit.and(Bit.shr(w, 32), 65535)));
+  let s := Bit.add(Bit.and(Bit.xor(Bit.or(e1, e2), inv), m), hit);
+  let u := Bit.add(s, m);
+  let h := Bit.and(Bit.xor(u, 18446744073709551615), l);
+  if h != 0 then (let p := Bit.add(i, ctz(h)); if p < stop then p else 18446744073709551615) else
+  nextBare(b, i + 64, stop, w, inv, if u < m || s < hit then 1 else 0)
 
 def isUpper(c: u64) : bool := c >= 65 && c <= 90
 def isLower(c: u64) : bool := c >= 97 && c <= 122
@@ -6273,6 +6418,23 @@ partial def forgetHits(a: MutBytes, k: u64) : u64
   let v := byteSet64(a, MASK_AT() + k * 256, 0);
   forgetHits(a, k + 1)
 
+-- What L_LINES has for ranges of bytes: the third and the fourth, and one bit for each of these: it is ranges, a line matches
+-- that has none of them, one that begins with one of them, and it is the bytes outside of the ranges.
+def LINES_BY() : u64 := 9223372036854775808
+def LINES_BARE() : u64 := 4611686018427387904
+def LINES_FIRST() : u64 := 2305843009213693952
+def LINES_INV() : u64 := 1152921504606846976
+def outside(two: u64) : u64 := if Bit.and(two, LINES_INV()) != 0 then 18446744073709551615 else 0
+
+-- A position inside the first line at or after `from` (a line start) that L_LINES selects, or NONE.
+partial def nextLine(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if from >= stop || stop > BIG() || stop + 80 > byteLen(b) then NONE() else
+  let two := byteGet64(a, L_LINES());
+  if Bit.and(two, LINES_FIRST()) != 0 then nextFirst(b, from, stop, byteGet64(a, L_RANGES()), outside(two), 1)
+  else nextBare(b, from, stop, byteGet64(a, L_RANGES()), outside(two), 0)
+
 -- A position inside the first line at or after `from` (a line start) that the automaton selects, or NONE.
 partial def nextCandidate(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
   requires byteLen(a) >= AR()
@@ -6299,6 +6461,7 @@ partial def nextCandidate(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
     let u := blame(a, Bit.mul(Bit.sub(if r < NONE() then r else stop, from), DFA()));
     r
   )
+  else if mode = 5 then nextLine(a, b, from, stop)
   else if mode = 1 && from < stop then from
   else NONE()
 
@@ -6480,7 +6643,14 @@ partial def countBlocks(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
     if byteGet64(a, O_INVERT()) = 0 then hits else Bit.sub(countByte(b, pos, end0, 10, 0), hits)
   ) else
   let two := byteGet64(a, L_LINES());
-  countLines(b, pos, end0, Bit.sub(Bit.and(two, 65535), 1), Bit.shr(two, 16), if byteGet64(a, O_INVERT()) != 0 then 18446744073709551615 else 0)
+  let invert := byteGet64(a, O_INVERT()) != 0;
+  if two < LINES_BY() then countLines(b, pos, end0, Bit.sub(Bit.and(two, 65535), 1), Bit.shr(two, 16), if invert then 18446744073709551615 else 0) else
+  let w := byteGet64(a, L_RANGES());
+  if Bit.and(two, LINES_FIRST()) != 0 then (
+    let n := countFirst(b, pos, end0, w, outside(two));
+    if !invert || pos >= end0 then n else Bit.sub(countByte(b, pos, end0, 10, 0), n)
+  ) else
+  countRanges(b, pos, end0, w, Bit.and(two, 1152921504606846975), outside(two), if invert != (Bit.and(two, LINES_BARE()) != 0) then 18446744073709551615 else 0)
 
 -- Selected lines in b[pos .. stop), at most F_LEFT.
 partial def countSelected(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
@@ -8062,6 +8232,84 @@ partial def oneByte(a: MutBytes, n: u64) : bool
   if nNext(a, item) != 0 && nOp(a, n) = T_CAT() then false else
   if !isPlace(a, item) then false else oneByte(a, nNext(a, n))
 
+-- Where the range of members of the set at d ends that begins at `from`, looking from c on. A line end may be within it.
+def inSet64(a: MutBytes, d: u64, c: u64) : bool := Bit.and(Bit.shr(g64(a, Bit.add(d, Bit.mul(Bit.shr(c, 6), 8))), Bit.and(c, 63)), 1) != 0
+partial def setEnd(a: MutBytes, d: u64, from: u64, c: u64) : u64 :=
+  if c >= 256 then 256 else
+  if inSet64(a, d, c) || (c = 10 && from < 10 && inSet64(a, d, 11)) then setEnd(a, d, from, c + 1) else c
+
+-- The ranges of the set at d from byte c on, behind the n that w and v have already, for L_RANGES and L_LINES. Returns how
+-- many there are, or 9 for more than four.
+partial def setRanges(a: MutBytes, d: u64, c: u64, n: u64, w: u64, v: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if c >= 256 then (let x := byteSet64(a, L_RANGES(), w); let y := byteSet64(a, L_LINES(), Bit.or(v, LINES_BY())); n) else
+  let e := setEnd(a, d, c, c);
+  if e = c then setRanges(a, d, c + 1, n, w, v) else
+  if n >= 4 then 9 else
+  let one := Bit.shl(Bit.or(c, Bit.shl(e, 16)), Bit.and(Bit.mul(n, 32), 63));
+  setRanges(a, d, Bit.add(e, 1), n + 1, if n < 2 then Bit.or(w, one) else w, if n < 2 then v else Bit.or(v, one))
+
+partial def uniteSources(a: MutBytes, k: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= byteGet64(a, L_NG()) || k >= SRC_MAX() then 0 else
+  let u := unionSet(a, TRY_SET(), srcSet(srcOf(k), 0));
+  uniteSources(a, k + 1)
+
+-- Is n the only branch, and told by one class of bytes? 6 if it is like ^[...]*$ or ^$: then the lines that match are those
+-- without any other byte. 5 if it is like ^[...], or with something behind it that may be missing. Or 0.
+def isAnchor(a: MutBytes, n: u64, kind: u64) : bool := n != 0 && nOp(a, n) = T_ASSERT() && nX(a, n) = kind
+partial def allMayMiss(a: MutBytes, n: u64) : bool := n = 0 || (nOp(a, n) = T_REP() && Bit.and(nY(a, n), 65535) = 0 && allMayMiss(a, nNext(a, n)))
+partial def lineKind(a: MutBytes, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 || nNext(a, n) != 0 || nOp(a, n) != T_CAT() || !isAnchor(a, nX(a, n), A_BOL()) then 0 else
+  let m := nNext(a, nX(a, n));
+  if m = 0 then 0 else
+  if isPlace(a, m) then (if allMayMiss(a, nNext(a, m)) then 5 else 0) else
+  let rep := nOp(a, m) = T_REP();
+  if rep && (nY(a, m) != 4294901760 || !isPlace(a, nX(a, m))) then 0 else
+  let last := if rep then nNext(a, m) else m;
+  if isAnchor(a, last, A_EOL()) && nNext(a, last) = 0 then 6 else 0
+
+-- The bytes of the class of such a tree are added to TRY_SET.
+partial def lineSet(a: MutBytes, n: u64) : u64 :=
+  let m := nNext(a, nX(a, n));
+  if nOp(a, m) = T_ASSERT() then 0 else
+  let c := inAscii(a, if nOp(a, m) = T_REP() then nX(a, m) else m);
+  if nOp(a, c) = T_BYTE() then addBit(a, TRY_SET(), nX(a, c)) else unionSet(a, TRY_SET(), nX(a, c))
+
+-- Can the lines be told block by block, by one class of bytes, and cheaper than by the best plan so far, which takes `limit`
+-- per byte? Returns 5 or 6 as above if that is now the plan, or 4 if lines are to be counted and every match is one byte.
+partial def linesClass(a: MutBytes, limit: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if byteGet64(a, O_EOL()) != 10 || limit < RANGES(3) then 0 else
+  let sel := byteGet64(a, R_SEL());
+  let kind := lineKind(a, sel);
+  if kind = 0 && (byteGet64(a, O_COUNT()) = 0 || byteGet64(a, O_FIRST()) != 0 || !oneByte(a, sel)) then 0 else
+  let z := clearSet(a, TRY_SET());
+  let u := if kind = 0 then uniteSources(a, 0) else lineSet(a, sel);
+  -- the class or the bytes outside of it, whichever has fewer ranges
+  let own := setRanges(a, TRY_SET(), 0, 0, 0, 0);
+  let v := invertSet(a, TRY_SET());
+  let other := if own < 2 then 9 else setRanges(a, TRY_SET(), 0, 0, 0, 0);
+  let turned := other < own && other <= 2;
+  let n := if turned then other else (let x := invertSet(a, TRY_SET()); setRanges(a, TRY_SET(), 0, 0, 0, 0));
+  -- a mask for the line ends, and two for each range
+  let cost := RANGES(Bit.add(1, Bit.mul(n, 2)));
+  if n > (if kind = 0 then 4 else 2) || limit < cost then byteSet64(a, L_LINES(), 0) else
+  let w := byteSet64(a, L_COST(), cost);
+  let way := if kind = 5 then LINES_FIRST() else if kind = 6 then LINES_BARE() else 0;
+  let x := byteSet64(a, L_LINES(), Bit.or(Bit.or(byteGet64(a, L_LINES()), way), if turned != (kind = 6) then LINES_INV() else 0));
+  if kind = 0 then 4 else
+  let y := byteSet64(a, L_PROMISE(), 0);
+  let e := byteSet64(a, L_EXACT(), 0);
+  let t := byteSet64(a, L_SCANS(), 0);
+  let q := byteSet64(a, L_MODE(), 5);
+  kind
+
 -- The bytes of the only scan are the whole pattern. Is it cheaper to count lines block by block than match by
 -- match? The sample tells how often a line ends and how often the bytes stand.
 def linesByte(a: MutBytes) : u64
@@ -8139,8 +8387,10 @@ partial def planFor(a: MutBytes, b: Bytes, lo: u64, hi: u64) : u64
   let u6 := byteSet64(a, L_COST(), limit);
   let r1 := if run < other then (let e := noteExact(a); let n := byteSet64(a, NBEST(), 0); byteSet64(a, L_PROMISE(), hits2))
             else if pick != 0 && real < lines then (let h := useScans(a, b, lo, hi); noteExact(a)) else 0;
+  let class := linesClass(a, limit);
+  if class = 5 || class = 6 then 0 else
   -- the gram scan costs its probes, which are a window of the shortest branch apart at most, and some hits
-  if Bit.mul(Bit.sub(limit, 10), Bit.sub(gramReach(a, 0, 0, 0, 17), 1)) <= PROBE() then (if run < other || real < lines then 0 else useLines(a, lines)) else
+  if class != 0 || Bit.mul(Bit.sub(limit, 10), Bit.sub(gramReach(a, 0, 0, 0, 17), 1)) <= PROBE() then (if run < other || real < lines then 0 else useLines(a, lines)) else
   let want := if sources <= 2 then 4096 else if sources <= 8 then 2048 else 1024;
   let v7 := byteSet64(a, L_EFFORT(), Bit.add(byteGet64(a, L_EFFORT()), Bit.add(60000000, Bit.mul(sources, 4000000))));
   let u7 := byteSet64(a, L_NS(), sampleWords(a, b, lo, hi, (hi - lo) / want + 1, 0));
@@ -8243,7 +8493,7 @@ partial def asciiPlan(a: MutBytes, b: Bytes, lo: u64, hi: u64, watch: u64) : u64
   let v := planFor(a, b, lo, hi);
   let mode := byteGet64(a, L_MODE());
   if byteGet64(a, L_ASCII()) != 1 then (let w := byteSet64(a, P_HIGH(), 0); NONE()) else
-  if mode = 2 || mode = 3 then Bit.add(byteGet64(a, L_COST()), watch) else NONE()
+  if mode = 2 || mode = 3 || byteGet64(a, L_LINES()) != 0 then Bit.add(byteGet64(a, L_COST()), watch) else NONE()
 
 def watchLines(a: MutBytes, cost: u64, watch: u64) : u64
   requires byteLen(a) >= AR()

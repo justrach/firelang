@@ -2081,6 +2081,61 @@ def character_files():
             'mixed': '\n'.join(mixed) + '\n', 'torn': torn, 'turns': '\n'.join(turns) + '\n', 'last': '\n'.join(plain * 60 + ['a \u017fTRing']), 'first': '\n'.join(['reéurn'] + plain * 60) + '\n'}
 
 
+CLASS_PATTERNS = (
+    '[0-9]', '[a-c]', '[0-9a-f]', '[[:alnum:]_]', '[[:alpha:]]', '[[:space:]]', '[[:punct:]]', '[xyzq]', '[bdfh]', '[bdfhj]', '[^ -~]', '[^a]', '[^0-9]', '[^0-9a-f]',
+    '[^[:alnum:]_ .]', '[\t-\r]', '[\x01-\x08]', '[!-~]', '[~]', '[z-~]', '[\x7f]', '[}-\x7f]', '(a|b|[0-9])', '[ac]|[eg]', '[a-c]|x|[0-9]', '.', '[0-9]|',
+    # lines without any other byte, and some that are not quite that
+    '^$', '^ *$', '^k*$', '^[[:space:]]*$', '^[k-m ]*$', '^[^k]*$', '^[^0-9]*$', '^[0-9a-fk]*$', '^(k|z)*$', '^[bdfhj]*$', '^[^bdfhj]*$', '^k+$', '^(k*)$', '^k*', 'k*$', '^k{0,9}$', '^k*z$',
+    '^ *$|^k', '^$|^#', '[^\x7f]', '[^~\x7f]', '^[}-\x7f]*$',
+    # lines that begin with one of them, and some that are not quite that
+    '^k', '^0', '^[0-9]', '^[a-j0-9]', '^[^k]', '^[^\x7f]', '^[bdf]', '^k.*', '^[0-9]k*[a-z]*', '^k?0', '^k|^0', '^kk', '^0$', '^[[:space:]]', '^(k)', '^\\bk', '^[^ ]*k')
+
+
+def check_classes(candidate, ref_grep, root, env):
+    """Lines that have a byte of a class, begin with one, or have no other byte. They are told in blocks of 64 bytes: ranges
+    of bytes, their ends, and lines that begin or end at every place of a block."""
+    work = root / 'classes'
+    work.mkdir()
+    rng = random.Random(1291)
+    common = b'abcdefghijklmnopqrstuvwxyz .,_'
+    rare = bytes(range(1, 10)) + bytes(range(11, 128))
+    files = {}
+    for number, (share, high) in enumerate(((.02, False), (.2, False), (.01, True), (0, False))):
+        lines = []
+        for i in range(2600):
+            size = rng.choice((0, 0, 1, 2, 63, 64, 65, rng.randrange(20), rng.randrange(90), rng.randrange(260)))
+            letters = rng.choice((common, common, b'gijklm ', b'k'))
+            one = bytearray(rng.choice(rare if rng.random() < share else letters) for _ in range(size))
+            if high and size and i % 9 == 0:
+                one[rng.randrange(size)] = rng.randrange(128, 256)
+            lines.append(bytes(one))
+        files[f'mixed{number}'] = b'\n'.join(lines) + (b'' if number % 2 else b'\n')
+    # one member of a class in a line, at every place, and lines that end at every place
+    files['places'] = b''.join(b'k' * before + byte + b'k' * after + b'\n' + b'k' * 9 + b'\n' for before in range(66) for after in (0, 1, 70) for byte in (b'0', b'9', b'/', b':', b'a', b'\x7f')) + b'\x7f\xe9\x7f\n\xff\n~\x7f\n\x80\x7f\n'
+    files['short'] = b'k\n0\n\nz~'
+    files['empty lines'] = b'\n' * 300
+    # a NUL byte behind the first lines, and many blocks
+    files['nul'] = files['mixed0'][:70000] + b'k0k\n' * 9000 + b'\0k\n' + files['mixed0'][:5000]
+    files['large'] = (files['mixed0'] + files['mixed1'] + b'\n') * 4
+    for name, data in files.items():
+        (work / name).write_bytes(data)
+    settle(work)
+    passed = 0
+    for locale in ('C', 'C.UTF-8'):
+        here = {**env, 'LC_ALL': locale}
+        for pattern in CLASS_PATTERNS:
+            for flags in (['-c'], ['-c', '-v'], ['-c', '-m', '900'], ['-c', '-a'], ['-c', '-v', '-a'], ['-c', '-x'], ['-c', '-z'], ['-n', '-a'], ['-b', '-v', '-a'],
+                          ['-n', '-a', '-m', '70', '-A', '1']):
+                args = [*flags, '-E', '-e', pattern, *files]
+                want = subprocess.run([ref_grep, *args], cwd=work, env=here, capture_output=True)
+                for threads in ('1', '4'):
+                    got = subprocess.run([candidate, '-j', threads, *args], cwd=work, env=here, capture_output=True)
+                    if (got.returncode, got.stdout) != (want.returncode, want.stdout):
+                        raise AssertionError(f'{args} with {threads} threads in the locale {locale}: {got.stdout[:400]!r} for {want.stdout[:400]!r}')
+                    passed += 1
+    return passed
+
+
 def check_sequences(candidate, ref_grep, work, env):
     """Which bytes are characters: a line with others is not printed as text. fgrep looks at 64 bytes at a time, from
     the first byte above 127 on, so the sequences of all kinds, whole and cut, stand at the borders of these."""
@@ -2581,6 +2636,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
     passed += check_holes(candidate, ref_grep, root, env)
+    passed += check_classes(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)
     passed += check_long_paths(candidate, ref_grep, root, env)
 

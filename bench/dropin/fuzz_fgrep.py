@@ -899,7 +899,7 @@ def read_less(case, want, got):
     data, start = case['files'][case['names'][0]], case.get('start', 0)
     if (got[3] - start) % BLOCK and got[3] != len(data) or (want[3] - start) % PAGE and want[3] != len(data):
         return False
-    return max(map(len, data[start:max(want[3], got[3])].split(b'\n'))) > PAGE - 64
+    return max(map(len, data[start:max(want[3], got[3])].split(b'\0' if '-z' in case['options'] else b'\n'))) > PAGE - 64
 
 
 def border_moved(case, want, got, tools, work, env):
