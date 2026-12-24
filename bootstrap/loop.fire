@@ -196,7 +196,8 @@ partial def lMt(s:u64,r:u64):u64:=let a:=if lGe(s,185,3)then 0 else put(185,0);l
 -- A jump target's code assumes the parked products, pointers and fields that were
 -- cached when it was bound (148 state arms, 149 inner header). Jump only if they hold.
 partial def lSn(s:u64,c:u64,n:u64):bool:=n=0||((cell(s)=0||cell(s)=cell(c))&&lSn(s+1,c+1,n-1))
-partial def lSh(s:u64):bool:=lSn(s,185,5)&&lSn(s+5,190,2)&&lSn(s+7,216,2)&&lSn(s+9,226,2)&&lSn(s+11,239,9)&&lSn(s+20,193,2)
+partial def lKh(s:u64,c:u64,n:u64):bool:=cell(s)=0||lGe(s,c,n)
+partial def lSh(s:u64):bool:=lKh(s,185,3)&&lKh(s+3,188,2)&&lKh(s+5,190,2)&&lKh(s+7,216,2)&&lKh(s+9,226,2)&&lSn(s+11,239,9)&&(cell(s+21)=0||lGe(s+20,193,2))
 -- `if x=0 then 0 else x-1` / `Bit.sub(x, 1)`. Base of the decrement, or 0.
 partial def loopDecBase(e:u64):u64:=if cell(e)=11&&cell(cell(e+2))=5&&a5(cell(e+3))=1 then cell(e+2)else if cell(e)=143&&cell(cell(e+2))=5&&a5(cell(cell(e+2)+5))=1 then cell(e+2)else 0
 partial def lCd(x:u64,r:u64):u64:=let d:=qG(x);let a:=emit(4043309087+d*32);let b:=emit(3506438144+1024+d*32+r);let c:=emit(2592079872+r*65536+31*32+r);r
