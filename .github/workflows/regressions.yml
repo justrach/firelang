@@ -14,6 +14,7 @@ on:
       - 'bench/languages/**'
       - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
+      - '.github/actions/**'
   push:
     branches: [main, dropin-hillclimb]
     paths:
@@ -26,21 +27,18 @@ on:
       - 'bench/languages/**'
       - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
+      - '.github/actions/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One run per branch at a time; the newest push waits for it.
-concurrency:
-  group: regressions-${{ github.ref }}
-
 env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
-  test:
-    name: ${{ matrix.part }} (${{ matrix.host.name }})
+  # In each group one job runs and the newest push waits for it, so a slow one holds up nobody else.
+  checks:
     strategy:
       fail-fast: false
       matrix:
@@ -48,9 +46,10 @@ jobs:
           - {name: linux-x64, os: ubuntu-24.04}
           - {name: linux-arm64, os: ubuntu-24.04-arm}
           - {name: macos-arm64, os: macos-15}
-        part: [checks, tools]
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 150
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-checks-${{ matrix.host.name }}
     defaults:
       run:
         shell: bash
@@ -61,59 +60,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      # The cross compilers only recommend the headers of the C library, so those are named here.
-      - name: Install the references, qemu and the cross compilers
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gawk original-awk mawk jq strace pkg-config llvm lld qemu-user-static gcc-mingw-w64-x86-64
-          if [ "$(uname -m)" = x86_64 ]; then sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross; fi
-          # Some cases hide /proc in a namespace of their own.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - name: Install the references
-        if: runner.os == 'macOS'
-        run: brew install pkgconf coreutils
-      - name: Install fd and Zig
-        run: |
-          cargo install fd-find --version 10.5.2 --locked --root "$RUNNER_TEMP/fd"
-          echo "$RUNNER_TEMP/fd/bin" >> "$GITHUB_PATH"
-          python -m pip install --only-binary=:all: ziglang==0.15.2
-          python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
-      - name: Install the pinned Z3
-        run: |
-          python - "${{ matrix.host.name }}" <<'PY'
-          import hashlib, pathlib, subprocess, sys, zipfile
-          sys.path.insert(0, 'tools')
-          from release_solvers import ARCHIVES
-          platform, digest = ARCHIVES[sys.argv[1]]
-          name = 'z3-4.15.4-' + platform
-          url = f'https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/{name}.zip'
-          archive = pathlib.Path('.fire-build/z3.zip'); archive.parent.mkdir(exist_ok=True)
-          subprocess.run(['curl', '--proto', '=https', '--retry', '3', '-fsSL', url, '-o', archive], check=True)
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, 'Z3 archive has another digest'
-          zipfile.ZipFile(archive).extractall('.fire-build')
-          (pathlib.Path('.fire-build') / name).rename('.fire-build/z3-host')
-          PY
-          z3="$PWD/.fire-build/z3-host"
-          mkdir -p "$z3/lib/pkgconfig"
-          mv "$z3"/bin/libz3.* "$z3/lib/"
-          chmod 755 "$z3/bin/z3"
-          if [ "$RUNNER_OS" = macOS ]; then
-            install_name_tool -id "$z3/lib/libz3.dylib" "$z3/lib/libz3.dylib"
-            codesign -f -s - "$z3/lib/libz3.dylib"
-            codesign -f -s - "$z3/bin/z3"
-          else
-            echo "LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
-            echo "LD_LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
-          fi
-          printf 'libdir=%s/lib\nName: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
-          echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "$z3/bin" >> "$GITHUB_PATH"
-      - name: Build the compiler from its C seed
-        run: sh bootstrap/build.sh --seed
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: ${{ matrix.host.name }}
       # Every check runs, also after one that failed; the step ends with the names of those that did.
       - name: Compiler and runtime
-        if: matrix.part == 'checks'
         run: |
           # These need Metal, the NEON emitters or the object files of macOS.
           mac=' bytes_neon call_loop checked_bytes_atomics checked_slices compiled_security edit_batches frame_fold grid_emitter indexed_mem neon_safety neon_word root system_while word_mem '
@@ -132,8 +83,33 @@ jobs:
             echo "::endgroup::"; echo "$end $name $((SECONDS - start)) s"
           done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+
+  tools:
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04}
+          - {name: linux-arm64, os: ubuntu-24.04-arm}
+          - {name: macos-arm64, os: macos-15}
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 90
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-tools-${{ matrix.host.name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: ${{ matrix.host.name }}
       - name: Build the five tools
-        if: matrix.part == 'tools'
         run: |
           targets=native; [ "$RUNNER_OS" = macOS ] || targets=${{ matrix.host.name }}
           [ "$targets" != linux-x64 ] || targets='linux-x64 linux-x64-v3'
@@ -146,7 +122,6 @@ jobs:
             done
           done
       - name: The five tools against their references
-        if: matrix.part == 'tools'
         run: |
           failed=
           for target in $TARGETS; do for tool in fdu ffd fgrep fjq fawk; do
@@ -156,7 +131,7 @@ jobs:
           done; done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - name: The five tools on random input
-        if: matrix.part == 'tools' && !cancelled()
+        if: ${{ !cancelled() }}
         run: |
           bin=.fire-build/regressions/${TARGETS%% *}; failed=
           python -B bench/dropin/fuzz_walk.py "$bin/ffd" "$bin/fdu" || failed="$failed walk"
@@ -164,7 +139,7 @@ jobs:
           python -B bench/dropin/fuzz_fawk.py "$bin/fawk" || failed="$failed fawk"
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - uses: actions/upload-artifact@v4
-        if: matrix.part == 'tools' && !cancelled()
+        if: ${{ !cancelled() }}
         with:
           name: tools-${{ matrix.host.name }}
           path: .fire-build/regressions/
@@ -172,12 +147,12 @@ jobs:
           if-no-files-found: error
       # Windows has no references, so its machines run the kits and the buffers of the runtime only.
       - name: Build the kits and a test of the runtime for Windows
-        if: matrix.part == 'tools' && matrix.host.name == 'linux-x64' && !cancelled()
+        if: matrix.host.name == 'linux-x64' && !cancelled()
         run: |
           sh tools/package_tools.sh .fire-build/windows/kits --target windows-x64 --target windows-arm64
           python -B bench/check_os_win.py --build .fire-build/windows/runtime
       - uses: actions/upload-artifact@v4
-        if: matrix.part == 'tools' && matrix.host.name == 'linux-x64' && !cancelled()
+        if: matrix.host.name == 'linux-x64' && !cancelled()
         with:
           name: windows
           path: .fire-build/windows/
@@ -187,8 +162,8 @@ jobs:
   # Fire against Blood on the files that the tools are tuned on; the output of each run has to be that of the standard
   # tool. Machines of GitHub are shared, so a few hundredths are noise. These numbers are for tuning, not for publishing.
   timings:
-    needs: test
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: tools
+    if: ${{ !cancelled() && needs.tools.result != 'cancelled' && github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +173,8 @@ jobs:
           - {name: macos-arm64, os: macos-15, target: native}
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 60
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-timings-${{ matrix.host.name }}
     defaults:
       run:
         shell: bash
@@ -238,14 +215,16 @@ jobs:
           done; done
 
   windows:
-    needs: test
-    if: ${{ !cancelled() }}
+    needs: tools
+    if: ${{ !cancelled() && needs.tools.result != 'cancelled' }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-windows-${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
