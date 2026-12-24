@@ -57,7 +57,7 @@ def NONE() : u64 := 4611686018427387904
 def BIG() : u64 := 17592186044416
 
 -- Options, set once while parsing the command line.
-def O_KIND() : u64 := 65536  -- pattern syntax: 0 basic, 1 extended, 2 fixed, 3 not chosen yet (basic)
+def O_KIND() : u64 := 65536  -- pattern syntax: 0 basic, 1 extended, 2 fixed, 3 not chosen yet (basic), 4 Perl
 def O_ICASE() : u64 := 65544  -- -i
 def O_INVERT() : u64 := 65552  -- -v
 def O_WORD() : u64 := 65560  -- -w
@@ -192,6 +192,21 @@ def F_DEV() : u64 := 66416
 def F_INO() : u64 := 66424
 def F_FROM() : u64 := 66960  -- where standard input was when its search began, plus one; NONE if it has no such place, 0 in other files
 def F_AFTER() : u64 := 66968  -- the end of the line that ended the search, counted from there
+def P_FLAGS() : u64 := 66976  -- with -P: the options in force in the pattern, see FL_FOLD
+def P_NAMES() : u64 := 66984  -- how many groups have a name
+def P_SETN() : u64 := 66992   -- how many pairs there are, see PAIRS
+def P_CAPS() : u64 := 67000   -- the pattern refers to groups
+def P_KEEP() : u64 := 67008   -- it has a \K
+def G_PERL() : u64 := 67016   -- what is known about it, see IS_PERL; 0 without -P
+def G_NMARK() : u64 := 67024  -- how many loops of it note where a round begins
+def G_GENS() : u64 := 67032   -- number of the last search, see plRun
+def G_SP() : u64 := 67040     -- end of its records when it found a match
+def G_TOP() : u64 := 67048    -- the text it looks at, and what holds at both ends
+def G_HI() : u64 := 67056
+def G_EDGE() : u64 := 67064
+def L_NEXT() : u64 := 67392   -- what the automaton selects next behind L_NEXTAT in a text that ends at L_NEXTTO, 0 = not known
+def L_NEXTAT() : u64 := 67400
+def L_NEXTTO() : u64 := 67408
 
 -- Whole run.
 def G_OUT() : u64 := 66432  -- bytes waiting in the output area
@@ -841,7 +856,7 @@ partial def setFlag(a: MutBytes, id: u64) : u64 uses [Io]
   if id = 69 then setKind(a, 1)                              -- E
   else if id = 70 then setKind(a, 2)                         -- F
   else if id = 71 then setKind(a, 0)                         -- G
-  else if id = 80 then badArg(a, lit("Perl matching not supported in a --disable-perl-regexp build\n"))
+  else if id = 80 then setKind(a, 4)                         -- P
   else if id = 105 || id = 121 then seti(a, O_ICASE(), 1)    -- i y
   else if id = 64 then seti(a, O_ICASE(), 0)                 -- no-ignore-case
   else if id = 118 then seti(a, O_INVERT(), 1)               -- v
@@ -2828,6 +2843,1252 @@ partial def compileList(a: MutBytes, head: u64, flags: u64) : u64
   start
 
 -- ============================================================================
+-- Section 6b: Perl patterns (-P)
+-- ============================================================================
+
+-- The parser makes the tree of section 5, with two more kinds of nodes. A T_REP that takes as little as it can has 1 in
+-- its last field. A character of several bytes is a T_CAT with y = 1. What GNU grep does with PCRE2 10.42 is the measure:
+-- \w, \d, \s, \b and the POSIX classes know ASCII only, and (?i) knows all of Unicode. Whatever is not known here is
+-- refused, never taken for something else.
+def T_LOOK() : u64 := 10  -- x = child, y = kind
+def T_KEEP() : u64 := 11  -- \K
+-- Kinds of T_LOOK, and with two more the kinds of groups in the parser.
+def AHEAD() : u64 := 0
+def NOT_AHEAD() : u64 := 1
+def BEHIND() : u64 := 2
+def NOT_BEHIND() : u64 := 3
+def ATOMIC() : u64 := 4
+def CAPTURES() : u64 := 5
+def PLAIN() : u64 := 6
+
+-- Assertions about the piece of a line that is searched: a byte that belongs to no character splits a line.
+def A_TOP() : u64 := 9    -- \A
+def A_END() : u64 := 10   -- \z
+
+-- Bits of P_FLAGS: the letters i m s x n U, and \Q.
+def FL_FOLD() : u64 := 1
+def FL_LINES() : u64 := 2
+def FL_DOTALL() : u64 := 4
+def FL_SPACE() : u64 := 8
+def FL_NOCAP() : u64 := 32
+def FL_LAZY() : u64 := 64
+def FL_QUOTE() : u64 := 128
+
+def flagged(a: MutBytes, bit: u64) : bool
+  requires byteLen(a) >= AR()
+:= Bit.and(byteGet64(a, P_FLAGS()), bit) != 0
+
+-- Characters are collected as pairs of numbers, first and last, before they become a set.
+def PAIRS() : u64 := 520192
+def PAIR_MAX() : u64 := 16000
+def pairLo(a: MutBytes, k: u64) : u64 := g32(a, Bit.add(PAIRS(), Bit.mul(k, 8)))
+def pairHi(a: MutBytes, k: u64) : u64 := g32(a, Bit.add(PAIRS() + 4, Bit.mul(k, 8)))
+def setPair(a: MutBytes, k: u64, lo: u64, hi: u64) : u64 :=
+  let u := p32(a, Bit.add(PAIRS(), Bit.mul(k, 8)), lo);
+  p32(a, Bit.add(PAIRS() + 4, Bit.mul(k, 8)), hi)
+
+def topChar(a: MutBytes) : u64
+  requires byteLen(a) >= AR()
+:= if byteGet64(a, O_UTF8()) != 0 then 1114111 else 255
+
+-- Add lo .. hi to the pairs from number `from` on.
+def addPair(a: MutBytes, from: u64, lo: u64, hi: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let n := byteGet64(a, P_SETN());
+  let top := least(hi, topChar(a));
+  if lo > top then 0 else
+  if n >= PAIR_MAX() then perr(a, 120) else
+  let last := Bit.sub(n, 1);
+  if n > from && pairLo(a, last) <= lo && lo <= Bit.add(pairHi(a, last), 1) then (if top > pairHi(a, last) then setPair(a, last, pairLo(a, last), top) else 0) else
+  let u := setPair(a, n, lo, top);
+  byteSet64(a, P_SETN(), n + 1)
+
+partial def sinkPair(a: MutBytes, k: u64, from: u64, lo: u64, hi: u64) : u64 :=
+  if k <= from || k = 0 || pairLo(a, Bit.sub(k, 1)) <= lo then setPair(a, k, lo, hi) else
+  let u := setPair(a, k, pairLo(a, k - 1), pairHi(a, k - 1));
+  sinkPair(a, k - 1, from, lo, hi)
+
+partial def sortPairs(a: MutBytes, from: u64, k: u64, n: u64) : u64 :=
+  if k >= n then 0 else
+  let u := sinkPair(a, k, from, pairLo(a, k), pairHi(a, k));
+  sortPairs(a, from, k + 1, n)
+
+partial def mergePairs(a: MutBytes, k: u64, n: u64, last: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= n then byteSet64(a, P_SETN(), Bit.add(last, 1)) else
+  let lo := pairLo(a, k);
+  let hi := pairHi(a, k);
+  if lo <= Bit.add(pairHi(a, last), 1) then (
+    let u := if hi > pairHi(a, last) then setPair(a, last, pairLo(a, last), hi) else 0;
+    mergePairs(a, k + 1, n, last)
+  ) else
+  let u := setPair(a, Bit.add(last, 1), lo, hi);
+  mergePairs(a, k + 1, n, Bit.add(last, 1))
+
+-- Put the pairs from number `from` on in order, without overlaps.
+partial def tidyPairs(a: MutBytes, from: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let n := byteGet64(a, P_SETN());
+  if n <= Bit.add(from, 1) then 0 else
+  let u := sortPairs(a, from, Bit.add(from, 1), n);
+  mergePairs(a, Bit.add(from, 1), n, from)
+
+-- Replace ordered pairs k .. n by what lies between them; `next` is the first number not dealt with. Each is read
+-- before its place is written.
+partial def invertPairs(a: MutBytes, k: u64, n: u64, out: u64, next: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= n then (
+    if next > topChar(a) then byteSet64(a, P_SETN(), out) else
+    let u := setPair(a, out, next, topChar(a));
+    byteSet64(a, P_SETN(), Bit.add(out, 1))
+  ) else
+  let lo := pairLo(a, k);
+  let hi := pairHi(a, k);
+  let u := if lo > next then setPair(a, out, next, lo - 1) else 0;
+  invertPairs(a, k + 1, n, if lo > next then Bit.add(out, 1) else out, Bit.add(hi, 1))
+
+-- The capital of c as PCRE2 compares characters with (?i): letters are alike if they fold to the same one. That differs
+-- from capitals for seven of them.
+partial def perlUpper(a: MutBytes, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if c < 128 then (if isLower(c) then c - 32 else c)
+  else if byteGet64(a, O_UTF8()) = 0 || c = 304 || c = 305 then c
+  else if c = 1012 then 920 else if c = 7838 then 223 else if c = 8486 then 937 else if c = 8490 then 75 else if c = 8491 then 197
+  else Bit.and(casesOf(a, c), 4294967295)
+
+-- More characters with the capital u, besides its small letter and those of oddCases.
+def perlMore(u: u64) : u64 :=
+  if u = 75 then 8490 else if u = 197 then 8491 else if u = 223 then 7838 else if u = 920 then 1012 else if u = 937 then 8486
+  else if u = 1042 then 7296 else if u = 1044 then 7297 else if u = 1054 then 7298 else if u = 1057 then 7299
+  else if u = 1058 then 7300 + 7301 * 4294967296 else if u = 1066 then 7302 else if u = 1122 then 7303 else if u = 42570 then 7304 else 0
+
+-- Put all characters like c at FORMS_AT, the capital first, and return their number.
+partial def perlForms(a: MutBytes, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := perlUpper(a, c);
+  let n1 := addForm(a, u, 0, 0);
+  if u = 304 || u = 305 || u = 0 then n1 else
+  if byteGet64(a, O_UTF8()) = 0 then (if isUpper(u) then addForm(a, u + 32, 0, n1) else n1) else
+  let odd := if u = 73 then 0 else oddCases(u);
+  let more := perlMore(u);
+  let n2 := addForm(a, Bit.shr(casesOf(a, u), 32), 0, n1);
+  let n3 := addForm(a, Bit.and(odd, 4294967295), 0, n2);
+  let n4 := addForm(a, Bit.shr(odd, 32), 0, n3);
+  let n5 := addForm(a, Bit.and(more, 4294967295), 0, n4);
+  addForm(a, Bit.shr(more, 32), 0, n5)
+
+partial def addForms(a: MutBytes, k: u64, n: u64, lo: u64, hi: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= n then 0 else
+  let c := g32(a, Bit.add(FORMS_AT(), Bit.mul(k, 4)));
+  let u := if c >= lo && c <= hi then 0 else addPair(a, 0, c, c);
+  addForms(a, k + 1, n, lo, hi)
+
+-- The first character from c on that may have another case.
+def nextCased(c: u64) : u64 :=
+  if c < 65 then 65 else if c > 90 && c < 97 then 97 else if c > 122 && c < 181 then 181
+  else if c < 1424 then c else if c < 4256 then 4256 else if c < 4352 then c else if c < 5024 then 5024 else if c < 5118 then c
+  else if c < 7296 then 7296 else if c < 7360 then c else if c < 7545 then 7545 else if c < 7567 then c
+  else if c < 7680 then 7680 else if c < 8192 then c else if c < 8486 then 8486 else if c < 8581 then c
+  else if c < 9398 then 9398 else if c < 9450 then c else if c < 11264 then 11264 else if c < 11566 then c
+  else if c < 42560 then 42560 else if c < 43008 then c else if c < 43859 then 43859 else if c < 43968 then c
+  else if c < 65313 then 65313 else if c < 65371 then c else if c < 66560 then 66560 else if c < 66816 then c
+  else if c < 66928 then 66928 else if c < 67008 then c else if c < 68736 then 68736 else if c < 68864 then c
+  else if c < 71840 then 71840 else if c < 71904 then c else if c < 93760 then 93760 else if c < 93824 then c
+  else if c < 125184 then 125184 else if c < 125252 then c else NONE()
+
+-- Add what is like one of c .. hi, which are part of the pair lo .. hi.
+partial def foldPair(a: MutBytes, c: u64, lo: u64, hi: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let d := nextCased(c);
+  if d > hi || byteGet64(a, P_ERR()) != 0 then 0 else
+  let u := addForms(a, 0, perlForms(a, d), lo, hi);
+  foldPair(a, Bit.add(d, 1), lo, hi)
+
+-- Add lo .. hi as the pattern has them, with (?i) in all cases.
+partial def addChars(a: MutBytes, lo: u64, hi: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := addPair(a, 0, lo, hi);
+  if flagged(a, FL_FOLD()) then foldPair(a, lo, lo, hi) else 0
+
+partial def pairBits(a: MutBytes, s: u64, k: u64, n: u64, top: u64) : u64 :=
+  if k >= n || pairLo(a, k) > top then 0 else
+  let u := addRange(a, s, pairLo(a, k), least(pairHi(a, k), top));
+  pairBits(a, s, k + 1, n, top)
+
+partial def pushPairs(a: MutBytes, s: u64, k: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= n then 0 else
+  let u := if pairHi(a, k) < 128 then 0 else pushRange(a, s, pairLo(a, k), pairHi(a, k));
+  pushPairs(a, s, k + 1, n)
+
+-- The node for the characters in the pairs, which are in order.
+partial def pairNode(a: MutBytes) : u64
+  requires byteLen(a) >= AR()
+:=
+  let n := byteGet64(a, P_SETN());
+  let last := Bit.sub(n, 1);
+  let eol := byteGet64(a, O_EOL());
+  if n = 0 then mk(a, T_SET(), mkClass(a), 0) else
+  if byteGet64(a, O_UTF8()) = 0 || pairHi(a, last) < 128 then (
+    let s := mkClass(a);
+    let u := pairBits(a, s, 0, n, 255);
+    let v := dropBit(a, s, eol);
+    setNode(a, s)
+  ) else
+  let s := mkChars(a);
+  let u := pairBits(a, s, 0, n, 127);
+  let v := dropBit(a, s, eol);
+  if pairLo(a, last) <= 128 && pairHi(a, last) = 1114111 then (
+    let x := addRange(a, s, 194, 244);
+    let y := cs(a, s, CS_FLAGS(), 12);
+    openStates(a, s, 0, 0)
+  ) else
+  let w := pushPairs(a, s, 0, n);
+  let c := closeChars(a, s, false);
+  let x := if nOp(a, c) = T_CAT() then p32(a, Bit.add(c, 12), 1) else 0;
+  c
+
+-- Add the characters below 128 of a POSIX class; 14 is ascii.
+partial def namedPairs(a: MutBytes, from: u64, k: u64, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if c > 127 then 0 else
+  let u := if k = 14 || inNamed(k, c) then addPair(a, from, c, c) else 0;
+  namedPairs(a, from, k, c + 1)
+
+-- Add what the letter d after a backslash stands for, one of dDhHsSvVwW. A capital means all others.
+partial def typePairs(a: MutBytes, d: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let from := byteGet64(a, P_SETN());
+  let k := Bit.or(d, 32);
+  let u :=
+    if k = 100 then addPair(a, from, 48, 57)
+    else if k = 115 then namedPairs(a, from, 6, 0)
+    else if k = 119 then namedPairs(a, from, 13, 0)
+    else if k = 118 then (
+      let x := addPair(a, from, 10, 13);
+      let y := addPair(a, from, 133, 133);
+      addPair(a, from, 8232, 8233)
+    )
+    else (
+      let x0 := addPair(a, from, 9, 9);
+      let x1 := addPair(a, from, 32, 32);
+      let x2 := addPair(a, from, 160, 160);
+      let x3 := addPair(a, from, 5760, 5760);
+      let x4 := addPair(a, from, 6158, 6158);
+      let x5 := addPair(a, from, 8192, 8202);
+      let x6 := addPair(a, from, 8239, 8239);
+      let x7 := addPair(a, from, 8287, 8287);
+      addPair(a, from, 12288, 12288)
+    );
+  if isLower(d) then 0 else invertPairs(a, from, byteGet64(a, P_SETN()), from, 0)
+
+partial def typeNode(a: MutBytes, d: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := byteSet64(a, P_SETN(), 0);
+  let v := typePairs(a, d);
+  pairNode(a)
+
+-- All characters but c.
+partial def allBut(a: MutBytes, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := byteSet64(a, P_SETN(), 0);
+  let v := addPair(a, 0, c, c);
+  let w := invertPairs(a, 0, 1, 0, 0);
+  pairNode(a)
+
+-- The class of a letter in both cases, made once.
+partial def letterSet(a: MutBytes, low: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let slot := if low >= 97 && low <= 122 then 68352 + (low - 97) * 8 else 68352;
+  let old := byteGet64(a, slot);
+  if old != 0 then old else
+  let n := mkClass(a);
+  let u := addBit(a, n, low);
+  let v := addBit(a, n, Bit.xor(low, 32));
+  let w := byteSet64(a, slot, n);
+  n
+
+-- The character c, in all its forms with (?i).
+partial def perlChar(a: MutBytes, c: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  -- no line has the byte that ends it
+  if c = byteGet64(a, O_EOL()) then mk(a, T_SET(), mkClass(a), 0) else
+  let n := if flagged(a, FL_FOLD()) && c != 0 then perlForms(a, c) else 1;
+  if n = 1 then (
+    if byteGet64(a, O_UTF8()) = 0 || c < 128 then mk(a, T_BYTE(), c, 0) else
+    let k := codeBytes(c);
+    mk(a, T_CAT(), byteNodes(a, c, k, 0, k, 0), 1)
+  ) else
+  let u := g32(a, FORMS_AT());
+  let s := if u < 128 then letterSet(a, Bit.or(u, 32)) else mkClass(a);
+  if u < 128 then (
+    let node := mk(a, T_SET(), s, 0);
+    if n = 2 then node else
+    -- the long s and the sign for kelvin
+    let v := byteSet64(a, P_HIGH(), 1);
+    let odd := g32(a, FORMS_AT() + 8);
+    let k := codeBytes(odd);
+    let w := setNext(a, node, mk(a, T_CAT(), byteNodes(a, odd, k, 0, k, 0), 1));
+    mk(a, T_ALT(), node, 0)
+  ) else
+  let k := codeBytes(u);
+  if lastForms(a, s, 0, n) then mk(a, T_CAT(), byteNodes(a, u, k, 0, k - 1, mk(a, T_SET(), s, 0)), 1) else
+  let x := byteSet64(a, P_SETN(), 0);
+  let y := addForms(a, 0, n, 1, 0);
+  let z := tidyPairs(a, 0);
+  pairNode(a)
+
+-- === Reading a pattern ===
+
+partial def hexEnd(p: Bytes, i: u64, stop: u64) : u64 :=
+  if i >= stop || !inNamed(12, at(p, i)) then i else hexEnd(p, Bit.add(i, 1), stop)
+
+partial def octEnd(p: Bytes, i: u64, stop: u64) : u64 :=
+  if i >= stop || at(p, i) < 48 || at(p, i) > 55 then i else octEnd(p, Bit.add(i, 1), stop)
+
+-- The number p[i .. stop) with 1 << bits as its base; large ones stay large.
+partial def digitsOf(p: Bytes, i: u64, stop: u64, bits: u64, acc: u64) : u64 :=
+  if i >= stop then acc else
+  let c := at(p, i);
+  let d := if isDigit(c) then c - 48 else Bit.and(Bit.sub(c, 7), 15);
+  digitsOf(p, Bit.add(i, 1), stop, bits, if acc > 16777216 then acc else Bit.or(Bit.shl(acc, Bit.and(bits, 7)), d))
+
+-- The character with number c, if there is one.
+def codeCheck(a: MutBytes, c: u64, e: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if c > topChar(a) then perr(a, if c > 1114111 then 134 else e) else
+  if c >= 55296 && c <= 57343 && byteGet64(a, O_UTF8()) != 0 then perr(a, 173) else c
+
+-- The number in braces, whose digits begin at i.
+partial def inBraces(a: MutBytes, p: Bytes, i: u64, stop: u64, bits: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let e := if bits = 4 then hexEnd(p, i, stop) else octEnd(p, i, stop);
+  if at(p, e) = 125 && e = i && e < stop then perr(a, 178) else
+  if e >= stop || at(p, e) != 125 then perr(a, if bits = 4 then 167 else 164) else
+  let u := advance(a, Bit.add(e, 1));
+  codeCheck(a, digitsOf(p, i, e, bits, 0), 134)
+
+-- The character that a backslash and p[i ..] stand for, or NONE() if it means something else. P_POS is set behind it.
+-- `inSet` is true between brackets, where \1 is the character with that number.
+partial def codeOf(a: MutBytes, p: Bytes, i: u64, stop: u64, inSet: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= stop then perr(a, 101) else
+  let c := at(p, i);
+  let d := if Bit.add(i, 1) < stop then at(p, Bit.add(i, 1)) else 256;
+  let u := advance(a, Bit.add(i, 1));
+  if c > 127 then (
+    let n := width(a, p, i, stop);
+    let v := advance(a, Bit.add(i, n));
+    charCode(p, i, n)
+  )
+  else if !isAlnum(c) then c
+  else if c = 97 then 7 else if c = 101 then 27 else if c = 102 then 12 else if c = 110 then 10 else if c = 114 then 13 else if c = 116 then 9
+  else if c = 48 || (isDigit(c) && inSet) then (
+    let e := octEnd(p, i, least(stop, Bit.add(i, 3)));
+    if e = i then c else
+    let v := advance(a, e);
+    codeCheck(a, digitsOf(p, i, e, 3, 0), 151)
+  )
+  else if c = 111 then (if d != 123 then perr(a, 155) else inBraces(a, p, Bit.add(i, 2), stop, 3))
+  else if c = 120 && d = 123 then inBraces(a, p, Bit.add(i, 2), stop, 4)
+  else if c = 120 then (
+    let e := hexEnd(p, Bit.add(i, 1), least(stop, Bit.add(i, 3)));
+    let v := advance(a, e);
+    digitsOf(p, Bit.add(i, 1), e, 4, 0)
+  )
+  else if c = 99 then (
+    if d = 256 then perr(a, 102) else if d < 32 || d > 126 then perr(a, 168) else
+    let v := advance(a, Bit.add(i, 2));
+    Bit.xor(if isLower(d) then d - 32 else d, 64)
+  )
+  else if c = 78 && d = 123 && at(p, Bit.add(i, 2)) = 85 && at(p, Bit.add(i, 3)) = 43 && Bit.add(i, 3) < stop then (
+    if byteGet64(a, O_UTF8()) = 0 then perr(a, 193) else inBraces(a, p, Bit.add(i, 4), stop, 4)
+  )
+  else NONE()
+
+-- Where the class [:name:] or a relative of it ends whose inner bracket is before i, or 0 if it is none.
+partial def posixEnd(p: Bytes, i: u64, stop: u64, c: u64) : u64 :=
+  if Bit.add(i, 1) >= stop then 0 else
+  let x := at(p, i);
+  let y := at(p, Bit.add(i, 1));
+  if x = 92 && (y = 93 || y = 92) then posixEnd(p, Bit.add(i, 2), stop, c)
+  else if (x = 91 && y = c) || x = 93 then 0
+  else if x = c && y = 93 then i
+  else posixEnd(p, Bit.add(i, 1), stop, c)
+
+-- Is there [: or [. or [= with its end at i?
+partial def posixAt(p: Bytes, i: u64, stop: u64) : u64 :=
+  let d := at(p, Bit.add(i, 1));
+  if Bit.add(i, 1) >= stop || at(p, i) != 91 || (d != 58 && d != 46 && d != 61) then 0 else posixEnd(p, Bit.add(i, 2), stop, d)
+
+-- One member of a set at i: its number, or NONE() if it stands for several, which are added to the pairs. Sets P_POS.
+partial def setMember(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := at(p, i);
+  let d := if Bit.add(i, 1) < stop then at(p, Bit.add(i, 1)) else 256;
+  let e := posixAt(p, i, stop);
+  if e != 0 && d != 58 then perr(a, 113) else
+  if e != 0 then (
+    let not := at(p, Bit.add(i, 2)) = 94;
+    let lo := Bit.add(i, if not then 3 else 2);
+    let k := if nameIs(p, lo, e, lit("word")) then 13 else if nameIs(p, lo, e, lit("ascii")) then 14 else namedClass(p, lo, e);
+    if k = 0 then perr(a, 130) else
+    let from := byteGet64(a, P_SETN());
+    -- (?i) makes any letter of a class for one case
+    let u := namedPairs(a, from, if (k = 4 || k = 5) && flagged(a, FL_FOLD()) then 1 else k, 0);
+    let v := if not then invertPairs(a, from, byteGet64(a, P_SETN()), from, 0) else 0;
+    let w := advance(a, Bit.add(e, 2));
+    NONE()
+  ) else
+  if c != 92 then (
+    let n := width(a, p, i, stop);
+    let v := advance(a, Bit.add(i, n));
+    charCode(p, i, n)
+  ) else
+  if d < 128 && oneOf(lit("dDhHsSvVwW"), d) then (
+    let v := advance(a, Bit.add(i, 2));
+    let w := typePairs(a, d);
+    NONE()
+  ) else
+  if d = 98 then (let v := advance(a, Bit.add(i, 2)); 8) else
+  if d = 66 || d = 82 || d = 88 then perr(a, 107) else
+  if d = 112 || d = 80 then perr(a, 206) else
+  let code := codeOf(a, p, Bit.add(i, 1), stop, true);
+  if code != NONE() then code else perr(a, if d = 78 then 171 else 103)
+
+partial def pastE(p: Bytes, i: u64, stop: u64) : u64 :=
+  if Bit.add(i, 1) < stop && at(p, i) = 92 && at(p, Bit.add(i, 1)) = 69 then pastE(p, Bit.add(i, 2), stop) else i
+
+-- Read the members of a set up to its bracket. way: 1 at the first one, 2 after \Q.
+partial def setMembers(a: MutBytes, p: Bytes, i: u64, stop: u64, way: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= stop then perr(a, 106) else
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  let c := at(p, i);
+  let d := if Bit.add(i, 1) < stop then at(p, Bit.add(i, 1)) else 256;
+  if c = 92 && d = 69 then setMembers(a, p, Bit.add(i, 2), stop, Bit.and(way, 1)) else
+  if Bit.and(way, 2) != 0 then (
+    let n := width(a, p, i, stop);
+    let u := addChars(a, charCode(p, i, n), charCode(p, i, n));
+    setMembers(a, p, Bit.add(i, n), stop, 2)
+  ) else
+  if c = 93 && way = 0 then advance(a, Bit.add(i, 1)) else
+  if c = 92 && d = 81 then setMembers(a, p, Bit.add(i, 2), stop, Bit.or(way, 2)) else
+  let lo := setMember(a, p, i, stop);
+  let j := pastE(p, byteGet64(a, P_POS()), stop);
+  let k := pastE(p, Bit.add(j, 1), stop);
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  if j >= stop || at(p, j) != 45 || k >= stop || at(p, k) = 93 then (
+    let u := if lo = NONE() then 0 else addChars(a, lo, lo);
+    setMembers(a, p, j, stop, 0)
+  ) else
+  if lo = NONE() then perr(a, 150) else
+  let quoted := at(p, k) = 92 && at(p, Bit.add(k, 1)) = 81;
+  if quoted && Bit.add(k, 2) >= stop then perr(a, 106) else
+  let n := if quoted then width(a, p, Bit.add(k, 2), stop) else 0;
+  let hi := if quoted then charCode(p, Bit.add(k, 2), n) else setMember(a, p, k, stop);
+  let next := if quoted then Bit.add(Bit.add(k, 2), n) else byteGet64(a, P_POS());
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  if hi = NONE() then perr(a, 150) else
+  if hi < lo then perr(a, 108) else
+  let u := addChars(a, lo, hi);
+  setMembers(a, p, next, stop, if quoted then 2 else 0)
+
+-- The set whose first member is at i.
+partial def perlSet(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let not := i < stop && at(p, i) = 94;
+  let u := byteSet64(a, P_SETN(), 0);
+  let v := setMembers(a, p, if not then Bit.add(i, 1) else i, stop, 1);
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  let x := tidyPairs(a, 0);
+  let y := if not then invertPairs(a, 0, byteGet64(a, P_SETN()), 0, 0) else 0;
+  pairNode(a)
+
+-- Between tokens a frame of the parser says at offset 16 whether the last item can be repeated, at 20 the number of the
+-- group, at 24 the flags to go back to, and at 32 the kind of the group.
+def openGroup(a: MutBytes, f: u64, kind: u64, number: u64, flags: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := openFrame(a, f, number);
+  let v := p64(a, Bit.add(f, 24), flags);
+  let w := p64(a, Bit.add(f, 32), kind);
+  p32(a, Bit.add(f, 16), 0)
+
+-- Add an item that can be repeated, or one that cannot.
+def perlAtom(a: MutBytes, f: u64, n: u64) : u64 :=
+  let u := appendAtom(a, f, n);
+  p32(a, Bit.add(f, 16), 1)
+def perlPoint(a: MutBytes, f: u64, n: u64) : u64 :=
+  let u := appendAtom(a, f, n);
+  p32(a, Bit.add(f, 16), 0)
+
+def closeBranches(a: MutBytes, f: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := closeSeq(a, f);
+  let head := g32(a, f);
+  if nNext(a, head) = 0 then head else mk(a, T_ALT(), head, 0)
+
+-- Is group g open, or with g = NONE() is one that looks around?
+partial def isOpen(a: MutBytes, depth: u64, g: u64) : bool :=
+  if depth = 0 then false else
+  let f := frame(depth);
+  let kind := g64(a, Bit.add(f, 32));
+  if (if g = NONE() then kind < ATOMIC() else kind = CAPTURES() && g32(a, Bit.add(f, 20)) = g) then true else isOpen(a, depth - 1, g)
+
+-- The names of groups: where a name is in the pattern, its length, and the number.
+def NAMES() : u64 := 400000
+def NAME_MAX() : u64 := 10000
+partial def findName(a: MutBytes, p: Bytes, k: u64, i: u64, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k >= byteGet64(a, P_NAMES()) || k >= NAME_MAX() then 0 else
+  let o := Bit.add(NAMES(), Bit.mul(k, 12));
+  if g32(a, Bit.add(o, 4)) = n && sameBytes(p, g32(a, o), p, i, n) then g32(a, Bit.add(o, 8)) else findName(a, p, k + 1, i, n)
+
+partial def nameEnd(p: Bytes, i: u64, stop: u64) : u64 :=
+  if i < stop && isWord(at(p, i)) then nameEnd(p, Bit.add(i, 1), stop) else i
+
+-- Where the name at i ends, which the byte `term` follows.
+partial def nameStop(a: MutBytes, p: Bytes, i: u64, stop: u64, term: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let e := nameEnd(p, i, stop);
+  if i < stop && isDigit(at(p, i)) then perr(a, 144) else
+  if e = i then perr(a, 162) else
+  if e >= stop || at(p, e) != term then perr(a, 142) else
+  if Bit.sub(e, i) > 32 then perr(a, 148) else e
+
+-- A reference to group g, or with x != 0 to the name in the pattern that is x bytes long and starts at g.
+def refNode(a: MutBytes, depth: u64, g: u64, x: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := byteSet64(a, P_CAPS(), 1);
+  mk(a, T_BREF(), g, Bit.or(if flagged(a, FL_FOLD()) then 1 else 0, if x = 0 then 0 else Bit.or(2, Bit.shl(x, 8))))
+
+partial def numberRef(a: MutBytes, depth: u64, g: u64) : u64
+  requires byteLen(a) >= AR()
+:= if g = 0 then perr(a, 115) else if isOpen(a, depth, g) then perr(a, 214) else refNode(a, depth, g, 0)
+
+partial def nameRef(a: MutBytes, p: Bytes, i: u64, stop: u64, term: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let e := nameStop(a, p, i, stop, term);
+  if e = 0 then 0 else
+  let g := findName(a, p, 0, i, Bit.sub(e, i));
+  let u := advance(a, Bit.add(e, 1));
+  if g != 0 then numberRef(a, depth, g) else refNode(a, depth, i, Bit.sub(e, i))
+
+-- What follows \g at i.
+partial def groupRef(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := if i < stop then at(p, i) else 256;
+  if c = 60 || c = 39 then perr(a, 201) else
+  let braced := c = 123;
+  let j := if braced then Bit.add(i, 1) else i;
+  let sign := if j < stop then at(p, j) else 256;
+  let k := if sign = 43 || sign = 45 then Bit.add(j, 1) else j;
+  let e := numEnd(p, k, stop);
+  if e = k then (if braced && k = j then nameRef(a, p, j, stop, 125, depth) else perr(a, 157)) else
+  if braced && (e >= stop || at(p, e) != 125) then perr(a, 157) else
+  let v := numVal(p, k, e, 0);
+  let made := byteGet64(a, P_GROUP());
+  let u := advance(a, if braced then Bit.add(e, 1) else e);
+  if k != j && v = 0 then perr(a, 126) else
+  if sign = 45 && v > made then perr(a, 115) else
+  numberRef(a, depth, if sign = 45 then Bit.add(made - v, 1) else if sign = 43 then Bit.add(made, v) else v)
+
+-- A line end: in most cases the lines have none inside.
+partial def lineBreak(a: MutBytes) : u64
+  requires byteLen(a) >= AR()
+:=
+  let s := typeNode(a, 118);
+  if byteGet64(a, O_EOL()) = 10 then (let u := p32(a, Bit.add(s, 12), 7); s) else
+  let r := mk(a, T_BYTE(), 13, 0);
+  let u := setNext(a, r, mk(a, T_BYTE(), 10, 0));
+  let both := mk(a, T_CAT(), r, 0);
+  let v := setNext(a, both, s);
+  mk(a, T_LOOK(), mk(a, T_ALT(), both, 0), ATOMIC())
+
+-- Two nodes as one sequence, or as two alternatives.
+def pairOfNodes(a: MutBytes, op: u64, x: u64, y: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let u := setNext(a, x, y);
+  mk(a, op, x, 0)
+
+-- ^ and $, with (?m) also at the line ends within a text that ends with a NUL.
+partial def lineEdge(a: MutBytes, kind: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let here := mk(a, T_ASSERT(), kind, 0);
+  if byteGet64(a, O_EOL()) = 10 || !flagged(a, FL_LINES()) then here else
+  let feed := mk(a, T_BYTE(), 10, 0);
+  if kind = A_EOL() then pairOfNodes(a, T_ALT(), here, mk(a, T_LOOK(), feed, AHEAD())) else
+  let more := mk(a, T_LOOK(), mk(a, T_ASSERT(), A_END(), 0), NOT_AHEAD());
+  pairOfNodes(a, T_ALT(), here, pairOfNodes(a, T_CAT(), mk(a, T_LOOK(), feed, BEHIND()), more))
+
+-- The item that starts with the backslash at i.
+partial def perlEscape(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let f := frame(depth);
+  let d := if Bit.add(i, 1) < stop then at(p, Bit.add(i, 1)) else 256;
+  let u := advance(a, Bit.add(i, 2));
+  let split := byteGet64(a, O_UTF8()) != 0;
+  if d = 256 then perr(a, 101)
+  else if d > 127 then perlAtom(a, f, perlChar(a, codeOf(a, p, Bit.add(i, 1), stop, false)))
+  else if oneOf(lit("dDhHsSvVwW"), d) then perlAtom(a, f, typeNode(a, d))
+  else if d = 78 && at(p, Bit.add(i, 2)) != 123 then perlAtom(a, f, allBut(a, 10))
+  else if d = 78 && at(p, Bit.add(i, 3)) != 85 then perr(a, 137)
+  else if d = 82 then perlAtom(a, f, lineBreak(a))
+  else if d = 65 then perlPoint(a, f, mk(a, T_ASSERT(), if split then A_TOP() else A_BOL(), 0))
+  else if d = 122 then perlPoint(a, f, mk(a, T_ASSERT(), if split then A_END() else A_EOL(), 0))
+  else if d = 90 then (
+    let e := mk(a, T_ASSERT(), if split then A_END() else A_EOL(), 0);
+    if byteGet64(a, O_EOL()) = 10 then perlPoint(a, f, e) else
+    let feed := mk(a, T_REP(), mk(a, T_BYTE(), 10, 0), 65536);
+    perlPoint(a, f, mk(a, T_LOOK(), pairOfNodes(a, T_CAT(), feed, e), AHEAD()))
+  )
+  else if d = 98 || d = 66 then perlPoint(a, f, mk(a, T_ASSERT(), if d = 98 then A_EDGE() else A_INNER(), 0))
+  else if d = 75 then (
+    if isOpen(a, depth, NONE()) then perr(a, 199) else
+    let v := byteSet64(a, P_KEEP(), 1);
+    perlPoint(a, f, mk(a, T_KEEP(), 0, 0))
+  )
+  else if d = 81 then byteSet64(a, P_FLAGS(), Bit.or(byteGet64(a, P_FLAGS()), FL_QUOTE()))
+  else if d = 69 then 0
+  else if d = 71 then perr(a, 208)
+  else if d = 67 then perr(a, 209)
+  else if d = 88 then perr(a, 207)
+  else if d = 112 || d = 80 then perr(a, 206)
+  else if oneOf(lit("FLUlu"), d) then perr(a, 137)
+  else if d = 103 then perlAtom(a, f, groupRef(a, p, Bit.add(i, 2), stop, depth))
+  else if d = 107 then (
+    let c := if Bit.add(i, 2) < stop then at(p, Bit.add(i, 2)) else 256;
+    if c != 60 && c != 39 && c != 123 then perr(a, 169) else
+    perlAtom(a, f, nameRef(a, p, Bit.add(i, 3), stop, if c = 60 then 62 else if c = 123 then 125 else 39, depth))
+  )
+  else if d >= 49 && d <= 57 then (
+    let e := numEnd(p, Bit.add(i, 1), stop);
+    let v := numVal(p, Bit.add(i, 1), e, 0);
+    if v < 10 || d > 55 || v <= byteGet64(a, P_GROUP()) then (let w := advance(a, e); perlAtom(a, f, numberRef(a, depth, v))) else
+    perlAtom(a, f, perlChar(a, codeOf(a, p, Bit.add(i, 1), stop, true)))
+  )
+  else (
+    let c := codeOf(a, p, Bit.add(i, 1), stop, false);
+    if c = NONE() then perr(a, 103) else perlAtom(a, f, perlChar(a, c))
+  )
+
+-- How many characters each match of tree n has, or NONE() if that varies. how: 1 for all from n on in sequence, behind
+-- `acc` of them, 2 for each of the alternatives from n on, if one before had `acc`.
+partial def charsIn(a: MutBytes, n: u64, how: u64, acc: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 || acc >= NONE() then acc else
+  let op := nOp(a, n);
+  let x := nX(a, n);
+  let own := if op = T_BYTE() || op = T_SET() || op = T_CHAR() then (if nY(a, n) = 7 then NONE() else 1)
+             else if op = T_CAT() then (if nY(a, n) = 1 then 1 else charsIn(a, x, 1, 0))
+             else if op = T_ALT() then charsIn(a, nNext(a, x), 2, charsIn(a, x, 0, 0))
+             else if op = T_GROUP() then charsIn(a, x, 0, 0)
+             else if op = T_LOOK() then (if nY(a, n) = ATOMIC() then charsIn(a, x, 0, 0) else 0)
+             else if op = T_REP() then (
+               let lo := Bit.and(nY(a, n), 65535);
+               let k := charsIn(a, x, 0, 0);
+               if lo != Bit.shr(nY(a, n), 16) || k >= NONE() then NONE() else least(Bit.mul(k, lo), NONE())
+             )
+             else if op = T_BREF() then perr(a, 213)
+             else 0;
+  if own >= NONE() || (how = 2 && own != acc) then NONE() else
+  if how = 0 then own else charsIn(a, nNext(a, n), how, if how = 1 then Bit.add(acc, own) else own)
+
+-- What is wrong with looking behind for the alternatives from n on, or 0.
+partial def behindError(a: MutBytes, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 then 0 else
+  let k := charsIn(a, n, 0, 0);
+  if k >= NONE() then 125 else if k > 65535 then 187 else behindError(a, nNext(a, n))
+
+-- Close a group that looks around. What can be told from the bytes at both sides is left to the automata.
+partial def lookNode(a: MutBytes, n: u64, kind: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let word := nOp(a, n) = T_SET() && g64(a, nX(a, n)) = WORD0() && g64(a, Bit.add(nX(a, n), 8)) = WORD1()
+              && g64(a, Bit.add(nX(a, n), 16)) = 0 && g64(a, Bit.add(nX(a, n), 24)) = 0;
+  if word && kind = NOT_AHEAD() then mk(a, T_ASSERT(), A_NWR(), 0) else
+  if word && kind = NOT_BEHIND() then mk(a, T_ASSERT(), A_NWL(), 0) else
+  let bad := if kind = BEHIND() || kind = NOT_BEHIND() then behindError(a, if nOp(a, n) = T_ALT() then nX(a, n) else n) else 0;
+  if bad != 0 then perr(a, bad) else mk(a, T_LOOK(), n, kind)
+
+-- The parenthesis at i closes the group at `depth`, which is not 0.
+partial def perlClose(a: MutBytes, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let f := frame(depth);
+  let n := closeBranches(a, f);
+  let kind := g64(a, Bit.add(f, 32));
+  let u := byteSet64(a, P_FLAGS(), g64(a, Bit.add(f, 24)));
+  let node := if kind = CAPTURES() then mk(a, T_GROUP(), n, g32(a, Bit.add(f, 20)))
+              else if kind = ATOMIC() then mk(a, T_LOOK(), n, ATOMIC())
+              else if kind = PLAIN() then (if nOp(a, n) = T_ALT() then mk(a, T_CAT(), n, 0) else n)
+              else lookNode(a, n, kind);
+  perlAtom(a, frame(Bit.sub(depth, 1)), node)
+
+-- Read flags from i on; `fl` are those set so far, and `on` is false after a minus. Returns the new depth.
+partial def perlFlags(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64, on: bool, fl: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := if i < stop then at(p, i) else 256;
+  let u := advance(a, Bit.add(i, 1));
+  if c = 256 then perr(a, 114)
+  else if c = 41 then (
+    let v := byteSet64(a, P_FLAGS(), fl);
+    let w := p32(a, Bit.add(frame(depth), 16), 0);
+    depth
+  )
+  else if c = 58 then (
+    let v := openGroup(a, frame(Bit.add(depth, 1)), PLAIN(), 0, byteGet64(a, P_FLAGS()));
+    let w := byteSet64(a, P_FLAGS(), fl);
+    Bit.add(depth, 1)
+  )
+  else if c = 45 then (if on then perlFlags(a, p, Bit.add(i, 1), stop, depth, false, fl) else perr(a, 111))
+  else if c = 74 then perr(a, 212)
+  else if c = 120 && at(p, Bit.add(i, 1)) = 120 then perr(a, 211)
+  else
+  let bit := if c = 105 then FL_FOLD() else if c = 109 then FL_LINES() else if c = 115 then FL_DOTALL() else if c = 120 then FL_SPACE()
+             else if c = 110 then FL_NOCAP() else if c = 85 then FL_LAZY() else 0;
+  if bit = 0 then perr(a, 111) else
+  perlFlags(a, p, Bit.add(i, 1), stop, depth, on, if on then Bit.or(fl, bit) else Bit.and(fl, Bit.xor(bit, 255)))
+
+-- A group with a name, which begins at i.
+partial def namedGroup(a: MutBytes, p: Bytes, i: u64, stop: u64, term: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let e := nameStop(a, p, i, stop, term);
+  if e = 0 then 0 else
+  let k := byteGet64(a, P_NAMES());
+  if k >= NAME_MAX() then perr(a, 149) else
+  if findName(a, p, 0, i, Bit.sub(e, i)) != 0 then perr(a, 143) else
+  let g := Bit.add(byteGet64(a, P_GROUP()), 1);
+  let o := Bit.add(NAMES(), Bit.mul(k, 12));
+  let u0 := p32(a, o, i);
+  let u1 := p32(a, Bit.add(o, 4), Bit.sub(e, i));
+  let u2 := p32(a, Bit.add(o, 8), g);
+  let u3 := byteSet64(a, P_NAMES(), k + 1);
+  let u4 := byteSet64(a, P_GROUP(), g);
+  let u5 := advance(a, Bit.add(e, 1));
+  let u6 := openGroup(a, frame(Bit.add(depth, 1)), CAPTURES(), g, byteGet64(a, P_FLAGS()));
+  Bit.add(depth, 1)
+
+-- The parenthesis at i opens something. Returns the new depth.
+partial def perlOpen(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := at(p, Bit.add(i, 1));
+  let d := if Bit.add(i, 2) < stop then at(p, Bit.add(i, 2)) else 256;
+  let e := if Bit.add(i, 3) < stop then at(p, Bit.add(i, 3)) else 256;
+  let f := frame(Bit.add(depth, 1));
+  let flags := byteGet64(a, P_FLAGS());
+  if Bit.add(i, 1) < stop && c = 42 then perr(a, 202) else
+  if Bit.add(i, 1) >= stop || c != 63 then (
+    let u := advance(a, Bit.add(i, 1));
+    if flagged(a, FL_NOCAP()) then (let v := openGroup(a, f, PLAIN(), 0, flags); Bit.add(depth, 1)) else
+    let g := Bit.add(byteGet64(a, P_GROUP()), 1);
+    let v := byteSet64(a, P_GROUP(), g);
+    let w := openGroup(a, f, CAPTURES(), g, flags);
+    Bit.add(depth, 1)
+  ) else
+  if d = 35 then (
+    let j := byteFind(p, Bit.add(i, 3), stop, 41);
+    if j >= stop || Bit.add(i, 3) >= stop then perr(a, 118) else
+    let u := advance(a, Bit.add(j, 1));
+    depth
+  ) else
+  let behind := d = 60 && (e = 61 || e = 33);
+  let kind := if d = 58 then PLAIN() else if d = 61 then AHEAD() else if d = 33 then NOT_AHEAD() else if d = 62 then ATOMIC()
+              else if behind then (if e = 61 then BEHIND() else NOT_BEHIND()) else NONE();
+  if kind != NONE() then (
+    let u := advance(a, Bit.add(i, if behind then 4 else 3));
+    let v := openGroup(a, f, kind, 0, flags);
+    Bit.add(depth, 1)
+  ) else
+  if d = 42 || (d = 60 && e = 42) then perr(a, 210)
+  else if d = 124 then perr(a, 203)
+  else if d = 40 then perr(a, 204)
+  else if d = 67 then perr(a, 205)
+  else if d = 82 || d = 38 || d = 43 || (d < 128 && isDigit(d)) || (d = 45 && e < 128 && isDigit(e)) || (d = 80 && e = 62) then perr(a, 201)
+  else if d = 60 then namedGroup(a, p, Bit.add(i, 3), stop, 62, depth)
+  else if d = 39 then namedGroup(a, p, Bit.add(i, 3), stop, 39, depth)
+  else if d = 80 && e = 60 then namedGroup(a, p, Bit.add(i, 4), stop, 62, depth)
+  else if d = 80 && e = 61 then (let u := perlAtom(a, frame(depth), nameRef(a, p, Bit.add(i, 4), stop, 41, depth)); depth)
+  else if d = 80 then perr(a, 141)
+  else if d = 94 then perlFlags(a, p, Bit.add(i, 3), stop, depth, true, Bit.and(flags, FL_LAZY()))
+  else perlFlags(a, p, Bit.add(i, 2), stop, depth, true, flags)
+
+-- Behind blanks and comments, which mean nothing with (?x).
+partial def pastSpace(a: MutBytes, p: Bytes, i: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if i >= stop then stop else
+  let c := at(p, i);
+  if c = 32 || (c >= 9 && c <= 13) then pastSpace(a, p, Bit.add(i, 1), stop) else
+  if c = 35 then pastSpace(a, p, Bit.add(byteFind(p, i, stop, 10), 1), stop) else
+  let n := width(a, p, i, stop);
+  let code := if n = 1 then 0 else charCode(p, i, n);
+  if code = 133 || code = 8206 || code = 8207 || code = 8232 || code = 8233 then pastSpace(a, p, Bit.add(i, n), stop) else i
+
+-- Repeat the last item of frame f. how: 0 as often as it can, 1 as little, 2 the same as 0, and never take anything back.
+def perlRepeat(a: MutBytes, f: u64, lo: u64, hi: u64, how: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let t := g32(a, Bit.add(f, 12));
+  let u := p32(a, Bit.add(f, 16), 0);
+  -- to look around twice at one place tells nothing new
+  let look := nOp(a, t) = T_ASSERT() || (nOp(a, t) = T_LOOK() && nY(a, t) != ATOMIC());
+  let min := if look then least(lo, 1) else lo;
+  let max := if look then least(hi, 1) else hi;
+  if look && min = 1 then 0 else
+  let inner := mk(a, nOp(a, t), nX(a, t), nY(a, t));
+  let v := p32(a, Bit.add(inner, 20), g32(a, Bit.add(t, 20)));
+  let range := Bit.or(min, Bit.shl(max, 16));
+  let x := if how = 2 then mk(a, T_REP(), inner, range) else inner;
+  let w0 := p32(a, t, if how = 2 then T_LOOK() else T_REP());
+  let w1 := p32(a, Bit.add(t, 8), x);
+  let w2 := p32(a, Bit.add(t, 12), if how = 2 then ATOMIC() else range);
+  p32(a, Bit.add(t, 20), if how = 1 then 1 else 0)
+
+-- The operator at i, one of * + ? and an opening brace, which is an ordinary character if no interval begins there.
+partial def perlOperator(a: MutBytes, p: Bytes, i: u64, stop: u64, f: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := at(p, i);
+  let e1 := numEnd(p, Bit.add(i, 1), stop);
+  let comma := e1 < stop && at(p, e1) = 44;
+  let e2 := if comma then numEnd(p, Bit.add(e1, 1), stop) else e1;
+  let brace := c = 123;
+  if brace && (e1 = Bit.add(i, 1) || e2 >= stop || at(p, e2) != 125) then (let u := advance(a, Bit.add(i, 1)); perlAtom(a, f, perlChar(a, 123))) else
+  let lo := if brace then numVal(p, Bit.add(i, 1), e1, 0) else if c = 43 then 1 else 0;
+  let hi := if !brace then (if c = 63 then 1 else 65535) else if !comma then lo else if e2 = Bit.add(e1, 1) then 65535 else numVal(p, Bit.add(e1, 1), e2, 0);
+  if lo > 65535 || hi > 65535 then perr(a, 105) else
+  if brace && (lo = 65535 || (hi = 65535 && e2 != Bit.add(e1, 1))) then perr(a, 120) else
+  if lo > hi then perr(a, 104) else
+  if g32(a, Bit.add(f, 16)) = 0 || g32(a, Bit.add(f, 12)) = 0 then perr(a, 109) else
+  let j := if brace then Bit.add(e2, 1) else Bit.add(i, 1);
+  let k := if flagged(a, FL_SPACE()) then pastSpace(a, p, j, stop) else j;
+  let next := if k < stop then at(p, k) else 256;
+  let lazy := (next = 63) != flagged(a, FL_LAZY());
+  let u := advance(a, if next = 63 || next = 43 then Bit.add(k, 1) else j);
+  perlRepeat(a, f, lo, hi, if next = 43 then 2 else if lazy then 1 else 0)
+
+-- A period. Behind the end of Unicode there are no characters.
+partial def perlAny(a: MutBytes) : u64
+  requires byteLen(a) >= AR()
+:=
+  let old := byteGet64(a, P_ANY());
+  if byteGet64(a, O_UTF8()) = 0 then mk(a, T_SET(), old, 0) else
+  if old != 0 then mk(a, T_CHAR(), old, 0) else
+  let n := everyChar(a, P_ANY(), 244);
+  let u := byteSet64(a, P_FAR(), byteGet64(a, P_ANY()));
+  n
+
+-- Read one token at P_POS. Returns the new depth.
+partial def perlToken(a: MutBytes, p: Bytes, i: u64, stop: u64, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let c := at(p, i);
+  let d := if Bit.add(i, 1) < stop then at(p, Bit.add(i, 1)) else 256;
+  let f := frame(depth);
+  let quoted := flagged(a, FL_QUOTE());
+  let j := if flagged(a, FL_SPACE()) && !quoted then pastSpace(a, p, i, stop) else i;
+  if j != i then (let u := advance(a, j); depth) else
+  if quoted && c = 92 && d = 69 then (
+    let u := byteSet64(a, P_FLAGS(), Bit.xor(byteGet64(a, P_FLAGS()), FL_QUOTE()));
+    let v := advance(a, Bit.add(i, 2));
+    depth
+  ) else
+  if quoted || !oneOf(lit("()|*+?{\\[.^$"), c) then (
+    let n := width(a, p, i, stop);
+    let u := advance(a, Bit.add(i, n));
+    let v := perlAtom(a, f, perlChar(a, charCode(p, i, n)));
+    depth
+  ) else
+  if c = 40 then perlOpen(a, p, i, stop, depth) else
+  let v := advance(a, Bit.add(i, 1));
+  if c = 41 then (if depth = 0 then perr(a, 122) else (let u := perlClose(a, depth); depth - 1)) else
+  let u := if c = 124 then (let x := closeSeq(a, f); p32(a, Bit.add(f, 16), 0))
+           else if c = 92 then perlEscape(a, p, i, stop, depth)
+           else if c = 46 then perlAtom(a, f, if byteGet64(a, O_EOL()) != 10 && !flagged(a, FL_DOTALL()) then allBut(a, 10) else perlAny(a))
+           else if c = 94 then perlPoint(a, f, lineEdge(a, A_BOL()))
+           else if c = 36 then perlPoint(a, f, lineEdge(a, A_EOL()))
+           else if c != 91 then perlOperator(a, p, i, stop, f)
+           else if posixAt(p, i, stop) != 0 then perr(a, if d = 58 then 112 else 113)
+           else if nameIs(p, i, least(stop, Bit.add(i, 7)), lit("[[:<:]]")) then perlPoint(a, f, mk(a, T_ASSERT(), A_WBEG(), 0))
+           else if nameIs(p, i, least(stop, Bit.add(i, 7)), lit("[[:>:]]")) then perlPoint(a, f, mk(a, T_ASSERT(), A_WEND(), 0))
+           else perlAtom(a, f, perlSet(a, p, Bit.add(i, 1), stop));
+  let w := if c = 91 && byteGet64(a, P_POS()) = Bit.add(i, 1) then advance(a, Bit.add(i, 7)) else 0;
+  depth
+
+-- Parse p[P_POS .. P_END). Returns the tree.
+partial def parsePerl(a: MutBytes, p: Bytes, depth: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let i := byteGet64(a, P_POS());
+  let stop := byteGet64(a, P_END());
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  if stop > BIG() then perr(a, 120) else
+  if depth > 250 then perr(a, 119) else
+  if i < stop then parsePerl(a, p, perlToken(a, p, i, stop, depth)) else
+  if depth > 0 then perr(a, 114) else closeBranches(a, frame(0))
+
+-- Give the references in the tree nodes from n on the numbers of their groups.
+partial def settleRefs(a: MutBytes, p: Bytes, n: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n >= stop then 0 else
+  if nOp(a, n) != T_BREF() then settleRefs(a, p, Bit.add(n, 24), stop) else
+  let y := nY(a, n);
+  let g := if Bit.and(y, 2) = 0 then nX(a, n) else findName(a, p, 0, nX(a, n), Bit.shr(y, 8));
+  if g = 0 || g > byteGet64(a, P_GROUP()) then perr(a, 115) else
+  let u := p32(a, Bit.add(n, 8), g);
+  let v := p32(a, Bit.add(n, 12), Bit.and(y, 1));
+  settleRefs(a, p, Bit.add(n, 24), stop)
+
+partial def reportPerl(a: MutBytes, e: u64) : u64 uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  if byteGet64(a, P_WARN()) != 0 then 0
+  else if e = 101 then say(lit("\\ at end of pattern\n"))
+  else if e = 102 then say(lit("\\c at end of pattern\n"))
+  else if e = 103 then say(lit("unrecognized character follows \\\n"))
+  else if e = 104 then say(lit("numbers out of order in {} quantifier\n"))
+  else if e = 105 then say(lit("number too big in {} quantifier\n"))
+  else if e = 106 then say(lit("missing terminating ] for character class\n"))
+  else if e = 107 then say(lit("escape sequence is invalid in character class\n"))
+  else if e = 108 then say(lit("range out of order in character class\n"))
+  else if e = 109 then say(lit("quantifier does not follow a repeatable item\n"))
+  else if e = 111 then say(lit("unrecognized character after (? or (?-\n"))
+  else if e = 112 then say(lit("POSIX named classes are supported only within a class\n"))
+  else if e = 113 then say(lit("POSIX collating elements are not supported\n"))
+  else if e = 114 then say(lit("missing closing parenthesis\n"))
+  else if e = 115 then say(lit("reference to non-existent subpattern\n"))
+  else if e = 118 then say(lit("missing ) after (?# comment\n"))
+  else if e = 119 then say(lit("parentheses are too deeply nested\n"))
+  else if e = 122 then say(lit("unmatched closing parenthesis\n"))
+  else if e = 125 then say(lit("lookbehind assertion is not fixed length\n"))
+  else if e = 126 then say(lit("a relative value of zero is not allowed\n"))
+  else if e = 130 then say(lit("unknown POSIX class name\n"))
+  else if e = 134 then say(lit("character code point value in \\x{} or \\o{} is too large\n"))
+  else if e = 137 then say(lit("PCRE2 does not support \\F, \\L, \\l, \\N{name}, \\U, or \\u\n"))
+  else if e = 141 then say(lit("unrecognized character after (?P\n"))
+  else if e = 142 then say(lit("syntax error in subpattern name (missing terminator?)\n"))
+  else if e = 143 then say(lit("two named subpatterns have the same name (PCRE2_DUPNAMES not set)\n"))
+  else if e = 144 then say(lit("subpattern name must start with a non-digit\n"))
+  else if e = 148 then say(lit("subpattern name is too long (maximum 32 code units)\n"))
+  else if e = 149 then say(lit("too many named subpatterns (maximum 10000)\n"))
+  else if e = 150 then say(lit("invalid range in character class\n"))
+  else if e = 151 then say(lit("octal value is greater than \\377 in 8-bit non-UTF-8 mode\n"))
+  else if e = 155 then say(lit("missing opening brace after \\o\n"))
+  else if e = 157 then say(lit("\\g is not followed by a braced, angle-bracketed, or quoted name/number or by a plain number\n"))
+  else if e = 162 then say(lit("subpattern name expected\n"))
+  else if e = 164 then say(lit("non-octal character in \\o{} (closing brace missing?)\n"))
+  else if e = 167 then say(lit("non-hex character in \\x{} (closing brace missing?)\n"))
+  else if e = 168 then say(lit("\\c must be followed by a printable ASCII character\n"))
+  else if e = 169 then say(lit("\\k is not followed by a braced, angle-bracketed, or quoted name\n"))
+  else if e = 171 then say(lit("\\N is not supported in a class\n"))
+  else if e = 173 then say(lit("disallowed Unicode code point (>= 0xd800 && <= 0xdfff)\n"))
+  else if e = 178 then say(lit("digits missing in \\x{} or \\o{} or \\N{U+}\n"))
+  else if e = 187 then say(lit("lookbehind assertion is too long\n"))
+  else if e = 193 then say(lit("\\N{U+dddd} is supported only in Unicode (UTF) mode\n"))
+  else if e = 199 then say(lit("\\K is not allowed in lookarounds (but see PCRE2_EXTRA_ALLOW_LOOKAROUND_BSK)\n"))
+  else if e = 201 then say(lit("-P does not support recursion and calls of groups, like (?R), (?1) and \\g<1>\n"))
+  else if e = 202 then say(lit("-P does not support verbs, like (*FAIL)\n"))
+  else if e = 203 then say(lit("-P does not support (?|...)\n"))
+  else if e = 204 then say(lit("-P does not support conditions, like (?(1)...)\n"))
+  else if e = 205 then say(lit("-P does not support callouts, (?C)\n"))
+  else if e = 206 then say(lit("-P does not support \\p and \\P\n"))
+  else if e = 207 then say(lit("-P does not support \\X\n"))
+  else if e = 208 then say(lit("-P does not support \\G\n"))
+  else if e = 209 then say(lit("-P does not support \\C\n"))
+  else if e = 210 then say(lit("-P does not support (?*...) and (?<*...)\n"))
+  else if e = 211 then say(lit("-P does not support (?xx)\n"))
+  else if e = 212 then say(lit("-P does not support (?J)\n"))
+  else if e = 213 then say(lit("-P does not support a back-reference in a lookbehind assertion\n"))
+  else if e = 214 then say(lit("-P does not support a back-reference within its own group\n"))
+  else if e = 215 then say(lit("the -P option only supports a single pattern\n"))
+  else if e = 216 then say(lit("UTF-8 error in the pattern\n"))
+  else say(lit("regular expression is too large\n"))
+
+-- What G_PERL tells about the pattern, in bits.
+def IS_PERL() : u64 := 1
+def LOOKS() : u64 := 2      -- the automata find too many lines: plLine has the last word
+def SPLITS_LINES() : u64 := 4  -- the same for lines with bytes that belong to no character, which the automata may also miss
+def STEADY() : u64 := 8     -- the first match that Perl's order finds is always the longest one
+def TOP_END() : u64 := 16   -- \A, \Z or \z
+def EARLY() : u64 := 32     -- what selects the lines begins before the match
+
+def noted(a: MutBytes, bit: u64) : bool
+  requires byteLen(a) >= AR()
+:= Bit.and(byteGet64(a, G_PERL()), bit) != 0
+def note(a: MutBytes, bit: u64) : u64
+  requires byteLen(a) >= AR()
+:= byteSet64(a, G_PERL(), Bit.or(byteGet64(a, G_PERL()), bit))
+
+-- Does node n match nothing but the empty text to the automata?
+def isVoid(a: MutBytes, n: u64) : bool :=
+  let op := nOp(a, n);
+  op = T_KEEP() || op = T_EMPTY() || (op = T_LOOK() && (nY(a, n) = NOT_AHEAD() || nY(a, n) = NOT_BEHIND()))
+partial def allVoid(a: MutBytes, n: u64) : bool := if n = 0 then true else isVoid(a, n) && allVoid(a, nNext(a, n))
+
+-- The tree for the automata, which know nothing of T_LOOK and T_KEEP: a copy of tree n that matches more, or the same.
+-- edge: 1 nothing of the pattern stands before n, 2 nothing behind it. There the text around a match can be taken for a
+-- part of it. With `list` the siblings of n are copied as well: 1 as alternatives, 2 as a sequence, to which `head` and
+-- `tail` are its first and last node so far.
+partial def forAutomata(a: MutBytes, n: u64, edge: u64, list: u64, head: u64, tail: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 then head else
+  let op := nOp(a, n);
+  let x := nX(a, n);
+  let y := nY(a, n);
+  let mine := if list != 2 || Bit.and(edge, 2) = 0 || allVoid(a, nNext(a, n)) then edge else Bit.and(edge, 1);
+  let node :=
+    if op = T_GROUP() then mk(a, op, forAutomata(a, x, mine, 0, 0, 0), y)
+    else if op = T_ALT() then mk(a, op, forAutomata(a, x, mine, 1, 0, 0), 0)
+    else if op = T_CAT() then mk(a, op, forAutomata(a, x, mine, 2, 0, 0), 0)
+    else if op = T_REP() then mk(a, op, forAutomata(a, x, 0, 0, 0, 0), y)
+    else if op = T_KEEP() then mk(a, T_EMPTY(), 0, 0)
+    else if op = T_BREF() then (let u := note(a, LOOKS()); mk(a, op, if y = 0 then x else 0, 0))
+    else if op = T_ASSERT() && (x = A_TOP() || x = A_END()) then (let u := note(a, TOP_END()); mk(a, op, if x = A_TOP() then A_BOL() else A_EOL(), 0))
+    else if op != T_LOOK() then mk(a, op, x, 0)
+    else if y = AHEAD() && Bit.and(mine, 2) != 0 then forAutomata(a, x, 2, 0, 0, 0)
+    else if y = BEHIND() && Bit.and(mine, 1) != 0 then (let u := note(a, EARLY()); forAutomata(a, x, 1, 0, 0, 0))
+    else (
+      let u := if y = ATOMIC() && Bit.and(mine, 2) != 0 then 0 else note(a, LOOKS());
+      if y = ATOMIC() then forAutomata(a, x, mine, 0, 0, 0) else mk(a, T_EMPTY(), 0, 0)
+    );
+  if list = 0 then node else
+  let v := if tail = 0 then 0 else setNext(a, tail, node);
+  let left := if list = 1 || isVoid(a, n) then edge else Bit.and(edge, 2);
+  forAutomata(a, nNext(a, n), left, list, if head = 0 then node else head, node)
+
+-- Nodes of the NFA that only plRun walks, which tries the branches of a split in Perl's order: the first out first.
+def Q_LOOK() : u64 := 11     -- x = NFA of what is looked for, second out = kind
+def Q_RETREAT() : u64 := 12  -- go back x characters
+def Q_STAY() : u64 := 13     -- x = slot with the position where a round of a loop began: the second out if that is here
+
+-- The slot for the loop at node n, behind those of the groups.
+partial def markOf(a: MutBytes, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let old := g32(a, Bit.add(n, 16));
+  if old != 0 then old else
+  let k := byteGet64(a, G_NMARK());
+  let slot := Bit.add(Bit.mul(Bit.add(byteGet64(a, P_GROUP()), 1), 2), k);
+  let u := byteSet64(a, G_NMARK(), Bit.add(k, 1));
+  let v := p32(a, Bit.add(n, 16), slot);
+  slot
+
+def PL_NODE() : u64 := 0
+def PL_SEQ() : u64 := 1
+def PL_ALT() : u64 := 2
+def PL_REP() : u64 := 3
+def PL_MAYBE() : u64 := 4
+def PL_WHOLE() : u64 := 5
+def PL_BEHIND() : u64 := 6
+
+-- Compile a tree for plRun. what = PL_NODE: node n, as a fragment. PL_SEQ: the siblings from n on, behind fragment f.
+-- PL_ALT: the siblings from n on as alternatives that lead to node f; k = first node << 32 | last split; returns the first
+-- node. PL_REP: copies of what the T_REP n repeats, behind fragment f with k of them. PL_MAYBE: up to k copies of n, each a
+-- part of the one before it, of which node f decides about the first; m = node behind them << 1 | lazy.
+-- PL_WHOLE: an NFA with an end of its own for n, which T_LOOK has as its child; k = kind. PL_BEHIND: the same for the
+-- alternatives from n on, which look behind and end at node f: each first goes back as many characters as it has.
+partial def plCompile(a: MutBytes, what: u64, n: u64, f: u64, k: u64, m: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if byteGet64(a, P_ERR()) != 0 then 0 else
+  if what = PL_SEQ() then (
+    if n = 0 then f else plCompile(a, PL_SEQ(), nNext(a, n), join(a, f, plCompile(a, PL_NODE(), n, 0, 0, 0), false), 0, 0)
+  ) else if what = PL_ALT() then (
+    let next := nNext(a, n);
+    let s := if next = 0 then 0 else mkQ(a, Q_SPLIT(), 0);
+    let g := plCompile(a, PL_NODE(), n, 0, 0, 0);
+    let u := setOut(a, fEx(g), f);
+    let v := if next = 0 then 0 else setOut(a, s, fIn(g));
+    let entry := if next = 0 then fIn(g) else s;
+    let w := if fEx(k) = 0 then 0 else setAlt(a, fEx(k), entry);
+    let first := if fEx(k) = 0 then entry else fIn(k);
+    if next = 0 then first else plCompile(a, PL_ALT(), next, f, frag(first, s), 0)
+  ) else if what = PL_REP() then (
+    let lo := Bit.and(nY(a, n), 65535);
+    let hi := Bit.shr(nY(a, n), 16);
+    let x := nX(a, n);
+    let lazy := g32(a, Bit.add(n, 20)) = 1;
+    let last := hi = 65535 && Bit.add(k, 1) >= lo;
+    if hi = 0 then (let q := mkQ(a, Q_JUMP(), 0); frag(q, q)) else
+    if k >= hi then f else
+    if k < lo && !last then plCompile(a, PL_REP(), n, join(a, f, plCompile(a, PL_NODE(), x, 0, 0, 0), false), Bit.add(k, 1), 0) else
+    let s := mkQ(a, Q_SPLIT(), 0);
+    let e := mkQ(a, Q_JUMP(), 0);
+    if !last then join(a, f, frag(plCompile(a, PL_MAYBE(), x, s, Bit.sub(hi, k), Bit.or(Bit.shl(e, 1), if lazy then 1 else 0)), e), false) else
+    -- a loop whose round matches nothing goes on behind the loop
+    let empty := mayEmpty(a, x, 0);
+    let slot := if empty then markOf(a, n) else 0;
+    let g := plCompile(a, PL_NODE(), x, 0, 0, 0);
+    let b := if empty then mkQ(a, Q_SAVE(), slot) else fIn(g);
+    let t := if empty then mkQ(a, Q_STAY(), slot) else s;
+    let u0 := if empty then (let v := setOut(a, b, fIn(g)); let w := setOut(a, t, s); setAlt(a, t, e)) else 0;
+    let u1 := setOut(a, fEx(g), t);
+    let u2 := setOut(a, s, if lazy then e else b);
+    let u3 := setAlt(a, s, if lazy then b else e);
+    join(a, f, frag(if k < lo then b else s, e), false)
+  ) else if what = PL_MAYBE() then (
+    let lazy := Bit.and(m, 1) != 0;
+    let e := Bit.shr(m, 1);
+    let g := plCompile(a, PL_NODE(), n, 0, 0, 0);
+    let next := if k <= 1 then e else mkQ(a, Q_SPLIT(), 0);
+    let u0 := setOut(a, fEx(g), next);
+    let u1 := setOut(a, f, if lazy then e else fIn(g));
+    let u2 := setAlt(a, f, if lazy then fIn(g) else e);
+    let u3 := if k <= 1 then 0 else plCompile(a, PL_MAYBE(), n, next, k - 1, m);
+    f
+  ) else if what = PL_WHOLE() then (
+    let acc := mkQ(a, Q_ACCEPT(), 0);
+    if k = BEHIND() || k = NOT_BEHIND() then plCompile(a, PL_BEHIND(), if nOp(a, n) = T_ALT() then nX(a, n) else n, acc, 0, 0) else
+    let g := plCompile(a, PL_NODE(), n, 0, 0, 0);
+    let u := setOut(a, fEx(g), acc);
+    fIn(g)
+  ) else if what = PL_BEHIND() then (
+    let r := mkQ(a, Q_RETREAT(), charsIn(a, n, 0, 0));
+    let g := plCompile(a, PL_NODE(), n, 0, 0, 0);
+    let u := setOut(a, r, fIn(g));
+    let v := setOut(a, fEx(g), f);
+    let next := nNext(a, n);
+    if next = 0 then r else
+    let s := mkQ(a, Q_SPLIT(), 0);
+    let w := setOut(a, s, r);
+    let x := setAlt(a, s, plCompile(a, PL_BEHIND(), next, f, 0, 0));
+    s
+  ) else (
+    let op := nOp(a, n);
+    let x := nX(a, n);
+    let y := nY(a, n);
+    if op = T_CAT() then plCompile(a, PL_SEQ(), x, 0, 0, 0)
+    else if op = T_ALT() then (let e := mkQ(a, Q_JUMP(), 0); frag(plCompile(a, PL_ALT(), x, e, 0, 0), e))
+    else if op = T_REP() then plCompile(a, PL_REP(), n, 0, 0, 0)
+    else if op = T_GROUP() && byteGet64(a, P_CAPS()) = 0 then plCompile(a, PL_NODE(), x, 0, 0, 0)
+    else if op = T_GROUP() then (
+      let s := mkQ(a, Q_SAVE(), Bit.mul(y, 2));
+      let g := plCompile(a, PL_NODE(), x, 0, 0, 0);
+      let e := mkQ(a, Q_SAVE(), Bit.add(Bit.mul(y, 2), 1));
+      join(a, frag(s, s), join(a, g, frag(e, e), false), false)
+    )
+    else (
+      let q := if op = T_BYTE() then mkQ(a, Q_BYTE(), x) else if op = T_SET() then mkQ(a, Q_SET(), x) else if op = T_CHAR() then mkQ(a, Q_CHAR(), x)
+               else if op = T_ASSERT() then mkQ(a, Q_ASSERT(), x) else if op = T_BREF() then mkQ(a, Q_BREF(), x)
+               else if op = T_KEEP() then mkQ(a, Q_SAVE(), 0) else if op != T_LOOK() then mkQ(a, Q_JUMP(), 0)
+               else mkQ(a, Q_LOOK(), plCompile(a, PL_WHOLE(), x, 0, y, 0));
+      let u := if op = T_BREF() || op = T_LOOK() then setAlt(a, q, y) else 0;
+      frag(q, q)
+    )
+  )
+
+-- Add the bytes that can come first from node q on to the set s. Is the end reached without any?
+partial def firstBytes(a: MutBytes, q: u64, s: u64, stamp: u64) : bool :=
+  if q = 0 then false else
+  let op := g32(a, q);
+  if op = Q_ACCEPT() then true else
+  if op = Q_BYTE() then (let u := addBit(a, s, qX(a, q)); false) else
+  if op = Q_SET() || op = Q_CHAR() then (
+    let x := qX(a, q);
+    let u0 := p64(a, s, Bit.or(g64(a, s), g64(a, x)));
+    let u1 := p64(a, Bit.add(s, 8), Bit.or(g64(a, Bit.add(s, 8)), g64(a, Bit.add(x, 8))));
+    let u2 := p64(a, Bit.add(s, 16), Bit.or(g64(a, Bit.add(s, 16)), g64(a, Bit.add(x, 16))));
+    let u3 := p64(a, Bit.add(s, 24), Bit.or(g64(a, Bit.add(s, 24)), g64(a, Bit.add(x, 24))));
+    false
+  ) else
+  -- a field that these nodes do not use tells which were seen
+  let seen := Bit.add(q, if op = Q_ASSERT() then 12 else 4);
+  if g32(a, seen) = stamp then false else
+  let u := p32(a, seen, stamp);
+  if op = Q_SPLIT() && firstBytes(a, qAlt(a, q), s, stamp) then true else firstBytes(a, qOut(a, q), s, stamp)
+
+-- Is the longest match also the first one in Perl's order? It is if the next byte always tells which way a split goes, and
+-- if the end is never reached by the way that is tried first. Then all matches from one place are on one path, and what
+-- comes later on it is tried first.
+partial def isSteady(a: MutBytes, q: u64, stop: u64, stamp: u64) : bool :=
+  if q >= stop then true else
+  if g32(a, q) != Q_SPLIT() then isSteady(a, Bit.add(q, 16), stop, stamp) else
+  let s := CHARS_AT();
+  let t := CHARS_AT() + 32;
+  let u := zero64(a, s, Bit.add(t, 32));
+  if firstBytes(a, qOut(a, q), s, stamp) then false else
+  let v := firstBytes(a, qAlt(a, q), t, Bit.add(stamp, 1));
+  if Bit.and(g64(a, s), g64(a, t)) != 0 || Bit.and(g64(a, Bit.add(s, 8)), g64(a, Bit.add(t, 8))) != 0
+     || Bit.and(g64(a, Bit.add(s, 16)), g64(a, Bit.add(t, 16))) != 0 || Bit.and(g64(a, Bit.add(s, 24)), g64(a, Bit.add(t, 24))) != 0 then false else
+  isSteady(a, Bit.add(q, 16), stop, Bit.add(stamp, 2))
+
+-- Does tree n match the empty text wherever that is, or with `list` all from n on (1) or one of them (2)?
+partial def isNullable(a: MutBytes, n: u64, list: u64) : bool :=
+  if n = 0 then list = 1 else
+  let op := nOp(a, n);
+  let one := if op = T_CAT() then isNullable(a, nX(a, n), 1)
+             else if op = T_ALT() then isNullable(a, nX(a, n), 2)
+             else if op = T_REP() then Bit.and(nY(a, n), 65535) = 0 || isNullable(a, nX(a, n), 0)
+             else if op = T_GROUP() then isNullable(a, nX(a, n), 0)
+             else op = T_EMPTY() || op = T_KEEP();
+  if list = 0 then one else if list = 1 then one && isNullable(a, nNext(a, n), 1) else one || isNullable(a, nNext(a, n), 2)
+
+-- Read the only line of p as a Perl pattern. Returns its tree.
+partial def readPerl(a: MutBytes, p: Bytes) : u64 uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let stop := byteFind(p, 0, byteLen(p), 10);
+  let first := byteGet64(a, N_TOP());
+  let fold := byteGet64(a, O_ICASE());
+  -- the parser knows about cases where they matter
+  let u0 := byteSet64(a, O_ICASE(), 0);
+  let u1 := byteSet64(a, P_FLAGS(), if fold != 0 then FL_FOLD() else 0);
+  let u2 := (let v := byteSet64(a, P_POS(), 0); byteSet64(a, P_END(), stop));
+  let u3 := (let v := byteSet64(a, P_GROUP(), 0); byteSet64(a, P_NAMES(), 0));
+  let u4 := (let v := byteSet64(a, P_CAPS(), 0); byteSet64(a, P_KEEP(), 0));
+  let u5 := byteSet64(a, G_NMARK(), 0);
+  let u6 := openGroup(a, frame(0), PLAIN(), 0, 0);
+  let u7 := if linesDiffer(p, stop, 0) then perr(a, 215) else if byteGet64(a, O_UTF8()) != 0 && broken(p, 0, stop, true) then perr(a, 216) else 0;
+  let n := parsePerl(a, p, 0);
+  let v0 := if byteGet64(a, P_CAPS()) = 0 then 0 else settleRefs(a, p, first, byteGet64(a, N_TOP()));
+  let v1 := byteSet64(a, O_ICASE(), fold);
+  let e := byteGet64(a, P_ERR());
+  let v2 := if e = 0 then 0 else reportPerl(a, e);
+  n
+
+-- ============================================================================
 -- Section 7: lazy DFA
 -- ============================================================================
 
@@ -3945,6 +5206,262 @@ partial def btLine(a: MutBytes, b: Bytes, p: u64, le: u64) : bool
   btAll(a, b, byteGet64(a, Q_FREE()), p, le) || btAll(a, b, byteGet64(a, Q_PICK()), p, le)
 
 -- ============================================================================
+-- Section 8b: matching in Perl's order
+-- ============================================================================
+
+-- In UTF-8 GNU grep has PCRE2 search a line piece by piece, between the bytes that belong to no character. G_TOP and
+-- G_HI are the ends of the piece, and G_EDGE says whether ^ (1) and $ (2) hold there.
+
+-- The first byte from i on that belongs to no character of Unicode, or stop.
+partial def firstBad(b: Bytes, i: u64, stop: u64) : u64 :=
+  if i >= stop then stop else
+  let n := charLen(b, i, stop);
+  if n = 0 || (n > 3 && (at(b, i) > 244 || (at(b, i) = 244 && at(b, i + 1) > 143))) then i else
+  -- after a character that is not ASCII mostly comes another one
+  let next := Bit.add(i, n);
+  if n = 1 && stop <= BIG() && stop + 80 <= byteLen(b) && next <= stop then firstBad(b, highFrom(b, next, stop), stop) else firstBad(b, next, stop)
+
+-- A byte at which GNU grep does not even look for a match of nothing.
+def isLoose(c: u64) : bool := (c >= 128 && c < 194) || c > 253
+
+def plHolds(a: MutBytes, b: Bytes, kind: u64, pos: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let top := byteGet64(a, G_TOP());
+  let hi := byteGet64(a, G_HI());
+  if kind = A_TOP() then pos = top
+  else if kind = A_END() then pos = hi
+  else if kind = A_BOL() then pos = top && Bit.and(byteGet64(a, G_EDGE()), 1) != 0
+  else if kind = A_EOL() then pos = hi && Bit.and(byteGet64(a, G_EDGE()), 2) != 0
+  else holds(kind, if pos > top && isWord(at(b, Bit.sub(pos, 1))) then 1 else 0, if pos < hi && isWord(at(b, pos)) then 1 else 0)
+
+-- The position n characters before pos, or NONE.
+partial def charsBack(a: MutBytes, b: Bytes, pos: u64, n: u64, top: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if n = 0 then pos else
+  if pos <= top then NONE() else
+  if byteGet64(a, O_UTF8()) != 0 && Bit.and(at(b, pos - 1), 192) = 128 then charsBack(a, b, pos - 1, n, top) else charsBack(a, b, pos - 1, n - 1, top)
+
+-- sameChars with the cases of PCRE2, for a text that consists of characters.
+partial def sameForms(a: MutBytes, b: Bytes, x: u64, stop: u64, y: u64, hi: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if x >= stop then y else
+  if y >= hi then NONE() else
+  let n := charLen(b, x, stop);
+  let k := charLen(b, y, hi);
+  let c := charCode(b, x, n);
+  let d := charCode(b, y, k);
+  if n = 0 || k = 0 || (c != d && perlUpper(a, c) != perlUpper(a, d)) then NONE() else
+  sameForms(a, b, Bit.add(x, n), stop, Bit.add(y, k), hi)
+
+-- Take back what the records from sp down to `base` say about groups.
+partial def undo(a: MutBytes, sp: u64, base: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if sp <= base || sp < 16 then 0 else
+  let w := g64(a, sp - 16);
+  let u := if w >= CAPTURE() then p64(a, capSlot(a, Bit.sub(w, CAPTURE())), g64(a, sp - 8)) else 0;
+  undo(a, sp - 16, base)
+
+-- Of the records r .. sp keep those about groups, from `out` on. Returns the end of them.
+partial def keepGroups(a: MutBytes, r: u64, sp: u64, out: u64) : u64 :=
+  if r >= sp then out else
+  let w := g64(a, r);
+  if w < CAPTURE() then keepGroups(a, Bit.add(r, 16), sp, out) else
+  let u := p64(a, out, w);
+  let v := p64(a, Bit.add(out, 8), g64(a, Bit.add(r, 8)));
+  keepGroups(a, Bit.add(r, 16), sp, Bit.add(out, 16))
+
+-- Which loops have begun their round at pos?
+partial def marksAt(a: MutBytes, k: u64, pos: u64, h: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if k = 0 then h else
+  let slot := Bit.add(Bit.mul(Bit.add(byteGet64(a, P_GROUP()), 1), 2), k - 1);
+  marksAt(a, k - 1, pos, if g64(a, capSlot(a, slot)) = pos then mix(h, k) else h)
+
+-- Was node q tried at pos before in this search?
+partial def plSeen(a: MutBytes, b: Bytes, q: u64, pos: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let marks := byteGet64(a, G_NMARK());
+  explored(a, b, q, if marks = 0 then 0 else Bit.shl(marksAt(a, marks, pos, 0), 4), pos)
+
+-- Go on at node q and position pos; q = 0 resumes the newest record above `base`. Returns the end + 1 of the first match in
+-- Perl's order, and leaves the end of the records in G_SP, or returns 0. To look around it calls itself.
+partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if q = 0 then (
+    if sp <= base || sp < 16 then 0 else
+    let r := sp - 16;
+    let w := g64(a, r);
+    let x := g64(a, Bit.add(r, 8));
+    if w >= CAPTURE() then (
+      let u := p64(a, capSlot(a, Bit.sub(w, CAPTURE())), x);
+      plRun(a, b, 0, 0, r, base)
+    ) else plRun(a, b, w, x, r, base)
+  ) else
+  let op := g32(a, q);
+  let x := qX(a, q);
+  let out := qOut(a, q);
+  let hi := byteGet64(a, G_HI());
+  if op = Q_BYTE() || op = Q_SET() || op = Q_CHAR() then (
+    let next := stepOver(a, b, q, pos, hi);
+    plRun(a, b, if next = 0 then 0 else out, next, sp, base)
+  )
+  else if op = Q_SPLIT() then (
+    let other := qAlt(a, q);
+    let item := g32(a, out);
+    let item2 := g32(a, other);
+    let greedy := qOut(a, out) = q && (item = Q_BYTE() || item = Q_SET() || item = Q_CHAR()) && pos < hi;
+    let lazy := qOut(a, other) = q && (item2 = Q_BYTE() || item2 = Q_SET() || item2 = Q_CHAR()) && pos < hi;
+    let forks := Bit.add(byteGet64(a, G_FORKS()), if greedy || lazy then 8 else 1);
+    let u := byteSet64(a, G_FORKS(), forks);
+    -- the places where a loop stops for another look at what is known do not depend on where it began
+    let stop := least(hi, Bit.add(Bit.or(pos, 63), 1));
+    let test := testOf(a, if lazy then out else other, 8);
+    if forks > FORKS() && plSeen(a, b, q, pos) then plRun(a, b, 0, 0, sp, base) else
+    if greedy then plRun(a, b, 0, 0, pushRun(a, b, q, test, pos, stop, sp, hi), base) else
+    if lazy && test != 0 then (
+      let p := runsTo(a, b, other, test, pos, stop, hi);
+      if p >= hi then plRun(a, b, 0, 0, sp, base) else
+      if p >= stop then plRun(a, b, q, p, sp, base) else
+      let next := stepOver(a, b, other, p, hi);
+      plRun(a, b, out, p, if next = 0 then sp else pushTrail(a, sp, q, next), base)
+    ) else
+    let goesOn := lazy || test = 0 || stepOver(a, b, test, pos, hi) != 0;
+    plRun(a, b, out, pos, if goesOn then pushTrail(a, sp, other, pos) else sp, base)
+  )
+  else if op = Q_ACCEPT() then (let u := byteSet64(a, G_SP(), sp); Bit.add(pos, 1))
+  else if op = Q_ASSERT() then plRun(a, b, if plHolds(a, b, x, pos) then out else 0, pos, sp, base)
+  else if op = Q_SAVE() then (
+    let slot := capSlot(a, x);
+    let sp2 := pushTrail(a, sp, Bit.add(CAPTURE(), x), g64(a, slot));
+    let u := p64(a, slot, pos);
+    plRun(a, b, out, pos, sp2, base)
+  )
+  else if op = Q_STAY() then plRun(a, b, if g64(a, capSlot(a, x)) = pos then qAlt(a, q) else out, pos, sp, base)
+  else if op = Q_RETREAT() then (
+    let p := charsBack(a, b, pos, x, byteGet64(a, G_TOP()));
+    plRun(a, b, if p = NONE() then 0 else out, p, sp, base)
+  )
+  else if op = Q_BREF() then (
+    let lo := g64(a, capSlot(a, Bit.mul(x, 2)));
+    let end := g64(a, capSlot(a, Bit.add(Bit.mul(x, 2), 1)));
+    let known := lo != UNSET() && end != UNSET() && lo <= end && pos <= hi;
+    let e := if !known then NONE()
+             else if qAlt(a, q) != 0 && byteGet64(a, O_UTF8()) != 0 then sameForms(a, b, lo, end, pos, hi)
+             else sameText(a, b, lo, end, pos, hi, if qAlt(a, q) != 0 then 1 else 0);
+    plRun(a, b, if e = NONE() then 0 else out, e, sp, base)
+  )
+  else if op = Q_LOOK() then (
+    let kind := qAlt(a, q);
+    let forks := Bit.add(byteGet64(a, G_FORKS()), 1);
+    let u0 := byteSet64(a, G_FORKS(), forks);
+    if forks > FORKS() && plSeen(a, b, q, pos) then plRun(a, b, 0, 0, sp, base) else
+    let gen := byteGet64(a, G_MEMOGEN());
+    let u1 := byteSet64(a, G_MEMOGEN(), byteGet64(a, G_GENS()));
+    let r := plRun(a, b, x, pos, sp, sp);
+    let u2 := byteSet64(a, G_MEMOGEN(), gen);
+    -- what was tried on the way to a match may be tried again
+    let u3 := if r = 0 then 0 else byteSet64(a, G_GENS(), Bit.add(byteGet64(a, G_GENS()), 1));
+    if kind = NOT_AHEAD() || kind = NOT_BEHIND() then (
+      let v := if r = 0 then 0 else undo(a, byteGet64(a, G_SP()), sp);
+      plRun(a, b, if r = 0 then out else 0, pos, sp, base)
+    ) else
+    if r = 0 then plRun(a, b, 0, 0, sp, base) else
+    plRun(a, b, out, if kind = ATOMIC() then Bit.sub(r, 1) else pos, keepGroups(a, sp, byteGet64(a, G_SP()), sp), base)
+  )
+  else plRun(a, b, out, pos, sp, base)
+
+-- Does a match begin at p? Its start as \K may have moved it, or NONE, and its end is in X_LAST.
+partial def plFrom(a: MutBytes, b: Bytes, p: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let base := byteGet64(a, G_BT());
+  let u := byteSet64(a, G_FORKS(), 0);
+  let v := p64(a, capSlot(a, 0), p);
+  let r := plRun(a, b, byteGet64(a, Q_PICK()), p, base, base);
+  if r = 0 then NONE() else
+  let from := g64(a, capSlot(a, 0));
+  let w := undo(a, byteGet64(a, G_SP()), base);
+  let x := byteSet64(a, X_LAST(), Bit.sub(r, 1));
+  from
+
+-- The piece top .. hi is searched next, and nothing is known about it.
+def openPiece(a: MutBytes, top: u64, hi: u64, edge: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let gen := Bit.add(byteGet64(a, G_GENS()), 1);
+  let u0 := byteSet64(a, G_GENS(), gen);
+  let u1 := byteSet64(a, G_MEMOGEN(), gen);
+  let u2 := byteSet64(a, G_TOP(), top);
+  let u3 := byteSet64(a, G_HI(), hi);
+  byteSet64(a, G_EDGE(), edge)
+
+-- Is there a match that begins in p .. G_HI? u, v and cm are as for skipLost.
+partial def plAny(a: MutBytes, b: Bytes, p: u64, u: u64, v: u64, cm: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let hi := byteGet64(a, G_HI());
+  if p > hi || byteGet64(a, G_HALT()) != 0 then false else
+  let s := if p = byteGet64(a, G_TOP()) || u >= 8388608 || v >= 8388608 || cm > 130000 || hi > byteLen(b) then p else skipLost(a, b, p, hi, u, v, cm);
+  if s < hi && s > byteGet64(a, G_TOP()) && byteGet64(a, O_UTF8()) != 0 && Bit.and(at(b, s), 192) = 128 then plAny(a, b, Bit.add(s, 1), u, v, cm) else
+  if plFrom(a, b, s) != NONE() then true else plAny(a, b, Bit.add(s, 1), u, v, cm)
+
+-- Does the line have a match in what begins at p and ends at le? `bol` is true at its start.
+partial def plPieces(a: MutBytes, b: Bytes, p: u64, le: u64, bol: bool) : bool
+  requires byteLen(a) >= AR()
+:=
+  let utf8 := byteGet64(a, O_UTF8()) != 0;
+  if p < le && utf8 && isLoose(at(b, p)) then plPieces(a, b, Bit.add(p, 1), le, false) else
+  let bad := if utf8 then firstBad(b, p, le) else le;
+  -- where a byte that is no part of a character comes first, GNU grep asks for a match in an empty text
+  let empty := bad <= p;
+  let u0 := openPiece(a, p, if empty then p else bad, Bit.or(if bol then 1 else 0, if empty || bad >= le then 2 else 0));
+  let flushes := mg(a, M_SEL(), M_FLUSHES());
+  let early := empty || noted(a, EARLY());
+  let u := if early then NONE() else startRow(a, M_SEL(), 0, 0);
+  let v := if early then NONE() else startRow(a, M_SEL(), usedKind(a, M_SEL(), 1), 0);
+  if plAny(a, b, p, if mg(a, M_SEL(), M_FLUSHES()) = flushes then u else NONE(), v, mg(a, M_SEL(), M_CM())) then true else
+  if bad >= le || byteGet64(a, G_HALT()) != 0 then false else plPieces(a, b, Bit.add(if empty then p else bad, 1), le, false)
+
+partial def lineMatches(a: MutBytes, b: Bytes, ls: u64, le: u64) : bool
+  requires byteLen(a) >= AR()
+:= if byteGet64(a, G_PERL()) != 0 then plPieces(a, b, ls, le, true) else btLine(a, b, ls, le)
+
+-- The first match that begins in p .. hi.
+partial def plSeek(a: MutBytes, b: Bytes, p: u64, hi: u64, le: u64, marks: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  let s := if marks && p < hi then nextStart(a, b, p, le) else p;
+  if s >= hi || s < p || byteGet64(a, G_HALT()) != 0 then NONE() else
+  if byteGet64(a, O_UTF8()) != 0 && Bit.and(at(b, s), 192) = 128 && s > byteGet64(a, G_TOP()) then plSeek(a, b, Bit.add(s, 1), hi, le, marks) else
+  let from := plFrom(a, b, s);
+  if from != NONE() then from else plSeek(a, b, Bit.add(s, 1), hi, le, marks)
+
+-- The next match that begins at cur or behind it in the line ls .. le: its start, or NONE, and its end in X_LAST. With `marks` those tell where one
+-- can begin. Matches of nothing at the end of a piece are left out.
+partial def plNext(a: MutBytes, b: Bytes, cur: u64, ls: u64, le: u64, marks: bool) : u64
+  requires byteLen(a) >= AR()
+:=
+  if cur >= le || byteGet64(a, G_HALT()) != 0 then NONE() else
+  let utf8 := byteGet64(a, O_UTF8()) != 0;
+  let hi := byteGet64(a, G_HI());
+  -- the piece of the last match goes on
+  let same := cur > ls && cur <= hi;
+  if same && cur = hi then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
+  if !same && utf8 && isLoose(at(b, cur)) then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
+  let bad := if same then hi else if utf8 then firstBad(b, cur, le) else le;
+  if bad <= cur then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
+  let u := openPiece(a, if same then byteGet64(a, G_TOP()) else cur, bad, Bit.or(if cur = ls then 1 else 0, if bad >= le then 2 else 0));
+  let s := plSeek(a, b, cur, bad, le, marks);
+  if s != NONE() then s else plNext(a, b, Bit.add(bad, 1), ls, le, marks)
+
+-- ============================================================================
 -- Section 9: finding selected lines
 -- ============================================================================
 
@@ -4371,18 +5888,47 @@ partial def nextCandidate(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
   else if mode = 1 && from < stop then from
   else NONE()
 
--- The same after a check, for back-references and characters that the automaton knows too little of.
+-- nextCandidate, unless it is still known from the last time.
+partial def keptCandidate(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let old := byteGet64(a, L_NEXT());
+  if old != 0 && old >= from && from >= byteGet64(a, L_NEXTAT()) && stop = byteGet64(a, L_NEXTTO()) then old else
+  let m := nextCandidate(a, b, from, stop);
+  let u := byteSet64(a, L_NEXT(), m);
+  let v := byteSet64(a, L_NEXTAT(), from);
+  let w := byteSet64(a, L_NEXTTO(), stop);
+  m
+
+-- nextMatch for a pattern that has matches in lines with bytes that belong to no character which the automaton does not
+-- know of: all such lines before the one of m are looked at. m is the next position that the automaton selects.
+partial def nextOdd(a: MutBytes, b: Bytes, from: u64, stop: u64, m: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  let eol := byteGet64(a, O_EOL());
+  let end := if m >= stop then stop else byteFind(b, m, stop, eol);
+  let z := firstBad(b, from, end);
+  if z >= end && (m >= stop || !noted(a, LOOKS())) then m else
+  let p := if z >= end then m else z;
+  if p > byteLen(b) then m else
+  let ls := lineStart(b, from, p, eol);
+  let le := if z >= end then end else byteFind(b, z, stop, eol);
+  if lineMatches(a, b, ls, le) || byteGet64(a, G_HALT()) != 0 then (if m >= ls && m <= le then m else ls) else
+  nextOdd(a, b, Bit.add(le, 1), stop, if m <= le then keptCandidate(a, b, Bit.add(le, 1), stop) else m)
+
+-- The same as nextCandidate after a check, for back-references and characters that the automaton knows too little of.
 partial def nextMatch(a: MutBytes, b: Bytes, from: u64, stop: u64) : u64
   requires byteLen(a) >= AR()
 :=
-  let m := nextCandidate(a, b, from, stop);
   let check := byteGet64(a, G_CHECK());
+  if check = 3 then nextOdd(a, b, from, stop, keptCandidate(a, b, from, stop)) else
+  let m := nextCandidate(a, b, from, stop);
   if check = 0 || m >= stop || m > byteLen(b) then m else
   if check = 2 && byteGet64(a, L_MODE()) = 2 && byteGet64(a, L_EXACT()) != 0 then m else
   let eol := byteGet64(a, O_EOL());
   let le := byteFind(b, m, stop, eol);
   let ls := lineStart(b, from, m, eol);
-  if (check = 2 && !hasHigh(b, ls, le)) || btLine(a, b, ls, le) || byteGet64(a, G_HALT()) != 0 then m else
+  if (check = 2 && !hasHigh(b, ls, le)) || lineMatches(a, b, ls, le) || byteGet64(a, G_HALT()) != 0 then m else
   nextMatch(a, b, Bit.add(le, 1), stop)
 
 -- Does the matched line around m hold a NUL byte? Checking one line costs as much as a search of about 1 KiB.
@@ -6673,6 +8219,20 @@ partial def putMatches(a: MutBytes, io: ByteBuf, ls: u64, le: u64, cur: u64, p: 
   let n := if only then putByte(a, byteGet64(a, O_EOL())) else 0;
   putMatches(a, i3, ls, le, e, e, sep, e)
 
+-- putMatches for a pattern whose matches plNext finds.
+partial def putPerl(a: MutBytes, io: ByteBuf, ls: u64, le: u64, cur: u64, sep: u64, done: u64, marks: bool) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let only := byteGet64(a, O_ONLY()) != 0;
+  let s := plNext(a, byteBufBytes(io), cur, ls, le, marks);
+  let e := byteGet64(a, X_LAST());
+  if s = NONE() || s < cur || e < s || e > le then (if only then io else putSpan(a, io, done, Bit.add(le, 1))) else
+  if e = s then putPerl(a, io, ls, le, Bit.add(s, 1), sep, done, marks) else
+  let i2 := if only then putPrefix(a, io, s, false, sep) else putSpan(a, io, done, s);
+  let i3 := putMatch(a, i2, s, e);
+  let n := if only then putByte(a, byteGet64(a, O_EOL())) else 0;
+  putPerl(a, i3, ls, le, e, sep, e, marks)
+
 -- Print the line b[ls .. le); sep is ':' for selected lines and '-' for context.
 partial def putLine(a: MutBytes, io: ByteBuf, ls: u64, le: u64, sep: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
@@ -6702,7 +8262,11 @@ partial def putLine(a: MutBytes, io: ByteBuf, ls: u64, le: u64, sep: u64) : Byte
       let high := byteGet64(a, O_UTF8()) != 0 && (byteGet64(a, P_WORDS()) != 0 || byteGet64(a, P_BREF()) != 0) && hasHigh(byteBufBytes(i2), ls, le);
       let h := byteSet64(a, G_HIGH(), if high && byteGet64(a, P_WORDS()) != 0 then 1 else 0);
       let g := byteSet64(a, G_ASCII(), if high || byteGet64(a, O_UTF8()) = 0 then 0 else 1);
-      let i3 := putMatches(a, i2, ls, le, ls, ls, sep, ls);
+      let i3 := if byteGet64(a, G_PERL()) = 0 || noted(a, STEADY()) then putMatches(a, i2, ls, le, ls, ls, sep, ls) else (
+                  let x := byteSet64(a, G_MARKS(), NONE());
+                  let marks := !noted(a, TOP_END()) || byteGet64(a, O_UTF8()) = 0 || !broken(byteBufBytes(i2), ls, le, true);
+                  putPerl(a, i2, ls, le, ls, sep, ls, marks)
+                );
       let t := if byteGet64(a, F_TORN()) != 2 then 0 else (let v := byteSet64(a, F_LAST(), last); byteSet64(a, F_TORN(), 1));
       i3
     );
@@ -8025,6 +9589,7 @@ partial def planIfDue(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
   requires byteLen(a) >= AR()
 :=
   let mode := byteGet64(a, L_MODE());
+  let next := byteSet64(a, L_NEXT(), 0);
   if mode < 2 || pos >= stop then 0 else
   let more := stop - pos;
   let seen := byteGet64(a, L_SEEN());
@@ -8095,6 +9660,7 @@ partial def searchLines(a: MutBytes, io: ByteBuf, stop: u64, clean: u64) : ByteB
     if dirty >= stop || dirty < pos then (let w := moveTo(a, stop, stop); io) else
     -- a matched line holds NUL bytes, which end lines too: count again from there
     let z := zapNuls(byteBufMutBytes(io), dirty, stop, byteGet64(a, O_EOL()));
+    let next := byteSet64(a, L_NEXT(), 0);
     let w := moveTo(a, dirty, dirty);
     searchLines(a, io, stop, stop)
   ) else if byteGet64(a, O_HASCTX()) = 0 then (
@@ -9642,6 +11208,12 @@ partial def spareNodes(p: Bytes, utf8: bool, fixed: bool, fold: bool) : u64 :=
   let odd := if !fold then 0 else Bit.add(countByte(p, 0, n, 105, countByte(p, 0, n, 115, 0)), countByte(p, 0, n, 73, countByte(p, 0, n, 83, 0)));
   Bit.add(if fixed then 65536 + Bit.mul(n, 64) else 3 * MIDDLE() + Bit.mul(n, 128), Bit.add(Bit.mul(odd, 256), if fold then Bit.mul(highBytes(p, 0, 0), 128) else 0))
 
+-- The same for a Perl pattern, which has several trees and whose sets are made in other ways. Its search looks further back.
+def perlTrees(n: u64) : u64 := Bit.mul(n, 2400)
+def PERL_SETS() : u64 := 67108864
+def PERL_NODES() : u64 := 16777216
+def PERL_STACK() : u64 := 201326592
+
 -- Set room aside after the nodes of automaton m for those in the middle of a character.
 def openMiddle(a: MutBytes, m: u64) : u64
   requires byteLen(a) >= AR() && m <= 70000
@@ -9785,17 +11357,28 @@ partial def wordSet(a: MutBytes) : u64
   let v := byteSet64(a, P_HIGH(), high);
   s
 
+-- The tree of a Perl pattern as -x wants it.
+partial def wholeLine(a: MutBytes, n: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if byteGet64(a, O_LINE()) = 0 || n = 0 then n else
+  let left := mk(a, T_ASSERT(), A_BOL(), 0);
+  let u := setNext(a, left, n);
+  let v := setNext(a, n, mk(a, T_ASSERT(), A_EOL(), 0));
+  mk(a, T_CAT(), left, 0)
+
 -- Turn the pattern text into automata in the area from `mem` on. Returns the first free byte.
 partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   requires byteLen(a) >= AR()
 :=
   let n := byteLen(pats);
   let fixed := byteGet64(a, O_KIND()) = 2;
+  let perl := byteGet64(a, O_KIND()) = 4;
   if n > 68719476736 || mem > 68719476736 then perr(a, 7) else
-  let treeEnd := Bit.add(mem, treeBytes(n, fixed));
+  let treeEnd := Bit.add(mem, Bit.add(treeBytes(n, fixed), if perl then perlTrees(n) else 0));
   let utf8 := byteGet64(a, O_UTF8()) != 0;
-  let classEnd := Bit.add(treeEnd, Bit.add(classBytes(n), spareClasses(pats, utf8, fixed)));
-  let nfaEnd := Bit.add(classEnd, Bit.add(nfaBytes(n, fixed), spareNodes(pats, utf8, fixed, byteGet64(a, O_ICASE()) != 0)));
+  let classEnd := Bit.add(treeEnd, Bit.add(classBytes(n), if perl then PERL_SETS() else spareClasses(pats, utf8, fixed)));
+  let nfaEnd := Bit.add(classEnd, Bit.add(nfaBytes(n, fixed), Bit.add(spareNodes(pats, utf8, fixed, byteGet64(a, O_ICASE()) != 0), if perl then PERL_NODES() else 0)));
   let u0 := byteSet64(a, N_TOP(), mem);
   let u1 := byteSet64(a, N_END(), treeEnd);
   let u2 := byteSet64(a, C_TOP(), treeEnd);
@@ -9810,12 +11393,21 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
               dropBit(a, any, byteGet64(a, O_EOL()))
             );
   let several := linesDiffer(pats, byteFind(pats, 0, byteLen(pats), 10), 0) || (utf8 && fixed);
-  let plain := several && allPlain(pats, 0, byteGet64(a, O_KIND())) && (!utf8 || fixedChars(a, pats, 0, byteGet64(a, O_ICASE()) != 0));
+  let plain := !perl && several && allPlain(pats, 0, byteGet64(a, O_KIND())) && (!utf8 || fixedChars(a, pats, 0, byteGet64(a, O_ICASE()) != 0));
   let p0 := byteSet64(a, P_PLAIN(), if plain then 1 else 0);
   let p4 := byteSet64(a, P_WORDS(), 0);
-  let p5 := (let x := byteSet64(a, G_BYTES(), 0); byteSet64(a, P_ODD(), 0));
-  let head := parseAll(a, pats, 0, 0, 0, 0);
+  let p5 := (let x := byteSet64(a, G_BYTES(), 0); byteSet64(a, P_ODD(), if perl then 1 else 0));
+  let p6 := byteSet64(a, G_PERL(), if perl then IS_PERL() else 0);
+  let tree := if perl then readPerl(a, pats) else 0;
+  let head := if perl then forAutomata(a, tree, 0, 0, 0, 0) else parseAll(a, pats, 0, 0, 0, 0);
   if byteGet64(a, P_ERR()) != 0 then 0 else
+  -- the lines are selected by a tree of their own, and only what that leaves out matters
+  let looks := noted(a, LOOKS());
+  let p9 := if perl then byteSet64(a, G_PERL(), IS_PERL()) else 0;
+  let lines := if perl then forAutomata(a, tree, if byteGet64(a, O_LINE()) != 0 then 0 else 3, 0, 0, 0) else head;
+  let odd := perl && utf8 && (noted(a, TOP_END()) || (mayEmpty(a, tree, 0) && !isNullable(a, lines, 0)));
+  let o1 := if odd then note(a, SPLITS_LINES()) else 0;
+  let o2 := if perl then byteSet64(a, P_BREF(), if odd || noted(a, LOOKS()) then 1 else 0) else 0;
   let word := byteGet64(a, O_WORD()) != 0;
   let look := utf8 && (word || byteGet64(a, P_WORDS()) != 0);
   let p7 := if utf8 && word then byteSet64(a, P_REGEX(), 1) else 0;
@@ -9829,18 +11421,20 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let other := if two then parseAll(a, pats, 0, 0, 0, 0) else head;
   if byteGet64(a, P_ERR()) != 0 then 0 else
   -- in UTF-8 its automaton leaves many patterns to regcomp altogether
-  let head2 := if byteGet64(a, P_REGEX()) != 0 then head else other;
+  let head2 := if perl then lines else if byteGet64(a, P_REGEX()) != 0 then head else other;
   let words := byteSet64(a, P_WORDS(), if look then wordSet(a) else 0);
   let bref := byteGet64(a, P_BREF()) != 0;
   let empty := (look || (bref && !plain)) && word && mayEmpty(a, head, 2);
   let q6 := if plain then byteSet64(a, G_BYTES(), 1) else 0;
   let q7 := byteSet64(a, G_EMPTY(), if empty then 1 else 0);
-  let q8 := byteSet64(a, G_CHECK(), if bref || empty then 1 else if look then 2 else 0);
+  let q8 := byteSet64(a, G_CHECK(), if odd then 3 else if bref || empty then 1 else if look then 2 else 0);
+  -- a Perl pattern has a matcher of its own
+  let refs := bref && !perl;
   let full := branches(a, head, 3, bref);
-  let all := if two then branches(a, head2, 3, bref) else full;
+  let all := if two || perl then branches(a, head2, 3, bref) else full;
   let sel := if bref then all else trimAll(a, all, 0, 0);
   let v2 := byteSet64(a, R_SEL(), sel);
-  let w5 := byteSet64(a, G_ECHO(), if bref && (!utf8 || byteGet64(a, O_ICASE()) = 0) && nNext(a, full) = 0 && nOp(a, full) = T_CAT() then echoOf(a, nX(a, full), nX(a, full), 0) else 0);
+  let w5 := byteSet64(a, G_ECHO(), if refs && (!utf8 || byteGet64(a, O_ICASE()) = 0) && nNext(a, full) = 0 && nOp(a, full) = T_CAT() then echoOf(a, nX(a, full), nX(a, full), 0) else 0);
   let show := (byteGet64(a, O_ONLY()) != 0 || byteGet64(a, O_COLOR()) != 0) && byteGet64(a, O_FIRST()) = 0 && byteGet64(a, O_COUNT()) = 0;
   let v1 := byteSet64(a, G_SHOW(), if show then 1 else 0);
   -- with -w the printer checks the word boundaries of the matches itself
@@ -9858,7 +11452,7 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let q1 := byteGet64(a, Q_TOP());
   let r1 := openMiddle(a, M_SEL());
   let q4 := byteGet64(a, Q_TOP());
-  let fullStart := if show || bref || look then compileList(a, ahead, 0) else 0;
+  let fullStart := if show || refs || look then compileList(a, ahead, 0) else 0;
   let q2 := byteGet64(a, Q_TOP());
   let r2 := if show then openMiddle(a, M_FWD()) else 0;
   let q5 := byteGet64(a, Q_TOP());
@@ -9867,29 +11461,32 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let r3 := if show then openMiddle(a, M_REV()) else 0;
   let tail := byteGet64(a, Q_TOP());
   let v3 := byteSet64(a, Q_FULL(), fullStart);
-  let q9 := byteSet64(a, Q_PICK(), if split && (look || bref) then compileList(a, full, 0) else fullStart);
+  let q9 := byteSet64(a, Q_PICK(), if perl then plCompile(a, PL_WHOLE(), wholeLine(a, tree), 0, AHEAD(), 0) else if split && (look || bref) then compileList(a, full, 0) else fullStart);
   let h0 := p64(a, frame(0), 0);
-  let unbound := if bref then pickFree(a, full) else 0;
+  let unbound := if refs then pickFree(a, full) else 0;
   let h1 := byteSet64(a, Q_FREE(), if unbound = 0 then 0 else compileList(a, unbound, 0));
-  if byteGet64(a, P_ERR()) != 0 then (let r := reportPattern(a, 7); 0) else
+  if byteGet64(a, P_ERR()) != 0 then (let r := if perl then reportPerl(a, 120) else reportPattern(a, 7); 0) else
   let top := byteGet64(a, Q_TOP());
   let m1 := makeDfa(a, M_SEL(), 0, selStart, q0, q1, nfaEnd);
   let m2 := if show then makeDfa(a, M_FWD(), 1, fullStart, q4, q2, m1) else m1;
   let m3 := if show then makeDfa(a, M_REV(), 2, revStart, q5, q3, m2) else m2;
-  let free := show && !two && !bref && byteGet64(a, O_ONLY()) != 0 && byteGet64(a, O_INVERT()) = 0 && byteGet64(a, O_WORD()) = 0
+  let steady := perl && !bref && !looks && byteGet64(a, P_CAPS()) = 0 && byteGet64(a, P_KEEP()) = 0 && byteGet64(a, G_NMARK()) = 0
+                && Bit.sub(top, tail) < 48000 && isSteady(a, tail, top, 1);
+  let f0 := if steady then note(a, STEADY()) else 0;
+  let free := show && !two && !bref && (steady || !perl) && byteGet64(a, O_ONLY()) != 0 && byteGet64(a, O_INVERT()) = 0 && byteGet64(a, O_WORD()) = 0
               && byteGet64(a, O_WHOLE()) = 0 && mg(a, M_FWD(), M_CTX()) = 0;
   let u9 := byteSet64(a, G_FREE(), if free then 1 else 0);
   -- capture positions and back-tracking stack
   let groups := Bit.add(Bit.add(byteGet64(a, P_GBASE()), byteGet64(a, P_GROUP())), 1);
-  let capEnd := Bit.add(m3, Bit.mul(groups, 16));
+  let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.mul(byteGet64(a, G_NMARK()), 8) else 0));
   let v4 := byteSet64(a, G_CAP(), m3);
   let v5 := byteSet64(a, G_CAPEND(), capEnd);
   let w6 := resetCaps(a, m3, capEnd);
   let v6 := byteSet64(a, G_BT(), Bit.add(capEnd, 8388608));
   let v9 := byteSet64(a, G_MEMO(), capEnd);
   let v7 := byteSet64(a, G_BTEND(), byteLen(a));
-  let v8 := byteSet64(a, G_NREF(), if bref then findRefs(a, tail, top, findRefs(a, q4, q2, 0)) else 0);
-  let live := byteSet64(a, G_LIVE(), if bref then Bit.and(lookAhead(a, q4, q2, capEnd), lookAhead(a, tail, top, capEnd)) else 0);
+  let v8 := byteSet64(a, G_NREF(), if refs then findRefs(a, tail, top, findRefs(a, q4, q2, 0)) else if perl then findRefs(a, tail, top, 0) else 0);
+  let live := byteSet64(a, G_LIVE(), if refs then Bit.and(lookAhead(a, q4, q2, capEnd), lookAhead(a, tail, top, capEnd)) else 0);
   -- a pattern that can match nothing at all selects every line
   let w0 := newGen(a, M_SEL());
   let w1 := ms(a, M_SEL(), M_LISTN(), 0);
@@ -9938,7 +11535,7 @@ partial def settle(a: MutBytes, log: Bytes, count: u64) : u64
   let u5 := if first then byteSet64(a, O_COUNT(), 0) else 0;
   let u6 := if byteGet64(a, O_KIND()) = 3 then byteSet64(a, O_KIND(), 0) else 0;
   let whole := byteGet64(a, O_LINE()) != 0 && byteGet64(a, O_WORD()) != 0;
-  let u7 := if whole then (let x := byteSet64(a, O_WHOLE(), 1); byteSet64(a, O_WORD(), 0)) else 0;
+  let u7 := if whole then (let x := byteSet64(a, O_WHOLE(), if byteGet64(a, O_KIND()) = 4 then 0 else 1); byteSet64(a, O_WORD(), 0)) else 0;
   let prints := !first && byteGet64(a, O_COUNT()) = 0 && byteGet64(a, O_BINARY()) != 2;
   let u9 := byteSet64(a, O_CHARS(), if prints then byteGet64(a, O_UTF8()) else 0);
   let u8 := byteSet64(a, G_GLOBS(), Bit.add(countRec(log, 0, 3, 0), Bit.add(countRec(log, 0, 4, 0), countRec(log, 0, 5, 0))));
@@ -10279,7 +11876,10 @@ partial def launch(a0: ByteBuf, log: Bytes, pats: Bytes, skipFirst: bool, count:
   let utf8 := g64(byteBufMutBytes(a0), O_UTF8()) != 0;
   let fixed := g64(byteBufMutBytes(a0), O_KIND()) = 2;
   let fold := g64(byteBufMutBytes(a0), O_ICASE()) != 0;
-  let arena := arenaSize(byteLen(pats), fixed, spareClasses(pats, utf8, fixed), spareNodes(pats, utf8, fixed, fold));
+  let perl := g64(byteBufMutBytes(a0), O_KIND()) = 4;
+  let nodes := spareNodes(pats, utf8, fixed, fold);
+  let arena := if perl then Bit.add(arenaSize(byteLen(pats), fixed, Bit.add(perlTrees(byteLen(pats)), PERL_SETS()), Bit.add(nodes, PERL_NODES())), PERL_STACK())
+               else arenaSize(byteLen(pats), fixed, spareClasses(pats, utf8, fixed), nodes);
   let table := if one || byteBufLen(a0) < AR() then byteBuf(0) else limitTable(byteBufMutBytes(a0));
   let memory := least(limitOf(byteBufBytes(table), 0, lit("Max address space")), limitOf(byteBufBytes(table), 0, lit("Max data size")));
   -- 256 is what macOS allows unless told otherwise
@@ -10319,6 +11919,18 @@ partial def launch(a0: ByteBuf, log: Bytes, pats: Bytes, skipFirst: bool, count:
   if halt = 2 || !ran then (let s := say(lit("memory exhausted\n")); 2)
   else exitCode(bad, any, quiet)
 
+-- With -P, -w is a part of the pattern, as GNU grep puts it there.
+partial def perlWords(a: MutBytes, pats: ByteBuf) : ByteBuf :=
+  let n := byteBufLen(pats);
+  if g64(a, O_KIND()) != 4 || g64(a, O_WORD()) = 0 || n = 0 then pats else
+  let b0 := app(byteBuf(0), lit("(?<!\\w)(?:"));
+  let line := subBuf(byteBufBytes(pats), 0, n - 1);
+  let b1 := app(app(b0, byteBufBytes(line)), lit(")(?!\\w)\n"));
+  let d0 := byteBufDrop(line);
+  let d1 := byteBufDrop(pats);
+  let u := p64(a, O_WORD(), 0);
+  b1
+
 partial def runLog(a0: ByteBuf, log: Bytes) : u64 uses [Atomic, Cli, Io, Dir]
 :=
   if byteBufLen(a0) < AR() then (let d := byteBufDrop(a0); 2) else
@@ -10326,7 +11938,7 @@ partial def runLog(a0: ByteBuf, log: Bytes) : u64 uses [Atomic, Cli, Io, Dir]
   let ops := countRec(log, 0, 6, 0);
   if own && ops = 0 then (let u := usage(byteBufMutBytes(a0)); let d := byteBufDrop(a0); 2) else
   let first := findRec(log, 0, 6, 0);
-  let pats := if own then (
+  let given := if own then (
                 let v := recBytes(log, first);
                 let p := push(app(byteBuf(0), byteBufBytes(v)), 10);
                 let d := byteBufDrop(v);
@@ -10334,6 +11946,7 @@ partial def runLog(a0: ByteBuf, log: Bytes) : u64 uses [Atomic, Cli, Io, Dir]
               ) else gatherPatterns(byteBufMutBytes(a0), log, 0, byteBuf(0));
   let count := if own && ops > 0 then ops - 1 else ops;
   let s := settle(byteBufMutBytes(a0), log, count);
+  let pats := perlWords(byteBufMutBytes(a0), given);
   let invert := g64(byteBufMutBytes(a0), O_INVERT()) != 0;
   let none := if invert then byteBufLen(pats) = 1 && g64(byteBufMutBytes(a0), O_LINE()) = 0 && g64(byteBufMutBytes(a0), O_WORD()) = 0
               else byteBufLen(pats) = 0;
