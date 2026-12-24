@@ -1,5 +1,6 @@
 """Strict differential conformance suite for fdu (drop-in replacement for du)."""
 import argparse
+import errno
 import os
 from pathlib import Path
 import random
@@ -16,6 +17,7 @@ from test_fgrep import is_emulated
 
 LIMIT = 30  # seconds for one run; an emulator on a busy machine can need more
 LINE_RE = re.compile(rb'^\d+\t.+\n$')
+WHY = {os.strerror(n).encode() for n in errno.errorcode}
 
 
 def resolve_bin(arg):
@@ -34,6 +36,26 @@ def find_ref_du():
         if found:
             return Path(found).resolve()
     raise SystemExit('reference du binary not found')
+
+
+def find_mac_du():
+    return Path('/usr/bin/du') if sys.platform == 'darwin' else None
+
+
+# What fdu has to do on macOS: what /usr/bin/du does with every command line that one takes, and what GNU du does with
+# the others. /usr/bin/du ends with 64 if it does not take one, and so does fdu if GNU du does not take it either. The
+# one exception is -B, by which /usr/bin/du means something else.
+def reference(args, mac, gnu, run):
+    """The status, stdout and stderr to compare with, or None if there is no GNU du and it takes one. `run` gives
+    those of one of the two; `mac` is None on other systems."""
+    if mac and not any(os.fsencode(arg)[:2] == b'-B' for arg in args):
+        ref = run(mac)
+        if ref[0] != 64:
+            return ref
+    if not gnu:
+        return None
+    code, out, err = run(gnu)
+    return 64 if mac and code == 1 and (b"--help' for more" in err or b' argument ' in err) else code, out, err
 
 
 def find_gnu_du(ref_du):
@@ -228,7 +250,7 @@ GNU_FLAGS = [
     ['-hk', '-a'], ['-kh', '-a'], ['-hb'], ['-kb'],
     ['-k', '-d0'], ['-k', '-d', '1'], ['-k', '-d1', '-a'], ['-k', '--max-depth=1'], ['-k', '--max-depth', '2'],
     ['-k', '-d', '-1'], ['-kad-2'], ['-k', '-d', ' +1'], ['-k', '-d', '-0'], ['-k', '-d', '-0x1'], ['-k', '-d', '9223372036854775807'], ['-k', '-d', '-1', '-d', '1'],
-    ['-k', '-t', '10K'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
+    ['-k', '-t', '10K'], ['-m', '-t', '10K'], ['-ht', '5000'], ['-k', '-a', '-t', '10KB'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
     ['-k', '-a', '--threshold=-4096'], ['-k', '-a', '-t', '0'], ['-k', '-a', '--th=12KB'], ['-k', '-a', '--thr', '12KB'],
     ['-k', '-a', '--exclude=*.bin'], ['-k', '-a', '--exclude', 'sub1'], ['-k', '-a', '--exclude=tree/sub1'],
     ['-k', '-a', '--exclude=sub1/deep'], ['-k', '-a', '--exclude=*/deep/*'], ['-k', '-a', '--exclude=[a-m]*'],
@@ -265,6 +287,8 @@ GNU_ERRORS = [
     ['-kD', 'tree/broken_sym'], ['-kL', 'tree/broken_sym', 'hl_a'], ['-kaL', 'tree'], ['-k', '', 'hl_a'],
     ['-k', 'tree/small.txt/', 'tree/small.txt/x', 'hl_a'], ['-k', 'n' * 300, 'hl_a'], ['-kD', 'links/round', 'hl_a'], ['-kL', 'links/round'],
     ['-k', 'nope', 'hl_a', 'nope2'],
+    # A link to a directory above it, between things that are fine.
+    ['-kL', 'links/a'], ['-kaL', 'tree/sub1', 'links/a', 'tree'], ['-hcL', 'hl_a', 'links/a/b/up'], ['-ksL', 'links/a/b'], ['-kLS', 'links/a'],
 ]
 # How GNU du picks a unit when no option does. Linux only: fdu reads /proc/self/environ.
 UNIT_ENVIRONMENTS = [
@@ -276,41 +300,56 @@ UNIT_ENVIRONMENTS = [
 
 
 def reasons(err):
-    """Why things could not be read, in the words of the system: '' where du has none. How a path is quoted is the
+    """Why things could not be read, in the words of the system: '' where du has none. The rest of a message is the
     program's own affair."""
-    said = re.split(rb'(?:^|\n)[^\n ]*du: ', err)
-    return sorted(b'' if text.rstrip()[-1:] in b'\'"' else text.rstrip().rsplit(b': ', 1)[-1] for text in said if text.startswith((b'cannot access ', b'cannot read ', b'cannot open ')))
+    said = [(text, text.rstrip().rsplit(b': ', 1)[-1]) for text in re.split(rb'(?:^|\n)[^\n ]*du: ', err)]
+    return sorted(why if why in WHY else b'' for text, why in said if why in WHY or text.startswith(b'cannot access '))
 
 
-def run_gnu_cases(candidate, gnu_du, work, env, bulk=False):
-    """Every option on every root, against GNU du. On Linux both list a directory in readdir
-    order, so the output has to match line for line, including which name of a hard-linked file
-    gets its size. On other systems GNU du may order entries differently, so lines are sorted."""
+def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
+    """Every option on every root, against GNU du and on macOS the du there. On Linux both list a
+    directory in readdir order, so the output has to match line for line, including which name of a
+    hard-linked file gets its size. On other systems GNU du may order entries differently, so lines
+    are sorted. All cases that differ are reported."""
     exact = sys.platform.startswith('linux')
+    wrong, left_out = [], []
 
     def check(args, cwd=work, more_env=None, stdin=b'', out_only=False, user=None, exe=candidate):
         e = {**env, **(more_env or {})}
-        ref = run_tool(gnu_du, args, cwd, e, stdin, user)
+        ran = []
+
+        def run(du):
+            ran.append(du)
+            done = run_tool(du, args, cwd, e, stdin, user)
+            return done.returncode, done.stdout, done.stderr
+
+        ref = reference(args, mac_du, gnu_du, run)
+        if ref is None:
+            left_out.append(args)
+            return 0
+        code, b, err = ref
         cand = run_tool(exe, args, cwd, e, stdin, user)
-        label = f'GNU {args} {more_env or ""}'
-        if cand.returncode != ref.returncode:
-            raise AssertionError(f'{label}: exit {cand.returncode}, expected {ref.returncode}; {cand.stderr!r} {ref.stderr!r}')
-        if bool(cand.stderr) != bool(ref.stderr):
-            raise AssertionError(f'{label}: stderr {cand.stderr!r}, expected like {ref.stderr!r}')
-        if reasons(cand.stderr) != reasons(ref.stderr):
-            raise AssertionError(f'{label}: reasons {cand.stderr!r}, expected {ref.stderr!r}')
-        a, b = cand.stdout, ref.stdout
+        a = cand.stdout
+        expected = f'expected as {ran[-1]} {code} {b[-2000:]!r} {err[-2000:]!r}\ngot {cand.returncode} {a[-2000:]!r} {cand.stderr[-2000:]!r}'
+        same = (cand.returncode, bool(cand.stderr), reasons(cand.stderr)) == (code, bool(err), reasons(err))
         if bulk and 'large' in args: # which name of a file comes first depends on the order
             a, b = sorted(line.split(b'\t')[0] for line in a.split(b'\n')), sorted(line.split(b'\t')[0] for line in b.split(b'\n'))
         elif not exact:
             a, b = sorted(a.split(b'\n')), sorted(b.split(b'\n'))
-        if a != b:
-            raise AssertionError(f'{label}: stdout mismatch\nexpected={ref.stdout!r}\ngot     ={cand.stdout!r}')
+        if not same or a != b:
+            wrong.append(f'{args} {more_env or ""}: {expected}')
         return 1
+
+    def finish(passed):
+        if left_out:
+            print(f'NOTE: no GNU du here (brew install coreutils); left out {len(left_out)} cases that /usr/bin/du does not take')
+        if wrong:
+            raise AssertionError('\n'.join(wrong[:60]) + f'\n{len(wrong)} of {passed} cases differ')
+        return passed
 
     passed = 0
     for flags in GNU_FLAGS:
-        for roots in GNU_ROOTS if exact else GNU_ROOTS[:1]:
+        for roots in GNU_ROOTS:
             passed += check([*flags, *roots])
     for args in GNU_ERRORS:
         passed += check(args)
@@ -319,8 +358,23 @@ def run_gnu_cases(candidate, gnu_du, work, env, bulk=False):
     passed += check(['-k', '-a', '-X', '-', 'tree'], stdin=b'*.dat\nsmall*')
     passed += check(['-k', '--', 'tree'])
     passed += check(['tree', '-k', '-a'])
-    if not exact:
-        return passed
+    passed += check(['-k', '--all', 'tree', '--total'])
+    passed += denied_cases(candidate, work, check)
+    if mac_du:
+        # Around where -h and --si drop the decimal place or take the next unit.
+        sizes = work.parent / 'sizes'
+        sizes.mkdir()
+        for blocks in (2, 244, 245, 2427, 2430, 2441, 2535, 2550):
+            (sizes / str(blocks)).write_bytes(bytes(blocks * 4096))
+        for args in (['-h', '-a', 'sizes'], ['--si', '-a', 'sizes'], ['-h', '-a', '-S', 'sizes']):
+            passed += check(args, cwd=work.parent)
+        shutil.rmtree(sizes)
+        # Other filesystems are mounted in there.
+        if Path('/System/Volumes/Data').is_dir():
+            for args in (['-k', '-x', '/System/Volumes'], ['-k', '-a', '-x', '/System/Volumes'], ['-k', '-S', '-x', '/System/Volumes']):
+                passed += check(args)
+    if not exact or mac_du:
+        return finish(passed)
 
     for extra in UNIT_ENVIRONMENTS:
         for args in (['tree'], ['-a', 'tree'], ['-k', 'tree'], ['--apparent-size', '-a', 'tree'], ['--inodes', 'tree']):
@@ -369,7 +423,12 @@ def run_gnu_cases(candidate, gnu_du, work, env, bulk=False):
     passed += check(['-k', 'deep'], cwd=work.parent)
     passed += check(['-k', '-a', '-c', 'deep/'], cwd=work.parent)
 
-    # A directory without search permission, one without read permission. Root ignores both.
+    return finish(passed)
+
+
+def denied_cases(candidate, work, check):
+    """A directory without search permission, one without read permission. Root ignores both."""
+    passed = 0
     denied = work.parent / 'denied'
     for name in ('no_read', 'no_search', 'fine'):
         (denied / name / 'sub').mkdir(parents=True)
@@ -382,7 +441,7 @@ def run_gnu_cases(candidate, gnu_du, work, env, bulk=False):
     (denied / 'no_search').chmod(0o644)
     try:
         user = 65534 if os.geteuid() == 0 else None
-        for args in (['-k', 'denied'], ['-k', '-a', 'denied'], ['-s', '-k', 'denied/no_read', 'denied/no_search']):
+        for args in (['-k', 'denied'], ['-k', '-a', 'denied'], ['-s', '-k', 'denied/no_read', 'denied/no_search'], ['-b', 'denied'], ['-k', '-L', 'denied']):
             passed += check(args, cwd=work.parent, user=user, exe=exe)
     finally:
         for name in ('no_read', 'no_search'):
@@ -654,8 +713,8 @@ def run_thread_cases(candidate, gnu_du, work, env, bulk=False):
         passed += 1
     for args in (['-j', 'x', 'many'], ['-j', '', 'many'], ['-j-1', 'many'], ['-j2x', 'many'], ['--threads=', 'many'], ['-j'], ['--threads']):
         got = run_tool(candidate, args, top, env)
-        if got.returncode != 1 or got.stdout or not got.stderr:
-            raise AssertionError(f'{args}: expected exit 1 and a message, got {got!r}')
+        if got.returncode not in (1, 64) or got.stdout or not got.stderr:
+            raise AssertionError(f'{args}: expected exit 1, or 64 as on macOS, and a message, got {got!r}')
         passed += 1
 
     return passed + run_mounts(candidate, gnu_du, top, env) + run_changing_tree(candidate, top, env)
@@ -762,12 +821,15 @@ def compare_outputs(cand_out, ref_out, sort_mode, label):
     raise ValueError(f'unknown sort_mode: {sort_mode}')
 
 
-def run_suite(candidate, bulk=False):
+def run_suite(candidate, bulk=False, mac_du=None):
     global LIMIT
     if is_emulated(candidate):
         LIMIT = 150
     ref_du = find_ref_du()
     gnu_du = find_gnu_du(ref_du)
+    mac_du = mac_du or find_mac_du()
+    ref_du = mac_du or ref_du
+    wrong = None
     bsd_stock = is_bsd_stock_du(candidate)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -881,13 +943,18 @@ def run_suite(candidate, bulk=False):
                 compare_outputs(cand.stdout, expected_out, sort_mode, label)
                 passed += 1
 
-        if gnu_du is not None and not bsd_stock:
-            passed += run_gnu_cases(candidate, gnu_du, work, env, bulk)
+        if (gnu_du is not None or mac_du) and not bsd_stock:
+            try:
+                passed += run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk)
+            except AssertionError as error:
+                wrong = error
 
         if any(ref is not None and os.path.samefile(candidate, ref) for ref in (ref_du, gnu_du)):
             print('NOTE: the reference du has no -j; skipped the thread cases.')
         else:
-            passed += run_thread_cases(candidate, gnu_du, work, env, bulk)
+            passed += run_thread_cases(candidate, None if mac_du else gnu_du, work, env, bulk)
+        if wrong:
+            raise wrong
 
     print(f'test_fdu: {passed}/{passed} checks passed for {candidate}')
 
@@ -896,8 +963,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate du/fdu binary')
     parser.add_argument('--bulk', action='store_true', help='the program is that of bench/check_bulk.py, which as on macOS never goes by inode')
+    parser.add_argument('--mac-du', type=Path, help='the du of macOS, to compare with it on another system')
     args = parser.parse_args()
-    run_suite(resolve_bin(args.candidate), args.bulk)
+    run_suite(resolve_bin(args.candidate), args.bulk, args.mac_du)
 
 
 if __name__ == '__main__':

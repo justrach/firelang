@@ -9,6 +9,11 @@
 -- scanAhead lets workers scan them and everything below, in any order. The replay uses a result
 -- where there is one and scans the directory itself where there is not, so what the workers could
 -- not do (no room left, an error) is never missing from the output, and never different.
+--
+-- On macOS fdu does what the du there does with every command line that one takes (see fitsApple), and what
+-- GNU du does with the others. That du counts again what a second operand or a followed link reaches again,
+-- ends at a link that leads back up, does not count a directory that it may not read, and has a way of its
+-- own with -h, -t and -x.
 
 -- cfg: 32 words of settings, then the --exclude patterns that only need the name of an entry, those that
 -- need its whole path, and the root paths. Each is a tag byte (`n`, `p` or `r`), the string and a NUL. The
@@ -41,6 +46,9 @@ def cThreads() : u64 := 24     -- from -j; 0: choose
 def cPosix() : u64 := 25       -- GNU du and POSIXLY_CORRECT is set
 def cRootsAt() : u64 := 26     -- where the patterns end; a worker needs nothing after that
 def cWholeAt() : u64 := 27     -- where the patterns for whole paths start
+def cGnu() : u64 := 28         -- on macOS, 1: the arguments are none for the du there (see fitsApple)
+def cThreshApple() : u64 := 29 -- what that du makes of -t, or 0 if it takes no such size
+def cDepthApple() : u64 := 30  -- and of -d, plus 1
 def cBase() : u64 := 256
 
 -- The settings the walk looks at for every directory or entry, as one word of bits. The two
@@ -61,6 +69,7 @@ def bText() : u64 := 16384     -- lines for files are made right after a scan (s
 def bKeys() : u64 := 32768     -- followed links need a record of kindKey
 def bPlain() : u64 := 65536    -- lines start with a number without a suffix, and none is left out
 def bWhole() : u64 := 131072   -- there are patterns that need the whole path
+def bApple() : u64 := 262144   -- do as the du of macOS does
 
 -- arena: words. First the state of the walk, then one frame per open directory, each followed
 -- by the records of that directory. The first frame is no directory: its records are the roots.
@@ -117,15 +126,19 @@ def kindPairs() : u64 := 101
 -- In a directory that has to be sorted this comes before the record for a followed link. It has the
 -- inode of the link itself, by which GNU du sorts.
 def kindKey() : u64 := 99
+-- A directory of another device that counts, but is not read: only the du of macOS has that, with -x.
+def kindMount() : u64 := 98
 
 def kindDir() : u64 := 4
 def kindFile() : u64 := 8
 def kindLink() : u64 := 10
-def isMac() : bool := Io.target = 0 || Io.target = 3
--- Whether Dir.readbulk gets the metadata of many entries in one call. bench/check_bulk.py sets this
--- alone to true, to run that path on Linux.
+def isDarwin() : bool := Io.target = 0 || Io.target = 3
+-- Whether to be the du of macOS, and whether Dir.readbulk gets the metadata of many entries in one call.
+-- bench/check_bulk.py sets one of the two to true, to run on Linux what else runs on macOS alone.
+def isMac() : bool := isDarwin()
 def hasBulk() : bool := isMac()
-def isLinux() : bool := Io.target = 1 || Io.target = 4
+def isLinux() : bool := (Io.target = 1 || Io.target = 4) && !isMac()
+def asApple(bits: u64) : bool := isMac() && Bit.and(bits, bApple()) != 0
 def maxLen() : u64 := 17592186044416
 def none() : u64 := 18446744073709551615
 def tooLarge() : u64 := 18446744073709551614
@@ -197,10 +210,15 @@ partial def writeRange(fd: u64, b: ByteBuf, off: u64) : ByteBuf uses [Io] :=
   let n := writeOnce(fd, byteBufSlice(b, off, end));
   if n = 0 || n > end - off then b else writeRange(fd, b, off + n)
 
-partial def fail(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
+partial def failWith(status: u64, a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
   let msg := push(append(append(append(append(byteBuf(0), lit("fdu: ")), a), b), c), 10);
   let w := writeRange(Io.stderr, msg, 0);
-  Cli.exit(1)
+  Cli.exit(status)
+
+partial def fail(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] := failWith(1, a, b, c)
+
+-- For arguments that make no sense.
+partial def refuse(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] := failWith(if isMac() then 64 else 1, a, b, c)
 
 partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
   let head := if n >= 10 then appendU64(b, n / 10) else b;
@@ -209,19 +227,20 @@ partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
 -- An error is the id that Io gives it with the number of the system above, to be asked for at once.
 def lastError(id: u64) : u64 uses [Io] := Bit.add(Bit.shl(Io.errno(), 4), id)
 def errorId(e: u64) : u64 := Bit.and(e, 15)
+def tooManyLinks() : u64 := if isDarwin() then 62 else 40
 
 -- What the C library calls it. The numbers of Windows are others, so there the id has to do.
 partial def errText(e: u64, b: ByteBuf) : ByteBuf :=
   let id := errorId(e);
-  let n := if isMac() || isLinux() then Bit.shr(e, 4) else 0;
+  let n := if isDarwin() || Io.target = 1 || Io.target = 4 then Bit.shr(e, 4) else 0;
   if n = 0 then append(b, if id = 9 then lit("No such file or directory") else if id = 10 then lit("Permission denied")
     else if id = 11 then lit("Invalid argument") else lit("Input/output error"))
-  else if n = (if isMac() then 62 else 40) then append(b, lit("Too many levels of symbolic links"))
-  else if n = (if isMac() then 63 else 36) then append(b, lit("File name too long"))
-  else if n = (if isMac() then 60 else 110) then append(b, if isMac() then lit("Operation timed out") else lit("Connection timed out"))
-  else if n = (if isMac() then 70 else 116) then append(b, if isMac() then lit("Stale NFS file handle") else lit("Stale file handle"))
-  else if n = (if isMac() then 57 else 107) then append(b, if isMac() then lit("Socket is not connected") else lit("Transport endpoint is not connected"))
-  else if n = 11 && isMac() then append(b, lit("Resource deadlock avoided"))
+  else if n = tooManyLinks() then append(b, lit("Too many levels of symbolic links"))
+  else if n = (if isDarwin() then 63 else 36) then append(b, lit("File name too long"))
+  else if n = (if isDarwin() then 60 else 110) then append(b, if isDarwin() then lit("Operation timed out") else lit("Connection timed out"))
+  else if n = (if isDarwin() then 70 else 116) then append(b, if isDarwin() then lit("Stale NFS file handle") else lit("Stale file handle"))
+  else if n = (if isDarwin() then 57 else 107) then append(b, if isDarwin() then lit("Socket is not connected") else lit("Transport endpoint is not connected"))
+  else if n = 11 && isDarwin() then append(b, lit("Resource deadlock avoided"))
   else if n = 1 then append(b, lit("Operation not permitted")) else if n = 2 then append(b, lit("No such file or directory"))
   else if n = 5 then append(b, lit("Input/output error")) else if n = 12 then append(b, lit("Cannot allocate memory"))
   else if n = 13 then append(b, lit("Permission denied")) else if n = 20 then append(b, lit("Not a directory"))
@@ -231,7 +250,7 @@ partial def errText(e: u64, b: ByteBuf) : ByteBuf :=
 
 -- Warn about one path. The caller makes the exit status 1.
 partial def report(what: Bytes, path: Bytes, e: u64) : u64 uses [Io] :=
-  if byteLen(path) = 0 then (let w := writeRange(Io.stderr, append(byteBuf(0), lit("fdu: invalid zero-length file name\n")), 0); 1) else
+  if byteLen(path) = 0 && !isMac() then (let w := writeRange(Io.stderr, append(byteBuf(0), lit("fdu: invalid zero-length file name\n")), 0); 1) else
   let m1 := append(append(append(byteBuf(0), lit("fdu: ")), what), lit(" '"));
   let m2 := append(append(m1, path), if e = 0 then lit("'") else lit("': "));
   let w := writeRange(Io.stderr, push(if e = 0 then m2 else errText(e, m2), 10), 0);
@@ -283,10 +302,27 @@ partial def appendHuman(b: ByteBuf, amt: u64, tenths: u64, rnd: u64, exp: u64, b
         let b1 := appendU64(b, up);
         if exp > 0 then push(b1, unitLetter(exp, base)) else b1
 
+partial def pushBlanks(b: ByteBuf, n: u64) : ByteBuf := if n = 0 then b else pushBlanks(push(b, 32), n - 1)
+
+-- The way of humanize_number on macOS: to the nearest, in four places, bytes with a B. `rest` is what was
+-- left when `n` was divided by the base last.
+partial def appendInFour(b: ByteBuf, n: u64, rest: u64, exp: u64, base: u64) : ByteBuf
+  requires base = 1000 || base = 1024
+:=
+  if exp < 6 && (n >= 1000 || (n = 999 && rest >= base / 2)) then appendInFour(b, n / base, n % base, exp + 1, base) else
+  let dot := exp != 0 && (n < 9 || (n = 9 && rest < (if base = 1000 then 950 else 973)));
+  let tenths := Bit.add(Bit.mul(rest, 10), base / 2) / base;
+  let whole := appendU64(byteBuf(0), Bit.add(n, if dot then tenths / 10 else Bit.add(rest, base / 2) / base));
+  let number := if dot then push(push(whole, 46), 48 + tenths % 10) else whole;
+  let text := push(number, if exp = 0 then 66 else unitLetter(exp, base));
+  let len := byteBufLen(text);
+  append(pushBlanks(b, if len < 4 then 4 - len else 0), byteBufBytes(text))
+
 partial def appendSize(b: ByteBuf, cfg: Bytes, n: u64) : ByteBuf
   requires byteLen(cfg) >= 256
 :=
   let base := cfgGet(cfg, cHuman());
+  if (base = 1000 || base = 1024) && asApple(cfgGet(cfg, cBits())) then appendInFour(b, n, 0, 0, base) else
   if base = 1000 || base = 1024 then appendHuman(b, n, 0, 0, 0, base) else
   let block := cfgGet(cfg, cBlock());
   let units := if block > 1 then ceilDiv(n, block) else n;
@@ -343,7 +379,7 @@ partial def seenSlot(s: Bytes, key: u64, dev: u64, slot: u64, mask: u64) : u64 :
   else seenSlot(s, key, dev, Bit.add(slot, 1), mask)
 
 def seenHash(key: u64, dev: u64) : u64 :=
-  let h := Bit.mul(Bit.xor(key, Bit.mul(dev, 11400714819323198485)), 13787848793156543929);
+  let h := Bit.mul(Bit.xor(key, Bit.mul(Bit.and(dev, 4294967295), 11400714819323198485)), 13787848793156543929);
   Bit.xor(h, Bit.shr(h, 32))
 
 partial def seenFind(s: Bytes, key: u64, dev: u64) : u64 :=
@@ -384,6 +420,30 @@ partial def seenAdd(seen: ByteBuf, dev: u64, ino: u64) : ByteBuf :=
   else if byteBufLen(s) < 32 || at > byteBufLen(s) - 16 then s else
   let s1 := byteBufSet64(byteBufSet64(s, at / 8, key), at / 8 + 1, dev);
   byteBufSet64(byteBufSet64(s1, 0, Bit.add(count, 1)), 1, 1)
+
+-- The same for the du of macOS, which forgets a file once it has seen as many names as there are links: the
+-- next one counts again. How many are still to come is in the set above the device, which has 32 bits there.
+partial def linkSlot(s: Bytes, key: u64, dev: u64, slot: u64, mask: u64) : u64 :=
+  let at := Bit.and(slot, Bit.and(mask, 1099511627775)) * 16;
+  if byteLen(s) < 32 || at > byteLen(s) - 32 then 0 else
+  let have := byteGet64(s, at + 16);
+  if have = 0 || (have = key && Bit.and(byteGet64(s, at + 24), 4294967295) = dev) then at / 8 + 2
+  else linkSlot(s, key, dev, Bit.add(slot, 1), mask)
+
+partial def seenLink(seen: ByteBuf, dev: u64, ino: u64, links: u64) : ByteBuf :=
+  let len := byteBufLen(seen);
+  if len < 32 then seen else
+  let count := byteBufGet64(seen, 0);
+  let s := if count >= Bit.shr(len, 5) then seenGrow(seen) else seen;
+  let key := if ino = none() then ino else ino + 1;
+  let low := Bit.and(dev, 4294967295);
+  let at := linkSlot(byteBufBytes(s), key, low, seenHash(key, low), Bit.sub(Bit.shr(byteBufLen(s), 4), 2));
+  if at = 0 || byteBufLen(s) < 32 || at > byteBufLen(s) / 8 - 2 then s else
+  let known := byteBufGet64(s, at) != 0;
+  let left := Bit.shr(byteBufGet64(s, at + 1), 32);
+  let next := if left = 0 then Bit.sub(links, 1) else left - 1;
+  let s1 := byteBufSet64(byteBufSet64(s, at, key), at + 1, Bit.or(low, Bit.shl(next, 32)));
+  byteBufSet64(byteBufSet64(s1, 0, if known then count else Bit.add(count, 1)), 1, if left = 0 then 1 else 0)
 
 partial def isSeen(seen: Bytes, dev: u64, ino: u64) : bool :=
   Bit.and(seenFind(seen, if ino = none() then ino else ino + 1, dev), 1) != 0
@@ -825,6 +885,13 @@ partial def addKey(arena: ByteBuf, name: Bytes, kind: u64, fd: u64, bits: u64) :
   let a := if e = 0 then addRecord(arena, lit(""), st, 0) else arena;
   if at < byteBufLen(a) / 8 then byteBufSet64(a, at, kindKey()) else a
 
+-- With -x, note that the last record, at word `rec`, is a directory of another device than `dev`.
+def markMount(arena: ByteBuf, rec: u64, dev: u64, bits: u64) : ByteBuf :=
+  if !asApple(bits) || Bit.and(bits, bOneFs()) = 0 || rec > 2199023255551 || rec * 8 + 64 > byteBufLen(arena) then arena else
+  if byteBufGet64(arena, rec) = kindDir() && byteBufGet64(arena, rec + rMode()) != 0 && byteBufGet64(arena, rec + rDev()) != dev then
+    byteBufSet64(arena, rec, kindMount())
+  else arena
+
 -- A stat for each of the names from word `at` on. `pairs` is where the last record is if it is of
 -- pairs. This runs once per file, so the case of most files comes first and the numbers are written
 -- out instead of called: 4 is kindDir(), 32 bOneFs(), 64 bFollow(), 1024 bLate(), 1028 the last two
@@ -851,11 +918,12 @@ partial def scanNames(arena: ByteBuf, names: ByteBuf, at: u64, fd: u64, sum: u64
   if Bit.or(e, Bit.and(bits, 4128)) = 0 && kind != 4 && statNlink(st) < 2 then
     scanNames(arena, names, after, fd, Bit.add(sum, size), bits, dev, pairs)
   else
-  if e = 0 && Bit.and(bits, 32) != 0 && statDev(st) != dev then
+  if e = 0 && Bit.and(bits, 32) != 0 && statDev(st) != dev && !asApple(bits) then
     scanNames(arena, names, after, fd, sum, bits, dev, pairs)
   else if e != 0 || kind = 4 then
     let k := addKey(closeShared(arena, pairs), byteBufSlice(names, from, end), Bit.and(tag, 255), fd, bits);
-    let a := addRecord(k, byteBufSlice(names, from, end), st, e);
+    let last := byteBufLen(k) / 8;
+    let a := markMount(addRecord(k, byteBufSlice(names, from, end), st, e), last, dev, bits);
     scanNames(a, names, after, fd, sum, bits, dev, 0)
   else if Bit.and(bits, 4096) = 0 && statNlink(st) <= 1 then
     scanNames(arena, names, after, fd, Bit.add(sum, size), bits, dev, pairs)
@@ -946,7 +1014,8 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   let len := byteBufLen(bulk);
   let simple := Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
-  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, if Bit.and(bits, bOneFs()) != 0 then dev else none()) else start;
+  let within := if Bit.and(bits, bOneFs()) != 0 && !asApple(bits) then dev else none();
+  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, within) else start;
   let sum := if simple then word(byteBufBytes(arena), aSum() * 8) else before;
   if off > 2199023255551 || off * 8 + 72 > len then
     let left := Bit.shr(bits, 32);
@@ -961,14 +1030,15 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   let end := Bit.add(from, byteBufGet64(bulk, off + 7));
   if end < from || end > len then (let b := byteBufDrop(bulk); scanned(arena, sum, 12)) else
   let next := Bit.shr(end + 7, 3);
-  if (Bit.and(bits, bOneFs()) != 0 && byteBufGet64(bulk, off + 3) != dev)
+  if (within != none() && byteBufGet64(bulk, off + 3) != dev)
      || (Bit.and(bits, bPatterns()) != 0 && isNamed(cfg, cBase(), byteBufSlice(bulk, from, end))) then
     scanBulk(arena, bulk, d, next, sum, bits, dev, cfg)
   else if Bit.and(bits, bRecords()) = 0 && kind != 4 && byteBufGet64(bulk, off + 2) <= 1 then
     let size := entrySize(Bit.and(bits, 3), kind, byteBufGet64(bulk, off + 5), byteBufGet64(bulk, off + 6));
     scanBulk(arena, bulk, d, next, Bit.add(sum, size), bits, dev, cfg)
   else
-    let a := appendRange(arena, byteBufBytes(bulk), off * 8, Bit.sub(Bit.shl(next, 3), off * 8));
+    let at := byteBufLen(arena) / 8;
+    let a := markMount(appendRange(arena, byteBufBytes(bulk), off * 8, Bit.sub(Bit.shl(next, 3), off * 8)), at, dev, bits);
     scanBulk(a, bulk, d, next, sum, bits, dev, cfg)
 
 -- The word after the record at word `rec` of the arena.
@@ -1149,7 +1219,7 @@ def isShown(cfg: Bytes, depth: u64, n: u64) : bool
 :=
   depth <= cfgGet(cfg, cMaxDepth()) && passesThreshold(cfg, n)
 
--- fts drops all but one of several trailing slashes.
+-- The fts of GNU du drops all but one of several trailing slashes.
 partial def trimSlashes(path: ByteBuf) : ByteBuf :=
   let n := byteBufLen(path);
   if n > 2 && byteBufGet(path, n - 1) = 47 && byteBufGet(path, n - 2) = 47 then trimSlashes(byteBufTrunc(path, n - 1)) else path
@@ -1164,7 +1234,8 @@ partial def rootFrom(cfg: Bytes, off: u64) : u64 :=
 partial def rootPath(path: ByteBuf, cfg: Bytes, off: u64) : ByteBuf :=
   let end := nulFrom(cfg, off);
   let from := Bit.add(off, 1);
-  trimSlashes(appendRange(trunc(path, 0), cfg, from, if end >= from then end - from else 0))
+  let p := appendRange(trunc(path, 0), cfg, from, if end >= from then end - from else 0);
+  if asApple(setting(cfg, cBits())) then p else trimSlashes(p)
 
 -- `path/name`, with the name of the record at word `rec`. The name of a root is its path.
 def pushName(path: ByteBuf, arena: Bytes, rec: u64) : ByteBuf :=
@@ -1866,12 +1937,12 @@ partial def isEmpty(path: Bytes) : bool uses [Io, Dir] :=
   let c := closeFd(fd);
   n = 0
 
--- The path to print for the directory with the new frame `f`: with -L, fts forgets the slash after the
--- path of a root when it finds nothing in it.
-partial def framePath(path: ByteBuf, arena: Bytes, f: u64) : ByteBuf uses [Io, Dir] :=
+-- The path to print for the directory with the new frame `f`: with -L, the fts of GNU du forgets the slash
+-- after the path of a root when it finds nothing in it.
+partial def framePath(path: ByteBuf, arena: Bytes, f: u64, bits: u64) : ByteBuf uses [Io, Dir] :=
   let n := byteBufLen(path);
   let slash := n > 1 && byteBufGet(path, n - 1) = 47;
-  if slash && !isMac() && frameField(arena, f, fNext()) = frameField(arena, f, fEnd()) && isEmpty(byteBufBytes(path)) then byteBufTrunc(path, n - 1) else path
+  if slash && !asApple(bits) && frameField(arena, f, fNext()) = frameField(arena, f, fEnd()) && isEmpty(byteBufBytes(path)) then byteBufTrunc(path, n - 1) else path
 
 -- Append the records of the next roots, up to `left`. One that does not count because it was seen
 -- before is left out, so that no worker scans it again.
@@ -2104,6 +2175,7 @@ def isUnfiltered(f: u64, bits: u64) : bool := Bit.and(bits, if f = aBase() then 
 -- Whether the walk needs the path of a record that is no directory: to print, match or complain.
 def needsPath(arena: Bytes, f: u64, rec: u64, bits: u64) : bool :=
   f = aBase() || Bit.and(bits, bAll()) != 0 || isUnfiltered(f, bits) || word(arena, Bit.mul(Bit.add(rec, rMode()), 8)) = 0
+    || (asApple(bits) && word(arena, Bit.mul(rec, 8)) = kindMount())
 
 -- Go on after the record at word `at`, which added `n` to the directory.
 def pastShared(arena: ByteBuf, ahead: View, f: u64, at: u64, n: u64) : ByteBuf :=
@@ -2287,28 +2359,41 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
     if byteBufGet64(arena, rec + rMode()) = 0 then
       let follow := Bit.and(bits, if f = aBase() then bFollow() + bFollowRoots() else bFollow()) != 0;
       let st := statNew();
+      let e1 := if follow && (errorId(ino) = 9 || asApple(bits)) then statPath(byteBufGet64(arena, f + fFd()), byteBufBytes(path), byteBufGet64(arena, f + fFdPath()), mutStat(st)) else 1;
+      let link := e1 = 0 && statKind(st) = kindLink();
+      if link && asApple(bits) then
+        -- A link that leads nowhere counts itself, and one that leads round in circles ends it all.
+        let o := if Bit.shr(ino, 4) = tooManyLinks() then flush(out) else out;
+        let r := if Bit.shr(ino, 4) = tooManyLinks() then fail(lit("Too many symlinks at "), byteBufBytes(path), lit("")) else rec;
+        walkLoop(cfg, path, setRecord(arena, rec, st, 0), ahead, o, seen, f, r)
+      else
       -- GNU du has no reason to give for a link that leads nowhere.
-      let e1 := if follow && errorId(ino) = 9 then statPath(byteBufGet64(arena, f + fFd()), byteBufBytes(path), byteBufGet64(arena, f + fFdPath()), mutStat(st)) else 1;
-      let e := report(lit("cannot access"), byteBufBytes(path), if e1 = 0 && statKind(st) = kindLink() then 0 else ino);
+      let e := report(lit("cannot access"), byteBufBytes(path), if link then 0 else ino);
       walkLoop(cfg, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
     else
     let dir := byteBufGet64(arena, rec + rKind()) = kindDir();
+    let mount := asApple(bits) && byteBufGet64(arena, rec + rKind()) = kindMount();
     let dev := byteBufGet64(arena, rec + rDev());
     -- Whether it can turn up again, so that only the first time counts.
-    let linked := !dir && byteBufGet64(arena, rec + rNlink()) > 1;
+    let links := byteBufGet64(arena, rec + rNlink());
+    let linked := !dir && !mount && links > 1;
     let check := Bit.and(bits, bCountLinks()) = 0 && (linked || Bit.and(bits, bHashAll()) != 0);
-    let s := if check then seenAdd(seen, dev, ino) else seen;
+    let s := if !check then seen else if asApple(bits) then seenLink(seen, dev, ino, links) else seenAdd(seen, dev, ino);
     let again := check && word(byteBufBytes(s), 8) = 0;
     let loops := dir && Bit.and(bits, bFollow()) != 0 && isOpen(byteBufBytes(arena), f, dev, ino);
     let depth := Bit.add(byteBufGet64(arena, f + fDepth()), 1);
-    if again || loops then walkLoop(cfg, trunc(path, keep), arena, ahead, out, s, f, 0)
+    if loops && asApple(bits) then
+      let o := flush(out);
+      let end := fail(lit("Can't follow symlink cycle at "), byteBufBytes(path), lit(""));
+      walkLoop(cfg, path, arena, ahead, o, s, f, 0)
+    else if again || loops then walkLoop(cfg, trunc(path, keep), arena, ahead, out, s, f, 0)
     else if dir then
       let block := if byteBufGet64(arena, f + fAhead()) = 0 then 0 else blockOf(borrow(ahead), byteBufGet64(arena, rec + rScan()));
       if block != 0 then
         let flat := Bit.and(bits, bTotals()) != 0 && depth >= cfgGet(cfg, cMaxDepth());
         let n := byteBufLen(path);
         let a := aheadFrame(arena, borrow(ahead), n, f, block, flat, dev, ino);
-        let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words) else path;
+        let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words, bits) else path;
         walkLoop(cfg, p, a, ahead, out, s, words, 0)
       else
       let n := byteBufLen(path);
@@ -2328,15 +2413,21 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
         -- Only now its size is known. Give it back, for several threads to scan.
         let c := closeFd(d);
         walkLoop(cfg, trunc(path, keep), giveBack(r, f, rec), ahead, out, s, f, 0)
+      else if asApple(bits) && d >= noDir() then
+        -- What cannot be opened does not count there.
+        let bad := report(lit("cannot read directory"), byteBufBytes(path), if whole then d - noDir() else 12);
+        walkLoop(cfg, trunc(path, keep), failed(r, 1), ahead, out, s, f, 0)
       else
       let a := openFrame(r, byteBufBytes(path), f, rec, bits, d, cfg);
       let e := if byteBufLen(a) < 96 then 12 else byteBufGet64(a, aScanErr());
       let bad := if e = 0 then 0 else report(lit("cannot read directory"), byteBufBytes(path), e);
-      let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words) else path;
+      let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words, bits) else path;
       walkLoop(cfg, p, if bad = 0 then a else failed(a, 1), ahead, out, s, words, 0)
     else
       let size := recordSize(byteBufBytes(arena), rec, bits);
-      let print := (f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
+      -- The du of macOS uses -t for directories only.
+      let print := if asApple(bits) && !mount then (f = aBase() || Bit.and(bits, bAll()) != 0) && depth <= cfgGet(cfg, cMaxDepth())
+                   else (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
       let o := if print then emitLine(out, cfg, size, byteBufBytes(path)) else out;
       walkLoop(cfg, trunc(path, keep), credit(arena, f, fOwn(), size), ahead, o, s, f, 0)
 
@@ -2416,13 +2507,34 @@ partial def setBlockSize(cfg: ByteBuf, s: Bytes) : ByteBuf :=
   if size = 0 || size >= tooLarge() then cfgSet(cfg, cBlockSet(), 0)
   else cfgSet(setUnit(cfg, size, 0), cSuffix(), unitSuffix(s))
 
+-- The short options that the du of macOS has as well. Its -B is another one: it says how much a file takes at
+-- least.
+def isApple(c: u64) : bool :=
+  c = 72 || c = 76 || c = 80 || c = 97 || c = 99 || c = 100 || c = 104 || c = 106 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
+
+def noteOption(cfg: ByteBuf, apple: bool) : ByteBuf := if apple || !isMac() then cfg else cfgSet(cfg, cGnu(), 1)
+
+-- A size for the du of macOS, or 0 if it takes no such size. It has a letter for the unit at most, looks at
+-- nothing after that and knows no negative sizes: -1 is 2^64 - 1.
+partial def appleSize(s: Bytes) : u64 :=
+  let neg := byteLen(s) > 0 && byteGet(s, 0) = 45;
+  let from := if neg then 1 else 0;
+  let end := digitsEnd(s, from, 10);
+  let c := if end < byteLen(s) then byteGet(s, end) else 66;
+  let exp := unitExp(c);
+  let n := if end > from then scaleBy(digitsValue(s, from, end, 10, 0), if exp <= 6 then exp else 0, 1024) else 0;
+  if n >= tooLarge() || (exp = 0 && c != 66 && c != 98) || exp > 6 || (neg && exp != 0) then 0 else if neg then Bit.sub(0, n) else n
+
 partial def setThreshold(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let neg := byteLen(s) > 0 && byteGet(s, 0) = 45;
   let n := parseSize(s, if neg then 1 else 0);
-  let e := if n = tooLarge() then fail(lit("--threshold argument '"), s, lit("' too large"))
-           else if n = none() || (neg && n = 0) then fail(lit("invalid --threshold argument '"), s, lit("'"))
+  let apple := if isMac() then appleSize(s) else 0;
+  let e := if apple != 0 then 0
+           else if n = tooLarge() then refuse(lit("--threshold argument '"), s, lit("' too large"))
+           else if n = none() || (neg && n = 0) then refuse(lit("invalid --threshold argument '"), s, lit("'"))
            else 0;
-  cfgSet(cfgSet(cfg, cThreshold(), n), cThreshNeg(), if neg then 1 else 0)
+  let c := noteOption(cfg, apple != 0);
+  cfgSet(cfgSet(cfgSet(c, cThreshold(), n), cThreshNeg(), if neg then 1 else 0), cThreshApple(), apple)
 
 partial def blanksEnd(s: Bytes, i: u64) : u64 :=
   if i < byteLen(s) && (byteGet(s, i) = 32 || (byteGet(s, i) >= 9 && byteGet(s, i) <= 13)) then blanksEnd(s, i + 1) else i
@@ -2435,7 +2547,7 @@ partial def depthValue(s: Bytes, i: u64, base: u64, most: u64, acc: u64) : u64
   if d >= base || d > most || acc > (most - d) / base then none() else depthValue(s, i + 1, base, most, Bit.add(Bit.mul(acc, base), d))
 
 -- The depth is a number as strtoimax reads it, and may be negative: then there is no limit, as with the
--- number as it is here, 2^64 less. BSD du takes none of these.
+-- number as it is here, 2^64 less. The du of macOS takes no negative number, but anything else as atoi does.
 partial def setMaxDepth(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let i := blanksEnd(s, 0);
   let sign := if i < byteLen(s) then byteGet(s, i) else 0;
@@ -2446,13 +2558,17 @@ partial def setMaxDepth(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let from := if hex then first + 2 else first;
   let n := if from >= byteLen(s) then none()
            else depthValue(s, from, if hex then 16 else if zero then 8 else 10, if neg then 9223372036854775808 else 9223372036854775807, 0);
-  let e := if n = none() || (neg && isMac()) then fail(lit("invalid maximum depth '"), s, lit("'")) else 0;
-  cfgSet(cfgSet(cfg, cMaxDepth(), if neg then Bit.sub(0, n) else n), cDepthSet(), 1)
+  let end := digitsEnd(s, first, 10);
+  let atoi := if end > first then digitsValue(s, first, end, 10, 0) else 0;
+  let apple := isMac() && atoi <= 2147483647 && (!neg || atoi = 0);
+  let e := if n = none() && !apple then refuse(lit("invalid maximum depth '"), s, lit("'")) else 0;
+  let c := cfgSet(noteOption(cfg, apple), cDepthApple(), if apple then atoi + 1 else 0);
+  cfgSet(cfgSet(c, cMaxDepth(), if neg then Bit.sub(0, n) else n), cDepthSet(), 1)
 
 partial def setThreads(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let n := byteLen(s);
   let good := n > 0 && digitsEnd(s, 0, 10) = n;
-  let e := if good then 0 else fail(lit("invalid number of threads '"), s, lit("'"));
+  let e := if good then 0 else refuse(lit("invalid number of threads '"), s, lit("'"));
   cfgSet(cfg, cThreads(), digitsValue(s, 0, n, 10, 0))
 
 -- The file that `flag` names, -X or --files0-from. GNU du has other words for each.
@@ -2465,7 +2581,8 @@ partial def readFile(path: Bytes, patterns: bool) : ByteBuf uses [Cli, Io] :=
   let why := if isDir then append(byteBuf(0), lit("Is a directory")) else errText(e1, byteBuf(0));
   let w1 := append(byteBuf(0), if patterns then lit(": ") else if isDir then lit(": read error: ") else lit("' for reading: "));
   let w2 := append(append(w1, byteBufBytes(why)), if patterns then lit("\nTry 'fdu --help' for more information.") else lit(""));
-  let e := if e1 != 0 || isDir then fail(if patterns || isDir then lit("") else lit("cannot open '"), path, byteBufBytes(w2)) else 0;
+  let e := if e1 = 0 && !isDir then 0 else if patterns then refuse(lit(""), path, byteBufBytes(w2))
+           else fail(if isDir then lit("") else lit("cannot open '"), path, byteBufBytes(w2));
   let data := readAll(fd, byteBuf(0));
   let c := if std then 0 else closeFd(fd);
   data
@@ -2540,7 +2657,7 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes) : ByteBuf uses [Cli, Io] 
   else if c = 116 then setThreshold(cfg, s)
   else if c = 66 then
     let set := setBlockSize(cfg, s);
-    let e := if setting(byteBufBytes(set), cBlockSet()) = 0 then fail(lit("invalid --block-size argument '"), s, lit("'")) else 0;
+    let e := if setting(byteBufBytes(set), cBlockSet()) = 0 then refuse(lit("invalid --block-size argument '"), s, lit("'")) else 0;
     set
   else if c = 101 then addPattern(cfg, s, 0, byteLen(s))
   else if c = 88 then
@@ -2548,13 +2665,20 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes) : ByteBuf uses [Cli, Io] 
     addPatternLines(cfg, byteBufBytes(data), 0)
   else
     -- 70, --files0-from: the roots come from a NUL-separated list instead.
-    let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then fail(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
+    let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then refuse(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
     let data := readFile(s, false);
     addRootList(cfgSet(cfg, cFiles0(), 1), byteBufBytes(data), 0)
 
 def isShort(c: u64) : bool :=
   c = 106 || c = 48 || c = 97 || c = 98 || c = 99 || c = 100 || c = 104 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
   || c = 66 || c = 68 || c = 72 || c = 76 || c = 80 || c = 83 || c = 88
+
+
+-- Whether the du of macOS takes the arguments. fdu then does what that one does, and otherwise what GNU du
+-- does, but for the unit without an option, which stays that of macOS.
+def fitsApple(cfg: Bytes) : bool :=
+  let one := (if setting(cfg, cAll()) != 0 then 1 else 0) + (if setting(cfg, cSummarize()) != 0 then 1 else 0) + (if setting(cfg, cDepthSet()) != 0 then 1 else 0);
+  isMac() && setting(cfg, cGnu()) = 0 && one <= 1
 
 partial def prefixAt(t: Bytes, i: u64, a: Bytes, j: u64, end: u64) : bool :=
   if j >= end || j >= byteLen(a) then true
@@ -2582,34 +2706,39 @@ partial def applyShorts(cfg: ByteBuf, i: u64, pos: u64) : ByteBuf uses [Cli, Io]
   let len := byteBufLen(arg);
   if pos >= len then cfg else
   let c := byteBufGet(arg, pos);
-  if !isShort(c) then cfgSet(cfg, fail(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
-  else if takesValue(c) then
-    if pos + 1 < len then applyValue(cfg, c, byteBufSlice(arg, pos + 1, len))
+  if !isShort(c) then cfgSet(cfg, refuse(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
+  else
+  let set := noteOption(cfg, isApple(c));
+  if takesValue(c) then
+    if pos + 1 < len then applyValue(set, c, byteBufSlice(arg, pos + 1, len))
     else if i < 4294967296 && i + 1 < Cli.argc() then
       let v := Cli.arg(i + 1);
-      cfgSet(applyValue(cfg, c, byteBufBytes(v)), cSkipArg(), 1)
-    else cfgSet(cfg, fail(lit("option requires an argument -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
-  else applyShorts(applyFlag(cfg, if c = 72 then 68 else c), i, pos + 1)
+      cfgSet(applyValue(set, c, byteBufBytes(v)), cSkipArg(), 1)
+    else cfgSet(set, refuse(lit("option requires an argument -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
+  else applyShorts(applyFlag(set, if c = 72 then 68 else c), i, pos + 1)
 
-partial def applyLong(cfg: ByteBuf, i: u64) : ByteBuf uses [Cli, Io] :=
-  if i >= Cli.argc() then cfg else
+partial def applyLong(before: ByteBuf, i: u64) : ByteBuf uses [Cli, Io] :=
+  if i >= Cli.argc() then before else
   let arg := Cli.arg(i);
   let len := byteBufLen(arg);
   let eq := lineEnd(byteBufBytes(arg), 0, 61);
   let threads := eq = 9 && equalAt(byteBufBytes(arg), 0, lit("--threads"), 0);
   -- --threads is not one of GNU du's options, so it does not make shorter prefixes ambiguous.
-  let c := if threads then 106 else longLetter(lit("aall Aapparent-size Bblock-size bbytes lcount-links Ldereference Ddereference-args eexclude Xexclude-from Ffiles0-from hhuman-readable iinodes Isi dmax-depth 0null Pno-dereference xone-file-system Sseparate-dirs ssummarize ctotal tthreshold ?help Vversion Ttime Ttime-style"), 0, byteBufBytes(arg), eq, 0);
-  if c = 0 then cfgSet(cfg, fail(lit("unrecognized option '"), byteBufBytes(arg), lit("'")), 0)
-  else if c = 1 then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' is ambiguous")), 0)
-  else if c = 84 then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' is not supported")), 0)
+  -- The only long one of the du of macOS is --si.
+  let si := isMac() && eq = 3 && equalAt(byteBufBytes(arg), 0, lit("--s"), 0);
+  let c := if threads then 106 else if si then 73 else longLetter(lit("aall Aapparent-size Bblock-size bbytes lcount-links Ldereference Ddereference-args eexclude Xexclude-from Ffiles0-from hhuman-readable iinodes Isi dmax-depth 0null Pno-dereference xone-file-system Sseparate-dirs ssummarize ctotal tthreshold ?help Vversion Ttime Ttime-style"), 0, byteBufBytes(arg), eq, 0);
+  let cfg := noteOption(before, c = 73 || c = 106);
+  if c = 0 then cfgSet(cfg, refuse(lit("unrecognized option '"), byteBufBytes(arg), lit("'")), 0)
+  else if c = 1 then cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' is ambiguous")), 0)
+  else if c = 84 then cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' is not supported")), 0)
   else if !takesValue(c) then
-    if eq < len then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' doesn't allow an argument")), 0)
+    if eq < len then cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' doesn't allow an argument")), 0)
     else applyFlag(cfg, c)
   else if eq < len then applyValue(cfg, c, byteBufSlice(arg, eq + 1, len))
   else if i < 4294967296 && i + 1 < Cli.argc() then
     let v := Cli.arg(i + 1);
     cfgSet(applyValue(cfg, c, byteBufBytes(v)), cSkipArg(), 1)
-  else cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' requires an argument")), 0)
+  else cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' requires an argument")), 0)
 
 partial def parseArgs(cfg: ByteBuf, i: u64, options: bool) : ByteBuf uses [Cli, Io] :=
   if i >= Cli.argc() || i > 4294967296 then cfg else
@@ -2622,8 +2751,8 @@ partial def parseArgs(cfg: ByteBuf, i: u64, options: bool) : ByteBuf uses [Cli, 
     let d := byteBufDrop(arg);
     parseArgs(cfg, i + 1, false)
   else if !dash then
-    let e := if setting(byteBufBytes(cfg), cFiles0()) != 0 then fail(lit("extra operand '"), byteBufBytes(arg), lit("'")) else 0;
-    let more := options && setting(byteBufBytes(cfg), cPosix()) = 0;
+    let e := if setting(byteBufBytes(cfg), cFiles0()) != 0 then refuse(lit("extra operand '"), byteBufBytes(arg), lit("'")) else 0;
+    let more := options && setting(byteBufBytes(cfg), cPosix()) = 0 && !fitsApple(byteBufBytes(cfg));
     let c := addRoot(cfg, byteBufBytes(arg), 0, n);
     let d := byteBufDrop(arg);
     parseArgs(c, i + 1, more)
@@ -2642,8 +2771,8 @@ partial def envValue(env: Bytes, i: u64, name: Bytes) : u64 :=
   let end := nulFrom(env, i);
   if end >= byteLen(env) then none() else envValue(env, end + 1, name)
 
--- POSIXLY_CORRECT makes GNU du take what follows the first operand for operands, count in 512-byte
--- blocks and change a detail of --exclude.
+-- POSIXLY_CORRECT makes GNU du take what follows the first operand for operands, as the du of macOS does,
+-- count in 512-byte blocks and change a detail of --exclude.
 partial def posixFromEnv(cfg: ByteBuf) : ByteBuf uses [Cli] :=
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
@@ -2663,18 +2792,29 @@ partial def unitFromEnv(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
   if end < v3 || end > byteBufLen(env) then base else
   let set := setBlockSize(base, byteBufSlice(env, v3, end));
   if !isMac() then set
-  else if setting(byteBufBytes(set), cBlockSet()) = 0 || setting(byteBufBytes(set), cBlock()) < 512 then cfgSet(cfgSet(set, cBlock(), 512), cSuffix(), 0)
+  else if setting(byteBufBytes(set), cBlockSet()) = 0 || setting(byteBufBytes(set), cBlock()) < 512 then cfgSet(cfgSet(cfgSet(set, cBlock(), 512), cSuffix(), 0), cHuman(), 0)
   else cfgSet(set, cSuffix(), 0)
 
+-- What the du of macOS makes of its options -d and -t. It compares in units, and nothing if -t is below 512.
+partial def resolveApple(cfg: ByteBuf) : ByteBuf :=
+  if !fitsApple(byteBufBytes(cfg)) then cfgSet(cfg, cGnu(), 1) else
+  let block := setting(byteBufBytes(cfg), cBlock());
+  let unit := if block < 512 then 512 else block;
+  let least := Bit.shr(setting(byteBufBytes(cfg), cThreshApple()), 9);
+  let depth := setting(byteBufBytes(cfg), cDepthApple());
+  let c := if depth = 0 then cfg else cfgSet(cfg, cMaxDepth(), depth - 1);
+  cfgSet(cfgSet(c, cThreshNeg(), 0), cThreshold(), if least = 0 then 0 else Bit.add(Bit.mul((least - 1) / (unit / 512), unit), 1))
+
 -- Settings that depend on more than one option.
-partial def resolve(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
+partial def resolve(given: ByteBuf) : ByteBuf uses [Cli, Io] :=
+  let cfg := if isMac() then resolveApple(given) else given;
   let sum := setting(byteBufBytes(cfg), cSummarize()) != 0;
   let depth := setting(byteBufBytes(cfg), cMaxDepth());
   let deep := sum && setting(byteBufBytes(cfg), cDepthSet()) != 0;
-  let e1 := if sum && setting(byteBufBytes(cfg), cAll()) != 0 then fail(lit("cannot both summarize and show all entries"), lit(""), lit("")) else 0;
+  let e1 := if sum && setting(byteBufBytes(cfg), cAll()) != 0 then refuse(lit("cannot both summarize and show all entries"), lit(""), lit("")) else 0;
   let sign := if depth >= 9223372036854775808 then append(byteBuf(0), lit("-")) else byteBuf(0);
   let shown := appendU64(sign, if depth >= 9223372036854775808 then Bit.sub(0, depth) else depth);
-  let e2 := if deep && depth != 0 then fail(lit("warning: summarizing conflicts with --max-depth="), byteBufBytes(shown), lit("")) else 0;
+  let e2 := if deep && depth != 0 then refuse(lit("warning: summarizing conflicts with --max-depth="), byteBufBytes(shown), lit("")) else 0;
   let e3 := if deep then writeOnce(Io.stderr, lit("fdu: warning: summarizing is the same as using --max-depth=0\n")) else 0;
   let c1 := if sum then cfgSet(cfg, cMaxDepth(), 0) else cfg;
   let inodes := setting(byteBufBytes(c1), cInodes()) != 0;
@@ -2715,12 +2855,13 @@ def optionBits(cfg: Bytes) : u64 :=
   let b3 := Bit.or(b2, Bit.or(bitIf(cfg, cDerefArgs(), bFollowRoots()), bitIf(cfg, cCountLinks(), bCountLinks())));
   -- Only GNU du skips a file or directory that a second root or a followed link reaches again.
   let many := setting(cfg, cRoots()) > 1 || setting(cfg, cFiles0()) != 0 || setting(cfg, cDerefAll()) != 0;
-  let twice := many && !isMac();
-  let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else 0));
+  let apple := isMac() && setting(cfg, cGnu()) = 0;
+  let twice := many && !apple;
+  let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else if apple then bApple() else 0));
   let b5 := if Bit.and(b4, bOneFs() + bFollow() + bHashAll()) = 0 then Bit.or(b4, bLate()) else b4;
   let all := setting(cfg, cAll()) != 0;
   let b6 := if twice || all || (hasBulk() && whole) then Bit.or(b5, bRecords()) else b5;
-  let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 then b6 else Bit.or(b6, bPairs()))
+  let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 || apple then b6 else Bit.or(b6, bPairs()))
             else if isLinux() && !twice && Bit.and(b6, bOneFs()) = 0 then Bit.or(b6, bText()) else b6;
   -- A total cannot leave out what was seen before.
   let b8 := if setting(cfg, cMaxDepth()) != none() && !twice then Bit.or(b7, bTotals()) else b7;
