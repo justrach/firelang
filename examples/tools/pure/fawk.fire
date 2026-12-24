@@ -103,7 +103,10 @@ def sTmp1() : u64 := 488
 def sTmp2() : u64 := 496
 def sErrText() : u64 := 504 -- message of exitFatal, a span
 def sErrArg() : u64 := 512
-def sSkipLit() : u64 := 520 -- literal without which a record cannot matter to the program, or 0
+def sSkipLit() : u64 := 520 -- literal without which a record cannot matter to the program, 2 if sNeeds tells that, or 0
+def sNeeds() : u64 := 4520  -- bytes that a text begins with of which a record needs one, or 0: a table for each of the first
+                            -- needSpan() bytes, 1 for those that can be there. needRanges has made ranges of the best ones
+def sNeedLen() : u64 := 4528 -- length of the shortest of these texts
 def sJoin() : u64 := 4496 -- the first instruction of the rules if nothing after them looks at the last record, else 0
 def sSkipNum() : u64 := 4472 -- place of the variable that has to be a number for that, or 0
 def sSkipCopy() : u64 := 4488 -- 1 if the other records are printed as they are
@@ -7162,6 +7165,151 @@ partial def regexLiteral(m: MutBytes, k: u64, slot: u64) : u64
   requires okMem(byteLen(m), k)
 := let re := if slot = 0 then 0 else byteGet64(m, Bit.and(slot, 65535) * 8); if re = 0 || re = tagUninit() then 0 else ld(m, k, Bit.add(re, rxLit()))
 
+def needSpan() : u64 := 8
+def needSets() : u64 := 2048 -- where 4 of them are as ranges: which byte of the text it is, where the ranges end, and up to 8
+def needRoom() : u64 := 144  -- of them, for rangeMask. 0 stands for the end after these; there is room for one more
+def needUsed() : u64 := 2768 -- a word for each table, 1 after needPlan has looked at it
+def needSize() : u64 := 2832
+
+-- The tables of sNeeds, which are empty at first.
+partial def needTables(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let have := byteGet64(m, sNeeds());
+  if have != 0 then have else
+  let b := alloc(m, k, needSize());
+  let q0 := zeroWords(m, k, b, Bit.add(b, needSize()), 0);
+  let q1 := byteSet64(m, sNeedLen(), needSpan());
+  let q2 := byteSet64(m, sNeeds(), b);
+  b
+
+-- Takes the bytes of text s from byte i on into the tables at t.
+partial def needText(m: MutBytes, k: u64, t: u64, s: u64, i: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if i >= spanLen(s) || i >= needSpan() then byteSet64(m, sNeedLen(), if i < byteGet64(m, sNeedLen()) then i else byteGet64(m, sNeedLen())) else
+  let c := byteGet(m, Bit.and(Bit.add(spanOff(s), i), k));
+  let q := byteSet(m, Bit.and(Bit.add(Bit.add(t, Bit.shl(i, 8)), c), k), 1);
+  needText(m, k, t, s, i + 1)
+
+-- Marks in `table` the bytes that node i of the automaton takes, and those that others take which are there without a byte,
+-- and puts the nodes that follow into the next set. 1 if the pattern may end here, or if `ends` is. As firstWalk.
+partial def needWalk(m: MutBytes, k: u64, re: u64, i: u64, table: u64, left: u64, ends: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if i = never() then (if left = 0 then ends else needWalk(m, k, re, ld(m, k, nfaWaiting(m, k, re, left - 1)), table, left - 1, ends)) else
+  let work := ld(m, k, Bit.add(re, rxWork()));
+  let mark := Bit.add(work, Bit.shl(Bit.shr(i, 6), 3));
+  let bit := Bit.shl(1, Bit.and(i, 63));
+  if Bit.and(ld(m, k, mark), bit) != 0 then needWalk(m, k, re, never(), table, left, ends) else
+  let q0 := st(m, k, mark, Bit.or(ld(m, k, mark), bit));
+  let n := Bit.add(ld(m, k, Bit.add(re, rxNodes())), Bit.shl(i, 5));
+  let kind := ld(m, k, n);
+  let arg := ld(m, k, Bit.add(n, 8));
+  let out := ld(m, k, Bit.add(n, 16));
+  if kind = nSplit() then
+    let q1 := st(m, k, nfaWaiting(m, k, re, left), ld(m, k, Bit.add(n, 24)));
+    needWalk(m, k, re, out, table, Bit.add(left, 1), ends)
+  else if kind = nAssert() then needWalk(m, k, re, out, table, left, ends)
+  else if kind = nAccept() then needWalk(m, k, re, never(), table, left, 1)
+  else
+    let q2 := if kind = nByte() then byteSet(m, Bit.and(Bit.add(table, arg), k), 1) else firstSet(m, k, arg, table, 0);
+    let next := Bit.add(Bit.add(work, Bit.shl(ld(m, k, Bit.add(re, rxWords())), 3)), Bit.shl(Bit.shr(out, 6), 3));
+    let q3 := st(m, k, next, Bit.or(ld(m, k, next), Bit.shl(1, Bit.and(out, 63))));
+    needWalk(m, k, re, never(), table, left, ends)
+
+-- needWalk for each node from i on in the set at `set`.
+partial def needNodes(m: MutBytes, k: u64, re: u64, set: u64, i: u64, table: u64, ends: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if i >= ld(m, k, Bit.add(re, rxCount())) then ends else
+  let there := Bit.and(Bit.shr(ld(m, k, Bit.add(set, Bit.shl(Bit.shr(i, 6), 3))), Bit.and(i, 63)), 1) = 1;
+  let e := if there then needWalk(m, k, re, i, table, 0, 0) else 0;
+  needNodes(m, k, re, set, Bit.add(i, 1), table, Bit.or(ends, e))
+
+-- Takes the bytes into the tables at t that byte i and those after it of a match of re can be: those of the nodes in the set
+-- at `set`. The length is that of the shortest match.
+partial def needMatch(m: MutBytes, k: u64, t: u64, re: u64, set: u64, i: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let work := ld(m, k, Bit.add(re, rxWork()));
+  let bytes := Bit.shl(ld(m, k, Bit.add(re, rxWords())), 3);
+  let q0 := zeroWords(m, k, work, Bit.add(work, Bit.shl(bytes, 1)), 0);
+  let ends := if i >= needSpan() then 1 else needNodes(m, k, re, set, 0, Bit.add(t, Bit.shl(i, 8)), 0);
+  if ends = 1 then byteSet64(m, sNeedLen(), if i < byteGet64(m, sNeedLen()) then i else byteGet64(m, sNeedLen())) else
+  let q1 := copyWords(m, k, set, Bit.add(work, bytes), Bit.add(work, Bit.shl(bytes, 1)));
+  needMatch(m, k, t, re, set, Bit.add(i, 1))
+
+-- What a record needs is a text, or a match of a regex: its address with the highest bit set, or one of several, 2; or 0 if
+-- nothing is known, and 1 if there was nothing yet that needs anything.
+partial def needRegex(m: MutBytes, k: u64, slot: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let s := regexLiteral(m, k, slot);
+  let re := if slot = 0 || s != 0 then 0 else byteGet64(m, Bit.and(slot, 65535) * 8);
+  if re = 0 || re = tagUninit() then (if s = askText() then 0 else s)
+  -- One that matches nothing, large ones, and those that may have to look at characters.
+  else if Bit.and(ld(m, k, re), 20) != 0 || ld(m, k, Bit.add(re, rxCount())) > 512 || ld(m, k, Bit.add(re, rxTree())) != 0 then 0
+  else Bit.or(signBit(), re)
+
+-- Takes what a record may have in place of s into the tables too, and returns what it needs then.
+partial def needEither(m: MutBytes, k: u64, s: u64, have: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if s = 0 || have = 0 || (s < signBit() && s != 2 && spanLen(s) = 0) then 0 else
+  let t := needTables(m, k);
+  let re := Bit.sub(s, signBit());
+  let set := if s < signBit() then 0 else alloc(m, k, Bit.shl(ld(m, k, Bit.add(re, rxWords())), 3));
+  let q0 := if set = 0 then 0 else zeroWords(m, k, set, Bit.add(set, Bit.shl(ld(m, k, Bit.add(re, rxWords())), 3)), 0);
+  let start := if set = 0 then 0 else ld(m, k, Bit.add(re, rxStart()));
+  let q1 := if set = 0 then 0 else st(m, k, Bit.add(set, Bit.shl(Bit.shr(start, 6), 3)), Bit.shl(1, Bit.and(start, 63)));
+  let q2 := if s = 2 then 0 else if set = 0 then needText(m, k, t, s, 0) else needMatch(m, k, t, re, set, 0);
+  if s >= signBit() || s = 2 || have = 2 then 2 else if have = 1 || sameName(m, k, s, have) then s else 2
+
+-- How common byte c is, and those after it in the table: the sum of a weight for each, or never() for more than 64 bytes.
+partial def needWeight(m: MutBytes, k: u64, table: u64, c: u64, n: u64, sum: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if n > 64 then never()
+  else if c > 255 then sum
+  else if byteGet(m, Bit.and(Bit.add(table, c), k)) = 0 then needWeight(m, k, table, c + 1, n, sum)
+  else
+    let w := Bit.sub(60, rankOf(c));
+    needWeight(m, k, table, c + 1, Bit.add(n, 1), Bit.add(sum, Bit.mul(w, w)))
+
+-- Puts the ranges of the bytes from c on in the table at `at` and returns where they end, or 0 if they are more than 8.
+partial def needRanges(m: MutBytes, k: u64, table: u64, c: u64, was: u64, at: u64, n: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if c > 256 then at else
+  let now := if c = 256 then 0 else byteGet(m, Bit.and(Bit.add(table, c), k));
+  if now = was then needRanges(m, k, table, c + 1, now, at, n)
+  else if n = 16 then 0
+  else
+    let q := st(m, k, at, c);
+    needRanges(m, k, table, c + 1, now, Bit.add(at, 8), Bit.add(n, 1))
+
+-- The table from i on, of those not looked at, that has the rarest bytes, and `best` if there is none.
+partial def needBest(m: MutBytes, k: u64, t: u64, i: u64, best: u64, least: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if i >= byteGet64(m, sNeedLen()) || i >= needSpan() then best else
+  let w := if ld(m, k, Bit.add(Bit.add(t, needUsed()), Bit.shl(i, 3))) = 1 then never() else needWeight(m, k, Bit.add(t, Bit.shl(i, 8)), 0, 0, 0);
+  if w < least then needBest(m, k, t, i + 1, i, w) else needBest(m, k, t, i + 1, best, least)
+
+-- Makes ranges of the best tables at t, up to 4 of them. n are made; returns how many there are.
+partial def needPlan(m: MutBytes, k: u64, t: u64, n: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let i := if n = 4 then never() else needBest(m, k, t, 0, never(), never());
+  if i = never() then n else
+  let q0 := st(m, k, Bit.add(Bit.add(t, needUsed()), Bit.shl(i, 3)), 1);
+  let set := Bit.add(Bit.add(t, needSets()), Bit.mul(n, needRoom()));
+  let end := needRanges(m, k, Bit.add(t, Bit.shl(i, 8)), 0, 0, Bit.add(set, 16), 0);
+  let q1 := st(m, k, set, i);
+  let q2 := st(m, k, Bit.add(set, 8), end);
+  needPlan(m, k, t, if end = 0 then n else Bit.add(n, 1))
+
 -- How rare text s may be: each byte counts, and rare ones more.
 partial def rareness(m: MutBytes, k: u64, s: u64, i: u64, sum: u64) : u64
   requires okMem(byteLen(m), k)
@@ -7169,7 +7317,7 @@ partial def rareness(m: MutBytes, k: u64, s: u64, i: u64, sum: u64) : u64
   if i >= spanLen(s) then sum else
   rareness(m, k, s, i + 1, Bit.add(Bit.add(sum, 4), rankOf(byteGet(m, Bit.and(Bit.add(spanOff(s), i), k)))))
 
--- Text a record must contain for n, a call of sub or gsub for it or for a field, to do more than to return 0; or 0.
+-- What a record needs for n, a call of sub or gsub for it or for a field, to do more than to return 0.
 partial def swappedText(m: MutBytes, k: u64, n: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -7180,11 +7328,15 @@ partial def swappedText(m: MutBytes, k: u64, n: u64) : u64
   let into := if listLen(m, k, args, 0) = 3 then stripGroup(m, k, nth(m, k, args, 2)) else 0;
   if (into != 0 && !(kindOf(m, k, into) = nField() && isPlain(m, k, partA(m, k, into)))) || Bit.and(marksOf(m, k, nth(m, k, args, 1), 0), 5) != 0 then 0
   else if t != nRe() && t != nStr() then 0 else
-  regexLiteral(m, k, constRegex(m, k, partA(m, k, re), t = nStr()))
+  needRegex(m, k, constRegex(m, k, partA(m, k, re), t = nStr()))
 
--- Text a record must contain for condition n and what follows it to be true, or 0 if none is known; `rest`
--- is the answer for what follows. Evaluating n on a record without the text must do nothing else, so
--- whatever runs before the test for it may not act or fail.
+-- How much is known by need s: the more the rarer it is.
+partial def needValue(m: MutBytes, k: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:= if s >= signBit() || s = 2 then 1 else rareness(m, k, s, 0, 0)
+
+-- What a record needs for condition n and what follows it to be true; `rest` is the answer for what follows. Evaluating n
+-- on a record without that must do nothing else, so whatever runs before the test for it may not act or fail.
 partial def neededText(m: MutBytes, k: u64, n: u64, rest: u64, depth: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -7196,28 +7348,25 @@ partial def neededText(m: MutBytes, k: u64, n: u64, rest: u64, depth: u64) : u64
   else if t = nGroup() then neededText(m, k, a, rest, depth)
   else if t = nAnd() then neededText(m, k, a, neededText(m, k, b, rest, depth + 1), depth)
   else
+  let one := if t = nOr() then neededText(m, k, a, 0, depth + 1) else 0;
+  let two := if one = 0 then 0 else neededText(m, k, b, 0, depth + 1);
   let ofField := (t = nMatch() || t = nCmp()) && kindOf(m, k, a) = nField() && isPlain(m, k, partA(m, k, a)) && (tb = nRe() || tb = nStr());
-  let here := if t = nRe() then regexLiteral(m, k, constRegex(m, k, a, false))
+  let here := if t = nOr() then (if two = 0 then 0 else needEither(m, k, two, needEither(m, k, one, 1)))
+    else if t = nRe() then needRegex(m, k, constRegex(m, k, a, false))
     else if t = nBuiltin() then swappedText(m, k, n)
     else if !ofField then 0
     else if t = nCmp() then (if tb = nStr() && partC(m, k, n) = 2 then partA(m, k, b) else 0)
-    else if partC(m, k, n) = 0 then regexLiteral(m, k, constRegex(m, k, partA(m, k, b), tb = nStr())) else 0;
+    else if partC(m, k, n) = 0 then needRegex(m, k, constRegex(m, k, partA(m, k, b), tb = nStr())) else 0;
   let other := if Bit.and(marksOf(m, k, n, 0), mFails()) = 0 then rest else 0;
-  if here = 0 || (other != 0 && rareness(m, k, other, 0, 0) > rareness(m, k, here, 0, 0)) then other else here
+  if here = 0 || (other != 0 && needValue(m, k, other) > needValue(m, k, here)) then other else here
 
--- s, the text that a statement or rule needs, or 0 if that is another one than that of those before it. These need the
--- text `have`, or 1 if they do not need any.
-partial def sameNeed(m: MutBytes, k: u64, s: u64, have: u64) : u64
-  requires okMem(byteLen(m), k)
-:= if spanLen(s) = 0 || s = askText() then 0 else if have = 1 then s else if have != 0 && sameName(m, k, s, have) then s else 0
-
--- To print $0 at the end of the records is all right if every record gets there: those that have not the text are then
+-- To print $0 at the end of the records is all right if every record gets there: those that have not what is needed are then
 -- copied. The rules may do that once.
 partial def printsAll(m: MutBytes, k: u64, have: u64, sure: bool) : u64
   requires okMem(byteLen(m), k)
 := if !sure || byteGet64(m, sSkipCopy()) = 1 then 0 else (let q := byteSet64(m, sSkipCopy(), 1); have)
 
--- Text a record must contain for statement n to have an effect other than printsAll, or 0. To add 0 to a variable has
+-- What a record needs for statement n to have an effect other than printsAll. To add 0 to a variable has
 -- none if it is a number; it is set down in sSkipNum, and there can be only one.
 partial def actingText(m: MutBytes, k: u64, n: u64, have: u64, sure: bool) : u64
   requires okMem(byteLen(m), k)
@@ -7241,16 +7390,16 @@ partial def actingText(m: MutBytes, k: u64, n: u64, have: u64, sure: bool) : u64
     else if byteGet64(m, sSkipNum()) != 0 && byteGet64(m, sSkipNum()) != place then 0
     else swappedText(m, k, stripGroup(m, k, partB(m, k, e)));
   let q := if adds && s != 0 then byteSet64(m, sSkipNum(), place) else 0;
-  sameNeed(m, k, s, have)
+  needEither(m, k, s, have)
 
--- The text needed by every rule from n on to have an effect other than printsAll, or 0; `have` is for those before.
+-- What a record needs for any rule from n on to have an effect other than printsAll; `have` is for those before.
 partial def commonText(m: MutBytes, k: u64, n: u64, have: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if n = 0 || have = 0 then (if have = 1 then 0 else have) else
   let when := partA(m, k, n);
   let first := if partD(m, k, n) != 0 then 0 else neededText(m, k, when, 0, 0);
-  let s := if first != 0 then sameNeed(m, k, first, have)
+  let s := if first != 0 then needEither(m, k, first, have)
     else if partD(m, k, n) != 0 || Bit.and(marksOf(m, k, when, 0), 5) != 0 then 0
     else if partB(m, k, n) = 0 then printsAll(m, k, have, always(m, k, when))
     else actingText(m, k, partB(m, k, n), have, always(m, k, when));
@@ -7301,20 +7450,22 @@ partial def scanMode(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
 := byteSet64(m, sScan(), if byteGet64(m, sRsMode()) = 0 && skipsNow(m, k) then 4 else byteGet64(m, sRsMode()))
 
--- Decides whether records can be skipped without running the rules: all rules need the same text,
+-- Decides whether records can be skipped without running the rules: all rules need something,
 -- nobody counts records or reads them by other means, and the END rules do not look at the last one.
 -- The instructions of the rules begin at `top` and those of the functions at `funcs`.
 partial def planSkip(m: MutBytes, k: u64, top: u64, funcs: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let s := if Bit.and(byteGet64(m, sUses()), 11) != 0 || byteGet64(m, sSynErr()) != 0 then 0 else commonText(m, k, byteGet64(m, sRules()), 1);
+  let need := if Bit.and(byteGet64(m, sUses()), 11) != 0 || byteGet64(m, sSynErr()) != 0 then 0 else commonText(m, k, byteGet64(m, sRules()), 1);
+  -- One byte alone does not tell enough.
+  let s := if need = 2 && needPlan(m, k, byteGet64(m, sNeeds()), 0) < 2 then 0 else need;
   let end := Bit.add(codeBase(), Bit.shl(byteGet64(m, sCode()), 3));
   let x := Bit.shr(byteGet64(m, sSkipNum()), 3);
   -- Without getline no input arrives before the BEGIN rules are done.
   let q := if byteGet64(m, sRules()) != 0 && Bit.and(byteGet64(m, sUses()), 1) = 0 && !readsRecord(m, k, byteGet64(m, sEndPc()), end) then 0 else byteSet64(m, sJoin(), 0);
   let q0 := if s = 0 || readsRecord(m, k, byteGet64(m, sEndPc()), end) || (x != 0 && !(onlyAdds(m, k, top, byteGet64(m, sEndPc()), x) && onlyAdds(m, k, funcs, end, x)))
       || (byteGet64(m, sSkipCopy()) = 1 && (setsOrs(m, k, top, byteGet64(m, sEndPc())) || setsOrs(m, k, funcs, end))) then 0 else
-    (let q1 := byteSet64(m, sSkipOff(), rarest(m, k, s, 0, 0, 0, never()));
+    (let q1 := if s = 2 then 0 else byteSet64(m, sSkipOff(), rarest(m, k, s, 0, 0, 0, never()));
      let q2 := byteSet64(m, sSkipBuf(), alloc(m, k, skipQueue()));
      byteSet64(m, sSkipLit(), s));
   scanMode(m, k)
@@ -7775,7 +7926,8 @@ def sSwapHow() : u64 := 4032  -- what replaces: 1 swap, 2 swapText, 3 swapSame, 
 def sSwapTail() : u64 := 4256 -- for swapKeep: what the replacement has after the &, and its length
 def sSwapLast() : u64 := 4264
 def sSwapFirst() : u64 := 4048 -- 1 if a match can only start where the text does
-def sSwapMost() : u64 := 4072 -- length from which on a text is not for subOp; 0 if the replacement is not
+def sSwapMost() : u64 := 4072 -- length from which on a text is not for subOp; 0 if the replacement is not. No result has more
+                              -- than 9 times as many bytes, which is far from 1 GiB
 def sSwapAll() : u64 := 1416
 def sSwapText() : u64 := 1424 -- for swapText: the text to replace, the mask of its bytes in a word, its length; its place
 def sSwapMore() : u64 := 4480
@@ -8982,7 +9134,6 @@ partial def recordDone(m: MutBytes, k: u64, len: u64, p: u64) : u64
 :=
   if len = never() then 0
   else if p != 0 then -- the block
-    let q0 := tellSize(m, len);
     let q1 := byteSet64(m, Bit.and(p, k), span(Bit.add(p, 8), len));
     let q2 := byteSet64(m, sRecOld(), byteGet64(m, sRecBuf()));
     let q3 := byteSet64(m, sRecBuf(), Bit.add(Bit.or(tagOwned(), Bit.shl(1, 48)), p));
@@ -9033,7 +9184,6 @@ partial def subOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
         subOp(m, k, never(), Bit.add(pc, 16))
       else
         let at := Bit.add(byteGet64(m, sFieldVal()), slotB(w));
-        let q7 := tellSize(m, q0);
         let q2 := if byteGet64(m, sSwapTo()) != Bit.add(byteGet64(m, sTmp()), 8) then
             (let p := Bit.sub(byteGet64(m, sSwapTo()), 8);
              let q6 := byteSet64(m, Bit.and(p, k), span(Bit.add(p, 8), q0));
@@ -11537,6 +11687,33 @@ partial def pieceEnd(b: Bytes, from: u64, stop: u64, sep: u64) : u64 :=
   let at := lineStart(b, Bit.add(from, smallSize()), from, sep);
   if at > from then at else stop
 
+-- Those of the places in z, from p on, that have a byte of each set of sNeeds from the one at `at` on where it should be.
+partial def needMask(m: MutBytes, k: u64, p: u64, at: u64, z: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let end := byteGet64(m, Bit.and(Bit.add(at, 8), k));
+  if z = 0 || end = 0 then z else
+  let x := rangeMask(m, k, Bit.add(p, byteGet64(m, Bit.and(at, k))), Bit.add(at, 16), end, 0);
+  needMask(m, k, p, Bit.add(at, needRoom()), Bit.and(z, x))
+
+-- Puts the spans of the records in [from, stop) that may have what sNeeds tells into the queue, from byte `at` of it on. The
+-- first one starts at `from`, and there is none before p.
+partial def findNeeds(m: MutBytes, k: u64, p: u64, from: u64, stop: u64, at: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p >= stop then (let q := st(m, k, byteGet64(m, sSkipBuf()), stop); at)
+  else if at >= skipQueue() then (let q := st(m, k, byteGet64(m, sSkipBuf()), from); at) else
+  let z := needMask(m, k, p, Bit.add(byteGet64(m, sNeeds()), needSets()), never());
+  if z = 0 then findNeeds(m, k, Bit.add(p, 64), from, stop, at) else
+  let q := Bit.add(p, ctz(z));
+  if q >= stop then findNeeds(m, k, stop, from, stop, at) else
+  let sep := Bit.and(byteGet64(m, sRsPat()), 255);
+  let lo := lastByte(m, k, q, from, sep);
+  let hi := findByte(m, k, q, stop, repeatByte(sep));
+  let start := if lo = 0 then from else lo;
+  let r := st(m, k, Bit.add(byteGet64(m, sSkipBuf()), at), span(start, Bit.sub(hi, start)));
+  findNeeds(m, k, Bit.add(hi, 1), Bit.add(hi, 1), stop, Bit.add(at, 8))
+
 -- Refills the queue of records to run the rules on. The fastest search stops at each occurrence of
 -- one byte of the text, chosen by its number in a sample. Unless it is not there at all, a search for
 -- two bytes does better. If the last search found too many records, scanning normally is cheaper.
@@ -11546,6 +11723,11 @@ partial def search(mem: ByteBuf, k: u64) : ByteBuf :=
   if word(byteBufBytes(mem), sScan()) != 4 || from >= stop || !okMem(byteBufLen(mem), k) then mem else
   if word(byteBufBytes(mem), sSkipDense()) = 1 then
     let q := pauseSkip(byteBufMutBytes(mem), k, from);
+    mem
+  else
+  if word(byteBufBytes(mem), sSkipLit()) = 2 then
+    let n := findNeeds(byteBufMutBytes(mem), k, from, from, stop, 8);
+    let q := took(byteBufMutBytes(mem), k, n, from);
     mem
   else
   if word(byteBufBytes(mem), sSkipPair()) != 0 then
