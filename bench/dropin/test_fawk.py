@@ -376,6 +376,31 @@ SIDES = [
     ('-Ft', ['-Ft', '{ print $2; print NF }'], b'atb\tc\n', 0, b'c\n2\n', b'b\tc\n2\n'),
 ]
 
+# What only GNU awk has. Where fawk does as that, it stops with status 2 and names it, for otherwise a program would do
+# something else without a word. To the awk of the BSDs these are variables like any other: (name, arguments, standard
+# input, output there).
+ONLY_GNU = [
+    ('IGNORECASE', ['BEGIN { IGNORECASE = 1 } /abc/'], b'ABC\nabc\n', b'abc\n'),
+    ('IGNORECASE', ['-v', 'IGNORECASE=1', '/abc/'], b'ABC\nabc\n', b'abc\n'),
+    ('IGNORECASE', ['/abc/', 'IGNORECASE=1'], b'ABC\nabc\n', b'abc\n'),
+    ('FPAT', ['-v', 'FPAT=[a-z]+', '{ print $1 }'], b'1ab\n', b'1ab\n'),
+    ('FPAT', ['function f(x) { FPAT = x } { f("b"); print $1 }'], b'1ab\n', b'1ab\n'),
+    ('FIELDWIDTHS', ['BEGIN { FIELDWIDTHS = "1 2" } { print $1 }'], b'1ab\n', b'1ab\n'),
+    ('PROCINFO', ['BEGIN { PROCINFO["sorted_in"] = "@ind_num_desc"; print length(PROCINFO) }'], b'', b'1\n'),
+    ('PROCINFO', ['BEGIN { if ("version" in PROCINFO) print "gawk"; else print "awk" }'], b'', b'awk\n'),
+    ('BEGINFILE', ['BEGINFILE { print "begin" } { print }'], b'a\n', b'a\n'),
+    ('ENDFILE', ['{ print } ENDFILE { print "end" }'], b'a\n', b'a\n'),
+    ('ERRNO', ['BEGIN { if ((getline x < "no_such_file") < 0) print "[" ERRNO "]" }'], b'', b'[]\n'),
+    ('ARGIND', ['{ print ARGIND + 0 }'], b'a\n', b'0\n'),
+    ('RT', ['BEGIN { RS = "b" } { print $1 RT }'], b'abcb', b'a\nc\n'),
+    ('RT', ['{ getline RT; print RT }'], b'a\nb\n', b'b\n'),
+    ('SYMTAB', ['{ print SYMTAB["no"] $1 }'], b'a\n', b'a\n'),
+    ('FUNCTAB', ['BEGIN { print length(FUNCTAB) }'], b'', b'0\n'),
+    (None, ['function f(RT, ERRNO) { ERRNO = RT "!"; return ERRNO } { RTS = f($1); IGNORECASES = 2; PROCINF[1] = 3; print RTS, IGNORECASES, PROCINF[1] }'], b'a\n', b'a! 2 3\n'),
+    (None, ['function RT(x) { return x "?" } { print RT($1) }'], b'a\n', b'a?\n'),
+    (None, ['-v', 'RTS=2', '{ print RTS, IGNORE }', 'IGNORE=3'], b'a\n', b'2 3\n'),
+]
+
 
 def bsd_side():
     """Path of a fawk for this system that does as the awk of the BSDs, or None. It is built again if anything of it changed."""
@@ -430,6 +455,11 @@ def sides(candidate, as_bsd, ref_awk, gnu, work, env):
                 want = outputs[0 if bsd else 1]
                 r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=LIMIT)
                 yield (f'{label}, {where}: {args!r}\n  expected {code}, {want!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}', (r.returncode, r.stdout) == (code, want))
+            for name, args, stdin, out in ONLY_GNU if bsd or awk == candidate else []:
+                r = subprocess.run([*start, str(awk), *args], cwd=work, env=env, input=stdin, capture_output=True, timeout=LIMIT)
+                refused = name and not bsd
+                yield (f'{name}, {where}: {args!r}\n  {awk} gives {r!r:.300}', (r.returncode, r.stdout, (name or '?').encode() + b' of GNU awk is not supported\n' in r.stderr) == (2, b'', True) if refused
+                       else (r.returncode, r.stdout, r.stderr) == (0, out, b''))
             if bsd and awk == awks[0]:  # Older awks of the BSDs do not wait for a command that has a place after the first 16.
                 r = subprocess.run([str(awk), 'BEGIN { for (n = 0; n < 2; n++) for (i = 0; i < 70; i++) print i > ("many" i); print 1 | "sort"; close("many0"); close("many66"); print 2 | "sort -n"; print 3 | "sort -r"; print 4 | "sort -k1" }'],
                                    cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT, preexec_fn=few_files)
@@ -1543,6 +1573,14 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             r = run_tool(candidate, args, work, env, b'a\n')
             if r.returncode != 2 or r.stdout or not r.stderr:
                 failures.append(f'{label}: expected status 2 and a message, got {r.returncode} {r.stdout[:200]!r} {r.stderr[:200]!r}')
+
+        # A call of a function that there is none of stops the program there, and its message names it; an argument may be an array.
+        for label, program, out in [('called', 'BEGIN { print "a"; print gensub(/a/, "b", "g", "a") }', b'a\n'), ('with an array', 'BEGIN { x[1] = 2; print x[1]; gensub(x, x) }', b'2\n'),
+                                    ('not called', 'BEGIN { if (0) gensub(x, y); x[1] = 2; y = 3; print x[1], y }', b'2 3\n'), ('with a function', 'function f(a) { return a[1] + gensub(a) } BEGIN { x[1] = 2; print x[1]; f(x) }', b'2\n')]:
+            extra += 1
+            r = run_tool(candidate, [program], work, env)
+            if (r.returncode, r.stdout, b'function gensub not defined' in r.stderr) != ((0, out, False) if label == 'not called' else (2, out, True)):
+                failures.append(f'a function that there is none of, {label}: got {r.returncode} {r.stdout[:200]!r} {r.stderr[:200]!r}')
 
         error_cases = [
             ('syntax error', ['{ print $'], None),

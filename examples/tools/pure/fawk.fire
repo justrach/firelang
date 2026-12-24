@@ -4703,6 +4703,37 @@ partial def spanIs(m: MutBytes, k: u64, s: u64, text: Bytes, i: u64) : bool
   if i >= byteLen(text) then true else
   if byteGet(m, Bit.and(Bit.add(spanOff(s), i), k)) != byteGet(text, i) then false else spanIs(m, k, s, text, i + 1)
 
+-- True if fawk does as the awk of the BSDs where that and gawk differ: on macOS, whose awk it is. Elsewhere it does as
+-- gawk. bench/dropin/test_fawk.py changes this line to look at both on every system. The awk of macOS (version 20200816)
+-- counts bytes in length() and substr() in a UTF-8 locale too, although it matches and compares characters there. That is
+-- not followed: POSIX wants characters, and the later versions of that awk count them.
+def isBsd() : bool := Io.target = 0 || Io.target = 3
+
+-- before, the name s and after, as one text.
+partial def named(m: MutBytes, k: u64, before: Bytes, s: u64, after: Bytes) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let p := alloc(m, k, Bit.add(spanLen(s), Bit.add(Bit.add(byteLen(before), byteLen(after)), 16)));
+  let at := Bit.add(p, copyBuf(m, k, p, before, 0));
+  let q := copyWords(m, k, at, spanOff(s), Bit.add(spanOff(s), spanLen(s)));
+  let e := Bit.add(at, spanLen(s));
+  span(p, Bit.sub(Bit.add(e, copyBuf(m, k, e, after, 0)), p))
+
+-- True if s is a variable or the pattern of a rule that only gawk has. As a variable like any other it would make the
+-- program do something else without a word, so it is refused. The awk of macOS has none of them.
+partial def onlyGnu(m: MutBytes, k: u64, s: u64) : bool
+  requires okMem(byteLen(m), k)
+:=
+  let c := byteGet(m, Bit.and(spanOff(s), k));
+  if isBsd() || spanLen(s) < 2 || spanLen(s) > 11 || c < 65 || c > 83 then false else
+  spanIs(m, k, s, lit("IGNORECASE"), 0) || spanIs(m, k, s, lit("RT"), 0) || spanIs(m, k, s, lit("FPAT"), 0) || spanIs(m, k, s, lit("FIELDWIDTHS"), 0)
+    || spanIs(m, k, s, lit("PROCINFO"), 0) || spanIs(m, k, s, lit("BEGINFILE"), 0) || spanIs(m, k, s, lit("ENDFILE"), 0) || spanIs(m, k, s, lit("ERRNO"), 0)
+    || spanIs(m, k, s, lit("ARGIND"), 0) || spanIs(m, k, s, lit("SYMTAB"), 0) || spanIs(m, k, s, lit("FUNCTAB"), 0)
+
+partial def refusal(m: MutBytes, k: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:= named(m, k, lit(""), s, lit(" of GNU awk is not supported"))
+
 partial def keyword(m: MutBytes, k: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -5194,6 +5225,7 @@ partial def symbolFor(m: MutBytes, k: u64, name: u64) : u64
   let f := byteGet64(m, sFunc());
   let p := if f = 0 then 0 else findParam(m, k, f, name);
   if p != 0 then p else
+  let q1 := if onlyGnu(m, k, name) && byteGet64(m, sSynErr()) = 0 then (let q2 := tooMuch(m, k, lit("?")); byteSet64(m, sSynErr(), refusal(m, k, name))) else 0;
   let y := globalSym(m, k, name);
   let q0 := if ld(m, k, Bit.add(y, yClass())) = clFunction() then 0 else st(m, k, Bit.add(y, yActive()), 1);
   if ld(m, k, Bit.add(y, yClass())) = clFunction() then (let q := syntaxError(m, k, lit("function name used as a variable")); y) else y
@@ -6238,8 +6270,7 @@ partial def argCount(m: MutBytes, k: u64, f: u64, list: u64) : u64
 partial def callable(m: MutBytes, k: u64, f: u64, count: u64) : bool
   requires okMem(byteLen(m), k)
 :=
-  let q := if ld(m, k, Bit.add(f, yDefined())) != 1 then emit(m, k, oSystem(), 1, 0, 0, 0)
-    else if count > ld(m, k, Bit.add(f, yCount())) then syntaxError(m, k, lit("function called with too many arguments")) else 0;
+  let q := if count > ld(m, k, Bit.add(f, yCount())) then syntaxError(m, k, lit("function called with too many arguments")) else 0;
   byteGet64(m, sSynErr()) = 0
 
 partial def arrayArg(m: MutBytes, k: u64, n: u64) : u64
@@ -6675,6 +6706,7 @@ partial def gen(m: MutBytes, k: u64, mode: u64, n: u64, x: u64) : u64
     let s := scalarSlot(m, k, partA(m, k, a));
     let s6 := later(m, k, genSlot(), 0, s, 0, 0);
     gen(m, k, gAppend(), b, s)
+  else if t = nCall() && ld(m, k, Bit.add(a, yDefined())) != 1 then gen(m, k, gDone(), 0, newest(m, k, oSystem(), 1, constNum(m, k, a), 0))
   else if t = nCall() || (t = nBuiltin() && a = fnSprintf()) then
     let at := openArgs(m, k, n);
     if byteGet64(m, sSynErr()) != 0 then gen(m, k, gDone(), 0, 0) else
@@ -8661,6 +8693,12 @@ partial def fail(m: MutBytes, k: u64, pc: u64, text: Bytes) : u64
   requires okMem(byteLen(m), k)
 := let q := fatal(m, k, text); stop(m, k, pc, exitFatal())
 
+partial def notDefined(m: MutBytes, k: u64, pc: u64, f: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let q := if byteGet64(m, sErrText()) != 0 then 0 else byteSet64(m, sErrText(), named(m, k, lit("function "), ld(m, k, Bit.add(f, yName())), lit(" not defined")));
+  stop(m, k, pc, exitFatal())
+
 -- True when n bytes are free on top of a margin that covers a new chunk of temporaries.
 partial def spare(m: MutBytes, k: u64, n: u64) : bool
   requires okMem(byteLen(m), k)
@@ -9714,12 +9752,6 @@ partial def selectOut(m: MutBytes, k: u64, s: u64) : u64
 def sSandbox() : u64 := 2760 -- 1 after -S: no redirection, no system(), no input but the operands and what they name
 def sGiven() : u64 := 2872   -- the operands then, linked like streams
 
--- True if fawk does as the awk of the BSDs where that and gawk differ: on macOS, whose awk it is. Elsewhere it does as
--- gawk. bench/dropin/test_fawk.py changes this line to look at both on every system. The awk of macOS (version 20200816)
--- counts bytes in length() and substr() in a UTF-8 locale too, although it matches and compares characters there. That is
--- not followed: POSIX wants characters, and the later versions of that awk count them.
-def isBsd() : bool := Io.target = 0 || Io.target = 3
-
 def ofPipe() : u64 := 0   -- also of files: written, or not a pipe
 def ofReader() : u64 := 1 -- the pipe of a command that is read
 def ofStdout() : u64 := 2 -- no pipe but the name of stdout, which gawk closes in its turn at the end
@@ -10046,7 +10078,7 @@ partial def slowOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   else if op = oGetline() then getlineOpRun(m, k, pc, w)
   else if op = oClose() then closeOp(m, k, pc, w)
   else if op = oFlush() then flushOp(m, k, pc, w)
-  else if op = oSystem() then (if extra(w) = 0 then systemOp(m, k, pc, w) else fail(m, k, pc, lit("function not defined")))
+  else if op = oSystem() then (if extra(w) = 0 then systemOp(m, k, pc, w) else notDefined(m, k, pc, byteGet64(m, slotB(w))))
   else if op = oRand() then
     if !spare(m, k, 4096) then stop(m, k, pc, exitGrow()) else
     let q := byteSet64(m, slotA(w), random(m, k));
@@ -11243,6 +11275,7 @@ partial def assign(m: MutBytes, k: u64, s: u64, n: u64) : u64
   let e := Bit.add(spanOff(s), spanLen(s));
   let name := span(spanOff(s), n);
   if keyword(m, k, name) != 0 || builtin(m, k, name) != 0 then badName(m, k) else
+  if onlyGnu(m, k, name) then byteSet64(m, sBadOpt(), refusal(m, k, name)) else
   let h := textKey(m, k, span(spanOff(s), n));
   let cell := arrFind(m, k, byteGet64(m, sNames()), h, h);
   let y := if cell = 0 then 0 else ld(m, k, cell);
