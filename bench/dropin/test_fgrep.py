@@ -1354,6 +1354,56 @@ def check_read_error(candidate, ref_grep, root, env):
     return passed
 
 
+def check_unread_directory(candidate, ref_grep, root, env):
+    """A directory whose names cannot be read is reported by its name; one that is removed once it is open is empty."""
+    if not shutil.which('strace') or subprocess.run(['strace', '-qq', '-o', os.devnull, 'true'], capture_output=True).returncode != 0:
+        return 0
+    top = root / 'unread'
+    (top / 'one' / 'two').mkdir(parents=True)
+    for place in (top, top / 'one', top / 'one' / 'two'):
+        (place / 'file').write_bytes(b'needle\n')
+    passed = 0
+    # two calls for each directory: the second one brings nothing
+    for names in ([], ['.'], ['./'], ['one'], ['one/'], ['one//', 'file'], ['../unread///']):
+        for when in range(1, 5 if names and names[0].startswith('one') else 7):
+            strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', f'inject=getdents64:error=EIO:when={when}']
+            args = ['-r', 'needle', *names]
+            want, *found = [
+                subprocess.run([*strace, *argv], cwd=top, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                for argv in ([str(ref_grep), *args], *([str(candidate), *([] if t is None else ['-j', t]), *args] for t in THREADS))]
+            for threads, got in zip(THREADS, found):
+                if (got.returncode, sorted(got.stdout.splitlines()), messages(got.stderr)) != (
+                        want.returncode, sorted(want.stdout.splitlines()), messages(want.stderr)) or not want.stderr:
+                    raise AssertionError(f'threads {threads}, error {when} in a directory, {args}: exit {got.returncode}, {got.stderr[:200]!r}; '
+                                         f'expected {want.returncode}, {want.stderr[:200]!r}')
+                passed += 1
+    outer = root / 'removed'
+    gone = outer / 'gone'
+    for argv in ([str(ref_grep)], *([str(candidate), *([] if t is None else ['-j', t])] for t in THREADS)):
+        gone.mkdir(parents=True)
+        strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', 'inject=getdents64:delay_enter=300000:when=3']
+        child = subprocess.Popen([*strace, *argv, '-r', 'needle', '.'], cwd=outer, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        while child.poll() is None and not is_open(child.pid, gone):
+            time.sleep(0.005)
+        gone.rmdir()
+        out, err = child.communicate(timeout=60)
+        if (child.returncode, out, err) != (1, b'', b''):
+            raise AssertionError(f'{argv}, a directory that is removed: exit {child.returncode}, {out[:200]!r}, {err[:200]!r}; expected 1 and nothing')
+        passed += 1
+    return passed
+
+
+def is_open(parent, path):
+    """Whether a child of this process has the file or directory open."""
+    try:
+        for child in Path(f'/proc/{parent}/task/{parent}/children').read_text().split():
+            if any(os.readlink(entry) == str(path) for entry in Path(f'/proc/{child}/fd').iterdir()):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def check_output_file(candidate, ref_grep, root, env):
     """The file that output goes to is not searched, whatever its name and wherever it is, and that is reported."""
     passed = 0
@@ -1813,6 +1863,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_nul_bytes(candidate, ref_grep, root, env)
     passed += check_vain_starts(candidate, root, env)
     passed += check_read_error(candidate, ref_grep, root, env)
+    passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)

@@ -8906,6 +8906,27 @@ partial def failFile(a: MutBytes, io: ByteBuf) : ByteBuf uses [Io]
   let f := failName(a, e);
   i2
 
+-- End of the name without its trailing slashes.
+partial def trimNameSlash(a: MutBytes, hi: u64) : u64 :=
+  if hi > NAME_LO() && g8(a, hi - 1) = 47 then trimNameSlash(a, hi - 1) else hi
+
+-- The names in a directory could not be read, or not all. One that was removed since it was opened is empty, though
+-- Linux gives an error for it.
+partial def failDir(a: MutBytes, io: ByteBuf, fd: u64, depth: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let st := statNew();
+  if fstatErr(fd, mutStat(st)) = 0 && statNlink(st) = 0 then io else
+  let len := byteGet64(a, F_NAME());
+  let hi := Bit.add(NAME_LO(), len);
+  -- if it is in another directory, there is a slash behind its name by now; of the slashes behind an operand one is shown
+  let n := if depth != 0 then Bit.sub(len, 1)
+           else if len > 2 && g8(a, Bit.sub(hi, 1)) = 47 then Bit.add(Bit.sub(trimNameSlash(a, hi), NAME_LO()), 1) else len;
+  let u := byteSet64(a, F_NAME(), n);
+  let i2 := failFile(a, io);
+  let v := byteSet64(a, F_NAME(), len);
+  i2
+
 -- Set the current name to the first `base` bytes of the name area plus s.
 partial def setName(a: MutBytes, base: u64, s: Bytes) : bool
   requires byteLen(a) >= AR()
@@ -9143,7 +9164,7 @@ partial def walk(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, dir0: u64, en
     let l := Bit.add(LOOP_LO(), Bit.mul(depth, 16));
     let w := if depth >= LOOP_MAX() then 0 else (let x := p64(a, l, byteGet64(a, F_DEV())); p64(a, Bit.add(l, 8), byteGet64(a, F_INO())));
     let n := readNames(a, dirFd(dir), mutBuf(ents));
-    let i2 := if byteGet64(a, F_ERR()) != 0 then failFile(a, io) else io;
+    let i2 := if byteGet64(a, F_ERR()) != 0 then failDir(a, io, dirFd(dir), depth) else io;
     let u0 := byteSet64(a, W_WAIT(), Bit.add(byteGet64(a, W_WAIT()), byteGet64(a, W_COUNT())));
     let u1 := byteSet64(a, W_WORDS(), Bit.add(byteGet64(a, W_WORDS()), byteBufLen(ents) / 8));
     let far := depth >= deepest(a, c) && base <= PATH_ROOM();
@@ -9241,10 +9262,6 @@ partial def walk(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, dir0: u64, en
       )
     )
   )
-
--- End of the name without its trailing slashes.
-partial def trimNameSlash(a: MutBytes, hi: u64) : u64 :=
-  if hi > NAME_LO() && g8(a, hi - 1) = 47 then trimNameSlash(a, hi - 1) else hi
 
 -- Reading standard input, a pipe or a device uses it up, so workers do that in the order of the output.
 partial def shared(name: Bytes) : bool := byteLen(name) > 5 && sameBytes(name, 0, lit("/dev/"), 0, 5)
