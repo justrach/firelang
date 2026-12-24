@@ -85,7 +85,6 @@ partial def fill(m: MutBytes, k: u64, x: u64) : u64 :=
   let u := byteGet64(m, 16);
   let w := byteSet64(m, Bit.and(Bit.mul(k, 8), 24), Bit.xor(u, x));
   fill(m, k - 1, Bit.add(x, u))'''
-
 MOVE = '''
 def turn(m: MutBytes, i: u64) : u64 :=
   if byteLen(m) < 32 then i else
@@ -125,6 +124,13 @@ FAULTS = [
     ('a loop over vectors rounds x + s * a once', 'linux-x64-v3', True, 'xloop.fire', 'xlVex(89,1,1,0,5)+xlVex(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
     ('a bound takes the register of another length', 'arm64', True, 'loop.fire', 'if cell(n)=v&&cell(n+4)=b then', 'if cell(n)=v then'),
     ('a bound before the loop, of a slice that changes', 'arm64', True, 'loop.fire', '&&lPk(cell(d+6),d,c)&&lHo(', '&&lHo('),
+    ('an arm of || passes for the start of a round', 'arm64', True, 'loop.fire', 'brTo(h,1409286144+g,k);let t0:=put(165,0);', 'brTo(h,1409286144+g,k);let t0:=0;'),
+    ('the first arm of an if passes for the start of a round', 'arm64', True, 'loop.fire', 'else 0;let z0:=put(165,0);let nz1', 'else 0;let z0:=0;let nz1'),
+    ('a let passes for the start of a round', 'arm64', True, 'loop.fire', 'let cTop:=put(165,0);', ''),
+    ('a store takes the pointer register and leaves the pointer remembered', 'arm64', True, 'loop.fire', 'put(285,1)+put(188,0);let pk', 'put(285,1);let pk'),
+    ('a loaded word takes the pointer register and leaves the pointer remembered', 'arm64', True, 'loop.fire', 'let z:=lTx(d)+put(285,1)+put(188,0);let a', 'let z:=lTx(d)+put(285,1);let a'),
+    ('a function finds the registers of the one before it in use', 'arm64', True, 'loop.fire', '+put(279,0)+put(285,0)+', '+put(279,0)+'),
+    ('a function finds the pointers of the one before it', 'arm64', True, 'loop.fire', '+lCr(188,3)+', '+'),
     *[(f'{what} ({where})', where, True, 'fold.fire', *change) for where in ('arm64', 'linux-x64') for what, *change in (
         ('the opposite of > is <', 'o<17 then 31 else 37)', 'o<17 then 31 else 36)'),
         ('the opposite of a && b is !a && !b', '(if o>20 then 43 else', '(if o>20 then o+o else'),
@@ -1236,6 +1242,8 @@ def emitted_twice(once, twice, work, pool):
 
 
 KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states, random_fields, random_arms
+# Later programs that show a fault which the first ones do not: always run.
+SEEN = {random_loop: [207, 827, 1261], random_guards: [940, 1089], random_arms: [370, 397, 565, 880]}
 
 
 def main() -> int:
@@ -1254,7 +1262,9 @@ def main() -> int:
     todo = [v for v in todo if v[2] == '--lib' and (not args.targets or v[1] in args.targets.split(','))]
     assert todo, 'none of these targets can run here'
     loops = reference[1].endswith('x64')
-    seeds = [(make, k) for make in KINDS if not args.kinds or make.__name__ in args.kinds.split(',') for k in range(args.seed, args.seed + args.programs)]
+    kinds = [make for make in KINDS if not args.kinds or make.__name__ in args.kinds.split(',')]
+    sets = [[(make, k) for k in range(args.seed, args.seed + args.programs)] for make in kinds] + [[(make, k) for k in SEEN[make]] for make in kinds if make in SEEN]
+    seeds = [case for some in sets for case in some]
     files = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}
     plain = dict(files)
     for file, old, new in NO_LOOPS:
@@ -1288,7 +1298,7 @@ def main() -> int:
             assert not found, f'a second emission differs: {", ".join(found)}'
             print(f'PASS a second emission returns the same {count} objects', flush=True)
         bad = {name: {} for name, *_ in runs}
-        for part in [seeds[k:min(k + STEP, end)] for end in range(args.programs, len(seeds) + 1, args.programs) for k in range(end - args.programs, end, STEP)]:
+        for part in [some[k:k + STEP] for some in sets for k in range(0, len(some), STEP)]:
             words, system = part[0][0] in (word_loop, system_loop), part[0][0] is system_loop  # a part has programs of one kind
             now = [run for run in runs if not args.faults or (not bad[run[0]] and run[3] in (None, part[0][0].__name__))]
             if not now:
