@@ -8341,6 +8341,12 @@ def readSize(a: MutBytes, len: u64) : u64
   let room := len - PAD() - fill;
   if room < READ() then room else READ()
 
+-- The first read of a file takes one block, as in GNU grep. Many searches of a folder end there: at the first match
+-- with -l or -q, at a NUL byte with -I. Whoever needs the rest is better off with large pieces, see READ.
+def firstRead(a: MutBytes, fill: u64, most: u64) : u64
+  requires byteLen(a) >= AR()
+:= if Bit.add(byteGet64(a, F_BASE()), fill) = 0 && most > BLOCK() then BLOCK() else most
+
 -- The buffer is now filled up to `stop`. A read that brought less than it asked for is probably the last
 -- one, so its bytes can stay where they are.
 def filled(a: MutBytes, stop: u64, short: bool, len: u64) : u64
@@ -8389,7 +8395,7 @@ partial def readLoop(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64) : ByteBuf us
   let i1 := if byteGet64(a, F_MORE()) != 0 then nextRoom(a, i0) else i0;
   let fill := byteGet64(a, F_FILL());
   let len := byteBufLen(i1);
-  let most := readSize(a, len);
+  let most := firstRead(a, fill, readSize(a, len));
   -- end at the border of a block also if the search does not start at the beginning of the file
   let over := if byteGet64(a, F_SEEK()) = 0 then 0 else Bit.add(Bit.add(byteGet64(a, F_BASE()), fill), most) % BLOCK();
   let size := if over < most then most - over else most;
