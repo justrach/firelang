@@ -23,7 +23,7 @@ enum {
     FIRE_METAL_PARAM_SLOT = 11,
     FIRE_METAL_PARAM_U32S = 64,
     FIRE_METAL_PARAM_STRIDE = 256,
-    FIRE_METAL_PARAM_BYTES = 512u * 1024u,
+    FIRE_METAL_PARAM_BYTES = 2u * 1024u * 1024u,
     // Scratch for all builds in one command buffer. This also bounds the work
     // in it.
     FIRE_METAL_SCRATCH_BYTES = 32u * 1024u * 1024u,
@@ -41,7 +41,7 @@ enum {
 // The longest wait for the driver's report on a command buffer that has finished,
 // and how long a batch has to run before Metal.sync waits for its report at all.
 #define FIRE_METAL_REPORT_NS (100ull * NSEC_PER_MSEC)
-#define FIRE_METAL_SHORT_NS (2ull * NSEC_PER_MSEC)
+#define FIRE_METAL_SHORT_NS (100ull * NSEC_PER_MSEC)
 
 // A wait fails once the GPU has not finished any command buffer for this long.
 #ifndef FIRE_METAL_STALL_MS
