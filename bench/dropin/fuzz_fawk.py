@@ -663,6 +663,29 @@ def copied_fields(text):
     return re.sub(r'(?<!function )\b(?:%s)\([^()]*\)' % names, lambda g: re.sub(r'\$\w+', r'copy_(\g<0>)', g[0]), text) + '\nfunction copy_(s) { return s "" }'
 
 
+def everywhere(change, data=False):
+    """The same change to all of a case's program, and to its input."""
+    def changed(case):
+        return case._replace(options=[change(x) for x in case.options], before=change(case.before), body=[change(x) for x in case.body], after=change(case.after), data=change(case.data) if data else case.data)
+    return changed
+
+
+# What an awk other than GNU's may do wrong, or in its own way, and what the cases have in place of it then: the reason, a
+# program with its input and locale that shows it, what comes out if the awk does as fawk, and the change to a case. Only
+# what the deciding awk of this host does is left out. On macOS 27 that awk is version 20200816. It reads and compares
+# characters in UTF-8, but length() and substr() count bytes, as in no later version; fawk counts characters there too.
+FAULTS = [
+    ('at the end of the input "getline x" changes x', ['{ getline x; print x }'], 'a\nb\nc\n', 'C', b'b\nb\n',
+     everywhere(lambda t: re.sub(r'(?<![(|] )(?<![(|])\bgetline ([a-z])\b', r'if ((getline getl) > 0) \1 = getl', t))),
+    ('0x10 is 16', ['{ print $1 + 0 }'], '0x10\n', 'C', b'0\n', everywhere(lambda t: t.replace('0x', '1x'), data=True)),
+    ('-0 is 0', ['BEGIN { n = -0; printf "%.17g\\n", n }'], '', 'C', b'-0\n', everywhere(lambda t: re.sub(r'(= |^)-0\b', r'\g<1>0', t))),
+    ('END has no fields if a rule has set RS to a regex', ['NR == 1 { RS = "xy" } END { print $2 }'], 'a b\nc d\n', 'C', b'd\n', everywhere(lambda t: t.replace('RS = "xy"', 'RS = "x"'))),
+    ('there is no \\y, \\w, \\W, \\s and \\<', ['/a\\y/ && /^\\w\\W\\s\\</'], 'a  b a\n', 'C', b'a  b a\n', everywhere(lambda t: re.sub(r'\\[ywWs<]', '.', t))),
+    ('length() and substr() count bytes in UTF-8 too', ['{ print length($0) substr($0, 2) }'], 'éa\n', 'C.UTF-8', b'2a\n', lambda case: case._replace(locale='C')),
+    ('bytes that are no character stay as they are, or end the program', ['{ x = toupper($0); print length(x), x }'], '\udce9a\n', 'C.UTF-8', '2 \ufffdA\n'.encode(),
+     lambda case: case if case.locale == 'C' else everywhere(lambda t: re.sub('[\udc80-\udcff]+', 'q', t), data=True)(case)),
+]
+
 # Where fawk does not do as GNU awk 5.2.1, and another awk does as fawk: what it is and why, how such a program looks, and
 # the program without the reason, with which fawk has to do as GNU awk. That another awk does as fawk is no reason by
 # itself: fawk would become a mixture of all of them.
@@ -689,6 +712,15 @@ class Host:
         self.judge = Path(reference or next((p for p in (found[0], found[1], '/usr/bin/awk') if p and os.path.exists(p)), '/usr/bin/awk')).resolve()
         self.others = [p for p in {Path(p).resolve() for p in found if p} if p != self.judge]
         self.why = self.reason = ''
+        self.faults = []
+
+    def look(self):
+        """Finds out which of FAULTS the deciding awk has."""
+        for fault in FAULTS:
+            why, arguments, data, locale, right, _ = fault
+            done = self.run(self.judge, Case(arguments, '', [], '', '', data, False, locale))
+            if done is None or done[:2] != (0, right):
+                self.faults.append(fault)
 
     def version(self):
         for flag in ('--version', '-W version'):
@@ -808,13 +840,20 @@ def main():
     global GNU
     kinds = [k for k in KINDS if args.kind in (None, k.__name__)]
     count, reasons, failed, start = {k.__name__: Counter() for k in kinds}, Counter(), 0, time.monotonic()
+    left_out = Counter()
     with tempfile.TemporaryDirectory(prefix='fuzz-fawk-') as home:
         host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), make_env(home))
         version = host.version()
         GNU = 'GNU' in version
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)
+        if not GNU:
+            host.look()
         for i in range(args.cases) if args.case is None else [args.case]:
             name, case = generate(args.seed, i, kinds)
+            for why, _, _, _, _, change in host.faults:
+                without = change(case)
+                left_out[why] += without != case
+                case = without
             verdict = host.judged(case)
             count[name][verdict] += 1
             if verdict == 'known':
@@ -829,6 +868,8 @@ def main():
     total = sum(count.values(), Counter())
     for name, c in count.items():
         print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
+    for why, _, _, _, _, _ in host.faults:
+        print(f'  left out in {left_out[why]} cases, because the deciding awk has it otherwise: {why}')
     for reason, n in reasons.most_common():
         print(f'  known: {n} x {reason}')
     judged = total['same'] + total['known'] + total['FAIL']

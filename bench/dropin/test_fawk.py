@@ -524,7 +524,7 @@ AS_GNU = [
      None, 0, '%\na%b%c%5z\n%y%3.7%%5%y\n    A|\nA    |\n'),
     # GNU awk makes an unsigned int of the number, which C does not define for one below 0: on x64 that leaves the low bits,
     # as in fawk everywhere, on ARM64 0.
-    ('%c of numbers below 0', ['BEGIN { OFMT = "%-5c|"; print -191.5; printf "%c|%3c\n", -191, -190.9 }'], None, 0, 'A    |\nA|  B\n', '\0    |\n\0|  \0\n'),
+    ('%c of numbers below 0', ['BEGIN { OFMT = "%-5c|"; print -191.5; printf "%c|%3c\\n", -191, -190.9 }'], None, 0, 'A    |\nA|  B\n', '\0    |\n\0|  \0\n'),
     ('-v FS that is no regular expression', ['-v', 'FS=((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-F that is no regular expression', ['-F', '((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-v RS that is no regular expression', ['-v', 'RS=((', '{ print $1 }'], b'a b\n', 2, ''),
@@ -1502,6 +1502,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                   ('a width of 2 ^ 40 as an argument', ['BEGIN { x = sprintf("%-*d", -2 ^ 40, 1) }']), ('a precision of 5e9', ['BEGIN { printf "%.5000000000f", 1 }']),
                   ('a long CONVFMT', ['BEGIN { CONVFMT = "%.4001f" }']), ('a long OFMT', ['-v', 'OFMT=%4001d', 'BEGIN { print 1.5 }']), ('a long text in OFMT', ['BEGIN { OFMT = sprintf("%400s%%.2f", "") }'])]
         if large:  # Texts of 1 GiB or more, of which all have to be told of; the first is just short enough.
+            LIMIT = 300
             half = 'BEGIN { x = sprintf("%536870912s", "a"); y = sprintf("%536870911s", "b"); $0 = "a b c"; '
             for label, program in [('concatenation', 'z = x x; print length(z)'), ('sprintf', 'print length(sprintf("%s%s", x, x))'), ('sub', 'sub(/$/, x, x); print length(x)'),
                                    ('sub in a field', '$1 = x; sub(/$/, x, $1); print length($1)'), ('sub in the record', '$0 = x; sub(/$/, x); print length($0)'),
