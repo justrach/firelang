@@ -6,7 +6,7 @@ def pc():=ce(250)
 def obOf(a):=if aO()then a else a*4
 def obTe():=put(251,neB(312+8388608)+312)
 def emit(e):=let a:=pc();if a>=2097152 then aC(0,"object text exceeds 8 MiB")else let b:=if a=0 then obTe()else ce(251);let c:=aK(b+4*a,e)+put(250,a+1);a
-def patch(a,b):=if a>=pc()then aC(0,"invalid instruction patch")else aK(ce(251)+4*a,b)
+def patch(a,b):=let l:=put(209,pc());if a>=pc()then aC(0,"invalid instruction patch")else aK(ce(251)+4*a,b)
 -- Compare C spellings by content: equal, before, after.
 def entry(b):=let a:=put(252,b+1);b
 -- A link is the arena slot pointing to the next sorted import [next, name, index].

@@ -1,21 +1,19 @@
--- Compile expressions to AArch64. Conditions are checked under the same
--- path guards used by the proof pass; never evaluate a skipped operand.
--- Only pure word trees may be deferred until the destination is known.
--- x10 is the highest possible entry register (the RHS of a pair).
--- A literal RHS needs neither a temporary nor a second evaluation. CBZ
--- and CBNZ also avoid materializing flags for the common d guard.
--- Implication is !a||b. Keep the original guard in x9 for CBZ.
+-- Branch when the truth of e is w. The result links every branch that still needs
+-- its target: word 1 is where it is, word 2 its condition (16 is CBZ, 17 is CBNZ).
+def cgJump(e,w:bool,l):=let o:=ce(e);let a:=e2(e);let b:=e3(e);if o=9 then cgJump(a,!w,l)else if o=7&&ce(e+10)=0 then(let c:=cgE(a,false);cgJump(b,w,l))else if o>=21&&o<=23 then(if o!=21=w then cgJump(b,w,cgJump(a,w!=(o=23),l))else let s:=cgJump(a,w=(o=23),0);let r:=cgJump(b,w,l);let j:=cgLand(s);r)else let k:=cgTest(e,w);let m:=alloc(3);let c:=put(m,emit(0))+put(m+1,k)+put(m+2,l);m
+-- The condition for lpP under which e is w: 0 to 15, or CBZ or CBNZ and its register.
+def cgTest(e,w:bool):=let o:=ce(e);let a:=e2(e);let c:=o>14&&o<21&&e6(a)!=3;let z:=c&&o<17&&a5(e3(e))=0;if c&&!z then(let d:=if cgOK(e)then cgTry(e,true)else 32;let k:=if d<32 then d else let f:=cgAr(a,true)+cgSpill(e3(e),true);let k:=cgTry(e,true);let h:=cgUndo();k;if w then k else b3(k))else let x:=if z then a else e;let d:=if cgOK(x)then cgTry(x,false)else 32;(if w=(o!=15||!z)then 1627389952 else 1610612736)+(if d<32 then d else let h:=cgE(x,false);let k:=aE(9,h);9)
+def cgLand(l):=if lpP(l,false)then 0 else aC(0,"conditional branch out of range")
 def cgIf(e,n:bool,p):=let o:=cgJump(e2(e),false,0);let l:=cgInto(e3(e),n,p);let j:=emit(0);let k:=cgLand(o);let q:=cgInto(e4(e),n,p);jHr(j)
--- A word d leaves its result in x0. A pure g operand uses only
--- x10 and above, so consume x0 before spilling anything to the frame.
+-- The value of a condition: 1 or 0, by the same branches.
 def cgLo(e,i):=let o:=cgJump(e,false,0);let a:=imm(9,1);let b:=aH(9,i);let j:=emit(0);let k:=cgLand(o);let c:=imm(9,0);let d:=aH(9,i);jHr(j)
 -- Exclusive branches write the same result slot. Only a reference to an
 -- existing value needs a copy; calls and arithmetic write directly to dst.
 def cgE(e,a:bool):=cgInto(e,a,b6(e))
--- Anonymous variadic arguments live on the stack on Darwin, not in x1/x2.
 def cgWL(e,n):=let a:=e2(e);let r:=cgE(a,false);let q:=cgE(e5(a),false);let y:=aE(9,r);let w:=aE(10,q);let k:=emit(4181722412);let l:=emit(4181721385);let m:=imm(11,0);let z:=emit(4064283039);let c:=emit(0);let u:=emit(2332819756);let t:=pc();let i:=emit(3943432511);let d:=emit(0);let s:=emit(4181721389);let b:=emit(2432704809);let j:=emit(3943301567);let f:=emit(0);let h:=patch(f,1409286144+(t-f)%524288*32+3);let g:=emit(0);let x:=coH(d,2);let v:=imm(11,1);let o:=coH(c,1);let p:=jHr(g);aH(11,n)
--- byteEqMask and byteLtMask: 64 bytes from x11 against a constant or x12, the mask in x9.
 def cgInto(e,p:bool,n):=let o:=ce(e);let t:=e1(e);let a:=e2(e);let b:=if o=5 then(if n=b6(e)then 0 else cgMo(n,b6(e)))else if n>4094&&o<4&&e6(e)!=3 then leV(e,if n=4095 then 0 else n-16384)else if cgOK(e)&&cgInst(e,n)then 0 else if o=1 then cgNu(t,n)else if o=4 then(let s:=literal(9,source()+ce(t)+1,e1(t)-2);aH(9,n))else if o=7 then(let c:=e6(a);let d:=ce(e+10)=1&&(c=4||c=12);let f:=cgE(a,false);let b:=e3(e);let m:=if d&&n=4095 then b6(b)else n;let g:=cgInto(b,p&&!d,m);if d then ZD(f,c)+(if m=n then 0 else aE(0,m))else 0)else if o=8 then cgIf(e,p,n)else if o>20&&o<24 then cgLo(e,n)else if o>9&&o<21&&e6(a)=3 then(let f:=cgE(a,false);let c:=cgSN(e);let b:=if c then 0 else cgE(e3(e),false);cgNO(o,n,f,e3(e),c))else if cgInl(e)then(let f:=cgAr(a,true)+cgSpill(e3(e),true);let g:=cgInst(e,n);cgUndo())else if o=6 then cgInvoke(e,p,n)else if o>=30&&o<=33 then arEm(e,n)else if(o>=34&&o<=41)||atIF(o)||atomIsWait(o)then ZV(e,n)else if bbI(o)then bbEmit(e,n)else if o=146 then cgWL(e,n)else nbCount(e,n);n
+-- Compile e as one tree and put its value in n, unless registers run out.
+def cgInst(e,n):bool:=let q:=pc();let u:=ce(e)!=7&&ce(e+12)!=0;let s:=put(215,if u then e else 0);let v:=cgTry(e,false);let t:=Cl(215);if v=32 then false else let w:=if u then 0 else if n<4095 then aH(v,n)else scFi(q,v,if n=4095 then 0 else n-16384);true
 def cgPr(d,m):=let n:=e3(d);let a:=e1(d);let b:=cgLS(pos(a)+e1(a));if ce(207)!=0 then coPr(m,b,ce(d+9)-b)else let c:=literal(9,source()+b,ce(d+9)-b);let e:=if taM()then aH(9,0)else mRg(1,9);let k:=aE(9,m);let f:=if n!=2 then 0 else(let l:=cSt(10,"true");let p:=cSt(11,"false");let g:=emit(3944677695);emit(2592805193));let h:=if taM()then aH(9,8)else mRg(2,9);let l:=if n=1 then"%s = %llu"else if n=2 then"%s = %s"else"%s = %Zd";let i:=cSt(0,l);let j:=eXt(if n=3 then"__gmp_printf"else"printf");let o:=imm(0,10);eXt("putchar")
 -- System words require no GMP or owner k that could clobber x0.
 def cgLS(i):=if i<size()&&src(i)<=32 then cgLS(i+1)else i
@@ -26,7 +24,3 @@ def cgEvals(d,b):=if d=0 then b else if ce(d)!=4 then cgEvals(e7(d),b)else let a
 def cgME(d):=if d=0 then aC(0,"add #eval or main() :u64 to build an executable")else if ce(d)>2||e8(d)!=0||e3(d)!=1||eD(d)!=0||ce(d+16)!=0||e4(d)!=0 then aC(eP(d),"standalone main must be a 0-argument u64 definition without requires or throws")else d
 def cgMain(h):=let a:=entry(pc());let b:=enterFrame(16);let c:=if ce(114)!=0 then eXt("fire_os_init_args")else 0;let e:=cgEvals(h,0);if e>0 then(let f:=imm(0,0);leFr())else let d:=cgME(cgCM(h));let g:=cgCa(d);leFr()
 def generate(f):=let a:=cgLa(f,0);let b:=if!a4()&&taM()&&ce(104)=0&&woCo(f)then coRo()else 0;let c:=a4()&&ce(258)!=0&&scLi(f);let d:=cgFun(f,c);let e:=if a4()then scEx(f)else if ce(258)!=0 then ZT(f)else cgMain(f);cgFC(ce(204))
-def cgTest(e,w:bool):=let o:=ce(e);let a:=e2(e);let c:=o>14&&o<21&&e6(a)!=3;let z:=c&&o<17&&a5(e3(e))=0;if c&&!z then(let d:=if cgOK(e)then cgTry(e,true)else 32;let k:=if d<32 then d else let f:=cgAr(a,true)+cgSpill(e3(e),true);let k:=cgTry(e,true);let h:=cgUndo();k;if w then k else b3(k))else let x:=if z then a else e;let d:=if cgOK(x)then cgTry(x,false)else 32;(if w=(o!=15||!z)then 1627389952 else 1610612736)+(if d<32 then d else let h:=cgE(x,false);let k:=aE(9,h);9)
-def cgJump(e,w:bool,l):=let o:=ce(e);let a:=e2(e);let b:=e3(e);if o=9 then cgJump(a,!w,l)else if o=7&&ce(e+10)=0 then(let c:=cgE(a,false);cgJump(b,w,l))else if o>=21&&o<=23 then(if o!=21=w then cgJump(b,w,cgJump(a,w!=(o=23),l))else let s:=cgJump(a,w=(o=23),0);let r:=cgJump(b,w,l);let j:=cgLand(s);r)else let k:=cgTest(e,w);let m:=alloc(3);let c:=put(m,emit(0))+put(m+1,k)+put(m+2,l);m
-def cgInst(e,n):bool:=let q:=pc();let u:=ce(e)!=7&&ce(e+12)!=0;let s:=put(215,if u then e else 0);let v:=cgTry(e,false);let t:=Cl(215);if v=32 then false else let w:=if u then 0 else if n<4095 then aH(v,n)else scFi(q,v,if n=4095 then 0 else n-16384);true
-def cgLand(l):=if lpP(l,false)then 0 else aC(0,"conditional branch out of range")
