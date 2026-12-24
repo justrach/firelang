@@ -67,6 +67,13 @@ def main() : u64 := let s := set(set(buffer(2), 0, 1), 1, 2); let d := parMap(bu
 }
 
 
+# Declarations with the same hash are in one list, which has nothing to do with what they promise.
+TRUE['many_promises'] = ''.join(
+    f'def p{i}(x: u64) : u64 requires x < 100 ensures result = x + {i} := x + {i}\n' for i in range(100)
+) + 'def all(x: u64) : u64 requires x < 100 ensures result < 200 := let a := p0(x); ' + ' '.join(
+    f'let b{i} := p{i}(x);' for i in range(1, 100)) + ' b99\n#eval all(1)\n'
+
+
 def check(path: Path) -> tuple[bool, str]:
     r = subprocess.run([FIREC, 'check', str(path)], cwd=ROOT, capture_output=True, text=True)
     return r.returncode == 0, r.stdout + r.stderr
