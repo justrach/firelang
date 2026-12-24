@@ -4087,11 +4087,24 @@ partial def parseFunc(m: MutBytes, to: u64) : u64
   let j := expr(m, opD(f));
   rule(m, R_FUNCEND(), outer)
 
+-- For jq a ? of the kind above ends each `try` that has its expression as the body, or as
+-- the handler of such a `try`, so a `catch` behind it belongs to none. x is the cell of
+-- the body.
+partial def endsTry(m: MutBytes, x: u64) : bool
+  requires byteLen(m) >= 65536 :=
+  if x = get(m, 2016) then true else
+  let n := rd(m, x);
+  if n = 0 || nKind(m, n) != N_TRY() then false else endsTry(m, if nB(m, n) != 0 then opB(n) else opA(n))
 partial def parseMore(m: MutBytes, kind: u64, to: u64, b: u64, c: u64) : u64
   requires byteLen(m) >= 65536 :=
   let t := tokNow(m);
   if kind = R_EXTRACT() then (if t = 59 then (let a := advance(m); expr(m, to)) else 0) else
-  if kind = R_CATCH() then (if t = TK_CATCH() then (let a := advance(m); rule(m, R_UNARY(), to)) else 0) else
+  if kind = R_CATCH() then
+    if t != TK_CATCH() then 0 else
+    if get(m, 2008) = get(m, 312) && endsTry(m, sub(to, 8)) then unexpected(m) else
+    let a := advance(m);
+    rule(m, R_UNARY(), to)
+  else
   if kind = R_AS() then
     if t != TK_AS() then 0 else
     let a := advance(m);
@@ -4171,11 +4184,15 @@ partial def parseJoin(m: MutBytes, to: u64, right: u64, t: u64) : u64
   let l := level(t);
   let a := wr(m, to, infix(m, t, rd(m, to), rd(m, right)));
   if (l = 4 || l = 7) && level(tokNow(m)) = l then unexpected(m) else 0
+-- 2008 H_TRIED: where the token behind the last ? of these is, and 2016 the cell of the
+-- expression that it belongs to.
 partial def parseTries(m: MutBytes, to: u64) : u64
   requires byteLen(m) >= 65536 :=
   if tokNow(m) != 63 then 0 else
   let a := advance(m);
   let b := wr(m, to, node(m, N_TRY(), rd(m, to), 0, 0, 0));
+  let c := set(m, 2008, get(m, 312));
+  let d := set(m, 2016, to);
   parseTries(m, to)
 
 -- Runs the tasks above `base`.
@@ -4271,6 +4288,7 @@ def OP_RAISE() : u64 := 34    -- error with acc
 def OP_ALL() : u64 := 35      -- `..` going on at b, unless the value is not plain
 def OP_STEP() : u64 := 36     -- LOOP: acc = the next element of slot x, or slot x and on at b
 def OP_PLACE() : u64 := 37    -- LOOP: acc goes where that element was; on at b
+def OP_CLOCK() : u64 := 38    -- looks at the clock
 def OP_FIELD() : u64 := 64    -- acc[b]; f as for EACH
 def OP_INDEX() : u64 := 65    -- acc[slot x]
 def OP_SLICE() : u64 := 66    -- acc[slot x : slot y]
@@ -4387,7 +4405,9 @@ partial def undefined(m: MutBytes, pos: u64, prefix: Bytes, name: u64, n: u64) :
 partial def globalVar(m: MutBytes, name: u64) : u64
   requires byteLen(m) >= 65536 :=
   if spanIs(m, name, lit("ENV")) then get(m, 272) else
-  if spanIs(m, name, lit("ARGS")) then get(m, 264) else fieldOf(m, get(m, 256), name)
+  if spanIs(m, name, lit("ARGS")) then get(m, 264) else
+  let v := fieldOf(m, get(m, 256), name);
+  if v = V_NONE() && spanIs(m, name, lit("JQ_BUILD_CONFIGURATION")) then shared(strLit(m, lit("fire build"))) else v
 
 -- The kind of a node, after a minus before a number has become part of that.
 partial def folded(m: MutBytes, n: u64) : u64
@@ -4578,7 +4598,7 @@ partial def putPrelude(m: MutBytes, o: u64) : u64
   let p62 := putLit(m, p61, lit("def in(xs): . as $x | xs | has($x);\n"), 0);
   let p63 := putLit(m, p62, lit("def inside(xs): . as $x | xs | contains($x);\n"), 0);
   let p64 := putLit(m, p63, lit("def inputs: try repeat(input) catch if . == \"break\" then empty else error end;\n"), 0);
-  let p65 := putLit(m, p64, lit("def ascii: [.] | implode;\n"), 0);
+  let p65 := putLit(m, p64, lit(""), 0);
   let p66 := putLit(m, p65, lit("def toarray: if type == \"array\" then . else [.] end;\n"), 0);
   let p67 := putLit(m, p66, lit("def env: $ENV;\n"), 0);
   let p68 := putLit(m, p67, lit("def have_literal_numbers: true;\n"), 0);
@@ -5416,7 +5436,9 @@ partial def genCore(m: MutBytes, n: u64, env: u64, p: u64) : bool
     if spanIs(m, name, lit("input")) then (let u := set(m, 720, Bit.or(get(m, 720), 1)); let a := insGen(m, OP_INPUT(), 0, 0, 0, 0); true) else
     if spanIs(m, name, lit("debug")) then (let a := insGen(m, OP_DEBUG(), 0, 0, 0, 0); true) else
     if spanIs(m, name, lit("stderr")) then (let a := insGen(m, OP_DEBUG(), 1, 0, 0, 0); true) else
-    if spanIs(m, name, lit("halt")) then (let a := insGen(m, OP_HALT(), 0, 0, 0, 0); true) else false
+    if spanIs(m, name, lit("halt")) then (let a := insGen(m, OP_HALT(), 0, 0, 0, 0); true) else
+    -- the value itself comes from the builtin of that name
+    if spanIs(m, name, lit("now")) then (let a := ins(m, OP_CLOCK(), 0); false) else false
   else
   if nargs = 1 && spanIs(m, name, lit("halt_error")) then
     let s := slots(m, 2);
@@ -8156,8 +8178,8 @@ partial def makeKinds(m: MutBytes, k: u64) : u64
 -- Dates. A broken-down time is eight signed words from H_TM on: year, month from
 -- 0, day, hour, minute, second, weekday, day of the year from 0.
 -- 1256 H_TM
--- 1320 H_NOW: seconds since 1970, 0 when unknown
--- 1328 H_ZONE: local time zone: a TZif file and its size, or 0
+-- 1320 H_NOW: the time, a double, as OP_CLOCK has found it
+-- 1328 H_ZONE: local time zone: a TZif file and its size, or a rule and 1, or 0
 -- 1336 H_ZONELEN
 -- 1344 H_AT: position in the text `parseTime` reads
 -- 1352 H_FLAGS: of `parseTime`: 1 weekday, 2 month, 4 day, 8 day of the year,
@@ -8306,16 +8328,19 @@ partial def takeChange(m: MutBytes, y: u64) : u64
 partial def zoneByRule(m: MutBytes, p: u64, t: u64) : u64
   requires byteLen(m) >= 65536 :=
   let a := set(m, 1344, p);
-  let name := takeZoneName(m, p);
-  let off := sub(0, takeClock(m));
+  let found := takeZoneName(m, p);
+  let good := spanLen(found) >= 3;
+  let name := if good then found else span(p, 0);
+  let off := if good then sub(0, takeClock(m)) else 0;
   let b := set(m, 1368, off);
   let c := set(m, 1376, off);
   let d := set(m, 1384, name);
-  if next(m) = 10 || next(m) = 0 then 0 else
+  if next(m) = 10 || next(m) = 0 || next(m) = 44 || !good then 0 else
   let summer := takeZoneName(m, get(m, 1344));
   let ahead := if next(m) = 44 then add(off, 3600) else sub(0, takeClock(m));
   let e := setDate(m, fdiv(add(t, off), 86400));
-  let y := tm(m, 0);
+  -- a rule says nothing of the years before 1970
+  let y := if lt64(tm(m, 0), 1970) then 1970 else tm(m, 0);
   let f := skipByte(m);
   let from := sub(takeChange(m, y), off);
   let g := skipByte(m);
@@ -8330,6 +8355,7 @@ partial def zoneAt(m: MutBytes, t: u64, any: bool) : u64
   let a := set(m, 1368, 0);
   let b := set(m, 1376, 0);
   let z := get(m, 1328);
+  if get(m, 1336) = 1 then zoneByRule(m, z, t) else
   if z = 0 || get(m, 1336) < 88 || be32(m, z) != 1415211366 || rb(m, add(z, 4)) < 50 then set(m, 1384, 0) else
   let old := add(add(add(be32(m, add(z, 20)), be32(m, add(z, 24))), Bit.mul(be32(m, add(z, 28)), 8)), add(add(Bit.mul(be32(m, add(z, 32)), 5), Bit.mul(be32(m, add(z, 36)), 6)), be32(m, add(z, 40))));
   let h := add(add(z, 44), old);
@@ -8531,7 +8557,7 @@ partial def putTime(m: MutBytes, o: u64, p: u64, stop: u64, from: u64, flag: u64
   else
   let long := if good then longFormat(m, c1) else 0;
   let named := if long != 0 then putTime(m, o, spanAt(long), spanEnd(long), 0, 0, 0, 0) else if good then putNamed(m, o, c1) else o;
-  let e := if named != o then named else if c1 = 37 then putRep(m, o, 37, 1) else putBytes(m, o, from, sub(after, from));
+  let e := if named != o || good && c1 = 90 then named else if c1 = 37 then putRep(m, o, 37, 1) else putBytes(m, o, from, sub(after, from));
   let z :=
     if turn = 94 && c1 != 80 || turn = 35 && (c1 = 97 || c1 = 65 || c1 = 98 || c1 = 66 || c1 = 104) then upper(m, o, e, 97, sub(0, 32)) else
     if turn = 35 && (c1 = 112 || c1 = 90) then upper(m, o, e, 65, 32) else 0;
@@ -11068,7 +11094,7 @@ partial def native1(m: MutBytes, c: u64, v: u64) : u64
   if c = 30 then makeTime(m, v) else
   if c = 31 || c = 32 then breakTime(m, v, c = 32) else
   if c = 35 then builtinNames(m) else
-  if c = 36 then (if get(m, 1320) = 0 then failLit(m, lit("the time is not known")) else Float.fromU64(get(m, 1320))) else
+  if c = 36 then get(m, 1320) else
   if c = 60 then arrVal(arrNew(m, 0)) else
   math(m, c, v, 0, 0, 0)
 
@@ -11550,6 +11576,7 @@ partial def runRest(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
     if pushFork(m, fp, FK_WALK(), b, acc, Bit.add(offOf(acc), 16), Bit.sub(lim, 8)) = 0 then leave(m, 7, pc, acc, fp) else go(m, b, acc, fp)
   else
   if op = OP_INPUT() then leave(m, 4, next, acc, fp) else
+  if op = OP_CLOCK() then leave(m, 9, next, acc, fp) else
   if op = OP_DEBUG() then
     let heap := byteGet64(m, 48);
     let text := if f = 1 then toStr(m, acc) else dumpVal(m, arrPush(m, arrPush(m, arrVal(arrNew(m, 2)), strLit(m, lit("DEBUG:"))), shared(acc)), Bit.and(byteGet64(m, 1120), 18446744073709551600));
@@ -12012,6 +12039,7 @@ partial def plainRun(m: MutBytes) : bool
 -- 5 IO_ERROR: uncaught error in H_ERR
 -- 6 IO_BADTEXT: input is not JSON
 -- 7 IO_HALT: message in H_ACC, status in H_HALT
+-- 8 IO_CLOCK: the time goes to H_NOW
 
 partial def hasNul(m: MutBytes, s: u64) : bool
   requires byteLen(m) >= 65536 :=
@@ -12072,7 +12100,7 @@ partial def pump(m: MutBytes, state: u64) : u64 :=
     if r = 3 then 3 else
     if r = 4 then pump(m, 3) else
     if r = 5 then 7 else
-    if r = 6 then (let a := byteSet64(m, 208, 1); 4) else
+    if r = 6 || r = 9 then (let a := byteSet64(m, 208, 1); if r = 6 then 4 else 8) else
     let e := failLit(m, lit("out of stack"));
     5
   else
@@ -12202,6 +12230,21 @@ partial def shortOpts(m: MutBytes, p: u64, stop: u64) : bool
   requires byteLen(m) >= 65536 :=
   if p >= stop then true else if shortOpt(m, rb(m, p)) then shortOpts(m, add(p, 1), stop) else false
 
+-- The number in front of a text as `atoi` of C gives it: 32 bits, negative ones as large ones.
+partial def leading(m: MutBytes, p: u64, stop: u64, most: u64, acc: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if p >= stop then acc else
+  let c := rb(m, p);
+  if !isDigit(c) then acc else
+  leading(m, add(p, 1), stop, most, if acc > 922337203685477580 then most else minu(withDigit(acc, c), most))
+partial def whole32(m: MutBytes, from: u64, stop: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let p := skipBlanks(m, from, stop);
+  let c := rb(m, p);
+  let q := if p < stop && (c = 43 || c = 45) then add(p, 1) else p;
+  let v := if q > p && c = 45 then sub(0, leading(m, q, stop, 9223372036854775808, 0)) else leading(m, q, stop, 9223372036854775807, 0);
+  Bit.and(v, 4294967295)
+
 -- A usage error: the message goes to H_ERR.
 partial def usage(m: MutBytes, a: Bytes, v: u64, b: Bytes) : u64
   requires byteLen(m) >= 65536 :=
@@ -12218,7 +12261,7 @@ partial def setNamed(m: MutBytes, name: u64, v: u64) : u64
 
 -- Handles arguments from H_ARGI on. Returns 0 at the end, 1 when file
 -- H_FILENAME has to be loaded first, 2 after a usage error, 3 to print the help,
--- 4 the version.
+-- 4 the version, 5 how this was built.
 partial def options(m: MutBytes) : u64 :=
   if byteLen(m) < 65536 then 0 else
   let i := get(m, 1136);
@@ -12241,13 +12284,14 @@ partial def options(m: MutBytes) : u64 :=
   if c = 76 then (let y := set(m, 1136, add(i, if spanLen(s) = 2 then 2 else 1)); options(m)) else
   if spanIs(m, s, lit("-h")) || spanIs(m, s, lit("--help")) then 3 else
   if spanIs(m, s, lit("-V")) || spanIs(m, s, lit("--version")) then 4 else
+  if spanIs(m, s, lit("--build-configuration")) then 5 else
   if spanIs(m, s, lit("--indent")) then
     if add(i, 1) >= n then usage(m, lit("--indent takes one parameter"), strLit(m, lit("")), lit("")) else
     let y := set(m, 1136, add(i, 2));
     let t := strSpan(m, argAt(m, add(i, 1)));
-    let v := digits(m, spanAt(t), spanEnd(t), 0);
-    if v > 7 then usage(m, lit("--indent takes a number between -1 and 7"), strLit(m, lit("")), lit("")) else
-    let x := setIndent(m, v);
+    let v := whole32(m, spanAt(t), spanEnd(t));
+    if v > 7 && v != 4294967295 then usage(m, lit("--indent takes a number between -1 and 7"), strLit(m, lit("")), lit("")) else
+    let x := setIndent(m, minu(v, 8));
     options(m)
   else
   let kind := if spanIs(m, s, lit("--arg")) then 1 else if spanIs(m, s, lit("--argjson")) then 2 else if spanIs(m, s, lit("--slurpfile")) then 3 else if spanIs(m, s, lit("--rawfile")) then 4 else 0;
@@ -12293,6 +12337,13 @@ partial def useFile(m: MutBytes, from: u64, stop: u64) : bool :=
   let d := setNamed(m, name, docsArr(m, tape, lim));
   true
 
+-- The text at [p, stop) as a string value.
+partial def cleanStr(m: MutBytes, p: u64, stop: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let v := strNew(m, Bit.mul(sub(stop, p), 3));
+  let o := putUtf8(m, p, stop, strBody(v));
+  let a := setStrLen(m, v, sub(o, strBody(v)));
+  strVal(v)
 -- $ENV from the contents of an environment block, name=value strings ending in
 -- NUL.
 partial def readEnv(m: MutBytes, p: u64, stop: u64, v: u64) : u64 :=
@@ -12300,7 +12351,7 @@ partial def readEnv(m: MutBytes, p: u64, stop: u64, v: u64) : u64 :=
   if p >= stop then v else
   let e := findByte(m, p, stop, 0);
   let q := findByte(m, p, e, 61);
-  let next := if q >= e then v else objPut(m, v, strOf(m, p, sub(q, p)), shared(strOf(m, add(q, 1), sub(e, add(q, 1)))));
+  let next := if q >= e then v else objPut(m, v, cleanStr(m, p, q), shared(cleanStr(m, add(q, 1), e)));
   readEnv(m, add(e, 1), stop, next)
 
 -- Whether word w is anywhere in the program.
@@ -12585,7 +12636,7 @@ def openRead(path: Bytes) : u64 uses [Io] :=
 def closeFd(fd: u64) : u64 uses [Io] := try Io.close(fd) catch Io.Invalid then 0 catch Io.Failure then 0
 partial def fileSize(fd: u64) : u64 uses [Io] :=
   let st := statNew();
-  let r := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
+  let r := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 0 catch Io.Failure then 0;
   if r = 0 && statKind(st) = 8 then statSize(st) else 0
 
 -- Writes arena bytes [from, stop); false if that fails.
@@ -12795,6 +12846,10 @@ partial def drive(m: ByteBuf) : ByteBuf uses [Io] :=
   else
   if r = 2 then (let g := flush(m); drive(g)) else
   if r = 3 then (let g := growArena(m); drive(g)) else
+  if r = 8 then
+    let a := setCell(byteBufMutBytes(m), 1320, Float.fromU64(Io.now()));
+    drive(m)
+  else
   if r = 4 then
     let text := cell(byteBufBytes(m), H_HALT());
     drive(say(m, text))
@@ -12857,7 +12912,7 @@ partial def takeOptions(m: ByteBuf) : ByteBuf uses [Io] :=
     let g := say(m, text);
     setExit(g, 2)
   else
-  let w := if r = 4 then writeOnce(Io.stdout, lit("jq-1.7\n")) else
+  let w := if r = 4 then writeOnce(Io.stdout, lit("jq-1.7\n")) else if r = 5 then writeOnce(Io.stdout, lit("fire build\n")) else
     writeOnce(Io.stdout, lit("Usage:\tjq [OPTIONS] FILTER [FILES...]\n\tjq [OPTIONS] -n FILTER\n\tjq [OPTIONS] --args FILTER [ARGUMENTS...]\n\tjq [OPTIONS] --jsonargs FILTER [JSON_VALUES...]\n\njq applies FILTER to each JSON text of its input and prints the results.\n\n  -n, --null-input       run the filter once, on null\n  -R, --raw-input        read lines as strings\n  -s, --slurp            read all inputs into one array\n  -c, --compact-output   print each result on one line\n  -r, --raw-output       print strings without quotes\n      --raw-output0      -r, with a NUL after each result\n  -j, --join-output      -r, without newlines\n  -a, --ascii-output     escape non-ASCII characters\n  -S, --sort-keys        sort object keys\n  -C, --color-output     colour the output\n  -M, --monochrome-output\n      --tab              indent with tabs\n      --indent N         indent with N blanks, at most 7\n      --unbuffered       write each result at once\n      --stream           read inputs as streams of [path, leaf]\n      --seq              application/json-seq in and out\n  -f, --from-file        FILTER is the name of a file with it\n      --arg NAME VALUE         set $NAME to a string\n      --argjson NAME JSON      set $NAME to a JSON value\n      --slurpfile NAME FILE    set $NAME to the array of values in a file\n      --rawfile NAME FILE      set $NAME to the text of a file\n      --args             the other arguments are strings, $ARGS.positional\n      --jsonargs         the other arguments are JSON values\n  -e, --exit-status      exit with 1 if the last result is false or null, 4 if none\n  -V, --version\n  -h, --help\n"));
   setExit(m, 0)
 
@@ -12877,59 +12932,68 @@ partial def loadText(m: ByteBuf, path: u64, to: u64) : ByteBuf uses [Io] :=
   let c := setCell(byteBufMutBytes(g2), to, strVal(v));
   g2
 
-partial def loadEnv(m: ByteBuf) : ByteBuf uses [Io] :=
-  if byteBufLen(m) < 65536 then m else
-  let path := strLit(byteBufMutBytes(m), lit("/proc/self/environ"));
-  let from := align8(cell(byteBufBytes(m), H_HEAP()));
-  let g := load(m, path);
-  let stop := cell(byteBufBytes(g), H_LOADED());
-  if stop = 0 then g else
+partial def loadEnv(m: ByteBuf) : ByteBuf uses [Cli] :=
+  let vars := byteBuf(0);
+  let count := Cli.environ(mutBuf(vars));
+  let n := byteBufLen(vars);
+  let size := add(add(cell(byteBufBytes(m), H_HEAP()), Bit.mul(minu(n, 1099511627776), 8)), 1048576);
+  let g := growTo(m, size);
   if byteBufLen(g) < 65536 then g else
-  let a := setCell(byteBufMutBytes(g), 48, align8(add(stop, 128)));
-  let empty := objVal(objNew(byteBufMutBytes(g), 64));
-  let env := readEnv(byteBufMutBytes(g), from, stop, empty);
-  let b := setCell(byteBufMutBytes(g), 272, shared(env));
-  g
+  let from := alloc(byteBufMutBytes(g), n);
+  let g2 := if from <= byteBufLen(g) && n <= byteBufLen(g) - from then byteBufCopy(g, from, byteBufBytes(vars), 0, n) else g;
+  if byteBufLen(g2) < 65536 then g2 else
+  let empty := objVal(objNew(byteBufMutBytes(g2), 64));
+  let env := readEnv(byteBufMutBytes(g2), from, add(from, n), empty);
+  let b := setCell(byteBufMutBytes(g2), 272, shared(env));
+  g2
 partial def usesEnv(m: MutBytes) : bool :=
   if byteLen(m) < 65536 then false else
   mentions(m, lit("env")) || mentions(m, lit("ENV")) || usesZone(m)
 
--- Name of the file with the local time zone, 0 for UTC.
-partial def zoneFile(m: MutBytes) : u64 :=
+-- What TZ says, as a string: V_NONE if it is not set, 0 for UTC.
+partial def zoneWanted(m: MutBytes) : u64 :=
   if byteLen(m) < 65536 then 0 else
   let v := fieldOf(m, get(m, 272), strSpan(m, strLit(m, lit("TZ"))));
-  if v = V_NONE() then strLit(m, lit("/etc/localtime")) else
+  if v = V_NONE() then v else
   let s := strSpan(m, v);
+  if spanLen(s) = 0 then strLit(m, lit("Universal")) else
   let from := if rb(m, spanAt(s)) = 58 then add(spanAt(s), 1) else spanAt(s);
-  if from >= spanEnd(s) then 0 else
-  if rb(m, from) = 47 then strOf(m, from, sub(spanEnd(s), from)) else
+  if from >= spanEnd(s) then 0 else strOf(m, from, sub(spanEnd(s), from))
+-- Name of the file with that time zone.
+partial def zoneFile(m: MutBytes, want: u64) : u64 :=
+  if byteLen(m) < 65536 then 0 else
+  if want = V_NONE() then strLit(m, lit("/etc/localtime")) else
+  let s := strSpan(m, want);
+  if rb(m, spanAt(s)) = 47 then want else
   let at := textStart(m, add(spanLen(s), 64));
-  textEnd(m, at, putBytes(m, putLit(m, strBody(at), lit("/usr/share/zoneinfo/"), 0), from, sub(spanEnd(s), from)))
+  textEnd(m, at, putBytes(m, putLit(m, strBody(at), lit("/usr/share/zoneinfo/"), 0), spanAt(s), spanLen(s)))
+partial def isZone(m: MutBytes, p: u64) : bool := byteLen(m) >= 65536 && be32(m, p) = 1415211366
+-- Without such a file TZ is a rule. If it does not say when the clocks change, it is as in
+-- the USA; what is behind a whole rule is not read.
+partial def zoneRule(m: MutBytes, want: u64) : u64 :=
+  if byteLen(m) < 65536 || want = V_NONE() then 0 else
+  let s := strSpan(m, want);
+  let at := textStart(m, add(spanLen(s), 64));
+  let o := putBytes(m, strBody(at), spanAt(s), spanLen(s));
+  let e := putLit(m, o, lit(",M3.2.0,M11.1.0"), 0);
+  let z := wb(m, e, 0);
+  let v := textEnd(m, at, add(e, 1));
+  let a := set(m, 1328, strBody(at));
+  let b := set(m, 1336, 1);
+  0
 partial def loadZone(m: ByteBuf) : ByteBuf uses [Io] :=
-  let path := zoneFile(byteBufMutBytes(m));
-  if path = 0 then m else
+  let want := zoneWanted(byteBufMutBytes(m));
+  if want = 0 then m else
+  let path := zoneFile(byteBufMutBytes(m), want);
   let from := align8(cell(byteBufBytes(m), H_HEAP()));
   let g := load(m, path);
   let stop := cell(byteBufBytes(g), H_LOADED());
-  if stop = 0 then g else
+  if stop = 0 || !isZone(byteBufMutBytes(g), from) then (let r := zoneRule(byteBufMutBytes(g), want); g) else
   let a := setCell(byteBufMutBytes(g), 48, align8(add(stop, 128)));
   let b := setCell(byteBufMutBytes(g), 1328, from);
   let c := setCell(byteBufMutBytes(g), 1336, sub(stop, from));
   g
 
-partial def timeOf(path: Bytes) : u64 uses [Io] :=
-  let fd := openRead(path);
-  if fd > 9223372036854775807 then 0 else
-  let st := statNew();
-  let r := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
-  let c := closeFd(fd);
-  if r = 0 then statMtime(st) else 0
--- Fire has no clock. A file of a process that Linux makes up as it is opened has
--- the current second as its time.
-partial def loadNow(m: ByteBuf) : ByteBuf uses [Io] :=
-  let now := timeOf(lit("/proc/self/stat"));
-  let a := setCell(byteBufMutBytes(m), 1320, now);
-  m
 partial def setColor(m: MutBytes, tty: bool) : u64 :=
   if byteLen(m) < 65536 then 0 else
   let env := get(m, 272);
@@ -12965,11 +13029,10 @@ partial def main() : u64 uses [Cli, Io] :=
   let env := tty || usesEnv(byteBufMutBytes(m2));
   let m3 := if env then loadEnv(m2) else m2;
   let m4 := if usesZone(byteBufMutBytes(m3)) then loadZone(m3) else m3;
-  let m5 := if mentions(byteBufMutBytes(m4), lit("now")) then loadNow(m4) else m4;
-  let b := setColor(byteBufMutBytes(m5), tty);
-  let c := makeArgs(byteBufMutBytes(m5));
-  if setup(byteBufMutBytes(m5)) = 1 then
-    let text := compileMessage(byteBufMutBytes(m5));
-    finishMain(setExit(say(m5, text), 3))
+  let b := setColor(byteBufMutBytes(m4), tty);
+  let c := makeArgs(byteBufMutBytes(m4));
+  if setup(byteBufMutBytes(m4)) = 1 then
+    let text := compileMessage(byteBufMutBytes(m4));
+    finishMain(setExit(say(m4, text), 3))
   else
-  finishMain(drive(m5))
+  finishMain(drive(m4))

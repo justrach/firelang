@@ -105,6 +105,17 @@ Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` 
 
 Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py`, `fuzz_fgrep.py`, `test_fawk.py` and `fuzz_fawk.py` about characters. `fawk` has the output of GNU awk in both. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
 
+### Where `fjq` differs from jq 1.7.1
+
+- `now` is a whole number of seconds: the runtime has no finer clock.
+- Missing: modules (`-L`, `import`, `include`, `modulemeta`, `get_search_list`), `--stream-errors`, and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1`, `yn`, `get_jq_origin` and `get_prog_origin`.
+- With `--stream`, a text with an error gives only the error, not the events before it.
+- `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases.
+- `break` inside `try` is not caught by it, as in later releases.
+- `--help` and `--build-configuration` have texts of their own.
+- A variable of the environment without `=`, which no shell makes, is left out.
+- What `--seq` says about malformed texts, and some of what stands after `jq: error:` on standard error, can differ in wording.
+
 ### Blood's own benchmark
 
 `--split blood` asks what Blood's `blood-dev bench-cli-suite` asks of the five tools that Fire has a counterpart for: 12 workloads on the files of its corpus `cli-suite-corpus-v3`, generated here and checked against the SHA-256s that Blood's tests pin (`bench/dropin/blood_suite.py`).
