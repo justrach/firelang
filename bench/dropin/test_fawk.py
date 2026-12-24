@@ -182,6 +182,17 @@ def small_stack():
     resource.setrlimit(resource.RLIMIT_STACK, (8 << 20, resource.getrlimit(resource.RLIMIT_STACK)[1]))
 
 
+def memory(candidate, work, env):
+    """Arrays that grow and go away again and again take no more memory than one: (label, passed)."""
+    program = 'function f(n,  a, i) { for (i = 0; i < n; i++) a["key" i] = i; return length(a) }\nBEGIN { for (; j < 2500; j++) s += f(3000); print s }'
+    with subprocess.Popen([str(candidate), program], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as p:
+        out = p.stdout.read()
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    most = usage.ru_maxrss // (1 << 20 if sys.platform == 'darwin' else 1 << 10)
+    yield f'arrays that grow and go away: {p.returncode}, {out!r:.100}, {most} MB', (p.returncode, out) == (0, b'7500000\n') and most < 200
+
+
 def nesting(candidate, work, env):
     """Programs that nest: (label, passed) at a depth that has to work, and at one where the program may
     end with status 2 and say why, but not with a signal."""
@@ -480,7 +491,8 @@ def fire_code(candidate, work, env):
 
 
 # What other awks do differently or not at all: (label, arguments, standard input, exit status, standard output), all of
-# which GNU awk has to do too. A status that is not 0 needs a message on standard error.
+# which GNU awk has to do too. A status that is not 0 needs a message on standard error. Where GNU awk does not do the
+# same on all processors, the output that it may have in place of that follows.
 AS_GNU = [
     ('joined records: the start of a word, which the awk of the BSDs does not know', ['{ gsub(/\\<t/, "T"); print }', '-'],
      b'the tt xt\n\nat t\nthe\n' * 40, 0, 'The Tt xt\n\nat T\nThe\n' * 40),
@@ -508,8 +520,11 @@ AS_GNU = [
     ('OFMT and CONVFMT with other text', ['BEGIN { OFMT = "<%.2f%%>"; CONVFMT = "%%%d%%"; x = 3.14159; print x, x "", 7, 7 "" }'], None, 0, '<3.14%> %3% 7 7\n'),
     ('OFMT and CONVFMT with flags, width and precision', ['BEGIN { OFMT = "%05.1f"; print 3.7, -3.7; OFMT = "%.3d"; print 3.7, -3.7; OFMT = "%-8d|"; print 3.7; OFMT = "%+.2i"; print 3.7; OFMT = "%08.3e"; print 3.7; CONVFMT = "%#x"; print 300.5 "", -1.5 ""; CONVFMT = "%.4o"; print 8.5 ""; CONVFMT = "%1$.2f"; print .125 "" }'],
      None, 0, '003.7 -03.7\n003 -003\n3       |\n+03\n3.700e+00\n0x12c 0xffffffffffffffff\n0010\n0.12\n'),
-    ('OFMT and CONVFMT with %5% and with letters that are no conversion', ['BEGIN { x = 3.7; OFMT = "%5%"; print x; CONVFMT = "a%%b%5%c%5z"; print x ""; OFMT = "%y%%%.1f%5%%%5%y"; print x; OFMT = "%5c|"; print 65.5; OFMT = "%-5c|"; print -191.5 }'],
+    ('OFMT and CONVFMT with %5% and with letters that are no conversion', ['BEGIN { x = 3.7; OFMT = "%5%"; print x; CONVFMT = "a%%b%5%c%5z"; print x ""; OFMT = "%y%%%.1f%5%%%5%y"; print x; OFMT = "%5c|"; print 65.5; OFMT = "%-5c|"; print 65.5 }'],
      None, 0, '%\na%b%c%5z\n%y%3.7%%5%y\n    A|\nA    |\n'),
+    # GNU awk makes an unsigned int of the number, which C does not define for one below 0: on x64 that leaves the low bits,
+    # as in fawk everywhere, on ARM64 0.
+    ('%c of numbers below 0', ['BEGIN { OFMT = "%-5c|"; print -191.5; printf "%c|%3c\\n", -191, -190.9 }'], None, 0, 'A    |\nA|  B\n', '\0    |\n\0|  \0\n'),
     ('-v FS that is no regular expression', ['-v', 'FS=((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-F that is no regular expression', ['-F', '((', '{ print $1 }'], b'a b\n', 2, ''),
     ('-v RS that is no regular expression', ['-v', 'RS=((', '{ print $1 }'], b'a b\n', 2, ''),
@@ -547,6 +562,10 @@ AS_GNU = [
 # Characters of more than a byte: (label, arguments, standard input, output in a UTF-8 locale, output in the locale C or
 # None for the same), as GNU awk 5.2.1 does it.
 CHARACTERS = [
+    ('records that need one of several texts', ['/x[^a]y|z[^a]w/ { print NR ":" $0 } /q.j|v[^b]j/ { print "+" $0 }'], 'xéy\nzéw\nqéj\nvaj\nxay\nxbyé\n' * 3,
+     ''.join(f'{i + 1}:xéy\n{i + 2}:zéw\n+qéj\n+vaj\n{i + 6}:xbyé\n' for i in (0, 6, 12)), ''.join(f'+vaj\n{i + 6}:xbyé\n' for i in (0, 6, 12))),
+    ('records that need one of several texts, and no number', ['/x[^a]y|z[^a]w/ { print } /q.j|v[^b]j/ { print "+" $0 }'], 'xéy\nzéw\nqéj\nvaj\nxay\nxbyé\n' * 3,
+     'xéy\nzéw\n+qéj\n+vaj\nxbyé\n' * 3, '+vaj\nxbyé\n' * 3),
     ('length', ['{ print length, length($1), length($0 "é") }'], 'é日𝄞 Éa\nnaïve Straße\n',
      '6 3 7\n12 5 13\n', '13 9 15\n14 6 16\n'),
     ('length of bytes that are no character', ['BEGIN { print length("\\303"), length("\\351a"), length("\\342\\202x"), length("\\355\\240\\200"), length("\\300\\200"), length("\\364\\220\\200\\200"), length("\\370\\210\\200\\200\\200"), length("\\376\\377") }'], None,
@@ -872,6 +891,20 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                 ('{ gsub(/needle[a-z-]*/, "word"); print } END { print $0, NF }',), ('{ gsub(/needle/, "word"); print; print }',), ('{ gsub(/needle/, "word"); print $0, "" }',), ('NF { gsub(/needle/, "word"); print }',), ('0 { print } /needle/',),
                 ('/needle/ { print > "/dev/stdout" } { print }',), ('/needle/ { next } { print | "sort" }',), ('{ sub(/needle/, "a"); printf $0 }',), ('/needle/ && k++ < 9 { system("") } { print }',), ('/needle/ { next } 1', '-vORS=;'), ('/needle/ { next } 1', '-vRS=;', '-vORS=;'), ('/needle/ { next } 1', '-vRS='), ('/needle/ { next } NR > 3',),
                 ('/needle/ { getline; print "after", $0 } 1',), ('/needle/ { RS = " " } 1',), ('function f() { ORS = "." } /needle/ { f() } 1',), ('function f() { return $0 } /needle/ { next } { print } END { print f() }',)]],
+            *[(f'records that need one of several texts: {p}', [*options, p, 'rare.txt', 'burst.txt', 'varlog.txt', 'marks.txt', 'calm.txt'], None) for p, *options in [
+                ('/needle/ { n++ } /mark/ { m++ } END { print n, m }',), ('/[acegikmoqsuwy2][acegikmoqsuwy]r[bdfhjlnprtvxzk]|zzq/ { n++ } END { print n }',), ('/n[ed]+le|m.rk 9/ { print $2 } END { print n }',), ('/^mark 59/ { p = $2 } /tail_3$/ && $3 > 8 { print p, $1 }',), ('/needle/ || /word 399/',),
+                ('/mark 5[0-9]9[^0]|needle-in-a-h/ { print; next } /word 399?[0-9]/ { print "w", $2 }',), ('$2 ~ /^(x|xxx)$/ { n++ } END { print n }',), ('/[0-9]+ y{3}$/ { print $2 }',),
+                ('{ gsub(/mark [1-3]|needle/, "<&>"); print }',), ('/;|bb|thx/ { n++ } END { print n }',), ('/(needle)?x/ { n++ } END { print n }',), ('/needle|$/ { n++ } END { print n }',),
+                ('/n?eedle|ta(il)*_4 *$/ { print $1 }',), ('/(the|aa|abab)c/ { n++; print } END { print n }',), ('NF > 2 && (/mark/ || /tail_1/) { n += $2 } END { print n }',), ('/needle/ || $2 == "xxx" { n++ } END { print n }',),
+                ('/needle/ || n++ < 0 || /mark/ { m++ } END { print n, m }',), ('/needle/ || !/mark/ { n++ } END { print n }',), ('/a{2}b/ { print } /th[a-f]{2}/ { n++ } END { print n }',),
+                ('/;/ { next } /needle|marker|a mark/ { print; next } 1',), ('/e[\\n ]x|\\nthe/ { n++; print } END { print n }', '-vRS=;'), ('/a;|[;\\n]c/ { n++ } END { print n }', '-vRS=x'),
+                ('/th|abcabc/ { n += gsub(/th|abcabc/, "") } /mark|ew/ { n += gsub(/a/, "") } END { print n }',), ('{ n += gsub(/tail_2|r1[0-9]*7 /, "") } END { print n }',),
+                ('/needle/ { print "n" } /mark 7/ { getline; print } /tail_4/ { exit }',), ('/(^| )[mw](ark|ord) [0-9]7[0-9]* / { n++; s += $2 } END { print n, s }',),
+                ('/[^ y]{7}#/ { print } /xxxx tail|yy tail/ { print "never" }',), ('/[a-z]e.dl|b[a-c]b/ { n++ } END { print n }',), ('/^(word|mark) 39/ && /yyyy$/ { print $2 }',),
+                ('/haystackz{6}$/ || /haystackz$/ { print length($0) }',), ('/ma/ && /rk 1/ || /needle/ && /haystack/ { n++ } END { print n }',)]],
+            *[(f'records that need one of several texts: {what}', ['/needle/ { print "n", length($0) } /mark|wa[lr]k/ { print "m", length($0) }', '-'], data.encode()) for what, data in [
+                ('no input', ''), ('one at the very end', 'x\n' * 70000 + 'a mark'), ('one at the end of the last complete record', 'x\n' * 70000 + 'walk\nneedl'), ('in long records', ('x' * 200000 + 'needle\n' + 'y' * 90000 + '\n') * 9),
+                ('at every place', ''.join('z' * i + ('needle', 'mark', 'walk', 'wak')[i % 4] + '\n' + 'some words\n' * 9 for i in range(300)))]],
             ('other records are copied: ends that change between files', ['/needle/ { next } 1', 'rare.txt', 'ORS=;', 'rare.txt', 'RS=;', 'marks.txt', 'RS=\\n', 'ORS=\\n', 'rare.txt', '/dev/null', 'marks.txt'], None),
             *[(f'other records are copied: {what}', ['/needle/ { next } 1', *files], data.encode()) for what, data, *files in [
                 ('no input', '', '-'), ('no newline at the end', 'a\nb', '-'), ('only a needle', 'needle', '-'), ('empty records', '\n\nneedle\n\n', '-', 'rare.txt'), ('a needle in a record that has no end', 'a\nb needle', '-', 'marks.txt'),
@@ -1148,6 +1181,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             ('& and backslash in replacements',
              ['BEGIN { s = "hello"; gsub(/l/, "[&]", s); print s; gsub(/\\[l\\]/, "\\\\&", s); print s; t = "aaa"; print gsub(/x*/, "-", t), t }'], None),
             ('sub on a field rebuilds $0', ['{ n = gsub(/o/, "0", $2); print n, $0; sub(/^a/, "A"); print $1 }', '-'], b'a  foo   b\na bar c\n'),
+            ('arrays that grow while others do, with keys of all lengths', ['function key(i) { return substr("abcdefghijklmnopqrstuvwxyz0123456789", 1 + i % 20, 1 + i % 17) i }\nfunction f(n,  a, i) { for (i = 0; i < n; i++) a["k" i] = i; return length(a) }\nBEGIN {\nfor (i = 0; i < 60000; i++) { a[key(i)] = i "v"; if (i % 3 == 0) b[i % 5000, key(i)] = key(i); if (i % 6000 == 0) s += f(3000); if (i % 7 == 0) { c[key(i)]; delete c[key(i - 700)] } }\nfor (i = 0; i < 60000; i++) n += a[key(i)] == i "v"\nfor (k in b) { split(k, p, SUBSEP); m += b[k] == p[2] }\nfor (k in c) h += length(k)\nprint length(a), length(b), length(c), n, m, h, s\n}'], None),
             ('gsub with a longer and a shorter text',
              ['{ gsub(/[0-9]+/, "<number>"); print; gsub(/<number>/, ""); print }', '-'], b'a1b22c333\n12345\nnone\n'),
             ('sub on a record that is put together first, 1', ['{ $1 = "q"; print substr($0, 1, 60), ($1 = "yy"), sub(/y/, "ZZZZ") , $0 }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
@@ -1417,11 +1451,12 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
 
         (work / 'colon.txt').write_text('a:b:c\nd:e:f\n')
         (work / 'second.awk').write_text('BEGIN { FS = ":" }\n{ print $3 }')
-        for label, args, stdin_data, code, out in AS_GNU:
+        for label, args, stdin_data, code, out, *others in AS_GNU:
             extra += 1
             for awk in [ref_awk] * gnu + [candidate]:
                 r = run_tool(awk, args, work, env, stdin_data)
-                if (r.returncode, r.stdout, bool(r.stderr)) != (code, out.encode(), code != 0 and code != 3):
+                right = r.stdout == out.encode() or awk == ref_awk and r.stdout in [x.encode() for x in others]
+                if (r.returncode, bool(r.stderr)) != (code, code != 0 and code != 3) or not right:
                     failures.append(f'as GNU awk: {label}: {args!r}\n  expected {code}, {out!r}\n  {awk} gives {r.returncode}, {r.stdout!r:.300}, {r.stderr!r:.200}')
 
         for label, ok in streams(candidate, as_bsd, work, env):
@@ -1447,6 +1482,11 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             if not ok:
                 failures.append(f'characters: {label}')
 
+        for label, ok in memory(candidate, work, env):
+            extra += 1
+            if not ok:
+                failures.append(f'memory: {label}')
+
         for label, ok in nesting(candidate, work, env):
             extra += 1
             if not ok:
@@ -1462,6 +1502,7 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
                   ('a width of 2 ^ 40 as an argument', ['BEGIN { x = sprintf("%-*d", -2 ^ 40, 1) }']), ('a precision of 5e9', ['BEGIN { printf "%.5000000000f", 1 }']),
                   ('a long CONVFMT', ['BEGIN { CONVFMT = "%.4001f" }']), ('a long OFMT', ['-v', 'OFMT=%4001d', 'BEGIN { print 1.5 }']), ('a long text in OFMT', ['BEGIN { OFMT = sprintf("%400s%%.2f", "") }'])]
         if large:  # Texts of 1 GiB or more, of which all have to be told of; the first is just short enough.
+            LIMIT = 300
             half = 'BEGIN { x = sprintf("%536870912s", "a"); y = sprintf("%536870911s", "b"); $0 = "a b c"; '
             for label, program in [('concatenation', 'z = x x; print length(z)'), ('sprintf', 'print length(sprintf("%s%s", x, x))'), ('sub', 'sub(/$/, x, x); print length(x)'),
                                    ('sub in a field', '$1 = x; sub(/$/, x, $1); print length($1)'), ('sub in the record', '$0 = x; sub(/$/, x); print length($0)'),
