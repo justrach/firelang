@@ -450,12 +450,18 @@ def searches(r):
         return when + ' { ' + '; '.join(r.sample(acts, r.randint(1, 3))) + ' }'
     adding = r.random() < .4
     rules = [rule(*r.choice([(t, u), (u, t)])) for _ in range(r.choice([1, 1, 1, 2, 3]))]
+    if r.random() < .4:  # and the others are printed as they are, or almost
+        prints = ['1', '{ print }', '{ print $0 }', '{ gsub(%s, "<&>"); print }' % plain(t), '{ sub(%s, ""); print }' % plain(t), '{ sub(%s, "Z", $2); print }' % plain(t), '{ if (%s) { print "-"; next } print }' % plain(t)]
+        prints = r.choice([prints] * 5 + [['NF', '{ print $1 }', '{ print; print }', '{ print "" }', '!%s' % plain(t), '0', '{ print $0, 1 }', '{ printf $0 }', '{ print > "/dev/stdout" }', '{ $1 = $1; print }', '{ print; n += NF }']])
+        few = [plain(t) + r.choice([' { $2 = "x" }', ' { next }', ' { print "found" }', ' { if (n++ > 3) exit }', ' { k++; print; next }', '', ' { $0 = "a needle" }', ' { ORS = "+\\n" }', ' { n = n "" }', ' { printf "no end" }', ' { nextfile }' * GNU])]
+        rules = r.choice([[], few, few, rules, rules]) + [r.choice(prints)] + r.choice([[], [], [], few])
     filler = [' '.join(r.choice(['a', 'bc', 'def', 'nee', 'dle', 'i', 'f', '12', '7', 'some words', '=', '"name"', 'ret urn']) for _ in range(r.randrange(12))) for _ in range(20)]
     hits = [' '.join(r.sample([t, u, t + ' ' + u, 'a' + t + 'b', '9', 'word', t.upper()], r.randint(1, 4))) for _ in range(8)]
     out, rare = [], r.choice([.5, .05, .005, .0005])
     for _ in range(r.choice([5, 60, 600, 6000] + [20000] * adding)):
         out += [r.choice(hits)] if r.random() < rare else [r.choice(filler)] * r.choice([1, 1, 3, 20])
     first = r.choice(['', 'BEGIN { n = 0 }\n', 'BEGIN { n = m = 0 }\n', 'BEGIN { n = "007" }\n', 'BEGIN { n = -0 }\n', 'BEGIN { n = 1.5 }\n', 'function f() { n = "f" }\nBEGIN { n = 1 }\n']) if adding else ''
+    first += r.choice([''] * 9 + ['BEGIN { ORS = "" }\n', 'BEGIN { ORS = ";" }\n', 'BEGIN { RS = ORS = " " }\n', 'BEGIN { RS = " " }\n'])
     return Case(r.choice([[], [], ['-v', 'n=007']]) if adding else [], first, rules, '\n', '\nEND { print n, s, length(c)%s }' % r.choice(['', ', NR', ', $0'] if rest else ['']), '\n'.join(out) + r.choice(['\n', '\n', '']))
 
 
@@ -490,6 +496,39 @@ def separators(r):
                             'if (NR == 7) FS = "%s"' % r.choice([',', ' ', ', ', '[,;]+']), 'if (NR == 9) RS = "%s"' % r.choice([';', ',', '\\n', 'xy']), 'print length($3), length', 'if (/yy/) next', 'print ($1 ~ /x/), $3'])
     data = ''.join(between.join(cell(r) for _ in range(r.choice([0, 1, 2, 3, 5, 12, 40]))) + r.choice(['\n'] * 9 + ['\n\n', ';', ',']) for _ in range(r.choice([3, 20, 60])))
     return Case(['-F', fs] if r.random() < .7 else ['-v', 'FS=' + fs], r.choice(['', 'BEGIN { RS = "%s" }\n' % end]) + '{ ', [use() for _ in range(r.randint(1, 4))], '; ', ' }\nEND { print NR, n, $2 }', data)
+
+
+def tallies(r):
+    """Substitutions of which often nobody sees the text, so that they need only count, and where something does see it.
+    Rules that do the same with several records at once, or almost."""
+    regexes = r.choice([1, 2]) * ['the', 'x', 'a', 'aa', 'abc', '[a-c]', '[a-c]+', '[^a-c\\n]+', 'a|the', 't[a-h]e'] + ['the', 'aa', 'aba', 'abab', 'abc', 'x', 'a', ';', '12345678', '123456789', '[a-c]', '[a-c]+', '[^a-c]', '[^a-c\\n]', '[^a-c;\\n]+', '[^a-c]+', '[ab]c', '[a-c]*', 'a|the', '^a', 'a$', '^the', 'c+', '.', '[ ;]+', '\\n', '[\\n]',
+               't.e', '[02468acegikmoqsuw]', '[02468acegikmoqsuw]+', '(ab)+', '$', '', 'x*', '(ab|a)*', 'c?', '^', '^a', 'a$']
+    def swap(target=''):
+        x = r.choice(regexes)
+        return '%s(%s, %s%s)' % (r.choice(['gsub', 'gsub', 'gsub', 'sub']), r.choice(['/%s/' % x] * 5 + ['"%s"' % x]), r.choice(['""'] * 4 + ['"&"', '"-"', '"a longer text&"', 'n', 'x++', '$1', 'f()']), target or r.choice([''] * 6 + [', $0', ', v']))
+    simple = lambda: r.choice(['n += %s', 'n += %s', 'n += %s', 'm += %s', 'n -= %s', 'n = %s', 'NR += %s', 's = s %s', '%s', 'c[NR %% 3] += %s', 'n += 2 * %s', 'n = n + %s', 'n = m + %s', 'n = 5 + %s']) % swap()
+    def other():
+        return r.choice([simple, simple,
+                         lambda: 'if (%s) k++' % swap(), lambda: 'if (%s) print' % swap(), lambda: 'for (i = 0; i < 2; i++) n += ' + swap(),
+                         lambda: 'k += length($0)', lambda: 'k += NF', lambda: 'w = $1', lambda: 'print $2', lambda: 'k++', lambda: 'v = "a the"', lambda: 'v = $0', lambda: 'f()', lambda: 'if (NR %% %d == 0) print n' % r.choice([3, 50]),
+                         lambda: 'if (/a/) next', lambda: 'if (n > %d) exit' % r.choice([5, 500]), lambda: 'if ((getline) > 0) ' + simple(), lambda: 'if ((getline t) > 0) k++', lambda: 'n = n ""', lambda: '$0 = "the " NR', lambda: '$2 = "a"',
+                         lambda: 'RS = "%s"' % r.choice([';', 'a', '\\n'])])()
+    rule = lambda: r.choice(['', '', '', '', '/a/ ', 'NR > 3 ', '%s ' % swap(), 'NF ']) + '{ ' + '; '.join(other() for _ in range(r.randint(1, 3))) + ' }'
+    plain = lambda: r.choice(['gsub(/%s/, %s)' % (r.choice(regexes), r.choice(['""', '"&"', '"a"', '"<&>"', '"a longer text"', '"\\n"', '";"', '"aa&aa&aa"', 'n'])), 'print', 'print', 'print $0', 'n += gsub(/%s/, "a")' % r.choice(regexes), simple()])
+    many = r.random()
+    if many < .6:  # often the same statements for every record
+        rules = ['{ %s }' % simple()] if many < .2 else ['{ ' + '; '.join(plain() for _ in range(r.randint(1, 3))) + ' }' for _ in range(r.choice([1, 1, 2]))] + r.choice([[], [], ['1'], ['0'], ['NF'], ['""'], ['"a"'], ['-0']])
+    else:
+        rules = [rule() for _ in range(r.choice([1, 1, 2, 3]))]
+    first = 'function f() { return %s }\n' % r.choice(['"f"', '$0', 'NF', '++y']) * ('f()' in ''.join(rules)) + r.choice(['', '', 'BEGIN { n = 0 }\n', 'BEGIN { n = -0 }\n', 'BEGIN { getline }\n', 'BEGIN { getline s; n = 0 }\n', 'BEGIN { n = 0.1 }\n', 'BEGIN { n = 1e15 }\n', 'BEGIN { n = 2 ^ 53 - 3 }\n', 'BEGIN { n = "7x" }\n', 'BEGIN { n = -5 }\n', 'BEGIN { getline }\n'])
+    first += r.choice([''] * 5 + ['BEGIN { RS = "%s" }\n' % c for c in (';', ' ', '', 'a')]) + r.choice([''] * 5 + ['BEGIN { ORS = "%s" }\n' % c for c in (';', '', '--', 'a')] + ['BEGIN { ORS = RS }\n'])
+    word = lambda: r.choice(['a', 'aa', 'aaa', 'aba', 'ababa', 'abc', 'the', 'then', 'xyz', '12345678', '1234567890', ';', ' ', ' ', ' ', 'c', '-', 'x' * r.randrange(70)])
+    data = ''.join(''.join(word() for _ in range(r.randrange(12))) + r.choice(['\n'] * 6 + ['\n\n', ';']) for _ in range(r.choice([1, 5, 40, 400]))) * r.choice([1, 1, 1, 9, 50])
+    if r.random() < .05:
+        data += word() * 40000 + '\nthe\n'
+    if r.random() < .3 and '()' not in ''.join(rules):  # few records that do anything among many that do not; f() may put all of a long one in many places
+        data = 'no word\n' * r.choice([1, 2000]) + data[:300] + '\n' + 'no word\n' * r.choice([0, 1, 4000])
+    return Case(r.choice([[], [], [], ['-v', 'n=3']]), first, rules, '\n', '\nEND { printf "%%.17g %%s %%s %%s %%d\\n", n, m, k, s, %s }' % r.choice(['NR', 'NR', 'FNR', '0', 'c[0]', 'length($0)', 'NF']), data if r.random() < .6 else data.rstrip('\n'))
 
 
 def commands(r):
@@ -565,7 +604,7 @@ def characters(r):
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 6))], '; ', ' }', lines(r, line, 1, 2, 5, 20), False, 'C' if r.random() < .15 else 'C.UTF-8')
 
 
-KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, commands, characters]
+KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters]
 
 
 WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys]

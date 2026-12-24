@@ -771,6 +771,10 @@ def run_suite(candidate, ref_awk):
             rare += [] if i % 4 == 0 else [('x' * 63 + ' ') * 6 if i % 3 else 'short']
             rare.append(('y' * i)[:i % 200] + (word if i % 5 else word[:i % 19] + '#' + word[i % 19 + 1:]) + 'z' * (i % 7))
         (work / 'rare.txt').write_text('\n'.join(rare) + '\n')
+        # Texts that overlap, touch each other, and lie at all places of a block and across its end.
+        marks = ['the', 'thethethe', 'aa', 'aaaaa', 'ababa', 'abcabc', 'x', ';', '  ', 'a;', 'c', 'thx']
+        (work / 'marks.txt').write_text(''.join('-' * (i * 7 % 67) + marks[i % 12] + 'y' * (i % 5) + marks[i * 5 % 11] * (1 + i % 3 * 20 % 29) + ('' if i % 13 == 0 else '\n') + ('\n' if i % 17 == 0 else '') for i in range(400)) + 'the end')
+        (work / 'calm.txt').write_text('some words\n' * 5000 + 'a needle\n' + 'some words\n' * 5000)
         def cut(one, two='', end='\n'):
             # Fields of all lengths up to 66 between separators, some of which follow each other, begin or end a record.
             two, out = two or one, []
@@ -790,6 +794,80 @@ def run_suite(candidate, ref_awk):
                 ('[, \\n]', ',', ','), ('[,;\\n]+', ',;', ';'), (', ', ', ', ' '), (', ', ', ', ','), ('=>', '=>', '>'), (';;', ';', ';'), ('::', '::', ' '), ('[,;]+', ';,', 'x')]],
             ('separators that change', ['{ print NF, $2 } NR % 40 == 0 { FS = NR % 80 ? "[,;]+" : ", " }', '-'], cut(', ', ';,')),
             ('fields after those of every record', ['-F', '[,;]+', '{ print $2 } $2 == "" { print $3, $5 }', '-'], cut(',', ';;')),
+
+            # Substitutions of which nobody sees the text: they need only count, some of them over all records of a buffer.
+            *[(f'counting /{x}/', ['{ n += gsub(/%s/, "") } END { print n, NR, FNR }' % x, 'marks.txt'], None) for x in
+              ['the', 'x', ';', 'aa', 'aba', 'abc', 'abab', 'thethet', 'thetheth', 'thethethe', '[a-c]', '[a-c]+', '[^a-c]', '[^a-c]+', '[^a-c\\n]+', '[^x\\n]', '[02468acegikmoqsuw]+', 'a|the', '^a', 'c$', 'c*', '.', '\\n', 't.e']],
+            *[(f'counting /{x}/ in records that end at ;', ['BEGIN { RS = ";" } { n += gsub(/%s/, "-") } END { print n, NR }' % x, 'marks.txt'], None) for x in ['the', 'a;', 'c\\n', '\\n', '[a-c]', '[;c]', '[\\n ]+', '[^;]+', '[^c]+']],
+            *[(f'counting /{x}/ from {n}', ['BEGIN { n = %s } { n += gsub(/%s/, "") } END { printf "%%.17g %%d\\n", n, NR }' % (n, x), 'marks.txt'], None) for x in ('x', '[ax]')
+              for n in ('0.1', '0.006', '0.015', '0.024', '0.033', '-0.7', '1e15', '2 ^ 53 - 3', '2 ^ 51 - 9', '"5x"', '-0', '-3', '1e300', 'log(0)')],
+            ('counting in several files', ['{ n += gsub(/the/, "") } END { print n, NR, FNR, FILENAME }', 'marks.txt', 'n=1000', 'rare.txt', 'n=5x', 'marks.txt', 'RS=;', 'marks.txt'], None),
+            ('counting in empty records', ['BEGIN { RS = "" } { n += gsub(/a+/, "") } END { print n, NR }', 'marks.txt'], None),
+            ('counting one of each record', ['{ n += sub(/the/, ""); m += sub(/[a-c]+/, "-"); k += gsub(/x/, "-") } END { print n, m, k }', 'marks.txt'], None),
+            ('counting whether there is one', ['{ n += sub(/a/, "") } END { print n }', 'marks.txt'], None),
+            # Records that the rules cannot tell from one with the same bytes are taken together.
+            *[(f'joined records: {p}', [*options, p, 'marks.txt', 'rare.txt', 'marks.txt'], None) for p, *options in [
+                ('{ gsub(/the/, "THE"); print }',), ('{ gsub(/a+/, "<&>"); print $0; n += gsub(/x/, "a longer text") } END { print n }',), ('{ gsub(/[a-c]/, "") } 1',), ('{ gsub(/t.e/, "."); print }',),
+                ('{ gsub(/t[g-j]e|x/, "."); print; print }',), ('{ gsub(/needle-in-a-haystack/, "long"); gsub(/needle-in-/, "&&"); print }',), ('{ gsub(/;/, "\\n"); gsub(/^a/, "b"); print }',),
+                ('{ gsub(/x/, n); print; n += gsub(/a/, "b") }',), ('{ gsub(/;/, "\\n"); n += gsub(/a/, ORS); print } END { print n, NR, FNR }',), ('{ n -= gsub(/[ab]/, ""); print; n -= gsub(/c/, "") } END { print n }',),
+                ('{ gsub(/a/, "b"); print; n++ } END { print n }',), ('{ n = m + gsub(/a/, "b"); print } END { print n, m "" }',), ('{ n = 5 + gsub(/a/, "b"); print } END { print n }',), ('{ n = 5 - gsub(/a/, "b") } END { print n }',), ('{ gsub(/a/, "b"); print } END { print $0 }',), ('{ gsub(/a/, "b"); print } END { print NR }',), ('{ m = n + gsub(/a/, "b"); print } END { print m }',),
+                ('1',), ('0',), ('""',), ('1, 1',), ('1; 1',), ('1, /needle/',), ('1, 0',), ('0, 1',), ('/needle/, 0',), ('{ print } 2',), ('{ print; gsub(/a/, "") } END { print NF }',), ('{ sub(/a/, "b"); print }',), ('{ gsub(/a/, "b", $2); print }',), ('{ gsub(/$/, "$"); print }',),
+                ('{ gsub(/x*$/, "$"); print }',), ('{ gsub(/y*/, "-"); print }',), ('{ gsub(/(ab|a*)*/, "<&>"); print; n += gsub(//, ".") } END { print n }',), ('{ gsub(/a*$/, "$"); print }',), ('{ gsub(/^a*/, "^"); print }',), ('{ n += gsub(/a*/, "") } END { print n }',), ('{ gsub(/[^a]/, "-"); print }',), ('{ gsub(/[^a\\n]/, "-"); print }',), ('{ gsub(/a|\\n/, "-"); print }',), ('{ gsub(/\\<t/, "T"); print }',),
+                ('{ gsub(/a/, "b"); print }', '-vORS=;'), ('{ gsub(/a/, "b"); print }', '-vORS=\\n\\n'), ('{ gsub(/a/, "b"); print }', '-vRS=;'), ('{ gsub(/;/, "b"); print }', '-vRS=;', '-vORS=;'), ('{ gsub(/a/, "b"); print }', '-vRS='),
+                ('{ gsub(/a/, "b"); print }', '-vRS=[;y]', '-vORS=;'), ('{ gsub(/a/, "b"); gsub(/\\n/, "|"); print } END { print NR }', '-vRS=;', '-vORS=;')]],
+            *[(f'joined records: {what} at the end', ['{ gsub(/a/, "b"); n += gsub(/x/, "&") } END { print n; print %s }' % what, 'marks.txt', 'rare.txt'], None) for what in ('$0', 'NF', '$2', 'NR, FNR', 'length')],
+            *[(f'other records are copied: {p}', [*options, p, 'rare.txt', 'marks.txt', 'burst.txt', 'rare.txt'], None) for p, *options in [
+                ('/needle/ { $1 = "x" } { print }',), ('/needle/ { next } 1',), ('{ sub(/needle-/, "<&>") } { print $0 }',), ('{ sub(/needle/, "a", $2); print }',), ('{ if (/haystack/) print "found"; print }',), ('/needle/ && k++ > 5 { exit } 1',),
+                ('/needle/; 1',), ('{ print } /needle/ { printf "no end" }',), ('/needle/ { ORS = ORS "-" } 1',), ('/needle/ { n = n "" } { n += gsub(/needle/, ""); print } END { print n }',), ('{ print; n += gsub(/needle/, "") } END { print n + 0 }',),
+                ('{ gsub(/needle[a-z-]*/, "word"); print } END { print $0, NF }',), ('{ gsub(/needle/, "word"); print; print }',), ('{ gsub(/needle/, "word"); print $0, "" }',), ('NF { gsub(/needle/, "word"); print }',), ('0 { print } /needle/',),
+                ('/needle/ { print > "/dev/stdout" } { print }',), ('/needle/ { next } { print | "sort" }',), ('{ sub(/needle/, "a"); printf $0 }',), ('/needle/ && k++ < 9 { system("") } { print }',), ('/needle/ { next } 1', '-vORS=;'), ('/needle/ { next } 1', '-vRS=;', '-vORS=;'), ('/needle/ { next } 1', '-vRS='), ('/needle/ { next } NR > 3',),
+                ('/needle/ { getline; print "after", $0 } 1',), ('/needle/ { RS = " " } 1',), ('function f() { ORS = "." } /needle/ { f() } 1',), ('function f() { return $0 } /needle/ { next } { print } END { print f() }',)]],
+            ('other records are copied: ends that change between files', ['/needle/ { next } 1', 'rare.txt', 'ORS=;', 'rare.txt', 'RS=;', 'marks.txt', 'RS=\\n', 'ORS=\\n', 'rare.txt', '/dev/null', 'marks.txt'], None),
+            *[(f'other records are copied: {what}', ['/needle/ { next } 1', *files], data.encode()) for what, data, *files in [
+                ('no input', '', '-'), ('no newline at the end', 'a\nb', '-'), ('only a needle', 'needle', '-'), ('empty records', '\n\nneedle\n\n', '-', 'rare.txt'), ('a needle in a record that has no end', 'a\nb needle', '-', 'marks.txt'),
+                ('records longer than the buffer', 'x' * 700000 + '\nneedle\n' + 'y' * 1500000 + ' needle\n' + 'z' * 900000, '-'), ('a long run without a text', ('some words\n' * 9 + 'nee dle\n') * 20000 + 'needle\nend\n', '-')]],
+            *[(f'joined records: {p}, no newline at the end or no input', [*options, p, *files], None) for p in ('{ gsub(/a/, "b"); print; next } { print "never" }', '{ gsub(/a/, "b"); print } END { print $0 ".", NF, NR, FNR }', '{ n += gsub(/a/, "b") } END { print $0 ".", n ".", NR }')
+              for options, files in ((['-vn=5'], ['marks.txt']), ([], ['/dev/null']), ([], ['/dev/null', 'marks.txt', '/dev/null']))],
+            *[(f'joined records after a BEGIN rule: {p}', [p, 'marks.txt', 'rare.txt', 'marks.txt'], None) for p in (
+                'BEGIN { n = 4 } { gsub(/a/, "b"); n += gsub(/x/, "") } END { print n, NR }', 'BEGIN { OFS = "-" } { gsub(/a/, "b"); print }', 'BEGIN { ORS = "|" } { gsub(/a/, "b"); print }',
+                'BEGIN { getline; ORS = "|" } { gsub(/a/, "b"); print }', 'BEGIN { getline v < "rare.txt"; ORS = "|" } { gsub(/a/, "b"); print }', 'BEGIN { getline; n = "7x" } { n += gsub(/[ab]/, "") } END { print n }',
+                'BEGIN { getline; print "first", $0 } { gsub(/a/, "b"); print } END { print NR }', 'BEGIN { getline v; getline v; print "second", v } { gsub(/a/, "b"); print } END { print NR, v }',
+                'BEGIN { while (getline > 0 && n < 50) n++; print n, $0 } { gsub(/a/, "b"); print; n += gsub(/b/, "") } END { print NR, n }',
+                'function f() { return getline } BEGIN { f(); print "first", $0 } { n += gsub(/a/, "b") } END { print n, f(), NR }', 'BEGIN { n = 1 } { n = 5 + gsub(/[ab]/, "b") } END { print n }')],
+            ('joined records: values that change between files', ['{ gsub(/the/, "THE"); print; n += gsub(/x/, "&&") } END { print n, NR }', 'marks.txt', 'ORS=;', 'marks.txt', 'RS=;', 'marks.txt', 'ORS=\\n', 'RS=\\n', 'n=0.5', 'marks.txt', 'RS=', 'rare.txt', 'RS=\\n', 'n=a', 'rare.txt', 'marks.txt'], None),
+            ('joined records and long ones', ['{ gsub(/ab/, "<&>"); gsub(/longer than 8/, "l8"); print; n += gsub(/l/, "") } END { print n, NR }', '-'],
+             (('x' * 32760 + 'ab\n') * 3 + 'ab' * 40000 + '\nab\n' + 'longer than 9 longer than 8\n' * 3000 + 'y' * 70000 + 'ab').encode()),
+            ('counting into another variable', ['{ m = n + gsub(/x/, "") } END { print n, m, NR } ', 'marks.txt'], None),
+            ('counting with two expressions', ['{ n += gsub(/x/, "") } NR % 2 { n += gsub(/the/, "") } END { print n }', 'marks.txt'], None),
+            ('counting that a loop sees', ['{ for (i = 0; i < 2; i++) n += gsub(/aba/, "a"); do { m += sub(/aa/, "a"); if (++k % 9 == 0) break } while (1) } END { print n, m, k }', 'marks.txt'], None),
+            ('counting that the next pattern sees', ['{ n += gsub(/a/, "") } /a/ { print "wrong", $0 } { m += gsub(/b/, "a") } $1 ~ /aa/ { k++ } END { print n, m, k }', 'marks.txt'], None),
+            ('counting that the end sees', ['{ n += gsub(/[xa]/, "-") } END { print n, NF, $0 }', 'marks.txt'], None),
+            ('counting that a function sees', ['function f() { return length($0) } { n += gsub(/the/, ""); m += f() } END { print n, m }', 'marks.txt'], None),
+            ('counting in a record that has changed', ['{ $1 = "the aa"; n += gsub(/the/, "") } { $0 = "aa the"; m += gsub(/a/, "") } END { print n, m, NR }', 'marks.txt'], None),
+            ('counting with getline', ['{ n += gsub(/the/, "") } NR % 3 == 0 { getline; m += gsub(/the/, "") } NR % 5 == 0 { getline t; k += gsub(/the/, "", t) } END { print n, m, k, NR }', 'marks.txt'], None),
+            ('counting after a read in BEGIN', ['BEGIN { getline; getline t } { n += gsub(/the/, "") } END { print n, NR, t }', 'marks.txt'], None),
+            # Records without the text of a substitution that is only added up are skipped, unless that can be noticed.
+            *[(f'the count of the other records: {p}', [p, 'calm.txt'], None) for p in (
+                'BEGIN { n = 0 } { n += gsub(/needle/, "&") } /needle/ { n = "0" n } END { print n }', 'BEGIN { n = 0 } { n += gsub(/needle/, "&") } /needle/ { k = n; n = v } END { print k, "<" n ">" }',
+                '{ gsub(/needle/, x++) } END { print x }', 'BEGIN { n = 0 } { n += gsub(/needle/, x++) } END { print n, x }', 'BEGIN { v = "a needle" } { sub(/needle/, "<&>", v) } END { print v }',
+                'BEGIN { n = 0; v = "needle" } { n += gsub(/needle/, "<&>", v) } END { print n, v }', 'BEGIN { m = 0 } { n += gsub(/nowhere/, ""); m += gsub(/nowhere/, "") } END { print "<" n ">", m }',
+                'BEGIN { n = 0 } { n += gsub(/nowhere/, ""); m += gsub(/nowhere/, "") } END { print n, "<" m ">" }',
+                '{ n += gsub(/nowhere/, "") } END { print "<" n ">" }', 'BEGIN { n = "007" } { n += gsub(/nowhere/, "") } END { print n }', 'BEGIN { n = -z } { n += gsub(/nowhere/, "") } END { printf "%g\\n", n }',
+                'function f() { n = "007" } BEGIN { n = 0 } { n += gsub(/needle/, "&") } /needle/ { f() } END { print n }')],
+            *[(f'adding up from {n}', ['BEGIN { n = %s } { n += gsub(/needle/, "<&>") } END { print n, -n, length(n), NR ? "x" : "" }' % n, 'rare.txt', 'marks.txt'], None) for n in ['""', '"007"', '-0', '0', '"x"', '0.5']],
+            *[(f'adding up without the text: {name}', [p, *files], None) for name, p, *files in [
+                ('the variable has no value', '{ n += gsub(/a text that is nowhere/, "") } END { print n, length(n), (n == ""), (n == 0) }', 'marks.txt'),
+                ('it gets one between files', '{ n += gsub(/needle/, "") } END { print n }', 'rare.txt', 'n=007', 'marks.txt', 'marks.txt'),
+                ('it is a string', '{ n -= gsub(/needle/, ""); n = n "" } END { print n, length(n) }', 'marks.txt'),
+                ('the sum is a new one each time', '{ n = 5 + gsub(/a/, "b") } END { print n }', 'rare.txt'),
+                ('two variables', '{ n += gsub(/needle/, ""); m += gsub(/needle/, "") } END { print n, m "" }', 'marks.txt'),
+                ('two texts', '{ n += gsub(/needle/, "") } { n += gsub(/the/, "") } END { print n }', 'rare.txt', 'marks.txt'),
+                ('another field', '{ n += gsub(/needle/, "&&", $2); if (sub(/needle/, "", $1)) k++ } END { print n, k }', 'rare.txt'),
+                ('another variable', 'BEGIN { v = "needles, needle" } { n += gsub(/needle/, "<&", v) } NR == 9 { exit } END { print n, v }', 'marks.txt'),
+                ('the replacement counts', '{ n += gsub(/needle/, x++) } END { print n, x }', 'rare.txt'),
+                ('a function has it', 'function f() { n = "007" } BEGIN { n = 1 } { n += gsub(/needle/, "") } /haystack/ && !k++ { f() } END { print n }', 'rare.txt', 'marks.txt'),
+                ('a condition with an effect', 'k++ < 9 { n += gsub(/needle/, "") } END { print n, k }', 'rare.txt'),
+                ('an else', '{ if (gsub(/needle/, "")) n++; else k++ } END { print n, k }', 'rare.txt')]],
 
             # -F single char + regex FS
             ('-F single char', ['-F', ',', '{print $1, $2}', 'mixed.csv'], None),
