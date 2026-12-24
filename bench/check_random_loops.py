@@ -21,6 +21,12 @@ random_states(seed) makes a function whose value depends on bools and on nested 
 states, or a function without a loop. An arm may only go to another state, or only return a parameter, so a jump of its
 condition ends at another jump. Some loops change a ByteBuf that a value-if chooses.
 
+random_fields(seed) makes nested counts over records, whose fields ARM64 loads before the inner count and keeps in
+registers over stores to a record that may be the same one.
+
+random_arms(seed) makes a loop whose last parameter is its state, tested behind lets and other tests: a jump from one
+round to the arm of the next state must not pass them.
+
 word_loop(seed) makes the loops that compilers turn into vectors: Floats or u64 element by element, x + s * a, min and max,
 `if` and sums, for 0 to 9, 15 to 17 and 31 to 33 rounds, over slices, a ByteBuf or a Buffer. system_loop(seed) loads and
 stores through pointers, as only --system programs can.
@@ -79,6 +85,17 @@ partial def fill(m: MutBytes, k: u64, x: u64) : u64 :=
   let u := byteGet64(m, 16);
   let w := byteSet64(m, Bit.and(Bit.mul(k, 8), 24), Bit.xor(u, x));
   fill(m, k - 1, Bit.add(x, u))'''
+MOVE = '''
+def turn(m: MutBytes, i: u64) : u64 :=
+  if byteLen(m) < 32 then i else
+  let old := byteGet64(m, Bit.and(i, 24));
+  let w := byteSet64(m, Bit.and(i, 24), byteGet64(m, 0));
+  old
+partial def move(m: MutBytes, k: u64, x: u64) : u64 :=
+  if k = 0 || byteLen(m) < 32 then x else
+  let u := byteGet64(m, 8);
+  let w := byteSet64(m, Bit.and(Bit.mul(k, 8), 24), u);
+  move(m, k - 1, Bit.add(x, u))'''
 
 # The compiler without register loops: (file, text, text that never compiles one)
 NO_LOOPS = [
@@ -107,6 +124,13 @@ FAULTS = [
     ('a loop over vectors rounds x + s * a once', 'linux-x64-v3', True, 'xloop.fire', 'xlVex(89,1,1,0,5)+xlVex(88,2,2,1,5)', 'a3(196,226,245)+bA(184,208)'),
     ('a bound takes the register of another length', 'arm64', True, 'loop.fire', 'if cell(n)=v&&cell(n+4)=b then', 'if cell(n)=v then'),
     ('a bound before the loop, of a slice that changes', 'arm64', True, 'loop.fire', '&&lPk(cell(d+6),d,c)&&lHo(', '&&lHo('),
+    ('an arm of || passes for the start of a round', 'arm64', True, 'loop.fire', 'brTo(h,1409286144+g,k);let t0:=put(165,0);', 'brTo(h,1409286144+g,k);let t0:=0;'),
+    ('the first arm of an if passes for the start of a round', 'arm64', True, 'loop.fire', 'else 0;let z0:=put(165,0);let nz1', 'else 0;let z0:=0;let nz1'),
+    ('a let passes for the start of a round', 'arm64', True, 'loop.fire', 'let cTop:=put(165,0);', ''),
+    ('a store takes the pointer register and leaves the pointer remembered', 'arm64', True, 'loop.fire', 'put(285,1)+put(188,0);let pk', 'put(285,1);let pk'),
+    ('a loaded word takes the pointer register and leaves the pointer remembered', 'arm64', True, 'loop.fire', 'let z:=lTx(d)+put(285,1)+put(188,0);let a', 'let z:=lTx(d)+put(285,1);let a'),
+    ('a function finds the registers of the one before it in use', 'arm64', True, 'loop.fire', '+put(279,0)+put(285,0)+', '+put(279,0)+'),
+    ('a function finds the pointers of the one before it', 'arm64', True, 'loop.fire', '+lCr(188,3)+', '+'),
     *[(f'{what} ({where})', where, True, 'fold.fire', *change) for where in ('arm64', 'linux-x64') for what, *change in (
         ('the opposite of > is <', 'o<17 then 31 else 37)', 'o<17 then 31 else 36)'),
         ('the opposite of a && b is !a && !b', '(if o>20 then 43 else', '(if o>20 then o+o else'),
@@ -729,6 +753,135 @@ def random_states(seed, loops=True):
             + shapes.MAIN + (f'if {call} then 1 else 0' if shape == 'bool' else call))
 
 
+def random_fields(seed, loops=True):
+    """Two or three nested counts written as one loop, over records m[i * K + 8 * k] as in n bodies. A field of record i is
+    loaded before the inner count, unless a store may change it, and record j may be record i. Stores, calls, loops inside
+    and arms lie between the uses. No product is rounded, since ARM64 rounds x + y * z once and x64 twice."""
+    odds = random.Random(f'fields {seed}').random
+
+    def some(seq):
+        return seq[int(odds() * len(seq))]
+
+    size, count = some([(16, 4), (24, 2), (24, 3), (24, 5), (32, 2), (40, 3), (48, 2), (56, 2), (56, 5)])
+    outer, reads, serial = odds() < .3, some(['m', 'm', 'b']), itertools.count()
+    params = ['m'] + ['b'] * (reads == 'b') + ['o'] * outer + ['i', 'j', 'acc'] + ['w'] * (odds() < .5)
+    if odds() < .5:
+        params.sort(key=lambda _: odds())
+    calls, few = some([0, 0, 0, 0, .15]), [8 * int(odds() * (size // 8)) for _ in range(some([2, 3, 4]))]
+
+    def field(s, record):
+        k = some(few)
+        at = some([f'{record} * {size}', f'Bit.mul({record}, {size})']) if odds() < .2 else f'{record} * {size}'
+        return f'{s}, {at} + {k}' if k else f'{s}, {at}'
+
+    def value(depth, seen):
+        x = odds()
+        if depth == 0 or x < .55:
+            return f'byteGet64({field(some([reads, "m"]), some("iij"))})' if odds() < .6 or not seen else some(seen)
+        if x < .7:
+            return f'Float.mul({value(depth - 1, seen)}, {some([4602678819172646912, 13830554455654793216])})'  # 0.5 or -1
+        return f'Float.{some(["add", "sub"])}({value(depth - 1, seen)}, {value(depth - 1, seen)})'
+
+    def step(inner, seen):
+        new = {'i': 'i', 'j': some(['j + 1', 'j + 1', 'j + 1', 'j + 2'])} if inner else {'i': 'i + 1', 'j': some(['0', '0', '1', 'i', 'i + 1', 'i + 1', 'i + 2'])}
+        if inner and odds() < .1:
+            new = {'i': 'i + 1', 'j': some(['0', 'j', 'i'])}
+        mixed = some(seen) if seen else 'acc'
+        new['acc'] = f'Bit.add(Bit.mul(acc, 31), {mixed})' if odds() < .8 else 'acc'
+        new['w'] = f'Bit.xor(w, {mixed})' if odds() < .3 else 'w'
+        call = f'go({", ".join(new.get(p, p) for p in params)})'
+        return call if loops else f'same({call}, 1)'
+
+    def body(depth, seen):
+        text = ''
+        for _ in range(some([1, 2, 3, 4, 5, 7])):
+            name, x = f'x{next(serial)}', odds()
+            if x < calls:
+                text += f'let {name} := {some(["turn(m, i)", "turn(m, Bit.mul(j, 8))", "move(m, 2, i)", "move(m, j, acc)", "sum(b, 0, acc)" if reads == "b" else "move(m, i, j)"])};\n    '
+            elif x < .55:
+                text += f'let {name} := {value(2, seen)};\n    '
+                seen = seen + [name]
+            else:
+                text += f'let {name} := byteSet64({field("m", some("ijj"))}, {value(2, seen)});\n    '
+        if depth and odds() < .3:
+            test = some([f'Bit.and({some(seen or ["i"])}, {some([1, 2, 8])}) = 0'] + ['i < j', 'i = j', 'Bit.and(j, 1) = 0'])
+            return text + f'if {test} then ({body(depth - 1, seen)})\n    else ({body(depth - 1, seen)})'
+        return text + step(True, seen)
+
+    def either(name, end, then, other):
+        return some([f'if {name} >= {end} then {then} else\n    {other}', f'if {end} <= {name} then {then} else\n    {other}', f'if {name} < {end} then ({other})\n  else {then}'])
+
+    text = either('j', count, step(False, []), body(2, []))
+    done = f'go({", ".join({"o": "o + 1", "i": "0", "j": "1"}.get(p, p) for p in params)})'
+    text = either('i', count, (done if loops else f'same({done}, 1)') if outer else some(['0', '0', '0', 'acc']), text)
+    text = f'if o >= 2 then {some(["0", "acc"])} else\n  {text}' if outer else text
+    first = {'o': '0', 'i': '0', 'j': some(['0', '1']), 'acc': 'p', 'w': 'q'}
+    need = f'byteLen(m) >= {size * count}' + f' && byteLen(b) >= {size * count}' * (reads == 'b')
+    kinds = {'m': 'MutBytes', 'b': 'Bytes'}
+    return (SAME * (not loops) + MOVE + SUM * (reads == 'b') + f'\npartial def go({", ".join(f"{p}: {kinds.get(p, "u64")}" for p in params)}) : u64\n  requires {need}\n:=\n  {text}\n'
+            + shapes.MAIN + f'if {need} then go({", ".join(first.get(p, p) for p in params)}) else p')
+
+
+def random_arms(seed, loops=True):
+    """A loop whose last parameter is its state. A step that names the next state may go straight to the arm of that state,
+    if nothing was computed or tested before it. So tests of the state stand behind other tests, that change or stay the
+    same in every round, behind lets, in both arms and in conditions of two parts."""
+    odds = random.Random(f'arms {seed}').random
+
+    def some(seq):
+        return seq[int(odds() * len(seq))]
+
+    states, words, still, serial = some([2, 2, 3, 4]), ['x', 'y', 'z'][:some([1, 2, 3])], ['c', 'e'][:some([0, 1, 2])], itertools.count()
+    params = ['n', *words, *still] + ['b'] * (odds() < .3)
+    params.sort(key=lambda _: odds())
+    params.append('st')
+
+    def value(depth, seen):
+        x = odds()
+        if depth == 0 or x < .5:
+            return some(seen) if odds() < .85 else str(some([0, 1, 3, 255]))
+        return f'Bit.{some(["add", "sub", "mul", "xor", "and"])}({value(depth - 1, seen)}, {value(depth - 1, seen)})'
+
+    def test(seen):
+        x = odds()
+        if 'b' in params and x < .3:
+            at = some(words)
+            return some([f'{at} >= byteLen(b)', f'Bit.shr({at}, 3) >= byteLen(b)'])
+        if still and x < .55:
+            return f'{some(still)} {some(["=", "!=", "<", ">", ">="])} {some(["0", "1", "3", "4"])}' if len(still) < 2 or odds() < .7 else f'c {some(["=", "<", ">="])} e'
+        if x < .7:
+            return f'{some(words)} {some(["=", "!=", ">"])} 0'
+        return f'{some(seen)} {some(["=", "!=", "<", "<=", ">", ">="])} {some(["1", "7", "40", "n"])}' if x < .85 else f'Bit.and({some(seen)}, {some([1, 2, 3])}) {some(["=", "!="])} 0'
+
+    def step(seen):
+        new = {'n': 'n - 1', 'st': str(int(odds() * states)) if odds() < .85 else some(['st', f'Bit.and({some(seen)}, 1)'])}
+        for w in words:
+            new[w] = w if odds() < .5 else some([f'{value(1, seen)}', f'Bit.add({w}, 1)', f'Bit.and({value(1, seen)}, 63)'])
+        call = f'go({", ".join(new.get(p, p) for p in params)})'
+        return call if loops else f'same({call}, 1)'
+
+    def body(depth, seen, ended, left):
+        if not ended and (depth == 0 or odds() < .4):
+            return f'if n = 0 then {value(1, seen)} else\n    {body(depth, seen, True, left)}'
+        if depth == 0:
+            return step(seen) if odds() < .85 else value(2, seen)
+        x, text = odds(), ''
+        if x < .15:
+            name = f'v{next(serial)}'
+            return f'let {name} := {value(2, seen)};\n    ' + body(depth - 1, seen + [name], ended, left)
+        if x < .55 and len(left) > 1:
+            k = some(left)
+            return f'if st = {k} then ({body(depth - 1, seen, ended, [k])})\n    else ({body(depth - 1, seen, ended, [z for z in left if z != k])})'
+        cond = test(seen)
+        if odds() < .3:
+            cond = f'{cond} {some(["&&", "||", "||"])} {test(seen)}'
+        return f'if {cond} then ({body(depth - 1, seen, ended, left)})\n    else ({body(depth - 1, seen, ended, left)})'
+
+    first = {'n': 'n', 'st': str(int(odds() * states)), 'x': 'p', 'y': 'q', 'z': 'Bit.and(q, 15)', 'c': 'Bit.and(p, 7)', 'e': 'Bit.and(q, 3)'}
+    return (SAME * (not loops) + f'\npartial def go({", ".join(f"{p}: " + ("Bytes" if p == "b" else "u64") for p in params)}) : u64 :=\n  {body(some([3, 4, 5]), words, False, list(range(states)))}\n'
+            + shapes.MAIN + f'go({", ".join(first.get(p, p) for p in params)})')
+
+
 THREE, FACTOR = 4613937818241073152, 4610785298501913805 >> 27 << 27  # 3, and 1.8 cut to 26 bits
 COPIES = """
 partial def same(m: {T}, k: u64) : {T} := if k = 0 then m else same(m, k - 1)"""
@@ -1088,7 +1241,9 @@ def emitted_twice(once, twice, work, pool):
     return len(todo), [f'{case[1]} on {case[0]}' for case, bad in zip(todo, pool.map(differs, todo)) if bad]
 
 
-KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states
+KINDS = random_loop, random_calls, random_inlined, random_buffers, random_guards, word_loop, system_loop, random_states, random_fields, random_arms
+# Later programs that show a fault which the first ones do not: always run.
+SEEN = {random_loop: [207, 827, 1261], random_guards: [940, 1089], random_arms: [370, 397, 565, 880]}
 
 
 def main() -> int:
@@ -1107,7 +1262,9 @@ def main() -> int:
     todo = [v for v in todo if v[2] == '--lib' and (not args.targets or v[1] in args.targets.split(','))]
     assert todo, 'none of these targets can run here'
     loops = reference[1].endswith('x64')
-    seeds = [(make, k) for make in KINDS if not args.kinds or make.__name__ in args.kinds.split(',') for k in range(args.seed, args.seed + args.programs)]
+    kinds = [make for make in KINDS if not args.kinds or make.__name__ in args.kinds.split(',')]
+    sets = [[(make, k) for k in range(args.seed, args.seed + args.programs)] for make in kinds] + [[(make, k) for k in SEEN[make]] for make in kinds if make in SEEN]
+    seeds = [case for some in sets for case in some]
     files = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}
     plain = dict(files)
     for file, old, new in NO_LOOPS:
@@ -1141,7 +1298,7 @@ def main() -> int:
             assert not found, f'a second emission differs: {", ".join(found)}'
             print(f'PASS a second emission returns the same {count} objects', flush=True)
         bad = {name: {} for name, *_ in runs}
-        for part in [seeds[k:min(k + STEP, end)] for end in range(args.programs, len(seeds) + 1, args.programs) for k in range(end - args.programs, end, STEP)]:
+        for part in [some[k:k + STEP] for some in sets for k in range(0, len(some), STEP)]:
             words, system = part[0][0] in (word_loop, system_loop), part[0][0] is system_loop  # a part has programs of one kind
             now = [run for run in runs if not args.faults or (not bad[run[0]] and run[3] in (None, part[0][0].__name__))]
             if not now:
