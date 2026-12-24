@@ -1,0 +1,5 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 0
+partial def f0(n: u64) : u64
+:= if ((n != 1) || (0 > 1)) then (if ((0 < 1) || (0 < 1)) then 0 else f0(0)) else f0(0)
+#eval f0(1)

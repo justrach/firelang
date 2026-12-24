@@ -1,0 +1,46 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 12
+-- A 32-bit store of a name that had moved to an XMM register stored the wrong general register.
+partial def step(m: MutBytes, i: u64) : u64
+  requires byteLen(m) = 128
+:= if i >= 1 then 0 else
+  let a := byteGet32(m, 0);
+  let b := byteGet32(m, 4);
+  let c := byteGet32(m, 8);
+  let d := byteGet32(m, 12);
+  let e := byteGet32(m, 16);
+  let f := byteGet32(m, 20);
+  let g := byteGet32(m, 24);
+  let h := byteGet32(m, 28);
+  let j := byteGet32(m, 32);
+  let k := byteGet32(m, 36);
+  let l := byteGet32(m, 40);
+  let n := byteGet32(m, 44);
+  let w0 := byteSet32(m, 64, a);
+  let w1 := byteSet32(m, 68, b);
+  let w2 := byteSet32(m, 72, c);
+  let w3 := byteSet32(m, 76, d);
+  let w4 := byteSet32(m, 80, e);
+  let w5 := byteSet32(m, 84, f);
+  let w6 := byteSet32(m, 88, g);
+  let w7 := byteSet32(m, 92, h);
+  let w8 := byteSet32(m, 96, j);
+  let w9 := byteSet32(m, 100, k);
+  let wa := byteSet32(m, 104, l);
+  let wb := byteSet32(m, 108, n);
+  step(m, i + 1)
+partial def fill(m: MutBytes, i: u64) : u64
+  requires byteLen(m) = 128 && i <= 12
+:= if i = 12 then 0 else let w := byteSet32(m, i * 4, i + 1); fill(m, i + 1)
+partial def right(m: Bytes, i: u64, n: u64) : u64
+  requires byteLen(m) = 128 && i <= 12 && n <= i
+:= if i = 12 then n
+  else if byteGet32(m, i * 4 + 64) = i + 1 then right(m, i + 1, n + 1) else right(m, i + 1, n)
+partial def copied() : u64 :=
+  let b := byteBuf(128);
+  let x := fill(byteBufMutBytes(b), 0);
+  let y := step(byteBufMutBytes(b), 0);
+  let r := right(byteBufBytes(b), 0, 0);
+  let d := byteBufDrop(b);
+  r
+#eval copied()

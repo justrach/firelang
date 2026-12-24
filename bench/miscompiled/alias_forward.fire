@@ -1,0 +1,8 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 1434936257467824
+partial def f(n: u64, p: u64, acc: u64) : u64 :=
+  if n = 0 then acc else
+  let w := p;
+  let y := if n > 3 then Bit.add(n, 7) else p;
+  f(n - 1, Bit.add(y, w), Bit.xor(Bit.add(Bit.mul(acc, 31), w), y))
+#eval f(10,5,1)

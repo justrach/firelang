@@ -1,0 +1,26 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 2325117236806646080
+-- c[j] + k * b[j] over 64 numbers. The vector instructions rounded once, the checker and the loop for
+-- the remainder round the product first.
+partial def fill(a: MutBytes, i: u64, s: u64) : u64
+  requires i <= 64 && byteLen(a) = 512
+:= if i = 64 then 0 else
+  let t := Bit.add(Bit.mul(s, 6364136223846793005), 1442695040888963407);
+  let w := byteSet64(a, i * 8, Float.div(Float.fromU64(Bit.shr(t, 40)), Float.fromU64(1000003)));
+  fill(a, i + 1, t)
+partial def axpy(c: MutBytes, b: MutBytes, co: u64, bo: u64, j: u64, k: u64) : u64
+  requires byteLen(c) = 512 && byteLen(b) = 512
+:=
+  if j >= 64 then 0 else
+  if co > 504 || bo > 504 then 0 else
+  let w := byteSet64(c, co, Float.add(byteGet64(c, co), Float.mul(k, byteGet64(b, bo))));
+  axpy(c, b, Bit.add(co, 8), Bit.add(bo, 8), Bit.add(j, 1), k)
+partial def hash(b: Bytes, i: u64, h: u64) : u64
+  requires i <= 64 && byteLen(b) = 512
+:= if i = 64 then h else hash(b, i + 1, Bit.mul(Bit.xor(h, byteGet64(b, i * 8)), 1099511628211))
+partial def run() : u64 :=
+  let c := byteBuf(512); let b := byteBuf(512);
+  let r := fill(byteBufMutBytes(c), 0, 1); let s := fill(byteBufMutBytes(b), 0, 2);
+  let t := axpy(byteBufMutBytes(c), byteBufMutBytes(b), 0, 0, 0, Float.div(Float.fromU64(1), Float.fromU64(3)));
+  hash(byteBufBytes(c), 0, 0)
+#eval run()

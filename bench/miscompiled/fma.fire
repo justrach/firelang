@@ -1,0 +1,14 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 0 4605323790382372440 4377498837804122112
+-- same IEEE expression, once let-bound (not fused) and once nested (fused by the x86-64 register loop)
+partial def go(n: u64, x: u64, y: u64, z: u64, bad: u64) : u64 :=
+  if n = 0 then bad else
+  let m := Float.mul(y, z);
+  let a := Float.add(x, m);
+  let b := Float.add(x, Float.mul(y, z));
+  go(Bit.sub(n, 1), Bit.xor(a, 1), Bit.add(y, 3), z, if a = b then bad else Bit.add(bad, 1))
+partial def acc(n: u64, s: u64, y: u64, z: u64) : u64 :=
+  if n = 0 then s else acc(Bit.sub(n, 1), Float.add(s, Float.mul(y, z)), y, z)
+#eval go(1000, Float.div(Float.fromI64(1), Float.fromI64(3)), Float.div(Float.fromI64(1), Float.fromI64(7)), Float.div(Float.fromI64(5), Float.fromI64(9)), 0)
+#eval acc(10, 0, Float.div(Float.fromI64(1), Float.fromI64(7)), Float.div(Float.fromI64(5), Float.fromI64(9)))
+#eval acc(1, 13830554455654793216, 4607182418800017409, 4607182418800017409)

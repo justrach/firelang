@@ -1,0 +1,26 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 7149 1507 147
+partial def fill(b: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(b) then 0 else
+  let s2 := Bit.add(Bit.mul(s, 6364136223846793005), 1442695040888963407);
+  let w := byteSet(b, i, Bit.shr(s2, 33));
+  fill(b, i + 1, s2)
+partial def hash(b: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(b) then h else
+  hash(b, i + 1, Bit.mul(Bit.xor(h, byteGet(b, i)), 1099511628211))
+partial def L(m: MutBytes, i: u64, n: u64, j: u64, q: u64, acc: u64) : u64
+  requires byteLen(m) >= 8
+:=
+  if i >= n then acc else
+  if Bit.shl(q, 1) >= byteLen(m) then acc else
+  let y := if i > 7 then Bit.add(j, 1) else i;
+  L(m, i + 1, q, Bit.add(n, 1), y, Bit.add(Bit.mul(acc, 31), byteGet(m, Bit.shl(q, 1))))
+partial def W(i: u64, n: u64, j: u64, q: u64) : u64 :=
+  let b := byteBuf(64);
+  let f := fill(byteBufMutBytes(b), 0, 77);
+  let r := L(byteBufMutBytes(b), i, n, j, q, 1);
+  let d := byteBufDrop(b);
+  r
+#eval W(0, 100, 0, 2)
+#eval W(0, 100, 3, 5)
+#eval W(1, 7, 3, 1)

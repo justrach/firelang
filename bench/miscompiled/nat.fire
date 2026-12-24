@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: --reference, x86-64, ARM64
+-- expect: 1 1 2 2
+def f(n: nat) : u64 := if n = 0 then 1 else 2
+def k(n: nat) : u64 := if n < 5 then 1 else 2
+def g(n: nat, m: nat) : u64 := if n < m then 1 else 2
+#eval f(0)
+#eval k(3)
+#eval k(4096)
+#eval g(4, 3)
