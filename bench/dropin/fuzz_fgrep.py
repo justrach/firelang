@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Random searches with fgrep and GNU grep: standard output, exit code and whether there is a message must agree.
+"""Random searches with fgrep and GNU grep: standard output, exit code, whether there is a message, and the place where
+a file is left that was standard input, must agree.
 
 usage: fuzz_fgrep.py CANDIDATE [--cases N] [--seed S] [--kind KIND] [--only NUMBER]
 
@@ -16,7 +17,7 @@ Case number i of a seed is always the same, whatever the other options are. Eigh
   large       files of several megabytes, which several threads divide among themselves
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Five differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Six differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -41,6 +42,8 @@ are known. They are not passed over because of how a case looks, each has to be 
    characters are not made with an assertion in a group. In the locale C it happens with -o, in a line that has another
    match: `grep -o '.\\|\\S\\(x\\?\\b.\\)\\{2,\\}'` prints all of "xx-.", which `grep '\\S\\(x\\?\\b.\\)\\{2,\\}'` does not select.
    There `matches_missed` accepts it, if Python's `re` gives what fgrep prints.
+6. With -q, -l and -L GNU grep leaves standard input where its last read has ended. Reads are 96 KiB, but smaller behind
+   a long line that a read has cut, see 1. `read_less` accepts another place only if there is such a line before it.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -540,7 +543,17 @@ def generate(seed, number, kind=None):
         case['locale'] = 'C.UTF-8'
     if kind == 'characters' and '-i' in case['options'] and rng.random() < .5:
         case['options'].remove('-i')
-    return settle(rng, case, far)
+    case = settle(rng, case, far)
+    # The next program goes on in a file that is standard input. Where an early end is, matters most with -m.
+    if case['names'] == ['f'] and case['how'] == 'file' and rng.random() < .15:
+        case['how'] = 'stdin'
+    if case['how'] == 'stdin':
+        if '-m' not in case['options'] and rng.random() < .5:
+            case['options'] += ['-m', str(rng.choice([1, 1, 2, 5, 40, 1000]))]
+            case = settle(rng, case, far)
+        if not far and b'\0' not in case['files']['f'] and rng.random() < .2:
+            case['start'] = rng.randint(0, len(case['files']['f']) + 2)
+    return case
 
 
 def arguments(case):
@@ -746,6 +759,16 @@ def case_hits(grep, text):
     return grep(['-a', '-q'], (), text).returncode == 0
 
 
+def read_less(case, want, got):
+    """Known difference 6: GNU grep has read smaller blocks, because of a line of about a page or more."""
+    if not {'-q', '-l', '-L'} & set(case['options']):
+        return False
+    data, start = case['files'][case['names'][0]], case.get('start', 0)
+    if (got[3] - start) % BLOCK and got[3] != len(data) or (want[3] - start) % PAGE and want[3] != len(data):
+        return False
+    return max(map(len, data[start:max(want[3], got[3])].split(b'\n'))) > PAGE - 64
+
+
 def border_moved(case, want, got, tools, work, env):
     """Known difference 1: GNU grep's block with the first NUL byte starts at another page."""
     data = case['files'].get('f', b'')
@@ -790,9 +813,14 @@ def difference(case, tools, work, env, tries=1):
         try:
             got = run_found(tools[0], found, work, env, case['threads'])
         except subprocess.TimeoutExpired:
-            return want, ('time limit', b'', b'')
+            return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
             if any(rule(case, tools, work, env) for rule in (backref_missed, matches_missed, line_before, assertion_lost)) or border_moved(case, want, got, tools, work, env):
+                difference.known += 1
+                return None
+            return want, got
+        if got[3] != want[3]:
+            if read_less(case, want, got):
                 difference.known += 1
                 return None
             return want, got
@@ -828,8 +856,9 @@ def smaller(case, tools, work, env, seconds=60):
             break
     if case['how'] != 'file':
         still({**case, 'how': 'file'})
-    if 'locale' in case:
-        still({key: value for key, value in case.items() if key != 'locale'})
+    for name in ('locale', 'start'):
+        if name in case:
+            still({key: value for key, value in case.items() if key != name})
     for option in [x for x in case['options'][1:] if x.startswith('-') and x != '-r']:
         still({**case, 'options': without(case['options'], option)})
     for i in range(len(case['patterns']) - 1, -1, -1):
@@ -890,7 +919,7 @@ def literal(data):
 
 def entry(case):
     files = ', '.join(f'{name!r}: {literal(data)}' for name, data in case['files'].items())
-    locale = f"'locale': {case['locale']!r}, " if 'locale' in case else ''
+    locale = ''.join(f"{key!r}: {case[key]!r}, " for key in ('locale', 'start') if key in case)
     return (f"    {{{locale}'args': {arguments(case)!r}, 'names': {case['names']!r}, 'how': {case['how']!r}, "
             f"'threads': {case['threads']!r},\n     'files': {{{files}}}}},")
 
@@ -924,7 +953,8 @@ def main():
                 continue
             failed += 1
             print(f'case {number} of seed {args.seed} ({case["kind"]}) differs: exit {results[1][0]} for {results[0][0]}, '
-                  f'{len(results[1][1])} for {len(results[0][1])} bytes, messages {results[1][2][:80]!r} for {results[0][2][:80]!r}', flush=True)
+                  f'{len(results[1][1])} for {len(results[0][1])} bytes, messages {results[1][2][:80]!r} for {results[0][2][:80]!r}, '
+                  f'standard input left at {results[1][3]} for {results[0][3]}', flush=True)
             if failed <= 5:
                 known = difference.known
                 text = entry(smaller(case, tools, work, env))
