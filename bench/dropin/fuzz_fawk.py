@@ -12,8 +12,9 @@ takes more than TIMEOUT seconds or prints more than 20 MB says nothing and is le
 POSIX leaves room and where one of them has a fault. A difference is known, and does not fail the run, exactly
 if
 
-  1. another awk of the host, out of gawk, original-awk and mawk, exits with the same status as fawk and
-     prints the same bytes for this program and this input,
+  1. it is of one of the kinds in AGREED below, each with its reason, and another awk of the host, out of
+     original-awk and mawk, exits with the same status as fawk and prints the same bytes, both for the smallest part
+     of the program and the input that still differs (where GNU awk does not decide, another awk is enough),
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
      freed memory after some assignments to $0 inside an expression, or
   3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
@@ -340,14 +341,15 @@ def formats(r):
         c = r.choice('dddiiffffffgggssssGeExXouc')
         flags = r.choice(['', '', '', '-', '0', '-0', '+', ' ']) if c not in 'xXoucs' else r.choice(['', '', '-'])
         width = r.choice(['', '', str(r.randrange(1, 14)), str(r.randrange(1, 70))])
-        return '%' + flags + width + (r.choice(['', '.%d' % r.randrange(0, 12), '.2']) if c in 'fgGeEs' else '') + c
+        return '%' + flags + width + (r.choice(['', '.%d' % r.randrange(0, 12), '.2'] + ['.%d' % r.choice([17, 40, 309, 767, 1074, 1100, 1101, 4096, 5000])] * (r.random() < .1)) if c in 'fgGeEs' else '') + c
     def one():
         specs = [spec() for _ in range(r.randint(1, 3))]
         piece = lambda: r.choice(['', '', ' ', ':', '|', '%%', 'a', '12345678', '123456789', '\\t'])
         values = [r.choice(['$1 % 1000 + 1000', 'int($1 % 100) + 200', '65']) if s[-1] in 'xXou' else '65 + NR % 26' if s[-1] == 'c' else r.choice(['$1', '$1', '$1 + 0', '$1 * 2', '-$1', '$1 / 3', 'none', '$1 ""']).replace('-', minus)
                   for s in specs]
         return r.choice(['printf "%s\\n", %s', 'x = sprintf("%s", %s); print x', 'printf "%s\\n", %s > "/dev/stdout"']) % (piece() + ''.join(s + piece() for s in specs), ', '.join(values))
-    before = r.choice(['', 'BEGIN { OFMT = "%s"; CONVFMT = "%s" }\n' % (r.choice(['%.2f', '%.6g', '%.3g', '%f', '%.1f', '%.8g', '%.10g', '%.9f', '%6.2f']), r.choice(['%.6g', '%.2f', '%.3f', '%.4g', '%.12g']))])
+    odd = ['%d', '%05.1f', '%-9.3e|', '%+.2f', '%.3d', '<% .3G>', '%.3x', '%%%.2f%5%', '%.70f', '%a'] if GNU else []
+    before = r.choice(['', 'BEGIN { OFMT = "%s"; CONVFMT = "%s" }\n' % (r.choice(['%.2f', '%.6g', '%.3g', '%f', '%.1f', '%.8g', '%.10g', '%.9f', '%6.2f'] + odd), r.choice(['%.6g', '%.2f', '%.3f', '%.4g', '%.12g'] + odd))])
     more = ['print $1 / 3, $1 * 1.1', 'y = $1 / 7 "|"; print y', 'x = $1 / 4; if (x "" != int(x)) c[x]++; print length(c)', '$3 = $1 * 1.1; print', 'print $1, %s$1, $1 + 0' % minus]
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 4))] + r.sample(more, r.randint(0, 3)), '; ', ' }', lines(r, lambda: cell(r), 5, 60, 200))
 
@@ -623,13 +625,29 @@ def lost_infinity(want, got):
     return len(lines) == len(others) and all(x == y or INFINITY.search(x) and len(x) == len(y) and y.startswith(INFINITY.sub(b'', x)) for x, y in zip(lines, others))
 
 
+# Where fawk does not do as GNU awk 5.2.1, and the other awks do as fawk: (what it is and why, how such a program looks).
+# That another awk does as fawk is no reason by itself: fawk would become a mixture of all of them.
+AGREED = [
+    ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes the text "" of an element of an array that does not exist',
+     re.compile(r'\bg?sub\([^;\n]*, *\w+\[')),
+    ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes all fields up to one that does not exist',
+     re.compile(r'\bg?sub\([^;\n]*, *\$')),
+    ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
+     re.compile(r'\bsplit\([^/]*/\^')),
+    ('an element of an array that does not exist, given to a function, is empty; GNU awk 5.2.1 has it as 0 when it is given to one again',
+     re.compile(r'function (\w+)\(.*\b\1\(\w+\[', re.S)),
+    ('a record is split as it was read, also if a rule sets RS before it uses a field; GNU awk splits a paragraph as if RS had been the new one',
+     re.compile(r'\bRS = "".*\bRS = "[^"]', re.S)),
+]
+
+
 class Host:
     def __init__(self, candidate, reference, env):
         self.candidate, self.env = candidate, env
         found = [shutil.which(name) for name in ('gawk', 'original-awk', 'mawk')]
         self.judge = Path(reference or next((p for p in (found[0], found[1], '/usr/bin/awk') if p and os.path.exists(p)), '/usr/bin/awk')).resolve()
         self.others = [p for p in {Path(p).resolve() for p in found if p} if p != self.judge]
-        self.why = ''
+        self.why = self.reason = ''
 
     def version(self):
         for flag in ('--version', '-W version'):
@@ -658,8 +676,10 @@ class Host:
         if got is None:
             self.why = f'fawk takes more than {TIMEOUT} seconds'
             return 'FAIL'
+        self.reason = ''
         if not got[2]:
-            if any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
+            self.reason = next((why for why, pattern in AGREED if GNU and pattern.search(program(case))), '')
+            if (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
                 return 'known'
@@ -669,8 +689,19 @@ class Host:
         self.why = f'exit status {want[0]} and {got[0]}, stderr {got[2][:200]!r}, output differs at byte {at}:\n  expected {want[1][max(0, at - 40):at + 80]!r}\n  got      {got[1][max(0, at - 40):at + 80]!r}'
         return 'FAIL'
 
-    def smaller(self, case, seconds=20):
-        """The case with fewer statements and lines that still fails."""
+    def judged(self, case):
+        """The verdict. If the case may be of a kind in AGREED, the smallest such case that still differs decides: the
+        other awks may do something else in another part of the program, and the reason is that of this case."""
+        verdict = self.verdict(case)
+        if self.reason and verdict in ('known', 'FAIL'):
+            if self.verdict(self.smaller(case, alike=('known', 'FAIL'))) == 'known':
+                return 'known'
+            self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + self.why
+            return 'FAIL'
+        return verdict
+
+    def smaller(self, case, seconds=20, alike=('FAIL',)):
+        """The case with fewer statements and lines that still has such a verdict."""
         end = time.monotonic() + seconds
         def shrink(items, build):
             nonlocal case
@@ -679,7 +710,7 @@ class Host:
                 i, found = 0, False
                 while i < len(items) and time.monotonic() < end:
                     fewer = items[:i] + items[i + step:]
-                    if self.verdict(build(fewer)) == 'FAIL':
+                    if self.verdict(build(fewer)) in alike:
                         items, case, found = fewer, build(fewer), True
                     else:
                         i += step
@@ -730,7 +761,7 @@ def main():
 
     global GNU
     kinds = [k for k in KINDS if args.kind in (None, k.__name__)]
-    count, failed, start = {k.__name__: Counter() for k in kinds}, 0, time.monotonic()
+    count, reasons, failed, start = {k.__name__: Counter() for k in kinds}, Counter(), 0, time.monotonic()
     with tempfile.TemporaryDirectory(prefix='fuzz-fawk-') as home:
         host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), make_env(home))
         version = host.version()
@@ -738,8 +769,10 @@ def main():
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)
         for i in range(args.cases) if args.case is None else [args.case]:
             name, case = generate(args.seed, i, kinds)
-            verdict = host.verdict(case)
+            verdict = host.judged(case)
             count[name][verdict] += 1
+            if verdict == 'known':
+                reasons[host.reason or ('as another awk has it' if not GNU else 'a fault of GNU awk 5.2.1: rule 2 or 3 above')] += 1
             if verdict == 'FAIL':
                 failed += 1
                 case = host.smaller(case)
@@ -750,6 +783,8 @@ def main():
     total = sum(count.values(), Counter())
     for name, c in count.items():
         print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
+    for reason, n in reasons.most_common():
+        print(f'  known: {n} x {reason}')
     judged = total['same'] + total['known'] + total['FAIL']
     hidden = total['known'] > 0.03 * judged and args.case is None and judged >= 100
     if hidden:
