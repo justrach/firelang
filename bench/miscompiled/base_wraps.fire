@@ -1,0 +1,17 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 0 10 0 0
+-- `base + i` wraps to small values near the end, so testing only the last index passes.
+partial def put(m: MutBytes, i: u64, n: u64, base: u64) : u64 :=
+  if i >= n then i else
+  if Bit.add(base, i) >= byteLen(m) then i else
+  let w := byteSet(m, Bit.add(base, i), 65);
+  put(m, i + 1, n, base)
+partial def run(n: u64, base: u64) : u64 :=
+  let b := byteBuf(64);
+  let r := put(byteBufMutBytes(b), 0, n, base);
+  let d := byteBufDrop(b);
+  r
+#eval run(10, 18446744073709551614)
+#eval run(10, 7)
+#eval run(10, 18446744073709551000)
+#eval run(3000000000, 18446744070709551616)

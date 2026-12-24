@@ -1,0 +1,60 @@
+-- wrong in a development version on: x86-64
+-- A condition was compiled in one form, given up and compiled in another. The register of d0 from
+-- the first attempt stayed in the record, so the loop read one that was never written.
+-- expect: 15927598720063971745 1826684635864765677 15531248242198289204 1826684635864765677 1826684635864765677
+partial def fill(b: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(b) then 0 else
+  let s2 := Bit.add(Bit.mul(s, 6364136223846793005), 1442695040888963407);
+  let w := byteSet(b, i, Bit.shr(s2, 33));
+  fill(b, i + 1, s2)
+partial def hash(b: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(b) then h else
+  hash(b, i + 1, Bit.mul(Bit.xor(h, byteGet(b, i)), 1099511628211))
+def mix(x: u64, y: u64) : u64 := let a := Bit.xor(x, Bit.shr(x, 7)); Bit.mul(a, Bit.add(a, y))
+def gap(x: u64, y: u64) : u64 := if x < y then Bit.sub(y, x) else (let d := Bit.sub(x, y); Bit.xor(d, Bit.shl(d, 3)))
+def twice(x: u64, y: u64) : u64 := Bit.add(Bit.mul(x, 3), Bit.mul(x, y))
+partial def spin(x: u64, y: u64) : u64 := if y % 16 = 0 then x else spin(Bit.xor(Bit.mul(x, 31), y), Bit.shr(y, 1))
+partial def deep(x: u64, y: u64) : u64 := let k := y % 4; if k = 0 then Bit.xor(x, 1) else Bit.add(Bit.mul(deep(x, k - 1), 5), y)
+def wild(x: u64, y: u64) : bool := let d := gap(x, y); d > 9 && x != y
+def look(m: MutBytes, i: u64) : u64 := if i < byteLen(m) then byteGet(m, i) else 0
+def look64(m: MutBytes, i: u64) : u64 := if i < byteLen(m) / 8 then byteGet64(m, i * 8) else 0
+def lookw(m: Atomics, i: u64) : u64 uses [Atomic] := if i < len(m) then atomicLoad(m, i) else 0
+def lookv(m: View, i: u64) : u64 := if i < len(m) then get(m, i) else 0
+def poke(m: MutBytes, i: u64, x: u64) : u64 := if i < byteLen(m) then (let z := byteSet(m, i, x); 1) else x
+def poke64(m: MutBytes, i: u64, x: u64) : u64 :=
+  if i < byteLen(m) / 8 then (let z := byteSet64(m, i * 8, x); Bit.add(byteGet64(m, i * 8), x)) else 0
+def pokew(m: Atomics, i: u64, x: u64) : u64 uses [Atomic] := if i < len(m) then atomicAdd(m, i, x) else x
+def word(k: u64, m: Atomics) : u64 uses [Atomic]
+  requires k < len(m)
+:= let x := Bit.mul(Bit.add(k, 77), 6364136223846793005);
+  atomicStore(m, k, if k % 2 = 0 then x else Bit.shr(x, 56))
+partial def hashWords(v: View, i: u64, h: u64) : u64 :=
+  if i >= len(v) then h else
+  hashWords(v, i + 1, Bit.mul(Bit.xor(h, get(v, i)), 1099511628211))
+partial def L4(m: MutBytes, i: u64, n: u64, j: u64, q: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:=
+  let d0 := i;
+  let d1 := Bit.add(n, Bit.mul(i, 2));
+  if !(i >= n || Bit.add(Bit.mul(d0, 7), 8) > byteLen(m) - 8) then (
+  let w0 := if d1 != 3 then d1 else j;
+  let w1 := d0;
+  let w2 := Bit.mul(w0, 56);
+  if !((w2 > byteGet32(m, Bit.add(Bit.mul(d0, 7), 8)) || wild(byteGet32(m, Bit.add(Bit.mul(d0, 7), 8)), Bit.mul(n, 56)))) then (
+  let _4 := byteSet32(m, Bit.add(Bit.mul(d0, 7), 8), w0);
+  L4(m, i + 1, n, j, q, Bit.add(Bit.mul(s, 31), i))) else (let z0 := Bit.mul(j, 7); spin((let z1 := Bit.mul(q, 24); Bit.add(Bit.mul(z1, 24), Bit.mul(z1, 24))), z0))) else s
+partial def F4(m: MutBytes, i: u64, n: u64, j: u64, q: u64, s: u64) : u64 :=
+  s
+partial def W4(i: u64, n: u64, j: u64, q: u64) : u64 :=
+  let b := byteBuf(64);
+  let f := fill(byteBufMutBytes(b), 0, 77);
+  let r0 := L4(byteBufMutBytes(b), i, n, j, q, 1);
+  let r := F4(byteBufMutBytes(b), i, n, j, q, r0);
+  let h := hash(byteBufBytes(b), 0, r);
+  let d := byteBufDrop(b);
+  h
+#eval W4(0, 40, 3, 50)
+#eval W4(33, 0, 50, 50)
+#eval W4(5, 9, 50, 18446744073709551615)
+#eval W4(9, 0, 8, 18446744073709551615)
+#eval W4(9, 40, 18446744073709551613, 50)

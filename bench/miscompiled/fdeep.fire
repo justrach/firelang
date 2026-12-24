@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 11111 1111 56
+partial def f(a: u64, b: u64, c: u64, d: u64, e: u64) : u64 :=
+  Float.add(a, Float.add(b, Float.add(c, Float.add(d, e))))
+partial def g(a: u64, b: u64, c: u64, d: u64) : u64 := Float.add(a, Float.add(b, Float.add(c, d)))
+partial def l(n: u64, s: u64, a: u64, b: u64, c: u64) : u64 := if n = 0 then s else l(Bit.sub(n, 1), Float.add(s, Float.mul(a, Float.add(b, Float.mul(c, Float.add(a, b))))), a, b, c)
+#eval Float.toI64(f(Float.fromI64(1), Float.fromI64(10), Float.fromI64(100), Float.fromI64(1000), Float.fromI64(10000)))
+#eval Float.toI64(g(Float.fromI64(1), Float.fromI64(10), Float.fromI64(100), Float.fromI64(1000)))
+#eval Float.toI64(l(1, 0, Float.fromI64(2), Float.fromI64(3), Float.fromI64(5)))

@@ -1,0 +1,39 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- With eight 32-bit values alive, two of them waited in floating-point registers. `(a + b) % 4294967296` and
+-- `a % 4294967296` read the general register of the same number instead.
+-- expect: 16 9
+partial def sum(m: MutBytes, i: u64) : u64
+  requires byteLen(m) = 128
+:= if i > 0 then byteGet64(m, 64) else
+  let x := byteSet32(m, 0, 1000);
+  let y := byteSet32(m, 4, 9);
+  let a := byteGet32(m, 0);
+  let b := byteGet32(m, 4);
+  let c := byteGet32(m, 8);
+  let d := byteGet32(m, 12);
+  let e := byteGet32(m, 16);
+  let f := byteGet32(m, 20);
+  let g := byteGet32(m, 24);
+  let h := byteGet32(m, 28);
+  let r := (a + b) % 4294967296;
+  let w := byteSet64(m, 64, Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(r, c), d), e), f), g), h), a), b));
+  sum(m, i + 1)
+partial def low(m: MutBytes, i: u64) : u64
+  requires byteLen(m) = 128
+:= if i > 0 then byteGet64(m, 64) else
+  let x := byteSet32(m, 0, 1000);
+  let y := byteSet32(m, 4, 9);
+  let a := byteGet32(m, 0);
+  let b := byteGet32(m, 4);
+  let c := byteGet32(m, 8);
+  let d := byteGet32(m, 12);
+  let e := byteGet32(m, 16);
+  let f := byteGet32(m, 20);
+  let g := byteGet32(m, 24);
+  let h := byteGet32(m, 28);
+  let r := a % 4294967296;
+  let w := byteSet64(m, 64, Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(Bit.xor(r, c), d), e), f), g), h), a), b));
+  low(m, i + 1)
+partial def main1(k: u64) : u64 := let b := byteBuf(128); if k = 0 then sum(byteBufMutBytes(b), 0) else low(byteBufMutBytes(b), 0)
+#eval main1(0)
+#eval main1(1)

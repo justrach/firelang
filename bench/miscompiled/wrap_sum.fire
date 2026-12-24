@@ -1,0 +1,13 @@
+-- wrong in 0.0.3.12 on: x86-64 (does not end)
+-- expect: 65 0 144
+partial def sum(i: u64, s: u64) : u64 :=
+  if i = 0 then s else
+  let w := Bit.add(s, i);
+  if w < s then 0 else sum(i - 1, w)
+partial def fib(a: u64, b: u64) : u64 :=
+  if b > 100 then b else
+  let w := Bit.add(a, b);
+  if w < a then 0 else fib(b, w)
+#eval sum(5, 50)
+#eval sum(5, 18446744073709551610)
+#eval fib(1, 1)

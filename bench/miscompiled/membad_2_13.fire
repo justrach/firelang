@@ -1,0 +1,58 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 17354622086845652101
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+partial def hash(m: MutBytes, i: u64, h: u64) : u64
+  requires byteLen(m) >= 4096 && i <= 512
+:= if i >= 512 then h else hash(m, i + 1, Bit.add(Bit.mul(Bit.xor(h, byteGet64(m, i * 8)), 1099511628211), Bit.shr(h, 29)))
+
+partial def f0(m: MutBytes, i: u64, j: u64, n: u64, a: u64, b: u64, c: u64) : u64
+  requires byteLen(m) >= 4096 && n <= 50 && i <= 60 && j <= 64
+:=
+  if i >= n then Bit.mul(b, c) else
+  if j >= n then f0(m, i + 1, i + 1, n, a, b, b) else
+  let t0 := byteSet64(m, j * 8 + 24, Bit.mul(Bit.or(a, c), Bit.add(j, b)));
+  if a = c then f0(m, i, j + 1, n, Bit.sub(n, t0), Bit.shr(2, 32), Bit.add(n, i)) else f0(m, i, j + 1, n, a, Bit.mul(a, 1099511627781), b)
+
+partial def f1(m: MutBytes, i: u64, j: u64, n: u64, a: u64, b: u64, c: u64) : u64
+  requires byteLen(m) >= 4096 && n <= 50 && i <= 60 && j <= 64
+:=
+  if i >= n then Bit.shl(1, 14) else
+  if j >= n then f1(m, i + 1, i, n, c, b, a) else
+  let t0 := byteGet64(m, i * 72);
+  let t1 := byteGet64(m, j * 24);
+  if a <= a then f1(m, i, j + 1, n, a, b, c) else f1(m, i, j + 1, n, b, n, c)
+
+partial def f2(m: MutBytes, i: u64, j: u64, n: u64, a: u64, b: u64) : u64
+  requires byteLen(m) >= 4096 && n <= 50 && i <= 60 && j <= 64
+:=
+  if i >= n then 2 else
+  if j >= n then f2(m, i + 1, i + 1, n, i, b) else
+  let t0 := byteSet64(m, j * 56 + 8, a);
+  f2(m, i, j + 1, n, Bit.and(n, 1099511627781), Bit.shr(i, 16))
+
+partial def go(m: MutBytes, o: u64) : u64
+  requires byteLen(m) >= 4096
+:=
+  let r0 := f0(m, 0, 1, 20, 9223372036854775808, 1, 9223372036854775808);
+  let r1 := f1(m, 0, 0, 1, 0, 6337052478708566655, 1);
+  let r2 := f2(m, 0, 1, 20, 9223372036854775808, 1);
+  hash(m, 0, Bit.xor(r0, Bit.xor(Bit.mul(r1, 3), Bit.mul(r2, 5))))
+
+partial def main() : u64 uses [Io] :=
+  let z := byteBuf(4096);
+  let r := go(byteBufMutBytes(z), 0);
+  let s := appU64(byteBuf(0), r);
+  let t := if byteBufLen(s) < 17592186044416 then byteBufPush(s, 10) else s;
+  let w := wr(byteBufBytes(t));
+  let d := byteBufDrop(t);
+  let d0 := byteBufDrop(z);
+  0

@@ -1,0 +1,10 @@
+-- wrong in 0.0.3.12 on: x86-64 (77), ARM64 (77)
+-- A loop that lent its buffer to its own next round freed it first. The next round made a buffer of its own in the
+-- same place and read that instead: 77. bootstrap/ownership.fire, ownLends.
+-- expect: 2
+partial def mk(x: u64) : ByteBuf := byteBufSet(byteBuf(3), 0, x % 256)
+partial def lent(i: u64, b: ByteBuf, s: Bytes) : u64 :=
+  if i = 0 then (let z := mk(77); if byteBufLen(z) = 3 && byteLen(s) > 0 then byteGet(s, 0) else 0)
+  else lent(i - 1, mk(i), byteBufBytes(b))
+partial def run(i: u64) : u64 := let a := mk(9); lent(i, mk(8), byteBufBytes(a))
+#eval run(3)

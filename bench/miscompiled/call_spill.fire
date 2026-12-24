@@ -1,0 +1,47 @@
+-- wrong in a development version on: x86-64
+-- `c` waited in xmm8 while the arguments of `far` were computed, and the call returned its result through xmm8.
+-- expect: 27519 748142 884493
+def mix(z: u64) : u64 :=
+  let a := Bit.mul(Bit.xor(z, Bit.shr(z, 30)), 13787848793156543929);
+  let b := Bit.mul(Bit.xor(a, Bit.shr(a, 27)), 10723151780598845931);
+  Bit.xor(b, Bit.shr(b, 31))
+partial def far(z: u64) : u64 := if z = 12345 then far(Bit.add(z, 1)) else
+  let a := Bit.mul(Bit.xor(z, Bit.shr(z, 30)), 13787848793156543929);
+  let b := Bit.mul(Bit.xor(a, Bit.shr(a, 27)), 10723151780598845931);
+  Bit.xor(b, Bit.shr(b, 31))
+partial def fill(tab: MutBytes, cnt: MutBytes, s: u64, i: u64) : u64
+  requires s <= 1048576 && byteLen(tab) = s * 32 && byteLen(cnt) = s && i <= s
+:= if i = s then 0 else
+   let a := byteSet(cnt, i, if i % 3 = 2 && i % 5 != 0 then 2 else i % 2);
+   let b := byteSet64(tab, i * 32, Bit.mul(i, 7) % 5);
+   let c := byteSet64(tab, i * 32 + 8, i % 17);
+   let d := byteSet64(tab, i * 32 + 16, Bit.mul(i, 3) % 5);
+   let e := byteSet64(tab, i * 32 + 24, i % 19);
+   fill(tab, cnt, s, i + 1)
+partial def digest(tab: Bytes, cnt: Bytes, st: MutBytes, s: u64, i: u64, photo: u64, d: u64) : u64
+  requires s <= 1048576 && byteLen(tab) = s * 32 && byteLen(cnt) = s && byteLen(st) = 16384 && i <= s
+:= if i = s then
+    let w1 := byteSet64(st, 16, photo);
+    let w2 := byteSet64(st, 24, d);
+    0
+  else
+    let c := byteGet(cnt, i);
+    let k := far(Bit.xor(mix(Bit.xor(1, i)), c));
+    if c = 0 then digest(tab, cnt, st, s, i + 1, photo, Bit.add(d, k))
+    else
+      let s1 := byteGet64(tab, i * 32);
+      let k2 := far(Bit.xor(mix(Bit.xor(k, s1)), byteGet64(tab, i * 32 + 8)));
+      if c = 1 then digest(tab, cnt, st, s, i + 1, photo, Bit.add(d, k2))
+      else
+        let s2 := byteGet64(tab, i * 32 + 16);
+        let k3 := mix(Bit.xor(mix(Bit.xor(k2, s2)), byteGet64(tab, i * 32 + 24)));
+        digest(tab, cnt, st, s, i + 1, if s1 = s2 then Bit.add(photo, 1) else photo, Bit.add(d, k3))
+partial def run(s: u64) : u64 := if s > 1048576 then 0 else
+  let st := byteBuf(16384); let tab := byteBuf(s * 32); let cnt := byteBuf(s);
+  let f := fill(byteBufMutBytes(tab), byteBufMutBytes(cnt), s, 0);
+  let y := digest(byteBufBytes(tab), byteBufBytes(cnt), byteBufMutBytes(st), s, 0, 0, 0);
+  let v := byteBufSlice(st, 0, 16384);
+  Bit.add(Bit.mul(byteGet64(v, 16), 1000000), byteGet64(v, 24) % 1000000)
+#eval run(100)
+#eval run(1000)
+#eval run(100000)

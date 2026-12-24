@@ -1,0 +1,23 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 11420953012894622656 27342742660
+-- `let r := o + 32` had the constant in its register and again in the address of an access at r.
+partial def fill(m: MutBytes, i: u64) : u64 :=
+  if i >= byteLen(m) then 0 else
+  let w := byteSet(m, i, i);
+  fill(m, i + 1)
+partial def walk(m: MutBytes, o: u64, x: u64) : u64
+  requires byteLen(m) = 200 && o <= 100
+:= let r := o + 32;
+  if r > 100 then x else walk(m, r, Bit.add(Bit.mul(x, 5), byteGet64(m, r)))
+partial def walk32(m: MutBytes, o: u64, x: u64) : u64
+  requires byteLen(m) = 200 && o <= 100
+:= let r := o * 2 + 3;
+  if r > 100 then x else walk32(m, r, Bit.add(Bit.mul(x, 5), byteGet32(m, r)))
+partial def run(wide: bool) : u64 :=
+  let b := byteBuf(200);
+  let f := fill(byteBufMutBytes(b), 0);
+  let r := if wide then walk(byteBufMutBytes(b), 0, 0) else walk32(byteBufMutBytes(b), 1, 0);
+  let d := byteBufDrop(b);
+  r
+#eval run(true)
+#eval run(false)

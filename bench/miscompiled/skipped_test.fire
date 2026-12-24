@@ -1,0 +1,14 @@
+-- wrong in 0.0.3.12 on: arm64
+-- `n` does not change, so the loop jumped back behind `n > 50`. That also skipped `let t`, and the test `i = 0` in h.
+-- expect: 8846 7
+partial def f(i: u64, n: u64, j: u64, s: u64) : u64 :=
+  let t := Bit.add(Bit.mul(i, 7), j);
+  if n > 50 then 0 else
+  if i = 0 then s else f(i - 1, n, t, Bit.add(Bit.mul(s, 3), t))
+partial def h(i: u64, n: u64, j: u64, q: u64, s: u64) : u64 :=
+  let a := q;
+  if i = 0 then s else
+  let b := j;
+  if n > 50 then 0 else h(i - 1, n, q, q, s)
+#eval f(5, 1, 8, 9)
+#eval h(5, 1, 8, 9, 7)

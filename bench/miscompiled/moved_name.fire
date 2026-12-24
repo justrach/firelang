@@ -1,0 +1,20 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 303042061
+-- The body moved a name that is bound in front of the guard to an XMM register, and the guard at
+-- the end of the loop wrote the next value there. The top of the body still read the old register.
+partial def fill(m: MutBytes, i: u64) : u64 :=
+  if i >= byteLen(m) then 0 else
+  let w := byteSet(m, i, i);
+  fill(m, i + 1)
+partial def f(m: MutBytes, i: u64, n: u64, j: u64, q: u64, p: u64, t: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:= let d := i;
+  if i = 0 || Bit.add(q, d) > byteLen(m) - 8 then s else
+  f(m, i - 1, n, i, 1, i, t, Bit.add(s, byteGet32(m, Bit.add(q, d))))
+partial def run() : u64 :=
+  let b := byteBuf(64);
+  let x := fill(byteBufMutBytes(b), 0);
+  let r := f(byteBufMutBytes(b), 2, 9, 1, 8, 50, 1, 1);
+  let d := byteBufDrop(b);
+  r
+#eval run()
