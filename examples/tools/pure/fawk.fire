@@ -148,6 +148,7 @@ def sFree() : u64 := 1664   -- free list heads by size class (0 to 127)
 def sSpare() : u64 := 4536  -- memory to make small blocks from before the heap is made longer, its end, and a list of blocks
 def sSpareEnd() : u64 := 4544 -- to go on with. These were the tables of arrays that have grown: nothing else asks for a
 def sSpares() : u64 := 4552 -- block of their size again, unless another array grows
+def sTold() : u64 := 4560  -- how much of what waits for standard output the awk of the BSDs would have written already
 
 -- Awk values. A number is its IEEE bits; everything else is a quiet-NaN pattern no operation
 -- produces, with an arena address in the low 48 bits. A string value points at its span word.
@@ -9710,6 +9711,12 @@ partial def selectOut(m: MutBytes, k: u64, s: u64) : u64
 def sSandbox() : u64 := 2760 -- 1 after -S: no redirection, no system(), no input but the operands and what they name
 def sGiven() : u64 := 2872   -- the operands then, linked like streams
 
+-- True if fawk does as the awk of the BSDs where that and gawk differ: on macOS, whose awk it is. Elsewhere it does as
+-- gawk. bench/dropin/test_fawk.py changes this line to look at both on every system. The awk of macOS (version 20200816)
+-- counts bytes in length() and substr() in a UTF-8 locale too, although it matches and compares characters there. That is
+-- not followed: POSIX wants characters, and the later versions of that awk count them.
+def isBsd() : bool := Io.target = 0 || Io.target = 3
+
 def ofPipe() : u64 := 0   -- also of files: written, or not a pipe
 def ofReader() : u64 := 1 -- the pipe of a command that is read
 def ofStdout() : u64 := 2 -- no pipe but the name of stdout, which gawk closes in its turn at the end
@@ -9777,11 +9784,21 @@ partial def redirectOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
       let q2 := selectOut(m, k, s);
       Bit.add(pc, 8)
 
+-- The awk of the BSDs writes standard output out when something is printed to it by its name, and at every getline.
+-- That can wait as long as nobody notices.
+partial def tellNow(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let s := byteGet64(m, sStdout());
+  let pos := if byteGet64(m, sOutCur()) = s then byteGet64(m, sOutPos()) else ld(m, k, Bit.add(s, 32));
+  byteSet64(m, sTold(), Bit.sub(pos, ld(m, k, Bit.add(s, 24))))
+
 partial def unredirectOp(m: MutBytes, k: u64, pc: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let s := byteGet64(m, sOutCur());
   if ld(m, k, Bit.add(s, 48)) = 1 && byteGet64(m, sOutPos()) != ld(m, k, Bit.add(s, 24)) then stop(m, k, pc, exitFlush()) else
+  let q0 := if isBsd() && s = byteGet64(m, sStdout()) then tellNow(m, k) else 0;
   let q := selectOut(m, k, byteGet64(m, sStdout()));
   Bit.add(pc, 8)
 
@@ -9811,6 +9828,7 @@ partial def getlineOpRun(m: MutBytes, k: u64, pc: u64, w: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let kind := extra(w);
+  let told := if isBsd() then tellNow(m, k) else 0;
   let minus := Bit.xor(f1(), signBit());
   let name := if kind = 0 then 0 else textOf(m, k, byteGet64(m, slotB(w)), sNumBuf());
   if !spare(m, k, Bit.shl(spanLen(name), 1)) then stop(m, k, pc, exitGrow())
@@ -11780,13 +11798,35 @@ partial def takeOutput(m: MutBytes, k: u64, s: u64) : u64
   let buf := ld(m, k, Bit.add(s, 24));
   let pos := if live then byteGet64(m, sOutPos()) else ld(m, k, Bit.add(s, 32));
   let q := if live then byteSet64(m, sOutPos(), buf) else st(m, k, Bit.add(s, 32), buf);
+  let q1 := if s = byteGet64(m, sStdout()) then byteSet64(m, sTold(), 0) else 0;
   span(buf, Bit.sub(pos, buf))
+
+-- Puts the text t, which stands further on in the buffer of the empty output stream s, at its start.
+partial def putBack(m: MutBytes, k: u64, s: u64, t: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let buf := ld(m, k, Bit.add(s, 24));
+  let pos := Bit.add(buf, spanLen(t));
+  let q := copyWords(m, k, buf, spanOff(t), Bit.add(spanOff(t), spanLen(t)));
+  if byteGet64(m, sOutCur()) = s then byteSet64(m, sOutPos(), pos) else st(m, k, Bit.add(s, 32), pos)
 
 partial def flushOne(mem: ByteBuf, k: u64, s: u64) : ByteBuf uses [Io, Proc] :=
   if s = 0 || !okMem(byteBufLen(mem), k) then mem else
   let t := takeOutput(byteBufMutBytes(mem), k, s);
   let fd := word(byteBufBytes(mem), Bit.add(s, 16));
   writeSpan(mem, spanOff(t), Bit.add(spanOff(t), spanLen(t)), fd)
+
+-- What the awk of the BSDs has written already, which is less than all of it: it writes nothing before a command is closed.
+partial def flushTold(mem: ByteBuf, k: u64, s: u64) : ByteBuf uses [Io, Proc] :=
+  let told := word(byteBufBytes(mem), sTold());
+  if s = 0 || told = 0 || !okMem(byteBufLen(mem), k) then mem else
+  let t := takeOutput(byteBufMutBytes(mem), k, s);
+  let n := if told < spanLen(t) then told else spanLen(t);
+  let fd := word(byteBufBytes(mem), Bit.add(s, 16));
+  let done := writeSpan(mem, spanOff(t), Bit.add(spanOff(t), n), fd);
+  if !okMem(byteBufLen(done), k) then done else
+  let q := putBack(byteBufMutBytes(done), k, s, span(Bit.add(spanOff(t), n), Bit.sub(spanLen(t), n)));
+  done
 
 partial def flushFrom(mem: ByteBuf, k: u64, s: u64) : ByteBuf uses [Io, Proc] :=
   if s = 0 || !okMem(byteBufLen(mem), k) then mem else
@@ -11825,12 +11865,44 @@ partial def withRoom(mem: ByteBuf, n: u64) : ByteBuf :=
   let need := Bit.add(word(byteBufBytes(mem), sHeap()), Bit.add(n, 8388608));
   if spare(byteBufMutBytes(mem), k, n) then mem else enlarge(mem, biggerMask(k, need))
 
+-- The bits of the numbers from `at` on that streams in the list s have.
+partial def numbersOf(m: MutBytes, k: u64, s: u64, at: u64, bits: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if s = 0 then bits else
+  let n := Bit.sub(ld(m, k, Bit.add(s, 64)), at);
+  numbersOf(m, k, ld(m, k, s), at, if n < 64 then Bit.or(bits, Bit.shl(1, Bit.and(n, 63))) else bits)
+
+-- The awk of the BSDs has a table of what is open, takes the first free place for each file or command, and ends the
+-- commands in that order. This is the first such number from `at` on. A file that was closed for want of descriptors and
+-- is opened again keeps its own.
+partial def freeNumber(m: MutBytes, k: u64, at: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let bits := numbersOf(m, k, byteGet64(m, sInputs()), at, numbersOf(m, k, byteGet64(m, sOutputs()), at, numbersOf(m, k, byteGet64(m, sPipes()), at, 0)));
+  if bits = never() then freeNumber(m, k, Bit.add(at, 64)) else Bit.add(at, ctz(Bit.xor(bits, never())))
+
+-- Puts stream s in its place by number into the list whose first link is at `at`.
+partial def putInOrder(m: MutBytes, k: u64, at: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let next := ld(m, k, at);
+  if next != 0 && ld(m, k, Bit.add(next, 64)) < ld(m, k, Bit.add(s, 64)) then putInOrder(m, k, next, s) else
+  let q := st(m, k, s, next);
+  st(m, k, at, s)
+
+-- Puts the streams from s on into the list at `at`, by number.
+partial def orderList(m: MutBytes, k: u64, s: u64, at: u64) : u64
+  requires okMem(byteLen(m), k)
+:= if s = 0 then ld(m, k, at) else (let next := ld(m, k, s); let q := putInOrder(m, k, at, s); orderList(m, k, next, at))
+
 -- Records the outcome of opening stream s.
 partial def attach(m: MutBytes, k: u64, s: u64, fd: u64, isOut: bool, raw: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if fd = never() then byteSet64(m, sOpenErr(), 1) else
   let q := st(m, k, Bit.add(s, 48), raw);
+  let q1 := if isBsd() && !isOpen(m, k, s) then st(m, k, Bit.add(s, 64), freeNumber(m, k, 1)) else 0;
   if isOut then newOutput(m, k, s, fd) else newInput(m, k, s, fd, smallSize())
 
 partial def detach(m: MutBytes, k: u64, s: u64) : u64
@@ -11898,10 +11970,6 @@ partial def openInput(path: Bytes) : u64 uses [Io] :=
   let known := standard(path);
   if known != never() then known else openPath(path, Io.O_RDONLY)
 
--- True if fawk does as the awk of the BSDs where that and gawk differ: on macOS, whose awk it is. Elsewhere it does as
--- gawk. bench/dropin/test_fawk.py changes this line to look at both on every system.
-def isBsd() : bool := Io.target = 0 || Io.target = 3
-
 -- gawk and mawk call standard input "-", the awk of the BSDs leaves FILENAME empty.
 partial def nameStdin(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
@@ -11922,15 +11990,10 @@ partial def endPipes(mem: ByteBuf, k: u64, s: u64) : ByteBuf uses [Io, Proc] :=
   let status := if fd = never() then 0 else endCommand(fd);
   endPipes(done, k, after)
 
--- Turns the list s around; `before` is what has been turned already.
-partial def turnList(m: MutBytes, k: u64, s: u64, before: u64) : u64
-  requires okMem(byteLen(m), k)
-:= if s = 0 then before else (let next := ld(m, k, s); let q := st(m, k, s, before); turnList(m, k, next, s))
-
 -- Writes out all there is at the end of the program, waits for the commands and returns the exit status. A
 -- failure on stdout that nothing depends on any more is 1 to gawk and 2 to the awk of the BSDs and macOS.
 -- gawk ends the commands before it writes the rest of stdout, the newest first; the other awk after that and
--- the oldest first.
+-- by number.
 partial def finishRun(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
   let code := word(byteBufBytes(mem), sExitCode());
   let out := word(byteBufBytes(mem), sStdout());
@@ -11944,7 +12007,7 @@ partial def finishRun(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
   let early := if broken != 0 then 0 else word(byteBufBytes(first), sIoErr());
   let last := if isFirst then first else flushFrom(first, k, list);
   if !okMem(byteBufLen(last), k) then (let gone := discard(last); 2) else
-  let turned := if isFirst || gnu then pipes else turnList(byteBufMutBytes(last), k, pipes, 0);
+  let turned := if pipes = 0 || gnu then pipes else (let q := st(byteBufMutBytes(last), k, sPipes(), 0); orderList(byteBufMutBytes(last), k, pipes, sPipes()));
   let whole := if isFirst then last else endPipes(last, k, turned);
   let failed := word(byteBufBytes(whole), sIoErr());
   let shown := if failed = 0 then whole else complain(whole, lit("error writing output"), 0);
@@ -12012,17 +12075,19 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
     let tty := word(byteBufBytes(mem), sTty());
     if ok = 0 then drive(enlarge(mem, biggerMask(k, need)), biggerMask(k, need))
     else
-      let full := fill(if tty = 1 then flushAll(mem, k) else flushPipes(mem, k), lo, hi, fd);
+      let out := word(byteBufBytes(mem), sStdout());
+      let full := fill(if tty = 1 then flushAll(mem, k) else flushPipes(if isBsd() then flushTold(mem, k, out) else mem, k), lo, hi, fd);
       if !okMem(byteBufLen(full), k) then (let gone := discard(full); 2) else
       let w := noteInput(byteBufMutBytes(full), k, lo);
       let w1 := noteRead(byteBufMutBytes(full), k, lo);
       drive(search(full, k), k)
   else if why = exitSkip() then drive(search(mem, k), k)
   else if why = exitFlush() then
-    let out := word(byteBufBytes(mem), sOutCur());
-    let t := takeOutput(byteBufMutBytes(mem), k, out);
-    let fd := word(byteBufBytes(mem), Bit.add(out, 16));
-    drive(writeSpan(mem, spanOff(t), Bit.add(spanOff(t), spanLen(t)), fd), k)
+    let list := word(byteBufBytes(mem), sStdout());
+    let isRaw := word(byteBufBytes(mem), Bit.add(word(byteBufBytes(mem), sOutCur()), 48)) = 1;
+    let ready := if isBsd() && isRaw then flushTold(mem, k, list) else mem;
+    let out := word(byteBufBytes(ready), sOutCur());
+    drive(flushOne(ready, k, out), k)
   else if why = exitNextFile() then
     let old := closeFd(word(byteBufBytes(mem), sInFd()));
     let name := nextInput(byteBufMutBytes(mem), k);
@@ -12047,8 +12112,12 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
       else if why = exitOpenIn() then Io.O_RDONLY
       else Io.O_WRONLY + Io.O_CREAT + (if how = 0 then Io.O_TRUNC else Io.O_APPEND);
     -- As in gawk a command that writes to a pipe sees all output so far, and one that is read what a terminal shows.
+    -- The awk of the BSDs writes standard output out before it opens anything.
     let out := word(byteBufBytes(mem), sStdout());
-    let told := if how = 2 && why = exitOpenOut() then flushAll(mem, k)
+    let lo := spanOff(name);
+    let hi := Bit.add(lo, spanLen(name));
+    let isNew := if how = 2 then true else if lo > hi || hi > byteBufLen(mem) then false else standard(byteBufSlice(mem, lo, hi)) = never();
+    let told := if (how = 2 && why = exitOpenOut()) || (isBsd() && isNew) then flushAll(mem, k)
       else if how = 2 && word(byteBufBytes(mem), sTty()) = 1 then flushOne(flushPipes(mem, k), k, out)
       else flushPipes(mem, k);
     let next := openFile(told, k, name, flags);
@@ -12060,7 +12129,7 @@ partial def drive(mem: ByteBuf, k: u64) : u64 uses [Io, Proc] :=
     let how := word(byteBufBytes(mem), sErrArg());
     let fd := word(byteBufBytes(mem), Bit.add(s, 16));
     let out := word(byteBufBytes(mem), sStdout());
-    let done := if how = 0 then mem else if how = 1 then flushOne(mem, k, s) else flushPipes(flushOne(mem, k, out), k);
+    let done := if how = 0 then mem else if how = 1 then flushOne(mem, k, s) else flushPipes(if isBsd() then flushTold(mem, k, out) else flushOne(mem, k, out), k);
     let status := if how != 2 then closeFd(fd) else if fd = never() then 0 else endCommand(fd);
     if !okMem(byteBufLen(done), k) then (let gone := discard(done); 2) else
     let w0 := detach(byteBufMutBytes(done), k, s);
