@@ -48,7 +48,7 @@ def cgLift(e,r):=if e=0||r>17 then r else let o:=ce(e);cgLift(e5(e),if o=5 then(
 -- The register with the value of e, or if c the condition; 32 if they run out.
 def cgTry(e,c:bool):=let p:=pc();let s:=e5(e);let a:=cgBind(265,0)+Cl(e+5);let r:=cgLift(e,8);let v:=if r>17 then 32 else if c then aW(e,r)else aB(e,r);let b:=cgUndo()+put(e+5,s)+(if v=32 then put(250,p)else 0);v
 -- An operation that aB compiles without a call, and an expression of nothing else.
-def cgInl(e):bool:=let o:=ce(e);let f:=e8(e);(o>8&&o<21)||o=35||o=36||(slIO(o)&&o!=146&&o!=156)||bitIsOp(o)||bbInl(o)||(atIO(o)&&!atomIsWait(o))||(o=127&&(f<8||(f>9&&f<14)))||(o=6&&e7(e)=0&&a4()&&lMw(e1(e))!=0)
+def cgInl(e):bool:=let o:=ce(e);let f:=e8(e);(o>8&&o<21)||(o=35||o=36)&&f<60||(slIO(o)&&o!=146&&o!=156)||bitIsOp(o)||bbInl(o)||(atIO(o)&&!atomIsWait(o))||(o=127&&(f<8||(f>9&&f<14)))||(o=6&&e7(e)=0&&a4()&&lMw(e1(e))!=0)
 def cgOK(e):bool:=let o:=ce(e);e6(e)!=3&&(o<4||o=5||o=8||o=21||o=22||(o=7&&ce(e+10)!=1)||cgInl(e))&&cgAll(e2(e))&&cgAll(e3(e))&&cgAll(e4(e))
 def cgAll(e):bool:=e=0||(cgOK(e)&&cgAll(e5(e)))
 -- Compute the operands that a later call could disturb, or if a all of them, in order. Each
