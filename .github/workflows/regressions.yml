@@ -163,6 +163,13 @@ jobs:
           python -B bench/dropin/fuzz_fgrep.py "$bin/fgrep" || failed="$failed fgrep"
           python -B bench/dropin/fuzz_fawk.py "$bin/fawk" || failed="$failed fawk"
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'tools' && !cancelled()
+        with:
+          name: tools-${{ matrix.host.name }}
+          path: .fire-build/regressions/
+          include-hidden-files: true
+          if-no-files-found: error
       # Windows has no references, so its machines run the kits and the buffers of the runtime only.
       - name: Build the kits and a test of the runtime for Windows
         if: matrix.part == 'tools' && matrix.host.name == 'linux-x64' && !cancelled()
@@ -176,6 +183,59 @@ jobs:
           path: .fire-build/windows/
           include-hidden-files: true
           if-no-files-found: error
+
+  # Fire against Blood on the files that the tools are tuned on; the output of each run has to be that of the standard
+  # tool. Machines of GitHub are shared, so a few hundredths are noise. These numbers are for tuning, not for publishing.
+  timings:
+    needs: test
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04, target: linux-x64-v3}
+          - {name: linux-arm64, os: ubuntu-24.04-arm, target: linux-arm64}
+          - {name: macos-arm64, os: macos-15, target: native}
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the references
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install ripgrep fd coreutils; exit; fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gawk jq ripgrep fd-find
+          mkdir -p "$RUNNER_TEMP/ref"; ln -s /usr/bin/fdfind "$RUNNER_TEMP/ref/fd"; echo "$RUNNER_TEMP/ref" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tools-${{ matrix.host.name }}
+          path: tools
+      - uses: actions/cache@v4
+        with:
+          path: corpora
+          key: corpora-dev-blood-1
+      - name: Fetch the files and Blood
+        run: |
+          chmod +x tools/*/*
+          python -B bench/dropin/fetch_blood.py ${{ matrix.host.name }} blood
+          [ -f corpora/dev/manifest.json ] && [ -f corpora/blood/manifest.json ] || python -B bench/dropin/bench_corpora.py fetch --root corpora --splits dev,blood
+      - name: Time them
+        run: |
+          threads=$(python -c 'import os; print(min(4, os.cpu_count()))')
+          for split in dev blood; do for j in 1 "$threads"; do
+            echo "::group::$split, $j threads"
+            python -B bench/dropin/bench_corpora.py run --root corpora --split $split --fire-dir tools/${{ matrix.host.target }} --blood-dir blood --threads $j --rounds 15 --budget 2 --no-ref-timing | tee "$RUNNER_TEMP/table"
+            echo "::endgroup::"
+            { echo "$split, $j threads: $(tail -1 "$RUNNER_TEMP/table")"; grep 'blood/fire  0' "$RUNNER_TEMP/table" || true; echo; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done; done
 
   windows:
     needs: test
