@@ -1,7 +1,7 @@
 name: Regression tests
 
-# The compiler, the runtime and the five command line tools on x64 Linux, with qemu also ARM64 Linux.
-# downloads.yml has the checks that need macOS; it runs for releases only.
+# The compiler, the runtime and the five command line tools on x64 Linux, ARM64 Linux and macOS, each on such a machine.
+# For another branch: gh workflow run regressions.yml --ref BRANCH
 on:
   pull_request:
     paths:
@@ -12,9 +12,11 @@ on:
       - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
+      - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
+      - '.github/actions/**'
   push:
-    branches: [main]
+    branches: [main, dropin-hillclimb]
     paths:
       - 'bootstrap/**'
       - 'runtime/**'
@@ -23,16 +25,34 @@ on:
       - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
+      - 'tools/portable/**'
       - '.github/workflows/regressions.yml'
+      - '.github/actions/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+  # In each group one job runs and the newest push waits for it, so a slow one holds up nobody else.
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04}
+          - {name: linux-arm64, os: ubuntu-24.04-arm}
+          - {name: macos-arm64, os: macos-26}
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 150
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-checks-${{ matrix.host.name }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,75 +60,190 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install the references, qemu and the linkers
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: ${{ matrix.host.name }}
+      # Every check runs, also after one that failed; the step ends with the names of those that did.
+      - name: Compiler and runtime
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gawk jq pkg-config qemu-user-static gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
-          cargo install fd-find --version 10.5.2 --locked --root "$RUNNER_TEMP/fd"
-          echo "$RUNNER_TEMP/fd/bin" >> "$GITHUB_PATH"
-          python -m pip install --only-binary=:all: ziglang==0.15.2
-          python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
-      - name: Install the pinned Z3
-        run: |
-          python - <<'EOF'
-          import hashlib, pathlib, subprocess, sys, zipfile
-          sys.path.insert(0, 'tools')
-          from release_solvers import ARCHIVES
-          platform, digest = ARCHIVES['linux-x64']
-          name = 'z3-4.15.4-' + platform
-          url = f'https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/{name}.zip'
-          archive = pathlib.Path('.fire-build/z3.zip'); archive.parent.mkdir(exist_ok=True)
-          subprocess.run(['curl', '--proto', '=https', '--retry', '3', '-fsSL', url, '-o', archive], check=True)
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, 'Z3 archive has another digest'
-          zipfile.ZipFile(archive).extractall('.fire-build')
-          (pathlib.Path('.fire-build') / name).rename('.fire-build/z3-host')
-          EOF
-          z3="$PWD/.fire-build/z3-host"
-          mkdir -p "$z3/lib/pkgconfig"
-          mv "$z3/bin/libz3.so" "$z3/lib/"
-          chmod 755 "$z3/bin/z3"
-          printf 'Name: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
-          {
-            echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig"
-            echo "LIBRARY_PATH=$z3/lib"
-            echo "LD_LIBRARY_PATH=$z3/lib"
-          } >> "$GITHUB_ENV"
-          echo "$z3/bin" >> "$GITHUB_PATH"
-      - run: sh bootstrap/build.sh --seed
-      - name: Compiler
-        run: |
-          python -B bench/check_random_loops.py
-          python -B bench/check_loop_registers.py
-          python -B bench/check_general_code.py
-          python -B bench/check_regloop_bugs.py
-          python -B bench/check_frame_slots.py
-          python -B bench/check_inline.py
-          python -B bench/check_byte_masks.py
-          python -B bench/check_cpu_level.py
-          python -B bench/check_hbench.py
-          python -B bench/check_languages.py
-          python -B bench/check_source_limit.py
-      - name: Runtime
-        run: |
-          python -B bench/check_os_fire.py --require-r5 --require-r7
-          python -B bench/check_os_win.py
-          python -B bench/check_atomics.py
-          python -B bench/check_partial_heap.py
-          python -B bench/check_parallel_walk.py
+          # These need Metal, the NEON emitters or the object files of macOS.
+          mac=' bytes_neon call_loop checked_bytes_atomics checked_slices compiled_security edit_batches frame_fold grid_emitter indexed_mem neon_safety neon_word root system_while word_mem '
+          # The tools that compiled_security attacks.
+          [ "$RUNNER_OS" != macOS ] || sh examples/tools/build.sh
+          failed=
+          for file in bench/check_*.py; do
+            name=$(basename "$file" .py); name=${name#check_}
+            [ "$RUNNER_OS" = macOS ] || case "$mac" in *" $name "*) echo "SKIP $name needs macOS"; continue;; esac
+            case $name in
+              audit_policy) set -- --source-only;;
+              os_fire) set -- --require-r5 --require-r7;;
+              regloop_bugs) set -- --require-regloop --require-r4 --require-r5 --require-r6 --require-r7 --require-r8;;
+              *) set --;;
+            esac
+            echo "::group::$name"; start=$SECONDS
+            if python -B "$file" "$@"; then end=PASS; else end=FAIL; failed="$failed $name"; fi
+            echo "::endgroup::"; echo "$end $name $((SECONDS - start)) s"
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+
+  tools:
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04}
+          - {name: linux-arm64, os: ubuntu-24.04-arm}
+          - {name: macos-arm64, os: macos-26}
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 90
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-tools-${{ matrix.host.name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: ${{ matrix.host.name }}
       - name: Build the five tools
         run: |
-          mkdir -p .fire-build/regressions
-          for tool in fdu ffd fgrep fjq fawk; do
-            ./firec build --release --target linux-x64 "examples/tools/pure/$tool.fire" -o ".fire-build/regressions/$tool"
+          targets=native; [ "$RUNNER_OS" = macOS ] || targets=${{ matrix.host.name }}
+          [ "$targets" != linux-x64 ] || targets='linux-x64 linux-x64-v3'
+          echo "TARGETS=$targets" >> "$GITHUB_ENV"
+          for target in $targets; do
+            mkdir -p ".fire-build/regressions/$target"
+            for tool in fdu ffd fgrep fjq fawk; do
+              if [ "$target" = native ]; then set --; else set -- --target "$target"; fi
+              ./firec build --release "$@" "examples/tools/pure/$tool.fire" -o ".fire-build/regressions/$target/$tool"
+            done
           done
       - name: The five tools against their references
         run: |
-          python -B bench/check_fdu_limits.py
-          for tool in fdu ffd fgrep fjq fawk; do
-            python -B "bench/dropin/test_$tool.py" ".fire-build/regressions/$tool"
-          done
+          failed=
+          for target in $TARGETS; do for tool in fdu ffd fgrep fjq fawk; do
+            echo "::group::$tool $target"; start=$SECONDS
+            if python -B "bench/dropin/test_$tool.py" ".fire-build/regressions/$target/$tool"; then end=PASS; else end=FAIL; failed="$failed $tool($target)"; fi
+            echo "::endgroup::"; echo "$end $tool $target $((SECONDS - start)) s"
+          done; done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - name: The five tools on random input
+        if: ${{ !cancelled() }}
         run: |
-          python -B bench/dropin/fuzz_walk.py .fire-build/regressions/ffd .fire-build/regressions/fdu
-          python -B bench/dropin/fuzz_fgrep.py .fire-build/regressions/fgrep
-          python -B bench/dropin/fuzz_fawk.py .fire-build/regressions/fawk
+          bin=.fire-build/regressions/${TARGETS%% *}; failed=
+          python -B bench/dropin/fuzz_walk.py "$bin/ffd" "$bin/fdu" || failed="$failed walk"
+          python -B bench/dropin/fuzz_fgrep.py "$bin/fgrep" || failed="$failed fgrep"
+          python -B bench/dropin/fuzz_fawk.py "$bin/fawk" --failures 200 || failed="$failed fawk"
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: tools-${{ matrix.host.name }}
+          path: .fire-build/regressions/
+          include-hidden-files: true
+          if-no-files-found: error
+      # Windows has no references, so its machines run the kits and the buffers of the runtime only.
+      - name: Build the kits and a test of the runtime for Windows
+        if: matrix.host.name == 'linux-x64' && !cancelled()
+        run: |
+          sh tools/package_tools.sh .fire-build/windows/kits --target windows-x64 --target windows-arm64
+          python -B bench/check_os_win.py --build .fire-build/windows/runtime
+      - uses: actions/upload-artifact@v4
+        if: matrix.host.name == 'linux-x64' && !cancelled()
+        with:
+          name: windows
+          path: .fire-build/windows/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # Fire against Blood on the files that the tools are tuned on; the output of each run has to be that of the standard
+  # tool. Machines of GitHub are shared, so a few hundredths are noise. These numbers are for tuning, not for publishing.
+  timings:
+    needs: tools
+    if: ${{ !cancelled() && needs.tools.result != 'cancelled' && github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {name: linux-x64, os: ubuntu-24.04, target: linux-x64-v3}
+          - {name: linux-arm64, os: ubuntu-24.04-arm, target: linux-arm64}
+          - {name: macos-arm64, os: macos-26, target: native}
+    runs-on: ${{ matrix.host.os }}
+    timeout-minutes: 60
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-timings-${{ matrix.host.name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the references
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install ripgrep fd coreutils; exit; fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gawk jq ripgrep fd-find
+          mkdir -p "$RUNNER_TEMP/ref"; ln -s /usr/bin/fdfind "$RUNNER_TEMP/ref/fd"; echo "$RUNNER_TEMP/ref" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tools-${{ matrix.host.name }}
+          path: tools
+      - uses: actions/cache@v4
+        with:
+          path: corpora
+          key: corpora-dev-blood-2
+      - name: Fetch the files and Blood
+        run: |
+          chmod +x tools/*/*
+          python -B bench/dropin/fetch_blood.py ${{ matrix.host.name }} blood
+          [ -f corpora/dev/manifest.json ] && [ -f corpora/blood/manifest.json ] || python -B bench/dropin/bench_corpora.py fetch --root corpora --splits dev,blood
+      - name: Time them
+        run: |
+          threads=$(python -c 'import os; print(min(4, os.cpu_count()))')
+          for split in dev blood; do for j in 1 "$threads"; do
+            echo "::group::$split, $j threads"
+            python -B bench/dropin/bench_corpora.py run --root corpora --split $split --fire-dir tools/${{ matrix.host.target }} --blood-dir blood --threads $j --rounds 15 --budget 2 --no-ref-timing | tee "$RUNNER_TEMP/table"
+            echo "::endgroup::"
+            { echo "$split, $j threads: $(tail -1 "$RUNNER_TEMP/table")"; grep 'blood/fire  0' "$RUNNER_TEMP/table" || true; echo; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done; done
+
+  windows:
+    needs: tools
+    if: ${{ !cancelled() && needs.tools.result != 'cancelled' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-windows-${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: windows
+      - run: python -B bench/check_os_win.py --run windows/runtime
+      - name: The five tools
+        shell: python
+        run: |
+          import os, pathlib, shutil, subprocess, sys
+          archive, = pathlib.Path('windows/kits').glob(f"fire-tools-*-windows-{os.environ['RUNNER_ARCH'].lower()}.zip")
+          shutil.unpack_archive(archive, 'kit')
+          kit, = pathlib.Path('kit').iterdir()
+          subprocess.run([sys.executable, '-I', 'tools/portable/smoke.py', kit], check=True)

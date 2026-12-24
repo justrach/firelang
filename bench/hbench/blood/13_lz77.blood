@@ -1,0 +1,167 @@
+// hbench 13_lz77: make a 16 MiB semi-repetitive corpus, compress it with a hash-table LZ77,
+// decompress it, compare, and hash the output with FNV-1a.
+// Differences from the C program:
+// - buffers are zero-filled when made (as in the Rust program);
+// - every read and write is bounds-checked; the match compare and the match copy take slices
+//   first, so that one check replaces a check per byte, and still go byte by byte as in C;
+// - literal runs are copied with `std.slice.copy_bytes` and the final compare is the library's
+//   slice equality, where C calls memcpy and memcmp;
+// - the decompressor gets a slice of the compressed bytes instead of a pointer and a length.
+namespace app
+
+const CORPUS_LEN: u64 = 16 * 1024 * 1024
+const HASH_SIZE: u64 = 65536
+const MAX_DIST: u64 = 32767
+const MAX_MATCH: u64 = 131
+const NONE: u32 = 0xFFFF_FFFF
+
+@inline
+priv fn load_u32_le(p: [u8], at: u64) -> u32 {
+    p[at].to_u32() | (p[at + 1].to_u32() << 8) | (p[at + 2].to_u32() << 16) | (p[at + 3].to_u32() << 24)
+}
+
+@inline
+@overflow(wrap)
+priv fn hash4(v: u32) -> u64 { ((v * 2654435761) >> 16).to_u64() }
+
+/// Writes `src[from..to]` as runs of at most 128 literal bytes; returns the new output position.
+@inline
+@overflow(wrap)
+priv fn put_literals(src: [u8], from: u64, to: u64, mut dst: [u8], at: u64) -> u64 {
+    let op = at
+    let lit = from
+    while lit < to {
+        let chunk = std.num.min(to - lit, 128)
+        dst[op] = (chunk - 1).to_u8()
+        op += 1
+        std.slice.copy_bytes(mut dst[op..op + chunk], src[lit..lit + chunk])
+        op += chunk
+        lit += chunk
+    }
+    op
+}
+
+@overflow(wrap)
+priv fn compress(src: [u8], mut dst: [u8]) -> u64 {
+    let n = src.len()
+    let table: Vec<u32> = Vec.filled(HASH_SIZE, NONE)
+    let ht = table.view_of_mut()
+    let ip: u64 = 0
+    let op: u64 = 0
+    let lit_start: u64 = 0
+
+    while ip + 4 <= n {
+        let h = hash4(load_u32_le(src, ip))
+        let cand = ht[h]
+        ht[h] = ip.to_u32()
+
+        let best_len: u64 = 0
+        let best_dist: u64 = 0
+        let c = cand.to_u64()
+        if cand != NONE && ip > c && ip - c <= MAX_DIST {
+            let max_l = std.num.min(n - ip, MAX_MATCH)
+            let old = src[c..c + max_l]
+            let new = src[ip..ip + max_l]
+            let mlen: u64 = 0
+            while mlen < max_l && old[mlen] == new[mlen] { mlen += 1 }
+            if mlen >= 4 {
+                best_len = mlen
+                best_dist = ip - c
+            }
+        }
+
+        if best_len >= 4 {
+            op = put_literals(src, lit_start, ip, mut dst, op)
+            dst[op] = (128 + (best_len - 4)).to_u8()
+            dst[op + 1] = best_dist.to_u8()
+            dst[op + 2] = (best_dist >> 8).to_u8()
+            op += 3
+
+            let next_ip = ip + best_len
+            let cur = ip + 1
+            while cur < next_ip && cur + 4 <= n {
+                ht[hash4(load_u32_le(src, cur))] = cur.to_u32()
+                cur += 1
+            }
+            ip = next_ip
+            lit_start = ip
+        } else {
+            ip += 1
+        }
+    }
+    put_literals(src, lit_start, n, mut dst, op)
+}
+
+/// Copies the rest of `out` from `dist` bytes back, byte by byte: source and target may overlap.
+@inline
+priv fn copy_match(mut out: [u8], dist: u64) {
+    for k in dist..out.len() { out[k] = out[k - dist] }
+}
+
+@overflow(wrap)
+priv fn decompress(src: [u8], mut dst: [u8]) -> u64 {
+    let ip: u64 = 0
+    let op: u64 = 0
+    while ip < src.len() {
+        let tag = src[ip]
+        ip += 1
+        if tag < 128 {
+            let len = tag.to_u64() + 1
+            std.slice.copy_bytes(mut dst[op..op + len], src[ip..ip + len])
+            ip += len
+            op += len
+        } else {
+            let len = (tag - 128).to_u64() + 4
+            let dist = src[ip].to_u64() | (src[ip + 1].to_u64() << 8)
+            ip += 2
+            copy_match(mut dst[op - dist..op + len], dist)
+            op += len
+        }
+    }
+    op
+}
+
+const PHRASE: [u8; 81] = b"GET /api/v2/telemetry/frame?engine=bitters&shader=spirv16&pass=deferred HTTP/1.1\n"
+
+@overflow(wrap)
+priv fn make_corpus(mut src: [u8]) {
+    let rng: u64 = 0x123456789ABCDEF0
+    let pos: u64 = 0
+    while pos < CORPUS_LEN {
+        rng += 0x9E3779B97F4A7C15
+        let z = rng
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+        z = z ^ (z >> 31)
+        if (z & 3) != 0 {
+            let take = std.num.min(CORPUS_LEN - pos, PHRASE.len())
+            std.slice.copy_bytes(mut src[pos..pos + take], PHRASE[0..take])
+            if take > 12 { src[pos + 11] = '0' + ((z >> 4) & 7).to_u8() }
+            pos += take
+        } else {
+            let run = std.num.min(8 + ((z >> 8) & 15), CORPUS_LEN - pos)
+            for k in 0..run {
+                src[pos + k] = ((z >> ((k & 7) * 8)) ^ (pos + k)).to_u8()
+            }
+            pos += run
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn fnv1a(d: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for b in d { h = (h ^ b.to_u64()) * 1099511628211 }
+    h
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let src: Vec<u8> = Vec.zeroed_u8(CORPUS_LEN)
+    let comp: Vec<u8> = Vec.zeroed_u8(CORPUS_LEN + CORPUS_LEN / 32 + 64)
+    let dec: Vec<u8> = Vec.zeroed_u8(CORPUS_LEN)
+    make_corpus(mut src.view_of_mut())
+    let comp_len = compress(src, mut comp.view_of_mut())
+    let dec_len = decompress(comp.view_of()[0..comp_len], mut dec.view_of_mut())
+    assert dec_len == CORPUS_LEN && src.view_of().eq(dec.view_of())
+    std.sys.Stdio.write_out("RESULT=$comp_len:${fnv1a(dec)}\n")?
+}

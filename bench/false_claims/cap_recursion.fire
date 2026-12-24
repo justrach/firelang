@@ -1,0 +1,9 @@
+-- false claim: reading the capacity twice through recursion gives one value
+-- expect: cannot prove subtraction stays nonnegative
+partial def f(k: u64) : u64 :=
+  if k = 0 then (let b := byteBuf(8); let c := byteBufCap(b); let d := byteBufDrop(b); c) else
+  let x := f(0);
+  let big := byteBuf(500); let e := byteBufDrop(big);
+  let y := f(0);
+  if x = y then 7 else (0 - 1)
+#eval f(1)

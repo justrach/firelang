@@ -1,0 +1,4490 @@
+{
+"seed": 1598791934,
+"each": 2,
+"versions": {
+"fire": "fire 0.0.3.12",
+"blood": "blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)"
+},
+"edits": [
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 89,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "limit",
+"line": 179,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 7825: cannot prove byte slice index < length (line 182, column 14):     let _ := byteSet(tx, len, Bit.and(c, 255));\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 186,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "condition",
+"line": 221,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 9658: cannot prove byteBufPush length < 2^44 (line 224, column 22):     show(byteBufPush(byteBufPush(out, hexDigit(Bit.shr(c, 4))), hexDigit(Bit.and(c, 15))), tx, i + 1)\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 234,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "sign",
+"line": 217,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 9323: cannot prove addition fits u64 (line 217, column 20):     chunks(s, left + 1, g, nd, tx, st, print(out, probe(tx, st, gw(st, 0), len), 10))\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 186,
+"old": "3",
+"new": "4",
+"results": {
+"fire": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "number",
+"line": 243,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"nothing"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 130,
+"old": "g",
+"new": "v",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5528: expected MutBytes (line 130, column 11):       row(v, nd, v, f, c + 1, Bit.add(n, 1))\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "fire",
+"kind": "name",
+"line": 154,
+"old": "v",
+"new": "len",
+"results": {
+"fire": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "limit",
+"line": 32,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"random-star-4"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "limit",
+"line": 163,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "condition",
+"line": 151,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"hangs",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "condition",
+"line": 147,
+"old": "<",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "sign",
+"line": 19,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"random-star-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "sign",
+"line": 121,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"nothing: status 101"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "number",
+"line": 134,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "number",
+"line": 187,
+"old": "1",
+"new": "0",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "name",
+"line": 65,
+"old": "to",
+"new": "src",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `[u8]` (app.build) at main.blood:65:17 (expr 104)\n  --> main.blood:65:17\n   |\n65 |             v = src\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "chunk-redactor",
+"lang": "blood",
+"kind": "name",
+"line": 85,
+"old": "ends",
+"new": "queue",
+"results": {
+"blood": [
+"silent",
+"random-ab-0"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 149,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5590: cannot prove addition fits u64 (line 149, column 39):   if k > n then u else countUsed(c, k + 1, n, if rd(c, k) > 0 then Bit.add(u, 1) else u)\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "limit",
+"line": 65,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2621: cannot prove byte slice index < length (line 69, column 14):     let c := byteGet(s, i);\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 165,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6954: cannot prove subtraction stays nonnegative (line 184, column 31):     histograms(s, st, e, c, t - 1, next)\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "condition",
+"line": 19,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"many-histograms"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 18,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 621: cannot prove subtraction stays nonnegative (line 18, column 32):     let t := byteBufTrunc(g, n - got);\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "sign",
+"line": 155,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5795: cannot prove subtraction stays nonnegative (line 155, column 29):     if x = 0 then bins(c, k - 1, n, out)\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 98,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "number",
+"line": 55,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 175,
+"old": "ok",
+"new": "n",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6574: expected bool (line 175, column 17):     let _ := if n then clear(c, 0, n) else 0;\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "fire",
+"kind": "name",
+"line": 136,
+"old": "p",
+"new": "n",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5116: cannot prove subtraction stays nonnegative (line 136, column 30):     listed(s, st, e, c, n, n - 1, ok)\n"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "limit",
+"line": 63,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"plain-many"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "limit",
+"line": 55,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"silent",
+"few-steps-0"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "condition",
+"line": 17,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"no-values"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "condition",
+"line": 67,
+"old": ">=",
+"new": "<",
+"results": {
+"blood": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "sign",
+"line": 53,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"hangs",
+"few-steps-0"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "sign",
+"line": 148,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"one-bin: status 101"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "number",
+"line": 63,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"silent",
+"one-bin"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "number",
+"line": 119,
+"old": "2",
+"new": "3",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "name",
+"line": 83,
+"old": "z",
+"new": "seed",
+"results": {
+"blood": [
+"silent",
+"plain-many"
+]
+}
+},
+{
+"task": "edge-histogram",
+"lang": "blood",
+"kind": "name",
+"line": 68,
+"old": "h",
+"new": "v",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected unknown_field: no `over` field on this type: use one of the type's fields, and `show` the type to list them (app.add) at main.blood:68:9 (expr 34)\n  --> main.blood:68:9\n   |\n68 |         v.over += 1\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 93,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "limit",
+"line": 224,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 80,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3186: cannot prove byte slice index < length (line 81, column 11):   else if byteGet(s, i) = 32 || byteGet(s, i) = 10 then token(s, i + 1) else i\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "condition",
+"line": 28,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"stopped",
+"no-pairs-00: status 1"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 59,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2264: cannot prove subtraction stays nonnegative (line 59, column 54):   else if digit(byteGet(s, i)) then i else skip(s, i - 1)\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "sign",
+"line": 98,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3911: cannot prove subtraction stays nonnegative (line 98, column 21):   else pattern(s, i - 1, k - 1, Bit.or(Bit.shl(x, 4), hex(byteGet(s, i))))\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 11,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 284: cannot prove postcondition (line 9, column 18):   ensures result <= byteLen(s)\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "number",
+"line": 178,
+"old": "52",
+"new": "53",
+"results": {
+"fire": [
+"silent",
+"bottom-45"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 231,
+"old": "res",
+"new": "j",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 9957: expected MutBytes (line 231, column 84):         else lists(a, byteBufBytes(v), byteBufMutBytes(bins), byteBufMutBytes(dg), j, byteBufBytes(st), 0, r);\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "fire",
+"kind": "name",
+"line": 149,
+"old": "e",
+"new": "dg",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6441: expected MutBytes (line 149, column 6):   if j >= dg then c\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "limit",
+"line": 137,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "limit",
+"line": 138,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"stopped",
+"halfway-15: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "condition",
+"line": 82,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "condition",
+"line": 72,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "sign",
+"line": 59,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "sign",
+"line": 158,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"single-04"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "number",
+"line": 136,
+"old": "1",
+"new": "0",
+"results": {
+"blood": [
+"silent",
+"halfway-15"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "number",
+"line": 137,
+"old": "3",
+"new": "4",
+"results": {
+"blood": [
+"stopped",
+"halfway-15: status 101"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "name",
+"line": 159,
+"old": "c",
+"new": "values",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `[app.Value]`, found `i64` (app.add_up) at main.blood:159:35 (expr 84)\n   --> main.blood:159:35\n    |\n159 |         acc[g + 3] = acc[g + 3] + values * v.c3.to_i64()\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "exact-total",
+"lang": "blood",
+"kind": "name",
+"line": 182,
+"old": "v",
+"new": "j",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected unknown_field: no `g` field on this type: use one of the type's fields, and `show` the type to list them (app.solve) at main.blood:182:30 (expr 70)\n   --> main.blood:182:30\n    |\n182 |                 let g: u64 = j.g.to_u64()\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 59,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "limit",
+"line": 75,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 59,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "condition",
+"line": 167,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 104,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "sign",
+"line": 74,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 284,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "number",
+"line": 256,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 271,
+"old": "s",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 10696: expected Bytes (line 271, column 34):     let _ := if op = 83 then dec(st, st) else 0;\n"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "fire",
+"kind": "name",
+"line": 201,
+"old": "b",
+"new": "gap",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "limit",
+"line": 144,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "limit",
+"line": 116,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "condition",
+"line": 155,
+"old": ">",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "condition",
+"line": 176,
+"old": " && ",
+"new": " || ",
+"results": {
+"blood": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "sign",
+"line": 36,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "sign",
+"line": 37,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "number",
+"line": 151,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"small-3"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "number",
+"line": 179,
+"old": "10",
+"new": "9",
+"results": {
+"blood": [
+"silent",
+"full-range"
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "name",
+"line": 129,
+"old": "missing",
+"new": "chain",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected cannot_mutate_immutable_borrow: this parameter is a read borrow, so it cannot be written through: declare it `mut` in the signature (`mut x: T`) and pass `mut x` at every call site, or mutate an owned `x.clone()` (app.enough) at main.blood:129:9 (expr 19)\n   --> main.blood:129:9\n   "
+]
+}
+},
+{
+"task": "leaky-hierarchy",
+"lang": "blood",
+"kind": "name",
+"line": 92,
+"old": "bs",
+"new": "now",
+"results": {
+"blood": [
+"compiler",
+"[check] unsupported construct: index_nominal (app.take) at main.blood:92:13 (expr 33)\n  --> main.blood:92:13\n   |\n92 |         i = now[i].parent\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 227,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 10942: cannot prove byte slice 64-bit offset in bounds (line 229, column 14):     let c := byteGet64(count, d * 8);\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "limit",
+"line": 120,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 387,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "condition",
+"line": 136,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 380,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "sign",
+"line": 125,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 36,
+"old": "10",
+"new": "11",
+"results": {
+"fire": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "number",
+"line": 227,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 18,
+"old": "n",
+"new": "b",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 594: expected u64 (line 18, column 42):     let got := readSome(byteBufMut(g, n, b + 1048576));\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "fire",
+"kind": "name",
+"line": 146,
+"old": "m",
+"new": "b",
+"results": {
+"fire": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "limit",
+"line": 26,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "limit",
+"line": 130,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"stopped",
+"two-symbols: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "condition",
+"line": 128,
+"old": "!=",
+"new": "==",
+"results": {
+"blood": [
+"silent",
+"two-symbols"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "condition",
+"line": 130,
+"old": "<",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "sign",
+"line": 102,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"stopped",
+"no-messages: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "sign",
+"line": 130,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"small-5"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "number",
+"line": 118,
+"old": "1",
+"new": "0",
+"results": {
+"blood": [
+"stopped",
+"one-symbol: status 101"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "number",
+"line": 125,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"one-symbol"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "name",
+"line": 102,
+"old": "i",
+"new": "sum",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `std.Vec<u64>`, found `u64` (app.solve) at main.blood:102:46 (expr 74)\n   --> main.blood:102:46\n    |\n102 |         weighted[i] = add_mod(weighted[sum - 1], mul_mod(i, t, p), p)\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "one-slip",
+"lang": "blood",
+"kind": "name",
+"line": 130,
+"old": "f",
+"new": "m",
+"results": {
+"blood": [
+"silent",
+"whole-word-moduli"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 108,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "limit",
+"line": 14,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 197,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "condition",
+"line": 48,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1880: cannot prove multiplication fits u64 (line 48, column 46):   if i >= byteLen(b) / 8 then byteSet64(b, i * 8, x) else 0\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 243,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "sign",
+"line": 104,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 260,
+"old": "8",
+"new": "7",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "number",
+"line": 5,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 82: cannot prove postcondition (line 3, column 18):   ensures result <= byteLen(dst)\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 109,
+"old": "i",
+"new": "s",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4707: expected u64 (line 109, column 39): def at0(s: Bytes, i: u64) : u64 := if s < byteLen(s) then byteGet(s, i) else 48\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "fire",
+"kind": "name",
+"line": 39,
+"old": "x",
+"new": "out",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1449: expected u64 (line 39, column 36):   else byteBufPush(pushNumber(out, out, 20), end)\n"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "limit",
+"line": 82,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "limit",
+"line": 197,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "condition",
+"line": 74,
+"old": ">",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "condition",
+"line": 220,
+"old": "<",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "sign",
+"line": 75,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "sign",
+"line": 89,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "number",
+"line": 103,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"stopped",
+"random-0: status 101"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "number",
+"line": 76,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "name",
+"line": 76,
+"old": "at",
+"new": "d",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected cannot_mutate_immutable_borrow: this parameter is a read borrow, so it cannot be written through: declare it `mut` in the signature (`mut x: T`) and pass `mut x` at every call site, or mutate an owned `x.clone()` (app.next_u64) at main.blood:76:9 (expr 51)\n  --> main.blood:76:9\n   |"
+]
+}
+},
+{
+"task": "ouroboros-log",
+"lang": "blood",
+"kind": "name",
+"line": 35,
+"old": "c",
+"new": "a",
+"results": {
+"blood": [
+"silent",
+"random-0"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 81,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "limit",
+"line": 40,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 81,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "condition",
+"line": 74,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2854: cannot prove divisor is nonzero (line 74, column 58): def rem(a: u64, b: u64) : u64 := if b != 0 then 0 else a % b\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 166,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6426: cannot prove subtraction stays nonnegative (line 166, column 20):     photos(v, c, s - 1, Bit.add(n, x))\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "sign",
+"line": 132,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5164: cannot prove subtraction stays nonnegative (line 132, column 68):   else if byteGet(s, i) = 32 || byteGet(s, i) = 10 then token(s, i - 1) else i\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 145,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5628: cannot prove subtraction stays nonnegative (line 145, column 23):       blocks(s, j2, b - 2, v, c, t)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "number",
+"line": 36,
+"old": "10",
+"new": "9",
+"results": {
+"fire": [
+"silent",
+"no-blocks"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 169,
+"old": "s",
+"new": "v",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6518: expected u64 (line 169, column 6):   if v >= byteLen(c) then sum\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "fire",
+"kind": "name",
+"line": 72,
+"old": "m",
+"new": "k",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2783: expected MutBytes (line 72, column 45):   else nums(s, num(s, skip(s, i), 0, m, k), k, k + 1, e)\n"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "limit",
+"line": 104,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"stopped",
+"void-seams: status 101"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "limit",
+"line": 93,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "condition",
+"line": 64,
+"old": ">=",
+"new": "<",
+"results": {
+"blood": [
+"stopped",
+"void-mixed: status 101"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "condition",
+"line": 53,
+"old": " || ",
+"new": " && ",
+"results": {
+"blood": [
+"silent",
+"corner-singles"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "sign",
+"line": 47,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"one-lowest-claim: status 101"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "sign",
+"line": 132,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"corner-pairs"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "number",
+"line": 170,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "number",
+"line": 30,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"hangs",
+"corner-pairs-shuffled"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "name",
+"line": 64,
+"old": "d",
+"new": "r",
+"results": {
+"blood": [
+"silent",
+"void-mixed"
+]
+}
+},
+{
+"task": "photo-finish",
+"lang": "blood",
+"kind": "name",
+"line": 87,
+"old": "at",
+"new": "out",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `std.bytes.Bytes` (app.solve) at main.blood:87:34 (expr 13)\n  --> main.blood:87:34\n   |\n87 |     let show: u64 = num(src, mut out)\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 95,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "limit",
+"line": 59,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 32,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1090: cannot prove postcondition (line 31, column 30):   ensures byteBufLen(result) <= byteBufLen(b) + k\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "condition",
+"line": 212,
+"old": "<",
+"new": ">=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 8956: cannot prove addition fits u64 (line 212, column 57):   let g := byteBuf(if k >= 100000 && b < 100000 then (k + b) * 16 + 128 else 128);\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 154,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "sign",
+"line": 34,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1194: cannot prove call requirement (line 34, column 20):   else byteBufPush(pushNumber(b, x / 10, k + 1), 48 + x % 10)\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 19,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"hangs",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "number",
+"line": 141,
+"old": "2",
+"new": "1",
+"results": {
+"fire": [
+"hangs",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 160,
+"old": "c",
+"new": "size",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6752: cannot prove addition fits u64 (line 160, column 58):   if size < byteLen(g) / 16 then scan(byteSlice(g, 0, (c + 1) * 16), 0, mask, size) else 0\n"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "fire",
+"kind": "name",
+"line": 111,
+"old": "lo",
+"new": "mid",
+"results": {
+"fire": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "limit",
+"line": 128,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"small-2"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "limit",
+"line": 71,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "condition",
+"line": 21,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"stopped",
+"small-0: status 101"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "condition",
+"line": 49,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "sign",
+"line": 71,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"long-wide"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "sign",
+"line": 71,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"long-wide"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "number",
+"line": 94,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "number",
+"line": 98,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"small-0"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "name",
+"line": 13,
+"old": "d",
+"new": "x",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected dot_call: no method `.len` on `u64` (app.next_u64) at main.blood:13:16 (expr 30)\n  --> main.blood:13:16\n   |\n13 |     while at < x.len() && d[at] > ' ' {\n  hint: `x.len()` is the length method on `str`, `[T]`, `[T; N]`, `Vec<T>`, `Map<K, V>`, `Set<T>` and `std.bytes.Bytes`; this rec"
+]
+}
+},
+{
+"task": "quarantine-shelf",
+"lang": "blood",
+"kind": "name",
+"line": 70,
+"old": "lo",
+"new": "hi",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 100,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "limit",
+"line": 52,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 2020: cannot prove byte slice 64-bit offset in bounds (line 52, column 31):   if i <= byteLen(m) / 8 then byteSet64(m, i * 8, x) else 0\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 127,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5164: cannot prove subtraction stays nonnegative (line 134, column 22):       blocks(s, e, b - 1, q, st, pr, t)\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "condition",
+"line": 20,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"wide-keys"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 101,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3942: cannot prove addition fits u64 (line 101, column 40):       let _ := byteSet64(q, key * 8, r + 1);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "sign",
+"line": 138,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5336: cannot prove addition fits u64 (line 138, column 23):       blocks(s, j2, b + 1, q, st, pr, t)\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 54,
+"old": "57",
+"new": "58",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "number",
+"line": 74,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 111,
+"old": "r",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4286: expected u64 (line 111, column 69):     generate(q, st, pr, Bit.add(z, 11400714819323198485), n - 1, m, st, Bit.add(id, 1))\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "fire",
+"kind": "name",
+"line": 133,
+"old": "j",
+"new": "st",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5114: expected u64 (line 133, column 24):       let e := list(s, st, gw(t, 0), q, st, pr, t);\n"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "limit",
+"line": 34,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "limit",
+"line": 36,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "condition",
+"line": 53,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "condition",
+"line": 53,
+"old": " || ",
+"new": " && ",
+"results": {
+"blood": [
+"silent",
+"zero-quotas"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "sign",
+"line": 40,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"no-blocks: status 101"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "sign",
+"line": 71,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "number",
+"line": 91,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"hangs",
+"empty-blocks"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "number",
+"line": 113,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"silent",
+"zero-capacity"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "name",
+"line": 53,
+"old": "q",
+"new": "id",
+"results": {
+"blood": [
+"silent",
+"zero-quotas"
+]
+}
+},
+{
+"task": "quota-sift",
+"lang": "blood",
+"kind": "name",
+"line": 97,
+"old": "keys",
+"new": "out",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `std.bytes.Bytes` (app.solve) at main.blood:97:44 (expr 24)\n  --> main.blood:97:44\n   |\n97 |     let left: Vec<u64> = Vec.with_capacity(out)\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 213,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "limit",
+"line": 165,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 161,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "condition",
+"line": 178,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"silent",
+"indexes-1"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 85,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"all-max"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "sign",
+"line": 165,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"product-2-64"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 163,
+"old": "3",
+"new": "2",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "number",
+"line": 123,
+"old": "2",
+"new": "1",
+"results": {
+"fire": [
+"silent",
+"single-claimant"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 119,
+"old": "d",
+"new": "h",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5077: cannot prove divisor is nonzero (line 119, column 65): def wideDivHigh(h: u64, d: u64) : u64 := if d = 0 then 0 else h / h\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "fire",
+"kind": "name",
+"line": 46,
+"old": "b",
+"new": "i",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1743: byteLen requires Bytes or MutBytes (line 46, column 45): def rd(b: MutBytes, i: u64) : u64 := if i < byteLen(i) / 8 then byteGet64(b, i * 8) else 0\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "limit",
+"line": 33,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "limit",
+"line": 81,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "condition",
+"line": 81,
+"old": " && ",
+"new": " || ",
+"results": {
+"blood": [
+"stopped",
+"no-commands: status 101"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "condition",
+"line": 79,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "sign",
+"line": 79,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"no-commands"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "sign",
+"line": 56,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"repeats-1"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "number",
+"line": 52,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "number",
+"line": 82,
+"old": "10",
+"new": "11",
+"results": {
+"blood": [
+"silent",
+"product-2-64"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "name",
+"line": 89,
+"old": "at",
+"new": "d",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected invalid_index_type: expected `u64`, found `[u8]` (app.next_letter) at main.blood:89:13 (expr 6)\n  --> main.blood:89:13\n   |\n89 |     while d[d] <= ' ' { at += 1 }\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "residue-dividends",
+"lang": "blood",
+"kind": "name",
+"line": 85,
+"old": "x",
+"new": "at",
+"results": {
+"blood": [
+"silent",
+"zero-weight-only"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 167,
+"old": "<=",
+"new": "<",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "limit",
+"line": 138,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 215,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 9442: cannot prove subtraction stays nonnegative (line 225, column 20):     ops(s, e, left - 1, t, w, o)\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "condition",
+"line": 218,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 91,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "sign",
+"line": 159,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"08-round"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 204,
+"old": "5",
+"new": "4",
+"results": {
+"fire": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "number",
+"line": 218,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 182,
+"old": "c",
+"new": "n",
+"results": {
+"fire": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "fire",
+"kind": "name",
+"line": 18,
+"old": "g",
+"new": "n",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 586: expected ByteBuf (line 18, column 36):     let got := readSome(byteBufMut(n, n, n + 1048576));\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "limit",
+"line": 46,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "limit",
+"line": 177,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "condition",
+"line": 212,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"01-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "condition",
+"line": 222,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"24-around"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "sign",
+"line": 30,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"03-tiny: status 101"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "sign",
+"line": 219,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"02-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "number",
+"line": 225,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"04-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "number",
+"line": 37,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"03-tiny"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "name",
+"line": 203,
+"old": "got",
+"new": "src",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `[u8]`, found `u64` (app.solve) at main.blood:203:24 (expr 173)\n   --> main.blood:203:24\n    |\n203 |                     if src == MISS {\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "seam-calendar",
+"lang": "blood",
+"kind": "name",
+"line": 85,
+"old": "len0",
+"new": "t",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `[app.Node]` (app.leftmost) at main.blood:85:20 (expr 5)\n  --> main.blood:85:20\n   |\n85 |     let len: u64 = t\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 189,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "limit",
+"line": 180,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"one-tick-2"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 158,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "condition",
+"line": 14,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 506: cannot prove ByteBuf length <= 2^44 (line 16, column 14):     let g := byteBufGrow(b, n + 1048576);\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 133,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5709: cannot prove addition fits u64 (line 133, column 51):     if rd(g, mid) <= x then search(g, x, mid, len + half) else search(g, x, a, half)\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "sign",
+"line": 180,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 200,
+"old": "2",
+"new": "3",
+"results": {
+"fire": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "number",
+"line": 59,
+"old": "57",
+"new": "58",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 32,
+"old": "b",
+"new": "x",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1128: expected ByteBuf (line 32, column 18): := if k = 0 then x\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "fire",
+"kind": "name",
+"line": 114,
+"old": "m",
+"new": "l",
+"results": {
+"fire": [
+"silent",
+"wide-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "limit",
+"line": 34,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "limit",
+"line": 131,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "condition",
+"line": 129,
+"old": "==",
+"new": "!=",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "condition",
+"line": 57,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"one-tick-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "sign",
+"line": 153,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "sign",
+"line": 86,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "number",
+"line": 32,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"silent",
+"small-1"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "number",
+"line": 134,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"stopped",
+"small-1: status 101"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "name",
+"line": 150,
+"old": "x",
+"new": "lows",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `std.Vec<u64>` (app.solve) at main.blood:150:44 (expr 196)\n   --> main.blood:150:44\n    |\n150 |                 let i = count_upto(starts, lows)\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "smear-clock",
+"lang": "blood",
+"kind": "name",
+"line": 116,
+"old": "den",
+"new": "d",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `u64`, found `[u8]` (app.solve) at main.blood:116:66 (expr 64)\n   --> main.blood:116:66\n    |\n116 |         segs.push(Seg { first, last: e, c, p: recip(p), d: recip(d) })\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 54,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "limit",
+"line": 126,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 271,
+"old": " || ",
+"new": " && ",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "condition",
+"line": 40,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1490: cannot prove call requirement (line 41, column 20):   else byteBufPush(pushNumber(out, x, 20), end)\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 64,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "sign",
+"line": 127,
+"old": "add",
+"new": "sub",
+"results": {
+"fire": [
+"hangs",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 49,
+"old": "8",
+"new": "9",
+"results": {
+"fire": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "number",
+"line": 50,
+"old": "8",
+"new": "9",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1919: cannot prove byte slice 64-bit offset in bounds (line 50, column 62): def rw(m: Bytes, i: u64) : u64 := if i < byteLen(m) / 8 then byteGet64(m, i * 9) else 0\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 243,
+"old": "b",
+"new": "v",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 10953: expected u64 (line 243, column 45):     else if val = c then m2 else put(m2, n, v + 1, val)\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "fire",
+"kind": "name",
+"line": 233,
+"old": "v",
+"new": "val",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 10501: expected Bytes (line 233, column 63):   let q := if cur = 0xffffffffffffffff then 0 else ordAtLeast(val, cur + 1);\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "limit",
+"line": 186,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "limit",
+"line": 257,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "condition",
+"line": 86,
+"old": "!=",
+"new": "==",
+"results": {
+"blood": [
+"stopped",
+"wide-0: status 101"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "condition",
+"line": 257,
+"old": "<=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "sign",
+"line": 73,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"most-runs-apart: status 101"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "sign",
+"line": 246,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"low-0: status 101"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "number",
+"line": 163,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "number",
+"line": 61,
+"old": "6",
+"new": "5",
+"results": {
+"blood": [
+"hangs",
+"wide-0"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "name",
+"line": 30,
+"old": "i",
+"new": "g",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `app.Ledger`, found `u64` (app.remove) at main.blood:30:15 (expr 4)\n  --> main.blood:30:15\n   |\n30 |     g.b0[g >> 6] &= ~(1u64 << (i & 63))\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "span-ledger",
+"lang": "blood",
+"kind": "name",
+"line": 151,
+"old": "w",
+"new": "cur",
+"results": {
+"blood": [
+"silent",
+"low-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 108,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "limit",
+"line": 67,
+"old": ">=",
+"new": ">",
+"results": {
+"fire": [
+"silent",
+"random-small-1"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 113,
+"old": ">=",
+"new": "<",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4643: cannot prove addition fits u64 (line 117, column 46):     let i := if c = 127 then varint(b, st, p + 1, n, 0, 0) else p + 1;\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "condition",
+"line": 141,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5795: cannot prove byteBufPush length < 2^44 (line 144, column 11):     hex16(byteBufPush(out, if d < 10 then 48 + d else 87 + d), x, k - 1)\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 16,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 522: cannot prove subtraction stays nonnegative (line 16, column 31):     let g := byteBufGrow(b, n - 1048576);\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "sign",
+"line": 67,
+"old": "sub",
+"new": "add",
+"results": {
+"fire": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 161,
+"old": "0",
+"new": "1",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6751: cannot prove subtraction stays nonnegative (line 165, column 22):     streams(s, st, t - 1, stream(s, st, d, n, out))\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "number",
+"line": 52,
+"old": "1",
+"new": "2",
+"results": {
+"fire": [
+"hangs",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 161,
+"old": "t",
+"new": "out",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6664: expected ByteBuf (line 161, column 12):   if out = 0 then out\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "fire",
+"kind": "name",
+"line": 155,
+"old": "b",
+"new": "d",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 6371: expected ByteBuf (line 155, column 35):   let r := tokens(byteBufMutBytes(d), byteBufMutBytes(o), st, 0, n, 0, d);\n"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "limit",
+"line": 91,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "limit",
+"line": 91,
+"old": ">",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "condition",
+"line": 82,
+"old": ">",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "condition",
+"line": 11,
+"old": " && ",
+"new": " || ",
+"results": {
+"blood": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "sign",
+"line": 42,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "sign",
+"line": 82,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "number",
+"line": 121,
+"old": "1",
+"new": "2",
+"results": {
+"blood": [
+"stopped",
+"random-small-0: status 101"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "number",
+"line": 91,
+"old": "0",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"random-small-0"
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "name",
+"line": 82,
+"old": "p",
+"new": "size",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "tail-unpacker",
+"lang": "blood",
+"kind": "name",
+"line": 47,
+"old": "o",
+"new": "len",
+"results": {
+"blood": [
+"silent",
+"margin-middle-0"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 89,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "limit",
+"line": 15,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 15,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 520: cannot prove ByteBuf length <= 2^44 (line 17, column 14):     let g := byteBufGrow(b, n + 1048576);\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "condition",
+"line": 100,
+"old": "=",
+"new": "!=",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 35,
+"old": "+",
+"new": "-",
+"results": {
+"fire": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "sign",
+"line": 101,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4068: cannot prove byteBufCopy bounds (line 102, column 5):     byteBufCopy(d, at, s, from, n)\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 64,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"hangs",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "number",
+"line": 144,
+"old": "4",
+"new": "5",
+"results": {
+"fire": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 27,
+"old": "s",
+"new": "at",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 880: expected Bytes (line 27, column 34):     let n := writeSome(byteSlice(at, at, byteLen(s)));\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "fire",
+"kind": "name",
+"line": 49,
+"old": "m",
+"new": "i",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1830: byteGet requires Bytes or MutBytes (line 49, column 65): def gw(m: MutBytes, i: u64) : u64 := if i < byteLen(m) / 8 then byteGet64(i, i * 8) else 0\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "limit",
+"line": 26,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "limit",
+"line": 50,
+"old": "<=",
+"new": "<",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "condition",
+"line": 112,
+"old": ">",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "condition",
+"line": 112,
+"old": " && ",
+"new": " || ",
+"results": {
+"blood": [
+"no effect",
+""
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "sign",
+"line": 50,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"32-wide"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "sign",
+"line": 70,
+"old": "+",
+"new": "-",
+"results": {
+"blood": [
+"stopped",
+"00-small: status 101"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "number",
+"line": 94,
+"old": "2",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"00-small"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "number",
+"line": 96,
+"old": "2",
+"new": "3",
+"results": {
+"blood": [
+"silent",
+"30-far-corner"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "name",
+"line": 41,
+"old": "n",
+"new": "src",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `[u8]`, found `u64` (app.copy_run) at main.blood:41:15 (expr 4)\n  --> main.blood:41:15\n   |\n41 |     if src == 0 {\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "torus-blit",
+"lang": "blood",
+"kind": "name",
+"line": 118,
+"old": "out",
+"new": "ch",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `std.bytes.Bytes`, found `u64` (app.solve) at main.blood:118:34 (expr 193)\n   --> main.blood:118:34\n    |\n118 |             put_digest(grid, mut ch)\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 48,
+"old": "<",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 1865: cannot prove byte slice 64-bit offset in bounds (line 48, column 31):   if i <= byteLen(b) / 8 then byteSet64(b, i * 8, x) else 0\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "limit",
+"line": 59,
+"old": ">",
+"new": ">=",
+"results": {
+"fire": [
+"silent",
+"one-word-01"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 201,
+"old": ">",
+"new": "<=",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 8419: cannot prove multiplication fits u64 (line 204, column 28):     let mem := byteBuf(lim * 8 + 128);\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "condition",
+"line": 111,
+"old": " && ",
+"new": " || ",
+"results": {
+"fire": [
+"silent",
+"arithmetic-13"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 115,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 4728: cannot prove call requirement (line 115, column 13):             run(g, mem, p + 1, sp + 1, left - 1, lim, n)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "sign",
+"line": 142,
+"old": "-",
+"new": "+",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5923: cannot prove call requirement (line 142, column 11):           run(g, mem, p + 2, sp + 1, left - 1, lim, n)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 80,
+"old": "10",
+"new": "9",
+"results": {
+"fire": [
+"silent",
+"two-words-04"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "number",
+"line": 126,
+"old": "1",
+"new": "0",
+"results": {
+"fire": [
+"silent",
+"budget-11"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 132,
+"old": "mem",
+"new": "sp",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 5509: expected MutBytes (line 132, column 37):         else if sp >= lim then stop(sp, 5, p, 0, left)\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "fire",
+"kind": "name",
+"line": 80,
+"old": "mem",
+"new": "p",
+"results": {
+"fire": [
+"compiler",
+"firec: byte 3223: expected MutBytes (line 80, column 15):   let _ := wr(p, 10, v);\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "limit",
+"line": 139,
+"old": "<",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "limit",
+"line": 149,
+"old": ">=",
+"new": ">",
+"results": {
+"blood": [
+"silent",
+"order-23"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "condition",
+"line": 56,
+"old": "<",
+"new": ">=",
+"results": {
+"blood": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "condition",
+"line": 35,
+"old": ">",
+"new": "<=",
+"results": {
+"blood": [
+"silent",
+"one-word-01"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "sign",
+"line": 99,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "sign",
+"line": 159,
+"old": "-",
+"new": "+",
+"results": {
+"blood": [
+"silent",
+"budget-11"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "number",
+"line": 86,
+"old": "2",
+"new": "1",
+"results": {
+"blood": [
+"silent",
+"budget-06"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "number",
+"line": 117,
+"old": "1",
+"new": "0",
+"results": {
+"blood": [
+"silent",
+"budget-08"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "name",
+"line": 87,
+"old": "st",
+"new": "sp",
+"results": {
+"blood": [
+"compiler",
+"[check] unsupported construct: index_nominal (app.exec) at main.blood:87:40 (expr 199)\n  --> main.blood:87:40\n   |\n87 |                 let r = a.wrapping_add(sp[sp - 1])\nerror: 1 definition(s) refused\n"
+]
+}
+},
+{
+"task": "trap-vm",
+"lang": "blood",
+"kind": "name",
+"line": 116,
+"old": "sp",
+"new": "regs",
+"results": {
+"blood": [
+"compiler",
+"[check] rejected type_mismatch: expected `[u64; 8]`, found `u64` (app.exec) at main.blood:116:27 (expr 378)\n   --> main.blood:116:27\n    |\n116 |                 st[regs - 1] = st[sp - 1] / b\nerror: 1 definition(s) refused\n"
+]
+}
+}
+]
+}

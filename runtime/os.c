@@ -25,11 +25,13 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #define PIPE(ends) pipe(ends)
 #define ONLY_THESE POSIX_SPAWN_CLOEXEC_DEFAULT /* a program gets no descriptors but those that are named */
 #define CLOEXEC ""
+#define QUIET(fd) fcntl(fd, F_SETNOSIGPIPE, 1) /* the signal would go to all threads, so none can block it */
 #else
 #include <sys/syscall.h>
 #define PIPE(ends) pipe2(ends, O_CLOEXEC)
 #define ONLY_THESE 0
 #define CLOEXEC "e"
+#define QUIET(fd) ((void)0)
 #endif
 
 enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
@@ -138,7 +140,7 @@ FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
     if (n > b->len) { buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; }
     return b;
 }
-FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap || b->error) buf_ensure_cap(b, cap > b->len ? cap : b->len); return b; }
+FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap) buf_ensure_cap(b, cap); return b; }
 uint64_t fire_os_buf_free(FireByteBuf *b) {
     if (!b) return 0;
     BufPool *pl = pool();
@@ -171,7 +173,8 @@ uint64_t fire_os_environ(FireByteBuf *dst) {
 }
 
 /* Io */
-uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_now_us(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000; }
+uint64_t fire_os_now(void) { return fire_os_now_us() / 1000000; }
 uint64_t fire_os_errno(void) { return (uint64_t)errno; }
 uint64_t fire_os_ignore_sigpipe(void) { signal(SIGPIPE, SIG_IGN); return 0; }
 uint64_t fire_os_chdir(const FireBytes *path) { char name[4096]; uint64_t err = path_to_cstr(path, name); return err ? err : chdir(name) ? map_errno(errno) : 0; }
@@ -287,9 +290,8 @@ FireBuffer *fire_os_opendir(const FireBytes *path) {
     return r;
 }
 FireBuffer *fire_os_fdopendir(uint64_t fd) { return fd <= 2 || fd > INT_MAX ? invalid() : dir_adopt((int)fd); }
-FireBuffer *fire_os_dirfd(uint64_t h) {
-    DirSlot *s = acquire(h, 0); if (!s) return invalid();
-    int fd = dirfd(s->dp); pthread_mutex_unlock(&s->lock); return (fd < 0) ? invalid() : make_pair((uint64_t)fd, 0);
+FireBuffer *fire_os_dirfd(uint64_t h) { /* the low half of a handle that is good */
+    DirSlot *s = acquire(h, 0); if (s) pthread_mutex_unlock(&s->lock); return s ? make_pair(h & 0xffffffffU, 0) : invalid();
 }
 FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (!out) return invalid();
@@ -423,7 +425,7 @@ FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t out) {
     if (out > 1 || !is_command(cmd)) return invalid();
     FILE *fp = popen((const char *)cmd->ptr, out ? "w" CLOEXEC : "r" CLOEXEC); if (!fp) return waited(-1);
     DirSlot *s = dir_slot(fileno(fp), 1); if (!s) { pclose(fp); return make_pair(0, FIRE_OS_ERR_FAILURE); }
-    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
+    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); QUIET(fileno(fp)); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
 }
 FireBuffer *fire_os_pclose(uint64_t h) { return waited(finish(h, 1)); }
 FireBuffer *fire_os_pipe_write(uint64_t h, const FireBytes *src) { /* that nobody reads any more is an error here, no signal */

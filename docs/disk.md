@@ -165,7 +165,7 @@ supporting advisory locks, atomic same-directory rename and directory
 Run the native checks independently of the compiler. They cover every cut
 of a 4,097-byte memory write, real file-size limits at each short-write
 boundary of a 33-byte payload, and recovery from each abandoned temp prefix
-including the complete payload. See also the [real process-exit checks](language.md#named-files-and-recovery)
+including the complete payload. See also the [real process-exit checks](native.md#named-files-and-recovery)
 for the single-slot model.
 
 ```sh

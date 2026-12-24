@@ -1,0 +1,22 @@
+-- wrong in 0.0.3.12 on: ARM64 (crash)
+-- Five parameters, three of them buffers: the address of the third was in the register that got the constant 1.
+-- expect: 2313750783009228804
+partial def axpy(c: MutBytes, b: Bytes, o: u64, x: u64, j: u64) : u64
+  requires byteLen(b) = 64 && byteLen(c) = 16 && o <= 48 && j <= 2
+:= if j = 2 then 0
+  else
+    let s := byteSet64(c, j * 8, Bit.add(byteGet64(c, j * 8), Bit.mul(x, byteGet64(b, o + j * 8))));
+    axpy(c, b, o, x, j + 1)
+
+partial def products(i: u64, c: MutBytes, a: Bytes, b: Bytes, k: u64) : u64
+  requires byteLen(a) = 64 && byteLen(b) = 64 && byteLen(c) = 16 && i < 4 && k <= 2
+:= if k = 2 then 0
+  else
+    let r := axpy(c, b, k * 16, byteGet64(a, i * 16 + k * 8), 0);
+    products(i, c, a, b, k + 1)
+
+partial def last() : u64 :=
+  let a := byteBufFill(64, 1); let b := byteBufFill(64, 2); let c := byteBuf(16);
+  let r := products(3, byteBufMutBytes(c), byteBufBytes(a), byteBufBytes(b), 0);
+  byteBufGet64(c, 1)
+#eval last()

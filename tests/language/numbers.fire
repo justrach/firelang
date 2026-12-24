@@ -1,0 +1,65 @@
+-- Literals: decimal, hexadecimal, underscores in both.
+#eval 0 -- = 0
+#eval 007 -- = 7
+#eval 1_000_000 -- = 1000000
+#eval 1_8_4 -- = 184
+#eval 0x0 -- = 0
+#eval 0xFF -- = 255
+#eval 0xff + 0xAb -- = 426
+#eval 0x1_0000 -- = 65536
+#eval 0x7ff0_0000_0000_0000 -- = 9218868437227405312
+
+-- A character is the number of one byte.
+#eval 'a' -- = 97
+#eval 'Z' - 'A' -- = 25
+#eval '9' - '0' -- = 9
+#eval ' ' -- = 32
+#eval '\n' -- = 10
+#eval '\t' -- = 9
+#eval '\r' -- = 13
+#eval '\0' -- = 0
+#eval '\\' -- = 92
+#eval '\'' -- = 39
+#eval '\"' -- = 34
+#eval '"' -- = 34
+#eval '-' -- = 45
+
+-- The largest number, written both ways, and its neighbours.
+#eval 18446744073709551615 -- = 18446744073709551615
+#eval 18_446_744_073_709_551_615 -- = 18446744073709551615
+#eval 0xFFFF_FFFF_FFFF_FFFF -- = 18446744073709551615
+#eval 18446744073709551614 + 1 -- = 18446744073709551615
+#eval 18446744073709551615 / 18446744073709551615 -- = 1
+#eval 18446744073709551615 % 10 -- = 5
+#eval 18446744073709551615 / 2 -- = 9223372036854775807
+#eval 9223372036854775808 > 9223372036854775807 -- = true
+#eval 18446744073709551615 > 0 -- = true
+
+-- The wrapping operators at the limits.
+#eval 18446744073709551615 +% 18446744073709551615 -- = 18446744073709551614
+#eval 9223372036854775808 +% 9223372036854775808 -- = 0
+#eval 5 -% 7 -- = 18446744073709551614
+#eval 0 -% 18446744073709551615 -- = 1
+#eval 4294967296 *% 4294967296 -- = 0
+#eval 18446744073709551615 *% 18446744073709551615 -- = 1
+#eval 4294967295 * 4294967297 -- = 18446744073709551615
+
+-- A negative number is 0 -% x. It is the high half of u64, and sums and products come out as with signs.
+#eval 0 -% 0 -- = 0
+#eval 0 -% 5 -- = 18446744073709551611
+#eval 0 -% 9223372036854775808 -- = 9223372036854775808
+#eval (0 -% 6) +% 10 -- = 4
+#eval (0 -% 3) *% (0 -% 4) -- = 12
+#eval (0 -% 3) *% 4 -- = 18446744073709551604
+#eval (0 -% 1) >> 63 -- = 1
+#eval (0 -% 10) / 2 -- = 9223372036854775803
+#eval 0 -% 1 < 0 -- = false
+
+def negate(x: u64) : u64 := 0 -% x
+def isNegative(x: u64) : bool := x >> 63 = 1
+def magnitude(x: u64) : u64 := if isNegative(x) then 0 -% x else x
+#eval negate(negate(42)) -- = 42
+#eval isNegative(negate(1)) -- = true
+#eval isNegative(9223372036854775807) -- = false
+#eval magnitude(negate(17)) -- = 17
+#eval magnitude(17) -- = 17

@@ -1,0 +1,10 @@
+[
+  {"name": "sum-wraps", "description": "The room check adds in 64 bits, so a huge size wraps around and seems to fit.", "old": "if size > capacity - used:", "new": "if (used + size) & MASK > capacity:"},
+  {"name": "stops-at-first-misfit", "description": "The first item without room ends the run, so later items that would fit are lost.", "old": "        if size > capacity - used:\n            continue\n", "new": "        if size > capacity - used:\n            break\n"},
+  {"name": "misfit-uses-quota", "description": "An item without room still uses up one unit of the quota of its key.", "old": "        if size > capacity - used:\n            continue\n        left[key] -= 1\n", "new": "        left[key] -= 1\n        if size > capacity - used:\n            continue\n"},
+  {"name": "exact-fit-refused", "description": "An item that needs exactly the free words is treated as too large.", "old": "if size > capacity - used:", "new": "if size >= capacity - used:"},
+  {"name": "stops-when-full", "description": "The run ends when no word is free, so later items of size 0 are lost.", "old": "        used += size\n", "new": "        used += size\n        if used == capacity:\n            break\n"},
+  {"name": "key-cut-to-32-bits", "description": "The key is cut to 32 bits before the range check, so some keys without a quota count as real ones.", "old": "        if key >= keys or left[key] == 0:\n", "new": "        key &= 0xFFFFFFFF\n        if key >= keys or left[key] == 0:\n"},
+  {"name": "quota-cut-to-32-bits", "description": "Quotas are kept in 32-bit counters, so 2^32 becomes 0.", "old": "left = [int(q) for q", "new": "left = [int(q) & 0xFFFFFFFF for q"},
+  {"name": "uneven-share-lost", "description": "Each thread takes n / T items of a generated block and nobody takes the remainder.", "old": "for i in range(n):", "new": "for i in range(n - n % threads):"}
+]

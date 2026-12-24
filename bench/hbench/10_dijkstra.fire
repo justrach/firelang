@@ -1,0 +1,229 @@
+-- hbench 10_dijkstra: single-source shortest paths from three sources in a
+-- graph of 200000 nodes with six out-edges each, with a binary heap that keeps
+-- stale entries (lazy deletion). Port of hlangdev/hbench 10_dijkstra.c.
+--
+-- Differences from the C program:
+-- * The heap is an owned ByteBuf of 16-byte items {dist: u64, node: u64}. Its
+--   length is the heap length, so there is no separate hlen. C has a u32 node
+--   and 4 bytes of padding, which is also 16 bytes. The capacity starts at 1024
+--   items and doubles when it is full, as in C, but the runtime does it.
+-- * A push first appends the item, then moves the hole up from there. C only
+--   writes the item once, at its final place.
+-- * Fire checks each node number that it reads from memory (one compare) before
+--   it uses it as an index. C trusts the number.
+-- * The loop over the edges of a node is a small loop that looks for the next
+--   edge that shortens a distance (`better`). `relax` reads that edge once more.
+-- * The last step of a pop, where the hole has a single child, comes after the
+--   loop (`replaceTop`). It does the same comparison as in C.
+-- * `to`, `wt` and `dist` are zeroed when they are allocated (C: malloc).
+-- Everything else is the same: 32-bit `to` and `wt` arrays, 64-bit `dist`,
+-- the random numbers, and the order of all pushes, pops and comparisons.
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+-- SplitMix64: the state advances by a constant. The output is
+-- last(blend(blend(state, 30, A), 27, B)).
+def blend(x: u64, k: u64, m: u64) : u64
+  requires k < 64
+:= Bit.mul(Bit.xor(x, Bit.shr(x, k)), m)
+def last(x: u64) : u64 := Bit.xor(x, Bit.shr(x, 31))
+
+-- Random edges e..end of one node. Returns the random state.
+partial def fillEdges(to: MutBytes, wt: MutBytes, e: u64, end: u64, s: u64) : u64
+  requires e <= end && end <= 1200000
+  requires byteLen(to) = 4800000 && byteLen(wt) = 4800000
+:= if e = end then s
+  else
+    let s1 := Bit.add(s, 11400714819323198485);
+    let a1 := blend(s1, 30, 13787848793156543929);
+    let b1 := blend(a1, 27, 10723151780598845931);
+    let a := byteSet32(to, e * 4, last(b1) % 200000);
+    let s2 := Bit.add(s1, 11400714819323198485);
+    let a2 := blend(s2, 30, 13787848793156543929);
+    let b2 := blend(a2, 27, 10723151780598845931);
+    let b := byteSet32(wt, e * 4, last(b2) % 997 + 1);
+    fillEdges(to, wt, e + 1, end, s2)
+
+partial def fillGraph(to: MutBytes, wt: MutBytes, u: u64, s: u64) : u64
+  requires u <= 200000
+  requires byteLen(to) = 4800000 && byteLen(wt) = 4800000
+:= if u = 200000 then s
+  else
+    let e := u * 6;
+    let a := byteSet32(to, e * 4, if u + 1 < 200000 then u + 1 else 0);
+    let s1 := Bit.add(s, 11400714819323198485);
+    let a1 := blend(s1, 30, 13787848793156543929);
+    let b1 := blend(a1, 27, 10723151780598845931);
+    let b := byteSet32(wt, e * 4, last(b1) % 997 + 1);
+    fillGraph(to, wt, u + 1, fillEdges(to, wt, e + 1, e + 6, s1))
+
+partial def fillDist(d: MutBytes, i: u64) : u64
+  requires i <= 200000 && byteLen(d) = 1600000
+:= if i = 200000 then 0
+  else
+    let a := byteSet64(d, i * 8, 4611686018427387903);
+    fillDist(d, i + 1)
+
+-- A place in the heap is the byte offset of its item: 16 * i for item i. The
+-- children of place o are at 2 * o + 16 and 2 * o + 32.
+def put(h: MutBytes, o: u64, dist: u64, node: u64) : u64
+  requires byteLen(h) >= 16 && o <= byteLen(h) - 16
+:= let a := byteSet64(h, o, dist);
+  byteSet64(h, o + 8, node)
+
+-- Move the hole at place o up until dist fits there. Returns its final place.
+partial def siftUp(h: MutBytes, o: u64, dist: u64) : u64
+  requires byteLen(h) >= 16 && o <= byteLen(h) - 16
+  ensures result <= o
+:= if o < 16 then o
+  else
+    let p := Bit.and((o - 16) / 2, 18446744073709551600);
+    let pd := byteGet64(h, p);
+    if pd <= dist then o
+    else
+      let a := byteSet64(h, o, pd);
+      let b := byteSet64(h, o + 8, byteGet64(h, p + 8));
+      siftUp(h, p, dist)
+
+-- The test of n is only there for the proof that the length stays in range: there
+-- are never more items than edges.
+partial def heapPush(h: ByteBuf, dist: u64, node: u64) : ByteBuf :=
+  let n := byteBufLen(h);
+  if n > 1000000000 then h
+  else
+    let g := byteBufPush64(byteBufPush64(h, dist), node);
+    let o := siftUp(byteBufMutBytes(g), n, dist);
+    let a := put(byteBufMutBytes(g), o, dist, node);
+    g
+
+-- Move the hole at place o down while it has two children and the smaller one
+-- is less than dist. `end` is the last place, r the right child of o. Returns
+-- the final place. (r is a parameter and not a `let` because of the compiler
+-- error in problems/x64_guard_clobbers_let.fire.)
+partial def siftDown(h: MutBytes, end: u64, o: u64, r: u64, dist: u64) : u64
+  requires 16 <= byteLen(h) && byteLen(h) <= 17592186044416
+  requires end = byteLen(h) - 16 && o <= end && r = o * 2 + 32
+  ensures result <= end
+:= if r > end then o
+  else
+    let c := if byteGet64(h, r) < byteGet64(h, r - 16) then r else r - 16;
+    let cd := byteGet64(h, c);
+    if dist <= cd then o
+    else
+      let a := byteSet64(h, o, cd);
+      let b := byteSet64(h, o + 8, byteGet64(h, c + 8));
+      siftDown(h, end, c, c * 2 + 32, dist)
+
+-- Put (dist, node) in the first place and move it down.
+partial def replaceTop(h: MutBytes, end: u64, dist: u64, node: u64) : u64
+  requires 16 <= byteLen(h) && byteLen(h) <= 17592186044416 && end = byteLen(h) - 16
+:= let o := siftDown(h, end, 0, 32, dist);
+  let l := o * 2 + 16;
+  if l = end && byteGet64(h, l) < dist then
+    -- Only the last item with children can have a single child.
+    let a := put(h, o, byteGet64(h, l), byteGet64(h, l + 8));
+    put(h, l, dist, node)
+  else put(h, o, dist, node)
+
+-- Remove the first item. The caller has already read it.
+partial def heapPop(h: ByteBuf) : ByteBuf
+  requires byteBufLen(h) >= 16
+:= let w := byteBufLen(h) / 8 - 2;
+  let dist := byteBufGet64(h, w);
+  let node := byteBufGet64(h, w + 1);
+  let t := byteBufTrunc(h, w * 8);
+  if w < 2 then t
+  else
+    let a := replaceTop(byteBufMutBytes(t), w * 8 - 16, dist, node);
+    t
+
+-- The first of the edges e..end that shortens the distance of its target node,
+-- or end. The source node has distance cd.
+partial def better(d: MutBytes, to: Bytes, wt: Bytes, e: u64, end: u64, cd: u64) : u64
+  requires e <= end && end <= 1200000
+  requires byteLen(d) = 1600000 && byteLen(to) = 4800000 && byteLen(wt) = 4800000
+  ensures e <= result && result <= end
+:= if e = end then e
+  else
+    let v := byteGet32(to, e * 4);
+    if v >= 200000 then end
+    else if Bit.add(cd, byteGet32(wt, e * 4)) < byteGet64(d, v * 8) then e
+    else better(d, to, wt, e + 1, end, cd)
+
+-- Update the target nodes of the edges e..end of a node at distance cd.
+partial def relax(h: ByteBuf, d: MutBytes, to: Bytes, wt: Bytes, e: u64, end: u64, cd: u64) : ByteBuf
+  requires e <= end && end <= 1200000
+  requires byteLen(d) = 1600000 && byteLen(to) = 4800000 && byteLen(wt) = 4800000
+:= let k := better(d, to, wt, e, end, cd);
+  if k = end then h
+  else
+    let v := byteGet32(to, k * 4);
+    let nd := Bit.add(cd, byteGet32(wt, k * 4));
+    if v >= 200000 then h
+    else
+      let s := byteSet64(d, v * 8, nd);
+      relax(heapPush(h, nd, v), d, to, wt, k + 1, end, cd)
+
+-- Take nodes from the heap until it is empty.
+partial def search(h: ByteBuf, d: MutBytes, to: Bytes, wt: Bytes) : ByteBuf
+  requires byteLen(d) = 1600000 && byteLen(to) = 4800000 && byteLen(wt) = 4800000
+:= if byteBufLen(h) < 16 then h
+  else
+    let cd := byteBufGet64(h, 0);
+    let u := byteBufGet64(h, 1);
+    let p := heapPop(h);
+    if u >= 200000 then p
+    else if cd > byteGet64(d, u * 8) then search(p, d, to, wt)
+    else search(relax(p, d, to, wt, u * 6, u * 6 + 6, cd), d, to, wt)
+
+-- Add all distances to word 0 of `total` and keep the largest in word 1.
+partial def tally(d: MutBytes, total: MutBytes, i: u64, sum: u64, max: u64) : u64
+  requires i <= 200000 && byteLen(d) = 1600000 && byteLen(total) = 16
+:= if i = 200000 then
+    let a := byteSet64(total, 0, sum);
+    byteSet64(total, 8, max)
+  else
+    let x := byteGet64(d, i * 8);
+    tally(d, total, i + 1, Bit.add(sum, x), if x > max then x else max)
+
+-- One search from each of the nodes src..3. The heap keeps its memory.
+partial def sources(h: ByteBuf, d: MutBytes, to: Bytes, wt: Bytes, total: MutBytes, src: u64) : u64
+  requires src <= 3 && byteLen(total) = 16
+  requires byteLen(d) = 1600000 && byteLen(to) = 4800000 && byteLen(wt) = 4800000
+:= if src = 3 then byteBufDrop(h)
+  else
+    let a := fillDist(d, 0);
+    let b := byteSet64(d, src * 8, 0);
+    let g := search(heapPush(byteBufTrunc(h, 0), 0, src), d, to, wt);
+    let c := tally(d, total, 0, byteGet64(total, 0), byteGet64(total, 8));
+    sources(g, d, to, wt, total, src + 1)
+
+partial def main() : u64 uses [Io] :=
+  let to := byteBuf(4800000);
+  let wt := byteBuf(4800000);
+  let dist := byteBuf(1600000);
+  let total := byteBuf(16);
+  let a := fillGraph(byteBufMutBytes(to), byteBufMutBytes(wt), 0, 1311768467463790320);
+  let b := sources(byteBufReserve(byteBuf(0), 16384), byteBufMutBytes(dist),
+    byteBufBytes(to), byteBufBytes(wt), byteBufMutBytes(total), 0);
+  let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o2 := byteBufPush(pushNumber(o1, byteBufGet64(total, 0), 20), 32);
+  let o3 := byteBufPush(pushNumber(o2, byteBufGet64(total, 1), 20), 10);
+  if writeAll(byteBufBytes(o3), 0) then 0 else 1

@@ -1,0 +1,4 @@
+-- false claim: writing one and two words to the console returns the same value
+-- expect: cannot prove array index < length
+def w(n: u64) : u64 uses [Console.Write] requires n < 100 := let b := buffer(n); Console.writeView(1, borrow(b))
+def main() : u64 uses [Console.Write] := if w(1) = w(2) then 0 else let z := [1,2,3]; get(z, 100000000)

@@ -1,79 +1,127 @@
 -- SMT-LIB for checked Fire. The prefix contains definitions, never assumptions.
 -- Rewind the cursor after each declaration, guarded scope and solver query.
 -- 150: buffer, 151: cursor, 152: context (1 partial/eval, 2 postcondition),
--- 153: declaration position, 154: Z3 context, 155: integer BV tactic available.
--- 159: use the bounded matrix tactic during this declaration.
+-- 153: declaration position, 154: Z3 context.
 -- 160: start of this scope; 161: prefix already loaded by the solver.
 -- 162: cursor after unconstrained parameters, before any facts or bindings.
 -- Symbols use arena indices, not user-supplied text.
-partial def smReserve(n:u64):u64:=let i:=cell(151);if n>8388608-i then aC(cell(153),"proof query too large")else let a:=put(151,i+n);cell(150)+i
-partial def a2(s:u64):u64:=let n:=sys_strlen(s);sys_memcpy(smReserve(n),s,n)
-partial def smChar(c:u64):u64:=setByte(smReserve(1),0,c)
-partial def smNumber(n:u64):u64:=let a:=if n>=10 then smNumber(n/10)else 0;smChar(48+n%10)
-partial def aV(a:u64,b:u64):u64:=let c:=a2(a);smNumber(b)
-partial def smSort(a:u64):u64:=if a=1 then a2("(_ BitVec 64)")else if a=2 then a2("Bool")else if a=4||a=5||a=8 then a2("Heap")else if sliceIsAny(a)then a2("Words")else if a=12||a=13 then a2("ByteBuf")else if a=14||a=15 then a2("Stat")else if a=3 then a2("Int")else aC(cell(153),"unsupported proof type")
+def smRe(n):=let i:=ce(151);if n>8388608-i then aC(ce(153),"proof query too large")else let a:=put(151,i+n);ce(150)+i
+-- Text for the solver. A ~ in it is short for the sort of a word.
+def smPa(s,n):=let c:=byte(s,n);if c=0||c=126 then n else smPa(s,n+1)
+def a2(s):=let n:=smPa(s,0);let a:=sys_memcpy(smRe(n),s,n);if byte(s,n)=0 then a else let b:=a2("(_ BitVec 64)");a2(s+n+1)
+def smC(c):=sBt(smRe(1),0,c)
+def smN(n):=let a:=if n>=10 then smN(n/10)else 0;smC(48+n%10)
+def aV(a,b):=let c:=a2(a);smN(b)
+def smRo():=a2(") (_ bv17592186044416 64))) ")
+def smSo(a):=if a=1 then a2("~")else if a=2 then a2("Bool")else if a=4||a=5||a=8 then a2("Heap")else if slA(a)then a2("Words")else if a=12||a=13 then a2("ByteBuf")else if a=14||a=15 then a2("Stat")else if a=3 then a2("Int")else aC(ce(153),"unsupported proof type")
 -- Natural literals need not fit a machine word. Omit separators and leading zeros.
-partial def smDigits(i:u64,a:u64,b:u64):u64:=if i=a then(if b=0 then smChar(48)else 0)else let c:=src(i);if c=95||(b=0&&c=48)then smDigits(i+1,a,b)else if!digit(c)then aC(i,"invalid natural number")else let d:=smChar(c);smDigits(i+1,a,1)
-partial def smLiteral(e:u64):u64:=let t:=cell(e+1);if cell(e+6)=3&&cell(t+1)=0 then smNumber(aA(t))else if cell(e+6)=3 then smDigits(pos(t),pos(t)+cell(t+1),0)else let a:=a2("(_ bv")+smNumber(aA(t));a2(" 64)")
-partial def smOperator(e:u64,a:u64,b:u64):u64:=if a=8 then"ite"else if a=9 then"not"else if a=10 then(if b=1 then"bvadd"else"+")else if a=11 then(if b=1 then"bvsub"else"nsub")else if a=12 then(if b=1 then"bvmul"else"*")else if a=13 then(if b=1 then"bvudiv"else"div")else if a=14 then(if b=3 then"mod"else if cell(e+8)=1 then"fastmod"else if cell(e+8)=2 then"wrapmod"else"bvurem")else if a=15 then"="else if a=16 then"distinct"else if a=17 then(if b=1 then"bvult"else"<")else if a=18 then(if b=1 then"bvule"else"<=")else if a=19 then(if b=1 then"bvugt"else">")else if a=20 then(if b=1 then"bvuge"else">=")else if a=21 then"and"else if a=22 then"or"else if a=23 then"=>"else aC(pos(cell(e+1)),"unsupported proof expression")
-partial def smArg(e:u64):u64:=let a:=smChar(32);aD(e)
-partial def smArgs(a:u64):u64:=if a=0 then a2(")")else let b:=smArg(a);smArgs(cell(a+5))
-partial def smApply(a:u64,b:u64):u64:=if b=0 then aV("f",a)else let c:=a2("(")+aV("f",a);smArgs(b)
-partial def smCallTerm(d:u64,a:u64):u64:=if cell(d)!=2||cell(d+3)!=3 then smApply(d,a)else let b:=a2("(nsub ")+smApply(d,a);a2(" 0)")
+def smDi(i,a,b):=if i=a then(if b=0 then smC(48)else 0)else let c:=src(i);if c=95||(b=0&&c=48)then smDi(i+1,a,b)else if!digit(c)then aC(i,"invalid natural number")else let d:=smC(c);smDi(i+1,a,1)
+def smLi(e):=let t:=e1(e);if e6(e)=3&&e1(t)=0 then smN(aA(t))else if e6(e)=3 then smDi(pos(t),pos(t)+e1(t),0)else let a:=a2("(_ bv")+smN(aA(t));a2(" 64)")
+-- fastmod and wrapmod are % only where E[8] was proved. A constant divisor keeps the plain form, which holds behind an if too.
+def smOp(e,a,b):=if a=8 then"ite"else if a=9 then"not"else if a=10 then(if b=1 then"bvadd"else"+")else if a=11 then(if b=1 then"bvsub"else"nsub")else if a=12 then(if b=1 then"bvmul"else"*")else if a=13 then(if b=1 then"bvudiv"else"div")else if a=14 then(if b=3 then"mod"else if ce(e3(e))=1 then"bvurem"else if e8(e)=1 then"fastmod"else if e8(e)=2 then"wrapmod"else"bvurem")else if a=15 then"="else if a=16 then"distinct"else if a=17 then(if b=1 then"bvult"else"<")else if a=18 then(if b=1 then"bvule"else"<=")else if a=19 then(if b=1 then"bvugt"else">")else if a=20 then(if b=1 then"bvuge"else">=")else if a=21 then"and"else if a=22 then"or"else if a=23 then"=>"else aC(eP(e),"unsupported proof expression")
+def smA(e):=let a:=smC(32);aD(e)
+def smAs(a):=if a=0 then a2(")")else let b:=smA(a);smAs(e5(a))
+def smAp(a,b):=if b=0 then aV("f",a)else let c:=a2("(")+aV("f",a);smAs(b)
+def smCT(d,a):=if ce(d)!=2||e3(d)!=3 then smAp(d,a)else let b:=a2("(nsub ")+smAp(d,a);a2(" 0)")
 -- An opaque partial nat result is arbitrary but cannot be negative.
 -- Emit a pure term separately from checking it. SMT let avoids exponential
 -- substitution, and no safety fact from an unselected branch is asserted.
-partial def aD(e:u64):u64:=let a:=cell(e);let b:=cell(e+2);let c:=cell(e+3);if a=1 then smLiteral(e)else if a=2 then a2("true")else if a=3 then a2("false")else if a=5 then aV("v",if cell(e+13)!=0 then cell(e+13)else Zz(cell(e+7)))else if a=6&&serviceOpaque(e)then serviceTerm(e)else if a=6&&cell(e+7)=0 then aD(b)else if a=6 then smCallTerm(cell(e+7),b)else if a>=34&&a<=42 then smHeapTerm(e)else if sliceIsOp(a)then smSliceTerm(e)else if bitIsOp(a)then smBitTerm(e)else if bbIsOp(a)then smByteBufTerm(e)else if atomIsAny(a)then atomTerm(e)else if a=32 then smArrLength(cell(e+7))else if a=33 then smArrGet(e)else if a=7&&arrLocal(b)then smArrLet(b,c)else if a=7 then(let d:=a2("(let ((")+aV("v",e)+smArg(b)+a2(")) ")+aD(c);a2(")"))else let i:=a2("(")+a2(smOperator(e,a,cell(b+6)))+smArg(b)+(if a=9 then 0 else smArg(c))+(if a=8 then smArg(cell(e+4))else 0);a2(")")
+def aD(e):=let a:=ce(e);let b:=e2(e);let c:=e3(e);if a=1 then smLi(e)else if a=2 then a2("true")else if a=3 then a2("false")else if a=5 then aV("v",if eD(e)!=0 then eD(e)else Zz(e7(e)))else if a=6&&seOa(e)then seTe(e)else if a=6&&e7(e)=0 then aD(b)else if a=6 then smCT(e7(e),b)else if a>=34&&a<=42 then smHT(e)else if slIO(a)then smST(e)else if bitIsOp(a)then smTe(e)else if bbI(a)then smBT(e)else if atIA(a)then atTe(e)else if a=32 then smLe(e7(e))else if a=33 then smGe(e)else if a=7&&arLo(b)then smAL(b,c)else if a=7 then(let d:=a2("(let ((")+aV("v",e)+smA(b)+a2(")) ")+aD(c);a2(")"))else let i:=a2("(")+a2(smOp(e,a,e6(b)))+smA(b)+(if a=9 then 0 else smA(c))+(if a=8 then smA(e4(e))else 0);a2(")")
 -- printWord returns its input
 -- Only completed definitions persist between queries. Replay all parameters,
 -- guards, let bindings and the goal inside one temporary scope per attempt.
-partial def ZQ():u64:=let a:=put(162,0);let b:=put(160,cell(151));let c:=a2("(push 1) ");b
--- Bound the integer-based bit-vector tactic, then fall back to the usual
--- solver on unknown. This changes the strategy, not the asserted formula.
-partial def smSolve(a:u64):u64:=let b:=cell(151);let c:=a2(a)+a2(" (pop 1)")+setByte(cell(150),cell(151),0);let d:=solve(cell(150)+cell(161));let e:=put(161,if d=0 then 0 else cell(160))+put(151,b);d
+def ZQ():=let a:=Cl(162);let b:=put(160,ce(151));let c:=a2("(push 1) ");b
+-- Limit work, not time, so that every machine gives the same verdict: these
+-- are 4 to 15 seconds. The time limit is only a backstop. The solver shares
+-- its options with the integer context, so set them for each query.
 -- Unknown or malformed replies may have interrupted pop. Replay from e.
-partial def smQuery(a:u64):u64:=let b:=if cell(106)!=0||cell(108)!=0||cell(113)!=0||cell(118)!=0||cell(120)!=0 then 0 else if cell(159)=1 then(if cell(112)!=0 then 0 else"(check-sat-using (try-for (then simplify solve-eqs bit-blast sat) 50))")else if cell(155)=0 then 0 else if cell(112)=0 then"(check-sat-using (try-for (then simplify solve-eqs (using-params smt :bv.solver 2)) 40))"else"(check-sat-using (if is-qfbv (try-for (then simplify solve-eqs (using-params smt :bv.solver 2)) 40) fail))";let c:=if b=0||sys_strlen(b)+8>8388608-cell(151)then 0 else smSolve(b);let d:=if c=0 then smSolve("(check-sat)")else c;let e:=put(151,a);d
--- The integer BV tactic can report spurious counterexamples for arrays
--- inside datatype-valued branches. Use the general solver for heap terms.
--- Matrix cells have small bounded inputs and no user calls.
--- A file may import services even when this obligation is purely scalar.
--- Check the actual goal first. A service pair, for example, can introduce
--- an array. The fail tactic yields unknown and triggers check-sat below.
--- Reserve the command plus smSolve's trailing " (pop 1)".
-partial def bE():u64:=let b:=cell(151);let c:=a2("(assert (not ");b
+def smQuery(a):=let c:=a2("(set-option :timeout 90000) (set-option :rlimit 12000000) (check-sat) (pop 1)");let g:=sBt(ce(150),ce(151),0);let d:=solve(ce(150)+ce(161));let e:=put(161,if d=0 then 0 else ce(160))+put(151,a);d
+def bE():=let b:=ce(151);let c:=a2("(assert (not ");b
 -- Optional rewrites pass a null message: unknown is never permission.
-partial def bD(a:u64,e:u64,b:u64):u64:=let c:=a2(")) ");let d:=smQuery(a);if d=1 then 1 else if b=0 then 0 else aC(pos(cell(e+1)),if d=2 then b else"proof solver inconclusive")
-partial def smGoal(e:u64,a:u64):u64:=let b:=bE();let c:=aD(e);bD(b,e,a)
-partial def Zy(a:u64,b:u64,c:u64):u64:=let d:=a2(a)+aD(b)+smArg(c);a2(")")
-partial def smMultiply(a:u64,b:u64):u64:=let c:=a2("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) ")+aD(a)+a2(") ((_ zero_extend 64) ")+aD(b);a2("))) (_ bv0 64))")
+def bD(a,e,b):=let c:=a2(")) ");let d:=if smIn(if b=0 then 20000 else 300000)=1 then 1 else if b=0 then 2 else smQuery(a);let f:=put(151,a);if d=1 then 1 else if b=0 then 0 else if ce(357)=1 then(if ce(358)=0 then put(361,e)+put(362,b)+On(358)else 0)else aC(eP(e),if d=2 then b else"proof solver inconclusive")
+def smGoal(e,a):=let b:=bE();let c:=aD(e);bD(b,e,a)
+def Zy(a,b,c):=let d:=a2(a)+aD(b)+smA(c);a2(")")
+-- For a literal k > 0, x * k fits exactly when x <= MAX / k. No 128-bit product.
+def smMK(a,k):=let b:=a2("(bvule ");let c:=aD(a);let d:=a2(" (_ bv");let e:=smN(18446744073709551615/k);a2(" 64))")
+def smMu(a,b):=if ce(b)=1&&eN(b)!=0 then smMK(a,eN(b))else if ce(a)=1&&eN(a)!=0 then smMK(b,eN(a))else Zy("(mulok ",a,b)
 -- Both operands have already been checked. For u64, n % k < k and
 -- n / k <= MAX / k for positive constant k. Unknown bounds stay at MAX.
-partial def smUpper(e:u64):u64:=let a:=cell(e);if a=1 then aA(cell(e+1))else let b:=18446744073709551615;let c:=cell(e+3);if(a!=13&&a!=14)||cell(c)!=1 then b else let k:=aA(cell(c+1));if k=0 then b else if a=14 then k-1 else b/k
-partial def smArithmetic(e:u64,a:u64,b:u64,c:u64):u64:=let d:=cell(e+6);if a>=13 then(let k:=if d=1&&cell(c)=1 then aA(cell(c+1))else 0;let f:=if k!=0 then 1 else(let f:=bE();let g:=a2("(distinct ")+aD(c)+a2(if d=1 then" (_ bv0 64))"else" 0)");bD(f,e,"cannot prove divisor is nonzero"));if a!=14||d!=1 then 0 else if k!=0&&k<=9223372036854775807&&cell(b)=5&&cell(151)=cell(162)then 0 else let s:=bE();let i:=Zy("(bvule ",b,c);if bD(s,e,0)=1 then put(e+8,1)else let j:=bE();let l:=a2("(bvult (bvlshr ")+aD(b)+a2(" (_ bv1 64)) ")+aD(c)+a2(")");if bD(j,e,0)=1 then put(e+8,2)else 0)else if d=3 then 0 else if a=10&&smUpper(b)<=18446744073709551615-smUpper(c)then 1 else let q:=bE();let r:=if a=10 then Zy("(bvuge ",e,b)else if a=11 then Zy("(bvuge ",b,c)else smMultiply(b,c);bD(q,e,if a=10 then"cannot prove addition fits u64"else if a=11 then"cannot prove subtraction stays nonnegative"else"cannot prove multiplication fits u64")
+def smUp(e):=let a:=ce(e);if a=1 then eN(e)else let b:=18446744073709551615;let c:=e3(e);if(a!=13&&a!=14)||ce(c)!=1 then b else let k:=eN(c);if k=0 then b else if a=14 then k-1 else b/k
+-- a * b fits iff b = 0 or a <= MAX / b. The guard form is instant when a
+-- program states it; bit-blasting the 128-bit product is not.
+def smMG(a,b):bool:=let q:=bE();let c:=a2("(or (= ");let d:=aD(b);let e:=a2(" (_ bv0 64)) (bvule ");let f:=aD(a);let g:=a2(" (bvudiv (_ bv18446744073709551615 64) ");let h:=aD(b);let i:=a2("))))) ");let j:=smIn(20000);let k:=put(151,q);j=1
+def smAr(e,a,b,c):=let d:=e6(e);if a>=13 then(let k:=if d=1&&ce(c)=1 then eN(c)else 0;let f:=if k!=0 then 1 else(let f:=bE();let g:=a2("(distinct ")+aD(c)+a2(if d=1 then" (_ bv0 64))"else" 0)");bD(f,e,"cannot prove divisor is nonzero"));if a!=14||d!=1||ce(357)!=0 then 0 else if k!=0&&k<=9223372036854775807&&ce(b)=5&&ce(151)=ce(162)then 0 else let s:=bE();let i:=Zy("(bvule ",b,c);if bD(s,e,0)=1 then On(e+8)else let j:=bE();let l:=a2("(bvult (bvlshr ")+aD(b)+a2(" (_ bv1 64)) ")+aD(c)+a2(")");if bD(j,e,0)=1 then put(e+8,2)else 0)else if d=3 then 0 else if a=10&&smUp(b)<=18446744073709551615-smUp(c)then 1 else if a=12&&ce(b)!=1&&ce(c)!=1&&(smMG(b,c)||smMG(c,b))then 1 else let q:=bE();let r:=if a=10 then Zy("(bvuge ",e,b)else if a=11 then Zy("(bvuge ",b,c)else smMu(b,c);bD(q,e,if a=10 then"cannot prove addition fits u64"else if a=11 then"cannot prove subtraction stays nonnegative"else"cannot prove multiplication fits u64")
 -- MAX itself refutes both optional rewrites for a free word and k <= MAX/2.
 -- floor(a / 2) < b iff a < 2*b, without overflowing a 64-bit i.
 -- Only one subtraction can be needed. Unknown still uses division.
-partial def smCheckArgs(a:u64):u64:=if a=0 then 0 else let b:=smCheck(a);smCheckArgs(cell(a+5))
-partial def smCallPre(e:u64,a:u64):u64:=if a=0 then 0 else let b:=bE();let d:=smApply(a,cell(e+2))+bD(b,e,"cannot prove call requirement")+(if cell(a+5)=0 then proofNote(e,"Call requirements proved")else 0);smCallPre(e,cell(a+5))
-partial def smCheckCall(e:u64):u64:=let d:=cell(e+7);if d=0&&(a6(cell(e+1),"printWord")||b7(e)!=0)then(let a:=b7(e);if a=255 then 0 else let b:=smCheckArgs(cell(e+2));if osAnyOp(a)then osCheckCall(e,a)else filesProve(e))else if d=0||cell(d+11)=0||(cell(d)=2&&cell(152)!=1)then aC(pos(cell(e+1)),"unsupported call in proof")else let b:=smCheckArgs(cell(e+2));smCallPre(e,cell(d+4))
-partial def smAssert(e:u64,a:u64):u64:=let b:=a2(if a=0 then"(assert "else"(assert (not ")+aD(e);a2(if a=0 then") "else")) ")
-partial def smGuard(a:u64,b:u64,c:u64):u64:=let d:=cell(151);let e:=smAssert(a,c)+smCheck(b);put(151,d)
+def sCA(a):=if a=0 then 0 else let b:=sCk(a);sCA(e5(a))
+-- A goal about a guess: 358 tells that it failed.
+def smHo(b):=let c:=a2(")) ");let r:=smIn(20001);put(151,b)+(if r=1 then 0 else On(358))
+def smCP(e,a):=if a=0 then 0 else let b:=bE();let d:=smAp(a,e2(e));let l:=if ce(e7(e)+19)=1 then ce(e7(e)+21)else 0;let c:=if a=ce(357)then smHo(b)else if l!=0 then bD(b,ce(l),e1(l))else bD(b,e,"cannot prove call requirement");let f:=if e5(a)=0 then pNo(e,"Call requirements proved")else 0;smCP(e,e5(a))
+-- A partial definition promises its postconditions only if it returns. Each
+-- call may use them, because code after the call runs only then. A recursive
+-- call may too: this is induction on the depth of a computation that ended.
+-- The predicate is defined once, so both sides prove and assume the same term.
+def smAe(e,c):=if c=0 then 0 else let a:=aV("(assert (f",c);let b:=smA(e);let d:=smAs(e2(e));let f:=a2(") ");smAe(e,e5(c))
+def smPo(d,c):=if c=0 then 0 else let a:=aV("(define-fun f",c);let b:=a2(" ((v0 ");let e:=smSo(e3(d));let f:=a2(")");let g:=smFo(e2(d),0);let h:=a2("Bool ");let i:=smA(c);let j:=a2(") ");smPo(d,e5(c))
+def smVa(p):=if p=0 then a2(")")else let a:=aV(" v",p);smVa(e2(p))
+-- Calls the solver cannot unfold (partial, or with services or mutable slices)
+-- promise their ensures. The clauses speak about arguments as they were passed.
+def smPr(d):bool:=e5(d)!=0&&(ce(d)=2||(ce(d)=1&&ce(d+16)=0&&(eF(d)>=2||ce(d+11)>=2||haMS(e2(d)))&&!smGr(e2(d))))
+def smGr(p):bool:=p!=0&&(e1(p)=13||e1(p)=15||smGr(e2(p)))
+def smNV():="the proof does not know the value of this function, so it cannot be used in contracts or theorems"
+-- The text of a contract or theorem (360): no function without a known value.
+def smCl(e):=let a:=On(360);let b:=sCk(e);Cl(360)
+def smCC(e):=let d:=e7(e);if d=0&&(a6(e1(e),"printWord")||b7(e)!=0)then(let a:=b7(e);if a=255 then 0 else let b:=sCA(e2(e));if osAO(a)then osCC(e,a)else fiPr(e))else if d=0||ce(d+11)=0||(ce(d)=2&&ce(152)!=1)then aC(eP(e),"unsupported call in proof")else let z:=if ce(d+11)!=5 then 0 else if ce(360)=1 then aC(eP(e),smNV())else On(119);let b:=sCA(e2(e));let g:=if ce(d+11)<4||eF(d)>=2||haMS(e2(d))then 0 else(let g:=alloc(2);let h:=put(g,e)+Cl(g+1);sePr(g));let c:=smCP(e,e4(d));if smPr(d)then smAe(e,e5(d))else c
+def smAt(e,a):=let b:=a2(if a=0 then"(assert "else"(assert (not ")+aD(e);a2(if a=0 then") "else")) ")
+def smGu(a,b,c):=let d:=ce(151);let e:=smAt(a,c)+sCk(b);put(151,d)
 -- Local definitions are visible only while checking a let body or postconditions.
-partial def smBind(a:u64,e:u64):u64:=let b:=aV("(define-fun v",a)+a2(" () ")+smSort(cell(e+6))+smArg(e);a2(") ")
-partial def Zi(a:u64,b:u64,c:u64,d:u64):u64:=let e:=cell(117);let f:=put(117,0)+smGuard(a,b,d);let g:=cell(117);let h:=Zu(g)+put(117,0)+(if c!=0 then smGuard(a,c,1)else 0);let j:=cell(117);let k:=Zu(j)+put(117,e);if g=0&&j=0 then 0 else smMutJoin(g,j)
-partial def smCheck(e:u64):u64:=let a:=cell(e);let b:=cell(e+2);let c:=cell(e+3);if a=1 then(if cell(e+6)=1 then aA(cell(e+1))else 0)else if a=2||a=3 then 0 else if a=5&&(cell(e+7)!=0||cell(152)=2)then(if cell(e+7)!=0 then put(e+13,Zz(cell(e+7)))else 0)else if a=6 then smCheckCall(e)else if a>=34&&a<=42 then smHeapCheck(e)else if sliceIsOp(a)then smSliceCheck(e)else if bitIsOp(a)then smBitCheck(e)else if bbIsOp(a)then smByteBufCheck(e)else if atomIsAny(a)then atomCheck(e)else if a=32 then 0 else if a=33 then smArrCheckGet(e)else if a=7&&arrLocal(b)then smArrCheckLet(b,c)else if a<7||a>23 then aC(pos(cell(e+1)),"unsupported proof expression")else let k:=smCheck(b);if a=7 then(let d:=Zn(e,e);let f:=cell(151);let g:=smBind(e,b)+smCheck(c)+put(117,ZP(cell(117),e));put(151,f))else if a=8 then Zi(b,c,cell(e+4),0)else if a=9 then 0 else if a>=21 then Zi(b,c,0,if a=22 then 1 else 0)else let l:=smCheck(c);if a=16&&cell(e+8)!=0 then(let h:=bE();let i:=aD(e);if bD(h,e,0)=1 then proofNote(e,"Error proved unreachable")else failNamed(pos(cell(e+1)),"unhandled error ",errName(cell(e+8)),"; catch the error or propagate it with try and throws"))else if a>14 then 0 else let j:=smArithmetic(e,a,b,c);if cell(7)=0 then j else if a>=13 then proofNote(e,"Divisor proved nonzero")else if cell(e+6)=1 then proofNote(e,if a=11 then"Subtraction cannot underflow"else"Arithmetic fits u64")else 0
-partial def Zs(p:u64):u64:=if p=0 then 0 else let a:=Zn(p,p)+aV("(declare-const v",p)+smChar(32)+smSort(cell(p+1))+a2(") ")+(if sliceIsAny(cell(p+1))then smSliceBound(p)else 0)+(if cell(p+1)=12||cell(p+1)=13 then smByteBufBound(p)else 0)+(if cell(p+1)!=3 then 0 else let i:=aV("(assert (>= v",p);a2(" 0)) "));Zs(cell(p+2))
-partial def smFormals(p:u64,a:u64):u64:=if p=0 then a2(") ")else let b:=(if a=1 then 0 else aV("(v",p))+smChar(32)+smSort(cell(p+1))+(if a=1 then 0 else a2(")"));smFormals(cell(p+2),a)
+-- What an arm learned from its calls is gone after the arm. smLa says it again for the whole `if`,
+-- under the tests that lead to each call. Only for calls that the arguments alone determine,
+-- and for a part s[i..j] (94) or a borrowed text (123), whose length and bytes are known.
+def laCa(e):bool:=let d:=e7(e);ce(e)=6&&d!=0&&smPr(d)&&eF(d)=0&&ce(d+11)<2&&e3(d)<3&&!haMS(e2(d))
+def laHa(e,s:bool):bool:=let a:=ce(e);e!=0&&(a=94||a=123||laCa(e)||((a>5&&a<23||a=127||bitIsOp(a))&&(laHa(e2(e),true)||laHa(e3(e),false)||laHa(e4(e),false)))||(s&&laHa(e5(e),true)))
+def laLi(e):=if e=0 then a2(")")else let a:=smLa(e);laLi(e5(e))
+def laPo(e,c):=if c=0 then 0 else let a:=aV("(f",c);let b:=smA(e);let d:=smAs(e2(e));laPo(e,e5(c))
+-- The states (cell 354, the newest first; 355 at the end of the arms) made since M were declared
+-- in the arms. Here they are declared again, without conditions.
+def laDe(d,m):=if d<m then 0 else let a:=aV("(declare-const v",d);let b:=a2(if ce(d)=14||ce(d)=15 then" Stat) "else" ByteBuf) ");laDe(e1(d),m)
+def smLa(e):=let a:=ce(e);let b:=e2(e);let c:=e3(e);if!laHa(e,false)then a2(" true")else let o:=a2("(and");if a=94||a=123 then(let v:=aV(" (= (wlen io",e);let x:=a2(if a=94 then") (bvsub "else") (bblen ");let w:=if a=94 then aD(ce(e5(b)+5))+smC(32)+aD(e5(b))else aD(b);let y:=a2("))")+(if a=94 then 0 else let z:=aV(" (= io",e)+a2(" (bbview ")+aD(b);a2("))"));laLi(b))else if a=6 then(let p:=if laCa(e)then laPo(e,ce(e7(e)+5))else 0;laLi(b))else if a=127||bitIsOp(a)then laLi(b)else let l:=smLa(b);if a=9 then a2(")")else if a=7 then(let v:=aV("(let ((v",e);let w:=smA(b);let x:=a2("))");let y:=smLa(c);a2("))"))else if a=8 then(let v:=a2("(ite");let w:=smA(b);let x:=smLa(c);let y:=smLa(e4(e));a2("))"))else if a>20 then(let v:=a2(if a=21 then"(=>"else"(or");let w:=smA(b);let x:=smLa(c);a2("))"))else(let x:=smLa(c);a2(")"))
+def smBi(a,e):=let b:=aV("(define-fun v",a)+a2(" () ")+smSo(e6(e))+smA(e);a2(") ")
+def Zi(a,b,c,d):=let t:=ce(173);let e:=ce(117);let f:=Cl(117);let y:=smGu(a,b,d);let g:=ce(117);let h:=Zu(g);let i:=Cl(117)+put(173,t);let n:=if c!=0 then smGu(a,c,1)else 0;let j:=ce(117);let k:=Zu(j);let l:=put(117,e)+put(355,ce(354));if g=0&&j=0 then 0 else smMJ(g,j)
+-- Cell 173 holds a partial definition while checking one of its tail positions.
+-- Each returned value is checked in place, with its guards and calls in scope.
+def smRn(e,d,c):=if c=0 then 0 else let a:=sCk(c);let b:=bE();let f:=aV("(f",c);let g:=a2(" v0");let h:=smVa(e2(d));let i:=if ce(357)=0 then bD(b,c,"cannot prove postcondition")else smHo(b);smRn(e,d,e5(c))
+def sCk(e):=let d:=ce(173);let t:=Cl(173);let r:=smSp(e,d);if d=0||ce(e)=8||(ce(e)=7&&!arLo(e2(e)))then r else let b:=ce(151);let f:=smBi(0,e);let g:=put(152,2);let h:=smRn(e,d,e5(d));let i:=On(152);put(151,b)
+def smSp(e,T):=let a:=ce(e);let b:=e2(e);let c:=e3(e);if a=1 then(if e6(e)=1 then eN(e)else 0)else if a=2||a=3 then 0 else if a=5&&(e7(e)!=0||ce(152)=2)then(if e7(e)!=0 then put(e+13,Zz(e7(e)))else 0)else if a=6 then smCC(e)else if a>=34&&a<=42 then smHC(e)else if slIO(a)then smSC(e)else if bitIsOp(a)then smBC(e)else if bbI(a)then smBB(e)else if atIA(a)then atCh(e)else if a=32 then 0 else if a=33 then smAG(e)else if a=7&&arLo(b)then smAC(b,c)else if a<7||a>23 then aC(eP(e),"unsupported proof expression")else let k:=sCk(b);if a=7 then(let d:=Zn(e,e);let g:=smBi(e,b);let i:=if ce(b)=149 then smTold(ce(b+12))else 0;let t:=put(173,T);let h:=sCk(c);put(117,ZP(ce(117),e)))else if a=8 then(let t:=put(173,T);let m:=alloc(1);let z:=Zi(b,c,e4(e),0);if T=0&&ce(152)<2&&(laHa(c,false)||laHa(e4(e),false))then(let l:=laDe(ce(355),m)+a2("(assert");let y:=smLa(e);a2(") "))else 0)else if a=9 then 0 else if a>=21 then Zi(b,c,0,if a=22 then 1 else 0)else let l:=sCk(c);if a=16&&e8(e)!=0 then(let h:=bE();let i:=aD(e);if bD(h,e,0)=1 then pNo(e,"Error proved unreachable")else faNam(eP(e),"unhandled error ",erNa(e8(e)),"; catch the error or propagate it with try and throws"))else if a>14 then 0 else let j:=smAr(e,a,b,c);if ce(7)=0 then j else if a>=13 then pNo(e,"Divisor proved nonzero")else if e6(e)=1 then pNo(e,if a=11 then"Subtraction cannot underflow"else"Arithmetic fits u64")else 0
+def Zs(p):=if p=0 then 0 else let a:=Zn(p,p)+aV("(declare-const v",p)+smC(32)+smSo(e1(p))+a2(") ")+(if slA(e1(p))then smSB(p)else 0)+(if e1(p)=12||e1(p)=13 then smBy(p)else 0)+(if e1(p)!=3 then 0 else let i:=aV("(assert (>= v",p);a2(" 0)) "));Zs(e2(p))
+-- What holds behind a loop for the names that come out of it through memory: the guesses that every round kept.
+def smTold(c):=if c=0 then 0 else let g:=ce(c+12);let a:=if g=0||ce(g+10)=1 then smCl(c)+smAt(c,0)else 0;smTold(e5(c))
+def smFo(p,a):=if p=0 then a2(") ")else let b:=(if a=1 then 0 else aV("(v",p))+smC(32)+smSo(e1(p))+(if a=1 then 0 else a2(")"));smFo(e2(p),a)
 -- A separate symbol for each precondition lets the caller check them in order.
-partial def Zm(d:u64,a:u64,b:u64):u64:=let c:=aV(if b=0 then"(declare-fun f"else"(define-fun f",a)+a2(" (")+smFormals(cell(d+2),if b=0 then 1 else 0)+smSort(if b=0 then cell(d+3)else cell(b+6))+(if b=0 then 0 else smArg(b));a2(") ")
-partial def ZL(d:u64,c:u64):u64:=if c=0 then 0 else let a:=Zm(d,c,c);ZL(d,cell(c+5))
-partial def smRequires(c:u64):u64:=if c=0 then 0 else let a:=smCheck(c)+smAssert(c,0);if cell(c+5)!=0 then smRequires(cell(c+5))else let d:=smQuery(cell(151));if d=2 then 0 else aC(pos(cell(c+1)),if d=1 then"no input satisfies these requirements"else"could not establish that these requirements are satisfiable")
-partial def smEnsures(c:u64):u64:=if c=0 then 0 else let a:=smCheck(c)+smGoal(c,"cannot prove postcondition")+proofNote(c,"Postcondition proved");smEnsures(cell(c+5))
-partial def smDecl(d:u64):u64:=let a:=cell(d);let b:=put(153,pos(cell(d+1)));let x:=cell(d+4);let c:=cell(d+5);let e:=cell(d+6);if cell(d+13)=6 then(let f:=put(159,1);let g:=ZQ();let h:=matrixProof(d)+put(151,g);put(159,0))else if a=4&&cell(d+13)=9 then 0 else if a=4&&cell(d+13)!=0 then(let f:=ZQ();let g:=parProve(d);put(151,f))else if a<1||a>4||(a!=1&&c!=0)||(a=4&&x!=0)then aC(b,"unsupported proof declaration")else let h:=put(152,0)+ZL(d,x)+(if a=2 then Zm(d,d,0)else 0);let k:=ZQ();let l:=Zs(cell(d+2))+put(162,cell(151))+smRequires(x)+(if a=2 then put(d+11,1)else 0)+(if a=2||a=4 then put(152,1)else 0)+put(119,0)+smCheck(e)+(if a=3 then smGoal(e,"cannot prove theorem")else if c=0 then 0 else let s:=smBind(0,e)+put(152,2);smEnsures(c))+(if a=3 then proofNote(d,"Theorem proved")else if c!=0 then proofNote(d,"Postconditions proved under the declared requirements")else 0)+(if a=1&&cell(d+13)=0&&cell(d+15)=0&&cell(d+3)=1 then climbScalar(d,e)else 0)+put(151,k);if a!=1 then 0 else let f:=if hasMutSlice(cell(d+2))||cell(119)!=0 then 0 else Zm(d,d,e);put(d+11,if cell(119)!=0 then 2 else 1)
+def Zm(d,a,b):=let c:=aV(if b=0 then"(declare-fun f"else"(define-fun f",a)+a2(" (")+smFo(e2(d),if b=0 then 1 else 0)+smSo(if b=0 then e3(d)else e6(b))+(if b=0 then 0 else smA(b));a2(") ")
+def ZL(d,c):=if c=0 then 0 else let a:=Zm(d,c,c);ZL(d,e5(c))
+-- A loop (D[19]) may stand where no input leads.
+def smRq(c,l):=if c=0 then 0 else let a:=smCl(c)+smAt(c,0);if e5(c)!=0 then smRq(e5(c),l)else if l=1 then 0 else let d:=smQuery(ce(151));if d=2 then 0 else aC(eP(c),if d=1 then"no input satisfies these requirements"else"could not establish that these requirements are satisfiable")
+def smEn(c):=if c=0 then 0 else let a:=smCl(c)+smGoal(c,"cannot prove postcondition")+pNo(c,"Postcondition proved");smEn(e5(c))
+-- What the solver knows about D before it is proved: its parameters and promises. smFirst says that earlier about a
+-- function which one before it calls: a loop its own function, or one function of a circle the other.
+def smOn(d):=ZL(d,e4(d))+(if ce(d)=2 then Zm(d,d,0)else 0)+(if smPr(d)then smPo(d,e5(d))else 0)
+def smOw(d):=if ce(d+19)=1 then smOw(e7(d))else d
+def smFirst(d):=if ce(d+20)!=5 then 0 else let a:=Cl(152)+smOn(d)+put(d+20,2);let b:=put(d+11,if ce(d+11)=3 then 4 else 1);0
+-- Guesses G about a loop (field 20). One that every round keeps, with those before it, becomes a requirement.
+def smCalls(d,l):=if l=0 then 0 else let a:=if ce(l)=d then smFirst(e1(l))else 0;smCalls(d,e2(l))
+def smTry(d,g):=if g=0 then 0 else let n:=e5(g);let c:=e5(d);let p:=ce(g+12);let a:=put(g+5,e4(d))+put(d+4,g);let b:=smRd(d,g,0);let k:=if b!=0 then put(d+4,e5(g))else if On(g+10)=0||p=0 then 0 else let f:=Cl(p+5)+put(d+5,p);let h:=smRd(d,g,d);if h!=0 then put(d+5,c)else put(p+5,c);smTry(d,n)
+-- The guesses G may be false where the loop D begins. So they are for a D that has no proof without them, and if one
+-- is false there, the error is the first of that proof (361, 362). That proof must not take the list for such an error.
+def smLater(d,g):=if g=0||Cl(d+21)+smRd(d,1,0)=0 then 0 else let r:=alloc(2);let a:=put(r,ce(361))+put(r+1,ce(362))+smTry(d,g)+put(d+21,r);0
+-- One round of the loop D if G holds. Afterwards the parameters have their first states again (Zu), which the next round prints. With G = 1 it is a whole proof that notes its first error. For P = D it must hold for the result too, whose promise is then the only one.
+def smRd(d,g,p):=let r:=ce(d+11);let a:=put(357,g)+Cl(358);let k:=ZQ();let b:=smOn(d)+Zs(e2(d))+smRq(e4(d),1)+put(d+11,if r=3 then 4 else 1)+On(152)+put(173,p);let e:=Cl(117)+sCk(e6(d));let f:=put(151,k)+put(d+11,r)+Cl(357)+Cl(173)+Zu(ce(117));ce(358)
+def smDl(d):=let a:=ce(d)+smCalls(smOw(d),ce(359))+(if ce(d+19)=1 then smTry(d,ce(d+20))+smLater(d,ce(d+21))else 0);let b:=put(153,eP(d));let x:=e4(d);let c:=e5(d);let e:=e6(d);if eD(d)=6 then(let g:=ZQ();let h:=maPr(d);put(151,g))else if a=4&&eD(d)=9 then 0 else if a=4&&eD(d)!=0 then(let f:=ZQ();let g:=paPr(d);put(151,f))else if a<1||a>4||(a>2&&c!=0)||(a=4&&x!=0)then aC(b,"unsupported proof declaration")else let h:=Cl(152);let y:=ce(d+19)=1||ce(d+20)!=2;let i:=if y then smOn(d)else 0;let k:=ZQ();let l:=Zs(e2(d));let m:=put(162,ce(151));let n:=smRq(x,ce(d+19));let o:=if a=2&&y then put(d+11,if ce(d+11)=3 then 4 else 1)else 0;let p:=if a=2||a=4 then On(152)else 0;let q:=Cl(119);let R:=if smPr(d)then put(173,d)else 0;let g:=if a=3 then smCl(e)else sCk(e);let r:=if a=3 then smGoal(e,"cannot prove theorem")else if c=0||smPr(d)then 0 else let s:=smBi(0,e);let t:=put(152,2);smEn(c);let u:=if a=3 then pNo(d,"Theorem proved")else if c!=0 then pNo(d,"Postconditions proved under the declared requirements")else 0;let v:=if a=1&&eD(d)=0&&eF(d)=0&&e3(d)=1 then clSc(d,e)else 0;let w:=put(151,k);if a!=1 then(if ce(d+11)=4 then put(d+11,3)else 0)else let f:=if haMS(e2(d))||ce(d+11)>=3 then 0 else Zm(d,d,if ce(d+11)=2||ce(119)!=0 then 0 else e);if ce(d+11)>=2 then 0 else if ce(119)=0 then On(d+11)else let z:=if smPr(d)then 0 else smPo(d,c);put(d+11,5)
 -- Recursive calls have no defining equation, even within their own c.
 -- Callers reason about the source definition, never the faster tree.
 -- A check-only hit skips solver work, never parsing or type t. Rebuild
 -- the original equations (without optional rewrites) for uncached callers.
-partial def smReuse(d:u64):u64:=if cell(d)=3 then 0 else let a:=put(153,pos(cell(d+1)))+ZL(d,cell(d+4))+Zm(d,d,cell(d+6));put(d+11,1)
-partial def smDecls(d:u64):u64:=if d=0 then 0 else let f:=cell(8)!=0&&(cell(d)=1||cell(d)=3)&&cell(d+13)=0&&proofReuse(d);let a:=(if f then smReuse(d)else smDecl(d))+(if cell(d+13)=5 then(let c:=ZQ();let e:=gridProof(d);put(151,c))else 0);smDecls(cell(d+7))
-partial def proveAll(a:u64):u64:=let b:=put(150,newBytes(8388609))+put(151,0);let d:=newBytes(16);let e:=sys_Z3_get_version(d,d+4,d+8,d+12)+put(155,if rtHalf(d)*100+rtHalf(d+4)>=413 then 1 else 0)+a2("(reset) (set-logic ALL) (set-option :timeout 15000) ")+a2("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ")+a2("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ")+a2("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ")+(if cell(106)=0 then 0 else smHeapPrelude())+(if cell(108)=0&&cell(115)=0 then 0 else smSlicePrelude())+(if cell(113)=0 then 0 else ZK())+(if cell(118)=0 then 0 else smStatPrelude())+(if cell(120)=0 then 0 else smBitPrelude())+(if cell(115)=0 then 0 else smFloatPrelude())+(if cell(116)=0 then 0 else ZH(cell(116)))+(if cell(114)=0 then 0 else a2("(declare-const fire_argc (_ BitVec 64)) "))+servicePrelude(cell(112))+smDecls(a);if cell(154)=0 then 0 else sys_Z3_del_context(cell(154))
+def smRa(d):=if ce(d)=3 then 0 else let a:=put(153,eP(d))+ZL(d,e4(d))+Zm(d,d,e6(d));On(d+11)
+def smDe(d):=if d=0 then 0 else let f:=ce(8)!=0&&(ce(d)=1||ce(d)=3)&&eD(d)=0&&prRe(d);let a:=(if f then smRa(d)else smDl(d))+(if eD(d)=5 then(let c:=ZQ();let e:=grPr(d);put(151,c))else 0);smDe(e7(d))
+def proveAll(a):=let b:=put(150,neB(8388640));let c:=Cl(151);let g:=a2("(reset) (set-logic ALL) (define-fun rv ((x ~)) ~ x) (define-fun mulok ((a ~) (b ~)) Bool (= ((_ extract 127 64) (bvmul ((_ zero_extend 64) a) ((_ zero_extend 64) b))) (_ bv0 64))) ");let u:=put(144,ce(151));let r:=a2("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ");let s:=a2("(define-fun fastmod ((a ~) (b ~)) ~ (ite (= a b) (_ bv0 64) a)) ");let h:=a2("(define-fun wrapmod ((a ~) (b ~)) ~ (ite (bvuge a b) (bvsub a b) a)) ");let i:=if ce(106)=0 then 0 else smHP();let j:=if ce(108)=0&&ce(115)=0 then 0 else smSP();let k:=if ce(113)=0 then 0 else ZK();let F:=if ce(122)=0 then 0 else sePD(200);let l:=if ce(118)=0 then 0 else smSt();let m:=if ce(120)=0 then 0 else smBP();let n:=if ce(115)=0 then 0 else smFP();let o:=if ce(116)=0 then 0 else ZH(ce(116));let p:=if ce(114)=0 then 0 else a2("(declare-const fire_argc ~) ");let q:=sePr(ce(112));smDe(a)

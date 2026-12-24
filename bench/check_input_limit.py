@@ -1,6 +1,7 @@
 """Compile sources of exactly 1 MiB in every mode and through both drivers, and refuse one byte more."""
 from pathlib import Path
 import platform
+import resource
 import subprocess
 import sys
 import tempfile
@@ -29,9 +30,16 @@ def filled(head, line, tail):
     return padded(''.join(lines), tail(n), LIMIT), n
 
 
-def run(*args, source=None):
-    return subprocess.run([str(a) for a in args], input=source and source.encode(), cwd=ROOT,
+def run(*args, source=None, stack=None):
+    limit = stack and (lambda: resource.setrlimit(resource.RLIMIT_STACK, (stack, stack)))
+    return subprocess.run([str(a) for a in args], input=source and source.encode(), cwd=ROOT, preexec_fn=limit,
                           stdin=None if source else subprocess.DEVNULL, capture_output=True, timeout=120)
+
+
+def chain():
+    """Real declarations up to the end, each calling the one before."""
+    return filled('def f0(x: u64) : u64 := x\n', lambda i: f'def f{i + 1}(x: u64) : u64 := f{i}(x)\n',
+                  lambda n: f'#eval f{n}(42)\n')
 
 
 def expect(result, name, error=None, output=None):
@@ -44,7 +52,8 @@ def expect(result, name, error=None, output=None):
 
 def copies():
     """The wrapper copies a source, and caches a build, only in some cases. Compare those numbers here."""
-    for name, text in ('firec', f'head -c {LIMIT + 1} '), ('bootstrap/build-cache.sh', f'-le {LIMIT} ]'):
+    whole = LIMIT + (64 << 10)  # with the standard library, which the wrapper has put behind the source
+    for name, text in ('firec', f'head -c {whole + 1} '), ('bootstrap/build-cache.sh', f'-le {whole} ]'):
         if text not in (ROOT / name).read_text():
             raise SystemExit(f'FAIL: {name} does not contain {text!r}')
 
@@ -58,13 +67,17 @@ def compiler():
     loops = ''.join(f'partial def f{i}(x) := while x > 0 {{ x := x / 2 }}; x\n' for i in range(5000))
     main = 'partial def main(a: u64, b: u64) : u64 := f4999(a)\n'
     expect(run(COMPILER, '--system', source=padded(loops, main, LIMIT)), '5,000 loops in 1 MiB')
+    # No step of the compiler may need stack for each declaration. 1 MiB is an eighth of what is usual.
+    library = '\n#std\n' + (ROOT / 'std/std.fire').read_text()
+    for mode in MODES:
+        expect(run(COMPILER, *mode.split(), source=chain()[0] + library, stack=1 << 20), f'functions {mode}, small stack')
+    evals = '#eval 1\n' * (LIMIT // 8 - 1)
+    expect(run(COMPILER, '--check', source=evals + library, stack=1 << 20), '131,071 examples, small stack')
 
 
 def drivers(folder):
     file, program = folder / 'large.fire', folder / 'large'
-    # Real declarations up to the end, each calling the one before.
-    calls, n = filled('def f0(x: u64) : u64 := x\n', lambda i: f'def f{i + 1}(x: u64) : u64 := f{i}(x)\n',
-                      lambda n: f'#eval f{n}(42)\n')
+    calls, n = chain()
     file.write_text(calls)
     result = f'f{n}(42) = 42'
     expect(run(ROOT / 'fire', 'check', file), 'fire check')
@@ -85,6 +98,8 @@ def main():
     if platform.system() not in ('Darwin', 'Linux'):
         raise SystemExit('check_input_limit requires macOS or Linux')
     copies()
+    if (ROOT / 'std/std.fire').stat().st_size > 60000:
+        raise SystemExit('FAIL: std/std.fire no longer fits into the 64 KiB behind a source')
     compiler()
     with tempfile.TemporaryDirectory(prefix='input-limit-') as folder:
         drivers(Path(folder))

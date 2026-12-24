@@ -1,0 +1,12 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 112 656
+-- The guard was computed in the register of a name that is bound in front of it and used behind it.
+partial def last(end: u64, o: u64) : u64
+  requires end <= 1000 && o <= end
+:= let d := o * 2;
+  if d + 32 > end then o
+  else
+    let c := d + 16;
+    last(end, c)
+#eval last(200, 0)
+#eval last(1000, 5)

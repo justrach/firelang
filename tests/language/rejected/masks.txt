@@ -1,0 +1,14 @@
+### 1:51 cannot prove byte slice 64-byte block in bounds
+def f(s: Bytes): u64 requires byteLen(s) >= 60 := byteEqMask(s, 0, 7)
+
+### 1:33 cannot prove byteCount range i <= stop <= byteLen
+def f(s: Bytes, n: u64): u64 := byteCount(s, 0, n, 7)
+
+### 1:33 cannot prove byteCount range i <= stop <= byteLen
+def f(s: Bytes, i: u64): u64 := byteCount(s, i, byteLen(s), 7)
+
+### 1:24 byte masks and counts require Bytes or MutBytes
+def f(s: View): u64 := byteCount(s, 0, 0, 7)
+
+### 1:24 byte masks and counts require Bytes or MutBytes
+def f(s: View): u64 := byteLtMask(s, 0, 7)

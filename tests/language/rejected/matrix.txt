@@ -1,0 +1,804 @@
+### 1:23 expected two bytes inputs
+def edit(a: bytes, b: u64) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 1:22 expected ':' after parameter name
+def edit(a: bytes, b bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 1:28 expected exactly two bytes inputs
+def edit(a: bytes, b: bytes, c: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 1:30 expected ':' after parameters
+def edit(a: bytes, b: bytes) u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 1:32 matrix result must be u64
+def edit(a: bytes, b: bytes) : bool
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 2:11 expected result <= len(columns) + len(rows)
+def edit(a: bytes, b: bytes) : u64
+  ensures len(a) <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 2:18 expected '<=' after result
+def edit(a: bytes, b: bytes) : u64
+  ensures result = len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:1 expected the sum of both input lengths
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:1 expected ':=' after signature
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:4 expected a local matrix binding
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= var m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:10 expected ':=' after matrix name
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m = matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:13 expected matrix(rows, columns)
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := array(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:19 expected matrix extents
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix[len(b) + 1, len(a) + 1];
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:24 expected length of the corresponding bytes input
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(a) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:26 matrix extent must be len(input) + 1
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b), len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:20 expected len(input)
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(size(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:24 expected '(' after len
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len b + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:26 expected ')' after length argument
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:30 expected two matrix extents
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 3:42 expected ')' after matrix extents
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1;
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 4:4 expected ';' before loops
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1)
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 4:4 expected a bounded for loop
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   while r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 4:10 expected 'from 0'
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r in 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 4:15 matrix loop must start at 0
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 1 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 4:17 expected 'through len(input)'
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 to len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 5:6 expected 'do' after loop bound
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b)
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:13 expected a boundary test on the other axis
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if i = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:15 expected '=' in boundary test
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r <= 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:17 expected zero boundary
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 1 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:18 expected 'then' in boundary
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0: c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:24 boundary value must be the other index
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then 0 else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 7:25 expected 'else' after boundary
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c; if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:10 expected second zero boundary case
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:10 expected zero boundary cases
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:8 expected assignment to the local matrix
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       x[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:9 expected matrix indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m(r, c) :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:10 expected current row index
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[c, r] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:13 expected current column index
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, r] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:14 expected ']' after matrix indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c, 0] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 6:16 expected ':=' before cell value
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] =
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 13:4 expected ';' after cell value
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l
+   m[len(b), len(a)]
+
+### 8:25 only a unit predecessor offset is supported
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 2, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:27 expected two matrix indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1 c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:34 expected ']' after bounded index
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1 + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:19 a cell cannot read itself
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r, c] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:19 expected the matrix or a bytes input
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := q[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:41 expected byte index minus one
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 8:43 expected the corresponding loop index
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[r - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 10:33 expected a scalar let variable or an indexed read
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + gap;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a)]
+
+### 14:1 expected final matrix cell
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+
+### 15:1 expected final matrix indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m
+
+### 13:13 expected two final indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b) len(a)]
+
+### 13:21 expected ']' after final matrix indices
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         let d := m[r - 1, c - 1] + (if a[c - 1] != b[r - 1] then 1 else 0);
+         let u := m[r - 1, c] + 1;
+         let l := m[r, c - 1] + 1;
+         let k := if d <= u then d else u;
+         if k <= l then k else l;
+   m[len(b), len(a) - 1]
+
+### 8:26 cannot prove matrix cell <= row + column
+def edit(a: bytes, b: bytes) : u64
+  ensures result <= len(a) + len(b)
+:= let m := matrix(len(b) + 1, len(a) + 1);
+   for r from 0 through len(b) do
+     for c from 0 through len(a) do
+       m[r, c] :=
+         if r = 0 then c else if c = 0 then r else
+         m[r - 1, c - 1] + 3;
+   m[len(b), len(a)]

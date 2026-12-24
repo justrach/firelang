@@ -1,0 +1,67 @@
+// hbench 04_mandelbrot in Blood: a 2048 x 2048 one-bit image of the Mandelbrot set, 256 iterations per point,
+// scalar f64 (no SIMD types: neither C nor Rust vectorizes this loop), and an FNV-1a hash of the image.
+// Differences from the C program: none in the work. The two results are returned in a struct instead of through
+// pointers, indexing is bounds checked, and integer arithmetic is overflow checked, except in the hash, which
+// wraps on purpose.
+namespace app
+
+@derive(Copy)
+priv struct Counts { inside: u64, hash: u64 }
+
+@overflow(wrap)
+priv fn fnv1a(bytes: [u8]) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for b in bytes {
+        hash = (hash ^ b.to_u64()) * 1099511628211
+    }
+    hash
+}
+
+/// The number of iterations before the point escapes, or `max_iter`.
+@inline
+priv fn escape(cr: f64, ci: f64, max_iter: u32) -> u32 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    let iter: u32 = 0
+    while iter < max_iter {
+        let zr2 = zr * zr
+        let zi2 = zi * zi
+        if zr2 + zi2 > 4.0 { break }
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+        iter += 1
+    }
+    iter
+}
+
+priv fn run_mandelbrot(w: u64, h: u64, max_iter: u32) -> Counts {
+    let row_bytes = w >> 3
+    let img = std.Vec.filled(row_bytes * h, 0u8)
+    let inside: u64 = 0
+    let inv_w = 2.0 / w.to_f64()
+    let inv_h = 2.0 / h.to_f64()
+    for y in 0..h {
+        let ci = y.to_f64() * inv_h - 1.0
+        let row = img.slice_mut(y * row_bytes, (y + 1) * row_bytes)
+        let byte_acc: u8 = 0
+        for x in 0..w {
+            let cr = x.to_f64() * inv_w - 1.5
+            let iter = escape(cr, ci, max_iter)
+            byte_acc <<= 1
+            if iter == max_iter {
+                byte_acc |= 1
+                inside += 1
+            }
+            if (x & 7) == 7 {
+                row[x >> 3] = byte_acc
+                byte_acc = 0
+            }
+        }
+    }
+    Counts { inside, hash: fnv1a(img) }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let r = run_mandelbrot(2048, 2048, 256)
+    std.sys.Stdio.write_out("RESULT=${r.inside}:${r.hash}\n")?
+}

@@ -1,0 +1,115 @@
+// hbench 10_dijkstra: shortest paths from 3 sources, 200,000 nodes with 6 edges each, and a
+// hand-written binary heap.
+// Differences from the C program:
+// - heap_pop picks the smaller child by adding the comparison to the index instead of branching on
+//   it. The comparisons and the heap's contents are the same; the same edit helps Rust too;
+// - the heap is a Vec that starts with room for 1024 items, as in the Rust program;
+// - to, wt and dist start filled, as in the Rust program;
+// - indexing is bounds-checked and integer arithmetic is overflow-checked (Blood's defaults),
+//   except in splitmix64, which has to wrap.
+namespace app
+
+priv const NUM_NODES: u64 = 200000
+priv const DEG: u64 = 6
+priv const NUM_EDGES: u64 = NUM_NODES * DEG
+priv const INF_DIST: u64 = 0x3fffffffffffffff
+
+@overflow(wrap)
+priv fn splitmix64(mut state: u64) -> u64 {
+    state += 0x9e3779b97f4a7c15
+    let z = state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z ^ (z >> 31)
+}
+
+@derive(Copy)
+priv struct HeapItem { dist: u64, node: u32 }
+
+priv fn heap_push(mut h: Vec<HeapItem>, dist: u64, node: u32) {
+    let i = h.len()
+    h.push(HeapItem { dist, node })
+    while i > 0 {
+        let p = (i - 1) >> 1
+        if h[p].dist <= dist { break }
+        h[i] = h[p]
+        i = p
+    }
+    h[i] = HeapItem { dist, node }
+}
+
+priv fn heap_pop(mut h: Vec<HeapItem>) -> HeapItem {
+    let top = h[0]
+    let last = h[h.len() - 1]
+    h.truncate(h.len() - 1)
+    let n = h.len()
+    if n > 0 {
+        let i: u64 = 0
+        while true {
+            let l = (i << 1) + 1
+            if l >= n { break }
+            let r = l + 1
+            let c = l
+            if r < n { c += if h[r].dist < h[l].dist { 1 } else { 0 } }
+            if last.dist <= h[c].dist { break }
+            h[i] = h[c]
+            i = c
+        }
+        h[i] = last
+    }
+    top
+}
+
+pub fn main() -> () fails { std.sys.IoError } {
+    let to: Vec<u32> = Vec.filled(NUM_EDGES, 0)
+    let wt: Vec<u32> = Vec.filled(NUM_EDGES, 0)
+    let dist: Vec<u64> = Vec.filled(NUM_NODES, INF_DIST)
+
+    let rng: u64 = 0x123456789abcdef0
+    for u in 0..NUM_NODES {
+        let base = u * DEG
+        to[base] = if u + 1 < NUM_NODES { (u + 1).to_u32() } else { 0 }
+        wt[base] = (splitmix64(mut rng) % 997 + 1).to_u32()
+        for k in 1..DEG {
+            let r1 = splitmix64(mut rng)
+            let r2 = splitmix64(mut rng)
+            to[base + k] = (r1 % NUM_NODES).to_u32()
+            wt[base + k] = (r2 % 997 + 1).to_u32()
+        }
+    }
+
+    let heap: Vec<HeapItem> = Vec.with_capacity(1024)
+    let checksum: u64 = 0
+    let max_dist: u64 = 0
+
+    for src in 0u32..3 {
+        for i in 0..NUM_NODES { dist[i] = INF_DIST }
+        heap.clear()
+        dist[src.to_u64()] = 0
+        heap_push(mut heap, 0, src)
+
+        while heap.len() > 0 {
+            let cur = heap_pop(mut heap)
+            let node = cur.node.to_u64()
+            if cur.dist > dist[node] { continue }
+            let base = node * DEG
+            for k in 0..DEG {
+                let v = to[base + k]
+                let nd = cur.dist + wt[base + k].to_u64()
+                if nd < dist[v.to_u64()] {
+                    dist[v.to_u64()] = nd
+                    heap_push(mut heap, nd, v)
+                }
+            }
+        }
+
+        for d in dist {
+            checksum += d
+            if d > max_dist { max_dist = d }
+        }
+    }
+
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("RESULT=$checksum $max_dist\n")?
+    }
+}

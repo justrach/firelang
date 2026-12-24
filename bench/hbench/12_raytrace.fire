@@ -1,0 +1,301 @@
+-- hbench 12_raytrace: 512x512 rays, 6 spheres and a checkered floor, up to
+-- 4 bounces with hard shadows; prints the summed colour channels.
+--
+-- Differences from the C program:
+-- - Fire has no structs. The constant spheres are in a buffer that is filled
+--   at the start, with the fields in the order of the C struct, followed by
+--   the constants of the shading.
+-- - A Fire function returns one word and takes at most 8, so the vectors that
+--   C passes and returns by value (ray, normal, colour, sums) live in one
+--   216-byte scratch buffer.
+-- - The start of the shadow ray is also the origin of the mirrored ray. C has
+--   that expression twice.
+-- The operations on doubles are the same, in the same order; the sums are
+-- equal to the last bit.
+--
+-- The x86-64 compiler keeps doubles in registers only in functions that call
+-- themselves, contain no other calls and use few different float literals.
+-- That shaped this file: the parts of the shading are steps of one loop, its
+-- constants are in the buffer, and camera is a loop that runs once. Float.neg
+-- has a `let` of its own and a < b is written b > a for the same reason.
+--
+-- Fire has no float literals. These are the bits of the doubles used below:
+--   13842038634704587981 = -6.2         13840912734797745357 = -5.2
+--   13840687554816376832 = -5.0         13840124604862955520 = -4.5
+--   13838210575021323059 = -3.4         13837760215058586010 = -3.2
+--   13835283235263532237 = -2.1         13833256615431215514 = -1.6
+--   13831455175580267315 = -1.2         13830554455654793216 = -1.0
+--   13828753015803845018 = -0.8         13826501215990159770 = -0.55
+--   13824249416176474522 = -0.4         13819745816549104026 = -0.2
+--   13740701229962882445 = -1e-06       4517329193108106637 = 1e-06
+--   4547007122018943789 = 0.0001        4576918229304087675 = 0.01
+--   4591870180066957722 = 0.1           4594212051873190380 = 0.14
+--   4594572339843380019 = 0.15          4596373779694328218 = 0.2
+--   4597094355634707497 = 0.22          4598175219545276416 = 0.25
+--   4598355363530371236 = 0.26          4599075939470750515 = 0.3
+--   4599976659396224614 = 0.35          4600877379321698714 = 0.4
+--   4601778099247172813 = 0.45          4602678819172646912 = 0.5
+--   4603579539098121011 = 0.6           4604480259023595110 = 0.7
+--   4605380978949069210 = 0.8           4605831338911806259 = 0.85
+--   4605921410904353669 = 0.86          4606281698874543309 = 0.9
+--   4606732058837280358 = 0.95          4607182418800017408 = 1.0
+--   4607632778762754458 = 1.1           4608083138725491507 = 1.2
+--   4609434218613702656 = 1.5           4611686018427387904 = 2.0
+--   4616189618054758400 = 4.0           4618441417868443648 = 6.0
+--   4636737291354636288 = 100.0         4647714815446351872 = 512.0
+--   5055640609639927018 = 1e+30
+
+-- Scratch buffer, byte offsets:
+--     0 ray origin      24 ray direction   48 normal      72 colour
+--    96 reflectivity   104 1 if the floor was hit        112 to light
+--   136 light distance 144 colour of ray  168 sums       192 shadow ray origin
+-- Scene, byte offsets: six spheres of 64 (0 centre, 24 radius, 32 colour,
+-- 56 reflectivity), 384 light, 408 constants of step 6 and 7, 448 sky.
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+-- x in decimal, at most k digits. A u64 needs 20.
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+-- Seven words.
+partial def sphere(b: ByteBuf, x: u64, y: u64, z: u64, r: u64, cr: u64, cg: u64, cb: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) = byteBufLen(b) + 56
+:= let b1 := byteBufPush64(byteBufPush64(byteBufPush64(b, x), y), z);
+  byteBufPush64(byteBufPush64(byteBufPush64(byteBufPush64(b1, r), cr), cg), cb)
+
+partial def scene() : ByteBuf
+  ensures byteBufLen(result) = 496
+:= let a := byteBufPush64(sphere(byteBuf(0), 0, 0, 13840124604862955520, 4607182418800017408, 4606281698874543309, 4598175219545276416, 4596373779694328218), 4599976659396224614);
+  let b := byteBufPush64(sphere(a, 13835283235263532237, 13819745816549104026, 13840912734797745357, 4605380978949069210, 4596373779694328218, 4605831338911806259, 4599075939470750515), 4598175219545276416);
+  let c := byteBufPush64(sphere(b, 4611686018427387904, 4591870180066957722, 13840687554816376832, 4606281698874543309, 4596373779694328218, 4601778099247172813, 4606732058837280358), 4601778099247172813);
+  let d := byteBufPush64(sphere(c, 13828753015803845018, 4608083138725491507, 13842038634704587981, 4604480259023595110, 4606732058837280358, 4605831338911806259, 4596373779694328218), 4599075939470750515);
+  let e := byteBufPush64(sphere(d, 4607632778762754458, 13824249416176474522, 13837760215058586010, 4601778099247172813, 4605831338911806259, 4599075939470750515, 4606281698874543309), 4602678819172646912);
+  let f := byteBufPush64(sphere(e, 13831455175580267315, 13826501215990159770, 13838210575021323059, 4599976659396224614, 4598175219545276416, 4606281698874543309, 4606281698874543309), 4600877379321698714);
+  let g := byteBufPush64(sphere(f, 4616189618054758400, 4618441417868443648, 13830554455654793216, 4594212051873190380, 4605921410904353669, 4603579539098121011, 4611686018427387904), 4576918229304087675);
+  let h := byteBufPush64(byteBufPush64(byteBufPush64(g, 4594572339843380019), 4598175219545276416), 4601778099247172813);
+  byteBufPush64(byteBufPush64(byteBufPush64(h, 4599976659396224614), 4601778099247172813), 4602678819172646912)
+
+-- Distance to the nearest hit of the ray that is closer than best, or best.
+-- Steps 0..5 try the spheres, step 6 the floor y = -1. Leaves normal, colour
+-- and reflectivity of the last improvement in s; for the floor the position
+-- in tiles instead of the colour, and 1 at offset 104.
+partial def nearest(s: MutBytes, sp: Bytes, step: u64, best: u64) : u64
+  requires byteLen(s) = 216 && byteLen(sp) = 496
+:= if step < 6 then
+    let ox := Float.sub(byteGet64(s, 0), byteGet64(sp, step * 64));
+    let oy := Float.sub(byteGet64(s, 8), byteGet64(sp, step * 64 + 8));
+    let oz := Float.sub(byteGet64(s, 16), byteGet64(sp, step * 64 + 16));
+    let r := byteGet64(sp, step * 64 + 24);
+    let b := Float.add(Float.add(Float.mul(ox, byteGet64(s, 24)), Float.mul(oy, byteGet64(s, 32))), Float.mul(oz, byteGet64(s, 40)));
+    let c := Float.sub(Float.add(Float.add(Float.mul(ox, ox), Float.mul(oy, oy)), Float.mul(oz, oz)), Float.mul(r, r));
+    let disc := Float.sub(Float.mul(b, b), c);
+    if Float.cmp(disc, 0) != 2 then nearest(s, sp, step + 1, best) else
+    let q := Float.sqrt(disc);
+    let nb := Float.neg(b);
+    let t0 := Float.sub(nb, q);
+    let t := if Float.cmp(4547007122018943789, t0) = 2 then Float.add(nb, q) else t0;
+    if Float.cmp(t, 4547007122018943789) != 2 || Float.cmp(best, t) != 2 then nearest(s, sp, step + 1, best) else
+    let k := Float.div(4607182418800017408, r);
+    let a0 := byteSet64(s, 48, Float.mul(Float.sub(Float.add(byteGet64(s, 0), Float.mul(byteGet64(s, 24), t)), byteGet64(sp, step * 64)), k));
+    let a1 := byteSet64(s, 56, Float.mul(Float.sub(Float.add(byteGet64(s, 8), Float.mul(byteGet64(s, 32), t)), byteGet64(sp, step * 64 + 8)), k));
+    let a2 := byteSet64(s, 64, Float.mul(Float.sub(Float.add(byteGet64(s, 16), Float.mul(byteGet64(s, 40), t)), byteGet64(sp, step * 64 + 16)), k));
+    let a3 := byteSet64(s, 72, byteGet64(sp, step * 64 + 32));
+    let a4 := byteSet64(s, 80, byteGet64(sp, step * 64 + 40));
+    let a5 := byteSet64(s, 88, byteGet64(sp, step * 64 + 48));
+    let a6 := byteSet64(s, 96, byteGet64(sp, step * 64 + 56));
+    nearest(s, sp, step + 1, t)
+  else if step = 6 then
+    let dy := byteGet64(s, 32);
+    if Float.cmp(13740701229962882445, dy) != 2 && Float.cmp(dy, 4517329193108106637) != 2 then best else
+    let t := Float.div(Float.sub(13830554455654793216, byteGet64(s, 8)), dy);
+    if Float.cmp(t, 4547007122018943789) != 2 || Float.cmp(best, t) != 2 then best else
+    let a0 := byteSet64(s, 72, Float.mul(Float.add(byteGet64(s, 0), Float.mul(byteGet64(s, 24), t)), 4609434218613702656));
+    let a1 := byteSet64(s, 80, Float.mul(Float.add(byteGet64(s, 16), Float.mul(byteGet64(s, 40), t)), 4609434218613702656));
+    let a2 := byteSet64(s, 48, 0);
+    let a3 := byteSet64(s, 56, 4607182418800017408);
+    let a4 := byteSet64(s, 64, 0);
+    let a5 := byteSet64(s, 96, 4596373779694328218);
+    let a6 := byteSet64(s, 104, 1);
+    nearest(s, sp, 7, t)
+  else best
+
+-- What the ray sees at distance x, then the mirrored ray. The result is the
+-- weight of the mirrored ray, or 0.0 to stop. In order of execution:
+--   step 9     nothing was hit: the sky
+--   step 8     hit point, direction and distance to the light
+--   step 0..5  does this sphere hide the light?
+--   step 6     no sphere does: diffuse light x and highlight y
+--   step 7     add the colour (x = y = 0.0 in the shadow) and mirror the ray
+partial def shade(s: MutBytes, sp: Bytes, step: u64, w: u64, x: u64, y: u64) : u64
+  requires byteLen(s) = 216 && byteLen(sp) = 496
+:= if step < 6 then
+    let ox := Float.sub(byteGet64(s, 192), byteGet64(sp, step * 64));
+    let oy := Float.sub(byteGet64(s, 200), byteGet64(sp, step * 64 + 8));
+    let oz := Float.sub(byteGet64(s, 208), byteGet64(sp, step * 64 + 16));
+    let r := byteGet64(sp, step * 64 + 24);
+    let b := Float.add(Float.add(Float.mul(ox, byteGet64(s, 112)), Float.mul(oy, byteGet64(s, 120))), Float.mul(oz, byteGet64(s, 128)));
+    let c := Float.sub(Float.add(Float.add(Float.mul(ox, ox), Float.mul(oy, oy)), Float.mul(oz, oz)), Float.mul(r, r));
+    let disc := Float.sub(Float.mul(b, b), c);
+    if Float.cmp(disc, 0) != 2 then shade(s, sp, step + 1, w, x, y) else
+    let nb := Float.neg(b);
+    let t := Float.sub(nb, Float.sqrt(disc));
+    if Float.cmp(t, 4547007122018943789) = 2 && Float.cmp(byteGet64(s, 136), t) = 2 then shade(s, sp, 7, w, x, y)
+    else shade(s, sp, step + 1, w, x, y)
+  else if step = 6 then
+    let ndl := Float.add(Float.add(Float.mul(byteGet64(s, 48), byteGet64(s, 112)), Float.mul(byteGet64(s, 56), byteGet64(s, 120))), Float.mul(byteGet64(s, 64), byteGet64(s, 128)));
+    if Float.cmp(ndl, 0) != 2 then shade(s, sp, 7, w, x, y) else
+    let hx := Float.sub(byteGet64(s, 112), byteGet64(s, 24));
+    let hy := Float.sub(byteGet64(s, 120), byteGet64(s, 32));
+    let hz := Float.sub(byteGet64(s, 128), byteGet64(s, 40));
+    let k := Float.div(4607182418800017408, Float.sqrt(Float.add(Float.add(Float.mul(hx, hx), Float.mul(hy, hy)), Float.mul(hz, hz))));
+    let ndh := Float.add(Float.add(Float.mul(byteGet64(s, 48), Float.mul(hx, k)), Float.mul(byteGet64(s, 56), Float.mul(hy, k))), Float.mul(byteGet64(s, 64), Float.mul(hz, k)));
+    if Float.cmp(ndh, 0) != 2 then shade(s, sp, 7, w, ndl, y) else
+    let p2 := Float.mul(ndh, ndh);
+    let p4 := Float.mul(p2, p2);
+    let p8 := Float.mul(p4, p4);
+    let p16 := Float.mul(p8, p8);
+    shade(s, sp, 7, w, ndl, Float.mul(Float.mul(p16, p16), byteGet64(sp, 424)))
+  else if step = 7 then
+    let k := Float.add(byteGet64(sp, 408), Float.mul(byteGet64(sp, 416), x));
+    let refl := byteGet64(s, 96);
+    let part := Float.mul(w, Float.sub(4607182418800017408, refl));
+    let a0 := byteSet64(s, 144, Float.add(byteGet64(s, 144), Float.mul(Float.add(Float.mul(byteGet64(s, 72), k), y), part)));
+    let a1 := byteSet64(s, 152, Float.add(byteGet64(s, 152), Float.mul(Float.add(Float.mul(byteGet64(s, 80), k), y), part)));
+    let a2 := byteSet64(s, 160, Float.add(byteGet64(s, 160), Float.mul(Float.add(Float.mul(byteGet64(s, 88), k), y), part)));
+    let w2 := Float.mul(w, refl);
+    if Float.cmp(byteGet64(sp, 440), w2) = 2 then shade(s, sp, 10, 0, x, y) else
+    let nx := byteGet64(s, 48);
+    let ny := byteGet64(s, 56);
+    let nz := byteGet64(s, 64);
+    let dot := Float.add(Float.add(Float.mul(byteGet64(s, 24), nx), Float.mul(byteGet64(s, 32), ny)), Float.mul(byteGet64(s, 40), nz));
+    let two := Float.mul(byteGet64(sp, 432), dot);
+    let dx := Float.sub(byteGet64(s, 24), Float.mul(nx, two));
+    let dy := Float.sub(byteGet64(s, 32), Float.mul(ny, two));
+    let dz := Float.sub(byteGet64(s, 40), Float.mul(nz, two));
+    let inv := Float.div(4607182418800017408, Float.sqrt(Float.add(Float.add(Float.mul(dx, dx), Float.mul(dy, dy)), Float.mul(dz, dz))));
+    let b0 := byteSet64(s, 24, Float.mul(dx, inv));
+    let b1 := byteSet64(s, 32, Float.mul(dy, inv));
+    let b2 := byteSet64(s, 40, Float.mul(dz, inv));
+    let b3 := byteSet64(s, 0, byteGet64(s, 192));
+    let b4 := byteSet64(s, 8, byteGet64(s, 200));
+    let b5 := byteSet64(s, 16, byteGet64(s, 208));
+    shade(s, sp, 10, w2, x, y)
+  else if step = 8 then
+    let px := Float.add(byteGet64(s, 0), Float.mul(byteGet64(s, 24), x));
+    let py := Float.add(byteGet64(s, 8), Float.mul(byteGet64(s, 32), x));
+    let pz := Float.add(byteGet64(s, 16), Float.mul(byteGet64(s, 40), x));
+    let lx := Float.sub(byteGet64(sp, 384), px);
+    let ly := Float.sub(byteGet64(sp, 392), py);
+    let lz := Float.sub(byteGet64(sp, 400), pz);
+    let dist := Float.sqrt(Float.add(Float.add(Float.mul(lx, lx), Float.mul(ly, ly)), Float.mul(lz, lz)));
+    let k := Float.div(4607182418800017408, dist);
+    let a0 := byteSet64(s, 112, Float.mul(lx, k));
+    let a1 := byteSet64(s, 120, Float.mul(ly, k));
+    let a2 := byteSet64(s, 128, Float.mul(lz, k));
+    let a3 := byteSet64(s, 136, dist);
+    let a4 := byteSet64(s, 192, Float.add(px, Float.mul(byteGet64(s, 48), 4547007122018943789)));
+    let a5 := byteSet64(s, 200, Float.add(py, Float.mul(byteGet64(s, 56), 4547007122018943789)));
+    let a6 := byteSet64(s, 208, Float.add(pz, Float.mul(byteGet64(s, 64), 4547007122018943789)));
+    shade(s, sp, 0, w, 0, 0)
+  else if step = 9 then
+    let k := Float.mul(4602678819172646912, Float.add(byteGet64(s, 32), 4607182418800017408));
+    let a0 := byteSet64(s, 144, Float.add(byteGet64(s, 144), Float.mul(Float.add(byteGet64(sp, 448), Float.mul(byteGet64(sp, 472), k)), w)));
+    let a1 := byteSet64(s, 152, Float.add(byteGet64(s, 152), Float.mul(Float.add(byteGet64(sp, 456), Float.mul(byteGet64(sp, 480), k)), w)));
+    let a2 := byteSet64(s, 160, Float.add(byteGet64(s, 160), Float.mul(Float.add(byteGet64(sp, 464), Float.mul(byteGet64(sp, 488), k)), w)));
+    shade(s, sp, 10, 0, x, y)
+  else w
+
+-- Colour of the floor tile at (x, z) = offsets 72 and 80, in tiles.
+partial def tile(s: MutBytes) : u64
+  requires byteLen(s) = 216
+:= let cx := Float.toI64(Float.floor(byteGet64(s, 72)));
+  let cz := Float.toI64(Float.floor(byteGet64(s, 80)));
+  let light := Bit.and(Bit.add(cx, cz), 1) = 1;
+  let a0 := byteSet64(s, 72, if light then 4605831338911806259 else 4596373779694328218);
+  let a1 := byteSet64(s, 80, if light then 4605831338911806259 else 4597094355634707497);
+  byteSet64(s, 88, if light then 4605831338911806259 else 4598355363530371236)
+
+partial def trace(s: MutBytes, sp: Bytes, bounce: u64, w: u64) : u64
+  requires byteLen(s) = 216 && byteLen(sp) = 496
+:= if bounce >= 4 then 0 else
+  let a := byteSet64(s, 104, 0);
+  let t := nearest(s, sp, 0, 5055640609639927018);
+  let b := if byteGet64(s, 104) = 1 then tile(s) else 0;
+  let w2 := shade(s, sp, if t = 5055640609639927018 then 9 else 8, w, t, 0);
+  if w2 = 0 then 0 else trace(s, sp, bounce + 1, w2)
+
+-- The ray from the camera through (u, v), and no colour yet. todo is 1, then 0.
+partial def camera(s: MutBytes, u: u64, v: u64, todo: u64) : u64
+  requires byteLen(s) = 216
+:= if todo = 0 then 0 else
+  let z := 13833256615431215514;
+  let k := Float.div(4607182418800017408, Float.sqrt(Float.add(Float.add(Float.mul(u, u), Float.mul(v, v)), Float.mul(z, z))));
+  let a0 := byteSet64(s, 0, 0);
+  let a1 := byteSet64(s, 8, 4599976659396224614);
+  let a2 := byteSet64(s, 16, 4608083138725491507);
+  let a3 := byteSet64(s, 24, Float.mul(u, k));
+  let a4 := byteSet64(s, 32, Float.mul(v, k));
+  let a5 := byteSet64(s, 40, Float.mul(z, k));
+  let a6 := byteSet64(s, 144, 0);
+  let a7 := byteSet64(s, 152, 0);
+  let a8 := byteSet64(s, 160, 0);
+  camera(s, u, v, 0)
+
+-- Clamp the three channels to 0.0..1.0 and add them to the sums.
+partial def finish(s: MutBytes, channel: u64) : u64
+  requires byteLen(s) = 216
+:= if channel >= 3 then 0 else
+  let c := byteGet64(s, channel * 8 + 144);
+  if Float.cmp(c, 4607182418800017408) = 2 then
+    let a := byteSet64(s, channel * 8 + 168, Float.add(byteGet64(s, channel * 8 + 168), 4607182418800017408));
+    finish(s, channel + 1)
+  else if Float.cmp(0, c) = 2 then
+    let a := byteSet64(s, channel * 8 + 168, Float.add(byteGet64(s, channel * 8 + 168), 0));
+    finish(s, channel + 1)
+  else
+    let a := byteSet64(s, channel * 8 + 168, Float.add(byteGet64(s, channel * 8 + 168), c));
+    finish(s, channel + 1)
+
+partial def pixels(s: MutBytes, sp: Bytes, x: u64, v: u64) : u64
+  requires byteLen(s) = 216 && byteLen(sp) = 496 && x <= 512
+:= if x = 512 then 0 else
+  let u := Float.sub(Float.div(Float.mul(4611686018427387904, Float.add(Float.fromU64(x), 4602678819172646912)), 4647714815446351872), 4607182418800017408);
+  let a := camera(s, u, v, 1);
+  let b := trace(s, sp, 0, 4607182418800017408);
+  let c := finish(s, 0);
+  pixels(s, sp, x + 1, v)
+
+partial def rows(s: MutBytes, sp: Bytes, y: u64) : u64
+  requires byteLen(s) = 216 && byteLen(sp) = 496 && y <= 512
+:= if y = 512 then 0 else
+  let a := pixels(s, sp, 0, Float.sub(4607182418800017408, Float.div(Float.mul(4611686018427387904, Float.add(Float.fromU64(y), 4602678819172646912)), 4647714815446351872)));
+  rows(s, sp, y + 1)
+
+def hundredths(x: u64) : u64 := Float.toI64(Float.add(Float.mul(x, 4636737291354636288), 4602678819172646912))
+
+partial def main() : u64 uses [Io] :=
+  let sp := scene();
+  let s := byteBuf(216);
+  let p := rows(byteBufMutBytes(s), byteBufBytes(sp), 0);
+  if byteBufLen(s) != 216 then 1 else
+  let r := pushNumber(byteBufAppend(byteBuf(0), lit("RESULT=")), hundredths(byteBufGet64(s, 21)), 20);
+  let g := pushNumber(byteBufPush(r, 58), hundredths(byteBufGet64(s, 22)), 20);
+  let b := pushNumber(byteBufPush(g, 58), hundredths(byteBufGet64(s, 23)), 20);
+  let out := byteBufPush(b, 10);
+  if writeAll(byteBufBytes(out), 0) then 0 else 1

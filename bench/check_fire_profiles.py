@@ -24,8 +24,14 @@ NEGATIVE = {
                      'cannot prove call requirement'),
     'moved_buffer': ('#eval let a := buffer(2); let b := set(a, 0, 3); get(a, 0)', 'use of moved Buffer'),
     'foreign_call': ('#eval sys_getpid()', 'unknown function'),
+    'location': ('def f(lo: u64, hi: u64) : u64 :=\n\tlo + hi',
+                 'case.fire:2:5: cannot prove addition fits u64\n      lo + hi\n         ^'),
+    'location_unicode': ('def id(n: u64) : u64 := n\ntheorem t(n: u64) : n > 0 → id(n) = 0 := by decide',
+                         'case.fire:2:27: cannot prove theorem\n  theorem t(n: u64) : n > 0 → id(n) = 0 := by decide\n'
+                         + ' ' * 28 + '^'),
 }
-SYNTAX = {'zig_wrapping_add': ('#eval 18446744073709551615 +% 1', 'expected an expression')}
+SYNTAX = {'zig_saturating_add': ('#eval 18446744073709551615 +| 1', 'expected an expression')}
+# draw: Z3 5.5.0 segfaults on this division under its integer bit-vector tactic.
 CONTROL = """def inc(n: u64) : u64 requires n < 18446744073709551615 := n + 1
 #eval inc(3)
 #eval inc(18446744073709551614)
@@ -34,12 +40,15 @@ def select(i: u64) : u64 requires i < 2 := let a := [10, 20]; get(a, i)
 def safe(n: u64) : u64 := if n = 0 then 0 else 42 / n
 #eval safe(0)
 #eval safe(2)
+def draw(a: u64, b: u64) : u64 requires a < 2147483647 && b < 2147483647 := let d := 1 + a % 2048; (a * 2147483648 + b) / d
+#eval draw(5, 6)
 """
 EXPECTED = """inc(3) = 4
 inc(18446744073709551614) = 18446744073709551615
 select(1) = 20
 safe(0) = 0
 safe(2) = 21
+draw(5, 6) = 1789569707
 """
 
 

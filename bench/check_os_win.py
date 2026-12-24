@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Check the buffers and Io.mapFile of runtime/os_win.c on Linux. The file is compiled unchanged over bench/os_win_mock.h,
 in which a page without access follows each view and a mapping can be refused. A driver and a checked Fire program run
-every buffer operation on views, after buffers that were freed and without. Mutants of os_win.c have to be noticed."""
+every buffer operation on views, after buffers that were freed and without. Mutants of os_win.c have to be noticed.
+
+`--build DIR` links the Fire program for Windows with Zig, on any host, and `--run DIR` runs it on Windows."""
+import argparse
 from pathlib import Path
 import platform
 import shutil
@@ -53,10 +56,10 @@ static void one(uint64_t n, int op) {
         case APPEND: fire_os_buf_append(b, &(FireBytes){extra, 5}); more = 5; break;
         case PUSH: for (; more < 8; ++more) { push(b, extra[more]); holds(b); } break;
         case PUSH64: fire_os_buf_push64(b, word); more = 8; break;
-        case SET: if (n) { fire_os_buf_set(b, n - 1, 77); assert(fire_os_buf_get(b, n - 1) == 77); fire_os_buf_set(b, n - 1, byte_at(n - 1)); } break;
-        case HALF_PUSH: fire_os_buf_trunc(b, kept = n / 2); push(b, extra[0]); more = 1; break;
-        case NONE_PUSH: fire_os_buf_trunc(b, kept = 0); push(b, extra[0]); more = 1; break;
-        case HALF_RESERVE: fire_os_buf_trunc(b, kept = n / 2); fire_os_buf_reserve(b, room = n / 4); break;
+        case SET: if (n) { b->data[n - 1] = 77; assert(b->data[n - 1] == 77); b->data[n - 1] = byte_at(n - 1); } break; /* a view can be written */
+        case HALF_PUSH: b->len = kept = n / 2; push(b, extra[0]); more = 1; break;
+        case NONE_PUSH: b->len = kept = 0; push(b, extra[0]); more = 1; break;
+        case HALF_RESERVE: b->len = kept = n / 2; fire_os_buf_reserve(b, room = n / 4); break;
         case COPY: if (n > 8) { fire_os_buf_copy(b, n - 8, &(FireBytes){extra, 8}, 0, 8); kept = n - 8; b->len = kept; push(b, extra[0]); more = 1; } break;
     }
     holds(b); assert(b->len == kept + more && (!room || b->cap >= room));
@@ -135,7 +138,34 @@ def run(work, runtime, objects):
     return None
 
 
+def build(out):
+    out.mkdir(parents=True, exist_ok=True)
+    source = out / 'map_file.fire'
+    source.write_text(PROGRAM)
+    for cpu in ('x64', 'arm64'):
+        subprocess.run([str(ROOT / 'firec'), 'build', '--release', '--target', f'windows-{cpu}', str(source), '-o', str(out / f'map_file-{cpu}.exe')], check=True)
+
+
+def run_on_windows(out):
+    cpu = {'amd64': 'x64', 'arm64': 'arm64'}[platform.machine().lower()]
+    with tempfile.TemporaryDirectory(prefix='fire-os-win-') as td:
+        page = Path(td) / 'page'
+        for size, status in ((4096, 0), (4095, 2), (0, 2)):
+            page.write_bytes(b'x' * size)
+            with page.open('rb') as f:
+                r = subprocess.run([str(out / f'map_file-{cpu}.exe')], stdin=f, capture_output=True, timeout=120)
+            assert r.returncode == status, f'{size} bytes: status {r.returncode:#x} instead of {status} {r.stderr[-200:]}'
+    print(f'PASS: Io.mapFile and its buffers on Windows {cpu}')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', type=Path, metavar='DIR')
+    parser.add_argument('--run', type=Path, metavar='DIR')
+    parser.add_argument('-v', action='store_true', help='say how each mutant was noticed')
+    args = parser.parse_args()
+    if args.build or args.run:
+        return build(args.build) if args.build else run_on_windows(args.run)
     if sys.platform != 'linux':
         print('SKIP: the stand-in for Windows runs on Linux')
         return
@@ -161,7 +191,7 @@ def main():
             assert runtime.count(old) == 1, f'not in os_win.c once: {old}'
             wrong = run(work, runtime.replace(old, new), objects)
             assert wrong, f'not noticed: {what}'
-            if '-v' in sys.argv:
+            if args.v:
                 print(f'  {what}: {wrong}')
     print(f'PASS: os_win.c over its stand-in, driver and program for {", ".join(t[0] for t in targets)}; {len(MUTATIONS)} mutants noticed')
 

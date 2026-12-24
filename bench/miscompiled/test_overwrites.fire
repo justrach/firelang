@@ -1,0 +1,19 @@
+-- wrong in 0.0.3.12 on: arm64
+-- The test computes `z * 24` in the register that held `i * 12`, and the store behind it took `i * 12` from there.
+-- expect: 65003
+partial def f(m: MutBytes, i: u64, n: u64, j: u64) : u64
+  requires byteLen(m) >= 8
+:= if i >= n then 3 else
+  if !(Bit.mul(i, 12) > byteLen(m) - 8) then (
+    if (let z := if 1 < byteLen(m) then byteGet(m, 1) else 0; Bit.mul(z, 24)) != 1 && i >= j then f(m, 1, n, i)
+    else
+      let q := byteSet64(m, Bit.mul(i, 12), 65);
+      f(m, 1, i, 1))
+  else 7
+partial def run(j: u64) : u64 :=
+  let b := byteBuf(64);
+  let a := byteBufSet(b, 1, 1);
+  let r := f(byteBufMutBytes(a), 1, 100, j);
+  let s := byteBufSlice(a, 0, 64);
+  Bit.add(Bit.mul(byteGet(s, 12), 1000), Bit.add(r, Bit.mul(byteGet(s, 24), 7)))
+#eval run(8)

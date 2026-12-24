@@ -1,0 +1,39 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 16630869383932393801
+-- The 64-bit word last read stays in a register of its own. As the left operand it waited there while the
+-- address of the right one was computed in the same register.
+partial def fill(b: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(b) then 0 else
+  let s2 := Bit.add(Bit.mul(s, 6364136223846793005), 1442695040888963407);
+  let w := byteSet(b, i, Bit.shr(s2, 33));
+  fill(b, i + 1, s2)
+partial def hash(b: Bytes, i: u64, h: u64) : u64 :=
+  if i >= byteLen(b) then h else
+  hash(b, i + 1, Bit.mul(Bit.xor(h, byteGet(b, i)), 1099511628211))
+partial def inner(x0: u64, b2: MutBytes, i: u64, b1: MutBytes, b0: MutBytes, o0: u64, b3: MutBytes) : u64
+  requires byteLen(b0) = 64 && byteLen(b1) = 64 && byteLen(b2) = 64 && byteLen(b3) = 64 && i <= 2 && o0 <= 24
+:= if i = 2 then 0 else
+  let u0 := byteSet64(b0, 56, Bit.xor(byteGet64(b0, 56), Bit.mul(o0, byteGet(b0, o0 + 10))));
+  inner(x0, b2, i + 1, b1, b0, o0, b3)
+partial def middle(b1: MutBytes, i: u64, b3: MutBytes, x0: u64, o1: u64, o0: u64, b2: MutBytes, b0: MutBytes) : u64
+  requires byteLen(b0) = 64 && byteLen(b1) = 64 && byteLen(b2) = 64 && byteLen(b3) = 64 && i <= 4 && o0 <= 16 && o1 <= 24
+:= if i = 4 then Bit.add(x0, byteGet64(b2, i * 8 + 4)) else
+  let v2 := inner(1, b2, 0, b0, b3, 0, b1);
+  middle(b1, i + 1, b3, x0, o1, o0, b2, b0)
+partial def outer(i: u64, b0: MutBytes, o0: u64, b2: MutBytes, b3: MutBytes, x0: u64, b1: MutBytes) : u64
+  requires byteLen(b0) = 64 && byteLen(b1) = 64 && byteLen(b2) = 64 && byteLen(b3) = 64 && i <= 4 && o0 <= 8
+:= if i = 0 then 0 else
+  let v1 := middle(b1, 0, b3, 1, 1, 16, b0, b2);
+  outer(i - 1, b0, o0, b2, b3, x0, b1)
+partial def test() : u64 :=
+  let c0 := byteBuf(64); let f0 := fill(byteBufMutBytes(c0), 0, 77);
+  let c1 := byteBuf(64); let f1 := fill(byteBufMutBytes(c1), 0, 78);
+  let c2 := byteBuf(64); let f2 := fill(byteBufMutBytes(c2), 0, 79);
+  let c3 := byteBuf(64); let f3 := fill(byteBufMutBytes(c3), 0, 80);
+  let h0 := outer(4, byteBufMutBytes(c3), 7, byteBufMutBytes(c0), byteBufMutBytes(c2), 5, byteBufMutBytes(c1));
+  let h1 := hash(byteBufBytes(c0), 0, h0);
+  let h2 := hash(byteBufBytes(c1), 0, h1);
+  let h3 := hash(byteBufBytes(c2), 0, h2);
+  let h4 := hash(byteBufBytes(c3), 0, h3);
+  h4
+#eval test()

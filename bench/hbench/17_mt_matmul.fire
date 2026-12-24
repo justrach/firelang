@@ -1,0 +1,91 @@
+-- hbench 17_mt_matmul: c = a * b for 1024 x 1024 f64 matrices in i-k-j order; prints
+-- the trace of c and the sum of every 7th element, in millionths. Port of
+-- hlangdev/hbench 17_mt_matmul.c.
+--
+-- Differences from the C program:
+-- * C starts 16 threads and gives each 64 rows. parRows uses one thread per CPU, at
+--   most 16, and hands out blocks of rows as threads become free. Each row belongs to
+--   one thread, and all threads read a and b.
+-- * parRows also fills a and b (C: the main thread).
+-- The operations on doubles are the same, in the same order.
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+partial def pushSigned(b: ByteBuf, x: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) <= byteBufLen(b) + 21
+:= if x < 9223372036854775808 then pushNumber(b, x, 20)
+  else pushNumber(byteBufPush(b, 45), Bit.sub(0, x), 20)
+
+-- (k % 1024 - 512) / 512: an element of a or b.
+def entry(k: u64) : u64 :=
+  let f512 := 4647714815446351872;
+  Float.div(Float.sub(Float.fromI64(k % 1024), f512), f512)
+
+-- row[j] = entry(i * p + j * q)
+partial def fillFrom(i: u64, row: MutBytes, p: u64, q: u64, j: u64) : u64
+  requires byteLen(row) = 8192 && i < 1024 && p < 1000 && q < 1000 && j <= 1024
+:= if j = 1024 then 0
+  else
+    let s := byteSet64(row, j * 8, entry(i * p + j * q));
+    fillFrom(i, row, p, q, j + 1)
+
+partial def fill(i: u64, row: MutBytes, p: u64, q: u64) : u64
+  requires byteLen(row) = 8192 && i < 1024 && p < 1000 && q < 1000
+:= fillFrom(i, row, p, q, 0)
+
+-- c[j..] += x * b[o + j..], in bytes
+partial def axpy(c: MutBytes, b: Bytes, o: u64, x: u64, j: u64) : u64
+  requires byteLen(b) = 8388608 && byteLen(c) = 8192 && o <= 8380416 && j <= 1024
+:= if j = 1024 then 0
+  else
+    let s := byteSet64(c, j * 8, Float.add(byteGet64(c, j * 8), Float.mul(x, byteGet64(b, o + j * 8))));
+    axpy(c, b, o, x, j + 1)
+
+partial def products(i: u64, c: MutBytes, a: Bytes, b: Bytes, k: u64) : u64
+  requires byteLen(a) = 8388608 && byteLen(b) = 8388608 && byteLen(c) = 8192 && i < 1024 && k <= 1024
+:= if k = 1024 then 0
+  else
+    let r := axpy(c, b, k * 8192, byteGet64(a, i * 8192 + k * 8), 0);
+    products(i, c, a, b, k + 1)
+
+-- Row i of c, which starts as zeros.
+partial def row(i: u64, c: MutBytes, a: Bytes, b: Bytes) : u64
+  requires byteLen(a) = 8388608 && byteLen(b) = 8388608 && byteLen(c) = 8192 && i < 1024
+:= products(i, c, a, b, 0)
+
+-- The sum of every step-th element of c, starting at i.
+partial def sum(c: Bytes, i: u64, step: u64, acc: u64) : u64
+  requires byteLen(c) = 8388608 && i <= 1049601 && step <= 1025
+:= if i >= 1048576 || step = 0 then acc
+  else sum(c, i + step, step, Float.add(acc, byteGet64(c, i * 8)))
+
+def millionths(x: u64) : u64 :=
+  let half := if Float.cmp(x, 0) = 0 then 13826050856027422720 else 4602678819172646912;
+  Float.toI64(Float.add(Float.mul(x, 4696837146684686336), half))
+
+partial def main() : u64 uses [Io] :=
+  let a := parRows(byteBuf(8388608), 1024, 8192, fill, 131, 17);
+  let b := parRows(byteBuf(8388608), 1024, 8192, fill, 37, 97);
+  let c := parRows(byteBuf(8388608), 1024, 8192, row, byteBufBytes(a), byteBufBytes(b));
+  let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o2 := byteBufPush(pushSigned(o1, millionths(sum(byteBufBytes(c), 0, 1025, 0))), 58);
+  let o3 := byteBufPush(pushSigned(o2, millionths(sum(byteBufBytes(c), 0, 7, 0))), 10);
+  if writeAll(byteBufBytes(o3), 0) then 0 else 1

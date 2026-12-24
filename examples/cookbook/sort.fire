@@ -1,0 +1,135 @@
+-- Sorts. For a list of u64 the library has sort(v), for rows of w numbers sortRows(v, w). The block below adds:
+--   sortPairs(v)    v holds key, value, key, value, ... Sorts the pairs by key, the smallest first.
+-- Example: let v := numbers("2 7 1 8 2 6"); sortPairs(v);
+-- v is now 1 8 2 7 2 6. The sort is stable: pairs with equal keys keep their order. A last key without a value stays at
+-- the end.
+-- Largest key first: replace each key by key ^ 0xffffffffffffffff before and after the sort.
+-- Signed keys: the same with key ^ 0x8000000000000000.
+-- By key and then by value: sortRows(v, 2) of the library.
+-- Cost: O(n), whatever the keys are. Memory: a second buffer of the size of v while it runs.
+-- To use it, copy everything above the line "-- Example and test".
+
+-- A radix sort. In the comments, pair i is in words 2i and 2i + 1.
+def sortPairs(v: ByteBuf) : ByteBuf
+  ensures len(result) = len(v)
+:= {
+  let n := len(v);
+  if n <= 768 { sortInsert(byteBufMutBytes(v), 0, n / 16); return v; }
+  let to := byteBuf(n);
+  let ends := setItem(byteBuf(2048), 255, n / 16);
+  sortGroups(byteBufMutBytes(v), byteBufMutBytes(to), ends, 255, 0, true);
+  v
+}
+
+-- Sorts the groups d to 255, each on its own. Group d are the pairs of v from lo up to number d of ends. The result
+-- goes to v if stay, else to the same places in `to`; the other one is work space. A long group is divided again.
+partial def sortGroups(v: MutBytes, to: MutBytes, ends: Bytes, d: u64, lo: u64, stay: bool) : u64
+  requires len(to) = len(v)
+:= if d >= 256 then 0
+  else
+    let hi := item(ends, d);
+    let _ := if lo >= hi || hi > len(v) / 16 then 0
+      else if hi - lo > 48 && !sortOrdered(v, lo, hi) then sortGroups(to, v, sortSplit(v, to, lo, hi), 0, lo, !stay)
+      else (sortInsert(v, lo, hi); if stay then 0 else sortCopy(v, to, lo, hi));
+    sortGroups(v, to, ends, d + 1, hi, stay)
+
+-- Copies the pairs lo to hi - 1 to `to`, in 256 groups by the highest 8 bits in which their keys differ. Number d of
+-- `ends` counts the pairs of group d, then it is the place of the next one, and at last the end of the group.
+def sortSplit(v: MutBytes, to: MutBytes, lo: u64, hi: u64) : ByteBuf
+  requires lo < hi && hi <= len(v) / 16 && len(to) = len(v)
+:= {
+  let ends := byteBuf(2048);
+  sortMove(v, to, byteBufMutBytes(ends), lo, hi);
+  ends
+}
+
+def sortMove(v: MutBytes, to: MutBytes, ends: MutBytes, lo: u64, hi: u64) : u64
+  requires lo < hi && hi <= len(v) / 16 && len(to) = len(v) && len(ends) = 2048
+:= {
+  let first := byteGet64(v, lo * 16);
+  let differ := 0;
+  for i in lo..hi { differ := differ | (byteGet64(v, i * 16) ^ first); }
+  let shift := (56 -% leadingZeros(differ | 255)) % 64;
+  for i in lo..hi {
+    let d := ((byteGet64(v, i * 16) >> shift) & 255) * 8;
+    byteSet64(ends, d, byteGet64(ends, d) +% 1);
+  }
+  let at := lo;
+  for d in 0..256 {
+    let n := byteGet64(ends, d * 8);
+    byteSet64(ends, d * 8, at);
+    at += n;
+  }
+  for i in lo..hi {
+    let key := byteGet64(v, i * 16);
+    let d := ((key >> shift) & 255) * 8;
+    let j := byteGet64(ends, d);
+    if j >= hi { return 0; }  -- never: the counts add up
+    byteSet64(ends, d, j + 1);
+    byteSet64(to, j * 16, key);
+    byteSet64(to, j * 16 + 8, byteGet64(v, i * 16 + 8));
+  }
+  0
+}
+
+-- True if the keys from lo to hi - 1 are in order.
+def sortOrdered(v: MutBytes, lo: u64, hi: u64) : bool
+  requires hi <= len(v) / 16
+:= {
+  let last := 0;
+  for i in lo..hi {
+    let key := byteGet64(v, i * 16);
+    if key < last { return false; }
+    last := key;
+  }
+  true
+}
+
+-- Insertion sort of the pairs lo to hi - 1, the quickest way if they are few.
+def sortInsert(v: MutBytes, lo: u64, hi: u64) : u64
+  requires hi <= len(v) / 16
+:= {
+  for i in lo..hi {
+    let key := byteGet64(v, i * 16);
+    let x := byteGet64(v, i * 16 + 8);
+    let j := i;
+    while j > lo && i < hi && byteGet64(v, (j - 1) * 16) > key {
+      byteSet64(v, j * 16, byteGet64(v, (j - 1) * 16));
+      byteSet64(v, j * 16 + 8, byteGet64(v, (j - 1) * 16 + 8));
+      j -= 1;
+    }
+    byteSet64(v, j * 16, key);
+    byteSet64(v, j * 16 + 8, x);
+  }
+  0
+}
+
+def sortCopy(v: MutBytes, to: MutBytes, lo: u64, hi: u64) : u64
+  requires hi <= len(v) / 16 && len(to) = len(v)
+:= {
+  for i in lo..hi {
+    byteSet64(to, i * 16, byteGet64(v, i * 16));
+    byteSet64(to, i * 16 + 8, byteGet64(v, i * 16 + 8));
+  }
+  0
+}
+
+-- Example and test
+-- Input: lines of a letter and numbers. Other lines are skipped, an empty list prints nothing.
+--   w ...  sort the numbers    p ...  sort them as pairs of key and value
+-- printf 'w 3 1 2\np 2 7 1 8 2 6\n' | ./sort
+-- prints 1 2 3 1 8 2 7 2 6
+def runSort(s: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for line in lines(s) {
+    let c := at(line, 0);
+    if c != 'w' && c != 'p' { continue; }
+    let v := numbers(line);
+    v := if c = 'w' then sort(v) else sortPairs(v);
+    for x in items(v) { append(b, f"{x} "); }
+    if len(v) > 0 { setAt(b, len(b) -% 1, '\n'); }
+  }
+  b
+}
+
+def main() : u64 uses [Io] := print(runSort(readStdin()))

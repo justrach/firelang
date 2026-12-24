@@ -1,0 +1,13 @@
+-- e; rest runs e and goes on. It binds weaker than if, and a ; ends the value of a let first. The exit status is 42.
+partial def main() : u64 uses [Io] :=
+  print("a");
+  print("b");
+  let x := let y := 3; y;
+  if x = 3 then print("c"); print("d") else print("-");
+  let z := (print("e"); print("f"); 40);
+  let w := if x = 4 then print("-"); 5 else 2;
+  if z = 0 then 0 else print("g\n");
+  let v := size(add(push(byteBuf(0), 7), 3)); x; push(byteBuf(0), 1);
+  if v = 4 then z + w else 1
+def size(s: Bytes) : u64 := len(s)
+partial def add(b: ByteBuf, n: u64) : ByteBuf := if n = 0 then b else add(push(b, n), n - 1)

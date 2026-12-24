@@ -1,0 +1,190 @@
+// hbench 15_regex_nfa in Blood: a Thompson NFA of 29 instructions for
+// .*(err|warn)[0-9]+:[a-z]+(dx|vk)[0-9a-f]+ run over 400,000 generated 64-byte lines.
+// Differences from the C program, none in the algorithm or the number of steps:
+// - The opcode is an enum, and an instruction has no pad byte.
+// - The work stack of add_state belongs to nfa_match, which fills it and both state lists with zeros once per
+//   line (Blood has no uninitialized arrays); C has a fresh uninitialized stack in every add_state call.
+// - add_state returns the new length of the list, where C updates it through a pointer.
+// - Indexing is bounds checked and integer arithmetic is overflow checked, except in the random numbers, the
+//   generated lines and the checksum, which wrap as in C.
+namespace app
+
+@derive(Copy, Eq)
+priv enum Op { Char, Range, Any, Split, Jmp, Match }
+
+@derive(Copy)
+priv struct Inst { op: Op, c1: u8 = 0, c2: u8 = 0, x: u16 = 0, y: u16 = 0 }
+
+priv const PROG: [Inst; 29] = [
+    // 0..2: .*
+    Inst { op: Op.Split, x: 3, y: 1 },
+    Inst { op: Op.Any },
+    Inst { op: Op.Jmp, x: 0 },
+    // 3..11: (err|warn)
+    Inst { op: Op.Split, x: 4, y: 8 },
+    Inst { op: Op.Char, c1: 'e' },
+    Inst { op: Op.Char, c1: 'r' },
+    Inst { op: Op.Char, c1: 'r' },
+    Inst { op: Op.Jmp, x: 12 },
+    Inst { op: Op.Char, c1: 'w' },
+    Inst { op: Op.Char, c1: 'a' },
+    Inst { op: Op.Char, c1: 'r' },
+    Inst { op: Op.Char, c1: 'n' },
+    // 12..13: [0-9]+
+    Inst { op: Op.Range, c1: '0', c2: '9' },
+    Inst { op: Op.Split, x: 12, y: 14 },
+    // 14: ':'
+    Inst { op: Op.Char, c1: ':' },
+    // 15..16: [a-z]+
+    Inst { op: Op.Range, c1: 'a', c2: 'z' },
+    Inst { op: Op.Split, x: 15, y: 17 },
+    // 17..22: (dx|vk)
+    Inst { op: Op.Split, x: 18, y: 21 },
+    Inst { op: Op.Char, c1: 'd' },
+    Inst { op: Op.Char, c1: 'x' },
+    Inst { op: Op.Jmp, x: 23 },
+    Inst { op: Op.Char, c1: 'v' },
+    Inst { op: Op.Char, c1: 'k' },
+    // 23..27: ([0-9]|[a-f])+
+    Inst { op: Op.Split, x: 24, y: 26 },
+    Inst { op: Op.Range, c1: '0', c2: '9' },
+    Inst { op: Op.Jmp, x: 27 },
+    Inst { op: Op.Range, c1: 'a', c2: 'f' },
+    Inst { op: Op.Split, x: 23, y: 28 },
+    // 28: match
+    Inst { op: Op.Match },
+]
+
+priv const NUM_LINES: u32 = 400_000
+priv const HEX: [u8; 16] = b"0123456789abcdef"
+
+/// Adds `pc` and everything it reaches without reading a byte to `list`; returns the new length.
+@inline
+priv fn add_state(mut stack: [u16; 64], mut list: [u16; 29], len: u64, mut visited: [u32; 29], gen: u32, pc: u16) -> u64 {
+    stack[0] = pc
+    let sp: u64 = 1
+    let n = len
+    while sp > 0 {
+        sp -= 1
+        let s = stack[sp]
+        let i = s.to_u64()
+        if visited[i] == gen { continue }
+        visited[i] = gen
+        let op = PROG[i].op
+        if op == Op.Split {
+            stack[sp] = PROG[i].y
+            stack[sp + 1] = PROG[i].x
+            sp += 2
+        } else if op == Op.Jmp {
+            stack[sp] = PROG[i].x
+            sp += 1
+        } else {
+            list[n] = s
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn nfa_match(line: [u8; 64], mut visited: [u32; 29], mut gen: u32) -> bool {
+    let stack: [u16; 64] = [0; 64]
+    let cur: [u16; 29] = [0; 29]
+    let nxt: [u16; 29] = [0; 29]
+    gen += 1
+    let cur_len = add_state(mut stack, mut cur, 0, mut visited, gen, 0)
+    for ch in line {
+        let nxt_len: u64 = 0
+        gen += 1
+        for k in 0..cur_len {
+            let s = cur[k]
+            let inst = PROG[s.to_u64()]
+            if inst.op == Op.Match {
+                return true
+            } else if inst.op == Op.Char {
+                if ch == inst.c1 { nxt_len = add_state(mut stack, mut nxt, nxt_len, mut visited, gen, s + 1) }
+            } else if inst.op == Op.Range {
+                if ch >= inst.c1 && ch <= inst.c2 { nxt_len = add_state(mut stack, mut nxt, nxt_len, mut visited, gen, s + 1) }
+            } else if inst.op == Op.Any {
+                nxt_len = add_state(mut stack, mut nxt, nxt_len, mut visited, gen, s + 1)
+            }
+        }
+        cur_len = nxt_len
+        for k in 0..cur_len { cur[k] = nxt[k] }
+        if cur_len == 0 { return false }
+    }
+    for k in 0..cur_len {
+        if PROG[cur[k].to_u64()].op == Op.Match { return true }
+    }
+    false
+}
+
+@inline
+@overflow(wrap)
+priv fn splitmix64(mut st: u64) -> u64 {
+    st += 0x9E3779B97F4A7C15
+    let z = st
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+
+/// Line `idx`: rotated letters, and in five cases of eight something that looks like a log entry.
+@overflow(wrap)
+priv fn fill_line(mut line: [u8; 64], idx: u32, r0: u64, r1: u64) {
+    for i in 0..64 {
+        line[i] = 'a' + ((r0 + i * 7 + idx.to_u64()) % 26).to_u8()
+    }
+    let pos = r0 & 31
+    let kind = (r0 >> 8) & 7
+    if kind >= 5 { return }
+    if (kind & 1) == 0 {
+        line[pos] = 'e'
+        line[pos + 1] = 'r'
+        line[pos + 2] = 'r'
+        pos += 3
+    } else {
+        line[pos] = 'w'
+        line[pos + 1] = 'a'
+        line[pos + 2] = 'r'
+        line[pos + 3] = 'n'
+        pos += 4
+    }
+    line[pos] = '0' + (r1 % 10).to_u8()
+    line[pos + 1] = '0' + ((r1 >> 4) % 10).to_u8()
+    line[pos + 2] = if kind == 4 { '_' } else { ':' }
+    line[pos + 3] = 's'
+    line[pos + 4] = 'h'
+    line[pos + 5] = 'd'
+    pos += 6
+    if (r1 & 3) == 0 {
+        line[pos] = 'd'
+        line[pos + 1] = 'x'
+    } else if (r1 & 3) == 1 {
+        line[pos] = 'v'
+        line[pos + 1] = 'k'
+    } else {
+        line[pos] = 'g'
+        line[pos + 1] = 'l'
+    }
+    line[pos + 2] = HEX[(r1 >> 8) & 15]
+    line[pos + 3] = HEX[(r1 >> 12) & 15]
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line: [u8; 64] = [0; 64]
+    let visited: [u32; 29] = [0; 29]
+    let gen: u32 = 0
+    let rng: u64 = 0xCAFEBABE12345678
+    let matches: u64 = 0
+    let checksum: u64 = 14695981039346656037
+    for idx in 0..NUM_LINES {
+        let r0 = splitmix64(mut rng)
+        let r1 = splitmix64(mut rng)
+        fill_line(mut line, idx, r0, r1)
+        if nfa_match(line, mut visited, mut gen) {
+            matches += 1
+            checksum = (checksum ^ idx.to_u64()).wrapping_mul(1099511628211)
+        }
+    }
+    std.sys.Stdio.write_out("RESULT=$matches:$checksum\n")?
+}

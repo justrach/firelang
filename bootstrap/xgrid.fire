@@ -1,45 +1,43 @@
 -- Checked grid sweep: dst, diagonal, above, left (u16*), column, row
 -- (u8*), count (0..750). RBX indexes all six slices; the destination
 -- is disjoint. On Windows the two byte pointers live in RSI and RDI.
-partial def zh(i:u64,r:u64,f:u64,e:bool):u64:=let a:=if aP()&&i>=4 then i+2 else bB(i);let c:=64+r/8*4+a/8;let b:=if c=64 then 0 else a7(c);let d:=if e then a7(15)else 0;a3(f,r%8*8+4,(if i<4 then 88 else 24)+a%8)
+def zh(i,r,f,e:bool):=let a:=if aP()&&i>=4 then i+2 else bB(i);let c:=64+r/8*4+a/8;let b:=if c=64 then 0 else a7(c);let d:=if e then a7(15)else 0;a3(f,r%8*8+4,(if i<4 then 88 else 24)+a%8)
 -- MOVZX for one lane, MOVDQU or MOVQ for eight. Only byte equality can
 -- compare before widening. XMM5 is zero throughout the vector loop.
--- <op d> xmm c, xmm b (66 0F). While cell(10) is 1 it is the VEX form on 32-byte
--- vectors with c as the first operand too; MOVDQA and PMOVMSKB have only two.
-partial def aG(d:u64,c:u64,b:u64):u64:=let a:=if cell(10)=1 then a3(197,(if c<8 then 133 else 5)+8*(if d=111||d=215 then 15 else 15-c),d)else a7(102)+(if c<8 then 0 else a7(68))+bA(15,d);a7(192+c%8*8+b)
+def aG(d,c,b):=let a:=if ce(10)=1 then a3(197,(if c<8 then 133 else 5)+8*(if d=111||d=215 then 15 else 15-c),d)else a7(102)+(if c<8 then 0 else a7(68))+bA(15,d);a7(192+c%8*8+b)
 -- punpcklbw
-partial def zb(i:u64,r:u64,c:bool,d:bool):u64:=if!c then zh(i,r,if i<4 then 183 else 182,true)else let a:=a7(243);let b:=zh(i,r,if i<4 then 111 else 126,true);if i<4||d then 0 else aG(96,r,5)
+def zb(i,r,c:bool,d:bool):=if!c then zh(i,r,if i<4 then 183 else 182,true)else let a:=a7(243);let b:=zh(i,r,if i<4 then 111 else 126,true);if i<4||d then 0 else aG(96,r,5)
 -- Compare a = b or a > b, optionally negated. A lone input in the sum
 -- register (saved) is still available for the guard. Put the byte on
 -- the register side of a mixed-width CMP so MOVZX widens it first.
-partial def zA(e:u64):u64:=cell(cell(e+7)+3)+1
+def zA(e):=ce(e7(e)+3)+1
 -- cmp r10d, eax
 -- setcc r11b or r10b
 -- and r11b, r10b
 -- PCMPGTW is signed, but the checked inputs are all in 0..1500.
-partial def zD(a:u64,b:u64,n:bool,l:bool,k:u64,j:bool):u64:=let c:=a=k||(b!=k&&a<4&&b>=4);let f:=if c then a else b;let g:=zb(if c then b else a,10,false,false);let h:=if f=k then a3(68,59,208)else if f>=4 then zh(f,10,58,false)else(let d:=a7(102);zh(f,10,59,false));let m:=if n then(if l then 5 else 4)else if c then(if l then 3 else 2)else(if l then 6 else 7);let i:=a7(65);let e:=a3(15,144+m,if j then 195 else 194);if j then 0 else a3(69,32,211)
+def zD(a,b,n:bool,l:bool,k,j:bool):=let c:=a=k||(b!=k&&a<4&&b>=4);let f:=if c then a else b;let g:=zb(if c then b else a,10,false,false);let h:=if f=k then a3(68,59,208)else if f>=4 then zh(f,10,58,false)else(let d:=a7(102);zh(f,10,59,false));let m:=if n then(if l then 5 else 4)else if c then(if l then 3 else 2)else(if l then 6 else 7);let i:=a7(65);let e:=a3(15,144+m,if j then 195 else 194);if j then 0 else a3(69,32,211)
 -- duplicate each comparison byte
 -- Fold conjunctions with one running mask. Mode 0 starts the fold; 1
 -- accumulates successes with AND, 2 accumulates failures with OR. This
 -- needs only one inversion for a whole chain of !=, >=, <= comparisons.
-partial def zF(a:u64,b:u64,i:bool,h:u64,r:u64):u64:=let d:=i&&a>=4&&b>=4;let e:=if a=h&&!d then aG(111,r,0)else zb(a,r,true,d);let f:=if b=h&&!d then 0 else(let c:=zb(b,3,true,d);3);let g:=aG(if d then 116 else if i then 117 else 101,r,f);if d then aG(96,r,r)else 0
+def zF(a,b,i:bool,h,r):=let d:=i&&a>=4&&b>=4;let e:=if a=h&&!d then aG(111,r,0)else zb(a,r,true,d);let f:=if b=h&&!d then 0 else(let c:=zb(b,3,true,d);3);let g:=aG(if d then 116 else if i then 117 else 101,r,f);if d then aG(96,r,r)else 0
 -- pcmpeqw zero
-partial def zs(e:u64,l:bool,m:u64,n:u64):u64:=let o:=cell(e);if o=21 then(let c:=zs(cell(e+2),l,m,n);zs(cell(e+3),l,m,c))else let d:=o=17||o=20;let a:=zA(cell(e+(if d then 3 else 2)));let b:=zA(cell(e+(if d then 2 else 3)));let j:=o%2=0;if!l then(let f:=zD(a,b,o<=16,j,m,n=0);1)else let k:=zF(a,b,o<=16,m,if n=0 then 1 else 2);let g:=if j then 2 else 1;if n=0 then g else let h:=if g=n then 0 else aG(117,2,5);let i:=aG(if n=1 then 219 else 235,1,2);n
+def zs(e,l:bool,m,n):=let o:=ce(e);if o=21 then(let c:=zs(e2(e),l,m,n);zs(e3(e),l,m,c))else let d:=o=17||o=20;let a:=zA(ce(e+(if d then 3 else 2)));let b:=zA(ce(e+(if d then 2 else 3)));let j:=o%2=0;if!l then(let f:=zD(a,b,o<=16,j,m,n=0);1)else let k:=zF(a,b,o<=16,m,if n=0 then 1 else 2);let g:=if j then 2 else 1;if n=0 then g else let h:=if g=n then 0 else aG(117,2,5);let i:=aG(if n=1 then 219 else 235,1,2);n
 -- movzx eax/r10d, r11b
 -- psubw: subtract the all-ones true lanes
-partial def zB(e:u64,g:bool,h:u64):u64:=let a:=zs(cell(e+2),g,h,0);if!g then(let f:=a7(if h=0 then 65 else 69);let b:=a3(15,182,if h=0 then 195 else 211);if h=0 then 0 else a3(68,1,208))else let c:=if a=2 then aG(117,1,5)else 0;let d:=if h=0 then aG(111,0,5)else 0;aG(249,0,1)
+def zB(e,g:bool,h):=let a:=zs(e2(e),g,h,0);if!g then(let f:=a7(if h=0 then 65 else 69);let b:=a3(15,182,if h=0 then 195 else 211);if h=0 then 0 else a3(68,1,208))else let c:=if a=2 then aG(117,1,5)else 0;let d:=if h=0 then aG(111,0,5)else 0;aG(249,0,1)
 -- movd from eax
 -- pshufd
 -- Truncation at the u16 store commutes with addition. Flatten sums into
 -- EAX/XMM0 without a register-depth limit: 0 means empty, 1..5 a single
 -- input, 6 a computed sum. Comparisons never inspect a truncated sum.
-partial def zP(n:u64,r:u64,e:bool):u64:=if!e then(let f:=a7(if r=0 then 184 else 5);b4(n))else let a:=a7(184);let b:=b4(n*65537);let c:=aG(110,r,0);let d:=aG(112,r,r);a7(0)
+def zP(n,r,e:bool):=if!e then(let f:=a7(if r=0 then 184 else 5);b4(n))else let a:=a7(184);let b:=b4(n*65537);let c:=aG(110,r,0);let d:=aG(112,r,r);a7(0)
 -- literal used add eax, imm32
-partial def zE(e:u64,f:bool,g:u64):u64:=let h:=cell(e);if h=10 then(let a:=zE(cell(e+2),f,g);zE(cell(e+3),f,a))else if h=8 then(let c:=zB(e,f,g);6)else let r:=if g=0 then 0 else if f then 1 else 10;let c:=if h=5 then zA(e)else 6;let b:=if h=1 then zP(aA(cell(e+1)),r,f)else if h=5 then zb(c,r,f,false)else aC(0,"invalid grid term");let d:=if g=0 then 0 else if f then aG(253,0,1)else if h=1 then 0 else a3(68,1,208);if g=0 then c else 6
+def zE(e,f:bool,g):=let h:=ce(e);if h=10 then(let a:=zE(e2(e),f,g);zE(e3(e),f,a))else if h=8 then(let c:=zB(e,f,g);6)else let r:=if g=0 then 0 else if f then 1 else 10;let c:=if h=5 then zA(e)else 6;let b:=if h=1 then zP(eN(e),r,f)else if h=5 then zb(c,r,f,false)else aC(0,"invalid grid term");let d:=if g=0 then 0 else if f then aG(253,0,1)else if h=1 then 0 else a3(68,1,208);if g=0 then c else 6
 -- cmp ebx, [rsp + off]
-partial def zC(b:u64):u64:=let a:=a3(59,92,36);a7(b)
+def zC(b):=let a:=a3(59,92,36);a7(b)
 -- cmp ebx, r10d
-partial def zN(h:u64,g:bool,i:u64):u64:=let e:=pc();let a:=zE(h,g,0);let b:=a7(if g then 243 else 102);let c:=zh(0,0,if g then 127 else 137,g);let d:=a3(131,195,if g then 8 else 1);let f:=if g then a3(68,57,211)else zC(i);xPatch(a9(130),e)
+def zN(h,g:bool,i):=let e:=pc();let a:=zE(h,g,0);let b:=a7(if g then 243 else 102);let c:=zh(0,0,if g then 127 else 137,g);let d:=a3(131,195,if g then 8 else 1);let f:=if g then a3(68,57,211)else zC(i);xPatch(a9(130),e)
 -- push rbx
 -- push rsi; push rdi
 -- return address, saves and ABI stack arguments
@@ -47,4 +45,4 @@ partial def zN(h:u64,g:bool,i:u64):u64:=let e:=pc();let a:=zE(h,g,0);let b:=a7(i
 -- and r10d, -8
 -- no lanes left, including j = 0
 -- pop rbx; ret
-partial def xGridSweep(y:u64,x:bool):u64:=let a:=pc();let b:=a7(83);let t:=aP();let c:=if!t then 0 else(let d:=bA(86,87);let e:=a3(72,139,116);let f:=bA(36,64);let u:=a3(72,139,124);bA(36,72));let u:=if t then 80 else 16;let g:=bA(49,219);let h:=if!x then 0 else(let i:=a3(68,139,84);let j:=bA(36,u);let k:=a3(65,131,226);let l:=a7(248);let m:=a9(132);let n:=aG(239,5,5);let o:=zN(y,true,u);aS(m));let v:=zC(u);let p:=a9(131);let q:=zN(y,false,u);let r:=aS(p);let s:=if t then bA(95,94)else 0;let w:=bA(91,195);a
+def xGSwe(y,x:bool):=let a:=pc();let b:=a7(83);let t:=aP();let c:=if!t then 0 else(let d:=bA(86,87);let e:=a3(72,139,116);let f:=bA(36,64);let u:=a3(72,139,124);bA(36,72));let u:=if t then 80 else 16;let g:=bA(49,219);let h:=if!x then 0 else(let i:=a3(68,139,84);let j:=bA(36,u);let k:=a3(65,131,226);let l:=a7(248);let m:=a9(132);let n:=aG(239,5,5);let o:=zN(y,true,u);aS(m));let v:=zC(u);let p:=a9(131);let q:=zN(y,false,u);let r:=aS(p);let s:=if t then bA(95,94)else 0;let w:=bA(91,195);a

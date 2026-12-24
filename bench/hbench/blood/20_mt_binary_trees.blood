@@ -1,0 +1,79 @@
+// hbench 20_mt_binary_trees: 16 parallel jobs each build, walk and free perfect binary trees
+// (depths 4 to 16, two rounds) while the main thread holds one long-lived tree.
+// Differences from the C program:
+// - a node is one 16-byte heap cell of a recursive enum instead of a malloc'd struct; `Nil`
+//   stands for the NULL pointer, so leaves are allocated as in C;
+// - children are allocated before their parent (as in the Rust program), C allocates the parent first;
+// - Blood's library has no call that starts an OS thread: the 16 jobs are 16 `fork`ed tasks on
+//   `std.tasks.PoolTasks`, which runs them on one worker thread per CPU instead of 16 threads.
+namespace app
+
+const MIN_DEPTH: i32 = 4
+const MAX_DEPTH: i32 = 16
+const ROUNDS: i32 = 2
+const TASKS: i32 = 16
+
+enum Tree {
+    Nil
+    Node { left: Tree, right: Tree }
+}
+
+@overflow(wrap)
+priv fn make_tree(depth: i32) -> Tree {
+    if depth > 0 {
+        Tree.Node { left: make_tree(depth - 1), right: make_tree(depth - 1) }
+    } else {
+        Tree.Node { left: .Nil, right: .Nil }
+    }
+}
+
+@overflow(wrap)
+priv fn check_tree(t: Tree) -> i64 {
+    match t {
+        .Node { left, right } => {
+            if left is .Nil { 1 } else { 1 + check_tree(left) + check_tree(right) }
+        }
+        .Nil => 0
+    }
+}
+
+priv fn worker() -> i64 {
+    let sum: i64 = 0
+    for _r in 0..ROUNDS {
+        let depth = MIN_DEPTH
+        while depth <= MAX_DEPTH {
+            let iters: i32 = (1 << (MAX_DEPTH - depth + MIN_DEPTH)) / TASKS
+            for _i in 0..iters {
+                let t = make_tree(depth)
+                sum += check_tree(t)
+            }
+            depth += 2
+        }
+    }
+    sum
+}
+
+priv fn stretch() -> i64 {
+    let t = make_tree(MAX_DEPTH + 1)
+    check_tree(t)
+}
+
+priv fn run_threads() -> i64 needs { std.tasks.Tasks } {
+    scope {
+        let tasks: Vec<std.tasks.Task<i64, std.tasks.NoError>> = []
+        for _t in 0..TASKS {
+            tasks.push_linear(fork { worker() })
+        }
+        let total: i64 = 0
+        for t in move tasks { total += t.join_ok() }
+        total
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let stretch_check = stretch()
+    let long_lived = make_tree(MAX_DEPTH)
+    let total_check = provide { std.tasks.PoolTasks } { run_threads() }
+    let long_check = check_tree(long_lived)
+    std.sys.Stdio.write_out("RESULT=$stretch_check:$total_check:$long_check\n")?
+}

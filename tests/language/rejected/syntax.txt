@@ -1,0 +1,158 @@
+### 1:20 invalid decimal integer
+def main(): u64 := 100ms
+
+### 1:30 invalid hexadecimal integer
+def mask(x: u64): u64 := x & 0xFFu64
+
+### 1:36 unterminated string
+def main(): u64 uses [Io] := print("done)
+
+### 1:39 expected ASCII in string
+def main(): u64 uses [Io] := print("naïve\n")
+
+### 1:36 unterminated escape in string
+def main(): u64 uses [Io] := print("done\
+")
+
+### 1:37 unknown escape; use \n \t \r \0 or a backslash before a quote or backslash
+def main(): u64 uses [Io] := print("\x1b[0m")
+
+### 1:36 a character is written 'c'; use double quotes for text
+def main(): u64 uses [Io] := print('hello\n')
+
+### 1:32 unexpected character
+def twice(x: u64): u64 := x + x?
+
+### 1:1 expected #eval; a comment begins with --
+#check twice(2)
+
+### 2:1 `def` begins a definition, but the one before it is not complete: after ; or an operator comes an expression
+def next(x: u64): u64 := x +
+def zero(): u64 := 0
+
+### 1:22 `while` is a reserved word; choose another name
+def count(type: u64, while: u64): u64 := type
+
+### 1:5 expected an identifier
+def (x: u64): u64 := x
+
+### 1:28 use package.member without spaces
+def low(x: u64): u64 := std. min(x, 9)
+
+### 1:12 unknown type; integers are u64 or nat, or an earlier 'type T := u64 where ...'
+def abs(x: i64): u64 := x
+
+### 1:18 expected ':' after parameter name
+def add(x: u64, y): u64 := x +% y
+
+### 2:1 expected ')' after arguments
+def low(x: u64): u64 := min(x, 9
+def zero(): u64 := 0
+
+### 1:62 expected one ASCII literal in bytes(...)
+def name(): u64 uses [Files.Read] := { let p := bytes("a.txt", 0); 0 }
+
+### 1:55 byte literal exceeds 64 bytes; use buffer and set
+def name(): u64 uses [Files.Read] := { let p := bytes("/var/log/application/production/server-number-one/access.log.backup"); 0 }
+
+### 1:53 expected ')' after string literal in lit(...)
+def open(): u64 uses [Io] := try Io.open(lit("a.txt", 5), 0, 0) catch _ then 0
+
+### 1:46 expected a string literal in lit(...)
+def open(): u64 uses [Io] := try Io.open(lit(0), 0, 0) catch _ then 0
+
+### 1:50 expected one ASCII literal in Store.lit(...)
+def name(): u64 uses [Store] := Store.lit("a.txt", 5)
+
+### 1:35 expected 'then'
+def sign(x: u64): u64 := if x > 0 1 else 0
+
+### 2:1 expected 'else'
+def sign(x: u64): u64 := if x > 0 then 1
+def zero(): u64 := 0
+
+### 2:29 a let has a plain type, without a refinement
+type Digit := u64 where self < 10
+def f(x: u64): u64 := { let d: Digit := x % 10; d }
+
+### 1:31 expected ':='
+def f(x: u64): u64 := { let y x; y }
+
+### 1:20 expected ':=' after signature
+def f(x: u64): u64 = x
+
+### 3:3 expected ';'
+def f(x: u64): u64 := {
+  let y := x
+  y
+}
+
+### 1:66 expected ')' after the value of the error
+def f(x: u64): u64 throws [Bad(u64)] := if x > 9 then throw Bad(x, 1) else x
+
+### 1:27 expected an expression
+def f(x: u64): u64 := x + * 2
+
+### 1:16 expected ')' after parameters
+def add(x: u64 y: u64): u64 := x +% y
+
+### 1:12 expected ':=' after refinement name
+type Digit u64 where self < 10
+
+### 1:15 refinements require u64
+type Digit := nat where self < 10
+
+### 2:1 expected 'where'
+type Digit := u64
+def f(d: Digit): u64 := d
+
+### 1:6 refinement must reference 'self'
+type Digit := u64 where d < 10
+
+### 1:19 expected '[' after uses
+def f(): u64 uses Io := print("a")
+
+### 1:27 expected ':=' after theorem
+theorem one() : 1 + 1 = 2 by decide
+
+### 1:30 expected 'by'
+theorem one() : 1 + 1 = 2 := decide
+
+### 1:33 expected 'decide'
+theorem one() : 1 + 1 = 2 := by simp
+
+### 1:39 'requires' must come before 'ensures'
+def f(x: u64): u64 ensures result = x requires x > 0 := x
+
+### 1:9 expected 'def' after 'partial'
+partial f(x: u64): u64 := f(x)
+
+### 1:37 expected 'def', 'partial def', 'type', 'theorem' or '#eval': the expression before this ends here (a value comes last, without ';'; and, or, not are && || !)
+def in_range(x: u64): bool := x > 0 and x < 10
+
+### 1:2 expected @parallel or @grid
+@inline def f(x: u64): u64 := x
+
+### 1:1 map attributes require a checked def
+@parallel partial def f(x: u64): u64 := x
+
+### 1:7 expected '(' after declaration name
+def pi: u64 := 3
+
+### 1:56 expected ']' after the index
+def f(s: Bytes, i: u64): u64 := if i < len(s) then s[i else 0
+
+### 1:43 index a named variable; bind the value with let first
+def f(b: ByteBuf): ByteBuf := { push(b, 1)[0] := 2; b }
+
+### 1:16 expected u64, nat, bool, Buffer, View, Words, MutWords, Atomics, Bytes, MutBytes, AtomicWords, ByteBuf, MutByteBuf, Stat, MutStat or an earlier refinement
+def f(x: u64): [u64] := x
+
+### 1:535 expression nesting too deep
+def f(x: u64): u64 := ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((x))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+### 1:25 expected #eval; a comment begins with --
+def f(x: u64): u64 := x # one
+
+### 1:26 a comment begins with -- and a division has one /
+def f(x: u64): u64 := x // 2

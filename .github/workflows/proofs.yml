@@ -10,6 +10,7 @@ on:
       - 'proof.py'
       - 'check.py'
       - 'bench/check_audit_policy.py'
+      - 'bench/check_lean_replay.py'
       - 'AGENTS.md'
       - '.github/workflows/proofs.yml'
   push:
@@ -22,6 +23,7 @@ on:
       - 'proof.py'
       - 'check.py'
       - 'bench/check_audit_policy.py'
+      - 'bench/check_lean_replay.py'
       - 'AGENTS.md'
       - '.github/workflows/proofs.yml'
 
@@ -46,3 +48,8 @@ jobs:
           lean --version
           python3 -B bench/check_audit_policy.py --lean-only --require-lean
           python3 -B bench/check_audit_policy.py --source-only
+      - name: Lean confirms what Z3 proved, and no false claim
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install --only-binary=:all: z3-solver==4.15.4.0
+          PATH="$RUNNER_TEMP/z3/bin:$PATH" python3 -B bench/check_lean_replay.py

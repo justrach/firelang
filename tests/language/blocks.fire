@@ -1,0 +1,72 @@
+-- A let in a block begins a name that ends with the block, also if a name outside is called the same.
+def inIf() : u64 := { let x := 1; if true { let x := 50; x += 1; } x }
+def inElse(q: bool) : u64 := { let x := 1; if q { x += 1; } else { let x := 80; x += 1; } x }
+def inFor() : u64 := { let x := 1; for k in 0..3 { let x := k; x += 1; } x }
+def inWhile() : u64 := {
+  let x := 1;
+  let y := 0;
+  while y < 3 {
+    let x := y *% 2;
+    if x = 2 { let y := 100; x += y; }
+    y += 1;
+  }
+  x *% 10 +% y
+}
+#eval inIf()  -- = 1
+#eval inElse(true)  -- = 2
+#eval inElse(false)  -- = 1
+#eval inFor()  -- = 1
+#eval inWhile()  -- = 13
+-- Before its let in the block, and in its value, the name is still the one outside. Assignments behind it change the inner one.
+def before() : u64 := {
+  let s := 0;
+  let x := 1;
+  if s = 0 {
+    x += 6;
+    let x := x + 43;
+    s := x;
+    x := 7;
+    s += x;
+  }
+  s *% 100 +% x
+}
+def nested(x: u64) : u64 := {
+  let x := x +% 1;
+  if x > 2 {
+    let x := 9;
+    if x > 3 { x := 4; let x := 5; x += 1; }
+    x := x +% 1;
+    return x;
+  }
+  x
+}
+#eval before()  -- = 5707
+#eval nested(5)  -- = 5
+#eval nested(0)  -- = 1
+-- The variable of a for hides a name too, and a parameter.
+def outerI() : u64 := { let i := 7; let n := 0; for i in 0..3 { n += i; } n *% 10 +% i }
+def twice(i: u64) : u64 := { let n := 0; for i in 0..3 { for i in 0..i { n += i +% 1; } } n *% 10 +% i }
+def bounds(i: u64) : u64 := { let n := 0; for i in i..i +% 3 { n += i; } n }
+#eval outerI()  -- = 37
+#eval twice(7)  -- = 47
+#eval bounds(4)  -- = 15
+-- An inner name may have another type, also a buffer.
+def types(b: bool) : u64 := { let x := 3; if b { let x := x > 2; if x { return 1; } } x }
+def inner() : u64 := { let b := byteBuf(0); push(b, 'a'); if true { let b := byteBuf(2); push(b, 'x'); push(b, 'y'); } len(b) }
+def inside(q: bool) : u64 := { let b := byteBuf(1); let n := 0; if q { let b := append(byteBuf(0), "abc"); n := len(b); } n *% 10 +% len(b) }
+#eval types(true)  -- = 1
+#eval types(false)  -- = 3
+#eval inner()  -- = 1
+#eval inside(true)  -- = 31
+#eval inside(false)  -- = 1
+-- The value of an error hides a name in its handler.
+def limited(n: u64) : u64 throws [Over(u64)] := if n > 3 then throw Over(n) else n
+def handler(n: u64) : u64 := { let k := 5; let r := 0; if n > 0 { r := try limited(n) catch Over(k) then k +% 100; } r *% 10 +% k }
+#eval handler(9)  -- = 1095
+#eval handler(2)  -- = 25
+-- A local array in a block, and _ for values without a use.
+def picked(x: u64) : u64 := { let r := x; if x > 0 { let a := [10, 20, 30]; r := get(a, x % 3); } r }
+def unused(b: bool) : u64 := { let _ := b; if b { let _ := 5; } 3 }
+#eval picked(0)  -- = 0
+#eval picked(5)  -- = 30
+#eval unused(true)  -- = 3

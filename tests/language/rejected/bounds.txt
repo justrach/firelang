@@ -1,0 +1,182 @@
+The functions of bounds.fire, each wrong by one or by one test.
+
+### 1:67 cannot prove byte slice index < length
+def front(s: Bytes, t: Bytes): bool := { for i in 0..len(t) { if s[i] != t[i] { return false; } } true }
+
+### 1:122 cannot prove byte slice index < length
+def back(s: Bytes, t: Bytes): bool := { let n := len(s); let m := len(t); if m > n { return false; } for i in 0..m { if s[n - m + i + 1] != t[i] { return false; } } true }
+
+### 1:150 cannot prove byte slice index < length
+def find(s: Bytes, t: Bytes): u64 := { let n := len(s); let m := len(t); if m > n { return n; } for i in 0..n - m + 1 { let j := 0; while j <= m && s[i + j] = 1 { j += 1; } if j = m { return i; } } n }
+
+### 1:85 cannot prove byte slice index < length
+def falls(s: Bytes): u64 := { let c := 0; let i := 0; while i < len(s) { if s[i] > s[i + 1] { c += 1; } i += 1; } c }
+
+### 1:80 cannot prove byte slice index < length
+def pairs2(s: Bytes): u64 := { let c := 0; let i := 0; while i != len(s) { if s[i] = 1 { c += 1; } i += 2; } c }
+
+### 1:84 cannot prove byte slice index < length
+def turned(s: Bytes): u64 := { let c := 0; let i := len(s); while i > 0 { c = c ^ s[i]; i = i - 1; } c }
+
+### 1:80 cannot prove byte slice index < length
+def same(s: Bytes): bool := { let n := len(s); for i in 0..n / 2 { if s[i] != s[n - i] { return false; } } true }
+
+### 1:86 cannot prove byte slice index < length
+def ends(s: Bytes): bool := { let i := 0; let j := len(s); while i < j { if s[i] != s[j] { return false; } j -= 1; i += 1; } true }
+
+### 1:86 cannot prove byte slice index < length
+def away(s: Bytes): bool := { let i := 0; let j := len(s); while i < j { j -= 1; if s[i] != s[j] { return false; } j += 2; } true }
+
+### 1:95 cannot prove byte slice index < length
+def partner(s: Bytes, t: u64): u64 := { let i := 0; let j := len(s); while i <= j { let x := s[i] + s[j - 1]; if x < t { i += 1; } else { j -= 1; } } 0 }
+
+### 1:124 cannot prove byte slice index < length
+def firstFrom(s: Bytes, x: u64): u64 := { let lo := 0; let hi := len(s) + 1; while lo < hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = mid; } } lo }
+
+### 1:121 cannot prove byte slice index < length
+def firstFrom(s: Bytes, x: u64): u64 := { let lo := 0; let hi := len(s); while lo <= hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = mid; } } lo }
+
+### 1:105 cannot prove addition fits u64
+def firstFrom(s: Bytes, x: u64): u64 := { let lo := 0; let hi := len(s); while lo < hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = hi + mid; } } lo }
+
+### 1:45 cannot prove addition fits u64
+def anyMiddle(lo: u64, hi: u64): u64 := (lo + hi) / 2
+
+### 1:92 cannot prove byte slice index < length
+def runs(s: Bytes): u64 := { let c := 0; let i := 0; while i < len(s) { let j := i; while s[j] = s[i] { j += 1; } i = j; c += 1; } c }
+
+### 1:103 cannot prove byte slice index < length
+def twins(s: Bytes): u64 := { let n := len(s); let c := 0; for i in 0..n { for j in i..n { if s[i] = s[j + 1] { c += 1; } } } c }
+
+### 1:98 cannot prove divisor is nonzero
+def share(n: u64, w: u64): u64 := { let k := min(w, 1); let t := 0; for i in 0..n % 100 { t += i / k; } t }
+
+### 1:115 cannot prove divisor is nonzero
+def share2(n: u64, w: u64): u64 := { let k := if w = 1 { 1 } else { w }; let t := 0; for i in 0..n % 100 { t += i % k; } t }
+
+### 1:69 cannot prove addition fits u64
+def check(s: Bytes): u64 := { let a := 1; for x in bytes(s) { a = a + x * 1000000; } a }
+
+### 1:94 cannot prove byte slice index < length
+def hexa(n: u64): u64 := { let c := 0; let d := "0123456789abcdef"; for i in 0..4 { c = c ^ d[(n >> (12 - i * 4)) & 31]; } c }
+
+### 1:101 cannot prove byte slice index < length
+def names(s: Bytes): u64 := { let t := "aeiou"; let c := 0; for x in bytes(s) { for i in 0..6 { if t[i] = x { c = i; } } } c }
+
+### 1:123 cannot prove byte slice index < length
+def window(s: Bytes, i: u64): u64 := { let t := 0; let n := len(s); if i < n && i + 3 <= n { for j in i..i + 4 { t = t ^ s[j]; } } t }
+
+### 1:112 cannot prove byte slice index < length
+def apart(s: Bytes, k: u64): u64 := { let c := 0; if k > len(s) { return 0; } for i in 0..len(s) - k + 1 { if s[i] = s[i + k] { c += 1; } } c }
+
+### 1:138 cannot prove byte slice index < length
+def middle(s: Bytes, a: u64, b: u64): u64 := { let c := 0; if b > len(s) || a > b { return 0; } let m := b - a; for i in 0..m { c = c ^ s[b - i]; } c }
+
+### 1:108 cannot prove ByteBuf index < length
+def f(n: u64): u64 := { let b := byteBufFill(n, 1); let t := 0; for i in 2..n { let j := i; while j <= n { set(b, j, 0); j += i; } } t }
+
+### 1:114 cannot prove byte slice index < length
+def f(n: u64): u64 := { let b := byteBuf(n); for i in 0..n { push(b, i); } let t := 0; for i in 0..n + 1 { t += b[i]; } t }
+
+### 1:118 cannot prove byte slice index < length
+def f(n: u64): u64 := { let b := byteBuf(n); for i in 0..n { byteBufTrunc(b, 0); } let t := 0; for i in 0..n { t += b[i]; } t }
+
+### 1:102 cannot prove ByteBuf index < length
+def f(b: ByteBuf): ByteBuf := { let i := 0; let j := len(b); while i < j { let x := b[i]; set(b, i, b[j]); set(b, j, x); i += 1; j -= 1; } b }
+
+### 1:88 cannot prove byte slice index < length
+def f(s: Bytes, i: u64): u64 requires i <= len(s) := { let t := 0; while i > 0 { t += s[i]; i -= 1; } t }
+
+### 1:102 cannot prove byte slice index < length
+def f(s: Bytes, i: u64): u64 := { let t := 0; if i <= len(s) { t += 1; } while i > 0 { i -= 1; t += s[i]; } t }
+
+### 2:62 cannot prove call requirement
+def g(b: Bytes): u64 requires len(b) = 9 := 0
+def f(n: u64): u64 := { let b := byteBuf(9); for i in 0..n { g(b); push(b, 1); } 0 }
+
+### 1:45 cannot prove postcondition
+def f(s: Bytes, x: u64): u64 ensures result < len(s) := { let lo := 0; let hi := len(s); while lo < hi { let mid := (lo + hi) / 2; if s[mid] < x { lo = mid + 1; } else { hi = mid; } } lo }
+
+### 4:80 cannot prove ByteBuf index < length
+def f(r: u64): u64 := {
+  let b := byteBuf(8);
+  let n := 0;
+  for p in 0..r { for q in 0..9 { n := n +% q; if q = 7 { b := byteBuf(2); } } byteBufSet(b, 5, 1); }
+  n
+}
+
+### 5:35 cannot prove call requirement
+def need(a: MutBytes): u64 requires len(a) = 9 := byteSet(a, 1, 7)
+def f(r: u64, c: u64): u64 := {
+  let b := byteBuf(8);
+  let n := 0;
+  for p in 0..r { for q in 0..c { need(byteBufMutBytes(b)); n := n +% q; } }
+  n
+}
+
+### 10:5 cannot prove ByteBuf index < length
+def f(r: u64, c: u64): u64 := {
+  let b := byteBuf(8);
+  let n := 0;
+  for p in 0..r {
+    for q in 0..c {
+      set(b, 5, 1);
+      n := n +% q;
+      if q = 1 { b := byteBuf(2); break; }
+    }
+    set(b, 5, 1);
+    b := byteBuf(8);
+  }
+  n
+}
+
+### 13:7 cannot prove ByteBuf index < length
+def f(r: u64, c: u64, first: u64): u64 := {
+  let n := 0;
+  for p in 0..r {
+    let k := first;
+    let b := byteBuf(9);
+    if k < len(b) {
+      for q in 0..c {
+        set(b, k, 1);
+        k := 0;
+        b := byteBuf(1);
+        n := n +% q;
+      }
+      set(b, first, 1);
+    }
+  }
+  n
+}
+
+### 2:50 cannot prove ByteBuf index < length
+def less(b: ByteBuf): u64 := { if len(b) = 0 { return 0; } b := byteBufTrunc(b, len(b) - 1); len(b) }
+def f(): u64 := { let b := byteBuf(3); less(b); b[2] }
+
+### 3:62 cannot prove ByteBuf index < length
+def less(b: ByteBuf): u64 := { if len(b) = 0 { return 0; } b := byteBufTrunc(b, len(b) - 1); len(b) }
+def two(b: ByteBuf): u64 := { setAt(b, 0, 1); less(b); 2 }
+def f(): u64 := { let b := byteBuf(3); let n := two(b); n + b[2] }
+
+### 3:59 cannot prove ByteBuf index < length
+def less(b: ByteBuf): u64 := { if len(b) = 0 { return 0; } b := byteBufTrunc(b, len(b) - 1); len(b) }
+def some(b: ByteBuf, x: u64): u64 := { if x > 2 { less(b); } x }
+def f(x: u64): u64 := { let b := byteBuf(3); some(b, x); b[2] }
+
+### 2:54 cannot prove ByteBuf index < length
+def fresh(b: ByteBuf, n: u64): u64 := { let old := len(b); b := byteBuf(n % 5); old }
+def f(): u64 := { let b := byteBuf(3); fresh(b, 2); b[2] }
+
+### 4:58 cannot prove ByteBuf index < length
+def less(b: ByteBuf): u64 := { if len(b) = 0 { return 0; } b := byteBufTrunc(b, len(b) - 1); len(b) }
+def one(b: ByteBuf, n: u64): u64 := { if n = 0 { return 1; } setAt(b, 0, n); other(b, n - 1) }
+def other(b: ByteBuf, n: u64): u64 := { if n = 0 { return 2; } less(b); one(b, n - 1) }
+def f(n: u64): u64 := { let b := byteBuf(3); one(b, n); b[2] }
+
+### 5:4 cannot prove ByteBuf index < length
+def less(b: ByteBuf): u64 := { if len(b) = 0 { return 0; } b := byteBufTrunc(b, len(b) - 1); len(b) }
+def f(): u64 := {
+  let b := byteBuf(9);
+  for i in 0..4 { less(b); }
+  b[8]
+}

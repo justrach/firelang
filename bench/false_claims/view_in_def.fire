@@ -1,0 +1,8 @@
+-- false claim: a total definition that reads a view gives the same value for every buffer
+-- expect: cannot prove subtraction stays nonnegative
+def g(b: ByteBuf) : u64 := if byteBufLen(b) = 0 then 0 else let v := byteBufBytes(b); byteGet(v, 0)
+partial def boom(k: u64) : u64 :=
+  let b1 := byteBufSet(byteBuf(1), 0, 1);
+  let b2 := byteBufSet(byteBuf(1), 0, 2);
+  if g(b1) = g(b2) then 7 else (0 - 1)
+#eval boom(0)

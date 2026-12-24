@@ -1,0 +1,7 @@
+-- false claim: the length of a buffer after a push, in a promise
+-- expect: cannot prove postcondition
+def fill(b: MutBytes, v: u64) : u64 := if byteLen(b) = 0 then 0 else byteSet(b, 0, v)
+def grow(n: u64) : u64 requires n < 100 ensures result = n + 4 :=
+  let b := byteBuf(n); let w := fill(byteBufMutBytes(b), 7); let c := byteBufPush(b, 1); let x := fill(byteBufMutBytes(c), 9);
+  let l := byteBufLen(c) + 2; let d := byteBufDrop(c); l
+#eval grow(3)

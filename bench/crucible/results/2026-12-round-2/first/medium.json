@@ -1,0 +1,575 @@
+{
+ "seed": 39472486,
+ "tasks": [
+  "chunk-redactor",
+  "edge-histogram",
+  "exact-total",
+  "leaky-hierarchy",
+  "one-slip",
+  "ouroboros-log",
+  "photo-finish",
+  "quarantine-shelf",
+  "quota-sift",
+  "residue-dividends",
+  "seam-calendar",
+  "smear-clock",
+  "span-ledger",
+  "tail-unpacker",
+  "torus-blit",
+  "trap-vm"
+ ],
+ "versions": {
+  "fire": "fire 0.0.3.12",
+  "blood": "blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)"
+ },
+ "rows": [
+  {
+   "task": "chunk-redactor",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 9627,
+   "binary_bytes": 47240,
+   "cases": 50,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 204.24,
+   "perf_samples": [
+    204.24,
+    202.92,
+    204.5,
+    202.19,
+    204.72
+   ]
+  },
+  {
+   "task": "chunk-redactor",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4676,
+   "binary_bytes": 114024,
+   "cases": 50,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 170.1,
+   "perf_samples": [
+    151.35,
+    173.03,
+    170.3,
+    169.88,
+    170.1
+   ]
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7519,
+   "binary_bytes": 43144,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 785.34,
+   "perf_samples": [
+    786.89,
+    859.43,
+    781.78,
+    785.34,
+    784.05
+   ]
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4595,
+   "binary_bytes": 112768,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 697.27,
+   "perf_samples": [
+    742.26,
+    696.18,
+    697.27,
+    695.12,
+    698.75
+   ]
+  },
+  {
+   "task": "exact-total",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 9409,
+   "binary_bytes": 43144,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 458.93,
+   "perf_samples": [
+    456.95,
+    460.23,
+    451.28,
+    458.93,
+    459.56
+   ]
+  },
+  {
+   "task": "exact-total",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 5180,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected dot_call: no method `.to_u64` on `u64` (app.finish) at main.blood:68:34 (expr 110)\n  --> main.blood:68:34\n   |\n68 |     let top: u64 = h * 32 + 63 - std.u64.leading_zeros(limb[h]).to_u64()\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 11236,
+   "binary_bytes": 51336,
+   "cases": 56,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 582.02,
+   "perf_samples": [
+    642.0,
+    603.03,
+    582.02,
+    568.87,
+    571.99
+   ]
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6927,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected dot_call: no method `.to_u64` on `u64` (app.divlu) at main.blood:40:19 (expr 19)\n  --> main.blood:40:19\n   |\n40 |     let sh: u64 = d.leading_zeros().to_u64()\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "one-slip",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 17159,
+   "binary_bytes": 51336,
+   "cases": 55,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 147.84,
+   "perf_samples": [
+    176.26,
+    147.84,
+    143.41,
+    160.4,
+    145.17
+   ]
+  },
+  {
+   "task": "one-slip",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4524,
+   "binary_bytes": 135744,
+   "cases": 55,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 227.94,
+   "perf_samples": [
+    235.55,
+    226.48,
+    227.94,
+    241.1,
+    223.93
+   ]
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 11014,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 9898: cannot prove byteBufPush length < 2^44 (line 242, column 7):       byteBufPush(hex8(e, crc, 8), 10)\nmain.fire:242:7: cannot prove byteBufPush length < 2^44\n        byteBufPush(hex8(e, crc, 8), 10)\n        ^\n"
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6891,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected type_mismatch: expected `u32`, found `u64` (app.solve_image) at main.blood:197:24 (expr 612)\n   --> main.blood:197:24\n    |\n197 |         let nib: u32 = (c >> sh) & 15\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "photo-finish",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 7031,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 6576: cannot prove byteBufAppend total length <= 2^44 (line 171, column 12):   let a := byteBufAppend(out, lit(\"photo \"));\nmain.fire:171:12: cannot prove byteBufAppend total length <= 2^44\n    let a := byteBufAppend(out, lit(\"photo \"));\n             ^\n"
+  },
+  {
+   "task": "photo-finish",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3872,
+   "binary_bytes": 111616,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 234.36,
+   "perf_samples": [
+    233.32,
+    234.36,
+    229.69,
+    243.1,
+    255.64
+   ]
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8655,
+   "binary_bytes": 47240,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 819.83,
+   "perf_samples": [
+    811.9,
+    815.51,
+    902.17,
+    939.58,
+    819.83
+   ]
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4332,
+   "binary_bytes": 114176,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 204.32,
+   "perf_samples": [
+    184.01,
+    180.68,
+    204.32,
+    223.39,
+    251.62
+   ]
+  },
+  {
+   "task": "quota-sift",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5497,
+   "binary_bytes": 43144,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 611.5,
+   "perf_samples": [
+    611.5,
+    630.08,
+    642.79,
+    499.4,
+    521.53
+   ]
+  },
+  {
+   "task": "quota-sift",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3255,
+   "binary_bytes": 114272,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 263.98,
+   "perf_samples": [
+    312.6,
+    298.7,
+    263.98,
+    241.71,
+    251.11
+   ]
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 8419,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 5855: cannot borrow or move while mutably borrowed (line 138, column 65):     let u := undist(byteBufMutBytes(mem), 1, n, rd(byteBufBytes(mem), 6144));\nmain.fire:138:65: cannot borrow or move while mutably borrowed\n      let u := undist(byteBufMutBytes(mem), 1, n, rd(byteBufBytes(mem), 6144));\n                                                                  ^\n"
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4496,
+   "binary_bytes": 115008,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 267.28,
+   "perf_samples": [
+    255.98,
+    267.98,
+    267.38,
+    267.28,
+    261.5
+   ]
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 10402,
+   "binary_bytes": 47240,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 198.09,
+   "perf_samples": [
+    187.47,
+    192.34,
+    211.04,
+    214.48,
+    198.09
+   ]
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 6885,
+   "binary_bytes": 116096,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 134.95,
+   "perf_samples": [
+    147.15,
+    124.96,
+    134.95,
+    132.0,
+    136.4
+   ]
+  },
+  {
+   "task": "smear-clock",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8529,
+   "binary_bytes": 47240,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 525.04,
+   "perf_samples": [
+    527.12,
+    525.04,
+    537.26,
+    516.34,
+    511.54
+   ]
+  },
+  {
+   "task": "smear-clock",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 6298,
+   "binary_bytes": 113024,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 360.7,
+   "perf_samples": [
+    359.25,
+    372.92,
+    360.7,
+    354.56,
+    413.6
+   ]
+  },
+  {
+   "task": "span-ledger",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 13433,
+   "binary_bytes": 51336,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 299.49,
+   "perf_samples": [
+    246.24,
+    299.49,
+    264.44,
+    324.93,
+    326.29
+   ]
+  },
+  {
+   "task": "span-ledger",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5795,
+   "binary_bytes": 118864,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 350.43,
+   "perf_samples": [
+    350.43,
+    341.74,
+    351.06,
+    360.99,
+    334.69
+   ]
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8221,
+   "binary_bytes": 43144,
+   "cases": 58,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 223.72,
+   "perf_samples": [
+    301.07,
+    268.08,
+    221.84,
+    220.32,
+    223.72
+   ]
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5083,
+   "binary_bytes": 112640,
+   "cases": 58,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 215.42,
+   "perf_samples": [
+    240.77,
+    216.2,
+    207.06,
+    215.42,
+    208.04
+   ]
+  },
+  {
+   "task": "torus-blit",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7498,
+   "binary_bytes": 43144,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 513.09,
+   "perf_samples": [
+    523.31,
+    513.09,
+    512.4,
+    513.06,
+    514.56
+   ]
+  },
+  {
+   "task": "torus-blit",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3524,
+   "binary_bytes": 106344,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 223.5,
+   "perf_samples": [
+    223.5,
+    227.12,
+    223.49,
+    224.44,
+    222.56
+   ]
+  },
+  {
+   "task": "trap-vm",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7435,
+   "binary_bytes": 47240,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 763.32,
+   "perf_samples": [
+    774.11,
+    777.73,
+    763.32,
+    761.84,
+    763.01
+   ]
+  },
+  {
+   "task": "trap-vm",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7918,
+   "binary_bytes": 112832,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 198.96,
+   "perf_samples": [
+    200.79,
+    198.96,
+    199.1,
+    196.25,
+    198.83
+   ]
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+-- An error carries a number: throw E(x) and catch E(k). The exit status is 42.
+-- the sum of the digits; the position of the first byte that is no digit is the value of the error
+partial def digits(s: Bytes, i: u64, t: u64) : u64 throws [BadDigit(u64), Big] :=
+  if i >= len(s) then t
+  else if t > 100 then throw Big
+  else if s[i] < '0' || s[i] > '9' then throw BadDigit(i)
+  else try digits(s, i + 1, t + s[i] - 48)
+partial def f(s: Bytes) : u64 := try digits(s, 0, 0) catch BadDigit(k) then 1000 +% k catch Big then 7
+partial def g(s: Bytes) : u64 throws [BadDigit(u64), Big] := let x := try digits(s, 0, 0); x +% 1
+partial def h(s: Bytes) : u64 := try g(s) catch BadDigit(k) then k catch Big then 9
+partial def main() : u64 := if f("123") = 6 && f("12x") = 1002 && f("999999999999999") = 7 && h("55") = 11 && h("4444?") = 4 then 42 else 1

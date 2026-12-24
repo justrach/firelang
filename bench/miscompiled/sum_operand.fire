@@ -1,0 +1,15 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 9 100
+-- `let w := a + b; if w < a` put the sum in the register of a, which the call still passes on.
+partial def f(i: u64, n: u64, j: u64) : u64 :=
+  if i = 0 then n else
+  let w := Bit.add(n, j);
+  if w < n then 0 else
+  f(i - 1, n, w)
+partial def g(i: u64, n: u64) : u64 :=
+  if i >= n then n else
+  let w := Bit.add(i, n);
+  if w < i then 0 else
+  g(Bit.add(i, 1), n)
+#eval f(3, 9, 2)
+#eval g(1, 100)

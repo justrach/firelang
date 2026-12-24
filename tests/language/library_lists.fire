@@ -1,0 +1,250 @@
+-- A list is made from the numbers of a text, and written back to compare it.
+partial def list(s: Bytes) : ByteBuf := numbers(s)
+def shown(xs: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for i in 0..count(xs) {
+    if i > 0 { push(b, ' '); }
+    pushNumber(b, item(xs, i));
+  }
+  b
+}
+def is(xs: Bytes, want: Bytes) : bool := equal(shown(xs), want)
+
+-- count, item and last. A place outside reads as 0.
+#eval count("") -- = 0
+#eval count(list("")) -- = 0
+#eval count(list("1 2 3")) -- = 3
+#eval item(list("10 20 30"), 0) -- = 10
+#eval item(list("10 20 30"), 2) -- = 30
+#eval item(list("10 20 30"), 3) -- = 0
+#eval item(list("10 20 30"), 18446744073709551615) -- = 0
+#eval item(list("10 20 30"), 2305843009213693952) -- = 0
+#eval item(list(""), 0) -- = 0
+#eval item(list("18446744073709551615"), 0) -- = 18446744073709551615
+#eval last(list("10 20 30")) -- = 30
+#eval last(list("10")) -- = 10
+#eval last(list("")) -- = 0
+-- Bytes behind the last whole number do not count.
+def odd(x: u64) : u64 := {
+  let xs := push64(byteBuf(0), x);
+  push(xs, 1);
+  count(xs) *% 1000 +% item(xs, 1) *% 100 +% last(xs)
+}
+#eval odd(7) -- = 1007
+
+-- setItem changes a number of the list, and nothing outside of it.
+def changed(i: u64, x: u64, want: Bytes) : bool := {
+  let xs := list("1 2 3");
+  xs := setItem(xs, i, x);
+  is(xs, want)
+}
+#eval changed(0, 9, "9 2 3") -- = true
+#eval changed(2, 9, "1 2 9") -- = true
+#eval changed(3, 9, "1 2 3") -- = true
+#eval changed(18446744073709551615, 9, "1 2 3") -- = true
+
+-- pop removes the last number, and leaves an empty list empty.
+def popped(s: Bytes, times: u64, want: Bytes) : bool := {
+  let xs := list(s);
+  for i in 0..times { xs := pop(xs); }
+  is(xs, want)
+}
+#eval popped("1 2 3", 1, "1 2") -- = true
+#eval popped("1 2 3", 3, "") -- = true
+#eval popped("", 1, "") -- = true
+#eval popped("5", 4, "") -- = true
+-- A stack: push64 on, last and pop off.
+def stack(n: u64) : u64 := {
+  let xs := byteBuf(0);
+  for i in 0..n { push64(xs, i % 10); }
+  let digits := 0;
+  while len(xs) > 0 {
+    digits := digits *% 10 +% last(xs);
+    xs := pop(xs);
+  }
+  digits
+}
+#eval stack(5) -- = 43210
+
+-- lowerBound counts the numbers below x in a sorted list, upperBound those up to x.
+def bounds(s: Bytes, x: u64) : u64 := {
+  let xs := list(s);
+  lowerBound(xs, x) *% 100 +% upperBound(xs, x)
+}
+#eval bounds("2 4 4 4 7", 0) -- = 0
+#eval bounds("2 4 4 4 7", 1) -- = 0
+#eval bounds("2 4 4 4 7", 2) -- = 1
+#eval bounds("2 4 4 4 7", 3) -- = 101
+#eval bounds("2 4 4 4 7", 4) -- = 104
+#eval bounds("2 4 4 4 7", 5) -- = 404
+#eval bounds("2 4 4 4 7", 7) -- = 405
+#eval bounds("2 4 4 4 7", 8) -- = 505
+#eval bounds("2 4 4 4 7", 18446744073709551615) -- = 505
+#eval bounds("", 5) -- = 0
+#eval bounds("5", 5) -- = 1
+#eval bounds("0 18446744073709551615", 18446744073709551615) -- = 102
+def manyBounds(n: u64, x: u64) : u64 := {
+  let xs := byteBuf(0);
+  for i in 0..n { push64(xs, i / 3 *% 2); }
+  lowerBound(xs, x) *% 1000000 +% upperBound(xs, x)
+}
+#eval manyBounds(100000, 0) -- = 3
+#eval manyBounds(100000, 1) -- = 3000003
+#eval manyBounds(100000, 1000) -- = 1500001503
+#eval manyBounds(100000, 66665) -- = 99999099999
+#eval manyBounds(100000, 66666) -- = 99999100000
+#eval manyBounds(100000, 1000000) -- = 100000100000
+
+-- sort puts the numbers in ascending order, without a sign, and keeps duplicates.
+def sorted(s: Bytes, want: Bytes) : bool := is(sort(list(s)), want)
+#eval sorted("", "") -- = true
+#eval sorted("1", "1") -- = true
+#eval sorted("2 1", "1 2") -- = true
+#eval sorted("1 2 3", "1 2 3") -- = true
+#eval sorted("3 2 1", "1 2 3") -- = true
+#eval sorted("5 1 5 1 5", "1 1 5 5 5") -- = true
+#eval sorted("0 18446744073709551615 1 9223372036854775808 4294967296", "0 1 4294967296 9223372036854775808 18446744073709551615") -- = true
+#eval sorted("256 1 65536 255 0", "0 1 255 256 65536") -- = true
+-- Longer lists, where the numbers differ in every byte. The sum of i * item(i) depends on the order.
+def scrambled(n: u64, m: u64) : ByteBuf
+  requires m > 0
+:= {
+  let xs := byteBuf(0);
+  for i in 0..n { push64(xs, (i +% 1) *% 0x9e3779b97f4a7c15 % m); }
+  xs
+}
+def weigh(xs: Bytes) : u64 := {
+  let t := 0;
+  for i in 0..count(xs) { t += i *% item(xs, i); }
+  t +% count(xs)
+}
+#eval weigh(sort(scrambled(255, 18446744073709551615))) -- = 4828907526105745721
+#eval weigh(sort(scrambled(256, 18446744073709551615))) -- = 15688018691287351354
+#eval weigh(sort(scrambled(257, 1000))) -- = 21938815
+#eval weigh(sort(scrambled(5000, 18446744073709551615))) -- = 13163801394014541373
+#eval weigh(sort(scrambled(5000, 7))) -- = 51816738
+#eval weigh(sort(scrambled(100000, 18446744073709551615))) -- = 3125249766392110556
+#eval weigh(sort(scrambled(100000, 65536))) -- = 218443202796050
+
+-- sortRows orders rows of w numbers by the first number, then the second and so on.
+def rows(s: Bytes, w: u64, want: Bytes) : bool := is(sortRows(list(s), w), want)
+#eval rows("3 1 2 9 3 0 1 5", 2, "1 5 2 9 3 0 3 1") -- = true
+#eval rows("2 2 2 1 1 9", 3, "1 1 9 2 2 2") -- = true
+#eval rows("1 2 4 1 2 3 0 9 9", 3, "0 9 9 1 2 3 1 2 4") -- = true
+#eval rows("1 1 1 2 1 1 1 1", 4, "1 1 1 1 1 1 1 2") -- = true
+-- What does not fill a row stays at the end. With w = 0 or w above the length there is no row.
+#eval rows("5 0 3 0 1", 2, "3 0 5 0 1") -- = true
+#eval rows("9 9 1 1 0", 3, "9 9 1 1 0") -- = true
+#eval rows("3 2 1", 0, "3 2 1") -- = true
+#eval rows("3 2 1", 4, "3 2 1") -- = true
+#eval rows("3 2 1", 18446744073709551615, "3 2 1") -- = true
+#eval rows("3 2 1", 3, "3 2 1") -- = true
+-- To get a column in descending order, store the largest number minus x.
+def descending(s: Bytes, want: Bytes) : bool := {
+  let xs := list(s);
+  for i in 0..count(xs) { xs := setItem(xs, i, 0xffffffffffffffff - item(xs, i)); }
+  xs := sort(xs);
+  for i in 0..count(xs) { xs := setItem(xs, i, 0xffffffffffffffff - item(xs, i)); }
+  is(xs, want)
+}
+#eval descending("3 0 18446744073709551615 3 7", "18446744073709551615 7 3 3 0") -- = true
+#eval weigh(sortRows(scrambled(3000, 16), 2)) -- = 37131000
+#eval weigh(sortRows(scrambled(3000, 18446744073709551615), 2)) -- = 3686689530541228880
+#eval weigh(sortRows(scrambled(3000, 5), 3)) -- = 10667412
+#eval weigh(sortRows(scrambled(3002, 1000), 3)) -- = 2423321508
+#eval weigh(sortRows(scrambled(2000, 3), 4)) -- = 2270257
+#eval weigh(sortRows(scrambled(2001, 50), 5)) -- = 51778835
+
+-- sortTexts orders rows by the texts s[first..second]. Equal texts keep their order: the third number tells.
+def byText(s: Bytes, spans: Bytes, w: u64, want: Bytes) : bool := is(sortTexts(s, list(spans), w), want)
+#eval byText("pear fig apple", "0 4 5 8 9 14", 2, "9 14 5 8 0 4") -- = true
+#eval byText("ab abc a", "0 2 3 6 7 8", 2, "7 8 0 2 3 6") -- = true
+#eval byText("bb aa bb aa", "0 2 1 3 5 2 6 8 3 9 11 4", 3, "3 5 2 9 11 4 0 2 1 6 8 3") -- = true
+#eval byText("zyx", "0 1 7 1 2 8 2 3 9", 3, "2 3 9 1 2 8 0 1 7") -- = true
+#eval byText("b a", "0 1 2 3 99", 2, "2 3 0 1 99") -- = true
+#eval byText("b a", "", 2, "") -- = true
+#eval byText("B a b A", "0 1 2 3 4 5 6 7", 2, "6 7 0 1 2 3 4 5") -- = true
+-- Many equal and different texts: the second and third number say where each row came from.
+def manyTexts(n: u64) : u64 := {
+  let s := "delta charlie bravo alpha echo alpha";
+  let starts := list("0 6 14 20 26 31");
+  let ends := list("5 13 19 25 30 36");
+  let rows := byteBuf(0);
+  for i in 0..n {
+    let k := i *% 7 % 6;
+    push64(rows, item(starts, k));
+    push64(rows, item(ends, k));
+    push64(rows, i);
+  }
+  rows := sortTexts(s, rows, 3);
+  weigh(rows)
+}
+#eval manyTexts(6) -- = 1742
+#eval manyTexts(1000) -- = 853516414
+
+-- insertItem puts a number in front of the one at its place, removeItem takes one out. Outside: at the end, and nothing.
+def ten20(): ByteBuf := push64(push64(push64(byteBuf(0), 10), 20), 30)
+#eval is(insertItem(ten20(), 0, 7), "7 10 20 30")  -- = true
+#eval is(insertItem(ten20(), 2, 7), "10 20 7 30")  -- = true
+#eval is(insertItem(ten20(), 3, 7), "10 20 30 7")  -- = true
+#eval is(insertItem(ten20(), 99, 7), "10 20 30 7")  -- = true
+#eval is(insertItem(byteBuf(0), 0, 7), "7")  -- = true
+#eval is(removeItem(ten20(), 0), "20 30")  -- = true
+#eval is(removeItem(ten20(), 1), "10 30")  -- = true
+#eval is(removeItem(ten20(), 2), "10 20")  -- = true
+#eval is(removeItem(ten20(), 3), "10 20 30")  -- = true
+#eval count(removeItem(byteBuf(0), 0))  -- = 0
+-- The new length is known, so this divisor is not 0.
+def share3(xs: ByteBuf, x: u64): u64 := { insertItem(xs, 0, x); x % count(xs) }
+#eval share3(ten20(), 7)  -- = 3
+-- A list that is kept in order by its places has the order of sort.
+def inOrder(n: u64): bool := {
+  let a := byteBuf(0);
+  let b := byteBuf(0);
+  let x := 1;
+  for i in 0..n { x = x *% 6364136223846793005 +% 1442695040888963407; insertItem(a, lowerBound(a, x >> 50), x >> 50); push64(b, x >> 50); }
+  sort(b);
+  equal(a, b)
+}
+#eval inOrder(700)  -- = true
+
+-- addItem adds to a number; a list that is too short gets zeros first.
+#eval is(addItem(ten20(), 1, 5), "10 25 30")  -- = true
+#eval is(addItem(ten20(), 3, 5), "10 20 30 5")  -- = true
+#eval is(addItem(ten20(), 5, 5), "10 20 30 0 0 5")  -- = true
+#eval is(addItem(byteBuf(0), 0, 7), "7")  -- = true
+#eval is(addItem(ten20(), 0 -% 1, 5), "10 20 30")  -- = true
+#eval item(addItem(ten20(), 0, 0 -% 11), 0)  -- = 18446744073709551615
+def counters(n: u64): u64 := {
+  let xs := byteBuf(0);
+  let x := 1;
+  for i in 0..n { x = x *% 6364136223846793005 +% 1442695040888963407; addItem(xs, x >> 58, x); }
+  let t := count(xs);
+  for y in items(xs) { t = t *% 31 +% y; }
+  t
+}
+#eval counters(0)  -- = 0
+#eval counters(1)  -- = 16642861901566049944
+#eval counters(5)  -- = 9330827429539777139
+#eval counters(500)  -- = 10025894903657725412
+-- A heap gives the smallest number first, also while others come in, and equal ones as often as they are there.
+def heap(n: u64, k: u64): u64 := {
+  let h := byteBuf(0);
+  let x := 1;
+  let t := 0;
+  for i in 0..n {
+    x = x *% 6364136223846793005 +% 1442695040888963407;
+    heapPush(h, x >> (k & 63));
+    if i % 3 = 2 { t = t *% 31 +% item(h, 0); heapPop(h); }
+  }
+  while count(h) > 0 { t = t *% 31 +% item(h, 0); heapPop(h); }
+  t
+}
+#eval heap(0, 0)  -- = 0
+#eval heap(1, 0)  -- = 7806831264735756412
+#eval heap(2, 60)  -- = 194
+#eval heap(10, 61)  -- = 81878545432866
+#eval heap(1000, 0)  -- = 17931198598790808768
+#eval heap(1000, 56)  -- = 6456276856211100484
+#eval count(heapPop(byteBuf(0)))  -- = 0
+#eval count(heapPop(heapPush(byteBuf(0), 5)))  -- = 0

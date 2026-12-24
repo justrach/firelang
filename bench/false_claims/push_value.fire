@@ -1,0 +1,11 @@
+-- false claim: the pushed value does not matter
+-- expect: cannot prove subtraction stays nonnegative
+def mk(b: ByteBuf, x: u64) : ByteBuf requires byteBufLen(b) < 100 := byteBufPush(b, x)
+partial def boom(k: u64) : u64 :=
+  let a := mk(byteBuf(0), 1);
+  let b := mk(byteBuf(0), 2);
+  let x := if byteBufLen(a) = 1 then byteBufGet(a, 0) else 0;
+  let y := if byteBufLen(b) = 1 then byteBufGet(b, 0) else 0;
+  let d := byteBufDrop(a); let e := byteBufDrop(b);
+  if x = y then 7 else (0 - 1)
+#eval boom(0)

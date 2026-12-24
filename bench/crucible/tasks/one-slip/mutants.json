@@ -1,0 +1,18 @@
+[
+ {"name": "swap-leaves-message", "description": "A swap is accepted when its second symbol lies just behind the end of the message.",
+  "old": "if j + 1 <= before + k]", "new": "if j <= before + k]"},
+ {"name": "first-swap-wins", "description": "The first swap that works is reported although another one works too.",
+  "old": "            if len(hits) > 1:\n                return 'AMBIGUOUS'\n", "new": ""},
+ {"name": "swap-sign", "description": "The effect of a swap on the second sum has the wrong sign.",
+  "old": "drops.get(add_b, [])", "new": "drops.get(-add_b % p, [])"},
+ {"name": "position-zero", "description": "The lower bound of the position is not checked, so position 0 is reported.",
+  "old": "if not 1 <= i <= k:", "new": "if i > k:"},
+ {"name": "value-limit-dropped", "description": "A substitution by an illegal symbol is reported.",
+  "old": "        if v > m:\n            return 'BEYOND'\n", "new": ""},
+ {"name": "twin-check-wraps", "description": "The next value with the same effect is computed in 64 bits and wraps to a small number.",
+  "old": "if v + p <= m:", "new": "if (v + p) % 2**64 <= m:"},
+ {"name": "product-mod-2-64", "description": "The product of place and symbol is kept in 64 bits.",
+  "old": "weighted[j - 1] + j * tape[j]", "new": "weighted[j - 1] + j * tape[j] % 2**64"},
+ {"name": "stated-sums-reduced", "description": "Stated sums of P or more are reduced first, so they can fit.",
+  "old": "        before = s - 1 ", "new": "        want_a, want_b = want_a % p, want_b % p\n        before = s - 1 "}
+]

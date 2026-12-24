@@ -1,0 +1,69 @@
+name: Fire and its references
+description: The standard tools, qemu and cross compilers, the pinned solver, and the compiler built from its C seed
+inputs:
+  host:
+    description: linux-x64, linux-arm64 or macos-arm64
+    required: true
+runs:
+  using: composite
+  steps:
+    # The cross compilers only recommend the headers of the C library, so those are named here.
+    - name: Install the references, qemu and the cross compilers
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends gawk original-awk mawk jq strace pkg-config llvm lld qemu-user-static gcc-mingw-w64-x86-64
+        if [ "$(uname -m)" = x86_64 ]; then sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross; fi
+        # Some cases hide /proc in a namespace of their own.
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+    - name: Install the references
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install pkgconf coreutils grep llvm lld
+        # Not all of LLVM: its clang would stand before the one of Xcode.
+        mkdir -p "$RUNNER_TEMP/llvm"
+        for tool in llvm-mc llvm-objdump llvm-readelf; do ln -s "$(brew --prefix llvm)/bin/$tool" "$RUNNER_TEMP/llvm/"; done
+        echo "$RUNNER_TEMP/llvm" >> "$GITHUB_PATH"
+    - name: Install fd and Zig
+      shell: bash
+      run: |
+        cargo install fd-find --version 10.5.2 --locked --root "$RUNNER_TEMP/fd"
+        echo "$RUNNER_TEMP/fd/bin" >> "$GITHUB_PATH"
+        python -m pip install --only-binary=:all: ziglang==0.15.2
+        python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
+    - name: Install the pinned Z3
+      shell: bash
+      run: |
+        python - "${{ inputs.host }}" <<'PY'
+        import hashlib, pathlib, subprocess, sys, zipfile
+        sys.path.insert(0, 'tools')
+        from release_solvers import ARCHIVES
+        platform, digest = ARCHIVES[sys.argv[1]]
+        name = 'z3-4.15.4-' + platform
+        url = f'https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/{name}.zip'
+        archive = pathlib.Path('.fire-build/z3.zip'); archive.parent.mkdir(exist_ok=True)
+        subprocess.run(['curl', '--proto', '=https', '--retry', '3', '-fsSL', url, '-o', archive], check=True)
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, 'Z3 archive has another digest'
+        zipfile.ZipFile(archive).extractall('.fire-build')
+        (pathlib.Path('.fire-build') / name).rename('.fire-build/z3-host')
+        PY
+        z3="$PWD/.fire-build/z3-host"
+        mkdir -p "$z3/lib/pkgconfig"
+        mv "$z3"/bin/libz3.* "$z3/lib/"
+        chmod 755 "$z3/bin/z3"
+        if [ "$RUNNER_OS" = macOS ]; then
+          install_name_tool -id "$z3/lib/libz3.dylib" "$z3/lib/libz3.dylib"
+          codesign -f -s - "$z3/lib/libz3.dylib"
+          codesign -f -s - "$z3/bin/z3"
+        else
+          echo "LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$z3/lib" >> "$GITHUB_ENV"
+        fi
+        printf 'libdir=%s/lib\nName: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
+        echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig" >> "$GITHUB_ENV"
+        echo "$z3/bin" >> "$GITHUB_PATH"
+    - name: Build the compiler from its C seed
+      shell: bash
+      run: sh bootstrap/build.sh --seed

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RESULT= parity: Fire vs C -O3 on the five hbench kernels. Per-run timeout."""
+"""RESULT= parity: Fire vs C -O3 on the hbench kernels. Per-run timeout."""
 from pathlib import Path
 import os
 import platform
@@ -17,15 +17,26 @@ BENCHES = (
     '03_matmul',
     '04_mandelbrot',
     '05_quicksort',
+    '06_sha256',
+    '07_hashmap',
+    '08_binary_trees',
+    '09_json_parse',
+    '10_dijkstra',
+    '11_fft',
+    '12_raytrace',
+    '13_lz77',
+    '14_blake3',
+    '15_regex_nfa',
+    '16_mt_mandelbrot',
+    '17_mt_matmul',
+    '18_mt_raytrace',
+    '19_mt_blake3',
+    '20_mt_binary_trees',
 )
-TIMEOUT = {
-    '01_sieve': 60,
-    '02_nbody': 180,
-    '03_matmul': 120,
-    '04_mandelbrot': 180,
-    '05_quicksort': 90,
-}
-# Unallocated 1-source FP encoding previously emitted for FSQRT in loopFloatD.
+if os.name == 'nt':
+    BENCHES = tuple(n for n in BENCHES if '_mt_' not in n)  # the C programs use pthreads
+TIMEOUT = 180
+# Unallocated 1-source FP encoding previously emitted for FSQRT in lFd.
 BAD_FSQRT = 0x1E62C000
 GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
 # ldr Xt, [Xn, Xm, lsl #3]  (option=LSL, S=1 on 64-bit)
@@ -81,30 +92,20 @@ def zig_cc():
 
 
 def c_src(name: str) -> Path:
-    nested = ROOT / 'bench' / 'hbench' / 'c' / f'{name}.c'
-    if nested.exists():
-        return nested
-    top = ROOT / 'bench' / 'hbench' / f'{name}.c'
-    if top.exists():
-        return top
-    raise AssertionError(f'missing C source for {name}')
+    return ROOT / 'bench' / 'hbench' / 'c' / f'{name}.c'
 
 
 def compile_c(name: str, cexe: Path) -> None:
     csrc = c_src(name)
     zig = zig_cc() if os.name == 'nt' else None
     if zig:
-        cc = [zig, 'cc', '-O3', '-ffp-contract=off', str(csrc), '-o', str(cexe)]
-        if name.startswith('02_'):
-            cc.insert(-2, '-lm')
+        cc = [zig, 'cc', '-O3', '-ffp-contract=off', str(csrc), '-lm', '-o', str(cexe)]
     else:
         if platform.system() == 'Darwin':
             cc_bin = os.environ.get('CC') or shutil.which('clang') or 'clang'
         else:
             cc_bin = os.environ.get('CC') or shutil.which('clang') or shutil.which('gcc') or 'cc'
-        cc = [cc_bin, '-std=c11', '-O3', str(csrc), '-o', str(cexe)]
-        if name.startswith('02_'):
-            cc.append('-lm')
+        cc = [cc_bin, '-std=c11', '-O3', '-ffp-contract=off', '-pthread', str(csrc), '-o', str(cexe), '-lm']
     check_call(cc, f'c {name}')
 
 
@@ -402,8 +403,8 @@ def main():
         fire_exes[name] = exe
         cexe = OUT / f'{name}_c{ext}'
         compile_c(name, cexe)
-        fr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=TIMEOUT[name])
-        cr = subprocess.run([str(cexe)], capture_output=True, text=True, timeout=TIMEOUT[name])
+        fr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=TIMEOUT)
+        cr = subprocess.run([str(cexe)], capture_output=True, text=True, timeout=TIMEOUT)
         fo = next((ln.strip() for ln in fr.stdout.splitlines() if ln.startswith('RESULT=')), '')
         co = next((ln.strip() for ln in cr.stdout.splitlines() if ln.startswith('RESULT=')), '')
         if fr.returncode != 0 or cr.returncode != 0:
@@ -470,7 +471,7 @@ partial def fnegAccum(st: MutBytes, i: u64, n: u64) : u64
   let _ := byteSet64(st, 0, Float.add(byteGet64(st, 0), if isNeg then Float.neg(v) else v));
   fnegAccum(st, i + 1, n)
 
--- Regression for loopFloatD rr-first Float.div clobbering d1.
+-- Regression for lFd rr-first Float.div clobbering d1.
 partial def fdivTree(st: MutBytes, i: u64, n: u64) : u64
   requires byteLen(st) >= 32 && n <= 1000
 :=

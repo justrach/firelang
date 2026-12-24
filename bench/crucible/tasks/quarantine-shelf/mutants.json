@@ -1,0 +1,50 @@
+[
+  {
+    "name": "padding-ignored",
+    "description": "The fit test compares the size with the length of the free range and ignores the gap before the aligned start.",
+    "old": "if end <= high:",
+    "new": "if size <= high - low:"
+  },
+  {
+    "name": "front-gap-lost",
+    "description": "The free addresses between the start of the range and the aligned start are dropped from the free ranges.",
+    "old": "if low < start:",
+    "new": "if False:"
+  },
+  {
+    "name": "end-wraps-64",
+    "description": "Start plus size wraps in 64 bits, so an enormous size seems to fit.",
+    "old": "end = start + size\n",
+    "new": "end = (start + size) % (1 << 64)\n"
+  },
+  {
+    "name": "align-wraps-64",
+    "description": "Rounding up to the alignment wraps in 64 bits near the top and gives address 0.",
+    "old": "start = (low + mask) & keep",
+    "new": "start = (low + mask) % (1 << 64) & keep"
+  },
+  {
+    "name": "limit-at-equal",
+    "description": "A quarantine that holds exactly the byte limit already releases its oldest block.",
+    "old": "or shelf_bytes > max_bytes:",
+    "new": "or shelf and shelf_bytes >= max_bytes:"
+  },
+  {
+    "name": "one-release-only",
+    "description": "At most one block leaves the quarantine per free operation.",
+    "old": "while len(shelf) > max_blocks or shelf_bytes > max_bytes:",
+    "new": "if len(shelf) > max_blocks or shelf_bytes > max_bytes:"
+  },
+  {
+    "name": "no-merge-above",
+    "description": "A released block is merged with the free range below it, but not with the one above it.",
+    "old": "if j < len(free) and free[j][0] == high:",
+    "new": "if False:"
+  },
+  {
+    "name": "stale-slot",
+    "description": "The quarantine refers to the slot record instead of a copy, so using the slot again changes the block that will be released.",
+    "old": "live[slot] = (start, size)",
+    "new": "live[slot] = globals().setdefault('records', {}).setdefault(slot, [0, 0]); live[slot][:] = (start, size)"
+  }
+]

@@ -1,0 +1,9 @@
+-- Without arguments there is still the name of the program.
+-- stdout: "1 true\n"
+def programName() : ByteBuf uses [Cli] := if 0 < Cli.argc() then Cli.arg(0) else byteBuf(0)
+def main() : u64 uses [Io, Cli] := {
+  let out := pushNumber(byteBuf(0), Cli.argc());
+  let name := programName();
+  append(out, if len(name) > 0 then " true\n" else " false\n");
+  print(out)
+}

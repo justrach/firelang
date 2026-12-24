@@ -1,0 +1,482 @@
+-- A function may change a ByteBuf that it gets, and the caller has the changed buffer behind the call.
+def code(b: ByteBuf) : u64 {
+  let h := len(b);
+  for x in bytes(b) { h := h *% 31 +% x; }
+  return h;
+}
+def add(b: ByteBuf, x: u64) : u64 { push(b, x); return len(b); }
+def mark(b: ByteBuf, i: u64) : u64 { if i < len(b) { set(b, i, b[i] +% 1); return 1; } return 0; }
+def adds(k: u64) : u64 {
+  let b := byteBuf(3);
+  let n := add(b, k) *% 10;
+  add(b, k +% 1);
+  n += mark(b, 1) +% mark(b, 9);
+  for i in 0..k { add(b, i); mark(b, i); }
+  return n *% 1000003 +% code(b);
+}
+#eval adds(0) -- = 184175670
+#eval adds(7) -- = 9479034650284653289
+
+-- The function may name the buffer anew, cut it, or call itself.
+def pop(b: ByteBuf) : u64 {
+  if len(b) = 0 { return 1000; }
+  let x := b[len(b) - 1];
+  b := byteBufTrunc(b, len(b) - 1);
+  return x;
+}
+def anew(b: ByteBuf, n: u64) : u64 { let old := len(b); b := byteBuf(n); return old; }
+def fill(b: ByteBuf, n: u64) : u64 {
+  if n = 0 { return 0; }
+  push(b, n);
+  let k := fill(b, n - 1);
+  push(b, n);
+  return k +% 1;
+}
+def down(b: ByteBuf, n: u64) : u64 { if n = 0 { return len(b); } push(b, n); return down(b, n - 1); }
+def stack(k: u64) : u64 {
+  let b := byteBuf(0);
+  let t := fill(b, k) *% 100 +% down(b, 3);
+  let h := code(b);
+  while pop(b) != 1 { t += 5; }
+  h := h *% 7 +% code(b);
+  t := t *% 10 +% anew(b, 4);
+  return t *% 1000003 +% h *% 7 +% code(b);
+}
+#eval stack(1) -- = 8144770400
+#eval stack(6) -- = 5970468696427229470
+
+-- Returns in the middle of loops, and names inside that hide the parameter.
+def upTo(b: ByteBuf, stop: u64) : u64 {
+  for i in 0..100 {
+    push(b, i);
+    if i = stop { return i +% 1000; }
+    while len(b) > 50 { return 7; }
+  }
+  return 1;
+}
+def hide(b: ByteBuf) : u64 {
+  push(b, 1);
+  let r := 0;
+  if len(b) > 2 { let b := "xyz"; r := len(b); }
+  for b in 0..3 { r += b; }
+  push(b, 2);
+  return r;
+}
+def ways(k: u64) : u64 {
+  let b := byteBuf(0);
+  let t := upTo(b, k);
+  let h := code(b);
+  t := t *% 100 +% hide(b);
+  return t *% 1000003 +% h *% 7 +% code(b);
+}
+#eval ways(0) -- = 100003389632
+#eval ways(20) -- = 18058640137111925801
+#eval ways(70) -- = 15930756855265487317
+
+-- Two buffers, changed in some ways through the function only, and calls inside of an if and of a condition.
+def two(a: ByteBuf, b: ByteBuf, c: bool) : u64 {
+  if c { add(a, 1); add(b, 2); } else { add(b, 3); }
+  let r := if c then add(a, 4) else add(b, 5);
+  return r +% (if len(a) > 2 then 100 else 0);
+}
+def pairs(k: u64) : u64 {
+  let a := byteBuf(1);
+  let b := byteBuf(2);
+  let t := two(a, b, k > 3);
+  t := t *% 1000 +% two(b, a, k % 2 = 0);
+  if pop(a) > k && pop(b) < 9 || pop(b) = 0 { t += 7; }
+  return t *% 1000003 +% code(a) *% 7 +% code(b);
+}
+#eval pairs(2) -- = 4249161329
+#eval pairs(3) -- = 4110115181
+#eval pairs(4) -- = 103109629318
+#eval pairs(5) -- = 103131177441
+
+-- A buffer that the function returns is the result, as before; the other one comes back. Without a name in front the result goes
+-- to the buffer that the function returns.
+def hist(out: ByteBuf, seen: ByteBuf, s: Bytes) : ByteBuf {
+  for x in bytes(s) {
+    let c := x % 16;
+    if c < len(seen) { seen := setAt(seen, c, seen[c] +% 1); }
+    out := push(out, c);
+  }
+  return out;
+}
+def settle(bal: ByteBuf, tot: ByteBuf, v: u64) : ByteBuf { push(bal, v); push(tot, v +% 1); return tot; }
+def settled(k: u64) : u64 {
+  let out := byteBuf(0);
+  let seen := byteBuf(16);
+  out := hist(out, seen, "hello");
+  hist(out, seen, "world");
+  let bal := byteBuf(0);
+  let tot := byteBuf(0);
+  for i in 0..k { settle(bal, tot, i); }
+  if len(tot) = 5 { settle(bal, tot, 100); }
+  return code(out) *% 3 +% code(seen) *% 5 +% code(bal) *% 7 +% code(tot);
+}
+#eval settled(1) -- = 10007812856694713149
+#eval settled(5) -- = 10007812899332362724
+
+-- Functions that call each other.
+def odd(b: ByteBuf, n: u64) : u64 { if n = 0 { return 0; } push(b, n); return even(b, n - 1); }
+def even(b: ByteBuf, n: u64) : u64 { if n = 0 { return 1; } push(b, n *% 2); return odd(b, n - 1); }
+def circle(n: u64) : u64 { let b := byteBuf(0); let r := even(b, n); return r *% 1000003 +% code(b); }
+#eval circle(6) -- = 5674430842
+#eval circle(7) -- = 205194485421
+
+-- Errors: the caller has what was changed before the error.
+def risky(x: u64) : u64 throws [Bad(u64), Odd] { if x > 5 { throw Bad(x); } if x = 3 { throw Odd; } return x *% 2; }
+def careful(b: ByteBuf, x: u64) : u64 {
+  push(b, x);
+  let v := try risky(x) catch Bad(e) then return e +% 100 catch Odd then 50;
+  push(b, v);
+  return v;
+}
+def errors(k: u64) : u64 {
+  let b := byteBuf(0);
+  let t := 0;
+  for i in 0..k { t := t *% 3 +% careful(b, i); }
+  return t *% 1000003 +% code(b);
+}
+#eval errors(4) -- = 6823238839530
+#eval errors(8) -- = 8811098940390805995
+
+-- A parameter MutBytes, and what is known of the length: a function that only sets bytes keeps it.
+def put32(m: MutBytes, i: u64, x: u64) : u64 requires i <= 1000 && i + 4 <= len(m) { return byteSet32(m, i, x); }
+def swap(b: ByteBuf, i: u64, j: u64) : u64 {
+  if i < len(b) && j < len(b) { let t := b[i]; set(b, i, b[j]); set(b, j, t); }
+  return 0;
+}
+def bump(b: ByteBuf, i: u64) : u64 requires i < len(b) { set(b, i, b[i] +% 1); return b[i]; }
+def put(b: ByteBuf, i: u64, x: u64) : u64 {
+  if i +% 4 <= len(b) && i < 1000 { put32(byteBufMutBytes(b), i, x); return 1; }
+  return 0;
+}
+def kept(k: u64) : u64 {
+  let b := byteBuf(16);
+  let t := 0;
+  for i in 0..20 { t += put(b, i, i *% k); }
+  let n := len(b);
+  for i in 0..16 { bump(b, i); }
+  for i in 0..n { bump(b, i); }
+  let i := 3;
+  while i < len(b) { bump(b, i); swap(b, i, 0); i := i +% 1; }
+  return t *% 1000003 +% code(b);
+}
+#eval kept(16909060) -- = 6400056843191130510
+
+-- byteSet and its wide forms with a buffer, and with byteBufMutBytes of one. A new buffer as an argument is gone behind the call.
+def wide(k: u64) : u64 {
+  let b := byteBuf(16);
+  byteSet32(b, 4, k);
+  byteSet32(byteBufMutBytes(b), 9, k *% 3);
+  byteSet64(b, 0, k *% 5);
+  byteSet(b, 15, k);
+  push64(push64(b, 1), k);
+  return code(b) +% add(byteBuf(9), 1);
+}
+#eval wide(300) -- = 16090680367588866580
+
+-- An if of a text and a new buffer is a text for a function that only reads one.
+def said(k: u64) : u64 {
+  let b := byteBuf(0);
+  append(b, if k > 3 then "many" else f"only {k}");
+  append(b, if k = 9 then f"<{k}>" else if k = 4 then "four" else "");
+  return code(b) *% 3 +% size(if k = 4 then push(byteBuf(0), 'a') else "none");
+}
+def size(s: Bytes) : u64 := len(s)
+#eval said(2) -- = 25823339728
+#eval said(4) -- = 29734065589288
+#eval said(9) -- = 876625437493
+
+-- The bytes of a text in a loop, also of a long one.
+def digits() : u64 {
+  let t := 0;
+  for c in bytes("18446744073709551616184467440737095516161844674407370955161618446744073709551616") { t := t *% 3 +% c; }
+  return t;
+}
+#eval digits() -- = 11200822216692855560
+
+-- A let with a type behind an if that can return on both sides.
+def typed(c: u64) : u64 {
+  let s := 0;
+  if c = 0 { if c = 5 { return 7; } s := 1; } else { if c = 6 { return 8; } s := 2; }
+  let t: u64 := s;
+  let b: bool := t = 2;
+  return if b then t else 9;
+}
+#eval typed(0) -- = 9
+#eval typed(1) -- = 2
+#eval typed(6) -- = 8
+
+-- Calls that change the same buffer in one expression run from left to right, and each sees what the ones before it did.
+def flood(g: ByteBuf, w: u64, x: u64, y: u64) : u64 {
+  if x >= w || y *% w +% x >= len(g) { return 0; }
+  if g[y *% w +% x] != '.' { return 0; }
+  set(g, y *% w +% x, '#');
+  return 1 +% flood(g, w, x +% 1, y) +% flood(g, w, x -% 1, y) +% flood(g, w, x, y +% 1) +% flood(g, w, x, y -% 1);
+}
+def flooded(k: u64) : u64 {
+  let g := byteBuf(0);
+  append(g, "..x.....x...xxxxx...xx.x");
+  let n := flood(g, 6, k, 0);
+  return n *% 1000003 +% code(g);
+}
+#eval flooded(0) -- = 6481697191401600080
+#eval flooded(3) -- = 12386131809354740216
+def mixed(k: u64) : u64 {
+  let b := byteBuf(2);
+  let t := len(b) +% add(b, k) *% 10 +% add(b, 5) *% 100 +% len(b) *% 1000;
+  push(b, pop(b) +% 1);
+  push(b, pop(b) *% 2 +% pop(b));
+  t := t *% 7 +% max(pop(b), len(b)) -% max(len(b), add(b, 9));
+  t += 1 +% (if k > 3 then add(b, 1) else 0) +% (if k > 5 then 0 else if k = 5 then add(b, 7) else pop(b));
+  if (k = 2 || add(b, 3) > 3) = (add(b, 4) > 4 && pop(b) = 4) { t += 13; }
+  let s := at(b, 0);
+  t += s *% add(b, s) +% (add(b, 1) -% add(b, 2));
+  return t *% 1000003 +% code(b);
+}
+#eval mixed(2) -- = 36369234415
+#eval mixed(5) -- = 237995682255552
+#eval mixed(6) -- = 6854443067982
+
+-- Also as an argument, as the bound of a loop, in a format string, and in a call with try.
+def spots(k: u64) : u64 {
+  let b := byteBuf(0);
+  let t := 0;
+  for i in add(b, 4)..add(b, 5) +% k { t := t *% 5 +% i; add(b, i); }
+  let s := f"{add(b, 1)}-{add(b, 2)}|{if k > 1 then pop(b) else 7}";
+  let e := (try risky(add(b, 1) -% 3) catch Bad(x) then x *% 100 catch Odd then 33) +% add(b, 2);
+  while add(b, 0) < 20 && pop(b) = 0 { add(b, 8); }
+  return (t *% 1000 +% e) *% 1000003 +% code(s) *% 3 +% code(b);
+}
+#eval spots(0) -- = 17234719487748569208
+#eval spots(2) -- = 1757415207205115008
+
+-- A circle in which one function gives the buffer away, and one that only reads.
+def left(b: ByteBuf, n: u64) : u64 { if n = 0 { let c := b; push(c, 1); return len(c); } return right(b, n - 1); }
+def right(b: ByteBuf, n: u64) : u64 { push(b, n); return left(b, n); }
+def seen(b: ByteBuf, n: u64) : u64 { if n = 0 { return len(b); } return watched(b, n - 1) *% 2; }
+def watched(b: ByteBuf, n: u64) : u64 { if n = 0 { return 100; } return seen(b, n - 1) +% 1; }
+def circles(n: u64) : u64 {
+  let b := byteBuf(5);
+  let t := seen(b, n) *% 1000 +% seen(b, n +% 1);
+  return t *% 1000 +% left(b, n);
+}
+#eval circles(4) -- = 26806010
+
+-- The arms of an if can be a text and a new buffer in a let and as a result too: the text is copied.
+def named(k: u64) : ByteBuf { return if k = 0 then "none" else if k = 1 then "one" else f"{k} of them"; }
+def names(k: u64) : u64 {
+  let s := if k > 1 then f"<{k}>" else "few";
+  push(s, 33);
+  let t := named(k);
+  append(t, s);
+  return code(t);
+}
+#eval names(0) -- = 9951274382025
+#eval names(1) -- = 294346829064
+#eval names(12) -- = 3512262800561424331
+
+-- The same calls in the arms of an if: each arm gives back what it changed. The result is 100 a + 10 b + n for the lengths a and b.
+def double(a: ByteBuf, b: ByteBuf, v: u64) : ByteBuf { push(a, v); push(b, v); push(b, v); return b; }
+def note(v: u64, b: ByteBuf) : ByteBuf { push(b, v); return b; }
+def arma(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval arma(2) -- = 0
+#eval arma(5) -- = 120
+def armb(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); } else { n := 7; }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armb(2) -- = 7
+#eval armb(5) -- = 120
+def armc(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); double(a, b, 1); } else { double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armc(2) -- = 120
+#eval armc(5) -- = 240
+def armd(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); } else { double(a, b, 1); double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armd(2) -- = 240
+#eval armd(5) -- = 120
+def arme(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); } else { double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval arme(2) -- = 120
+#eval arme(5) -- = 120
+def armf(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, b, 1); } else if k = 2 { double(b, a, 1); } else { double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armf(2) -- = 210
+#eval armf(5) -- = 120
+def armg(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { double(a, byteBuf(0), 1); } else { double(a, b, 1); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armg(2) -- = 120
+#eval armg(5) -- = 100
+def armh(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { note(1, b); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armh(2) -- = 0
+#eval armh(5) -- = 10
+def armi(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { note(1, b); } else { note(3, a); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armi(2) -- = 100
+#eval armi(5) -- = 10
+def armj(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { note(1, b); } else { n += 1; }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armj(2) -- = 1
+#eval armj(5) -- = 10
+def armk(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { note(1, b); } else { add(b, 1); add(b, 2); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armk(2) -- = 20
+#eval armk(5) -- = 10
+def arml(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { add(a, 1); } else { double(a, b, 2); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval arml(2) -- = 120
+#eval arml(5) -- = 100
+def armm(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { b := note(1, b); } else { push(a, 1); note(1, b); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armm(2) -- = 110
+#eval armm(5) -- = 10
+def armn(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  note(1, b); note(3, a); if k > 3 { note(1, b); note(3, a); note(3, a); }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armn(2) -- = 110
+#eval armn(5) -- = 320
+def armo(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  for i in 0..k { if i % 2 = 0 { double(a, b, 1); } else { note(1, b); } }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armo(2) -- = 130
+#eval armo(5) -- = 380
+def armp(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  for i in 0..k { if i = 3 { double(a, b, 1); break; } else { note(1, b); } n += 1; }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armp(2) -- = 22
+#eval armp(5) -- = 153
+def armq(k: u64) : u64 {
+  let a := byteBuf(0); let b := byteBuf(0); let n := 0;
+  if k > 3 { if k > 4 { double(a, b, 1); } else { note(3, a); } } else { if k = 2 { note(1, b); } }
+  return len(a) *% 100 +% len(b) *% 10 +% n;
+}
+#eval armq(2) -- = 10
+#eval armq(5) -- = 120
+
+-- A `try` beside a buffer that changes, and one whose operand changes it.
+def checked(x: u64) : u64 throws [Aa, Bb(u64)] {
+  if x % 5 = 0 { throw Aa; }
+  if x % 5 = 1 { throw Bb(x); }
+  return x *% 3;
+}
+def tries(u: u64) : u64 {
+  let b := byteBuf(2);
+  let r := try checked(add(b, u)) catch Aa then 1 catch Bb(e) then e;
+  add(b, (try checked(u) catch Aa then code(b) catch Bb(e) then e +% len(b)));
+  let z := try checked(add(b, 1) +% u) catch Aa then return add(b, 9) catch Bb(e) then e;
+  if (try checked(mark(b, u)) catch Aa then 0 catch Bb(e) then e) > 0 { mark(b, 1); }
+  return r *% 1000003 +% code(b) *% 7 +% z;
+}
+#eval tries(0) -- = 6
+#eval tries(1) -- = 1011444994
+#eval tries(2) -- = 1011250360
+#eval tries(3) -- = 1011251231
+#eval tries(9) -- = 1011086763
+
+-- A name in a loop or an arm hides the one outside, and only the inner buffer changes.
+def inner(k: u64) : u64 {
+  let b := byteBuf(3);
+  let n := 0;
+  for i in 0..3 {
+    let b := byteBuf(1);
+    if k > i { note(9, b); add(b, i); n += code(b); }
+    n += len(b);
+  }
+  if k > 2 {
+    let n2 := { let y := byteBuf(2); add(y, k) };
+    let b := byteBuf(3);
+    add(b, 1); add(b, 2);
+    n += n2 +% pop(b);
+  }
+  return n *% 31 +% code(b);
+}
+#eval inner(0) -- = 89466
+#eval inner(2) -- = 5648045
+#eval inner(5) -- = 8427536
+
+-- The proof behind an `if` knows of the new state of a buffer whose function calls another one.
+def through(a: ByteBuf, b: ByteBuf) : ByteBuf { pop(b); return b; }
+def opaque(u: u64) : u64 {
+  let b := byteBuf(3);
+  if u > 7 { through(byteBuf(2), b); }
+  if u > 9 { if u < len(b) { set(b, u, b[u]); } }
+  if u > 1 { pop(b); }
+  let n := len(b) *% 10;
+  return n +% pop(b);
+}
+#eval opaque(0) -- = 30
+#eval opaque(5) -- = 20
+#eval opaque(9) -- = 10
+
+-- What is known about a length holds behind a loop that ends early.
+def early(u: u64) : u64 {
+  let b := byteBuf(2);
+  let c := byteBuf(3);
+  for i in 1..3 { push(c, 1); push(b, 1); break; }
+  if u < len(c) { set(c, u, c[u] +% 1); }
+  return code(c) *% 10 +% len(b);
+}
+#eval early(2) -- = 36941163
+#eval early(3) -- = 36940863
+#eval early(5) -- = 36940853
+
+-- A call of itself at the end stays a jump, also when it takes a new buffer.
+def roundsOf(b: ByteBuf, n: u64) : u64 { if n = 0 { return len(b); } mark(b, n % 5); return roundsOf(b, n - 1); }
+def twoFar(a: ByteBuf, b: ByteBuf, n: u64) : u64 {
+  if n = 0 { return at(a, 1) *% 256 +% at(b, 1); }
+  if n % 7 = 0 { a := byteBuf(3); }
+  setAt(b, 1, n);
+  setAt(a, 1, n);
+  return twoFar(a, b, n - 1);
+}
+def far(k: u64) : u64 { let b := byteBuf(5); let r := roundsOf(b, k); return r *% 256 +% at(b, 0); }
+#eval far(3000000) -- = 1472
+#eval twoFar(byteBuf(5), byteBuf(2), 3000000) -- = 257

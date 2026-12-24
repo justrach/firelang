@@ -1,51 +1,81 @@
--- Named, closed error sets. D[16] lists [id, next, handler, used], D[17]
+-- Named, closed error sets. D[16] lists [id, next, carries a u64, used], a
+-- list of catch cases [id, next, handler, leaves the function, name of the value]; D[17]
 -- records the start, D[18] the success type. IDs 1..4 are the storage ABI and
 -- 5..8 the Files.* ABI; all other names are interned per compilation in 110.
 -- 111 is the current def.
-partial def errIntern(t:u64,a:u64):u64:=let b:=cell(a);if b!=0 then(if same(cell(b),t)then b else errIntern(t,b+1))else let c:=put(a,alloc(2));let d:=put(c,t);c
-partial def errId(t:u64):u64:=if a6(t,"Disk.Full")then 1 else if a6(t,"Disk.Interrupted")then 2 else if a6(t,"Disk.Failure")then 3 else if a6(t,"Disk.Missing")then 4 else if a6(t,"Files.Missing")then 5 else if a6(t,"Files.Denied")then 6 else if a6(t,"Files.Invalid")then 7 else if a6(t,"Files.Failure")then 8 else if a6(t,"Io.Missing")then 9 else if a6(t,"Io.Denied")then 10 else if a6(t,"Io.Invalid")then 11 else if a6(t,"Io.Failure")then 12 else errIntern(t,110)
-partial def errName(a:u64):u64:=if a=1 then"Disk.Full"else if a=2 then"Disk.Interrupted"else if a=3 then"Disk.Failure"else if a=4 then"Disk.Missing"else if a=5 then"Files.Missing"else if a=6 then"Files.Denied"else if a=7 then"Files.Invalid"else if a=8 then"Files.Failure"else if a=9 then"Io.Missing"else if a=10 then"Io.Denied"else if a=11 then"Io.Invalid"else if a=12 then"Io.Failure"else tokenString(cell(a))
-partial def errFind(a:u64,b:u64):u64:=if a=0||cell(a)=b then a else errFind(cell(a+1),b)
-partial def errCons(a:u64,b:u64,c:u64):u64:=let d:=alloc(4);let e:=put(d,a)+put(d+1,b)+put(d+2,c);d
-partial def errList(a:u64,b:bool,c:u64):u64:=let t:=pGlobal();let d:=errId(t);if c>=32 then aC(pos(t),"at most 32 error cases")else if errFind(a,d)!=0 then aC(pos(t),"duplicate error case")else let e:=if b then pNeed("then","expected 'then' after catch name")else 0;let f:=errCons(d,a,if b then pExpr(1)else 0);if pEat(if b then"catch"else",")then errList(f,b,c+1)else f
-partial def errSignature(d:u64):u64:=let a:=pNeed("[","expected '[' after throws");if pEat("]")then 0 else if cell(d)!=1||cell(d+13)!=0||cell(d+3)>4 then aC(pos(a),"throws requires a total u64, bool, nat or Buffer definition")else let b:=put(d+18,cell(d+3))+put(d+16,errList(0,false,0));pNeed("]","expected ']' after throws")
-partial def errTry(t:u64):u64:=let a:=pNameExpr();if cell(a)!=6 then aC(pos(t),"expected a call after try")else let b:=if pEat("catch")then errList(0,true,0)else 0;aI(47,t,a,b,0)
-partial def errLock(t:u64):u64:=let a:=pNeed("lock","expected lock after with")+pNeed("(","expected lock(slot)");let c:=pExpr(1);let d:=pNeed(")","expected ')' after lock slot")+pNeed("do","expected do after lock(slot)");aI(48,t,c,pExpr(1),0)
-partial def errDefer(t:u64):u64:=let a:=pExpr(1);let b:=pNeed(";","expected ';' after deferred action");aI(49,t,a,pExpr(1),0)
+def erIa(t,a):=let b:=ce(a);if b!=0 then(if same(ce(b),t)then b else erIa(t,b+1))else let c:=put(a,alloc(2));let d:=put(c,t);c
+def errId(t):=let a:=svK(t,1,"Disk.Full","Disk.Interrupted","Disk.Failure","Disk.Missing","Files.Missing","Files.Denied")+svK(t,7,"Files.Invalid","Files.Failure","Io.Missing","Io.Denied","Io.Invalid","Io.Failure");if a!=0 then a else erIa(t,110)
+def erNa(a):=if a<13 then svS(a,1,"Disk.Full","Disk.Interrupted","Disk.Failure","Disk.Missing","Files.Missing","Files.Denied")+svS(a,7,"Files.Invalid","Files.Failure","Io.Missing","Io.Denied","Io.Invalid","Io.Failure")else toS(ce(a))
+def erF(a,b):=if a=0||ce(a)=b then a else erF(e1(a),b)
+def erC(a,b,c):=let d:=alloc(5);let e:=put(d,a)+put(d+1,b)+put(d+2,c);d
+def erLi(a,b:bool,c):=let t:=pGl();let d:=if b&&a6(t,"_")then 13 else errId(t);if c>=32 then aC(pos(t),"at most 32 error cases")else if erF(a,d)!=0 then aC(pos(t),"duplicate error case")else let g:=if d=13||!pEa("(")then 0 else let g:=if b then pIde()else pNeed("u64","an error carries one u64: Name(u64)");let h:=pNeed(")","expected ')'");g;let e:=if b then pNeed("then","expected 'then' after catch name")else 0;let r:=if b&&pEa("return")then 1 else 0;let f:=erC(d,a,if b then pEx(1)else g);let h:=put(f+4,g)+put(f+3,r);if pEa(if b then"catch"else",")then erLi(f,b,c+1)else f
+def erSi(d):=let a:=pNeed("[","expected '[' after throws");if pEa("]")then 0 else if ce(d)>2||eD(d)!=0||e3(d)>4 then aC(pos(a),"a function that throws returns u64, bool, nat or Buffer")else let b:=put(d+18,e3(d))+put(d+16,erLi(0,false,0));pNeed("]","expected ']' after throws")
+def erTr(t):=let a:=pNa();if ce(a)!=6 then aC(pos(t),"expected a call after try")else let b:=if pEa("catch")then erLi(0,true,0)else 0;nB(47,t,a,b)
+def erLo(t):=let a:=pNeed("lock","expected lock after with")+pNeed("(","expected lock(slot)");let c:=pEx(1);let d:=pNeed(")","expected ')' after lock slot")+pNeed("do","expected do after lock(slot)");nB(48,t,c,pEx(1))
+def erDe(t):=let a:=pEx(1);let b:=pNeed(";","expected ';' after deferred action");nB(49,t,a,pEx(1))
 -- Lower before type checking so the ordinary borrow, proof and a passes
 -- see every branch. Zero-length binding tokens compare by identity. No user
 -- variable can alias the saved result, even across nested handlers.
-partial def errToken(t:u64):u64:=let a:=alloc(3);let b:=put(a,pos(t));a
-partial def errWord(t:u64,n:u64):u64:=let a:=errToken(t);let b:=put(a+2,n);aI(1,a,0,0,0)
-partial def errRef(a:u64):u64:=aI(5,a,0,0,0)
-partial def errIntrinsic(t:u64,a:u64,b:u64):u64:=let c:=aI(6,t,b,0,0);let d:=put(c+8,a);c
+def erT(t):=let a:=alloc(3);let b:=put(a,pos(t));a
+def erW(t,n):=let a:=erT(t);let b:=put(a+2,n);stL(1,a)
+def erR(a):=stL(5,a)
+def err(t,a,b):=let c:=nA(6,t,b);let d:=put(c+8,a);c
 -- The arena bounds all error IDs below 2^23. Nat is unbounded, so shifting
 -- success by this amount is injective and leaves every error distinguishable.
-partial def errNat(t:u64,n:u64):u64:=let e:=errWord(t,n);let b:=put(e+8,3);e
+def erNt(t,n):=let e:=erW(t,n);let b:=put(e+8,3);e
 -- Buffers carry a private status; ownership never leaves the checked tree.
 -- Scalars use one owned [value, error] pair, without stealing a word value.
-partial def errPair(t:u64,a:u64,b:u64):u64:=let c:=cell(cell(111)+18);if c=3 then(if b!=0 then errNat(t,b)else aI(10,t,a,errNat(t,8388608),0))else if c=4 then(if b!=0 then errIntrinsic(t,60,errWord(t,b))else errIntrinsic(t,62,a))else let d:=errIntrinsic(t,34,errWord(t,2));let e:=put(d+5,errWord(t,if b=0 then 0 else 1));let f:=put(e+5,if b!=0 then errWord(t,b)else if c=2 then aI(8,t,a,errWord(t,1),errWord(t,0))else a);errIntrinsic(t,37,d)
-partial def errGet(a:u64,b:u64):u64:=let c:=errRef(a);let d:=put(c+5,errWord(a,b));errIntrinsic(a,36,c)
-partial def errReturn(t:u64,a:u64,b:bool):u64:=if b&&cell(cell(111)+16)!=0 then errPair(t,a,0)else a
-partial def errRaise(t:u64,a:u64,b:bool):u64:=let c:=errFind(cell(cell(111)+16),a);if!b then aC(pos(t),"throw requires a return position")else if c=0 then aC(pos(t),"throw not declared in throws list")else let d:=put(c+3,1);errPair(t,0,a)
-partial def errCheckUsed(a:u64,t:u64):u64:=if a=0 then 0 else if cell(a+3)=0 then aC(pos(t),"declared error is never raised or propagated")else errCheckUsed(cell(a+1),t)
-partial def errCheckHandlers(a:u64,b:u64,t:u64):u64:=if a=0 then 0 else if errFind(b,cell(a))=0 then aC(pos(t),"catch names an error not thrown by this call")else errCheckHandlers(cell(a+1),b,t)
-partial def errPayload(a:u64):u64:=let t:=cell(a+1);let b:=cell(a+8);if b=57 then 4 else if b=128 then 12 else if filesOp(b)||osPairOp(b)then 1 else if b!=50 then 0 else cell(tyFind(t,cell(tyBucket(t)))+18)
-partial def errUnpack(a:u64,b:u64,c:bool):u64:=if b=0 then errWord(a,0)else if b=4 then errRef(a)else if b=3 then(let d:=errRef(a);let e:=if c then put(d+8,1)else 0;aI(11,a,d,errNat(a,8388608),0))else let d:=if c then errResultWord(a,0)else errGet(a,0);if b=2 then aI(16,a,d,errWord(a,0),0)else d
+def erPa(t,a,b):=let c:=ce(ce(111)+18);if c=3 then(if b!=0 then erNt(t,b)else nB(10,t,a,erNt(t,8388608)))else if c=4 then(if b!=0 then err(t,60,erW(t,b))else err(t,62,a))else let d:=err(t,34,erW(t,2));let e:=put(d+5,erW(t,if b=0 then 0 else 1));let f:=put(e+5,if b!=0 then erW(t,b)else if c=2 then aI(8,t,a,erW(t,1),erW(t,0))else a);err(t,37,d)
+def erGe(a,b):=let c:=erR(a);let d:=put(c+5,erW(a,b));err(a,36,c)
+def erRn(t,a,b:bool):=if b&&ce(ce(111)+16)!=0 then erPa(t,a,0)else a
+-- The value of an error takes the place of the result in the pair.
+def erRa(t,a,b:bool,p):=let c:=erF(ce(ce(111)+16),a);if!b then aC(pos(t),"throw requires a return position")else if c=0 then faNam(pos(t),"error `",erNa(a),"` is not in the throws list of this function; add it there or catch it")else if e2(c)=0&&p!=0||e2(c)!=0&&p=0 then faNam(pos(t),"error `",erNa(a),if p=0 then"` carries a value: throw it with one, or catch it"else"` carries no value here; declare it as Name(u64) in the throws list")else if p!=0&&ce(ce(111)+18)>2 then aC(pos(t),"an error with a value needs a u64 or bool result")else let d:=On(c+3);let e:=erPa(t,0,a);if p=0 then e else let f:=erW(t,0);let g:=put(e+5,f)+put(f+5,p);err(t,37,e)
+def erCU(a,t):=if a=0 then 0 else if e3(a)=0 then faNam(pos(t),"declared error `",erNa(ce(a)),"` is never raised or propagated")else erCU(e1(a),t)
+-- c: the call is bound by let. d: it stands where the function returns.
+def erCH(a,b,t,c:bool,d:bool):=if a=0 then 0 else if ce(a)!=13&&erF(b,ce(a))=0 then faNam(pos(t),"this call does not throw `",erNa(ce(a)),"`")else if e3(a)!=0&&!d then aC(pos(t),"`return` in a handler needs a call that is bound by let or returned")else let e:=if c then 0 else On(a+3);erCH(e1(a),b,t,c,d)
+-- The condition that call a, held in b, ended with error i (d = 15) or did not (d = 16).
+def erIs(a,b,h,i,d):=let t:=e1(a);let l:=errPayload(a);nB(d,t,if h!=0 then erR(h)else if l=4 then err(b,61,erR(b))else if l=0||l=3 then erR(b)else erGe(b,1),if l=3 then erNt(t,i)else erW(t,i))
+def erFr(t,b,e):=nB(7,erT(t),err(t,38,erR(b)),e)
+def erNd(j,b,e):=if e4(j)=0 then e else nB(7,e4(j),erGe(b,0),e)
+-- c, or the error has a handler in d that gives a value: then the function goes on.
+def erDo(a,b,h,d,c):=if d=0 then c else erDo(a,b,h,e1(d),if ce(d)=13||e3(d)!=0 then c else nB(22,e1(a),c,erIs(a,b,h,ce(d),15)))
+-- The handler `catch _` (error 13) is for every error without a handler of its own: e if the call succeeded, else it.
+def erRt(a,b,d,e,h,q:bool,f:bool):=let j:=erF(d,13);if j=0||(e3(j)!=0)!=q then e else let t:=e1(a);let l:=errPayload(a);let x:=erLe(t,erL(e2(j),f),q&&f);aI(8,t,erDo(a,b,h,if q then d else 0,if l=3 then nB(19,t,erR(b),erNt(t,8388607))else erIs(a,b,h,0,15)),e,if(if q then h=0&&l!=0&&l!=3 else l=4)then erFr(t,b,x)else x)
+-- What `let` binds: the result o, or the value of the handler of an error that does not leave the function.
+def erVa(a,b,c,d,o,h):=if c=0 then erRt(a,b,d,o,h,false,false)else let t:=e1(a);let j:=erF(d,ce(c));let k:=erVa(a,b,e1(c),d,o,h);if j=0||e3(j)!=0 then k else let x:=erNd(j,b,erL(e2(j),false));aI(8,t,erIs(a,b,h,ce(c),15),if errPayload(a)=4 then erFr(t,b,x)else x,k)
+-- In a loop, what leaves the function says so.
+def erLe(t,e,q:bool):=if q&&ce(336)!=0 then nA(28,t,e)else e
+-- A partial definition is not in the table yet while its own body is lowered.
+def erCa(t):=let d:=ce(111);if d!=0&&ce(d)=2&&same(t,e1(d))then d else tyD(t)
+def errPayload(a):=let t:=e1(a);let b:=e8(a);if b=57 then 4 else if b=128 then 12 else if fiOp(b)||osPO(b)then 1 else if b!=50 then 0 else ce(erCa(t)+18)
+def errUnpack(a,b,c:bool):=if b=0 then erW(a,0)else if b=4 then erR(a)else if b=3 then(let d:=erR(a);let e:=if c then On(d+8)else 0;nB(11,a,d,erNt(a,8388608)))else let d:=if c then erRW(a,0)else erGe(a,0);if b=2 then nB(16,a,d,erW(a,0))else d
 -- A missing case is an obligation, not a default handler. Prove the tag
 -- impossible under the path guards, or fail with the name of the error.
-partial def errDispatch(a:u64,b:u64,c:u64,d:u64,e:u64,f:bool,g:bool,h:u64):u64:=if c=0 then e else let t:=cell(a+1);let i:=cell(c);let j:=errFind(d,i);let k:=errDispatch(a,b,cell(c+1),d,e,f,g,h);let l:=errPayload(a);let m:=if h!=0 then errRef(h)else if l=4 then errIntrinsic(b,61,errRef(b))else if l=0||l=3 then errRef(b)else errGet(b,1);let n:=if l=3 then errNat(t,i)else errWord(t,i);if j=0&&(!g||!f||errFind(cell(cell(111)+16),i)=0)then(let o:=aI(16,t,m,n,0);let p:=put(o+8,i);aI(7,errToken(t),o,k,0))else let o:=if j!=0 then errLower(cell(j+2),f)else errRaise(t,i,true);let p:=if l!=4 then o else aI(7,errToken(t),errIntrinsic(t,38,errRef(b)),o,0);aI(8,t,aI(15,t,m,n,0),p,k)
+def errDispatch(a,b,c,d,e,f:bool,g:bool,h):=if c=0 then erRt(a,b,d,e,h,true,f)else let t:=e1(a);let i:=ce(c);let j:=erF(d,i);let k:=errDispatch(a,b,e1(c),d,e,f,g,h);let l:=errPayload(a);let q:=e2(c)!=0;let u:=if j!=0&&e4(j)!=0&&!q then aC(pos(e4(j)),"this error carries no value")else 0;if j!=0&&e3(j)=0||j=0&&erF(d,13)!=0 then k else if j=0&&(!g||!f||erF(ce(ce(111)+16),i)=0)then(let o:=erIs(a,b,h,i,16);let p:=put(o+8,i);nB(7,erT(t),o,k))else let s:=erT(t);let o:=erLe(t,if j!=0 then erL(e2(j),f)else erRa(t,i,true,if q then erR(s)else 0),f);let v:=if h!=0||l=0||l=3 then o else erFr(t,b,o);aI(8,t,erIs(a,b,h,i,15),if j!=0 then erNd(j,b,v)else if q then nB(7,s,erGe(b,0),v)else v,k)
 -- The success branch moves the owner. Consume the g owner as well.
-partial def errCallCases(e:u64):u64:=let t:=cell(e+1);let a:=serviceOp(t);if a=51||a=56||a=57||a=58 then errCons(if a>=57 then 4 else 1,errCons(2,errCons(3,0,0),0),0)else if filesOp(a)then errCons(5,errCons(6,if a=73 then errCons(8,0,0)else errCons(7,errCons(8,0,0),0),0),0)else if osPairOp(a)||osStatusOp(a)then osErrCases(a)else let b:=tyFind(t,cell(tyBucket(t)));if b=0 then 0 else cell(b+16)
+def errCallCases(e):=let t:=e1(e);let a:=seOp(t);if a=51||a=56||a=57||a=58 then erC(if a>=57 then 4 else 1,erC(2,erC(3,0,0),0),0)else if fiOp(a)then erC(5,erC(6,if a=73 then erC(8,0,0)else erC(7,erC(8,0,0),0),0),0)else if osPO(a)||osSO(a)then osEC(a)else let b:=erCa(t);if b=0 then 0 else ce(b+16)
 -- fileBytes takes no literal, so it cannot report Files.Invalid.
-partial def errUnwrap(a:u64,b:u64,c:u64,d:u64,e:bool,f:bool):u64:=let t:=cell(a+1);if b=0 then aC(pos(t),"try requires a throwing call")else let g:=errCheckHandlers(c,b,t)+errArgs(a+2);let i:=serviceOp(t);let m:=put(a+8,if i=0 then 50 else i);let j:=errToken(t);let k:=osPairOp(i);let n:=if k then errToken(t)else 0;let l:=if k then errToken(t)else 0;let o:=if i=128 then aI(131,t,errRef(l),0,0)else if k then errRef(l)else errUnpack(j,errPayload(a),false);let p:=if d=0 then errReturn(t,o,e)else aI(7,cell(d+1),o,errLower(cell(d+3),e),0);let q:=errDispatch(a,j,b,c,p,e,f,n);let r:=if!k then q else let r:=aI(7,errToken(t),errIntrinsic(t,38,errRef(j)),q,0);let s:=aI(7,l,errGet(j,0),r,0);aI(7,n,errGet(j,1),s,0);aI(7,j,a,r,0)
-partial def errArgs(a:u64):u64:=let e:=cell(a);if e=0 then 0 else let b:=cell(e+5);let c:=put(e+5,0);let d:=put(a,errLower(e,false));let f:=put(d+5,b);errArgs(d+5)
+def erUn(a,b,c,d,e:bool,f:bool):=let t:=e1(a);if b=0 then aC(pos(t),"try requires a throwing call")else let g:=erCH(c,b,t,d!=0,e)+erAr(a+2);let i:=seOp(t);let m:=put(a+8,if i=0 then 50 else i);if i=0&&e&&f&&c=0&&d=0&&errPayload(a)=ce(ce(111)+18)&&erSa(b,ce(ce(111)+16))then(let n:=erPs(b,ce(ce(111)+16));a)else let j:=erT(t);let k:=osPO(i);let n:=if k then erT(t)else 0;let l:=if k then erT(t)else 0;let o:=if i=128 then nA(131,t,erR(l))else if k then erR(l)else errUnpack(j,errPayload(a),false);let p:=if d=0 then erRn(t,o,e)else let p:=erL(e3(d),e);nB(7,e1(d),erVa(a,j,b,c,o,n),if i!=0||errPayload(a)>2 then p else erFr(t,j,p));let q:=errDispatch(a,j,b,c,p,e,f,n);let r:=if!k then q else let r:=nB(7,erT(t),err(t,38,erR(j)),q);let s:=nB(7,l,erGe(j,0),r);nB(7,n,erGe(j,1),s);nB(7,j,a,r)
+def erSa(a,b):bool:=a=0|| let c:=erF(b,ce(a));c!=0&&(e2(c)=0)=(e2(a)=0)&&erSa(e1(a),b)
+def erPs(a,b):=if a=0 then 0 else let c:=erF(b,ce(a));On(c+3)+erPs(e1(a),b)
+def erAr(a):=let e:=ce(a);if e=0 then 0 else let b:=e5(e);let c:=Cl(e+5);let d:=put(a,erL(e,false));let f:=put(d+5,b);erAr(d+5)
 -- Delay cleanup until the body has produced either a d or an error pair.
 -- The inner result is moved, never copied. Lock keys are evaluated once.
-partial def errScope(e:u64,a:bool):u64:=let t:=cell(e+1);let b:=errToken(t);let c:=errToken(t);let d:=cell(e)=48;let i:=errLower(cell(e+2),false);let f:=if d then errIntrinsic(t,55,errRef(b))else i;let g:=aI(7,errToken(t),f,errRef(c),0);let h:=aI(7,c,errLower(cell(e+3),a),g,0);if!d then h else let j:=errIntrinsic(t,54,errRef(b));aI(7,b,i,aI(7,errToken(t),j,h,0),0)
-partial def errLower(e:u64,a:bool):u64:=let b:=cell(e);let t:=cell(e+1);let c:=cell(e+2);if b=46 then errRaise(t,errId(t),a)else if b=47 then errUnwrap(c,errCallCases(c),cell(e+3),0,a,true)else if b=48||b=49 then errScope(e,a)else if b=7&&cell(c)=47 then errUnwrap(cell(c+2),errCallCases(cell(c+2)),cell(c+3),e,a,true)else let d:=if b=6 then errCallCases(e)else 0;if d!=0 then errUnwrap(e,d,0,0,a,false)else let f:=b=7||b=8;let g:=(if b=6||b=30 then errArgs(e+2)else if c=0 then 0 else put(e+2,errLower(c,false)))+(if cell(e+3)=0 then 0 else put(e+3,errLower(cell(e+3),f&&a)))+(if b!=8 then 0 else put(e+4,errLower(cell(e+4),a)));if f then e else errReturn(t,e,a)
-partial def errDecl(d:u64):u64:=let a:=put(111,d);let b:=cell(d+16);let c:=put(d+6,errLower(cell(d+6),true));if b=0 then 0 else let e:=errCheckUsed(b,cell(d+1))+errPost(d+5);put(d+3,if cell(d+18)=3 then 3 else 4)
+def erSc(e,a:bool):=let t:=e1(e);let b:=erT(t);let c:=erT(t);let d:=ce(e)=48;let i:=erL(e2(e),false);let f:=if d then err(t,55,erR(b))else i;let g:=nB(7,erT(t),f,erR(c));let h:=nB(7,c,erL(e3(e),a),g);if!d then h else let j:=err(t,54,erR(b));nB(7,b,i,nB(7,erT(t),j,h))
+-- s + try f(i): the try is lifted out, if it runs in any case and before each other call; those that a text f"..." is made of (E[10] = 8, 9) may come first. 1: there is none like that.
+def erIn(e):=let k:=ce(e);if k<6||k=126 then 0 else if k=47 then e else let f:=if k=6 then erIA(e2(e))else if k<23 then erIn(e2(e))else 1;if f!=0 then f else if k=6 then(if e8(e)>20||ce(e+10)>7 then 0 else 1)else if k>8&&k<21 then erIn(e3(e))else 1
+def erIA(e):=if e=0 then 0 else let f:=erIn(e);if f!=0 then f else erIA(e5(e))
+def erLt(e,f):=let t:=e1(f);let n:=erT(t);let c:=tyCo(f);let a:=put(f,5)+put(f+1,n)+Cl(f+2)+Cl(f+3);nB(7,n,c,e)
+def erL(e,a:bool):=let b:=ce(e);let t:=e1(e);let c:=e2(e);if b=24 then(let q:=put(e+2,erL(c,false))+(if ce(e+9)=0 then 0 else put(e+9,erL(ce(e+9),false)));let o:=ce(336);let r:=On(336)+put(e+3,erL(e3(e),true))+put(336,o)+put(e+4,erL(e4(e),a));e)else if b=28 then(let w:=ce(336);let q:=Cl(336)+put(e+2,erL(c,true))+put(336,w);e)else if b>24&&b<30 then e else if b=46 then erRa(t,errId(t),a,if c=0 then 0 else erL(c,false))else if b=47 then erUn(c,errCallCases(c),e3(e),0,a,true)else if b=48||b=49 then erSc(e,a)else if b=7&&ce(c)=47 then erUn(e2(c),errCallCases(e2(c)),e3(c),e,a,true)else let v:=if a then erIn(if b=7||b=8 then c else e)else 0;if v>1 then erL(erLt(e,v),true)else let d:=if b=6 then errCallCases(e)else 0;if d!=0 then erUn(e,d,0,0,a,false)else let f:=b=7||b=8;let g:=if b=6||b=30 then erAr(e+2)else if c=0 then 0 else put(e+2,erL(c,false));let h:=if e3(e)=0 then 0 else put(e+3,erL(e3(e),f&&a));let i:=if b!=8 then 0 else put(e+4,erL(e4(e),a));if f then e else erRn(t,e,a)
+def erDl(d):=let a:=put(111,d);let b:=ce(d+16);let c:=put(d+6,erL(e6(d),true));if b=0 then 0 else let e:=erCU(b,e1(d))+erPo(d+5);let g:=if ce(d)=1 then 0 else erPr(d,e1(d),ce(d+18));put(d+3,if ce(d+18)=3 then 3 else 4)
+-- A caller sees only the promises of a loop. So a loop also promises that it ends in success or with a declared
+-- error, and that a scalar pair has two words.
+def erPr(d,t,f):=let a:=erAn(t,f,ce(d+16));let b:=put(a+5,e5(d));let c:=if f>2 then a else nB(15,t,err(t,35,erSt(t,0)),erW(t,2));let e:=if f>2 then 0 else put(c+5,a);put(d+5,c)
+def erAn(t,f,c):=if c=0 then erOk(t,f)else nB(22,t,nB(15,t,erSt(t,f),if f=3 then erNt(t,ce(c))else erW(t,ce(c))),erAn(t,f,e1(c)))
+-- result, or its error word; and the condition that the result is a success
+def erSt(t,f):=let h:=erR(t);let g:=On(h+8);if f=1||f=2 then erRW(t,1)else if f=4 then err(t,61,h)else h
+def erOk(t,f):=nB(if f=3 then 19 else 15,t,erSt(t,f),if f=3 then erNt(t,8388607)else erW(t,0))
 -- In ensures, result is the success payload. Failure has no postcondition.
-partial def errResult(a:u64):u64:=let e:=cell(a);if e=0 then 0 else if cell(e)>23&&cell(e)!=30&&!sliceIsOp(cell(e))&&!bitIsOp(cell(e))&&!bbIsPureOp(cell(e))then aC(pos(cell(e+1)),"invalid expression in postcondition")else let b:=errResult(e+5);if cell(e)=5&&(cell(e+8)=1||a6(cell(e+1),"result"))then(let c:=put(a,errUnpack(cell(e+1),cell(cell(111)+18),true));put(c+5,cell(e+5)))else let c:=errResult(e+2)+errResult(e+3);errResult(e+4)
-partial def errResultWord(t:u64,a:u64):u64:=let b:=errGet(t,a);let c:=put(cell(b+2)+8,1);b
-partial def errPost(a:u64):u64:=let b:=cell(a);if b=0 then 0 else let t:=cell(b+1);let c:=cell(b+5);let d:=put(b+5,0)+errResult(a);let f:=cell(cell(111)+18);let h:=errRef(t);let g:=put(h+8,1);let i:=if f=3 then aI(19,t,h,errNat(t,8388607),0)else aI(15,t,if f=4 then errIntrinsic(t,61,h)else errResultWord(t,1),errWord(t,0),0);let j:=put(a,aI(23,t,i,cell(a),0));let k:=put(j+5,c);errPost(j+5)
+def erRs(a):=let e:=ce(a);if e=0 then 0 else if ce(e)>23&&ce(e)!=30&&!slIO(ce(e))&&!bitIsOp(ce(e))&&!bbIP(ce(e))then aC(eP(e),"invalid expression in postcondition")else let b:=erRs(e+5);if ce(e)=5&&(e8(e)=1||a6(e1(e),"result"))then(let c:=put(a,errUnpack(e1(e),ce(ce(111)+18),true));put(c+5,e5(e)))else let c:=erRs(e+2)+erRs(e+3);erRs(e+4)
+def erRW(t,a):=let b:=erGe(t,a);let c:=On(e2(b)+8);b
+def erPo(a):=let b:=ce(a);if b=0 then 0 else let t:=e1(b);let c:=e5(b);let d:=Cl(b+5)+erRs(a);let j:=put(a,nB(23,t,erOk(t,ce(ce(111)+18)),ce(a)));let k:=put(j+5,c);erPo(j+5)

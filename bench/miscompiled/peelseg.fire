@@ -1,0 +1,9 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 1
+partial def go(a: Bytes, i: u64, st: u64) : u64 :=
+  if st = 0 then
+    if i >= byteLen(a) then 7 else
+    if byteGet(a, i) = 9 then go(a, i, 1) else 1
+  else go(a, 0, 0)
+partial def main() : u64 := let b := byteBuf(4); go(byteBufBytes(b), 99, 1)
+#eval main()

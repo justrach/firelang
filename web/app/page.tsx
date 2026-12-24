@@ -61,7 +61,7 @@ export default function Home() {
               <summary>Start a project with Fire 0.0.3.12</summary>
               <p>With Fire on your PATH, use <code>ainit</code> to create a working main function, a proof test and an <code>AGENTS.md</code> guide. Use <code>init</code> to skip the guide.</p>
               <pre>{`fire doctor\nfire ainit hello\ncd hello\nfire rules\nfire lint --strict\nfire check --json\nfire test\nfire run\nfire build --release`}</pre>
-              <p>Edit <code>src/main.fire</code>. The starter prints <code>main() = 42</code>. Scalar linting requires Python 3.9+ and Z3. Release builds go in <code>target/release/</code>. All profiles check proofs.</p>
+              <p>Edit <code>src/main.fire</code>. The starter prints <code>the answer is 42</code>. Scalar linting requires Python 3.9+ and Z3. Release builds go in <code>target/release/</code>. All profiles check proofs.</p>
             </details>
             <details>
               <summary>Set up the compiler</summary>

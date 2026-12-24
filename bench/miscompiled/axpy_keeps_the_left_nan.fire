@@ -1,0 +1,38 @@
+-- expect: 9221120237041090562 9221120237041090562 9221120237041090561 9221120237041090561 9221120237041090563 9221120237041090563
+-- c[j] + k * b[j] with a NaN in each: the left one of two stays, in the vectors as in the loop for the remainder. The
+-- functions differ in the order of the sum and of the product, and element 64 is in the remainder.
+partial def fill(a: MutBytes, i: u64, x: u64) : u64
+  requires i <= 65 && byteLen(a) = 520
+:= if i = 65 then 0 else let w := byteSet64(a, i * 8, x); fill(a, i + 1, x)
+partial def sumThenKb(c: MutBytes, b: MutBytes, co: u64, bo: u64, j: u64, k: u64) : u64
+  requires byteLen(c) = 520 && byteLen(b) = 520
+:= if j >= 65 then 0 else if co > 512 || bo > 512 then 0 else
+  let w := byteSet64(c, co, Float.add(byteGet64(c, co), Float.mul(k, byteGet64(b, bo))));
+  sumThenKb(c, b, Bit.add(co, 8), Bit.add(bo, 8), Bit.add(j, 1), k)
+partial def kbThenSum(c: MutBytes, b: MutBytes, co: u64, bo: u64, j: u64, k: u64) : u64
+  requires byteLen(c) = 520 && byteLen(b) = 520
+:= if j >= 65 then 0 else if co > 512 || bo > 512 then 0 else
+  let w := byteSet64(c, co, Float.add(Float.mul(k, byteGet64(b, bo)), byteGet64(c, co)));
+  kbThenSum(c, b, Bit.add(co, 8), Bit.add(bo, 8), Bit.add(j, 1), k)
+partial def bkThenSum(c: MutBytes, b: MutBytes, co: u64, bo: u64, j: u64, k: u64) : u64
+  requires byteLen(c) = 520 && byteLen(b) = 520
+:= if j >= 65 then 0 else if co > 512 || bo > 512 then 0 else
+  let w := byteSet64(c, co, Float.add(Float.mul(byteGet64(b, bo), k), byteGet64(c, co)));
+  bkThenSum(c, b, Bit.add(co, 8), Bit.add(bo, 8), Bit.add(j, 1), k)
+partial def first(b: Bytes, at: u64) : u64
+  requires at <= 512 && byteLen(b) = 520
+:= byteGet64(b, at)
+partial def run(f: u64, at: u64) : u64
+  requires at <= 512
+:= let c := byteBuf(520); let b := byteBuf(520); let n := 9221120237041090560;
+  let x := fill(byteBufMutBytes(c), 0, n + 2); let y := fill(byteBufMutBytes(b), 0, n + 3);
+  let r := if f = 0 then sumThenKb(byteBufMutBytes(c), byteBufMutBytes(b), 0, 0, 0, n + 1) else
+    if f = 1 then kbThenSum(byteBufMutBytes(c), byteBufMutBytes(b), 0, 0, 0, n + 1) else
+    bkThenSum(byteBufMutBytes(c), byteBufMutBytes(b), 0, 0, 0, n + 1);
+  first(byteBufBytes(c), at)
+#eval run(0, 0)
+#eval run(0, 512)
+#eval run(1, 0)
+#eval run(1, 512)
+#eval run(2, 0)
+#eval run(2, 512)

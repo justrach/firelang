@@ -1,0 +1,10 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 0
+partial def go(a: Bytes, i: u64, s: u64, st: u64) : u64 :=
+  if st = 0 then
+    if byteLen(a) < 8 then 0 else
+    if i > 400 then s else
+    if i > (byteLen(a) - 8) / 8 then 9 else go(a, i + 1, Bit.or(s, byteGet64(a, i * 8)), 0)
+  else go(a, 0, 1, 0)
+partial def main() : u64 := let b := byteBuf(4); let c := byteBufFill(4096, 255); let r := go(byteBufBytes(b), 0, 0, 1); let d := byteBufDrop(c); r
+#eval main()

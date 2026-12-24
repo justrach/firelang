@@ -1,0 +1,8 @@
+-- false claim: a field that is read before Io.fstat is the one after it, if both are in one expression
+-- expect: cannot prove array index < length
+def read(fd: u64, m: MutStat) : u64 uses [Io] :=
+  try Io.fstat(fd, m) catch Io.Invalid then 1 catch Io.Failure then 1
+def g(fd: u64) : u64 uses [Io] :=
+  let st := statNew(); let a := [10, 20, 30];
+  if statSize(st) = (let r := read(fd, mutStat(st)); statSize(st)) then 0 else get(a, 999999999)
+#eval 1

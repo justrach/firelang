@@ -1,0 +1,20 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 10 10
+-- The second bounds test used (j + n) * 8 for i / 2 * 8, and word 20 of 8 was written.
+partial def L(m: ByteBuf, i: u64, n: u64, j: u64) : ByteBuf :=
+  if i = 0 then m else
+  if Bit.add(j, n) > 2199023255551 then m else
+  if Bit.add(Bit.mul(Bit.add(j, n), 8), 8) > byteBufLen(m) then m else
+  if i / 2 > 2199023255551 then m else
+  if Bit.add(Bit.mul(i / 2, 8), 8) > byteBufLen(m) then m else
+  L(byteBufSet64(byteBufSet64(m, Bit.add(j, n), n), i / 2, 5), i - 1, 0, 1)
+partial def count(b: Bytes, i: u64, n: u64) : u64 :=
+  if i >= byteLen(b) then n else count(b, i + 1, if byteGet(b, i) = 7 then n else Bit.add(n, 1))
+partial def run(i: u64) : u64 :=
+  let b := byteBufFill(64, 7);
+  let c := L(b, i, 0, 1);
+  let r := count(byteBufBytes(c), 0, 10);
+  let d := byteBufDrop(c);
+  r
+#eval run(41)
+#eval run(0)

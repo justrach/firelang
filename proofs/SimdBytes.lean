@@ -399,6 +399,107 @@ theorem simdFindEither16_sound (buf : Nat → UInt8) (len stop b0 b1 i : Nat) :
     rw [Nat.div_add_mod (min stop len - i) 16]
   · rfl
 
+theorem mask16_and (p q : Nat → Bool) :
+    (mask16 p &&& mask16 q) = mask16 (fun k => p k && q k) := by
+  apply Nat.eq_of_testBit_eq
+  intro j
+  rw [Nat.testBit_and, mask16_testBit, mask16_testBit, mask16_testBit]
+  by_cases hj : j < 16 <;> simp [hj]
+
+/-- Scalar reference `byteFind2(buf, i, stop, d, b0, b1)`. The Fire loop ends at `i ≥ stop`, `i ≥ len` or
+    `d ≥ len - i`, so it looks at `i` with `i < stop` and `i < len - d`. -/
+def scalarByteFind2 (buf : Nat → UInt8) (len stop d b0 b1 i : Nat) : Nat :=
+  scalarFindFuel (fun j => ((buf j).toNat == b0) && ((buf (j + d)).toNat == b1)) stop i (min stop (len - d) - i)
+
+/-- Lanes of 16 places at once: both bytes, at distance `d`, compared modulo 256. -/
+def find2Lane (buf : Nat → UInt8) (d b0 b1 i k : Nat) : Bool :=
+  (buf (i + k) == UInt8.ofNat b0) && (buf (i + k + d) == UInt8.ofNat b1)
+
+/-- An older form of `xbEF` (one block of 16, no last block): 16 places at a time while 16 are left. It stops at the first lane that is set, and the plain loop
+    goes on from there with everything that is left. -/
+def simdFind2 (buf : Nat → UInt8) (stop d b0 b1 i left : Nat) : Nat → Nat
+  | 0 => scalarFindFuel (fun j => ((buf j).toNat == b0) && ((buf (j + d)).toNat == b1)) stop i left
+  | c + 1 =>
+    if 16 ≤ left then
+      match ctz16 (mask16 (find2Lane buf d b0 b1 i)) with
+      | some k => scalarFindFuel (fun j => ((buf j).toNat == b0) && ((buf (j + d)).toNat == b1)) stop (i + k) (left - k)
+      | none   => simdFind2 buf stop d b0 b1 (i + 16) (left - 16) c
+    else scalarFindFuel (fun j => ((buf j).toNat == b0) && ((buf (j + d)).toNat == b1)) stop i left
+
+/-- Places without a match may be skipped. -/
+theorem scalarFind_skip (pred : Nat → Bool) (stop i k left : Nat) (hk : k ≤ left)
+    (hno : ∀ j, j < k → pred (i + j) = false) :
+    scalarFindFuel pred stop i left = scalarFindFuel pred stop (i + k) (left - k) := by
+  induction k generalizing i left with
+  | zero => simp
+  | succ n ih =>
+    obtain ⟨m, rfl⟩ : ∃ m, left = m + 1 := ⟨left - 1, by omega⟩
+    have h0 : pred i = false := by simpa using hno 0 (by omega)
+    rw [scalarFindFuel]
+    simp only [h0, Bool.false_eq_true, ↓reduceIte]
+    rw [ih (i + 1) m (by omega) (fun j hj => by
+      have h := hno (j + 1) (by omega)
+      rwa [show i + (j + 1) = i + 1 + j by omega] at h)]
+    rw [show i + 1 + n = i + (n + 1) by omega, show m + 1 - (n + 1) = m - n by omega]
+
+private theorem firstHitFrom_some (pred : Nat → Bool) (start fuel k : Nat)
+    (h : firstHitFrom pred start fuel = some k) :
+    start ≤ k ∧ k < start + fuel ∧ ∀ j, start ≤ j → j < k → pred j = false := by
+  induction fuel generalizing start with
+  | zero => simp [firstHitFrom] at h
+  | succ f ih =>
+    simp only [firstHitFrom] at h
+    split at h
+    · obtain rfl : start = k := by simpa using h
+      exact ⟨Nat.le_refl _, by omega, fun j h1 h2 => by omega⟩
+    · rename_i hp
+      obtain ⟨h1, h2, h3⟩ := ih (start + 1) h
+      refine ⟨by omega, by omega, fun j hj hjk => ?_⟩
+      by_cases he : j = start
+      · subst he; simpa using hp
+      · exact h3 j (by omega) hjk
+
+/-- A place that matches sets its lane. The other way round is false for bytes of 256 and more, and not needed. -/
+theorem find2Lane_of_match (buf : Nat → UInt8) (d b0 b1 i k : Nat)
+    (h : find2Lane buf d b0 b1 i k = false) :
+    (((buf (i + k)).toNat == b0) && ((buf (i + k + d)).toNat == b1)) = false := by
+  cases hm : (((buf (i + k)).toNat == b0) && ((buf (i + k + d)).toNat == b1)) with
+  | false => rfl
+  | true =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hm
+    have h0 : buf (i + k) = UInt8.ofNat b0 := by rw [← hm.1]; simp
+    have h1 : buf (i + k + d) = UInt8.ofNat b1 := by rw [← hm.2]; simp
+    simp [find2Lane, h0, h1] at h
+
+/-- Soundness 3: the vector loop in front of the plain loop changes no result, for any bytes and any distance. -/
+theorem simdFind2_sound (buf : Nat → UInt8) (len stop d b0 b1 i chunks : Nat) :
+    simdFind2 buf stop d b0 b1 i (min stop (len - d) - i) chunks = scalarByteFind2 buf len stop d b0 b1 i := by
+  unfold scalarByteFind2
+  generalize min stop (len - d) - i = left
+  induction chunks generalizing i left with
+  | zero => rfl
+  | succ c ih =>
+    rw [simdFind2]
+    split
+    · rename_i hl
+      rw [ctz16_mask16, firstHit16]
+      cases hh : firstHitFrom (find2Lane buf d b0 b1 i) 0 16 with
+      | some k =>
+        obtain ⟨_, hk, hno⟩ := firstHitFrom_some _ _ _ _ hh
+        exact (scalarFind_skip _ stop i k left (by omega)
+          (fun j hj => find2Lane_of_match buf d b0 b1 i j (hno j (by omega) hj))).symm
+      | none =>
+        have hno := (firstHitFrom_eq_none_iff _ _ _).1 hh
+        simp only []
+        rw [ih (i + 16) (left - 16)]
+        exact (scalarFind_skip _ stop i 16 left hl
+          (fun j hj => find2Lane_of_match buf d b0 b1 i j (hno j (by omega) (by omega)))).symm
+    · rfl
+
+/-- All 32 bytes that a step reads lie in the buffer. -/
+theorem simdFind2_reads_inside (len stop d i k : Nat) (h : 16 ≤ min stop (len - d) - i) (hk : k < 16) :
+    i + k < len ∧ i + k + d < len := by omega
+
 /-- Scalar reference `byteEqual(a, aOff, b, bOff, n)`. -/
 def scalarByteEqual (a b : Nat → UInt8) (aOff bOff : Nat) : Nat → Bool
   | 0 => true
@@ -701,7 +802,15 @@ theorem win64_xmm6_clobber_unsound :
     applySimdWrites regs [(xmm6, 0xDEAD#128)] xmm6 ≠ regs xmm6 := by
   decide
 
--- neon.fire neonEmitF64Axpy: the vector loop runs while `j + 8 <= q` and
+/-- Negative Counterexample 5: a limit without the distance (`min stop len`) finds a pair whose second byte lies
+    behind the buffer, and reads there. -/
+theorem simdFind2_limit_without_distance_unsound :
+    let buf : Nat → UInt8 := fun k => if k == 15 then 104 else if k == 16 then 111 else 0
+    simdFind2 buf 99 1 104 111 0 (min 99 16 - 0) 1 = 15 ∧
+    scalarByteFind2 buf 16 99 1 104 111 0 = 99 ∧ ¬ (15 + 1 < 16) := by
+  decide
+
+-- neon.fire neEA: the vector loop runs while `j + 8 <= q` and
 -- `base + x <= base + (lim - 48)`, both modulo 2^64. While `j <= q` and `x <= lim + 16`
 -- both sums are exact, so a passed test means every one of the eight elements passes the
 -- scalar guards `j < q` and `x <= lim + 8`.
@@ -731,7 +840,7 @@ theorem axpy_wrapped_start_unsound :
       (base + x) % 2 ^ 64 < base ∧ ¬ j < 16 ∧ (j + 8) % 2 ^ 64 ≤ 16 :=
   ⟨4096, 2 ^ 64 - 8, 2 ^ 64 - 7, by decide, by decide, by decide, by decide, by decide⟩
 
-/-! ## Byte scans in 64-byte steps (`xbEFd`, `nbFindCore`)
+/-! ## Byte scans in 64-byte steps (`xbEF`, `nbFindCore`)
 
 `v j` is the vector test of the byte at index `j` (for `byteFind2` of the pair at
 `j` and `j + delta`). `Load` fails when a vector would leave `[0, limit)`, so a
@@ -986,21 +1095,21 @@ theorem tailStep_sound (v : Nat → Bool) (stop i rem : Nat)
   simpa [scalarFindFuel] using hs
 
 /-- Scalar `byteFind2`: the Fire loop with its three guards, on `Nat`. -/
-def scalarByteFind2 (buf : Nat → UInt8) (len stop delta b0 b1 : Nat) : Nat → Nat → Nat
+def loopByteFind2 (buf : Nat → UInt8) (len stop delta b0 b1 : Nat) : Nat → Nat → Nat
   | 0, _ => stop
   | fuel + 1, i =>
     if stop ≤ i ∨ len ≤ i ∨ len - i ≤ delta then stop
     else if (buf i).toNat = b0 ∧ (buf (i + delta)).toNat = b1 then i
-    else scalarByteFind2 buf len stop delta b0 b1 fuel (i + 1)
+    else loopByteFind2 buf len stop delta b0 b1 fuel (i + 1)
 
 /-- The pair test of `byteFind2` on byte lanes. -/
 def pairLane (buf : Nat → UInt8) (delta b0 b1 : Nat) (j : Nat) : Bool :=
   (buf j == UInt8.ofNat b0) && (buf (j + delta) == UInt8.ofNat b1)
 
-private theorem scalarByteFind2_eq (buf : Nat → UInt8) (len stop delta b0 b1 : Nat)
+private theorem loopByteFind2_eq (buf : Nat → UInt8) (len stop delta b0 b1 : Nat)
     (h0 : b0 < 256) (h1 : b1 < 256) :
     ∀ rem i fuel, rem = min stop (len - delta) - i → rem < fuel →
-      scalarByteFind2 buf len stop delta b0 b1 fuel i =
+      loopByteFind2 buf len stop delta b0 b1 fuel i =
         scalarFindFuel (pairLane buf delta b0 b1) stop i rem := by
   intro rem
   induction rem with
@@ -1010,14 +1119,14 @@ private theorem scalarByteFind2_eq (buf : Nat → UInt8) (len stop delta b0 b1 :
     | zero => omega
     | succ f =>
       have : stop ≤ i ∨ len ≤ i ∨ len - i ≤ delta := by omega
-      simp only [scalarByteFind2, scalarFindFuel, this, ↓reduceIte]
+      simp only [loopByteFind2, scalarFindFuel, this, ↓reduceIte]
   | succ r ih =>
     intro i fuel hrem hf
     cases fuel with
     | zero => omega
     | succ f =>
       have hg : ¬ (stop ≤ i ∨ len ≤ i ∨ len - i ≤ delta) := by omega
-      simp only [scalarByteFind2, scalarFindFuel, hg, ↓reduceIte]
+      simp only [loopByteFind2, scalarFindFuel, hg, ↓reduceIte]
       have hp : pairLane buf delta b0 b1 i = true ↔
           (buf i).toNat = b0 ∧ (buf (i + delta)).toNat = b1 := by
         unfold pairLane
@@ -1038,11 +1147,11 @@ theorem scanFind2_first_hit (next : Nat → Bool) (wide : Bool) (buf : Nat → U
     (hf : min stop (len - delta) - i < fuel) (hi : i ≤ min stop (len - delta)) :
     scanSteps 16 64 next (pairLane buf delta b0 b1) (min stop (len - delta)) stop steps wide i
         (min stop (len - delta) - i) =
-      some (scalarByteFind2 buf len stop delta b0 b1 fuel i) ∧
+      some (loopByteFind2 buf len stop delta b0 b1 fuel i) ∧
     ∀ j, j < min stop (len - delta) → j < len ∧ j + delta < len := by
   refine ⟨?_, fun j hj => by omega⟩
   rw [scanSteps_sound _ _ _ _ _ _ _ _ (by omega),
-    scalarByteFind2_eq buf len stop delta b0 b1 h0 h1 _ i fuel rfl hf]
+    loopByteFind2_eq buf len stop delta b0 b1 h0 h1 _ i fuel rfl hf]
 
 /-- Scalar `byteFind2` whose bytes are OR'ed with a literal first (`xbF3`). -/
 def scalarByteFindOr (buf : Nat → UInt8) (m len stop delta b0 b1 : Nat) : Nat → Nat → Nat
@@ -1058,14 +1167,14 @@ def orLanes (buf : Nat → UInt8) (m : Nat) (j : Nat) : UInt8 := buf j ||| UInt8
 /-- The byte loop over a slice is the plain loop over the OR'ed one, for a mask below 256. -/
 theorem scalarByteFindOr_eq (buf : Nat → UInt8) (m len stop delta b0 b1 : Nat) (hm : m < 256) :
     ∀ fuel i, scalarByteFindOr buf m len stop delta b0 b1 fuel i =
-      scalarByteFind2 (orLanes buf m) len stop delta b0 b1 fuel i := by
+      loopByteFind2 (orLanes buf m) len stop delta b0 b1 fuel i := by
   have hb : ∀ j, (orLanes buf m j).toNat = (buf j).toNat ||| m := by
     intro j
     simp [orLanes, UInt8.toNat_or, Nat.mod_eq_of_lt hm]
   intro fuel
   induction fuel with
   | zero => intro i; rfl
-  | succ f ih => intro i; simp only [scalarByteFindOr, scalarByteFind2, hb, ih]
+  | succ f ih => intro i; simp only [scalarByteFindOr, loopByteFind2, hb, ih]
 
 /-- Soundness 9b: the masked `byteFind2` in 64-byte steps returns the first hit of its
     byte loop and stays inside the slice, when both bytes have the same mask below 256. -/
@@ -1109,7 +1218,7 @@ theorem scanSteps_short_guard_unsound :
 theorem scanFind2_no_delta_clamp_unsound :
     let buf : Nat → UInt8 := fun j => if j = 15 then 1 else if j = 16 then 2 else 0
     scanSteps 16 64 (fun _ => true) (pairLane buf 1 1 2) 16 16 1 false 0 16 = some 15 ∧
-    scalarByteFind2 buf 16 16 1 1 2 17 0 = 16 := by
+    loopByteFind2 buf 16 16 1 1 2 17 0 = 16 := by
   decide
 
 /-- Counterexample 7: the tail step without the shift finds a byte before `i`. -/
@@ -1249,12 +1358,17 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``mask16_testBit,
     ``mask16_eq_zero_iff,
     ``mask16_or,
+    ``mask16_and,
     ``mask16_all_ones_iff,
     ``ctzFrom_mask16,
     ``ctz16_mask16,
     ``ctz16_mask16_eq_none_iff,
     ``simdFind16_sound,
     ``simdFindEither16_sound,
+    ``scalarFind_skip,
+    ``find2Lane_of_match,
+    ``simdFind2_sound,
+    ``simdFind2_reads_inside,
     ``simdEqual16_sound,
     ``simdFill2x64_sound,
     ``crossOs_volatile_simd_sound,
@@ -1262,6 +1376,8 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``simdFindEither_wide_target_unsound,
     ``simdFill2x64_no_tail_guard_unsound,
     ``win64_xmm6_clobber_unsound,
+    ``simdFind2_limit_without_distance_unsound,
+
     ``axpy_vector_pass_sound,
     ``axpy_range_invariant,
     ``axpy_wrapped_start_unsound,

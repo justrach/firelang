@@ -1,0 +1,23 @@
+-- A function that reads or writes says so with uses, and so does every caller. One with uses [] does
+-- neither. The names of several services stand side by side.
+-- args: "3"
+-- stdin: "4 5"
+-- stdout: "args 2 sum 9 twice 18\n"
+def sumInput() : u64 uses [Io] := {
+  let xs := numbers(readStdin());
+  item(xs, 0) +% item(xs, 1)
+}
+def twice(x: u64) : u64 uses [] := x *% 2
+def argCount() : u64 uses [Cli] := Cli.argc()
+def report(out: ByteBuf) : u64 uses [Io, Cli] := {
+  let sum := sumInput();
+  append(out, "args ");
+  pushNumber(out, argCount());
+  append(out, " sum ");
+  pushNumber(out, sum);
+  append(out, " twice ");
+  pushNumber(out, twice(sum));
+  push(out, '\n');
+  print(out)
+}
+def main() : u64 uses [Io, Cli] := report(byteBuf(0))

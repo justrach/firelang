@@ -3,7 +3,7 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 -- Model-level soundness theorems and negative counterexamples for:
---   Part A: Branch CSE/LICM save/restore, width checks, and x11 scratch ordering (bootstrap/loop.fire)
+--   Part A: Remembered words, addresses and products in branches and on the way back, width checks, x11 scratch ordering (bootstrap/loop.fire)
 --   Part B: Slice handle pinning under in-place mutation vs swap/realloc (bootstrap/xloop.fire)
 --   Part C: Pure single-use helper inlining without binder capture (bootstrap/fold.fire)
 --   Part D: Cached facts across conditional code, reserved registers, field-load hoisting (bootstrap/loop.fire)
@@ -12,7 +12,7 @@ set_option warningAsError true
 
 namespace Fire.BranchCse
 
-/-! ## Part A: Branch-local CSE & Hoisted-f64 LICM (bootstrap/loop.fire) -/
+/-! ## Part A: What registers are remembered to hold (bootstrap/loop.fire) -/
 
 structure MState where
   reg : Nat → BitVec 64
@@ -31,17 +31,17 @@ structure PtrEntry where
   destReg : Nat
   deriving DecidableEq
 
-structure HoistEntry where
+/-- `destReg` holds a parameter times a constant: `i * 56` in x16 or x17. -/
+structure ProdEntry where
+  param   : Nat
+  factor  : BitVec 64
   destReg : Nat
-  off     : Nat
-  fReg    : Nat
-  val     : BitVec 64
   deriving DecidableEq
 
 structure CseCache where
   imm   : Option ImmEntry
   ptr   : Option PtrEntry
-  hoist : Option HoistEntry
+  prod  : Option ProdEntry
   deriving DecidableEq
 
 def readWidth (word : BitVec 64) (width : Nat) : BitVec 64 :=
@@ -52,64 +52,81 @@ def CacheValid (ms : MState) (c : CseCache) : Prop :=
     e.width = 8 ∧ ms.reg e.dest = ms.mem ((ms.reg e.ptrReg).toNat + e.off)) ∧
   (∀ p, c.ptr = some p →
     ms.reg p.destReg = ms.reg p.baseReg + ms.reg p.idxReg) ∧
-  (∀ h, c.hoist = some h →
-    ms.mem ((ms.reg h.destReg).toNat + h.off) = h.val)
+  (∀ p, c.prod = some p →
+    ms.reg p.destReg = ms.reg p.param * p.factor)
 
--- Theorem 1: Saving branch-local CSE caches before `then` and restoring them
--- before a mutually exclusive `else` preserves CacheValid AND keeps pre-branch
--- hoisted f64 / body-pointer entries intact (Option B: loopSaveCse/loopRestCse).
-theorem branch_save_restore_preserves_valid (ms : MState) (c : CseCache)
-    (hvalid : CacheValid ms c) (_thenEffect : MState → CseCache → Prop) :
-    let saved := c
-    let restored := saved
-    CacheValid ms restored ∧ restored.hoist = c.hoist :=
-  ⟨hvalid, rfl⟩
+/-- Keep an entry only if it is the same before and after the test (`lMq`). -/
+def keep {A : Type} [DecidableEq A] (a b : Option A) : Option A := if a = b then a else none
 
--- Negative Counterexample 2 (02_nbody RESULT=0): clearing ptrCache while leaving
--- hoistF64Cache populated lets register 21 be reallocated to &body[j] and return
--- body[i].z instead of body[j].z.
-theorem partial_clear_breaks_hoist_validity :
-    ∃ (msPre msElse : MState) (cPre : CseCache) (bodyIZ bodyJZ : BitVec 64),
-      CacheValid msPre cPre ∧
-      cPre.hoist = some ⟨21, 16, 19, bodyIZ⟩ ∧
-      msElse.mem ((msElse.reg 21).toNat + 16) = bodyJZ ∧
-      bodyJZ ≠ bodyIZ ∧
-      ¬ CacheValid msElse { cPre with ptr := none } := by
-  let bodyIAddr : BitVec 64 := 1000#64
-  let bodyJAddr : BitVec 64 := 1056#64
-  let bodyIZ : BitVec 64 := 42#64
-  let bodyJZ : BitVec 64 := 99#64
-  let msPre : MState := {
-    reg := fun r => if r = 21 then bodyIAddr else if r = 1 then 1000#64 else 0#64,
-    mem := fun a => if a = 1016 then bodyIZ else if a = 1072 then bodyJZ else 0#64
-  }
-  let msElse : MState := {
-    reg := fun r => if r = 21 then bodyJAddr else if r = 1 then 1000#64 else 56#64,
-    mem := msPre.mem
-  }
-  let cPre : CseCache := {
-    imm   := none,
-    ptr   := some ⟨1, 16, 21⟩,
-    hoist := some ⟨21, 16, 19, bodyIZ⟩
-  }
-  refine ⟨msPre, msElse, cPre, bodyIZ, bodyJZ, ?_, rfl, ?_, ?_, ?_⟩
-  · refine ⟨?_, ?_, ?_⟩
-    · intro e h
-      cases h
-    · intro p h
-      have hp : p = ⟨1, 16, 21⟩ := Option.some.inj h.symm
-      subst hp
-      decide
-    · intro ho h
-      have hh : ho = ⟨21, 16, 19, bodyIZ⟩ := Option.some.inj h.symm
-      subst hh
-      decide
-  · decide
-  · decide
-  · intro hv
-    have hbad := hv.2.2 ⟨21, 16, 19, bodyIZ⟩ rfl
-    revert hbad
-    decide
+/-- `lMt`: what the record from before a test may still say after it. -/
+def meet (before after : CseCache) : CseCache :=
+  ⟨keep before.imm after.imm, keep before.ptr after.ptr, keep before.prod after.prod⟩
+
+theorem keep_some {A : Type} [DecidableEq A] {a b : Option A} {x : A}
+    (h : keep a b = some x) : a = some x ∧ b = some x := by
+  unfold keep at h
+  split at h
+  · rename_i he; exact ⟨h, he ▸ h⟩
+  · cases h
+
+-- Theorem 1: a test runs code. It takes the machine from one state to another, and each state has a
+-- cache that is right for it. The meet of the two is right in both, so it may be used in the `else`
+-- arm, in the `then` arm, and in an arm that is reached from the middle of `a || b`. What an arm does
+-- to the cache while it is compiled does not matter for the other arm, which starts from `meet` again.
+theorem branch_meet_valid (msA msB : MState) (before after : CseCache)
+    (hA : CacheValid msA before) (hB : CacheValid msB after) :
+    CacheValid msA (meet before after) ∧ CacheValid msB (meet before after) := by
+  obtain ⟨a1, a2, a3⟩ := hA
+  obtain ⟨b1, b2, b3⟩ := hB
+  exact ⟨⟨fun e h => a1 e (keep_some h).1, fun e h => a2 e (keep_some h).1, fun e h => a3 e (keep_some h).1⟩,
+    ⟨fun e h => b1 e (keep_some h).2, fun e h => b2 e (keep_some h).2, fun e h => b3 e (keep_some h).2⟩⟩
+
+-- Negative Counterexample 1 (Fire up to December 2026): the record from before the test is not right after
+-- it. The test needed register 16 for `z * 24`, and the arm still took `i * 12` from there. Here register
+-- 9 is the sum of registers 1 and 2 before the test, and of 1 and 3 after it.
+theorem restore_without_meet_unsound :
+    ∃ (msA msB : MState) (before after : CseCache),
+      CacheValid msA before ∧ CacheValid msB after ∧ ¬ CacheValid msB before := by
+  refine ⟨⟨fun r => if r = 9 then 5 else if r = 2 then 5 else 0, fun _ => 0⟩,
+    ⟨fun r => if r = 9 then 7 else if r = 2 then 5 else if r = 3 then 7 else 0, fun _ => 0⟩,
+    ⟨none, some ⟨1, 2, 9⟩, none⟩, ⟨none, some ⟨1, 3, 9⟩, none⟩, ?_, ?_, ?_⟩
+  · exact ⟨fun _ h => (by cases h), fun p h => (by cases h; decide), fun _ h => (by cases h)⟩
+  · exact ⟨fun _ h => (by cases h), fun p h => (by cases h; decide), fun _ h => (by cases h)⟩
+  · intro h
+    exact absurd (h.2.1 _ rfl) (by decide)
+
+/-- `lKq`: every entry of `rec` is empty or the same in `now`. -/
+def covers (rec now : CseCache) : Prop :=
+  (rec.imm = none ∨ rec.imm = now.imm) ∧ (rec.ptr = none ∨ rec.ptr = now.ptr) ∧
+  (rec.prod = none ∨ rec.prod = now.prod)
+
+-- Theorem 2: the code behind the inner header was compiled with the record `rec`. A round may jump
+-- there, past the code that computes addresses and products, if what it knows at its end covers `rec`.
+theorem short_way_back_valid (ms : MState) (rec now : CseCache)
+    (hn : CacheValid ms now) (hc : covers rec now) : CacheValid ms rec := by
+  obtain ⟨n1, n2, n3⟩ := hn
+  obtain ⟨c1, c2, c3⟩ := hc
+  refine ⟨fun e h => ?_, fun e h => ?_, fun e h => ?_⟩
+  · rcases c1 with c | c
+    · rw [c] at h; cases h
+    · exact n1 e (c ▸ h)
+  · rcases c2 with c | c
+    · rw [c] at h; cases h
+    · exact n2 e (c ▸ h)
+  · rcases c3 with c | c
+    · rw [c] at h; cases h
+    · exact n3 e (c ▸ h)
+
+-- Negative Counterexample 2 (Fire up to December 2026): the jump without that test. Register 2 is j,
+-- register 17 is `j * 56`. After `j + 2` the end of the round knows nothing about register 17, which
+-- still has the product for the old j, and the next store went there.
+theorem short_way_back_without_test_unsound :
+    ∃ (ms : MState) (rec now : CseCache), CacheValid ms now ∧ ¬ covers rec now ∧ ¬ CacheValid ms rec := by
+  refine ⟨⟨fun r => if r = 2 then 2 else 0, fun _ => 0⟩, ⟨none, none, some ⟨2, 56, 17⟩⟩, ⟨none, none, none⟩, ?_, ?_, ?_⟩
+  · exact ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h)⟩
+  · rintro ⟨_, _, h | h⟩ <;> cases h
+  · intro h
+    exact absurd (h.2.2 _ rfl) (by decide)
 
 -- Negative Counterexample 3: serving a 1-byte load from an 8-byte cached word
 -- returns the wrong value when upper bytes are nonzero.
@@ -288,7 +305,7 @@ theorem inline_resubst_capture_unsound :
     evalI env 0 (substCapture 3 0 arg body) ≠ evalI env 0 (substNoCapture 0 arg body) := by
   decide
 
--- Model 9 (loopFloatD d-register live-range preservation): evaluating a rhs
+-- Model 9 (lFd d-register live-range preservation): evaluating a rhs
 -- operand into register `fd` (with lhs live in `d < fd`) must only clobber
 -- registers `>= fd`. Falling back to `loopExpr` / `bbLoopFloat` at `fd > 0`
 -- overwrites `d0` (used as the accumulator), turning `sum + (-v)` into `(-v) + (-v)`.
@@ -323,12 +340,12 @@ abbrev Facts := Nat → Option Nat
 def Holds (rf : Regs) (c : Facts) : Prop := ∀ r v, c r = some v → rf r = v
 
 -- `lMt`: keep a fact only if it is the same before and after code that may have been skipped.
-def meet (before after : Facts) : Facts := fun r => if before r = after r then after r else none
+def meetFacts (before after : Facts) : Facts := fun r => if before r = after r then after r else none
 
 theorem meet_sound_on_both_paths (skipped ran : Regs) (before after : Facts)
     (h1 : Holds skipped before) (h2 : Holds ran after) :
-    Holds skipped (meet before after) ∧ Holds ran (meet before after) := by
-  constructor <;> intro r v hv <;> unfold meet at hv <;> split at hv
+    Holds skipped (meetFacts before after) ∧ Holds ran (meetFacts before after) := by
+  constructor <;> intro r v hv <;> unfold meetFacts at hv <;> split at hv
   · next he => exact h1 r v (he ▸ hv)
   · cases hv
   · exact h2 r v hv
@@ -401,8 +418,10 @@ theorem hoist_before_guard_unsound :
 
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [
-    ``branch_save_restore_preserves_valid,
-    ``partial_clear_breaks_hoist_validity,
+    ``branch_meet_valid,
+    ``restore_without_meet_unsound,
+    ``short_way_back_valid,
+    ``short_way_back_without_test_unsound,
     ``width_mismatch_cse_unsound,
     ``scratch_clobber_store_addr_unsound,
     ``sameHandle_preserves_pin,

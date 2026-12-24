@@ -1,0 +1,39 @@
+-- Arithmetic. + - * / % are proved to stay in range, +% -% *% wrap at 2^64.
+#eval 7 + 5 * 2 -- = 17
+#eval (7 + 5) * 2 -- = 24
+#eval 17 / 5 -- = 3
+#eval 17 % 5 -- = 2
+#eval 10 - 3 - 2 -- = 5
+#eval 100 / 10 / 2 -- = 5
+#eval 18446744073709551615 +% 1 -- = 0
+#eval 0 -% 1 -- = 18446744073709551615
+#eval 6148914691236517206 *% 3 -- = 2
+
+-- Bits. The precedence is that of Rust: shifts before &, & before ^, ^ before |, and all of them before comparisons.
+#eval 12 & 10 -- = 8
+#eval 12 | 10 -- = 14
+#eval 12 ^ 10 -- = 6
+#eval 1 << 63 -- = 9223372036854775808
+#eval 9223372036854775808 >> 63 -- = 1
+#eval 1 | 6 & 3 -- = 3
+#eval 1 | 2 ^ 3 -- = 1
+#eval 1 + 1 << 2 + 1 -- = 16
+#eval 6 & 3 = 2 -- = true
+
+-- Comparisons and truth values.
+#eval 3 < 4 -- = true
+#eval 4 <= 4 -- = true
+#eval 3 > 4 -- = false
+#eval 4 >= 5 -- = false
+#eval 3 = 3 -- = true
+#eval 3 == 4 -- = false
+#eval 3 != 4 -- = true
+#eval !(3 = 4) && true -- = true
+#eval false || 1 = 1 && 2 = 3 -- = false
+-- The right side is not evaluated when the left side decides, and may rely on it.
+def over(a: u64, b: u64) : bool := b != 0 && a / b > 2
+def atMost(a: u64, b: u64) : bool := b = 0 || a / b <= 2
+#eval over(9, 0) -- = false
+#eval over(9, 3) -- = true
+#eval atMost(9, 0) -- = true
+#eval atMost(9, 3) -- = false

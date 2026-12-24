@@ -15,6 +15,17 @@ import termios
 import time
 
 
+FOUND, LIMIT = [], [20]
+
+
+def differ(text):
+    """Keeps a difference and goes on, so that one run shows more than the first one."""
+    FOUND.append(text)
+    print('DIFFERENT:', text, flush=True)
+    if len(FOUND) >= LIMIT[0]:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences, the rest is not checked')
+
+
 def resolve_bin(arg):
     path = Path(arg)
     if path.exists() or os.sep in arg:
@@ -91,6 +102,64 @@ def build_ndjson_stream():
     return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
+def wide_object(count, distinct, value=lambda i: i):
+    """An object with `count` members but only `distinct` different keys, as raw text."""
+    return '{' + ','.join(f'"k\\u00e9{i % distinct}":{json.dumps(value(i))}' for i in range(count)) + '}'
+
+
+def scaling_cases():
+    """Values large enough to leave the paths meant for a few keys or a shallow stack."""
+    cases = []
+    for count, distinct in ((31, 7), (32, 32), (33, 7), (33, 33), (65, 64), (200, 7), (5000, 1700)):
+        doc = wide_object(count, distinct).encode() + b'\n'
+        cases += [
+            (f'{count} members, {distinct} keys', ['-c', '.'], doc, True),
+            (f'{count} members, {distinct} keys, length', ['-c', 'length, (keys | length), ."k\u00e93"'], doc, True),
+            (f'{count} members, {distinct} keys, merge', ['-c', '. + {"new": 1} + .'], doc, True),
+        ]
+    entries = json.dumps([{'key': f'k{i % 40}', 'value': i} for i in range(500)]).encode()
+    cases.append(('from_entries with repeated keys', ['-c', 'from_entries'], entries, True))
+    # Printing needs a stack frame per open container and an index per object key.
+    big = {f'k{i}': i for i in range(30000)}
+    cases += [
+        ('40000-key object', ['-c', '.'], wide_object(40000, 40000).encode(), True),
+        ('40000-key object sorted', ['-S', '.'], wide_object(40000, 40000).encode(), True),
+        ('large objects nested in both kinds', ['-c', '.'], json.dumps({'x': [big, {'y': big}], 'z': 1}).encode(), True),
+        ('nested tostring', ['-r', 'tostring'], json.dumps({'a': {'b': [1, {f'k{i}': [i] for i in range(60)}, 2]}, 'c': 3}).encode(), True),
+        ('nested join of tostring', ['-r', 'map(tostring) | join(";")'], json.dumps([[[i, {'a': [i]}]] for i in range(50)]).encode(), True),
+    ]
+    tree = json.dumps([1, [2, {'a': 3, 'b': [4, [5]]}], {}, [], 'six']).encode()
+    cases += [
+        ('.. on a flat array', ['-c', '..'], b'[1,2,3]\n', True),
+        ('.. visits children in order', ['-c', '..'], tree, True),
+        ('.. collected', ['-c', '[..] | length, .[5]'], tree, True),
+        ('.. below an iterator', ['-c', '[.[] | ..] | length'], tree, True),
+    ]
+    mixes = {
+        'strings': ['a', '', None, 'b\u00e9', 'c"\n'],
+        'arrays': [[1], [], None, [2, [3]], [4]],
+        'objects': [{'a': 1}, {}, None, {'b': 2, 'a': 3}, {'c': None}],
+        'numbers': [1, None, 2.5, -4],
+        'nulls': [None, None, None],
+    }
+    for name, items in mixes.items():
+        for count in (0, 1, 2, 3, len(items), 200):
+            doc = json.dumps([items[i % len(items)] for i in range(count)]).encode()
+            cases.append((f'add {count} {name}', ['-c', 'add'], doc, True))
+    return cases
+
+
+def check_add_memory(candidate, cwd, env):
+    """Joining n strings must not keep every partial result: that took 4 GB here."""
+    doc = json.dumps([f'string {i}' for i in range(40000)]).encode()
+    (cwd / 'strings.json').write_bytes(doc)
+    with open(os.devnull, 'wb') as null:
+        child = subprocess.Popen([str(candidate), 'add | length', 'strings.json'], cwd=cwd, env=env, stdout=null)
+        _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    peak = usage.ru_maxrss * (1 if os.uname().sysname == 'Darwin' else 1024)
+    if child.returncode or peak > 256 << 20:
+        raise AssertionError(f'add over 40000 strings: rc {child.returncode}, peak memory {peak >> 20} MiB')
 # Programs by feature, each run with -c on the documents in the last column. The
 # candidate has to match jq in stdout, exit status and what it says on stderr.
 RECORD = b'{"id":7,"user":{"name":"Ann Lee","tags":["x","y"]},"n":-2.5,"ok":true,"none":null}'
@@ -763,6 +832,9 @@ FIELD_PROGRAMS = [
     'if .a then (if .b then . else .id end) else .ab end | {a, b, id}?', 'reduce (1, 2) as $x (.; {a: .b, b: .a})', 'foreach (1, 2, 3) as $x (.; {a: .b, b: .a}; [.a, .b, $x])', '. as {a: $x} ?// $x | [$x.a?, $x.b?] | if .[1] == null then error("x") else . end',
     # places that nothing gets to
     '{b: {a, c: .b}, name: (select(null) | .a)}', '{b: {id, c: .a[]?}, name: (empty | .a)}', '{b: (if null then .a else .b end), c: (if 1 then .a else .b end), id}', '[.a, .b, (select(false) | .a, .b)], .id', '(.a, .b, empty | .id?), (null // .a), (1 // .b)',
+    # a value kept for behind a way that leads out of the part
+    '.b = ((.a, .id) + {"zz": [limit(2; .abc)], "abc": .b})', '.b = ((.a, .longer_key[]) + {"pith", "zz": [limit(2; .abc)]})',
+    '(.b = ((select(.id? >= null) | (.a, .id[]?, .["longer_key"][])) + {"longer_kexlonger", "zz": ([limit(2; .abc?)]), "abc": (.b), "pith"}))',
     # and what is taken from a slot is needed again
     '(1, 2) as $i | .b, (.a | .[$i | tostring]? = 5)?', '(1, 2) as $i | .id, (.a | .[$i | tostring] |= 5)?, .b', '(1, 2) as $i | [.id, (.a | .[($i | tostring), "b"]? = 5)?]', '(1, 2) as $i | [.a, .b, .id] | .[1] = $i', '[limit(3; repeat({a: .b, b: .a}))]',
     ' | '.join('select(.%s != 404)' % key for key in FIELD_KEYS[:17]) + ' | {a, b, id}', '{' + ', '.join('k%d: [.a, .b, .id | tostring]' % i for i in range(40)) + '}', ', '.join(['.a', '.b', '.id', '.ab', '.abc'] * 12),
@@ -980,7 +1052,7 @@ def check_numbers(ref_jq, candidate, agree, work, env, unfit):
             want = run_tool(ref_jq, ['-c', '.'], work, env, document)
             got = trickle(candidate, ['-c', '.'], work, env, [document[i:i + 1] for i in range(len(document))])
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'trickled {document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'trickled {document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
             passed += 1
     cuts = [(text, i) for text in short if text in good for i in range(len(text) + 1)]
     for text, i in rng.sample(cuts, 120):
@@ -1032,7 +1104,7 @@ def check_blocks(ref_jq, candidate, agree, work, env):
             pieces = [document[at:at + 1] for at in range(len(document))] if place is None else [document[:place], document[place:]]
             got = trickle(candidate, args, work, env, pieces)
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
         return len(places)
 
     # A string with quotes in it between two objects.
@@ -1204,7 +1276,9 @@ ZONES = [None, '', ':', 'UTC', 'Asia/Tokyo', ':Asia/Tokyo', '/usr/share/zoneinfo
          'XYZ-3', 'EST5EDT,M3.2.0,M11.1.0', 'ABC5DEF4,M4.1.0/3,M10.5.0/1', 'ABC3DEF,M10.1.0,M3.3.0', 'ABC5DEF,J60,J300', 'ABC5DEF',
          '<+0530>-5:30', 'AB5', 'nonsense', '../../../etc/passwd', 'Asia']
 ZONED = '. as [$t, $s] | [($t | strflocaltime("%H:%M %Z %z %c %s"), (localtime | mktime, strftime("%Z %z"))), ($s | strptime("%Y-%m-%d %H:%M") | mktime, strftime("%Z %z"), strflocaltime("%Z %z"))]'
-TIMES = b'[0, "2024-07-01 10:00"] [1720000000, "1999-12-31 23:59"] [1711000000, "2024-02-29 00:00"] [1698600000.5, "1970-01-01 00:00"] [4000000000, "2099-06-01 12:30"] [-5000000000.25, "1960-01-01 05:00"]'
+TIMES = b'[0, "2024-07-01 10:00"] [1720000000, "1999-12-31 23:59"] [1711000000, "2024-02-29 00:00"] [1698600000.5, "1970-01-01 00:00"] [4000000000, "2099-06-01 12:30"] [-2000000000.25, "1960-01-01 05:00"]'
+# The mktime of macOS and the BSDs refuses the years before 1900.
+EARLY = b' [-5000000000.25, "1899-12-31 23:00"]' if sys.platform == 'linux' else b''
 VARIABLES = [
     (program, more)
     for more in ({}, {'HOME': '/h'}, {'HOME': '/h', 'A': 'b=c', 'E': '', 'U': '\u00e9\udcff\udce3\udc81', 'N\udcff': '1'}, {'B' * 3000: 'x' * 100000})
@@ -1218,7 +1292,7 @@ INDENTS = ['-1', '-2', '0', '3', '7', '8', '', 'x', '3x', '8x', '-1x', '+3', ' 3
 
 def check_system(ref_jq, candidate, work, env):
     """The environment, time zones and the clock, also without /proc, as on macOS, and --indent."""
-    cases = [(['-c', ZONED], {} if zone is None else {'TZ': zone}, TIMES) for zone in ZONES]
+    cases = [(['-c', ZONED], {} if zone is None else {'TZ': zone}, TIMES + EARLY) for zone in ZONES]
     cases += [(['-nc', program], more, None) for program, more in VARIABLES]
     cases += [(['-c', program], {}, b'1 2') for program in CLOCK]
     for width in INDENTS:
@@ -1240,7 +1314,12 @@ def check_system(ref_jq, candidate, work, env):
             # through the same shell for both, which may add variables of its own
             ref, cand = (subprocess.run([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
             if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
-                raise AssertionError(f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r}\nhere={cand!r}')
+                text = f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r:.2000}\nhere={cand!r:.2000}'
+                # fjq reads TZ as the C library of Linux does, on every system
+                if sys.platform != 'linux' and more.get('TZ', 'UTC') != 'UTC':
+                    print('note: a time zone by the C library of this jq:', text)
+                else:
+                    differ(text)
             passed += 1
         # the time is right, and `now` looks at the clock each time
         for program, text in (('now', b'1'), ('now, ([range(300000)] | length | empty), now', b'1')):
@@ -1248,7 +1327,7 @@ def check_system(ref_jq, candidate, work, env):
             done = subprocess.run([*way, str(candidate), program], cwd=work, env=env, input=text, capture_output=True, timeout=30)
             times = [float(line) for line in done.stdout.split()]
             if done.returncode or not times or not early <= times[0] <= times[-1] <= time.time():
-                raise AssertionError(f'now{label}: {done!r}')
+                differ(f'now{label}: {done!r}')
             passed += 1
         with subprocess.Popen([*way, str(candidate), '--unbuffered', 'now'], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tool:
             tool.stdin.write(b'1\n')
@@ -1259,12 +1338,162 @@ def check_system(ref_jq, candidate, work, env):
             tool.stdin.close()
             second = float(tool.stdout.readline())
         if not 1 <= second - first < 60:
-            raise AssertionError(f'now{label}: {first} and {second} for inputs more than a second apart')
+            differ(f'now{label}: {first} and {second} for inputs more than a second apart')
         passed += 1
     built = subprocess.run([str(candidate), '--build-configuration'], cwd=work, env=env, capture_output=True, timeout=30)
     if built.returncode or built.stdout.count(b'\n') != 1:
-        raise AssertionError(f'--build-configuration: {built!r}')
+        differ(f'--build-configuration: {built!r}')
     return passed + 1
+
+
+STREAM_TOKENS = ['[', '[', '[', '{', '{', ']', ']', '}', '}', ',', ',', ',', ',', ':', ':', '1', '2.50', '"a"', '"b\\n"', '"\u00e9"', 'true', 'null',
+                 'false', 'nan', 'x', 'tru', '"a\\q"', '"\\ud800"', '"', '"\\u12"', '-', '01', '1e1000', '"k":', '"k":', '"l":', '[]', '{}', '{"a":1}',
+                 '[1,2]', '"x\ty"', '\ufeff', '""', '"\\u0061":', '\v', '\x7f']
+STREAM_ERRORS = ['[1,2', '[1,2\n', '[1,x]', '[1,{"a":[2,{"b":3}],"c":}]', '{"a":1,}', '{"a" 1}', '{"a":1 "b"}', '{1:2}', '{[1]:2}', '{"a":{},[', '{"a":1,{',
+                 '[1 2]', '[1}', '{"a":1]', '[1,]', '[,1]', '1,2', '1:2', '1]', '1}', ']', '}', ',', ':', '[1]]', '{"a":1}}', '[[1][2]]', '[{}[]]', '[[1]{', '{"a":"b":1}',
+                 '[1:2]', '{"a"}', '{"a","b":1}', '{"a":1', '{"a":', '{"a"', '{', '[', '["a', '["a\\', '[tru', 'tru', '[-', '-', '[1.2.3]', '[nan,1', 'truefalse', '1"a"[2]3',
+                 '\n\n{', '\n[1]\n{\n', '\nx\n[2', '[1]\n2', '["\\u1', '["\\ud800"', '["\\ud800\\u12"', 'null\n\n\n', '', '\n', '\ufeff[1,x', '[1,2,3]\n[4,5\n[6']
+STREAM_PROGRAMS = [['-c', '.'], ['-c', '[., input_line_number]'], ['-nc', '[inputs]'], ['-nc', '[limit(3; inputs)]'], ['-nc', '[range(9) | try input catch .]'],
+                   ['-nc', 'range(9) | [(try input catch .), input_line_number]'], ['-c', '[., (try input catch .)]'], ['-c', 'select(length == 2) | .[1]'],
+                   ['-c', '-s', '.'], ['-c', '-s', 'length, input_line_number'], ['-c', '-e', '.[1]'], ['-c', 'try .[0] catch 1']]
+
+
+def stream_text(rng):
+    """One to four JSON texts, or tokens that often are none."""
+    def value(depth):
+        blank = lambda: rng.choice(['', '', '', ' ', '\n', '\t\n  '])
+        kind = rng.random()
+        if depth == 0 or kind < 0.4:
+            return rng.choice(['1', '"a"', 'null', 'true', '{}', '[]', '-0.5e3', '"\\u00e9x"', '123456789012345678901', '""'])
+        if kind < 0.7:
+            return '[' + ','.join(blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + ']'
+        keys = ['"a"', '"b"', '"\\u0062"', f'"long key {rng.randrange(9)}"', '""']
+        return '{' + ','.join(blank() + rng.choice(keys) + blank() + ':' + blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + '}'
+
+    kind = rng.random()
+    if kind < 0.35:
+        return ''.join(rng.choice(STREAM_TOKENS) + rng.choice(['', '', '', ' ', '\n']) for _ in range(rng.randrange(1, 14)))
+    text = rng.choice(['\n', '', ' ', '\n\n']).join(value(rng.randrange(1, 5)) for _ in range(rng.randrange(1, 5)))
+    if kind < 0.85:
+        start = rng.randrange(len(text))
+        text = text[:start] + rng.choice(['', rng.choice(STREAM_TOKENS), rng.choice(STREAM_TOKENS)]) + text[start + rng.randrange(3):]
+        if rng.random() < 0.3:
+            text = text[:rng.randrange(len(text) + 1)]
+    return text
+
+
+def check_stream(ref_jq, candidate, work, env):
+    """--stream and --stream-errors: what jq gives before an error, and where it goes on after one."""
+    passed = 0
+
+    def agree(args, text):
+        nonlocal passed
+        ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        if ref != cand and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
+        passed += 1
+
+    for text in STREAM_ERRORS:
+        for args in STREAM_PROGRAMS:
+            agree(['--stream', *args], text.encode())
+        agree(['--stream-errors', '-c', '.'], text.encode())
+        agree(['--stream-errors', '-c', '-s', '.'], text.encode())
+    rng = random.Random(1218)
+    for _ in range(600):
+        text = stream_text(rng)
+        # known differences: the line where one text ends and the next begins with --stream-errors
+        option, args = rng.choice([('--stream', rng.choice(STREAM_PROGRAMS)), ('--stream-errors', rng.choice([a for a in STREAM_PROGRAMS if 'line' not in a[-1]]))])
+        agree([option, *args], text.encode())
+        if '-s' not in args or option == '--stream':
+            for name in ('one.json', 'two.json'):
+                (work / name).write_bytes(stream_text(rng).encode() + b'\n')
+            agree([option, *args, 'one.json', 'two.json'], None)
+    # deeper than a text without --stream may be, and long ones where the error comes last
+    agree(['--stream', '-c', '.'], b'[' * 2000 + b'1' + b']' * 2000)
+    agree(['--stream', '-c', '.'], b'[' * 100000)
+    agree(['--stream', '-c', '.'], b'{"key":' * 1500 + b'[1,2}')
+    rows = json.dumps([{'id': i, 'name': f'n{i}', 'tags': ['a', {'b': [i, i * 1.5, None]}], 'long': 'x' * (i % 211)} for i in range(6000)]).encode()
+    for text in (rows, rows[:-1] + b',{"a":tru}]', rows[:-40], rows.replace(b'}, {', b'},\n{')[:-40]):
+        for args in (['--stream', '-c', '.'], ['--stream-errors', '-c', 'select(length == 2 or .[0][0] == 5999)'], ['--stream', '-c', '-s', 'length'],
+                     ['--stream', '-nc', 'reduce (try inputs catch "end") as $x (0; . + 1), input_line_number'], ['--stream', '-c', 'fromstream(1 | truncate_stream(inputs)) | .id']):
+            agree(args, text)
+    return passed
+
+
+# programs where a token stands, or does not, in place of another
+SOURCES = ['. as $__loc__ | 1', 'def f($__loc__): 1; f(2)', '. as [$__loc__] | 1', '. as {$__loc__} | 1', '. as {$__loc__: $x} | 1',
+           'reduce 1 as $__loc__ (0;1)', '{$__loc__:1}', '{$__loc__}', '{$__loc__, a:1}', '$__loc__ as $x | $x', '$__loc__::a',
+           '1 as $__loc__a | $__loc__a', '1 as $__loc_ | $__loc_', '{($__loc__|.file):1}', '$__loc__?', '$__loc__[]', '$__loc__."line"',
+           '$__loc__.line?', 'def f: $__loc__.line; f', '"\\($__loc__.line)"', '{a:$__loc__.line}', '$__loc__ | keys', '[$__loc__.line,$__loc__.file]',
+           '$__loc__ [ "line" ]', '@base64 "x\\($__loc__.line)"', '-$__loc__.line', '$__loc__.line + 1', '{if:1, $__loc__}', '$__loc__ = 3',
+           '[$__loc__] | .[0].line = 5', '{$__loc__} | .__loc__.file', '{a:1} | .$__loc__', '$__loc__.line as [$x] ?// $x | $x', 'label $__loc__ | 1',
+           '{"a":$__loc__}', '$__loc__$__loc__', '1\r', '1,\r\n2', '"a\rb"', '# c\r\n2', '\r1', '.\ra', '1 # a\r', '1 \x0c', '1 # a\\\n+2']
+
+
+MODULES = {
+    'lib/a.jq': 'module {"name":"a","version":1,"x":[1,{"y":null}]};\nimport "b" as b;\nimport "b" as c {search:"./"};\ninclude "inc";\n'
+                'import "d" as $d {"extra":true};\ndef f: "a.f" + b::g;\ndef f($x): $x + 1;\ndef h(g): [g, g];\ndef _p: 1;\n'
+                'def loc: $__loc__;\ndef dd: $d;\ndef dd2: $d::d;\ndef k: inc1;\n',
+    'lib/b.jq': 'def g: "b.g"; def same: "b";\n', 'lib/inc.jq': '# all of\n# this\ndef inc1: "inc1"; def same: "inc"; def map(f): "mymap";',
+    'lib/d.json': '{"k":[1,2]} 3 "x"\n', 'lib/pack/pack.jq': 'def p: "pack";\n', 'home/.jq': 'def fromhome: "home"; def keys: "homekeys";\n',
+    'lib/bad.jq': 'def nn: nosuch; def q: 1;\n', 'lib/syn.jq': 'def x: ;\n', 'lib/main.jq': '1\n', 'lib/meta.jq': 'module 1; def z: 1;\n',
+    'lib/badd.json': '{"a":\n', 'lib/empty.jq': '', 'lib/empty.json': '', 'lib/rea.jq': 'include "a"; def viaa: f;\n',
+    'lib/cy1.jq': 'import "cy2" as y; def u: 1;\n', 'lib/cy2.jq': 'import "cy1" as x; def v: 2;\n', 'lib/isdir.jq/x': '', 'lib/dd.json/x': '',
+    'lib/args.jq': 'def aa: $x, $__prog_args; def ab: $x; def ac: input; def ad: $ENV.HOME == env.HOME;\n', 'lib/late.jq': 'def one: 1;\nimport "b" as b;',
+    'lib/unf.jq': 'def one: 1', 'lib/twice.jq': 'def f: 1; def g: f; def f: 2; def h: f; def r: if . > 3 then . else . + 1 | r end;\n',
+    'sub/prog.jq': 'import "sib" as s; s::t, get_prog_origin\n', 'sub/prog2.jq': 'import "sib" as s {search:"./"}; s::t, get_prog_origin\n', 'sub/sib.jq': 'def t: "sib";\n',
+}
+MODULE_CALLS = [
+    ['import "a" as a; a::f, a::f(3), a::h(1,2), a::loc.line, a::dd, a::dd2, a::k, a::_p'], ['import "a" as a; a::b::g'], ['include "a"; f, k'], ['include "a"; g'],
+    ['include "a"; b::g'], ['include "a"; inc1'], ['import "a" as a; f'], ['import "nosuch" as a; f'], ['import "pack" as a; a::p'], ['fromhome, ({}|keys)'],
+    ['keys, ({a: 1} | to_entries)'], ['include "inc"; [1] | map(.), with_entries(.)'], ['include "inc"; include "b"; same'], ['include "b"; include "inc"; same'],
+    ['import "b" as a; import "inc" as a; a::same'], ['import "d" as $d; $d, $d::d'], ['import "d" as $d; 1 as $d | $d, $d::d'], ['import "d" as $d; def f: $d; f, $d::d[1]'],
+    ['--arg', 'd', '5', 'import "d" as $d; $d, $ARGS.named'], ['import "d" as $d; . as $x | [$d[0].k[] as $q | $q + 1], ({} | .a = $d[1]), $d[0].k'],
+    ['import "badd" as $d; $d'], ['import "bad" as d; d::q'], ['import "bad" as d; d::nn'], ['import "syn" as d; d::x'], ['import "main" as d; 1'], ['import "meta" as d; d::z'],
+    ['import "empty" as d; 1'], ['import "empty" as $d; $d'], ['import "rea" as d; d::viaa'], ['import "rea" as d; d::f'], ['import "isdir" as d; 1'], ['import "dd" as $d; 1'],
+    ['import "cy1" as d; d::u'], ['--arg', 'x', '7', 'import "args" as d; d::ab, d::ad'], ['--arg', 'x', '7', 'import "args" as d; d::aa'], ['import "args" as d; d::ab'],
+    ['import "d" as d; 1'], ['import "d" as $d {raw:true}; $d'], ['import "a" as $a {search:"lib"}; $a'], ['include "a" ; include "d"; 1'], ['import "x/pack" as d; 1'],
+    ['import "twice" as t; t::f, t::g, t::h, (0 | t::r)'], ['import "a" as a; import "a" as z; a::f(1), z::f(2)'], ['import "a" as a; def f: 5; f, a::f'],
+    ['import "b" as b; def g: b::g; [limit(1; repeat(g))], (def z: b::same; z)'], ['module {a:1}; 1'], ['module 1; 1'], ['module {a:$x}; 1'], ['module {"x":[1,"a",null,{"q":true}]}; include "a"; [f(1)], $__loc__'],
+    ['import "a" as a;'], [''], ['import "a\\(1)" as a; 1'], ['import "a" as a {search:.x}; 1'], ['import "a" as a [1]; 1'], ['import "a" as a {search:3}; a::f'], ['1; import "a" as a; 1'],
+    ['def f: 1; import "b" as b; f'], ['import "b" as if; if::g'], ['include "b" as x; 1'], ['import "b"; 1'], ['import b as b; 1'], ['include "late"; one'], ['include "unf"; one'],
+    ['include "nosuch1"; include "nosuch"; zzz'], ['include "bad"; include "bad"; nn'], ['import "a" as a {"optional":true}; a::f'], ['import "q" as a {"optional":true}; 1'],
+    ['import "q" as a {"optional":true}; a::x'], ['include ""; 1'], ['include "."; 1'], ['include "b" {"search":["","lib",3]}; g'], ['include "b" {search:"x"}; g'],
+    ['def a::b: 3; a::b'], ['1 as $a::b | $a::b'], ['get_search_list, get_prog_origin'], ['include "a" {search:"./lib"}; f'], ['import "a" as a; a::loc.file, input_filename'],
+]
+
+
+MODULE_PATHS = ['../b', 'a/../b', '..', 'x/..', 'pack/pack', 'x/y/y', 'a//b', 'a///b', './b', '././b', './a/./b', 'a\\b', '../a\\b', 'q/q/../r', '../q/q', '//b', '/lib/b', 'a/', 'a//',
+                'a/b/a/b', '..b', '', '/', '.', '...', '/b', 'b/..b', 'aa/a', 'a/aa', 'pack/']
+
+
+def check_modules(ref_jq, candidate, work, env):
+    """import, include, data files, -L and ~/.jq."""
+    top = (work / 'modules').resolve()
+    for name, text in MODULES.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(text)
+    here = {**env, 'HOME': str(top / 'home')}
+    calls = [['-L', 'lib', '-nc', *call] for call in MODULE_CALLS]
+    calls += [['-nc', *call, *flags] for call in MODULE_CALLS[:12] for flags in ([], ['-Llib/pack', '-L', './sub/../lib'], ['-L', str(top / 'lib')])]
+    calls += [['-L', 'lib', '-nc', f'import "{path}" as a{more}; 1'] for path in MODULE_PATHS for more in ('', ' {optional:true}')]
+    calls += [['-nc', '-f', 'sub/prog.jq'], ['-nc', '-f', 'sub/prog2.jq'], ['-L', 'sub', '-nc', '-f', 'sub/prog.jq'], ['-nc', '1', '-L'], ['-nL', 'lib', '1'], ['--library-path', 'lib', '-n', '1'],
+              ['-nc', 'include "lib/b"; g'], ['-nc', f'include "{top}/lib/b"; g'], ['-nc', 'include "b" {search:"%s/lib"}; g' % top], ['-L', 'nonex', '-nc', 'get_search_list'],
+              ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
+    passed = 0
+    for args in calls:
+        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        # a message without a place in a program is the same as well
+        alone = ref.returncode == 3 and b' at /' not in ref.stderr and b'top-level' not in ref.stderr
+        if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr:
+            differ(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    for home in ({}, {'HOME': str(top / 'lib')}, {'HOME': str(top / 'none')}, {'HOME': ''}, {'HOME': 'home'}):
+        ref, cand = (subprocess.run([str(tool), '-nc', '[1] | keys'], cwd=top, env={**{k: v for k, v in env.items() if k != 'HOME'}, **home}, capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    return passed
 
 
 def run_suite(candidate):
@@ -1350,28 +1579,31 @@ def run_suite(candidate):
 
             # File vs stdin equivalence
             ('pretty file input with -S', ['-S', '.nested', 'pretty.json'], None, True),
-        ]
+        ] + scaling_cases()
 
         passed = 0
         for label, args, stdin_data, _ in cases:
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if cand.returncode != ref.returncode:
-                raise AssertionError(
+                differ(
                     f'{label}: exit code mismatch (expected {ref.returncode}, got {cand.returncode})\n'
                     f'args={args!r}\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stderr or ref.stderr:
-                raise AssertionError(
+                differ(
                     f'{label}: unexpected stderr\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stdout != ref.stdout:
-                raise AssertionError(
+                differ(
                     f'{label}: stdout mismatch\nargs={args!r}\n'
                     f'expected_len={len(ref.stdout)} head={ref.stdout[:200]!r}\n'
                     f'got_len     ={len(cand.stdout)} head={cand.stdout[:200]!r}'
                 )
             passed += 1
+
+        check_add_memory(candidate, work, env)
+        passed += 1
 
         error_cases = [
             ('invalid JSON trailing comma', ['.'], b'{"a":1,}\n'),
@@ -1386,11 +1618,11 @@ def run_suite(candidate):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if ref.returncode <= 0 or cand.returncode <= 0:
-                raise AssertionError(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
+                differ(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
             if not cand.stderr:
-                raise AssertionError(f'{label}: expected non-empty stderr on error')
+                differ(f'{label}: expected non-empty stderr on error')
             if cand.stdout:
-                raise AssertionError(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
+                differ(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
             passed += 1
 
         cut = cuts_at_nul(ref_jq, work, env)
@@ -1411,7 +1643,7 @@ def run_suite(candidate):
             if got[0] == want[0] == 2 and got[1] == want[1] and got[2] and want[2]:
                 return
             if got != want:
-                raise AssertionError(f'{label}\nargs={args!r}\nstdin={stdin_data!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'{label}\nargs={args!r}\nstdin={stdin_data!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
 
         for program, documents in PROGRAMS:
             agree('program', ['-c', program], documents)
@@ -1457,10 +1689,6 @@ def run_suite(candidate):
                 for flags in ([], ['-e'], ['-s'], ['-n'], ['--seq']):
                     agree('errors', ['-c', *flags, program], documents)
                     passed += 1
-                if documents in BROKEN_TEXT:
-                    # known differences: with --stream jq gives the events before the
-                    # error, and it counts the lines of a parse error over all files
-                    continue
                 # without the last newline jq has forgotten the file at the last event
                 agree('errors', ['-c', '--stream', '-e', program], documents + b'\n')
                 passed += 1
@@ -1490,10 +1718,25 @@ def run_suite(candidate):
                 args, document = ['-c', form % expression], b'{"a":{"b":1}}'
                 ref, cand = (run_tool(tool, args, work, env, document) for tool in (ref_jq, candidate))
                 if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or ref.returncode != 3 and ref.stderr != cand.stderr:
-                    raise AssertionError(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+                    differ(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
                 passed += 1
 
         passed += check_system(ref_jq, candidate, work, env)
+        passed += check_stream(ref_jq, candidate, work, env)
+        # what stands in front of an escape and behind it decides whether the text can be printed as it is
+        pieces = ['', 'a', 'eight888', '\\/', '\\n', '\\"', '\\u001f', '\\u001F', '\\u007f', '\\u00e9', '\\ud83d\\ude00', '\u00e9', '\\u0041', '\x7f']
+        strings = ['"' + a + b + c + '"' for a in pieces for b in pieces for c in pieces]
+        for form in ('%s\n', '{"a":%s}\n', '{%s:1}\n', '[%s,2]'):
+            text = ''.join(form % x for x in strings).encode()
+            for args in (['-c', '.'], ['-c', '.[]?'], ['-r', '.a?'], ['-c', '--stream', '.']):
+                agree('escapes', args, text)
+                passed += 1
+        for program in SOURCES:
+            ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
+            if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+                differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
+        passed += check_modules(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
@@ -1508,13 +1751,17 @@ def run_suite(candidate):
             agree('random', ['-c', *flags, program], b'\n'.join(random_text(rng) for _ in range(rng.choice([1, 1, 2, 5]))))
             passed += 1
 
+    if FOUND:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences for {candidate}')
     print(f'test_fjq: {passed}/{passed} checks passed for {candidate}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate jq/fjq binary')
+    parser.add_argument('--first', action='store_true', help='stop at the first difference')
     args = parser.parse_args()
+    LIMIT[0] = 1 if args.first else LIMIT[0]
     run_suite(resolve_bin(args.candidate))
 
 

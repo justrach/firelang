@@ -1,0 +1,125 @@
+-- hbench 08_binary_trees: build, count and free complete binary trees of depth 4
+-- to 16, next to a stretch tree of depth 17 and a long-lived tree of depth 16.
+-- Algorithm of the hlangdev/hbench C kernel (BSD-3-Clause). One thread.
+--
+-- The same as in C: three recursive functions, 16-byte nodes with two 64-bit
+-- links, the number and order of the trees, one allocation and one release per
+-- node in the same order.
+-- Different from C:
+-- * Fire has no malloc for single nodes and no pointers. The nodes live in one
+--   4 MiB buffer and a link is a byte offset into it. newNode takes the head of a
+--   free list, or the next unused slot if the list is empty; freeNode puts a node
+--   back at the head. This is less work than glibc's malloc and free do.
+-- * A node takes 16 bytes. With glibc it takes 32, so C touches twice the memory.
+-- * The buffer has a fixed size, enough for the stretch tree. If it were full,
+--   a tree would stay incomplete and the counts would be wrong; C would abort.
+-- * Each link read from memory is compared with the buffer size before use.
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+def minDepth() : u64 := 4
+def maxDepth() : u64 := 16
+-- 2^18 slots of 16 bytes. The stretch tree needs 2^18 - 1, slot 0 is the header.
+def heapBytes() : u64 := 4194304
+
+-- Slot 0 holds the head of the free list and the first slot that was never used.
+-- A node is two byte offsets, left and right, and 0 is the null pointer. A free
+-- node holds the offset of the next free node.
+def heapOk(n: u64) : bool := n >= 32 && n <= 1073741824
+
+partial def newNode(h: MutBytes) : u64
+  requires heapOk(byteLen(h))
+  ensures result <= byteLen(h) - 16
+:= let free := byteGet64(h, 0);
+  if free != 0 then
+    if free > byteLen(h) - 16 then 0 else
+    let _a := byteSet64(h, 0, byteGet64(h, free));
+    free
+  else
+    let top := byteGet64(h, 8);
+    if top > byteLen(h) - 16 then 0 else
+    let _b := byteSet64(h, 8, top + 16);
+    top
+
+partial def freeNode(h: MutBytes, n: u64) : u64
+  requires heapOk(byteLen(h)) && n <= byteLen(h) - 16
+:= let _a := byteSet64(h, n, byteGet64(h, 0));
+  byteSet64(h, 0, n)
+
+partial def makeTree(h: MutBytes, depth: u64) : u64
+  requires heapOk(byteLen(h))
+  ensures result <= byteLen(h) - 16
+:= let n := newNode(h);
+  if n = 0 then 0 else
+  if depth > 0 then
+    let _l := byteSet64(h, n, makeTree(h, depth - 1));
+    let _r := byteSet64(h, n + 8, makeTree(h, depth - 1));
+    n
+  else
+    let _l := byteSet64(h, n, 0);
+    let _r := byteSet64(h, n + 8, 0);
+    n
+
+partial def checkTree(h: MutBytes, n: u64) : u64
+  requires heapOk(byteLen(h))
+:= if n > byteLen(h) - 16 then 0 else
+  let left := byteGet64(h, n);
+  if left = 0 then 1
+  else Bit.add(Bit.add(1, checkTree(h, left)), checkTree(h, byteGet64(h, n + 8)))
+
+partial def freeTree(h: MutBytes, n: u64) : u64
+  requires heapOk(byteLen(h))
+:= if n = 0 || n > byteLen(h) - 16 then 0 else
+  let left := byteGet64(h, n);
+  let _s := if left != 0 then
+      let _l := freeTree(h, left);
+      freeTree(h, byteGet64(h, n + 8))
+    else 0;
+  freeNode(h, n)
+
+partial def oneTree(h: MutBytes, depth: u64) : u64
+  requires heapOk(byteLen(h))
+:= let t := makeTree(h, depth);
+  let c := checkTree(h, t);
+  let _f := freeTree(h, t);
+  c
+
+partial def trees(h: MutBytes, depth: u64, i: u64, n: u64, check: u64) : u64
+  requires heapOk(byteLen(h)) && i <= n
+:= if i = n then check
+  else trees(h, depth, i + 1, n, Bit.add(check, oneTree(h, depth)))
+
+partial def depths(h: MutBytes, depth: u64, total: u64) : u64
+  requires heapOk(byteLen(h)) && depth <= 18
+:= if depth > maxDepth() then total
+  else depths(h, depth + 2, Bit.add(total, trees(h, depth, 0, Bit.shl(1, maxDepth() - depth + minDepth()), 0)))
+
+partial def main() : u64 uses [Io] :=
+  let h := byteBufSet64(byteBuf(heapBytes()), 1, 16);
+  let stretch := oneTree(byteBufMutBytes(h), maxDepth() + 1);
+  let long := makeTree(byteBufMutBytes(h), maxDepth());
+  let total := depths(byteBufMutBytes(h), minDepth(), 0);
+  let longCheck := checkTree(byteBufMutBytes(h), long);
+  let _f := freeTree(byteBufMutBytes(h), long);
+  let a := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let b := byteBufPush(pushNumber(a, stretch, 20), 58);
+  let c := byteBufPush(pushNumber(b, total, 20), 58);
+  let d := byteBufPush(pushNumber(c, longCheck, 20), 10);
+  if writeAll(byteBufBytes(d), 0) then 0 else 1

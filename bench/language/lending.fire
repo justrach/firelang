@@ -1,0 +1,11 @@
+-- The result of a call can be an argument where Bytes are expected. It lives until the call returns. The exit status is 42.
+partial def f(s: Bytes) : ByteBuf := append(byteBuf(0), s)
+partial def two(s: Bytes, t: Bytes) : u64 := len(s) *% 10 +% len(t)
+partial def loop(s: Bytes, i: u64, t: u64) : u64 := if i = 0 then t else loop(s, i - 1, t +% two(f(f(s)), push(f(s), i % 256)))
+partial def text(n: u64, s: Bytes) : u64 := if n = 0 then len(s) else text(n - 1, push(f(s), 'x'))
+partial def main() : u64 :=
+  let x := push(byteBuf(4), 5);
+  let a := two(f(f(x)), f(push(f(x), 1)));
+  let y := append(f(x), f(f(x))); let b := len(y);
+  let c := loop(x, 100000, 0);
+  if a = 56 && b = 10 && c = 5600000 && (if two(f(x), "a") = 51 then two("a", f(x)) else 0) = 15 && text(5, "ab") = 7 then 42 else 1

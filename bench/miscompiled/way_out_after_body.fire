@@ -1,0 +1,12 @@
+-- wrong in 0.0.3.12 on: x86-64 (4)
+-- expect: 6
+-- x86-64: the test before the self-call is one compare and jump, so the self-call was compiled before
+-- the way out, and took the names that only the way out needs off the list. `t` lost its register to
+-- the division.
+partial def f(a: Bytes, p: u64, i: u64) : u64 :=
+  if byteLen(a) < 8 then p else
+  if i > (byteLen(a) - 8) / 8 then i else
+  let t := 3;
+  if p > (byteLen(a) - 8) / 8 then Bit.mul(i % 5, t) else f(a, p, 1)
+partial def run() : u64 := let o := byteBuf(33); f(byteBufBytes(o), 14254061160653676088, 2)
+#eval run()

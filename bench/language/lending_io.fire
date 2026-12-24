@@ -1,0 +1,8 @@
+-- The same for a function with input or output. Each call happens once. The exit status is 42.
+partial def rd(n: u64) : ByteBuf uses [Io] := let b := byteBuf(n % 100); let n := try Io.write(1, "rd\n") catch _ then 0; b
+partial def f(s: Bytes, i: u64) : u64 := if i >= len(s) then i else f(s, i + 1)
+def two(s: Bytes, t: Bytes) : u64 := len(s) % 100 * 100 + len(t) % 100
+partial def main() : u64 uses [Io] :=
+  let m := two(rd(3), rd(4));
+  let k := two(push(rd(f(rd(5), 0)), 1), "ab");
+  if m = 304 && k = 602 then 42 else 1

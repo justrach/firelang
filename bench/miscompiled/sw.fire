@@ -1,0 +1,21 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 211 1 1 1 85 85
+partial def loop(k: u64, q1: u64, q3: u64, q4: u64) : u64 :=
+  if k = 0 then Bit.add(Bit.mul(q1, 100), Bit.add(Bit.mul(q3, 10), q4)) else loop(Bit.sub(k, 1), q3, q1, q1)
+partial def loop2(k: u64, q1: u64, q2: u64, q3: u64, q4: u64) : u64 :=
+  if k = 0 then (q3 / 64) else
+  let t0 := Bit.mul((k / 7), q4);
+  let t1 := (if k > q3 then 8 else 9);
+  loop2(Bit.sub(k, 1), q3, q2, q1, q1)
+partial def loop3(k: u64, q1: u64, q2: u64, q3: u64, q4: u64) : u64 :=
+  if k = 0 then (q3 / 64) else loop3(Bit.sub(k, 1), q3, q2, q1, q1)
+partial def loop4(k: u64, q1: u64, q2: u64, q3: u64, q4: u64) : u64 :=
+  if k = 0 then q3 else
+  let t0 := Bit.mul((k / 7), q4);
+  loop4(Bit.sub(k, 1), q3, q2, q1, q1)
+#eval loop(1, 1, 2, 3)
+#eval loop2(1, 85, 0, 237, 0)
+#eval loop2(29, 85, 0, 237, 0)
+#eval loop3(29, 85, 0, 237, 0)
+#eval loop4(29, 85, 0, 237, 0)
+#eval loop4(1, 85, 0, 237, 0)
