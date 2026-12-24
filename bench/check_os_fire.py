@@ -2272,8 +2272,9 @@ int main(int argc, char **argv) {
     CHECK(rmr->words[1] == 0);
     FireByteBuf *rmb = (FireByteBuf *)(uintptr_t)rmr->words[0];
     CHECK(rmb->len == 1024 && rmb->cap == 0 && rmb->error == 1024);
+    /* room for nothing is there already: the mapping stays, as in the generated code, which does not call at all then */
     rmb = fire_os_buf_reserve(rmb, 0);
-    CHECK(rmb->len == 1024 && rmb->error == 0 && rmb->cap >= 1024);
+    CHECK(rmb->len == 1024 && rmb->cap == 0 && rmb->error == 1024);
     for (size_t j = 0; j < 1024; ++j) CHECK(rmb->data[j] == 0xA5);
     rmb = fire_os_buf_reserve(rmb, 2048);
     CHECK(rmb->len == 1024 && rmb->error == 0 && rmb->cap >= 2048);
