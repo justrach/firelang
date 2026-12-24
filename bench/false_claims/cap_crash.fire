@@ -1,0 +1,9 @@
+-- false claim: the same, used to read far outside a buffer
+-- expect: cannot prove ByteBuf index < length
+partial def main() : u64 :=
+  let a := byteBuf(500); let d := byteBufDrop(a);
+  let b := byteBuf(1);
+  let v := byteBuf(1);
+  let c := byteBufCap(b);
+  if c < 400 then 7 else byteBufGet(v, 17592186044415)
+#eval main()

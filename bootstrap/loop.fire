@@ -337,12 +337,9 @@ partial def aQ(e:u64,a:u64):bool:=if e=0 then false else let b:=cell(e);if b<=4 
 partial def lBf(e:u64,r:u64,f:u64):u64:=let a:=aA(cell(cell(e+2)+1));let b:=fmovImm(f,a);let g:=if b!=32 then r else(let h:=aB(cell(e+2),r);if h=32 then 32 else(let i:=emit(2657550336+h*32+f);h));if g=32 then 32 else let c:=put(e+13,64+f);let d:=put(229,f+1);r
 -- Param node at index i (x0 is 0).
 partial def lPm2(p:u64,i:u64):u64:=if p=0 then 0 else if i=0 then p else lPm2(cell(p+2),i-1)
--- FMADD/FMSUB tree whose three leaves already live in d-regs. Dest may
--- overlap a source, so a param that is an input can still be the dest.
-partial def lFh(e:u64):bool:=if cell(e)!=127 then false else let b:=cell(e+8);if b!=4&&b!=5 then false else let l:=cell(e+2);let a:=cell(l+5);if cell(l)=127&&cell(l+8)=6 then bC(cell(l+2))<32&&bC(cell(cell(l+2)+5))<32&&bC(a)<32 else if cell(a)=127&&cell(a+8)=6 then bC(cell(a+2))<32&&bC(cell(cell(a+2)+5))<32&&bC(l)<32 else false
 -- If letn is only self-tail arg i and that param is not an input of val
--- (or val is an all-homed FMA), reuse the param d-home (no back-edge fmov).
-partial def lAh(a:u64,i:u64,b:u64,d:u64,c:u64):u64:=if a=0 then 32 else if cell(a)=5&&cell(a+7)=b then(let h:=loopPHome(i);let p:=lPm2(cell(d+2),i);if h>=32||p=0||lAu(cell(a+5),b)||aQ(cell(b+3),64+h)then 32 else if aQ(c,64+h)&&!lFh(c)then 32 else h)else if aQ(a,b)then 32 else lAh(cell(a+5),i+1,b,d,c)
+-- reuse the param d-home (no back-edge fmov).
+partial def lAh(a:u64,i:u64,b:u64,d:u64,c:u64):u64:=if a=0 then 32 else if cell(a)=5&&cell(a+7)=b then(let h:=loopPHome(i);let p:=lPm2(cell(d+2),i);if h>=32||p=0||lAu(cell(a+5),b)||aQ(cell(b+3),64+h)||aQ(c,64+h)then 32 else h)else if aQ(a,b)then 32 else lAh(cell(a+5),i+1,b,d,c)
 partial def lTh(e:u64,d:u64,a:u64,b:u64):u64:=if e=0 then 32 else let c:=cell(e);if c=7 then lTh(cell(e+3),d,a,b)else if c=8 then(let y:=lTh(cell(e+3),d,a,b);let n:=lTh(cell(e+4),d,a,b);if y=n then y else if y=32 then n else if n=32 then y else 32)else if c=6&&cell(e+7)=d then lAh(cell(e+2),0,a,d,b)else 32
 partial def lUf(e:u64):u64:=if e=0||cell(e)!=5||cell(cell(e+7))!=7 then e else lUf(cell(cell(e+7)+2))
 partial def loopSameP(a:u64,b:u64):bool:=a=b||(a!=0&&b!=0&&cell(a)=5&&cell(b)=5&&cell(a+7)=cell(b+7))

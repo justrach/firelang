@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Check what docs/language.md says about the rounding of Floats: a product that stands inside a sum or a difference is
-rounded with it once on ARM64 and by itself on x64, and one that a `let` names is rounded by itself on both."""
+"""Check what docs/language.md says about the rounding of Floats: a product inside a sum or a difference is rounded by
+itself on every target, whether a `let` names it or not. The prover takes both forms for the same number."""
 from fractions import Fraction
 from pathlib import Path
 import platform
@@ -80,11 +80,11 @@ def main():
             both = 0
             for row, line in zip(data, out):
                 got = [int(x, 16) for x in line.split()]
-                want = [expected(exact, times, form == 'inside' and target.endswith('arm64'), *row)
+                want = [expected(exact, times, False, *row)
                         for _, _, _, exact, times in CASES for form in ('inside', 'named')]
                 for (name, _), g, w in zip(names, got, want):
                     assert g == w, f'{target} {name}{row}: {g:#x} instead of {w:#x}'
-                both += want[0] != expected(CASES[0][3], 1, not target.endswith('arm64'), *row)
+                both += want[0] != expected(CASES[0][3], 1, True, *row)
                 checked += len(got)
             assert both > 50, 'the numbers do not tell one rounding from two'
     print(f'PASS: rounding of a product in a sum and in a difference, {checked} results on {", ".join(t[0] for t in targets) or "no target of this host"}')

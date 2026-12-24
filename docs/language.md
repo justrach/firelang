@@ -197,14 +197,7 @@ On x64 the scalar backend keeps the left operand in `RAX` and the right operand 
 
 ### Rounding of Floats
 
-Each `Float` operation rounds its result to the nearest binary64, with one exception. On ARM64 a product written directly inside a sum or a difference, as in `Float.add(Float.mul(a, b), c)` or `Float.sub(c, Float.mul(a, b))`, is one fused operation and rounds once. x64 rounds twice, also on x86-64-v3, so the last digits of the two can differ:
-
-| `a = b = 0.1`, `c = -0.01` | ARM64 | x64 |
-|---|---|---|
-| `Float.add(Float.mul(a, b), c)` | 9.0205620750793972e-19 | 1.7347234759768071e-18 |
-| `let p := Float.mul(a, b); Float.add(p, c)` | 1.7347234759768071e-18 | 1.7347234759768071e-18 |
-
-If a result has to be the same on every machine, bind the product with `let`, as in the second row. `bench/check_float_rounding.py` checks both forms, straight and in loops.
+Each `Float` operation rounds its result to the nearest binary64 (ties to even), on every target. A product inside a sum, as in `Float.add(Float.mul(a, b), c)`, is rounded before the sum, so a `let` that names the product changes nothing and a program gives the same digits on ARM64 and on x64. The prover relies on it: it takes both forms for the same number. No code uses fused multiply-add instructions, which round only once. `bench/check_float_rounding.py` checks sums and differences of products, straight and in loops.
 
 ### Byte masks
 

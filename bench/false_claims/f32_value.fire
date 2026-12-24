@@ -1,0 +1,5 @@
+-- false claim: F32.fromU64 gives the same bits for every argument
+-- expect: cannot prove theorem
+def g(x: u64) : u64 := F32.fromU64(x)
+theorem same() : g(1) = g(2) := by decide
+#eval 0
