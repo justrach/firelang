@@ -1760,6 +1760,56 @@ partial def go(m: MutBytes, x: u64, y: u64, n: u64, acc: u64) : u64 :=
     u64 z = x; x = y; y = z; acc = acc * 3 + ((h + c) ^ w);
   }
   return acc;'''),
+    # v takes the register of i, which passed the test: v - 1 has to be tested, i - 1 would not.
+    'step_of_replaced': (f'''
+partial def go(b: Bytes, i: u64, j: u64, n: u64, acc: u64, st: u64) : u64
+  requires byteLen(b) >= 8
+:=
+  if st = 1 then
+    (if i > (byteLen(b) - 8) / 8 then 0 else
+     let u := byteGet64(b, i * 8);
+     let v := if j < 5 then Bit.and(u, 1023) else i;
+     if n = 0 then Bit.add(acc, j) else
+     if v = 0 then go(b, v, Bit.xor(j, u), n - 1, Bit.add(Bit.mul(acc, 3), u), 0)
+     else go(b, v - 1, Bit.xor(j, u), n - 1, Bit.add(Bit.mul(acc, 3), u), 1))
+  else if n = 0 then acc else go(b, Bit.and(i, 3), Bit.and(j, 7), n - 1, acc, 1)
+{MAIN}if byteLen(b) >= 8 then go(b, p, q, n, p, 0) else p''', '''
+  u64 i = p, j = q, acc = p, st = 0;
+  if (b->n < 8) return p;
+  for (;; n--) {
+    if (!st) { if (!n) return acc; i &= 3; j &= 7; st = 1; continue; }
+    if (i > (b->n - 8) / 8) return 0;
+    u64 u = load(b, i * 8), v = j < 5 ? u & 1023 : i;
+    if (!n) return acc + j;
+    st = v != 0; i = v ? v - 1 : v; j ^= u; acc = acc * 3 + u;
+  }'''),
+    # The two states share no fact: the step of state 0 has no test to go back to.
+    'step_without_test': (f'''
+partial def go(b: Bytes, i: u64, j: u64, n: u64, acc: u64, st: u64) : u64
+  requires byteLen(b) >= 8
+:=
+  if st = 1 then
+    (if i > (byteLen(b) - 8) / 8 then 0 else
+     if n = 0 then Bit.add(acc, j) else
+     if j < 5 then go(b, i, Bit.add(j, 3), n - 1, Bit.add(acc, 1), 0)
+     else go(b, Bit.add(i, 1), Bit.xor(j, byteGet64(b, i * 8)), n - 1, Bit.add(Bit.mul(acc, 3), i), 1))
+  else
+    (if n = 0 then acc else
+     if j < 9 then go(b, 0, Bit.xor(j, 77), n - 1, Bit.mul(acc, 5), 1)
+     else go(b, Bit.add(i, 1), Bit.sub(j, 1), n - 1, Bit.add(Bit.mul(acc, 7), i), 0))
+{MAIN}if byteLen(b) >= 8 then go(b, p, q, n, p, 0) else p''', '''
+  u64 i = p, j = q, acc = p, st = 0;
+  if (b->n < 8) return p;
+  for (;; n--) {
+    if (st) {
+      if (i > (b->n - 8) / 8) return 0;
+      if (!n) return acc + j;
+      if (j < 5) { j += 3; acc++; st = 0; } else { j ^= load(b, i * 8); acc = acc * 3 + i; i++; }
+    } else {
+      if (!n) return acc;
+      if (j < 9) { i = 0; j ^= 77; acc *= 5; st = 1; } else { acc = acc * 7 + i; i++; j--; }
+    }
+  }'''),
     # A new Stat is 64 bytes of the frame that are cleared through a pointer, next to stored parameters.
     'buffer_stat': (f'''
 partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
@@ -2177,6 +2227,7 @@ MUTATIONS = [
     ('loop.fire', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else put(188,0)', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else 0', 'linux-arm64', 'address_after_or'),
     ('loop.fire', 'if lGe(s+7,216,2)then 0 else put(216,0)', '0', 'linux-arm64', 'second_address_after_or'),
     ('loop.fire', 'lTop()+lCr(185,5)+put(216,0)+put(217,0)+lIx(0)', 'lTop()+lCr(185,5)+lIx(0)', 'linux-arm64', 'inlined_over_addresses'),
+    ('loop.fire', 'if cell(166)=v+1 then put(166,0)else 0', '0', 'linux-arm64', 'step_of_replaced'),
     ('bytebuf.fire', 'if b>3 then 0 else if e>=32 then b else if f>=32 then b-1 else b-2', '0', 'linux-arm64', 'multiply_sub'),
     ('bytebuf.fire', '||lFt(d))then 32', '||cell(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
     ('xloop.fire', 'if g>=16||xlFix(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)then 32', 'native', 'let_in_pinned_register'),
