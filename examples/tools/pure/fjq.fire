@@ -1645,18 +1645,18 @@ def SHAPE_ORDER() : u64 := 1248
 -- Compares the keys of the object whose children are [o, stop) with those at h.
 -- Returns 0 when they differ, or one more than the size of the cells for an object
 -- without containers.
-partial def shapeKeys(m: MutBytes, o: u64, stop: u64, h: u64) : u64
-  requires byteLen(m) >= 65536 :=
-  if o > byteLen(m) - 65536 || h > byteLen(m) - 65536 then 0 else
+partial def shapeKeys(m: MutBytes, o: u64, stop: u64, h: u64, lim: u64) : u64
+  requires byteLen(m) >= 65536 && lim <= byteLen(m) - 65536 && stop <= lim :=
+  if h > lim then 0 else
   if o >= stop then (if byteGet64(m, h) != 0 then 0 else Bit.add(byteGet64(m, h + 8), 1)) else
   let w := byteGet64(m, o);
   let q := Bit.and(w, 4294967295);
-  if q > byteLen(m) - 65536 || Bit.shr(w, 32) != byteGet64(m, h) then 0 else
+  if q > lim || Bit.shr(w, 32) != byteGet64(m, h) then 0 else
   let f := byteGet64(m, h + 32);
   let differ := Bit.or(Bit.xor(byteGet64(m, q), byteGet64(m, h + 8)), Bit.xor(byteGet64(m, q + Bit.and(f, 15)), byteGet64(m, h + 16)));
   if Bit.and(differ, byteGet64(m, h + 24)) != 0 then 0 else
   if f >= 12288 && !eqBytes(m, q + 16, h + 40, Bit.sub(Bit.and(Bit.shr(w, 32), 268435455), 16)) then 0 else
-  shapeKeys(m, if Bit.shr(byteGet64(m, o + 8), 60) = 6 then Bit.add(byteGet64(m, o + 16), 8) else o + 16, stop, Bit.add(h, Bit.shr(f, 8)))
+  shapeKeys(m, if Bit.shr(byteGet64(m, o + 8), 60) = 6 then Bit.add(byteGet64(m, o + 16), 8) else o + 16, stop, Bit.add(h, Bit.shr(f, 8)), lim)
 
 -- The same with those at the place that the first two lengths and the first byte
 -- choose.
@@ -1669,7 +1669,8 @@ partial def shapeAt(m: MutBytes, o: u64) : u64
   Bit.add(SHAPES(), Bit.mul(Bit.and(x, 15), 1280))
 partial def shapeSame(m: MutBytes, o: u64, stop: u64) : u64
   requires byteLen(m) >= 65536 :=
-  shapeKeys(m, o, stop, shapeAt(m, o))
+  let lim := sub(byteLen(m), 65536);
+  if stop > lim then 0 else shapeKeys(m, o, stop, shapeAt(m, o), lim)
 
 -- The next container among the cells [o, stop), or stop. `mask` is 7 * 2^60, plus
 -- 2^32 for objects only. The second cell of a container is an offset, which looks
@@ -3452,7 +3453,8 @@ partial def knownKeys(m: MutBytes, v: u64) : u64
   let stop := rd(m, Bit.sub(first, 8));
   let shape := shapeAt(m, first);
   let order := Bit.add(shape, SHAPE_ORDER());
-  let same := shapeKeys(m, first, stop, shape);
+  let lim := sub(byteLen(m), 65536);
+  let same := if stop > lim then 0 else shapeKeys(m, first, stop, shape, lim);
   if same = 0 then
     let r := tapeKeys(m, v);
     if r = 0 then sortKeys(m, v) else
@@ -8493,6 +8495,7 @@ partial def parseString(m: MutBytes, v: u64, num: bool) : u64
 
 partial def lengthOf(m: MutBytes, v: u64) : u64
   requires byteLen(m) >= 65536 :=
+  if tagOf(v) = 65534 then Float.fromU64(lenOf(m, v)) else
   let k := kindOf(m, v);
   if k >= 6 then Float.fromU64(lenOf(m, v)) else
   if k = 5 then Float.fromU64(cpLen(m, strSpan(m, v))) else
@@ -12757,7 +12760,9 @@ partial def runOn(m: MutBytes, pc: u64, code: u64) : u64
     runOn(m, next, quickly(m, next))
   else
   let z := if code = Q_NUMBER() then byteSet64(m, 136, box(65531, o)) else 0;
-  let to := slowly(m, if pc = 2 then pc else byteGet64(m, 128));
+  let at := if pc = 2 then pc else byteGet64(m, 128);
+  let w := rd(m, at);
+  let to := if at > 2 && Bit.and(w, 255) >= 64 then runValue(m, at, w, byteGet64(m, 136), byteGet64(m, 144)) else slowly(m, at);
   if to >= STATUS() then Bit.sub(to, STATUS()) else runOn(m, to, quickly(m, to))
 partial def run(m: MutBytes, pc: u64) : u64
   requires byteLen(m) >= 65536 :=
