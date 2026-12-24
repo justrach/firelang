@@ -19,7 +19,7 @@ Case number i of a seed is always the same, whatever the other options are. Nine
               lines, some with bytes that are no characters
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Nine differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Ten differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -53,8 +53,12 @@ are known. They are not passed over because of how a case looks, each has to be 
    looks ahead has named that: `grep -P '(?=cb)x?c'` does not find "cb". `start_missed` accepts a difference only if GNU
    grep gives fgrep's result for the pattern with (*NO_START_OPT) before it, which turns that off.
 9. The machine code that PCRE2 10.42 makes finds "cc" with `grep -P '(?>.+b|)cc'` in "xxccb", though the group has taken
-   "ccb" for good. Its interpreter does not. `machine_code_wrong` accepts a difference only for a pattern with such a
-   group, and if GNU grep gives fgrep's result with (*NO_JIT) before the pattern, which has the interpreter do the work.
+   "ccb" for good. Its interpreter does not. With `(a)*+(?(1)b|c)` and "ac" it is the other way round.
+   `machine_code_wrong` accepts a difference only for a pattern with such a group, or one repeated like (a)*+, and if GNU
+   grep gives fgrep's result with (*NO_JIT) before the pattern, which has the interpreter do the work.
+10. PCRE2 10.42 lets a loop keep all it has if what follows cannot begin with the same, and is wrong about that before a
+   group like (?>|cc): `grep -P 'x(?:b*(?>|cc))b'` does not find "xbb". `loop_keeps` accepts a difference only for a
+   pattern with a (?>...) and if GNU grep gives fgrep's result with (*NO_AUTO_POSSESS) before it, which turns that off.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -68,6 +72,7 @@ A case that fails is made smaller and printed as an entry for FOUND in test_fgre
 """
 import argparse
 import functools
+import itertools
 import os
 from pathlib import Path
 import random
@@ -79,7 +84,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_fgrep import dense_text, find_ref_grep, resolve_bin, run_found, write_found  # noqa: E402
+from test_fgrep import dense_text, find_ref_grep, is_gnu, resolve_bin, run_found, write_found  # noqa: E402
 
 BLOCK = 98304  # GNU grep looks for NUL bytes in blocks of this size
 PAGE = 4096
@@ -343,6 +348,30 @@ def perl_expression(rng, letters, state, depth=0, fixed=False):
     return '|'.join(branches)
 
 
+def perl_loops(rng, depth=0):
+    """Loops and branches over a, b and c. Which match -P finds depends on what they try first."""
+    text = ''
+    for _ in range(rng.choice([1, 2, 2, 3])):
+        r = rng.random()
+        if r < .55 or depth > 2:
+            text += rng.choice('abc')
+        elif r < .65:
+            text += rng.choice(['[ab]', '[^a]', '.'])
+        elif r < .9:
+            text += rng.choice(['(?:', '(?:', '(', '(', '(?>', '(?|'])
+            text += '|'.join(perl_loops(rng, depth + 1) for _ in range(rng.choice([1, 1, 2, 3]))) + ')'
+        else:
+            around = rng.choice(['(?=', '(?!']) + perl_loops(rng, depth + 2)
+            text += '(?' + rng.choice(['(1', '(1', '(2', '(-1', around, around, '(?<=a', '(?<!(b)']) + ')'
+            text += '|'.join(perl_loops(rng, depth + 1) for _ in range(rng.choice([1, 2, 2]))) + ')'
+        text += rng.choice(['', '', '*', '*', '+', '?', '{0,2}', '{1,2}', '*?', '+?', '??', '*+'])
+    return text
+
+
+# every line of up to five of these letters
+LOOP_LINES = b''.join(b'%s\n' % ''.join(line).encode() for n in range(1, 6) for line in itertools.product('abc', repeat=n))
+
+
 def perl_text(rng, letters):
     lines = [''.join(rng.choice(letters) for _ in range(rng.choice([0, 1, 2, 4, 7, 12, 25]))) for _ in range(rng.randint(0, 14))]
     data = '\n'.join(lines).encode() + b'\n' * (rng.random() < .85)
@@ -521,7 +550,7 @@ def generate(seed, number, kind=None):
     rng = random.Random(f'{seed}/{number}')
     kind = kind or TURNS[number % len(TURNS)]
     case = {'names': ['f'], 'how': 'file', 'threads': rng.choice('12448'), 'kind': kind}
-    far = False
+    far = looped = False
     if kind == 'patterns':
         syntax = rng.choice(['-E', '-E', '-G', '-G', '-F'])
         case['names'] = ['f', 'g'] if rng.random() < .25 else ['f']
@@ -602,6 +631,9 @@ def generate(seed, number, kind=None):
         case['names'] = ['f', 'g'] if rng.random() < .1 else ['f']
         case['files'] = {name: perl_text(rng, letters) for name in case['names']}
         case['patterns'] = [perl_expression(rng, letters, {'groups': 0, 'ended': [], 'around': False})]
+        if rng.random() < .3:
+            case['patterns'], case['files'], case['names'] = [perl_loops(rng)], {'f': LOOP_LINES}, ['f']
+            looped = True
     elif kind == 'trees':
         syntax = '-E'
         words = rng.sample(WORDS, rng.choice([1, 1, 2, 3]))
@@ -635,6 +667,8 @@ def generate(seed, number, kind=None):
     if rng.random() < .02 and kind != 'perl':
         case['patterns'].append('')
     case['options'] = [syntax, *options(rng, COMMON if kind != 'matches' else MATCHES)]
+    if looped and rng.random() < .7:
+        case['options'] = [syntax, *rng.choice([['-o', '-n'], ['-o', '-n'], ['-o', '-b'], ['--color=always'], ['-o', '-n', '-w'], ['-o', '-i']])]
     if kind == 'trees' and 't' in case['names']:
         case['options'].append('-r')
     if kind != 'perl' and rng.random() < .4 and all(map(str.isascii, case['patterns'])) and all(map(bytes.isascii, case['files'].values())):
@@ -718,7 +752,8 @@ def selected(binary, case, work, env, threads):
 
 
 def backref_missed(case, tools, work, env):
-    """Known difference 2: a line that does match, by a back-reference to a repeated group, is one GNU grep misses."""
+    """Known difference 2, back-references to a repeated group: GNU grep misses a line that matches, or selects one that no text
+    of the group fits. Python's `re` tries every way, and has to select the same lines as fgrep."""
     extended = case['options'][0] == '-E'
     if case['options'][0] == '-F' or not repeated(case['patterns'], extended) or list(case['files']) != ['f']:
         return False
@@ -744,7 +779,7 @@ def backref_missed(case, tools, work, env):
             hit = i in theirs
         if hit:
             right.add(i)
-    return ours == right and theirs < ours
+    return ours == right and theirs != ours
 
 
 def line_before(case, tools, work, env):
@@ -864,7 +899,7 @@ def read_less(case, want, got):
     data, start = case['files'][case['names'][0]], case.get('start', 0)
     if (got[3] - start) % BLOCK and got[3] != len(data) or (want[3] - start) % PAGE and want[3] != len(data):
         return False
-    return max(map(len, data[start:max(want[3], got[3])].split(b'\n'))) > PAGE - 64
+    return max(map(len, data[start:max(want[3], got[3])].split(b'\0' if '-z' in case['options'] else b'\n'))) > PAGE - 64
 
 
 def border_moved(case, want, got, tools, work, env):
@@ -904,7 +939,7 @@ def gave_up(case, want):
 def same_with(verb, sign, case, got, tools, work, env):
     """Does GNU grep -P give what fgrep has given for a pattern with this sign in it, once the verb is before it?"""
     options, pattern = case['options'], case['patterns'][0]
-    if options[0] != '-P' or sign not in pattern or len(case['patterns']) > 1:
+    if options[0] != '-P' or not re.search(sign, pattern) or len(case['patterns']) > 1:
         return False
     pattern = f'^(?:{pattern})$' if '-x' in options else f'(?<!\\w)(?:{pattern})(?!\\w)' if '-w' in options else pattern
     plain = {**case, 'options': without(options, '-x', '-w'), 'patterns': [verb + pattern]}
@@ -913,11 +948,15 @@ def same_with(verb, sign, case, got, tools, work, env):
 
 
 def start_missed(*found):
-    return same_with('(*NO_START_OPT)', '(?=', *found)
+    return same_with('(*NO_START_OPT)', r'\(\?=', *found)
 
 
 def machine_code_wrong(*found):
-    return same_with('(*NO_JIT)', '(?>', *found)
+    return same_with('(*NO_JIT)', r'\(\?>|\)(?:[*+?]|\{[\d,]+\})\+', *found)
+
+
+def loop_keeps(*found):
+    return same_with('(*NO_AUTO_POSSESS)', r'\(\?>', *found)
 
 
 def difference(case, tools, work, env, tries=1):
@@ -938,7 +977,9 @@ def difference(case, tools, work, env, tries=1):
             return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
             rules = () if case['options'][0] == '-P' else (backref_missed, matches_missed, line_before, assertion_lost)
-            if gave_up(case, want) or start_missed(case, got, tools, work, env) or machine_code_wrong(case, got, tools, work, env) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
+            faults = (start_missed, machine_code_wrong, loop_keeps)
+            if (gave_up(case, want) or any(fault(case, got, tools, work, env) for fault in faults) or any(rule(case, tools, work, env) for rule in rules)
+                    or border_moved(case, want, got, tools, work, env)):
                 difference.known += 1
                 return None
             return want, got
@@ -1047,6 +1088,23 @@ def entry(case):
             f"'threads': {case['threads']!r},\n     'files': {{{files}}}}},")
 
 
+def gnu_grep():
+    """The reference: grep, or what Homebrew calls ggrep where grep is another one."""
+    found = find_ref_grep()
+    other = shutil.which('ggrep')
+    return found if is_gnu(found) or not other else Path(other).resolve()
+
+
+def other_rules(grep):
+    """What this GNU grep judges by other tables than the ones that fgrep follows: {reason: [kind or locale]}."""
+    rules = {}
+    if sys.platform != 'linux':
+        rules['the C library here has its own tables of characters'] = ['characters', 'C.UTF-8']
+    if b'PCRE2 10.42' not in subprocess.run([str(grep), '-V'], capture_output=True).stdout:
+        rules['-P follows PCRE2 10.42'] = ['perl']
+    return rules
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('candidate', help='path or name of the fgrep binary')
@@ -1054,19 +1112,26 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--kind', choices=KINDS, help='only this kind')
     parser.add_argument('--only', type=int, metavar='NUMBER', help='only this case')
-    parser.add_argument('--ref-grep', type=Path, help='the reference (default: grep)')
+    parser.add_argument('--ref-grep', type=Path, help='the reference (default: grep, or ggrep if that is not GNU grep)')
     args = parser.parse_args()
-    tools = resolve_bin(args.candidate), args.ref_grep or find_ref_grep()
+    tools = resolve_bin(args.candidate), args.ref_grep or gnu_grep()
     version = subprocess.run([str(tools[1]), '--version'], capture_output=True).stdout.split(b'\n')[0].decode()
     if 'GNU grep' not in version:
         raise SystemExit(f'fuzz_fgrep: the reference has to be GNU grep, not {version or tools[1]}')
+    left_out = other_rules(tools[1])
+    for reason in left_out:
+        print(f'NOTE: left out {" and ".join(left_out[reason])}: {reason}')
+    left_out = {kind for kinds in left_out.values() for kind in kinds}
     env = {'PATH': os.environ.get('PATH', ''), 'LC_ALL': 'C'}
-    failed = slow = 0
+    failed = slow = skipped = 0
     numbers = [args.only] if args.only is not None else range(args.cases)
     with tempfile.TemporaryDirectory(prefix='fuzz-fgrep-') as root:
         work = Path(root).resolve() / 'work'
         for number in numbers:
             case = generate(args.seed, number, args.kind)
+            if case['kind'] in left_out or 'C.UTF-8' in left_out and case.get('locale') == 'C.UTF-8':
+                skipped += 1
+                continue
             try:
                 results = difference(case, tools, work, env)
             except Slow:
@@ -1088,7 +1153,8 @@ def main():
                           + (f' --kind {args.kind}' if args.kind else ''), flush=True)
                 difference.known = known
     print(f'fuzz_fgrep: {len(numbers)} cases of seed {args.seed} against {version}: {failed} differ, '
-          f'{difference.known} known differences, {slow} without an answer from the reference in time')
+          f'{difference.known} known differences, {slow} without an answer from the reference in time'
+          + (f', {skipped} left out' if skipped else ''))
     return 1 if failed else 0
 
 

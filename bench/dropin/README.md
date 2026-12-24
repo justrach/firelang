@@ -50,13 +50,17 @@ Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed 
 
 ### Random Searches Against GNU grep (`fuzz_fgrep.py`)
 
-`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The five differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
+`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
 
 ```sh
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep                        # 1200 cases of seed 1, about a minute
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --cases 20000 --seed 7
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --kind large --seed 3
 ```
+
+Where `grep` is not GNU grep, as on macOS, the reference is `ggrep`, which is its name from Homebrew. Characters outside ASCII and `-P` are left out where the reference has other tables than fgrep follows, and a line of the output says so.
+
+One difference depends on more than the file: GNU grep keeps the larger buffer that a long line made necessary. A file whose first NUL byte is behind the first 96 KiB is searched as text up to there, unless a file with a long line came before it: `grep needle text-then-nul` prints lines of which `grep needle long-line text-then-nul` prints none. fgrep always prints them, with one thread or with many, and wherever the file stands.
 
 ### Random Trees for `ffd` and `fdu` (`fuzz_walk.py`)
 
