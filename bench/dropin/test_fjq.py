@@ -26,6 +26,14 @@ def differ(text):
         raise SystemExit(f'test_fjq: {len(FOUND)} differences, the rest is not checked')
 
 
+def died(ref, cand, args):
+    """Whether jq itself died of a signal: that says nothing about the candidate."""
+    if ref.returncode < 0 <= cand.returncode:
+        print(f'note: this jq died of signal {-ref.returncode}: {args!r}')
+        return True
+    return False
+
+
 def resolve_bin(arg):
     path = Path(arg)
     if path.exists() or os.sep in arg:
@@ -1420,7 +1428,7 @@ def check_system(ref_jq, candidate, work, env):
             here = {**env, **more}
             # through the same shell for both, which may add variables of its own
             ref, cand = (subprocess.run([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
-            if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+            if not died(ref, cand, args) and (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
                 text = f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r:.2000}\nhere={cand!r:.2000}'
                 # fjq reads TZ as the C library of Linux does, on every system
                 if sys.platform != 'linux' and more.get('TZ', 'UTC') != 'UTC':
@@ -1496,7 +1504,7 @@ def check_stream(ref_jq, candidate, work, env):
     def agree(args, text):
         nonlocal passed
         ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
-        if ref != cand and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+        if not died(ref, cand, args) and ref != cand and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
             differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
         passed += 1
 
@@ -1547,7 +1555,7 @@ MODULES = {
     'lib/badd.json': '{"a":\n', 'lib/empty.jq': '', 'lib/empty.json': '', 'lib/rea.jq': 'include "a"; def viaa: f;\n',
     'lib/cy1.jq': 'import "cy2" as y; def u: 1;\n', 'lib/cy2.jq': 'import "cy1" as x; def v: 2;\n', 'lib/isdir.jq/x': '', 'lib/dd.json/x': '',
     'lib/args.jq': 'def aa: $x, $__prog_args; def ab: $x; def ac: input; def ad: $ENV.HOME == env.HOME;\n', 'lib/late.jq': 'def one: 1;\nimport "b" as b;',
-    'lib/unf.jq': 'def one: 1', 'lib/twice.jq': 'def f: 1; def g: f; def f: 2; def h: f; def r: if . > 3 then . else . + 1 | r end;\n',
+    'lib/around.jq': 'def h: $ENV.HOME; def i: env | has("HOME");', 'lib/zone.jq': 'def z: 0 | strflocaltime("%Z");', 'lib/unf.jq': 'def one: 1', 'lib/twice.jq': 'def f: 1; def g: f; def f: 2; def h: f; def r: if . > 3 then . else . + 1 | r end;\n',
     'sub/prog.jq': 'import "sib" as s; s::t, get_prog_origin\n', 'sub/prog2.jq': 'import "sib" as s {search:"./"}; s::t, get_prog_origin\n', 'sub/sib.jq': 'def t: "sib";\n',
 }
 MODULE_CALLS = [
@@ -1586,18 +1594,19 @@ def check_modules(ref_jq, candidate, work, env):
     calls += [['-L', 'lib', '-nc', f'import "{path}" as a{more}; 1'] for path in MODULE_PATHS for more in ('', ' {optional:true}')]
     calls += [['-nc', '-f', 'sub/prog.jq'], ['-nc', '-f', 'sub/prog2.jq'], ['-L', 'sub', '-nc', '-f', 'sub/prog.jq'], ['-nc', '1', '-L'], ['-nL', 'lib', '1'], ['--library-path', 'lib', '-n', '1'],
               ['-nc', 'include "lib/b"; g'], ['-nc', f'include "{top}/lib/b"; g'], ['-nc', 'include "b" {search:"%s/lib"}; g' % top], ['-L', 'nonex', '-nc', 'get_search_list'],
-              ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
+              ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '', '-nc', 'include "lib/b"; g'], ['-L', '', '-nc', 'include "b"; g'], ['-L', 'nonex', '-L', 'lib', '-nc', 'include "b"; g'], ['-L', 'nonex', '-L', 'lib/../lib', '-nc', 'get_search_list'],
+              ['-L', 'lib', '-c', 'import "args" as d; [., d::ac]'], ['-L', 'lib', '-nc', 'import "around" as d; d::h, d::i'], ['-L', 'lib', '-nc', 'import "zone" as d; d::z'], ['-L', 'lib', '-nc', 'import "args" as d; d::ac, d::ad'], ['-L', 'lib', '-nc', 'import "args" as d; [d::ac]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
     passed = 0
     for args in calls:
         ref, cand = (subprocess.run([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
         # a message without a place in a program is the same as well
         alone = ref.returncode == 3 and b' at /' not in ref.stderr and b'top-level' not in ref.stderr
-        if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr:
+        if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr):
             differ(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
         passed += 1
     for home in ({}, {'HOME': str(top / 'lib')}, {'HOME': str(top / 'none')}, {'HOME': ''}, {'HOME': 'home'}):
         ref, cand = (subprocess.run([str(tool), '-nc', '[1] | keys'], cwd=top, env={**{k: v for k, v in env.items() if k != 'HOME'}, **home}, capture_output=True, timeout=30) for tool in (ref_jq, candidate))
-        if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+        if not died(ref, cand, home) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
             differ(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
         passed += 1
     return passed
@@ -1608,16 +1617,17 @@ def check_module_facts(ref_jq, candidate, work, env):
     top = (work / 'facts').resolve()
     (top / 'sub').mkdir(parents=True)
     constants = ['-1', '3-1', '(2*3)', '7/2', '7%3', '(1==1)', '(1<2)', '("a"+"b")', '(1/0)', '(1+1+1)', '[1,2+3]', '{b:(1+2)}', '([1]+[2])', '1.10', '(1.10+0)', '(100000000000000000000+0)', '({a:1}+{b:2})', '("a"*2)',
-                 '(1|2)', '(null+1)', '("a,b"/",")', '"x\\(1)"', '$x', '[]', '{}', 'null']
+                 '(1|2)', '(null+1)', '("a,b"/",")', '"x\\(1)"', '$x', '[]', '{}', 'null', '[.x, 1]', '[1, .x]', '{(1): 2}', '{("a"): 2}', '(1,2)', '{a: (1,2)}', '{a: 1, b: .x}']
     texts = {'b': 'def b: 1;', 'c': 'module {};', 'e': ' ', 'comment': '# c', 'sum': '1+1', 'main': 'def x: 1; .', 'sub/c': 'module {a:1};', 'bad': 'syntax error (', 'three': 'module 3; def x: 1;', 'sub/sub': 'def q: 1;',
-             'a': 'module {"name":"a","version":1.50,"k":[1,{"x":"\\u0061"}],"deps":3,"defs":4}; import "b" as b; import "./sub/c" as c {"search":"./","z":1}; import "d" as $d; import "d" as $e {search:["../q","x"]};'
+             'a': 'module {"name":"a","version":1.50,"k":[1,{"x":"\\u0061"}],"deps":3,"defs":4}; import "b" as b; import "./sub/c" as c {"search":"./","z":1}; import "d" as $d; import "d" as $e {search:["../q","x"]}; import "d" as $r {raw:true};'
                   'include "b" {"as":"zz","relpath":7,"is_data":0}; def f: 1; def g(x): def h: 2; x; def f(a;b;$c): 3; def f: 4;',
-             'none': 'import "nope" as n; def x: y;', 'names': 'def z: 1; def a: z; def z: 2; def b(x; $y; $z): 1; def _x: 1; def m::x: 1;', 'late': 'import "b" as b; module {};'}
+             'none': 'import "nope" as n; def x: y;', 'names': 'def z: 1; def a: z; def z: 2; def b(x; $y; $z): 1; def _x: 1; def m::x: 1;', 'late': 'import "b" as b; module {};', 'large': ' '.join(f'def f{i}: {i};' for i in range(2500)), 'wide': 'def f: [' + '1,' * 600000 + '1]; def g(a): f;'}
     texts |= {f'constant{i}': 'module {a:%s};' % text for i, text in enumerate(constants)}
     for name, text in texts.items():
         (top / f'{name}.jq').write_text(text)
-    calls = [(['-nc', '--arg', 'x', name, '$x | modulemeta', *flags], b'') for name in [*texts, 'nope', './a', '../facts/b', '/nope', '', 'sub/sub', 'sub', 'b.jq', 'q\\b'] for flags in ([], ['-L', '.'], ['-L', 'nonex', '-L', str(top)])]
+    calls = [(['-nc', '--arg', 'x', name, '$x | modulemeta', *flags], b'') for name in [*(name for name in texts if name not in ('large', 'wide')), 'nope', './a', '../facts/b', '/nope', '', 'sub/sub', 'sub', 'b.jq', 'q\\b'] for flags in ([], ['-L', '.'], ['-L', 'nonex', '-L', str(top)])]
     calls += [(['-L', '.', '-c', *args], data) for args, data in [
+        (['-n', '"large", "wide" | modulemeta'], b''),
         (['-n', '[range(300) as $i | ("a", "b", "e") | modulemeta | .defs | length] | add'], b''), (['-n', 'def f($n): if $n == 0 then ("a" | modulemeta) else (f($n - 1) | {x: .}) end; f(50)'], b''),
         (['.x as $x | .n | modulemeta | [$x, .deps[0]]'], b'{"n":"a","x":[1,2]}\n{"n":"b","x":3}\n{"n":"zz"}\n{"n":"e"}\n[1]\n'), (['[.[] | try modulemeta catch .]'], b'["a","b",null,"nope","../x"]'),
         (['-n', 'reduce ("a", "b", "c") as $m ([]; . + [$m | modulemeta]) | ., (.[0].deps |= length)'], b''), (['-n', '[inputs | modulemeta]'], b'"a" "b" "c"'), (['-n', 'input as $a | ($a | modulemeta), input'], b'"a" "b" "c"'),
@@ -1627,7 +1637,7 @@ def check_module_facts(ref_jq, candidate, work, env):
     for args, data in calls:
         ref, cand = (subprocess.run([str(tool), *args], cwd=top, env={**env, 'HOME': str(top / 'none')}, input=data, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
         # the message about a text that is no module may have other words
-        if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or (ref.returncode or not ref.stderr) and ref.stderr != cand.stderr:
+        if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or (ref.returncode or not ref.stderr) and ref.stderr != cand.stderr or bool(ref.stderr) != bool(cand.stderr)):
             differ(f'modulemeta: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
     return len(calls)
 
@@ -1685,24 +1695,75 @@ def check_whole_numbers(agree):
 def check_special_functions(ref_jq, candidate, work, env):
     """erf, erfc and the Bessel functions: near what the C library of jq says, whose last digits are not always right."""
     rng = random.Random(4259)
-    points = [rng.choice([1, 1, 1, -1]) * (rng.uniform(0, 100) if rng.random() < 0.6 else 10 ** rng.uniform(-20, 2)) for _ in range(300)] + [1.0, 3.0, 25.0, 24.999999, 6.0]
-    pairs = [(rng.randint(-3, 20), abs(x)) for x in points]
+    points = [rng.choice([1, 1, 1, -1]) * (rng.uniform(0, 100) if rng.random() < 0.6 else 10 ** rng.uniform(-20, 2)) for _ in range(300)] + [1.0, 3.0, 25.0, 24.999999, 6.0, 12.5, 13.0, 14.25]
+    pairs = [(rng.randint(-3, 20), abs(x)) for x in points] + [(n, x) for n in (3, 10, 12) for x in (2.404825557695773, 5.520078110286311, 8.653727912911013)] + [(200, 150.5), (1000, 900.0), (-7, 3.5)]
     calls = [(f'map({name})', points, 1e-15) for name in ('erf', 'erfc', 'j0', 'j1', 'y0', 'y1')] + [(f'map({name}(.[0]; .[1]))', pairs, 1e-14) for name in ('jn', 'yn')]
-    exact = ['0 | j0, j1, y0, y1, erf, erfc', 'infinite | j0, y1, erf, erfc', '(-infinite) | erf, erfc, y0', 'nan | j0, erf', '30, -30, 6, -6 | erf', '30, -30 | erfc', 'yn(3; 0), jn(3; 0), jn(0; 0), yn(3; -1), jn(1.9; 0)', '"a" | erf', 'jn("a"; 1)', 'yn(1; "b")', '(-0.0) | erf']
+    exact = ['0 | j0, j1, y0, y1, erf, erfc', 'infinite | j0, y1, erf, erfc', '(-infinite) | erf, erfc, y0', 'nan | j0, erf', '30, -30, 6, -6 | erf', '30, -30 | erfc', 'yn(3; 0), jn(3; 0), jn(0; 0), yn(3; -1), jn(1.9; 0)', '"a" | erf', 'jn("a"; 1)', 'yn(1; "b")', '(-0.0) | erf'] + ([] if sys.platform == 'darwin' else ['1e-320, 1e-300, 5e-324, -1e-310 | erf'])
     passed = 0
     for program, values, least in calls:
         ref, cand = (run_tool(tool, ['-c', program], work, env, json.dumps(values).encode()) for tool in (ref_jq, candidate))
-        if ref.returncode == 3:
+        if ref.returncode == 3 or died(ref, cand, program):
             continue
         for x, a, b in zip(values, json.loads(ref.stdout), json.loads(cand.stdout), strict=True):
-            if (a is None) != (b is None) or a is not None and a != b and abs(a - b) > least + 1e-12 * abs(a):
+            if (a is None) != (b is None) or a is not None and a != b and abs(a - b) > 1e-12 * abs(a) + (0 if isinstance(x, tuple) and abs(x[0]) > x[1] else least):
                 differ(f'{program} of {x}: jq {a}, here {b}')
             passed += 1
+    # the nearest doubles, worked out with 130 digits
+    for program, value in [
+        ('2.2180181514271453 | erfc', 0.0017083093759642785), ('2.75 | erfc', 0.00010062192211963683), ('3.245273407906118 | erfc', 4.442884233642663e-06),
+        ('3.4964206018820603 | erfc', 7.626691440177934e-07), ('3.751957310899201 | erfc', 1.1201462326998026e-07),
+        ('4.626373179961756 | erfc', 6.04261606363269e-11), ('5.5 | erfc', 7.357847917974398e-15), ('0.3 | erf', 0.3286267594591274),
+        ('0.75 | erf', 0.7111556336535151), ('1.25 | erf', 0.9229001282564583), ('jn(4; 2.404825557695773)', 0.06474666616417797),
+        ('jn(5; 2.404825557695773)', 0.01638924320480585), ('jn(7; 2.404825557695773)', 0.000600688365732954),
+        ('jn(7; 5.520078110286311)', 0.0881464684159767), ('jn(3; 8.653727912911013)', -0.2424536993367385), ('jn(12; 7.5)', 0.0052250446858034625),
+        ('jn(20; 3.0)', 1.2275946737992987e-15), ('yn(2; 0.8935769662791675)', -1.9683157370519102), ('yn(3; 2.197141326031017)', -0.9481163659927728),
+        ('yn(4; 3.957678419314858)', -0.5019982485307807), ('yn(6; 12.5)', -0.13608311614292767), ('yn(9; 2.5)', -2100.112139274669),
+        ('2.404825557695773 | j0', -6.10876525973673e-17), ('3.8317059702075125 | j1', -6.149807356994906e-17), ('25.25 | j1', -0.09653920971948139),
+        ('0.8935769662791675 | y0', -2.3389279284062102e-17), ('20.0 | y0', 0.06264059680938383)]:
+        out = run_tool(candidate, ['-nc', program], work, env, None)
+        if out.returncode or float(out.stdout) != value:
+            differ(f'{program}: here {out!r}, and it is {value!r}')
+        passed += 1
     for program in exact:
         ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
-        if ref.returncode != 3 and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+        if not died(ref, cand, program) and ref.returncode != 3 and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
             differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
         passed += 1
+    return passed
+
+
+def check_search_paths(ref_jq, candidate, work, env):
+    """Modules that import others, in places that `search` and -L name in many ways."""
+    rng = random.Random(1851)
+    search = ['""', '"."', '"./"', '"sub"', '"./sub"', '"/"', '["","sub"]', '["sub",""]', '[null,"",3]', '"deep"', '"./deep"', '"~"', '"$ORIGIN"', '[]', 'null', '".."', '{"a":1}', '"sub/"']
+    where = lambda share: ' {search:%s}' % rng.choice(search) if rng.random() < share else ''
+    passed = 0
+    for round_ in range(30):
+        home = work / f'search{round_}'
+        (home / 'sub/deep').mkdir(parents=True)
+        (home / 'deep').mkdir()
+        for folder in ('.', 'sub', 'deep', 'sub/deep'):
+            for name, other in zip('abcd', 'bcd ', strict=True):
+                if rng.random() < 0.6:
+                    text = f'def me: "{folder}/{name}"; def all: [me];'
+                    if other != ' ' and rng.random() < 0.7:
+                        text = f'import "{rng.choice(["", "", "sub/", "deep/"])}{other}" as z{where(0.6)}; def all: ["{folder}/{name}", z::all];'
+                    (home / folder / f'{name}.jq').write_text(text)
+        for _ in range(12):
+            name = rng.choice(['a', 'b', 'c', 'd', 'sub/a', 'sub/b', 'deep/c', 'deep/d', 'sub/deep/d', './a'])
+            args = ['-nc', *(x for _ in range(rng.randrange(3)) for x in ('-L', rng.choice(['', '.', './', 'sub', 'deep', './deep', 'sub/deep', 'nope', '..', '/'])))]
+            program = rng.choice([f'import "{name}" as m{where(0.4)}; m::all', f'include "{name}"{where(0.4)}; all', f'"{name}" | modulemeta',
+                                  f'import "{name}" as m{where(0.4)}; [m::all, ("{name}" | modulemeta)]', f'"{name}" | try modulemeta catch .'])
+            if rng.random() < 0.3:
+                (home / 'sub/program.jq').write_text(program)
+                args += ['-f', 'sub/program.jq']
+            else:
+                args.append(program)
+            ref, cand = (run_tool(tool, args, home, env, None) for tool in (ref_jq, candidate))
+            if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                files = {str(p.relative_to(home)): p.read_text() for p in sorted(home.rglob('*.jq'))}
+                differ(f'search: args={args!r} files={files!r}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
     return passed
 
 
@@ -1717,9 +1778,23 @@ def check_cuts(ref_jq, candidate, work, env):
             (work / 'cut2').write_text(end)
             for args in (['--stream', '-c', '.'], ['-c', '[., input_filename]'], ['--stream-errors', '-c', '[., input_line_number]'], ['-nc', '[range(4) | try input catch .]']):
                 ref, cand = (run_tool(tool, [*args, 'cut1', 'cut2'], work, env, None) for tool in (ref_jq, candidate))
-                if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
                     differ(f'cut: args={args!r} files={start!r} {end!r}\njq  ={ref!r}\nhere={cand!r}')
                 passed += 1
+    # so many events that the memory for them has to grow on the way
+    many = json.dumps({'a': [[i] for i in range(200000)], 'b': 2}).encode()
+    ref, cand = (run_tool(tool, ['-c', '-s', '--stream', 'length, .[-3:], .[399990]'], work, env, many) for tool in (ref_jq, candidate))
+    if not died(ref, cand, 'many events') and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+        differ(f'many events: jq={ref!r}\nhere={cand!r}')
+    passed += 1
+    # words, numbers and strings in two parts
+    for text in [b'[1,true,{"a":null,"b":12.5e3},"x\\u00e9y"] [false]\n', b'[tru,1]\n', b'[1,2,{"a":nul}]\n[1]\n', b'{"abc":[1,{"d":[]}]} 5 "t"\n']:
+        ref = run_tool(ref_jq, ['--stream', '-c', '.'], work, env, text)
+        for at in range(1, len(text) - 1):
+            cand = trickle(candidate, ['--stream', '-c', '.'], work, env, [text[:at], text[at:]])
+            if not died(ref, cand, text) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                differ(f'pieces: {text!r} cut at {at}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
     return passed
 
 
@@ -1859,8 +1934,7 @@ def run_suite(candidate):
             cand = run_tool(candidate, args, work, env, stdin_data)
             if cut(stdin_data) and cand.returncode in (0, 5):
                 return
-            if ref.returncode < 0 <= cand.returncode:
-                print(f'note: this jq died of signal {-ref.returncode}: {label} {args!r}')
+            if died(ref, cand, args):
                 return
             got, want = (cand.returncode, cand.stdout, cand.stderr), (ref.returncode, ref.stdout, ref.stderr)
             # jq pads the program text in its message about a compile error
@@ -1944,7 +2018,7 @@ def run_suite(candidate):
             for form in TRIES:
                 args, document = ['-c', form % expression], b'{"a":{"b":1}}'
                 ref, cand = (run_tool(tool, args, work, env, document) for tool in (ref_jq, candidate))
-                if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or ref.returncode != 3 and ref.stderr != cand.stderr:
+                if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or ref.returncode != 3 and ref.stderr != cand.stderr):
                     differ(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
                 passed += 1
 
@@ -1960,11 +2034,12 @@ def run_suite(candidate):
                 passed += 1
         for program in SOURCES:
             ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
-            if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+            if not died(ref, cand, program) and (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
                 differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
             passed += 1
         passed += check_modules(ref_jq, candidate, work, env)
         passed += check_module_facts(ref_jq, candidate, work, env)
+        passed += check_search_paths(ref_jq, candidate, work, env)
         passed += check_shapes(agree)
         passed += check_whole_numbers(agree)
         passed += check_special_functions(ref_jq, candidate, work, env)

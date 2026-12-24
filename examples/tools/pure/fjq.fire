@@ -14270,7 +14270,7 @@ partial def pathOf(m: MutBytes, r: u64, i: u64, k: u64) : u64
   if !isStr(dir) then V_NULL() else
   let d := strSpan(m, dir);
   let rel := strSpan(m, rd(m, add(i, I_PATH())));
-  if spanLen(d) = 0 || Bit.and(k, 1) = 1 && spanLen(rel) = 0 then V_NULL() else
+  if spanLen(d) = 0 && rd(m, add(r, M_DIR())) = 0 || Bit.and(k, 1) = 1 && spanLen(rel) = 0 then V_NULL() else
   let c := rb(m, spanAt(d));
   let tilde := spanLen(d) > 1 && c = 126 && rb(m, add(spanAt(d), 1)) = 47;
   let origin := spanLen(d) > 7 && eqLit(m, spanAt(d), lit("$ORIGIN/"), 0);
@@ -14691,7 +14691,7 @@ partial def startMeta(m: MutBytes) : u64 :=
   let a := set(m, 1784, get(m, 248));
   if !isStr(name) then metaError(m, strLit(m, lit("modulemeta input module name must be a string"))) else
   if hasNul(m, strSpan(m, name)) then metaError(m, strLit(m, lit("Module path contains a NUL byte"))) else
-  let r := newModule(m, name, strLit(m, lit("")), rd(m, add(mainModule(m, get(m, 1784)), M_DIR())), 0);
+  let r := newModule(m, name, strLit(m, lit("")), 0, 0);
   let b := newImport(m, r, name, 0, 0, V_NONE(), V_NULL());
   let c := set(m, 1856, r);
   -- not in the directory of the program itself
