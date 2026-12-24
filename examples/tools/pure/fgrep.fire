@@ -208,6 +208,8 @@ def L_NEXT() : u64 := 67392   -- what the automaton selects next behind L_NEXTAT
 def L_NEXTAT() : u64 := 67400
 def L_NEXTTO() : u64 := 67408
 def G_BASE() : u64 := 67416   -- where the piece of the last match begins, see plNext
+def G_PIECE() : u64 := 67424  -- the number of the piece
+def G_NOTES() : u64 := 67432  -- how many T_LOOKs there are, see notes
 
 -- Whole run.
 def G_OUT() : u64 := 66432  -- bytes waiting in the output area
@@ -3907,7 +3909,7 @@ partial def forAutomata(a: MutBytes, n: u64, edge: u64, list: u64, head: u64, ta
   forAutomata(a, nNext(a, n), left, list, if head = 0 then node else head, node)
 
 -- Nodes of the NFA that only plRun walks, which tries the branches of a split in Perl's order: the first out first.
-def Q_LOOK() : u64 := 11     -- x = NFA of what is looked for, second out = kind
+def Q_LOOK() : u64 := 11     -- x = NFA of what is looked for, second out = kind | 128 if loopNoted | number of its notes << 8
 def Q_RETREAT() : u64 := 12  -- go back x characters
 def Q_STAY() : u64 := 13     -- x = slot with the position where a round of a loop began: the second out if that is here
 
@@ -3922,6 +3924,23 @@ partial def markOf(a: MutBytes, n: u64) : u64
   let u := byteSet64(a, G_NMARK(), Bit.add(k, 1));
   let v := p32(a, Bit.add(n, 16), slot);
   slot
+
+def isItem(op: u64) : bool := op = Q_BYTE() || op = Q_SET() || op = Q_CHAR()
+
+-- What is found from one place in a loop over one character is found from every place of that loop. Does the NFA at x
+-- begin with such a loop? Then the node behind it notes in the notes k where the loop has ended, and plRun keeps what it
+-- finds. Groups that are referred to would have to be kept as well.
+partial def loopNoted(a: MutBytes, x: u64, k: u64) : bool
+  requires byteLen(a) >= AR()
+:=
+  let s := if isItem(g32(a, x)) then qOut(a, x) else x;
+  if byteGet64(a, P_CAPS()) != 0 || byteGet64(a, P_KEEP()) != 0 || s = 0 || g32(a, s) != Q_SPLIT() then false else
+  let lazy := qAlt(a, s) != 0 && isItem(g32(a, qAlt(a, s))) && qOut(a, qAlt(a, s)) = s;
+  let item := if lazy then qAlt(a, s) else qOut(a, s);
+  let end := if lazy then qOut(a, s) else qAlt(a, s);
+  if item = 0 || end = 0 || !isItem(g32(a, item)) || qOut(a, item) != s || g32(a, end) != Q_JUMP() || (x != s && x != item) then false else
+  let v := p32(a, Bit.add(end, 4), k);
+  true
 
 def PL_NODE() : u64 := 0
 def PL_SEQ() : u64 := 1
@@ -4017,12 +4036,20 @@ partial def plCompile(a: MutBytes, what: u64, n: u64, f: u64, k: u64, m: u64) : 
       let e := mkQ(a, Q_SAVE(), Bit.add(Bit.mul(y, 2), 1));
       join(a, frag(s, s), join(a, g, frag(e, e), false), false)
     )
+    else if op = T_LOOK() then (
+      let e := plCompile(a, PL_WHOLE(), x, 0, y, 0);
+      let q := mkQ(a, Q_LOOK(), e);
+      let number := Bit.add(byteGet64(a, G_NOTES()), 1);
+      let v := byteSet64(a, G_NOTES(), number);
+      let loops := e != 0 && y != BEHIND() && y != NOT_BEHIND() && loopNoted(a, e, number);
+      let u := setAlt(a, q, Bit.or(Bit.or(y, if loops then 128 else 0), Bit.shl(number, 8)));
+      frag(q, q)
+    )
     else (
       let q := if op = T_BYTE() then mkQ(a, Q_BYTE(), x) else if op = T_SET() then mkQ(a, Q_SET(), x) else if op = T_CHAR() then mkQ(a, Q_CHAR(), x)
                else if op = T_ASSERT() then mkQ(a, Q_ASSERT(), x) else if op = T_BREF() then mkQ(a, Q_BREF(), x)
-               else if op = T_KEEP() then mkQ(a, Q_SAVE(), 0) else if op != T_LOOK() then mkQ(a, Q_JUMP(), 0)
-               else mkQ(a, Q_LOOK(), plCompile(a, PL_WHOLE(), x, 0, y, 0));
-      let u := if op = T_BREF() || op = T_LOOK() then setAlt(a, q, y) else 0;
+               else if op = T_KEEP() then mkQ(a, Q_SAVE(), 0) else mkQ(a, Q_JUMP(), 0);
+      let u := if op = T_BREF() then setAlt(a, q, y) else 0;
       frag(q, q)
     )
   )
@@ -5297,6 +5324,18 @@ partial def plSeen(a: MutBytes, b: Bytes, q: u64, pos: u64) : bool
   let marks := byteGet64(a, G_NMARK());
   explored(a, b, q, if marks = 0 then 0 else Bit.shl(marksAt(a, marks, pos, 0), 4), pos)
 
+-- The seven notes with number k > 0 about what a T_LOOK looks for: where its first loop was left last; for the last time
+-- that it was found, from where to where that loop has gone, the piece, and the end + 1; the generation that explored
+-- has for it, and the piece that this belongs to.
+def notes(a: MutBytes, k: u64) : u64
+  requires byteLen(a) >= AR()
+:= capSlot(a, Bit.add(Bit.add(Bit.mul(Bit.add(byteGet64(a, P_GROUP()), 1), 2), byteGet64(a, G_NMARK())), Bit.mul(Bit.sub(k, 1), 7)))
+
+-- What plRun returns for the NFA x at pos if the notes at w know it, or 0. `next` is where its loop begins.
+def noticed(a: MutBytes, w: u64, next: u64, none: bool) : u64
+  requires byteLen(a) >= AR()
+:= if none || g64(a, Bit.add(w, 24)) != byteGet64(a, G_PIECE()) || next < g64(a, Bit.add(w, 8)) || next > g64(a, Bit.add(w, 16)) then 0 else g64(a, Bit.add(w, 32))
+
 -- Go on at node q and position pos; q = 0 resumes the newest record above `base`. Returns the end + 1 of the first match in
 -- Perl's order, and leaves the end of the records in G_SP, or returns 0. To look around it calls itself.
 partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) : u64
@@ -5366,16 +5405,39 @@ partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) :
     plRun(a, b, if e = NONE() then 0 else out, e, sp, base)
   )
   else if op = Q_LOOK() then (
-    let kind := qAlt(a, q);
+    let kind := Bit.and(qAlt(a, q), 127);
+    let loops := Bit.and(qAlt(a, q), 128) != 0;
+    let w := notes(a, Bit.shr(qAlt(a, q), 8));
+    let split := g32(a, x) = Q_SPLIT();
+    let next := if !loops || split then pos else stepOver(a, b, x, pos, hi);
+    let known := if loops then noticed(a, w, next, next = 0 && !split) else 0;
+    if known != 0 then (
+      let to := if kind = NOT_AHEAD() then 0 else out;
+      plRun(a, b, to, if kind = ATOMIC() then Bit.sub(known, 1) else pos, sp, base)
+    ) else
     let forks := Bit.add(byteGet64(a, G_FORKS()), 1);
     let u0 := byteSet64(a, G_FORKS(), forks);
     if forks > FORKS() && plSeen(a, b, q, pos) then plRun(a, b, 0, 0, sp, base) else
-    let gen := byteGet64(a, G_MEMOGEN());
-    let u1 := byteSet64(a, G_MEMOGEN(), byteGet64(a, G_GENS()));
-    let r := plRun(a, b, x, pos, sp, sp);
+    let piece := byteGet64(a, G_PIECE());
+    let old := if g64(a, Bit.add(w, 48)) = piece then g64(a, Bit.add(w, 40)) else 0;
+    let gen := if old != 0 then old else Bit.add(byteGet64(a, G_GENS()), 1);
+    let u1 := if old != 0 then 0 else (
+                let v1 := byteSet64(a, G_GENS(), gen);
+                let v2 := p64(a, Bit.add(w, 48), piece);
+                p64(a, Bit.add(w, 40), gen)
+              );
+    let outer := byteGet64(a, G_MEMOGEN());
     let u2 := byteSet64(a, G_MEMOGEN(), gen);
+    let r := plRun(a, b, x, pos, sp, sp);
+    let u3 := byteSet64(a, G_MEMOGEN(), outer);
     -- what was tried on the way to a match may be tried again
-    let u3 := if r = 0 then 0 else byteSet64(a, G_GENS(), Bit.add(byteGet64(a, G_GENS()), 1));
+    let u4 := if r = 0 then 0 else p64(a, Bit.add(w, 40), 0);
+    let u5 := if r = 0 || !loops then 0 else (
+                let v1 := p64(a, Bit.add(w, 8), next);
+                let v2 := p64(a, Bit.add(w, 16), g64(a, w));
+                let v3 := p64(a, Bit.add(w, 24), piece);
+                p64(a, Bit.add(w, 32), r)
+              );
     if kind = NOT_AHEAD() || kind = NOT_BEHIND() then (
       let v := if r = 0 then 0 else undo(a, byteGet64(a, G_SP()), sp);
       plRun(a, b, if r = 0 then out else 0, pos, sp, base)
@@ -5383,14 +5445,17 @@ partial def plRun(a: MutBytes, b: Bytes, q: u64, pos: u64, sp: u64, base: u64) :
     if r = 0 then plRun(a, b, 0, 0, sp, base) else
     plRun(a, b, out, if kind = ATOMIC() then Bit.sub(r, 1) else pos, keepGroups(a, sp, byteGet64(a, G_SP()), sp), base)
   )
-  else plRun(a, b, out, pos, sp, base)
+  else (
+    -- a Q_JUMP
+    let u := if x = 0 then 0 else p64(a, notes(a, x), pos);
+    plRun(a, b, out, pos, sp, base)
+  )
 
 -- Does a match begin at p? Its start as \K may have moved it, or NONE, and its end is in X_LAST.
 partial def plFrom(a: MutBytes, b: Bytes, p: u64) : u64
   requires byteLen(a) >= AR()
 :=
   let base := byteGet64(a, G_BT());
-  let u := byteSet64(a, G_FORKS(), 0);
   let v := p64(a, capSlot(a, 0), p);
   let r := plRun(a, b, byteGet64(a, Q_PICK()), p, base, base);
   if r = 0 then NONE() else
@@ -5406,6 +5471,8 @@ def openPiece(a: MutBytes, top: u64, hi: u64, edge: u64) : u64
   let gen := Bit.add(byteGet64(a, G_GENS()), 1);
   let u0 := byteSet64(a, G_GENS(), gen);
   let u1 := byteSet64(a, G_MEMOGEN(), gen);
+  let u5 := byteSet64(a, G_PIECE(), gen);
+  let u4 := byteSet64(a, G_FORKS(), 0);
   let u2 := byteSet64(a, G_TOP(), top);
   let u3 := byteSet64(a, G_HI(), hi);
   byteSet64(a, G_EDGE(), edge)
@@ -11493,7 +11560,7 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let u9 := byteSet64(a, G_FREE(), if free then 1 else 0);
   -- capture positions and back-tracking stack
   let groups := Bit.add(Bit.add(byteGet64(a, P_GBASE()), byteGet64(a, P_GROUP())), 1);
-  let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.mul(byteGet64(a, G_NMARK()), 8) else 0));
+  let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.add(Bit.mul(byteGet64(a, G_NMARK()), 8), Bit.mul(byteGet64(a, G_NOTES()), 56)) else 0));
   let v4 := byteSet64(a, G_CAP(), m3);
   let v5 := byteSet64(a, G_CAPEND(), capEnd);
   let w6 := resetCaps(a, m3, capEnd);
