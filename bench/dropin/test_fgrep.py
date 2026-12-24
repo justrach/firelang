@@ -50,6 +50,7 @@ only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions d
   With (*NO_AUTO_POSSESS) before it the pattern is found, and so it is by fgrep.
 """
 import argparse
+import itertools
 import os
 from pathlib import Path
 import random
@@ -1869,6 +1870,32 @@ def character_files():
             'mixed': '\n'.join(mixed) + '\n', 'torn': torn, 'turns': '\n'.join(turns) + '\n', 'last': '\n'.join(plain * 60 + ['a \u017fTRing']), 'first': '\n'.join(['reéurn'] + plain * 60) + '\n'}
 
 
+def check_sequences(candidate, ref_grep, work, env):
+    """Which bytes are characters: a line with others is not printed as text. fgrep looks at 64 bytes at a time, from
+    the first byte above 127 on, so the sequences of all kinds, whole and cut, stand at the borders of these."""
+    place = work / 'sequences'
+    place.mkdir()
+    leads = bytes.fromhex('7f 80 bf c0 c1 c2 df e0 e1 ec ed ee ef f0 f1 f3 f4 f5 f7 f8 fb fc fd fe ff')
+    seconds, others = bytes.fromhex('41 7f 80 87 88 8f 90 9f a0 bf c0 c2'), bytes.fromhex('41 80 bf c2')
+    sequences = [bytes(x) for sets in ([leads], [leads, seconds], [leads, seconds, others], [leads[7:], seconds, others, others])
+                 for x in itertools.product(*sets)]
+    passed = 0
+    for front in ('', 'é' + 'x' * 59, 'é' + 'x' * 60, 'é' + 'x' * 61, 'é' + 'x' * 62, 'x' + 'é' * 31, '日' * 21, 'xxx' + '😀' * 31):
+        for tail in (b'', b'z' * 70):
+            for number, sequence in enumerate(sequences):
+                (place / str(number)).write_bytes(front.encode() + sequence + tail + b'\n')
+            for first in range(0, len(sequences), 2500):
+                argv = ['-n', '', *map(str, range(first, min(first + 2500, len(sequences))))]
+                want, got = (subprocess.run([str(tool), *argv], cwd=place, env=env, capture_output=True, timeout=120) for tool in (ref_grep, candidate))
+                got_lines, want_lines = (out.stdout.split(b'\n') + messages(out.stderr) for out in (got, want))
+                if (got.returncode, got_lines) != (want.returncode, want_lines):
+                    wrong = next((pair for pair in itertools.zip_longest(got_lines, want_lines) if pair[0] != pair[1]), (got.returncode, want.returncode))
+                    raise AssertionError(f'sequences behind {front!r}, before {tail[:1]!r}: {wrong[0]!r} for {wrong[1]!r}')
+                passed += 1
+    shutil.rmtree(place)
+    return passed
+
+
 def check_characters(candidate, ref_grep, root, env):
     """In a UTF-8 locale a pattern is about characters."""
     work = root / 'characters'
@@ -1900,6 +1927,7 @@ def check_characters(candidate, ref_grep, root, env):
     passed += sum(same(args, utf8, TORN) for args in TORN_CASES[::7])
     passed += sum(same([*flags, '-e', pattern, 'torn-lines'], utf8) for pattern in TORN_PATTERNS for flags in (
         ['-E'], ['-F'], ['-E', '-a'], ['-E', '-a', '-o'], ['-E', '-a', '-w'], ['-E', '-a', '-i'], ['-F', '-a', '-i'], ['-E', '-a', '-x'], ['-F', '-a', '-o'], ['-E', '-c', '-v']))
+    passed += check_sequences(candidate, ref_grep, work, utf8)
     # Whether a range may have ends that are not ASCII depends on the locale of the reference; here it goes by number.
     for ends, first, last in (('а-я', 0x430, 0x44f), ('à-ö', 0xe0, 0xf6), ('Z-é', 0x5a, 0xe9), ('😀-😂', 0x1f600, 0x1f602), ('\u2028-日', 0x2028, 0x65e5)):
         spelled = ''.join(chr(c) for c in range(first, last + 1) if chr(c) not in '[]\\^')
