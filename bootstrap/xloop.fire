@@ -319,7 +319,7 @@ def xlIvA(g,d,b):bool:=b=0|| let c:=ce(b);if c=7 then xlIvA(g,d,e3(b))else if c=
 def xlIv(g,d,b):bool:=xHS(b,d)&&xlIvA(g,d,b)
 -- `param = lit` (or `lit = param`). Used to jump-thread state-machine tails.
 def xlEP(e):=if ce(e)!=15 then 0 else let a:=e2(e);let b:=e3(e);if ce(a)=5&&xlC(a+7)!=7&&ce(b)=1 then e7(a)else if ce(b)=5&&xlC(b+7)!=7&&ce(a)=1 then e7(b)else 0
-def xlEV(e):=if ce(e)!=15 then 0 else let a:=e2(e);let b:=e3(e);if ce(a)=1 then aA(e1(a))else aA(e1(b))
+def xlEV(e):=if xlEP(e)=0 then 0 else let a:=e2(e);let b:=e3(e);if ce(a)=1 then aA(e1(a))else aA(e1(b))
 -- rec: param, val, pc, patches, next. pc=0 still waiting for the then-arm.
 def xlTF(p,v,a):=if a=0 then 0 else if ce(a)=p&&e1(a)=v then a else xlTF(p,v,e4(a))
 def xlTP(b,pc):=if b=0 then 0 else let c:=ce(b);let f:=xlFa(c,pc);let a:=if f then put(250,c-1)else xPatch(c,pc);xlTP(e1(b),if f then c-1 else pc)
