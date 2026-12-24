@@ -1648,6 +1648,23 @@ def check_special_functions(ref_jq, candidate, work, env):
     return passed
 
 
+def check_cuts(ref_jq, candidate, work, env):
+    """Strings that end in the middle of an escape at the end of a file, with another file behind it."""
+    starts = [f'["{x}' for x in ['a\\', '\\u', '\\u1', '\\u12x', '\\ud800', '\\ud800\\', '\\ud800\\u', '\\ud800\\udc', '\\ud800x', '\\ud800\\n', '\\ud800\\u00e', '\\ud800\\u00eg', '\\q', '\\ud8', '\\udc0', '\\udc00', '\\u00e9',
+                                 '\\ud83d\\ude0', 'x\\u004', '\\ud800"', '\\q"', '\\u12"', '\\ud800\\"', '\\ud800" ']] + ['\n\n["\\ud800"', '"\\ud800"', '"\\u12"', '"\\q"']
+    passed = 0
+    for start in starts:
+        (work / 'cut1').write_text(start)
+        for end in ['1"]\n2\n', '\n\n"]\n[3]', 'x"]', '00"]\n', 'u00e9"]\n\n5', '', '"]\n\nx', ' \n\n']:
+            (work / 'cut2').write_text(end)
+            for args in (['--stream', '-c', '.'], ['-c', '[., input_filename]'], ['--stream-errors', '-c', '[., input_line_number]'], ['-nc', '[range(4) | try input catch .]']):
+                ref, cand = (run_tool(tool, [*args, 'cut1', 'cut2'], work, env, None) for tool in (ref_jq, candidate))
+                if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                    differ(f'cut: args={args!r} files={start!r} {end!r}\njq  ={ref!r}\nhere={cand!r}')
+                passed += 1
+    return passed
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -1890,6 +1907,7 @@ def run_suite(candidate):
         passed += check_shapes(agree)
         passed += check_whole_numbers(agree)
         passed += check_special_functions(ref_jq, candidate, work, env)
+        passed += check_cuts(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
