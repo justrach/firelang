@@ -10,6 +10,7 @@ import pwd
 import random
 import re
 import resource
+import select
 import shutil
 import socket
 import stat
@@ -101,6 +102,15 @@ def build_fixtures(root):
     os.symlink('../foo.jpg', links / 'sym.jpg')
     os.symlink('../src', links / 'sym_dir')
     os.symlink('missing_target', links / 'broken_link')
+
+
+def write_odd(path):
+    """An empty file, unless the system wants names in UTF-8, as macOS does, and this one is not."""
+    try:
+        write(path, '')
+    except OSError:
+        if platform.system() != 'Darwin' or os.fsencode(path).decode(errors='ignore') == str(path):
+            raise
 
 
 def write(path, data='x\n'):
@@ -475,11 +485,23 @@ def run_option_suite(candidate, ref_fd, base):
     if os.path.exists('/dev/full'):
         for args in ([], ['-1'], ['-u', '.', 'many'], ['-q'], ['nothing_here']):
             for redirect in ('> /dev/full', '>&-'):
-                codes = [subprocess.run(['sh', '-c', f'exec "$0" "$@" {redirect}', str(tool), *args], cwd=work, env=env, stderr=subprocess.DEVNULL).returncode
-                         for tool in (ref_fd, candidate)]
-                if codes[0] != codes[1]:
-                    raise AssertionError(f'{args!r} {redirect}: expected rc={codes[0]}, got rc={codes[1]}')
+                ends = [subprocess.run(['sh', '-c', f'exec "$0" "$@" {redirect}', str(tool), *args], cwd=work, env=env, stderr=subprocess.PIPE) for tool in (ref_fd, candidate)]
+                if (ends[0].returncode, ends[0].stderr) != (ends[1].returncode, ends[1].stderr):
+                    raise AssertionError(f'{args!r} {redirect}: {ends!r}')
                 passed += 1
+
+    # Nobody reads: that is no error to talk about, but one for the exit status.
+    for args in ([], ['-j1'], ['-j4', '-u'], ['-u', '.', 'many'], ['-j1', '-u', '.', 'many'], ['-u', '--color=always', '.', 'many'], ['-q'], ['-1'], ['nothing_here'], ['-X', 'echo'], ['-j1', '-d1', '-x', 'echo'], ['-j3', '-d1', '-x', 'echo'], ['-l']):
+        ends = []
+        for tool in (ref_fd, candidate):
+            reader, writer = os.pipe()
+            os.close(reader)
+            done = subprocess.run([str(tool), *args], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.PIPE, timeout=60)
+            os.close(writer)
+            ends.append((done.returncode, sorted(done.stderr.split(b'\n'))))
+        if ends[0] != ends[1]:
+            raise AssertionError(f'{args!r} to a closed pipe: {ends!r}')
+        passed += 1
 
     # Search paths are looked at before patterns. The names of files in messages can be read.
     odd = base / 'odd'
@@ -849,7 +871,7 @@ def thread_suite(candidate, ref_fd, base):
         for count, where in [(x, place) for x in THREADS] + [(x, small) for x in THREADS * 6] + [([*x, 'file'], small) for x in THREADS * 3]:
             with open('/dev/full', 'wb') as full:
                 done = subprocess.run([str(candidate), *count, '-u'], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=full, stderr=subprocess.PIPE, timeout=60)
-            if done.returncode != 1 or done.stderr.count(b'\n') != 1 or not done.stderr.startswith(b'[fd error]: Could not write to output'):
+            if done.returncode != 1 or done.stderr != b'[fd error]: Could not write to output: No space left on device (os error 28)\n':
                 raise AssertionError(f'threads: {count!r} to /dev/full in {where.name}: rc={done.returncode}, err={done.stderr!r}')
             passed += 1
     for count in THREADS:
@@ -875,9 +897,9 @@ def command_suite(candidate, ref_fd, base):
     rng = random.Random(20261224)
     place = base / 'tree'
     for name in ODD_NAMES:
-        write(place / name / 'in.side', '')
-        write(place / 'd.ir' / name, '')
-        write(place / f'.{name}.end', '')
+        write_odd(place / name / 'in.side')
+        write_odd(place / 'd.ir' / name)
+        write_odd(place / f'.{name}.end')
     few = base / 'few'
     for where in (place, few):
         write(where / 'run/me first', '#!/bin/sh\nprintf "%s\\1" me "$PWD" "$0" "$@"; printf "\\3"\n')
@@ -1037,10 +1059,10 @@ def look_suite(candidate, ref_fd, base):
     rng = random.Random(20261225)
     place = base / 'tr\u00e9e x'
     for name in ODD_NAMES + ['soft\u00adhyphen', 'mark\ufeff', 'left\u200eright', 'note\ufffb', 'tag\U000e0041', 'del\x7f', 'c1\u0085', '\x1b[31mred']:
-        write(place / name / 'in.side', '')
-        write(place / 'd.ir' / name, '')
+        write_odd(place / name / 'in.side')
+        write_odd(place / 'd.ir' / name)
     for name in ('a.txt', 'a.TXT', 'a.Txt', 'b.txt', '.txt', 'txt', 'x.tar.gz', 'x.gz', 'X.GZ', 'README', 'readme', 'ReadMe', 'myREADME', 'caf\u00e9', 'E', 'e', 'end.', 'x y', 'c.b', 'bad\udcff.txt'):
-        write(place / 'names' / name, '')
+        write_odd(place / 'names' / name)
     kinds = place / 'kinds'
     for mode, name in ((0o4755, 'setuid'), (0o2755, 'setgid'), (0o6644, 'both.txt'), (0o755, 'run'), (0o654, 'group.txt'), (0o645, 'other'), (0o1644, 'sticky')):
         write(kinds / name, '')
@@ -1066,7 +1088,10 @@ def look_suite(candidate, ref_fd, base):
         except PermissionError:
             pass
         for name, user, group in (('run', 1, 1), ('two', 1, 2), ('di', 2, 1), ('link', 65534, 65534), ('other', 4294967000, 0)):
-            os.chown(kinds / name, user, group, follow_symlinks=False)
+            try:
+                os.chown(kinds / name, user, group, follow_symlinks=False)
+            except OSError:
+                pass  # A container may not have all of them.
     passed = 0
 
     def run(tool, args, where, env):
@@ -1076,16 +1101,14 @@ def look_suite(candidate, ref_fd, base):
     def on_terminal(tool, args, where, env):
         ours, theirs = pty.openpty()
         p = subprocess.Popen([tool, *args], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.PIPE)
-        os.close(theirs)
         out = b''
-        while True:
-            try:
-                block = os.read(ours, 65536)
-            except OSError:
+        while True:  # Our own descriptor of the other side keeps the system from throwing away what was not read yet.
+            ended = p.poll() is not None
+            if select.select([ours], [], [], 0 if ended else 0.01)[0]:
+                out += os.read(ours, 65536)
+            elif ended:
                 break
-            if not block:
-                break
-            out += block
+        os.close(theirs)
         os.close(ours)
         err = p.stderr.read()
         p.stderr.close()
@@ -1136,8 +1159,18 @@ def look_suite(candidate, ref_fd, base):
         for jobs in ('-j1', '-j4'):
             agree(['--color=always', '-H', jobs], every)
 
-    # Colors of all sorts. The dangling links and the mode bits count only where they have an entry.
-    for k in range(300):
+    # Colors of all sorts, one for each file, first with each code after some that it may undo.
+    styles = base / 'styles'
+    for k in range(400):
+        write(styles / f'x.s{k}', '')
+    undo = [f'{c};{more}{code}' for c in ('1;2;3;4;5;7;8;9', '6;31', '38;5;1;48;5;2', '1;2;58;5;9', '95;105') for more in ('', '3;') for code in (*range(20, 30), 0, 39, 49, 59)]
+    codes = [str(c) for c in range(111)] + ['0' * n for n in range(1, 5)] + ['1;' + ';'.join('38 5 7 48 5 9 58 5 3 4'.split()[:n]) for n in range(1, 11)] + ['4;' + ';'.join('38 2 7 48 8 48 2 1 0 255 4'.split()[:n]) for n in range(1, 12)]
+    for k in range(12):
+        some = undo + codes if k == 0 else [random_style(rng) for _ in range(400)]
+        agree(['--color=always'], styles, {**plain, 'LS_COLORS': ':'.join(f'*.s{i}={style}' for i, style in enumerate(some))})
+
+    # And in any combination. The dangling links and the mode bits count only where they have an entry.
+    for k in range(120):
         entries = [rng.choice(KINDS if rng.random() < 0.6 else ENDINGS) + rng.choice(['=', '=', '=', '=', '=', '=', '=', '=', '', '==']) + random_style(rng) for _ in range(rng.randrange(1, 25))]
         if k % 3 == 0:
             entries = ['fi='] + entries

@@ -2525,6 +2525,22 @@ partial def isUtf8(s: Bytes, end: u64) : bool :=
   let a := lastChar(s, end);
   if a = none() then false else isUtf8(s, a)
 
+partial def pushNumber(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n < 10 then b else pushNumber(b, n / 10);
+  push(b1, 48 + n % 10)
+
+-- What the C library calls error `n`, and the number.
+partial def pushError(b: ByteBuf, n: u64) : ByteBuf :=
+  let text := append(b, if n = 1 then lit("Operation not permitted") else if n = 2 then lit("No such file or directory")
+    else if n = 5 then lit("Input/output error") else if n = 7 then lit("Argument list too long") else if n = 8 then lit("Exec format error")
+    else if n = 9 then lit("Bad file descriptor") else if n = 12 then lit("Cannot allocate memory") else if n = 13 then lit("Permission denied")
+    else if n = 20 then lit("Not a directory") else if n = 21 then lit("Is a directory") else if n = 24 then lit("Too many open files")
+    else if n = 26 then lit("Text file busy") else if n = 27 then lit("File too large") else if n = 28 then lit("No space left on device")
+    else if n = 32 then lit("Broken pipe") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
+    else if n = (if isMac() then 63 else 36) then lit("File name too long") else if n = (if isMac() then 62 else 40) then lit("Too many levels of symbolic links")
+    else lit("Unknown error"));
+  push(pushNumber(append(text, lit(" (os error ")), n), 41)
+
 -- Placeholders in commands and in the text of --format. A byte stands for each, and two more for the ends:
 -- none of them occurs in UTF-8, which these texts are.
 
@@ -2606,7 +2622,7 @@ def oEnd() : u64 := 2          -- where the lines end
 def oNext() : u64 := 3         -- the entry to go on with, or 0
 def oDir() : u64 := 4          -- the entry of the directory whose line is the last one, or 0
 def oFull() : u64 := 5         -- 1: there is no room for the next line
-def oFailed() : u64 := 6       -- 1: the lines could not be written
+def oFailed() : u64 := 6       -- why the lines could not be written: the number of the error, or 0
 def oWritten() : u64 := 7      -- how many bytes were written
 def oMe() : u64 := 8           -- the number of the worker
 def oBusy() : u64 := 9         -- 1: hBusy counts it
@@ -2740,7 +2756,8 @@ def eolOf(bits: u64) : u64 := if has(bits, bPrint0()) then 0 else 10
 partial def writeBlock(out: ByteBuf, off: u64, end: u64) : ByteBuf uses [Io] :=
   if off >= end || end > byteBufLen(out) then out else
   let n := writeOnce(Io.stdout, byteBufSlice(out, off, end));
-  if n = 0 || n > end - off then put(out, oFailed(), 1) else writeBlock(out, off + n, end)
+  let errno := Io.errno();
+  if n = 0 || n > end - off then put(out, oFailed(), if errno = 0 then 1 else errno) else writeBlock(out, off + n, end)
 
 -- How paths are shown. Mostly they are written as the walk found them. Where there is more to do, putLines
 -- gets new lines, which are made here. The first ones all end in NUL then.
@@ -2961,9 +2978,12 @@ partial def putLines(out: ByteBuf, text: ByteBuf) : ByteBuf uses [Io] :=
   put(put(o1, oEnd(), oLines()), oWritten(), all)
 
 -- fd only says that it could not write when it fails before the end, which is after its buffer of
--- 8192 bytes.
+-- 8192 bytes, and when somebody still reads.
 partial def sayLost(out: Bytes) : u64 uses [Io] :=
-  if at(out, oFailed()) = 0 || at(out, oWritten()) <= 8192 then 0 else say(lit("[fd error]: Could not write to output"), lit(""), lit(""))
+  let why := at(out, oFailed());
+  if why = 0 || why = 32 || at(out, oWritten()) <= 8192 then 0 else
+  let text := pushError(append(byteBuf(0), lit("Could not write to output: ")), why);
+  say(lit("[fd error]: "), byteBufBytes(text), lit(""))
 
 -- Make room, when the paths are for commands.
 partial def roomier(out: ByteBuf) : ByteBuf :=
@@ -3861,7 +3881,7 @@ def hBusy() : u64 := 16
 def hIdle() : u64 := 32         -- how many workers are idle
 def hResults() : u64 := 48      -- how many results there are, or more once that is --max-results
 def hStop() : u64 := 64         -- 1: there is no point in going on
-def hFailed() : u64 := 65       -- 1: lines could not be written
+def hFailed() : u64 := 65       -- why lines could not be written, or 0
 def hShallow() : u64 := 66      -- 1: descriptors are scarce
 def hLoose() : u64 := 80        -- how many busy workers keep directories open all the same
 def hTurn() : u64 := 96         -- the lock of the one that may have a directory open
@@ -3974,22 +3994,6 @@ partial def putWords(b: Buffer, s: Bytes, i: u64, end: u64, to: u64) : Buffer :=
 -- argEnd() after each and commandEnd() after the last one, and a NUL after all.
 
 -- Messages.
-
-partial def pushNumber(b: ByteBuf, n: u64) : ByteBuf :=
-  let b1 := if n < 10 then b else pushNumber(b, n / 10);
-  push(b1, 48 + n % 10)
-
--- What the C library calls error `n`, and the number.
-partial def pushError(b: ByteBuf, n: u64) : ByteBuf :=
-  let text := append(b, if n = 1 then lit("Operation not permitted") else if n = 2 then lit("No such file or directory")
-    else if n = 5 then lit("Input/output error") else if n = 7 then lit("Argument list too long") else if n = 8 then lit("Exec format error")
-    else if n = 9 then lit("Bad file descriptor") else if n = 12 then lit("Cannot allocate memory") else if n = 13 then lit("Permission denied")
-    else if n = 20 then lit("Not a directory") else if n = 21 then lit("Is a directory") else if n = 24 then lit("Too many open files")
-    else if n = 26 then lit("Text file busy") else if n = 27 then lit("File too large") else if n = 28 then lit("No space left on device")
-    else if n = 32 then lit("Broken pipe") else if n = (if isMac() then 35 else 11) then lit("Resource temporarily unavailable")
-    else if n = (if isMac() then 63 else 36) then lit("File name too long") else if n = (if isMac() then 62 else 40) then lit("Too many levels of symbolic links")
-    else lit("Unknown error"));
-  push(pushNumber(append(text, lit(" (os error ")), n), 41)
 
 partial def pushLowHex(b: ByteBuf, c: u64, digits: u64) : ByteBuf :=
   if digits = 0 then b else
@@ -4313,7 +4317,6 @@ partial def runTogether(cfg: Bytes, out: ByteBuf, end: u64) : u64 uses [Cli, Io,
 -- Run the commands for all paths. Returns the exit code.
 partial def runCommands(cfg: Bytes, out: ByteBuf) : u64 uses [Atomic, Cli, Io, Proc] :=
   let end := at(byteBufBytes(out), oEnd());
-  let s := Io.ignoreSigpipe();
   if end <= oLines() then
     let d := byteBufDrop(out);
     0
@@ -4341,7 +4344,7 @@ partial def finish(cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses [Atomic, Cli,
     1
   else
   let o1 := flush(cfg, if n > 0 && n <= 1000 then arranged(out, n, eolOf(bits), !has(bits, bStrip())) else out);
-  let code := at(byteBufBytes(o1), oFailed());
+  let code := if at(byteBufBytes(o1), oFailed()) = 0 then 0 else 1;
   let d := byteBufDrop(o1);
   code
 
@@ -4356,12 +4359,13 @@ partial def flushShared(c: Atomics, cfg: Bytes, out: ByteBuf) : ByteBuf uses [At
   let l := lock(c, hPrint());
   let before := atomicLoad(c, hWritten());
   let all := Bit.add(before, linesSize(byteBufBytes(out), byteBufBytes(text)));
-  let o1 := if atomicLoad(c, hFailed()) = 0 then putLines(put(out, oWritten(), before), text) else
+  let lost := atomicLoad(c, hFailed());
+  let o1 := if lost = 0 then putLines(put(out, oWritten(), before), text) else
     let d := byteBufDrop(text);
-    put(put(put(out, oFailed(), 1), oWritten(), all), oEnd(), oLines());
+    put(put(put(out, oFailed(), lost), oWritten(), all), oEnd(), oLines());
   let failed := at(byteBufBytes(o1), oFailed());
   let w := atomicStore(c, hWritten(), at(byteBufBytes(o1), oWritten()));
-  let e := if failed = 0 then 0 else Bit.or(atomicStore(c, hFailed(), 1), atomicStore(c, hStop(), 1));
+  let e := if failed = 0 then 0 else Bit.or(atomicStore(c, hFailed(), failed), atomicStore(c, hStop(), 1));
   let u := unlock(c, hPrint());
   o1
 
@@ -5300,8 +5304,9 @@ partial def typeNamed(s: Bytes) : u64 :=
 partial def help() : u64 uses [Cli, Io] :=
   let t1 := append(byteBuf(0), lit("Find entries in the file system by regex or glob.\n\nUsage: ffd [OPTIONS] [pattern] [path]...\n\nOptions:\n  -H, --hidden                 Search hidden files and directories\n  -I, --no-ignore              Do not respect .(git|fd)ignore files\n      --no-ignore-vcs          Do not respect .gitignore files\n      --no-ignore-parent       Do not respect ignore files of parent directories\n      --no-require-git         Respect .gitignore outside of git repositories too\n      --no-global-ignore-file  Do not respect fd's global ignore file\n  -u, --unrestricted           The same as '--no-ignore --hidden'\n  -s, --case-sensitive         Case-sensitive search (default: smart case)\n  -i, --ignore-case            Case-insensitive search (default: smart case)\n  -g, --glob                   Glob-based search (default: regular expression)\n      --regex                  Regular-expression based search (default)\n  -F, --fixed-strings          Treat the pattern as a literal string\n      --exact                  Match a literal string against the whole name\n"));
   let t2 := append(t1, lit("      --and <pattern>          Also require this pattern to match\n  -a, --absolute-path          Show absolute instead of relative paths\n  -L, --follow                 Follow symbolic links\n  -p, --full-path              Search full absolute path (default: filename only)\n  -0, --print0                 Separate results by the null character\n  -d, --max-depth <depth>      Set maximum search depth\n      --min-depth <depth>      Only show results at this depth or deeper\n      --exact-depth <depth>    Only show results at this depth\n  -E, --exclude <glob>         Exclude entries that match the glob pattern\n      --prune                  Do not search in directories that match\n  -t, --type <filetype>        Filter by type: file (f), directory (d), symlink (l), executable (x),\n                               empty (e), socket (s), pipe (p), char-device (c), block-device (b)\n  -e, --extension <ext>        Filter by extension\n  -S, --size <size>            Limit results based on the size of files, such as +10k or -1mi\n"));
-  let t3 := append(t2, lit("      --changed-within <when>  Only show what was modified after a date or within a duration\n      --changed-before <when>  Only show what was modified before that\n      --ignore-file <path>     Add an ignore file\n      --ignore-contain <name>  Ignore directories that contain an entry of this name\n  -j, --threads <num>          How many threads to search with\n      --max-results <count>    Limit the number of results\n  -1                           The same as '--max-results=1'\n  -q, --quiet                  Print nothing; exit with 0 if there is a result and with 1 if not\n      --show-errors            Show file system errors\n  -C, --base-directory <path>  Change the current directory\n      --path-separator <sep>   Print this instead of slashes\n      --search-path <path>     Search here instead of in the positional paths\n      --strip-cwd-prefix[=<when>]\n                               Whether to leave out './': auto, always or never\n      --one-file-system        Do not go into other file systems\n  -h, --help                   Print help\n  -V, --version                Print version\n"));
-  let w := writeRange(Io.stdout, t3, 0);
+  let t3 := append(t2, lit("      --changed-within <when>  Only show what was modified after a date or within a duration\n      --changed-before <when>  Only show what was modified before that\n      --ignore-file <path>     Add an ignore file\n      --ignore-contain <name>  Ignore directories that contain an entry of this name\n  -j, --threads <num>          How many threads to search with\n      --max-results <count>    Limit the number of results\n  -1                           The same as '--max-results=1'\n  -q, --quiet                  Print nothing; exit with 0 if there is a result and with 1 if not\n      --show-errors            Show file system errors\n  -C, --base-directory <path>  Change the current directory\n      --path-separator <sep>   Print this instead of slashes\n      --search-path <path>     Search here instead of in the positional paths\n      --strip-cwd-prefix[=<when>]\n                               Whether to leave out './': auto, always or never\n      --one-file-system        Do not go into other file systems\n"));
+  let t4 := append(t3, lit("  -o, --owner <user:group>     Filter by owner, by name or number; '!' in front means all others\n  -l, --list-details           List the results with 'ls -l'\n  -c, --color <when>           Print paths in color: auto, always or never\n      --hyperlink[=<when>]     Print links to the files: auto, always or never\n      --format <fmt>           Print this for each result. '{}' stands for the path, '{/}' for the name,\n                               '{//}' for the directory, '{.}' for the path without extension and '{/.}'\n                               for the name without it\n  -x, --exec <cmd>...          Run a command for each result, with the same placeholders. A ';' ends it\n  -X, --exec-batch <cmd>...    Run a command with all results at once\n      --batch-size <size>      The most results for each command of '-X'\n  -h, --help                   Print help\n  -V, --version                Print version\n"));
+  let w := writeRange(Io.stdout, t4, 0);
   Cli.exit(0)
 
 partial def version() : u64 uses [Cli, Io] :=
@@ -6323,6 +6328,7 @@ partial def search(cfg: Bytes, arena: ByteBuf, bits: u64) : u64 uses [Cli, Io, D
   walk(cfg, arena, byteBuf(nHeader()), if at(cfg, cAction()) = 0 then out else put(unsorted(out, bits), oCount(), 1001), dfa, none(), top, bits)
 
 partial def main() : u64 uses [Cli, Io, Dir, Atomic, Proc] :=
+  let s := Io.ignoreSigpipe();
   let c0 := put(put(byteBuf(cStrings()), cMaxDepth(), none()), cMaxResults(), none());
   let c1 := settle(parseArgs(c0, 1, true));
   let given := rootAt(byteBufBytes(c1), 0) != 0;
