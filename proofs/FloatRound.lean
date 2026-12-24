@@ -3,10 +3,10 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 /-!
-# Float operations on x64: one rounding per operation, and only instructions of the target's level
+# Float operations: one rounding per operation, and only instructions of the target's level
 
 `xloop.fire` compiles `Float.add(x, Float.mul(y, z))` in a loop (`xlEI`), and `m[i] := m[i] + s * a[i]` for four vectors
-at a time (`xlAP`, `xlAxpyLoop`). `bytebuf.fire` (`xFlr`) has `Float.floor`. The rules:
+at a time (`xlAP`, `xlAxpyLoop`; on ARM64 `neonEmitF64Axpy` in `neon.fire`). `bytebuf.fire` (`xFlr`) has `Float.floor`. The rules:
 
 1. The product is rounded, and then the sum, whatever form the code has. So vectors give the same bits as the loop that
    does one element after the other, and as the code of a function without a loop. A fused multiply-add rounds once.
