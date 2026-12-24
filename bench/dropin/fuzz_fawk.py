@@ -12,8 +12,9 @@ takes more than TIMEOUT seconds or prints more than 20 MB says nothing and is le
 POSIX leaves room and where one of them has a fault. A difference is known, and does not fail the run, exactly
 if
 
-  1. another awk of the host, out of gawk, original-awk and mawk, exits with the same status as fawk and
-     prints the same bytes for this program and this input,
+  1. it is of one of the kinds in AGREED below, each with its reason, and another awk of the host, out of
+     original-awk and mawk, exits with the same status as fawk and prints the same bytes, both for the smallest part
+     of the program and the input that still differs (where GNU awk does not decide, another awk is enough),
   2. the deciding awk prints a NUL byte although neither the program nor the input has one: GNU awk 5.2.1 shows
      freed memory after some assignments to $0 inside an expression, or
   3. the lines that differ are as long as those of fawk, which have a +inf, -inf, +nan or -nan, and begin with the
@@ -340,14 +341,15 @@ def formats(r):
         c = r.choice('dddiiffffffgggssssGeExXouc')
         flags = r.choice(['', '', '', '-', '0', '-0', '+', ' ']) if c not in 'xXoucs' else r.choice(['', '', '-'])
         width = r.choice(['', '', str(r.randrange(1, 14)), str(r.randrange(1, 70))])
-        return '%' + flags + width + (r.choice(['', '.%d' % r.randrange(0, 12), '.2']) if c in 'fgGeEs' else '') + c
+        return '%' + flags + width + (r.choice(['', '.%d' % r.randrange(0, 12), '.2'] + ['.%d' % r.choice([17, 40, 309, 767, 1074, 1100, 1101, 4096, 5000])] * (r.random() < .1)) if c in 'fgGeEs' else '') + c
     def one():
         specs = [spec() for _ in range(r.randint(1, 3))]
         piece = lambda: r.choice(['', '', ' ', ':', '|', '%%', 'a', '12345678', '123456789', '\\t'])
         values = [r.choice(['$1 % 1000 + 1000', 'int($1 % 100) + 200', '65']) if s[-1] in 'xXou' else '65 + NR % 26' if s[-1] == 'c' else r.choice(['$1', '$1', '$1 + 0', '$1 * 2', '-$1', '$1 / 3', 'none', '$1 ""']).replace('-', minus)
                   for s in specs]
         return r.choice(['printf "%s\\n", %s', 'x = sprintf("%s", %s); print x', 'printf "%s\\n", %s > "/dev/stdout"']) % (piece() + ''.join(s + piece() for s in specs), ', '.join(values))
-    before = r.choice(['', 'BEGIN { OFMT = "%s"; CONVFMT = "%s" }\n' % (r.choice(['%.2f', '%.6g', '%.3g', '%f', '%.1f', '%.8g', '%.10g', '%.9f', '%6.2f']), r.choice(['%.6g', '%.2f', '%.3f', '%.4g', '%.12g']))])
+    odd = ['%d', '%05.1f', '%-9.3e|', '%+.2f', '%.3d', '<% .3G>', '%.3x', '%%%.2f%5%', '%.70f', '%a'] if GNU else []
+    before = r.choice(['', 'BEGIN { OFMT = "%s"; CONVFMT = "%s" }\n' % (r.choice(['%.2f', '%.6g', '%.3g', '%f', '%.1f', '%.8g', '%.10g', '%.9f', '%6.2f'] + odd), r.choice(['%.6g', '%.2f', '%.3f', '%.4g', '%.12g'] + odd))])
     more = ['print $1 / 3, $1 * 1.1', 'y = $1 / 7 "|"; print y', 'x = $1 / 4; if (x "" != int(x)) c[x]++; print length(c)', '$3 = $1 * 1.1; print', 'print $1, %s$1, $1 + 0' % minus]
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 4))] + r.sample(more, r.randint(0, 3)), '; ', ' }', lines(r, lambda: cell(r), 5, 60, 200))
 
@@ -450,12 +452,18 @@ def searches(r):
         return when + ' { ' + '; '.join(r.sample(acts, r.randint(1, 3))) + ' }'
     adding = r.random() < .4
     rules = [rule(*r.choice([(t, u), (u, t)])) for _ in range(r.choice([1, 1, 1, 2, 3]))]
+    if r.random() < .4:  # and the others are printed as they are, or almost
+        prints = ['1', '{ print }', '{ print $0 }', '{ gsub(%s, "<&>"); print }' % plain(t), '{ sub(%s, ""); print }' % plain(t), '{ sub(%s, "Z", $2); print }' % plain(t), '{ if (%s) { print "-"; next } print }' % plain(t)]
+        prints = r.choice([prints] * 5 + [['NF', '{ print $1 }', '{ print; print }', '{ print "" }', '!%s' % plain(t), '0', '{ print $0, 1 }', '{ printf $0 }', '{ print > "/dev/stdout" }', '{ $1 = $1; print }', '{ print; n += NF }']])
+        few = [plain(t) + r.choice([' { $2 = "x" }', ' { next }', ' { print "found" }', ' { if (n++ > 3) exit }', ' { k++; print; next }', '', ' { $0 = "a needle" }', ' { ORS = "+\\n" }', ' { n = n "" }', ' { printf "no end" }', ' { nextfile }' * GNU])]
+        rules = r.choice([[], few, few, rules, rules]) + [r.choice(prints)] + r.choice([[], [], [], few])
     filler = [' '.join(r.choice(['a', 'bc', 'def', 'nee', 'dle', 'i', 'f', '12', '7', 'some words', '=', '"name"', 'ret urn']) for _ in range(r.randrange(12))) for _ in range(20)]
     hits = [' '.join(r.sample([t, u, t + ' ' + u, 'a' + t + 'b', '9', 'word', t.upper()], r.randint(1, 4))) for _ in range(8)]
     out, rare = [], r.choice([.5, .05, .005, .0005])
     for _ in range(r.choice([5, 60, 600, 6000] + [20000] * adding)):
         out += [r.choice(hits)] if r.random() < rare else [r.choice(filler)] * r.choice([1, 1, 3, 20])
     first = r.choice(['', 'BEGIN { n = 0 }\n', 'BEGIN { n = m = 0 }\n', 'BEGIN { n = "007" }\n', 'BEGIN { n = -0 }\n', 'BEGIN { n = 1.5 }\n', 'function f() { n = "f" }\nBEGIN { n = 1 }\n']) if adding else ''
+    first += r.choice([''] * 9 + ['BEGIN { ORS = "" }\n', 'BEGIN { ORS = ";" }\n', 'BEGIN { RS = ORS = " " }\n', 'BEGIN { RS = " " }\n'])
     return Case(r.choice([[], [], ['-v', 'n=007']]) if adding else [], first, rules, '\n', '\nEND { print n, s, length(c)%s }' % r.choice(['', ', NR', ', $0'] if rest else ['']), '\n'.join(out) + r.choice(['\n', '\n', '']))
 
 
@@ -490,6 +498,39 @@ def separators(r):
                             'if (NR == 7) FS = "%s"' % r.choice([',', ' ', ', ', '[,;]+']), 'if (NR == 9) RS = "%s"' % r.choice([';', ',', '\\n', 'xy']), 'print length($3), length', 'if (/yy/) next', 'print ($1 ~ /x/), $3'])
     data = ''.join(between.join(cell(r) for _ in range(r.choice([0, 1, 2, 3, 5, 12, 40]))) + r.choice(['\n'] * 9 + ['\n\n', ';', ',']) for _ in range(r.choice([3, 20, 60])))
     return Case(['-F', fs] if r.random() < .7 else ['-v', 'FS=' + fs], r.choice(['', 'BEGIN { RS = "%s" }\n' % end]) + '{ ', [use() for _ in range(r.randint(1, 4))], '; ', ' }\nEND { print NR, n, $2 }', data)
+
+
+def tallies(r):
+    """Substitutions of which often nobody sees the text, so that they need only count, and where something does see it.
+    Rules that do the same with several records at once, or almost."""
+    regexes = r.choice([1, 2]) * ['the', 'x', 'a', 'aa', 'abc', '[a-c]', '[a-c]+', '[^a-c\\n]+', 'a|the', 't[a-h]e'] + ['the', 'aa', 'aba', 'abab', 'abc', 'x', 'a', ';', '12345678', '123456789', '[a-c]', '[a-c]+', '[^a-c]', '[^a-c\\n]', '[^a-c;\\n]+', '[^a-c]+', '[ab]c', '[a-c]*', 'a|the', '^a', 'a$', '^the', 'c+', '.', '[ ;]+', '\\n', '[\\n]',
+               't.e', '[02468acegikmoqsuw]', '[02468acegikmoqsuw]+', '(ab)+', '$', '', 'x*', '(ab|a)*', 'c?', '^', '^a', 'a$']
+    def swap(target=''):
+        x = r.choice(regexes)
+        return '%s(%s, %s%s)' % (r.choice(['gsub', 'gsub', 'gsub', 'sub']), r.choice(['/%s/' % x] * 5 + ['"%s"' % x]), r.choice(['""'] * 4 + ['"&"', '"-"', '"a longer text&"', 'n', 'x++', '$1', 'f()']), target or r.choice([''] * 6 + [', $0', ', v']))
+    simple = lambda: r.choice(['n += %s', 'n += %s', 'n += %s', 'm += %s', 'n -= %s', 'n = %s', 'NR += %s', 's = s %s', '%s', 'c[NR %% 3] += %s', 'n += 2 * %s', 'n = n + %s', 'n = m + %s', 'n = 5 + %s']) % swap()
+    def other():
+        return r.choice([simple, simple,
+                         lambda: 'if (%s) k++' % swap(), lambda: 'if (%s) print' % swap(), lambda: 'for (i = 0; i < 2; i++) n += ' + swap(),
+                         lambda: 'k += length($0)', lambda: 'k += NF', lambda: 'w = $1', lambda: 'print $2', lambda: 'k++', lambda: 'v = "a the"', lambda: 'v = $0', lambda: 'f()', lambda: 'if (NR %% %d == 0) print n' % r.choice([3, 50]),
+                         lambda: 'if (/a/) next', lambda: 'if (n > %d) exit' % r.choice([5, 500]), lambda: 'if ((getline) > 0) ' + simple(), lambda: 'if ((getline t) > 0) k++', lambda: 'n = n ""', lambda: '$0 = "the " NR', lambda: '$2 = "a"',
+                         lambda: 'RS = "%s"' % r.choice([';', 'a', '\\n'])])()
+    rule = lambda: r.choice(['', '', '', '', '/a/ ', 'NR > 3 ', '%s ' % swap(), 'NF ']) + '{ ' + '; '.join(other() for _ in range(r.randint(1, 3))) + ' }'
+    plain = lambda: r.choice(['gsub(/%s/, %s)' % (r.choice(regexes), r.choice(['""', '"&"', '"a"', '"<&>"', '"a longer text"', '"\\n"', '";"', '"aa&aa&aa"', 'n'])), 'print', 'print', 'print $0', 'n += gsub(/%s/, "a")' % r.choice(regexes), simple()])
+    many = r.random()
+    if many < .6:  # often the same statements for every record
+        rules = ['{ %s }' % simple()] if many < .2 else ['{ ' + '; '.join(plain() for _ in range(r.randint(1, 3))) + ' }' for _ in range(r.choice([1, 1, 2]))] + r.choice([[], [], ['1'], ['0'], ['NF'], ['""'], ['"a"'], ['-0']])
+    else:
+        rules = [rule() for _ in range(r.choice([1, 1, 2, 3]))]
+    first = 'function f() { return %s }\n' % r.choice(['"f"', '$0', 'NF', '++y']) * ('f()' in ''.join(rules)) + r.choice(['', '', 'BEGIN { n = 0 }\n', 'BEGIN { n = -0 }\n', 'BEGIN { getline }\n', 'BEGIN { getline s; n = 0 }\n', 'BEGIN { n = 0.1 }\n', 'BEGIN { n = 1e15 }\n', 'BEGIN { n = 2 ^ 53 - 3 }\n', 'BEGIN { n = "7x" }\n', 'BEGIN { n = -5 }\n', 'BEGIN { getline }\n'])
+    first += r.choice([''] * 5 + ['BEGIN { RS = "%s" }\n' % c for c in (';', ' ', '', 'a')]) + r.choice([''] * 5 + ['BEGIN { ORS = "%s" }\n' % c for c in (';', '', '--', 'a')] + ['BEGIN { ORS = RS }\n'])
+    word = lambda: r.choice(['a', 'aa', 'aaa', 'aba', 'ababa', 'abc', 'the', 'then', 'xyz', '12345678', '1234567890', ';', ' ', ' ', ' ', 'c', '-', 'x' * r.randrange(70)])
+    data = ''.join(''.join(word() for _ in range(r.randrange(12))) + r.choice(['\n'] * 6 + ['\n\n', ';']) for _ in range(r.choice([1, 5, 40, 400]))) * r.choice([1, 1, 1, 9, 50])
+    if r.random() < .05:
+        data += word() * 40000 + '\nthe\n'
+    if r.random() < .3 and '()' not in ''.join(rules):  # few records that do anything among many that do not; f() may put all of a long one in many places
+        data = 'no word\n' * r.choice([1, 2000]) + data[:300] + '\n' + 'no word\n' * r.choice([0, 1, 4000])
+    return Case(r.choice([[], [], [], ['-v', 'n=3']]), first, rules, '\n', '\nEND { printf "%%.17g %%s %%s %%s %%d\\n", n, m, k, s, %s }' % r.choice(['NR', 'NR', 'FNR', '0', 'c[0]', 'length($0)', 'NF']), data if r.random() < .6 else data.rstrip('\n'))
 
 
 def commands(r):
@@ -565,7 +606,7 @@ def characters(r):
     return Case([], before + '{ ', [one() for _ in range(r.randint(1, 6))], '; ', ' }', lines(r, line, 1, 2, 5, 20), False, 'C' if r.random() < .15 else 'C.UTF-8')
 
 
-KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, commands, characters]
+KINDS = [fields, record, numbers, comparisons, printing, formats, keys, regexes, substitutions, splitting, appending, searches, counting, separators, tallies, commands, characters]
 
 
 WITH_OTHERS = [record, regexes, substitutions, splitting, appending, searches, keys]
@@ -584,13 +625,29 @@ def lost_infinity(want, got):
     return len(lines) == len(others) and all(x == y or INFINITY.search(x) and len(x) == len(y) and y.startswith(INFINITY.sub(b'', x)) for x, y in zip(lines, others))
 
 
+# Where fawk does not do as GNU awk 5.2.1, and the other awks do as fawk: (what it is and why, how such a program looks).
+# That another awk does as fawk is no reason by itself: fawk would become a mixture of all of them.
+AGREED = [
+    ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes the text "" of an element of an array that does not exist',
+     re.compile(r'\bg?sub\([^;\n]*, *\w+\[')),
+    ('sub() and gsub() without a match leave their target alone, as POSIX has it; GNU awk makes all fields up to one that does not exist',
+     re.compile(r'\bg?sub\([^;\n]*, *\$')),
+    ('split() at a match of no bytes at the start of the text leaves all of the text; GNU awk 5.2.1 loses its first character',
+     re.compile(r'\bsplit\([^/]*/\^')),
+    ('an element of an array that was never given a value is 0 and "" at once; GNU awk 5.2.1 makes one of the two of it when it is printed or given to a function',
+     re.compile(r'\bprint[^;\n]*\w\[|function (\w+)\(.*\b\1\(\w+\[', re.S)),
+    ('a record is split as it was read, also if a rule sets RS before it uses a field; GNU awk splits a paragraph as if RS had been the new one',
+     re.compile(r'\bRS = "".*\bRS = "[^"]', re.S)),
+]
+
+
 class Host:
     def __init__(self, candidate, reference, env):
         self.candidate, self.env = candidate, env
         found = [shutil.which(name) for name in ('gawk', 'original-awk', 'mawk')]
         self.judge = Path(reference or next((p for p in (found[0], found[1], '/usr/bin/awk') if p and os.path.exists(p)), '/usr/bin/awk')).resolve()
         self.others = [p for p in {Path(p).resolve() for p in found if p} if p != self.judge]
-        self.why = ''
+        self.why = self.reason = ''
 
     def version(self):
         for flag in ('--version', '-W version'):
@@ -619,8 +676,10 @@ class Host:
         if got is None:
             self.why = f'fawk takes more than {TIMEOUT} seconds'
             return 'FAIL'
+        self.reason = ''
         if not got[2]:
-            if any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
+            self.reason = next((why for why, pattern in AGREED if GNU and pattern.search(program(case))), '')
+            if (self.reason or not GNU) and any((o := self.run(awk, case)) is not None and o[:2] == got[:2] for awk in self.others):
                 return 'known'
             if b'\0' in want[1] and '\0' not in case.data and '\\0' not in program(case):
                 return 'known'
@@ -630,8 +689,19 @@ class Host:
         self.why = f'exit status {want[0]} and {got[0]}, stderr {got[2][:200]!r}, output differs at byte {at}:\n  expected {want[1][max(0, at - 40):at + 80]!r}\n  got      {got[1][max(0, at - 40):at + 80]!r}'
         return 'FAIL'
 
-    def smaller(self, case, seconds=20):
-        """The case with fewer statements and lines that still fails."""
+    def judged(self, case):
+        """The verdict. If the case may be of a kind in AGREED, the smallest such case that still differs decides: the
+        other awks may do something else in another part of the program, and the reason is that of this case."""
+        verdict = self.verdict(case)
+        if self.reason and verdict in ('known', 'FAIL'):
+            if self.verdict(self.smaller(case, alike=('known', 'FAIL'))) == 'known':
+                return 'known'
+            self.why = 'the smallest part that differs is of no known kind, or no other awk does as fawk; ' + self.why
+            return 'FAIL'
+        return verdict
+
+    def smaller(self, case, seconds=20, alike=('FAIL',)):
+        """The case with fewer statements and lines that still has such a verdict."""
         end = time.monotonic() + seconds
         def shrink(items, build):
             nonlocal case
@@ -640,7 +710,7 @@ class Host:
                 i, found = 0, False
                 while i < len(items) and time.monotonic() < end:
                     fewer = items[:i] + items[i + step:]
-                    if self.verdict(build(fewer)) == 'FAIL':
+                    if self.verdict(build(fewer)) in alike:
                         items, case, found = fewer, build(fewer), True
                     else:
                         i += step
@@ -691,7 +761,7 @@ def main():
 
     global GNU
     kinds = [k for k in KINDS if args.kind in (None, k.__name__)]
-    count, failed, start = {k.__name__: Counter() for k in kinds}, 0, time.monotonic()
+    count, reasons, failed, start = {k.__name__: Counter() for k in kinds}, Counter(), 0, time.monotonic()
     with tempfile.TemporaryDirectory(prefix='fuzz-fawk-') as home:
         host = Host(resolve_bin(args.candidate), args.reference and resolve_bin(args.reference), make_env(home))
         version = host.version()
@@ -699,8 +769,10 @@ def main():
         print(f'fuzz_fawk: {host.judge} decides ({version}); others: {", ".join(map(str, sorted(host.others))) or "none"}', flush=True)
         for i in range(args.cases) if args.case is None else [args.case]:
             name, case = generate(args.seed, i, kinds)
-            verdict = host.verdict(case)
+            verdict = host.judged(case)
             count[name][verdict] += 1
+            if verdict == 'known':
+                reasons[host.reason or ('as another awk has it' if not GNU else 'a fault of GNU awk 5.2.1: rule 2 or 3 above')] += 1
             if verdict == 'FAIL':
                 failed += 1
                 case = host.smaller(case)
@@ -711,6 +783,8 @@ def main():
     total = sum(count.values(), Counter())
     for name, c in count.items():
         print(f'  {name:14} ' + ', '.join(f'{c[v]} {v}' for v in ('same', 'known', 'nothing', 'FAIL') if c[v]))
+    for reason, n in reasons.most_common():
+        print(f'  known: {n} x {reason}')
     judged = total['same'] + total['known'] + total['FAIL']
     hidden = total['known'] > 0.03 * judged and args.case is None and judged >= 100
     if hidden:
