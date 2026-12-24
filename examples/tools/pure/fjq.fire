@@ -4412,7 +4412,7 @@ def OP_INPUT() : u64 := 31
 def OP_DEBUG() : u64 := 32    -- f: 0 debug, 1 stderr
 def OP_HALT() : u64 := 33     -- f: 1 with exit status in slot x and acc for stderr
 def OP_RAISE() : u64 := 34    -- error with acc
-def OP_ALL() : u64 := 35      -- `..` going on at b, unless the value is not plain
+def OP_ALL() : u64 := 35      -- `..` going on at b, unless the value is not plain; f 2 tracking paths, 1 `paths`, 4 `tostream`
 def OP_STEP() : u64 := 36     -- LOOP: acc = the next element of slot x, or slot x and on at b
 def OP_PLACE() : u64 := 37    -- LOOP: acc goes where that element was; on at b
 def OP_CLOCK() : u64 := 38    -- looks at the clock; x = 1: at the module named by acc
@@ -5754,10 +5754,12 @@ partial def genCall(m: MutBytes, n: u64, env: u64, p: u64) : u64
   let code := if own != 0 then 0 else nativeCode(m, name, nargs);
   if code != 0 then genNative(m, n, env, p, code) else
   let after := newCell(m, 0);
-  let walk := own = 0 && p = 0 && nargs = 0 && spanIs(m, name, lit("recurse"));
-  let g := if walk then fork(m, OP_ALL(), 0, 0, after) else 0;
+  let all := own = 0 && nargs = 0 && spanIs(m, name, lit("recurse"));
+  let other := own != 0 || nargs != 0 || p != 0;
+  let walk := if all then Bit.shl(p, 1) else if other then 8 else if spanIs(m, name, lit("paths")) then 1 else if spanIs(m, name, lit("tostream")) then 4 else 8;
+  let g := if walk != 8 then fork(m, OP_ALL(), walk, 0, after) else 0;
   let h := genFunc(m, n, env, p, own);
-  if walk then mark(m, after) else 0
+  if walk != 8 then mark(m, after) else 0
 
 partial def genVar(m: MutBytes, n: u64, env: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -12010,6 +12012,9 @@ def FK_EACH() : u64 := 5        -- next element, its index
 def FK_EACHPATH() : u64 := 6
 def FK_RANGE() : u64 := 7       -- next number
 def FK_WALK() : u64 := 8        -- cells still to go through: next, end
+def FK_WALKPATH() : u64 := 9    -- the same tracking paths, value: the link of the last value, with bit 0 if that is a container that has just begun
+def FK_PATHS() : u64 := 10      -- the same for `paths`
+def FK_EVENTS() : u64 := 11     -- and for `tostream`
 
 def slotAt(m: MutBytes, fp: u64, x: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -12112,12 +12117,12 @@ partial def pathFill(m: MutBytes, c: u64, a: u64, i: u64) : u64
   if c = 0 || i = 0 then 0 else
   let z := wr(m, add8(a, add(i, 1)), rd(m, c));
   pathFill(m, rd(m, add(c, 8)), a, i - 1)
-partial def pathArr(m: MutBytes) : u64
+partial def pathArr(m: MutBytes, link: u64) : u64
   requires byteLen(m) >= 65536 :=
-  let n := pathLen(m, get(m, 112), 0);
+  let n := pathLen(m, link, 0);
   let a := arrNew(m, n);
   let z := wr(m, a, n);
-  let y := if full(m) then 0 else pathFill(m, get(m, 112), a, n);
+  let y := if full(m) then 0 else pathFill(m, link, a, n);
   arrVal(a)
 partial def pathPushAll(m: MutBytes, path: u64, i: u64, v: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -12344,7 +12349,8 @@ partial def valueOp(m: MutBytes, w: u64, b: u64, acc: u64, fp: u64) : u64
     let path := force(m, x);
     let r := shared(getPath(m, acc, path, 0));
     if r >= V_FAIL() then r else
-    if offPath(m, acc) then failPath(m, lit("with result "), V_NONE(), acc) else
+    -- a value from elsewhere is only looked at, and the one it leads to is no part of the path
+    if offPath(m, acc) then r else
     let old := byteGet64(m, 112);
     let z := pathPushAll(m, path, 0, r);
     let y2 := if full(m) then byteSet64(m, 112, old) else byteSet64(m, 120, r);
@@ -12415,6 +12421,69 @@ partial def nextValue(m: MutBytes, o: u64, stop: u64) : u64
   let w := rd(m, o);
   if w >= 9223372036854775808 || cellKind(w) = 7 then nextValue(m, add(o, 8), stop) else o
 
+-- A walk with paths has a link of the tracked path for each level, which it writes again
+-- for each value there: whatever could still look at the last one is gone when the walk
+-- goes on. The third word of a link is that for the level below, or 0. `linkBelow` makes
+-- it if need be, and the heap top of fork k goes above it.
+partial def linkBelow(m: MutBytes, k: u64, up: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if rd(m, add(up, 16)) != 0 then rd(m, add(up, 16)) else
+  let c := alloc(m, 24);
+  if full(m) then 0 else
+  let x := wr(m, add(c, 8), up);
+  let y := wr(m, add(c, 16), 0);
+  let z := wr(m, add(up, 16), c);
+  let t := wr(m, add(k, 32), get(m, 48));
+  c
+-- What a walk gives for value v, or V_NONE at the end of a container, with its path.
+partial def walkResult(m: MutBytes, kind: u64, link: u64, v: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if kind = FK_WALKPATH() then v else
+  let p := pathArr(m, link);
+  if kind = FK_PATHS() then p else
+  let e := arrNew(m, 2);
+  if full(m) then 0 else
+  let a := wr(m, add(e, 16), p);
+  let b := wr(m, e, if v = V_NONE() then 1 else 2);
+  let c := if v = V_NONE() then 0 else wr(m, add(e, 24), v);
+  arrVal(e)
+-- The next result of the walk with paths of fork k, whose next cell is at o; `link` is
+-- that of the last value, and fresh 1 if this is a container that has just begun. V_NONE
+-- at the end, V_FAIL when memory is short.
+partial def walkOn(m: MutBytes, k: u64, kind: u64, o: u64, link: u64, fresh: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let w := rd(m, o);
+  let key := w >= 9223372036854775808;
+  if !key && cellKind(w) = 7 then
+    let last := o >= rd(m, add(k, 48));
+    if last && kind != FK_EVENTS() then V_NONE() else
+    if fresh != 0 then walkOn(m, k, kind, add(o, 8), link, 0) else
+    if kind != FK_EVENTS() then walkOn(m, k, kind, add(o, 8), rd(m, add(link, 8)), 0) else
+    let e := walkResult(m, kind, link, V_NONE());
+    if full(m) then V_FAIL() else
+    if last then (let z := popFork(m, k); e) else
+    let b := wr(m, add(k, 40), add(o, 8));
+    let c := wr(m, add(k, 24), rd(m, add(link, 8)));
+    e
+  else
+  let here := if fresh != 0 then linkBelow(m, k, link) else link;
+  if here = 0 then V_FAIL() else
+  let old := rd(m, here);
+  let a := wr(m, here, if key then box(65530, o) else if fresh != 0 then 0 else Float.add(old, 4607182418800017408));
+  let at := if key then add(o, 8) else o;
+  let v := tapeVal(m, at);
+  let open := cellKind(rd(m, at)) = 6;
+  let next := add(at, if open then 16 else 8);
+  if kind = FK_EVENTS() && open && cellKind(rd(m, next)) != 7 then walkOn(m, k, kind, next, here, 1) else
+  let r := walkResult(m, kind, here, v);
+  if full(m) then (let z := wr(m, here, old); V_FAIL()) else
+  let c := wr(m, add(k, 40), next);
+  let d := wr(m, add(k, 24), add(here, if open then 1 else 0));
+  if kind != FK_WALKPATH() then r else
+  let e := set(m, 112, here);
+  let f := set(m, 120, v);
+  r
+
 partial def backtrack(m: MutBytes, acc: u64, fp: u64) : u64
   requires byteLen(m) >= 65536 :=
   let k := byteGet64(m, 96);
@@ -12454,6 +12523,13 @@ partial def backtrack(m: MutBytes, acc: u64, fp: u64) : u64
     let c := wr(m, Bit.add(k, 40), Bit.add(o, if cellKind(rd(m, o)) = 6 then 16 else 8));
     go(m, next, x, fp2)
   else
+  if kind >= FK_WALKPATH() then
+    let x := walkOn(m, k, kind, rd(m, Bit.add(k, 40)), Bit.and(v, 18446744073709551614), Bit.and(v, 1));
+    if x = V_FAIL() then leave(m, 3, 1, acc, fp) else
+    if x != V_NONE() then go(m, next, x, fp2) else
+    let c := popFork(m, k);
+    go(m, 1, acc, fp)
+  else
   let c := popFork(m, k);
   go(m, 1, acc, fp)
 
@@ -12479,7 +12555,8 @@ partial def runValue(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
   let r := if Bit.and(w, 65535) = OP_NATIVE() then native1(m, b, acc) else valueOp(m, w, b, acc, fp);
   if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
   if r >= V_FAIL() && r <= V_FAIL() then
-    if Bit.and(w, 256) != 0 && op <= OP_SLICE() then go(m, 1, acc, fp) else go(m, 2, 0, fp)
+    -- a question mark does not cover that the value is not from the path
+    if Bit.and(w, 256) != 0 && op <= OP_SLICE() && (Bit.and(w, 512) = 0 || !offPath(m, acc)) then go(m, 1, acc, fp) else go(m, 2, 0, fp)
   else
   if op != OP_SETST() then go(m, next, r, fp) else
   let z := wr(m, Bit.add(fp, Bit.shr(w, 40)), r);
@@ -12524,8 +12601,8 @@ partial def runEach(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
     let heap := get(m, 48);
     if f >= 2 && offPath(m, acc) then
       let e := failPath(m, lit("near attempt to iterate through "), V_NONE(), acc);
-      if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
-      if Bit.and(f, 1) = 1 then go(m, 1, acc, fp) else go(m, 2, 0, fp)
+      -- also with a question mark
+      if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else go(m, 2, 0, fp)
     else
     if kindOf(m, acc) < 6 then
       if Bit.and(f, 1) = 1 then go(m, 1, acc, fp) else
@@ -12675,7 +12752,7 @@ partial def runRest(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
   else
   if op = OP_PATHEND() then
     let heap := byteGet64(m, 48);
-    let r := if offPath(m, acc) then failPath(m, lit("with result "), V_NONE(), acc) else pathArr(m);
+    let r := if offPath(m, acc) then failPath(m, lit("with result "), V_NONE(), acc) else pathArr(m, get(m, 112));
     if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
     if r = V_FAIL() then go(m, 2, 0, fp) else
     let y := byteSet64(m, 112, rd(m, slot));
@@ -12696,14 +12773,26 @@ partial def runRest(m: MutBytes, pc: u64, w: u64, acc: u64, fp: u64) : u64
   else
   if op = OP_ALL() then
     let t := tagOf(acc);
-    if t = 65532 || t = 65533 then go(m, next, acc, fp) else
-    if t != 65534 then go(m, b, acc, fp) else
+    if t = 65532 || t = 65533 || f = 2 && offPath(m, acc) || f = 4 && (t != 65534 || lenOf(m, acc) = 0) then go(m, next, acc, fp) else
+    if t != 65534 then go(m, if f = 1 then 1 else b, acc, fp) else
     -- the cells of a value are in the order `..` gives its parts
     let heap := byteGet64(m, 48);
     let lim := cellNext(m, offOf(acc));
     let dup := !allDistinct(m, offOf(acc), lim);
     if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
     if dup then go(m, next, acc, fp) else
+    if f != 0 then
+      -- a link that only leads to the first level, whose link goes on with the path so far
+      let c := alloc(m, 48);
+      if full(m) then (let z := rewind(m, heap); leave(m, 3, pc, acc, fp)) else
+      let d := add(c, 24);
+      let x := wr(m, add(c, 16), d);
+      let y := wr(m, add(d, 8), if f = 2 then get(m, 112) else 0);
+      let z := wr(m, add(d, 16), 0);
+      let k := pushFork(m, fp, if f = 2 then FK_WALKPATH() else if f = 1 then FK_PATHS() else FK_EVENTS(), b, add(c, 1), Bit.add(offOf(acc), 16), Bit.sub(lim, 8));
+      if k = 0 then (let e := rewind(m, heap); leave(m, 7, pc, acc, fp)) else
+      if f = 2 then go(m, b, acc, fp) else go(m, 1, acc, fp)
+    else
     if pushFork(m, fp, FK_WALK(), b, acc, Bit.add(offOf(acc), 16), Bit.sub(lim, 8)) = 0 then leave(m, 7, pc, acc, fp) else go(m, b, acc, fp)
   else
   if op = OP_INPUT() then leave(m, 4, next, acc, fp) else

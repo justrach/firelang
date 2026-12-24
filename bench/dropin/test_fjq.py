@@ -1681,6 +1681,73 @@ def check_shapes(agree):
     return passed
 
 
+# Paths that go on from a value that is not part of the input: an error, which `?` does not cover.
+ELSEWHERE = ['try path([1]|.[]?) catch .', 'try path(1|.[]?) catch .', '[path(1|.[]?)]', 'try path(null|.[]?) catch .', 'try path(1|.a?) catch .', 'try path([1]|.a?) catch .',
+            'try path([1]|.[0]?) catch .', 'try path({}|.[]?|empty) catch .', 'try path([1]|first(.[]?)) catch .', '[1]|try path(.[0] as $x|$x|.[]?) catch .', '[1]|path((1|.[]?)?)',
+            '[1]|path(try (1|.[]?) catch 3)', 'try path(1|.[0:1]?) catch .', '[1]|path(.a?)', '[[1]]|[path(.[0].a?, .[0]["a"]?, .[]?[0]?, .["x"]?, .[0][0:1]?)]',
+            '{"a":1}|[path(.a[0]?, .a.b?, .a[]?, .[0]?, .[1:]?)]', '{"a":1}|[path((.a|tostring|.[0]?)?)]', '{"a":1}|try ((.a|tostring|.[0]?) = 1) catch .',
+            '{"a":[1]}|try ((.a|map(.)|.[]?) |= 1) catch .', '{"a":1}|try del([.a]|.[0]?) catch .', '{"a":1}|[paths(..)], [paths(.a?)]', '[1]|try path(.[0]|tojson|.["a"]?) catch .',
+            '{"a":1}|try path({b:2}|.["a","b"]?) catch .', '{"a":1}|try path({b:2}|."a"?.b?) catch .', 'try path([1]|..) catch .', '[path([1]|..|numbers)]',
+            'try ([1,[2]]|path(.[1]|tojson|fromjson|..|numbers)) catch .', 'try path([1]|getpath([0])) catch .', 'try path([1]|getpath(["a"])) catch .',
+            '[[1]]|path([[1]]|getpath([0])|getpath([0])|empty)', 'path([[1]]|getpath([0])|getpath([0])|select(. == 2))', 'try path([[1]]|getpath([0])|.[0]) catch .', '[path(null|getpath(["a"]))]',
+            '[path([null]|getpath([0, 1]))]', '[1]|try path([1]|getpath([0])) catch .']
+
+
+def check_elsewhere(agree):
+    """A path expression that leaves the input."""
+    for program in ELSEWHERE:
+        agree('elsewhere', ['-nc', program], b'')
+    return len(ELSEWHERE)
+
+
+# Everything in a value, one after the other, and what can be done with that.
+WALKS = ['..', 'paths', 'tostream', 'path(..)', 'paths(S)', 'path(.. | S)', 'path(.. | .a?)', 'path(.. | ..)', 'path(.[]? | ..)', 'path(.a?, ..)', 'path(getpath(["a", 0])? | ..)', 'path(.. | select(paths == ["a"]))',
+         'path(first(.. | S))', '(.. | S)', '(path(..)?, 1)', '(paths | tostream)', '(.. | tostream)', 'path(if type == "array" then .. else . end)', 'path(.. as $x | $x | ..)', 'path(limit(3; ..) | ..)', 'path(.a? as $x | $x | .. | S)', '[[2], 1] | path([.[]] | .. | S)', 'path([[1]] | getpath([0]) | ..)', 'recurse(.[]?; . != 1)']
+SOME = ['numbers', 'strings', 'scalars', 'arrays', 'objects', 'select(. == 1)', 'select(type == "object")', 'select(length > 1)?', 'nulls', 'select(. != [])', '.[0]?', 'empty', 'select(tojson | length < 9)']
+AROUND = ['W', '[W]', '[limit(3; W)]', 'first(W)', '[W | length?]', 'reduce W as $p ([]; . + [$p])', '[foreach W as $p (0; . + 1; [., $p])] | .[-2:]', 'label $f | W | ., break $f', '[W] | length', 'try (W | error) catch .',
+          '. as $d | [W as $p | try ($d | getpath($p)) catch 0]', '[W, W]', '[W | [W]] | length', 'isempty(W)', 'any(W; . == null)', '{a: ., b: [.]} | [W]', '[.[]? | W]', 'def f: W; [f, f]', '[W as [$a] ?// $a | $a]',
+          '[paths as $x | W] | length', '([W] | length) as $n | [$n, [W][-1]]', '[W] | [.[] | tostream] | length', '[.] | [W]', '. + . | [W]', '[W | tojson] | add', 'W as $x | [$x, first(W)]', '[W |= 1]?', 'try (W |= 1) catch .',
+          '(.. | S) |= [.]', '(.. | S) |= empty', 'del(.. | S)', 'del(paths(S))?', '[paths(S)] as $p | delpaths($p)', 'reduce paths(S) as $p (.; setpath($p; 0))', 'fromstream(tostream)', '[tostream] | fromstream(.[])',
+          '[1 | truncate_stream(tostream?)]', '[1 | truncate_stream([[0], 1], [[1, 0], 2], [[1, 0]], [[1]])]', 'fromstream(1 | truncate_stream(tostream?))', 'to_entries? | [W]', 'walk(if S then . else . end)?', 'input as $x | [W] | [., ($x | [W])]']
+
+
+def walk_text(rng, depth):
+    if depth == 0 or rng.random() < 0.25:
+        return rng.choice(['1', '0', '-2.50', '1e3', 'null', 'true', 'false', '"a"', '""', '"\\u00e9\\n"', '[]', '{}', '[ ]', '100000000000000000001'])
+    n = rng.choice([1, 1, 2, 3, 5])
+    if rng.random() < 0.5:
+        return '[' + rng.choice([',', ' , ']).join(walk_text(rng, depth - 1) for _ in range(n)) + ']'
+    keys = [rng.choice(['a', 'b', 'c', 'd', '\\u0061', 'long key', 'x\\ny', '']) for _ in range(n)]
+    return '{' + ','.join(f'"{key}":{walk_text(rng, depth - 1)}' for key in (keys if rng.random() < 0.3 else dict.fromkeys(keys))) + '}'
+
+
+def check_walks(agree):
+    """`..`, paths and tostream over random values."""
+    rng, passed = random.Random(4004), 0
+    for around in AROUND * 9:
+        program = around.replace('W', rng.choice(WALKS))
+        while 'S' in program:
+            program = program.replace('S', rng.choice(SOME), 1)
+        docs = [walk_text(rng, rng.choice([0, 1, 2, 2, 3, 3])) for _ in range(12)]
+        agree('walk', ['-c', f'try ({program}) catch ["error", .]' if 'input' not in program else program], '\n'.join(docs).encode())
+        passed += 1
+    for program in ['def paths: 7; [paths]', 'def tostream: 7; [tostream]', 'def recurse: 7; [recurse, ..]', 'def paths(f): 7; [paths(1), paths]', 'def f(paths): [paths]; f(3)', 'def recurse(f): 7; [recurse(.[]?), ..]']:
+        agree('own walk', ['-c', program], b'[1,[2]]')
+        passed += 1
+    deep = '[' * 300 + '{"a":[1,{"b":' * 200 + '2' + '}]}' * 200 + ']' * 300
+    wide = json.dumps([[i, {'k': [str(i)] * (i % 4)}] for i in range(30000)])
+    for text in (deep, wide):
+        for program in ['[paths] | length, .[-1]', '[tostream] | length, .[-3:]', '[path(..)] | length, .[7]', '[paths(type == "number")] | length, .[-1]', 'first(tostream), [limit(4; paths)]', 'reduce tostream as $e (0; . + ($e | length))',
+                        '[paths(strings)] | length', 'reduce paths as $p (0; . + ($p | length))', '[foreach tostream as $e (0; . + 1; select(. % 9999 == 0))]', '[.. | numbers] | length']:
+            agree('long walk', ['-c', program], text.encode())
+            passed += 1
+    # Memory has to grow several times in the middle of these.
+    for program in ['[tostream] | length, ([to_entries[:-1][] | select(.key != .value[0][0])] | length)', '[paths] == [range(length) | [.]]', '[path(..)] | length, .[1:3], .[-1]']:
+        agree('walk that needs memory', ['-c', program], b'[' + b'0,' * 700000 + b'0]')
+        passed += 1
+    return passed
+
+
 def check_whole_numbers(agree):
     """Numbers of every length, printed after a calculation."""
     rng = random.Random(4253)
@@ -2058,6 +2125,8 @@ def run_suite(candidate):
         passed += check_module_facts(ref_jq, candidate, work, env)
         passed += check_search_paths(ref_jq, candidate, work, env)
         passed += check_shapes(agree)
+        passed += check_walks(agree)
+        passed += check_elsewhere(agree)
         passed += check_whole_numbers(agree)
         passed += check_special_functions(ref_jq, candidate, work, env)
         passed += check_clock(candidate, work, env)
