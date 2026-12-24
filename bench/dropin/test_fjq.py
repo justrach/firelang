@@ -1545,6 +1545,56 @@ def check_modules(ref_jq, candidate, work, env):
     return passed
 
 
+def check_shapes(agree):
+    """Objects one after the other with the same keys, nearly the same or others, for what is remembered about keys."""
+    rng = random.Random(4243)
+    programs = ['keys', 'length', '., keys', 'keys_unsorted', 'to_entries | length', '[keys[] | length]', 'keys, length', '.["k1"], keys, .', '[.[]?, keys]', 'del(.a) | keys, length', '. + {"zz": 1} | keys', '[keys, keys]',
+                'keys as $k | $k, .', 'map(keys?)', '[.[]? | keys?, length?]', '(keys | .[0] |= length), keys', 'keys |= length', 'tojson | length', 'with_entries(.value |= length?)', 'has("a"), keys', 'reduce range(40) as $i ([keys, keys]; .[0] += [$i])', 'reduce range(40) as $i (keys; . + [$i])']
+    word = lambda n: ''.join(rng.choice('abkx1_') for _ in range(n))
+    passed = 0
+    for _ in range(200):
+        start = word(rng.choice([0, 1, 7, 8, 15, 16, 16]))
+        names = [start + word(rng.choice([0, 1, 1, 2, 7, 8, 9, 16, 17, 24])) for _ in range(rng.choice([2, 3, 4, 6, 9, 33, 40]))]
+        # texts up to the size that is remembered, and longer ones
+        names = rng.choice([names, names, names, [*names, '\\u0061', 'é', '\\"'], [start[:1], word(rng.randint(1140, 1230))], [*names[:3], word(1190), word(1300)], [word(200) for _ in range(rng.randint(3, 7))]])
+        shapes = [rng.sample(names, rng.choice([len(names), rng.randint(0, len(names))])) for _ in range(rng.choice([1, 2, 5]))]
+        # one key with another character somewhere
+        for shape in shapes[:3]:
+            at = rng.randrange(len(shape)) if shape else 0
+            if shape and shape[at].isascii() and '\\' not in shape[at] and shape[at]:
+                place = rng.choice([0, 7, 8, 15, 16, len(shape[at]) - 1, rng.randrange(len(shape[at]))]) % len(shape[at])
+                shapes.append([*shape[:at], shape[at][:place] + 'Z' + shape[at][place + 1:], *shape[at + 1:]])
+        shapes += [shape[::-1] for shape in shapes[:2]] + [shape[:-1] for shape in shapes[:2]] + [shape + shape[:1] for shape in shapes[:1]]
+        value = lambda: rng.choice(['1', '"%s"' % word(3), 'null', '{"b":1,"a":[{}]}', '[1,{"a":2}]', '{}', '[]', '-1.50'])
+        texts = ['{' + ','.join(f'"{name}":{value() if rng.random() < rng.choice([0, 0, 1]) else 7}' for name in rng.choice(shapes)) + '}' for _ in range(rng.choice([3, 30]))]
+        text = '\n'.join(texts) if rng.random() < 0.6 else '[' + ','.join(texts) + ']'
+        for program in rng.sample(programs, 5):
+            agree('keys again', [rng.choice(['-c', '-c', '-Sc', '-S']), program], text.encode())
+            passed += 1
+    # keys whose order changes with one character, and texts around the size that is remembered
+    for size in [1, 9, 15, 16, 17, 23, 24, 25, 40]:
+        text = ''.join('{"a":1,"%s":2,"%s":3}\n' % ('a' * size + x + 'X', 'a' * size + 'mX') for x in 'bbbzzzbb')
+        for program in ('keys', '[keys, length]', '.b = 1 | keys'):
+            agree('keys again', ['-c', program], text.encode())
+            passed += 1
+    for size in range(1096, 1208, 8):
+        text = ''.join('{"b":2,"%s":%d,"a":3}\n' % ('c' * size, i) + '{"%s":%d,"b":2}\n' % ('c' * size, i) for i in range(4))
+        agree('keys again', ['-c', 'keys, length'], text.encode())
+        passed += 1
+    return passed
+
+
+def check_whole_numbers(agree):
+    """Numbers of every length, printed after a calculation."""
+    rng = random.Random(4253)
+    numbers = [0, 1, 9] + [10 ** k + d for k in range(1, 19) for d in (-1, 0, 1)] + [7 * 10 ** k for k in range(18)] + [rng.randrange(10 ** rng.randint(1, 18)) for _ in range(4000)]
+    text = '\n'.join(f'{n}\n-{n}' for n in numbers).encode()
+    programs = ['. + 0', '-.', '[. * 1]', '{a: (. + 0)}', '(. + 0) | tostring', '(. + 1) | @text', '. / 2', '[. % 1000]', '. % 100000 / 100', 'tostring | length', '"\\(. + 0)"', '{(. + 0 | tostring): 1}']
+    for program in programs:
+        agree('whole numbers', ['-c', program], text)
+    return len(programs)
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -1783,6 +1833,8 @@ def run_suite(candidate):
                 differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
             passed += 1
         passed += check_modules(ref_jq, candidate, work, env)
+        passed += check_shapes(agree)
+        passed += check_whole_numbers(agree)
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)
