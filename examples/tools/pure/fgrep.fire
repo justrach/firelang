@@ -207,6 +207,7 @@ def G_EDGE() : u64 := 67064
 def L_NEXT() : u64 := 67392   -- what the automaton selects next behind L_NEXTAT in a text that ends at L_NEXTTO, 0 = not known
 def L_NEXTAT() : u64 := 67400
 def L_NEXTTO() : u64 := 67408
+def G_BASE() : u64 := 67416   -- where the piece of the last match begins, see plNext
 
 -- Whole run.
 def G_OUT() : u64 := 66432  -- bytes waiting in the output area
@@ -5445,7 +5446,7 @@ partial def plSeek(a: MutBytes, b: Bytes, p: u64, hi: u64, le: u64, marks: bool)
 
 -- The next match that begins at cur or behind it in the line ls .. le: its start, or NONE, and its end in X_LAST. With `marks` those tell where one
 -- can begin. Matches of nothing at the end of a piece are left out.
-partial def plNext(a: MutBytes, b: Bytes, cur: u64, ls: u64, le: u64, marks: bool) : u64
+partial def plNext(a: MutBytes, b: Bytes, cur: u64, ls: u64, le: u64, marks: bool, inside: bool) : u64
   requires byteLen(a) >= AR()
 :=
   if cur >= le || byteGet64(a, G_HALT()) != 0 then NONE() else
@@ -5453,13 +5454,18 @@ partial def plNext(a: MutBytes, b: Bytes, cur: u64, ls: u64, le: u64, marks: boo
   let hi := byteGet64(a, G_HI());
   -- the piece of the last match goes on
   let same := cur > ls && cur <= hi;
-  if same && cur = hi then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
-  if !same && utf8 && isLoose(at(b, cur)) then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
+  if same && cur = hi then plNext(a, b, Bit.add(cur, 1), ls, le, marks, false) else
+  if utf8 && isLoose(at(b, cur)) then (
+    -- behind the first byte of a character, where nothing was found, a piece begins for this search
+    let u := if same then 0 else byteSet64(a, G_HI(), 0);
+    plNext(a, b, Bit.add(cur, 1), ls, le, marks, same)
+  ) else
   let bad := if same then hi else if utf8 then firstBad(b, cur, le) else le;
-  if bad <= cur then plNext(a, b, Bit.add(cur, 1), ls, le, marks) else
-  let u := openPiece(a, if same then byteGet64(a, G_TOP()) else cur, bad, Bit.or(if cur = ls then 1 else 0, if bad >= le then 2 else 0));
+  if bad <= cur then (let u := byteSet64(a, G_HI(), 0); plNext(a, b, Bit.add(cur, 1), ls, le, marks, false)) else
+  let v := if same then 0 else byteSet64(a, G_BASE(), cur);
+  let w := openPiece(a, if inside then cur else byteGet64(a, G_BASE()), bad, Bit.or(if cur = ls then 1 else 0, if bad >= le then 2 else 0));
   let s := plSeek(a, b, cur, bad, le, marks);
-  if s != NONE() then s else plNext(a, b, Bit.add(bad, 1), ls, le, marks)
+  if s != NONE() then s else plNext(a, b, Bit.add(bad, 1), ls, le, marks, false)
 
 -- ============================================================================
 -- Section 9: finding selected lines
@@ -8224,7 +8230,7 @@ partial def putPerl(a: MutBytes, io: ByteBuf, ls: u64, le: u64, cur: u64, sep: u
   requires byteLen(a) >= AR()
 :=
   let only := byteGet64(a, O_ONLY()) != 0;
-  let s := plNext(a, byteBufBytes(io), cur, ls, le, marks);
+  let s := plNext(a, byteBufBytes(io), cur, ls, le, marks, false);
   let e := byteGet64(a, X_LAST());
   if s = NONE() || s < cur || e < s || e > le then (if only then io else putSpan(a, io, done, Bit.add(le, 1))) else
   if e = s then putPerl(a, io, ls, le, Bit.add(s, 1), sep, done, marks) else
@@ -11405,7 +11411,7 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let looks := noted(a, LOOKS());
   let p9 := if perl then byteSet64(a, G_PERL(), IS_PERL()) else 0;
   let lines := if perl then forAutomata(a, tree, if byteGet64(a, O_LINE()) != 0 then 0 else 3, 0, 0, 0) else head;
-  let odd := perl && utf8 && (noted(a, TOP_END()) || (mayEmpty(a, tree, 0) && !isNullable(a, lines, 0)));
+  let odd := perl && utf8 && (noted(a, TOP_END()) || (mayEmpty(a, tree, 0) && (byteGet64(a, O_LINE()) != 0 || !isNullable(a, lines, 0))));
   let o1 := if odd then note(a, SPLITS_LINES()) else 0;
   let o2 := if perl then byteSet64(a, P_BREF(), if odd || noted(a, LOOKS()) then 1 else 0) else 0;
   let word := byteGet64(a, O_WORD()) != 0;

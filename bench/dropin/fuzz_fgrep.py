@@ -4,7 +4,7 @@ a file is left that was standard input, must agree.
 
 usage: fuzz_fgrep.py CANDIDATE [--cases N] [--seed S] [--kind KIND] [--only NUMBER]
 
-Case number i of a seed is always the same, whatever the other options are. Eight kinds take turns:
+Case number i of a seed is always the same, whatever the other options are. Nine kinds take turns:
 
   patterns    nested random expressions over a few letters, in short lines, with every option
   matches     what -o prints, for expressions that begin and end with repeated classes, in lines with runs of these
@@ -15,9 +15,11 @@ Case number i of a seed is always the same, whatever the other options are. Eigh
               characters, in a UTF-8 locale
   trees       directories of files with -r
   large       files of several megabytes, which several threads divide among themselves
+  perl        -P with groups that look around, lazy and possessive loops, options inside and back-references, in short
+              lines, some with bytes that are no characters
 
 The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
--j 1, 2, 4 or 8. Only the reference decides what is right. Six differences from GNU grep 3.11
+-j 1, 2, 4 or 8. Only the reference decides what is right. Seven differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -44,6 +46,9 @@ are known. They are not passed over because of how a case looks, each has to be 
    There `matches_missed` accepts it, if Python's `re` gives what fgrep prints.
 6. With -q, -l and -L GNU grep leaves standard input where its last read has ended. Reads are 96 KiB, but smaller behind
    a long line that a read has cut, see 1. `read_less` accepts another place only if there is such a line before it.
+7. With -P GNU grep gives up with the message that it "exceeded PCRE's backtracking limit", and exit code 2, for a
+   pattern like (a+)+$ and a line that it needs too many steps for. fgrep finds the answer. `gave_up` accepts a
+   difference only with this message.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -73,9 +78,10 @@ from test_fgrep import dense_text, find_ref_grep, resolve_bin, run_found, write_
 BLOCK = 98304  # GNU grep looks for NUL bytes in blocks of this size
 PAGE = 4096
 SAFE = 90000   # a NUL byte before this is in the first block, wherever the buffer is
-KINDS = ('patterns', 'matches', 'references', 'blocks', 'lines', 'characters', 'trees', 'large')
+KINDS = ('patterns', 'matches', 'references', 'blocks', 'lines', 'characters', 'trees', 'large', 'perl')
 TURNS = ('patterns', 'characters', 'blocks', 'matches', 'patterns', 'characters', 'lines', 'large', 'patterns', 'matches', 'blocks',
-         'characters', 'lines', 'blocks', 'large', 'references', 'lines', 'characters', 'matches', 'patterns', 'references', 'blocks', 'trees')
+         'characters', 'lines', 'blocks', 'large', 'references', 'lines', 'characters', 'matches', 'patterns', 'references', 'blocks', 'trees',
+         'perl', 'perl', 'perl', 'perl')
 
 
 # ---- Patterns ----------------------------------------------------------------------------------------------------
@@ -265,6 +271,81 @@ def character_text(rng, letters):
     return data + b'\n' if rng.random() < .85 else data
 
 
+def perl_bracket(rng, letters):
+    text = '[' + rng.choice(['', '', '^'])
+    for _ in range(rng.randint(1, 3)):
+        text += quoted(rng.choice(letters), True).replace('-', '\\-') if rng.random() < .4 else rng.choice(
+            ['a-c', 'A-Z', '0-9', '\\w', '\\W', '\\d', '\\D', '\\s', '\\S', '\\h', '\\x41', '\\b', '_', '.', '*', '[:alpha:]', '[:^alpha:]',
+             '[:upper:]', '[:^lower:]', '[:punct:]', '[:word:]', '\\Qa-\\E', ']' if text in ('[', '[^') else 'y'])
+    return text + rng.choice(['', '', '-']) + ']'
+
+
+def perl_expression(rng, letters, state, depth=0, fixed=False):
+    """An expression for -P. state: the numbers of the groups so far, and of those that have ended. fixed: what a group that
+    looks behind may hold, of one length in each branch."""
+    branches = []
+    for _ in range(1 if rng.random() < .75 else rng.randint(2, 3)):
+        text = ''
+        for _ in range(rng.randint(1, 4 if depth < 2 else 2) if rng.random() < .96 else 0):
+            r, loop = rng.random(), .35
+            if r < .38:
+                part = quoted(rng.choice([*letters, *letters, 'ab', 'a']), True)
+                part = part if len(part) == 1 or part[0] == '\\' or fixed else f'(?:{part})'
+            elif r < .44:
+                part = '.'
+            elif r < .52:
+                part = perl_bracket(rng, letters)
+            elif r < .6:
+                part = rng.choice(['\\w', '\\W', '\\d', '\\D', '\\s', '\\S', '\\h', '\\H', '\\V', '\\N', '\\x61', '\\x{41}'] + ['\\R', '\\v'] * (not fixed))
+            elif r < .68:
+                part, loop = rng.choice(['\\b', '\\b', '\\B', '^', '$', '\\A', '\\z', '\\Z']), 0
+            elif r < .72 and state['ended'] and not fixed:
+                number = rng.choice(state['ended'])
+                part = rng.choice([f'\\{number}', f'\\g{{{number}}}'] if number < 10 else [f'\\g{{{number}}}'])
+            elif r < .74 and not fixed and not state['around']:
+                part, loop = '\\K', 0
+            elif r < .77:
+                part, loop = rng.choice(['(?i)', '(?-i)', '(?s)', '(?m)', '(?U)', '(?x)', '(?#a)']), 0
+            elif depth > 2 or fixed and r > .9:
+                part = 'a'
+            elif r < .86:
+                kind = rng.choice(['=', '!', '<=', '<!'])
+                around, state['around'] = state['around'], True
+                part, loop = f'(?{kind}{perl_expression(rng, letters, state, depth + 1, fixed or "<" in kind)})', .06
+                state['around'] = around
+            else:
+                kind = rng.choice(['(', '(', '(?:', '(?>', '(?i:', '(?s-i:', '(?<n']) if not fixed else rng.choice(['(?:', '(?>', '(?i:'])
+                number = 0
+                if kind in ('(', '(?<n'):
+                    state['groups'] += 1
+                    number = state['groups']
+                    kind += f'{number}>' * (kind != '(')
+                inner = perl_expression(rng, letters, state, depth + 1, fixed)
+                if fixed:   # one length also for all branches together
+                    inner = inner.split('|')[0] if inner.count('(') == inner.split('|')[0].count('(') else 'a'
+                part = f'{kind}{inner})'
+                if number:
+                    state['ended'].append(number)
+            text += part
+            if rng.random() < loop:
+                text += rng.choice(['{2}', '{1}']) if fixed else rng.choice(
+                    ['*', '*', '+', '+', '?', '{2}', '{1,2}', '{0,1}', '{2,}', '{0}', '{,2}']) + rng.choice(['', '', '', '?', '?', '+'])
+        branches.append(text)
+    return '|'.join(branches)
+
+
+def perl_text(rng, letters):
+    lines = [''.join(rng.choice(letters) for _ in range(rng.choice([0, 1, 2, 4, 7, 12, 25]))) for _ in range(rng.randint(0, 14))]
+    data = '\n'.join(lines).encode() + b'\n' * (rng.random() < .85)
+    if rng.random() < .3:
+        data = bytearray(data)
+        for _ in range(rng.choice([1, 2, 6])):
+            i, piece = rng.randint(0, len(data)), rng.choice([*BROKEN, b'\x80', b'\xc3', b'\xe9', b'\r', b'\t', b'\0'])
+            data[i:i + rng.randint(0, 1)] = piece
+        data = bytes(data)
+    return data
+
+
 # ---- Text --------------------------------------------------------------------------------------------------------
 
 FILLERS = [b'abcdefghijklmnopqrstuvwxyz     ', b'ab', b'a', b'etaoin shrdlu.,_/', b'0123456789.,\t ', b'ABCxyz_019 /-.',
@@ -409,14 +490,14 @@ def settle(rng, case, far):
     """Leave out what GNU grep has no single answer for (see the top of the file)."""
     chosen, patterns = case['options'], case['patterns']
     syntax = chosen[0]
-    if syntax != '-F' and any(refers(p, syntax == '-E') for p in patterns):
+    if syntax not in ('-F', '-P') and any(refers(p, syntax == '-E') for p in patterns):
         if repeated(patterns, syntax == '-E'):
             chosen = without(chosen, '-o', '--color=always', '-w', '-b', '-m', '-A', '-B', '-C', '-z')
         elif len(patterns) > 1 or '|' in ''.join(patterns):
             chosen = without(chosen, '-w')
     if '-v' in chosen and '-o' in chosen:
         chosen = without(chosen, '-x')
-    if '-z' in chosen and ({'-o', '--color=always'} & set(chosen) or case.get('locale')) and syntax != '-F' and any(map(anchored_inside, patterns)):
+    if '-z' in chosen and ({'-o', '--color=always'} & set(chosen) or case.get('locale')) and syntax not in ('-F', '-P') and any(map(anchored_inside, patterns)):
         chosen = without(chosen, '-z')
     if far:
         chosen = without(chosen, '-A', '-B', '-C', '-T')
@@ -504,6 +585,14 @@ def generate(seed, number, kind=None):
                             for _ in range(1 if rng.random() < .8 else 2)]
         if rng.random() < .1:
             case['how'] = rng.choice(['stdin', 'pipe'])
+    elif kind == 'perl':
+        syntax = '-P'
+        letters = [*rng.sample('aabbcxyAB_1 -.', 5), *(rng.sample(CHARACTERS, 3) if rng.random() < .35 else [])]
+        if rng.random() < .6:
+            case['locale'] = 'C.UTF-8'
+        case['names'] = ['f', 'g'] if rng.random() < .1 else ['f']
+        case['files'] = {name: perl_text(rng, letters) for name in case['names']}
+        case['patterns'] = [perl_expression(rng, letters, {'groups': 0, 'ended': [], 'around': False})]
     elif kind == 'trees':
         syntax = '-E'
         words = rng.sample(WORDS, rng.choice([1, 1, 2, 3]))
@@ -534,12 +623,12 @@ def generate(seed, number, kind=None):
                                                                      '\\bdata\\b', '(x)\\1', 'err|nil|the', '^(foo|bar) ', '[^a-z ]{3}'])
                             for _ in range(1 if rng.random() < .8 else 2)]
         case['threads'] = rng.choice('12448')
-    if rng.random() < .02:
+    if rng.random() < .02 and kind != 'perl':
         case['patterns'].append('')
     case['options'] = [syntax, *options(rng, COMMON if kind != 'matches' else MATCHES)]
     if kind == 'trees' and 't' in case['names']:
         case['options'].append('-r')
-    if rng.random() < .4 and all(map(str.isascii, case['patterns'])) and all(map(bytes.isascii, case['files'].values())):
+    if kind != 'perl' and rng.random() < .4 and all(map(str.isascii, case['patterns'])) and all(map(bytes.isascii, case['files'].values())):
         case['locale'] = 'C.UTF-8'
     if kind == 'characters' and '-i' in case['options'] and rng.random() < .5:
         case['options'].remove('-i')
@@ -798,6 +887,11 @@ class Slow(Exception):
     pass
 
 
+def gave_up(case, want):
+    """Has GNU grep -P stopped at its limit?"""
+    return case['options'][0] == '-P' and want[0] == 2 and b"exceeded PCRE's backtracking limit" in want[2]
+
+
 def difference(case, tools, work, env, tries=1):
     """None if both agree or the difference is known, else both results. `known` counts the latter."""
     env = {**env, 'LC_ALL': case.get('locale', 'C')}
@@ -815,7 +909,8 @@ def difference(case, tools, work, env, tries=1):
         except subprocess.TimeoutExpired:
             return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
-            if any(rule(case, tools, work, env) for rule in (backref_missed, matches_missed, line_before, assertion_lost)) or border_moved(case, want, got, tools, work, env):
+            rules = () if case['options'][0] == '-P' else (backref_missed, matches_missed, line_before, assertion_lost)
+            if gave_up(case, want) or any(rule(case, tools, work, env) for rule in rules) or border_moved(case, want, got, tools, work, env):
                 difference.known += 1
                 return None
             return want, got
