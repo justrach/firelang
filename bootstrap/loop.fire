@@ -235,6 +235,21 @@ partial def lPs(p:u64,b:u64,d:u64,lim:u64):u64:=if p=0||b>=lim||(b>=8&&b<19)then
 -- 2^k for last-param arm k in 0..7.
 partial def lKB(k:u64):u64:=if k=0 then 1 else lKB(k-1)*2
 partial def lCr(a:u64,n:u64):u64:=if n=0 then 0 else(let x:=put(a,0);lCr(a+1,n-1))
+-- Which clears matter. A cell that says something about a register, an address or a test goes to 0 when the register
+-- gets another value, at a jump target, after an inlined loop and at the entry. Wrong results have been seen without
+-- 165, 166, 185, 188, 192, 285, 286, without 216 in lH, lMt and lpIz, and at the entry without 194..199, 216..221,
+-- 226, 280, 281 (check_loop_registers.py, check_random_loops.py). The others:
+-- 167, 169, 268, 279 only forbid: what is left makes a jump longer or keeps a register away.
+-- 161, 163, 164, 166, 168 at the start of a state arm: two clears are on each path (lBp and lAc, or loopArmPush).
+-- 216 in loopKillPtr: the address counts only with its product in x16 or x17, and 255 keeps both from being given out
+-- again. 190, 226 in loopCommit: only lSh reads them before the next round, and what a header knows is about the
+-- outer parameter, which such a jump does not change. 239..247 (lIx): the same, as lIb looks for that product; lSh
+-- compares them at a jump back.
+-- 161..182, 215, 220..225 in loopInlineCall: lBd, which writes the inlined loop, reads none of them; lpSg restores
+-- them.
+-- 165 in lSfc and before the second arm of lSc and lSo2: loopStateBody clears it again.
+-- 172, 278, 284, 288 and lPn: they end with the pass that set them, and the next one starts with lRe. 213: only a
+-- loop with more slices than pins sets it; no program of the tests and none of the five tools has one.
 partial def lRe():u64:=let a:=put(268,0)+lCr(165,15)+lCr(180,6)+lCr(188,3)+lCr(194,6)+lCr(216,6)+put(213,0)+put(226,0)+put(228,5)+put(229,16)+lHc(0)+lCB()+put(192,0)+put(277,0)+put(279,0)+put(285,0)+put(263,0)+lCr(280,2);lIx(0)
 partial def lPg(d:u64):u64:=let a:=lCp2(cell(d+2));let b:=lRe();let g:=put(262,if cell(d+8)>=8 then 8 else lPs(cell(d+2),cell(d+8),d,21));lHp(cell(d+2),0,16,cell(d+6),d)
 -- extra: save x19-x28 and allocate temps there (state machines / 8-arg qs).
