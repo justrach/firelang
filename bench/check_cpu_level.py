@@ -370,7 +370,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--firec', type=Path, default=DEFAULT_FIREC)
     parser.add_argument('--mutations', action='store_true', help='also check that broken tests of the CPU and wrong code are caught')
-    parser.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)))
+    parser.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())
     args = parser.parse_args()
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         print('SKIP needs an x86-64 Linux host')

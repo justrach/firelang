@@ -45,7 +45,7 @@ jobs:
         host:
           - {name: linux-x64, os: ubuntu-24.04}
           - {name: linux-arm64, os: ubuntu-24.04-arm}
-          - {name: macos-arm64, os: macos-15}
+          - {name: macos-arm64, os: macos-26}
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 150
     concurrency:
@@ -68,6 +68,8 @@ jobs:
         run: |
           # These need Metal, the NEON emitters or the object files of macOS.
           mac=' bytes_neon call_loop checked_bytes_atomics checked_slices compiled_security edit_batches frame_fold grid_emitter indexed_mem neon_safety neon_word root system_while word_mem '
+          # The tools that compiled_security attacks.
+          [ "$RUNNER_OS" != macOS ] || sh examples/tools/build.sh
           failed=
           for file in bench/check_*.py; do
             name=$(basename "$file" .py); name=${name#check_}
@@ -91,7 +93,7 @@ jobs:
         host:
           - {name: linux-x64, os: ubuntu-24.04}
           - {name: linux-arm64, os: ubuntu-24.04-arm}
-          - {name: macos-arm64, os: macos-15}
+          - {name: macos-arm64, os: macos-26}
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 90
     concurrency:
@@ -170,7 +172,7 @@ jobs:
         host:
           - {name: linux-x64, os: ubuntu-24.04, target: linux-x64-v3}
           - {name: linux-arm64, os: ubuntu-24.04-arm, target: linux-arm64}
-          - {name: macos-arm64, os: macos-15, target: native}
+          - {name: macos-arm64, os: macos-26, target: native}
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 60
     concurrency:

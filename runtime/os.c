@@ -25,11 +25,13 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #define PIPE(ends) pipe(ends)
 #define ONLY_THESE POSIX_SPAWN_CLOEXEC_DEFAULT /* a program gets no descriptors but those that are named */
 #define CLOEXEC ""
+#define QUIET(fd) fcntl(fd, F_SETNOSIGPIPE, 1) /* the signal would go to all threads, so none can block it */
 #else
 #include <sys/syscall.h>
 #define PIPE(ends) pipe2(ends, O_CLOEXEC)
 #define ONLY_THESE 0
 #define CLOEXEC "e"
+#define QUIET(fd) ((void)0)
 #endif
 
 enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
@@ -423,7 +425,7 @@ FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t out) {
     if (out > 1 || !is_command(cmd)) return invalid();
     FILE *fp = popen((const char *)cmd->ptr, out ? "w" CLOEXEC : "r" CLOEXEC); if (!fp) return waited(-1);
     DirSlot *s = dir_slot(fileno(fp), 1); if (!s) { pclose(fp); return make_pair(0, FIRE_OS_ERR_FAILURE); }
-    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
+    fcntl(fileno(fp), F_SETFD, FD_CLOEXEC); QUIET(fileno(fp)); s->fp = fp; return make_pair((uint64_t)s->gen << 32 | (uint64_t)fileno(fp), 0);
 }
 FireBuffer *fire_os_pclose(uint64_t h) { return waited(finish(h, 1)); }
 FireBuffer *fire_os_pipe_write(uint64_t h, const FireBytes *src) { /* that nobody reads any more is an error here, no signal */

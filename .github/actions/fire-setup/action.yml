@@ -20,7 +20,12 @@ runs:
     - name: Install the references
       if: runner.os == 'macOS'
       shell: bash
-      run: brew install pkgconf coreutils
+      run: |
+        brew install pkgconf coreutils grep llvm lld
+        # Not all of LLVM: its clang would stand before the one of Xcode.
+        mkdir -p "$RUNNER_TEMP/llvm"
+        for tool in llvm-mc llvm-objdump llvm-readelf; do ln -s "$(brew --prefix llvm)/bin/$tool" "$RUNNER_TEMP/llvm/"; done
+        echo "$RUNNER_TEMP/llvm" >> "$GITHUB_PATH"
     - name: Install fd and Zig
       shell: bash
       run: |
