@@ -707,6 +707,11 @@ def check_growing(agree):
             new = rng.choice(['($x | [[.]])', '[[$x]]', '[$x, [$x]]', '($x | [{a: .}])'])
             agree('new in old', ['-c', f'reduce .[] as $x ({start}; {after})'.replace('S', step).replace('N', new) + ', ([.[] as $x | ' + f'{start} | {after}]'.replace('S', step).replace('N', new) + ')'], b'["ab",[1],{"b":1,"c":[2],"d":null},"abcd",[1,2,3,4,5]]')
             passed += 1
+    # the input inside of what is added to it
+    for one in ['if $x[0] > 1 then [.] else [5] end', 'if $x[0] < 2 then [5] else [.] end', 'if [.] == 2 then [5] else [6, $x] end', '$x[([.] | length):]', '$x[:(. + [$x] | length)]', '[., $x]', '([.] | . + .)', '[[.], $x] | .[0]', '($x | [.])', '[$x as [$q] | $q, .]', '["\\(.)"]', '[{a: .}]', '[{"b": $x, a: .}]']:
+        for form in ['. += (S)', '. + (S)', '. + [$x] + (S)']:
+            agree('growing', ['-c', f'reduce .[] as $x ([1]; {form}), reduce .[] as $x ({{a: [1]}}; .a |= ({form})), reduce .[] as $x ({{a: [1]}}; .a += (S))'.replace('S', one)], b'[[1,2,3],[4,5,6],[2,3,4]]')
+            passed += 1
     # far too slow, or too big for the memory, if every step makes a new array
     for step, size in [('. + [$i]', 70000), ('. + {"k\\($i)": $i}', 70000), ('. + "ab"', 70000), ('. + (if $i % 2 == 0 then [$i] else [] end)', 70000), ('. += [$i]', 3000), ('. + [$i] + [1, 2]', 3000), ('.a += [$i]', 3000)]:
         agree('growing', ['-nc', f'reduce range({size}) as $i (null; {step}) | length, (.a? // . | .[-2:]? // length)'], b'')
@@ -746,9 +751,13 @@ MEANWHILE = [
     '"a\\([.[] | E] | length)"', '[.[] | E] as $q | $q | length', '[.[] | [.[]?] | length]', '[.[] | [E, E]]', '[.[] | {a: ., b: [.]}]', '[.[] | ., .]', '[.[] | (E), .]', '[.[] | ., (E)]', '5 as $n | [.[] | select(E) | $n]',
     '"c" as $k | map(.[$k]?)', '[.[] | [E] | length] | add', '(map(E) | length) as $n | $n + 1', 'map(E) | length', '[.[] | select(E)] | length', 'map(select(E) | {a, b}) | length', 'map({a, b: .c?}) | length', 'map("\\(.a?)") | length',
     '[.[] | if E then {a} else {b} end] | length', '[.[] | {a} | .a] | length', 'map({(.a): 1}) | length', '[.[] | E] | length as $n | [$n, .[0]]', 'map(E) | sort | .[0:3]', 'map(E) | group_by(.) | map([.[0], length])',
-    'map(E) | first, last', 'map(select(E)) | sort_by(E) | .[0:2]', 'map(select(E)) | map(E)', '[.[] | select(E)] | .[0], .[-1]', '. as $r | [.[] | E] | [length, ($r | length)]', '[.[] | E], [.[] | E]', '[.[], .[]] | length',
+    'reduce .[] as $x ([]; if length < 300 then . + [[$x | E]] else . end) | [.[] | [.[0]]]', 'map(E) | first, last', 'map(select(E)) | sort_by(E) | .[0:2]', 'map(select(E)) | map(E)', '[.[] | select(E)] | .[0], .[-1]', '. as $r | [.[] | E] | [length, ($r | length)]', '[.[] | E], [.[] | E]', '[.[], .[]] | length',
     '[range(2) as $i | .[] | E] | length', '(1, 2) as $i | [.[] | E] | length', '[.[] | . as [$x] ?// $x | $x]', '[.[] | E] | add', 'map(E) | tojson', '[.[] | E | tojson] | .[-1]', '(.[] | E) as $x | 1', 'map(.a.b.c)', 'map(.a[0])', 'map(-(.a | numbers))',
-    '[.[] | input_line_number] | unique', '[.[] | input?] | length', '[.[] | E | error]', '.[] | error', '[.[] | keys?] | length', 'map(to_entries?) | length', 'map(.b? | strings | .[1:3])', 'map(.a? | tostring | ltrimstr("x"))', 'map(tojson | fromjson)', 'length']
+    '[.[] | input_line_number] | unique', '[.[] | input?] | length', '[.[] | E | error]', '.[] | error', '[.[] | keys?] | length', 'map(to_entries?) | length', 'map(.b? | strings | .[1:3])', 'map(.a? | tostring | ltrimstr("x"))', 'map(tojson | fromjson)', 'length',
+    # some elements only
+    '.[-1] | E', '.[-2:] | map(E)', '.[3:7][] | E', '[.[0], .[-1] | E]', '[.[2, -3] | E]', '.[-700:][:3] | map(E)', '.[-300] | E', '.[500:503] | map(E)', '.[1:][1:][:2] | map(E)', '[.[0:2], .[1:3] | map(E)]', '.[-2:][-1:] | map(E)',
+    '(.[-1] | E), length', '[(.[-2], .[-1:][]) | E]', '.[:-900] | length', '.[2:-900] | .[-1] | E', '.[1.5:3.5] | map(E)', '.[-1.5:] | map(E)', '[.[-0:][:2][] | E]', '. as $r | [$r[-2:][] | E], $r[1]', '.[10000000:]', '.[-10000000:3] | map(E)', '.[:0]',
+    '2 as $n | .[-$n:] | map(E)', '.[-1][0]?', '.[-1].b[-1]?', '.[-1].b[1:]?', '[.[-5:][] | [.b[]?] | .[-1:]]', '.[-1:] == .[-2:]', 'last | E', 'nth(4) | E', 'last(.[-9:][] | E)', '.[null:2] | map(E)', 'to_entries[-1].key', '(map([., 1]) | .[-1:]) | map(.[0] | E)']
 TALLEST = ['"' + 'y' * 100000 + '"', '"' + 'y' * 300000 + '"', '[' + ','.join(['{"a":1,"b":"q"}'] * 12000) + ']']
 
 
@@ -805,10 +814,40 @@ def check_parts(agree):
         if rng.random() < 0.3:
             at = rng.randrange(len(text))
             text = text[:at] + rng.choice(['', '"', '\\', ',', ':', '}', '[', ']', '\0', ' 1', ',]', 'nul']) + text[at + rng.choice([0, 1, 1, 2]):]
+        if rng.random() < 0.4:
+            text += rng.choice(['\n{"a":1}', '\n[1,{"a":2}]\n[3]', ' 7', ' ' + text, '\n[]' + text, ']', ',', 'x'])
         for _ in range(9):
             program = re.sub(r'(?<![\w$])E(?!\w)', lambda piece: '(' + rng.choice(ELEMENT) + ')', rng.choice(MEANWHILE))
             agree('elements as they come', [rng.choice(['-c', '-c', '-r', '-ec', '-Sc'])] + ['-s'] * slurp + [program], text.encode())
             passed += 1
+    # elements that all lie at the same places in memory when their turn comes
+    same = '[' + ','.join('{"a":[' + ','.join(str(100000 + (i * 7919 + j * 31) % 900000) for j in range(1000)) + '],"b":1}' for i in range(60)) + ']'
+    small = '[' + ','.join('{"a":%d,"b":[%d,"x%d"],"c":{"d":"t%d"}}' % (i * 7919 % 10007, i, i % 13, i) for i in range(4000)) + ']'
+    wide = '[' + ','.join('{"a":%d,"b":[%d,"x%d"],"c":{"d":"%s"}}' % (i * 7919 % 10007, i, i % 13, 'z' * 250) for i in range(900)) + ']'
+    long = '[' + ','.join('{"a":%d,"b":["é%d"]}' % (i * 7919 % 10007, i % 13) for i in range(9000))
+    ones = '[{"a":1},{"a":[' + '1,' * 400000 + '1],"b":1},' + ','.join('{"a":%d,"b":2}' % i for i in range(6000)) + ']'
+    for text, programs in [
+        (same, ['[.[] | .a + [0] | .[0]]', 'map(.a | sort | .[0])', '[.[].a | .[0] = 1 | .[1]]', 'map(.a | reverse | .[0])', 'map(.a | .[2:4])', 'map(.a | index(100000))']),
+        (small, ['reduce .[] as $x ([]; if length < 300 then . + [[$x.a]] else . end) | [.[] | [.[0]]]', '[.[] | {(.c.d): .a}] | .[0], .[-1]', 'reduce .[] as $x ({}; if length < 99 then .[$x.c.d] = [$x.a] else . end)']),
+        (small + ' 3]', ['map(.a) | length']), (small + ' "x",', ['map(.a) | length']), (wide + '\n[null]\n{"a":null}', ['.[]? | (.a?, .x?) | type']), (small + '\n[1,{"a":2}]\n[3]\n' + small + '[]', ['[.[] | .a?] | length', '.[-1]', 'map(.c?) | .[:2]']),
+        (small, ['[.[] | "\\(.a)" | select(. > "5")] | length', '[.[] | {a: .c.d} | .a, .a] | length', '[.[] | {a} | {b: .a} | select(.b > 5000)] | length', '[.[] | {a} as $o | $o.a, 1] | length', '[.[] | {a} | error] | length']),
+        (long + ' x]', ['map(.a) | length']), (long + ',\n ' + long[1:] + '] 1 ' + long + ' x]', ['map(.a?) | length']), (long + ',\n ' + long[1:], ['.[-1]']),
+        (wide, ['[.[] as $x | .[] | .a] | length', '[.[] as $x | .[] | .a] | add']), (ones, ['map(.b) | add', '[.[] | .a | tojson | length] | add'])]:
+        for program in programs:
+            agree('elements in parts', ['-c', program], text.encode())
+            passed += 1
+    # more elements than a range can name
+    agree('elements in parts', ['-c', '.[3:] | map(.a?) | length'], b'[' + b'1,' * 8388700 + b'{"a":5}]')
+    passed += 1
+    # keys that differ in one place, at the start, in the middle, at the end or in length
+    keys = ['a', 'b', 'n1', 'n2', 'm1', 'name_a', 'name_b', 'nbme_a', 'name_abcdef_1', 'name_abcdef_2', 'name_bbcdef_1', 'a key longer than 16 bytes', 'a key longer than 16 bytez', 'a key longer then 16 bytes', 'a key longer than 16 byte',
+            'é', 'éa', '', '0123456789abcdef', '0123456789abcdeg', '012345678', '012345679']
+    spell = lambda key: '\\u%04x' % ord(key[0]) + key[1:] if key[:1].isalnum() and rng.random() < 0.02 else key
+    records = ['{' + ','.join('"%s":%s' % (spell(key), rng.choice(['%d' % i, '"%s"' % key, '[%d]' % i, '{"a":%d,"b":2}' % i])) for key in rng.sample(keys, rng.randint(3, len(keys))) + rng.sample(keys, rng.choice([0, 0, 0, 2]))) + '}' for i in range(1500)]
+    for _ in range(14):
+        wanted = ['.["%s"]' % key + rng.choice(['', '', '.a?', ' | type']) for key in rng.sample(keys, rng.choice([1, 2, 2, 3, 5, 9]))]
+        agree('keys alike', ['-c', '[.[] | [' + ', '.join(f'({one})' for one in wanted) + ']], length'], ('[' + ','.join(records) + ']').encode())
+        passed += 1
     # where jq is after the last value: a line end after it keeps the file open
     for body in (b'[1,2]', b'7', b'[' + b','.join([b'{"a":1}'] * 9000) + b']', b'[\n' + b',\n'.join([b'{"a":1}'] * 20000) + b'\n]'):
         for end in (b'', b'\n', b'\n\n', b' ', b'\n ', b' \n', b' \n \t', b'\n3', b' 3 ', b'\n[4]\n '):
