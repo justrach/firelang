@@ -774,7 +774,10 @@ def thread_suite(candidate, ref_fd, base):
     place.mkdir()
     build_thread_tree(place, 11, 300)
     dirs = sorted(Path(x) for x, _, _ in os.walk(place) if Path(x) != place)
-    shut = [x for k, x in enumerate(dirs) if k % 9 == 4 and '.git' not in x.parts]
+    shut = []  # None of them inside of another, where nobody would get to it.
+    for k, x in enumerate(reversed(dirs)):
+        if k % 5 == 0 and '.git' not in x.parts and not any(x in y.parents for y in shut):
+            shut.append(x)
     someone = {}
     binaries = {}
     if os.geteuid() == 0:
@@ -944,7 +947,7 @@ def command_suite(candidate, ref_fd, base):
                 agree([*search, '-X', 'printf', '%s\\1', ','.join(every)])
         for args in (['-x', 'echo'], ['-x', 'echo', ';'], ['-xecho'], ['-xecho', 'in'], ['-x=echo', 'in'], ['--exec=echo', 'in'], ['--exec=echo {}'], ['-Hx', 'echo'], ['-HX', 'echo'], ['--exec', 'echo', '{}', ';', 'in'],
                      ['-x'], ['-X'], ['-x', ';'], ['-X', ';'], ['--exec='], ['-x', ''], ['-X', ''], ['-x', 'echo', '--', '-j', '8', '-X'], ['-x', '--', 'echo'], ['-x', 'echo', '\udcff'],
-                     ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
+                     ['-x', 'echo', ';;', 'a', ';', 'in'], ['-X', 'echo', ';x', '\\;', ';'], ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
                      ['-x', 'echo', ';', '-q'], ['-x', 'echo', ';', '-1'], ['-x', 'echo', ';', '--max-results', '3'], ['-x', 'echo', ';', '--max-results=0'], ['-X', 'echo', ';', '-q'],
                      ['--batch-size', '3'], ['--batch-size', 'x', '-X', 'echo'], ['--batch-size', '-1', '-X', 'echo'], ['--batch-size=3', '-x', 'echo'], ['--batch-size'],
                      ['nothing', '-x', 'false'], ['nothing', '-X', 'false'], ['nothing', '-x', './no/such'], ['nothing', '-0', '-x', 'echo'],
@@ -1000,6 +1003,14 @@ def command_suite(candidate, ref_fd, base):
     agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_071], many)
     agree(['-j1', '1n', '-x', 'echo', 'x' * 131_071], many)
     agree(['-j1', '1n', '-x', 'echo', 'x' * 131_065 + '{}'], many)
+    # Some paths make an argument that is too long. What came before them is still run.
+    lengths = base / 'lengths'
+    for i in range(1, 7):
+        for c in 'abc':
+            write(lengths / (c * i), '')
+    for more in range(131_063, 131_069):
+        for args in (['-X', 'printf', '%.9s|', '{}' + 'x' * more], ['-X', 'printf', '%.9s|', '{}' + 'x' * more, ';', '-X', 'echo', '{}']):
+            agree(['-j1', *args], lengths)
 
     # A long argument, and little memory for the stack.
     agree(['-j1', '-X', 'echo', 'é' * 30_000, '{}'], preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (512 << 10, resource.getrlimit(resource.RLIMIT_STACK)[1])))
