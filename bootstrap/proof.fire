@@ -30,19 +30,23 @@ partial def aD(e:u64):u64:=let a:=cell(e);let b:=cell(e+2);let c:=cell(e+3);if a
 partial def ZQ():u64:=let a:=put(162,0);let b:=put(160,cell(151));let c:=a2("(push 1) ");b
 -- Bound the integer-based bit-vector tactic, then fall back to the usual
 -- solver on unknown. This changes the strategy, not the asserted formula.
-partial def smSolve(a:u64):u64:=let b:=cell(151);let c:=a2(a)+a2(" (pop 1)")+setByte(cell(150),cell(151),0);let d:=solve(cell(150)+cell(161));let e:=put(161,if d=0 then 0 else cell(160))+put(151,b);d
+-- The bounds count the work of the solver, not the time, so that a busy
+-- machine proves what an idle one proves. An idle one does about 5 million
+-- of these units in a second. The limit of a scope is the one that holds at
+-- its push, which is why the large one is back before the next.
+partial def smSolve(a:u64):u64:=let b:=cell(151);let c:=a2(a)+a2(" (set-option :rlimit 100000000) (pop 1)")+setByte(cell(150),cell(151),0);let d:=solve(cell(150)+cell(161));let e:=put(161,if d=0 then 0 else cell(160))+put(151,b);d
 -- Unknown or malformed replies may have interrupted pop. Replay from e.
-partial def smQuery(a:u64):u64:=let b:=if cell(106)!=0||cell(108)!=0||cell(113)!=0||cell(118)!=0||cell(120)!=0 then 0 else if cell(159)=1 then(if cell(112)!=0 then 0 else"(check-sat-using (try-for (then simplify solve-eqs bit-blast sat) 50))")else if cell(155)=0 then 0 else if cell(112)=0 then"(check-sat-using (try-for (then simplify solve-eqs (using-params smt :bv.solver 2)) 40))"else"(check-sat-using (if is-qfbv (try-for (then simplify solve-eqs (using-params smt :bv.solver 2)) 40) fail))";let c:=if b=0||sys_strlen(b)+8>8388608-cell(151)then 0 else smSolve(b);let d:=if c=0 then smSolve("(check-sat)")else c;let e:=put(151,a);d
+partial def smQuery(a:u64):u64:=let b:=if cell(106)!=0||cell(108)!=0||cell(113)!=0||cell(118)!=0||cell(120)!=0 then 0 else if cell(159)=1 then(if cell(112)!=0 then 0 else"(set-option :rlimit 300000) (check-sat-using (then simplify solve-eqs bit-blast sat))")else if cell(155)=0 then 0 else if cell(112)=0 then"(set-option :rlimit 300000) (check-sat-using (then simplify solve-eqs (using-params smt :bv.solver 2)))"else"(set-option :rlimit 300000) (check-sat-using (if is-qfbv (then simplify solve-eqs (using-params smt :bv.solver 2)) fail))";let c:=if b=0||sys_strlen(b)+40>8388608-cell(151)then 0 else smSolve(b);let d:=if c=0 then smSolve("(check-sat)")else c;let e:=put(151,a);d
 -- The integer BV tactic can report spurious counterexamples for arrays
 -- inside datatype-valued branches. Use the general solver for heap terms.
 -- Matrix cells have small bounded inputs and no user calls.
 -- A file may import services even when this obligation is purely scalar.
 -- Check the actual goal first. A service pair, for example, can introduce
 -- an array. The fail tactic yields unknown and triggers check-sat below.
--- Reserve the command plus smSolve's trailing " (pop 1)".
+-- Reserve the command plus what smSolve puts behind it.
 partial def bE():u64:=let b:=cell(151);let c:=a2("(assert (not ");b
 -- Optional rewrites pass a null message: unknown is never permission.
-partial def bD(a:u64,e:u64,b:u64):u64:=let c:=a2(")) ");let d:=smQuery(a);if d=1 then 1 else if b=0 then 0 else aC(pos(cell(e+1)),if d=2 then b else"proof solver inconclusive")
+partial def bD(a:u64,e:u64,b:u64):u64:=let c:=a2(")) ");let d:=smQuery(a);if d=1 then 1 else if b=0 then 0 else aC(pos(cell(e+1)),if d=2 then b else"proof solver inconclusive: too much work, split it into smaller steps")
 partial def smGoal(e:u64,a:u64):u64:=let b:=bE();let c:=aD(e);bD(b,e,a)
 partial def Zy(a:u64,b:u64,c:u64):u64:=let d:=a2(a)+aD(b)+smArg(c);a2(")")
 partial def smMultiply(a:u64,b:u64):u64:=let c:=a2("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) ")+aD(a)+a2(") ((_ zero_extend 64) ")+aD(b);a2("))) (_ bv0 64))")
@@ -80,4 +84,4 @@ partial def smDecl(d:u64):u64:=let a:=cell(d);let b:=put(153,pos(cell(d+1)));let
 -- the original equations (without optional rewrites) for uncached callers.
 partial def smReuse(d:u64):u64:=if cell(d)=3 then 0 else let a:=put(153,pos(cell(d+1)))+ZL(d,cell(d+4))+Zm(d,d,cell(d+6));put(d+11,1)
 partial def smDecls(d:u64):u64:=if d=0 then 0 else let f:=cell(8)!=0&&(cell(d)=1||cell(d)=3)&&cell(d+13)=0&&proofReuse(d);let a:=(if f then smReuse(d)else smDecl(d))+(if cell(d+13)=5 then(let c:=ZQ();let e:=gridProof(d);put(151,c))else 0);smDecls(cell(d+7))
-partial def proveAll(a:u64):u64:=let b:=put(150,newBytes(8388609))+put(151,0);let d:=newBytes(16);let e:=sys_Z3_get_version(d,d+4,d+8,d+12)+put(155,if rtHalf(d)*100+rtHalf(d+4)>=413 then 1 else 0)+a2("(reset) (set-logic ALL) (set-option :timeout 15000) ")+a2("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ")+a2("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ")+a2("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ")+(if cell(106)=0 then 0 else smHeapPrelude())+(if cell(108)=0&&cell(115)=0 then 0 else smSlicePrelude())+(if cell(113)=0 then 0 else ZK())+(if cell(122)=0 then 0 else servicePureDecls(200))+(if cell(118)=0 then 0 else smStatPrelude())+(if cell(120)=0 then 0 else smBitPrelude())+(if cell(115)=0 then 0 else smFloatPrelude())+(if cell(116)=0 then 0 else ZH(cell(116)))+(if cell(114)=0 then 0 else a2("(declare-const fire_argc (_ BitVec 64)) "))+servicePrelude(cell(112))+smDecls(a);if cell(154)=0 then 0 else sys_Z3_del_context(cell(154))
+partial def proveAll(a:u64):u64:=let b:=put(150,newBytes(8388609))+put(151,0);let d:=newBytes(16);let e:=sys_Z3_get_version(d,d+4,d+8,d+12)+put(155,if rtHalf(d)*100+rtHalf(d+4)>=413 then 1 else 0)+a2("(reset) (set-logic ALL) (set-option :rlimit 100000000) (set-option :timeout 600000) ")+a2("(define-fun nsub ((a Int) (b Int)) Int (ite (< a b) 0 (- a b))) ")+a2("(define-fun fastmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (= a b) (_ bv0 64) a)) ")+a2("(define-fun wrapmod ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (ite (bvuge a b) (bvsub a b) a)) ")+(if cell(106)=0 then 0 else smHeapPrelude())+(if cell(108)=0&&cell(115)=0 then 0 else smSlicePrelude())+(if cell(113)=0 then 0 else ZK())+(if cell(122)=0 then 0 else servicePureDecls(200))+(if cell(118)=0 then 0 else smStatPrelude())+(if cell(120)=0 then 0 else smBitPrelude())+(if cell(115)=0 then 0 else smFloatPrelude())+(if cell(116)=0 then 0 else ZH(cell(116)))+(if cell(114)=0 then 0 else a2("(declare-const fire_argc (_ BitVec 64)) "))+servicePrelude(cell(112))+smDecls(a);if cell(154)=0 then 0 else sys_Z3_del_context(cell(154))
