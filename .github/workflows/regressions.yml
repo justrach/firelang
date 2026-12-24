@@ -9,6 +9,7 @@ on:
       - 'runtime/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
+      - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
       - '.github/workflows/regressions.yml'
@@ -19,6 +20,7 @@ on:
       - 'runtime/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
+      - 'bench/os_win_mock.h'
       - 'bench/dropin/**'
       - 'bench/languages/**'
       - '.github/workflows/regressions.yml'
@@ -89,6 +91,7 @@ jobs:
       - name: Runtime
         run: |
           python -B bench/check_os_fire.py --require-r5 --require-r7
+          python -B bench/check_os_win.py
           python -B bench/check_atomics.py
           python -B bench/check_partial_heap.py
           python -B bench/check_parallel_walk.py
