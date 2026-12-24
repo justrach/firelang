@@ -3703,7 +3703,7 @@ partial def lineOf(m: MutBytes, p: u64, stop: u64, n: u64) : u64
 partial def locObject(m: MutBytes, pos: u64) : u64
   requires byteLen(m) >= 65536 :=
   let o := objVal(objNew(m, 2));
-  let a := putKeyLit(m, o, lit("file"), strLit(m, lit("<top-level>")));
+  let a := putKeyLit(m, o, lit("file"), rd(m, add(get(m, 352), 8)));
   constNode(m, shared(putKeyLit(m, a, lit("line"), Float.fromU64(lineOf(m, get(m, 296), pos, 1)))))
 
 partial def append(m: MutBytes, last: u64, item: u64) : u64
@@ -4367,6 +4367,8 @@ def E_FUNC() : u64 := 2       -- x D_FUNC node
 def E_CLOSURE() : u64 := 3    -- x node, y its environment
 def E_PARAM() : u64 := 4      -- closure passed at run time: x slot
 def E_LABEL() : u64 := 5      -- x slot
+def E_ALIAS() : u64 := 6      -- function of a module: x its entry there
+def E_DATA() : u64 := 7       -- variable of an import: x its value
 
 partial def bindName(m: MutBytes, env: u64, kind: u64, name: u64, arity: u64, x: u64, y: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -4403,13 +4405,14 @@ def eLevel(m: MutBytes, e: u64) : u64
 partial def findVar(m: MutBytes, e: u64, kind: u64, name: u64) : u64
   requires byteLen(m) >= 65536 :=
   if e = 0 then 0 else
-  if eKind(m, e) = kind && eqSpan(m, eName(m, e), name) then e else findVar(m, eNext(m, e), kind, name)
+  let k := eKind(m, e);
+  if (k = kind || k = E_DATA() && kind = E_VAR()) && eqSpan(m, eName(m, e), name) then e else findVar(m, eNext(m, e), kind, name)
 
 partial def findFunc(m: MutBytes, e: u64, name: u64, n: u64) : u64
   requires byteLen(m) >= 65536 :=
   if e = 0 then 0 else
   let k := eKind(m, e);
-  if k >= 2 && k <= 4 && rd(m, add(e, 16)) = n && eqSpan(m, eName(m, e), name) then e else findFunc(m, eNext(m, e), name, n)
+  if (k >= 2 && k <= 4 || k = E_ALIAS()) && rd(m, add(e, 16)) = n && eqSpan(m, eName(m, e), name) then (if k = E_ALIAS() then eX(m, e) else e) else findFunc(m, eNext(m, e), name, n)
 
 -- "NAME is not defined"
 partial def undefined(m: MutBytes, pos: u64, prefix: Bytes, name: u64, n: u64) : u64
@@ -4450,6 +4453,7 @@ partial def leaf(m: MutBytes, n: u64, env: u64) : u64
   if k = N_CONST() then (let z := set(m, 728, nA(m, n)); NONE()) else
   if k != N_VAR() then 0 else
   let e := findVar(m, env, E_VAR(), nA(m, n));
+  if e != 0 && eKind(m, e) = E_DATA() then (let z := set(m, 728, eX(m, e)); NONE()) else
   if e != 0 then (if eLevel(m, e) = get(m, 688) then eX(m, e) else 0) else
   let v := globalVar(m, nA(m, n));
   if v = V_NONE() then 0 else (let z := set(m, 728, v); NONE())
@@ -5446,6 +5450,59 @@ partial def genArr(m: MutBytes, n: u64, env: u64, p: u64) : u64
   let f := op1(m, G_UNCOUNT(), count);
   ins(m, OP_FINISH(), s)
 
+-- The record of the program itself, the oldest one, from r on.
+partial def mainModule(m: MutBytes, r: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if r = 0 || rd(m, r) = 0 then r else mainModule(m, rd(m, r))
+-- The directories to look for modules in.
+partial def libDirs(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  if get(m, 456) != 0 then get(m, 456) else
+  let a := arrPush(m, arrVal(arrNew(m, 3)), shared(strLit(m, lit("~/.jq"))));
+  arrPush(m, arrPush(m, a, shared(strLit(m, lit("$ORIGIN/../lib/jq")))), shared(strLit(m, lit("$ORIGIN/../lib"))))
+-- Start of the last part of the path at [p, stop).
+partial def baseOf(m: MutBytes, p: u64, stop: u64, best: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if p >= stop then best else baseOf(m, add(p, 1), stop, if rb(m, p) = 47 then add(p, 1) else best)
+partial def noSlash(m: MutBytes, from: u64, p: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if p > from && rb(m, sub(p, 1)) = 47 then noSlash(m, from, sub(p, 1)) else p
+partial def joined(m: MutBytes, a: u64, b: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let at := textStart(m, add(add(spanLen(a), spanLen(b)), 16));
+  textEnd(m, at, putBytes(m, putBytes(m, strBody(at), spanAt(a), spanLen(a)), spanAt(b), spanLen(b)))
+-- The directory that a path leads to, as dirname has it.
+partial def folderOf(m: MutBytes, path: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let s := strSpan(m, path);
+  let from := spanAt(s);
+  let e := noSlash(m, from, spanEnd(s));
+  let b := baseOf(m, from, e, from);
+  if b = from then strLit(m, if spanLen(s) != 0 && e = from then lit("/") else lit(".")) else
+  let d := noSlash(m, from, b);
+  if d = from then strLit(m, lit("/")) else strOf(m, from, sub(d, from))
+-- Adds the parts of the path at [p, stop) to the one at [from, o); returns its new end.
+partial def addParts(m: MutBytes, p: u64, stop: u64, from: u64, o: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if p >= stop then o else
+  let e := findByte(m, p, stop, 47);
+  let n := sub(e, p);
+  let next := add(e, 1);
+  if n = 0 || n = 1 && rb(m, p) = 46 then addParts(m, next, stop, from, o) else
+  if n = 2 && rb(m, p) = 46 && rb(m, add(p, 1)) = 46 then addParts(m, next, stop, from, if o = from then o else sub(baseOf(m, from, o, from), 1)) else
+  let a := wb(m, o, 47);
+  addParts(m, next, stop, from, putBytes(m, add(o, 1), p, n))
+-- The path from the root on, without . and .. in it; symbolic links stay.
+partial def plainPath(m: MutBytes, path: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let s := strSpan(m, path);
+  let cwd := if rb(m, spanAt(s)) = 47 || get(m, 416) = 0 then 0 else strSpan(m, get(m, 416));
+  let at := textStart(m, add(add(spanLen(s), spanLen(cwd)), 16));
+  let from := strBody(at);
+  let o := addParts(m, spanAt(cwd), spanEnd(cwd), from, from);
+  let e := addParts(m, spanAt(s), spanEnd(s), from, o);
+  textEnd(m, at, if e = from then putLit(m, from, lit("/"), 0) else e)
+
 -- Builtins that are instructions; false for all others.
 partial def genCore(m: MutBytes, n: u64, env: u64, p: u64) : bool
   requires byteLen(m) >= 65536 :=
@@ -5460,6 +5517,9 @@ partial def genCore(m: MutBytes, n: u64, env: u64, p: u64) : bool
     if spanIs(m, name, lit("debug")) then (let a := insGen(m, OP_DEBUG(), 0, 0, 0, 0); true) else
     if spanIs(m, name, lit("stderr")) then (let a := insGen(m, OP_DEBUG(), 1, 0, 0, 0); true) else
     if spanIs(m, name, lit("halt")) then (let a := insGen(m, OP_HALT(), 0, 0, 0, 0); true) else
+    if spanIs(m, name, lit("get_search_list")) then (let a := insB(m, OP_CONST(), shared(libDirs(m))); true) else
+    if spanIs(m, name, lit("get_jq_origin")) then (let a := insB(m, OP_CONST(), shared(get(m, 472))); true) else
+    if spanIs(m, name, lit("get_prog_origin")) then (let a := insB(m, OP_CONST(), shared(plainPath(m, rd(m, add(mainModule(m, get(m, 248)), 88))))); true) else
     -- the value itself comes from the builtin of that name
     if spanIs(m, name, lit("now")) then (let a := ins(m, OP_CLOCK(), 0); false) else false
   else
@@ -5634,6 +5694,171 @@ partial def expand(m: MutBytes, n: u64, env: u64, p: u64) : u64
   else if k = N_CALL() then genCall(m, n, env, p)
   else badLit(m, nPos(m, n), lit("cannot compile this expression"))
 
+-- Modules. The program and each file that it gets functions from have a record: the next
+-- older record, path, start and end of the text, the last import, the import looked for now
+-- and how many places have been tried for that, the environment of the text, that in front
+-- of its own functions, list of these functions, the record that first asked for it, where
+-- its relative search paths start.
+-- 248 H_MODULES: the newest record
+-- 352 H_MODULE: the record being worked on, 0 when all have been read
+-- 408 H_MODPATH: path to be tried
+-- 416 H_CWD: the working directory, or 0
+-- 448 H_TREE: the program
+-- 456 H_LIBS: array of the directories given with -L, or 0
+-- 464 H_HOMEDIR: the value of HOME, or 0
+-- 472 H_ORIGIN: the directory of the command
+-- An import has the one before it, path, name or 0, kind, search path or V_NONE, 1 if there
+-- need not be such a file, and what was found: the record of the module or the data.
+def M_PATH() : u64 := 8
+def M_FROM() : u64 := 16
+def M_STOP() : u64 := 24
+def M_LAST() : u64 := 32
+def M_NOW() : u64 := 40
+def M_TRIED() : u64 := 48
+def M_ENV() : u64 := 56
+def M_BASE() : u64 := 64
+def M_FUNCS() : u64 := 72
+def M_FOR() : u64 := 80
+def M_DIR() : u64 := 88
+def I_PATH() : u64 := 8
+def I_NAME() : u64 := 16
+def I_KIND() : u64 := 24      -- 0 functions, 1 JSON texts, 2 any text
+def I_SEARCH() : u64 := 32
+def I_OPTIONAL() : u64 := 40
+def I_FOUND() : u64 := 48
+partial def moduleAt(m: MutBytes, r: u64, pos: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if r = 0 || rd(m, r) = 0 || pos >= rd(m, add(r, M_FROM())) && pos <= rd(m, add(r, M_STOP())) then r else moduleAt(m, rd(m, r), pos)
+partial def newModule(m: MutBytes, path: u64, text: u64, dir: u64, up: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let r := alloc(m, 96);
+  let z := fill64(m, r, 12, 0);
+  let a := wr(m, r, get(m, 248));
+  let b := wr(m, add(r, M_PATH()), path);
+  let c := wr(m, add(r, M_FROM()), spanAt(strSpan(m, text)));
+  let d := wr(m, add(r, M_STOP()), spanEnd(strSpan(m, text)));
+  let e := wr(m, add(r, M_DIR()), dir);
+  let f := wr(m, add(r, M_FOR()), up);
+  let g := set(m, 248, r);
+  let h := set(m, 352, r);
+  r
+partial def newImport(m: MutBytes, r: u64, path: u64, name: u64, kind: u64, search: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let i := alloc(m, 56);
+  let a := wr(m, i, rd(m, add(r, M_LAST())));
+  let b := wr(m, add(i, I_PATH()), path);
+  let c := wr(m, add(i, I_NAME()), name);
+  let d := wr(m, add(i, I_KIND()), kind);
+  let e := wr(m, add(i, I_SEARCH()), search);
+  let f := wr(m, add(i, I_OPTIONAL()), 0);
+  let g := wr(m, add(i, I_FOUND()), 0);
+  let h := wr(m, add(r, M_LAST()), i);
+  let j := wr(m, add(r, M_NOW()), i);
+  i
+
+-- The value of a constant expression, or V_NONE. `box` is the array that the elements of a
+-- list with commas go to, or 0.
+partial def constOf(m: MutBytes, n: u64, box: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let k := nKind(m, n);
+  if k = N_COMMA() && box != 0 then
+    let a := constOf(m, nA(m, n), box);
+    if a = V_NONE() then a else constOf(m, nB(m, n), a)
+  else
+  if k = L_ITEM() then
+    let pair := nA(m, n);
+    let key := constOf(m, nA(m, pair), 0);
+    let v := if nB(m, pair) = 0 then V_NONE() else constOf(m, nB(m, pair), 0);
+    if !isStr(key) || v = V_NONE() then V_NONE() else
+    let o := objPut(m, box, key, shared(v));
+    if nB(m, n) = 0 then o else constOf(m, nB(m, n), o)
+  else
+  let v := if k = N_CONST() then nA(m, n) else
+    if k = N_ARR() then (let a := arrVal(arrNew(m, 4)); if nA(m, n) = 0 then a else constOf(m, nA(m, n), a)) else
+    if k = N_OBJ() then (let o := objVal(objNew(m, 4)); if nA(m, n) = 0 then o else constOf(m, nA(m, n), o)) else V_NONE();
+  if box = 0 || v = V_NONE() then v else arrPush(m, box, shared(v))
+-- What `module` and the imports may say about themselves, up to the semicolon.
+partial def metadata(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let at := get(m, 312);
+  let v := constOf(m, parse(m, R_EXP()), 0);
+  let z := if v = V_NONE() then badLit(m, at, lit("Module metadata must be constant")) else if tagOf(v) != 65533 then badLit(m, at, lit("Module metadata must be an object")) else 0;
+  v
+partial def imports(m: MutBytes, r: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := tokNow(m);
+  if isBad(m) || t != 11 && t != 12 then 0 else
+  let at := get(m, 312);
+  let a := advance(m);
+  let path := if tokNow(m) = 34 then constOf(m, parse(m, R_STRING()), 0) else unexpected(m);
+  let b := if isStr(path) then 0 else badLit(m, at, lit("Import path must be constant"));
+  let c := if t = 11 then expect(m, TK_AS()) else 0;
+  let data := t = 11 && tokNow(m) = TK_VAR();
+  let name := if t = 11 then tokText(m, if data then 1 else 0) else 0;
+  let d := if t = 11 then (if data then advance(m) else expect(m, 1)) else 0;
+  let about := if tokNow(m) = 59 || isBad(m) then V_NULL() else metadata(m);
+  let e := expect(m, 59);
+  if isBad(m) then 0 else
+  let search := if about = V_NULL() then V_NONE() else fieldOf(m, about, strSpan(m, strLit(m, lit("search"))));
+  let raw := if about = V_NULL() then V_NONE() else fieldOf(m, about, strSpan(m, strLit(m, lit("raw"))));
+  let may := if about = V_NULL() then V_NONE() else fieldOf(m, about, strSpan(m, strLit(m, lit("optional"))));
+  let i := newImport(m, r, path, name, if !data then 0 else if raw = V_TRUE() then 2 else 1, search);
+  let f := if may = V_TRUE() then wr(m, add(i, I_OPTIONAL()), 1) else 0;
+  imports(m, r)
+-- Starts with the text of record r: what stands in front of its functions.
+partial def parseHead(m: MutBytes, r: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let from := rd(m, add(r, M_FROM()));
+  let a := set(m, 296, from);
+  let b := set(m, 288, rd(m, add(r, M_STOP())));
+  let c := set(m, 328, 0);
+  let d := setTok(m, 0, from, from);
+  let e := advance(m);
+  let f := if tokNow(m) != 13 then 0 else (let x := advance(m); let y := metadata(m); expect(m, 59));
+  imports(m, r)
+partial def parseFuncs(m: MutBytes, last: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if tokNow(m) != TK_DEF() || isBad(m) then 0 else
+  parseFuncs(m, append(m, last, parse(m, R_FUNC())))
+
+-- An error that has no place in a program.
+partial def badFile(m: MutBytes, a: Bytes, path: u64, b: Bytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let s := strSpan(m, path);
+  let at := textStart(m, add(spanLen(s), 256));
+  bad(m, NONE(), textEnd(m, at, putLit(m, putBytes(m, putLit(m, strBody(at), a, 0), spanAt(s), spanLen(s)), b, 0)))
+
+partial def bindFuncs(m: MutBytes, l: u64, env: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if l = 0 then env else
+  let f := nA(m, l);
+  bindFuncs(m, nB(m, l), bindName(m, env, E_FUNC(), nA(m, f), nB(m, f), f, 0))
+-- prefix::name
+partial def nameIn(m: MutBytes, prefix: u64, name: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if prefix = 0 then name else
+  let size := add(add(spanLen(prefix), spanLen(name)), 2);
+  let at := alloc(m, add(size, 8));
+  let o := putLit(m, putBytes(m, at, spanAt(prefix), spanLen(prefix)), lit("::"), 0);
+  let z := putBytes(m, o, spanAt(name), spanLen(name));
+  span(at, size)
+-- The functions from entry e on down to `base`, the newest last.
+partial def bindModule(m: MutBytes, e: u64, base: u64, prefix: u64, env: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if e = base || e = 0 then env else
+  let older := bindModule(m, eNext(m, e), base, prefix, env);
+  bindName(m, older, E_ALIAS(), nameIn(m, prefix, eName(m, e)), rd(m, add(e, 16)), e, 0)
+-- What import i and those before it bring in: of two things with one name the later counts.
+partial def bindImports(m: MutBytes, i: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if i = 0 then 0 else
+  let env := bindImports(m, rd(m, i));
+  let found := rd(m, add(i, I_FOUND()));
+  let name := rd(m, add(i, I_NAME()));
+  if found = 0 then env else
+  if rd(m, add(i, I_KIND())) = 0 then bindModule(m, rd(m, add(found, M_ENV())), rd(m, add(found, M_BASE())), name, env) else
+  bindName(m, bindName(m, env, E_DATA(), nameIn(m, name, name), 0, found, 0), E_DATA(), name, 0, found, 0)
+
 -- Runs the tasks above `base`.
 partial def genAll(m: MutBytes, base: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -5719,20 +5944,15 @@ partial def markTails(m: MutBytes, at: u64) : u64
   let z := if Bit.and(rd(m, at), 255) = OP_CALL() && rd(m, add(rec, 16)) = 0 && rd(m, add(rec, 8)) != 0 && returnsAt(m, add(at, 16)) then wr(m, at, OP_TCALL()) else 0;
   markTails(m, add(at, 16))
 
--- Compiles the program text at [from, stop); an error is left in H_BADMSG.
+-- Compiles the program after its modules have been read; an error is left in H_BADMSG.
 -- 760 H_MAINSIZE
-partial def compileProgram(m: MutBytes, from: u64, stop: u64) : u64
+partial def compileProgram(m: MutBytes) : u64
   requires byteLen(m) >= 65536 :=
-  let a := set(m, 296, from);
-  let b := set(m, 288, stop);
-  let c := setTok(m, 0, from, from);
-  let d := advance(m);
-  let tree := if tokNow(m) = 0 then badLit(m, from, lit("Top-level program not given (try \".\")")) else parse(m, R_EXP());
-  let e := if tokNow(m) != 0 then unexpected(m) else 0;
+  if isBad(m) then 1 else
   let f := set(m, 664, CODE_BASE());
   let g := set(m, 672, 40);
   let h := set(m, 688, 0);
-  let i := gen(m, STACK_BASE(), tree, 0, 0);
+  let i := gen(m, STACK_BASE(), get(m, 448), rd(m, add(mainModule(m, get(m, 248)), M_ENV())), 0);
   let j := appendIns(m, OP_RET(), 0);
   let k := set(m, 760, get(m, 672));
   let l := genUnits(m);
@@ -11387,7 +11607,7 @@ partial def needPath(m: MutBytes, p: u64) : bool
 
 partial def builtinNames(m: MutBytes) : u64
   requires byteLen(m) >= 65536 :=
-  let a := strLit(m, lit("IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 all/0 all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0 atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0 combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 debug/0 debug/1 del/1 delpaths/1 drem/2 empty/0 endswith/1 env/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0 expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fma/3 fmax/2 fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0 fromstream/1 gamma/0 get_search_list/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 halt/0 halt_error/0 halt_error/1 has/1 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 input/0 input_filename/0 input_line_number/0 inputs/0 inside/1 isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 join/1 keys/0 keys_unsorted/0 last/0 last/1"));
+  let a := strLit(m, lit("IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 all/0 all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0 atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0 combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 debug/0 debug/1 del/1 delpaths/1 drem/2 empty/0 endswith/1 env/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0 expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fma/3 fmax/2 fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0 fromstream/1 gamma/0 get_search_list/0 get_jq_origin/0 get_prog_origin/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 halt/0 halt_error/0 halt_error/1 has/1 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 input/0 input_filename/0 input_line_number/0 inputs/0 inside/1 isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 join/1 keys/0 keys_unsorted/0 last/0 last/1"));
   let b := strLit(m, lit("ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2 localtime/0 log/0 log10/0 log1p/0 log2/0 logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1 match/1 match/2 max/0 max_by/1 min/0 min_by/1 mktime/0 modf/0 nan/0 nearbyint/0 nextafter/2 nexttoward/2 normals/0 not/0 now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0 path/1 paths/0 paths/1 pick/1 pow/2 pow10/0 range/1 range/2 range/3 recurse/0 recurse/1 recurse/2 remainder/2 repeat/1 reverse/0 rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1 scalars/0 scalb/2 scalbln/2 scan/1 scan/2 select/1 setpath/2 significand/0 sin/0 sinh/0 sort/0 sort_by/1 split/1 split/2 splits/1 splits/2 sqrt/0 startswith/1 stderr/0 strflocaltime/1 strftime/1 strings/0 strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2 tgamma/0 to_entries/0 toarray/0 todate/0 todateiso8601/0 tojson/0 tonumber/0 tostream/0 tostring/0 transpose/0 trim/0 trunc/0 truncate_stream/1 type/0 unique/0 unique_by/1 until/2 utf8bytelength/0 values/0 walk/1 while/2 with_entries/1"));
   let sep := strLit(m, lit(" "));
   binop(m, 43, splitStr(m, a, sep), splitStr(m, b, sep))
@@ -12594,7 +12814,13 @@ partial def options(m: MutBytes) : u64 :=
     options(m)
   else
   if spanLen(s) = 2 && c = 45 then (let y := set(m, 1184, 1); options(m)) else
-  if c = 76 then (let y := set(m, 1136, add(i, if spanLen(s) = 2 then 2 else 1)); options(m)) else
+  if c = 76 then
+    if spanLen(s) = 2 && add(i, 1) >= n then usage(m, lit("-L takes a parameter: (e.g. -L /search/path or -L/search/path)"), strLit(m, lit("")), lit("")) else
+    let y := set(m, 1136, add(i, if spanLen(s) = 2 then 2 else 1));
+    let dir := if spanLen(s) = 2 then argAt(m, add(i, 1)) else strOf(m, add(spanAt(s), 2), sub(spanLen(s), 2));
+    let x := set(m, 456, arrPush(m, if get(m, 456) = 0 then arrVal(arrNew(m, 4)) else get(m, 456), shared(dir)));
+    options(m)
+  else
   if spanIs(m, s, lit("-h")) || spanIs(m, s, lit("--help")) then 3 else
   if spanIs(m, s, lit("-V")) || spanIs(m, s, lit("--version")) then 4 else
   if spanIs(m, s, lit("--build-configuration")) then 5 else
@@ -12672,9 +12898,11 @@ partial def inText(m: MutBytes, p: u64, stop: u64, w: Bytes) : bool
   requires byteLen(m) >= 65536 :=
   if add(p, byteLen(w)) > stop then false else
   if eqLit(m, p, w, 0) then true else inText(m, add(p, 1), stop, w)
-partial def mentions(m: MutBytes, w: Bytes) : bool :=
-  if byteLen(m) < 65536 then false else
-  (let s := strSpan(m, get(m, 1144)); inText(m, spanAt(s), spanEnd(s), w))
+partial def inModules(m: MutBytes, r: u64, w: Bytes) : bool
+  requires byteLen(m) >= 65536 :=
+  if r = 0 then false else
+  if inText(m, rd(m, add(r, M_FROM())), rd(m, add(r, M_STOP())), w) then true else inModules(m, rd(m, r), w)
+partial def mentions(m: MutBytes, w: Bytes) : bool := byteLen(m) >= 65536 && inModules(m, get(m, 248), w)
 partial def usesZone(m: MutBytes) : bool :=
   if byteLen(m) < 65536 then false else
   mentions(m, lit("local")) || mentions(m, lit("strftime")) || mentions(m, lit("strptime"))
@@ -13159,12 +13387,11 @@ partial def prepareAll(m: MutBytes, u: u64, stop: u64) : u64
 -- program has an error.
 partial def setup(m: MutBytes) : u64 :=
   if byteLen(m) < 65536 then 0 else
-  let s := strSpan(m, get(m, 1144));
   let k1 := set(m, 1712, strLit(m, lit("key")));
   let k2 := set(m, 1720, hashSpan(m, strSpan(m, get(m, 1712))));
   let k3 := set(m, 1728, strLit(m, lit("value")));
   let k4 := set(m, 1736, hashSpan(m, strSpan(m, get(m, 1728))));
-  if compileProgram(m, spanAt(s), spanEnd(s)) = 1 then 1 else
+  if compileProgram(m) = 1 then 1 else
   let ahead := set(m, 1992, alloc(m, 9120));
   let ready := prepareAll(m, get(m, 2000), get(m, 664));
   let levels := if hasOpt(m, OPT_STREAM()) then alloc(m, 6240) else 0;
@@ -13183,15 +13410,153 @@ partial def setup(m: MutBytes) : u64 :=
   let h := set(m, 176, home);
   0
 
+-- A string for the arena's owner to make: a literal, two spans and a literal.
+partial def note(m: MutBytes, a: Bytes, v: u64, b: Bytes) : u64 :=
+  if byteLen(m) < 65536 then 0 else
+  let s := strSpan(m, v);
+  let at := textStart(m, add(spanLen(s), 256));
+  textEnd(m, at, putLit(m, putBytes(m, putLit(m, strBody(at), a, 0), spanAt(s), spanLen(s)), b, 0))
+
+-- Starts with the program itself.
+partial def parseMain(m: MutBytes) : u64 :=
+  if byteLen(m) < 65536 then 0 else
+  let text := get(m, 1144);
+  let r := newModule(m, strLit(m, lit("<top-level>")), text, if hasOpt(m, 1024) then folderOf(m, get(m, 480)) else strLit(m, lit(".")), 0);
+  let home := get(m, 464);
+  let a := if home = 0 then 0 else (let i := newImport(m, r, strLit(m, lit("")), 0, 0, home); wr(m, add(i, I_OPTIONAL()), 1));
+  let b := parseHead(m, r);
+  let tree := if isBad(m) then 0 else if tokNow(m) = 0 then badFile(m, lit("error: Top-level program not given (try \".\")"), strLit(m, lit("")), lit("")) else parse(m, R_EXP());
+  let c := if tokNow(m) != 0 then unexpected(m) else 0;
+  set(m, 448, tree)
+
+partial def nextImport(m: MutBytes, r: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let a := wr(m, add(r, M_TRIED()), 0);
+  wr(m, add(r, M_NOW()), rd(m, rd(m, add(r, M_NOW()))))
+-- The place number k to look for import i of record r: a path, V_NULL for none and V_NONE
+-- after the last.
+partial def pathOf(m: MutBytes, r: u64, i: u64, k: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let search := rd(m, add(i, I_SEARCH()));
+  let j := Bit.shr(k, 1);
+  let list := if search = V_NONE() then libDirs(m) else search;
+  let n := if search = V_NONE() then add(arrLen(m, list), 1) else if isStr(list) then 1 else if tagOf(list) = 65532 then arrLen(m, list) else 0;
+  if j >= n then V_NONE() else
+  let dir := if search = V_NONE() then (if j = 0 then strLit(m, lit(".")) else arrAt(m, list, sub(j, 1))) else if isStr(list) then list else arrAt(m, list, j);
+  if !isStr(dir) then V_NULL() else
+  let d := strSpan(m, dir);
+  let rel := strSpan(m, rd(m, add(i, I_PATH())));
+  if spanLen(d) = 0 || Bit.and(k, 1) = 1 && spanLen(rel) = 0 then V_NULL() else
+  let c := rb(m, spanAt(d));
+  let tilde := spanLen(d) > 1 && c = 126 && rb(m, add(spanAt(d), 1)) = 47;
+  let origin := spanLen(d) > 7 && eqLit(m, spanAt(d), lit("$ORIGIN/"), 0);
+  if tilde && get(m, 464) = 0 then V_NULL() else
+  let front := if tilde then get(m, 464) else if origin then get(m, 472) else if c = 47 || spanLen(d) = 1 && c = 46 then 0 else rd(m, add(r, M_DIR()));
+  let f := if front = 0 then 0 else strSpan(m, front);
+  let skip := if tilde then 2 else if origin then 8 else 0;
+  let at := textStart(m, add(add(spanLen(f), spanLen(d)), add(Bit.mul(spanLen(rel), 2), 32)));
+  let o1 := if front = 0 then strBody(at) else putLit(m, putBytes(m, strBody(at), spanAt(f), spanLen(f)), lit("/"), 0);
+  let o2 := putLit(m, putBytes(m, o1, add(spanAt(d), skip), sub(spanLen(d), skip)), lit("/"), 0);
+  let o3 := putBytes(m, o2, spanAt(rel), spanLen(rel));
+  let base := baseOf(m, spanAt(rel), spanEnd(rel), spanAt(rel));
+  let o4 := if Bit.and(k, 1) = 0 then o3 else putBytes(m, putLit(m, o3, lit("/"), 0), base, sub(spanEnd(rel), base));
+  textEnd(m, at, putLit(m, o4, if rd(m, add(i, I_KIND())) = 0 then lit(".jq") else lit(".json"), 0))
+-- Goes on until a file has to be read, the one named in H_MODPATH; false when there is none.
+partial def nextModule(m: MutBytes) : bool :=
+  if byteLen(m) < 65536 then false else
+  let r := get(m, 352);
+  if r = 0 || isBad(m) then false else
+  let i := rd(m, add(r, M_NOW()));
+  if i = 0 then
+    let level := set(m, 688, 0);
+    let base := bindImports(m, rd(m, add(r, M_LAST())));
+    let a := wr(m, add(r, M_BASE()), base);
+    let b := wr(m, add(r, M_ENV()), bindFuncs(m, rd(m, add(r, M_FUNCS())), base));
+    let up := rd(m, add(r, M_FOR()));
+    let c := set(m, 352, up);
+    let d := if up = 0 then 0 else nextImport(m, up);
+    nextModule(m)
+  else
+  let k := rd(m, add(r, M_TRIED()));
+  let a := wr(m, add(r, M_TRIED()), add(k, 1));
+  let path := pathOf(m, r, i, k);
+  if path = V_NULL() then nextModule(m) else
+  if path != V_NONE() then (let b := set(m, 408, path); true) else
+  let b := if rd(m, add(i, I_OPTIONAL())) != 0 then nextImport(m, r) else badFile(m, lit("error: module not found: "), rd(m, add(i, I_PATH())), lit("\n"));
+  nextModule(m)
+partial def knownModule(m: MutBytes, r: u64, path: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if r = 0 then 0 else if eqSpan(m, strSpan(m, rd(m, add(r, M_PATH()))), strSpan(m, path)) then r else knownModule(m, rd(m, r), path)
+-- Whether record r is still being worked on.
+partial def isOpen(m: MutBytes, r: u64, now: u64) : bool
+  requires byteLen(m) >= 65536 :=
+  if now = 0 then false else if now = r then true else isOpen(m, r, rd(m, add(now, M_FOR())))
+-- The file is there: its text is at [from, stop), or `stop` is 0 for the first letter of
+-- why it cannot be read.
+partial def takeModule(m: MutBytes, from: u64, stop: u64) : u64 :=
+  if byteLen(m) < 65536 then 0 else
+  let r := get(m, 352);
+  let i := rd(m, add(r, M_NOW()));
+  let path := plainPath(m, get(m, 408));
+  if stop = 0 then
+    if rd(m, add(i, I_OPTIONAL())) != 0 then nextImport(m, r) else
+    let a := badFile(m, lit("error loading data file "), path, lit(": Could not open "));
+    let s := strSpan(m, get(m, 344));
+    let b := set(m, 344, 0);
+    badFile(m, lit(""), joined(m, s, strSpan(m, path)), if from = 80 then lit(": Permission denied\n") else lit(": It's a directory\n"))
+  else
+  let kind := rd(m, add(i, I_KIND()));
+  if kind = 1 then
+    let tape := align8(get(m, 48));
+    let a := set(m, 512, stop);
+    let b := set(m, 520, 1);
+    let start := if stop >= 3 && rb(m, from) = 239 && rb(m, add(from, 1)) = 187 && rb(m, add(from, 2)) = 191 then add(from, 3) else from;
+    let e := readAll(m, start, tape);
+    if e != 2 then
+      let text := textStart(m, 256);
+      let why := textEnd(m, text, putBadText(m, strBody(text), start, stop, 1, 0, 0));
+      let c := badFile(m, lit("error loading data file "), path, lit(": "));
+      let s := strSpan(m, get(m, 344));
+      let d := set(m, 344, 0);
+      badFile(m, lit(""), joined(m, s, strSpan(m, why)), lit("\n"))
+    else
+    let lim := if skipBlanks(m, start, stop) >= stop then tape else get(m, 24);
+    let c := set(m, 48, lim);
+    let d := wr(m, add(i, I_FOUND()), shared(docsArr(m, tape, lim)));
+    nextImport(m, r)
+  else
+  let v := strNew(m, Bit.mul(sub(stop, from), 3));
+  let o := putUtf8(m, from, stop, strBody(v));
+  let a := setStrLen(m, v, sub(o, strBody(v)));
+  if kind = 2 then (let b := wr(m, add(i, I_FOUND()), shared(strVal(v))); nextImport(m, r)) else
+  let known := knownModule(m, get(m, 248), path);
+  if known != 0 && isOpen(m, known, r) then badFile(m, lit("error: circular import of "), path, lit("\n")) else
+  if known != 0 then (let b := wr(m, add(i, I_FOUND()), known); nextImport(m, r)) else
+  let new := newModule(m, path, strVal(v), folderOf(m, path), r);
+  let b := wr(m, add(i, I_FOUND()), new);
+  let c := parseHead(m, new);
+  let list := node(m, L_ITEM(), 0, 0, 0, 0);
+  let d := parseFuncs(m, list);
+  let e := wr(m, add(new, M_FUNCS()), nB(m, list));
+  if tokNow(m) = 0 || isBad(m) then 0 else
+  if tokNow(m) = 11 || tokNow(m) = 12 then unexpected(m) else
+  badFile(m, lit("error: jq: error: library should only have function definitions, not a main expression\n<unknown location>"), strLit(m, lit("")), lit(""))
+
 partial def compileMessage(m: MutBytes) : u64 :=
   if byteLen(m) < 65536 then 0 else
-  let s := strSpan(m, get(m, 1144));
   let msg := strSpan(m, get(m, 344));
-  let at := textStart(m, add(add(spanLen(s), spanLen(msg)), 256));
+  let pos := get(m, 336);
+  if pos = NONE() then note(m, lit("jq: "), get(m, 344), lit("\njq: 1 compile error\n")) else
+  let r := moduleAt(m, get(m, 248), pos);
+  let from := rd(m, add(r, M_FROM()));
+  let n := sub(rd(m, add(r, M_STOP())), from);
+  let path := strSpan(m, rd(m, add(r, M_PATH())));
+  let at := textStart(m, add(add(n, spanLen(path)), add(spanLen(msg), 256)));
   let o1 := putBytes(m, putLit(m, strBody(at), lit("jq: error: "), 0), spanAt(msg), spanLen(msg));
-  let o2 := putU(m, putLit(m, o1, lit(" at <top-level>, line "), 0), countLines(m, spanAt(s), get(m, 336), 1));
-  let o3 := putBytes(m, putLit(m, o2, lit(":\n"), 0), spanAt(s), spanLen(s));
-  textEnd(m, at, putLit(m, o3, lit("\njq: 1 compile error\n"), 0))
+  let o2 := putBytes(m, putLit(m, o1, lit(" at "), 0), spanAt(path), spanLen(path));
+  let o3 := putU(m, putLit(m, o2, lit(", line "), 0), countLines(m, from, pos, 1));
+  let o4 := putBytes(m, putLit(m, o3, lit(":\n"), 0), from, n);
+  textEnd(m, at, putLit(m, o4, lit("\njq: 1 compile error\n"), 0))
 
 partial def errorMessage(m: MutBytes) : u64 :=
   if byteLen(m) < 65536 then 0 else
@@ -13303,13 +13668,6 @@ partial def load(m: ByteBuf, name: u64) : ByteBuf uses [Io] :=
 def H_TTY() : u64 := 1200         -- 1 if output goes to a terminal
 def H_FILEEND() : u64 := 1208     -- 1 once the current file has no more to read
 def H_STDIN() : u64 := 1224       -- the string "<stdin>"
-
--- A string for the arena's owner to make: a literal, two spans and a literal.
-partial def note(m: MutBytes, a: Bytes, v: u64, b: Bytes) : u64 :=
-  if byteLen(m) < 65536 then 0 else
-  let s := strSpan(m, v);
-  let at := textStart(m, add(spanLen(s), 256));
-  textEnd(m, at, putLit(m, putBytes(m, putLit(m, strBody(at), a, 0), spanAt(s), spanLen(s)), b, 0))
 
 -- The current input is now `name`, a regular file of `size` bytes or something
 -- else if that is 0. What is left of the one before counts as text in front of it.
@@ -13518,6 +13876,81 @@ partial def loadText(m: ByteBuf, path: u64, to: u64) : ByteBuf uses [Io] :=
   let c := setCell(byteBufMutBytes(g2), to, strVal(v));
   g2
 
+-- The bytes of a buffer as a string value in cell `to`.
+partial def keepBytes(m: ByteBuf, b: Bytes, from: u64, stop: u64, to: u64) : ByteBuf :=
+  if from > stop || stop > byteLen(b) then m else
+  let n := stop - from;
+  let size := add(add(cell(byteBufBytes(m), H_HEAP()), minu(n, 1099511627776)), 1048576);
+  let g := growTo(m, size);
+  if byteBufLen(g) < 65536 then g else
+  let v := strNew(byteBufMutBytes(g), n);
+  let at := strBody(v);
+  let a := setCell(byteBufMutBytes(g), to, strVal(v));
+  let c := setStrLen(byteBufMutBytes(g), v, n);
+  if at <= byteBufLen(g) && n <= byteBufLen(g) - at then byteBufCopy(g, at, b, from, n) else g
+partial def zeroAt(b: Bytes, p: u64) : u64 := if p >= byteLen(b) then p else if byteGet(b, p) = 0 then p else zeroAt(b, p + 1)
+-- Where the value of HOME in the environment starts, or the length if it is not there.
+partial def homeAt(b: Bytes, p: u64) : u64 :=
+  if p >= byteLen(b) || byteLen(b) - p < 5 then byteLen(b) else
+  if byteGet(b, p) = 72 && byteGet(b, p + 1) = 79 && byteGet(b, p + 2) = 77 && byteGet(b, p + 3) = 69 && byteGet(b, p + 4) = 61 then p + 5 else
+  let e := zeroAt(b, p);
+  if e >= byteLen(b) then byteLen(b) else homeAt(b, e + 1)
+partial def loadHome(m: ByteBuf) : ByteBuf uses [Cli] :=
+  let vars := byteBuf(0);
+  let count := Cli.environ(mutBuf(vars));
+  let from := homeAt(byteBufBytes(vars), 0);
+  if from >= byteBufLen(vars) then m else
+  let e := zeroAt(byteBufBytes(vars), from);
+  keepBytes(m, byteBufBytes(vars), from, e, 464)
+def workingDir(dst: MutByteBuf) : u64 uses [Io] := try Io.getcwd(dst) catch Io.Invalid then 1 catch Io.Failure then 1
+partial def ownFolder(m: MutBytes) : u64 := if byteLen(m) < 65536 then 0 else set(m, 472, folderOf(m, get(m, 472)))
+-- The directory of the command and the working directory.
+partial def loadPlaces(m: ByteBuf) : ByteBuf uses [Cli, Io] :=
+  if Cli.argc() = 0 then m else
+  let name := Cli.arg(0);
+  let g := keepBytes(m, byteBufBytes(name), 0, byteBufLen(name), 472);
+  let a := ownFolder(byteBufMutBytes(g));
+  let cwd := byteBuf(0);
+  let r := workingDir(mutBuf(cwd));
+  keepBytes(g, byteBufBytes(cwd), 0, byteBufLen(cwd), 416)
+-- jq has resolved the directories of -L that are there before it looks for anything.
+partial def fixLibs(m: ByteBuf, i: u64) : ByteBuf uses [Io] :=
+  if byteBufLen(m) < 65536 then m else
+  let list := cell(byteBufBytes(m), 456);
+  if list = 0 || i >= arrLen(byteBufMutBytes(m), list) then m else
+  let dir := arrAt(byteBufMutBytes(m), list, i);
+  let s := strSpan(byteBufMutBytes(m), dir);
+  let from := spanAt(s);
+  let stop := spanEnd(s);
+  if from > stop || stop > byteBufLen(m) then m else
+  let fd := openRead(byteBufSlice(m, from, stop));
+  if fd > 9223372036854775807 then fixLibs(m, i + 1) else
+  let c := closeFd(fd);
+  let path := plainPath(byteBufMutBytes(m), dir);
+  let a := arrSet(byteBufMutBytes(m), list, i, shared(path));
+  fixLibs(m, i + 1)
+partial def loadModules(m: ByteBuf) : ByteBuf uses [Io] :=
+  if byteBufLen(m) < 65536 then m else
+  if !nextModule(byteBufMutBytes(m)) then m else
+  let path := cell(byteBufBytes(m), 408);
+  let s := strSpan(byteBufMutBytes(m), path);
+  let from := spanAt(s);
+  let stop := spanEnd(s);
+  if from > stop || stop > byteBufLen(m) then m else
+  let fd := openRead(byteBufSlice(m, from, stop));
+  if fd = 18446744073709551613 then (let a := takeModule(byteBufMutBytes(m), 80, 0); loadModules(m)) else
+  if fd > 9223372036854775807 then loadModules(m) else
+  let at := align8(cell(byteBufBytes(m), H_HEAP()));
+  let g := readRest(m, fd, at);
+  let c := closeFd(fd);
+  let end := cell(byteBufBytes(g), H_LOADED());
+  if end = 0 then (let a := takeModule(byteBufMutBytes(g), 73, 0); loadModules(g)) else
+  let a := setCell(byteBufMutBytes(g), 48, align8(add(end, 128)));
+  let size := add(add(end, Bit.mul(sub(end, at), 128)), 1048576);
+  let g2 := growTo(g, size);
+  let b := takeModule(byteBufMutBytes(g2), at, end);
+  loadModules(g2)
+
 partial def loadEnv(m: ByteBuf) : ByteBuf uses [Cli] :=
   let vars := byteBuf(0);
   let count := Cli.environ(mutBuf(vars));
@@ -13580,6 +14013,12 @@ partial def loadZone(m: ByteBuf) : ByteBuf uses [Io] :=
   let c := setCell(byteBufMutBytes(g), 1336, sub(stop, from));
   g
 
+-- Whether the working directory or that of the command makes a difference: with -L, with an
+-- import of the program, which is newer than that of ~/.jq, or if there is that file.
+partial def needsPlaces(m: MutBytes) : bool :=
+  if byteLen(m) < 65536 then false else
+  let i := rd(m, add(get(m, 248), M_LAST()));
+  get(m, 456) != 0 || i != 0 && rd(m, add(i, I_OPTIONAL())) = 0 || i != 0 && rd(m, i) != 0 || mentions(m, lit("_origin"))
 partial def setColor(m: MutBytes, tty: bool) : u64 :=
   if byteLen(m) < 65536 then 0 else
   let env := get(m, 272);
@@ -13612,8 +14051,13 @@ partial def main() : u64 uses [Cli, Io] :=
     let text := note(byteBufMutBytes(m2), lit("jq: error: Could not open file "), given, lit("\n"));
     finishMain(setExit(say(m2, text), 2))
   else
-  let env := tty || usesEnv(byteBufMutBytes(m2));
-  let m3 := if env then loadEnv(m2) else m2;
+  let named := if fromFile then setCell(byteBufMutBytes(m2), 480, given) else 0;
+  let h1 := loadHome(m2);
+  let read := parseMain(byteBufMutBytes(h1));
+  let h2 := if needsPlaces(byteBufMutBytes(h1)) then fixLibs(loadPlaces(h1), 0) else h1;
+  let h3 := loadModules(h2);
+  let env := tty || usesEnv(byteBufMutBytes(h3));
+  let m3 := if env then loadEnv(h3) else h3;
   let m4 := if usesZone(byteBufMutBytes(m3)) then loadZone(m3) else m3;
   let b := setColor(byteBufMutBytes(m4), tty);
   let c := makeArgs(byteBufMutBytes(m4));
