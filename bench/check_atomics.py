@@ -499,7 +499,10 @@ def check_native(work):
             for ins in ('ldaxr', 'stlxr', 'clrex', 'ldar', 'stlr'):
                 assert re.search(rf'\b{ins}\b', text), f'linux-arm64: missing {ins}'
             assert re.search(r'\bfire_heap_for_range\b', text), 'linux-arm64: missing fire_heap_for_range'
-            assert not re.search(r'\b(ldaddal|ldumaxal|lduminal|casal|swpal|ldclral|ldsetal|ldeoral)\b', text), \
+            # Only the Fire object: the C library's own helpers use LSE where the CPU has it.
+            obj = work / 'stress.o'
+            obj.write_bytes(compile_program(STRESS).stdout)
+            assert not re.search(r'\b(ldaddal|ldumaxal|lduminal|casal|swpal|ldclral|ldsetal|ldeoral)\b', disassembly(obj)), \
                 'linux-arm64: unexpected LSE'
 
 

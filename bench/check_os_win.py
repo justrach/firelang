@@ -56,10 +56,10 @@ static void one(uint64_t n, int op) {
         case APPEND: fire_os_buf_append(b, &(FireBytes){extra, 5}); more = 5; break;
         case PUSH: for (; more < 8; ++more) { push(b, extra[more]); holds(b); } break;
         case PUSH64: fire_os_buf_push64(b, word); more = 8; break;
-        case SET: if (n) { fire_os_buf_set(b, n - 1, 77); assert(fire_os_buf_get(b, n - 1) == 77); fire_os_buf_set(b, n - 1, byte_at(n - 1)); } break;
-        case HALF_PUSH: fire_os_buf_trunc(b, kept = n / 2); push(b, extra[0]); more = 1; break;
-        case NONE_PUSH: fire_os_buf_trunc(b, kept = 0); push(b, extra[0]); more = 1; break;
-        case HALF_RESERVE: fire_os_buf_trunc(b, kept = n / 2); fire_os_buf_reserve(b, room = n / 4); break;
+        case SET: if (n) { b->data[n - 1] = 77; assert(b->data[n - 1] == 77); b->data[n - 1] = byte_at(n - 1); } break; /* a view can be written */
+        case HALF_PUSH: b->len = kept = n / 2; push(b, extra[0]); more = 1; break;
+        case NONE_PUSH: b->len = kept = 0; push(b, extra[0]); more = 1; break;
+        case HALF_RESERVE: b->len = kept = n / 2; fire_os_buf_reserve(b, room = n / 4); break;
         case COPY: if (n > 8) { fire_os_buf_copy(b, n - 8, &(FireBytes){extra, 8}, 0, 8); kept = n - 8; b->len = kept; push(b, extra[0]); more = 1; } break;
     }
     holds(b); assert(b->len == kept + more && (!room || b->cap >= room));

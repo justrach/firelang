@@ -138,7 +138,7 @@ FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
     if (n > b->len) { buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; }
     return b;
 }
-FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap || b->error) buf_ensure_cap(b, cap > b->len ? cap : b->len); return b; }
+FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap) buf_ensure_cap(b, cap); return b; }
 uint64_t fire_os_buf_free(FireByteBuf *b) {
     if (!b) return 0;
     BufPool *pl = pool();
