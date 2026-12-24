@@ -1,0 +1,226 @@
+-- A function that only reads its ByteBuf parameter gets it lent: the caller can use the buffer again.
+def total(xs: ByteBuf) : u64 := {
+  let t := 0;
+  for x in items(xs) { t += x; }
+  t
+}
+def two() : u64 := {
+  let xs := byteBuf(0);
+  push64(xs, 30);
+  push64(xs, 12);
+  let a := total(xs);
+  push64(xs, 100);
+  a *% 1000 +% total(xs) +% total(xs)
+}
+#eval two() -- = 42284
+
+-- Also in a loop, and through a second function.
+def most(xs: ByteBuf, ys: ByteBuf) : u64 := max(total(xs), total(ys))
+def often(n: u64) : u64 := {
+  let xs := byteBuf(0);
+  let ys := byteBuf(0);
+  let t := 0;
+  for i in 0..n {
+    push64(xs, i);
+    push64(ys, 3);
+    t += most(xs, ys);
+  }
+  t
+}
+#eval often(0) -- = 0
+#eval often(9) -- = 148
+
+-- A function that calls itself with the buffer at the same place only reads it as well.
+partial def same(s: ByteBuf, i: u64) : bool :=
+  if i >= len(s) / 2 then true else if at(s, i) != at(s, len(s) -% 1 -% i) then false else same(s, i +% 1)
+def mirrored(k: u64) : u64 := {
+  let s := byteBuf(0);
+  append(s, "abc");
+  push(s, 96 + k % 8);
+  append(s, "cba");
+  let a := if same(s, 0) then 1 else 0;
+  push(s, 'a');
+  a *% 10 +% (if same(s, 0) then 1 else 0)
+}
+#eval mirrored(1) -- = 10
+#eval mirrored(7) -- = 10
+
+-- A call may lend one buffer twice, and one that is added to another stays.
+def shared(a: ByteBuf, b: ByteBuf) : u64 := len(a) *% 100 +% len(b)
+def both(n: u64) : u64
+  requires n < 100
+:= {
+  let s := byteBuf(n);
+  shared(s, s)
+}
+#eval both(7) -- = 707
+def add(b: ByteBuf, s: ByteBuf) : ByteBuf := append(b, s)
+def added() : u64 := {
+  let b := byteBuf(0);
+  let s := byteBuf(0);
+  append(s, "xyz");
+  for i in 0..4 { add(b, s); }
+  len(b) *% 10 +% len(s)
+}
+#eval added() -- = 123
+
+-- The function may cut parts out, look into them and name them.
+def spaces(s: ByteBuf) : u64 := {
+  let first, rest := split(s, '=');
+  let whole := s[0..len(s)];
+  len(first) *% 100 +% len(rest) *% 10 +% (if len(whole) = len(s) then 1 else 0)
+}
+def cut() : u64 := {
+  let s := byteBuf(0);
+  append(s, "name=42");
+  spaces(s) +% spaces(s)
+}
+#eval cut() -- = 842
+
+-- Its contract may speak about the buffer. The caller proves it for the buffer as it is then.
+def lastOf(s: ByteBuf) : u64
+  requires len(s) > 0
+  ensures result = s[len(s) - 1]
+:= s[len(s) - 1]
+def ends(c: u64) : u64 := {
+  let s := byteBuf(0);
+  push(s, c);
+  let a := lastOf(s);
+  push(s, 9);
+  a *% 10 +% lastOf(s)
+}
+#eval ends(4) -- = 49
+
+-- With an error, and with a format string.
+def checked(s: ByteBuf, k: u64) : u64 throws [Short(u64)] := {
+  if len(s) < k { throw Short(k - len(s)); }
+  len(s)
+}
+def tried(k: u64) : u64 := {
+  let s := byteBuf(5);
+  let a := try checked(s, k) catch Short(n) then 1000 +% n;
+  a +% len(s)
+}
+#eval tried(5) -- = 10
+#eval tried(8) -- = 1008
+def quoted(s: ByteBuf) : ByteBuf := f"<{s}>"
+def twice(n: u64) : u64 := {
+  let s := f"{n}";
+  len(quoted(s)) *% 10 +% len(quoted(quoted(s)))
+}
+#eval twice(12345) -- = 79
+
+-- A buffer without a name is freed after the call: a call, an if, a block.
+def sizes(k: u64) : u64 :=
+  len(byteBuf(k % 8)) +% total(push64(byteBuf(0), k)) +% total(if k > 3 then push64(byteBuf(0), 1) else push64(byteBuf(0), 2))
+    +% total({ let b := byteBuf(0); push64(b, k); push64(b, k); b })
+#eval sizes(2) -- = 10
+#eval sizes(5) -- = 21
+def blocks(n: u64) : u64 := {
+  let t := 0;
+  for i in 0..n { t += len({ let b := byteBuf(1); push(b, i); b }) +% total({ let b := byteBuf(0); push64(b, i); b }); }
+  t
+}
+#eval blocks(6) -- = 27
+
+-- A function that keeps the buffer, changes it or gives it back still takes it.
+def grown(b: ByteBuf) : u64 := len(push(b, 1))
+def back(b: ByteBuf, k: u64) : ByteBuf := if k = 0 then b else byteBuf(0)
+def takes(k: u64) : u64 := {
+  let b := byteBuf(3);
+  let n := len(b);
+  let c := back(b, k);
+  len(c) *% 100 +% n *% 10 +% grown(c)
+}
+#eval takes(0) -- = 334
+#eval takes(1) -- = 31
+
+-- The long names read a lent buffer too: byteBufLen, byteBufGet and byteBufBytes.
+def longNames(b: ByteBuf) : u64 := {
+  let t := 0;
+  for i in 0..2 {
+    t += byteBufLen(b) +% std.item(byteBufBytes(b), i);
+    if byteBufLen(b) > 1 { t += byteBufGet(b, 0) +% byteBufGet(b, 1); }
+  }
+  t
+}
+def named() : u64 := {
+  let b := byteBuf(0);
+  push64(b, 7 + 256 * 5);
+  push64(b, 100);
+  longNames(b) +% longNames(b)
+}
+#eval named() -- = 2886
+
+-- byteBufGet64 counts in numbers and byteGet64 in bytes, so a function with one of them means the same as before.
+def second(b: ByteBuf) : u64 := if len(b) >= 16 then byteBufGet64(b, 1) else 0
+def fromSecond(b: ByteBuf) : u64 := if len(b) >= 16 then byteGet64(b, 1) else 0
+def numbered() : u64 := {
+  let b := byteBuf(0);
+  push64(b, 512);
+  push64(b, 100);
+  let x := fromSecond(b);
+  x *% 1000 +% second(b)
+}
+#eval numbered() -- = 11529215046068471860
+
+-- A name that hides the parameter is another one, and a try may stand around the reading.
+def hidden(s: ByteBuf, k: u64) : u64 := {
+  let t := try checked(s, k) catch Short(n) then n;
+  let s, u := words(s);
+  for s in split("ab,c", ',') { t = t *% 10 +% len(s); }
+  t *% 100 +% len(s) *% 10 +% len(u)
+}
+def reused(k: u64) : u64 := {
+  let s := append(byteBuf(0), "one three");
+  let a := hidden(s, k);
+  a *% 10000000 +% hidden(s, k)
+}
+#eval reused(9) -- = 921350092135
+#eval reused(11) -- = 221350022135
+-- An inner loop hands a buffer back beside other values. The loop around it still knows how long the buffer is.
+def putTen(a: MutBytes, i: u64, x: u64): u64 requires len(a) = 10 := byteSet(a, i % 10, x)
+def table(r: u64, c: u64): u64 := {
+  let b := byteBuf(10);
+  let out := byteBuf(0);
+  let n := 0;
+  for i in 0..r {
+    for j in 0..c {
+      putTen(byteBufMutBytes(b), i *% j, n +% j);
+      push(out, b[j % 10]);
+      n += 1;
+    }
+    putTen(byteBufMutBytes(b), i, 200);
+    set(b, 9, i);
+  }
+  let h := n;
+  for x in bytes(byteBufBytes(out)) { h = h *% 31 +% x; }
+  for x in bytes(byteBufBytes(b)) { h = h *% 31 +% x; }
+  h
+}
+#eval table(0, 5) -- = 0
+#eval table(5, 0) -- = 5464188389011004
+#eval table(4, 7) -- = 6118640636335247337
+-- Three buffers and a number out of the inner loop, and an index that is only right because of it.
+def spread(s: Bytes, r: u64): u64 := {
+  let seen := byteBuf(256);
+  let last := byteBuf(4);
+  let all := byteBuf(0);
+  let i := 0;
+  let t := 0;
+  for k in 0..r {
+    i = 0;
+    while i < len(s) && s[i] != ' ' {
+      set(seen, s[i], seen[s[i]] + 1 & 255);
+      set(last, k & 3, s[i]);
+      push(all, last[i & 3]);
+      i += 1;
+    }
+    if i < len(s) { t = t *% 7 +% s[i]; }
+    t = t *% 7 +% seen['a'] +% last[k & 3] +% (len(s) - i);
+  }
+  t *% 1000 +% len(all)
+}
+#eval spread("", 3) -- = 0
+#eval spread("banana", 3) -- = 5727018
+#eval spread("an apple", 6) -- = 98336818653012

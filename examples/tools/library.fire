@@ -37,10 +37,10 @@ def navBytes() : u64 uses [Files.Read]
 def missing() : bool uses [Files.Read] :=
   let path := bytes("examples/tools/no-such-file.csv");
   let sum := try Files.sumColumn(borrow(path), 1)
-    catch Files.Missing then true
-    catch Files.Denied then false
-    catch Files.Invalid then false
-    catch Files.Failure then false;
+    catch Files.Missing then return true
+    catch Files.Denied then return false
+    catch Files.Invalid then return false
+    catch Files.Failure then return false;
   false
 
 def pick(which: u64) : u64 uses [Files.Read]

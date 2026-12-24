@@ -658,7 +658,7 @@ def readInto(a: MutBytes, fd: u64, dst: MutBytes) : u64 uses [Io]
 -- Move the place in fd where the next read begins, from 0 the start of the file, 1 where it is or 2 the end, or 3 to the
 -- first hole behind `at`. Returns it plus one, or 0 where there is none, as in a pipe.
 def seekTo(fd: u64, at: u64, from: u64) : u64 uses [Io] :=
-  let p := try Io.seek(fd, at, from) catch Io.Invalid then 0 catch Io.Failure then 0;
+  let p := try Io.seek(fd, at, from) catch Io.Invalid then return 0 catch Io.Failure then return 0;
   Bit.add(p, 1)
 
 -- The same as readInto for the bytes at position `at` of a file; the position that Io.read uses stays where it is.
@@ -712,7 +712,7 @@ def readNames(a: MutBytes, fd: u64, ents: MutByteBuf) : u64 uses [Dir]
 :=
   let c := byteSet64(a, W_COUNT(), 0);
   let e := byteSet64(a, F_ERR(), 0);
-  let n := try Dir.readnames(fd, ents) catch Io.Invalid then setErr(a, 11) catch Io.Failure then setErr(a, 12);
+  let n := try Dir.readnames(fd, ents) catch Io.Invalid then return setErr(a, 11) catch Io.Failure then return setErr(a, 12);
   byteSet64(a, W_COUNT(), n)
 
 -- ============================================================================

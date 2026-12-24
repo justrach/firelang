@@ -853,6 +853,9 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             rows.append(f'r{i} {pad} {val} tail_{i % 5}\n')
         (work / 'varlog.txt').write_text(''.join(rows))
 
+        (work / 'xs.txt').write_text(('x' * 3000 + '\n') * 20 + 'xxxy\n')
+        (work / 'wide.txt').write_text(' '.join(str(i) for i in range(40000)) + '\n')
+
         burst = [f'{"mark" if i < 6000 or i % 997 == 0 else "word"} {i} {"y" * (i % 50)}\n' for i in range(40000)]
         (work / 'burst.txt').write_text(''.join(burst))
 
@@ -1046,6 +1049,31 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
             ('needed text with a field test', ['$4 == "tail_2" && /r2[0-9]*5 / { print $1, NF }', 'varlog.txt', 'burst.txt'], None),
 
             # Explicit exit status
+            # The record is rebuilt from its fields when it is next needed
+            ('field assignment then $0', ['{ $2 = "x"; $5 = "y"; print; print NF, length($0); $1 = $1 + 1; print $0 }', 'file1.txt'], None),
+            ('OFS changes between rebuilds', ['{ $1 = $1; OFS = "-"; print; $1 = $1; print; OFS = ":"; print; $2 = 7; print }', 'file1.txt'], None),
+            ('assigning NF', ['{ NF = 2; print; print NF, $3 "|"; NF = 4; print; $0 = "p q r"; print $2, NF }', 'file1.txt'], None),
+            ('sub on a field', ['{ n = sub(/[a-z]+/, "<&>", $1); $4 = n; print; print $1 }', 'file1.txt'], None),
+            ('nextfile', ['{ print FILENAME, $1; nextfile }', 'file1.txt', 'file2.txt'], None),
+
+            # Number-only instructions run in a loop of their own; everything around it must agree
+            ('arithmetic and control flow', ['BEGIN { for (i = 0; i < 2000; i++) { if (i % 3 == 0) continue; x += i * 2 - i / 4; if (x > 1e6) break; y = !y; z = -x } print i, x, y, z, i++ + ++i, i-- - --i }'], None),
+            ('comparisons mix types', ['{ print ($2 < 10), ($2 < "10"), ($1 > $2), ($9 == 0), ($9 == ""), !$9, ($2 && x) || $3 }', 'file1.txt'], None),
+            ('recursion and locals', ['function f(n, a) { a = n; return n < 2 ? n : f(n - 1) + f(n - 2) + (a - n) } function g(s) { s = s "!"; return s } BEGIN { print f(15), g("x") g(3), a "" }'], None),
+            ('uninitialised values', ['BEGIN { print a + 0, a "", (a == 0), (a == ""), -b, c++ + c, length(d) }'], None),
+
+            # Regular expressions
+            ('match, longest and leftmost', ['{ print match($0, /[a-z]+a|[0-9.]+/), RSTART, RLENGTH; x = $0; print gsub(/a|a[a-z]+/, "<&>", x), x }', 'file1.txt'], None),
+            ('anchors and empty matches', ['{ x = $0; gsub(/^a|x*$/, "[&]", x); print x; y = $1; gsub(/b*/, "-", y); print y }', 'file1.txt'], None),
+            ('split on a pattern', ['{ n = split($0, p, /[ .]+|a/); for (i = 1; i <= n; i++) printf "%s|", p[i]; print n }', 'file1.txt'], None),
+            ('more patterns than are kept compiled', ['BEGIN { for (i = 0; i < 9000; i++) { p = "b" (i % 97) "[" (i % 7) "x]*"; if (match("zz b13 b96x b7", p)) n += RSTART * (i % 5); if ("k" i ~ p) m++ } print n, m + 0 }'], None),
+            ('pattern without a quick way out', ['/x.*x.*x.*y$/ { n++ } /(x+x+)+y/ { m++ } END { print n + 0, m + 0 }', 'xs.txt'], None),
+            ('gsub over many candidates', ['{ print gsub(/[0-9]+/, "#"), length($0) }', 'varlog.txt'], None),
+
+            # Work that must not grow with the square of the input
+            ('one string built in 60000 steps', ['BEGIN { for (i = 0; i < 60000; i++) s = s "ab" i; print length(s), substr(s, 100000, 12) }'], None),
+            ('assigning 40000 fields', ['{ for (i = 1; i <= NF; i++) $i = $i + 1; print length($0), $40000 }', 'wide.txt'], None),
+            ('garbage between live values', ['BEGIN { for (i = 0; i < 200000; i++) { s = "v" i; k[i % 50] = k[i % 50] substr(s, 2, 1); n = split(s " " i, p); t += p[2] } for (i = 0; i < 50; i += 7) print length(k[i]), substr(k[i], 1, 9); print t, n }'], None),
             ('explicit BEGIN exit code', ['BEGIN { print "bye"; exit 7 }'], None),
 
             # User functions, recursion, local and array parameters

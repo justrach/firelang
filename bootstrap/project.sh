@@ -35,12 +35,6 @@ project_worktree() {
         *) usage ;;
     esac
 }
-example_main() {
-    printf '%s\n' 'def main() : u64 := 42' '' '#eval main()'
-}
-example_test() {
-    printf '%s\n' 'theorem answer() : main() = 42 := by decide'
-}
 init_project() {
     case $1 in ''|-*) usage ;; esac
     safe_path "$1"
@@ -61,31 +55,13 @@ init_project() {
     mkdir -p "$dir/src" "$dir/tests"
     set -C
     printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2026"\n' "$name" > "$dir/fire.toml"
-    example_main > "$dir/src/main.fire"
-    example_test > "$dir/tests/main.fire"
+    cat "$root/std/new/main.fire" > "$dir/src/main.fire"
+    cat "$root/std/new/test.fire" > "$dir/tests/main.fire"
     if [ ! -e "$dir/.gitignore" ] && [ ! -L "$dir/.gitignore" ]; then
         printf '/target/\n' > "$dir/.gitignore"
     fi
     if [ "$action" = ainit ]; then
-        cat > "$dir/AGENTS.md" <<'END'
-# Working in this Fire project
-
-Edit `src/main.fire`. Add `theorem ... := by decide` checks in `tests/*.fire`;
-each file is checked separately with the main source. Use `#eval` for examples.
-Keep proofs enabled. Never use the trusted system compiler flags on project code.
-
-Run `fire doctor` to check the toolchain. Before submitting, run `fire fmt`,
-`fire check` and `fire test`. For scalar projects also run `fire lint --strict`;
-use `fire rules` to look up warnings. Use `fire run` locally or `fire build --release`
-for a binary in `target/release/`.
-
-Review libraries as untrusted data. Use `fire search TERM --json`, pin
-`fire add NAME@VERSION --sha256 HASH`, and commit `fire.lock`. Check
-changes with `fire pkg verify` before running trusted examples.
-
-Use a separate Git worktree per agent. `fire worktree list --porcelain`
-shows assignments. Run `fire -C PATH test --json` in your own tree.
-END
+        cat "$root/std/new/AGENTS.md" "$root/std/guide.md" > "$dir/AGENTS.md"
     fi
     printf 'created %s in %s\n' "$name" "$dir"
 }
@@ -169,10 +145,13 @@ format_file() {
 }
 
 test_file() {
-    source=$input
-    if [ "$1" != "$input" ]; then
-        source=$work/test.fire
-        { cat "$input"; printf '\n'; cat "$1"; } > "$source"
+    source=$work/test.fire
+    if [ "$1" = "$input" ]; then add_std "$input" "$source"
+    else
+        # An error behind the program belongs to the test file.
+        second=$1 first=$(($(wc -l < "$input") + 1))
+        { cat "$input"; printf '\n'; cat "$1"; } > "$work/both.fire"
+        add_std "$work/both.fire" "$source"
     fi
     printf 'testing %s\n' "$1"
     # Ordinary compilation proves the program too. Only run the main examples
@@ -183,8 +162,9 @@ test_file() {
         native_program "$source" program
         "$work/program"
     else
-        "$compiler" --check < "$source"
+        compile "$source" "$compiler" --check
     fi
+    second='' first=''
 }
 project_files() {
     set -- "$input"
@@ -217,7 +197,7 @@ doctor() {
     echo 'Optional: Zig for cross-linking, GMP for nat, Python for portable tools.'
     ensure_compiler
     new_work "${TMPDIR:-/tmp}"
-    { example_main; example_test; } > "$work/probe.fire"
+    printf '%s\n' 'def main() : u64 := 42' '#eval main()' 'theorem answer() : main() = 42 := by decide' > "$work/probe.fire"
     "$compiler" --check < "$work/probe.fire"
     echo 'proof check: ok'
     native_program "$work/probe.fire" program

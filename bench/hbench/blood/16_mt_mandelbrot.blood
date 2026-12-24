@@ -1,0 +1,86 @@
+// hbench 16_mt_mandelbrot in Blood: a 4096 x 4096 one-bit image of the Mandelbrot set, 256 iterations,
+// scalar f64, 16 workers; worker t takes rows t, t + 16, t + 32, ... and hashes each row.
+// Differences from the C program:
+// - C starts 16 threads. Blood's library has no call that starts a thread; run_workers(16, ..) starts 16
+//   tasks, one per worker, on the PoolTasks thread pool, which runs as many at a time as there are CPUs.
+// - C's workers write into one shared image. Tasks cannot share a mutable buffer row by row in this order,
+//   so each worker owns a buffer with its 256 rows, filled with zeros first (C uses malloc): the same bytes,
+//   written once and never read, as in C.
+// - Each worker returns its counts and hash in a struct, where C fills in its argument.
+// - Indexing is bounds checked. The iteration counter is overflow checked; the rest of the integer arithmetic
+//   wraps as in C, because the row hash needs it.
+namespace app
+
+priv const WIDTH: u64 = 4096
+priv const HEIGHT: u64 = 4096
+priv const MAX_ITER: u32 = 256
+priv const THREADS: u64 = 16
+
+priv struct Stripe { rows: Vec<u8>, inside: u64, iters: u64, hash: u64 }
+
+/// The number of iterations before the point escapes, or `MAX_ITER`.
+@inline
+priv fn escape(cr: f64, ci: f64) -> u32 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    let iter: u32 = 0
+    while iter < MAX_ITER {
+        let zr2 = zr * zr
+        let zi2 = zi * zi
+        if zr2 + zi2 > 4.0 { break }
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+        iter += 1
+    }
+    iter
+}
+
+@overflow(wrap)
+priv fn stripe(tid: u64) -> Stripe {
+    let row_bytes = WIDTH >> 3
+    let inv_w = 2.0 / WIDTH.to_f64()
+    let inv_h = 2.0 / HEIGHT.to_f64()
+    let out = Stripe { rows: Vec.filled(row_bytes * (HEIGHT / THREADS), 0u8), inside: 0, iters: 0, hash: 0 }
+    for i in 0..HEIGHT / THREADS {
+        let y = tid + i * THREADS
+        let ci = y.to_f64() * inv_h - 1.0
+        let row = out.rows.slice_mut(i * row_bytes, (i + 1) * row_bytes)
+        let byte_acc: u8 = 0
+        let rh: u64 = 14695981039346656037 ^ ((y + 1) * 0x9E3779B97F4A7C15)
+        let inside: u64 = 0
+        let iters: u64 = 0
+        for x in 0..WIDTH {
+            let iter = escape(x.to_f64() * inv_w - 1.5, ci)
+            iters += iter.to_u64()
+            byte_acc <<= 1
+            if iter == MAX_ITER {
+                byte_acc |= 1
+                inside += 1
+            }
+            if (x & 7) == 7 {
+                row[x >> 3] = byte_acc
+                rh = (rh ^ byte_acc.to_u64()) * 1099511628211
+                byte_acc = 0
+            }
+        }
+        out.inside += inside
+        out.iters += iters
+        out.hash ^= rh
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let stripes = provide { std.tasks.PoolTasks } {
+        std.tasks.run_workers(THREADS) { tid => stripe(tid) }
+    }
+    let inside: u64 = 0
+    let iters: u64 = 0
+    let hash: u64 = 0
+    for s in stripes {
+        inside += s.inside
+        iters += s.iters
+        hash ^= s.hash
+    }
+    std.sys.Stdio.write_out("RESULT=$inside:$iters:$hash\n")?
+}

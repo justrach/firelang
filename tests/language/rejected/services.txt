@@ -1,0 +1,100 @@
+### 1:20 unknown service; expected Console.Write, Disk.Read, Disk.Write, Disk.Test, Lock, Atomic, Files.Read, Cli, Io, Dir, Clock, Metal, Store, Console.Read or Proc
+def f(): u64 uses [Stdout] := 0
+
+### 1:29 duplicate service
+def f(): u64 uses [Io, Cli, Io] := 0
+
+### 1:23 expected ']' after services
+def f(): u64 uses [Io Cli] := 0
+
+### 2:23 call requires uses [Console.Write]
+def log(x: u64): u64 uses [Console.Write] := printWord(x)
+def f(x: u64): u64 := log(x)
+
+### 1:20 missing service in caller's uses list; add every service that the callee uses
+def main(): u64 := print("hello\n")
+
+### 1:53 operation requires uses [Cli]
+def name(): ByteBuf uses [Io] := append(byteBuf(0), Cli.arg(1))
+
+### 2:20 missing service in caller's uses list; add every service that the callee uses
+def greet(): u64 uses [Io] := print("hi\n")
+def main(): u64 := greet()
+
+### 1:66 wrong number of file arguments
+def f(): u64 uses [Files.Read] := { let p := bytes("a.txt"); try Files.countLines(borrow(p)) catch _ then 0 }
+
+### 1:34 cannot prove Disk slot < 256
+def f(): u64 uses [Disk.Read] := Disk.read(256)
+
+### 1:66 cannot prove column >= 1
+def f(): u64 uses [Files.Read] := { let p := bytes("a.csv"); try Files.sumColumn(borrow(p), 0) catch _ then 0 }
+
+### 1:45 cannot prove Console fd is 1 or 2
+def f(): u64 uses [Console.Write, Store] := Console.writeStore(3, 0, 0, 5)
+
+### 1:49 cannot prove Metal version is 3 or 4
+def f(): u64 uses [Metal, Files.Read, Store] := Metal.loadLib(0, 0, 0, 0, 2)
+
+### 1:30 cannot prove Metal buffer slot < 11
+def f(): u64 uses [Metal] := Metal.setBuf(0, 11, 0, 0)
+
+### 1:30 cannot prove Metal texture slot < 8
+def f(): u64 uses [Metal] := Metal.setTex(0, 8, 0)
+
+### 1:30 cannot prove Metal param index < 64
+def f(): u64 uses [Metal] := Metal.setParam(0, 64, 0)
+
+### 1:17 operation requires uses [Disk.Read]
+def f(): u64 := Disk.read(0)
+
+### 1:27 operation requires uses [Disk.Write]
+def f(x: u64): u64 := try Disk.save(0, x) catch _ then 0
+
+### 1:34 Disk.fault requires uses [Disk.Test]
+def f(): u64 uses [Disk.Read] := Disk.fault(1)
+
+### 1:23 with lock requires uses [Lock]
+def f(x: u64): u64 := with lock(0) do x
+
+### 1:48 operation requires uses [Files.Read]
+def f(): u64 := { let p := bytes("a.txt"); try Files.countLines(borrow(p), borrow(p)) catch _ then 0 }
+
+### 1:17 operation requires uses [Cli]
+def f(): u64 := Cli.argc()
+
+### 1:17 operation requires uses [Io]
+def f(): u64 := Io.write(1, "x")
+
+### 1:21 operation requires uses [Dir]
+def f(): u64 := try Dir.closedir(0) catch _ then 0
+
+### 1:19 operation requires uses [Clock]
+def now(): u64 := Clock.ns()
+
+### 1:17 operation requires uses [Metal]
+def f(): u64 := Metal.open()
+
+### 1:17 operation requires uses [Store]
+def f(): u64 := Store.alloc(64)
+
+### 1:30 operation requires uses [Console.Read]
+def f(): u64 uses [Store] := Console.readLineStore(0, 0, 0)
+
+### 1:30 wrong number of arguments
+def f(): u64 uses [Store] := Store.alloc()
+
+### 1:17 operation requires uses [Console.Write]
+def f(): u64 := Console.flush()
+
+### 1:44 expected one ASCII literal in Store.lit(...)
+def f(): u64 uses [Store] := Store.lit("a" + 1)
+
+### 1:50 Store.lit requires an ASCII string literal
+def f(): u64 uses [Store] := { let s := "a.txt"; Store.lit(s) }
+
+### 1:41 a contract or theorem cannot use a service
+def f(): u64 uses [Io] ensures result = print("") := 0
+
+### 1:45 a contract or theorem cannot use a service
+def f(): u64 uses [Clock] ensures result <= Clock.ns() := 0

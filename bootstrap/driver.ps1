@@ -37,6 +37,7 @@ if ($action -cin 'wasm','emit-c','zig-lib') {
     exit $LASTEXITCODE
 }
 . "$PSScriptRoot/project.ps1"
+. "$PSScriptRoot/help.ps1"
 $commands = [ordered]@{
     init = '[DIR]  create a project (default: .)'
     ainit = '[DIR]  create a project with AGENTS.md'
@@ -57,6 +58,8 @@ $commands = [ordered]@{
     rules = '[CODE] [--json]  list lint rules or explain one warning'
     test = '[FILE] [--json]  prove tests and run examples'
     doctor = '[--json]  check the native toolchain'
+    guide = ' the language on one page'
+    std = '[WORD]  list or search the functions that every program can use'
 }
 function Show-FireHelp([string]$Command) {
     if ($Command) {
@@ -106,6 +109,8 @@ function Invoke-FireCommand {
         & (Get-FirePackageTool) @args
         exit $LASTEXITCODE
     }
+    if ($action -ceq 'guide') { Write-Output ([IO.File]::ReadAllText("$root/std/guide.md", $FireUtf8).TrimEnd()); return }
+    if ($action -ceq 'std') { Show-FireStd ([string]$args[1]); return }
     $usage = "usage: fire $action $($commands[$action])"
     if ($action -ceq 'worktree') {
         if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_COMMON_DIR -or $env:GIT_INDEX_FILE) {
@@ -186,8 +191,15 @@ function Invoke-FireCommand {
         }
         $source = $script:merged
     }
+    # A package file has other line numbers than the program, so there the message stays as it is.
+    $shownName = if ($script:merged) { '' } else { $file }
+    if ($action -cin 'check','explain','build','run') {
+        $script:unit = Join-Path ([IO.Path]::GetTempPath()) "fire-$([guid]::NewGuid()).fire"
+        Add-FireStd $source $script:unit
+        $source = $script:unit
+    }
     if ($action -cin 'check','explain') {
-        Invoke-FireCompiler $compiler $source -Mode "--$action"
+        Invoke-FireChecked $compiler $source -Mode "--$action" -Name $shownName
         Write-Output "checked $file"
         return
     }
@@ -224,10 +236,10 @@ function Invoke-FireCommand {
             Write-Output 'proof check: ok'
         }
         if ($action -ceq 'test') {
-            Invoke-FireTests $compiler $source $tests $work
+            Invoke-FireTests $compiler $source $tests $work $file
             return
         }
-        Invoke-FireCompiler $compiler $source "$work/main.o" -Target $target
+        Invoke-FireChecked $compiler $source "$work/main.o" -Target $target -Name $shownName
         Invoke-FireLink "$work/main.o" $program -Target $target -Optimize $optimize
         if ($action -ceq 'run') { & $program; exit $LASTEXITCODE }
         if ($action -ceq 'doctor') {
@@ -253,6 +265,7 @@ try {
     if (!$json) { [Console]::Error.WriteLine($diagnostic) }
 } finally {
     if ($script:merged) { [IO.File]::Delete($script:merged) }
+    if ($script:unit) { [IO.File]::Delete($script:unit) }
 }
 if ($json) {
     $report = [ordered]@{ command = $action; ok = ($status -eq 0) }

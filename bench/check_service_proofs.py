@@ -1,6 +1,6 @@
 """Check goal-local proof routing when a source file uses native services.
 
-Exercise the integer-based bit-vector tactic with Z3 4.13 or newer.
+Exercise scalar goals beside opaque service results and array-valued ones.
 """
 from pathlib import Path
 import os

@@ -1,0 +1,27 @@
+-- Input with zero bytes, byte 255 and no line end at the end comes out as it went in. The report on
+-- standard error has the length, the sum of the bytes, the zeros and the bytes 255.
+-- stdin: "\x00\xffA\x00\n\r\x80\xff\x00"
+-- stdout: "\x00\xffA\x00\n\r\x80\xff\x00"
+-- stderr: "9 726 3 2\n"
+def main() : u64 uses [Io] := {
+  let s := readStdin();
+  let sum := 0;
+  let zeros := 0;
+  let high := 0;
+  for i in 0..len(s) {
+    sum += s[i];
+    if s[i] = 0 { zeros += 1; }
+    if s[i] = 255 { high += 1; }
+  }
+  let b := byteBuf(0);
+  pushNumber(b, len(s));
+  push(b, ' ');
+  pushNumber(b, sum);
+  push(b, ' ');
+  pushNumber(b, zeros);
+  push(b, ' ');
+  pushNumber(b, high);
+  push(b, '\n');
+  eprint(b);
+  print(s)
+}

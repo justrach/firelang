@@ -1,0 +1,44 @@
+### 3:23 this block does not use its new `s`; without let, the one outside changes
+def f(n: u64): u64 := {
+  let s := 0;
+  for i in 0..n { let s := s +% i; }
+  s
+}
+
+### 3:23 this block does not use its new `b`; without let, the one outside changes
+def f(n: u64): u64 := {
+  let b := byteBuf(0);
+  if len(b) = 0 { let b := push(b, 1); }
+  len(b)
+}
+
+### 3:31 a loop cannot give away a buffer from outside, as its next round needs it
+def f(): u64 := {
+  let b := byteBuf(4);
+  for i in 0..3 { byteBufDrop(b); }
+  0
+}
+
+### 5:27 a loop cannot give away a buffer from outside, as its next round needs it
+def used(b: ByteBuf): u64 := len(push(b, 1))
+def f(): u64 := {
+  let b := byteBuf(4);
+  let n := 0;
+  while n < 9 { n += used(b); }
+  n
+}
+
+### 2:7 a loop cannot give away a buffer from outside, as its next round needs it
+def f(): u64 := {
+  let b := buffer(4);
+  for i in 0..3 { drop(b); }
+  0
+}
+
+### 4:3 the loop cannot give `v` back; borrow it behind the loop
+def f(n: u64): u64 := {
+  let w := buffer(4);
+  let v := borrow(w);
+  for i in 0..n { v := borrow(w); }
+  get(v, 0)
+}

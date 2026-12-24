@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Programs that a compiler of Fire accepted and compiled wrongly, with the values they should print.
 
-bench/miscompiled/*.fire hold one program each; `-- expect:` has the values. Each runs as it is and behind a function that
-nothing calls: that moves its syntax tree, and generated code must not depend on where that sits. The targets are the ones
+bench/miscompiled/*.fire hold one program each; `-- expect:` has the values. Each runs as it is and behind one and three functions
+that nothing calls: they move its syntax tree, and generated code must not depend on where that sits. The targets are the ones
 that run here: linux-x64, linux-x64-v3 (with AVX2) and linux-arm64 (with aarch64-linux-gnu-gcc and qemu-aarch64-static) or
 macos-arm64. --mutations brings back rules that made some of them wrong and expects a wrong value.
 """
@@ -23,7 +23,7 @@ from check_byte_masks import mutant  # noqa: E402
 FIREC = ROOT / '.fire-build/firec'
 PROGRAMS = ROOT / 'bench/miscompiled'
 RUNTIME = [ROOT / 'runtime' / f'{name}.c' for name in ('os', 'heap', 'float')]
-UNUSED = 'partial def unused0(a: u64, b: u64) : u64 := if a = 0 then b else unused0(Bit.sub(a, 1), Bit.add(b, 7))\n'
+UNUSED = 'partial def unused{0}(a: u64, b: u64) : u64 := if a = 0 then b else unused{0}(Bit.sub(a, 1), Bit.add(b, {0}))\n'
 
 # file, text, the rule that was wrong, target, program that shows it
 MUTATIONS = [
@@ -58,7 +58,7 @@ def run(firec, target, path, unused):
     with tempfile.TemporaryDirectory(prefix='fire-miscompiled-') as work:
         obj, out = Path(work) / 'main.o', Path(work) / 'main'
         for _ in range(3):  # a proof can end inconclusively on a busy machine
-            r = subprocess.run([firec, f'--{name}'], input=(UNUSED * unused + path.read_text()).encode(), capture_output=True)
+            r = subprocess.run([firec, f'--{name}'], input=(''.join(UNUSED.format(i) for i in range(unused)) + path.read_text()).encode(), capture_output=True)
             if b'inconclusive' not in r.stderr:
                 break
         if r.returncode or not r.stdout:
@@ -88,7 +88,7 @@ def main():
     here = targets()
     files = sorted(args.programs.glob('*.fire'))
     assert files, 'no programs'
-    jobs = [(target, path, unused) for path in files for target in here for unused in (0, 1)]
+    jobs = [(target, path, unused) for path in files for target in here for unused in (0, 1, 3)]
     wrong, skipped = 0, set()
     with ThreadPoolExecutor(args.jobs) as pool:
         for (target, path, unused), got in zip(jobs, pool.map(lambda job: run(args.firec.resolve(), *job), jobs)):
@@ -96,7 +96,7 @@ def main():
                 skipped.add(path.stem)
             elif got != expected(path):
                 wrong += 1
-                print(f'{path.stem} on {target[0]}{" behind a function" * unused}: {got} instead of {expected(path)}', flush=True)
+                print(f'{path.stem} on {target[0]}{f" behind {unused} functions" * bool(unused)}: {got} instead of {expected(path)}', flush=True)
     assert not wrong, f'{wrong} of {len(jobs)} runs are wrong'
     if args.mutations:
         sources = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}

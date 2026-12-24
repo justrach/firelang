@@ -11423,10 +11423,10 @@ def noFd() : u64 := 18446744073709551614 -- what openPath returns when there may
 -- even if those are closed; the runtime does not close such a descriptor, so it stays open.
 partial def openPath(path: Bytes, flags: u64) : u64 uses [Io] :=
   let fd := try Io.open(path, flags, 438)
-    catch Io.Missing then never()
-    catch Io.Denied then never()
-    catch Io.Invalid then never()
-    catch Io.Failure then noFd();
+    catch Io.Missing then return never()
+    catch Io.Denied then return never()
+    catch Io.Invalid then return never()
+    catch Io.Failure then return noFd();
   if fd > 2 then fd else openPath(path, flags)
 
 def fromCommand() : u64 := 1024 -- flags that openFile starts a command with, to read what it writes
@@ -11457,7 +11457,7 @@ partial def closeFd(fd: u64) : u64 uses [Io] :=
 -- File type of a descriptor, 4 for a directory; 0 if it has none.
 partial def fileType(fd: u64) : u64 uses [Io] :=
   let st := statNew();
-  let rc := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 0 catch Io.Failure then 0;
+  let rc := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then return 0 catch Io.Failure then return 0;
   statKind(st)
 
 -- The selected input cannot be read. For getline that is a result, each time; a directory among the

@@ -1,0 +1,115 @@
+-- A function may change a ByteBuf that it gets. If it does not give the buffer away, the caller has it again behind the
+-- call, with the changes. The buffer comes back like the names that a loop sets (stmt.fire), through a block in the
+-- frame of the caller: f(b); is let s := <block>; let _ := f(b, s); let b := s[0]; and each way out of f puts its b
+-- into the block. So a call moves b as ever, and proofs, ownership and both backends see nothing new.
+-- This runs once the functions are in order, callees first, and before their types are checked. P[7] of a parameter is 1
+-- if the function changes it but not its length, 2 if it may change its length too. D[21] is the number of the parameter
+-- that the function returns, or 0, and 64 more if contracts, theorems or parallel loops use it: it stays as it is.
+def gvAl(l):=let a:=gvKs(gvRe(l,0))+gvFi(l)+gvLo(l);gvDefs(l,0)
+-- Each parameter starts as one that comes back with its length. In a circle of functions a later one can end that for an earlier one.
+def gvLo(l):=if gvLp(l,0)=0||ce(359)=0 then 0 else gvLo(l)
+def gvLp(l,s):=if l=0 then s else let d:=ce(l);let n:=if ce(d)>2 then 0 else gvPa(d,e2(d));gvLp(e1(l),n+s)
+def gvIn(p,i,d):=if p=0 then 0 else(if e1(p)=12&&!gvTa(p,i,d,e6(d))then On(p+7)else 0)+gvIn(e2(p),i+1,d)
+-- Does D call itself at its end with another buffer than its parameter X in the place I? Then it takes X, or the call were no jump.
+def gvTa(x,i,d,e):bool:=let k:=ce(e);if k=7 then gvTa(x,i,d,e3(e))else if k=8||k=21||k=22||k=24 then gvTa(x,i,d,e3(e))||gvTa(x,i,d,e4(e))else if k=28 then gvTa(x,i,d,e2(e))else k=6&&gvDe(e)=d&&(let a:=gvAg(e2(e),i);a!=0&&(ce(a)!=5||!stN(ce(x),e1(a))))
+-- An example that maps a list has no expressions: its fields are numbers.
+def gvBo(d):=if ce(d)=4&&eD(d)!=0 then 0 else e6(d)
+-- Callers first: what a contract uses is found through all the functions between them.
+def gvRe(l,r):=if l=0 then r else let c:=alloc(2);let a:=put(c,ce(l))+put(c+1,r);gvRe(e1(l),c)
+def gvKs(l):=if l=0 then 0 else let d:=ce(l);let b:=gvBo(d);let a:=if b=0 then 0 else gvKe(e4(d),1)+gvKe(e5(d),1)+gvKe(b,if ce(d)=3||ce(d+21)!=0 then 1 else 0);gvKs(e1(l))
+-- f is odd in a contract, and above 1 for the arguments of a parallel call: there a name can be a function.
+def gvKe(e,f):=let k:=ce(e);if e=0||k=126 then 0 else let g:=f%2;let d:=if k=5&&f>1||k=6&&g=1 then gvDe(e)else 0;let a:=if d=0 then 0 else put(d+21,64);(if k<6 then 0 else gvKe(e2(e),if k=6&&maT(pos(e1(e)),3,"par")then g+2 else g)+(if k=47 then gvKC(e3(e),g)else gvKe(e3(e),g))+gvKe(e4(e),g)+(if k=24 then gvKe(ce(e+9),g)else 0))+gvKe(e5(e),f)
+def gvKC(h,f):=if h=0 then 0 else gvKe(e2(h),f)+gvKC(e1(h),f)
+def gvFi(l):=if l=0 then 0 else let d:=ce(l);let a:=if ce(d)>2||eD(d)!=0||e3(d)!=12 then 0 else put(d+21,ce(d+21)+gvHa(e2(d),d,1));let b:=gvSw(gvBo(d),e2(d));let c:=if ce(d)>2||ce(d+21)>63||eD(d)!=0||ce(d+16)!=0||e5(d)!=0||e8(d)>31||a6(e1(d),"main")||maT(pos(e1(d)),4,"std.")then 0 else gvIn(e2(d),1,d);gvFi(e1(l))
+def gvPa(d,p):=if p=0 then 0 else let z:=On(363);let o:=ce(p+7);let n:=if o=0||!gvOk(p,e6(d),2)then 0 else ce(363);let a:=put(p+7,n);gvPa(d,e2(p))+(if n=o then 0 else 1)
+-- The number of the parameter x that every way through d returns, from 1, or 0.
+def gvHa(x,d,i):=if x=0 then 0 else if e1(x)=12&&gvFr(x,i,d,e6(d))then i else gvHa(e2(x),d,i+1)
+def gvFr(x,i,d,e):bool:=let k:=ce(e);if k=5 then stN(ce(x),e1(e))else if k=6 then(let f:=gvDe(e);let n:=if f=0 then(if bbRe(gvOp(e))=12 then 1 else 0)else if f=d then i else ce(f+21)%64;n!=0&&gvFr(x,i,d,gvAg(e2(e),n)))else if k=7 then gvFr(x,i,d,e3(e))else if k=8||k=24 then gvFr(x,i,d,e4(e))&&(if k=8 then gvFr(x,i,d,e3(e))else gvEn(x,i,d,e3(e)))else k=28&&gvFr(x,i,d,e2(e))
+def gvEn(x,i,d,e):bool:=let k:=ce(e);if k=7 then gvEn(x,i,d,e3(e))else if k=8||k=24 then gvEn(x,i,d,e3(e))&&gvEn(x,i,d,e4(e))else k!=28||gvFr(x,i,d,e2(e))
+-- The function that e calls, or whose name it is. A node for an operation like len has a number in E[8].
+def gvDe(e):=if e8(e)!=0 then 0 else tyD(e1(e))
+def gvAg(a,n):=if n<2||a=0 then a else gvAg(e5(a),n-1)
+def gvOp(e):=if ce(e+10)>7||a6(e1(e),"set")then 89 else bbMO(e1(e))
+-- The statement f(a, b); is a := f(a, b);. But if f returns its b, it is b that gets the value, also if a is no buffer.
+-- And let b := ...; is a new b, where b := ...; (E[8] is 16) changes the parameter: it gets a name without text.
+def gvSw(e,p):=let k:=ce(e);if e=0||k<7||k>8&&k!=24&&k!=28 then 0 else let a:=if k!=7 then 0 else if e8(e)<16&&gvPm(p,e1(e))then stFr(e,e1(e))else gvSp(e,e2(e));gvSw(e2(e),p)+gvSw(e3(e),p)+gvSw(e4(e),p)
+def gvPm(p,t):bool:=p!=0&&(e1(p)=12&&stN(ce(p),t)||gvPm(e2(p),t))
+def gvSp(e,v):=if ce(v)=8 then gvAm(e,v+3)+gvAm(e,v+4)else let j:=gvTo(v);if j<2 then 0 else put(e+1,gvAN(e2(v),j,e))+put(e+8,16)
+-- A function of the program with the name of one of the library changes nothing if it takes and returns no ByteBuf: 63.
+-- In an arm of an if it is let b := f(a, b); a. E[8] is 32: this b leaves the arm.
+def gvAm(e,p):=let c:=ce(p);let j:=gvTo(c);let t:=e1(e);if ce(c)=8 then gvSp(e,c)else if ce(c)=7 then gvAm(e,c+3)else if j<2 then 0 else let n:=nB(7,gvAN(e2(c),j,e),c,if e8(e)=0 then erW(t,0)else stR(t));let a:=gvAg(e2(c),j);let b:=put(n+8,if a!=0&&ce(a)=5 then 32 else 0);put(p,n)
+def gvAN(l,j,e):=let a:=gvAg(l,j);if a!=0&&ce(a)=5 then e1(a)else erT(e1(e))
+def gvTo(c):=if ce(c)!=6||eD(c)!=1 then 0 else let a:=Cl(c+13);let d:=gvDe(c);if d=0 then 0 else let j:=ce(d+21)%64;if j!=0||e3(d)=12&&e2(d)!=0&&e1(e2(d))=12 then j else 63
+-- Does e keep the buffer of the parameter x for the caller? A let of the same name is its next value. In the place u=2 a value
+-- can be a block, u=1 is a part of an expression that always runs, u=0 one that may not run.
+def gvOk(x,e,u):bool:=let k:=ce(e);let a:=e2(e);let v:=if u=0 then 0 else 1;let w:=if u=0 then 0 else 2;if k<5||k=29 then true else if k=5 then!stN(ce(x),e1(e))else if k=6 then gvPs(x,a,e,v)else if k=47 then gvOk(x,a,v)&&gvOC(x,e3(e))else if u<2&&(k=7||k>23)||k=46||k>28 then!stU(ce(x),tyCo(e))else if k=7&&stN(ce(x),e1(e))then gvBu(x,a)&&(let t:=erIn(a);t<2||gvOk(x,t,1))&&(let m:=gvMa(if gvSa(x,a)then 1 else 2);gvOk(x,e3(e),2))else(k!=24||(e8(e)=0||!stN(ce(x),e8(e)))&&gvOk(x,ce(e+9),0))&&gvOk(x,a,if k>8&&k<21||u!=2 then v else 2)&&gvOk(x,e3(e),if k>8&&k<21 then v else w)&&gvOk(x,e4(e),w)
+def gvOC(x,h):bool:=h=0||gvOk(x,e2(h),if e3(h)!=0 then 2 else 0)&&gvOC(x,e1(h))
+def gvMa(n):=if ce(363)<n then put(363,n)else 0
+def gvPs(x,a,e,v):bool:=let d:=gvDe(e);let o:=e8(e);let t:=e1(e);if d!=0 then gvAr(x,a,e2(d),0,v)else let w:=gvMu(t);let m:=if w!=0&&ce(a)=5&&stN(ce(x),e1(a))then gvMa(if w=3 then 2 else 1)else 0;gvAr(x,a,0,if w!=0||o>20&&o<24||svK(t,1,"len","byteBufLen","byteBufGet","byteBufBytes","byteGet64","byteGet32")+svK(t,1,"byteBufGet64","byteBufCap",0,0,0,0)!=0 then 0 else if a6(t,"append")||ce(e+10)=9 then 1 else 99,v)
+def gvAr(x,a,p,n,v):bool:=a=0||(if ce(a)=5&&stN(ce(x),e1(a))then(if p=0 then n=0 else e1(p)=9||v!=0&&(p=x||ce(p+7)!=0&&(let m:=gvMa(ce(p+7));true)))else gvOk(x,a,v))&&gvAr(x,e5(a),if p=0 then 0 else e2(p),n-1,v)
+-- Is v, the next value of x, a ByteBuf? Is it surely as long as x?
+def gvBu(x,v):bool:=let k:=ce(v);if k=5 then stN(ce(x),e1(v))else if k=6 then(let d:=gvDe(v);if d!=0 then e3(d)=12 else bbRe(gvOp(v))=12)else if k=7 then gvBu(x,e3(v))else if k=8 then gvBu(x,e3(v))&&gvBu(x,e4(v))else if k=24 then gvBu(x,e4(v))else k=29
+def gvSa(x,v):bool:=let k:=ce(v);if k=5 then stN(ce(x),e1(v))else if k=6 then ce(v+10)=0&&gvDe(v)=0&&(let o:=gvOp(v);o=89||o=122)&&gvSa(x,e2(v))else k=8&&gvSa(x,e3(v))&&gvSa(x,e4(v))
+-- A list O of buffers that come back: [name, number of the word, next, 1 if the length stays or 2 or 0 for one without a name,
+-- the name of the length]. B is the expression for their block. Then the definitions change, and last their parameters.
+def gvDefs(l,r):=if l=0 then gvEnd(r)else let d:=ce(l);let a:=if ce(d)=3||eD(d)!=0 then 0 else gvDf(d);gvDefs(e1(l),if a=0 then r else let c:=alloc(3);let b:=put(c,r)+put(c+1,d)+put(c+2,a);c)
+-- The new parameters follow at the end, because the calls above still count the old ones.
+def gvEnd(r):=if r=0 then 0 else let d:=e1(r);let a:=put(gvLa(d+2),e2(r))+put(d+8,e8(d)+1);gvEnd(ce(r))
+def gvDf(d):=let t:=e1(d);let z:=if gvR(e6(d),0)=0&&!gvAn(e2(d))then 0 else put(d+6,gvHt(e6(d)));let o:=gvOw(e2(d),0);if o=0&&gvR(e6(d),0)=0 then 0 else let b:=erT(t);let c:=put(364,b);let e:=put(d+6,gvBk(o,stR(b),if o=0 then e6(d)else stTa(e6(d))));let f:=gvR(e6(d),1);if o=0 then 0 else let p:=alloc(8);let a:=put(p,b)+put(p+1,15);p
+def gvLa(p):=if ce(p)=0 then p else gvLa(ce(p)+2)
+def gvEd(p):=if ce(p)=0 then p else gvEd(ce(p)+5)
+def gvNe(t,i,n,w):=let o:=alloc(5);let a:=put(o,t)+put(o+1,i)+put(o+2,n)+put(o+3,w)+put(o+4,erT(t))+(if i<ce(367)then 0 else put(367,i/2*2+2));o
+def gvOw(p,i):=if p=0 then 0 else let n:=gvOw(e2(p),i+1);if ce(p+7)=0 then n else gvNe(ce(p),i,n,2)
+-- The value e with its operands in the order of their evaluation, where that matters: f(b) + f(b) is let r := f(b); r + f(b). The
+-- first operand that changes buffers, or a try, goes in front, and before it the ones to its left. A buffer alone stays
+-- where it is: push(b, pop(b)) is let r := pop(b); push(b, r).
+def gvHt(e):=let k:=ce(e);if k=7||k=8||k=24 then(let a:=put(e+2,gvHt(e2(e)))+put(e+3,gvHt(e3(e)))+(if k=7 then 0 else put(e+4,gvHt(e4(e))));if k=24 then e else gvUp(e))else if(k=21||k=22)&&gvR(e3(e),0)!=0 then(let t:=e1(e);gvHt(aI(8,t,e2(e),if k=21 then e3(e)else stL(2,t),if k=21 then stL(3,t)else e3(e))))else if k=28 then(let a:=put(e+2,gvHt(e2(e)));e)else if k=49 then(let a:=put(e+3,gvHt(e3(e)));e)else if k<6||k>24&&k!=47 then e else let u:=gvUn(e,0);if u=0||u=e then e else let n:=ce(u)!=47&&gvR(e,0)=1&&gvCa(e,0)!=0;let c:=gvHt(tyCo(u));let r:=erT(e1(u));let o:=gvNa(c,c,r,0);let z:=gvPu(u,stR(r));if n&&!gvUs(o,e)then(let y:=gvPu(u,c);e)else let w:=nB(7,r,c,0);let p:=gvFw(e,u,gvUp(w));let y:=put(w+3,gvHt(e));p
+-- let x := (let r := a; b); is let r := a; let x := b; if r has no text. The same goes for a condition.
+def gvUp(e):=let v:=e2(e);if ce(v)!=7||e1(e1(v))!=0 then e else let a:=put(e+2,e3(v))+put(v+3,gvUp(e));v
+def gvPu(e,f):=let q:=e5(e);sys_memcpy(rtRoot()+e*8,rtRoot()+f*8,112)*0+put(e+5,q)
+-- The first operand of e that changes buffers, a call or an if, && or || with one inside, or u if that is before it.
+def gvUn(e,u):=let k:=ce(e);if e=u then e else if e=0||k<6||k=7||k>23&&k!=47 then 0 else if k=6 then(let a:=gvUl(e2(e),u);if a!=0 then a else if gvOn(e)then e else 0)else let a:=gvUn(e2(e),u);if a!=0||k=9||k=23 then a else if k=47 then e else if k>9&&k<21 then gvUn(e3(e),u)else if gvR(e3(e),0)+gvR(e4(e),0)!=0 then e else 0
+def gvUl(a,u):=if a=0 then 0 else let b:=gvUn(a,u);if b!=0 then b else gvUl(e5(a),u)
+-- r, and in front of it the operands of e before u, as let: they may read the buffers or do other things.
+def gvFw(e,u,r):=let k:=ce(e);let a:=e2(e);if e=u then r else if k=6 then gvFa(a,u,r)else if k<10||k>20||gvUn(a,u)!=0 then gvFw(a,u,r)else gvFh(a,gvFw(e3(e),u,r))
+def gvFa(a,u,r):=if gvUn(a,u)!=0 then gvFw(a,u,r)else gvFh(a,gvFa(e5(a),u,r))
+def gvFh(a,r):=let k:=ce(a);if k<6||k=126||k=6&&gvMu(e1(a))!=0 then r else let c:=tyCo(a);let n:=erT(e1(a));let b:=gvPu(a,stR(n));nB(7,n,c,r)
+def gvMu(t):=svK(t,1,"byteBufMutBytes","byteBufMut","mutBuf",0,0,0)
+-- Is e a call that gives buffers back, and has no block for them yet? How many are there in e? With f they get one, and
+-- nothing keeps what is in it.
+def gvOn(e):bool:=ce(e)=6&& let d:=gvDe(e);d!=0&&gvAn(e2(d))&&!gvDo(e2(e))
+def gvAn(p):bool:=p!=0&&(ce(p+7)!=0||gvAn(e2(p)))
+def gvDo(a):bool:=a!=0&&(ce(a)=125||ce(a)=5&&e1(a)=ce(364)||gvDo(e5(a)))
+def gvR(e,f):=let k:=ce(e);if e=0||k=126 then 0 else let n:=if k<6 then 0 else gvR(e2(e),f)+(if k=47 then gvRC(e3(e),f)else gvR(e3(e),f))+gvR(e4(e),f)+(if k=24 then gvR(ce(e+9),f)else 0);let m:=if k=7&&e8(e)=32 then 1-f else if!gvOn(e)then 0 else if f=0 then 1 else gvPu(e,gvBk(0,0,tyCo(e)));n+m+gvR(e5(e),f)
+def gvRC(h,f):=if h=0 then 0 else gvR(e2(h),f)+gvRC(e1(h),f)
+-- The calls in e that run in any case, the last one first: [call, 0, next, its list O].
+def gvCa(e,l):=let k:=ce(e);if e=0||k=47 then 0 else if k=6 then(let m:=gvLi(e2(e),l);if gvOn(e)then(let a:=alloc(4);let b:=put(a,e)+put(a+2,m)+put(a+3,gvGi(e2(gvDe(e)),e2(e),0));a)else m)else if k=8||k=9||k>20&&k<24 then gvCa(e2(e),l)else if k>9&&k<21 then gvCa(e3(e),gvCa(e2(e),l))else l
+def gvLi(a,l):=if a=0 then l else gvLi(e5(a),gvCa(a,l))
+def gvGi(p,a,i):=if p=0||a=0 then 0 else let n:=gvGi(e2(p),e5(a),i+1);if ce(p+7)=0 then n else if ce(a)=5 then gvNe(e1(a),i,n,ce(p+7))else gvNe(erT(ce(p)),i,n,0)
+-- The buffers that the value e changes and keeps, whatever its way is: the list O for a block around it, but not x itself.
+def gvNa(e,v,x,n):=let k:=ce(e);if e=0||k=47 then n else if k=7 then(let m:=gvNa(e3(e),v,x,gvNa(e2(e),v,x,n));let t:=e1(e);if e8(e)!=32||stN(x,t)||gvAt(m,t)!=0 then m else gvNe(t,gvFe(m,0),m,2))else if k=8||k>20&&k<25 then gvNa(e4(e),v,x,gvNa(e3(e),v,x,gvNa(e2(e),v,x,n)))else gvNL(gvCa(e,0),v,x,n)
+def gvNL(l,v,x,n):=if l=0 then n else gvNL(e2(l),v,x,gvNO(e3(l),v,x,n))
+def gvNO(o,v,x,n):=if o=0 then n else let t:=ce(o);let m:=On(363);let g:=e3(o)!=0&&!stN(x,t)&&gvAt(n,t)=0&&!stS(t,v)&&gvOk(o,v,2);gvNO(e2(o),v,x,if g then gvNe(t,gvFe(n,e1(o)),n,ce(363))else n)
+def gvFe(n,i):=if gvHs(n,i)then gvFe(n,if i=0 then 31 else i-1)else i
+def gvHs(n,i):bool:=n!=0&&(e1(n)=i||gvHs(e2(n),i))
+def gvAt(o,t):=if o=0 then 0 else if stN(ce(o),t)then e1(o)+1 else gvAt(e2(o),t)
+-- e, where each way to its end puts the buffers O into the block B.
+def gvS(o,b,e):=let k:=ce(e);let a:=e2(e);let t:=e1(e);if k=7 then(let z:=gvTr(o,b,a);if gvR(a,0)=0 then put(e+3,gvS(o,b,e3(e)))*0+e else let n:=gvNa(a,a,t,0);let c:=put(e+2,gvS(n,gvLd(),a))+put(e+3,gvGe(n,t,gvS(o,b,e3(e))));gvLe(n,t,e))else if k=8 then(if gvR(a,0)=0 then put(e+3,gvS(o,b,e3(e)))*0+put(e+4,gvS(o,b,e4(e)))*0+e else let c:=erT(t);let z:=put(e+2,stR(c));gvS(o,b,nB(7,c,a,e)))else if k=24 then(let c:=if gvR(a,0)=0 then 0 else put(e+3,aI(8,t,a,e3(e),stL(26,t)))+put(e+2,stL(2,t));put(e+3,gvBk(o,b,e3(e)))*0+put(e+4,gvBk(o,b,e4(e)))*0+e)else if k=28 then put(e+2,gvS(o,b,a))*0+e else if k=49 then put(e+3,gvS(o,b,e3(e)))*0+e else if k>24&&k<28||k=46 then e else let z:=gvTr(o,b,e);gvLf(o,b,e)
+def gvLd():=let s:=ce(366);nA(125,s,stR(s))
+-- The calls in e share one block, as what is in it is read right behind each of them: 366 is its name and 367 its size. The body of a
+-- loop and what follows a loop have their own, as they can become a function.
+def gvBk(o,b,e):=if gvR(e,0)=0 then gvS(o,b,e)else let s:=ce(366);let n:=ce(367);let t:=erT(e1(e));let a:=put(366,t)+Cl(367);let r:=gvS(o,b,e);let w:=stWs(t);let z:=put(w+8,ce(367))+put(366,s)+put(367,n);nB(7,t,w,r)
+-- A call that changes just the buffers O gets the block B itself. So a call of the function by itself at its end stays a jump.
+def gvLf(o,b,e):=let t:=e1(e);let l:=gvCa(e,0);if l=0&&!gvUs(o,e)then gvSs(o,b,e)else if l!=0&&e2(l)=0&&b!=0&&gvFt(e3(l),o)&&gvCo(e3(l))=gvCo(o)then put(gvEd(ce(l)+2),stC(b))*0+e else let r:=erT(t);gvBl(l,nB(7,r,e,gvBa(l,gvSs(o,b,stR(r)))))
+def gvFt(n,o):bool:=n=0||e3(n)!=0&&gvAt(o,ce(n))=e1(n)+1&&gvFt(e2(n),o)
+def gvCo(o):=if o=0 then 0 else gvCo(e2(o))+1
+def gvUs(o,e):bool:=o!=0&&ce(e)!=29&&(stU(ce(o),e)||gvUs(e2(o),e))
+def gvBl(l,r):=if l=0 then r else let t:=e1(ce(l));let a:=put(gvEd(ce(l)+2),gvLd());gvBl(e2(l),gvLe(e3(l),t,r))
+def gvBa(l,r):=if l=0 then r else gvBa(e2(l),gvGe(e3(l),0,r))
+def gvSs(o,b,e):=if o=0 then e else let t:=ce(o);let r:=stC(b);let s:=nA(148,t,r);let a:=put(r+5,stR(t))+put(s+8,e1(o))+put(s+11,12);nB(7,erT(t),s,gvSs(e2(o),b,e))
+def gvGe(n,x,r):=if n=0 then r else let t:=ce(n);let q:=gvGe(e2(n),x,r);let g:=nA(149,t,stR(ce(366)));let a:=put(g+8,e1(n))+put(g+11,12)+(if e3(n)=1 then put(g+12,nB(15,t,stLn(t,stR(t)),stR(ce(n+4))))else 0);nB(7,t,g,q)
+def gvLe(n,t,r):=if n=0 then r else let q:=gvLe(e2(n),t,r);if e3(n)=1 then nB(7,ce(n+4),stLn(t,stR(ce(n))),q)else q
+-- A handler with return leaves the function too. E[3] of it is 2 when that is done. One that gives a value has no way to hand
+-- on a buffer from outside.
+def gvTr(o,b,e):=let k:=ce(e);if e=0||k<6||k=126 then 0 else gvTr(o,b,e2(e))+(if k=47 then gvTC(o,b,e3(e))else gvTr(o,b,e3(e)))+gvTr(o,b,e4(e))+gvTr(o,b,e5(e))
+def gvTC(o,b,h):=if h=0 then 0 else let v:=e2(h);(if e3(h)=0&&gvNa(v,v,0,0)!=0 then aC(eP(v),"a `catch` that gives a value cannot change a ByteBuf from outside; use the value of the `try` in an `if` behind it")else if e3(h)=1&&o!=0 then put(h+3,2)*0+put(h+2,gvS(o,b,gvHt(v)))else 0)+gvTC(o,b,e1(h))

@@ -1,0 +1,235 @@
+-- hbench 15_regex_nfa: Thompson NFA simulation of .*(err|warn)[0-9]+:[a-z]+(dx|vk)[0-9a-f]+
+-- on 400000 generated lines of 64 bytes. Port of the hlangdev/hbench (BSD-3-Clause) C kernel.
+-- Single-threaded. The states are visited, and the lists filled, in the same order as in C.
+-- Differences from the C program:
+--   * PROG is not a constant: `program` stores the same 29 instructions (same 8-byte
+--     layout) in a buffer at startup.
+--   * The arrays line, visited, cur, nxt and stack are not on the stack: they lie in two
+--     buffers that are allocated once. cur, nxt and stack have 32-bit elements, not 16-bit.
+--   * An instruction is read with one 64-bit load, the two targets of a split are pushed
+--     with one 64-bit store, and nxt is copied to cur two states at a time.
+--   * State numbers read from memory are masked with 31 (the arrays have 32 entries, not
+--     29), and pushes and list appends test for a full stack or list, which never happens.
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+-- ----------------------------------------------------------------- program
+-- An instruction is 8 bytes as in C: op, c1, c2, 0, x (16 bits), y (16 bits).
+-- op: 0 char c1, 1 range c1..c2, 2 any, 3 split x y, 4 jump x, 5 match.
+
+def inst(p: MutBytes, k: u64, op: u64, c1: u64, c2: u64, x: u64, y: u64) : u64
+  requires byteLen(p) = 256 && k < 32
+:= byteSet64(p, k * 8, Bit.or(Bit.or(op, Bit.shl(c1, 8)), Bit.or(Bit.shl(c2, 16), Bit.or(Bit.shl(x, 32), Bit.shl(y, 48)))))
+
+-- .*(err|warn)[0-9]+:[a-z]+(dx|vk)[0-9a-f]+
+def program(p: MutBytes) : u64
+  requires byteLen(p) = 256
+:= -- .*
+  let i0 := inst(p, 0, 3, 0, 0, 3, 1);
+  let i1 := inst(p, 1, 2, 0, 0, 0, 0);
+  let i2 := inst(p, 2, 4, 0, 0, 0, 0);
+  -- (err|warn)
+  let i3 := inst(p, 3, 3, 0, 0, 4, 8);
+  let i4 := inst(p, 4, 0, 101, 0, 0, 0);
+  let i5 := inst(p, 5, 0, 114, 0, 0, 0);
+  let i6 := inst(p, 6, 0, 114, 0, 0, 0);
+  let i7 := inst(p, 7, 4, 0, 0, 12, 0);
+  let i8 := inst(p, 8, 0, 119, 0, 0, 0);
+  let i9 := inst(p, 9, 0, 97, 0, 0, 0);
+  let i10 := inst(p, 10, 0, 114, 0, 0, 0);
+  let i11 := inst(p, 11, 0, 110, 0, 0, 0);
+  -- [0-9]+
+  let i12 := inst(p, 12, 1, 48, 57, 0, 0);
+  let i13 := inst(p, 13, 3, 0, 0, 12, 14);
+  -- :
+  let i14 := inst(p, 14, 0, 58, 0, 0, 0);
+  -- [a-z]+
+  let i15 := inst(p, 15, 1, 97, 122, 0, 0);
+  let i16 := inst(p, 16, 3, 0, 0, 15, 17);
+  -- (dx|vk)
+  let i17 := inst(p, 17, 3, 0, 0, 18, 21);
+  let i18 := inst(p, 18, 0, 100, 0, 0, 0);
+  let i19 := inst(p, 19, 0, 120, 0, 0, 0);
+  let i20 := inst(p, 20, 4, 0, 0, 23, 0);
+  let i21 := inst(p, 21, 0, 118, 0, 0, 0);
+  let i22 := inst(p, 22, 0, 107, 0, 0, 0);
+  -- ([0-9]|[a-f])+
+  let i23 := inst(p, 23, 3, 0, 0, 24, 26);
+  let i24 := inst(p, 24, 1, 48, 57, 0, 0);
+  let i25 := inst(p, 25, 4, 0, 0, 27, 0);
+  let i26 := inst(p, 26, 1, 97, 102, 0, 0);
+  let i27 := inst(p, 27, 3, 0, 0, 23, 28);
+  -- match
+  inst(p, 28, 5, 0, 0, 0, 0)
+
+-- ------------------------------------------------------------------ matcher
+-- m holds the arrays of the C program, with 32-bit elements, at these offsets:
+-- 0 visited[32], 128 cur[32], 256 nxt[32], 384 stack[64], 640 gen.
+
+-- add_state. The stack has sp entries. States go to the list end `out`, a byte
+-- offset; the result is the new list end.
+partial def addState(p: Bytes, m: MutBytes, sp: u64, out: u64, gen: u64) : u64
+  requires byteLen(p) = 256 && byteLen(m) = 648 && sp <= 64 && out <= 384
+  ensures result <= 384
+:= if sp = 0 then out
+  else
+    let s := Bit.and(byteGet32(m, 380 + sp * 4), 31);
+    if byteGet32(m, s * 4) = gen then addState(p, m, sp - 1, out, gen)
+    else
+      let v := byteSet32(m, s * 4, gen);
+      let w := byteGet64(p, s * 8);
+      let op := Bit.and(w, 255);
+      if op = 3 then
+        if sp > 63 then out
+        else
+          let a := byteSet64(m, 380 + sp * 4, Bit.or(Bit.shr(w, 48), Bit.shl(Bit.and(Bit.shr(w, 32), 65535), 32)));
+          addState(p, m, sp + 1, out, gen)
+      else if op = 4 then
+        let a := byteSet32(m, 380 + sp * 4, Bit.and(Bit.shr(w, 32), 65535));
+        addState(p, m, sp, out, gen)
+      else if out > 380 then out
+      else
+        let a := byteSet32(m, out, s);
+        addState(p, m, sp - 1, out + 4, gen)
+
+-- One input byte ch: the states cur[k..end] to nxt. The result is the end of
+-- nxt, or 0 if a state of cur is the final one.
+partial def step(p: Bytes, m: MutBytes, k: u64, end: u64, ch: u64, out: u64, gen: u64) : u64
+  requires byteLen(p) = 256 && byteLen(m) = 648 && k <= 260 && end <= 256 && out <= 384
+  ensures result <= 384
+:= if k >= end then out
+  else
+    let s := Bit.and(byteGet32(m, k), 31);
+    let w := byteGet64(p, s * 8);
+    let op := Bit.and(w, 255);
+    let c1 := Bit.and(Bit.shr(w, 8), 255);
+    -- c2 is bound here and not inside the condition because the compiler
+    -- generates wrong code for that: see problems/wrong_spill.fire.
+    let c2 := Bit.and(Bit.shr(w, 16), 255);
+    if op = 5 then 0
+    else if (op = 0 && ch = c1) || (op = 1 && ch >= c1 && ch <= c2) || op = 2 then
+      let a := byteSet32(m, 384, s + 1);
+      let o := addState(p, m, 1, out, gen);
+      step(p, m, k + 4, end, ch, o, gen)
+    else step(p, m, k + 4, end, ch, out, gen)
+
+-- cur[..] := nxt[..], two states at a time.
+partial def copyList(m: MutBytes, j: u64, end: u64) : u64
+  requires byteLen(m) = 648 && 256 <= j && j <= 384 && j % 8 = 0 && end <= 384
+:= if j >= end then 0
+  else let w := byteSet64(m, j - 128, byteGet64(m, j)); copyList(m, j + 8, end)
+
+partial def final(p: Bytes, m: MutBytes, k: u64, end: u64) : u64
+  requires byteLen(p) = 256 && byteLen(m) = 648 && k <= 260 && end <= 256
+:= if k >= end then 0
+  else if byteGet(p, Bit.and(byteGet32(m, k), 31) * 8) = 5 then 1
+  else final(p, m, k + 4, end)
+
+-- nfa_match from byte i, with the states cur[..end].
+partial def run(p: Bytes, m: MutBytes, line: MutBytes, i: u64, end: u64) : u64
+  requires byteLen(p) = 256 && byteLen(m) = 648 && byteLen(line) = 64 && i <= 64 && end <= 256
+:= if i = 64 then final(p, m, 128, end)
+  else
+    let gen := Bit.add(byteGet64(m, 640), 1);
+    let g := byteSet64(m, 640, gen);
+    let out := step(p, m, 128, end, byteGet(line, i), 256, gen);
+    if out = 0 then 1
+    else
+      let c := copyList(m, 256, out);
+      if out <= 256 then 0 else run(p, m, line, i + 1, out - 128)
+
+partial def match(p: Bytes, m: MutBytes, line: MutBytes) : u64
+  requires byteLen(p) = 256 && byteLen(m) = 648 && byteLen(line) = 64
+:= let gen := Bit.add(byteGet64(m, 640), 1);
+  let g := byteSet64(m, 640, gen);
+  let a := byteSet32(m, 384, 0);
+  let end := addState(p, m, 1, 128, gen);
+  run(p, m, line, 0, if end > 256 then 256 else end)
+
+-- ------------------------------------------------------------------- corpus
+
+def mix(s: u64) : u64 :=
+  let z1 := Bit.mul(Bit.xor(s, Bit.shr(s, 30)), 13787848793156543929);
+  let z2 := Bit.mul(Bit.xor(z1, Bit.shr(z1, 27)), 10723151780598845931);
+  Bit.xor(z2, Bit.shr(z2, 31))
+
+partial def letters(line: MutBytes, i: u64, r: u64) : u64
+  requires byteLen(line) = 64
+:= if i >= 64 then 0
+  else
+    let w := byteSet(line, i, 97 + Bit.add(r, i * 7) % 26);
+    letters(line, i + 1, r)
+
+-- The marker from `:` or `_` on, at pos.
+def tail(line: MutBytes, pos: u64, kind: u64, r1: u64, hex: Bytes) : u64
+  requires byteLen(line) = 64 && byteLen(hex) = 16 && pos <= 35
+:= let a := byteSet(line, pos, 48 + r1 % 10);
+  let b := byteSet(line, pos + 1, 48 + Bit.shr(r1, 4) % 10);
+  let c := byteSet(line, pos + 2, if kind = 4 then 95 else 58);
+  let d := byteSet(line, pos + 3, 115);
+  let e := byteSet(line, pos + 4, 104);
+  let f := byteSet(line, pos + 5, 100);
+  let t := Bit.and(r1, 3);
+  let g := byteSet(line, pos + 6, if t = 0 then 100 else if t = 1 then 118 else 103);
+  let h := byteSet(line, pos + 7, if t = 0 then 120 else if t = 1 then 107 else 108);
+  let i := byteSet(line, pos + 8, byteGet(hex, Bit.and(Bit.shr(r1, 8), 15)));
+  byteSet(line, pos + 9, byteGet(hex, Bit.and(Bit.shr(r1, 12), 15)))
+
+def marker(line: MutBytes, pos: u64, kind: u64, r1: u64, hex: Bytes) : u64
+  requires byteLen(line) = 64 && byteLen(hex) = 16 && pos <= 31
+:= if Bit.and(kind, 1) = 0 then
+    let a := byteSet(line, pos, 101);
+    let b := byteSet(line, pos + 1, 114);
+    let c := byteSet(line, pos + 2, 114);
+    tail(line, pos + 3, kind, r1, hex)
+  else
+    let a := byteSet(line, pos, 119);
+    let b := byteSet(line, pos + 1, 97);
+    let c := byteSet(line, pos + 2, 114);
+    let d := byteSet(line, pos + 3, 110);
+    tail(line, pos + 4, kind, r1, hex)
+
+partial def report(matches: u64, sum: u64) : u64 uses [Io] :=
+  let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o2 := byteBufPush(pushNumber(o1, matches, 20), 58);
+  let o3 := byteBufPush(pushNumber(o2, sum, 20), 10);
+  if writeAll(byteBufBytes(o3), 0) then 0 else 1
+
+partial def lines(p: Bytes, m: MutBytes, line: MutBytes, hex: Bytes, idx: u64, rng: u64, matches: u64, sum: u64) : u64 uses [Io]
+  requires byteLen(p) = 256 && byteLen(m) = 648 && byteLen(line) = 64 && byteLen(hex) = 16 && idx <= 400000
+:= if idx = 400000 then report(matches, sum)
+  else
+    let s0 := Bit.add(rng, 11400714819323198485);
+    let s1 := Bit.add(s0, 11400714819323198485);
+    let r0 := mix(s0);
+    let r1 := mix(s1);
+    let a := letters(line, 0, Bit.add(r0, idx));
+    let kind := Bit.and(Bit.shr(r0, 8), 7);
+    let b := if kind < 5 then marker(line, Bit.and(r0, 31), kind, r1, hex) else 0;
+    if match(p, m, line) = 0 then lines(p, m, line, hex, idx + 1, s1, matches, sum)
+    else lines(p, m, line, hex, idx + 1, s1, Bit.add(matches, 1), Bit.mul(Bit.xor(sum, idx), 1099511628211))
+
+partial def main() : u64 uses [Io] :=
+  let p := byteBuf(256);
+  let i := program(byteBufMutBytes(p));
+  let m := byteBuf(648);
+  let line := byteBuf(64);
+  let hex := lit("0123456789abcdef");
+  lines(byteBufBytes(p), byteBufMutBytes(m), byteBufMutBytes(line), hex, 0, 14627333965257922168, 0, 14695981039346656037)

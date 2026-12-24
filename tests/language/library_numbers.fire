@@ -1,0 +1,192 @@
+-- pushNumber writes a number in decimal behind what the buffer has.
+def shows(x: u64, want: Bytes) : bool := equal(pushNumber(byteBuf(0), x), want)
+#eval shows(0, "0") -- = true
+#eval shows(9, "9") -- = true
+#eval shows(10, "10") -- = true
+#eval shows(1000000, "1000000") -- = true
+#eval shows(18446744073709551615, "18446744073709551615") -- = true
+def behind(x: u64) : bool := equal(pushNumber(append(byteBuf(0), "x="), x), "x=305")
+#eval behind(305) -- = true
+
+-- pushSigned reads the number as two's complement.
+def signedShows(x: u64, want: Bytes) : bool := equal(pushSigned(byteBuf(0), x), want)
+#eval signedShows(0, "0") -- = true
+#eval signedShows(42, "42") -- = true
+#eval signedShows(0 -% 1, "-1") -- = true
+#eval signedShows(0 -% 1000, "-1000") -- = true
+#eval signedShows(9223372036854775807, "9223372036854775807") -- = true
+#eval signedShows(9223372036854775808, "-9223372036854775808") -- = true
+
+-- pushPadded puts spaces in front up to the width. A longer number is not cut.
+def padded(x: u64, width: u64, want: Bytes) : bool := equal(pushPadded(byteBuf(0), x, width), want)
+#eval padded(42, 5, "   42") -- = true
+#eval padded(42, 2, "42") -- = true
+#eval padded(42, 1, "42") -- = true
+#eval padded(42, 0, "42") -- = true
+#eval padded(0, 3, "  0") -- = true
+#eval padded(0, 0, "0") -- = true
+#eval padded(18446744073709551615, 22, "  18446744073709551615") -- = true
+
+-- pushHex writes small letters, with zeros in front up to the width.
+def hex(x: u64, width: u64, want: Bytes) : bool := equal(pushHex(byteBuf(0), x, width), want)
+#eval hex(0, 0, "0") -- = true
+#eval hex(0, 4, "0000") -- = true
+#eval hex(255, 0, "ff") -- = true
+#eval hex(255, 1, "ff") -- = true
+#eval hex(255, 4, "00ff") -- = true
+#eval hex(4096, 2, "1000") -- = true
+#eval hex(0x9abcdef0, 8, "9abcdef0") -- = true
+#eval hex(18446744073709551615, 0, "ffffffffffffffff") -- = true
+#eval hex(1, 18, "000000000000000001") -- = true
+
+-- number reads the digits that start at a place, and gives 0 if there are none.
+#eval number("123", 0) -- = 123
+#eval number("abc456def", 3) -- = 456
+#eval number("abc456def", 4) -- = 56
+#eval number("abc456def", 0) -- = 0
+#eval number("007", 0) -- = 7
+#eval number("12", 2) -- = 0
+#eval number("12", 100) -- = 0
+#eval number("12", 18446744073709551615) -- = 0
+#eval number("", 0) -- = 0
+#eval number("-5", 0) -- = 0
+#eval number("18446744073709551615", 0) -- = 18446744073709551615
+-- It wraps at 2^64.
+#eval number("18446744073709551616", 0) -- = 0
+#eval number("18446744073709551618", 0) -- = 2
+
+-- signed also takes a '-' at the place.
+#eval signed("5", 0) -- = 5
+#eval signed("-5", 0) -- = 18446744073709551611
+#eval signed("x-12;", 1) -- = 18446744073709551604
+#eval signed("-", 0) -- = 0
+#eval signed("- 5", 0) -- = 0
+#eval signed("--5", 0) -- = 0
+#eval signed("+5", 0) -- = 0
+#eval signed("-9223372036854775808", 0) -- = 9223372036854775808
+#eval signed("5", 7) -- = 0
+
+-- numberEnd is the place behind the digits.
+#eval numberEnd("123abc", 0) -- = 3
+#eval numberEnd("123", 0) -- = 3
+#eval numberEnd("123", 2) -- = 3
+#eval numberEnd("123", 3) -- = 3
+#eval numberEnd("abc", 1) -- = 1
+#eval numberEnd("", 0) -- = 0
+
+-- parseNumber takes the whole text. BadNumber says which byte is wrong.
+def parsed(s: Bytes) : u64 := try parseNumber(s) catch BadNumber(i) then 1000 + min(i, 100)
+#eval parsed("0") -- = 0
+#eval parsed("42") -- = 42
+#eval parsed("007") -- = 7
+#eval parsed("18446744073709551615") -- = 18446744073709551615
+#eval parsed("") -- = 1000
+#eval parsed("x") -- = 1000
+#eval parsed("-1") -- = 1000
+#eval parsed(" 1") -- = 1000
+#eval parsed("12a") -- = 1002
+#eval parsed("1 ") -- = 1001
+#eval parsed("18446744073709551616") -- = 1019
+#eval parsed("99999999999999999999") -- = 1019
+#eval parsed("100000000000000000000") -- = 1020
+
+-- numbers collects all numbers of a text. Here each one is written back with a comma behind it.
+def joined(xs: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for i in 0..count(xs) {
+    pushSigned(b, item(xs, i));
+    push(b, ',');
+  }
+  b
+}
+def found(s: Bytes, want: Bytes) : bool := equal(joined(numbers(s)), want)
+#eval found("", "") -- = true
+#eval found("no digits -", "") -- = true
+#eval found("7", "7,") -- = true
+#eval found("a1b22c333", "1,22,333,") -- = true
+#eval found(" 4\n5\t6 ", "4,5,6,") -- = true
+#eval found("-4.5", "4,5,") -- = true
+
+-- In signedNumbers a '-' right before a digit belongs to the number.
+def foundSigned(s: Bytes, want: Bytes) : bool := equal(joined(signedNumbers(s)), want)
+#eval foundSigned("", "") -- = true
+#eval foundSigned("-4", "-4,") -- = true
+#eval foundSigned("- 4", "4,") -- = true
+#eval foundSigned("--4", "-4,") -- = true
+#eval foundSigned("5-6", "5,-6,") -- = true
+#eval foundSigned("-1,2,-3-", "-1,2,-3,") -- = true
+#eval foundSigned("-0", "0,") -- = true
+
+-- min and max.
+#eval min(3, 5) * 10 + min(5, 3) -- = 33
+#eval max(3, 5) * 10 + max(5, 3) -- = 55
+#eval min(0, 18446744073709551615) -- = 0
+#eval max(0, 18446744073709551615) -- = 18446744073709551615
+#eval min(4, 4) + max(4, 4) -- = 8
+
+-- leadingZeros, see also bits.fire.
+#eval leadingZeros(255) -- = 56
+
+-- mulHigh is the high half of a product, carry the bit that a sum loses.
+#eval mulHigh(6, 7) -- = 0
+#eval mulHigh(0x100000000, 0x100000000) -- = 1
+#eval mulHigh(18446744073709551615, 18446744073709551615) -- = 18446744073709551614
+#eval mulHigh(18446744073709551615, 2) -- = 1
+#eval mulHigh(81985529216486895, 18364758544493064720) -- = 81621149086635842
+#eval carry(0, 0) -- = 0
+#eval carry(18446744073709551615, 0) -- = 0
+#eval carry(18446744073709551615, 1) -- = 1
+#eval carry(18446744073709551615, 18446744073709551615) -- = 1
+#eval carry(9223372036854775808, 9223372036854775808) -- = 1
+
+-- divWide and modWide divide the 128-bit number (h, l). Only the low half of the quotient comes back.
+#eval divWide(0, 100, 7) -- = 14
+#eval modWide(0, 100, 7) -- = 2
+#eval divWide(1, 0, 2) -- = 9223372036854775808
+#eval modWide(1, 0, 2) -- = 0
+#eval divWide(5, 7, 3) -- = 12297829382473034413
+#eval modWide(5, 7, 3) -- = 0
+#eval divWide(12345, 67890, 18446744073709551615) -- = 12345
+#eval modWide(12345, 67890, 18446744073709551615) -- = 80235
+#eval divWide(18446744073709551615, 18446744073709551615, 18446744073709551615) -- = 1
+#eval modWide(18446744073709551615, 18446744073709551615, 18446744073709551615) -- = 0
+#eval divWide(18446744073709551614, 5, 18446744073709551615) -- = 18446744073709551615
+#eval modWide(18446744073709551614, 5, 18446744073709551615) -- = 4
+#eval divWide(3, 9, 4294967296) -- = 12884901888
+#eval modWide(3, 9, 4294967296) -- = 9
+#eval divWide(1000000000000000000, 123456789, 10000000000000000007) -- = 1844674407370955160
+#eval modWide(1000000000000000000, 123456789, 10000000000000000007) -- = 3087279148526770669
+#eval divWide(1, 1, 1) -- = 1
+#eval modWide(1, 1, 1) -- = 0
+#eval divWide(3, 4, 0) -- = 0
+#eval modWide(3, 4, 0) -- = 0
+
+-- mulMod and powMod work with products above 64 bits. A modulus of 0 gives 0.
+#eval mulMod(7, 8, 10) -- = 6
+#eval mulMod(18446744073709551615, 18446744073709551615, 1000000007) -- = 114944269
+#eval mulMod(18446744073709551615, 18446744073709551614, 18446744073709551557) -- = 3306
+#eval mulMod(18446744073709551556, 18446744073709551556, 18446744073709551557) -- = 1
+#eval mulMod(123456789012345, 987654321098765, 18446744073709551615) -- = 14417890545579751455
+#eval mulMod(5, 5, 1) -- = 0
+#eval mulMod(5, 5, 0) -- = 0
+#eval powMod(2, 10, 1000) -- = 24
+#eval powMod(3, 0, 7) -- = 1
+#eval powMod(0, 0, 7) -- = 1
+#eval powMod(0, 5, 7) -- = 0
+#eval powMod(2, 64, 18446744073709551557) -- = 59
+#eval powMod(2, 18446744073709551556, 18446744073709551557) -- = 1
+#eval powMod(18446744073709551615, 18446744073709551615, 1000000007) -- = 254368884
+#eval powMod(10, 18, 18446744073709551615) -- = 1000000000000000000
+#eval powMod(7, 0, 1) -- = 0
+#eval powMod(7, 3, 1) -- = 0
+#eval powMod(7, 3, 0) -- = 0
+
+-- pushWide writes (h, l) in decimal.
+def wide(h: u64, l: u64, want: Bytes) : bool := equal(pushWide(byteBuf(0), h, l), want)
+#eval wide(0, 0, "0") -- = true
+#eval wide(0, 18446744073709551615, "18446744073709551615") -- = true
+#eval wide(1, 0, "18446744073709551616") -- = true
+#eval wide(1, 5, "18446744073709551621") -- = true
+#eval wide(10, 0, "184467440737095516160") -- = true
+#eval wide(54210108624275, 4089650035136921600, "1000000000000000000000000000000000") -- = true
+#eval wide(18446744073709551615, 18446744073709551615, "340282366920938463463374607431768211455") -- = true

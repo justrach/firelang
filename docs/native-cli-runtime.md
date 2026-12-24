@@ -18,7 +18,8 @@ This document specifies the implemented standalone pure-Fire CLI runtime, compil
    - When `#eval` is present, `_main` runs all `#eval` items and returns `0` (`fire_os_init_args` still runs first if `[Cli]` is used).
    - `Cli.exit(code)` lowers directly to `fire_os_exit(code)` (`fflush(NULL)` + `exit(code & 0xff)`).
 3. **Rattle-inspired Trust Manifest (`firec --axioms` / `firec axioms`)**:
-   - `firec --axioms FILE.fire` (also `firec axioms FILE.fire [--lib SYM] [--system]`) runs `firec --check`, compiles the object, inspects undefined symbols via `nm -u`, lists declared capabilities, and classifies every imported symbol (`standard: runtime/os.c`, `runtime/float.c`, `runtime/heap.c`, etc. vs `NON-STANDARD`).
+   - `firec --axioms FILE.fire` (also `firec axioms FILE.fire [--lib SYM]`) checks the source, compiles the object, inspects undefined symbols via `nm -u`, lists declared capabilities, and classifies every imported symbol (`standard: runtime/os.c`, `runtime/float.c`, `runtime/heap.c`, etc. vs `NON-STANDARD`).
+   - On the POSIX driver, `firec build FILE.fire --system --lib SYM -o OUT.o` exports the system entry under `SYM` without linking or running it. This requires an explicit file, symbol and output. `--lib` alone still checks the program. Use `firec axioms FILE.fire --system --lib SYM` to inspect the corresponding native imports. With `--system`, proof is skipped and capabilities are unproved: even an empty import list says nothing about pointer safety. The caller must audit the source and ABI before linking.
 
 ---
 
@@ -50,7 +51,7 @@ The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console
 **Payload & Tail-Call Lowering**:
 - **Value-returning throwing ops (`errPayload = 1`)**: return `FireBuffer *` (`[value, errId]`). `errUnpack` reads `words[0]`, `errDispatch` checks `words[1]`. Generated code copies both words right after the call; the pair is thread-local runtime storage, so its drop emits nothing.
 - **Status-only throwing ops (`errPayload = 0`)**: return `uint64_t` directly (`0` = ok, `9..12` = error ID) with **zero** heap allocation.
-- In `partial def` (and any non-throwing `def`), `let x := try call(...) catch ...; body` drops the transient `[value, errId]` pair immediately at the end of the `try` expression before `body` executes, preserving zero-stack self-tail recursion (`readLoop`, `readdir` loops) without leaking memory.
+- In `partial def` (and any non-throwing `def`), `let x := try call(...) catch ...; body` binds `x` to the value or to what the handler gives (`catch E then return v` leaves the function instead), and drops the transient `[value, errId]` pair immediately at the end of the `try` expression before `body` executes, preserving zero-stack self-tail recursion (`readLoop`, `readdir` loops) without leaking memory.
 
 ---
 
@@ -125,22 +126,23 @@ Exact `ByteBuf`, `Stat`, and `lit` operations:
 
 | Op ID | Exact Fire Spelling & Signature | Ownership / Proof Requirements | Lowering |
 |---:|---|---|---|
-| `85` | `byteBuf(n: u64) : ByteBuf` | Allocates zeroed `n` bytes; req `n <= 2^44` | `fire_os_buf_alloc` |
+| `85` | `byteBuf(n: u64) : ByteBuf` | Allocates zeroed `n` bytes; no proof duty: above `2^44` bytes the runtime stops the program | `fire_os_buf_alloc` |
 | `86` | `byteBufLen(b: ByteBuf) : u64` | Shared borrow of named `b` | Inline `[b + 8]` (ARM64 + x64) |
-| `87` | `byteBufCap(b: ByteBuf) : u64` | Shared borrow of named `b` | Inline `[b + 16]` (ARM64 + x64) |
+| `87` | `byteBufCap(b: ByteBuf) : u64` | Shared borrow of named `b`; not in contracts or theorems | Inline `[b + 16]` (ARM64 + x64) |
 | `88` | `byteBufGet(b: ByteBuf, i: u64) : u64` | Shared borrow of named `b`; req `i < byteBufLen(b)` | Inline `ldrb` / `movzx` (ARM64 + x64) |
 | `89` | `byteBufSet(b: ByteBuf, i: u64, v: u64) : ByteBuf` | Moves `b`, returns `b`; req `i < byteBufLen(b)` | Inline `strb` / `mov byte` (ARM64 + x64) |
-| `90` | `byteBufGrow(b: ByteBuf, n: u64) : ByteBuf` | Moves `b`; ensures `len >= n`; req `n <= 2^44` | `fire_os_buf_grow` |
+| `90` | `byteBufGrow(b: ByteBuf, n: u64) : ByteBuf` | Moves `b`; ensures `len >= n`; no proof duty for `n`, as for `85` | `fire_os_buf_grow` |
 | `91` | `byteBufTrunc(b: ByteBuf, n: u64) : ByteBuf` | Moves `b`; req `n <= byteBufLen(b)`, keeps `cap`/`error` | Inline `[b + 8] = n` (ARM64 + x64) |
-| `92` | `byteBufCopy(dst: ByteBuf, dOff: u64, src: Bytes, sOff: u64, n: u64) : ByteBuf` | Moves `dst`, borrows `src`; req in-bounds spans | `fire_os_buf_copy` |
+| `92` | `byteBufCopy(dst: ByteBuf, dOff: u64, src: Bytes, sOff: u64, n: u64) : ByteBuf` | Moves `dst`, borrows `src`; req in-bounds spans. `src` may be `dst` itself, and the spans may overlap | `fire_os_buf_copy` |
 | `93` | `byteBufDrop(b: ByteBuf) : u64` | Consumes `b` explicitly | `fire_os_buf_free` (`munmap` if `error > 0`) |
 | `94` | `byteBufSlice(b: ByteBuf, lo: u64, hi: u64) : Bytes` | Shared borrow of named `b`; req `lo <= hi <= byteBufLen(b)` | Stack `{ data + lo, hi - lo }` |
+| `94` | `byteSlice(s: Bytes, lo: u64, hi: u64) : Bytes` | Part of a named slice; req `lo <= hi <= byteLen(s)`. A loop cannot pass it to itself | Stack `{ ptr + lo, hi - lo }` |
 | `95` | `byteBufMut(b: ByteBuf, lo: u64, hi: u64) : MutBytes` | Exclusive mutable borrow of named `b`; req `lo <= hi <= byteBufLen(b)` | Stack `{ data + lo, hi - lo }` |
 | `96` | `mutBuf(b: ByteBuf) : MutByteBuf` | Exclusive mutable borrow of named `b` | Passes `b` pointer |
-| `97` | `byteBufPush(b: ByteBuf, byte: u64) : ByteBuf` | Moves `b`, appends 1 byte; req `byteBufLen(b) < 2^44` | Inline fast path (`len < cap`), else `fire_os_buf_push` |
+| `97` | `byteBufPush(b: ByteBuf, byte: u64) : ByteBuf` | Moves `b`, appends 1 byte; no proof duty: above `2^44` bytes the runtime stops the program | Inline fast path (`len < cap`), else `fire_os_buf_push` |
 | `98` | `statNew() : Stat` | Zero-alloc 72-byte zeroed stack `FireStat` | Stack `memset(0)` + addr |
 | `99` | `statDev(st)` .. `statOwner(st)` (`Stat -> u64`) | Shared borrow of named `st` (`statDev`, `statIno`, `statMode`, `statNlink`, `statSize`, `statBlocks`, `statMtime`, `statKind`, `statOwner`) | Inline `[st + field * 8]` |
-| `120` | `byteBufAppend(b: ByteBuf, src: Bytes) : ByteBuf` | Moves `b`, appends `src`; req `byteBufLen(b) + byteLen(src) <= 2^44` | `fire_os_buf_append` |
+| `120` | `byteBufAppend(b: ByteBuf, src: Bytes) : ByteBuf` | Moves `b`, appends `src`; no proof duty: above `2^44` bytes the runtime stops the program | `fire_os_buf_append` |
 | `121` | `byteBufGet64(b: ByteBuf, wordIdx: u64) : u64` | Shared borrow of named `b`; req `wordIdx * 8 + 8 <= byteBufLen(b)` | Inline unaligned `ldr` / `mov` (ARM64 + x64) |
 | `122` | `byteBufSet64(b: ByteBuf, wordIdx: u64, val: u64) : ByteBuf` | Moves `b`, writes little-endian u64; req `wordIdx * 8 + 8 <= byteBufLen(b)` | Inline unaligned `str` / `mov` (ARM64 + x64) |
 | `123` | `byteBufBytes(b: ByteBuf) : Bytes` | Zero-cost whole-buffer shared borrow of named `b` | Passes `b` pointer directly |
@@ -185,21 +187,21 @@ All nine ops are pure (usable in `def`, `partial def`, `requires`, `ensures`, an
 
 When `cell(120) != 0` (`ctz` used), `smQuery` emits the `fire_ctz` prelude and routes queries to the general BV solver.
 
-### 4.6 `parFor` Worker Capabilities (`bootstrap/atomics.fire`)
+### 4.6 Worker Capabilities of `parFor`, `parRows` and `parSum` (`bootstrap/atomics.fire`)
 
-`atomWorker` and `atomFor` accept `(u64, Atomics) -> u64` workers declaring any subset of `[Atomic, Files.Read, Cli, Io, Dir, Proc]` (bitmask `17376`) when the caller holds every capability bit used by the worker. Inside a `partial def`, `parFor(owner, n, worker, threads)` also accepts a `partial def` worker. It lowers to `fire_heap_for_threads`, which runs exactly `min(threads, n)` lanes on ordinary threads with 8 MiB stacks (never on a dispatch pool, because lanes may block). `Cli.exit` in a worker ends the process without joining the other lanes. `fire_os_exit` waits for the `Io.write` calls that other lanes have begun, because the kernel may cut a write short when the process ends, and holds up later ones. So a lane that waits for a full pipe delays the end, as it would delay the join. Only the first caller gets through (C leaves concurrent calls of `exit` undefined), and its code is the exit status. The command line is read-only, so the other `Cli` operations are safe in workers.
+`atomWorker` and `atomFor` accept `(u64, Atomics, shared...) -> u64`, `(u64, MutBytes, shared...) -> u64` and `(u64, shared...) -> u64` workers declaring any subset of `[Atomic, Files.Read, Cli, Io, Dir, Proc]` (bitmask `17376`) when the caller holds every capability bit used by the worker. `parFor(owner, n, worker, threads)` lowers to `fire_heap_for_threads`, which runs exactly `min(threads, n)` lanes on ordinary threads with 8 MiB stacks (never on a dispatch pool or the pool of reused workers, because lanes may block). `Cli.exit` in a worker ends the process without joining the other lanes. `fire_os_exit` waits for the `Io.write` calls that other lanes have begun, because the kernel may cut a write short when the process ends, and holds up later ones. So a lane that waits for a full pipe delays the end, as it would delay the join. Only the first caller gets through (C leaves concurrent calls of `exit` undefined), and its code is the exit status. The command line is read-only, so the other `Cli` operations are safe in workers.
 
 What a worker shares with the others:
 
 - **Words** only through atomic instructions. File descriptors and directory handles are plain `u64` values, so one worker may pass them to another through an atomic word. The runtime checks both at every use: a directory handle is `generation << 32 | fd`, and a closed or invented one is `Io.Invalid`. An `Io.close` on a descriptor that a directory stream owns is `Io.Invalid` too. Using a descriptor after another worker closed it is a logic error, not a memory error: the kernel answers for whatever file has that number now.
-- **No `ByteBuf`.** Workers cannot capture or share one. Each thread keeps up to eight freed buffers for reuse and releases them when it ends.
+- **No `ByteBuf`.** The values after the worker's name are numbers and read-only slices; workers cannot share a `ByteBuf`. Each thread keeps up to eight freed buffers for reuse and releases them when it ends.
 - **No runtime lock** on the common path. `runtime/os.c` keeps one slot per descriptor, so opening, reading and closing different directories never contend. Closing a descriptor that no directory stream owns takes no lock and writes nothing that threads share.
 - **Standard output.** A single `Io.write` may be split or interleaved by the kernel. Take a lock word around it, as `examples/parallel_walk.fire` does.
 
 ### 4.7 Generic Frame-Free Loop & NEON Byte Idioms (`bootstrap/loop.fire`, `bootstrap/neon_bytes.fire`)
 
 These optimizations are completely general (zero benchmark-shape matchers):
-- **`loopStateBody` & `loopStateHoist`**: Multi-branch frame-free tail-recursive lowering on ARM64 where mutually exclusive `if` arms reuse scratch register `r`, dead-`let` reuse uses conservative `loopUsesRef`, leading non-nat literal `let`s hoist into `x8..x13` before `loopTop`, and loop-invariant read-only `Bytes` data pointers hoist into `r` using globals `213`/`214` (always cleared before returning).
+- **`lSb2` & `loopStateHoist`**: Multi-branch frame-free tail-recursive lowering on ARM64 where mutually exclusive `if` arms reuse scratch register `r`, dead-`let` reuse uses conservative `loopUsesRef`, leading non-nat literal `let`s hoist into `x8..x13` before `loopTop`, and loop-invariant read-only `Bytes` data pointers hoist into `r` using globals `213`/`214` (always cleared before returning).
 - **Loop instruction improvements**: Deferred non-nat literal self-call args (`loopStage`/`loopCommit`), immediate `bitAnd(x, 2^k - 1)` masks (`1 <= k <= 63`), and unsigned-offset folded `byteGet*`/`byteSet*(s, base + k)` loads/stores (`k % w = 0`, `k / w < 4096`).
 - **NEON byte kernels (`bootstrap/neon_bytes.fire`)**: Generic libc-equivalent vectorizers over checked `Bytes`/`MutBytes` tail loops: `nbEmitFind` for `byteFind` (`memchr`), `byteFind2` (two bytes `delta` apart, also after a `Bit.or` of both with one literal) and `byteFindEither` (`memchr2`), with every wanted byte guarded by `<= 255`, `nbByteCopy` (`memcpy`), and `nbByteEqual` (`memcmp`). All leave callee-saved registers (`x18..x30`, `v8..v15`) intact and fall back to the Z3-proved scalar loop. On x64, `xbytes.fire` does the same with SSE2, also 64 bytes per step.
 - **`linux-x64-v3` (`cell(9)`)**: the same emitters write VEX instructions on 32-byte vectors while `cell(10)` is 1. A scan tests one vector at any address, moves on to a multiple of 32, tests 32 and then 128 bytes per step, and leaves at most 31 positions to the 16-byte code. Each stretch ends with `vzeroupper` (`xbVz`), which keeps the low halves, so values that register loops hold in `XMM0..XMM15` survive; no SSE instruction runs before it. `byteEqual`, `byteCopy` and the fills keep 16-byte vectors. `main` tests the CPU first (`xCpu`): two `CPUID`, one `XGETBV` and one `LZCNT`, then a message and `exit_group(127)` by system calls, which work before any runtime is set up.
@@ -212,15 +214,19 @@ These optimizations are completely general (zero benchmark-shape matchers):
 
 ## 5. Z3 SMT Modeling (`bootstrap/bytebuf.fire`, `bootstrap/proof.fire`)
 
-`ByteBuf` is modeled without `(Array ...)` extensionality or `forall` quantifiers using a 3-field BV64 datatype:
+`ByteBuf` is modeled without `(Array ...)` extensionality or `forall` quantifiers. A buffer is its length and a word that stands for its bytes:
 ```smt2
-(declare-datatypes () ((ByteBuf (bb (bblen (_ BitVec 64)) (bbcap (_ BitVec 64)) (bbseq (_ BitVec 64))))))
+(declare-datatypes () ((ByteBuf (bb (bblen (_ BitVec 64)) (bbseq (_ BitVec 64))))))
+(declare-fun bbcap ((_ BitVec 64)) (_ BitVec 64))
+(declare-fun bbmut ((_ BitVec 64) ByteBuf (_ BitVec 64) (_ BitVec 64)) (_ BitVec 64))
+(declare-fun bbcat ((_ BitVec 64) ByteBuf Words (_ BitVec 64) (_ BitVec 64) (_ BitVec 64)) (_ BitVec 64))
 (declare-fun bbget (ByteBuf (_ BitVec 64)) (_ BitVec 64))
 (declare-fun bbget64 (ByteBuf (_ BitVec 64)) (_ BitVec 64))
-(declare-fun bbcapsalt ((_ BitVec 64)) (_ BitVec 64))
 ```
-- **Bounds**: Every `ByteBuf` parameter and mutable result satisfies `(bvule (bblen b) (_ bv17592186044416 64))` (`2^44`) and `(bvule (bbcap b) (_ bv17592186044416 64))`. (`bblen <= bbcap` is intentionally **not** assumed because mmap-backed buffers from `Io.mapFile` carry `cap = 0` and `error = size` so inline `byteBufPush` promotes safely on write.)
-- **In-place mutation tracking**: `mutBuf(b)`, `byteBufMut(b, ...)`, `byteBufMutBytes(b)`, and `mutStat(st)` advance the variable's SMT binding ID (joining across `if` / short-circuit branches) so Z3 never equates pre-mutation and post-mutation contents or lengths, while `byteBufMut` preserves `bblen` and `bbcap`.
+- **Bytes after a write**: `(bbmut OP old x y)` depends on the operation, the old buffer and *both operands*, so buffers that differ only in the stored value stay different. `bbcat` does the same for copies from another slice. Nothing says what a read after a write returns, so Fire cannot prove that a byte just stored is the byte read back.
+- **Capacity**: `byteBufCap` depends on what the allocator reuses, so every read is a new unknown, `(bbcap node)`, bounded by `2^44`. It is not usable in contracts and theorems, and a function that reads it is opaque there.
+- **Bounds**: Every `ByteBuf` parameter and mutable result satisfies `(bvule (bblen b) (_ bv17592186044416 64))` (`2^44`).
+- **In-place mutation tracking**: `mutBuf(b)`, `byteBufMut(b, ...)`, `byteBufMutBytes(b)`, and `mutStat(st)` advance the variable's SMT binding ID (joining across `if` / short-circuit branches) so Z3 never equates pre-mutation and post-mutation contents or lengths, while `byteBufMut` preserves `bblen`.
 - **I/O & `Cli` post-facts**:
   - `Cli.argc()` maps to constant `fire_argc`; `Cli.arg`/`Cli.argCopy` check `(bvult i fire_argc)`.
   - `Io.read`/`Io.pread` assert `(bvule (select ioN (_ bv0 64)) (wlen dst))`; `Io.write` and `Proc.write` assert `(bvule (select ioN (_ bv0 64)) (wlen src))`.
@@ -233,22 +239,26 @@ These optimizations are completely general (zero benchmark-shape matchers):
 
 ## 6. Example Pure-Fire Standalone CLI
 
+`examples/stdin.fire` and `examples/lines.fire` are complete programs on top of the standard library (`std/std.fire`), which reads all input, handles partial writes and reports write errors. The same without the library:
+
 ```fire
-partial def writeAll(fd: u64, s: Bytes, off: u64) : u64 uses [Io]
-  requires off <= byteLen(s)
-:=
-  if off = byteLen(s) then 0 else
-  let n := try Io.write(fd, s)
-           catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
-  if n = 0 || n > byteLen(s) - off then 1 else writeAll(fd, s, off + n)
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : u64 uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then 0
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then 1 else writeAll(s, at + n)
 
 partial def main() : u64 uses [Cli, Io] :=
-  let out := byteBuf(0);
-  let out2 := byteBufAppend(out, lit("argc="));
-  let f := Float.fromU64(Cli.argc());
-  let rc := Float.format(f, lit("%.0f"), mutBuf(out2));
-  let out3 := if byteBufLen(out2) < 1048576 then byteBufPush(out2, 10) else out2;
-  if rc != 0 then 2 else writeAll(Io.stdout, byteBufBytes(out3), 0)
+  let out := byteBufAppend(byteBuf(0), lit("argc="));
+  let rc := Float.format(Float.fromU64(Cli.argc()), lit("%.0f"), mutBuf(out));
+  let line := if byteBufLen(out) < 1000 then byteBufPush(out, 10) else out;
+  if rc != 0 then 2 else writeAll(byteBufBytes(line), 0)
 ```
 Build & inspect trust manifest:
 ```sh

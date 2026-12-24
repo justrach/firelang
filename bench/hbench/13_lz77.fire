@@ -1,0 +1,204 @@
+-- hbench 13_lz77: LZ77 with a hash table of 65536 slots over a generated corpus of 16 MiB:
+-- compress, decompress, compare, FNV-1a. Port of the hlangdev/hbench (BSD-3-Clause) C kernel.
+-- Single-threaded. The compressed stream is the same, byte for byte.
+-- Differences from the C program:
+--   * The buffers have the same sizes but come zeroed (calloc instead of malloc).
+--   * memcpy and memcmp are loops in Fire that move or compare eight bytes at a time.
+--   * The match length is found eight bytes at a time (xor and count of trailing zeros),
+--     and a match at distance 8 or more is copied eight bytes at a time. C does both
+--     byte by byte. The hash table is filled with 64-bit stores.
+--   * The decompressor tests that tokens, distances and output stay in range. C does not.
+--     The compressor has no such test: Fire proves that its output fits.
+--   * A failed comparison gives exit status 1 instead of abort().
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+-- memcpy: s[i..i+n] to d[o..o+n], eight bytes at a time.
+partial def copy(d: MutBytes, s: Bytes, o: u64, i: u64, n: u64) : u64
+  requires o <= byteLen(d) && n <= byteLen(d) - o && i <= byteLen(s) && n <= byteLen(s) - i
+:= if n >= 8 then
+    let w := byteSet64(d, o, byteGet64(s, i));
+    copy(d, s, o + 8, i + 8, n - 8)
+  else if n = 0 then 0
+  else
+    let w := byteSet(d, o, byteGet(s, i));
+    copy(d, s, o + 1, i + 1, n - 1)
+
+-- Bytes k.. of a run of noise that starts at pos.
+partial def noise(d: MutBytes, z: u64, pos: u64, k: u64, run: u64) : u64
+  requires pos <= byteLen(d) && run <= byteLen(d) - pos && k <= run
+:= if k >= run then 0
+  else
+    let w := byteSet(d, pos + k, Bit.and(Bit.xor(Bit.shr(z, Bit.shl(Bit.and(k, 7), 3)), pos + k), 255));
+    noise(d, z, pos, k + 1, run)
+
+partial def corpus(d: MutBytes, phrase: Bytes, pos: u64, rng: u64) : u64
+  requires pos <= byteLen(d) && byteLen(d) <= 16777216
+:= if pos >= byteLen(d) then 0
+  else
+    let room := byteLen(d) - pos;
+    let r := Bit.add(rng, 11400714819323198485);
+    let z1 := Bit.mul(Bit.xor(r, Bit.shr(r, 30)), 13787848793156543929);
+    let z2 := Bit.mul(Bit.xor(z1, Bit.shr(z1, 27)), 10723151780598845931);
+    let z := Bit.xor(z2, Bit.shr(z2, 31));
+    if Bit.and(z, 3) != 0 then
+      let take := if room > byteLen(phrase) then byteLen(phrase) else room;
+      let c := copy(d, phrase, pos, 0, take);
+      let v := if take > 12 then byteSet(d, pos + 11, 48 + Bit.and(Bit.shr(z, 4), 7)) else 0;
+      corpus(d, phrase, pos + take, r)
+    else
+      let len := 8 + Bit.and(Bit.shr(z, 8), 15);
+      let run := if len > room then room else len;
+      let c := noise(d, z, pos, 0, run);
+      corpus(d, phrase, pos + run, r)
+
+partial def fillHash(t: MutBytes, i: u64) : u64
+  requires byteLen(t) = 262144 && i <= 262144 && i % 8 = 0
+:= if i = 262144 then 0
+  else let w := byteSet64(t, i, 18446744073709551615); fillHash(t, i + 8)
+
+-- Byte offset of the slot of the four bytes v.
+def slot(v: u64) : u64
+  ensures result <= 262140
+:= Bit.shr(Bit.and(Bit.mul(v, 2654435761), 4294967295), 16) * 4
+
+-- Length of the common prefix of s[a..] and s[b..], from k to at most m.
+partial def common(s: Bytes, a: u64, b: u64, k: u64, m: u64) : u64
+  requires a < b && b <= byteLen(s) && m <= byteLen(s) - b && k <= m && byteLen(s) <= 16777216
+  ensures result <= m
+:= if k + 8 <= m then
+    let x := Bit.xor(byteGet64(s, a + k), byteGet64(s, b + k));
+    if x != 0 then k + Bit.shr(ctz(x), 3) else common(s, a, b, k + 8, m)
+  else if k >= m then k
+  else if byteGet(s, a + k) != byteGet(s, b + k) then k
+  else common(s, a, b, k + 1, m)
+
+-- Length of the match of s[b..] with the candidate a, 0 if a is unusable.
+partial def longest(s: Bytes, a: u64, b: u64) : u64
+  requires b <= byteLen(s) && byteLen(s) <= 16777216
+  ensures result <= 131 && result <= byteLen(s) - b && (result = 0 || a < b && b - a <= 32767)
+:= if a != 4294967295 && b > a && b - a <= 32767 then
+    let room := byteLen(s) - b;
+    common(s, a, b, 0, if room > 131 then 131 else room)
+  else 0
+
+partial def insert(s: Bytes, t: MutBytes, i: u64, e: u64) : u64
+  requires byteLen(t) = 262144 && e <= byteLen(s) && byteLen(s) <= 16777216
+:= if i >= e then 0
+  else if i + 4 > byteLen(s) then 0
+  else
+    let w := byteSet32(t, slot(byteGet32(s, i)), i);
+    insert(s, t, i + 1, e)
+
+-- Emit s[i..e] as literal runs at d[o..]. The result is the new o. The output
+-- is at most 129/128 of the input plus one byte, which is why d never overflows.
+partial def literals(d: MutBytes, s: Bytes, i: u64, e: u64, o: u64) : u64
+  requires i <= e && e <= byteLen(s) && byteLen(s) <= 16777216 && byteLen(d) = 17301568
+  requires o <= 17000000 && (128 * o <= 129 * i || i = e && 128 * o <= 129 * i + 127)
+  ensures result <= 17000000 && 128 * result <= 129 * e + 127
+:= if i >= e then o
+  else
+    let n := if e - i > 128 then 128 else e - i;
+    let t := byteSet(d, o, n - 1);
+    let c := copy(d, s, o + 1, i, n);
+    literals(d, s, i + n, e, o + 1 + n)
+
+partial def compress(d: MutBytes, s: Bytes, t: MutBytes, ip: u64, lo: u64, o: u64) : u64
+  requires byteLen(t) = 262144 && lo <= ip && ip <= byteLen(s) && byteLen(s) <= 16777216
+  requires byteLen(d) = 17301568 && o <= 17000000 && 128 * o <= 129 * lo
+  ensures result <= 17301568
+:= if ip + 4 > byteLen(s) then literals(d, s, lo, byteLen(s), o)
+  else
+    let h := slot(byteGet32(s, ip));
+    let cand := byteGet32(t, h);
+    let w := byteSet32(t, h, ip);
+    let len := longest(s, cand, ip);
+    if len < 4 then compress(d, s, t, ip + 1, lo, o)
+    else
+      let p := literals(d, s, lo, ip, o);
+      let dist := ip - cand;
+      let a := byteSet(d, p, 128 + (len - 4));
+      let b := byteSet(d, p + 1, Bit.and(dist, 255));
+      let c := byteSet(d, p + 2, Bit.shr(dist, 8));
+      let u := insert(s, t, ip + 1, ip + len);
+      compress(d, s, t, ip + len, ip + len, p + 3)
+
+-- d[o..e] := d[i..], byte by byte in effect: the ranges may overlap.
+partial def copyMatch(d: MutBytes, i: u64, o: u64, e: u64) : u64
+  requires i < o && o <= e && e <= byteLen(d) && byteLen(d) <= 16777216
+:= if i + 8 <= o && o + 8 <= e then
+    let w := byteSet64(d, o, byteGet64(d, i));
+    copyMatch(d, i + 8, o + 8, e)
+  else if o >= e then 0
+  else
+    let w := byteSet(d, o, byteGet(d, i));
+    copyMatch(d, i + 1, o + 1, e)
+
+-- The result is the output length. A damaged stream ends the output early.
+partial def decompress(d: MutBytes, s: Bytes, n: u64, i: u64, o: u64) : u64
+  requires i <= n && n <= byteLen(s) && n <= 100000000 && byteLen(d) = 16777216 && o <= 16777216
+:= if i >= n then o
+  else
+    let tag := byteGet(s, i);
+    if tag < 128 then
+      let len := tag + 1;
+      if len > n - (i + 1) || len > 16777216 - o then o
+      else
+        let c := copy(d, s, o, i + 1, len);
+        decompress(d, s, n, i + 1 + len, o + len)
+    else if i + 3 > n then o
+    else
+      let len := tag - 128 + 4;
+      let dist := Bit.or(byteGet(s, i + 1), Bit.shl(byteGet(s, i + 2), 8));
+      if dist = 0 || dist > o || len > 16777216 - o then o
+      else
+        let c := copyMatch(d, o - dist, o, o + len);
+        decompress(d, s, n, i + 3, o + len)
+
+-- memcmp, eight bytes at a time. 1 if equal. (A loop that returns bool is
+-- slower: see problems/bool_loop.fire.)
+partial def same(a: Bytes, b: Bytes, i: u64) : u64
+  requires byteLen(a) = 16777216 && byteLen(b) = 16777216 && i <= 16777216 && i % 8 = 0
+:= if i >= 16777216 then 1
+  else if byteGet64(a, i) != byteGet64(b, i) then 0
+  else same(a, b, i + 8)
+
+partial def fnv(s: Bytes, i: u64, h: u64) : u64
+  requires i <= byteLen(s)
+:= if i >= byteLen(s) then h
+  else fnv(s, i + 1, Bit.mul(Bit.xor(h, byteGet(s, i)), 1099511628211))
+
+partial def main() : u64 uses [Io] :=
+  let phrase := lit("GET /api/v2/telemetry/frame?engine=bitters&shader=spirv16&pass=deferred HTTP/1.1\n");
+  let src := byteBuf(16777216);
+  let c := corpus(byteBufMutBytes(src), phrase, 0, 1311768467463790320);
+  let ht := byteBuf(262144);
+  let f := fillHash(byteBufMutBytes(ht), 0);
+  let comp := byteBuf(17301568);
+  let clen := compress(byteBufMutBytes(comp), byteBufBytes(src), byteBufMutBytes(ht), 0, 0, 0);
+  let dec := byteBuf(16777216);
+  let dlen := decompress(byteBufMutBytes(dec), byteBufBytes(comp), clen, 0, 0);
+  if dlen != 16777216 then 1
+  else if same(byteBufBytes(src), byteBufBytes(dec), 0) = 0 then 1
+  else
+    let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+    let o2 := byteBufPush(pushNumber(o1, clen, 20), 58);
+    let o3 := byteBufPush(pushNumber(o2, fnv(byteBufBytes(dec), 0, 14695981039346656037), 20), 10);
+    if writeAll(byteBufBytes(o3), 0) then 0 else 1

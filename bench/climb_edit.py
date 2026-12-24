@@ -16,7 +16,7 @@ ARM = ROOT / 'bootstrap/gridarm.fire'
 COMPILER = lev.BUILD/'firec'
 GATE = 'if gridPairable(body) then gridPacked() else'
 START = 'partial def gridPacked() : u64 :='
-END = 'partial def gridSweep('
+END = 'def gridSweep('
 
 
 def digest(path):

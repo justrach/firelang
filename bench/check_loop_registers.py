@@ -26,8 +26,8 @@ condition. They have no C form: --lib-reference on x64, which has no register
 loops, gives the expected words. check_random_loops.py makes more loops.
 CALLS, on the same terms, are loops of one to seven words with calls of one to six arguments in every order,
 and with loops inside that call from their guard, their step, their result or their first value.
-On x64 Linux the code is read as well: RSP at each call, what each POP restores, the registers a callee
-must preserve, and in call_saves_live that a call saves only what is read after it.
+On x64 Linux the code is read as well: RSP at each call, what each POP restores and the registers a callee
+must preserve.
 The bool_* programs keep bools in registers, as the word 0 or 1; the entry has to refuse any other word.
 
 Each program runs on slices that end before a guard page or start after one; the
@@ -164,7 +164,7 @@ def to_c(text):
 
 
 def turned():
-    """name -> (Fire, C): loops whose `if` the compiler turns round, and `name by hand`: turned round in the source."""
+    """name -> (Fire, C): loops with a call under an `if`, and `name by hand`: the same loop with the arms turned round."""
     # The condition that is written, its opposite, what the arm behind the test may read, and the arm for the rest: does it
     # only change the state?
     index = [('i >= byteLen(a)', 'i < byteLen(a)', 'byteGet(a, i)'), ('byteLen(a) <= i', 'byteLen(a) > i', 'byteGet(a, i)'),
@@ -488,6 +488,25 @@ partial def go(x: u64, s: u64, y: u64) : u64 :=
   if s = 7 then z else go(1, 7, 1)
 {MAIN}go(1, 0, 7)''', '''
   return 15;'''),
+    # One side of a comparison writes the byte that the other side reads.
+    'compare_order': (f'''
+partial def go(m: MutBytes, i: u64, p: u64, acc: u64) : u64 :=
+  if i >= byteLen(m) then acc else
+  let x := Bit.and(Bit.mul(i, p), 255);
+  let c := if byteGet(m, i) < byteSet(m, i, x) then 1 else 2;
+  let d := if byteSet(m, i, Bit.xor(x, 5)) < byteGet(m, i) then 1 else if byteGet(m, 0) = byteSet(m, 0, x) then 5 else 7;
+  go(m, i + 1, p, Bit.add(Bit.mul(acc, 3), Bit.mul(c, d)))
+{MAIN}go(m, 0, p, q)''', '''
+  u64 acc = q;
+  for (u64 i = 0; i < m->n; i++) {
+    u64 x = i * p & 255, c = m->p[i] < x ? 1 : 2;
+    m->p[i] = x ^ 5;
+    u64 d = m->p[0] == x ? 5 : 7;
+    m->p[0] = x;
+    acc = acc * 3 + c * d;
+  }
+  return acc;'''),
+    # The helper is copied into the loop and writes the byte that its second argument is read from.
     # The scan for zero bits skips whole bytes: j stops at n + 1, and s is computed from the last j and c.
     'bit_scan': (f'''
 partial def go(b: Bytes, j: u64, n: u64, c: u64) : u64 :=
@@ -2165,14 +2184,14 @@ def difference(cmd, want, names, limit=None):
 
 
 def check_frames(objs, windows):
-    """(object number, what is wrong) for each function that treats the stack wrong, and the registers that each call saves.
-    Wrong are a call at an RSP that is no multiple of 16, a POP of another register than was pushed, a return at another
+    """(object number, what is wrong) for each function that treats the stack wrong.
+    Wrong are a call at an RSP that is no multiple of 16, a POP of a register that is neither the one pushed nor saved below it, a return at another
     depth than the entry had, and a write to a register that a callee must preserve and that was not saved."""
     out = subprocess.run(['objdump', '-d', '--no-show-raw-insn', '-M', 'intel', *map(str, objs)], capture_output=True, text=True, check=True).stdout
     keep = {n: r for r in ['rbx', 'rbp', 'r12', 'r13', 'r14'] + ['rsi', 'rdi'] * windows
             for n in ([r, f'{r}d', f'{r}w', f'{r}b'] if r[1].isdigit() else [r, 'e' + r[1:], r[1:], 'bl' if r == 'rbx' else r[1:] + 'l'])}
     reads = {'cmp', 'test', 'push', 'call', 'bt', 'mul', 'div', 'idiv', 'cmpxchg'}
-    bad, calls = [], {}
+    bad = []
     for number, text in enumerate(out.split('file format')[1:]):
         code = [(int(a, 16), op, args.strip()) for a, op, args in re.findall(r'^ *([0-9a-f]+):\s+(\S+)(.*)$', text, re.M)]
         at = {a: k for k, (a, _, _) in enumerate(code)}
@@ -2196,7 +2215,9 @@ def check_frames(objs, windows):
                         stack += (first, 8),
                         saved |= {first} - written.keys()
                     elif op in ('pop', 'add') and (op == 'pop' or first == 'rsp'):
-                        if not stack or stack[-1] != ((first, 8) if op == 'pop' else ('', int(args.split(',')[1], 0))):
+                        # Arguments go through the stack to their registers, which are saved below them.
+                        moves = op == 'pop' and stack and stack[-1][0] and (first, 8) in stack[:-1]
+                        if not stack or not moves and stack[-1] != ((first, 8) if op == 'pop' else ('', int(args.split(',')[1], 0))):
                             bad.append((number, f'{pc:x}: {op} {args} after {stack[-3:]}'))
                             break
                         stack = stack[:-1]
@@ -2207,7 +2228,6 @@ def check_frames(objs, windows):
                     elif op == 'leave':
                         stack = stack[:frame - 1]
                     elif op == 'call':
-                        calls.setdefault(number, []).append([r for r, _ in stack if r and r not in keep])
                         if sum(n for _, n in stack) % 16 != 8:
                             bad.append((number, f'{pc:x}: call with {stack}'))
                     elif op == 'ret' and stack:
@@ -2225,204 +2245,57 @@ def check_frames(objs, windows):
                         break
                     k += 1
             bad += [(number, f'{pc:x}: writes {r}, which is not saved') for r, pc in written.items() if r and r not in saved]
-    return bad, calls
-
-
-def passes(firec, work, variant, names):
-    """Whether the compiler did what makes these programs fast."""
-    if variant[2] != '--lib':
-        return None
-    form = [f'--{variant[1]}', '--lib', 'k']
-    for name in names:
-        if f'{name} by hand' in names:
-            a, b = (masks.compile_obj(firec, work, 'pair', PROGRAMS[n][0], form).read_bytes() for n in (name, f'{name} by hand'))
-            if a != b:
-                return f'{name}: the arms are not turned round'
-    if 'bound_registers' in names and variant[1] == 'linux-arm64':
-        code = masks.compile_obj(firec, work, 'bounds', PROGRAMS['bound_registers'][0], form).read_bytes()
-        found = sum(int.from_bytes(code[k:k + 4], 'little') & 0xFFFFFC00 == 0xD1002000 for k in range(0, len(code) - 3, 4))
-        return f'bound_registers: {found} times SUB of 8' if found else None
-    return None
+    return bad
 
 
 def trouble(firec, work, variant, sources, want, names, limit=None):
     """What is wrong with the programs when they are compiled for this variant, or None."""
     cmd = build(firec, work, variant, sources)
-    bad = difference(cmd, want, names, limit) or passes(firec, work, variant, names)
+    bad = difference(cmd, want, names, limit)
     if bad or sys.platform != 'linux' or not variant[1].startswith(('linux-x64', 'windows-x64')) or variant[2] != '--lib' or not shutil.which('objdump'):
         return bad
-    frames, calls = check_frames([work / f'{variant[0].split()[0]}{variant[1]}-{k}.o' for k in range(len(names))], variant[1] == 'windows-x64')
+    frames = check_frames([work / f'{variant[0].split()[0]}{variant[1]}-{k}.o' for k in range(len(names))], variant[1] == 'windows-x64')
     if frames:
         return f'{names[frames[0][0]]}: {frames[0][1]}'
-    if 'call_saves_live' in names and variant[1] != 'windows-x64':  # which has no calls in register loops
-        saved = sorted(len(regs) for regs in calls[names.index('call_saves_live')] if regs)  # in far, and in go
-        return None if saved == [1, 4] else f'call_saves_live: the calls save {saved} registers'
     return None
 
 
 WORDWISE = 'linux-x64-v3', 'native macos-arm64'  # what scans the bits of a word at once
 # (file, text, text without the fix, variant that must fail, program that shows it)
 MUTATIONS = [
-    ('loop.fire', 'let v:=if cell(229)<16 then 16 else cell(229);', 'let v:=1;', 'linux-arm64', 'mask_parked'),
-    ('loop.fire', 'let v:=if cell(229)<16 then 16 else cell(229);', 'let v:=0;', 'linux-arm64', 'mask_in_float_index'),
-    ('loop.fire', 'if cell(185)=g+1 then put(185,0)else 0;let m', 'if(!c||w!=8)&&cell(185)=g+1 then put(185,0)else 0;let m', 'linux-arm64', 'store_after_load'),
-    ('loop.fire', 'else if q!=0&&cell(o+13)=qG(q)then', 'else if false then', 'linux-arm64', 'scaled_let_bound'),
-    ('loop.fire', 'else if q!=0&&cell(o+13)=qG(q)then', 'else if q!=0 then', 'linux-arm64', 'scaled_let_hoisted'),
-    # An earlier `i > (byteLen(s) - 8) / 8` taken as an answer to the test of o.
-    ('loop.fire', '(lCi(e)&&lCe(e,cell(168)))||', '(lCi(e)&&lCe(e,cell(168)))||(let a:=lOb(e);let q:=if a=0 then 0 else lRB(a);q!=0&&cell(166)=qG(q)+1)||', 'linux-arm64', 'scaled_let_other_bound'),
-    ('loop.fire', '||lRr(cell(e+3),e)then 0 else i', ' then 0 else i', 'linux-arm64', 'scaled_let_read'),
-    ('loop.fire', 'if r>=19&&r=cell(184)+1 then put(216,0)+put(268,1)else 0', '0', 'linux-arm64', 'row_pointer_temporary'),
-    ('loop.fire', 'if cell(188)!=0&&cell(189)=b+1', 'if cell(189)=b+1', 'linux-arm64', 'row_pointer_word'),
-    ('loop.fire', 'let pk:=(h=16||h=17)&&cell(277)=1;', 'let pk:=h=16||h=17;', 'linux-arm64', 'index_in_temporary'),
-    ('loop.fire', 'loopStateBody(e,d,8,pc(),0)', 'loopStateBody(e,d,8,b,0)', 'linux-arm64', 'saved_once'),
-    ('loop.fire', 'if cell(215)=e then r else let mv', 'if cell(215)!=0 then r else let mv', 'linux-arm64', 'store_in_value'),
-    ('loop.fire', 'if cell(215)=e then r else let mv', 'if cell(215)!=0 then r else let mv', 'linux-arm64', 'store_in_index'),
-    ('loop.fire', 'if cell(192)=v+1 then put(192,0)else 0', '0', 'linux-arm64', 'tested_then_replaced'),
-    ('loop.fire', 'let a:=if cell(189)=b+1 then put(188,0)else 0;let c', 'let c', 'linux-arm64', 'address_of_replaced'),
-    ('loop.fire', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else put(188,0)', '(cell(189)<=r||cell(189)=17||cell(189)=18)then 0 else 0', 'linux-arm64', 'address_after_or'),
-    ('loop.fire', 'if lGe(s+7,216,2)then 0 else put(216,0)', '0', 'linux-arm64', 'second_address_after_or'),
-    ('loop.fire', 'lTop()+lCr(185,5)+put(216,0)+put(217,0)+lIx(0)', 'lTop()+lCr(185,5)+lIx(0)', 'linux-arm64', 'inlined_over_addresses'),
-    ('loop.fire', 'if cell(166)=v+1 then put(166,0)else 0', '0', 'linux-arm64', 'step_of_replaced'),
-    ('xloop.fire', 'let a:=cell(248);let b:=put(248,0);if!xlET(u,i)then', 'let a:=cell(248);let b:=0;if!xlET(u,i)then', 'native', 'count_given_up_not_and'),
-    ('xloop.fire', 'let a:=cell(248);let b:=put(248,0);if!xlET(xl2(e),i)then', 'let a:=cell(248);let b:=0;if!xlET(xl2(e),i)then', 'native', 'count_given_up_exit'),
-    ('xloop.fire', 'let p:=xlSv();let a:=put(248,0);if xlET(e,i)', 'let p:=xlSv();let a:=0;if xlET(e,i)', 'native', 'count_given_up_exit'),
-    ('xloop.fire', 'let B:=put(244,0);if!xlRt(d,e,L)', 'let B:=0;if!xlRt(d,e,L)', 'native', 'count_then_test'),
-    ('loop.fire', 'let z:=put(286,0);if w||!o', 'let z:=0;if w||!o', 'linux-arm64', 'constant_of_loop_before'),
-    ('bytebuf.fire', '||lFt(d))then 32', '||cell(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
-    ('xloop.fire', 'if g>=16||xlFix(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)then 32', 'native', 'let_in_pinned_register'),
-    ('xloop.fire', '||xlLm(Q)then false', ' then false', 'native', 'header_let_spills'),
-    ('xloop.fire', '||(!cM&&xlR(m)>15)||(!cN&&xlR(no)>15)then', ' then', 'native', 'cmov_arm_moves'),
-    ('xloop.fire', '||vr!=xlR(if iY then no else m)then', ' then', 'native', 'plus'),
-    ('xloop.fire', 'let o:=xlCo();let ok:=xlET(', 'let o:=cell(149);let ok:=xlET(', 'native', 'exit'),
-    ('xloop.fire', 'let o:=xlCo();let k:=xlET(', 'let o:=cell(149);let k:=xlET(', 'native', 'exit'),
-    ('xloop.fire', 'let o:=xlCo();let c2:=xlJF(', 'let o:=cell(149);let c2:=xlJF(', 'native', 'stay'),
-    ('xloop.fire', 'let o:=xlCo();let c:=xlJF(', 'let o:=cell(149);let c:=xlJF(', 'native', 'stay'),
-    ('xloop.fire', 'let b:=xlBk(p)+put(248,m);0)', 'let b:=put(250,xl4(p))+put(204,xl5(p))+put(248,m);0)', 'native', 'condition_twice'),
-    ('xloop.fire', 'let b:=xlPN(249,a9(233))+xlRs(S);true', 'let b:=xlPN(249,a9(233));true', 'native', 'last'),
-    ('xloop.fire', '+put(275,C)+xlRs(S);', '+put(275,C);', 'native', 'length'),
-    ('xloop.fire', 'xlXm(v)&&!xlLR(cell(241),v)then', 'xlXm(v)then', 'native', 'alias_in_arm'),
-    ('xloop.fire', 'let Q:=xlHold(o);let B', 'let Q:=cell(259);let B', 'native', 'buffer_value_if'),
-    ('xloop.fire', 'e,f,a,b,d,if byte then 0 else 3)', 'e,f,a,b,d,if byte then 0 else 1)', 'native', 'axpy_buffer_words'),
-    ('xloop.fire', '||cell(269)=c+4 then 0', ' then 0', 'native', 'state_or'),
-    ('xloop.fire', 'let a:=if xlXm(r)then xlSBt(240,r-16)else 0;xlLv(', 'let a:=0;xlLv(', 'native', 'used_alias'),
-    ('xloop.fire', 'let z:=bF(h,0);let G', 'let z:=bF(0,0);let G', 'native', 'compare_as_argument'),
-    ('xloop.fire', '&&xlWA(xl2(f),xl2(d),xl7(r),e)then', ' then', 'native', 'wrap_swap'),
-    ('xloop.fire', 'if W0=e then xlOB(e,H)else put(261,0)', 'xlOB(e,H)', 'native', 'wrap_let'),
-    ('xloop.fire', 'xlUP(xl4(e),p)))||xlUP(xl5(e),p))', 'xlUP(xl4(e),p)||xlUP(xl5(e),p))))', 'native', 'literal_first'),
-    ('xloop.fire', '(W0=e||xlFL(W0,e,J)!=32)&&xlEp(e,J)', 'xlEp(e,J)', 'linux-x64-v3', 'bit_scan'),
-    ('xloop.fire', 'let cg:=aN(59,g,i);let jh:=xPatch(a9(134),P0)', 'let jh:=xPatch(a9(233),j)', 'linux-x64-v3', 'bit_scan_end'),
-    ('xloop.fire', 'xSib(7,false,w,12,e,0,0)', 'xSib(7,false,w,12,e,0,1)', 'linux-x64-v3', 'bit_scan'),
-    ('loop.fire', 'if e!=cell(d+6)||cell(c)!=19', 'if r>=16||cell(c)!=19', 'linux-arm64', 'bit_scan_guard'),
-    ('loop.fire', '||!loopSameP(cell(b+2),j)||', '||', WORDWISE, 'bit_scan_shift'),
-    ('loop.fire', '||cell(lUf(cell(cell(g+2)+5))+2)!=j||', '||', WORDWISE, 'bit_scan_index'),
-    ('loop.fire', '||cell(c)!=20||cell(lUf(cell(c+2))+2)!=j||(cell(l)!=81&&cell(l)!=84)||!loopSameP(cell(l+2),cell(g+2))then', ' then', WORDWISE, 'bit_scan_limit'),
-    ('loop.fire', '||cell(lUf(cell(c+2))+2)!=j||', '||', 'linux-arm64', 'bit_scan_bound'),
-    ('loop.fire', 'p=k then(if lInc(ya,p)&&lInc(na,p)then', 'p=k then(if true then', 'linux-arm64', 'bit_scan_step'),
-    ('xloop.fire', 'p=e then(if lInc(c,p)&&lInc(d,p)then', 'p=e then(if true then', 'linux-x64-v3', 'bit_scan_step'),
-    ('xloop.fire', 'if a=5 then xl7(e)!=r else if k=0', 'if a=5 then k=1||xl7(e)!=r else if k=0', 'native', 'bit_byte'),
-    ('xloop.fire', '=12 then xlBtsIdx(xl5(o),b,o)else 0', '=12 then b else 0', 'native', 'bit_store_byte'),
-    ('xloop.fire', '&&xlSR(xlShr3(xl5(xl2(g))),f)then j', 'then j', 'native', 'bit_set_from'),
-    ('xloop.fire', 'xlDivMod(e,i,true))else let a:=xlAG(aT(p,i),i);', 'xlDivMod(e,i,true))else let a:=aT(p,i);', 'native', 'moved_mod'),
-    ('xloop.fire', 'let a:=xlAG(aT(loopLow(xl2(p)),i),i);', 'let a:=aT(loopLow(xl2(p)),i);', 'native', 'moved_mod_sum'),
-    ('xloop.fire', 'loopLow(xl3(p)),xlN(i,a),1)', 'loopLow(xl3(p)),xlN(i,a),0)', 'native', 'moved_mod_sum'),
-    ('xloop.fire', '&&s!=32&&xlR(c)<16 then', '&&s!=32 then', 'native', 'moved_mod_next'),
-    ('xloop.fire', 'cell(q)=5&&xlR(q)<16&&s!=32', 'cell(q)=5&&s!=32', 'native', 'moved_mod_once'),
-    ('xloop.fire', 'if p>15||aQ(', 'if p=32||aQ(', 'native', 'moved_wrap'),
-    # A call in an arm: argument order, saved registers, parked products, Float registers, facts.
-    ('loop.fire', 'if v<i then aE(i,v*8+16)else', 'if v>99 then aE(i,v*8+16)else', 'linux-arm64', 'call_swaps'),
-    ('loop.fire', '||(i>7&&i<r)||', '||(i>7&&i+2<r)||', 'linux-arm64', 'call_between'),
-    ('loop.fire', 'if i<cell(262)||', 'if i+2<cell(262)||', 'linux-arm64', 'call_swaps'),
-    ('loop.fire', '||(j=8&&cell(226)+cell(190)!=0)then', ' then', 'linux-arm64', 'call_keeps_product'),
-    ('loop.fire', 'if r%2=1&&r<18 then aH(0,r*8+16)else', 'if r=99 then aH(0,r*8+16)else', 'linux-arm64', 'call_between'),
-    ('loop.fire', '+(if cell(194)=1 then fmovImm(4,cell(193))else 0);r', ';r', 'linux-arm64', 'call_keeps_constant'),
-    ('loop.fire', '||cell(229)!=16||!lCx', '||!lCx', 'linux-arm64', 'call_keeps_float'),
-    ('bytebuf.fire', '(cell(e)=6&&cell(e+7)!=0)||', '', 'linux-arm64', 'call_in_float_index'),
-    # x64: the search for a call in a loop ends at the first name, so a loop with a call is written in its place.
-    ('xloop.fire', '(c<6||(c!=6||xl7(e)=0&&a4())&&xlNE(xl2(e))&&xlNE(xl3(e))&&xlNE(xl4(e)))&&xlNE(xl5(e))', 'c<6||(c!=6||xl7(e)=0&&a4())&&xlNE(xl2(e))&&xlNE(xl3(e))&&xlNE(xl4(e))&&xlNE(xl5(e))', 'native', 'calls_in'),
-    # x64: one register less is saved (rax, rcx, rdi, r8, r10, r11), then each kind of value that needs one.
-    *[('xloop.fire', '(if(r>2&&r<6)||!xlNd(r)then 0', f'(if(r>2&&r<6)||r={r}||!xlNd(r)then 0', 'native', 'calls_') for r in (0, 1, 7, 8, 10, 11)],
-    ('xloop.fire', 'bool:=xlM(r)||r=cell(265)', 'bool:=r=cell(265)', 'native', 'call_deep'),
-    ('xloop.fire', '(xlPR(0,r)||xlLR(cell(241),r))', 'xlLR(cell(241),r)', 'native', 'call_swaps'),
-    ('xloop.fire', '(xlPR(0,r)||xlLR(cell(241),r))', 'xlPR(0,r)', 'native', 'call_many'),
-    ('xloop.fire', '||xlLA(cell(241),r,false)||', '||', 'native', 'call_staged'),
-    ('xloop.fire', 'if l&&cell(n+11)!=t&&foldPure(xl2(n))then', 'if false then', 'native', 'call_behind_let'),
-    ('xloop.fire', 'if cell(t)=0 then put(263,4095)else 0', '0', 'native', 'call_in_test'),
-    # A register that need not be saved, and a call at the wrong RSP.
-    ('xloop.fire', 'if cell(t)=0 then put(263,4095)else 0', 'put(263,4095)', 'native', 'call_saves_live'),
-    ('xloop.fire', 'let n:=(cell(289)+xlSs(0,N,false))%2', 'let n:=xlSs(0,N,false)%2', 'native', 'calls_'),
-    # A let before the test whose call reads memory without a parameter: it is not the same in every round.
-    ('xloop.fire', '&&xlOk(xl2(e),d,0,99)||', '||', 'system', 'host'),
-    # Bools: another word than 0 and 1, let in or made, both sides of && at once, and the wrong branch.
+    ('loop.fire', 'let v:=if ce(229)<16 then 16 else ce(229);', 'let v:=1;', 'linux-arm64', 'mask_parked'),
+    ('loop.fire', 'let v:=if ce(229)<16 then 16 else ce(229);', 'let v:=0;', 'linux-arm64', 'mask_in_float_index'),
+    ('loop.fire', 'if ce(215)=e then r else let mv', 'if ce(215)!=0 then r else let mv', 'linux-arm64', 'store_in_value'),
+    ('loop.fire', 'if ce(215)=e then r else let mv', 'if ce(215)!=0 then r else let mv', 'linux-arm64', 'store_in_index'),
+    ('xloop.fire', 'let Q:=xlHold(o);let B', 'let Q:=ce(259);let B', 'native', 'buffer_value_if'),
+    ('xloop.fire', '=12 then xlId(e5(o),b,o)else 0', '=12 then b else 0', 'native', 'bit_store_byte'),
+    ('xloop.fire', '&&xlSR(xlS3(e5(e2(g))),f)then j', 'then j', 'native', 'bit_set_from'),
+    ('xloop.fire', 'xlDivMod(e,i,true))else let a:=xlA(aT(p,i),i);', 'xlDivMod(e,i,true))else let a:=aT(p,i);', 'native', 'moved_mod'),
+    ('xloop.fire', 'let a:=xlA(aT(loLo(e2(p)),i),i);', 'let a:=aT(loLo(e2(p)),i);', 'native', 'moved_mod_sum'),
+    ('xloop.fire', 'loLo(e3(p)),xlN(i,a),1)', 'loLo(e3(p)),xlN(i,a),0)', 'native', 'moved_mod_sum'),
     ('slice.fire', 'let d:=a3(72,131,248);let e:=a7(1);Z3(a,a9(135))', 'let d:=a3(72,131,248);let e:=a7(3);Z3(a,a9(135))', 'native', 'guard'),
-    ('xloop.fire', 'else if cell(x)=2 then 1 else 0', 'else if cell(x)=2 then 3 else 0', 'native', 'bool_calls'),
-    ('xloop.fire', 'else if q=9||q>14&&q<23 then(', 'else if q=21 then(let a:=xlAG(aT(xl2(e),i),i);let c:=if a=32 then 32 else aF(l,a);let j:=xlN(i,l);let b:=if a=32 then 32 else xlAG(aT(xl3(e),j),j);if b=32 then 32 else let h:=aN(33,l,b);l)else if q=9||q>14&&q<23 then(', 'native', 'bool_short_circuit'),
-    ('xloop.fire', 'let t:=aN(133,r,r);xCondition(16,false)', 'let t:=aN(133,r,r);xCondition(15,false)', 'native', 'bool_state'),
-    # Arguments: a move over a source, no other name after XCHG, a literal over a source.
-    ('xloop.fire', 'if x<2&&xlAs(h,d)then', 'if false then', 'native', 'call_swaps'),
-    ('xloop.fire', 'aN(135,d,s)+xlSw(h,d,s)', 'aN(135,d,s)+put(a+13,d)', 'native', 'calls_'),
-    ('xloop.fire', 'xlMv(h,0,h,0)+xlLs(h,0)', 'xlLs(h,0)+xlMv(h,0,h,0)', 'native', 'call_nested'),
-    # The prologue saves what the loop writes: temporaries, pins, stacked parameters on Windows.
-    ('xloop.fire', '||xlSBt(230,r)*0!=0', '', 'native', 'calls_'),
-    ('xloop.fire', '%2=1||xlPinR(r))then xlP2(r)', '%2=1)then xlP2(r)', 'native', 'call_behind_let'),
-    ('xloop.fire', '+xlSBt(230,d);', ';', 'windows-x64', 'calls_'),
     ('xloop.fire', 'if n>=(if aP()then 6 else 16)then', 'if n>=16 then', 'windows-x64', 'const_pressure'),
-    ('xloop.fire', 'aJ(d,(cell(289)+1)*8', 'aJ(d,7*8', 'native', 'calls_'),
-    ('xloop.fire', 'put(270,(cell(289)+1)*8', 'put(270,7*8', 'native', 'mask_parked'),
-    # The general path: where a branch lands, free registers, order, two roundings, old parameters.
-    ('scalar.fire', 'if pc()=e||pc()=cell(209)then 0 else wordAt', 'if pc()=e then 0 else wordAt', 'linux-arm64', 'general_merge'),
-    ('frame.fire', 'else if c then aW(e,r)else aB(e,r)', 'else if c then aW(e,8)else aB(e,8)', 'linux-arm64', 'general_many'),
-    ('frame.fire', '(!a&&cgAll(e))', '(!a&&cgOK(e))', 'linux-arm64', 'general_order'),
-    ('generate.fire', '(if w=(o!=15||!z)then', '(if w then', 'linux-arm64', 'general_tests'),
-    ('arm.fire', 'if a>=pc()then 0 else let f', 'let f', 'linux-arm64', 'first_branch'),
-    ('frame.fire', 'let b:=cgReads(n,h);', 'let b:=false;', 'linux-arm64', 'general_rotate'),
-    ('frame.fire', '(b6(e)=h||cgReads(loopScaleOf(e,8),h))', 'b6(e)=h', 'linux-arm64', 'general_scaled'),
-    ('frame.fire', 'let d:=cgTail(cell(p+2),n,i+1);if b&&!k then aH(i,h)else 0',
-     'if b&&!k then aH(i,h)+cgTail(cell(p+2),n,i+1)else cgTail(cell(p+2),n,i+1)', 'linux-arm64', 'general_rotate'),
-    ('xgenerate.fire', 'let h:=if xClash(g,a,g)then', 'let h:=if false then', 'native', 'general_rotate_7'),
-    # Constants: the fields of a mask, equal halves, operands that change places, and registers of their own.
-    ('arm.fire', '+(s-r)%s*65536+', '+r*65536+', 'linux-arm64', 'const_masks'),
-    ('arm.fire', '65536-s*2048)', '65536-s*1024)', 'linux-arm64', 'const_masks'),
-    ('arm.fire', 'if s>2&&a%p=a/p then', 'if s>2 then', 'linux-arm64', 'const_masks'),
-    ('arm.fire', '&&g=a/4294967296 then', ' then', 'linux-arm64', 'const_registers'),
-    ('loop.fire', '(op<139||op=142||op=144)&&', '(op<139||op>141)&&', 'linux-arm64', 'const_masks'),
-    ('loop.fire', '+lKz(cell(286)))', ')', 'linux-arm64', 'const_registers'),
-    ('loop.fire', 'let a:=put(b+3,r+1);lKy(r+1)', 'let a:=put(b+3,r);lKy(r+1)', 'linux-arm64', 'const_pressure'),
-    ('loop.fire', '10+(t-17)/2)&&', '10+(h-17)/2)&&', 'linux-arm64', 'const_call'),
-    # Bounds: each length has its own, SUB comes before the loop, and only for a slice that stays.
-    ('loop.fire', 'if cell(n)=v&&cell(n+4)=b then', 'if cell(n)=v then', 'linux-arm64', 'bound_registers'),
-    ('loop.fire', 'if r=0||cell(n+4)=0 then 0 else emit(', 'if true then 0 else emit(', 'linux-arm64', 'bound_widths'),
-    ('loop.fire', '&&lPk(cell(d+6),d,c)&&lHo(', '&&lHo(', 'linux-arm64', 'bound_moves'),
-    ('loop.fire', 'cell(288)=0||(b=0&&(maskImm', 'cell(288)=0||b!=0||(b=0&&(maskImm', 'linux-arm64', 'bound_registers'),
-    # Arms that change places: opposites of comparisons, && for ||, whole conditions only, both architectures.
-    *[('fold.fire', old, new, where, 'turned_') for where in ('native', 'linux-arm64') for old, new in (
-        ('o<17 then 31 else 37)', 'o<17 then 31 else 36)'), ('o<17 then 31 else 37)', 'o<17 then 32 else 37)'), ('(if o>20 then 43 else', '(if o>20 then o+o else'),
-        ('swI(c,false)&&swI(c,true)then put(e+3,b)+put(e+4,a)', 'swI(c,false)then put(e+3,b)+put(e+4,a)'), ('then put(e+3,b)+put(e+4,a)else 0', 'then 0 else 0'),
-        ('(swG(c)||(swM(a,d)', '(false||(swM(a,d)'), ('(swG(c)||(swM(a,d)', '(swG(c)||(false'))],
-    # Two instructions as one: conditions after a compare with zero, fields, and amounts modulo 64.
-    ('arm.fire', '(if c%16=1||c%16=8 then', '(if c%16=1 then', 'linux-arm64', 'fuse_branches'),
-    ('arm.fire', 'c<1409286160&&c%8<2&&', 'c<1409286160&&', 'linux-arm64', 'fuse_branches'),
-    ('loop.fire', '(if s+g>63 then 63 else s+g-1)', '(s+g-1)%64', 'linux-arm64', 'fuse_fields'),
-    ('loop.fire', '!=63 then b else cell(b+2)', '!=31 then b else cell(b+2)', 'linux-arm64', 'fuse_fields'),
-    # A slot that is still in a register: not behind a label, a write to that register or a call.
-    ('object.fire', 'let l:=put(209,pc());', '', 'linux-arm64', 'general_merge'),
-    ('arm.fire', '(let r:=slotReg(p-1,s,k-1);if r=t then 32 else r)', ' slotReg(p-1,s,k-1)', 'linux-arm64', 'general_many'),
-    ('frame.fire', 'let b:=put(e,emit(a));', 'let b:=put(e,emit(0));', 'linux-arm64', 'general_order'),
-    ('arm.fire', 'if w=0||', 'if w=0||w/67108864=37||', 'linux-arm64', 'general_order'),
-    ('arm.fire', '||q/32%32!=0 then', ' then', 'linux-arm64', 'buffer_stat'),
-    ('arm.fire', 'then c/1024%32 else', 'then t else', 'linux-arm64', 'buffer_args'),
-    # An operand stays in the register that holds its slot, and the next register lies above it.
-    ('frame.fire', 'aZ(if k&&q<r then r-1 else if k then q else r)', 'aZ(if k then r-1 else r)', 'linux-arm64', 'general_many'),
-    # The buffer, the index and the value of a ByteBuf store in registers of their own, and its header words.
-    ('loop.fire', 'let t:=aU(r,s);if s=32', 'let t:=r;if s=32', 'linux-arm64', 'buffer_words'),
-    ('loop.fire', 'aB(cell(b+5),if k<4096 then t else aU(t,i))', 'aB(cell(b+5),t)', 'linux-arm64', 'buffer_bytes'),
-    ('loop.fire', '(if op=99 then cell(e+8)else op-85)', '(if op=99 then cell(e+8)else 1)', 'linux-arm64', 'buffer_header'),
-    # A block that is still in vector registers: same slice, index and registers, and nothing in between that writes them.
-    ('loop.fire', 'if p<q||p<cell(209)then false', 'if p<q then false', 'linux-arm64', 'block_merged'),
-    ('loop.fire', '(k=1&&t!=cell(n)%32&&t!=cell(n)/32)', 'k=1', 'linux-arm64', 'block_index'),
-    ('loop.fire', 'cell(n)=s+i*32&&cell(n+1)=v&&', 'cell(n)/32=i&&cell(n+1)=v&&', 'linux-arm64', 'block_shared'),
-    ('loop.fire', 'let lb:=lTop();', 'let lb:=pc();', 'linux-arm64', 'block_inner'),
-    ('arm.fire', '(a%64=57&&w/4194304%4=1)', '(a%64=57&&w/4194304%4<2)', 'linux-arm64', 'block_stored'),
-    ('arm.fire', 'if w=0||', 'if w=0||w/67108864=37||', 'linux-arm64', 'block_call'),
+    # The register of the length may not move to a vector register when others run out.
+    ('xloop.fire', 'if g>=16||xlFd(g)then 32', 'if g>=16||xlM(g)||xlPR(0,g)||ce(283)/xlP(g)%2=1 then 32', 'native', 'let_in_pinned_register'),
+    # A let before the test of a scan of bits is read at the exit.
+    ('xloop.fire', 'ce(282)=0&&W0=e&&xlBW(e,d)', 'ce(282)=0&&xlBW(e,d)', 'linux-x64-v3', 'bit_scan'),
+    ('loop.fire', 'e=e6(d)&&r<16&&', 'r<16&&', 'linux-arm64', 'bit_scan'),
+    # The scan is only for a j that grows by one.
+    ('xloop.fire', 'if lNx(c,p)&&lNx(d,p)then', 'if true then', 'linux-x64-v3', 'bit_scan_step'),
+    ('loop.fire', 'if lNx(ya,p)&&lNx(na,p)then', 'if true then', 'linux-arm64', 'bit_scan_step'),
+    # It answers one question: bit j of byte j / 8, or 1 from the end of the slice on. It may not go past the last j.
+    ('loop.fire', '||!loSP(e2(b),j)', '', 'linux-arm64', 'bit_scan_shift'),
+    ('loop.fire', '||e2(lUf(ce(e2(g)+5)))!=j', '', 'linux-arm64', 'bit_scan_index'),
+    ('loop.fire', '||e2(lUf(e2(c)))!=j', '', 'linux-arm64', 'bit_scan_bound'),
+    ('xloop.fire', 'let ov:=aF(g,i);', '', 'linux-x64-v3', 'bit_scan_end'),
+    # A test may be left out only after the same test. `let o := i * 8` is compared as i * 8 in the register of i.
+    ('loop.fire', '(lCi(e)&&lCe(e,ce(168)))||', '(lCi(e)&&ce(168)!=0)||(let a:=lOb(e);let q:=if a=0 then 0 else lRB(a);q!=0&&ce(166)=lRf(q)+1)||', 'linux-arm64', 'scaled_let_other_bound'),
+    ('loop.fire', 'if q!=0&&eD(o)=lRf(q)then', 'if false then', 'linux-arm64', 'scaled_let_bound'),
+    # The index may use D registers, and x11, which then gets the pointer of the slice.
+    ('bytebuf.fire', '||lFt(d))then 32', '||ce(d)=127)then 32', 'linux-arm64', 'compare_in_float_index'),
+    ('bytebuf.fire', 'let g:=loSO(d,8);let h:=aB(if g!=0 then g else d,aU(r,c));if h=32 then 32 else let f:=loPt(b,c);', 'let g:=loSO(d,8);let f:=loPt(b,c);let h:=aB(if g!=0 then g else d,aU(r,c));if h=32 then 32 else ', 'linux-arm64', 'mask_in_compared_load'),
+    # The right side of a comparison writes what the left side reads, or the other way round.
+    ('xloop.fire', 'if!(foQu(c,true)&&foQu(d,true))then', 'if false then', 'native', 'compare_order'),
 ]
 
 

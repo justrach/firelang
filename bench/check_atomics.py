@@ -48,29 +48,27 @@ REJECTED = [
     ('escaping Atomics',
      'def w(c: Atomics) : Atomics := c',
      'a borrowed slice or View cannot escape its scope'),
-    ('partial worker in a total caller',
-     PARTIAL + 'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, drain, 4)',
-     'partial function not allowed in proofs or total definitions'),
-    ('partial worker without a thread count',
-     PARTIAL + 'partial def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, drain)',
-     'a partial worker needs a thread count'),
+    ('A theorem about a def with a partial worker',
+     'partial def w(i: u64) : u64 := i\n'
+     'def f(n: u64) : u64 := parSum(n, w)\ntheorem t(n: u64) : f(n) < 9 := by decide',
+     'a theorem, a contract or a package cannot call `f`'),
     ('theorem over a partial worker',
      PARTIAL + 'theorem t(i: u64) : drain(i, i) = 0 := by decide',
-     'missing service'),
+     'a contract or theorem cannot use a service'),
     ('partial worker requirement on the length',
      PARTIAL + 'partial def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(3), n, drain, 4)',
-     'cannot prove parFor worker requirement for every index'),
+     'cannot prove the worker\'s requirement for every index'),
     ('partial worker requirement on an index',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic] requires i < 4 := if i = 9 then w(i, c) else i\n'
      'partial def h() : Buffer uses [Atomic] := parFor(buffer(2), 5, w, 4)',
-     'cannot prove parFor worker requirement for every index'),
+     'cannot prove the worker\'s requirement for every index'),
     ('unproved index in a partial worker',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic] := let a := atomicAdd(c, i, 1); w(i, c)',
      'cannot prove atomic index < len(counters)'),
     ('partial worker returning a bool',
      'partial def w(i: u64, c: Atomics) : bool := w(i, c)\n'
      'partial def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, w, 4)',
-     'parFor requires a total (u64, Atomics) to u64 worker'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('partial caller without the Io of its worker',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic, Io] := if Io.isatty(i) = 1 then 1 else w(i, c)\n'
      'partial def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, w, 4)',
@@ -99,18 +97,18 @@ REJECTED = [
     ('worker that reads the clock',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Clock] := i\n'
      'def h(n: u64) : Buffer uses [Atomic, Clock] := parFor(buffer(1), n, w)',
-     'parFor requires a total (u64, Atomics) to u64 worker'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('worker that ignores an Io error',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic, Io] := let r := Io.close(i); w(i, c)',
      'unhandled error Io.Invalid'),
     ('worker that leaves one Io error to its caller',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic, Io] :=\n'
-     '  let r := try Io.close(i) catch Io.Invalid then 0; w(i, c)',
+     '  let r := try Io.close(i) catch Io.Invalid then return 0; w(i, c)',
      'Io.Failure'),
     ('worker that declares an error',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic, Io] throws [Io.Invalid, Io.Failure] := try Io.close(i)\n'
      'partial def h(n: u64) : Buffer uses [Atomic, Io] := parFor(buffer(2), n, w, 4)',
-     'throws'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('lending a borrowed owner',
      PARTIAL + 'partial def h(n: u64) : u64 uses [Atomic] :=\n'
      '  let b := buffer(2); let v := borrow(b); let c := parFor(b, n, drain, 4); len(v)',
@@ -121,9 +119,6 @@ REJECTED = [
     ('fifth argument',
      PARTIAL + 'partial def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, drain, 4, 4)',
      'too many arguments'),
-    ('wait in a total definition',
-     'def w(i: u64, c: Atomics) : u64 uses [Atomic] requires len(c) = 1 := atomicWait(c, 0, 0)',
-     'atomicWait may never return'),
     ('wait on an unproved index',
      'partial def w(i: u64, c: Atomics) : u64 uses [Atomic] := atomicWait(c, 1, 0)',
      'cannot prove atomic index < len(counters)'),
@@ -135,18 +130,18 @@ REJECTED = [
      'cannot prove subtraction stays nonnegative'),
     ('pure worker',
      'def w(i: u64) : u64 := i\ndef h(n: u64) : Buffer uses [Atomic] := parFor(buffer(1), n, w)',
-     'parFor requires a total (u64, Atomics) to u64 worker'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('worker with another effect',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Console.Write] := printWord(i)\n'
      'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(1), n, w)',
-     'parFor requires a total (u64, Atomics) to u64 worker'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('worker requirement on an index',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic] requires i < 10 requires len(c) = 1 := atomicAdd(c, 0, i)\n'
      'def h() : Buffer uses [Atomic] := parFor(buffer(1), 11, w)',
-     'cannot prove parFor worker requirement for every index'),
+     "cannot prove the worker's requirement for every index"),
     ('worker requirement on the length',
      WORKER + 'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, bump)',
-     'cannot prove parFor worker requirement for every index'),
+     "cannot prove the worker's requirement for every index"),
     ('atomic in a contract',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic] requires len(c) = 1 requires atomicLoad(c, 0) = 0 := i',
      'atomic operations cannot appear in contracts or theorems'),
@@ -171,7 +166,7 @@ REJECTED = [
      WORKER + 'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(1), n, bump)\n'
      'def first(n: u64) : u64 uses [Atomic] := let b := h(n); if 0 < len(b) then get(b, 0) else 0\n'
      'theorem t() : first(4) = 4 := by decide',
-     'missing service'),
+     'a contract or theorem cannot use a service'),
 ]
 
 # Eight workers and one word maximize contention: any lost update shows.
@@ -283,6 +278,39 @@ def bitCheck(n: u64, slot: u64) : u64 uses [Atomic] :=
 '''
 
 
+# Workers and callers with loops of their own.
+LOOPS = '''
+partial def spread(i: u64, c: Atomics) : u64 uses [Atomic]
+  requires len(c) = 16
+:= bins(0, i, c)
+partial def bins(j: u64, i: u64, c: Atomics) : u64 uses [Atomic]
+  requires len(c) = 16
+:= if j >= 40 then 0 else
+  let q := atomicAdd(c, Bit.add(i, j) % 16, 1);
+  bins(j + 1, i, c)
+partial def squares(i: u64, c: Atomics) : u64 uses [Atomic]
+  requires i < len(c)
+:= atomicStore(c, i, sumTo(0, 1000 + i % 7, 0))
+partial def sumTo(i: u64, n: u64, s: u64) : u64 :=
+  if i >= n then s else sumTo(i + 1, n, Bit.add(s, Bit.mul(i, i)))
+partial def fill(b: Buffer, i: u64) : Buffer
+  ensures len(result) = len(b)
+:= if i >= len(b) then b else fill(set(b, i, Bit.mul(i, 3) % 100), i + 1)
+partial def total(v: View, i: u64, s: u64) : u64 :=
+  if i >= len(v) then s else total(v, i + 1, Bit.add(s, get(v, i)))
+partial def run(which: u64) : u64 uses [Atomic] :=
+  let b := if which = 0 then parFor(buffer(16), 5000, spread) else
+           if which = 1 then parFor(buffer(2000), 2000, squares) else fill(buffer(50), 0);
+  total(borrow(b), 0, 0)
+#eval run(0)
+#eval run(1)
+#eval run(2)
+'''
+
+
+def expected_loops():
+    return ['run(0) = 200000', f'run(1) = {sum(j * j for i in range(2000) for j in range(1000 + i % 7))}',
+            f'run(2) = {sum(i * 3 % 100 for i in range(50))}']
 # Each index needs all the others to run at the same time, so this only ends if
 # the runtime starts exactly as many threads as the program asked for.
 PARTIES = '''partial def meet(c: Atomics, n: u64) : u64 uses [Atomic]
@@ -471,6 +499,8 @@ def check_native(work):
     for _ in range(5):
         got = subprocess.check_output([str(stress)], text=True).splitlines()
         assert got == want, (got, want)
+    loops = subprocess.check_output([str(build(work, 'loops', LOOPS))], text=True).splitlines()
+    assert loops == expected_loops(), loops
     if platform.machine() == 'arm64' and platform.system() == 'Darwin':
         text = disassembly(stress)
         for ins in ('ldaddal', 'ldumaxal', 'lduminal', 'casal', 'ldar',
@@ -509,7 +539,7 @@ def check_native(work):
 def check_threads(work):
     want = ['24', '276', '24', '20000', '42949672960000', '42949672960000', '100000', '100000', '100000']
     runs = [('native', [str(build(work, 'parties', PARTIES))])]
-    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static')
+    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')
     if platform.machine() == 'x86_64' and cross and qemu:
         obj, exe = work / 'parties-arm64.o', work / 'parties-arm64'
         obj.write_bytes(compile_program(PARTIES, '--linux-arm64').stdout)
@@ -528,7 +558,7 @@ def check_wakes(work):
     runs = [('native', [cc], [], 20_000)]
     if sys.platform == 'linux':
         runs.append(('as on macOS', [cc, '-U__linux__'], [], 10_000))
-    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static')
+    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')
     if platform.machine() == 'x86_64' and cross and qemu:
         runs.append(('linux-arm64', [cross, '-static'], [qemu], 3_000))
     for name, compiler, before, rounds in runs:
@@ -541,7 +571,7 @@ def check_wakes(work):
 
 def check_endings(work):
     runs = [('native', [str(build(work, 'endings', ENDINGS))])]
-    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static')
+    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')
     if platform.machine() == 'x86_64' and cross and qemu:
         obj, exe = work / 'endings-arm64.o', work / 'endings-arm64'
         obj.write_bytes(compile_program(ENDINGS, '--linux-arm64').stdout)

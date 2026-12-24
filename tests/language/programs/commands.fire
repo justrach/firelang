@@ -1,0 +1,27 @@
+-- Proc runs commands of the system's shell. The text ends with a NUL. A status is 256 times the exit code.
+-- stdout: "3 0 7 one two 4\n"
+def status(command: Bytes) : u64 uses [Proc] := try Proc.system(command) catch _ then return 9999
+def start(command: Bytes, write: u64) : u64 uses [Proc] := try Proc.popen(command, write) catch _ then return 0
+def finish(pipe: u64) : u64 uses [Proc] := try Proc.pclose(pipe) catch _ then return 9999
+def send(pipe: u64, s: Bytes) : u64 uses [Proc] := try Proc.write(pipe, s) catch _ then return 0
+def fill(fd: u64, m: MutBytes) : u64 uses [Io] ensures result <= byteLen(m) := try Io.read(fd, m) catch _ then return 0
+partial def main() : u64 uses [Io, Proc] := {
+  let out := pushNumber(byteBuf(0), status("exit 3\0") / 256);
+  push(out, ' ');
+  pushNumber(out, status("true\0"));
+  push(out, ' ');
+  -- The command reads what we write.
+  let to := start("read x; exit $x\0", 1);
+  let _ := send(to, "7\n");
+  pushNumber(out, finish(to) / 256);
+  push(out, ' ');
+  -- We read what the command writes. The lower half of the handle is the number of the file.
+  let from := start("printf 'one two'; exit 4\0", 0);
+  let text := byteBuf(100);
+  let n := fill(from % 4294967296, byteBufMutBytes(text));
+  append(out, text[0..n]);
+  push(out, ' ');
+  pushNumber(out, finish(from) / 256);
+  push(out, '\n');
+  print(out)
+}

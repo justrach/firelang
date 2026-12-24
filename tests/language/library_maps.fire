@@ -1,0 +1,243 @@
+-- A missing key, also in a map that has no key at all.
+#eval mapGet(byteBuf(0), "a") -- = 0
+#eval mapFind(byteBuf(0), "a") -- = 0
+#eval mapCount(byteBuf(0)) -- = 0
+#eval mapNext(byteBuf(0), 0) -- = 0
+#eval mapValue(byteBuf(0), 0) -- = 0
+#eval mapKey(byteBuf(0), 0) -- = 0
+#eval mapKeyEnd(byteBuf(0), 0) -- = 0
+def missing(x: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "ab", x);
+  mapGet(m, "a") +% mapGet(m, "abc") +% mapGet(m, "") +% mapFind(m, "b") +% mapGet(m, "AB")
+}
+#eval missing(5) -- = 0
+
+-- mapSet gives a key its number, the last one counts. mapAdd adds, and a new key starts at 0.
+def setTwice(x: u64, y: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "k", x);
+  mapSet(m, "k", y);
+  mapCount(m) *% 1000 +% mapGet(m, "k")
+}
+#eval setTwice(5, 7) -- = 1007
+#eval setTwice(7, 0) -- = 1000
+def added(x: u64, y: u64) : u64 := {
+  let m := byteBuf(0);
+  mapAdd(m, "k", x);
+  mapAdd(m, "k", y);
+  mapGet(m, "k")
+}
+#eval added(5, 7) -- = 12
+#eval added(0, 0) -- = 0
+#eval added(18446744073709551615, 3) -- = 2
+#eval added(10, 0 -% 4) -- = 6
+def large(x: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "big", x);
+  mapGet(m, "big")
+}
+#eval large(18446744073709551615) -- = 18446744073709551615
+
+-- A key with the number 0 is there: it has an entry and is counted.
+def zero(x: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "z", x);
+  mapCount(m) *% 10 +% (if mapFind(m, "z") > 0 then 1 else 0)
+}
+#eval zero(0) -- = 11
+
+-- The empty text is a key, and keys that differ only in zero bytes or in length are different keys.
+def alike(x: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "", 1);
+  mapSet(m, "\0", 2);
+  mapSet(m, "a", 3);
+  mapSet(m, "a\0", 4);
+  mapSet(m, "abcdefgh", 5);
+  mapSet(m, "abcdefghi", 6);
+  mapSet(m, "abcdefg", 7);
+  let digits := 0;
+  digits := digits *% 10 +% mapGet(m, "");
+  digits := digits *% 10 +% mapGet(m, "\0");
+  digits := digits *% 10 +% mapGet(m, "a");
+  digits := digits *% 10 +% mapGet(m, "a\0");
+  digits := digits *% 10 +% mapGet(m, "abcdefgh");
+  digits := digits *% 10 +% mapGet(m, "abcdefghi");
+  digits := digits *% 10 +% mapGet(m, "abcdefg");
+  mapCount(m) *% 10000000 +% digits +% x
+}
+#eval alike(0) -- = 71234567
+
+-- mapNext goes through the entries in the order of insertion. mapKey and mapKeyEnd say where the key is in
+-- the map, pushKey copies it, and mapValue reads the number.
+def shownEntry(b: ByteBuf, m: Bytes, e: u64) : ByteBuf := {
+  pushKey(b, m, e);
+  push(b, '=');
+  pushNumber(b, mapValue(m, e));
+  push(b, ';');
+  b
+}
+partial def inOrder(m: Bytes, e: u64, b: ByteBuf) : ByteBuf :=
+  if e = 0 then b else inOrder(m, mapNext(m, e), shownEntry(b, m, e))
+def listed(m: Bytes, es: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for i in 0..count(es) { shownEntry(b, m, item(es, i)); }
+  b
+}
+def fruit(x: u64) : ByteBuf := {
+  let m := byteBuf(0);
+  mapAdd(m, "pear", 2);
+  mapAdd(m, "apple", 5);
+  mapAdd(m, "Zebra", 2);
+  mapAdd(m, "app", 9);
+  mapAdd(m, "pear", x);
+  mapAdd(m, "", 2);
+  m
+}
+def walked(x: u64) : bool := {
+  let m := fruit(x);
+  equal(inOrder(m, mapNext(m, 0), byteBuf(0)), "pear=2;apple=5;Zebra=2;app=9;=2;")
+}
+#eval walked(0) -- = true
+
+-- mapByKey lists the entries with the keys in the order of their bytes.
+def byKey(x: u64) : bool := {
+  let m := fruit(x);
+  let es := mapByKey(m);
+  equal(listed(m, es), "=2;Zebra=2;app=9;apple=5;pear=2;")
+}
+#eval byKey(0) -- = true
+-- mapByValue has the largest number first, and equal numbers in the order of their keys.
+def byValue(x: u64, want: Bytes) : bool := {
+  let m := fruit(x);
+  let es := mapByValue(m);
+  equal(listed(m, es), want)
+}
+#eval byValue(0, "app=9;apple=5;=2;Zebra=2;pear=2;") -- = true
+#eval byValue(100, "pear=102;app=9;apple=5;=2;Zebra=2;") -- = true
+#eval byValue(0 -% 3, "pear=18446744073709551615;app=9;apple=5;=2;Zebra=2;") -- = true
+-- 0 comes last.
+#eval byValue(0 -% 2, "app=9;apple=5;=2;Zebra=2;pear=0;") -- = true
+def emptyLists(x: u64) : u64 := {
+  let m := byteBuf(0);
+  let a := mapByKey(m);
+  let b := mapByValue(m);
+  count(a) +% count(b) +% x
+}
+#eval emptyLists(0) -- = 0
+
+-- The key of an entry is the part of the map between mapKey and mapKeyEnd.
+def partOf(m: Bytes, e: u64) : u64 := {
+  let a := mapKey(m, e);
+  let z := mapKeyEnd(m, e);
+  if equal(m[a..z], "hello") then (z -% a) *% 100 +% mapValue(m, e) else 0
+}
+def keyPart(x: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "hello", x);
+  partOf(m, mapFind(m, "hello"))
+}
+#eval keyPart(42) -- = 542
+
+-- An entry stays the same while the map grows, and the number can be changed behind it.
+def stable(n: u64) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, "first", 7);
+  let e := mapFind(m, "first");
+  for i in 0..n {
+    let key := pushNumber(byteBuf(0), i);
+    mapSet(m, key, i);
+  }
+  mapAdd(m, "first", 1);
+  let same := if mapFind(m, "first") = e then 1 else 0;
+  same *% 100 +% mapValue(m, e)
+}
+#eval stable(0) -- = 108
+#eval stable(20000) -- = 108
+
+-- Many keys: each number is found again, and no key is counted twice.
+def counted(n: u64, d: u64) : ByteBuf
+  requires d > 0
+:= {
+  let m := byteBuf(0);
+  for i in 0..n {
+    let key := append(byteBuf(0), "key-");
+    pushNumber(key, i % d);
+    mapAdd(m, key, i);
+  }
+  m
+}
+def get(n: u64, d: u64, k: u64) : u64
+  requires d > 0
+:= {
+  let m := counted(n, d);
+  let key := append(byteBuf(0), "key-");
+  pushNumber(key, k);
+  mapGet(m, key)
+}
+def size(n: u64, d: u64) : u64
+  requires d > 0
+:= {
+  let m := counted(n, d);
+  mapCount(m)
+}
+#eval size(100000, 100000) -- = 100000
+#eval size(100000, 30000) -- = 30000
+#eval get(100000, 100000, 0) -- = 0
+#eval get(100000, 100000, 99999) -- = 99999
+#eval get(100000, 100000, 100000) -- = 0
+#eval get(100000, 30000, 0) -- = 180000
+#eval get(100000, 30000, 9999) -- = 219996
+#eval get(100000, 30000, 29999) -- = 179997
+-- The lists of a large map, as the sum of the numbers weighted with their places.
+def weight(m: Bytes, es: Bytes) : u64 := {
+  let t := 0;
+  for i in 0..count(es) { t += i *% mapValue(m, item(es, i)); }
+  t
+}
+def keyWeight(n: u64, d: u64) : u64
+  requires d > 0
+:= {
+  let m := counted(n, d);
+  let es := mapByKey(m);
+  weight(m, es)
+}
+def valueWeight(n: u64, d: u64) : u64
+  requires d > 0
+:= {
+  let m := counted(n, d);
+  let es := mapByValue(m);
+  weight(m, es)
+}
+#eval keyWeight(5000, 3000) -- = 17176920510
+#eval valueWeight(5000, 3000) -- = 14823835000
+-- The key of an entry as a part of the map.
+def keyIs(x: u64) : bool := {
+  let m := byteBuf(0);
+  mapSet(m, "hello", x);
+  mapSet(m, "you", 2);
+  let e := mapFind(m, "hello");
+  let a := mapKey(m, e);
+  let z := mapKeyEnd(m, e);
+  equal(m[a..z], "hello") && len(m[mapKey(m, 0)..mapKeyEnd(m, 0)]) = 0
+}
+#eval keyIs(3)  -- = true
+
+-- mapNew numbers the keys in the order in which they come. A key that is there keeps its number.
+def numbered(s: Bytes): u64 := {
+  let m := byteBuf(0);
+  let t := 0;
+  for w in words(s) { mapNew(m, w); t = t *% 10 +% mapGet(m, w); }
+  t *% 100 +% mapCount(m)
+}
+#eval numbered("")  -- = 0
+#eval numbered("b a b c a d b")  -- = 10213004
+#eval numbered("x x x")  -- = 1
+def numberedMany(n: u64): u64 := {
+  let m := byteBuf(0);
+  let bad := 0;
+  for i in 0..n { let k := f"{i % 700}"; mapNew(m, k); if mapGet(m, k) != i % 700 { bad += 1; } }
+  bad *% 10000 +% mapCount(m)
+}
+#eval numberedMany(3000)  -- = 700

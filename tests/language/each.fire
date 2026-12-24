@@ -1,0 +1,63 @@
+-- for x in lines(s), words(s), split(s, c), bytes(s) and items(xs).
+def is(a: Bytes, b: Bytes) : bool := equal(a, b)
+def showLines(s: Bytes) : ByteBuf := { let b := byteBuf(0); for x in lines(s) { append(b, f"[{x}]"); } b }
+def showWords(s: Bytes) : ByteBuf := { let b := byteBuf(0); for x in words(s) { append(b, f"[{x}]"); } b }
+def showParts(s: Bytes, c: u64) : ByteBuf := { let b := byteBuf(0); for x in split(s, c) { append(b, f"[{x}]"); } b }
+-- The last line needs no line end. An empty text has no line, "\n" has one.
+#eval is(showLines("ab\n\nc\n"), "[ab][][c]")  -- = true
+#eval is(showLines("ab\nc"), "[ab][c]")  -- = true
+#eval is(showLines(""), "")  -- = true
+#eval is(showLines("\n"), "[]")  -- = true
+#eval is(showLines("\n\n"), "[][]")  -- = true
+-- Words are never empty.
+#eval is(showWords("  ab c\t\nde "), "[ab][c][de]")  -- = true
+#eval is(showWords("a"), "[a]")  -- = true
+#eval is(showWords(" \n "), "")  -- = true
+#eval is(showWords(""), "")  -- = true
+-- n separators make n + 1 parts.
+#eval is(showParts("a,b", ','), "[a][b]")  -- = true
+#eval is(showParts(",a,,", ','), "[][a][][]")  -- = true
+#eval is(showParts("", ','), "[]")  -- = true
+#eval is(showParts("ab", ','), "[ab]")  -- = true
+def total(xs: Bytes) : u64 := { let t := 0; for x in items(xs) { t := t *% 10 +% x; } t }
+def shout(s: Bytes) : ByteBuf := { let b := byteBuf(0); for c in bytes(s) { push(b, toUpper(c)); } b }
+#eval total(numbers("1 2 3"))  -- = 123
+#eval total(byteBuf(0))  -- = 0
+#eval total(byteBuf(7))  -- = 0
+#eval is(shout("a-Z"), "A-Z")  -- = true
+#eval is(shout(""), "")  -- = true
+-- The text or list can be any expression; it is computed once.
+def made(n: u64) : u64 := { let t := 0; for x in items(numbers(f"{n} {n} 7")) { t += x; } t }
+def cut(s: Bytes) : u64 := { let t := 0; if len(s) > 2 { for w in words(s[2..]) { t := t *% 10 +% len(w); } } t }
+#eval made(4)  -- = 15
+#eval cut("abc de f")  -- = 121
+-- break, continue and return, and loops in loops.
+def some(s: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  for line in lines(s) {
+    if len(line) = 0 { continue; }
+    if line[0] = '#' { break; }
+    for w in words(line) {
+      if equal(w, "-") { break; }
+      for c in bytes(w) { if c = 'x' { continue; } push(b, c); }
+      push(b, '.');
+    }
+    push(b, '/');
+  }
+  b
+}
+#eval is(some("ab xc\n\nd - e\n#\nf"), "ab.c./d./")  -- = true
+def place(s: Bytes, t: Bytes) : u64 := { let n := 0; for w in words(s) { if equal(w, t) { return n; } n += 1; } 99 }
+#eval place("a bc d", "bc")  -- = 1
+#eval place("a bc d", "b")  -- = 99
+-- The body can append to the list, and the loop goes on with that.
+def queue() : u64 := { let q := push64(byteBuf(0), 1); let n := 0; for x in items(q) { if x < 20 { push64(q, x *% 2); push64(q, x *% 2 +% 1); } n += 1; } n }
+#eval queue()  -- = 39
+-- The name hides one from outside only in the loop, and the body can change it.
+def hidden(x: u64, s: Bytes) : u64 := { let n := 0; for x in split(s, ' ') { n += len(x); } n *% 10 +% x }
+def changed(xs: Bytes) : u64 := { let t := 0; for x in items(xs) { x *= 2; t += x; } t }
+#eval hidden(7, "ab cd  e")  -- = 57
+#eval changed(numbers("1 2 3"))  -- = 12
+-- What the solver knows about the part: a byte at its first place, if it is not empty.
+def firsts(s: Bytes) : u64 := { let t := 0; for x in split(s, ',') { if len(x) > 0 { t := t % 1000000 * 10 + x[0] % 10; } } t }
+#eval firsts("0,1,,2")  -- = 890

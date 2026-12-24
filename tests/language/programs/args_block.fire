@@ -1,0 +1,13 @@
+-- An argument gets a name inside of a block.
+-- args: "one" "two"
+-- stdout: "one\ntwo\n"
+def main() : u64 uses [Io, Cli] := {
+  for i in 1..Cli.argc() {
+    if i < Cli.argc() {
+      let name := Cli.arg(i);
+      push(name, '\n');
+      print(name);
+    }
+  }
+  0
+}

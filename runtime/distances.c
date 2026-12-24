@@ -2,12 +2,18 @@
 // computation for every backend, including the tail of each vector sweep.
 #if defined(FIRE_GRID_CPU_ONLY) && !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE // Keeps sysconf's processor count visible on macOS.
 #endif
 #include "grid.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
+#endif
 
 #ifdef FIRE_GRID_CPU_ONLY
 static const char *fire_backend(void) {
@@ -105,9 +111,50 @@ static uint64_t pair_count(uint64_t count, uint64_t ordered) {
     return count < 2 ? 0 : count * (count - 1) / (ordered ? 1 : 2);
 }
 
-// Callers validate the input before scheduling. At most 88*87 results;
-// for Metal the same allocation first holds the full job list.
-static uint64_t *run(const Word *words, uint64_t count, uint64_t ordered, Sweep sweep, Cell cell) {
+typedef struct {
+    const Word *words;
+    uint64_t count, total;
+    Sweep sweep;
+    Cell cell;
+    uint64_t *out; // Each entry names its pair until the distance replaces it.
+} Pairs;
+
+static void measure(const Pairs *p, uint64_t first, uint64_t end) {
+    for (uint64_t k = first; k < end; k++) {
+        const Word column = p->words[p->out[k] / p->count], row = p->words[p->out[k] % p->count];
+        p->out[k] = p->cell ? matrix(column, row, p->cell) : grid(column, row, p->sweep);
+    }
+}
+
+#ifndef _WIN32
+typedef struct { Pairs pairs; uint64_t step; _Atomic uint64_t next; } Shared;
+
+// Pairs differ in size, so workers claim a few at a time. Joining publishes them.
+static void *worker(void *arg) {
+    Shared *s = arg;
+    for (uint64_t k; (k = atomic_fetch_add_explicit(&s->next, s->step, memory_order_relaxed)) < s->pairs.total;)
+        measure(&s->pairs, k, s->pairs.total - k < s->step ? s->pairs.total : k + s->step);
+    return NULL;
+}
+
+static void measure_on_cores(const Pairs *pairs) {
+    enum { MAX_THREADS = 16 };
+    const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    uint64_t count = cpus > MAX_THREADS ? MAX_THREADS : cpus > 0 ? (uint64_t)cpus : 1, started = 0;
+    if (count > pairs->total) count = pairs->total;
+    Shared shared = {*pairs, pairs->total / 1024 + 1, 0};
+    pthread_t threads[MAX_THREADS - 1];
+    while (started + 1 < count && !pthread_create(&threads[started], NULL, worker, &shared)) ++started;
+    worker(&shared); // Covers every pair if no thread starts.
+    while (started) pthread_join(threads[--started], NULL);
+}
+#else
+static void measure_on_cores(const Pairs *pairs) { measure(pairs, 0, pairs->total); }
+#endif
+
+// Callers validate the input before scheduling. At most 88*87 results; the
+// same allocation first holds the job list, for Metal and for CPU threads.
+static uint64_t *run(const Word *words, uint64_t count, uint64_t ordered, Sweep sweep, Cell cell, int cores) {
 #ifdef FIRE_GRID_CPU_ONLY
     if (!sweep && !cell) return NULL;
 #endif
@@ -120,17 +167,19 @@ static uint64_t *run(const Word *words, uint64_t count, uint64_t ordered, Sweep 
             if (i == j) continue;
             const uint64_t col = words[i].length <= words[j].length ? i : j;
             const uint64_t row = col == i ? j : i;
-            if (cell) out[k++] = matrix(words[col], words[row], cell);
-            else if (sweep) out[k++] = grid(words[col], words[row], sweep);
-            else out[k++] = col * count + row;
+            out[k++] = col * count + row;
         }
     }
 #ifndef FIRE_GRID_CPU_ONLY
-    if (!sweep && !cell && !fire_metal_run(words, count, out, total)) {
+    if (!sweep && !cell) {
+        if (fire_metal_run(words, count, out, total)) return out;
         free(out);
         return NULL;
     }
 #endif
+    const Pairs pairs = {words, count, total, sweep, cell, out};
+    if (cores) measure_on_cores(&pairs);
+    else measure(&pairs, 0, total);
     return out;
 }
 
@@ -143,12 +192,12 @@ static int valid_pairs(const Word *words, uint64_t count, uint64_t ordered) {
 
 uint64_t *fire_grid_run(const Word *words, uint64_t count, uint64_t ordered, Sweep sweep) {
     if (!valid_pairs(words, count, ordered)) return NULL;
-    return run(words, count, ordered, sweep, NULL);
+    return run(words, count, ordered, sweep, NULL, 0);
 }
 
 uint64_t *fire_matrix_run(const Word *words, uint64_t count, uint64_t ordered, Cell cell) {
     if (!cell || !valid_pairs(words, count, ordered)) return NULL;
-    return run(words, count, ordered, NULL, cell);
+    return run(words, count, ordered, NULL, cell, 0);
 }
 
 static void fatal(const char *reason) {
@@ -185,16 +234,18 @@ static void dispatch(const uint32_t *data, uint64_t count, uint64_t sum, uint64_
     (void)shader;
 #else
     if (total && vector && shader && (metal || (automatic && cells >= 200000000)) && fire_metal_init(shader)) {
-        out = run(words, count, ordered, NULL, NULL);
+        out = run(words, count, ordered, NULL, NULL, 0);
         if (out) used = "metal";
     }
 #endif
     if (total && !out) {
         if (cell) {
-            out = run(words, count, ordered, NULL, cell);
+            // A cell may call checked definitions that need the main stack.
+            out = run(words, count, ordered, NULL, cell, 0);
         } else {
             const int use_vector = simd || ((automatic || metal) && cells >= 65536);
-            out = run(words, count, ordered, use_vector ? vector : scalar, NULL);
+            // Threads start in well under the time this many cells take.
+            out = run(words, count, ordered, use_vector ? vector : scalar, NULL, use_vector && cells >= 1048576);
             if (use_vector) used = GRID_VECTOR;
         }
         if (!out) fatal("cannot allocate distances");

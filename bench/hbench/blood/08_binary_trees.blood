@@ -1,0 +1,60 @@
+// hbench 08_binary_trees: build, walk and free many perfect binary trees (depths 4 to 17).
+// Differences from the C program:
+// - a node is one 16-byte heap cell of a recursive enum instead of a malloc'd struct; `Nil`
+//   stands for the NULL pointer, so leaves are allocated as in C;
+// - children are allocated before their parent (as in the Rust program), C allocates the parent first;
+// - a tree is freed by the compiler's drop code when its owner goes out of scope, as in Rust.
+namespace app
+
+enum Tree {
+    Nil
+    Node { left: Tree, right: Tree }
+}
+
+@overflow(wrap)
+priv fn make_tree(depth: i32) -> Tree {
+    if depth > 0 {
+        Tree.Node { left: make_tree(depth - 1), right: make_tree(depth - 1) }
+    } else {
+        Tree.Node { left: .Nil, right: .Nil }
+    }
+}
+
+@overflow(wrap)
+priv fn check_tree(t: Tree) -> i64 {
+    match t {
+        .Node { left, right } => {
+            if left is .Nil { 1 } else { 1 + check_tree(left) + check_tree(right) }
+        }
+        .Nil => 0
+    }
+}
+
+const MIN_DEPTH: i32 = 4
+const MAX_DEPTH: i32 = 16
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let stretch_check: i64 = 0
+    {
+        let stretch = make_tree(MAX_DEPTH + 1)
+        stretch_check = check_tree(stretch)
+    }
+
+    let long_lived = make_tree(MAX_DEPTH)
+
+    let total_check: i64 = 0
+    let depth = MIN_DEPTH
+    while depth <= MAX_DEPTH {
+        let iterations: i32 = 1 << (MAX_DEPTH - depth + MIN_DEPTH)
+        let check: i64 = 0
+        for _i in 0..iterations {
+            let t = make_tree(depth)
+            check += check_tree(t)
+        }
+        total_check += check
+        depth += 2
+    }
+
+    let long_check = check_tree(long_lived)
+    std.sys.Stdio.write_out("RESULT=$stretch_check:$total_check:$long_check\n")?
+}

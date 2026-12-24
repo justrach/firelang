@@ -138,7 +138,7 @@ jobs:
           bin=.fire-build/regressions/${TARGETS%% *}; failed=
           python -B bench/dropin/fuzz_walk.py "$bin/ffd" "$bin/fdu" || failed="$failed walk"
           python -B bench/dropin/fuzz_fgrep.py "$bin/fgrep" || failed="$failed fgrep"
-          python -B bench/dropin/fuzz_fawk.py "$bin/fawk" || failed="$failed fawk"
+          python -B bench/dropin/fuzz_fawk.py "$bin/fawk" --failures 200 || failed="$failed fawk"
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

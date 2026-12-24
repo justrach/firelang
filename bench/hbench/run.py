@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Build and time Fire vs the host C compiler on the five hbench kernels.
+"""Build and time the hbench kernels: Fire against C and, with --upstream, Rust, Zig and Go.
+With --langs also Blood (https://github.com/anomalyco/blood): blood/ has our ports, hbench has none.
 
-Cold-process wall time, 1 warmup + 2 timed passes (median). Exact RESULT=
-parity is required; a mismatch exits nonzero.
+Each run is a new process: 1 warmup and 5 timed runs, median. All languages take turns, so that
+noise falls on all of them alike. Every run has to print the same RESULT= line, or nothing is reported.
+The JSON report also has the peak memory of one more run (Linux, with GNU time).
 
-Every process has a per-run timeout so a bad Fire binary cannot hang the host.
+--upstream DIR is a checkout of https://github.com/hlangdev/hbench. Its Rust, Zig and Go programs are
+built with the flags that its scripts/run.py uses. The C programs in c/ are copies of the ones there.
 """
 from __future__ import annotations
 
@@ -16,258 +19,165 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BUILD = ROOT / '.fire-build' / 'hbench'
-BENCHES = (
-    ('01_sieve', 'odd-only bit sieve, 100M'),
-    ('02_nbody', '5-body f64, 20M steps'),
-    ('03_matmul', '512x512 f64, i-k-j'),
-    ('04_mandelbrot', '2048x2048, 256 iter'),
-    ('05_quicksort', 'Hoare u64, 2M elems'),
-)
-
-# Fire 0.0.3.6 numbers from the H chart (Linux x86_64, Ryzen 9 7950X).
-BASELINE_FIRE_MS = {
-    '01_sieve': 1461.67,
-    '02_nbody': 21642.31,
-    '03_matmul': 2470.94,
-    '04_mandelbrot': 3558.92,
-    '05_quicksort': 2555.45,
+BENCHES = {
+    '01_sieve': 'odd-only bit sieve, 100M',
+    '02_nbody': '5-body f64, 20M steps',
+    '03_matmul': '512x512 f64, i-k-j',
+    '04_mandelbrot': '2048x2048, 256 iterations',
+    '05_quicksort': 'Hoare u64, 2M elements',
+    '06_sha256': 'SHA-256 of 128 MiB',
+    '07_hashmap': 'open addressing, insert, find, delete',
+    '08_binary_trees': 'allocate and free trees of depth 4 to 16',
+    '09_json_parse': 'recursive-descent parser',
+    '10_dijkstra': 'binary heap, 200k nodes',
+    '11_fft': 'radix-2, 262144 points, 12 passes',
+    '12_raytrace': '512x512, spheres and a plane',
+    '13_lz77': 'compress and expand 16 MiB',
+    '14_blake3': 'BLAKE3 of 128 MiB',
+    '15_regex_nfa': '29-state Thompson NFA, 400k lines',
+    '16_mt_mandelbrot': 'threads, 4096x4096',
+    '17_mt_matmul': 'threads, 1024x1024 f64',
+    '18_mt_raytrace': 'threads, 1024x1024, 16 rays per pixel',
+    '19_mt_blake3': 'threads, 256 MiB',
+    '20_mt_binary_trees': 'threads, trees of depth 4 to 16',
 }
-BASELINE_C_MS = {
-    '01_sieve': 82.36,
-    '02_nbody': 762.97,
-    '03_matmul': 17.29,
-    '04_mandelbrot': 765.63,
-    '05_quicksort': 88.09,
-}
-
-# Generous per-process cap. A hung Hoare split must not pin the VM.
-DEFAULT_TIMEOUT_S = {
-    '01_sieve': 60,
-    '02_nbody': 180,
-    '03_matmul': 120,
-    '04_mandelbrot': 180,
-    '05_quicksort': 90,
-}
+LANGS = {'fire': 'Fire', 'c': 'C', 'rs': 'Rust', 'zig': 'Zig', 'go': 'Go', 'blood': 'Blood'}
+TIMEOUT_S = 180.0   # a program that hangs must not hang the host
 
 
-def fire_cmd() -> list[str]:
+def c_command(src: Path, out: Path) -> list[str]:
     if os.name == 'nt':
-        return [str(ROOT / 'firec.cmd')]
-    cli = ROOT / 'firec'
-    if cli.is_file():
-        return [str(cli)]
-    fire = ROOT / 'fire'
-    if fire.is_file():
-        return [str(fire)]
-    raise SystemExit('no ./fire, ./firec, or ./firec.cmd in the checkout root')
+        zig = shutil.which('zig')
+        if not zig:
+            raise SystemExit('no C compiler: put zig on PATH')
+        return [zig, 'cc', '-O3', '-ffp-contract=off', str(src), '-lm', '-o', str(out)]
+    cc = os.environ.get('CC') or shutil.which('clang' if platform.system() == 'Darwin' else 'gcc') or 'cc'
+    return [cc, '-std=c11', '-O3', '-ffp-contract=off', '-pthread', str(src), '-lm', '-o', str(out)]
 
 
-def which_zig() -> str | None:
-    zig = shutil.which('zig')
-    if zig:
-        return zig
-    for cand in (
-        Path(r'C:\Users\Docker\tools\zig-x86_64-windows-0.17.1\zig.exe'),
-        Path(r'C:\Users\Docker\tools\fire-tools\ziglang\zig.exe'),
-    ):
-        if cand.is_file():
-            return str(cand)
-    return None
+def command(lang: str, name: str, out: Path, upstream: Path | None, cache: str) -> list[str]:
+    if lang == 'fire':
+        cli = ROOT / ('firec.cmd' if os.name == 'nt' else 'firec')
+        return [str(cli), 'build', '--release', str(HERE / f'{name}.fire'), '-o', str(out)]
+    if lang == 'c':
+        return c_command(HERE / 'c' / f'{name}.c', out)
+    if lang == 'blood':
+        # Blood builds packages: this one is the single namespace `app`.
+        shutil.copyfile(HERE / 'blood' / f'{name}.blood', Path(cache) / 'main.blood')
+        (Path(cache) / 'package.blood').write_text('Package {\n    name: "app"\n    entry: "app.main"\n}\n')
+        return ['blood', 'build', '--release', '-o', str(out)]
+    src = str(upstream / 'benchmarks' / name / f'bench.{lang}')
+    return {
+        'rs': ['rustc', '-C', 'opt-level=3', src, '-o', str(out)],
+        'zig': ['zig', 'build-exe', '-O', 'ReleaseFast', '--cache-dir', cache, '--global-cache-dir', cache, src, f'-femit-bin={out}'],
+        'go': ['go', 'build', '-o', str(out), src],
+    }[lang]
 
 
-def exe_name(stem: str) -> str:
-    return stem + ('.exe' if os.name == 'nt' else '')
+def build(lang: str, name: str, upstream: Path | None, cache: str) -> Path:
+    out = BUILD / f'{name}_{lang}{".exe" if os.name == "nt" else ""}'
+    out.unlink(missing_ok=True)
+    r = subprocess.run(command(lang, name, out, upstream, cache), cwd=cache if lang == 'blood' else ROOT, capture_output=True, text=True)
+    if r.returncode or not out.exists():
+        raise SystemExit(f'{name}: {LANGS[lang]} build failed:\n{r.stderr}\n{r.stdout}')
+    return out
 
 
-def c_src(name: str) -> Path:
-    nested = HERE / 'c' / f'{name}.c'
-    if nested.exists():
-        return nested
-    top = HERE / f'{name}.c'
-    if top.exists():
-        return top
-    raise SystemExit(f'missing C source for {name}')
+def cpu_ms() -> float:
+    """User and system time of the children so far."""
+    t = os.times()
+    return (t.children_user + t.children_system) * 1000
 
 
-def compile_c(name: str, out: Path) -> None:
-    src = c_src(name)
-    zig = which_zig() if os.name == 'nt' else None
-    if zig:
-        cmd = [zig, 'cc', '-O3', '-ffp-contract=off', str(src), '-o', str(out)]
-        if name.startswith('02_'):
-            cmd.insert(-2, '-lm')
-    else:
-        if platform.system() == 'Darwin':
-            cc = os.environ.get('CC') or shutil.which('clang') or 'clang'
-        else:
-            cc = os.environ.get('CC') or shutil.which('clang') or shutil.which('gcc') or shutil.which('cc')
-        if not cc:
-            raise SystemExit('no C compiler (zig cc / clang / gcc)')
-        cmd = [cc, '-std=c11', '-O3', str(src), '-o', str(out)]
-        if name.startswith('02_'):
-            cmd.append('-lm')
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise SystemExit(f'C build failed {src.name}:\n{r.stderr}\n{r.stdout}')
-
-
-def compile_fire(name: str, out: Path) -> None:
-    src = HERE / f'{name}.fire'
-    cmd = fire_cmd() + ['build', '--release', str(src), '-o', str(out)]
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise SystemExit(f'Fire build failed {src.name}:\n{r.stderr}\n{r.stdout}')
-
-
-def one_shot(exe: Path, timeout_s: float) -> tuple[float, str]:
-    t0 = time.perf_counter()
+def once(exe: Path, timeout: float) -> tuple[float, float, str]:
+    c0, t0 = cpu_ms(), time.perf_counter()
     try:
-        proc = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise SystemExit(
-            f'{exe.name}: timed out after {timeout_s:.0f}s (hung or too slow)'
-        ) from exc
-    ms = (time.perf_counter() - t0) * 1000.0
-    if proc.returncode != 0:
-        raise SystemExit(
-            f'{exe.name} exited {proc.returncode}:\n{proc.stderr}\n{proc.stdout}'
-        )
-    line = ''
-    for raw in proc.stdout.splitlines():
-        if raw.startswith('RESULT='):
-            line = raw.strip()
-            break
-    if not line:
-        raise SystemExit(f'{exe.name}: missing RESULT= in stdout:\n{proc.stdout!r}')
-    return ms, line
+        p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'{exe.name}: stopped after {timeout:.0f} s')
+    wall, cpu = (time.perf_counter() - t0) * 1000, cpu_ms() - c0
+    line = next((x.strip() for x in p.stdout.splitlines() if x.startswith('RESULT=')), '')
+    if p.returncode or not line:
+        raise SystemExit(f'{exe.name}: exit status {p.returncode}, no RESULT= line\n{p.stderr}\n{p.stdout[:500]}')
+    return wall, cpu, line
 
 
-def measure(exe: Path, timeout_s: float, warmups: int, timed: int) -> tuple[float, str, list[float]]:
-    result = None
-    samples: list[float] = []
-    for i in range(warmups + timed):
-        ms, line = one_shot(exe, timeout_s)
-        if result is None:
-            result = line
-        elif line != result:
-            raise SystemExit(f'{exe.name}: RESULT changed {result!r} -> {line!r}')
-        if i >= warmups:
-            samples.append(ms)
-    return statistics.median(samples), result, samples  # type: ignore[arg-type]
+def peak_kb(exe: Path, timeout: float) -> int | None:
+    """Peak memory of one more run, with GNU time. A child of Python itself starts with Python's peak."""
+    gnu = '/usr/bin/time'
+    if platform.system() != 'Linux' or not Path(gnu).exists():
+        return None
+    p = subprocess.run([gnu, '-f', '%M', str(exe)], capture_output=True, text=True, timeout=timeout)
+    return int(p.stderr.split()[-1])
 
 
 def cpu_label() -> str:
-    if platform.system() == 'Linux':
-        try:
-            for line in Path('/proc/cpuinfo').read_text().splitlines():
-                if line.startswith('model name'):
-                    return line.split(':', 1)[1].strip()
-        except OSError:
-            pass
+    try:
+        for line in Path('/proc/cpuinfo').read_text().splitlines():
+            if line.startswith('model name'):
+                return line.split(':', 1)[1].strip()
+    except OSError:
+        pass
     return platform.processor() or platform.machine()
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--warmup', '--warmups', dest='warmups', type=int, default=1)
-    parser.add_argument('--timed', type=int, default=2)
-    parser.add_argument('--timeout', type=float, default=0, help='override per-run timeout seconds')
-    parser.add_argument('--json', type=Path)
-    parser.add_argument('--only', action='append')
-    parser.add_argument('--skip-fire', action='store_true')
-    args = parser.parse_args()
-    if args.warmups < 0 or args.timed < 1:
-        parser.error('need timed >= 1 and warmups >= 0')
-
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--upstream', type=Path, help='hbench checkout, for Rust, Zig and Go')
+    ap.add_argument('--langs', help='comma-separated, default: fire,c and with --upstream also rs,zig,go')
+    ap.add_argument('--only', action='append', metavar='KERNEL')
+    ap.add_argument('--warmup', type=int, default=1)
+    ap.add_argument('--timed', type=int, default=5)
+    ap.add_argument('--timeout', type=float, default=TIMEOUT_S, help='seconds per run')
+    ap.add_argument('--json', type=Path)
+    a = ap.parse_args()
+    if a.warmup < 0 or a.timed < 1:
+        ap.error('need --timed 1 or more and --warmup 0 or more')
+    langs = a.langs.split(',') if a.langs else ['fire', 'c'] + (['rs', 'zig', 'go'] if a.upstream else [])
+    if set(langs) - set(LANGS) or set(a.only or []) - set(BENCHES):
+        ap.error(f'languages: {",".join(LANGS)}; kernels: {" ".join(BENCHES)}')
+    if set(langs) - {'fire', 'c', 'blood'} and not a.upstream:
+        ap.error('Rust, Zig and Go need --upstream')
     BUILD.mkdir(parents=True, exist_ok=True)
-    names = [b[0] for b in BENCHES]
-    if args.only:
-        want = set(args.only)
-        unknown = want - set(names)
-        if unknown:
-            parser.error(f'unknown benches: {sorted(unknown)}')
-        benches = [b for b in BENCHES if b[0] in want]
-    else:
-        benches = list(BENCHES)
 
-    print(f'host: {platform.system()} {platform.machine()}  cpu: {cpu_label()}')
-    print(f'protocol: {args.warmups} warmup + {args.timed} timed cold processes (timeout per run)')
-    print()
-    print('| Benchmark | Fire RESULT | C RESULT | Fire ms | C ms | vs C |')
-    print('|---|---|---:|---:|---:|---:|')
-
-    rows = []
-    for name, _desc in benches:
-        timeout_s = args.timeout if args.timeout > 0 else DEFAULT_TIMEOUT_S[name]
-        c_exe = BUILD / exe_name(f'{name}_c')
-        compile_c(name, c_exe)
-        c_ms, c_res, c_samples = measure(c_exe, timeout_s, args.warmups, args.timed)
-        if args.skip_fire:
-            fire_ms, fire_res, fire_samples = float('nan'), c_res, []
-            ratio = float('nan')
-            vs_old = float('nan')
-            ok = True
-        else:
-            f_exe = BUILD / exe_name(f'{name}_fire')
-            compile_fire(name, f_exe)
-            fire_ms, fire_res, fire_samples = measure(f_exe, timeout_s, args.warmups, args.timed)
-            if fire_res != c_res:
-                raise SystemExit(
-                    f'{name}: RESULT mismatch\n  C:    {c_res}\n  Fire: {fire_res}'
-                )
-            ratio = fire_ms / c_ms if c_ms else float('inf')
-            vs_old = fire_ms / BASELINE_FIRE_MS[name]
-            ok = True
-        mark = 'OK' if ok else 'MISMATCH'
-        print(
-            f'| `{name}` {mark} | `{fire_res}` | `{c_res}` | '
-            f'{fire_ms:.1f} | {c_ms:.1f} | {ratio:.2f}x |'
-        )
-        rows.append(
-            {
-                'bench': name,
-                'c_ms': c_ms,
-                'c_samples_ms': c_samples,
-                'fire_ms': fire_ms,
-                'fire_samples_ms': fire_samples,
-                'ratio_vs_c': ratio,
-                'ratio_vs_fire_0_0_3_6': vs_old,
-                'baseline_fire_0_0_3_6_ms': BASELINE_FIRE_MS[name],
-                'baseline_c_chart_ms': BASELINE_C_MS[name],
-                'result': c_res,
-                'fire_result': fire_res,
-                'ok': ok,
-            }
-        )
-
-    report = {
-        'protocol': {
-            'warmups': args.warmups,
-            'timed': args.timed,
-            'kind': 'cold-process wall time',
-            'timeout_s': args.timeout or DEFAULT_TIMEOUT_S,
-        },
-        'host': {
-            'system': platform.system(),
-            'machine': platform.machine(),
-            'cpu': cpu_label(),
-        },
-        'benchmarks': rows,
-    }
-    if args.json:
-        args.json.write_text(json.dumps(report, indent=2) + '\n')
-        print(args.json)
+    print(f'{platform.system()} {platform.machine()}, {cpu_label()}, {os.cpu_count()} CPUs. '
+          f'{a.warmup} warmup and {a.timed} timed runs, median wall time in ms; CPU time in brackets for the threaded kernels.\n')
+    print('| kernel |', ' | '.join(LANGS[x] for x in langs), '| Fire / C | Fire / fastest |\n|---|' + '---:|' * (len(langs) + 2))
+    report = []
+    with tempfile.TemporaryDirectory(prefix='hbench-') as cache:
+        for name in a.only or BENCHES:
+            exes = {x: build(x, name, a.upstream, cache) for x in langs}
+            wall, cpu, results = {x: [] for x in langs}, {x: [] for x in langs}, {}
+            for i in range(a.warmup + a.timed):
+                for x in langs:
+                    w, c, line = once(exes[x], a.timeout)
+                    if results.setdefault(x, line) != line:
+                        raise SystemExit(f'{name}: {LANGS[x]} printed {results[x]} and then {line}')
+                    if i >= a.warmup:
+                        wall[x].append(w)
+                        cpu[x].append(c)
+            if len(set(results.values())) != 1:
+                raise SystemExit(f'{name}: different results: {results}')
+            w = {x: statistics.median(v) for x, v in wall.items()}
+            c = {x: statistics.median(v) for x, v in cpu.items()}
+            threads = '_mt_' in name
+            cells = [f'{w[x]:.0f}' + (f' ({c[x]:.0f})' if threads else '') for x in langs]
+            rest = [w[x] for x in langs if x != 'fire']
+            cells += [f"{w['fire'] / w['c']:.2f}×" if {'fire', 'c'} <= set(langs) else '',
+                      f"{w['fire'] / min(rest):.2f}×" if 'fire' in langs and rest else '']
+            print(f'| `{name}` |', ' | '.join(cells), '|', flush=True)
+            report.append({'kernel': name, 'result': results[langs[0]], 'wall_ms': wall, 'cpu_ms': cpu,
+                           'peak_kb': {x: peak_kb(exes[x], a.timeout) for x in langs}})
+    if a.json:
+        host = {'system': platform.system(), 'machine': platform.machine(), 'cpu': cpu_label(), 'cpus': os.cpu_count()}
+        a.json.write_text(json.dumps({'host': host, 'warmup': a.warmup, 'timed': a.timed, 'kernels': report}, indent=1) + '\n')
     return 0
 
 

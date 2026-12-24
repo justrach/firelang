@@ -1,0 +1,74 @@
+-- Lists of u64, like std::vector or Vec. The library has most of it:
+--   byteBuf(0)                an empty list                    let xs := byteBuf(0);
+--   push64(xs, x)             adds x at the end                push64(xs, 5);
+--   pop(xs)                   removes the last number          pop(xs);
+--   setItem(xs, i, x)         number i becomes x               setItem(xs, 0, 7);
+--   item(xs, i), last(xs)     a number, 0 if it is not there   let x := item(xs, 0);
+--   count(xs)                 how many numbers there are       for i in 0..count(xs) { ... }
+-- pop of an empty list and setItem outside of the list change nothing. sort.fire sorts. The block below adds:
+--   wordsMake(n, x)           n numbers, all x                 let xs := wordsMake(100, 1);
+--   wordsGet(xs, i, d)        number i, or d                   let x := wordsGet(xs, 3, 9);
+--   wordsLast(xs, d)          the last one, or d               let x := wordsLast(xs, 9);
+--   wordsLowerBound(xs, x)    in a sorted list: how many numbers are smaller than x, which is also the place of the
+--                             first one that is not            let i := wordsLowerBound(xs, 5);
+-- In long lists wordsLowerBound is faster than lowerBound of the library, and its result is proved to be a place in xs
+-- or its end.
+-- Cost: O(1), but wordsMake O(n) and wordsLowerBound O(log n).
+-- Limit: 2^41 numbers. A larger wordsMake gives an empty list.
+-- To use it, copy everything above the line "-- Example and test".
+
+def wordsMake(n: u64, x: u64) : ByteBuf
+  ensures if n > 0x20000000000 then len(result) = 0 else len(result) = n * 8
+:= {
+  let xs := byteBuf(if n > 0x20000000000 then 0 else n * 8);
+  if x != 0 { wordsFill(byteBufMutBytes(xs), x); }
+  xs
+}
+def wordsFill(xs: MutBytes, x: u64) : u64 := {
+  for i in 0..len(xs) / 8 { byteSet64(xs, i * 8, x); }
+  0
+}
+
+def wordsGet(xs: Bytes, i: u64, d: u64) : u64 := if i < count(xs) then item(xs, i) else d
+def wordsLast(xs: Bytes, d: u64) : u64 := wordsGet(xs, count(xs) -% 1, d)
+
+-- The result is one of i, ..., i + n. The if becomes no jump, as a processor would guess it wrong half of the time.
+def wordsLowerBound(xs: Bytes, x: u64) : u64
+  ensures result <= len(xs) / 8
+:= {
+  let i := 0;
+  let n := count(xs);
+  while n > 0 {
+    let j := i +% (n +% 1) / 2;
+    if item(xs, j -% 1) < x { i := j; }
+    n /= 2;
+  }
+  min(i, count(xs))
+}
+
+-- Example and test
+-- Input: a command on each line, a letter with its numbers. A missing number is 0, other lines are skipped.
+--   m n x  make n numbers x    u x  push    o  pop    s i x  set
+-- These print a number:
+--   l  count    g i d  get     t d  last    b x  lower bound
+-- printf 'u 5\nu 9\ng 1 0\nb 6\n' | ./words
+-- prints 9 1
+def runWords(s: Bytes) : ByteBuf := {
+  let xs := byteBuf(0);
+  let b := byteBuf(0);
+  for line in lines(s) {
+    let c := at(line, 0);
+    let x, y := items(numbers(line));
+    if c = 'm' { xs := wordsMake(x, y); }
+    if c = 'u' { push64(xs, x); }
+    if c = 'o' { pop(xs); }
+    if c = 's' { setItem(xs, x, y); }
+    if c = 'l' { append(b, f"{count(xs)}\n"); }
+    if c = 'g' { append(b, f"{wordsGet(xs, x, y)}\n"); }
+    if c = 't' { append(b, f"{wordsLast(xs, x)}\n"); }
+    if c = 'b' { append(b, f"{wordsLowerBound(xs, x)}\n"); }
+  }
+  b
+}
+
+def main() : u64 uses [Io] := print(runWords(readStdin()))

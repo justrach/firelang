@@ -1,0 +1,171 @@
+-- hbench 09_json_parse: write a JSON array of 100000 records, then parse it by recursive
+-- descent and count. Port of the hlangdev/hbench (BSD-3-Clause) C kernel.
+-- Single-threaded. The document is the same, byte for byte.
+-- Differences from the C program:
+--   * append_str is byteBufAppend (memcpy in the runtime) instead of a byte loop, and
+--     append_i64 gets the digits in order by recursion instead of through tmp[32].
+--     The buffer has the same capacity but comes zeroed.
+--   * parse_value, parse_object and parse_array are one recursive function with a mode,
+--     because Fire has no mutual recursion.
+--   * The position is a parameter and a result, not a field of struct Parser.
+--   * str_bytes grows once per string (or per escape) by the number of bytes scanned. C
+--     adds 1 to the field for every byte.
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+-- x in decimal, at most k digits. A u64 needs 20.
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 20000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+-- The same for a two's complement number.
+partial def pushSigned(b: ByteBuf, x: u64) : ByteBuf
+  requires byteBufLen(b) <= 19000000
+  ensures byteBufLen(result) <= byteBufLen(b) + 21
+:= if x >= 9223372036854775808 then pushNumber(byteBufPush(b, 45), Bit.sub(0, x), 20)
+  else pushNumber(b, x, 20)
+
+-- Records i.. of the document, each at most 180 bytes.
+partial def records(b: ByteBuf, i: u64, n: u64) : ByteBuf
+  requires i <= n && n <= 100000 && byteBufLen(b) <= 1 + i * 180
+  ensures byteBufLen(result) <= 1 + n * 180
+:= if i >= n then b
+  else
+    let b1 := if i > 0 then byteBufPush(b, 44) else b;
+    let b2 := pushNumber(byteBufAppend(b1, lit("{\"id\":")), i, 20);
+    let b3 := if i % 3 != 0 then byteBufAppend(b2, lit(",\"active\":true,\"score\":")) else byteBufAppend(b2, lit(",\"active\":false,\"score\":"));
+    let b4 := byteBufPush(pushNumber(b3, i * 17 % 1000, 20), 46);
+    let frac := i * 31 % 100;
+    let b5 := if frac < 10 then byteBufPush(b4, 48) else b4;
+    let b6 := pushNumber(b5, frac, 20);
+    let b7 := if Bit.and(i, 1) = 0 then byteBufAppend(b6, lit(",\"tags\":[\"alpha\",")) else byteBufAppend(b6, lit(",\"tags\":[\"gamma\","));
+    let b8 := if Bit.and(i, 2) = 0 then byteBufAppend(b7, lit("\"beta\"],\"meta\":{\"x\":")) else byteBufAppend(b7, lit("\"delta\"],\"meta\":{\"x\":"));
+    let b9 := byteBufAppend(pushNumber(b8, i * 13 % 500, 20), lit(",\"y\":"));
+    let b10 := byteBufAppend(pushSigned(b9, Bit.sub(0, i * 7 % 500)), lit("}}"));
+    records(b10, i + 1, n)
+
+-- The parser state of the C program is `struct Parser`. Here the position is a
+-- parameter and a result, and st holds the five counters:
+-- 0 obj_count, 8 str_bytes, 16 int_sum, 24 dec_sum, 32 true_count.
+
+partial def skipWs(b: Bytes, i: u64, n: u64) : u64
+  requires n = byteLen(b)
+  ensures i <= result && (result = i || result <= n)
+:= if i >= n then i
+  else
+    let c := byteGet(b, i);
+    if c > 32 then i
+    else if c != 32 && c != 10 && c != 13 && c != 9 then i else skipWs(b, i + 1, n)
+
+-- The next quote or backslash from i.
+partial def special(b: Bytes, i: u64, n: u64) : u64
+  requires i <= n && n = byteLen(b)
+  ensures i <= result && result <= n
+:= if i >= n then i
+  else
+    let c := byteGet(b, i);
+    if c = 34 || c = 92 then i else special(b, i + 1, n)
+
+-- The rest of a string from i. An escape counts as one byte.
+partial def string(b: Bytes, st: MutBytes, i: u64, n: u64) : u64
+  requires i <= n && n = byteLen(b) && n <= 20000000 && byteLen(st) = 40
+  ensures result <= n
+:= let e := special(b, i, n);
+  let w := byteSet64(st, 8, Bit.add(byteGet64(st, 8), e - i));
+  if e >= n then e
+  else if byteGet(b, e) = 34 then e + 1
+  else
+    let v := byteSet64(st, 8, Bit.add(byteGet64(st, 8), 1));
+    if e + 1 < n then string(b, st, e + 2, n) else n
+
+-- The digits after the point from i. nd of at most two count.
+partial def fraction(b: Bytes, st: MutBytes, i: u64, n: u64, sign: u64, v: u64, frac: u64, nd: u64) : u64
+  requires i <= n && n = byteLen(b) && n <= 20000000 && byteLen(st) = 40 && nd <= 2
+  ensures result <= n
+:= let c := if i < n then byteGet(b, i) else 0;
+  if c < 48 || c > 57 then
+    let f := if nd = 0 then Bit.mul(frac, 100) else if nd = 1 then Bit.mul(frac, 10) else frac;
+    let w := byteSet64(st, 24, Bit.add(byteGet64(st, 24), Bit.mul(sign, Bit.add(Bit.mul(v, 100), f))));
+    i
+  else if nd < 2 then fraction(b, st, i + 1, n, sign, v, Bit.add(Bit.mul(frac, 10), c - 48), nd + 1)
+  else fraction(b, st, i + 1, n, sign, v, frac, nd)
+
+-- A number from i, after its sign. v is the integer part so far.
+partial def number(b: Bytes, st: MutBytes, i: u64, n: u64, sign: u64, v: u64) : u64
+  requires i <= n && n = byteLen(b) && n <= 20000000 && byteLen(st) = 40
+  ensures result <= n
+:= let c := if i < n then byteGet(b, i) else 0;
+  if c >= 48 && c <= 57 then number(b, st, i + 1, n, sign, Bit.add(Bit.mul(v, 10), c - 48))
+  else if c = 46 then fraction(b, st, i + 1, n, sign, v, 0, 0)
+  else
+    let w := byteSet64(st, 16, Bit.add(byteGet64(st, 16), Bit.mul(sign, v)));
+    i
+
+-- parse_value, parse_object and parse_array in one function, because a Fire
+-- function can only call earlier functions and itself.
+-- what = 0: a value at i. 1: the members of an object. 2: the elements of an array.
+partial def parse(b: Bytes, st: MutBytes, i: u64, n: u64, what: u64) : u64
+  requires n = byteLen(b) && n <= 20000000 && i <= n + 5 && byteLen(st) = 40
+  ensures result <= n + 5
+:= let j := skipWs(b, i, n);
+  if j >= n then j
+  else if what = 0 then
+    let c := byteGet(b, j);
+    if c = 123 then
+      let w := byteSet64(st, 0, Bit.add(byteGet64(st, 0), 1));
+      let k := skipWs(b, j + 1, n);
+      if k < n && byteGet(b, k) = 125 then k + 1 else parse(b, st, k, n, 1)
+    else if c = 91 then
+      let k := skipWs(b, j + 1, n);
+      if k < n && byteGet(b, k) = 93 then k + 1 else parse(b, st, k, n, 2)
+    else if c = 34 then string(b, st, j + 1, n)
+    else if c = 116 then (let w := byteSet64(st, 32, Bit.add(byteGet64(st, 32), 1)); j + 4)
+    else if c = 102 then j + 5
+    else if c = 110 then j + 4
+    else if c = 45 then number(b, st, j + 1, n, 18446744073709551615, 0)
+    else number(b, st, j, n, 1, 0)
+  else if what = 1 then
+    let k := skipWs(b, string(b, st, j + 1, n), n);
+    let v := if k < n && byteGet(b, k) = 58 then k + 1 else k;
+    let e := skipWs(b, parse(b, st, v, n, 0), n);
+    if e >= n then e
+    else if byteGet(b, e) = 44 then parse(b, st, e + 1, n, 1)
+    else if byteGet(b, e) = 125 then e + 1
+    else e
+  else
+    let e := skipWs(b, parse(b, st, j, n, 0), n);
+    if e >= n then e
+    else if byteGet(b, e) = 44 then parse(b, st, e + 1, n, 2)
+    else if byteGet(b, e) = 93 then e + 1
+    else e
+
+partial def field(b: ByteBuf, x: u64, end: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) <= byteBufLen(b) + 22
+:= byteBufPush(pushSigned(b, x), end)
+
+partial def main() : u64 uses [Io] :=
+  let doc := byteBufPush(records(byteBufPush(byteBufTrunc(byteBuf(12800064), 0), 91), 0, 100000), 93);
+  let st := byteBuf(40);
+  let n := byteBufLen(doc);
+  let e := parse(byteBufBytes(doc), byteBufMutBytes(st), 0, n, 0);
+  let o := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o1 := field(o, byteBufGet64(st, 0), 58);
+  let o2 := field(o1, byteBufGet64(st, 1), 58);
+  let o3 := field(o2, byteBufGet64(st, 2), 58);
+  let o4 := field(o3, byteBufGet64(st, 3), 58);
+  let o5 := field(o4, byteBufGet64(st, 4), 10);
+  if writeAll(byteBufBytes(o5), 0) then 0 else 1

@@ -1,0 +1,50 @@
+[
+ {
+  "name": "overwrites-with-shortest",
+  "description": "Keeps the first match found at a start, so the shortest pattern wins over the longest.",
+  "old": "                if text.endswith(p, 0, end):\n",
+  "new": "                if text.endswith(p, 0, end) and not best[end - len(p)]:\n"
+ },
+ {
+  "name": "chunk-seam-miss",
+  "description": "Looks for occurrences only inside the new chunk, so a pattern that spans chunks is lost.",
+  "old": "text.endswith(p, 0, end)",
+  "new": "text.endswith(p, begin, end)"
+ },
+ {
+  "name": "commits-short-match",
+  "description": "Stops waiting as soon as any match is known at the scan position, so a longer one is cut short.",
+  "old": "if size - at <= longest_prefix and",
+  "new": "if not best[at] and size - at <= longest_prefix and"
+ },
+ {
+  "name": "reports-scan-position",
+  "description": "Reports the position where the scan waits, not the number of bytes that are already certain.",
+  "old": "        lines.append(str(decided))",
+  "new": "        lines.append(str(at))"
+ },
+ {
+  "name": "ignores-literal-star",
+  "description": "Forgets that an unmasked 2a byte looks the same as a masked one when it counts decided bytes.",
+  "old": "(best[decided] or text[decided] == STAR)",
+  "new": "best[decided]"
+ },
+ {
+  "name": "counts-one-match-only",
+  "description": "Counts only the first match at the waiting position as certain, not what follows it.",
+  "old": "        while decided < size and (",
+  "new": "        if decided < size and ("
+ },
+ {
+  "name": "length-in-one-byte",
+  "description": "Stores match lengths in 8 bits, so a match of 256 bytes becomes 0.",
+  "old": "best[end - len(p)] = len(p)",
+  "new": "best[end - len(p)] = len(p) & 255"
+ },
+ {
+  "name": "end-drops-waiting-match",
+  "description": "Copies the waiting tail unchanged at the end of the text instead of finishing the scan.",
+  "old": "    while at < len(text):\n        at = step(at)\n",
+  "new": "    out.extend(text[at:])\n"
+ }
+]

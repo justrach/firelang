@@ -1,0 +1,18 @@
+[
+ {"name": "product-mod-2-64", "description": "The product of weight and pool is kept in 64 bits.",
+  "old": "return [w * pool // total for w in weight]", "new": "return [(w * pool & MAX) // total for w in weight]"},
+ {"name": "residue-dropped", "description": "A new period starts with an empty pool; the carried amount is printed but lost.",
+  "old": "            out.append(str(pool))\n", "new": "            out.append(str(pool))\n            pool = 0\n"},
+ {"name": "settled-with-new-weight", "description": "The closing dues use the new weight of the claimant with the old total.",
+  "old": "            closing = dues()\n            banked", "new": "            keep, weight[i] = weight[i], b\n            closing = dues()\n            weight[i] = keep\n            banked"},
+ {"name": "same-weight-ignored", "description": "A weight command that restates the current weight does not end the period.",
+  "old": "        else:\n            closing", "new": "        elif weight[i] == b:\n            out.append(str(pool - sum(dues())))\n        else:\n            closing"},
+ {"name": "old-weight-counted-in-limit", "description": "The weight limit is checked before the old weight is taken out.",
+  "old": "total - weight[i] + b > MAX", "new": "total + b > MAX"},
+ {"name": "deposit-limit-ignores-history", "description": "The deposit limit looks at the current pool instead of all accepted deposits.",
+  "old": "received + a > MAX", "new": "pool + a > MAX"},
+ {"name": "rejected-weight-ends-period", "description": "The dues are settled before the weight limit is checked, so a rejected command still ends the period.",
+  "old": "        elif total - weight[i] + b > MAX:\n", "new": "        elif total - weight[i] + b > MAX:\n            closing = dues()\n            banked = [x + y for x, y in zip(banked, closing)]\n            pool -= sum(closing)\n"},
+ {"name": "last-claimant-rejected", "description": "The upper bound of the claimant number is off by one.",
+  "old": "1 <= a <= n", "new": "1 <= a < n"}
+]

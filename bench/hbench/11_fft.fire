@@ -1,0 +1,192 @@
+-- hbench 11_fft: twelve in-place radix-2 FFTs of 262144 complex f64 values
+-- (bit reversal, then 18 passes of butterflies). Port of hlangdev/hbench 11_fft.c.
+--
+-- Differences from the C program:
+-- * Fire has no f64 sine and cosine, so `sine` and `cosine` are written here
+--   (the FreeBSD kernels, for angles from -pi to 0). They are called as often as
+--   in C: once per pass, 18 times per FFT. For these 18 angles they give the
+--   same bits as the C library.
+-- * The two loops over the blocks and over the butterflies of a block are one loop
+--   that starts the twiddle factor again at each new block (`pass`). It has one
+--   more comparison per butterfly.
+-- * A butterfly loads each of its four f64 twice, and stores the second half
+--   first. The f64 operations are the same.
+-- * The transform length is a constant and not a parameter of the function.
+-- * The two arrays are zeroed when they are allocated (C: malloc).
+-- Everything else is the same: separate arrays for the real and the imaginary
+-- parts, the twiddle factor that each butterfly multiplies on, and the order of
+-- all f64 operations. A u64 holds the bits of each f64. One thread.
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+partial def pushSigned(b: ByteBuf, x: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) <= byteBufLen(b) + 21
+:= if x < 9223372036854775808 then pushNumber(b, x, 20)
+  else pushNumber(byteBufPush(b, 45), Bit.sub(0, x), 20)
+
+-- c + z * x: one step of a polynomial.
+def poly(c: u64, z: u64, x: u64) : u64 := Float.add(c, Float.mul(z, x))
+
+-- sin(x) for |x| <= pi/4.
+def sinKernel(x: u64) : u64 :=
+  let z := Float.mul(x, x);
+  let a := poly(13716528393433619691, z, 4460209850635244924); -- S5, S6
+  let b := poly(4523617212983017085, z, a);                    -- S4
+  let c := poly(13774824197404582357, z, b);                   -- S3
+  let d := poly(4575957461383575718, z, c);                    -- S2
+  let e := poly(13818544856648471881, z, d);                   -- S1, about -1/6
+  poly(x, Float.mul(z, x), e)
+
+-- cos(x) for |x| <= pi/4.
+def cosKernel(x: u64) : u64 :=
+  let one := 4607182418800017408;
+  let z := Float.mul(x, x);
+  let w := Float.mul(z, z);
+  let a := poly(13787419979223748983, z, 4537941361668330896); -- C2, C3
+  let b := poly(4586165620538955084, z, a);                    -- C1, about 1/24
+  let c := poly(4477121870137962948, z, 13666448951086692564); -- C5, C6
+  let d := poly(13732177093731308205, z, c);                   -- C4
+  let r := Float.add(Float.mul(z, b), Float.mul(Float.mul(w, w), d));
+  let half := Float.mul(4602678819172646912, z);
+  let h := Float.sub(one, half);
+  Float.add(h, Float.add(Float.sub(Float.sub(one, h), half), Float.mul(z, r)))
+
+-- The number of quarter turns (0, 1 or 2) nearest to -x, for -pi <= x <= 0.
+def turns(x: u64) : u64 :=
+  if Float.cmp(x, 13835860133968814546) = 0 then 2      -- x < -3 pi/4
+  else if Float.cmp(x, 13828621494152080664) = 0 then 1 -- x < -pi/4
+  else 0
+
+-- x + k * pi/2, with pi/2 as the sum of two f64.
+def reduce(x: u64, k: u64) : u64 :=
+  let f := Float.fromU64(k);
+  Float.add(Float.add(x, Float.mul(f, 4609753056924675352)), Float.mul(f, 4364452196894661639))
+
+-- sin(x) and cos(x) for -pi <= x <= 0.
+def sine(x: u64) : u64 :=
+  let k := turns(x);
+  let y := reduce(x, k);
+  if k = 0 then sinKernel(y) else if k = 1 then Float.neg(cosKernel(y)) else Float.neg(sinKernel(y))
+def cosine(x: u64) : u64 :=
+  let k := turns(x);
+  let y := reduce(x, k);
+  if k = 0 then cosKernel(y) else if k = 1 then sinKernel(y) else Float.neg(cosKernel(y))
+
+-- Clear the ones of j from `bit` downwards, then set the first zero: the next
+-- number in bit-reversed order.
+partial def nextReversed(j: u64, bit: u64) : u64
+  requires j < 262144 && bit < 262144
+  ensures result < 262144
+:= if Bit.and(j, bit) = 0 then Bit.xor(j, bit)
+  else nextReversed(Bit.xor(j, bit), Bit.shr(bit, 1))
+
+partial def reorder(re: MutBytes, im: MutBytes, i: u64, j: u64) : u64
+  requires byteLen(re) = 2097152 && byteLen(im) = 2097152
+  requires i <= 262144 && j < 262144
+:= if i = 262144 then 0
+  else
+    let k := nextReversed(j, 131072);
+    if i < k then
+      let r := byteGet64(re, i * 8);
+      let a := byteSet64(re, i * 8, byteGet64(re, k * 8));
+      let b := byteSet64(re, k * 8, r);
+      let m := byteGet64(im, i * 8);
+      let c := byteSet64(im, i * 8, byteGet64(im, k * 8));
+      let d := byteSet64(im, k * 8, m);
+      reorder(re, im, i + 1, k)
+    else reorder(re, im, i + 1, k)
+
+-- All butterflies with distance `half`, block by block. u is in the first half
+-- of a block of 2 * half values, so its bit `half` is 0 and u + half = u | half.
+-- When that bit is 1 the block is done. (wr, wi) is the twiddle factor; it starts
+-- at 1 in each block, and each butterfly multiplies it by (lr, li).
+partial def pass(re: MutBytes, im: MutBytes, u: u64, half: u64, wr: u64, wi: u64, lr: u64, li: u64) : u64
+  requires byteLen(re) = 2097152 && byteLen(im) = 2097152
+  requires u <= 524288 && 1 <= half && half < 262144
+:= if u >= 262144 then 0
+  else if Bit.and(u, half) != 0 then pass(re, im, u + half, half, 4607182418800017408, 0, lr, li)
+  else
+    let v := u + half;
+    let vr := Float.sub(Float.mul(byteGet64(re, v * 8), wr), Float.mul(byteGet64(im, v * 8), wi));
+    let vi := Float.add(Float.mul(byteGet64(re, v * 8), wi), Float.mul(byteGet64(im, v * 8), wr));
+    let a := byteSet64(re, v * 8, Float.sub(byteGet64(re, u * 8), vr));
+    let b := byteSet64(im, v * 8, Float.sub(byteGet64(im, u * 8), vi));
+    let c := byteSet64(re, u * 8, Float.add(byteGet64(re, u * 8), vr));
+    let d := byteSet64(im, u * 8, Float.add(byteGet64(im, u * 8), vi));
+    let nr := Float.sub(Float.mul(wr, lr), Float.mul(wi, li));
+    let ni := Float.add(Float.mul(wr, li), Float.mul(wi, lr));
+    pass(re, im, u + 1, half, nr, ni, lr, li)
+
+partial def passes(re: MutBytes, im: MutBytes, half: u64) : u64
+  requires byteLen(re) = 2097152 && byteLen(im) = 2097152
+  requires 1 <= half && half <= 524288
+:= if half >= 262144 then 0
+  else
+    -- -2 pi / len, where len = 2 * half
+    let angle := Float.div(13842132293034192152, Float.fromU64(half * 2));
+    let a := pass(re, im, 0, half, 4607182418800017408, 0, cosine(angle), sine(angle));
+    passes(re, im, half * 2)
+
+partial def fill(re: MutBytes, im: MutBytes, i: u64, p: u64) : u64
+  requires byteLen(re) = 2097152 && byteLen(im) = 2097152
+  requires i <= 262144 && p < 12
+:= if i = 262144 then 0
+  else
+    let v1 := (i * 73 + p * 31 + 19) % 1024;
+    let v2 := (i * 19 + p * 97 + 7) % 1024;
+    let f512 := 4647714815446351872;
+    let a := byteSet64(re, i * 8, Float.div(Float.sub(Float.fromI64(v1), f512), f512));
+    let b := byteSet64(im, i * 8, Float.div(Float.sub(Float.fromI64(v2), f512), 4652218415073722368));
+    fill(re, im, i + 1, p)
+
+-- Add every 17th value of a to sum.
+partial def sample(a: MutBytes, i: u64, sum: u64) : u64
+  requires byteLen(a) = 2097152 && i <= 262160
+:= if i >= 262144 then sum
+  else sample(a, i + 17, Float.add(sum, byteGet64(a, i * 8)))
+
+-- Transforms p..12. The sums of the results go to the two f64 in `sums`.
+partial def transforms(re: MutBytes, im: MutBytes, sums: MutBytes, p: u64) : u64
+  requires byteLen(re) = 2097152 && byteLen(im) = 2097152 && byteLen(sums) = 16
+  requires p <= 12
+:= if p = 12 then 0
+  else
+    let a := fill(re, im, 0, p);
+    let b := reorder(re, im, 1, 0);
+    let c := passes(re, im, 1);
+    let d := byteSet64(sums, 0, sample(re, 0, byteGet64(sums, 0)));
+    let e := byteSet64(sums, 8, sample(im, 0, byteGet64(sums, 8)));
+    transforms(re, im, sums, p + 1)
+
+-- x * 100, rounded half away from zero, as an integer.
+def hundredths(x: u64) : u64 :=
+  let half := if Float.cmp(x, 0) = 0 then 13826050856027422720 else 4602678819172646912;
+  Float.toI64(Float.add(Float.mul(x, 4636737291354636288), half))
+
+partial def main() : u64 uses [Io] :=
+  let re := byteBuf(2097152);
+  let im := byteBuf(2097152);
+  let sums := byteBuf(16);
+  let a := transforms(byteBufMutBytes(re), byteBufMutBytes(im), byteBufMutBytes(sums), 0);
+  let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o2 := byteBufPush(pushSigned(o1, hundredths(byteBufGet64(sums, 0))), 58);
+  let o3 := byteBufPush(pushSigned(o2, hundredths(byteBufGet64(sums, 1))), 10);
+  if writeAll(byteBufBytes(o3), 0) then 0 else 1

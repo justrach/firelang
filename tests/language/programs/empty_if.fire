@@ -1,0 +1,14 @@
+-- A condition is evaluated also when both blocks behind it are empty, once and in order.
+-- stdout: "1 2 3 4 5 2 2 2 3 0 "
+def note(x: u64) : u64 uses [Io] { print(f"{x} "); return x; }
+def main() : u64 uses [Io] {
+  if note(1) > 0 { }
+  if note(2) > 0 { } else { }
+  if note(3) > 9 { } else if note(4) > 0 { }
+  let n := 0;
+  if note(5) > 0 { let k := 3; }
+  while n < note(2) { n += 1; }
+  for i in 0..note(3) { }
+  while note(0) > 0 { }
+  return 0;
+}

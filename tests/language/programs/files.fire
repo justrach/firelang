@@ -1,0 +1,49 @@
+-- A file is created, written, closed and read back. Creating it again empties it. openFile of a file
+-- that is not there fails with Io.Missing.
+-- stdout: "missing\nwrote 0\nread 12 [hello\nworld\n]\nbehind 15 [>> hello\nworld\n]\nagain 3 [new]\nempty 0\n"
+def save(path: Bytes, data: Bytes) : u64 uses [Io] := {
+  let fd := try createFile(path) catch _ then return 2;
+  let bad := writeAll(fd, data, 0);
+  let _ := try Io.close(fd) catch _ then return 3;
+  bad
+}
+partial def load(path: Bytes, into: ByteBuf) : ByteBuf uses [Io] := {
+  let fd := try openFile(path) catch _ then return append(into, "?");
+  into := readAll(fd, into);
+  let _ := try Io.close(fd) catch _ then 0;
+  into
+}
+def report(out: ByteBuf, label: Bytes, data: Bytes) : ByteBuf := {
+  append(out, label);
+  pushNumber(out, len(data));
+  append(out, " [");
+  append(out, data);
+  append(out, "]\n");
+  out
+}
+def absent(path: Bytes) : bool uses [Io] := {
+  let fd := try openFile(path) catch Io.Missing then return true catch _ then return false;
+  let _ := try Io.close(fd) catch _ then 0;
+  false
+}
+partial def main() : u64 uses [Io] := {
+  let out := byteBuf(0);
+  if absent("notes.txt") { append(out, "missing\n"); }
+  append(out, "wrote ");
+  pushNumber(out, save("notes.txt", "hello\nworld\n"));
+  push(out, '\n');
+  let data := load("notes.txt", byteBuf(0));
+  report(out, "read ", data);
+  -- readAll keeps what the buffer already has.
+  let behind := load("notes.txt", append(byteBuf(0), ">> "));
+  report(out, "behind ", behind);
+  let _ := save("notes.txt", "new");
+  let second := load("notes.txt", byteBuf(0));
+  report(out, "again ", second);
+  let _ := save("notes.txt", "");
+  let third := load("notes.txt", byteBuf(0));
+  append(out, "empty ");
+  pushNumber(out, len(third));
+  push(out, '\n');
+  print(out)
+}

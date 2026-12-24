@@ -1,0 +1,115 @@
+# Build the compiler from its C seed on real x86-64 and ARM64 Linux, then run its output.
+name: Linux code generation
+
+on:
+  pull_request:
+    paths: ['bootstrap/**', 'runtime/**', 'std/**', 'bench/**', 'tests/**', 'firec', '.github/workflows/codegen.yml']
+  push:
+    branches: [main, dropin-hillclimb, 'claude/**']
+    paths: ['bootstrap/**', 'runtime/**', 'std/**', 'bench/**', 'tests/**', 'firec', '.github/workflows/codegen.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        # The random programs take longer than everything else together, so they have machines of their own.
+        part: [checks, loops, statements, bounds]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Z3 4.15.4 and GMP
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libgmp-dev pkg-config llvm
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install --only-binary=:all: z3-solver==4.15.4.0
+          z3=$(echo "$RUNNER_TEMP"/z3/lib/python3*/site-packages/z3)
+          mkdir -p "$RUNNER_TEMP/pc"
+          printf 'Name: z3\nDescription: Z3\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$RUNNER_TEMP/pc/z3.pc"
+          {
+            echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pc"
+            echo "LIBRARY_PATH=$z3/lib"
+            echo "LD_LIBRARY_PATH=$z3/lib"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+      - name: Build from the seed (stages 2 and 3 must be identical)
+        run: sh bootstrap/build.sh --seed
+      - name: The compiler compiles itself for every target
+        if: ${{ matrix.part == 'checks' }}
+        run: python3 -B bench/check_self_targets.py
+      - name: Programs that were compiled wrongly before
+        if: ${{ matrix.part == 'checks' }}
+        run: python3 -B bench/check_miscompiled.py
+      - name: Loop shapes and inlined helpers, with each rule broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_loop_shape.py
+      - name: Ways out of a loop in x86-64 registers, with each rule broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_exit_arms.py
+      - name: Rotations from two shifts, with each condition broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_rotate.py
+      - name: Byte searches, copies and comparisons in vector instructions
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_bytes_linux.py
+      - name: Parallel rows and sums, with accepted programs broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_parallel.py
+      - name: Owned buffers in branches and arguments, with each rule broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_moves.py
+      - name: Stack slots that are used again, with each rule broken in turn
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_slots.py
+      - name: False claims must be rejected
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: |
+          python3 -B bench/check_false_claims.py
+          python3 -B bench/check_int_proof.py
+      - name: Random loops against a Python model
+        if: ${{ matrix.part == 'loops' }}
+        run: |
+          for seed in 1 2 3 4; do python3 -B bench/fuzz_loops.py --seed "$seed" --batches 100; done
+          for seed in 1 2; do python3 -B bench/fuzz_float.py --seed "$seed" --batches 100; done
+          for seed in 1 2; do python3 -B bench/fuzz_buffers.py --seed "$seed" --batches 40; done
+      - name: Random statements against a Python model
+        if: ${{ matrix.part == 'statements' }}
+        run: |
+          for seed in 1 2; do python3 -B bench/fuzz_statements.py --seed "$seed" --batches 60; done
+          for seed in 1 2; do python3 -B bench/fuzz_giving.py --seed "$seed" --batches 60; done
+      - name: Changed programs against an interpreter, and names in every place
+        if: ${{ matrix.part == 'bounds' }}
+        run: |
+          for seed in 1 2; do python3 -B bench/fuzz_bounds.py --seed "$seed" --count 4000; done
+          for seed in 1 2; do python3 -B bench/fuzz_names.py --seed "$seed" --batches 40; done
+      - name: hbench results against C
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_hbench.py
+      - name: Every program for all six targets
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_targets.py
+      - name: One billion row program against an exact version
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: python3 -B bench/check_1brc.py
+      - name: Loop regressions
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: |
+          python3 -B bench/check_partial_posts.py
+          python3 -B bench/check_call_promises.py
+          python3 -B bench/check_stdin_example.py
+          python3 -B bench/check_cookbook.py
+          python3 -B bench/check_inline.py
+          python3 -B bench/check_files.py
+          python3 -B bench/check_pair_cores.py
+          python3 -B bench/check_std.py
+          python3 -B bench/check_input_limit.py
+          python3 -B bench/check_language.py
+          python3 -B bench/check_numbers.py

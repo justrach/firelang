@@ -24,8 +24,9 @@ SHIM = r'''
 #include <stdlib.h>
 #include <string.h>
 
-/* The compiler sends "definitions (push 1) one obligation (pop 1)". The definitions
-   stay until a (reset); nothing else in the solver outlives its query. */
+/* The compiler sends "definitions (push 1) one obligation (pop 1)", and in one of its two
+   solvers a question for the number of open levels behind it. The definitions stay until a
+   (reset); nothing else in the solver outlives its query. */
 typedef const char *Eval(void *, const char *);
 typedef struct { uint64_t a, b; } Hash;
 typedef struct { Hash hash; const char *answer; } Known;
@@ -38,11 +39,16 @@ static Eval *real;
 static FILE *out;
 static Known *known;
 static size_t known_mask;
-static Form *forms;
-static size_t count, room;
-static size_t *names, names_mask;      /* open addressing, 1 + index into forms */
-static char *late; static size_t late_size;  /* definitions that Z3 has not seen */
-static int off;                        /* a query looked different: use only Z3 */
+/* What is known about one solver (one Z3 context). */
+typedef struct {
+    void *context;
+    Form *forms;
+    size_t count, room;
+    size_t *names, names_mask;      /* open addressing, 1 + index into forms */
+    char *late; size_t late_size;   /* definitions that Z3 has not seen */
+    int off;                        /* a query looked different: use only Z3 */
+} Solver;
+static Solver solvers[4], *now;
 
 static void *need(void *p) { if (!p) abort(); return p; }
 static void add_bytes(Hash *h, const void *bytes, size_t n) {
@@ -56,16 +62,16 @@ static void add_bytes(Hash *h, const void *bytes, size_t n) {
 static size_t *find_name(const char *s, size_t n) {
     Hash h = {0xcbf29ce484222325ull, 0};
     add_bytes(&h, s, n);
-    size_t i = (h.a ^ h.a >> 32) & names_mask;
-    for (; names[i]; i = (i + 1) & names_mask) {
-        Form *f = &forms[names[i] - 1];
+    size_t i = (h.a ^ h.a >> 32) & now->names_mask;
+    for (; now->names[i]; i = (i + 1) & now->names_mask) {
+        Form *f = &now->forms[now->names[i] - 1];
         if (f->name_size == n && !memcmp(f->name, s, n)) break;
     }
-    return &names[i];
+    return &now->names[i];
 }
 /* Moves *s behind the next name with a definition and returns 1 + its index, or 0 at the end. */
 static size_t next_use(const char **s, const char *end) {
-    while (count && (*s += strspn(*s, " ()\n")) < end) {
+    while (now->count && (*s += strspn(*s, " ()\n")) < end) {
         size_t n = strcspn(*s, " ()\n"), i = *find_name(*s, n);
         *s += n;
         if (i) return i;
@@ -73,19 +79,19 @@ static size_t next_use(const char **s, const char *end) {
     return 0;
 }
 static void mark(size_t i, int how) {
-    if (forms[i].used >= how) return;
-    forms[i].used = how;
-    for (size_t k = 0; k < forms[i].use_count; k++) mark(forms[i].uses[k], how);
+    if (now->forms[i].used >= how) return;
+    now->forms[i].used = how;
+    for (size_t k = 0; k < now->forms[i].use_count; k++) mark(now->forms[i].uses[k], how);
 }
 static void add_form(const char *s, const char *end) {
     static const char plain[] = "(define-fun ";
     Form f = {0};
-    if (count == room) {
-        forms = need(realloc(forms, (room = room ? 2 * room : 1024) * sizeof *forms));
-        free(names);
-        names = need(calloc(4 * room, sizeof *names));
-        names_mask = 4 * room - 1;
-        for (size_t i = 0; i < count; i++) if (forms[i].name) *find_name(forms[i].name, forms[i].name_size) = i + 1;
+    if (now->count == now->room) {
+        now->forms = need(realloc(now->forms, (now->room = now->room ? 2 * now->room : 1024) * sizeof *now->forms));
+        free(now->names);
+        now->names = need(calloc(4 * now->room, sizeof *now->names));
+        now->names_mask = 4 * now->room - 1;
+        for (size_t i = 0; i < now->count; i++) if (now->forms[i].name) *find_name(now->forms[i].name, now->forms[i].name_size) = i + 1;
     }
     add_bytes(&f.hash, s, (size_t)(end - s));
     const char *at = s;
@@ -98,9 +104,9 @@ static void add_form(const char *s, const char *end) {
         f.name_size = strcspn(s, " ()\n");
         f.name = memcpy(need(malloc(f.name_size + 1)), s, f.name_size);
     }
-    forms[count++] = f;
-    if (f.name) *find_name(f.name, f.name_size) = count;
-    else mark(count - 1, ALWAYS);
+    now->forms[now->count++] = f;
+    if (f.name) *find_name(f.name, f.name_size) = now->count;
+    else mark(now->count - 1, ALWAYS);
 }
 static void start(void) {
     real = (Eval *)need(dlsym(RTLD_NEXT, "Z3_eval_smtlib2_string"));
@@ -125,23 +131,25 @@ static void start(void) {
 static int understand(const char *query, Hash *h) {
     const char *body = strstr(query, "(push 1)");
     size_t n = strlen(query);
-    if (!body || strstr(body + 1, "(push") || n < 7 || strstr(body, "(pop") != query + n - 7 || strpbrk(query, "\"|;")) return 0;
+    const char *pop = body ? strstr(body, "(pop 1)") : NULL;
+    if (!pop || strstr(body + 1, "(push") || strpbrk(query, "\"|;")) return 0;
+    if (pop[7] && strcmp(pop + 7, "(get-info :assertion-stack-levels)")) return 0;
     for (const char *s = query; (s += strspn(s, " \n")) < body;) {
         const char *from = s;
         int depth = 0;
         do depth += (*s == '(') - (*s == ')'); while (++s < body && depth > 0);
         if (depth || *from != '(') return 0;
         if (s - from == 7 && !memcmp(from, "(reset)", 7)) {
-            for (; count; count--) { free(forms[count - 1].name); free(forms[count - 1].uses); }
-            if (names) memset(names, 0, (names_mask + 1) * sizeof *names);
+            for (; now->count; now->count--) { free(now->forms[now->count - 1].name); free(now->forms[now->count - 1].uses); }
+            if (now->names) memset(now->names, 0, (now->names_mask + 1) * sizeof *now->names);
         }
         add_form(from, s);
     }
-    for (size_t i = 0; i < count; i++) if (forms[i].used == USED) forms[i].used = UNUSED;
+    for (size_t i = 0; i < now->count; i++) if (now->forms[i].used == USED) now->forms[i].used = UNUSED;
     const char *at = body;
     for (size_t i; (i = next_use(&at, query + n));) mark(i - 1, USED);
     *h = (Hash){0x243f6a8885a308d3ull, 0x13198a2e03707344ull};
-    for (size_t i = 0; i < count; i++) if (forms[i].used) add_bytes(h, &forms[i].hash, sizeof(Hash));
+    for (size_t i = 0; i < now->count; i++) if (now->forms[i].used) add_bytes(h, &now->forms[i].hash, sizeof(Hash));
     add_bytes(h, body, n - (size_t)(body - query));
     return 1;
 }
@@ -149,18 +157,20 @@ static int understand(const char *query, Hash *h) {
 const char *Z3_eval_smtlib2_string(void *context, const char *query) {
     Hash h;
     if (!real) start();
-    int clear = !off && understand(query, &h);
-    off = !clear;
+    for (now = solvers; now->context && now->context != context; now++) if (now == solvers + 3) abort();
+    now->context = context;
+    int clear = !now->off && understand(query, &h);
+    now->off = !clear;
     if (clear)
         for (size_t i = h.a & known_mask; known[i].answer; i = (i + 1) & known_mask)
             if (known[i].hash.a == h.a && known[i].hash.b == h.b) {
                 size_t n = (size_t)(strstr(query, "(push 1)") - query);
-                late = need(realloc(late, late_size + n + 1));
-                memcpy(late + late_size, query, n);
-                late[late_size += n] = 0;
+                now->late = need(realloc(now->late, now->late_size + n + 1));
+                memcpy(now->late + now->late_size, query, n);
+                now->late[now->late_size += n] = 0;
                 return known[i].answer;
             }
-    if (late_size) { late_size = 0; real(context, late); }
+    if (now->late_size) { now->late_size = 0; real(context, now->late); }
     const char *answer = real(context, query);
     if (clear && !strstr(answer, "unknown") && !strstr(answer, "error")) {  /* whole records only */
         fwrite(&h, sizeof h, 1, out);

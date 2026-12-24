@@ -1,0 +1,239 @@
+# What the driver adds to an error of the compiler. A line with ? has a part of a message, the lines below it are
+# the help. A line with = has names that people try, with the help for them.
+
+? cannot prove addition fits u64
+A sum must be proved to stay below 2^64. If it may wrap, write a +% b, or x += b; for x := x + b;. If it cannot get
+that large, say why: while i < len(s) { ... i + 1 ... }, or `requires x <= 1000` at the function.
+? cannot prove multiplication fits u64
+A product must be proved to stay below 2^64. If it may wrap, write a *% b, or x *= b;. Else bound the factors:
+if x < 1000000 then x * 8 else ..., or `requires x < 1000000` on the function.
+? cannot prove subtraction stays nonnegative
+Numbers have no sign: a - b needs a proof of b <= a. Test it (if b <= a then a - b else 0), or write
+a -% b, which wraps: negative numbers are then in two's complement.
+? cannot prove divisor is nonzero
+Test it first: if b = 0 then 0 else a / b, or if b = 0 { return 0; } before it.
+? cannot prove shift amount < 64
+Bound it: x << (k % 64), or test k < 64 first.
+? cannot prove byte slice index < length
+? cannot prove ByteBuf index < length
+? cannot prove buffer index < length
+An index needs a proof of i < len(s): while i < len(s) { ... s[i] ... }, or if i < len(s) then s[i] else 0, on the
+same name s. Or use at(s, i), which is 0 outside, and setAt(b, i, c). A list of numbers has item(xs, i) and
+setItem(xs, i, x).
+? 64-bit
+The 8 bytes must be inside. For a list of numbers use item(xs, i) and setItem(xs, i, x), which need no proof.
+? cannot prove slice bounds
+? cannot prove byteBufSlice bounds
+s[i..j] needs a proof of i <= j && j <= len(s). lineEnd(s, i), wordEnd(s, i), find(s, i, c) and
+skipSpace(s, i) promise it for i <= len(s). Else cut it: let j := min(j, len(s)); let t := s[min(i, j)..j]; ...
+A loop keeps the proof if j goes up by one: let j := i; while j < len(s) && s[j] != ',' { j += 1; } ... s[i..j] ...
+? cannot prove call requirement
+The function says what it needs with `requires`. Test that before the call, or add the same `requires` here.
+? cannot prove theorem
+It is false for some value of its parameters. Look at values with `#eval f(3)` in a file for fire run, or state
+for which values it holds: theorem small(x: u64) : x < 100 -> f(x) < 9 := by decide.
+? cannot prove postcondition
+`ensures` must hold on every path. Look at the result of each branch. Of a loop it is known what its condition and
+the tests in it say. If that is not enough, test the result: if r <= n then r else n.
+? solver inconclusive
+The proof is too hard as it stands. Split the function, or test the fact with an `if` instead of proving it.
+? use of moved
+A function that changes its ByteBuf hands it back to the caller. It takes the buffer away if it returns it
+(push(b, 1); alone means b := push(b, 1);, but in let c := push(b, 1); the buffer is c from then on), names it anew
+(let c := b), hands it to a function that takes it away, has `throws` or `ensures`, or is used by a theorem.
+Then return the buffer: def f(b: ByteBuf): ByteBuf := { push(b, 1); b }, and call it as f(b);.
+If one branch of an `if` takes the buffer, it is gone behind the `if`: let each branch return a buffer.
+? while shared reads are live
+A name for a part of the buffer (let s := b[0..4]) is still used below. Read what you need from it before you
+change the buffer, or keep the numbers i and j instead of the part.
+? while mutably borrowed
+? while already borrowed
+The same buffer is written and read in one call. Take what you read out with a let before the call.
+? cannot bind MutByteBuf in let
+? cannot alias a Mut
+Use it directly as an argument: Io.read(0, byteBufMut(b, 0, 100)).
+? cannot escape
+A part of a buffer (Bytes) cannot be returned. Return the numbers i and j, or copy it: return f"{s}";.
+? give this ByteBuf a name
+Write let b := ...; before the call and pass b. If the branches of an `if` are a text and a new buffer, make both a
+buffer: f"text".
+? expected Bytes
+Bytes is a text "abc", a part s[i..j], or a ByteBuf with a name. A number becomes text with
+pushNumber(byteBuf(0), x).
+? expected ByteBuf
+A ByteBuf is made by byteBuf(0), push, append and others. To make one from a text: f"abc" or f"{s}".
+? expected u64
+u64 is the only number type for most purposes. A bool becomes a number with: if b then 1 else 0.
+? expected bool
+There is no truth value for numbers: write x != 0.
+? expected a local array or slice name
+? index a named variable
+? expected a named
+len and [i] need a name: let x := ...; len(x).
+? a theorem, a contract or a package cannot call
+A proof can use a function that always ends: one without a loop that does not call itself. Print and most of the
+library loop. State what such a function promises with `ensures` in its signature; its callers know that.
+? begins a definition, but the one before it
+Look at the end of the definition above: a ; or an operator too much, or the last expression is missing.
+? the expression before this ends here
+A function is def f(x: u64): u64 := { let y := x / 2; y } or one expression. Look at the end of the line above: a ;
+may be missing between two statements, or a function needs { } around them.
+? expected ';'
+Each statement ends with ;, and the value of a function follows without one: let x := 1; x + 1.
+? after a statement
+Each statement ends with ;, and the value at the end of a function has none: { let x := 1; x += 2; x }.
+? expected 'else'
+`if c then a else b` is a value and needs both. A statement has blocks: if c { x := 1; }.
+? the function ends here without a value
+The last line of a function is its value, without a ;: { let x := 1; x }. Or write return x;.
+? the function ends with a loop
+? a name outside of it
+? unknown variable `
+let x := 0; begins a name, x := 1; changes it. A name that begins in a block or a loop ends there: begin it before.
+? only a name can change
+b[i] cannot stand on the left. setAt(b, i, c); changes a byte and setItem(xs, i, x); a number of a list, without proof.
+? a..b ends before b
+for i in 0..n goes from 0 to n - 1.
+? expected 'in'
+? expected '..'
+? expected lines(s), words(s)
+for i in 0..count(xs) { ... } goes from the first number up to, not including, the second. for line in lines(s) { ... },
+words(s) and split(s, ',') go through the parts of a text, bytes(s) through its bytes, items(xs) through a list of numbers.
+let name, amount := words(line); names the first parts.
+? in a text with f in front
+f"{n}: {name}\n" puts values into a text, also {n:6}, {n:02} and {name:20}. {{ and }} are single braces.
+? more than 32 variables of the function
+A loop can use 32 names from outside of it. Move a part of the loop into a function, or keep some of the numbers
+in a list: setItem(st, 0, x);.
+? the loop cannot give
+A part of a text ends with the loop. Keep the numbers i and j, and write s[i..j] behind the loop.
+? cannot leave a loop inside a value
+? cannot stand inside a value
+break, continue and return are statements. Write the `if` as a statement: if c { return x; }.
+? expected ':='
+let NAME := VALUE; REST, and def NAME(a: u64) : u64 := BODY. In between a def may have `uses [Io]`,
+`throws [Bad]`, `requires` and `ensures`, in this order.
+? expected an expression
+? unexpected character
+Operators: + - * / % (proved), +% -% *% (wrap), & | ^ << >>, = != < <= > >=, && || !. There are no pointers,
+no tuples and no floating point operators. x += 1; counts up.
+? expected ':' after parameters
+A function gives its result type: def f(x: u64) : u64 := x + 1.
+? unknown type
+? expected u64, nat, bool
+The types: u64 (all numbers and bytes), bool, Bytes (text to read), ByteBuf (a buffer that grows; also for lists
+of numbers and for maps) and Buffer (an array). There are no structs: pass several parameters.
+? requires uses
+? missing service
+Input and output show in the signature: def f(x: u64) : u64 uses [Io] := ...
+Every caller needs it too, up to def main() : u64 uses [Io].
+? unhandled error
+Handle it, or hand it on. let n := try f() catch Bad then 0; goes on with 0. ... catch Bad then return 1; leaves the
+function. To hand it on, call it with try and declare it: partial def g() : u64 throws [Bad] := try f().
+? throw requires a return position
+throw ends the function: if x = 0 { throw Empty; }, or if x = 0 then throw Empty else x at its end.
+? `return` in a handler
+Bind the call with let first: let x := try f(y) catch Bad then return 0; x + 1.
+? requires error handling
+? throwing call
+Write try before the call, with a catch for each error, or `throws` in the signature:
+let n := try Io.write(1, s) catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
+? carries a value
+Declared as Bad(u64), it is thrown with throw Bad(i) and caught with catch Bad(k) then ... k ...
+? standalone main
+The program starts at def main() : u64 uses [Io]. Its result is the exit status, 0 for success.
+? add #eval or main()
+The program starts at def main() : u64 uses [Io]. Its result is the exit status, 0 for success.
+? does not fit in u64
+The largest number is 18446744073709551615.
+? reserved or duplicate
+Two parameters need different names, and `result` is reserved for `ensures`.
+? is a reserved word
+Choose another name. A theorem ends with := by decide.
+? the proof does not know the value
+A contract can use a plain def only, not a partial def or input. State the fact with `ensures` instead.
+? this block does not use its new
+let x := ...; in a block begins another x, which ends with the block. To change the x outside, leave the let out:
+x := x + 1; or x += 1;. A name that begins with _ needs no use.
+? a loop cannot give away a buffer
+A function that only reads it borrows it. One that changes it returns it: b := f(b);. To free or give it
+away after the first match, leave the loop with break and do it behind the loop.
+? a contract or theorem cannot use a service
+A contract is checked when the program is compiled, so it can only use its names, `result` and plain functions.
+? a loop cannot pass a part of a text
+Keep the whole text and the place in it, and take the part s[i..j] inside of the loop.
+? slice must be bound directly by let
+Write let t := s[i..j]; and use t.
+? 'requires' must come before
+After the result type come uses, throws, requires and ensures, in this order.
+? unsupported proof expression
+? unsupported call in proof
+Contracts and theorems can use numbers, comparisons, len, s[i] and calls of plain defs.
+? unknown escape
+? unterminated string
+Escapes: \n \t \r \0 \\ \" and \' for a character. A text ends on the same line.
+? at most 32 parameters
+Keep some of the numbers in a list (ByteBuf) and pass that.
+? use double quotes for text
+A character is one byte: 'a' or '\n'. For a text write "ab".
+
+? buffers are not scalar operands
+Operators such as = < + are for numbers. For texts: equal(a, b), startsWith(s, t), and append(b, s) to join.
+? expected an identifier
+A name has letters, digits and _ and does not start with a digit. A let binds one name: there are no tuples and no
+patterns.
+? invalid decimal integer
+? invalid hexadecimal integer
+Numbers look like 42, 1_000_000 or 0xFF. They have no sign, no point and no suffix.
+? duplicate declaration
+Every function, type and theorem has its own name, whatever its parameters are. Rename one of the two.
+? declared error `
+Take the error out of the throws list, or raise it: throw NAME. `try f(x)` without a catch passes on what f
+throws.
+? a function that throws returns
+A function that throws cannot return a ByteBuf. Split the work: one function checks the input and throws, another
+one builds the text and does not throw.
+? cannot prove array index < length
+Test the index first: if i < len(xs) then xs[i] else 0.
+? expected ')'
+Every ( needs its ). Between two values an operator or a comma may be missing.
+? unknown service
+For input, output and files write uses [Io]. That covers print, eprint and readStdin.
+= println printLine puts printf putStrLn writeLine printLn
+print("text\n") writes a text. With values: print(f"{x} {name}\n").
+= printNumber printU64 printInt printNat putU64 printNum print_u64
+print(f"{x}\n")
+= readLine getLine readln read_line gets input stdinReadLine
+let s := readStdin(); then lineEnd(s, i) is the end of the line at i, and s[i..lineEnd(s, i)] is its text.
+= stdin getStdin readAllStdin stdinReadAll readBytes readInput readAll read io.stdin stdinBytes readByte getByte std.stdin
+let s := readStdin(); reads all of standard input into a ByteBuf. len(s) is its length and at(s, i) byte i.
+= write putStr stdout writeStdout output writeBytes
+print(s) writes a text or a ByteBuf to standard output, eprint(s) to standard error.
+= toString str itoa show format repr numToString u64ToString natToString intToString
+f"{x}" is the number x as text, f"{x:6}" with at least 6 places, append(b, f"{x}\n"); adds it to the ByteBuf b.
+pushSigned(b, x) and pushHex(b, x, digits) write it signed and in hexadecimal.
+= parseInt atoi strtol toNat toInt parseU64 parse int
+number(s, i) is the value of the digits at i. numbers(s) is the list of all numbers in s. parseNumber(s) throws
+BadNumber(i) if s is not a number.
+= split words lines splitLines tokenize fields
+There is no list of texts, but loops: for line in lines(s) { ... }, for w in words(s) { ... } and
+for field in split(s, ',') { ... }. Each is a part of s.
+= substring substr sub_string
+s[i..j] is the part from i up to j.
+= concat cat join strcat extend appendBytes append_slice
+append(b, s) adds the text s to the ByteBuf b, push(b, c) one byte.
+= Vec vec list array newArray malloc alloc calloc new MutBytes.new byteBuffer mutBytes newBuffer Array.new ArrayList mkArray
+byteBuf(0) is an empty buffer. push(b, c) adds a byte and push64(xs, x) a number. For lists: count(xs), item(xs, i),
+setItem(xs, i, x), sort(xs).
+= HashMap Map map dict newMap hashMap
+A map from texts to numbers starts as byteBuf(0): let m := mapAdd(m, word, 1); mapGet(m, word); mapByKey(m); mapByValue(m).
+= size length strlen byteLength count_bytes sizeof Len
+len(s)
+= exit panic abort die fail error
+main returns the exit status. eprint("message\n") writes to standard error and returns 1. For errors in between: throws.
+= sqrt pow powi abs float f64 sin
+There are only whole numbers. Write the function with a loop: while c { ... }.
+= loop match switch case do until repeat range
+There is while c { ... }, for i in 0..n { ... } and if c { ... } else if d { ... } else { ... }.
+= assert assertEq expect
+theorem name(x: u64) : f(x) <= 9 := by decide proves it for all x, and requires and ensures say it at a function.

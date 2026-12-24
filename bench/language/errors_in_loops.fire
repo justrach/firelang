@@ -1,0 +1,46 @@
+-- Loops that throw, with a value, with return in a handler and with ensures. The exit status is 42.
+partial def count(i: u64, n: u64, x: u64) : u64 throws [Odd(u64), Never] :=
+  if i = n then (if x % 2 = 1 then throw Odd(x) else x)
+  else if x = 77777777777 then throw Never
+  else try count(i +% 1, n, x +% i)
+
+def digit(c: u64) : u64 throws [Bad(u64)]
+  ensures result < 10
+:= if c < '0' || c > '9' then throw Bad(c) else c - '0'
+
+-- skips what is no digit: the handler goes on with the loop
+partial def lenient(s: Bytes, i: u64, t: u64) : u64 :=
+  if i >= len(s) then t
+  else try digit(s[i]) catch Bad then lenient(s, i + 1, t)
+
+partial def sum(s: Bytes, i: u64, t: u64, bad: u64) : u64 :=
+  if i >= len(s) then t *% 1000 +% bad
+  else
+    let d := try digit(s[i]) catch Bad(c) then return sum(s, i + 1, t, bad +% c);
+    sum(s, i + 1, t +% d, bad)
+
+partial def all(s: Bytes, i: u64) : bool throws [Bad(u64)] :=
+  if i >= len(s) then true
+  else
+    let d := try digit(s[i]);
+    if d = 9 then false else try all(s, i + 1)
+
+partial def bounded(i: u64, n: u64) : u64 throws [TooFar]
+  requires i <= n
+  ensures result <= n
+:= if i = n then n else if i > 1000 then throw TooFar else try bounded(i + 1, n)
+partial def user(n: u64) : u64 := let k := try bounded(0, n) catch TooFar then 5; if n < 10 then (10 - k) else k
+
+partial def fill(n: u64) : ByteBuf := grow1(byteBuf(0), n)
+partial def grow1(b: ByteBuf, n: u64) : ByteBuf := if n = 0 then b else grow1(push(b, if n % 7 = 0 then 'x' else '1'), n - 1)
+def rename(n: u64) : u64 throws [Other(u64)] := try digit(n) catch Bad(c) then throw Other(c +% 1)
+partial def main() : u64 :=
+  let a := try count(0, 10000000, 0) catch Odd(x) then 1 catch Never then 2;
+  let b := try count(0, 3, 0) catch Odd(x) then x catch Never then 2;
+  let big := fill(7000000);
+  let c := sum(big, 0, 0, 0);
+  let d := try all(big, 0) catch Bad(x) then x = 'x';
+  let w := try digit('x') catch Bad then 0;
+  let y := try digit('7') catch Bad(q) then return q;
+  let e := try rename('z') catch Other(v) then v;
+  if w +% 1 = 1 && y = 7 && a = 49999995000000 && b = 3 && c = 6000000 *% 1000 +% 120000000 && d && e = 123 && user(4) = 6 && user(2000) = 5 && lenient("a1b", 0, 40) = 1 && lenient("ab", 0, 40) = 40 then 42 else 1

@@ -88,7 +88,11 @@ macro "fire_prove" : tactic => `(tactic|
       (repeat' split at *) <;>
       (try simp [-Nat.mod_mul_mod, -Nat.mul_mod_mod, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_mul,
                  BitVec.toNat_udiv, BitVec.toNat_umod, BitVec.toNat_ofNat] at *) <;> fire_bound)
-  | grind)
+  | grind
+  -- Bool goals: simp puts the bodies of Fire functions in place of their calls, and grind tries both
+  -- values of a name. Or go through all values: `decide` alone is stuck on a name.
+  | (simp at * <;> grind)
+  | decide +revert)
 
 -- Check the transitive dependencies of each generated theorem, including
 -- witness proofs. Missing declarations, sorryAx and native oracles fail here.

@@ -1,0 +1,198 @@
+namespace app
+
+// Kernel 19_mt_blake3: 64 independent scalar BLAKE3 hashes of one 4 MiB buffer on 16 workers.
+// Differences from the C program:
+// - C starts 16 OS threads. Blood's library has no call that starts a thread, so this forks 16 tasks, one
+//   per C thread and with the same share of the work (tid, tid + 16, ...), on std.tasks.PoolTasks. By itself
+//   the pool would start one thread per CPU; the tasks first wait for each other at a std.sync.Latch, which
+//   C does not do, so that the pool has to give every task a thread of its own. It lets only as many of
+//   them run at a time as there are CPUs, where C leaves all 16 to the kernel;
+// - each task returns its four digests and main stores them, instead of writing to a shared array;
+// - the seven rounds are written out instead of looped, the compression function is always inlined, and
+//   message words are read with std.bytes.load_u32_le. No SIMD types.
+
+const IV: [u32; 8] = [
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+]
+const MSG_PERM: [u8; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+
+const FLAG_CHUNK_START: u32 = 1
+const FLAG_CHUNK_END: u32 = 2
+const FLAG_PARENT: u32 = 4
+const FLAG_ROOT: u32 = 8
+
+const THREADS: u64 = 16
+const CHUNK_BYTES: u64 = 4 * 1024 * 1024
+const NUM_TASKS: u64 = 64
+const TASKS_PER_THREAD: u64 = NUM_TASKS / THREADS
+
+@inline(always)
+@overflow(wrap)
+priv fn g_fn(mut st: [u32; 16], a: u64, b: u64, c: u64, d: u64, mx: u32, my: u32) {
+    st[a] = st[a] + st[b] + mx
+    st[d] = (st[d] ^ st[a]).rotate_right(16)
+    st[c] = st[c] + st[d]
+    st[b] = (st[b] ^ st[c]).rotate_right(12)
+    st[a] = st[a] + st[b] + my
+    st[d] = (st[d] ^ st[a]).rotate_right(8)
+    st[c] = st[c] + st[d]
+    st[b] = (st[b] ^ st[c]).rotate_right(7)
+}
+
+@inline(always)
+priv fn round_fn(mut st: [u32; 16], m: [u32; 16]) {
+    g_fn(mut st, 0, 4, 8, 12, m[0], m[1])
+    g_fn(mut st, 1, 5, 9, 13, m[2], m[3])
+    g_fn(mut st, 2, 6, 10, 14, m[4], m[5])
+    g_fn(mut st, 3, 7, 11, 15, m[6], m[7])
+    g_fn(mut st, 0, 5, 10, 15, m[8], m[9])
+    g_fn(mut st, 1, 6, 11, 12, m[10], m[11])
+    g_fn(mut st, 2, 7, 8, 13, m[12], m[13])
+    g_fn(mut st, 3, 4, 9, 14, m[14], m[15])
+}
+
+@inline(always)
+priv fn permute(m: [u32; 16]) -> [u32; 16] {
+    let tmp: [u32; 16] = [0u32; 16]
+    for i in 0..16 { tmp[i] = m[MSG_PERM[i].to_u64()] }
+    tmp
+}
+
+@inline(always)
+priv fn blake3_compress(cv: [u32; 8], block_words: [u32; 16], counter: u64, block_len: u32, flags: u32) -> [u32; 16] {
+    let st: [u32; 16] = [
+        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+        IV[0], IV[1], IV[2], IV[3],
+        counter.to_u32(), (counter >> 32).to_u32(), block_len, flags,
+    ]
+    let m: [u32; 16] = block_words
+
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+    m = permute(m)
+    round_fn(mut st, m)
+
+    let out: [u32; 16] = [0u32; 16]
+    for i in 0..8 {
+        out[i] = st[i] ^ st[i + 8]
+        out[i + 8] = st[i + 8] ^ cv[i]
+    }
+    out
+}
+
+priv fn hash_chunk_1024(chunk: [u8], chunk_counter: u64) -> [u32; 8] requires chunk.len() == 1024 {
+    let cv: [u32; 8] = IV
+    let words: [u32; 16] = [0u32; 16]
+    for b in 0..16 {
+        let bp = chunk[b * 64..(b + 1) * 64]
+        for i in 0..16 { words[i] = std.bytes.load_u32_le(bp, i * 4) }
+        let fl: u32 = 0
+        if b == 0 { fl |= FLAG_CHUNK_START }
+        if b == 15 { fl |= FLAG_CHUNK_END }
+        let out = blake3_compress(cv, words, chunk_counter, 64, fl)
+        for i in 0..8 { cv[i] = out[i] }
+    }
+    cv
+}
+
+priv fn hash_task(buf: [u8], task_id: u64) -> [u8; 32] requires buf.len() == CHUNK_BYTES {
+    let cv_stack: [[u32; 8]; 32] = [[0u32; 8]; 32]
+    let stack_len: u64 = 0
+    let local_chunks: u64 = 0
+    let base_counter = task_id * 4096
+
+    let off: u64 = 0
+    while off < CHUNK_BYTES {
+        let new_cv = hash_chunk_1024(buf[off..off + 1024], base_counter + local_chunks)
+        local_chunks += 1
+        let total_chunks = local_chunks
+        while total_chunks & 1 == 0 {
+            stack_len -= 1
+            let words: [u32; 16] = [0u32; 16]
+            for i in 0..8 { words[i] = cv_stack[stack_len][i] }
+            for i in 0..8 { words[8 + i] = new_cv[i] }
+            let fl = FLAG_PARENT
+            if total_chunks == 4096 && stack_len == 0 { fl |= FLAG_ROOT }
+            let out = blake3_compress(IV, words, 0, 64, fl)
+            for i in 0..8 { new_cv[i] = out[i] }
+            total_chunks >>= 1
+        }
+        cv_stack[stack_len] = new_cv
+        stack_len += 1
+        off += 1024
+    }
+
+    let dst: [u8; 32] = [0u8; 32]
+    for i in 0..8 {
+        let w = cv_stack[0][i]
+        dst[i * 4] = w.to_u8()
+        dst[i * 4 + 1] = (w >> 8).to_u8()
+        dst[i * 4 + 2] = (w >> 16).to_u8()
+        dst[i * 4 + 3] = (w >> 24).to_u8()
+    }
+    dst
+}
+
+/// Worker `tid` waits until all 16 have started, then hashes tasks `tid, tid + 16, tid + 32, tid + 48`.
+priv fn worker(all_started: std.sync.Latch, buf: [u8], tid: u64) -> [[u8; 32]; 4] {
+    all_started.arrive_and_wait()
+    let digests: [[u8; 32]; 4] = [[0u8; 32]; 4]
+    for j in 0..TASKS_PER_THREAD { digests[j] = hash_task(buf, tid + j * THREADS) }
+    digests
+}
+
+@overflow(wrap)
+priv fn fold(digests: [[u8; 32]; 64], mut xor_d: [u8; 32]) -> u64 {
+    let fnv: u64 = 14695981039346656037
+    for t in 0..NUM_TASKS {
+        for k in 0u64..32 {
+            let b = digests[t][k]
+            xor_d[k] ^= b
+            fnv = (fnv ^ b.to_u64()) * 1099511628211
+        }
+    }
+    fnv
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf: Vec<u8> = Vec.zeroed_u8(CHUNK_BYTES)
+    for i in 0..CHUNK_BYTES { buf[i] = ((i * 31 + 17) ^ (i >> 7)).to_u8() }
+
+    let digests: [[u8; 32]; 64] = [[0u8; 32]; 64]
+    let all_started = std.sync.Latch.new(THREADS)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let jobs: Vec<std.tasks.Task<[[u8; 32]; 4], std.tasks.NoError>> = Vec.with_capacity(THREADS)
+            for t in 0..THREADS {
+                let job: std.tasks.Task<[[u8; 32]; 4], std.tasks.NoError> = fork { worker(all_started, buf, t) }
+                jobs.push_linear(move job)
+            }
+            let t: u64 = 0
+            for job in move jobs {
+                let part = job.join_ok()
+                for j in 0..TASKS_PER_THREAD { digests[t + j * THREADS] = part[j] }
+                t += 1
+            }
+        }
+    }
+
+    let xor_d: [u8; 32] = [0u8; 32]
+    let fnv = fold(digests, mut xor_d)
+    let out = std.bytes.Bytes.new()
+    out.push_str("RESULT=")
+    for b in xor_d { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.push_byte(':')
+    out.push_u64(fnv)
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out)?
+}

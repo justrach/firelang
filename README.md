@@ -95,18 +95,18 @@ These historical medians use predictable integer inputs (time per call) and one 
 
 [Release assets](https://github.com/justrach/firelang/releases) · [Build downloads](https://github.com/justrach/firelang/actions/workflows/downloads.yml)
 
-For the **`fire` CLI**, download `fire-0.0.3.12-<os>-<arch>` for macOS, Linux or Windows on x64 or ARM64. Verify `SHA256SUMS`, extract the archive including `.fire-build`, then add its directory to `PATH` or use the [offline installer](docs/language.md#install-a-local-native-kit). The compiler and Z3 are included. Building and running programs needs a system linker (Zig on Windows). Linting, rule lookup and [Zig/Rust transpilation](docs/tools.md#port-rust-and-zig-functions-to-checked-fire) use Python 3.9+.
+For the **`fire` CLI**, download `fire-0.0.3.12-<os>-<arch>` for macOS, Linux or Windows on x64 or ARM64. Verify `SHA256SUMS`, extract the archive including `.fire-build`, then add its directory to `PATH` or use the [offline installer](docs/native.md#install-a-local-native-kit). The compiler and Z3 are included. Building and running programs needs a system linker (Zig on Windows). Linting, rule lookup and [Zig/Rust transpilation](docs/tools.md#port-rust-and-zig-functions-to-checked-fire) use Python 3.9+.
 
 ```sh
 fire --help
 fire init hello
 cd hello
+fire guide                # the language on one page
+fire std sort             # functions of the standard library
 fire fmt --check
-fire lint --strict
-fire rules F001
 fire check
 fire test
-fire run                  # main() = 42
+fire run                  # the answer is 42
 fire build --release
 ```
 
@@ -140,7 +140,7 @@ Fire’s [self-hosted compiler](bootstrap/DESIGN.md) emits native code for ARM64
 | Host | Install first |
 | :-- | :-- |
 | macOS | Xcode Command Line Tools, then `brew install pkg-config z3` |
-| Debian or Ubuntu | `sudo apt install build-essential libz3-dev` |
+| Debian or Ubuntu | `sudo apt install build-essential libz3-dev`; Ubuntu 24.04 has an old Z3, [a newer one is much faster](docs/native.md#a-newer-z3-on-linux) |
 | Windows | PowerShell, Zig and a matching `libz3.dll` on `PATH` |
 
 ```sh
@@ -150,7 +150,7 @@ cd firelang
 ./fire run examples/ring.fire
 ```
 
-On Windows, use `.\firec.cmd` in place of `./fire`. For another target, see the [native build guide](docs/language.md#build-from-a-checkout).
+On Windows, use `.\firec.cmd` in place of `./fire`. For another target, see the [native build guide](docs/native.md#build-from-a-checkout).
 
 **Fire is experimental.** Proofs cover the properties you specify. The compiler itself is unverified. Programs run with your permissions. Read the [safety model](SECURITY.md) before working with unfamiliar code.
 
@@ -186,10 +186,11 @@ The lab prints the winning recipe. You choose whether to use it. [Inspect the se
 | I want to… | Start here |
 | :-- | :-- |
 | Write a checked program | [Language guide](docs/language.md) · [Examples](examples/) |
+| Start a project, build for another target | [Projects, builds and targets](docs/native.md) |
 | Port pure Rust or Zig functions to Fire | [From a checkout](docs/tools.md#port-rust-and-zig-functions-to-checked-fire): `./fire port examples/selection.rs` or `./fire port bench/ring.zig` |
 | Give an agent the essentials | [Agent instructions](web/public/skill.md) · [Fire Code guide](docs/fire-code.md) |
-| Use a library | [Package registry](https://firelang.si/packages) · [Check an upgrade](docs/language.md#packages-and-upgrades) |
-| Run Fire on the web | [TypeScript and Wasm](docs/language.md#webassembly-for-checked-functions) · [How the sparks work](web/renderer/kernel.fire) |
+| Use a library | [Package registry](https://firelang.si/packages) · [Check an upgrade](docs/native.md#packages-and-upgrades) |
+| Run Fire on the web | [TypeScript and Wasm](docs/native.md#webassembly-for-checked-functions) · [How the sparks work](web/renderer/kernel.fire) |
 | Improve the compiler | [Compiler design](bootstrap/DESIGN.md) · [GitHub experiments](tools/climb.md) |
 | Measure a change | [Compiler tools and benchmarks](docs/tools.md) · [Reproduce the comparisons](dist/in-this-town/benchmarks/Results.md) |
 

@@ -1,0 +1,95 @@
+-- hbench 16_mt_mandelbrot: 4096 x 4096 points, at most 256 iterations, one bit
+-- per point, an FNV-1a hash per row; prints inside : iterations : hash. Port of
+-- hlangdev/hbench 16_mt_mandelbrot.c.
+--
+-- Differences from the C program:
+-- * C starts 16 threads and gives each every 16th row. parFor uses one thread per
+--   CPU, at most 16, and hands out rows as threads become free.
+-- * Threads share memory only as atomic words. The bitmap has the same bytes as in
+--   C, but 8 bytes at a time are stored as one word. The totals of each row are
+--   added to 3 shared words. In C each thread keeps its own, added up in main.
+-- * The test |z|^2 > 4.0 compares the bits of the doubles as integers. A sum of two
+--   squares is not negative, and it is not a NaN here, so the result is the same.
+-- The operations on doubles are the same, in the same order.
+--
+-- Fire has no float literals. These are the bits of the doubles used below:
+--   4557642822898941952 = 0.00048828125 4607182418800017408 = 1.0
+--   4609434218613702656 = 1.5           4611686018427387904 = 2.0
+--   4616189618054758400 = 4.0
+-- Shared words: 0..262143 bitmap, then points inside, iterations, hash.
+
+-- Iterations for the point c = (cr, ci), starting at z = (zr, zi) after n of them.
+partial def escape(zr: u64, zi: u64, cr: u64, ci: u64, n: u64) : u64
+  requires n <= 256
+:= if n = 256 then n
+  else
+    let r := Float.mul(zr, zr);
+    let i := Float.mul(zi, zi);
+    if Float.add(r, i) > 4616189618054758400 then n
+    else escape(Float.add(Float.sub(r, i), cr), Float.add(Float.mul(Float.mul(4611686018427387904, zr), zi), ci), cr, ci, n + 1)
+
+-- Eight points as one byte, leftmost in the highest bit. s: 0 iterations, 1 inside.
+partial def points8(s: MutBytes, ci: u64, x: u64, k: u64, acc: u64) : u64
+  requires byteLen(s) = 16 && k <= 8
+:= if k = 0 then acc
+  else
+    let n := escape(0, 0, Float.sub(Float.mul(Float.fromU64(x), 4557642822898941952), 4609434218613702656), ci, 0);
+    let a := byteSet64(s, 0, Bit.add(byteGet64(s, 0), n));
+    let b := if n = 256 then byteSet64(s, 8, Bit.add(byteGet64(s, 8), 1)) else 0;
+    points8(s, ci, Bit.add(x, 1), k - 1, Bit.add(Bit.add(acc, acc), if n = 256 then 1 else 0))
+
+-- The bytes x / 8 to 511 of a row. w collects up to 8 of them, the first one lowest.
+partial def bytes(s: MutBytes, img: Atomics, y: u64, ci: u64, b: u64, w: u64, hash: u64) : u64 uses [Atomic]
+  requires byteLen(s) = 16 && y < 4096 && b <= 512 && len(img) = 262147
+:= if b = 512 then hash
+  else
+    let p := points8(s, ci, b * 8, 8, 0);
+    let v := Bit.or(w, Bit.shl(p, b % 8 * 8));
+    let t := if b % 8 = 7 then atomicStore(img, y * 64 + b / 8, v) else 0;
+    bytes(s, img, y, ci, b + 1, if b % 8 = 7 then 0 else v, Bit.mul(Bit.xor(hash, p), 1099511628211))
+
+partial def row(y: u64, img: Atomics) : u64 uses [Atomic]
+  requires y < 4096 && len(img) = 262147
+:= let s := byteBuf(16);
+  let ci := Float.sub(Float.mul(Float.fromU64(y), 4557642822898941952), 4607182418800017408);
+  let h := bytes(byteBufMutBytes(s), img, y, ci, 0, 0, Bit.xor(14695981039346656037, Bit.mul(y + 1, 11400714819323198485)));
+  let a := atomicAdd(img, 262144, byteBufGet64(s, 1));
+  let b := atomicAdd(img, 262145, byteBufGet64(s, 0));
+  atomicXor(img, 262146, h)
+
+partial def render(out: MutBytes) : u64 uses [Atomic]
+  requires byteLen(out) = 24
+:= let img := parFor(buffer(262147), 4096, row);
+  let a := byteSet64(out, 0, get(img, 262144));
+  let b := byteSet64(out, 8, get(img, 262145));
+  byteSet64(out, 16, get(img, 262146))
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+-- x in decimal, at most k digits. A u64 needs 20.
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+partial def main() : u64 uses [Atomic, Io] :=
+  let r := byteBuf(24);
+  let p := render(byteBufMutBytes(r));
+  if byteBufLen(r) != 24 then 1 else
+  let a := pushNumber(byteBufAppend(byteBuf(0), lit("RESULT=")), byteBufGet64(r, 0), 20);
+  let b := pushNumber(byteBufPush(a, 58), byteBufGet64(r, 1), 20);
+  let c := pushNumber(byteBufPush(b, 58), byteBufGet64(r, 2), 20);
+  let out := byteBufPush(c, 10);
+  if writeAll(byteBufBytes(out), 0) then 0 else 1

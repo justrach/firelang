@@ -1,6 +1,6 @@
 -- false claim: a requirement on a view holds in a recursive call because it held before
 -- expect: a view cannot be created in contracts or theorems
 def first(s: Bytes) : u64 := if byteLen(s) = 0 then 97 else byteGet(s, 0)
-partial def g(a: ByteBuf, b: ByteBuf, k: u64) : u64 requires byteBufLen(a) = 2 && byteBufLen(b) = 2 && first(byteBufBytes(a)) = 97 :=
-  if k = 0 then byteBufGet(a, 0) else g(b, a, k - 1)
-#eval 1
+partial def g(s: Bytes, t: Bytes, k: u64) : u64 requires byteLen(s) = 2 && byteLen(t) = 2 && first(byteSlice(s, 0, 1)) = 97 :=
+  if k = 0 then byteGet(s, 0) else g(t, s, k - 1)
+#eval g(lit("ab"), lit("cd"), 1)

@@ -1,0 +1,527 @@
+-- The standard library. Every program can use these functions without an import. `fire std` lists them.
+-- Fire checks and compiles only what a program uses. If you define a function of the same name, yours wins,
+-- and the one here is still std.NAME. All of it is checked Fire: no function here needs a proof from its caller,
+-- and a place outside a text or a list reads as 0. Names that end in _ are parts of the function above them.
+
+-- # Input and output
+
+-- All of standard input. A read error ends the input like the end of the file does.
+partial def std.readStdin() : ByteBuf uses [Io] := std.readAll(Io.stdin, byteBuf(0))
+
+-- b and everything that can still be read from the open file fd.
+partial def std.readAll(fd: u64, b: ByteBuf) : ByteBuf uses [Io] :=
+  let n := len(b);
+  if n > 0x80000000000 then b
+  else
+    let b := byteBufGrow(b, n + 65536);
+    let got := try Io.read(fd, byteBufMut(b, n, n + 65536)) catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
+    let b := byteBufTrunc(b, n + std.min(got, 65536));
+    if got = 0 then b else std.readAll(fd, b)
+
+-- Write s to standard output. 0 if all of it was written, else 1: a good exit status.
+partial def std.print(s: Bytes) : u64 uses [Io] := std.writeAll(Io.stdout, s, 0)
+
+-- Write s to standard error. The result is always 1, so that `eprint("bad input\n")` can end main.
+partial def std.eprint(s: Bytes) : u64 uses [Io] := let _ := std.writeAll(Io.stderr, s, 0); 1
+
+-- Write s[i..] to the open file fd. 0 if all of it was written, else 1.
+partial def std.writeAll(fd: u64, s: Bytes, i: u64) : u64 uses [Io] :=
+  if i >= len(s) then 0
+  else
+    let n := try Io.write(fd, s[i..]) catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0;
+    if n = 0 then 1 else std.writeAll(fd, s, i +% n)
+
+-- Open the file at path for reading. Then readAll(fd, byteBuf(0)) gives what it contains.
+def std.openFile(path: Bytes) : u64 uses [Io] throws [Io.Missing, Io.Denied, Io.Invalid, Io.Failure] := try Io.open(path, Io.O_RDONLY, 0)
+
+-- Create the file at path, or empty it, for writing. Then writeAll(fd, s, 0) fills it.
+def std.createFile(path: Bytes) : u64 uses [Io] throws [Io.Missing, Io.Denied, Io.Invalid, Io.Failure] :=
+  try Io.open(path, Io.O_WRONLY + Io.O_CREAT + Io.O_TRUNC, 420)
+
+-- # Numbers as text
+
+-- Add x in decimal to b.
+partial def std.pushNumber(b: ByteBuf, x: u64) : ByteBuf :=
+  if x < 10 then push(b, '0' + x) else push(std.pushNumber(b, x / 10), '0' + x % 10)
+
+-- Add the signed number x (two's complement) in decimal to b.
+partial def std.pushSigned(b: ByteBuf, x: u64) : ByteBuf :=
+  if x < 0x8000000000000000 then std.pushNumber(b, x) else std.pushNumber(push(b, '-'), 0 -% x)
+
+-- Add x in decimal to b, with spaces in front so that it takes at least `width` places.
+partial def std.pushPadded(b: ByteBuf, x: u64, width: u64) : ByteBuf :=
+  if x >= 10 then push(std.pushPadded(b, x / 10, if width > 0 then width - 1 else 0), '0' + x % 10)
+  else push(std.pushMany(b, ' ', if width > 0 then width - 1 else 0), '0' + x)
+
+-- The same with zeros in front.
+partial def std.pushZeros(b: ByteBuf, x: u64, width: u64) : ByteBuf :=
+  if x >= 10 then push(std.pushZeros(b, x / 10, if width > 0 then width - 1 else 0), '0' + x % 10)
+  else push(std.pushMany(b, '0', if width > 0 then width - 1 else 0), '0' + x)
+
+-- Add the text s to b, with spaces behind it so that it takes at least `width` places.
+partial def std.pushText(b: ByteBuf, s: Bytes, width: u64) : ByteBuf :=
+  std.pushMany(append(b, s), ' ', if width > len(s) then width - len(s) else 0)
+
+-- Add x in hexadecimal to b, with zeros in front so that it has at least `width` digits.
+partial def std.pushHex(b: ByteBuf, x: u64, width: u64) : ByteBuf :=
+  let d := x % 16;
+  let c := if d < 10 then '0' + d else 'a' + (d - 10);
+  if x < 16 && width <= 1 then push(b, c) else push(std.pushHex(b, x / 16, if width > 0 then width - 1 else 0), c)
+
+-- Add the byte c n times to b.
+partial def std.pushMany(b: ByteBuf, c: u64, n: u64) : ByteBuf := if n = 0 then b else std.pushMany(push(b, c), c, n - 1)
+
+-- The value of the decimal digits that start at i, 0 if there are none. It wraps at 2^64; parseNumber does not.
+partial def std.number(s: Bytes, i: u64) : u64 := std.number_(s, i, 0)
+partial def std.number_(s: Bytes, i: u64, x: u64) : u64 :=
+  if i < len(s) && std.isDigit(s[i]) then std.number_(s, i + 1, x *% 10 +% (s[i] - '0')) else x
+
+-- The same for a signed number: a '-' may stand at i. The result is in two's complement.
+partial def std.signed(s: Bytes, i: u64) : u64 := if std.at(s, i) = '-' then 0 -% std.number(s, i +% 1) else std.number(s, i)
+
+-- The end of the decimal digits that start at i. It is i if there are none.
+partial def std.numberEnd(s: Bytes, i: u64) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= if i >= len(s) then len(s) else if std.isDigit(s[i]) then std.numberEnd(s, i + 1) else i
+
+-- The value of s, which must be a decimal number and nothing else. BadNumber(i): byte i is no digit,
+-- s ends at i without a digit, or the number does not fit into u64 with the digit at i.
+partial def std.parseNumber(s: Bytes) : u64 throws [BadNumber(u64)] :=
+  if len(s) = 0 then throw BadNumber(0) else try std.parse_(s, 0, 0)
+partial def std.parse_(s: Bytes, i: u64, x: u64) : u64 throws [BadNumber(u64)] :=
+  if i >= len(s) then x
+  else if !std.isDigit(s[i]) then throw BadNumber(i)
+  else
+    let d := s[i] - '0';
+    if x > 1844674407370955161 || (x = 1844674407370955161 && d > 5) then throw BadNumber(i)
+    else try std.parse_(s, i + 1, x * 10 + d)
+
+-- The list of all decimal numbers in s. Every other byte separates them.
+partial def std.numbers(s: Bytes) : ByteBuf := std.numbers_(s, 0, false, byteBuf(0))
+
+-- The same for signed numbers: a '-' right before a digit belongs to the number.
+partial def std.signedNumbers(s: Bytes) : ByteBuf := std.numbers_(s, 0, true, byteBuf(0))
+partial def std.numbers_(s: Bytes, i: u64, signs: bool, xs: ByteBuf) : ByteBuf :=
+  if i >= len(s) then xs
+  else if !std.isDigit(s[i]) then std.numbers_(s, i + 1, signs, xs)
+  else
+    let x := std.number(s, i);
+    let x := if signs && std.at(s, i -% 1) = '-' then 0 -% x else x;
+    std.numbers_(s, std.numberEnd(s, i), signs, push64(xs, x))
+
+-- # Bytes and text
+
+-- Byte i of s, or 0 if i is outside.
+def std.at(s: Bytes, i: u64) : u64 := if i < len(s) then s[i] else 0
+
+-- byteSet(b, i, x), byteSet32 and byteSet64 with a ByteBuf b are these.
+def std.setIn_(m: MutBytes, i: u64, x: u64) : u64 requires i < len(m) := byteSet(m, i, x)
+def std.setIn32_(m: MutBytes, i: u64, x: u64) : u64 requires len(m) >= 4 && i <= len(m) - 4 := byteSet32(m, i, x)
+def std.setIn64_(m: MutBytes, i: u64, x: u64) : u64 requires len(m) >= 8 && i <= len(m) - 8 := byteSet64(m, i, x)
+
+-- b with byte i set to c, or b itself if there is no byte i
+def std.setAt(b: ByteBuf, i: u64, c: u64) : ByteBuf := if i < len(b) then set(b, i, c) else b
+
+-- What kind of character the byte c is.
+def std.isDigit(c: u64) : bool := c >= '0' && c <= '9'
+def std.isLetter(c: u64) : bool := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+def std.isSpace(c: u64) : bool := c = ' ' || (c >= 9 && c <= 13)
+-- The letter c in the other case. Every other byte stays as it is.
+def std.toLower(c: u64) : u64 := if c >= 'A' && c <= 'Z' then c + 32 else c
+def std.toUpper(c: u64) : u64 := if c >= 'a' && c <= 'z' then c - 32 else c
+
+-- The place of the first byte c from i on, or len(s).
+partial def std.find(s: Bytes, i: u64, c: u64) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= if i >= len(s) then len(s) else if s[i] = c then i else std.find(s, i + 1, c)
+
+-- The end of the line that contains place i: the place of its '\n', or len(s). The next line starts one later.
+partial def std.lineEnd(s: Bytes, i: u64) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= std.find(s, i, '\n')
+
+-- The first place from i on that is no space, tab or line end, or len(s).
+partial def std.skipSpace(s: Bytes, i: u64) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= if i >= len(s) then len(s) else if std.isSpace(s[i]) then std.skipSpace(s, i + 1) else i
+
+-- The first place from i on that is a space, tab or line end, or len(s).
+partial def std.wordEnd(s: Bytes, i: u64) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= if i >= len(s) then len(s) else if std.isSpace(s[i]) then i else std.wordEnd(s, i + 1)
+
+-- The place from i on where the text t starts, or len(s).
+partial def std.findText(s: Bytes, i: u64, t: Bytes) : u64
+  ensures (i <= len(s) -> i <= result) && result <= len(s)
+:= if i >= len(s) then len(s)
+  else if std.startsWith(s[i..], t) then i
+  else std.findText(s, std.find(s, i + 1, std.at(t, 0)), t)
+
+-- True if the text s starts with t.
+partial def std.startsWith(s: Bytes, t: Bytes) : bool := if len(t) <= len(s) then std.equal(s[0..len(t)], t) else false
+
+-- True if the two texts are equal.
+partial def std.equal(a: Bytes, b: Bytes) : bool := if len(a) != len(b) then false else std.equal_(a, b, 0)
+partial def std.equal_(a: Bytes, b: Bytes, i: u64) : bool
+  requires len(a) = len(b) && i <= len(a)
+:= if len(a) - i >= 8 then (if byteGet64(a, i) != byteGet64(b, i) then false else std.equal_(a, b, i + 8))
+  else if i = len(a) then true
+  else if a[i] != b[i] then false
+  else std.equal_(a, b, i + 1)
+
+-- The order of two texts by their bytes: 0 if a comes before b, 1 if they are equal, 2 if a comes after b.
+partial def std.compare(a: Bytes, b: Bytes) : u64 := std.compare_(a, b, 0)
+partial def std.compare_(a: Bytes, b: Bytes, i: u64) : u64 :=
+  if i >= len(a) then (if i >= len(b) then 1 else 0)
+  else if i >= len(b) then 2
+  else if a[i] < b[i] then 0
+  else if a[i] > b[i] then 2
+  else std.compare_(a, b, i + 1)
+
+-- # Lists of numbers. A list is a ByteBuf with 8 bytes for each number. It starts as byteBuf(0) and
+-- # grows with push64(xs, x). Several numbers side by side make a row: w = 2 for pairs.
+
+-- How many numbers the list has.
+def std.count(xs: Bytes) : u64 := len(xs) / 8
+
+-- Number i of the list, or 0 if i is outside.
+def std.item(xs: Bytes, i: u64) : u64 := if i < len(xs) / 8 then byteGet64(xs, i * 8) else 0
+
+-- The list with number i set to x. Nothing changes if i is outside.
+def std.setItem(xs: ByteBuf, i: u64, x: u64) : ByteBuf := if i < len(xs) / 8 then byteBufSet64(xs, i, x) else xs
+
+-- The list with x added to number i. A shorter list first gets zeros up to number i, so byteBuf(0) is good for counters.
+-- Nothing changes for an i of 2^40 or more.
+def std.addItem(xs: ByteBuf, i: u64, x: u64) : ByteBuf :=
+  if i < len(xs) / 8 then byteBufSet64(xs, i, byteGet64(xs, i * 8) +% x) else std.addFar_(xs, i, x)
+def std.addFar_(xs: ByteBuf, i: u64, x: u64) : ByteBuf := {
+  if i < 0x10000000000 {
+    while len(xs) / 8 < i { push64(xs, 0); }
+    push64(xs, x);
+  }
+  xs
+}
+
+-- The list with x as number i, in front of those from i on, or at the end if there are fewer; and without number i.
+-- Both move everything behind i, 32 bytes at a time.
+def std.insertItem(xs: ByteBuf, i: u64, x: u64) : ByteBuf
+  ensures len(result) = len(xs) + 8
+:= {
+  let n := len(xs) / 8;
+  push64(xs, x);
+  if i < n { byteBufCopy(xs, i * 8 + 8, xs, i * 8, (n - i) * 8); byteBufSet64(xs, i, x); }
+  xs
+}
+def std.removeItem(xs: ByteBuf, i: u64) : ByteBuf := {
+  let n := len(xs) / 8;
+  if i < n { byteBufCopy(xs, i * 8, xs, i * 8 + 8, (n - i - 1) * 8); byteBufTrunc(xs, n * 8 - 8); }
+  xs
+}
+
+-- The last number of the list, or 0 if it is empty; and the list without it.
+def std.last(xs: Bytes) : u64 := std.item(xs, len(xs) / 8 -% 1)
+def std.pop(xs: ByteBuf) : ByteBuf := if len(xs) >= 8 then byteBufTrunc(xs, len(xs) - 8) else xs
+
+-- A list as a queue that gives the smallest number first: item(h, 0) is the smallest, heapPush adds x, heapPop takes the
+-- smallest away. Begin with byteBuf(0) and change it only with these two. For pairs, push a << 32 | b.
+def std.heapPush(h: ByteBuf, x: u64) : ByteBuf := {
+  let i := std.count(h);
+  push64(h, x);
+  while i > 0 {
+    let up := (i - 1) / 2;
+    let y := std.item(h, up);
+    if y <= x { break; }
+    setItem(h, i, y);
+    i := up;
+  }
+  std.setItem(h, i, x)
+}
+def std.heapPop(h: ByteBuf) : ByteBuf := {
+  let x := std.last(h);
+  pop(h);
+  let n := std.count(h);
+  let i := 0;
+  while i *% 2 +% 1 < n {
+    let k := i *% 2 +% 1;
+    if std.item(h, k +% 1) < std.item(h, k) && k +% 1 < n { k += 1; }
+    let y := std.item(h, k);
+    if y >= x { break; }
+    setItem(h, i, y);
+    i := k;
+  }
+  std.setItem(h, i, x)
+}
+
+-- In a sorted list: how many numbers are smaller than x, which is also the place of the first one that is not; and
+-- how many are at most x.
+partial def std.lowerBound(xs: Bytes, x: u64) : u64 := std.bound_(xs, x, 0, 0, std.count(xs))
+partial def std.upperBound(xs: Bytes, x: u64) : u64 := std.bound_(xs, x, 1, 0, std.count(xs))
+-- Halves the n numbers from a on without a jump that depends on them, which a processor would guess wrong half the time.
+partial def std.bound_(xs: Bytes, x: u64, equal: u64, a: u64, n: u64) : u64 :=
+  if n = 0 then a
+  else
+    let half := n / 2;
+    let y := std.item(xs, a +% half);
+    let below := if y < x then 1 else if y = x then equal else 0;
+    std.bound_(xs, x, equal, if below = 1 then a +% half +% 1 else a, if below = 1 then n -% half -% 1 else half)
+
+-- The list in ascending order.
+partial def std.sort(xs: ByteBuf) : ByteBuf := std.sortRows(xs, 1)
+
+-- The rows of w numbers in ascending order: by the first number, then by the second and so on.
+-- To get a number in descending order, store 0xffffffffffffffff - x instead of x.
+-- What does not fill a row stays at the end.
+partial def std.sortRows(xs: ByteBuf, w: u64) : ByteBuf := std.sortAll_("", xs, w)
+
+-- The rows of w >= 2 numbers in the order of the texts s[first..second]. Equal texts keep their order.
+partial def std.sortTexts(s: Bytes, xs: ByteBuf, w: u64) : ByteBuf :=
+  if len(s) = 0 then xs else std.sortAll_(s, xs, w)
+
+partial def std.sortAll_(s: Bytes, xs: ByteBuf, w: u64) : ByteBuf :=
+  let n := len(xs);
+  let rest := if w = 0 then 0 else n / 8 % w * 8;
+  if w = 0 || std.sorted_(s, xs, w, 0) then xs
+  else if rest = 0 || rest > n then
+    if len(s) = 0 && w <= 3 && n >= 2048 then std.radix_(xs, byteBuf(n), w, 0, 0) else std.sort_(s, xs, byteBuf(n), w, 1)
+  else
+    let tail := append(byteBuf(0), xs[n - rest..]);
+    append(std.sortAll_(s, byteBufTrunc(xs, n - rest), w), tail)
+partial def std.sorted_(s: Bytes, xs: Bytes, w: u64, i: u64) : bool :=
+  let j := i +% w;
+  if j +% w > len(xs) / 8 then true else if std.sortBefore_(s, xs, w, j, i) then false else std.sorted_(s, xs, w, j)
+
+-- Radix sort: the rows go into 256 groups by byte b of their numbers, from the last byte to the first. Each step
+-- keeps the order within a group. `differ` has the bits in which the numbers of a column differ.
+partial def std.radix_(xs: ByteBuf, to: ByteBuf, w: u64, b: u64, differ: u64) : ByteBuf :=
+  let c := w -% 1 -% b / 8;
+  let shift := b % 8 * 8;
+  let differ := if shift = 0 then std.radixDiffer_(xs, c, w, std.item(xs, c), 0) else differ;
+  if b >= w *% 8 then xs
+  else if Bit.shr(differ, shift) % 256 = 0 then std.radix_(xs, to, w, b + 1, differ)
+  else
+    let ends := byteBuf(2048);
+    let _ := std.radixCount_(xs, byteBufMutBytes(ends), c, w, shift);
+    let _ := std.radixStart_(byteBufMutBytes(ends), 0, 0);
+    let _ := std.radixMove_(xs, byteBufMutBytes(to), byteBufMutBytes(ends), 0, c, w, shift);
+    std.radix_(to, xs, w, b + 1, differ)
+partial def std.radixDiffer_(xs: Bytes, i: u64, w: u64, x: u64, differ: u64) : u64 :=
+  if i >= len(xs) / 8 then differ else std.radixDiffer_(xs, i +% w, w, x, Bit.or(differ, Bit.xor(x, byteGet64(xs, i * 8))))
+partial def std.radixCount_(xs: Bytes, ends: MutBytes, i: u64, w: u64, shift: u64) : u64
+  requires byteLen(ends) = 2048 && shift < 64
+:= if i >= len(xs) / 8 then 0
+  else
+    let d := Bit.shr(byteGet64(xs, i * 8), shift) % 256 * 8;
+    let _ := byteSet64(ends, d, byteGet64(ends, d) +% w);
+    std.radixCount_(xs, ends, i +% w, w, shift)
+partial def std.radixStart_(ends: MutBytes, d: u64, at: u64) : u64
+  requires byteLen(ends) = 2048
+:= if d >= 256 then 0
+  else
+    let n := byteGet64(ends, d * 8);
+    let _ := byteSet64(ends, d * 8, at);
+    std.radixStart_(ends, d + 1, at +% n)
+partial def std.radixMove_(xs: Bytes, to: MutBytes, ends: MutBytes, i: u64, c: u64, w: u64, shift: u64) : u64
+  requires byteLen(ends) = 2048 && shift < 64
+:= let k := i +% c;
+  if i >= len(xs) / 8 || k >= len(xs) / 8 then 0
+  else
+    let d := Bit.shr(byteGet64(xs, k * 8), shift) % 256 * 8;
+    let at := byteGet64(ends, d);
+    let _ := byteSet64(ends, d, at +% w);
+    let _ := if at < len(to) / 8 then byteSet64(to, at * 8, byteGet64(xs, i * 8)) else 0;
+    let _ := if w >= 2 && at +% 1 < len(to) / 8 && i +% 1 < len(xs) / 8 then byteSet64(to, (at +% 1) * 8, byteGet64(xs, (i +% 1) * 8)) else 0;
+    let _ := if w >= 3 && at +% 2 < len(to) / 8 && i +% 2 < len(xs) / 8 then byteSet64(to, (at +% 2) * 8, byteGet64(xs, (i +% 2) * 8)) else 0;
+    std.radixMove_(xs, to, ends, i +% w, c, w, shift)
+
+-- Merge sort. The runs of `run` numbers in xs are sorted. An empty s means rows of numbers.
+partial def std.sort_(s: Bytes, xs: ByteBuf, to: ByteBuf, w: u64, run: u64) : ByteBuf :=
+  let run := if run < w then w else run;
+  if w = 0 || run >= len(xs) / 8 then xs
+  else
+    let _ := std.sortRuns_(s, xs, byteBufMutBytes(to), w, run, 0);
+    std.sort_(s, to, xs, w, run *% 2)
+partial def std.sortRuns_(s: Bytes, xs: Bytes, to: MutBytes, w: u64, run: u64, i: u64) : u64 :=
+  let n := len(xs) / 8;
+  if i >= n then 0
+  else
+    let j := std.min(i +% run, n);
+    let e := std.min(j +% run, n);
+    let _ := std.sortMerge_(s, xs, to, w, i, j, j, e);
+    std.sortRuns_(s, xs, to, w, run, if e > i then e else n)
+-- Merge the numbers from i to ie and from j to je. The place in `to` follows from i and j.
+partial def std.sortMerge_(s: Bytes, xs: Bytes, to: MutBytes, w: u64, i: u64, ie: u64, j: u64, je: u64) : u64 :=
+  if i >= ie && j >= je then 0
+  else
+    let right := i >= ie || (j < je && std.sortBefore_(s, xs, w, j, i));
+    let _ := std.sortCopy_(xs, if right then j else i, to, i +% (j -% ie), w);
+    if right then std.sortMerge_(s, xs, to, w, i, ie, j +% w, je) else std.sortMerge_(s, xs, to, w, i +% w, ie, j, je)
+partial def std.sortCopy_(xs: Bytes, i: u64, to: MutBytes, k: u64, w: u64) : u64 :=
+  if w = 0 || i >= len(xs) / 8 || k >= len(to) / 8 then 0
+  else
+    let _ := byteSet64(to, k * 8, byteGet64(xs, i * 8));
+    std.sortCopy_(xs, i + 1, to, k + 1, w - 1)
+-- True if the row at a comes before the row at b.
+partial def std.sortBefore_(s: Bytes, xs: Bytes, w: u64, a: u64, b: u64) : bool :=
+  if len(s) > 0 then std.compareAt_(s, std.item(xs, a), std.item(xs, a +% 1), std.item(xs, b), std.item(xs, b +% 1)) = 0
+  else
+    let x := std.item(xs, a);
+    let y := std.item(xs, b);
+    if x != y then x < y else if w <= 1 then false else std.sortBefore_(s, xs, w - 1, a +% 1, b +% 1)
+
+-- The order of the texts s[i..ie] and s[j..je], as compare gives it. Places outside of s count as its end.
+partial def std.compareAt_(s: Bytes, i: u64, ie: u64, j: u64, je: u64) : u64 :=
+  let ie := std.min(ie, len(s));
+  let je := std.min(je, len(s));
+  std.compare(s[std.min(i, ie)..ie], s[std.min(j, je)..je])
+
+-- The smaller and the larger number.
+def std.min(a: u64, b: u64) : u64 := if a < b then a else b
+def std.max(a: u64, b: u64) : u64 := if a > b then a else b
+
+-- # Numbers of 128 bits, as two halves: (h, l) is h * 2^64 + l
+-- # Sums need no function: l = al +% bl, and h = ah +% bh +% carry(al, bl). Dividing by 0 gives 0, and so does mod 0.
+
+-- The high half of a * b. The low half is a *% b.
+partial def std.mulHigh(a: u64, b: u64) : u64 :=
+  let a0 := a % 0x100000000;
+  let a1 := a / 0x100000000;
+  let b0 := b % 0x100000000;
+  let b1 := b / 0x100000000;
+  let mid := a1 *% b0 +% a0 *% b0 / 0x100000000;
+  let low := a0 *% b1 +% mid % 0x100000000;
+  a1 *% b1 +% mid / 0x100000000 +% low / 0x100000000
+
+-- How many zero bits x has above its highest one: 64 for 0. Halving keeps the conversion to a double from rounding up.
+def std.leadingZeros(x: u64) : u64 :=
+  if x = 0 then 64
+  else if x >= 0x8000000000000000 then 0
+  else (1086 -% Float.fromU64(x -% Bit.and(x, x / 2)) / 0x10000000000000) % 64
+
+-- 1 if a + b does not fit in 64 bits, else 0.
+def std.carry(a: u64, b: u64) : u64 := if a +% b < a then 1 else 0
+
+-- The low half of (h, l) / d. The high half is h / d, which is 0 if h < d.
+partial def std.divWide(h: u64, l: u64, d: u64) : u64 :=
+  if d = 0 then 0
+  else if h = 0 then l / d
+  else
+    let z := std.leadingZeros(d) % 64;
+    let n := Bit.shl(d, z);
+    let k := Bit.shl(l, z);
+    let r := Bit.or(Bit.shl(if h < d then h else h % d, z), Bit.shr(l / 2, 63 - z));
+    let q := std.divDigit_(r, k / 0x100000000, n);
+    let t := r *% 0x100000000 +% k / 0x100000000 -% q *% n;
+    q *% 0x100000000 +% std.divDigit_(t, k % 0x100000000, n)
+-- One digit of 32 bits: (r * 2^32 + next) / d for r < d, next < 2^32 and d >= 2^63. Dividing by the high half of d
+-- gives the digit, or 1 or 2 more.
+def std.divDigit_(r: u64, next: u64, d: u64) : u64 :=
+  let e := d / 0x100000000;
+  let q := if e = 0 then 0 else r / e;
+  let t := r -% q *% e;
+  if !std.divOver_(q, t, next, d) then q
+  else if !std.divOver_(q -% 1, t +% e, next, d) then q -% 1
+  else q -% 2
+def std.divOver_(q: u64, t: u64, next: u64, d: u64) : bool :=
+  t < 0x100000000 && q *% (d % 0x100000000) > t *% 0x100000000 +% next
+
+-- The remainder of (h, l) / d.
+partial def std.modWide(h: u64, l: u64, d: u64) : u64 := if d = 0 then 0 else l -% std.divWide(h, l, d) *% d
+
+-- a * b mod m, and a^e mod m.
+partial def std.mulMod(a: u64, b: u64, m: u64) : u64 := std.modWide(std.mulHigh(a, b), a *% b, m)
+partial def std.powMod(a: u64, e: u64, m: u64) : u64 := std.powMod_(a, e, m, if m = 1 then 0 else 1)
+partial def std.powMod_(a: u64, e: u64, m: u64, r: u64) : u64 :=
+  if m = 0 then 0
+  else if e = 0 then r
+  else std.powMod_(std.mulMod(a, a, m), e / 2, m, if e % 2 = 1 then std.mulMod(r, a, m) else r)
+
+-- Add (h, l) in decimal to b.
+partial def std.pushWide(b: ByteBuf, h: u64, l: u64) : ByteBuf :=
+  if h = 0 then std.pushNumber(b, l)
+  else
+    let q := std.divWide(h, l, 10);
+    push(std.pushWide(b, h / 10, q), '0' + std.min(l -% q *% 10, 9))
+
+-- # Maps from a text to a number. A map is a ByteBuf that starts as byteBuf(0).
+-- # The hash is fixed: do not use them for many keys from people you do not trust. An entry is a number above 0. It stays the same when the map grows. Entries are in the order of insertion.
+
+-- The number of the text key, or 0 if the map does not have it.
+partial def std.mapGet(m: Bytes, key: Bytes) : u64 := std.mapValue(m, std.mapFind(m, key))
+
+-- The map with the number x for the text key.
+partial def std.mapSet(m: ByteBuf, key: Bytes, x: u64) : ByteBuf := std.mapPut_(m, key, 0, x)
+
+-- The map with x added to the number of the text key. A new key starts at 0.
+partial def std.mapAdd(m: ByteBuf, key: Bytes, x: u64) : ByteBuf := std.mapPut_(m, key, 1, x)
+
+-- The map with the text key. A new key gets the next number of 0, 1, 2 and so on, which mapGet(m, key) then gives: the
+-- place of the key in lists about it.
+partial def std.mapNew(m: ByteBuf, key: Bytes) : ByteBuf :=
+  if std.mapFind(m, key) = 0 then std.mapPut_(m, key, 0, std.mapCount(m)) else m
+
+-- How many keys the map has.
+def std.mapCount(m: Bytes) : u64 := std.item(m, 0)
+
+-- The entry of the text key, or 0.
+partial def std.mapFind(m: Bytes, key: Bytes) : u64 := let h := std.hash(key); std.item(m, std.mapSlot_(m, key, 2 + h % 1024, h / 1024))
+
+-- The entry after e, or 0 behind the last one. mapNext(m, 0) is the first one.
+def std.mapNext(m: Bytes, e: u64) : u64 :=
+  let n := if e = 0 then 1026 else e +% 6 +% (std.item(m, e +% 5) +% 7) / 8;
+  if n < len(m) / 8 then n else 0
+
+-- The number, and the start and the end of the key of the entry e: the key is m[mapKey(m, e)..mapKeyEnd(m, e)].
+def std.mapValue(m: Bytes, e: u64) : u64 := if e = 0 then 0 else std.item(m, e +% 4)
+def std.mapKey(m: Bytes, e: u64) : u64
+  ensures result <= std.mapKeyEnd(m, e)
+:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 else 0
+def std.mapKeyEnd(m: Bytes, e: u64) : u64
+  ensures result <= len(m)
+:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 + std.item(m, e + 5) else 0
+
+-- Add the key of the entry e to b.
+partial def std.pushKey(b: ByteBuf, m: Bytes, e: u64) : ByteBuf := append(b, m[std.mapKey(m, e)..std.mapKeyEnd(m, e)])
+
+-- The list of all entries, by key in ascending order.
+partial def std.mapByKey(m: Bytes) : ByteBuf := std.mapColumn_(std.sortTexts(m, std.mapRows_(m, std.mapNext(m, 0), byteBuf(0)), 3), 2, 3, byteBuf(0))
+partial def std.mapRows_(m: Bytes, e: u64, rows: ByteBuf) : ByteBuf :=
+  if e = 0 then rows else std.mapRows_(m, std.mapNext(m, e), push64(push64(push64(rows, std.mapKey(m, e)), std.mapKeyEnd(m, e)), e))
+partial def std.mapColumn_(rows: Bytes, i: u64, w: u64, xs: ByteBuf) : ByteBuf :=
+  if i >= len(rows) / 8 then xs else std.mapColumn_(rows, i +% w, w, push64(xs, std.item(rows, i)))
+
+-- The list of all entries, by number in descending order. Entries with the same number are in the order of their keys.
+partial def std.mapByValue(m: Bytes) : ByteBuf := std.mapColumn_(std.sortRows(std.mapRanks_(m, std.mapByKey(m), 0, byteBuf(0)), 3), 2, 3, byteBuf(0))
+partial def std.mapRanks_(m: Bytes, es: Bytes, i: u64, rows: ByteBuf) : ByteBuf :=
+  if i >= len(es) / 8 then rows
+  else
+    let e := std.item(es, i);
+    std.mapRanks_(m, es, i + 1, push64(push64(push64(rows, 0xffffffffffffffff - std.mapValue(m, e)), i), e))
+
+-- How it works, in words of 8 bytes: word 0 has the number of keys, words 2 to 1025 the first entry for each value of
+-- 10 bits of the hash. An entry is 4 words for the next entry by 2 more bits, the number, the length of the key and the key.
+partial def std.mapPut_(m: ByteBuf, key: Bytes, keep: u64, x: u64) : ByteBuf :=
+  let m := if len(m) < 8208 then byteBufGrow(m, 8208) else m;
+  let h := std.hash(key);
+  let slot := std.mapSlot_(m, key, 2 + h % 1024, h / 1024);
+  let e := std.item(m, slot);
+  if e > 0 then std.setItem(m, e +% 4, std.mapValue(m, e) *% keep +% x)
+  else
+    let e := len(m) / 8;
+    let n := std.mapCount(m);
+    let m := std.setItem(std.setItem(m, slot, e), 0, n +% 1);
+    let m := push64(push64(push64(push64(push64(push64(m, 0), 0), 0), 0), x), len(key));
+    std.pushMany(append(m, key), 0, (8 - len(key) % 8) % 8)
+-- The place of the entry of key, or the free place where it belongs.
+partial def std.mapSlot_(m: Bytes, key: Bytes, slot: u64, h: u64) : u64 :=
+  let e := std.item(m, slot);
+  if e = 0 then slot
+  else if std.equal(m[std.mapKey(m, e)..std.mapKeyEnd(m, e)], key) then slot
+  else std.mapSlot_(m, key, e +% h % 4, h / 4)
+
+-- A number that looks random and depends on every byte of s.
+partial def std.hash(s: Bytes) : u64 := std.hash_(s, 0, 0x9e3779b97f4a7c15 +% len(s))
+partial def std.hash_(s: Bytes, i: u64, h: u64) : u64 :=
+  if i >= len(s) then Bit.xor(h, h / 0x100000000)
+  else if len(s) - i >= 8 then std.hash_(s, i + 8, std.hashMix_(h, byteGet64(s, i)))
+  else std.hash_(s, i + 1, std.hashMix_(h, s[i]))
+def std.hashMix_(h: u64, x: u64) : u64 := let y := Bit.xor(h, x) *% 0xff51afd7ed558ccd; Bit.xor(y, y / 0x100000000)

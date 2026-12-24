@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Programs that rest on a false claim must not pass `fire check`: it would remove a check that is needed, and some of
-these read outside a buffer when they ran.
+"""Programs that rest on a false claim must not pass `fire check`.
 
-bench/false_claims/*.fire hold one program each; `-- expect:` is the start of the message. Each rule has a true
-counterpart in TRUE that must pass, so that refusing everything is no way out. A refusal because the solver could not
-read a query does not count.
+bench/false_claims/*.fire hold one program each: `-- expect:` is the start of the message. Fire
+0.0.3.12 accepted them, except two that use byteSlice, which it did not have, and cap_callback,
+which gets a clear message now. Some then
+read outside a buffer when they ran. Each rule also has a true twin below that must pass, so
+that rejecting everything does not count as a fix.
 """
 import os
 import subprocess
@@ -50,12 +51,6 @@ def g(fd: u64) : u64 uses [Io] ensures result = 0 :=
   let x := statSize(st); if x = statSize(st) && statMode(st) = statMode(st) then 0 else 1
 #eval 1
 ''',
-    'promise_after_writes': '''def fill(b: MutBytes, v: u64) : u64 := if byteLen(b) = 0 then 0 else byteSet(b, 0, v)
-def grow(n: u64) : u64 requires n < 100 ensures result = n + 3 :=
-  let b := byteBuf(n); let w := fill(byteBufMutBytes(b), 7); let c := byteBufPush(b, 1); let x := fill(byteBufMutBytes(c), 9);
-  let l := byteBufLen(c) + 2; let d := byteBufDrop(c); l
-#eval grow(3)
-''',
     'f32_same_argument': '''def g(x: u64, y: u64) : u64 := F32.add(F32.fromU64(x), y)
 theorem t(a: u64, b: u64) : a = b → g(a, 3) = g(b, 3) := by decide
 #eval g(1, 0)
@@ -64,9 +59,13 @@ theorem t(a: u64, b: u64) : a = b → g(a, 3) = g(b, 3) := by decide
 def cb(x: u64) : u64 := let b := byteBufFill(8, x); let v := h(byteBufBytes(b)); let d := byteBufDrop(b); v
 def main() : u64 := let s := set(set(buffer(2), 0, 1), 1, 2); let d := parMap(buffer(2), s, cb); get(d, 1)
 ''',
+    'promise_after_writes': '''def fill(b: MutBytes, v: u64) : u64 := if byteLen(b) = 0 then 0 else byteSet(b, 0, v)
+def grow(n: u64) : u64 requires n < 100 ensures result = n + 3 :=
+  let b := byteBuf(n); let w := fill(byteBufMutBytes(b), 7); let c := byteBufPush(b, 1); let x := fill(byteBufMutBytes(c), 9);
+  let l := byteBufLen(c) + 2; let d := byteBufDrop(c); l
+#eval grow(3)
+''',
 }
-
-
 # Declarations with the same hash are in one list, which has nothing to do with what they promise.
 TRUE['many_promises'] = ''.join(
     f'def p{i}(x: u64) : u64 requires x < 100 ensures result = x + {i} := x + {i}\n' for i in range(100)

@@ -1,0 +1,229 @@
+-- byteSet writes one byte of a MutBytes and gives the value that it was called with. A function takes the
+-- MutBytes, and byteBufMutBytes or byteBufMut stands directly as the argument.
+def poke(m: MutBytes, i: u64, x: u64) : u64
+  requires i < byteLen(m)
+:= byteSet(m, i, x)
+def poke32(m: MutBytes, i: u64, x: u64) : u64
+  requires byteLen(m) >= 4 && i <= byteLen(m) - 4
+:= byteSet32(m, i, x)
+def poke64(m: MutBytes, i: u64, x: u64) : u64
+  requires byteLen(m) >= 8 && i <= byteLen(m) - 8
+:= byteSet64(m, i, x)
+def setAndRead(x: u64) : u64 := {
+  let b := byteBuf(4);
+  let r := poke(byteBufMutBytes(b), 2, x);
+  r *% 1000000 +% at(b, 2) *% 1000 +% at(b, 1) +% at(b, 3)
+}
+#eval setAndRead(7) -- = 7007000
+#eval setAndRead(255) -- = 255255000
+-- Only the low 8 bits are stored.
+def stored(x: u64) : u64 := {
+  let b := byteBuf(1);
+  let _ := poke(byteBufMutBytes(b), 0, x);
+  at(b, 0)
+}
+#eval stored(258) -- = 2
+
+-- byteSet32 and byteSet64 count in bytes, write the lowest byte first and leave the rest alone.
+def put32(i: u64, x: u64, k: u64) : u64
+  requires i <= 8
+:= {
+  let b := byteBufFill(12, 9);
+  let _ := poke32(byteBufMutBytes(b), i, x);
+  at(b, k)
+}
+#eval put32(0, 67305985, 0) -- = 1
+#eval put32(0, 67305985, 3) -- = 4
+#eval put32(0, 67305985, 4) -- = 9
+#eval put32(3, 67305985, 2) -- = 9
+#eval put32(3, 67305985, 3) -- = 1
+#eval put32(8, 67305985, 11) -- = 4
+-- Only the low 32 bits are written.
+#eval put32(0, 18446744073709551615, 3) -- = 255
+#eval put32(0, 18446744073709551615, 4) -- = 9
+def put64(i: u64, x: u64, k: u64) : u64
+  requires i <= 8
+:= {
+  let b := byteBuf(16);
+  let _ := poke64(byteBufMutBytes(b), i, x);
+  at(b, k)
+}
+#eval put64(0, 578437695752307201, 0) -- = 1
+#eval put64(0, 578437695752307201, 7) -- = 8
+#eval put64(1, 578437695752307201, 0) -- = 0
+#eval put64(1, 578437695752307201, 8) -- = 8
+#eval put64(8, 578437695752307201, 15) -- = 8
+
+-- byteBufMut lends the bytes from i up to j. Place 0 of the part is place i of the buffer.
+def putPart(k: u64) : u64 := {
+  let b := byteBuf(8);
+  let _ := poke(byteBufMut(b, 3, 6), 0, 'x');
+  let _ := poke(byteBufMut(b, 3, 6), 2, 'y');
+  at(b, k)
+}
+#eval putPart(3) -- = 120
+#eval putPart(5) -- = 121
+#eval putPart(0) -- = 0
+#eval putPart(6) -- = 0
+
+-- A function can write into a MutBytes that it was given, and reads it back with byteGet64.
+partial def fillFrom(m: MutBytes, i: u64, c: u64) : u64
+  requires i <= byteLen(m)
+:= if i >= byteLen(m) then i
+  else
+    let _ := byteSet(m, i, c +% i);
+    fillFrom(m, i + 1, c)
+def stamp(m: MutBytes, x: u64) : u64
+  requires byteLen(m) = 8
+:= let _ := byteSet64(m, 0, x);
+  byteGet64(m, 0)
+def lettered(i: u64, j: u64, k: u64) : u64
+  requires i <= j && j <= 6
+:= {
+  let b := byteBufFill(6, '.');
+  let n := fillFrom(byteBufMut(b, i, j), 0, 'a');
+  n *% 1000 +% at(b, k)
+}
+#eval lettered(0, 6, 5) -- = 6102
+#eval lettered(2, 4, 2) -- = 2097
+#eval lettered(2, 4, 3) -- = 2098
+#eval lettered(2, 4, 4) -- = 2046
+#eval lettered(3, 3, 3) -- = 46
+def stamped(x: u64) : u64 := {
+  let b := byteBufFill(24, 1);
+  let r := stamp(byteBufMut(b, 8, 16), x);
+  if len(b) = 24 then
+    let low := byteBufGet64(b, 0);
+    let mid := byteBufGet64(b, 1);
+    let high := byteBufGet64(b, 2);
+    if r = x && mid = x && low = 72340172838076673 && high = low then 1 else 0
+  else 2
+}
+#eval stamped(0) -- = 1
+#eval stamped(18446744073709551615) -- = 1
+
+-- Two parts of one buffer that are written one after the other.
+def halves(k: u64) : u64 := {
+  let b := byteBuf(8);
+  let _ := fillFrom(byteBufMut(b, 0, 4), 0, 10);
+  let _ := fillFrom(byteBufMut(b, 4, 8), 0, 20);
+  at(b, k)
+}
+#eval halves(3) -- = 13
+#eval halves(4) -- = 20
+#eval halves(7) -- = 23
+
+-- mutBuf lends a whole buffer. Float.format appends a number to it: 0 means that the format was good.
+def formatInto(out: MutByteBuf, x: u64) : u64 := Float.format(Float.fromU64(x), lit("%.6g"), out)
+def formatted(x: u64) : u64 := {
+  let b := append(byteBuf(0), "n=");
+  let status := formatInto(mutBuf(b), x);
+  if equal(b, "n=42") then 100 +% status else if equal(b, "n=0") then 200 +% status else len(b)
+}
+#eval formatted(42) -- = 100
+#eval formatted(0) -- = 200
+#eval formatted(1234567) -- = 13
+def badFormat(x: u64) : u64 := {
+  let b := append(byteBuf(0), "n=");
+  let status := Float.format(x, lit("%s"), mutBuf(b));
+  status *% 10 +% len(b)
+}
+#eval badFormat(0) -- = 12
+
+-- statNew gives a record of zeros. Io.fstat and others fill it, through mutStat.
+def sizeOf(st: Stat) : u64 := statSize(st)
+def newStat(x: u64) : u64 := {
+  let st := statNew();
+  statDev(st) +% statIno(st) +% statMode(st) +% statNlink(st) +% sizeOf(st) +% statBlocks(st) +% statMtime(st) +% statKind(st) +% x
+}
+#eval newStat(0) -- = 0
+#eval newStat(5) -- = 5
+
+-- buffer(n) owns n numbers, all 0. set returns the buffer with one number changed.
+def cell(k: u64) : u64
+  requires k < 4
+:= let a := buffer(4);
+  let a := set(a, 1, 11);
+  let a := set(a, 3, 18446744073709551615);
+  a[k]
+#eval cell(0) -- = 0
+#eval cell(1) -- = 11
+#eval cell(3) -- = 18446744073709551615
+def bufLen(n: u64) : u64
+  requires n <= 1000
+:= let a := buffer(n);
+  len(a)
+#eval bufLen(0) -- = 0
+#eval bufLen(1000) -- = 1000
+def dropNow(x: u64) : u64 := let a := buffer(3); drop(a) +% x
+#eval dropNow(1) -- = 1
+
+-- A Buffer moves into a function and comes back.
+def squares(a: Buffer, i: u64) : Buffer
+  ensures len(result) = len(a)
+:= let k := min(i, 7);
+  if k < len(a) then set(a, k, k *% k) else a
+def squared(k: u64) : u64 := {
+  let a := squares(squares(squares(buffer(8), 3), 7), 100);
+  if k < len(a) then a[k] else 1
+}
+#eval squared(3) -- = 9
+#eval squared(7) -- = 49
+#eval squared(0) -- = 0
+
+-- borrow lends a Buffer as a View, which another function can read while the owner stays.
+partial def viewSum(v: View, i: u64, s: u64) : u64 := if i >= len(v) then s else viewSum(v, i + 1, s +% get(v, i))
+partial def lentSum(x: u64) : u64 :=
+  let a := set(set(buffer(5), 0, x), 4, 1000);
+  let first := viewSum(borrow(a), 0, 0);
+  let a := set(a, 2, 500);
+  let second := viewSum(borrow(a), 0, 0);
+  first +% second *% 100000 +% len(a) *% 1000000000000
+#eval lentSum(7) -- = 5000150701007
+
+-- parMap fills a second buffer from the first, parMapInPlace changes the one it has.
+def double(x: u64) : u64 := x *% 2
+def next(x: u64) : u64 := x +% 1
+def mapped(k: u64) : u64
+  requires k < 4
+:= let src := set(set(buffer(4), 1, 5), 3, 9);
+  let dst := parMap(buffer(4), src, next);
+  dst[k] *% 1000 +% src[k]
+#eval mapped(0) -- = 1000
+#eval mapped(1) -- = 6005
+#eval mapped(3) -- = 10009
+partial def inPlace(x: u64) : u64 :=
+  let a := parMapInPlace(parMapInPlace(buffer(100000), next), double);
+  viewSum(borrow(a), 0, x)
+#eval inPlace(0) -- = 200000
+
+-- A local array is a list of fixed numbers. slice borrows a part, and get counts from its start.
+def array(i: u64) : u64
+  requires i < 3
+:= let a := [5, 6, 7];
+  get(a, i)
+def sliced(i: u64) : u64
+  requires i < 2
+:= let a := [10, 20, 30];
+  let b := slice(a, 1, len(a));
+  get(b, i)
+def sliceOfSlice(x: u64) : u64 :=
+  let a := [x, 2, 3, 4, 5];
+  let b := slice(a, 1, 5);
+  let c := slice(b, 2, 3);
+  get(c, 0) *% 10 +% len(c)
+def emptySlice(x: u64) : u64 := let a := [x]; let b := slice(a, 1, 1); len(b) *% 10 +% len(a)
+def brackets(x: u64) : u64 := let a := [x, 8]; a[0] *% 10 +% a[1]
+#eval array(0) -- = 5
+#eval array(2) -- = 7
+#eval sliced(0) -- = 20
+#eval sliced(1) -- = 30
+#eval sliceOfSlice(1) -- = 41
+#eval emptySlice(9) -- = 1
+#eval brackets(3) -- = 38
+
+-- Words and MutWords are parts of 32-bit numbers that only a caller from outside of Fire has (--lib). The checker
+-- accepts functions that take them, and also AtomicWords, which are shared with other threads.
+def lastWord(w: Words) : u64 := if wordLen(w) > 0 then wordGet(w, wordLen(w) - 1) else 0
+def clearFirst(w: MutWords) : u64 := if wordLen(w) > 0 then wordSet(w, 0, 0) else 0
+def readFirst(a: AtomicWords) : u64 uses [Atomic] := if atomicLen(a) > 0 then atomicLoad(a, 0) else 0
