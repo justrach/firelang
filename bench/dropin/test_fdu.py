@@ -366,13 +366,25 @@ def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
         sizes.mkdir()
         for blocks in (2, 244, 245, 2427, 2430, 2441, 2535, 2550):
             (sizes / str(blocks)).write_bytes(bytes(blocks * 4096))
-        for args in (['-h', '-a', 'sizes'], ['--si', '-a', 'sizes'], ['-h', '-a', '-S', 'sizes']):
+        # That du counts an operand each time, so a hundred of the largest come to just below a gigabyte.
+        for args in (['-h', '-a', 'sizes'], ['--si', '-a', 'sizes'], ['-h', '-a', '-S', 'sizes'], ['--si', '-c', *['sizes/2441'] * 100]):
             passed += check(args, cwd=work.parent)
         shutil.rmtree(sizes)
-        # Other filesystems are mounted in there.
-        if Path('/System/Volumes/Data').is_dir():
-            for args in (['-k', '-x', '/System/Volumes'], ['-k', '-a', '-x', '/System/Volumes'], ['-k', '-S', '-x', '/System/Volumes']):
-                passed += check(args)
+        # Links that lead back up, with nothing before them that ends the run as well.
+        cycle = work.parent / 'cycle'
+        (cycle / 'below').mkdir(parents=True)
+        (cycle / 'file').write_bytes(bytes(9000))
+        for name, target in (('self', '.'), ('below/up', '..')):
+            (cycle / name).symlink_to(target)
+            for args in (['-k', '-L', 'cycle'], ['-k', '-a', '-L', 'cycle/file', 'cycle/below', 'cycle'], ['-k', '-L', '-S', 'cycle']):
+                passed += check(args, cwd=work.parent)
+            (cycle / name).unlink()
+        shutil.rmtree(cycle)
+        # Other filesystems are mounted in there. The second place is for a run on Linux with --mac-du.
+        for place, inside in (('/System/Volumes', '/System/Volumes/Data'), ('/dev', '/dev/shm')):
+            if os.path.ismount(inside):
+                for args in (['-k', '-x', place], ['-k', '-a', '-x', place], ['-k', '-x', '-L', place], ['-k', '-S', '-x', place]):
+                    passed += check(args)
     if not exact or mac_du:
         return finish(passed)
 
