@@ -11134,8 +11134,8 @@ partial def drain(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
 
 -- After the search of standard input: the next program that reads the same open file goes on behind the last selected
 -- line if -m has ended the search, though context behind it is printed. A search that ended for another reason
--- leaves nothing: neither in the file, nor in a pipe. With -q, -l and -L GNU grep stays where the last of its reads
--- has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
+-- leaves nothing: neither in the file, nor in a pipe. With -l, -L and a match for -q GNU grep stays where the last of
+-- its reads has ended, and it reads blocks of 96 KiB. (Behind lines of several KiB they can be a bit smaller.)
 partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
 :=
@@ -11145,7 +11145,7 @@ partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   let early := byteGet64(a, F_STOP()) != 0;
   let u := byteSet64(a, F_FROM(), 0);
   if byteGet64(a, G_HALT()) != 0 then io else
-  if byteGet64(a, O_QUIET()) != 0 || byteGet64(a, O_LIST()) != 0 then (
+  if (if byteGet64(a, O_QUIET()) != 0 then byteGet64(a, F_HITS()) != 0 else byteGet64(a, O_LIST()) != 0) then (
     if from = 0 || !early || statFd(a, fd) != 8 then io else
     let to := least(Bit.add(start, blocksTo(after)), byteGet64(a, F_SIZE()));
     let v := if to <= start then 0 else seekTo(fd, to, 0);
