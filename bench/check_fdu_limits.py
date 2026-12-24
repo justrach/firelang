@@ -37,12 +37,12 @@ def small_limits(source, queue, table, room, take, part, whole, held, depth, spi
         ('requires len(c) > 1065024', f'requires len(c) > {blocks_at}', 5),
         ('requires len(c) >= 8388608', f'requires len(c) >= {blocks_at + 1}', 1),
         ('if len(b4) < 8388608 then', f'if len(b4) < {blocks_at + 1} then', 1),
-        ('def partNames() : u64 := 250', f'def partNames() : u64 := {part}', 1),
-        ('got > 1250', f'got > {whole}', 1),
-        ('atomicAdd(c, hHeld(), 1) < 100', f'atomicAdd(c, hHeld(), 1) < {held}', 1),
+        ('def partNames() : u64 := 50 ', f'def partNames() : u64 := {part} ', 1),
+        ('got > 300', f'got > {whole}', 1),
+        ('atomicAdd(c, hHeld(), 1) < atomicLoad(c, hMayHold())', f'atomicAdd(c, hHeld(), 1) < {held}', 1),
         ('if depth > 1000 then 0', f'if depth > {depth} then 0', 1),
         ('def spinTries() : u64 := 1000', f'def spinTries() : u64 := {spins}', 1),
-        ('(waiting >= 64 || (waiting >= 2 &&', f'(waiting >= {start} || (waiting >= 2 &&', 1),
+        ('waiting >= 2 && Bit.add(waiting, word(arena, aScans() * 8)) >= 32', f'waiting >= {start}', 1),
         ('word(arena, aWaiting() * 8)) >= 64', f'word(arena, aWaiting() * 8)) >= {start}', 1),
     ):
         if source.count(old) != count:

@@ -802,6 +802,10 @@ NEGATIVE_CASES = [
      'def main() : u64 := let b := byteBuf(0); try Io.getcwd(mutBuf(b)) catch Io.Invalid then 0 catch Io.Failure then 0',
      'requires uses [Io]'),
     ('Io.now missing cap', 'def main() : u64 := Io.now()', 'requires uses [Io]'),
+    ('Io.seek missing cap', 'def main() : u64 := try Io.seek(0, 0, 1) catch Io.Invalid then 1 catch Io.Failure then 1', 'requires uses [Io]'),
+    ('Io.seek without its errors', 'def main() : u64 uses [Io] := Io.seek(0, 0, 1)', 'unhandled error Io.Invalid'),
+    ('Io.seek takes three arguments',
+     'def main() : u64 uses [Io] := try Io.seek(0, 0) catch Io.Invalid then 1 catch Io.Failure then 1', 'wrong number of OS call arguments'),
     ('Io.faccessat missing cap',
      'def main() : u64 := try Io.faccessat(0, lit("x"), 1) catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1',
      'requires uses [Io]'),
@@ -942,6 +946,12 @@ WAVE3A_PROGRAM = r'''def access(dir: u64, path: Bytes, what: u64) : u64 uses [Io
   catch Io.Denied then 10
   catch Io.Invalid then 11
   catch Io.Failure then 12
+
+def seekTry(fd: u64, at: u64, from: u64) : u64 uses [Io] :=
+  try Io.seek(fd, at, from) catch Io.Invalid then 911 catch Io.Failure then 912
+
+def readTry(fd: u64, dst: MutBytes) : u64 uses [Io] :=
+  try Io.read(fd, dst) catch Io.Denied then 910 catch Io.Invalid then 911 catch Io.Failure then 912
 
 def writeOut(s: Bytes) : u64 uses [Io] :=
   let wr := try Io.write(Io.stdout, s)
@@ -1136,7 +1146,25 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   if access(Io.cwd, lit("gone"), 4) != 9 || access(Io.cwd, name, 8) != 11 || access(99999999999, name, 4) != 11 then 25 else
   let here := try Io.open(lit("."), Io.O_RDONLY, 0)
               catch Io.Missing then 99999999999 catch Io.Denied then 99999999999 catch Io.Invalid then 99999999999 catch Io.Failure then 99999999999;
-  if access(here, name, 6) != 0 || access(here, name, 1) != 10 then 26 else 0
+  if access(here, name, 6) != 0 || access(here, name, 1) != 10 then 26 else
+
+  -- "hello-world" from its start, from behind "he", from its last three bytes, and behind its end.
+  let f := openRo(name);
+  let two := byteBuf(3);
+  let was := seekTry(f, 0, 1);
+  let r1 := readTry(f, byteBufMut(two, 0, 2));
+  let now2 := seekTry(f, 0, 1);
+  let on := seekTry(f, 4, 1);
+  let r2 := readTry(f, byteBufMutBytes(two));
+  let okOn := byteBufGet(two, 0) = 119 && byteBufGet(two, 2) = 114;
+  let near := seekTry(f, 1, 0);
+  let r3 := readTry(f, byteBufMutBytes(two));
+  let okNear := byteBufGet(two, 0) = 101 && byteBufGet(two, 2) = 108;
+  let far := seekTry(f, 9, 2);
+  let r4 := readTry(f, byteBufMutBytes(two));
+  if was != 0 || r1 != 2 || now2 != 2 || on != 6 || r2 != 3 || !okOn then 27 else
+  if near != 1 || r3 != 3 || !okNear || far != 20 || r4 != 0 then 28 else
+  if seekTry(f, 0, 3) != 911 || seekTry(99999999999, 0, 1) != 911 || seekTry(f, 0, 1) != 20 then 29 else 0
 '''
 
 
@@ -1168,6 +1196,7 @@ def test_wave3a(work):
     assert 'fire_os_environ [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_now [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_faccessat [standard: runtime/os.c]' in ax.stdout, ax.stdout
+    assert 'fire_os_seek [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'non_standard_symbols: none\n' in ax.stdout, ax.stdout
     # Pure inline ByteBuf + Float.* should emit no fire_f64_* / inline fire_os_buf_* calls
     pure_inl = work / 'pure_inl.fire'
@@ -2243,8 +2272,9 @@ int main(int argc, char **argv) {
     CHECK(rmr->words[1] == 0);
     FireByteBuf *rmb = (FireByteBuf *)(uintptr_t)rmr->words[0];
     CHECK(rmb->len == 1024 && rmb->cap == 0 && rmb->error == 1024);
+    /* room for nothing is there already: the mapping stays, as in the generated code, which does not call at all then */
     rmb = fire_os_buf_reserve(rmb, 0);
-    CHECK(rmb->len == 1024 && rmb->error == 0 && rmb->cap >= 1024);
+    CHECK(rmb->len == 1024 && rmb->cap == 0 && rmb->error == 1024);
     for (size_t j = 0; j < 1024; ++j) CHECK(rmb->data[j] == 0xA5);
     rmb = fire_os_buf_reserve(rmb, 2048);
     CHECK(rmb->len == 1024 && rmb->error == 0 && rmb->cap >= 2048);

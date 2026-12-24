@@ -14,7 +14,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[2] / 'examples/tools/pure/fgrep.fire'
 SCALARS = (65536, 67584)
 # Names whose values are offsets of single words in the scalar area.
-SLOT = re.compile(r'(O|P|N|C|L|F|G|W)_[A-Z0-9]+|Q_(TOP|END|FULL|ACC|FREE)|R_SEL|X_(POS|ROW|LAST|TRY|TRYROW)')
+SLOT = re.compile(r'(O|P|N|C|L|F|G|W)_[A-Z0-9]+|Q_(TOP|END|FULL|ACC|FREE|PICK)|R_SEL|X_(POS|ROW|LAST|TRY|TRYROW)')
 
 # Area, start, size in bytes. "build" areas are used while the patterns are compiled, "plan" areas only afterwards.
 AREAS = '''
@@ -36,6 +36,13 @@ MASK_AT               | MASK_AT               | 4 * 256              | search
 PICKS                 | PICKS                 | SRC_MAX * 4          | search
 group separator       | SEP_LO                | SEP_CAP              | search
 REFS                  | REFS                  | 2048 * 4             | search
+block of characters   | CHARS_AT              | 512                  | search
+bytes after a block   | KIDS_AT               | 64 * 4               | search
+cases of characters   | CASES_AT              | 128 * 16             | search
+sets with a name      | NAMED_AT              | 16 * 16              | build
+forms of a letter     | FORMS_AT              | 8 * 4                | build
+plan set aside        | KEPT                  | 9 * 256              | search
+its scalars           | KEPT2                 | L_NS + 8 - L_MODE    | search
 staged output         | OUT_LO                | OUT_CAP              | search
 parser frames         | 262144                | 2002 * 40            | parse
 items of a sequence   | 262144                | 24 + ITEM_MAX * 4    | build
@@ -77,14 +84,16 @@ output held back      | HOLD_LO               | HOLD_CAP             | search
 '''
 # Parsing ends before the automata are built, and both before anything is searched or planned.
 APART = ({'parse', 'build'}, {'parse', 'plan'}, {'build', 'plan'})
-# Fields that are longer than a word, and the size of the record.
+# Fields that are longer than others, the size of the record, and names that are no fields. Fields of RECORDS have
+# 8 bytes, those of HALVES 4.
 RECORDS = {'M_': ({'M_STARTS': 48}, 256, ('M_SEL', 'M_FWD', 'M_REV')),
            'S_': ({'S_DIST': 32, 'S_USE': 64, 'S_SET': 40}, 256, ())}
+HALVES = {'CS_': ({'CS_LEAD': 64 * 4}, 328, ('CS_SIZE',))}
 WORDS = {'SH_': ({'SH_OPTIONS': 256, 'SH_DIRS': 512}, 1024, ('SH_MIN',)),
          'B_': ({'B_DATA': 488}, 512, ())}
 
 # Constants in the range of offsets that are something else: sizes, limits and a position in the input buffer.
-NUMBERS = {'MANY', 'WIDE', 'READ', 'FIRST', 'BLOCK', 'IO_LO', 'PART', 'OVER', 'EXACT', 'SOON', 'LARGE', 'HUGE'}
+NUMBERS = {'MANY', 'WIDE', 'READ', 'BLOCK', 'IO_LO', 'PART', 'OVER', 'EXACT', 'SOON', 'LARGE', 'HUGE', 'MIDDLE'}
 
 
 def overlaps(items):
@@ -120,8 +129,8 @@ def main():
     if consts['HOLD_LO'] + consts['HOLD_CAP'] != consts['HOLD_END'] or consts['HOLD_LO'] != consts['AR']:
         bad.append('the output held back does not lie between AR and HOLD_END')
 
-    for prefix, (long, size, others) in {**RECORDS, **WORDS}.items():
-        unit = 8 if prefix in RECORDS else 1
+    for prefix, (long, size, others) in {**RECORDS, **HALVES, **WORDS}.items():
+        unit = 8 if prefix in RECORDS else 4 if prefix in HALVES else 1
         fields = [(consts[name], consts[name] + long.get(name, unit), name, prefix) for name in consts
                   if name.startswith(prefix) and name not in others]
         bad += overlaps(fields)

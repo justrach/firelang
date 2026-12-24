@@ -7,7 +7,25 @@ that these cases agree:
   measures the next try from where the search began and can skip a later match. `grep -w -o -E -e '(c) \\1b'
   -e 'a.' -e .` prints C and _ for the line "C.a._"; fgrep prints a, too.
 - A back-reference to a group that may repeat zero times: `grep -E '(ab){0,2}\\1'` finds nothing in "abab",
-  where fgrep, as POSIX describes it, finds "abab".
+  where fgrep, as POSIX describes it, finds "abab". The same with a group that has to repeat, if its text can be
+  empty: `grep -E '(a*){2}x\\1'` finds nothing in "x", but `(a*)(a*)x\\2` does. And with a group that has such a
+  one in it: `((a*)+)x\\1` finds nothing in "x" either.
+- In a UTF-8 locale: a range with an end that is not ASCII, like [а-я], goes by code point; GNU grep sorts by the
+  locale or reports an invalid collation character. A UTF-8 locale that is not installed is UTF-8 all the same, not C.
+  U+1C80 to U+1C88, old forms of Cyrillic letters, stand for themselves only, also with -i. GNU grep does not select
+  a line for them either, but in a line that is selected -o prints them as a match for the letter.
+- An assertion in a repeated group: `printf 'b bsb\\n' | grep -o -E '(b+\\>.){2}'` prints "b bs" in a UTF-8 locale, but nothing
+  with the group written twice, or in the locale C.
+- In a UTF-8 locale GNU grep can find a match for a pattern with a back-reference in a line only because of the lines
+  before it: `printf 'b\\n-\\n' | grep -E '(x*).\\1\\>'` selects both lines, but `-` alone does not match.
+- Trailing context after a line that is not printed because a part of it is no character starts behind the last line
+  that was printed. Where GNU grep forgets that line, at the end of a buffer, it starts from there.
+- Numbers above U+10FFFF, which are no characters: GNU grep does not select a line for them where the pattern has a dot,
+  but prints them as a match for it once the line is selected. So does fgrep. The two differ about some of these
+  lines if there is a back-reference, or something like \\W next to the dot.
+- With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
+  but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
+  fgrep leaves it at the end of a block of 96 KiB.
 """
 import argparse
 import os
@@ -81,7 +99,7 @@ def run_tool(binary, args, cwd, env, stdin_data=None):
 EMPTY = b'a a\nxyz\nab\nb b\n' + b'\n' * 7 + b'_x9k\n' + b'\n' * 3
 
 # Cases of the kind that fuzz_fgrep.py prints for a difference: 'how' is file, stdin or pipe, and `files` is what to
-# search. Each of these has told a broken fgrep from a right one. The searches for places that stand out are only
+# search. Standard input is read from 'start' on, if there is one. Each of these has told a broken fgrep from a right one. The searches for places that stand out are only
 # planned for more than 8 KiB, and only what is well before the end of the file is searched with them.
 FOUND = [
     # what selects lines may leave out the beginning of a match, but -o prints all of it
@@ -111,6 +129,12 @@ FOUND = [
     # a back-reference repeats the text of its group in any case, and not the assertions in it
     {'args': ['-E', '-i', '-e', '(a|b)\\1'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'aA\nab\nxBb\n'}},
     {'args': ['-E', '-e', '(\\<a|b)\\1'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'aa\nab\nxaa\nbb\n'}},
+    # a loop in front of or behind a back-reference: it may end at each place that lets the rest go on, it ends where
+    # a byte does not belong to it, and it may take the line to its end
+    {'args': ['-E', '-e', '(a\\w*).\\1'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'axa\nabxab\nax\n'}},
+    {'args': ['-E', '-e', '^([ab])c*\\1'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'abxa\naccca\nacb\n'}},
+    {'args': ['-E', '-e', '(a)\\1b*$'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'aabb\naab x\naa\n'}},
+    {'args': ['-E', '-o', '-e', '(a)\\1b*'], 'names': ['f'], 'how': 'file', 'threads': '1', 'files': {'f': b'aabb\n'}},
     # two bytes may be all of a word, but not where its line begins or ends
     *({'args': args, 'names': ['f'], 'how': 'file', 'threads': '1',
        'files': {'f': EMPTY * 600 + b'xab\nabx\n' + EMPTY * 600}}
@@ -126,17 +150,23 @@ def write_found(case, work):
 
 
 def run_found(binary, case, work, env, threads):
-    """Exit code, output and messages of one case; `threads` is None for the reference."""
+    """Exit code, output, messages, and the place where standard input is left if that is a file, for one case.
+    `threads` is None for the reference."""
     argv = [str(binary), *([] if threads is None else ['-j', threads]), *case['args']]
     data = case['files'][case['names'][0]] if case['how'] == 'pipe' else None
-    source = open(work / case['names'][0], 'rb') if case['how'] == 'stdin' else subprocess.DEVNULL if data is None else None
+    source = open(work / case['names'][0], 'rb', buffering=0) if case['how'] == 'stdin' else subprocess.DEVNULL if data is None else None
+    place = None
     try:
+        if case['how'] == 'stdin':
+            source.seek(case.get('start', 0))
         done = subprocess.run(argv + case['names'] if case['how'] == 'file' else argv, cwd=work, env=env, timeout=30,
                               capture_output=True, **({'stdin': source} if data is None else {'input': data}))
+        if case['how'] == 'stdin':
+            place = source.tell()
     finally:
         if case['how'] == 'stdin':
             source.close()
-    return done.returncode, done.stdout, done.stderr
+    return done.returncode, done.stdout, done.stderr, place
 
 
 def check_found(candidate, ref_grep, root, env):
@@ -144,13 +174,98 @@ def check_found(candidate, ref_grep, root, env):
         work = root / f'found{number}'
         work.mkdir()
         write_found(case, work)
-        want = run_found(ref_grep, case, work, env, None)
+        place = {**env, 'LC_ALL': case.get('locale', 'C')}
+        want = run_found(ref_grep, case, work, place, None)
         for threads in dict.fromkeys(('1', case['threads'])):
-            got = run_found(candidate, case, work, env, threads)
-            if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
+            got = run_found(candidate, case, work, place, threads)
+            if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b'') or got[3] != want[3]:
                 raise AssertionError(f'FOUND[{number}], threads {threads}, {case["args"]}: exit {got[0]} for {want[0]}, '
-                                     f'{got[1][:200]!r} for {want[1][:200]!r}, messages {got[2][:80]!r} for {want[2][:80]!r}')
+                                     f'{got[1][:200]!r} for {want[1][:200]!r}, messages {got[2][:80]!r} for {want[2][:80]!r}, '
+                                     f'standard input left at {got[3]} for {want[3]}')
     return len(FOUND)
+
+
+def check_nul_bytes(candidate, ref_grep, root, env):
+    """NUL bytes that end lines, next to every other byte, at every place in a word and with every length of the rest.
+    `-c ''` counts them, so one byte too many or too few changes the number; `-c -x` counts the lines whose other bytes
+    are all as they were."""
+    place = root / 'nul_bytes'
+    place.mkdir()
+    files = {}
+    for value in range(256):  # each byte value at each place of a word, alone and after a NUL byte
+        byte = bytes([value])
+        files[f'v{value:03}'] = b'\0' + b''.join(before + byte + b'a' * (23 - at) for before in (b'', b'\0') for at in range(8)
+                                               for before in [b'b' * at + before])
+    for length in range(40):  # the rest behind the last whole word
+        files[f'n{length:02}'] = b'\0' * length
+        files[f'r{length:02}'] = b'\0' + bytes(0 if at * 7 % 5 < 2 else 0x80 | at for at in range(length))
+    for name, data in files.items():
+        (place / name).write_bytes(data)
+    passed = 0
+    for args in (['-c', ''], ['-c', '^$'], ['-c', 'a$'], ['-a', '-c', ''], ['-a', '-n', '-o', 'a$'], ['-z', '-c', '']):
+        names = sorted(files)
+        want = run_threads(ref_grep, [*args, *names], None, place, env)[:2]
+        got = run_threads(candidate, [*args, *names], None, place, env)[:2]
+        if got != want:
+            bad = [line for line, right in zip(got[1].splitlines(), want[1].splitlines()) if line != right]
+            raise AssertionError(f'NUL bytes {args}: exit {got[0]} for {want[0]}, first wrong {bad[:3]}')
+        passed += len(names)
+    for value in range(1, 256):
+        if value != 10:
+            byte = b'\\^' if value == 94 else b'[' + bytes([value]) + b']'
+            args = ['-c', '-x', '-E', b'b*(' + byte + b'a*)?', f'v{value:03}']
+            want = run_threads(ref_grep, args, None, place, env)[:2]
+            got = run_threads(candidate, args, None, place, env)[:2]
+            if got != want or want[0] != 0:
+                raise AssertionError(f'NUL bytes next to byte {value}: {got} for {want}')
+            passed += 1
+    return passed
+
+
+def check_first_match(candidate, ref_grep, root, env):
+    """Which files have a match, where the first one can be before, behind or across NUL bytes, in lines of any length."""
+    place = root / 'first_match'
+    place.mkdir()
+    rng = random.Random(23)
+    pieces = [b'ab', b'a\0b', b'xab', b'abx', b'a', b'b', b'\0', b'\0\0\0', b'\n', b'\n', b' ', b'the quick brown fox', b'\n\nab\n', b'\0ab\0', b'\0ab', b'ab\0',
+              b'\na\0b\n', b'\na\0b\n', b'\nxa\0b\0-a\0bx\n', b'a\nb', b'\xe9', b'-' * 70]
+    names = []
+    for number in range(120):
+        few = rng.sample(pieces, rng.randint(1, 5))
+        size = rng.choice([0, 1, 5, 60, 700, 9000, 9000, 100000, 400000, 450000])
+        fill = rng.choice([b'x', b'x\n', b'lorem ipsum\n', b'x\0', b'\0', b'lorem \0 ipsum \n', b'lorem ipsum '])
+        data = bytearray((fill * (size // len(fill) + 1))[:size])
+        for _ in range(rng.choice([0, 1, 1, 2, 6])):
+            at = rng.choice([0, size, 98304, 196608, 393216, rng.randint(0, size)]) + rng.randint(-3, 3)
+            at = max(0, min(size, at))
+            data[at:at] = b''.join(rng.choice(few) for _ in range(rng.randint(1, 4)))
+        names.append(f'f{number:03}')
+        (place / names[-1]).write_bytes(data)
+    for number, lines in enumerate((10, 5000, 5400, 5600, 7500, 8100, 8300, 17000)):  # a match first, and a NUL byte 12 bytes a line later
+        names.append(f'g{number}')
+        (place / names[-1]).write_bytes(b'ab a.b\n' + b'lorem ipsum\n' * lines + b'\0\n' + b'lorem ipsum\n' * 9000)
+    passed = 0
+    patterns = [['ab'], ['a.b'], ['a[^x]b'], ['-w', 'ab'], ['-x', 'ab'], ['^ab'], ['ab$'], ['-i', 'AB'], ['-v', 'x'], ['-v', '-e', 'x', '-e', '^$'], ['-e', 'ab', '-e', 'fox'],
+                ['-E', '(a|b)\\1|bab'], ['-E', 'a+b*'], ['x$'], ['']]
+    for pattern in patterns:
+        for flags in (['-l'], ['-L', '-c'], ['-l', '-a'], ['-l', '-z'], ['-l', '-n', '-A', '2']):
+            args = [*flags, *pattern, *names]
+            want = run_threads(ref_grep, args, None, place, env)
+            for threads in ('1', '4'):
+                got = run_threads(candidate, args, threads, place, env)
+                if got != want:
+                    raise AssertionError(f'first match {flags} {pattern}, threads {threads}: exit {got[0]} for {want[0]}, files that differ: '
+                                         f'{sorted(set(got[1].split()) ^ set(want[1].split()))[:5]}')
+                passed += len(names)
+        # what GNU grep says with -I about a NUL byte behind the first block depends on the files before
+        for flags in (['-q'], ['-l', '-I']):
+            for name in names[::9] + names[-8:]:
+                args = [*flags, *pattern, name]
+                want, got = (run_threads(tool, args, None, place, env) for tool in (ref_grep, candidate))
+                if got != want:
+                    raise AssertionError(f'first match {args}: {got} for {want}')
+                passed += 1
+    return passed
 
 
 def check_vain_starts(candidate, root, env):
@@ -160,6 +275,43 @@ def check_vain_starts(candidate, root, env):
     if (got.returncode, got.stdout, got.stderr) != (0, b'ab\n', b''):
         raise AssertionError(f'starts.txt: exit {got.returncode}, {got.stdout[:60]!r}, {got.stderr[:80]!r}')
     return 1
+
+
+def check_long_references(candidate, ref_grep, root, env):
+    """Back-references in lines of some hundred characters: how many ways there are to try must not decide about the time.
+
+    Each of these takes GNU grep about a second at most. Tried one after the other, the ways to match the first pattern
+    in 800 bytes take 19 seconds, in twice as many more than a minute.
+    """
+    rng = random.Random(11)
+
+    def text(size, letters):
+        return ''.join(rng.choice(letters) for _ in range(size))
+
+    letters = 'abcdefghijklmnopqrstuvw'
+    lines = [text(1500, 'abcdefgh xyz_'), text(400, 'ab'), 'a' * 300, text(700, letters[:16]) + 'Z', ' '.join(text(rng.randint(2, 6), letters[:10]) for _ in range(250)),
+             f'{text(300, letters)} needle {text(900, letters)} neeDle {text(300, letters)} NEEDLE', 'é'.join(text(9, 'abcdef') for _ in range(80)),
+             'x\u212a' + text(200, 'kK\u212as\u017f ') + 'x', text(200, 'aéàb') + 'é' + text(300, 'éà bA')]
+    words = [text(rng.randint(2, 6), letters[:10]) for _ in range(60)]
+    lines += [' '.join([*words, words[-1], 'end']), text(20, letters[:10]) + 'ZZ%' + text(700, letters[:10])]
+    (root / 'references.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    patterns = ['\\b([^a].*b?).*\\1{2}$', '(a*)*b\\1c', '(.+).*\\1.*\\1Z', '([a-z]+) .* \\1$', '^(.*)\\1$', '(.)(.)(.).*\\3\\2\\1!', '([a-z]{6}).*\\1.*\\1$',
+                '( [a-z]+ ).*\\1', '(b(c|d*)e?)+.*\\2f\\1', '((a|b)*c).*\\1\\2', '([a-f]*)é[a-f]*é\\1$', '(.{4,}).*\\1', '(\\w+)\\W+(\\w+)\\W+\\2 \\1', '(\\w{3,}).*[^é]*\\1', '^([a-z]+ )+\\1end$', '^(([a-z]+) )+\\2 end$',
+                '^(.*)(\\w)\\2%', '(.){2}[ab]{1,2}(..*.*)\\1a']
+    passed = 0
+    known = subprocess.run([str(ref_grep), '-o', '.'], env={**env, 'LC_ALL': 'C.UTF-8'}, input='é'.encode(), capture_output=True).stdout == 'é\n'.encode()
+    for locale in ('C', 'C.UTF-8') if known else ('C',):
+        for flags in (['-n'], ['-o', '-n'], ['-i', '-n'], ['-i', '-o', '-b'], ['-w', '-n'], ['-w', '-o', '-b']):
+            for pattern in patterns:
+                if '-w' in flags and ',}' in pattern:
+                    continue  # GNU grep takes up to 14 seconds for these
+                args = [*flags, '-E', pattern, 'references.txt']
+                want, got = (subprocess.run([str(binary), *args], cwd=root, env={**env, 'LC_ALL': locale}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                             for binary in (ref_grep, candidate))
+                if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
+                    raise AssertionError(f'{args} in {locale}: exit {got.returncode} for {want.returncode}, {got.stdout[:200]!r} for {want.stdout[:200]!r}, {got.stderr[:80]!r}')
+                passed += 1
+    return passed
 
 
 def run_redirected(binary, args, cwd, env, redirect):
@@ -691,6 +843,60 @@ def check_redirected(ref_grep, candidate, work, env):
     return len(cases)
 
 
+def check_left_input(ref_grep, candidate, work, env):
+    """What the next program finds in the same standard input: `(grep -m1 5; head -1) < file` goes on behind the line."""
+    numbers = b''.join(b'%d\n' % i for i in range(1, 200001))
+    files = {'numbers': numbers, 'few': numbers[:5000], 'open_end': b'a\n5\nb\n5', 'nul': b'x\n5\n\0\n5\n' + numbers, 'none': b'',
+             'letters': b'q\n' * 90000 + b'5 k\n' + b'k\n' * 9000}
+    for name, data in files.items():
+        (work / f'in_{name}').write_bytes(data)
+
+    def left(binary, args, name, start, null):
+        with open(work / f'in_{name}', 'rb', buffering=0) as source, open(os.devnull, 'wb') as nowhere:
+            source.seek(start)
+            done = subprocess.run([str(binary), *args], cwd=work, env=env, stdin=source, timeout=30,
+                                  stdout=nowhere if null else subprocess.PIPE, stderr=subprocess.PIPE)
+            return done.returncode, done.stdout, messages(done.stderr), source.tell()
+
+    def writer(binary, args, name, null):
+        # what becomes of the program that writes the pipe: 0, or SIGPIPE if nobody has read all of it
+        with subprocess.Popen(['cat', f'in_{name}'], cwd=work, stdout=subprocess.PIPE) as cat, open(os.devnull, 'wb') as nowhere:
+            done = subprocess.run([str(binary), *args], cwd=work, env=env, stdin=cat.stdout, timeout=30,
+                                  stdout=nowhere if null else subprocess.PIPE, stderr=subprocess.PIPE)
+            cat.stdout.close()
+            return done.returncode, done.stdout, messages(done.stderr), cat.wait(30)
+    cases = [args.split() for args in (
+        '5', '-m1 5', '-m2 5', '-m3 -c 5', '-m1 -A2 5', '-m2 -C1 5', '-m1 -v 5', '-m2 -v 5', '-m5000 -v 5', '-m1 -n -o 5', '-m1 -b 5', '-m2 -v 7', '-m1 -z 5',
+        '-m1 k', '-m9000 k', '-m9001 k', '-m1 zz', '-m9 -A1 1999[89]', '-m300000 5', '-m0 5', '-m0 -L 5', '-m0 -c 5', '-c 5', '-c -v 5', '-a -m2 5', '-I 5', '-I -m1 5', '-q 5', '-l 5', '-L 5',
+        '-q -m1 5', '-l -m2 5', '-l -v 5', '-L zz', '-q k', '-l k', '-L -m1 k', '-q 199999', '-l 98766', '-m1 5 - -', '-m2 -H 5 - in_few', '-l 5 - -', '-m1 -f in_open_end')]
+    passed = 0
+    for args in cases:
+        for name in files:
+            for start, null in ((0, False), (3, False), (0, True)):
+                want = left(ref_grep, args, name, start, null)
+                for more in ([], ['-j4']) if name in ('numbers', 'letters') else ([],):
+                    got = left(candidate, more + args, name, start, null)
+                    if got != want:
+                        raise AssertionError(f'{more + args} < {name} from {start}{" > /dev/null" * null}: standard input left at {got[3]} for {want[3]}, '
+                                             f'exit {got[0]} for {want[0]}, {str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
+                    passed += 1
+        for name in ('numbers', 'nul'):
+            for null in (False, True):
+                want, got = writer(ref_grep, args, name, null), writer(candidate, args, name, null)
+                if got != want:
+                    raise AssertionError(f'cat {name} | {args}{" > /dev/null" * null}: cat ends with {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
+                                         f'{str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
+                passed += 1
+    for script in ('"$0" -m1 5; head -1', '"$0" -m2 -A3 7; "$0" -m1 7; tail -n 1', 'n=0; while "$0" -m1 1; do n=$((n+1)); done; echo $n',
+                   'while "$0" -m1 "1$"; do read x; echo "then $x"; done', '"$0" -c 5; cat', '"$0" -q 5; cat', '"$0" 9 > /dev/null; cat', 'cat in_few | ("$0" -m1 5; cat >/dev/null)'):
+        want, got = (subprocess.run(['/bin/sh', '-c', script, str(binary)], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
+                     for binary in (ref_grep, candidate) for source in [open(work / 'in_few', 'rb')])
+        if (got.returncode, got.stdout) != (want.returncode, want.stdout):
+            raise AssertionError(f'{script}: exit {got.returncode} for {want.returncode}, {got.stdout[:200]!r} for {want.stdout[:200]!r}')
+        passed += 1
+    return passed
+
+
 def check_denied(ref_grep, candidate, root, env):
     """Files and directories without read permission; as root the tools run as another user."""
     root.chmod(0o755)
@@ -866,6 +1072,7 @@ def run_suite(candidate):
                 passed += 1
             passed += check_messages(ref_grep, candidate, work, env)
             passed += check_redirected(ref_grep, candidate, work, env)
+            passed += check_left_input(ref_grep, candidate, work, env)
             passed += check_denied(ref_grep, candidate, root, env)
 
     if not gnu:
@@ -1066,7 +1273,7 @@ def check_large_files(candidate, ref_grep, root, env):
     files['long_end'] = text + b' end' * 200_000
     files['one_line'] = text.replace(b'\n', b' ')
     files['zeros'] = text.replace(b'\n', b'\0')
-    for name, places in {'nul_start': [70], 'nul_late': [40 * block + 5000], 'nul_inside': [29 * block + 90000], 'nul_border': [36 * block],
+    for name, places in {'nul_start': [70], 'nul_soon': [7 * block + 7], 'nul_early': [13 * block + 300], 'nul_late': [40 * block + 5000], 'nul_inside': [29 * block + 90000], 'nul_border': [36 * block],
                          'nul_before': [36 * block - 1], 'nul_block': [37 * block - 1], 'nul_two': [30 * block + 9, 50 * block + 9],
                          'nul_end': [len(text)]}.items():
         data = bytearray(text + b'\n')
@@ -1084,6 +1291,8 @@ def check_large_files(candidate, ref_grep, root, env):
     ]
     cases = [([*option, pattern], [name]) for option in options for pattern, name in (('needle', 'text'), ('foo 12$', 'open_end'))]
     cases += [([option, 'needle'], [name]) for name in files for option in ('-n', '-c', '-vb', '-oI', '-l')]
+    # little output, and so a thread takes several parts in a row
+    cases += [([option, 'Foo nil x nil', '-e', ' end'], [name]) for name in files for option in ('-b', '-oH', '-A1')]
     cases += [(['-n', pattern], ['text']) for pattern in ('^$', '', 'nothing like this', '^Foo', '\\(x\\) \\1', 'nil return nil return nil')]
     cases += [([option, 'needle', '-e', 'return nil'], ['small', 'text', 'nul_late', 'missing', 'second', 'small'])
               for option in ('-n', '-c', '-l', '-m2', '-A1', '-L')]
@@ -1107,7 +1316,28 @@ def check_large_files(candidate, ref_grep, root, env):
             raise AssertionError(f'threads 4, large {args} {redirect}: exit {got.returncode} for {want.returncode}, '
                                  f'{len(got.stdout)} for {len(want.stdout)} bytes, {got.stderr[:200]!r}')
         passed += 1
-    return passed + check_changing_file(candidate, ref_grep, work, env) + check_exhausted(candidate, root, env)
+    return passed + check_early_end(candidate, work, env) + check_changing_file(candidate, ref_grep, work, env) + check_exhausted(candidate, root, env)
+
+
+def check_early_end(candidate, work, env):
+    """Once the first match is found, no thread goes on with the rest of a large file."""
+    if is_emulated(candidate) or not shutil.which('strace') or subprocess.run(['strace', '-qq', '-o', os.devnull, 'true'], capture_output=True).returncode != 0:
+        return 0
+    path = work / 'early'
+    path.write_bytes(b'nothing to be found here\n' * 80_000 + b'needle\n' + b'nothing to be found here\n' * 2_400_000)
+    size = path.stat().st_size
+    log = work / 'calls'
+    passed = 0
+    for args in (['-l'], ['-q'], ['-L']):
+        for threads in ('1', '2', '4', '8'):
+            done = subprocess.run(['strace', '-f', '-qq', '-e', 'trace=read,pread64', '-o', str(log), str(candidate), '-j', threads, *args, 'needle', 'early'],
+                                  cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            read = sum(int(line.rsplit('= ', 1)[1]) for line in log.read_text(errors='replace').splitlines() if line.rsplit('= ', 1)[-1].isdigit())
+            if done.stderr or not 2_000_000 < read < size / 3:
+                raise AssertionError(f'threads {threads}, {args}: read {read} of {size} bytes, and the first match is behind 2000000: {done.stderr[:200]!r}')
+            passed += 1
+    path.unlink()
+    return passed
 
 
 def check_exhausted(candidate, root, env):
@@ -1186,7 +1416,12 @@ def machines(candidate):
 
 
 def is_emulated(candidate):
-    """Is the candidate, or a program that this script starts, made for another processor than Python here?"""
+    """Is the candidate, or a program that this script starts, made for another processor than Python here?
+
+    FIRE_EMULATED=1 says so where it does not show: for x64 programs under qemu on an x64 host, to test an old CPU.
+    """
+    if os.environ.get('FIRE_EMULATED') == '1':
+        return True
     native = elf_machine(sys.executable)
     return native is not None and bool(machines(candidate) - {native})
 
@@ -1226,6 +1461,56 @@ def check_read_error(candidate, ref_grep, root, env):
                                              f'expected {want.returncode}, {want.stderr[:200]!r}')
                     passed += 1
     return passed
+
+
+def check_unread_directory(candidate, ref_grep, root, env):
+    """A directory whose names cannot be read is reported by its name; one that is removed once it is open is empty."""
+    if not shutil.which('strace') or subprocess.run(['strace', '-qq', '-o', os.devnull, 'true'], capture_output=True).returncode != 0:
+        return 0
+    top = root / 'unread'
+    (top / 'one' / 'two').mkdir(parents=True)
+    for place in (top, top / 'one', top / 'one' / 'two'):
+        (place / 'file').write_bytes(b'needle\n')
+    passed = 0
+    # two calls for each directory: the second one brings nothing
+    for names in ([], ['.'], ['./'], ['one'], ['one/'], ['one//', 'file'], ['../unread///']):
+        for when in range(1, 5 if names and names[0].startswith('one') else 7):
+            strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', f'inject=getdents64:error=EIO:when={when}']
+            args = ['-r', 'needle', *names]
+            want, *found = [
+                subprocess.run([*strace, *argv], cwd=top, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                for argv in ([str(ref_grep), *args], *([str(candidate), *([] if t is None else ['-j', t]), *args] for t in THREADS))]
+            for threads, got in zip(THREADS, found):
+                if (got.returncode, sorted(got.stdout.splitlines()), messages(got.stderr)) != (
+                        want.returncode, sorted(want.stdout.splitlines()), messages(want.stderr)) or not want.stderr:
+                    raise AssertionError(f'threads {threads}, error {when} in a directory, {args}: exit {got.returncode}, {got.stderr[:200]!r}; '
+                                         f'expected {want.returncode}, {want.stderr[:200]!r}')
+                passed += 1
+    outer = root / 'removed'
+    gone = outer / 'gone'
+    for argv in ([str(ref_grep)], *([str(candidate), *([] if t is None else ['-j', t])] for t in THREADS)):
+        gone.mkdir(parents=True)
+        strace = ['strace', '-f', '-qq', '-o', os.devnull, '-e', 'inject=getdents64:delay_enter=300000:when=3']
+        child = subprocess.Popen([*strace, *argv, '-r', 'needle', '.'], cwd=outer, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        while child.poll() is None and not is_open(child.pid, gone):
+            time.sleep(0.005)
+        gone.rmdir()
+        out, err = child.communicate(timeout=60)
+        if (child.returncode, out, err) != (1, b'', b''):
+            raise AssertionError(f'{argv}, a directory that is removed: exit {child.returncode}, {out[:200]!r}, {err[:200]!r}; expected 1 and nothing')
+        passed += 1
+    return passed
+
+
+def is_open(parent, path):
+    """Whether a child of this process has the file or directory open."""
+    try:
+        for child in Path(f'/proc/{parent}/task/{parent}/children').read_text().split():
+            if any(os.readlink(entry) == str(path) for entry in Path(f'/proc/{child}/fd').iterdir()):
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def check_output_file(candidate, ref_grep, root, env):
@@ -1364,6 +1649,178 @@ def check_dense(candidate, ref_grep, root, env):
                     raise AssertionError(f'dense {argv}: exit {got.returncode}, {len(got.stdout)} of {len(want.stdout)} bytes, '
                                          f'{got.stdout[:60]!r} for {want.stdout[:60]!r}')
                 passed += 1
+    return passed
+
+
+# Characters of one to four bytes, with letters whose case pairs have another length, are three, or are ASCII.
+CHARACTERS = '''é
+É
+aéb
+xéy
+a
+ab
+aa
+éé
+ééé
+naïve café
+Привет мир
+ПРИВЕТ МИР
+straße STRASSE ẞ
+\u017fun sun SUN
+\u0131i I i \u0130
+\u212a k K
+日本語 テキスト
+ελληνικά Σίσυφος ς
+a b
+a\u3000b
+a\u00a0b
+x😀y
+😀😀
+ǅ ǆ Ǆ
+\u212b å Å
+€ 5
+\u00b5 \u03bc \u039c
+\u1c80 в В [\u1c80] ⱥ Ⱥ ა Ა
+١٢٣ 123
+x^y \u0085 \u2028 \u200b \u0301 \U0010ffff
+
+'''.encode()
+CHARACTER_CASES = [
+    *(['-o', p] for p in ('.', '..', '[é]', '[^a]', '[[:alpha:]]*', '\\w*', '\\W*', '\\s', '\\S*', '😀*', 'é*')),
+    *(['-i', p] for p in ('é', 'É', 'привет', 'straße', 'ẞ', 'sun', '\u017f', '\u0131', '\u1c80', 'в', 'ⱥ', 'Ა', '\u212a')),
+    *(['-i', '-o', p] for p in ('s', 'i', 'k', '\u0130', 'ǆ', 'ǅ', 'Ǆ', '\u00b5', '\u03bc', 'ς', 'å', '\u212b', '[s]*', '[^s]*', '[\u017f]', '[^\u017f]*',
+                                '[\u0131]', '[σ]*', '[ς]', '[^σ]*', '[a-z]*', '[^a-z]*', '[[:upper:]]*', '[[:lower:]]*', '[^s ]*')),
+    *(['-E', '-o', p] for p in ('é{2}|^.$', '.{3}', '😀+', '(é|a)+', 'x.y', 'x[^a]y', '[[:upper:]]+', '[[:lower:]]+', '[[:punct:]]', '[[:digit:]]', '[[:space:]]',
+                                '[[:blank:]]', '[[:cntrl:]]', '[[:graph:]]+', '[[:print:]]+', '[^[:print:]]', '[é😀]', '[é日]+', '(.)\\1', 'a|é|日本',
+                                '[[:alpha:]é]+x*', '\\w{3,5}', '^.{2,4}', '.*b', 'é.*', '(é|É)?b', '[^[:alpha:]]+', '[^[:punct:]a-z]+', '[^😀]+', '[€]',
+                                '[[:digit:][:cntrl:]]+')),
+    *([*flags, p] for p in ('^a.b$', '^.$', '^..$', '[[:alpha:]]', 'é') for flags in ([], ['-c'], ['-v'], ['-n', '-A', '1'])),
+    ['-x', '.'], ['-x', '..'], ['-E', '-x', '.*'], ['-E', '(.)\\1'], ['-E', '^\\w{5}'], ['-E', '\\w{50}'], ['-E', 'é.*b'], ['-c', ''],
+    ['-F', 'é'], ['-F', '-i', 'é'], ['-F', '-i', '-e', 'é', '-e', 'сир'], ['-F', '-i', '-o', '-e', 'ПРИ', '-e', 'мир'], ['-F', '-x', '-i', 'éé'],
+    ['-o', '-b', 'é'], ['-o', '-b', '.b'], ['--color=always', 'é.'], ['--color=always', '-i', 'É'], ['-l', '-i', 'STRASSE'], ['-q', 'É'], ['-L', '日本'],
+    ['-e', 'é', '-e', '日.', '-e', 'x', '-o'], ['-i', '-e', 'k', '-e', 'ПРИВЕТ', '-n'], ['-m', '2', 'é'], ['-z', '-c', 'é']]
+# The assertions about words and -w, with the characters on either side of a match.
+WORD_CASES = [
+    *(['-o', '-b', p] for p in ('\\bé', 'é\\b', '\\Bé', 'é\\B', '\\<.', '.\\>', '\\b.', '.\\B', '\\B.\\B', '\\<[[:alpha:]]*\\>', '\\<\\w', 'a\\b.', '.\\<é',
+                                      '\\bм', 'р\\b', '^\\B', '\\B$', '\\b..\\b', 'e\\>.')),
+    *(['-c', p] for p in ('\\b', '\\B', '\\<', '\\>', '^\\b', '\\b$', '\\<\\>', '\\w\\b\\W', 'é\\b', '\\bé')),
+    *(['-w', *flags, p] for p in ('y', 'é', 'a', 'éé', 'мир', '.', '..', 'a.', '[^a]', '\\W', '本', 'テ.*', 'sun', '123', '😀') for flags in ([], ['-o', '-b'])),
+    *(['-w', *flags, '-E', p] for p in ('a*', 'é*', '.{0,2}', ' {0,2}', '\\.*', '(é|)', 'a?é?', '.{1,3}', '(a|aé)', '(é|ééé)', '(.)\\1', '(a*)\\1', '\\w*', '\\W*',
+                                        '^.*', '.*$', '[[:lower:]]?', 'x*y?') for flags in ([], ['-o'], ['-c', '-v'])),
+    ['-w', '-i', 'É'], ['-w', '-i', 's'], ['-w', '-F', 'y'], ['-w', '-F', '-i', 'éé'], ['-w', '-F', '-e', 'a', '-e', 'é'], ['-w', '-x', '.*'],
+    ['-w', '-n', '-e', 'é', '-e', 'мир'], ['-w', '--color=always', 'é.*'], ['-w', '-m', '2', 'a'], ['-w', '-z', '-c', 'é'], ['-w', ''], ['-w', '-v', ''],
+    *([*flags, '-E', p] for p in ('(é)\\1', '(.)\\1\\b', '\\b(.).*\\1', '(k|\u212a).*\\1', '(s).*\\1', '(σ).*\\1', '(п).*\\1', '(ß)\\1', '(ǆ).*\\1', '([^a])\\1',
+                                  '(ⱥ) \\1', '(.)(.)\\2\\1') for flags in ([], ['-i'], ['-i', '-o'])),
+    # what the C library needs for one of several patterns, or for all of them
+    *([*flags, '-e', p, '-e', q] for p, q in (('\\bé*', 'a'), ('\\w*', 'a'), ('[[:alpha:]]', 'é'), ('[^a]', 'y'), ('\\W', '.y'), ('.', '\\<a'), ('\\(.\\)\\1', 'é*'), ('x*', '[[:punct:]]'))
+      for p, q in ((p, q), (q, p)) for flags in ([], ['-o', '-b'], ['-w'], ['-w', '-o', '-b'], ['-c', '-v'])),
+    *([*flags, '-E', p] for p in ('()', '()x*', '(()|é)', 'x*()') for flags in (['-w'], ['-w', '-o', '-b'], ['-w', '-c', '-v'])),
+    *(['-c', *flags, p] for p in ('a\\b\\{1\\}', 'é\\b\\{1\\}', '\\ba', 'a\\b') for flags in ([], ['-v']))]
+# Lines with bytes that belong to no character, between others.
+TORN = CHARACTERS + (b'\xc3\naa\n\xe9\xc3\xa9\na\xc3\nx\xc3\xa9\xffy\n\xe4\xb8\n\xff\xfe\n\xe9 y\xaa y \xd7y\nk\xf4\x90\x80\x80k\n\xed\xa0\x80\n\xf0\x9f\x98 \xf0\x9f\x98\x80\n'
+                     b'\x80\x80\x80 a\nab\n\xc3\xa9\n\nword\xc3 word\naa b\naa\n\xc0\x80\n\xf8\x88\x80\x80\x80\nxay\n'
+                     b'\xf4\x90\x80\x80\n\xf4\x8f\xbf\xbf\na\xed\xa0\x80b\n\xc3\xa9\xc9 \xc3\xa9\xe9\n\xed\xa0\x80 \xc3\xa9 \xed\xa0\x80\n\xc3\xa9b\xe6\x97\xa5\xe6\x97\xa5 a\n')
+TORN_CASES = [
+    *([*flags, p] for p in ('.', '^.$', 'a', '^a', '$', 'é', '[^a]', '^..$', '\\W', '\\w', '\\s', 'y', '\\by', '\\By', 'y\\>', '.y', 'k.k', 'word') for flags in (
+        [], ['-c'], ['-n'], ['-o'], ['-o', '-b'], ['-v'], ['-a'], ['-a', '-o', '-b'], ['-a', '-w'], ['-w'], ['-w', '-o'], ['-m', '3'], ['-l'], ['-I'],
+        ['-A', '1'], ['-B', '1', '-n'], ['-C', '1', '-n'], ['--color=always'], ['-a', '--color=always'], ['-x'], ['-i', '-o', '-b'], ['-i', '-a', '-o'])),
+    *([*flags, '-E', p] for p in ('.*', 'a*', '.{0,2}', '(.)\\1', '(a).*\\1', '.*y', '[[:alpha:]]+', '[^[:alpha:]]+') for flags in ([], ['-o'], ['-a', '-o'], ['-a', '-w'], ['-v'])),
+    ['-F', 'a'], ['-F', '-n', '-v', 'a'], ['-F', '-o', 'é'], ['-F', '-i', 'É'], ['-F', '-c', ''], ['-F', ''], ['-F', '-n', '-b', ''], ['-q', 'word'], ['-s', '-n', 'y'],
+    ['-z', 'word'], ['-z', '-c', '.'], ['-L', 'zz'], ['--binary-files=text', '.y'], ['--binary-files=without-match', 'y'], ['-F', '-x', 'aa'],
+    ['-n', '-A', '2', '-m', '2', 'word'],
+    *([*flags, '-e', '\\bé\\b', '-e', '.'] for flags in ([], ['-c'], ['-o'], ['-w'], ['-w', '-c'], ['-w', '-o', '-b'])),
+    *([*flags, '-E', '-e', 'x*', '-e', '.*.{2}\\<'] for flags in ([], ['-o'], ['-w'], ['-w', '-a'], ['-w', '-c'], ['-w', '-o', '-b'])),
+    *(['-i', *flags, '-E', p] for p in ('(.)\\1', '(é)\\1', '.{2,}', '.b', '.*b') for flags in ([], ['-c'], ['-o'], ['-a', '-o', '-b']))]
+# Patterns with such bytes; they match nothing but themselves, and in brackets nothing.
+TORN_PATTERNS = [b'\xff', b'y\xaa', b'\xc3', b'[\xff]', b'[a\xc3]', b'\xffy', b'(\xff)', b'\xff*', b'\xe9', b'^\xc3$', b'\xc3\xa9\xff', b'[^\xff]', b'.\xff', b'\xff+y',
+                 b'\xff|ab', b'\\\xff']
+# What decides about the locale: the first of these names that is set and not empty.
+LOCALES = [{'LC_ALL': 'C.UTF-8'}, {'LC_ALL': 'C.utf8'}, {'LC_ALL': 'C.UTF8'}, {'LC_ALL': 'C.utf-8'}, {'LC_ALL': 'C'}, {'LC_ALL': 'POSIX'}, {},
+           {'LANG': 'C.UTF-8'}, {'LC_CTYPE': 'C.UTF-8'}, {'LC_CTYPE': 'C.UTF-8', 'LANG': 'C'}, {'LC_CTYPE': 'C', 'LANG': 'C.UTF-8'},
+           {'LC_ALL': 'C', 'LC_CTYPE': 'C.UTF-8', 'LANG': 'C.UTF-8'}, {'LC_ALL': 'C.UTF-8', 'LC_CTYPE': 'C', 'LANG': 'C'},
+           {'LC_ALL': '', 'LC_CTYPE': 'C.UTF-8'}, {'LC_ALL': '', 'LC_CTYPE': '', 'LANG': 'C.UTF-8'}, {'LC_ALL': '', 'LC_CTYPE': 'C', 'LANG': 'C.UTF-8'},
+           {'LC_COLLATE': 'C.UTF-8'}]
+
+
+def character_files():
+    """Text whose blocks, reads and parts end inside of characters, and ASCII text with few other lines."""
+    rng = random.Random(22)
+    wide = ['é', 'É', 'Ж', 'ж', '日', '本', '😀', '𐐀', '𐐨', '\u212a', '\u017f', ' ']
+    words = ['this', 'string', 'STRING', 'License', 'return', 'reXurn', 'kick', 'call(this)', 'if', 'VERSION', '12.5', 'a_1', '']
+    plain = [' '.join(rng.choice(words) for _ in range(rng.randint(0, 9))) for _ in range(300)]
+    other = ['ſtring', '\u017fTRING', 'thi\u017f', '\u212aic\u212a', 'reéurn', 'é(ж)', 'жcall(это)', 'ВЕРСИЯ', 'this é', '日本 string 日本']
+    mixed = [rng.choice(plain) if rng.random() < .995 else rng.choice(other) for _ in range(24000)]
+    for i in range(9000, 9400):  # all in one place, too
+        mixed[i] = rng.choice(other)
+    # bytes that are no characters, first behind three parts of the file
+    torn = '\n'.join(rng.choice(plain) for _ in range(150000)).encode() + b'\nthis \xc3 string\n' + '\n'.join(
+        rng.choice(plain if rng.random() < .999 else other) for _ in range(30000)).encode() + b'\n\xe9string this\nkick\n'
+    turns = [rng.choice(plain) for _ in range(5000)] + [rng.choice(other) for _ in range(150000)] + [rng.choice(plain) for _ in range(5000)]
+    return {**{f'wide{n}': 'a' * n + '\n' + '\n'.join(''.join(rng.choice(wide) for _ in range(rng.choice([1, 2, 5, 40, 40, 3000])))
+                                                    for _ in range(1500)) for n in range(4)},
+            'mixed': '\n'.join(mixed) + '\n', 'torn': torn, 'turns': '\n'.join(turns) + '\n', 'last': '\n'.join(plain * 60 + ['a \u017fTRing']), 'first': '\n'.join(['reéurn'] + plain * 60) + '\n'}
+
+
+def check_characters(candidate, ref_grep, root, env):
+    """In a UTF-8 locale a pattern is about characters."""
+    work = root / 'characters'
+    work.mkdir()
+    (work / 'f').write_bytes(CHARACTERS)
+    utf8 = {**env, 'LC_ALL': 'C.UTF-8'}
+
+    def same(argv, place, stdin_data=None, threads=None, ref_argv=None, known=None):
+        want = (known or {}).get(tuple(argv)) or subprocess.run([str(ref_grep), *(ref_argv or argv)], cwd=work, env=place, input=stdin_data,
+                                                                capture_output=True, timeout=120)
+        if known is not None:
+            known[tuple(argv)] = want
+        got = subprocess.run([str(candidate), *(['-j', threads] if threads else []), *argv], cwd=work, env=place, input=stdin_data,
+                             capture_output=True, timeout=120)
+        if (got.returncode, got.stdout, messages(got.stderr)) != (want.returncode, want.stdout, messages(want.stderr)):
+            raise AssertionError(f'characters {argv}, threads {threads}, {[place.get(name) for name in ("LC_ALL", "LC_CTYPE", "LANG")]}: '
+                                 f'exit {got.returncode} for {want.returncode}, {got.stdout[:200]!r} for {want.stdout[:200]!r}, {got.stderr[:80]!r}')
+        return 1
+
+    # The tables follow the Unicode version of glibc; another C library knows other letters.
+    probe = subprocess.run([str(ref_grep), '-o', '-i', '[[:upper:]ა]'], input='éⱥ\u1c80𐐨აᲐ1'.encode(), env=utf8, capture_output=True).stdout
+    if probe.decode(errors='replace').split() != ['é', 'ⱥ', '\u1c80', '𐐨', 'ა', 'Ა']:
+        print(f'NOTE: {ref_grep} has other tables of characters, or no locale C.UTF-8; skipped the cases about characters.')
+        return 0
+    passed = sum(same([*args, 'f'], utf8) for args in CHARACTER_CASES)
+    passed += sum(same(args, utf8, CHARACTERS) for args in CHARACTER_CASES[::7])
+    (work / 'torn-lines').write_bytes(TORN)
+    passed += sum(same([*args, name], place) for args in WORD_CASES + TORN_CASES for name in ('f', 'torn-lines') for place in (utf8, {**env, 'LC_ALL': 'C'}))
+    passed += sum(same(args, utf8, TORN) for args in TORN_CASES[::7])
+    passed += sum(same([*flags, '-e', pattern, 'torn-lines'], utf8) for pattern in TORN_PATTERNS for flags in (
+        ['-E'], ['-F'], ['-E', '-a'], ['-E', '-a', '-o'], ['-E', '-a', '-w'], ['-E', '-a', '-i'], ['-F', '-a', '-i'], ['-E', '-a', '-x'], ['-F', '-a', '-o'], ['-E', '-c', '-v']))
+    # Whether a range may have ends that are not ASCII depends on the locale of the reference; here it goes by number.
+    for ends, first, last in (('а-я', 0x430, 0x44f), ('à-ö', 0xe0, 0xf6), ('Z-é', 0x5a, 0xe9), ('😀-😂', 0x1f600, 0x1f602), ('\u2028-日', 0x2028, 0x65e5)):
+        spelled = ''.join(chr(c) for c in range(first, last + 1) if chr(c) not in '[]\\^')
+        if ends == 'Z-é':
+            spelled = ']' + spelled.replace('-', '') + '\\[^'
+        for start, flags in (('[', ['-o']), ('[^', ['-o']), *([('[', ['-o', '-i'])] if ends == 'à-ö' else [])):
+            passed += same([*flags, f'{start}{ends}]', 'f'], utf8, None, None, [*flags, f'{start}{spelled}]', 'f'])
+    # With -w and a pattern that can match nothing the locales differ: found by fuzzing.
+    passed += sum(same(['-E', '-w', '-e', pattern], place, b'x .x\n') for place in (utf8, {**env, 'LC_ALL': 'C'})
+                  for pattern in ('\\.?', '\\.?|zz', '\\.?|[^a]{1,2}\\w{1,2}(ab|a){2}'))
+    passed += sum(same(['-w', *flags, '-E', '-e', '[[:print:]ⱥ日]', '-e', 'x*', '-e', '.*.{2}\\<'], utf8, 'bⱥba日日 ⱥa\ue000\ue000日ⱥba\n'.encode())
+                  for flags in ([], ['-a'], ['-o'], ['-c', '-v']))
+    bare = {name: value for name, value in env.items() if name not in ('LC_ALL', 'LANG')}
+    passed += sum(same(args, {**bare, **names}) for names in LOCALES for args in (['-o', '.', 'f'], ['-c', '-i', 'é', 'f']))
+    (work / 'patterns').write_bytes('é\nПРИВЕТ\n\u212a\n'.encode())
+    passed += sum(same([*args, '-f', 'patterns', 'f'], utf8) for args in ([], ['-i'], ['-F', '-i'], ['-o', '-i']))
+    large, known = character_files(), {}
+    for name, text in large.items():
+        (work / name).write_bytes(text if name == 'torn' else text.encode())
+        for args in ([['-c', '.'], ['-o', '-b', '日.'], ['-c', '-E', '^.{40}$'], ['-n', '-i', 'éж'], ['-E', '-o', '[^é ]{5}'], ['-c', '\\w\\W'], ['-v', '-c', '😀.*😀']]
+                     if name.startswith('wide') else
+                     [['-c', '-i', 'string'], ['-n', '-i', 'this'], ['-i', '-o', 'kick'], ['-n', 're.urn'], ['-E', '-n', '\\w+\\(\\w+\\)'], ['-E', '-o', '\\w+\\(\\w+\\)'],
+                      ['-n', '-E', '[[:upper:]]{4,}'], ['-c', '-E', '^.{10}$'], ['-v', '-n', '-i', 'string'], ['-m', '3', 're.urn'], ['-i', '-A', '1', 'ſtring'],
+                      ['-n', '\\sreturn\\s'], ['-l', '-i', 'string'], ['-c', '[^a-zA-Z0-9 ().]'], ['-c', '[[:punct:]]'],
+                      ['-c', '-E', '[[:digit:][:cntrl:]]'], ['-b', '-i', '-e', 'string', '-e', 'kick'],
+                      ['-n', '-w', 'string'], ['-c', '-w', 'thi.'], ['-n', '-v', 'a'], ['-n', '-B', '1', 'kick'], ['-E', '-n', '-i', '(k)ic\\1'], ['-n', 'g\\b.*\\<if'],
+                      ['-c', '-i', 'k'], ['-n', '-i', 'K'], ['-c', '-v', '-i', 's'], ['-c', '[é(]']]):
+            for threads in ('1', '2', '4', '8'):
+                passed += same([*args, name], utf8, None, threads, None, known)
     return passed
 
 
@@ -1523,8 +1980,13 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_scans(candidate, ref_grep, root, env)
     passed += check_dense(candidate, ref_grep, root, env)
     passed += check_found(candidate, ref_grep, root, env)
+    passed += check_first_match(candidate, ref_grep, root, env)
+    passed += check_characters(candidate, ref_grep, root, env)
+    passed += check_nul_bytes(candidate, ref_grep, root, env)
     passed += check_vain_starts(candidate, root, env)
+    passed += check_long_references(candidate, ref_grep, root, env)
     passed += check_read_error(candidate, ref_grep, root, env)
+    passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)

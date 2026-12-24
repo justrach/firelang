@@ -12,7 +12,7 @@ mkdir -p .fire-build
 work=$(mktemp -d "$PWD/.fire-build/bootstrap.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM HUP
-# Keep the combined bootstrap input under the 512 KiB system limit without stripping inline text.
+# Keep the combined bootstrap input under its 512 KiB budget without stripping inline text.
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire > "$work/compiler.fire"
 case ${1:-auto} in
     --seed) seed=yes ;;

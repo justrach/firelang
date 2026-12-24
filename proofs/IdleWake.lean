@@ -2,7 +2,13 @@ import Std
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
+set_option autoImplicit false
+set_option warningAsError true
+
 namespace Fire.IdleWake
+
+universe u
+variable {α : Type u}
 
 /-! The wait and wake of `runtime/heap.c` on Linux: no waiter sleeps through a change.
 
@@ -40,7 +46,7 @@ structure State where
 
 def set (f : Nat → α) (i : Nat) (v : α) : Nat → α := fun j => if j = i then v else f j
 
-inductive Step (turnFirst fresh : Bool) : State → State → Prop
+inductive Step (turnFirst fresh : Bool) (s : State) : State → Prop
   | enter (i o) : s.waiter i = .out → Step turnFirst fresh s { s with waiter := set s.waiter i .loop, old := set s.old i o }
   | loadTurn (i) : turnFirst = true → s.waiter i = .loop → Step turnFirst fresh s { s with waiter := set s.waiter i (.turn s.turn) }
   | keep (i t) : s.waiter i = .turn t → s.word = s.old i → Step turnFirst fresh s { s with waiter := set s.waiter i (.checked t) }
@@ -59,7 +65,7 @@ inductive Step (turnFirst fresh : Bool) : State → State → Prop
 
 inductive Reach (turnFirst fresh : Bool) : State → Prop
   | start (word turn old) : Reach turnFirst fresh ⟨word, turn, old, fun _ => .out, fun _ => .idle⟩
-  | step : Reach turnFirst fresh s → Step turnFirst fresh s s' → Reach turnFirst fresh s'
+  | step {s s'} : Reach turnFirst fresh s → Step turnFirst fresh s s' → Reach turnFirst fresh s'
 
 /-- What holds for waiter `i` after every step: the turn it loaded is not from the future, and if the
 word changed since it looked, then either a new turn keeps it from falling asleep or a waker is on
@@ -71,6 +77,8 @@ def Fine (s : State) (i : Nat) : Prop :=
   | .checked t => t ≤ s.turn ∧ (s.word ≠ s.old i → t < s.turn ∨ ∃ k, s.waker k = .changed ∨ s.waker k = .sleepers)
   | .asleep => s.word ≠ s.old i → ∃ k, s.waker k ≠ .idle
   | _ => True
+
+variable {s s' : State}
 
 /-- A step of waiter `i` alone keeps what holds for the others. -/
 theorem fine_other {s : State} {i j : Nat} {w : Waiter} {o : Nat → Nat} (ne : j ≠ i) (same : o j = s.old j)

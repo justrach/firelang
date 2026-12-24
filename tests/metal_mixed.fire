@@ -1,0 +1,213 @@
+-- Structures that are built once and one that is updated, side by side in one
+-- scene. The ten static meshes take more memory than a context keeps as built,
+-- so their first use replaces them by compacted copies with other resource ids.
+-- The moving mesh between them must stay as it is. The reference comes from
+-- Metal.accelBuild alone, which compacts nothing, one structure at a time. Every
+-- ray must hit the same triangle in both. A successful #eval prints 42.
+
+-- Words in the state store. The kernels are those of metal_accel.metal.
+def ctxAt() : u64 := 0
+def verticesAt() : u64 := 1
+def indicesAt() : u64 := 2
+def traceAt() : u64 := 3
+def vertexBufferAt() : u64 := 4
+def indexBufferAt() : u64 := 5
+def placedAt() : u64 := 6
+def hitsAt() : u64 := 7
+def meshAt() : u64 := 8
+def sceneAt() : u64 := 9
+def shownAt() : u64 := 10
+def handlesAt() : u64 := 11
+def firstAt() : u64 := 12
+def movedAt() : u64 := 13
+def foundAt() : u64 := 14
+def copyAt() : u64 := 15
+
+def meshes() : u64 := 11
+def cells() : u64 := 256
+def triangles() : u64 := 2 * cells() * cells()
+def points() : u64 := (cells() + 1) * (cells() + 1)
+
+-- Instance 5 shows the mesh that moves, from shape 5 to shape 45 and back.
+def moving() : u64 := 5
+def moved() : u64 := 45
+
+-- Groups of 64 cover the threads. The kernels skip the rest of the last group.
+partial def launch(s: u64, pso: u64, buf: u64, shape: u64, threads: u64) : u64 uses [Metal, Store]
+  requires threads <= 1000000
+:= let ctx := Store.word(s, ctxAt());
+   let p0 := Metal.setParam(ctx, 0, cells());
+   let p1 := Metal.setParam(ctx, 1, shape);
+   if Metal.setBuf(ctx, 0, buf, 0) = 0 then 0 else
+   Metal.dispatch(ctx, pso, (threads + 63) / 64, 1, 1, 64, 1, 1)
+
+partial def writeVertices(s: u64, shape: u64) : u64 uses [Metal, Store]
+:= launch(s, Store.word(s, verticesAt()), Store.word(s, vertexBufferAt()), shape, points())
+
+-- All meshes go through the same two buffers, so every build must be done with
+-- them before the next mesh overwrites them.
+partial def build(s: u64, shape: u64, updatable: u64) : u64 uses [Metal, Store]
+:= let ctx := Store.word(s, ctxAt());
+   let ib := Store.word(s, indexBufferAt());
+   if writeVertices(s, shape) = 0 || launch(s, Store.word(s, indicesAt()), ib, shape, 3 * triangles()) = 0 then 0 else
+   if updatable = 1 then Metal.accelBuild(ctx, Store.word(s, meshAt()), 0) else
+   Metal.accelBuildTriangles(ctx, Store.word(s, vertexBufferAt()), 12, ib, triangles())
+
+-- The handle that instance i shows.
+def shown(s: u64, i: u64) : u64 uses [Store]
+  requires i < 11
+:= Store.word(Store.word(s, handlesAt()), i)
+
+-- For both kinds of instance structures: opaque, with mask 1.
+partial def show(s: u64, i: u64, mesh: u64) : u64 uses [Store]
+  requires i < 11
+:= let words := Store.word(s, shownAt());
+   let o := Store.setU32(words, i * 16, 4);
+   let m := Store.setU32(words, i * 16 + 4, 1);
+   let h := Store.setU32(words, i * 16 + 12, mesh);
+   let w := Store.setWord(Store.word(s, handlesAt()), i, mesh);
+   if mesh = 0 then 0 else 1
+
+partial def buildAll(s: u64, mixed: u64, i: u64) : u64 uses [Metal, Store]
+  requires i <= 11
+:= if i = 11 then 1 else
+   if show(s, i, build(s, i, if mixed = 0 || i = moving() then 1 else 0)) = 0 then 0 else
+   if mixed = 0 && Metal.sync(Store.word(s, ctxAt())) = 0 then 0 else buildAll(s, mixed, i + 1)
+
+partial def freeAll(s: u64, i: u64) : u64 uses [Metal, Store]
+  requires i <= 11
+:= if i = 11 then 1 else
+   if Metal.accelFree(Store.word(s, ctxAt()), shown(s, i)) = 0 then 0 else freeAll(s, i + 1)
+
+-- 32 x 2 groups of 8 x 8 are 256 x 16 threads, one for each hit of 16 bytes.
+-- Only the first 16 x 11 in a row have a mesh below them.
+partial def trace(s: u64, scene: u64, into: u64) : u64 uses [Metal, Store]
+:= let ctx := Store.word(s, ctxAt());
+   let hits := Store.word(s, hitsAt());
+   let z := Metal.zero(ctx, hits, 0, 65536);
+   let b := Metal.barrier(ctx);
+   let p := Metal.setParam(ctx, 0, meshes());
+   if z = 0 || Metal.setBuf(ctx, 0, hits, 0) = 0 || Metal.setAccel(ctx, 9, scene) = 0 then 0 else
+   if Metal.dispatch(ctx, Store.word(s, traceAt()), 32, 2, 1, 8, 8, 1) = 0 || Metal.sync(ctx) = 0 then 0 else
+   Metal.download(ctx, into, 0, hits, 0, 65536)
+
+-- Whether every ray hits a triangle, the same one in a and b. Metal may keep the
+-- vertices of the two kinds of structures in different ways, so the last bits of
+-- a distance are left out. 925353388 is 1.0e-5.
+partial def same(a: u64, b: u64, i: u64) : u64 uses [Store]
+  requires i <= 4096
+:= if i = 4096 then 1 else
+   if i % 256 >= 176 then same(a, b, i + 1) else
+   if Store.u32(a, i * 16 + 12) != 1 || Store.cmp(a, i * 16 + 4, b, i * 16 + 4, 12) != 0 then 0 else
+   if F32.lt(F32.abs(F32.sub(Store.u32(a, i * 16), Store.u32(b, i * 16))), 925353388) = 0 then 0 else same(a, b, i + 1)
+
+partial def finds(s: u64, scene: u64, expected: u64) : u64 uses [Metal, Store]
+:= let found := Store.word(s, foundAt());
+   if trace(s, scene, found) = 0 then 0 else same(found, Store.word(s, expected), 0)
+
+-- What the rays hit while the mesh has its first shape, then its second one.
+partial def reference(s: u64) : u64 uses [Metal, Store]
+:= let ctx := Store.word(s, ctxAt());
+   let record := Store.word(s, sceneAt());
+   if buildAll(s, 0, 0) = 0 then 10 else
+   let a := Metal.accelBuild(ctx, record, 0);
+   if a = 0 || trace(s, a, Store.word(s, firstAt())) = 0 || Metal.accelFree(ctx, a) = 0 then 11 else
+   if Metal.accelFree(ctx, shown(s, moving())) = 0 || show(s, moving(), build(s, moved(), 1)) = 0 || Metal.sync(ctx) = 0 then 12 else
+   let b := Metal.accelBuild(ctx, record, 0);
+   if b = 0 || trace(s, b, Store.word(s, movedAt())) = 0 || Metal.accelFree(ctx, b) = 0 then 13 else
+   if same(Store.word(s, firstAt()), Store.word(s, movedAt()), 0) = 1 || freeAll(s, 0) = 0 then 14 else 1
+
+partial def save(path: u64, data: u64, bytes: u64) : u64 uses [Store, Disk.Write]
+:= let f := Disk.openWrite(path, 0, Store.len(path));
+   if f = 0 then 0 else
+   let w := Disk.writeStore(f, data, 0, bytes);
+   let c := Disk.closeWrite(f);
+   if w = bytes then 1 else 0
+
+-- Rebuild the mesh from vertices in a file, which is closed at once.
+partial def rebuildFromFile(s: u64, mesh: u64) : u64 uses [Metal, Store, Files.Read, Disk.Write]
+:= let ctx := Store.word(s, ctxAt());
+   let path := Store.lit("/tmp/fire_metal_mixed_vertices");
+   if save(path, Store.word(s, copyAt()), points() * 12) = 0 then 0 else
+   let file := Files.mmapOpen(path, 0, Store.len(path));
+   let v := Metal.mmapBuf(ctx, file);
+   let w := Store.setWord(Store.word(s, meshAt()), 8, v);
+   let u := Metal.accelUpdate(ctx, mesh, Store.word(s, meshAt()), 0, 1);
+   let f := Metal.freeBuf(ctx, v);
+   let c := Files.mmapClose(file);
+   if f = 0 then 0 else u
+
+partial def together(s: u64) : u64 uses [Metal, Store, Files.Read, Disk.Write]
+:= let ctx := Store.word(s, ctxAt());
+   let record := Store.word(s, sceneAt());
+   if buildAll(s, 1, 0) = 0 then 20 else
+   let mesh := shown(s, moving());
+   -- Submit the builds. Then only the wait before a compaction submits again.
+   let c := Metal.stat(ctx, 6);
+   let commits := Metal.stat(ctx, 3);
+   let bad := Store.setU32(Store.word(s, shownAt()), 172, 0);
+   if Metal.accelBuild(ctx, record, 0) != 0 || Metal.stat(ctx, 3) != commits then 21 else
+   let good := Store.setU32(Store.word(s, shownAt()), 172, shown(s, 10));
+   let scene := Metal.accelBuild(ctx, record, 0);
+   if scene = 0 || Metal.stat(ctx, 3) = commits then 22 else
+   if finds(s, scene, firstAt()) = 0 then 23 else
+   -- Keep a copy of the first shape. Then move the mesh and overwrite its input.
+   if writeVertices(s, moving()) = 0 || Metal.sync(ctx) = 0 || Metal.download(ctx, Store.word(s, copyAt()), 0, Store.word(s, vertexBufferAt()), 0, points() * 12) = 0 then 24 else
+   if writeVertices(s, moved()) = 0 || Metal.accelUpdate(ctx, mesh, Store.word(s, meshAt()), 0, 0) = 0 || writeVertices(s, 0) = 0 then 25 else
+   if Metal.accelUpdate(ctx, scene, record, 0, 0) = 0 || finds(s, scene, movedAt()) = 0 then 26 else
+   -- An instance structure that is built once shows both kinds too.
+   let fixed := Metal.accelBuildInstances(ctx, Store.word(s, placedAt()), meshes(), Store.word(s, handlesAt()), meshes());
+   if fixed = 0 || finds(s, fixed, movedAt()) = 0 || Metal.accelFree(ctx, fixed) = 0 then 27 else
+   if rebuildFromFile(s, mesh) = 0 || Metal.accelUpdate(ctx, scene, record, 0, 1) = 0 || finds(s, scene, firstAt()) = 0 then 28 else
+   if Metal.accelFree(ctx, scene) = 0 || freeAll(s, 0) = 0 then 29 else 42
+
+partial def describe(kind: u64, count: u64, vertices: u64, stride: u64, source: u64, input: u64) : u64 uses [Store]
+:= let d := Store.alloc(80);
+   let a := Store.setWord(d, 0, kind);
+   let b := Store.setWord(d, 1, count);
+   let c := Store.setWord(d, 2, 1);
+   let e := Store.setWord(d, 3, vertices);
+   let f := Store.setWord(d, 4, stride);
+   let g := Store.setWord(d, 5, source);
+   let h := Store.setWord(d, 8, input);
+   d
+
+partial def kernelNamed(ctx: u64, lib: u64, name: u64) : u64 uses [Metal, Store]
+:= Metal.pipeline(ctx, lib, name, 0, Store.len(name))
+
+partial def mixed() : u64 uses [Metal, Files.Read, Disk.Write, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 || Metal.info(ctx, 1) = 0 then 1 else
+  let path := Store.lit("tests/metal_accel.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  if lib = 0 then 1 else
+  let s := Store.alloc(128);
+  let s0 := Store.setWord(s, ctxAt(), ctx);
+  let s1 := Store.setWord(s, verticesAt(), kernelNamed(ctx, lib, Store.lit("accel_vertices")));
+  let s2 := Store.setWord(s, indicesAt(), kernelNamed(ctx, lib, Store.lit("accel_indices")));
+  let s3 := Store.setWord(s, traceAt(), kernelNamed(ctx, lib, Store.lit("accel_trace")));
+  let vb := Metal.alloc(ctx, points() * 12);
+  let ib := Metal.alloc(ctx, triangles() * 12);
+  let placed := Metal.alloc(ctx, 6144);
+  let shownWords := Store.alloc(meshes() * 16);
+  let s4 := Store.setWord(s, vertexBufferAt(), vb);
+  let s5 := Store.setWord(s, indexBufferAt(), ib);
+  let s6 := Store.setWord(s, placedAt(), placed);
+  let s7 := Store.setWord(s, hitsAt(), Metal.alloc(ctx, 65536));
+  let s8 := Store.setWord(s, meshAt(), describe(1, triangles(), points(), 12, ib, vb));
+  let s9 := Store.setWord(s, sceneAt(), describe(2, meshes(), 0, 64, shownWords, placed));
+  let s10 := Store.setWord(s, shownAt(), shownWords);
+  let s11 := Store.setWord(s, handlesAt(), Store.alloc(meshes() * 8));
+  let s12 := Store.setWord(s, firstAt(), Store.alloc(65536));
+  let s13 := Store.setWord(s, movedAt(), Store.alloc(65536));
+  let s14 := Store.setWord(s, foundAt(), Store.alloc(65536));
+  let s15 := Store.setWord(s, copyAt(), Store.alloc(points() * 12));
+  -- One group of 64 threads writes the instances, 64 bytes each.
+  let p := Metal.setParam(ctx, 0, meshes());
+  let place := if Metal.setBuf(ctx, 0, placed, 0) = 0 then 0 else Metal.dispatch(ctx, kernelNamed(ctx, lib, Store.lit("accel_instances")), 1, 1, 1, 64, 1, 1);
+  let r := if place = 0 then 2 else reference(s);
+  let q := if r != 1 then r else together(s);
+  let c := Metal.close(ctx);
+  q
+
+#eval mixed()

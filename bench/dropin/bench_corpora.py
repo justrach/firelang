@@ -9,7 +9,8 @@ JSON and flight records, from a few MB up to 100 MB and 150,000 files.
         --fire-dir .fire-build/tools --blood-dir DIR --threads 1
 
 Two disjoint splits (AGENTS.md rule 6). Tune on `dev`. `held` is for
-publishing: it shares no file with `dev` and asks different questions of it.
+publishing: it shares no file with `dev` and asks different questions, except
+that fd-default, du-summary and du-directories walk a whole tree in both.
 Its queries are in held_out.py, which nobody who tunes the tools may open.
 A third split, `blood`, is Blood's own benchmark on its own generated files
 (blood_suite.py). It is synthetic: neither for tuning nor for headlines.
@@ -267,18 +268,21 @@ def workloads(split, threads):
     awk('csv-project', ['-F,', f'{{ print {csv_a}, {csv_b} }}', 'table.csv'])
     awk('csv-group', ['-F,', f'{{ n[{csv_key}]++; s[{csv_key}] += {csv_n} }} END {{ for (k in n) print k, n[k], s[k] / n[k] }}',
                       'table.csv'], unordered=True)
-    awk('print-first', ['{ print $1 }', 'contents.txt'])
-    awk('count-key', ['{ c[$NF]++ } END { for (k in c) print c[k], k }', 'contents.txt'], unordered=True)
+    awk('print-first', [ask('print-first', '{ print $1 }'), 'contents.txt'])
+    awk('count-key', ask('count-key', ['{ c[$NF]++ } END { for (k in c) print c[k], k }', 'contents.txt']), unordered=True)
     awk('regex-filter', [ask('regex-filter', r'/lib\/.*\.so(\.[0-9]+)+/ { n++ } END { print n }'), 'contents.txt'])
     awk('literal-filter', [ask('literal-filter', '/firmware/ { print $2 }'), 'contents.txt'])
     awk('tsv-where', ['-F\t', ask('tsv-where', '$4 > 10000 && $3 != "universe/libs" { print $1, $4 }'), 'packages.tsv'])
-    awk('gsub', ['-F\t', '{ gsub(/[0-9]+/, "#", $3); print $3 }', 'access.tsv'])
-    awk('log-stats', ['-F\t', '$4 >= 400 { e[$4]++; if ($5 != "-") b += $5; if ($6 > m) m = $6 } '
-                      'END { for (k in e) print k, e[k]; print b, m }', 'access.tsv'], unordered=True)
-    awk('substr-length', ['{ n += length($0); if (substr($1, 1, 9) == "usr/share") k++ } END { print n, k }', 'contents.txt'])
-    awk('loop', ['BEGIN { for (i = 0; i < 3000000; i++) { x = (x * 31 + i) % 1000003; if (x % 3 == 0) y += x } print x, y }'])
+    awk('gsub', ['-F\t', ask('gsub', '{ gsub(/[0-9]+/, "#", $3); print $3 }'), 'access.tsv'])
+    awk('log-stats', ['-F\t', ask('log-stats', '$4 >= 400 { e[$4]++; if ($5 != "-") b += $5; if ($6 > m) m = $6 } '
+                                                'END { for (k in e) print k, e[k]; print b, m }'), 'access.tsv'], unordered=True)
+    awk('substr-length', [ask('substr-length', '{ n += length($0); if (substr($1, 1, 9) == "usr/share") k++ } END { print n, k }'),
+                          'contents.txt'])
+    awk('loop', [ask('loop', 'BEGIN { for (i = 0; i < 3000000; i++) { x = (x * 31 + i) % 1000003; '
+                             'if (x % 3 == 0) y += x } print x, y }')])
 
     def jq(name, args):
+        args = ask(name, args)
         add('fjq', 'jq-' + name, args, ['jq', *args])
 
     jq('field', ['-r', '.name', 'versions.ndjson'])
@@ -301,17 +305,20 @@ def workloads(split, threads):
     grep('common-count', ['-c', '-F', lit, 'source.txt'], ['-c', '-F', lit, 'source.txt'])
     grep('common-lines', ['-n', '-F', lit, 'source.txt'], ['-n', '-F', lit, 'source.txt'])
     grep('rare', ['-n', '-F', rare, 'source.txt'], ['-n', '-F', rare, 'source.txt'])
-    grep('ignore-case', ['-c', '-i', 'license', 'packages.txt'], ['-c', '-i', 'license', 'packages.txt'])
-    grep('word', ['-c', '-w', 'data', 'packages.txt'], ['-c', '-w', 'data', 'packages.txt'])
+    word = ask('ignore-case', 'license')
+    grep('ignore-case', ['-c', '-i', word, 'packages.txt'], ['-c', '-i', word, 'packages.txt'])
+    word = ask('word', 'data')
+    grep('word', ['-c', '-w', word, 'packages.txt'], ['-c', '-w', word, 'packages.txt'])
     alt = ask('alternation', 'django|numpy|scipy')
     grep('alternation', ['-c', '-E', alt, 'packages.txt'], ['-c', alt, 'packages.txt'])
     rx = ask('regex', r'func \([a-z]+ \*?[A-Z][A-Za-z]*\) [A-Z]')
     grep('regex', ['-c', '-E', rx, 'source.txt'], ['-c', rx, 'source.txt'])
-    grep('regex-noliteral', ['-c', '-E', r'[a-z]+_[0-9]+\.[a-z]+[[:space:]]', 'contents.txt'],
-         ['-c', r'[a-z]+_[0-9]+\.[a-z]+[[:space:]]', 'contents.txt'])
-    grep('invert', ['-c', '-v', '-F', '/', 'packages.txt'], ['-c', '-v', '-F', '/', 'packages.txt'])
-    grep('only-matching', ['-o', '-E', r'[A-Za-z0-9._-]+@[A-Za-z0-9.-]+', 'packages.txt'],
-         ['-o', r'[A-Za-z0-9._-]+@[A-Za-z0-9.-]+', 'packages.txt'])
+    rx = ask('regex-noliteral', r'[a-z]+_[0-9]+\.[a-z]+[[:space:]]')
+    grep('regex-noliteral', ['-c', '-E', rx, 'contents.txt'], ['-c', rx, 'contents.txt'])
+    drop = ask('invert', '/')
+    grep('invert', ['-c', '-v', '-F', drop, 'packages.txt'], ['-c', '-v', '-F', drop, 'packages.txt'])
+    rx = ask('only-matching', r'[A-Za-z0-9._-]+@[A-Za-z0-9.-]+')
+    grep('only-matching', ['-o', '-E', rx, 'packages.txt'], ['-o', rx, 'packages.txt'])
     # -I / rg's default: neither prints a "binary file matches" notice. -uu makes rg search what grep -r does.
     grep('tree-list', ['-r', '-l', '-I', '-F', lit, 'tree'], ['-uu', '-l', '-F', lit, 'tree'], unordered=True)
     grep('tree-lines', ['-r', '-I', '-F', rare, 'tree'], ['-uu', '--no-heading', '-F', rare, 'tree'], unordered=True)
@@ -321,19 +328,19 @@ def workloads(split, threads):
         add('ffd', 'fd-' + name, args, ['fd', *args], unordered=True)
 
     fd('default', ['.', 'tree'])
-    fd('unrestricted', ['-u', '.', 'tree'])
+    fd('unrestricted', ask('unrestricted', ['-u', '.', 'tree']))
     fd('extension', ['-H', '-I', '-e', ask('extension', 'go'), '.', 'tree'])
-    fd('symlinks', ['-H', '-I', '-t', 'l', '.', 'tree'])
+    fd('symlinks', ask('symlinks', ['-H', '-I', '-t', 'l', '.', 'tree']))
     fd('regex', [ask('fd-regex', r'_test\.(go|py)$'), 'tree'])
     fd('glob', ['-g', ask('glob', 'z*_linux_*.go'), 'tree'])
-    fd('type-depth', ['-t', 'd', '-d', '4', '.', 'tree'])
+    fd('type-depth', ask('type-depth', ['-t', 'd', '-d', '4', '.', 'tree']))
 
     def du(name, args):
         add('fdu', 'du-' + name, ['-j', j, *args], ['du', *args], unordered=True)
 
     du('summary', ['-s', '-k', 'tree'])
     du('directories', ['-k', 'tree'])
-    du('depth', ['-k', '-d', '2', 'tree'])
+    du('depth', ask('du-depth', ['-k', '-d', '2', 'tree']))
     return out
 
 

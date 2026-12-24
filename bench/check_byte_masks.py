@@ -784,7 +784,7 @@ class CompilerCrash(AssertionError):
 
 
 def compile_obj(firec, work, name, src, args):
-    res = subprocess.run([str(firec), *args], input=src.encode(), capture_output=True)
+    res = subprocess.run([str(firec), *args], input=src.encode(), capture_output=True, timeout=600)
     if res.returncode < 0:
         raise CompilerCrash(f'{name} {" ".join(args)}: the compiler died from signal {-res.returncode}')
     if res.returncode:
@@ -959,11 +959,11 @@ MUTATIONS = [
     ('xbytes.fire', 'cell(d+2))+xbVz();j)', 'cell(d+2))+put(10,0);j)', 'linux-x64-v3'),
     ('xbytes.fire', 'aS(y)+xbVz()', 'aS(y)+put(10,0)', 'linux-x64-v3'),
     ('xbytes.fire', 'a7(243)+aN(188,r,q)else', 'aN(188,r,q)else', 'linux-x64-v3'),
-    # rcx holds a parameter in a small function: the temporary of ctz, the distance of a shift.
-    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then 0 else', 'linux-x64-v3'),
-    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then xbTz(0,0,1)else', 'native'),
-    ('xscalar.fire', 'if d then a3(72,137,209)else 0 else', '0 else', 'native'),
-    ('xscalar.fire', 'if d then a3(72,137,209)else 0 else', '0 else', 'linux-x64-v3'),
+    # rcx holds a parameter in a small function: the temporary of ctz, the distance of a shift. Only the
+    # reference form still compiles such a function this way; the other forms use the register path.
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then 0 else', 'reference linux-x64'),
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then xbTz(0,0,1)else', 'reference linux-x64'),
+    ('xscalar.fire', 'if d then a3(72,137,209)else 0 else', '0 else', 'reference linux-x64'),
     # byteCount: rounds before a lane wraps, what is left, the first and last sums.
     ('xbytes.fire', 'bF(0,63)', 'bF(0,64)', 'native'),
     ('xbytes.fire', 'bF(0,63)', 'bF(0,64)', 'linux-x64-v3'),
@@ -1168,7 +1168,7 @@ def main() -> int:
         if args.mutations:
             sources = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}
             for file, old, new, where in MUTATIONS[args.first:]:
-                run = [v for v in todo if v[0].startswith(where) and v[2] == '--lib']
+                run = [v for v in todo if v[0].startswith(where) and v[2] in ('--lib', '--lib-reference')]
                 if not run and where != 'prover':
                     print(f'SKIP mutation in {file} ({where} cannot run here)')
                     continue

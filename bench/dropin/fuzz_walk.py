@@ -105,7 +105,7 @@ def make_tree(r):
         dirs.append(path)
         fill(path, r.choice([0, 0, 1, 2, 3, 6]))
         if shape == 'wide' and r.random() < .2 or shape == 'large' and r.random() < .4:
-            fill(path, r.choice([40, 300]) if shape == 'wide' else r.choice([1100, 2600]))
+            fill(path, r.choice([40, 300, 700]) if shape == 'wide' else r.choice([1100, 2600]))
     return tree
 
 

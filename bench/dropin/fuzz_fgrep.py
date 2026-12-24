@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Random searches with fgrep and GNU grep: standard output, exit code and whether there is a message must agree.
+"""Random searches with fgrep and GNU grep: standard output, exit code, whether there is a message, and the place where
+a file is left that was standard input, must agree.
 
 usage: fuzz_fgrep.py CANDIDATE [--cases N] [--seed S] [--kind KIND] [--only NUMBER]
 
-Case number i of a seed is always the same, whatever the other options are. Six kinds take turns:
+Case number i of a seed is always the same, whatever the other options are. Eight kinds take turns:
 
-  patterns  nested random expressions over a few letters, in short lines, with every option
-  matches   what -o prints, for expressions that begin and end with repeated classes, in lines with runs of these
-  blocks    hits and line ends on and around the borders of 64-byte blocks and of reads, also through a pipe
-  lines     words that stand in most of the lines, among others that are almost the same
-  trees     directories of files with -r
-  large     files of several megabytes, which several threads divide among themselves
+  patterns    nested random expressions over a few letters, in short lines, with every option
+  matches     what -o prints, for expressions that begin and end with repeated classes, in lines with runs of these
+  references  back-references with loops before, in and behind their groups, in short lines
+  blocks      hits and line ends on and around the borders of 64-byte blocks and of reads, also through a pipe
+  lines       words that stand in most of the lines, among others that are almost the same
+  characters  expressions and lines with characters of one to four bytes, some with bytes between them that are no
+              characters, in a UTF-8 locale
+  trees       directories of files with -r
+  large       files of several megabytes, which several threads divide among themselves
 
-fgrep runs with -j 1, 2, 4 or 8. Only the reference decides what is right. Three differences from GNU grep 3.11
+The locale is C, or C.UTF-8 for `characters` and for four in ten of the other cases that are all ASCII. fgrep runs with
+-j 1, 2, 4 or 8. Only the reference decides what is right. Six differences from GNU grep 3.11
 are known. They are not passed over because of how a case looks, each has to be proved:
 
 1. GNU grep looks for NUL bytes in blocks of 96 KiB. What a block and a line before it have in common moves the
@@ -20,18 +25,33 @@ are known. They are not passed over because of how a case looks, each has to be 
    block with the first NUL byte are printed, lines after that border are not. `border_moved` accepts a difference
    only if fgrep has printed what belongs before the border that 96 KiB blocks from the start of the file give,
    and GNU grep what belongs before another page border.
-2. A back-reference to a group that is repeated: `grep -E '(ab){0,2}\\1'` finds nothing in "abab". `backref_missed`
+2. A back-reference to a group that is repeated, or has a repeated one in it: `grep -E '(ab){0,2}\\1'` finds nothing
+   in "abab", and `grep -E '((a*)+)x\\1'` nothing in "x". `backref_missed`
    accepts a difference only if GNU grep selects fewer lines than fgrep, and Python's `re` finds a match in exactly
    the lines that fgrep selects.
 3. An assertion in a repeated group: `grep -i -o '.\\(.\\|\\>1[A]\\?[^a-]\\)\\{,2\\}b'` finds ".caB" in "-.caB 1A b", but
    not "1A b", which it does find if that is the whole line. `matches_missed` accepts a difference only if GNU grep
    prints a part of what fgrep prints with -o, and that is what Python's `re` gives when every start is tried from
    the left, and every end from the right.
+4. A back-reference in a UTF-8 locale: `printf 'b\\n-\\n' | grep -E '(x*).\\1\\>'` selects both lines, but where
+   `-` is the only line GNU grep does not select it. `line_before` accepts a difference only if GNU grep
+   selects the lines that fgrep does when it gets every line for itself.
+5. An assertion in a repeated group once more: in a UTF-8 locale `grep -E '(b+\\>.){2}'` finds "b bs" in "b bsb", though
+   there is no word end before the "s", but `b+\\>.b+\\>.` does not. `assertion_lost` accepts a difference only for such a
+   pattern, and if text and pattern are ASCII and GNU grep gives fgrep's result in the locale C. Patterns with other
+   characters are not made with an assertion in a group. In the locale C it happens with -o, in a line that has another
+   match: `grep -o '.\\|\\S\\(x\\?\\b.\\)\\{2,\\}'` prints all of "xx-.", which `grep '\\S\\(x\\?\\b.\\)\\{2,\\}'` does not select.
+   There `matches_missed` accepts it, if Python's `re` gives what fgrep prints.
+6. With -q, -l and -L GNU grep leaves standard input where its last read has ended. Reads are 96 KiB, but smaller behind
+   a long line that a read has cut, see 1. `read_less` accepts another place only if there is such a line before it.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
+-A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
 NUL bytes in a pipe or behind the first block of one of several files (the answer depends on timing, or on the
-files before), -w with -o and several patterns of which one has a back-reference (see test_fgrep.py), and -v with
--x, -o and -m (it forgets -x for the context after the last line).
+files before), -w with -o and several patterns of which one has a back-reference (see test_fgrep.py), -v with -x,
+-o and -m (it forgets -x for the context after the last line), and -z with -o or --color and a ^ or $ inside a
+pattern (in a UTF-8 locale -z with such a pattern at all): `printf 'a\\nbbx-' | grep -z -c 'a.^b'` says that ^ is not
+the beginning of the second line, but with -E -o 'a.^b|x-' it is, once a match has read the newline.
 
 A case that fails is made smaller and printed as an entry for FOUND in test_fgrep.py.
 """
@@ -53,9 +73,9 @@ from test_fgrep import dense_text, find_ref_grep, resolve_bin, run_found, write_
 BLOCK = 98304  # GNU grep looks for NUL bytes in blocks of this size
 PAGE = 4096
 SAFE = 90000   # a NUL byte before this is in the first block, wherever the buffer is
-KINDS = ('patterns', 'matches', 'blocks', 'lines', 'trees', 'large')
-TURNS = ('patterns', 'blocks', 'matches', 'patterns', 'lines', 'large', 'patterns', 'matches', 'blocks', 'lines', 'blocks',
-         'large', 'patterns', 'lines', 'matches', 'patterns', 'blocks', 'trees')
+KINDS = ('patterns', 'matches', 'references', 'blocks', 'lines', 'characters', 'trees', 'large')
+TURNS = ('patterns', 'characters', 'blocks', 'matches', 'patterns', 'characters', 'lines', 'large', 'patterns', 'matches', 'blocks',
+         'characters', 'lines', 'blocks', 'large', 'references', 'lines', 'characters', 'matches', 'patterns', 'references', 'blocks', 'trees')
 
 
 # ---- Patterns ----------------------------------------------------------------------------------------------------
@@ -162,6 +182,87 @@ def small_expression(rng):
     parts = ['a', 'b', '[ab]', '.', ' ', '\\w', '\\W', '(ab|a)', '(a|ab)', '[^a]', '\\.']
     return '|'.join(''.join(rng.choice(parts) + rng.choice(['', '*', '?', '+', '{2}', '{1,2}', '{0,2}']) for _ in range(rng.randint(1, 3)))
                     for _ in range(rng.choice([1, 1, 1, 2])))
+
+
+def reference_expression(rng):
+    """An extended expression with one to three groups and a back-reference to one of them or two, mostly with loops around it."""
+    def branch():
+        return ''.join(rng.choice(['a', 'b', '[ab]', '.', '[a-z]', '\\w', '[^a]', 'x']) + rng.choice(['', '', '', '*', '+', '?', '{2}', '{1,3}'])
+                       for _ in range(rng.randint(1, 3)))
+    count, text = rng.choice([1, 1, 1, 2, 2, 2, 3]), ''
+    for _ in range(count):
+        text += rng.choice(['', '', 'a', 'x', '\\b', '^']) + '(' + '|'.join(branch() for _ in range(rng.choice([1, 1, 1, 2]))) + ')'
+        text += rng.choice(['', '', '', '+', '?'])
+    for _ in range(rng.choice([1, 1, 1, 2])):
+        text += rng.choice(['', '', ' ', 'b', '[ab]*', '.*', '.*', '.', 'x?', 'b*', '[a-z]+']) + f'\\{rng.randint(1, count)}'
+    return text + rng.choice(['', '', '', '+', '{2}', '?']) + rng.choice(['', '', 'b', '\\b', '$', '.', '[ab]*', '[a-z]*x'])
+
+
+# With -i, some of these have more than one other case, or one of another length. Then letters without cases, spaces, signs, what
+# is no letter to a UTF-8 locale but has a high number, and the first and last characters of each length.
+CHARACTERS = ['é', 'É', 'ж', 'Ж', 'ſ', 's', 'S', 'k', 'K', '\u212a', 'i', 'I', 'ı', 'İ', 'ß', 'ẞ', 'σ', 'ς', 'Σ', 'ǆ', 'ǅ', 'Ǆ', 'µ', 'μ', 'Μ',
+              'В', 'в', 'Ⱥ', 'ⱥ', 'ა', 'Ა', '𐐀', '𐐨', '日', '本', 'ア', 'ª', '٣', '²', '\u0301', '\xa0', '\u2003', '\u2028', '\x85', '\xad',
+              '\u200b', '—', '“', '€', '😀', '\x7f', '\x80', '\u07ff', '\u0800', '\uffff', '\U00010000', '\U0010ffff', '\ue000', 'a', 'b', 'x', '_',
+              '1', ' ', '-', '.']
+
+
+def character_bracket(rng, letters):
+    text, letters, last = '[' + rng.choice(['', '', '^']), [c for c in letters if c != '-'] or ['a'], '-' in letters and rng.random() < .1
+    for _ in range(rng.randint(1, 3)):
+        text += rng.choice(letters) if rng.random() < .6 else rng.choice(
+            ['a-c', 'A-Z', 'a-z', '0-9', '_', *(f'[:{name}:]' for name in ('alpha', 'alnum', 'upper', 'lower', 'space', 'blank', 'punct',
+                                                                          'print', 'graph', 'cntrl', 'digit'))])
+    return text + ('-]' if last else ']')
+
+
+# Bytes that are no characters: a letter and others of Latin-1, a character cut short, a surrogate, a zero too long.
+# Numbers above U+10FFFF are only in test_fgrep.py, which says why.
+BROKEN = [b'\xe9', b'\x80', b'\xc3', b'\xe4\xb8', b'\xff', b'\xd7', b'\xaa', b'\xf0\x9f\x98', b'\xed\xa0\x80', b'\xc0\x80']
+
+
+def character_expression(rng, letters, extended, depth=0):
+    branches = []
+    for _ in range(1 if rng.random() < .75 else rng.randint(2, 3)):
+        text = ''
+        for _ in range(rng.randint(1, 4)):
+            r = rng.random()
+            part = (quoted(rng.choice(letters), extended) if r < .5 else '.' if r < .62 else character_bracket(rng, letters) if r < .78
+                    else rng.choice(['\\w', '\\W', '\\s', '\\S']) if r < .84 else rng.choice(['\\b', '\\B', '\\<', '\\>'] if depth == 0 else ['\\w', '\\W']) if r < .88 else (rng.choice(['^', '$']) if depth == 0 else 'a') if r < .91 or depth > 1
+                    else ('({})' if extended else '\\({}\\)').format(character_expression(rng, letters, extended, depth + 1)))
+            text += part
+            if rng.random() < (0 if part in '^$' or part in ('\\b', '\\B', '\\<', '\\>') else .3):
+                times = rng.choice(['*', '+', '?', '{2}', '{1,2}', '{2,}', '{,2}', '{4,}'])
+                text += times if extended or times == '*' else re.sub(r'([+?{}])', r'\\\1', times)
+        branches.append(text)
+    return ('|' if extended else '\\|').join(branches)
+
+
+def character_text(rng, letters):
+    """Lines of these characters, or lines of words of which a few have one."""
+    size, plain = rng.choice([20, 300, 3000, 30000, 30000, 200000]), rng.random() < .5
+    share = rng.choice([0, .0003, .01, .1])
+    words = ['this', 'string', 'license', 'return', 'kick', 'Risk', 'x', 'a1', '_b', 'if', '', '  ', 'sIx', 'K', '12.5', 'the', 'aaaa']
+    pool = []
+    for _ in range(rng.choice([3, 40, 400])):
+        line = ' '.join(rng.choice(words) for _ in range(rng.randint(0, 9))) if plain else ''.join(
+            rng.choice(letters) for _ in range(rng.choice([0, 1, 2, 5, 9, 30, 90])))
+        pool.append(line)
+    lines = []
+    while size > 0:
+        line = rng.choice(pool)
+        if plain and rng.random() < share:
+            i = rng.randint(0, len(line))
+            line = line[:i] + rng.choice(letters) + line[i + rng.randint(0, 1):]
+        lines.append(line)
+        size -= len(line) + 1
+    data = '\n'.join(lines).encode()
+    if rng.random() < .35:
+        data = bytearray(data)
+        for _ in range(rng.choice([1, 2, len(data) // 5000 + 1, len(data) // 100 + 1])):
+            i, piece = rng.randint(0, len(data)), rng.choice(BROKEN)
+            data[i:i + rng.randint(0, 1)] = piece
+        data = bytes(data)
+    return data + b'\n' if rng.random() < .85 else data
 
 
 # ---- Text --------------------------------------------------------------------------------------------------------
@@ -290,6 +391,20 @@ def without(chosen, *names):
     return kept
 
 
+def anchored_inside(pattern):
+    """Is there a ^ behind the first byte or a $ before the last one, not in brackets and not escaped?"""
+    plain = re.sub(r'\\.|\[\^?\]?(?:\[[:.=][^]]*\]|[^]])*\]', lambda m: 'x' * len(m[0]), pattern)
+    return '^' in plain[1:] or '$' in plain[:-1]
+
+
+def broken(data):
+    try:
+        data.decode()
+        return False
+    except UnicodeDecodeError:
+        return True
+
+
 def settle(rng, case, far):
     """Leave out what GNU grep has no single answer for (see the top of the file)."""
     chosen, patterns = case['options'], case['patterns']
@@ -301,8 +416,13 @@ def settle(rng, case, far):
             chosen = without(chosen, '-w')
     if '-v' in chosen and '-o' in chosen:
         chosen = without(chosen, '-x')
+    if '-z' in chosen and ({'-o', '--color=always'} & set(chosen) or case.get('locale')) and syntax != '-F' and any(map(anchored_inside, patterns)):
+        chosen = without(chosen, '-z')
     if far:
         chosen = without(chosen, '-A', '-B', '-C', '-T')
+    # Behind a line that it does not print GNU grep takes up the context at another place if a buffer has ended there.
+    if case.get('locale') and any(broken(data) and (len(data) >= SAFE or data[-1:] != b'\n') for data in case['files'].values()):
+        chosen = without(chosen, '-A', '-C')
     case['options'] = chosen
     return case
 
@@ -332,6 +452,14 @@ def generate(seed, number, kind=None):
             case['files'] = {'f': run_text(rng, [match for _, matches in made for match in matches])}
         if rng.random() < .15:
             case['how'] = rng.choice(['stdin', 'pipe'])
+    elif kind == 'references':
+        syntax = '-E'
+        case['patterns'] = [reference_expression(rng) for _ in range(rng.choice([1, 1, 1, 1, 2]))]
+        letters = rng.choice([b'ab', b'abc x', b'aAbB ', b'abx1 _'])
+        # a repeated group with loops in it takes Python's `re` a time that is exponential in the length of a line
+        lengths = [0, 2, 5, 9, 14] if repeated(case['patterns'], True) else [0, 2, 5, 9, 20, 90, 200]
+        case['files'] = {'f': b''.join(bytes(rng.choices(letters, k=rng.choice(lengths))) + b'\n'
+                                       for _ in range(rng.randint(1, 60)))}
     elif kind == 'blocks':
         syntax = rng.choice(['-F', '-F', '-F', '-E', '-E', '-E', '-G'])
         words = rng.sample(WORDS, rng.choice([1, 1, 2, 3]))
@@ -361,6 +489,21 @@ def generate(seed, number, kind=None):
         case['files'] = {'f': bytes(data)}
         case['patterns'] = [word_expression(rng, words)] if syntax == '-E' and rng.random() < .3 else [
             w if syntax == '-F' else quoted(w, syntax == '-E') for w in words]
+    elif kind == 'characters':
+        syntax = rng.choice(['-E', '-E', '-E', '-G', '-F'])
+        letters = rng.sample(CHARACTERS, rng.choice([2, 4, 7]))
+        case['locale'] = 'C.UTF-8'
+        case['files'] = {'f': character_text(rng, letters)}
+        words = [*letters, 'this', 'string', 'is', 'risk', 's', 'if']
+        case['patterns'] = [''.join(rng.choice(letters) for _ in range(rng.randint(1, 3))) if syntax == '-F'
+                            else character_expression(rng, letters, syntax == '-E') if rng.random() < .65
+                            else ('({}){}\\1{}' if syntax == '-E' else '\\({}\\){}\\1{}').format(
+                                character_expression(rng, letters, syntax == '-E', 1), rng.choice(['', '.*', '.']),
+                                rng.choice(['', '\\b', '\\>', '$'])) if rng.random() < .15
+                            else ''.join(quoted(rng.choice(words), syntax == '-E') for _ in range(rng.randint(1, 3)))
+                            for _ in range(1 if rng.random() < .8 else 2)]
+        if rng.random() < .1:
+            case['how'] = rng.choice(['stdin', 'pipe'])
     elif kind == 'trees':
         syntax = '-E'
         words = rng.sample(WORDS, rng.choice([1, 1, 2, 3]))
@@ -396,7 +539,21 @@ def generate(seed, number, kind=None):
     case['options'] = [syntax, *options(rng, COMMON if kind != 'matches' else MATCHES)]
     if kind == 'trees' and 't' in case['names']:
         case['options'].append('-r')
-    return settle(rng, case, far)
+    if rng.random() < .4 and all(map(str.isascii, case['patterns'])) and all(map(bytes.isascii, case['files'].values())):
+        case['locale'] = 'C.UTF-8'
+    if kind == 'characters' and '-i' in case['options'] and rng.random() < .5:
+        case['options'].remove('-i')
+    case = settle(rng, case, far)
+    # The next program goes on in a file that is standard input. Where an early end is, matters most with -m.
+    if case['names'] == ['f'] and case['how'] == 'file' and rng.random() < .15:
+        case['how'] = 'stdin'
+    if case['how'] == 'stdin':
+        if '-m' not in case['options'] and rng.random() < .5:
+            case['options'] += ['-m', str(rng.choice([1, 1, 2, 5, 40, 1000]))]
+            case = settle(rng, case, far)
+        if not far and b'\0' not in case['files']['f'] and rng.random() < .2:
+            case['start'] = rng.randint(0, len(case['files']['f']) + 2)
+    return case
 
 
 def arguments(case):
@@ -406,7 +563,7 @@ def arguments(case):
 # ---- Known differences -------------------------------------------------------------------------------------------
 
 def groups(pattern, extended):
-    """Numbers of the groups that are repeated or inside a repeated one, and of those that are referred to."""
+    """Numbers of the groups that are repeated, inside a repeated one or around one, and of those that are referred to."""
     tokens = re.findall(r'\[\^?\]?(?:\[:[a-z]+:\]|[^\]])*\]|\\.|.', pattern, re.S)
     left, right = ('(', ')') if extended else ('\\(', '\\)')
     times = ('*', '+', '?', '{') if extended else ('*', '\\+', '\\?', '\\{')
@@ -418,7 +575,7 @@ def groups(pattern, extended):
         elif token == right and stack:
             first = stack.pop()
             if tokens[i + 1:i + 2] and tokens[i + 1] in times:
-                again.update(range(first, number + 1))
+                again.update(range(first, number + 1), stack)
         elif len(token) == 2 and token[0] == '\\' and token[1] in '123456789':
             named.add(int(token[1]))
     return again, named
@@ -469,17 +626,66 @@ def backref_missed(case, tools, work, env):
         return False
     flags = re.I if '-i' in case['options'] else 0
     form = '(?:{})\\Z' if '-x' in case['options'] else '(?:{})'
+    ours = selected(tools[0], case, work, env, ['-j', case['threads']])
+    theirs = selected(tools[1], case, work, env, [])
+    # Characters as in the locale. A dot takes no byte that belongs to none; Python has no such thing, so that both have to agree
+    # about lines with such bytes.
+    read = (lambda data: data) if env['LC_ALL'] == 'C' else bytes.decode
+    lines = case['files']['f'].split(b'\n')
+    if lines[-1] == b'':
+        lines.pop()
+    right = set()
     try:
-        tests = [re.compile(form.format(for_python(p, extended)).encode(), flags) for p in case['patterns']]
+        tests = [re.compile(read(form.format(for_python(p, extended)).encode()), flags) for p in case['patterns']]
     except re.error:
+        return False
+    for i, line in enumerate(lines, 1):
+        try:
+            hit = any((t.match if '-x' in case['options'] else t.search)(read(line)) for t in tests)
+        except UnicodeDecodeError:
+            hit = i in theirs
+        if hit:
+            right.add(i)
+    return ours == right and theirs < ours
+
+
+def line_before(case, tools, work, env):
+    """Known difference 4: GNU grep selects a line or not, depending on the lines before it."""
+    if env['LC_ALL'] == 'C' or list(case['files']) != ['f'] or '-z' in case['options'] or not any(
+            refers(p, case['options'][0] == '-E') for p in case['patterns']):
         return False
     lines = case['files']['f'].split(b'\n')
     if lines[-1] == b'':
         lines.pop()
-    right = {i for i, line in enumerate(lines, 1) if any((t.match if '-x' in case['options'] else t.search)(line) for t in tests)}
-    ours = selected(tools[0], case, work, env, ['-j', case['threads']])
-    theirs = selected(tools[1], case, work, env, [])
-    return ours == right and theirs < ours
+    if len(set(lines)) > 500:
+        return False
+    keep = [x for x in case['options'] if x in ('-E', '-G', '-i', '-x', '-w')]
+    argv = [*keep, *(x for p in case['patterns'] for x in ('-e', p)), '-a', '-q']
+    alone = {line: subprocess.run([str(tools[1]), *argv], env=env, input=line + b'\n', capture_output=True, timeout=60).returncode == 0
+             for line in set(lines)}
+    right = {i for i, line in enumerate(lines, 1) if alone[line]}
+    ours = subprocess.run([str(tools[0]), '-j', case['threads'], *argv[:-1], '-n', 'f'], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=60).stdout
+    theirs = subprocess.run([str(tools[1]), *argv[:-1], '-n', 'f'], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=60).stdout
+    ours, theirs = ({int(line.split(b':', 1)[0]) for line in out.split(b'\n') if line} for out in (ours, theirs))
+    return ours == right and theirs != right
+
+
+def asserts_again(case):
+    """Is there an assertion in a repeated group?"""
+    return any(re.search(r'\\[bB<>][^(]*\)[*+?{\\]', p) for p in case['patterns'])
+
+
+def assertion_lost(case, tools, work, env):
+    """Known difference 5: in a UTF-8 locale GNU grep forgets an assertion in a repeated group."""
+    if env['LC_ALL'] == 'C' or case['options'][0] == '-F' or not all(map(bytes.isascii, case['files'].values())):
+        return False
+    if not asserts_again(case):
+        return False
+    here = {**env, 'LC_ALL': 'C'}
+    want, got = run_found(tools[1], {**case, 'args': arguments(case)}, work, here, None), run_found(tools[0], {**case, 'args': arguments(case)}, work, env, case['threads'])
+    return want[:2] == got[:2]
 
 
 def spans(tests, line):
@@ -495,7 +701,7 @@ def spans(tests, line):
 
 
 def matches_missed(case, tools, work, env):
-    """Known difference 3: GNU grep prints only some of the matches in a line."""
+    """Known difference 3, and 5 with -o: GNU grep prints only some of the matches in a line, or one that is too long."""
     chosen = set(case['options'])
     if not {'-o', '--color=always'} & chosen or {'-F', '-w', '-x', '-z'} & chosen or list(case['files']) != ['f']:
         return False
@@ -522,7 +728,7 @@ def matches_missed(case, tools, work, env):
         right += [b'%d:%s' % (at + a, line[a:b]) for a, b in known[line]]
         at += len(line) + 1
     ours, theirs = printed(tools[0], ['-j', case['threads']]), printed(tools[1], [])
-    return ours == right and set(theirs) < set(ours)
+    return ours == right and (set(theirs) < set(ours) or asserts_again(case))
 
 
 def before_border(case, border, ref, work, env):
@@ -551,6 +757,16 @@ def before_border(case, border, ref, work, env):
 
 def case_hits(grep, text):
     return grep(['-a', '-q'], (), text).returncode == 0
+
+
+def read_less(case, want, got):
+    """Known difference 6: GNU grep has read smaller blocks, because of a line of about a page or more."""
+    if not {'-q', '-l', '-L'} & set(case['options']):
+        return False
+    data, start = case['files'][case['names'][0]], case.get('start', 0)
+    if (got[3] - start) % BLOCK and got[3] != len(data) or (want[3] - start) % PAGE and want[3] != len(data):
+        return False
+    return max(map(len, data[start:max(want[3], got[3])].split(b'\n'))) > PAGE - 64
 
 
 def border_moved(case, want, got, tools, work, env):
@@ -584,6 +800,7 @@ class Slow(Exception):
 
 def difference(case, tools, work, env, tries=1):
     """None if both agree or the difference is known, else both results. `known` counts the latter."""
+    env = {**env, 'LC_ALL': case.get('locale', 'C')}
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     found = {**case, 'args': arguments(case)}
@@ -596,9 +813,14 @@ def difference(case, tools, work, env, tries=1):
         try:
             got = run_found(tools[0], found, work, env, case['threads'])
         except subprocess.TimeoutExpired:
-            return want, ('time limit', b'', b'')
+            return want, ('time limit', b'', b'', None)
         if got[:2] != want[:2] or (got[2] == b'') != (want[2] == b''):
-            if any(rule(case, tools, work, env) for rule in (backref_missed, matches_missed)) or border_moved(case, want, got, tools, work, env):
+            if any(rule(case, tools, work, env) for rule in (backref_missed, matches_missed, line_before, assertion_lost)) or border_moved(case, want, got, tools, work, env):
+                difference.known += 1
+                return None
+            return want, got
+        if got[3] != want[3]:
+            if read_less(case, want, got):
                 difference.known += 1
                 return None
             return want, got
@@ -608,6 +830,11 @@ def difference(case, tools, work, env, tries=1):
 difference.known = 0
 
 
+def valid(case):
+    """Is there no half of a character that counts as one?"""
+    return 'locale' not in case or not any(map(broken, case['files'].values()))
+
+
 def smaller(case, tools, work, env, seconds=60):
     """Leave out options, patterns, files and parts of the data as long as the results still differ."""
     end = time.monotonic() + seconds
@@ -615,7 +842,7 @@ def smaller(case, tools, work, env, seconds=60):
 
     def still(changed):
         nonlocal case
-        if time.monotonic() > end:
+        if time.monotonic() > end or (valid(case) and not valid(changed)):
             return False
         try:
             if difference(changed, tools, work, env, tries) is None:
@@ -629,6 +856,9 @@ def smaller(case, tools, work, env, seconds=60):
             break
     if case['how'] != 'file':
         still({**case, 'how': 'file'})
+    for name in ('locale', 'start'):
+        if name in case:
+            still({key: value for key, value in case.items() if key != name})
     for option in [x for x in case['options'][1:] if x.startswith('-') and x != '-r']:
         still({**case, 'options': without(case['options'], option)})
     for i in range(len(case['patterns']) - 1, -1, -1):
@@ -689,7 +919,8 @@ def literal(data):
 
 def entry(case):
     files = ', '.join(f'{name!r}: {literal(data)}' for name, data in case['files'].items())
-    return (f"    {{'args': {arguments(case)!r}, 'names': {case['names']!r}, 'how': {case['how']!r}, "
+    locale = ''.join(f"{key!r}: {case[key]!r}, " for key in ('locale', 'start') if key in case)
+    return (f"    {{{locale}'args': {arguments(case)!r}, 'names': {case['names']!r}, 'how': {case['how']!r}, "
             f"'threads': {case['threads']!r},\n     'files': {{{files}}}}},")
 
 
@@ -722,7 +953,8 @@ def main():
                 continue
             failed += 1
             print(f'case {number} of seed {args.seed} ({case["kind"]}) differs: exit {results[1][0]} for {results[0][0]}, '
-                  f'{len(results[1][1])} for {len(results[0][1])} bytes, messages {results[1][2][:80]!r} for {results[0][2][:80]!r}', flush=True)
+                  f'{len(results[1][1])} for {len(results[0][1])} bytes, messages {results[1][2][:80]!r} for {results[0][2][:80]!r}, '
+                  f'standard input left at {results[1][3]} for {results[0][3]}', flush=True)
             if failed <= 5:
                 known = difference.known
                 text = entry(smaller(case, tools, work, env))

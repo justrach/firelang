@@ -1,0 +1,297 @@
+-- An updated acceleration structure must trace like a fresh one, and every call
+-- must act as if it had finished before the next. No Metal.sync separates the
+-- kernels, updates and traces. A successful #eval prints 42.
+
+-- e holds the handles that all parts use, one u64 each:
+-- 0..5 pipelines, 6 vertices, 7 indices, 8 transforms, 9 counts, 10..15 hits.
+def get(e: u64, i: u64) : u64 uses [Store] := Store.word(e, i)
+
+partial def pipelines(ctx: u64, e: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setWord(e, 0, Metal.pipeline(ctx, lib, Store.lit("refit_vertices"), 0, 14));
+  let b := Store.setWord(e, 1, Metal.pipeline(ctx, lib, Store.lit("refit_indices"), 0, 13));
+  let c := Store.setWord(e, 2, Metal.pipeline(ctx, lib, Store.lit("refit_transforms"), 0, 16));
+  let d := Store.setWord(e, 3, Metal.pipeline(ctx, lib, Store.lit("refit_trace_mesh"), 0, 16));
+  let f := Store.setWord(e, 4, Metal.pipeline(ctx, lib, Store.lit("refit_trace_instances"), 0, 21));
+  let g := Store.setWord(e, 5, Metal.pipeline(ctx, lib, Store.lit("refit_compare"), 0, 13));
+  let h := Store.setWord(e, 6, Metal.alloc(ctx, 50700));
+  let i := Store.setWord(e, 7, Metal.alloc(ctx, 98304));
+  let j := Store.setWord(e, 8, Metal.allocPrivate(ctx, 49152));
+  let k := Store.setWord(e, 9, Metal.alloc(ctx, 64));
+  1
+
+-- Hit buffers, and whether every handle so far is good.
+partial def hits(ctx: u64, e: u64, i: u64) : u64 uses [Metal, Store]
+  requires i <= 16
+:=
+  if i = 16 then 1 else
+  let a := if i < 10 then 1 else Store.setWord(e, i, Metal.alloc(ctx, 524288));
+  if get(e, i) = 0 then 0 else hits(ctx, e, i + 1)
+
+partial def run(ctx: u64, pso: u64, buf: u64, arg: u64, threads: u64) : u64 uses [Metal] :=
+  if Metal.setBuf(ctx, 0, buf, 0) = 0 || Metal.setParam(ctx, 0, arg) = 0 then 0 else
+  Metal.dispatch(ctx, pso, threads / 64, 1, 1, 64, 1, 1)
+
+partial def shape(ctx: u64, e: u64, i: u64) : u64 uses [Metal, Store] := run(ctx, get(e, 0), get(e, 6), i, 4288)
+partial def place(ctx: u64, e: u64, i: u64) : u64 uses [Metal, Store] := run(ctx, get(e, 2), get(e, 8), i, 1024)
+
+-- Trace accel with pipeline e[3] or e[4] into hit buffer e[out].
+partial def trace(ctx: u64, e: u64, pso: u64, accel: u64, out: u64) : u64 uses [Metal, Store] :=
+  if Metal.setAccel(ctx, 1, accel) = 0 then 0 else run(ctx, get(e, pso), get(e, out), 0, 65536)
+
+partial def compare(ctx: u64, e: u64, a: u64, b: u64, slot: u64) : u64 uses [Metal, Store] :=
+  if Metal.setBuf(ctx, 1, get(e, b), 0) = 0 || Metal.setBuf(ctx, 2, get(e, 9), 0) = 0 || Metal.barrier(ctx) = 0 then 0 else
+  run(ctx, get(e, 5), get(e, a), slot, 65536)
+
+def found(ctx: u64, e: u64, slot: u64) : u64 uses [Metal, Store]
+  requires slot < 8
+:= Metal.readU32(ctx, get(e, 9), slot * 8)
+
+def wrong(ctx: u64, e: u64, slot: u64) : u64 uses [Metal, Store]
+  requires slot < 8
+:= Metal.readU32(ctx, get(e, 9), slot * 8 + 4)
+
+partial def describe(kind: u64, count: u64, points: u64, stride: u64, source: u64, input: u64) : u64 uses [Store] :=
+  let d := Store.alloc(80);
+  let a := Store.setWord(d, 0, kind);
+  let b := Store.setWord(d, 1, count);
+  let c := Store.setWord(d, 2, 1);
+  let f := Store.setWord(d, 3, points);
+  let g := Store.setWord(d, 4, stride);
+  let h := Store.setWord(d, 5, source);
+  let i := Store.setWord(d, 8, input);
+  d
+
+-- Whether the last error has this text.
+partial def says(text: u64) : u64 uses [Metal, Store] :=
+  let s := Metal.errorStore();
+  let n := Store.len(text);
+  let r := if Store.len(s) = n && Store.cmp(s, 0, text, 0, n) = 0 then 1 else 0;
+  let f := Store.free(s);
+  r
+
+partial def meshes(ctx: u64, e: u64) : u64 uses [Metal, Store] :=
+  let z := Metal.zero(ctx, get(e, 9), 0, 64);
+  let d := describe(1, 8192, 4225, 12, get(e, 7), get(e, 6));
+  -- Build from indices and vertices that kernels have yet to write.
+  if run(ctx, get(e, 1), get(e, 7), 0, 8192) = 0 || shape(ctx, e, 0) = 0 then 10 else
+  let a := Metal.accelBuild(ctx, d, 0);
+  if a = 0 || trace(ctx, e, 3, a, 10) = 0 then 11 else
+  -- Refit while that trace still needs the old state.
+  if shape(ctx, e, 1) = 0 || Metal.accelUpdate(ctx, a, d, 0, 0) = 0 || trace(ctx, e, 3, a, 11) = 0 then 12 else
+  let b := Metal.accelBuild(ctx, d, 0);
+  if b = 0 || trace(ctx, e, 3, b, 12) = 0 then 13 else
+  -- Rebuild in place. Refit another structure from the same vertices beside it.
+  if shape(ctx, e, 0) = 0 || Metal.accelUpdate(ctx, a, d, 0, 1) = 0 || Metal.accelUpdate(ctx, b, d, 0, 0) = 0 then 14 else
+  if trace(ctx, e, 3, a, 13) = 0 || trace(ctx, e, 3, b, 14) = 0 then 15 else
+  if compare(ctx, e, 11, 12, 0) = 0 || compare(ctx, e, 10, 13, 1) = 0 || compare(ctx, e, 10, 14, 2) = 0 || compare(ctx, e, 10, 11, 3) = 0 then 16 else
+  if Metal.sync(ctx) = 0 then 17 else
+  if found(ctx, e, 0) < 30000 || wrong(ctx, e, 0) != 0 then 18 else
+  if found(ctx, e, 1) < 30000 || wrong(ctx, e, 1) != 0 then 19 else
+  if found(ctx, e, 2) < 30000 || wrong(ctx, e, 2) != 0 then 20 else
+  -- The two shapes do differ.
+  if wrong(ctx, e, 3) < 10000 then 21 else
+  if Metal.accelFree(ctx, a) = 0 || Metal.accelFree(ctx, b) = 0 then 22 else 42
+
+-- 1,024 opaque instances of a and b. Every fourth one gets mask 2.
+partial def assign(s: u64, a: u64, b: u64, i: u64) : u64 uses [Store]
+  requires i <= 1024
+:=
+  if i = 1024 then s else
+  let o := Store.setU32(s, i * 16, 4);
+  let m := Store.setU32(s, i * 16 + 4, if i % 4 = 3 then 2 else 1);
+  let f := Store.setU32(s, i * 16 + 8, 0);
+  let h := Store.setU32(s, i * 16 + 12, if i % 3 = 0 then b else a);
+  assign(s, a, b, i + 1)
+
+partial def instances(ctx: u64, e: u64) : u64 uses [Metal, Store] :=
+  let z := Metal.zero(ctx, get(e, 9), 0, 64);
+  let m := describe(1, 8192, 4225, 12, get(e, 7), get(e, 6));
+  -- Both meshes come from one vertex buffer, which changes between the builds.
+  let s0 := shape(ctx, e, 0);
+  let a := Metal.accelBuild(ctx, m, 0);
+  let s1 := shape(ctx, e, 2);
+  let b := Metal.accelBuild(ctx, m, 0);
+  if s0 = 0 || a = 0 || s1 = 0 || b = 0 || place(ctx, e, 0) = 0 then 30 else
+  let words := assign(Store.alloc(16384), a, b, 0);
+  let d := describe(2, 1024, 0, 48, words, get(e, 8));
+  let t := Metal.accelBuild(ctx, d, 0);
+  if t = 0 || trace(ctx, e, 4, t, 10) = 0 then 31 else
+  if place(ctx, e, 1) = 0 || Metal.accelUpdate(ctx, t, d, 0, 0) = 0 || trace(ctx, e, 4, t, 11) = 0 then 32 else
+  let u := Metal.accelBuild(ctx, d, 0);
+  if u = 0 || trace(ctx, e, 4, u, 12) = 0 then 33 else
+  if place(ctx, e, 0) = 0 || Metal.accelUpdate(ctx, t, d, 0, 1) = 0 || trace(ctx, e, 4, t, 13) = 0 then 34 else
+  -- A mesh moves, then the instances that contain it.
+  if shape(ctx, e, 1) = 0 || Metal.accelUpdate(ctx, a, m, 0, 0) = 0 || Metal.accelUpdate(ctx, t, d, 0, 0) = 0 then 35 else
+  if Metal.accelUpdate(ctx, u, d, 0, 1) = 0 || trace(ctx, e, 4, t, 14) = 0 || trace(ctx, e, 4, u, 15) = 0 then 36 else
+  if compare(ctx, e, 11, 12, 0) = 0 || compare(ctx, e, 10, 13, 1) = 0 || compare(ctx, e, 14, 15, 2) = 0 then 37 else
+  if compare(ctx, e, 10, 11, 3) = 0 || compare(ctx, e, 10, 14, 4) = 0 || Metal.sync(ctx) = 0 then 38 else
+  if found(ctx, e, 0) < 10000 || wrong(ctx, e, 0) != 0 then 39 else
+  if found(ctx, e, 1) < 10000 || wrong(ctx, e, 1) != 0 then 40 else
+  if found(ctx, e, 2) < 10000 || wrong(ctx, e, 2) != 0 then 41 else
+  if wrong(ctx, e, 3) < 10000 || wrong(ctx, e, 4) < 5000 then 43 else
+  -- A mesh cannot go while a structure still has instances of it.
+  if Metal.accelFree(ctx, t) = 0 || Metal.accelFree(ctx, b) != 0 then 44 else
+  if says(Store.lit("Acceleration structure still has instances")) = 0 then 45 else
+  let f := Store.free(words);
+  if Metal.accelFree(ctx, u) = 0 || Metal.accelFree(ctx, b) = 0 || Metal.accelFree(ctx, a) = 0 then 46 else 42
+
+def one() : u64 := 1065353216
+
+-- A triangle at height z that ray 0 hits, written by the CPU.
+partial def flat(ctx: u64, vb: u64, z: u64) : u64 uses [Metal] :=
+  let a := Metal.writeU32(ctx, vb, 0, F32.neg(one()));
+  let b := Metal.writeU32(ctx, vb, 4, F32.neg(one()));
+  let c := Metal.writeU32(ctx, vb, 8, z);
+  let d := Metal.writeU32(ctx, vb, 12, F32.fromU64(3));
+  let e := Metal.writeU32(ctx, vb, 16, F32.neg(one()));
+  let f := Metal.writeU32(ctx, vb, 20, z);
+  let g := Metal.writeU32(ctx, vb, 24, F32.neg(one()));
+  let h := Metal.writeU32(ctx, vb, 28, F32.fromU64(3));
+  Metal.writeU32(ctx, vb, 32, z)
+
+-- How far ray 0 falls from height 2, in thousandths.
+partial def drop(ctx: u64, e: u64, pso: u64, accel: u64) : u64 uses [Metal, Store] :=
+  if trace(ctx, e, pso, accel, 10) = 0 || Metal.sync(ctx) = 0 then 0 else
+  let t := Metal.readU32(ctx, get(e, 10), 0);
+  F32.toU64(F32.add(F32.mul(t, F32.fromU64(1000)), F32.div(one(), F32.fromU64(2))))
+
+-- Builds until the table of structures is full, and counts them.
+partial def fill(ctx: u64, d: u64, n: u64) : u64 uses [Metal, Store]
+  requires n <= 512
+:=
+  if n = 512 || Metal.accelBuild(ctx, d, 0) = 0 then n else
+  -- Commit now and then, to keep the command buffers short.
+  let c := if n % 64 = 63 then Metal.stat(ctx, 6) else 1;
+  fill(ctx, d, n + 1)
+
+-- A mesh that never changes, shown by an instance that moves.
+partial def still(ctx: u64, e: u64, vb: u64, at: u64) : u64 uses [Metal, Store] :=
+  let ib := Metal.alloc(ctx, 64);
+  let i1 := Metal.writeU32(ctx, ib, 4, 1);
+  let i2 := Metal.writeU32(ctx, ib, 8, 2);
+  let mesh := Metal.accelBuildTriangles(ctx, vb, 12, ib, 1);
+  let words := Store.alloc(16);
+  let o := Store.setU32(words, 0, 4);
+  let m := Store.setU32(words, 4, 1);
+  let h := Store.setU32(words, 12, mesh);
+  let d := describe(2, 1, 0, 48, words, at);
+  let t := Metal.accelBuild(ctx, d, 0);
+  if mesh = 0 || t = 0 || drop(ctx, e, 4, t) != 1000 then 0 else
+  if Metal.writeU32(ctx, at, 44, F32.neg(one())) = 0 || Metal.accelUpdate(ctx, t, d, 0, 0) = 0 || drop(ctx, e, 4, t) != 2000 then 0 else
+  if Metal.accelFree(ctx, mesh) != 0 || Metal.accelFree(ctx, t) = 0 then 0 else Metal.accelFree(ctx, mesh)
+
+-- Inputs belong to the caller again as soon as the call returns.
+partial def reuse(ctx: u64, e: u64) : u64 uses [Metal, Store] :=
+  let vb := Metal.alloc(ctx, 64);
+  let ib := Metal.alloc(ctx, 64);
+  let i1 := Metal.writeU32(ctx, ib, 4, 1);
+  -- An index past the last vertex counts as the last one.
+  let i2 := Metal.writeU32(ctx, ib, 8, 4);
+  let d := describe(1, 1, 3, 12, ib, vb);
+  let f0 := flat(ctx, vb, one());
+  let a := Metal.accelBuild(ctx, d, 0);
+  -- The build is only encoded. These writes must not reach it.
+  let f1 := flat(ctx, vb, 0);
+  let z := Metal.zero(ctx, ib, 0, 64);
+  if a = 0 || drop(ctx, e, 3, a) != 1000 then 50 else
+  let u1 := Metal.accelUpdate(ctx, a, d, 0, 0);
+  let f2 := flat(ctx, vb, F32.neg(one()));
+  if u1 = 0 || drop(ctx, e, 3, a) != 2000 then 51 else
+  -- The same for memory that is cleared after the work was submitted.
+  let u2 := Metal.accelUpdate(ctx, a, d, 0, 1);
+  let c := Metal.stat(ctx, 6);
+  let z2 := Metal.zero(ctx, vb, 0, 64);
+  if u2 = 0 || c = 0 || drop(ctx, e, 3, a) != 3000 then 52 else
+  -- The structure keeps its own indices. This update reads another buffer, which is freed at once.
+  let other := Metal.alloc(ctx, 64);
+  let f3 := flat(ctx, other, 0);
+  let d0 := Store.setWord(d, 8, other);
+  if Metal.freeBuf(ctx, ib) = 0 || Metal.accelUpdate(ctx, a, d, 0, 0) = 0 || Metal.freeBuf(ctx, other) = 0 || drop(ctx, e, 3, a) != 2000 then 53 else
+  -- An instance structure that is built once can show the mesh too, and must wait for its update.
+  let d1 := Store.setWord(d, 8, vb);
+  if flat(ctx, vb, one()) = 0 || Metal.accelUpdate(ctx, a, d, 0, 0) = 0 then 47 else
+  let inst := Metal.alloc(ctx, 64);
+  let m0 := Metal.writeU32(ctx, inst, 0, one());
+  let m1 := Metal.writeU32(ctx, inst, 16, one());
+  let m2 := Metal.writeU32(ctx, inst, 32, one());
+  let m3 := Metal.writeU32(ctx, inst, 48, 4);
+  let m4 := Metal.writeU32(ctx, inst, 52, 1);
+  let list := Store.alloc(8);
+  let w := Store.setWord(list, 0, a);
+  let t := Metal.accelBuildInstances(ctx, inst, 1, list, 1);
+  if t = 0 || drop(ctx, e, 4, t) != 1000 || drop(ctx, e, 3, a) != 1000 then 54 else
+  if Metal.accelFree(ctx, t) = 0 || Metal.accelFree(ctx, a) = 0 then 55 else
+  if still(ctx, e, vb, inst) = 0 then 59 else
+  if Metal.accelUpdate(ctx, a, d, 0, 0) != 0 || says(Store.lit("Invalid acceleration structure handle")) = 0 then 56 else
+  -- Indices behind the vertices, for as many structures as fit.
+  let i3 := Metal.writeU32(ctx, vb, 40, 1);
+  let i4 := Metal.writeU32(ctx, vb, 44, 2);
+  let d2 := Store.setWord(d, 5, vb);
+  let d3 := Store.setWord(d, 6, 36);
+  if fill(ctx, d, 0) != 511 || says(Store.lit("Metal accel table full")) = 0 then 57 else
+  if Metal.accelFree(ctx, 300) = 0 || drop(ctx, e, 3, Metal.accelBuild(ctx, d, 0)) != 1000 then 58 else 42
+
+-- Build, or update accel, with one word of a good description replaced. Nothing may be encoded.
+partial def refuse(ctx: u64, accel: u64, d: u64, word: u64, value: u64, text: u64) : u64 uses [Metal, Store] :=
+  let old := Store.word(d, word);
+  let a := Store.setWord(d, word, value);
+  let r := if accel = 0 then Metal.accelBuild(ctx, d, 0) else Metal.accelUpdate(ctx, accel, d, 0, 0);
+  let b := Store.setWord(d, word, old);
+  if r != 0 then 0 else says(text)
+
+partial def rejections(ctx: u64, e: u64) : u64 uses [Metal, Store] :=
+  let d := describe(1, 8192, 4225, 12, get(e, 7), get(e, 6));
+  let handle := Store.lit("Invalid buffer handle in acceleration structure input");
+  let fit := Store.lit("Acceleration structure input does not fit its buffer");
+  let align := Store.lit("Acceleration structure offsets must be multiples of 4");
+  let stride := Store.lit("Invalid acceleration structure stride");
+  let keep := Store.lit("Metal.accelUpdate must keep the kind, counts, stride and source of the build");
+  let commits := Metal.stat(ctx, 3);
+  if refuse(ctx, 0, d, 0, 9, Store.lit("Unknown acceleration structure kind")) = 0 then 60 else
+  if refuse(ctx, 0, d, 1, 0, Store.lit("Acceleration structure count out of range")) = 0 then 61 else
+  if refuse(ctx, 0, d, 1, 8193, fit) = 0 then 62 else
+  if refuse(ctx, 0, d, 2, 0, Store.lit("Acceleration structure keyframe count out of range")) = 0 then 63 else
+  if refuse(ctx, 0, d, 3, 0, Store.lit("Acceleration structure point count out of range")) = 0 then 64 else
+  if refuse(ctx, 0, d, 3, 4226, fit) = 0 then 65 else
+  if refuse(ctx, 0, d, 4, 8, stride) = 0 || refuse(ctx, 0, d, 4, 14, stride) = 0 then 66 else
+  if refuse(ctx, 0, d, 5, 0, handle) = 0 || refuse(ctx, 0, d, 5, 8000, handle) = 0 then 67 else
+  if refuse(ctx, 0, d, 6, 2, align) = 0 || refuse(ctx, 0, d, 6, 4, fit) = 0 then 68 else
+  if refuse(ctx, 0, d, 7, 1, Store.lit("Unknown acceleration structure flags")) = 0 then 69 else
+  if refuse(ctx, 0, d, 8, 0, handle) = 0 || refuse(ctx, 0, d, 8, 8192, handle) = 0 then 70 else
+  if refuse(ctx, 0, d, 9, 6, align) = 0 || refuse(ctx, 0, d, 9, 18446744073709551612, fit) = 0 then 71 else
+  -- There is nothing to submit after all of these.
+  if Metal.sync(ctx) = 0 || Metal.stat(ctx, 3) != commits then 72 else
+  if run(ctx, get(e, 1), get(e, 7), 0, 8192) = 0 || shape(ctx, e, 0) = 0 then 82 else
+  let a := Metal.accelBuild(ctx, d, 0);
+  if a = 0 || refuse(ctx, a, d, 1, 8191, keep) = 0 || refuse(ctx, a, d, 3, 4224, keep) = 0 || refuse(ctx, a, d, 5, get(e, 6), keep) = 0 then 73 else
+  if Metal.accelUpdate(ctx, 0, d, 0, 0) != 0 || says(Store.lit("Invalid acceleration structure handle")) = 0 then 74 else
+  let fixed := Metal.accelBuildTriangles(ctx, get(e, 6), 12, get(e, 7), 8192);
+  if fixed = 0 || Metal.accelUpdate(ctx, fixed, d, 0, 0) != 0 then 75 else
+  if says(Store.lit("Metal.accelUpdate needs a structure from Metal.accelBuild")) = 0 then 76 else
+  let s := assign(Store.alloc(16384), a, a, 0);
+  let i := describe(2, 1024, 0, 48, s, get(e, 8));
+  if refuse(ctx, 0, i, 1, 1025, fit) = 0 || refuse(ctx, 0, i, 4, 44, stride) = 0 || refuse(ctx, a, i, 0, 2, keep) = 0 then 77 else
+  let w0 := Store.setU32(s, 16380, 0);
+  if refuse(ctx, 0, i, 7, 0, Store.lit("Invalid acceleration structure handle in instance")) = 0 then 78 else
+  let w1 := Store.setU32(s, 16380, 511);
+  if refuse(ctx, 0, i, 7, 0, Store.lit("Invalid acceleration structure handle in instance")) = 0 then 79 else
+  let w2 := Store.setU32(s, 16380, a);
+  let w3 := Store.setU32(s, 16368, 16);
+  if refuse(ctx, 0, i, 7, 0, Store.lit("Unknown instance options")) = 0 then 80 else
+  if Metal.accelFree(ctx, a) = 0 || Metal.accelFree(ctx, fixed) = 0 then 81 else 42
+
+partial def refit() : u64 uses [Metal, Files.Read, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 100 else
+  let path := Store.lit("tests/metal_refit.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let e := Store.alloc(128);
+  let ready := if lib = 0 then 0 else pipelines(ctx, e, lib);
+  let r0 := if ready = 0 || hits(ctx, e, 0) = 0 then 101 else rejections(ctx, e);
+  let r1 := if r0 != 42 then r0 else meshes(ctx, e);
+  let r2 := if r1 != 42 then r1 else instances(ctx, e);
+  let r3 := if r2 != 42 then r2 else reuse(ctx, e);
+  let closed := Metal.close(ctx);
+  r3
+
+#eval refit()

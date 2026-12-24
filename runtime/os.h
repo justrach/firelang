@@ -130,6 +130,8 @@ uint64_t fire_os_close(uint64_t fd);
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *dst);
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *dst, uint64_t offset);
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *src);
+/* Sets the offset for the next read or write, counted from the start (0), from where it is (1) or from the end (2), and gives it. */
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t offset, uint64_t from);
 FireBuffer *fire_os_map_file(uint64_t fd);
 uint64_t fire_os_getcwd(FireByteBuf *dst);
 uint64_t fire_os_fstat(uint64_t fd, FireStat *out);

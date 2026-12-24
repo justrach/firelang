@@ -1,0 +1,118 @@
+-- A deforming mesh and moving instances of it, traced every frame. Arguments: the
+-- shader, then how the structures follow the motion: 0 builds new ones, 1 rebuilds
+-- them in place, 2 refits them. Writes four u64 per frame to stdout: the time of
+-- the frame, the update and the trace in nanoseconds, and a checksum of the hits.
+
+-- e holds the handles that all parts use, one u64 each: 0..4 pipelines, 5 results,
+-- 6 vertices, 7 indices, 8 instances, 9 checksums, 10 and 11 records for
+-- Metal.accelBuild, 12 the list of meshes for Metal.accelBuildInstances.
+def get(e: u64, i: u64) : u64 uses [Store] := Store.word(e, i)
+
+def since(end: u64, start: u64) : u64 := if start <= end then end - start else 0
+
+partial def pipelines(ctx: u64, e: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let a := Store.setWord(e, 0, Metal.pipeline(ctx, lib, Store.lit("moving_indices"), 0, 14));
+  let b := Store.setWord(e, 1, Metal.pipeline(ctx, lib, Store.lit("moving_vertices"), 0, 15));
+  let c := Store.setWord(e, 2, Metal.pipeline(ctx, lib, Store.lit("moving_instances"), 0, 16));
+  let d := Store.setWord(e, 3, Metal.pipeline(ctx, lib, Store.lit("moving_trace"), 0, 12));
+  let f := Store.setWord(e, 4, Metal.pipeline(ctx, lib, Store.lit("moving_mark"), 0, 11));
+  let g := Store.setWord(e, 5, Store.alloc(2048));
+  let h := Store.setWord(e, 6, Metal.allocPrivate(ctx, 792588));
+  let i := Store.setWord(e, 7, Metal.allocPrivate(ctx, 1572864));
+  let j := Store.setWord(e, 8, Metal.alloc(ctx, 65536));
+  let k := Store.setWord(e, 9, Metal.alloc(ctx, 1024));
+  let l := Store.setWord(e, 10, Store.alloc(80));
+  let m := Store.setWord(e, 11, Store.alloc(80));
+  let n := Store.setWord(e, 12, Store.alloc(8));
+  Metal.zero(ctx, get(e, 9), 0, 1024)
+
+partial def ready(e: u64, i: u64) : u64 uses [Store]
+  requires i <= 13
+:=
+  if i = 13 then 1 else if get(e, i) = 0 then 0 else ready(e, i + 1)
+
+partial def run(ctx: u64, pso: u64, buf: u64, arg: u64, groups: u64) : u64 uses [Metal] :=
+  if Metal.setBuf(ctx, 0, buf, 0) = 0 || Metal.setParam(ctx, 0, arg) = 0 then 0 else Metal.dispatch(ctx, pso, groups, 1, 1, 64, 1, 1)
+
+partial def shape(ctx: u64, e: u64, frame: u64) : u64 uses [Metal, Store] :=
+  if run(ctx, get(e, 1), get(e, 6), frame, 1033) = 0 then 0 else run(ctx, get(e, 2), get(e, 8), frame, 16)
+
+partial def record(d: u64, kind: u64, count: u64, points: u64, stride: u64, source: u64, input: u64) : u64 uses [Store] :=
+  let a := Store.setWord(d, 0, kind);
+  let b := Store.setWord(d, 1, count);
+  let c := Store.setWord(d, 2, 1);
+  let f := Store.setWord(d, 3, points);
+  let g := Store.setWord(d, 4, stride);
+  let h := Store.setWord(d, 5, source);
+  let i := Store.setWord(d, 8, input);
+  d
+
+partial def assign(words: u64, mesh: u64, i: u64) : u64 uses [Store]
+  requires i <= 1024
+:=
+  if i = 1024 then words else
+  let o := Store.setU32(words, i * 16, 4);
+  let m := Store.setU32(words, i * 16 + 4, 1);
+  let h := Store.setU32(words, i * 16 + 12, mesh);
+  assign(words, mesh, i + 1)
+
+-- A GPU timestamp after all work so far. The empty dispatch waits for builds and updates, which timestamps ignore.
+partial def mark(ctx: u64, e: u64, i: u64) : u64 uses [Metal, Store]
+  requires i < 64
+:=
+  if Metal.barrier(ctx) = 0 || Metal.dispatch(ctx, get(e, 4), 1, 1, 1, 1, 1, 1) = 0 || Metal.barrier(ctx) = 0 then 0 else Metal.stat(ctx, 64 + i)
+
+partial def trace(ctx: u64, e: u64, world: u64, frame: u64) : u64 uses [Metal, Store] :=
+  if mark(ctx, e, 1) = 0 || Metal.setAccel(ctx, 1, world) = 0 || Metal.setBuf(ctx, 0, get(e, 9), 0) = 0 || Metal.setParam(ctx, 0, frame) = 0 then 0 else
+  if Metal.dispatch(ctx, get(e, 3), 128, 128, 1, 8, 8, 1) = 0 || mark(ctx, e, 2) = 0 then 0 else Metal.sync(ctx)
+
+partial def keep(ctx: u64, e: u64, frame: u64, start: u64) : u64 uses [Clock, Metal, Store]
+  requires frame < 64
+:=
+  let a := Store.setWord(get(e, 5), frame * 4, since(Clock.ns(), start));
+  let b := Store.setWord(get(e, 5), frame * 4 + 1, since(Metal.stat(ctx, 129), Metal.stat(ctx, 128)));
+  let c := Store.setWord(get(e, 5), frame * 4 + 2, since(Metal.stat(ctx, 130), Metal.stat(ctx, 129)));
+  let d := Store.setWord(get(e, 5), frame * 4 + 3, Metal.readU32(ctx, get(e, 9), frame * 4));
+  1
+
+-- What a program does without updates: build everything anew. Returns the instances.
+partial def renew(ctx: u64, e: u64) : u64 uses [Metal, Store] :=
+  let mesh := Metal.accelBuildTriangles(ctx, get(e, 6), 12, get(e, 7), 131072);
+  let l := Store.setWord(get(e, 12), 0, mesh);
+  if mesh = 0 then 0 else Metal.accelBuildInstances(ctx, get(e, 8), 1024, get(e, 12), 1)
+
+partial def update(ctx: u64, e: u64, mesh: u64, world: u64, rebuild: u64) : u64 uses [Metal, Store] :=
+  if Metal.accelUpdate(ctx, mesh, get(e, 10), 0, rebuild) = 0 || Metal.accelUpdate(ctx, world, get(e, 11), 0, rebuild) = 0 then 0 else world
+
+partial def frames(ctx: u64, e: u64, mode: u64, mesh: u64, world: u64, frame: u64) : u64 uses [Clock, Metal, Store]
+  requires frame <= 64
+:=
+  if frame = 64 then 1 else
+  let start := Clock.ns();
+  if shape(ctx, e, frame) = 0 || mark(ctx, e, 0) = 0 then 0 else
+  let shown := if mode = 0 then renew(ctx, e) else update(ctx, e, mesh, world, if mode = 1 then 1 else 0);
+  if shown = 0 || trace(ctx, e, shown, frame) = 0 then 0 else
+  if mode = 0 && (Metal.accelFree(ctx, shown) = 0 || Metal.accelFree(ctx, Store.word(get(e, 12), 0)) = 0) then 0 else
+  if keep(ctx, e, frame, start) = 0 then 0 else frames(ctx, e, mode, mesh, world, frame + 1)
+
+partial def start(ctx: u64, e: u64, mode: u64) : u64 uses [Clock, Console.Write, Metal, Store] :=
+  if run(ctx, get(e, 0), get(e, 7), 0, 2048) = 0 || shape(ctx, e, 0) = 0 then 3 else
+  let mesh := Metal.accelBuild(ctx, record(get(e, 10), 1, 131072, 66049, 12, get(e, 7), get(e, 6)), 0);
+  if mesh = 0 then 4 else
+  let world := Metal.accelBuild(ctx, record(get(e, 11), 2, 1024, 0, 64, assign(Store.alloc(16384), mesh, 0), get(e, 8)), 0);
+  if world = 0 || Metal.sync(ctx) = 0 then 5 else
+  if frames(ctx, e, mode, mesh, world, 0) = 0 then 6 else
+  let w := Console.writeStore(1, get(e, 5), 0, 2048);
+  0
+
+partial def main() : u64 uses [Cli, Clock, Console.Write, Files.Read, Metal, Store] :=
+  let path := Cli.argStore(1);
+  let mode := Store.u8(Cli.argStore(2), 0);
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let e := Store.alloc(104);
+  let set := if lib = 0 then 0 else pipelines(ctx, e, lib);
+  let r := if set = 0 || ready(e, 0) = 0 then 2 else start(ctx, e, if 48 <= mode then mode - 48 else 9);
+  let closed := Metal.close(ctx);
+  r

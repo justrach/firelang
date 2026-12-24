@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -163,6 +164,7 @@ PROGRAMS = [
     (r'. as {a: $x, "b": [$y], ("c", "d"): $z} | [$x, $y, $z]', b'{"a":1,"b":[2],"c":3,"d":4}'),
     (r'.[] as [$a] ?// {$a} ?// $a | [$a]', b'[[1],{"a":2},3]'),
     (r'. as $x | [$x.id, $x["ok"], ($x | length)], $__loc__, ({$x} | keys)', RECORD),
+    (r'. as $x | (1 // .)', b'{"a":1} null'),
     # constructors and strings
     (r'{id, name: .user.name, (.user.tags[]): 1, "a b": 2, "x\(.id)": 3, @base64 "k": 4, $__loc__}', RECORD),
     (r'{a: (1, 2), b: (3, 4)}', b'null'),
@@ -606,11 +608,27 @@ def update(rng):
                                        f'[({changes}), .] | (.[0] |= {value()}), .'])
 
 
+def check_equal_strings(agree):
+    """Strings of 0 to 19 bytes against strings that differ in one byte, wherever it is, or in length."""
+    letters = 'abcdefghijklmnopqrs'
+    for n in range(len(letters) + 1):
+        text = letters[:n]
+        others = [text, text + 'x', text[:-1], *(text[:at] + 'x' + text[at + 1:] for at in range(n))]
+        records = ''.join(json.dumps({'a': other, 'b': n}) + '\n' for other in others).encode()
+        agree('equal strings', ['-c', f'[.a == "{text}", .a != "{text}"], (select(.a == "{text}") | .b)'], records)
+    return len(letters) + 1
+
+
 def check_changes(agree):
     """Sorting and updating of random values."""
     rng, passed = random.Random(8128), 0
     for kinds in ['s', 'i', 'n', 'si', 'sn', 'snc', 'a', 'sinca', 'o', 'sincao', 'c'] * 12:
         text = '[' + ','.join(sort_text(rng, kinds) for _ in range(rng.choice([0, 1, 2, 5, 11, 12, 13, 24, 40, 100, 300]))) + ']'
+        if sys.platform == 'darwin' and 'nan' in text:
+            # each nan is less than every other one for jq, so their order is that of the C library's qsort. fjq has the
+            # one of glibc everywhere, and only the first nan stays here.
+            at = text.index('nan') + 3
+            text = text[:at] + re.sub(r'\bnan\b', '0.7', text[at:])
         agree('sorting', ['-c', rng.choice(SORTS)], text.encode())
         passed += 1
     for _ in range(300):
@@ -624,6 +642,11 @@ def check_changes(agree):
         for text in [b'null', b'{}', b'[]', b'[1,[2]]', b'{"a":null,"b":[]}', b'{"a":[{"b":1},{"b":[2]},3]}', b'{"a":{"b":{"c":{}}}}', b'7', b'"s"']:
             agree('change', ['-c', program], text)
             passed += 1
+    values = ['-2', '-2.5', '-3', '-1e300', '-0', '0', '0.0', '2', '2.5', '3', '1e300', '-1e-320', '100000000000000000001', '-100000000000000000001', 'null', 'false', '"-2"', '[]', '{}']
+    for constant in values:
+        tests = ', '.join(f'. {test} {constant}, {constant} {test} .' for test in ['<', '<=', '>', '>=', '==', '!='])
+        agree('comparison', ['-c', f'[{tests}, . < nan, . > nan, nan < ., . == nan]'], '\n'.join(values).encode())
+        passed += 1
     return passed
 
 
@@ -633,6 +656,75 @@ def broken(rng, text):
     piece = rng.choice([b'', b'', b'"', b'\\', b',', b':', b'{', b'}', b'[', b']', b'\0', b'\x1f', b'\n', b'\x80', b'\xc3', b'\xe2\x82', b'\xf0\x9f', b'\xed\xa0\x80', b'\xc0\xaf',
                         b'\xf4\x90\x80\x80', b'\\u', b'\\ud800', b'\\udc00', b'\\x', b'0', b'-', b'.', b'e', b'nul', b'tru', b' 1', b'//'])
     return text[:at] + piece + text[at + rng.choice([0, 1, 1, 2]):]
+
+
+# Programs that use parts of the elements of an array. `element` is a filter for
+# one element, `whole` one for the array.
+ELEMENT = ['.a', '.b', '.c', '.a.b', '.a?', '.b.c?', '.a[0]?', '.', 'length?', 'type', '.a, .b', '.a // .b', '[.a, .b]', '{a, x: .b}', '.c | not', 'select(.a)', '.a == 1', '.d | length?', 'empty',
+           '(.a | objects | .b)', '.["k9"]', 'if .a then .b else .c end', '.a as $q | [$q, .b]', 'try error(.a) catch .', '.a | tostring', '(.a, .c)?', '.b | arrays | .[0]', '.a | .[1:]?', '[.a] | .[0] | .b?',
+           'first(.a, .b)', '.a[]?', '(.b | keys?)', '(.a | has("b"))?']
+WHOLE = ['map(E)', '[.[] | E]', 'length', '.[N] | E', '.[R] | W', 'sort_by(E) | W', 'group_by(E) | map(W)', 'group_by(E) | map(map(E))', 'group_by(E) | .[N] | W', 'unique_by(E) | W', 'min_by(E) | E', 'max_by(E) | E',
+         'map(select(E)) | W', 'map(E) | W', '.[] | E', 'first | E', 'last | E', '. as $x | $x[0] | E', '. as $x | [$x[1:][] | E], ($x | length)', 'reduce .[] as $x ([]; . + [$x | E])',
+         'reduce .[] as $x ([]; [., ($x | E)]) | W', 'reduce .[] as $x (0; . + 1)', '[foreach .[] as $x (0; . + 1; [., ($x | E)])] | W', '[limit(2; .[])] | W', '[., .] | .[1] | W', '[.] | .[0] | W',
+         'if length > 2 then map(E) else . end | W', '(map(E) // .) | W', 'any(.[]; E)', 'all(E)', 'keys', 'to_entries | length', 'map([., 1]) | map(.[0] | E)', '[.[] | [., E]] | sort_by(.[1]) | map(.[0] | E)',
+         '[.[0], .[1]] | W', '. as $x | [empty] | map(E), ($x | W)', 'label $o | .[] | E, break $o', '(.[0], .[1]) | E', '. as [$p, $q] | [$p, $q] | W', 'map(E) | add', 'map(E) | unique', '[.[] | E] | min, max',
+         'map(.a = N) | W', 'map(del(.a)) | W', '.[0].a |= N | W', 'def z: E; map(z) | W', 'def z(q): map(q); z(E) | W', '[range(length) as $i | .[$i] | E]', 'flatten | W', 'reverse | W', 'map([E]) | W', '.[R] | .[N] | E',
+         'sort_by(E) | .[N] | E', 'unique_by(E) | .[R] | .[N] | E', '.[N], .[N] | E']
+
+
+def part_program(rng, depth=0):
+    text = rng.choice(WHOLE)
+    if depth > 2:
+        text = text.replace('W', 'length')
+    pieces = {'E': lambda: rng.choice(ELEMENT), 'N': lambda: rng.choice(['0', '1', '-1', '-2', '7']), 'R': lambda: rng.choice(['1:', '0:2', '-2:', ':3', ':-1']), 'W': lambda: '(' + part_program(rng, depth + 1) + ')'}
+    return re.sub(r'(?<![\w$])[ENRW](?!\w)', lambda piece: pieces[piece.group()](), text)
+
+
+def check_parts(agree):
+    """Programs that use parts of long arrays, or of many documents read as one."""
+    rng, passed = random.Random(4104), 0
+    for _ in range(160):
+        programs = [part_program(rng) for _ in range(5)]
+        documents = ['{' + ','.join(f'"{key}":{update_text(rng, 1)}' for key in rng.sample(['a', 'b', 'c', 'd', 'k9'], rng.randrange(1, 6))) + '}' if rng.random() < 0.8 else update_text(rng)
+                     for _ in range(rng.choice([0, 1, 2, 3, 5, 8, 20]))]
+        for program in programs:
+            agree('parts of documents', ['-sc', program], '\n'.join(documents).encode())
+        agree('parts of documents', ['-sc', ', '.join(f'({program})' for program in programs[:2])], '\n'.join(documents).encode())
+        passed += 6
+
+    def gap():
+        return rng.choice(['', '', '', ' ', '\n', '\n  ', ' \t'])
+    for _ in range(40):
+        elements = [record_text(rng) if rng.random() < 0.8 else rng.choice(['1', 'null', '"x"', '[]', '[1,[2]]', '-1.50', '{}', '[' + record_text(rng, 0) + ']']) for _ in range(rng.choice([600, 1500, 4000]))]
+        if rng.random() < 0.15:
+            elements[rng.randrange(len(elements))] = '"' + 'y' * rng.choice([100000, 200000, 500000]) + '"'
+        text = (gap() + '[' + gap() + ''.join(element + gap() + (',' if i + 1 < len(elements) else '') + gap() for i, element in enumerate(elements)) + ']' + gap()).encode()
+        if rng.random() < 0.4:
+            at = rng.randrange(len(text))
+            text = text[:at] + rng.choice([b'', b'"', b'\\', b',', b':', b'{', b'}', b'[', b']', b'\0', b'\x80', b' 1', b'1', b',]', b'[[' * 200, b'{"a":' * 100, b'[1]']) + text[at + rng.choice([0, 1, 1, 2]):]
+        elif rng.random() < 0.2:
+            text = text[:rng.randrange(len(text))]
+        if rng.random() < 0.4:
+            text += rng.choice([b'\n{"a":1}', b'\n[1,{"a":2}]\n[3]', b' 7', text, b']', b',', b'x'])
+        for _ in range(4):
+            agree('long array', [rng.choice(['-c', '-c', '-r', '-ec']), part_program(rng)], text)
+            passed += 1
+        agree('long array', ['-c', rng.choice(['.[] | .a?', '[.[] | .a? | numbers] | add', 'map(type) | group_by(.) | map([.[0], length])', '.foo', '.[100:110] | length', 'input', '[., input] | length',
+                                               'input_line_number', '[paths(type == "number")] | length', '.a.b?'])], text)
+        passed += 1
+    # where jq is after the last value: a line end after it keeps the file open
+    for body in (b'[1,2]', b'7', b'[' + b','.join([b'{"a":1}'] * 9000) + b']', b'[\n' + b',\n'.join([b'{"a":1}'] * 20000) + b'\n]'):
+        for end in (b'', b'\n', b'\n\n', b' ', b'\n ', b' \n', b' \n \t', b'\n3', b' 3 ', b'\n[4]\n '):
+            for program in ('[., input] | length', '([inputs] | length), input_line_number, input_filename', 'input, error("x")', '[., input] | error("x")'):
+                agree('end of the input', ['-c', program], body + end)
+                passed += 1
+    for deep in (254, 255, 256, 257):
+        for nested in ('[' * deep + ']' * deep, '{"a":' * (deep // 2) + '[]' + '}' * (deep // 2)):
+            for before in (0, 3, 3000):
+                filler = '{"a":1,"bcd":[1,2,3,4,5,6]}'
+                agree('depth', ['-c', 'map(.a?) | length'], ('[' + ','.join([filler] * before + [nested] + [filler] * 5000) + ']').encode())
+                passed += 1
+    return passed
 
 
 def check_records(agree, work):
@@ -683,6 +775,16 @@ def takes_nan_digits(ref_jq, work, env):
     if taken:
         print('note: this jq takes nan1, so NaN with digits is not compared')
     return lambda text: taken and re.search(rb'(?<![\w.])s?nan[0-9]', text, re.I) is not None
+
+
+def cuts_at_nul(ref_jq, work, env):
+    """Whether an input is one that this jq loses a part of: up to 1.7.1, as in Apple's, a NUL byte ends what fgets has
+    read when that has no newline. It is a part of the text since the fix of that. Such inputs are not compared."""
+    cuts = run_tool(ref_jq, ['-c', '.'], work, env, b'[1\0,2]').stdout != b'[1,2]\n'
+    if cuts:
+        print('note: this jq drops what follows a NUL byte in a line without a newline, so such lines are not compared')
+    return lambda data: cuts and data is not None and any(
+        b'\0' in line and (len(line) >= 4095 or at == 0) for at, line in enumerate(reversed(data.split(b'\n'))))
 
 
 def check_numbers(ref_jq, candidate, agree, work, env, unfit):
@@ -749,6 +851,212 @@ def check_numbers(ref_jq, candidate, agree, work, env, unfit):
         agree('number at a border', ['-c', '.', 'cuts.json'], None)
         passed += 1
     return passed
+
+
+# jq reads lines, or blocks of 4095 bytes of a longer one, however the bytes come in. After an
+# error it goes on with the next block, and an input's line number is that of its block.
+BLOCK_PROGRAMS = ['.', '[., (try input catch .)]', '[., input_line_number]', 'reduce inputs as $r (0; . + 1)',
+                  '[(try input catch .), input_line_number]', 'error("e")', '[inputs]', '[., input_filename, (try input catch .), input_filename, input_line_number]']
+BLOCK_FLAGS = [['-c'], ['-c'], ['-c'], ['-c'], ['-nc'], ['-sc'], ['-c', '--seq'], ['-Rc'], ['-Rnc'], ['-Rsc']]
+BLOCK_SHORT = [
+    b'1 "x\\q" 2 3\n4', b'"x\\nabc" [1,2.5,true]\n null', b'"a\\ud83d\\ude00" 1\n"\\ud83dx" 2\n3', b'\xef\xbb\xbf{"a":1}\n[1,]\n[2]', b'\xef\xbb1',
+    b'[1 2] 3\n nulx 4\n5', b'"\xc3\xa9\xe2\x82\xac" "\xe2\x82" 1.\n', b'"ab\x01c" 1\n2 "u', b'\x1e1\n\x1e[2\n\x1e"a" 3\n', b'{"a":"\\u00zz"} 1\n\n2 ,\n\n3 ]',
+    b'1 ,\n22 ,\n333 }\n4444 ,', b'12', b'\n\n', b'[[],{}',
+]
+
+
+def block_text(rng, broken):
+    """Values in lines about as long as jq's blocks."""
+    def value():
+        return rng.choice(['2', 'true', '"a"', '[1]', '{"a":1}', 'null', '1.5', '[]', '""', '1.', '[2,"' + 'x' * rng.randrange(3000) + '"]', '{"a":[1,\n2]}'])
+    text = b''
+    for _ in range(rng.randrange(1, 4)):
+        front = ' '.join(value() for _ in range(rng.randrange(4)))
+        fill = max(1, rng.choice([1, 1, 4095, 4095, 8190, 12285]) - len(front) - rng.randrange(12))
+        text += (front + ' ' * fill + ' '.join(value() for _ in range(rng.randrange(1, 6))) + rng.choice(['\n', '\n', ' \n', '\n\n', ' ', ''])).encode()
+    if rng.random() < 0.1:
+        text = b'\xef\xbb\xbf' + text
+    for _ in range(rng.choice([1, 1, 2]) if broken else 0):
+        at = rng.randrange(4, len(text) + 1)
+        text = text[:at] + rng.choice([b'x', b'"\\q"', b']', b',', b'"', b'{']) + text[at:]
+    return text
+
+
+def check_blocks(ref_jq, candidate, agree, work, env):
+    """Input that comes in parts, or from several files, with and without errors."""
+    rng, passed = random.Random(4095), 0
+
+    def cut_at(args, document, places):
+        want = run_tool(ref_jq, args, work, env, document)
+        for place in places:
+            pieces = [document[at:at + 1] for at in range(len(document))] if place is None else [document[:place], document[place:]]
+            got = trickle(candidate, args, work, env, pieces)
+            if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
+                raise AssertionError(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r}\njq  ={want!r}\nhere={got!r}')
+        return len(places)
+
+    # A string with quotes in it between two objects.
+    agree('text like an object', ['-c', '.'], b'{"a":1}\n{"a":1}"\\":1}"\n{"b":2}\n')
+    passed += 1
+    for document in BLOCK_SHORT:
+        for flags in (['-c'], ['-nc'], ['-sc'], ['-c', '--seq'], ['-Rc']):
+            if flags == ['-c', '--seq'] and document.startswith(b'\xef\xbb1'):
+                continue
+            for program in rng.sample(BLOCK_PROGRAMS, 2):
+                passed += cut_at([*flags, program], document, [None, *rng.sample(range(1, len(document)), min(3, len(document) - 1))])
+    for size in (100, 4000, 4086, 4090, 8184, 9000, 65530, 70000):
+        # the string is not JSON, and the rest of its last block is passed over
+        for rest in (b'3\n5', b'2 ' * 2045 + b'3\n5', b'2 ' * 3000 + b'3\n5\n'):
+            document = b'1 "' + b'x' * size + b'\\q" ' + rest
+            end = size + 6
+            places = {1, 3, 4094, 4095, 4096, 8190, 8191, 65535, 65536, end - 3, end - 2, end - 1, end, end + 1, len(document) - 1}
+            for program in rng.sample(BLOCK_PROGRAMS, 3):
+                passed += cut_at(['-c', program], document, rng.sample([at for at in sorted(places) if at < len(document)], 5))
+    for count in (300, 3000, 40000):
+        document = b' '.join(b'%d' % rng.randrange(10 ** rng.randrange(1, 9)) for _ in range(count)) + rng.choice([b'', b'\n', b'\n7\n'])
+        for program in ('[., input_line_number]', '[., input, input_line_number]', 'error("e")'):
+            passed += cut_at(['-c', program], document, [rng.randrange(1, len(document)), min(len(document) - 1, 65536)])
+    # Whether jq has seen the end of the last file when a program asks for one more input than there is.
+    for size in (4093, 4094, 4095, 4096, 8190, 8191):
+        for end in ('1', '1 ', '1\n', '1\n ', ' ', '\n', '"a"', '[1]', '1 2', '1\n2', 'x', '"x', '[', '}'):
+            (work / 'end.json').write_text(' ' * (size - len(end)) + end)
+            for flags in (['-c'], ['-nc'], ['-Rc']):
+                for names in (['end.json'], ['end.json', 'end.json']):
+                    agree('end of the last file', [*flags, '(try input catch .), input_filename, (try input catch .), input_filename', *names], b'')
+                    passed += 1
+    for i in range(160):
+        flags, program = rng.choice(BLOCK_FLAGS), rng.choice(BLOCK_PROGRAMS)
+        if i % 2:
+            document = block_text(rng, i % 4 == 1)
+            passed += cut_at([*flags, program], document, [rng.randrange(1, len(document)), min(len(document) - 1, rng.choice([4094, 4095, 4096, 8190]))])
+        else:
+            names = [f'blocks{k}.json' for k in range(rng.randrange(1, 4))]
+            for name in names:
+                (work / name).write_bytes(block_text(rng, i % 4 == 0 and rng.random() < 0.5))
+            agree('several files', [*flags, program, *names], b'')
+            passed += 1
+    return passed
+
+
+CATEGORIES = 'L Lu Ll Lt LC Lm Lo M Mn Mc Me N Nd Nl No P Pc Pd Ps Pe Pi Pf Po S Sm Sc Sk So Z Zs Zl Zp C Cc Cf Co Cn'.split()
+CLASSES = 'word digit space upper lower alpha alnum punct cntrl graph print xdigit blank ascii'.split()
+CHARACTER_PATTERNS = [
+    r'\w+', r'\W+', r'\d+', r'\D+', r'\s+', r'\S+', r'\b', r'[\w]+', r'[^\w]+', r'[\W]+', r'[\d\s]+', r'[^\D]+', '.+', '[^a-z]+',
+    *[f'[[:{name}:]]+' for name in CLASSES], *[f'[[:^{name}:]]+' for name in ('word', 'alpha', 'punct', 'xdigit', 'ascii')],
+    *[rf'\p{{{name}}}+' for name in CATEGORIES + CLASSES], r'\P{Lu}+', r'\p{^M}+', r'[\p{Lu}\p{^L}]+', r'[^\p{P}\x{3000}-\x{ffff}]+',
+    *[f'(?i)[[:{name}:]]+' for name in ('upper', 'lower', 'ascii', 'alpha', 'xdigit', '^upper', '^lower', '^ascii')], '(?i)[^[:upper:]]+',
+    r'(?i)\w+', r'(?i)[\w]+', r'(?i)[a-z]+', r'(?i)[^k-s]+', r'(?i)[\x{100}-\x{2000}]+', r'(?i)[^\x{100}-\x{2000}]+', r'(?i)\p{Lu}+', r'(?i)[\p{Lu}]+',
+]
+# What a pattern means in places where it is easy to get wrong: pattern, flags, text
+PATTERNS = [
+    ('strasse', 'gi', 'Straße STRASSE STRAẞE ſtraſſe'), ('ß+', 'gi', 'ssSSßẞs'), ('[ß]', 'gi', 'ss ß s'), ('[^ß]', 'gi', 'ssßs'), ('s+', 'gi', 'ßs'), ('(s)s', 'gi', 'ßss'),
+    ('s(?:s)', 'gi', 'ßss'), ('(?i:s)(?i:s)', 'g', 'ßss'), ('s s', 'gix', 'ßss'), ('^sss$', 'i', 'sß'), ('^sss$', 'i', 'ßs'), ('^ffi$', 'i', 'ﬀi'), ('^ffi$', 'i', 'ﬃ'),
+    ('[^k]', 'gi', 'kKKs'), ('k', 'gi', 'kKK'), ('ſ', 'gi', 'sSſ'), ('[s]', 'gi', 'sSſß'), ('(é)\\1', 'gi', 'éÉ'), ('(ß)\\1', 'gi', 'ßẞßss'), ('(K)\\1', 'gi', 'KkKK'),
+    ('a {2}', 'gx', 'aaa'), ('a #x\n+', 'gx', 'aaa'), ('a(?#x)+', 'g', 'aaa'), ('(?=a) *', 'gx', 'a'), ('\\1(a)', 'g', 'aa'), ('(?:\\1b|(a))+', 'g', 'aab'), ('\\2(a)', 'g', 'aa'),
+    ('\\k<1>(a)', 'g', 'aa'), ('(a)\\k<-1>', 'g', 'aa'), ('\\k<-1>(a)', 'g', 'aa'), ('(a)\\k<+1>(b)', 'g', 'aab'), ('(?:^|a)+', 'g', 'aa'), ('(?:a|(?=b))?', 'g', 'aab'),
+    ('(?i:^|a)*', 'g', 'aa'), ('(^|a)*', 'g', 'aa'), ('(?:^a)*', 'g', 'aa'), ('[[:l:]]', '', 'l'), ('[[:ALPHA:]]', '', 'l'), ('[[:foo:]]', '', 'l'), ('\\p{Al_Pha}', '', 'l'),
+    ('\\p{foo}', '', 'l'), ('[[:alpha:]-z]', '', 'l'), ('[\\w-z]', '', 'l'), ('[[:alpha:]-]', 'g', 'l-'), ('\\b', 'g', '²a é'), ('\\B', 'g', '²a日éb é'), ('\\w', 'g', '²¼x'), ('[\\w]', 'g', '²¼x'),
+    ('(?<=a+)b', '', 'ab'), ('(?<=a|bc)d', 'g', 'adbcd'), ('(?<!(a))b', '', 'b'), ('(?<=(?=a))a', '', 'a'), ('(?<=(?>a))b', '', 'ab'), ('(?<=ß)', 'i', 'ss'), ('(?<=[ß])', 'i', 'ss'),
+    ('(?<=$)', '', 'a'), ('(?<=a{1,2}b)c', '', 'abc'), ('(?<=ab{2})c', '', 'abbc'), ('a|bb', 'gl', 'abb'), ('b?', 'gl', 'abb'), ('[a-c]', 'gl', 'xaéb'), ('', 'g', 'é日'),
+    ('ff+', 'gi', 'ffi ﬀ ﬀf ffff'), ('ss+?', 'gi', 'ß ßs ssss'), ('xs|sx', 'gi', 'xß ßx'),
+    ('[^é]*', 'g', 'éa'), ('[^é]?', 'g', 'béab'), ('([^é])?', 'g', 'béab'), ('[a-ÿ]?', 'g', '日é'), ('(?!\\W)', 'g', 'é²'), ('(?![\\W])', 'g', 'é²'),
+]
+PATTERN_LETTERS = 'sSsSßẞſfFfiIiﬀﬁﬃﬄlﬆﬅtTkKKéÉeʼnNŉİ\u0307ιΙᾳᾼΑα\u0342ᾶᾷjJǰ\u030caÅåÅǅǄǆσςΣжЖ²x1_ '
+
+
+def pattern(rng, depth=2):
+    """A random pattern whose letters have to do with each other when case does not count."""
+    def one_class():
+        letters, out = PATTERN_LETTERS.strip(), ''
+        for _ in range(rng.randrange(1, 4)):
+            some = rng.random()
+            first, last = sorted(rng.choices(letters, k=2))
+            out += first if some < 0.5 else f'{first}-{last}' if some < 0.7 else rng.choice(
+                ['[:alpha:]', '[:upper:]', '[:lower:]', '[:^lower:]', '[:punct:]', '[:ascii:]', r'\w', r'\W', r'\s', r'\p{Lu}', r'\P{Ll}'])
+        return rng.choice(['[', '[', '[', '[^']) + out + ']'
+
+    def atom():
+        some = rng.random()
+        if some < 0.62 or some >= 0.79 and not depth:
+            return rng.choice(PATTERN_LETTERS)
+        if some < 0.72:
+            return one_class()
+        if some < 0.79:
+            return rng.choice([r'\w', r'\W', '.', r'\b', r'\B', r'\s', r'\1', '^', '$'])
+        return rng.choice(['(', '(', '(?:', '(?:', '(?:', '(?i:', '(?-i:', '(?=', '(?!', '(?>', '(?<x>']) + pattern(rng, depth - 1) + ')'
+
+    def sequence():
+        return ''.join(atom() + rng.choice(['', '', '', '', '', '', rng.choice(['+', '*', '?', '{2}', '{1,2}', '+?', '??'])]) for _ in range(rng.randrange(1, 5)))
+    return '|'.join(sequence() for _ in range(rng.choice([1, 1, 1, 2])))
+
+
+def check_patterns(ref_jq, candidate, work, env):
+    """Regular expressions: every character in every class, letters that differ by case, and random patterns."""
+    def ask(binary, args, items):
+        text = '\n'.join(json.dumps(item, ensure_ascii=False) for item in items).encode()
+        # a minute and a half at most, but under an emulator on a busy machine it takes much longer
+        done = subprocess.run([str(binary), '-c', *args], cwd=work, env=env, input=text, capture_output=True, timeout=3600)
+        if done.returncode or done.stderr:
+            raise AssertionError(f'{binary} {args!r}: {done.returncode} {done.stderr!r}')
+        return done.stdout.splitlines()
+
+    def text_of(codes):
+        return ''.join(map(chr, codes))
+
+    def both(what, args, items, names):
+        items = list(items)
+        want, got = ask(ref_jq, args, items), ask(candidate, args, items)
+        if want != got:
+            i = next((i for i, (a, b) in enumerate(zip(want, got)) if a != b), min(len(want), len(got)))
+            raise AssertionError(f'{what} {names(i)}\njq  ={want[i:i + 1]!r}\nhere={got[i:i + 1]!r}')
+        return len(want)
+
+    def texts(codes):
+        """The characters in strings, short ones where neighbours differ, as jq needs long for many matches in a long one."""
+        out, i = [], 0
+        while i < len(codes):
+            out.append(codes[i:i + (256 if codes[i] < 0x20000 else 8192)])
+            i += len(out[-1])
+        return out
+
+    # The numbers of the tables are read as the script that made them wrote them.
+    root = Path(__file__).resolve().parents[2] / 'examples' / 'tools'
+    subprocess.run([sys.executable, '-B', str(root / 'unicode_tables.py'), '--reread', str(root / 'pure' / 'fjq.fire')], check=True, stdout=subprocess.DEVNULL)
+
+    every = [c for c in range(0x110000) if not 0xD800 <= c < 0xE000]
+    # A jq with the tables of another version of Unicode is compared on what both versions have, or both have not.
+    assigned, parts = [], texts(every)
+    for binary in (ref_jq, candidate):
+        lines = ask(binary, [r'[match("\\P{Cn}+"; "g") | [.offset, .length]]'], map(text_of, parts))
+        assigned.append({part[at + k] for part, line in zip(parts, lines) for at, n in json.loads(line) for k in range(n)})
+    other = assigned[0] ^ assigned[1]
+    if other:
+        print(f'note: this jq has another version of Unicode, so {len(other)} characters are not compared')
+        if not (assigned[0] < assigned[1] or assigned[1] < assigned[0]):
+            raise AssertionError(f'characters of no version of Unicode: {sorted(assigned[0] ^ assigned[1])[:20]}')
+        # these six differ by case only from 15.1 on
+        other |= {0x390, 0x3B0, 0x1FD3, 0x1FE3, 0xFB05, 0xFB06}
+    codes = [c for c in every if c not in other]
+    parts = texts(codes)
+    program = '. as $s | $ARGS.positional[] as $p | [$s | match($p; "g") | .offset, .length]'
+    passed = both('characters', [program, '--args', *CHARACTER_PATTERNS], map(text_of, parts),
+                  lambda i: f'{CHARACTER_PATTERNS[i % len(CHARACTER_PATTERNS)]} from U+{parts[i // len(CHARACTER_PATTERNS)][0]:04X} on')
+
+    changes = {c: {chr(c).lower(), chr(c).upper(), chr(c).title(), chr(c).casefold()} - {chr(c)} for c in codes}
+    letters = sorted({c for c, some in changes.items() if some} | {ord(x) for some in changes.values() for other_case in some for x in other_case} - other)
+    passed += both('letters that differ by case', ['--arg', 's', text_of(letters), '. as $p | [$s | match($p; "gi") | .offset, .length]'],
+                   [chr(c) for c in letters], lambda i: f'U+{letters[i]:04X}')
+    full = [(chr(c), chr(c).casefold()) for c in letters if len(chr(c).casefold()) > 1 and not other & set(map(ord, chr(c).casefold()))]
+    items = [item for one, some in full for item in ([one, some], [some, one], [some.upper(), one], [f'[{one}]', some], [f'[{one}]+', one + some], [some[:-1], one], [one + '+', some * 2])]
+    passed += both('letters that are several', ['. as [$p, $s] | [$s | match($p; "gi") | .offset, .length, .string]'], items, lambda i: items[i])
+
+    rng = random.Random(1789)
+    items = [list(item) for item in PATTERNS]
+    for _ in range(0 if other else 1500):
+        some = [PATTERN_LETTERS, 'sSsSßſfiﬀﬁﬃ']
+        items.append([pattern(rng), rng.choice(['i', 'gi', 'gi', 'g', 'gix']), ''.join(rng.choice(rng.choice(some)) for _ in range(rng.randrange(1, 10)))])
+    program = '. as [$p, $f, $s] | [try ($s | [match($p; $f) | [.offset, .length, .string, (.captures | map([.offset, .length, .string, .name]))]]) catch .]'
+    return passed + both('pattern', [program], items, lambda i: items[i])
 
 
 def run_suite(candidate):
@@ -877,9 +1185,16 @@ def run_suite(candidate):
                 raise AssertionError(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
             passed += 1
 
+        cut = cuts_at_nul(ref_jq, work, env)
+
         def agree(label, args, stdin_data):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
+            if cut(stdin_data) and cand.returncode in (0, 5):
+                return
+            if ref.returncode < 0 <= cand.returncode:
+                print(f'note: this jq died of signal {-ref.returncode}: {label} {args!r}')
+                return
             got, want = (cand.returncode, cand.stdout, cand.stderr), (ref.returncode, ref.stdout, ref.stderr)
             # jq pads the program text in its message about a compile error
             if got[0] == want[0] == 3 and got[2].split() == want[2].split():
@@ -924,6 +1239,9 @@ def run_suite(candidate):
         unfit = takes_nan_digits(ref_jq, work, env)
         passed += check_numbers(ref_jq, candidate, agree, work, env, unfit)
 
+        passed += check_blocks(ref_jq, candidate, agree, work, env)
+        passed += check_patterns(ref_jq, candidate, work, env)
+
         # an error ends the work on one input, not on the ones after it
         for documents in ERROR_TEXT + BROKEN_TEXT:
             (work / 'errors.json').write_bytes(documents)
@@ -961,6 +1279,8 @@ def run_suite(candidate):
 
         passed += check_records(agree, work)
         passed += check_changes(agree)
+        passed += check_equal_strings(agree)
+        passed += check_parts(agree)
 
         rng = random.Random(4099)
         for _ in range(400):

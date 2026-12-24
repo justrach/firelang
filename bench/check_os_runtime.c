@@ -121,12 +121,14 @@ static void test_cli(void) {
 static long page_faults(void) { struct rusage u; CHECK(getrusage(RUSAGE_SELF, &u) == 0); return u.ru_minflt; }
 static void test_bytebuf_large(void) {
     enum { MIB = 1 << 20 };
-    for (uint64_t n = 31ULL * MIB; n <= 300ULL * MIB; n += 89ULL * MIB + 1) { /* 31, 120, 209 and 298 MiB */
+    static const uint64_t sizes[] = {MIB, 9 * MIB, 31 * MIB + 1, 120 * MIB, 298 * MIB + 5};
+    for (int i = 0; i < 5; ++i) {
+        const uint64_t n = sizes[i];
         long before = page_faults(); FireByteBuf *b = fire_os_buf_alloc(n);
         CHECK(fire_os_buf_len(b) == n && fire_os_buf_cap(b) >= n);
         for (uint64_t k = 0; k < n; k += 13ULL * MIB + 7) CHECK(fire_os_buf_get(b, k) == 0);
 #ifdef __linux__ /* calloc of macOS clears a block that it kept from an earlier free */
-        CHECK(n < 32ULL * MIB || page_faults() - before < 2000); /* 120 MiB have 30,720 pages of 4 KiB */
+        CHECK((uint64_t)(page_faults() - before) < 64 + n / 65536); /* pages have 4 KiB */
 #else
         CHECK(page_faults() >= before);
 #endif
@@ -266,6 +268,18 @@ static void test_io_and_stat(const char *root) {
     FireBytes zero_ro = {NULL, 0};
     CHECK(expect_ok(fire_os_read(fd, &zero_mut)) == 0);
     CHECK(expect_ok(fire_os_pread(fd, &zero_mut, 0)) == 0);
+
+    /* The offset: asked for, set from each side, shared with a copy of the descriptor, and only files have one */
+    int copy = dup((int)fd), ends[2]; CHECK(copy >= 0 && pipe(ends) == 0);
+    CHECK(expect_ok(fire_os_seek(fd, 0, 1)) == payload.len && expect_ok(fire_os_seek(fd, 10, 0)) == 10);
+    CHECK(expect_ok(fire_os_read((uint64_t)copy, &pslice)) == 6 && memcmp(rb->data + 10, "abcdef", 6) == 0);
+    CHECK(expect_ok(fire_os_seek(fd, 2, 1)) == 18 && expect_ok(fire_os_seek(fd, 5, 2)) == payload.len + 5);
+    CHECK(expect_ok(fire_os_read(fd, &eof_slice)) == 0 && expect_ok(fire_os_seek(fd, 0, 2)) == payload.len);
+    expect_err(fire_os_seek(fd, 0, 3), FIRE_OS_ERR_INVALID);
+    expect_err(fire_os_seek(fd, (uint64_t)INT64_MAX + 1, 0), FIRE_OS_ERR_INVALID); expect_err(fire_os_seek(fd, UINT64_MAX, 1), FIRE_OS_ERR_INVALID);
+    expect_err(fire_os_seek(1ULL << 40, 0, 1), FIRE_OS_ERR_INVALID);
+    expect_err(fire_os_seek((uint64_t)ends[0], 0, 1), FIRE_OS_ERR_INVALID);
+    CHECK(expect_ok(fire_os_seek(fd, 0, 1)) == payload.len && close(copy) == 0 && close(ends[0]) == 0 && close(ends[1]) == 0);
     expect_err(fire_os_write(fd, &zero_ro), FIRE_OS_ERR_INVALID); /* EBADF on O_RDONLY fd */
 
     /* Append + truncate + openat(FIRE_OS_AT_FDCWD) on dedicated file */

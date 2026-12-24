@@ -25,9 +25,9 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #endif
 
 enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
-/* One slot per descriptor, so threads on different descriptors never contend. `own` is the stream that dir_readnames
-   made and fire_os_close closes, `fp` the pipe of a command. */
-typedef struct { pthread_mutex_t lock; _Atomic(DIR *) dp, own; _Atomic(FILE *) fp; uint32_t gen; } DirSlot;
+/* One slot per descriptor, and 128 bytes, a cache line on macOS, for each, so threads on different descriptors never
+   contend. `own` is the stream that dir_readnames made and fire_os_close closes, `fp` the pipe of a command. */
+typedef struct { pthread_mutex_t lock; _Atomic(DIR *) dp, own; _Atomic(FILE *) fp; uint32_t gen; char apart[124 - sizeof(pthread_mutex_t) - 3 * sizeof(DIR *)]; } DirSlot;
 static uint64_t g_argc;
 static const char *const *g_argv;
 static DirSlot *g_dir_chunks[DIR_CHUNKS];
@@ -44,9 +44,7 @@ static uint64_t map_errno(int e) {
     }
 }
 static uint64_t clamp_err(uint64_t err, int allow_missing, int allow_denied) {
-    if (err == FIRE_OS_ERR_MISSING && !allow_missing) return FIRE_OS_ERR_FAILURE;
-    if (err == FIRE_OS_ERR_DENIED && !allow_denied) return FIRE_OS_ERR_FAILURE;
-    return err;
+    return (err == FIRE_OS_ERR_MISSING && !allow_missing) || (err == FIRE_OS_ERR_DENIED && !allow_denied) ? FIRE_OS_ERR_FAILURE : err;
 }
 /* Generated code reads both words right after the call and never frees the pair. */
 static FireBuffer *make_pair(uint64_t v, uint64_t err) {
@@ -119,8 +117,8 @@ FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) {
     if (!b) os_fatal("cannot allocate ByteBuf");
     b->len = b->error = 0; v &= 0xffU;
     if (len > BULK_CAP && !v) { /* zero pages that take no memory before they are used */
-#ifdef MREMAP_MAYMOVE /* the largest come from the kernel itself: some C libraries clear even fresh pages in calloc */
-        if (len >= 1ULL << 25) {
+#ifdef MREMAP_MAYMOVE /* large ones come from the kernel itself: some C libraries clear even fresh pages in calloc */
+        if (len >= 1ULL << 20) {
             if ((b->data = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) os_fatal("cannot allocate ByteBuf data");
             if (len >= 1ULL << 28) madvise(b->data, (size_t)len, MADV_HUGEPAGE); /* advice: far fewer page faults and TLB misses */
             b->error = len;
@@ -230,17 +228,18 @@ uint64_t fire_os_close(uint64_t fd) {
 }
 
 static FireBuffer *do_io(int kind, uint64_t fd, void *buf, uint64_t len, uint64_t off) {
-    if (fd > INT_MAX || (len > 0 && !buf) || (kind == 1 && off > (uint64_t)INT64_MAX)) return invalid();
+    if (fd > INT_MAX || (len > 0 && !buf) || (kind & 1 && off > (uint64_t)INT64_MAX)) return invalid();
     uint8_t dummy = 0; void *p = len ? buf : &dummy;
     size_t n = len > INT_MAX ? INT_MAX : len; ssize_t rc;
     if (kind == 2 && __atomic_fetch_add(&g_writes, 1, __ATOMIC_SEQ_CST) >> 32) { __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST); for (;;) pause(); }
-    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : write((int)fd, p, n); }
+    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : (kind == 2) ? write((int)fd, p, n) : lseek((int)fd, (off_t)off, len ? len == 1 ? SEEK_CUR : SEEK_END : SEEK_SET); }
     while (rc < 0 && errno == EINTR);
     if (kind == 2) __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST);
     return rc < 0 ? make_pair(0, clamp_err(map_errno(errno), 0, 1)) : make_pair((uint64_t)rc, 0);
 }
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *d) { return d ? do_io(0, fd, d->ptr, d->len, 0) : invalid(); }
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *d, uint64_t off) { return d ? do_io(1, fd, d->ptr, d->len, off) : invalid(); }
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) { return from < 3 ? do_io(3, fd, "", from, off) : invalid(); }
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *s) { return s ? do_io(2, fd, (void *)(uintptr_t)s->ptr, s->len, 0) : invalid(); }
 
 FireBuffer *fire_os_map_file(uint64_t fd) {

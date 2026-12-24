@@ -1,0 +1,306 @@
+-- Acceleration structure builds and traced rays on generated meshes.
+-- bench/raytracing.py builds and runs this file from the checkout root.
+--
+-- Prints one number per line. For each scene: meshes, instances, triangles,
+-- then for every round the nanoseconds for the scene built from resident
+-- buffers, the scene loaded from CPU memory, primary rays and bounce rays, and
+-- a checksum of the final hits after each of the two builds.
+def width() : u64 := 1280
+def height() : u64 := 720
+def samples() : u64 := 6
+def bounces() : u64 := 4
+def rounds() : u64 := 5
+def instances() : u64 := 1024
+
+-- Words in the state store.
+def ctxAt() : u64 := 0
+def verticesAt() : u64 := 1
+def indicesAt() : u64 := 2
+def instancesAt() : u64 := 3
+def primaryAt() : u64 := 4
+def bounceAt() : u64 := 5
+def tableAt() : u64 := 6
+def placedAt() : u64 := 7
+def hitsAt() : u64 := 8
+def pathsAt() : u64 := 9
+def meshesAt() : u64 := 10
+def blasAt() : u64 := 11
+def copyAt() : u64 := 12
+
+def rays() : u64 := width() * height()
+
+-- Cells along one edge. Sizes grow with the cube of m: many small meshes and a
+-- few large ones. Mesh 0 is the ground.
+def cube(m: u64) : u64
+  requires m <= 256
+  ensures result <= 16777216
+:= m * m * m
+
+def edge(m: u64, growth: u64, largest: u64) : u64
+  requires m <= 256 && growth <= 2097152
+  requires largest >= 2 && largest <= 400
+  ensures result >= 2 && result <= 400
+:= let n := if m = 0 then largest else 2 + cube(m) * growth / 1073741824;
+   if n > 400 then 400 else n
+
+def kind(m: u64) : u64
+  ensures result <= 5
+:= if m = 0 then 0 else m % 5 + 1
+
+def columns(k: u64, n: u64) : u64
+  requires n >= 2 && n <= 400
+  ensures result >= 1 && result <= 2400
+:= if k = 2 then 6 * n else if k = 3 then 6 else n
+
+def rows(k: u64, n: u64) : u64
+  requires n >= 2 && n <= 400
+  ensures result >= 1 && result <= 400
+:= if k = 3 then 1 else if k != 2 then n else if n < 13 then 3 else (n + 5) / 6
+
+def product(a: u64, b: u64) : u64
+  requires a <= 2401 && b <= 401
+  ensures result <= 962801
+:= a * b
+
+def groups(threads: u64) : u64
+  requires threads < 1000000000
+:= (threads + 255) / 256
+
+-- Groups of 256 cover the threads, one for each vertex, index or instance. The
+-- kernels skip the rest of the last group.
+partial def fill(ctx: u64, pso: u64, buf: u64, threads: u64) : u64 uses [Metal]
+  requires threads < 1000000000
+:= if Metal.setBuf(ctx, 0, buf, 0) = 0 then 0 else
+   Metal.dispatch(ctx, pso, groups(threads), 1, 1, 256, 1, 1)
+
+-- Per mesh: vertex and index buffer, triangles, then two stores for a copy of
+-- the data and their sizes. The table repeats what the kernels need.
+partial def record(s: u64, m: u64, k: u64, vb: u64, ib: u64, vertices: u64, triangles: u64) : u64 uses [Metal, Store]
+  requires m < 256 && vertices < 100000000 && triangles < 100000000
+:= let ctx := Store.word(s, ctxAt());
+   let table := Store.word(s, tableAt());
+   let list := Store.word(s, meshesAt());
+   let t0 := Metal.writeU64(ctx, table, m * 32, Metal.bufGpuAddr(ctx, vb));
+   let t1 := Metal.writeU64(ctx, table, m * 32 + 8, Metal.bufGpuAddr(ctx, ib));
+   let t2 := Metal.writeU32(ctx, table, m * 32 + 16, k);
+   let w0 := Store.setWord(list, m * 8, vb);
+   let w1 := Store.setWord(list, m * 8 + 1, ib);
+   let w2 := Store.setWord(list, m * 8 + 2, triangles);
+   let w3 := Store.setWord(list, m * 8 + 3, Store.alloc(vertices * 12));
+   let w4 := Store.setWord(list, m * 8 + 4, Store.alloc(triangles * 12));
+   let w5 := Store.setWord(list, m * 8 + 5, vertices * 12);
+   let w6 := Store.setWord(list, m * 8 + 6, triangles * 12);
+   if t0 = 0 || t1 = 0 || t2 = 0 then 0 else 1
+
+-- Fills the buffers of one mesh on the GPU and returns its triangle count.
+partial def generateMesh(s: u64, m: u64, nu: u64, nv: u64) : u64 uses [Metal, Store]
+  requires m < 256 && nu <= 2400 && nv <= 400
+:= let ctx := Store.word(s, ctxAt());
+   let k := kind(m);
+   let triangles := 2 * product(nu, nv);
+   let vertices := if k >= 3 then 3 * triangles else product(nu + 1, nv + 1);
+   let vb := Metal.alloc(ctx, vertices * 12);
+   let ib := Metal.alloc(ctx, triangles * 12);
+   let p0 := Metal.setParam(ctx, 0, k);
+   let p1 := Metal.setParam(ctx, 1, nu);
+   let p2 := Metal.setParam(ctx, 2, nv);
+   let p3 := Metal.setParam(ctx, 3, m + 17);
+   if fill(ctx, Store.word(s, verticesAt()), vb, vertices) = 0 then 0 else
+   if fill(ctx, Store.word(s, indicesAt()), ib, 3 * triangles) = 0 then 0 else
+   if record(s, m, k, vb, ib, vertices, triangles) = 0 then 0 else triangles
+
+partial def generate(s: u64, m: u64, count: u64, growth: u64, largest: u64, total: u64) : u64 uses [Metal, Store]
+  requires count <= 256 && growth <= 2097152
+  requires largest >= 2 && largest <= 400
+:= if m >= count then (if Metal.sync(Store.word(s, ctxAt())) = 0 then 0 else total) else
+   let n := edge(m, growth, largest);
+   let triangles := generateMesh(s, m, columns(kind(m), n), rows(kind(m), n));
+   if triangles = 0 then 0 else generate(s, m + 1, count, growth, largest, Bit.add(total, triangles))
+
+partial def keepCopies(ctx: u64, list: u64, m: u64, count: u64) : u64 uses [Metal, Store]
+  requires count <= 256
+:= if m >= count then 1 else
+   let v := Metal.download(ctx, Store.word(list, m * 8 + 3), 0, Store.word(list, m * 8), 0, Store.word(list, m * 8 + 5));
+   let i := Metal.download(ctx, Store.word(list, m * 8 + 4), 0, Store.word(list, m * 8 + 1), 0, Store.word(list, m * 8 + 6));
+   if v = 0 || i = 0 then 0 else keepCopies(ctx, list, m + 1, count)
+
+partial def buildResident(ctx: u64, list: u64, blas: u64, m: u64, count: u64) : u64 uses [Metal, Store]
+  requires count <= 256
+:= if m >= count then 1 else
+   let triangles := Store.word(list, m * 8 + 2);
+   let a := Metal.accelBuildTriangles(ctx, Store.word(list, m * 8), 12, Store.word(list, m * 8 + 1), triangles);
+   let w := Store.setWord(blas, m, a);
+   if a = 0 then 0 else buildResident(ctx, list, blas, m + 1, count)
+
+-- What a program does with a mesh file: new buffers, upload, build, free.
+partial def buildLoaded(ctx: u64, list: u64, blas: u64, m: u64, count: u64) : u64 uses [Metal, Store]
+  requires count <= 256
+:= if m >= count then 1 else
+   let vbytes := Store.word(list, m * 8 + 5);
+   let ibytes := Store.word(list, m * 8 + 6);
+   let vb := Metal.alloc(ctx, vbytes);
+   let ib := Metal.alloc(ctx, ibytes);
+   let u0 := Metal.upload(ctx, vb, 0, Store.word(list, m * 8 + 3), 0, vbytes);
+   let u1 := Metal.upload(ctx, ib, 0, Store.word(list, m * 8 + 4), 0, ibytes);
+   let a := Metal.accelBuildTriangles(ctx, vb, 12, ib, Store.word(list, m * 8 + 2));
+   let f0 := Metal.freeBuf(ctx, vb);
+   let f1 := Metal.freeBuf(ctx, ib);
+   let w := Store.setWord(blas, m, a);
+   if u0 = 0 || u1 = 0 || a = 0 then 0 else buildLoaded(ctx, list, blas, m + 1, count)
+
+partial def freeAll(ctx: u64, blas: u64, m: u64, count: u64) : u64 uses [Metal, Store]
+:= if m >= count then 1 else
+   let f := Metal.accelFree(ctx, Store.word(blas, m));
+   if f = 0 then 0 else freeAll(ctx, blas, m + 1, count)
+
+-- Here and for the primary rays, 160 x 90 groups of 8 x 8 are 1280 x 720
+-- threads, one for each hit and path.
+partial def bouncePasses(ctx: u64, pso: u64, left: u64) : u64 uses [Metal]
+:= if left = 0 then 1 else
+   let d := Metal.dispatch(ctx, pso, (width() + 7) / 8, (height() + 7) / 8, 1, 8, 8, 1);
+   let b := Metal.barrier(ctx);
+   if d = 0 then 0 else bouncePasses(ctx, pso, left - 1)
+
+def elapsed(from: u64, to: u64) : u64 := if to > from then to - from else 0
+
+-- Adds GPU time to words 0 (primary) and 1 (bounces) of the clock store.
+partial def traceSamples(s: u64, clock: u64, i: u64) : u64 uses [Metal, Store]
+:= if i >= samples() then 1 else
+   let ctx := Store.word(s, ctxAt());
+   let p := Metal.setParam(ctx, 2, i);
+   let t0 := Metal.stat(ctx, 64);
+   let d := Metal.dispatch(ctx, Store.word(s, primaryAt()), (width() + 7) / 8, (height() + 7) / 8, 1, 8, 8, 1);
+   let b := Metal.barrier(ctx);
+   let t1 := Metal.stat(ctx, 65);
+   let r := bouncePasses(ctx, Store.word(s, bounceAt()), bounces());
+   let t2 := Metal.stat(ctx, 66);
+   if t0 = 0 || t1 = 0 || t2 = 0 || d = 0 || r = 0 then 0 else
+   if Metal.sync(ctx) = 0 then 0 else
+   let c0 := Metal.stat(ctx, 128);
+   let c1 := Metal.stat(ctx, 129);
+   let c2 := Metal.stat(ctx, 130);
+   let a0 := Store.setWord(clock, 0, Bit.add(Store.word(clock, 0), elapsed(c0, c1)));
+   let a1 := Store.setWord(clock, 1, Bit.add(Store.word(clock, 1), elapsed(c1, c2)));
+   traceSamples(s, clock, i + 1)
+
+partial def checksum(copy: u64, i: u64, words: u64, sum: u64) : u64 uses [Store]
+  requires words <= 1000000000
+:= if i >= words then sum else
+   checksum(copy, i + 1, words, Bit.mul(Bit.xor(sum, Store.word(copy, i)), 1099511628211))
+
+-- Returns a checksum of the last bounce, which depends on every earlier hit.
+partial def traceScene(s: u64, clock: u64, scene: u64) : u64 uses [Metal, Store]
+:= let ctx := Store.word(s, ctxAt());
+   let hits := Store.word(s, hitsAt());
+   let b0 := Metal.setBuf(ctx, 0, hits, 0);
+   let b1 := Metal.setBuf(ctx, 1, Store.word(s, pathsAt()), 0);
+   let b2 := Metal.setBuf(ctx, 2, Store.word(s, tableAt()), 0);
+   let b3 := Metal.setBuf(ctx, 3, Store.word(s, placedAt()), 0);
+   let b9 := Metal.setAccel(ctx, 9, scene);
+   let p0 := Metal.setParam(ctx, 0, width());
+   let p1 := Metal.setParam(ctx, 1, height());
+   let z0 := Store.setWord(clock, 0, 0);
+   let z1 := Store.setWord(clock, 1, 0);
+   if b9 = 0 || traceSamples(s, clock, 0) = 0 then 0 else
+   let copy := Store.word(s, copyAt());
+   if Metal.download(ctx, copy, 0, hits, 0, rays() * 16) = 0 then 0 else
+   checksum(copy, 0, rays() * 2, 14695981039346656037)
+
+-- One scene from start to finish. Returns the time until it can be traced.
+partial def buildScene(s: u64, count: u64, loaded: u64) : u64 uses [Metal, Store, Clock]
+  requires count <= 256
+:= let ctx := Store.word(s, ctxAt());
+   let list := Store.word(s, meshesAt());
+   let blas := Store.word(s, blasAt());
+   let t0 := Clock.ns();
+   let ok := if loaded = 1 then buildLoaded(ctx, list, blas, 0, count) else buildResident(ctx, list, blas, 0, count);
+   if ok = 0 then 0 else
+   let scene := Metal.accelBuildInstances(ctx, Store.word(s, placedAt()), instances(), blas, count);
+   let w := Store.setWord(blas, count, scene);
+   if scene = 0 || Metal.sync(ctx) = 0 then 0 else elapsed(t0, Clock.ns())
+
+partial def runRounds(s: u64, clock: u64, count: u64, left: u64) : u64 uses [Metal, Store, Clock, Console.Write]
+  requires count <= 256
+:= if left = 0 then 1 else
+   let ctx := Store.word(s, ctxAt());
+   let blas := Store.word(s, blasAt());
+   let resident := buildScene(s, count, 0);
+   let h0 := if resident = 0 then 0 else traceScene(s, clock, Store.word(blas, count));
+   if h0 = 0 || freeAll(ctx, blas, 0, count + 1) = 0 then 0 else
+   let first := Store.word(clock, 0);
+   let later := Store.word(clock, 1);
+   let loaded := buildScene(s, count, 1);
+   let h1 := if loaded = 0 then 0 else traceScene(s, clock, Store.word(blas, count));
+   if h1 = 0 || freeAll(ctx, blas, 0, count + 1) = 0 then 0 else
+   let o0 := printWord(resident);
+   let o1 := printWord(loaded);
+   let o2 := printWord(first);
+   let o3 := printWord(later);
+   let o4 := printWord(h0);
+   let o5 := printWord(h1);
+   runRounds(s, clock, count, left - 1)
+
+partial def freeMeshes(ctx: u64, list: u64, m: u64, count: u64) : u64 uses [Metal, Store]
+  requires count <= 256
+:= if m >= count then 1 else
+   let f0 := Metal.freeBuf(ctx, Store.word(list, m * 8));
+   let f1 := Metal.freeBuf(ctx, Store.word(list, m * 8 + 1));
+   let f2 := Store.free(Store.word(list, m * 8 + 3));
+   let f3 := Store.free(Store.word(list, m * 8 + 4));
+   freeMeshes(ctx, list, m + 1, count)
+
+partial def runScene(s: u64, count: u64, growth: u64, largest: u64) : u64 uses [Metal, Store, Clock, Console.Write]
+  requires count <= 256 && growth <= 2097152
+  requires largest >= 2 && largest <= 400
+:= let ctx := Store.word(s, ctxAt());
+   let list := Store.word(s, meshesAt());
+   let triangles := generate(s, 0, count, growth, largest, 0);
+   if triangles = 0 || keepCopies(ctx, list, 0, count) = 0 then 0 else
+   let placed := Store.word(s, placedAt());
+   let b1 := Metal.setBuf(ctx, 1, Store.word(s, tableAt()), 0);
+   let p0 := Metal.setParam(ctx, 0, instances());
+   let p1 := Metal.setParam(ctx, 1, count);
+   if fill(ctx, Store.word(s, instancesAt()), placed, instances()) = 0 || Metal.sync(ctx) = 0 then 0 else
+   let o0 := printWord(count);
+   let o1 := printWord(instances());
+   let o2 := printWord(triangles);
+   let clock := Store.alloc(16);
+   let ok := runRounds(s, clock, count, rounds());
+   let f0 := Store.free(clock);
+   let f1 := freeMeshes(ctx, list, 0, count);
+   ok
+
+partial def kernelNamed(ctx: u64, lib: u64, name: u64) : u64 uses [Metal, Store]
+:= Metal.pipeline(ctx, lib, name, 0, Store.len(name))
+
+partial def report(ctx: u64) : u64 uses [Metal, Store, Console.Write]
+:= let e := Metal.errorStore();
+   let w := Console.writeStore(2, e, 0, Store.len(e));
+   let c := Metal.close(ctx);
+   1
+
+partial def main() : u64 uses [Metal, Files.Read, Store, Clock, Console.Write] :=
+  let ctx := Metal.open();
+  if ctx = 0 || Metal.info(ctx, 1) = 0 then 2 else
+  let path := Store.lit("bench/raytracing.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  if lib = 0 then report(ctx) else
+  let s := Store.alloc(128);
+  let s0 := Store.setWord(s, ctxAt(), ctx);
+  let s1 := Store.setWord(s, verticesAt(), kernelNamed(ctx, lib, Store.lit("make_vertices")));
+  let s2 := Store.setWord(s, indicesAt(), kernelNamed(ctx, lib, Store.lit("make_indices")));
+  let s3 := Store.setWord(s, instancesAt(), kernelNamed(ctx, lib, Store.lit("make_instances")));
+  let s4 := Store.setWord(s, primaryAt(), kernelNamed(ctx, lib, Store.lit("primary")));
+  let s5 := Store.setWord(s, bounceAt(), kernelNamed(ctx, lib, Store.lit("bounce")));
+  let s6 := Store.setWord(s, tableAt(), Metal.alloc(ctx, 256 * 32));
+  let s7 := Store.setWord(s, placedAt(), Metal.alloc(ctx, instances() * 64));
+  let s8 := Store.setWord(s, hitsAt(), Metal.alloc(ctx, rays() * 16));
+  let s9 := Store.setWord(s, pathsAt(), Metal.alloc(ctx, rays() * 32));
+  let s10 := Store.setWord(s, meshesAt(), Store.alloc(256 * 64));
+  let s11 := Store.setWord(s, blasAt(), Store.alloc(257 * 8));
+  let s12 := Store.setWord(s, copyAt(), Store.alloc(rays() * 16));
+  -- 8 to 288,800 triangles in a mesh, then 8 to 1,152.
+  if runScene(s, 64, 1623184, 380) = 0 then report(ctx) else
+  if runScene(s, 256, 1425, 24) = 0 then report(ctx) else
+  let c := Metal.close(ctx);
+  0

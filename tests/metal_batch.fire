@@ -1,0 +1,352 @@
+-- Metal.execBatch replays commands that a program has written into a Store. This
+-- checks what every operation and flag does, that the commands run in order, and
+-- which ones are refused. A successful #eval prints 42.
+--
+-- A command has 256 bytes:
+--   word 0       the pipeline
+--   word 1       flags
+--   words 2-4    the threadgroups. An indirect dispatch has a buffer that holds
+--                them and the byte offset there. Word 2 is also the value of a
+--                fill and the index of a timestamp.
+--   words 5-7    the threads in a threadgroup
+--   words 8-18   a buffer for each slot
+--   byte 80      a byte offset for each slot, 8 bytes each
+--   byte 192     the first 16 parameters. The others are 0.
+-- A copy goes from slot 1 to slot 0 and has its length in place of the offset of
+-- slot 2. A fill goes to slot 0 and has its length in place of that of slot 1.
+
+-- Flags. A dispatch also has 8 << k for each slot k that it binds.
+def before() : u64 := 1         -- a barrier before the command
+def after() : u64 := 2          -- a barrier after it. After a submit, the next
+                                -- command buffer waits for the submitted one.
+def indirect() : u64 := 4
+def parameters() : u64 := 65536
+def operation() : u64 := 131072 -- times 0 dispatch, 1 copy, 2 fill, 3 submit or 4 timestamp
+def alone() : u64 := 1048576    -- no automatic barrier after a copy or fill
+
+partial def word(tape: u64, i: u64, at: u64, value: u64) : u64 uses [Store]
+  requires i < 4096 && at < 64
+:= Store.setU32(tape, i * 256 + at * 4, value)
+
+partial def offset(tape: u64, i: u64, slot: u64, bytes: u64) : u64 uses [Store]
+  requires i < 4096 && slot < 11
+:= Store.setU64(tape, i * 256 + 80 + slot * 8, bytes)
+
+-- A row of threadgroups, one buffer and one parameter.
+partial def dispatch(tape: u64, i: u64, flags: u64, pso: u64, groups: u64, threads: u64, buf: u64, p: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 2097152
+:= let w0 := word(tape, i, 0, pso);
+   let w1 := word(tape, i, 1, flags + 8 + parameters());
+   let w2 := word(tape, i, 2, groups);
+   let w3 := word(tape, i, 3, 1);
+   let w4 := word(tape, i, 4, 1);
+   let w5 := word(tape, i, 5, threads);
+   let w6 := word(tape, i, 6, 1);
+   let w7 := word(tape, i, 7, 1);
+   let w8 := word(tape, i, 8, buf);
+   let o0 := offset(tape, i, 0, 0);
+   word(tape, i, 48, p)
+
+partial def copy(tape: u64, i: u64, flags: u64, to: u64, toOff: u64, from: u64, fromOff: u64, bytes: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= let w1 := word(tape, i, 1, flags + operation());
+   let w8 := word(tape, i, 8, to);
+   let w9 := word(tape, i, 9, from);
+   let o0 := offset(tape, i, 0, toOff);
+   let o1 := offset(tape, i, 1, fromOff);
+   offset(tape, i, 2, bytes)
+
+partial def fill(tape: u64, i: u64, flags: u64, buf: u64, off: u64, bytes: u64, value: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= let w1 := word(tape, i, 1, flags + 2 * operation());
+   let w2 := word(tape, i, 2, value);
+   let w8 := word(tape, i, 8, buf);
+   let o0 := offset(tape, i, 0, off);
+   offset(tape, i, 1, bytes)
+
+partial def submit(tape: u64, i: u64, flags: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= word(tape, i, 1, flags + 3 * operation())
+
+partial def timestamp(tape: u64, i: u64, flags: u64, index: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= let w1 := word(tape, i, 1, flags + 4 * operation());
+   word(tape, i, 2, index)
+
+-- What batch_step does to word i.
+def step(x: u64, p: u64, i: u64) : u64
+  requires x < 4294967296 && p < 4096 && i < 256
+  ensures result < 4294967296
+:= (3 * x + 1 + p + i) % 4294967296
+
+-- Slot k reads word 3 k + 5 of a table that has 1000 + w in word w. Parameter j
+-- is 2000 + j. There are 2 x 3 x 4 threadgroups of 5 x 7 threads.
+def input(i: u64) : u64
+  requires i < 80
+:= if i < 10 then 1005 + 3 * i else
+   if i < 26 then 1990 + i else
+   if i < 74 then 0 else
+   if i < 77 then i - 72 else
+   if i = 77 then 5 else if i = 78 then 7 else 1
+
+partial def writeTable(ctx: u64, table: u64, w: u64) : u64 uses [Metal]
+  requires w <= 64
+:= if w = 64 then 1 else
+   if Metal.writeU32(ctx, table, w * 4, 1000 + w) = 0 then 0 else writeTable(ctx, table, w + 1)
+
+-- Something valid in every slot, in case the command fails to replace it.
+partial def bindAll(ctx: u64, buf: u64, slot: u64) : u64 uses [Metal]
+  requires slot <= 11
+:= if slot = 11 then 1 else
+   if Metal.setBuf(ctx, slot, buf, 0) = 0 then 0 else bindAll(ctx, buf, slot + 1)
+
+partial def setSlots(tape: u64, i: u64, table: u64, slot: u64) : u64 uses [Store]
+  requires i < 4096 && slot <= 10
+:= if slot = 10 then 1 else
+   let w := word(tape, i, 8 + slot, table);
+   let o := offset(tape, i, slot, 12 * slot + 20);
+   setSlots(tape, i, table, slot + 1)
+
+partial def setParameters(tape: u64, i: u64, j: u64) : u64 uses [Store]
+  requires i < 4096 && j <= 16
+:= if j = 16 then 1 else
+   let w := word(tape, i, 48 + j, 2000 + j);
+   setParameters(tape, i, j + 1)
+
+-- The output starts 64 bytes into its buffer, after 16 words that stay as they were.
+partial def allInputs(ctx: u64, out: u64, i: u64) : bool uses [Metal]
+  requires i <= 80
+:= i = 80 || (i >= 16 || Metal.readU32(ctx, out, i * 4) = 4294967295) &&
+   Metal.readU32(ctx, out, 64 + i * 4) = input(i) && allInputs(ctx, out, i + 1)
+
+partial def inputs(ctx: u64, tape: u64, pso: u64) : u64 uses [Metal, Store] :=
+  let table := Metal.allocFast(ctx, 256);
+  let out := Metal.allocFast(ctx, 384);
+  let other := Metal.alloc(ctx, 384);
+  if out = 0 || other = 0 || writeTable(ctx, table, 0) = 0 || bindAll(ctx, other, 0) = 0 then 11 else
+  let f := fill(tape, 0, 0, out, 0, 384, 255);
+  let d := dispatch(tape, 1, 0, pso, 2, 5, table, 0);
+  let w1 := word(tape, 1, 1, 8 * 2047 + parameters());
+  let w3 := word(tape, 1, 3, 3);
+  let w4 := word(tape, 1, 4, 4);
+  let w6 := word(tape, 1, 6, 7);
+  let s := setSlots(tape, 1, table, 0);
+  let b := word(tape, 1, 18, out);
+  let o := offset(tape, 1, 10, 64);
+  let p := setParameters(tape, 1, 0);
+  if Metal.execBatch(ctx, tape, 0, 2) = 0 || Metal.sync(ctx) = 0 then 12 else
+  if allInputs(ctx, out, 0) then 42 else 13
+
+-- 16 bytes of 17 and 48 bytes of 171 have been copied to byte 16.
+def copied(w: u64) : u64
+:= if w < 4 || w >= 20 then 0 else if w < 8 then 286331153 else 2880154539
+
+-- The indirect dispatch reaches 40 words and the three later ones 24. Word 0 is
+-- filled with 255 before the last.
+def stepped(w: u64) : u64
+  requires w < 256
+:= if w >= 40 then 0 else
+   let a := step(0, 7, w);
+   if w >= 24 then a else
+   let b := step(step(a, 100, w), 9, w);
+   step(if w = 0 then 4294967295 else b, 5, w)
+
+partial def allDone(ctx: u64, shown: u64, x: u64, w: u64) : bool uses [Metal]
+  requires w <= 256
+:= w = 256 || (w >= 64 || Metal.readU32(ctx, shown, w * 4) = copied(w)) &&
+   Metal.readU32(ctx, x, w * 4) = stepped(w) && allDone(ctx, shown, x, w + 1)
+
+-- How much a counter has grown.
+partial def since(ctx: u64, which: u64, old: u64) : u64 uses [Metal]
+:= Bit.sub(Metal.stat(ctx, which), old)
+
+-- One batch with every operation. The buffer with the size of the indirect
+-- dispatch starts as zeros, so that a wrong offset there means no threadgroups.
+partial def operations(ctx: u64, tape: u64, one: u64, groups: u64) : u64 uses [Metal, Store] :=
+  let hidden := Metal.allocPrivate(ctx, 256);
+  let sizes := Metal.allocPrivate(ctx, 64);
+  let shown := Metal.alloc(ctx, 256);
+  let x := Metal.alloc(ctx, 1024);
+  if hidden = 0 || shown = 0 || x = 0 || Metal.zero(ctx, sizes, 0, 64) = 0 || Metal.sync(ctx) = 0 then 21 else
+  let dispatches := Metal.stat(ctx, 1);
+  let barriers := Metal.stat(ctx, 2);
+  let commits := Metal.stat(ctx, 3);
+  let indirects := Metal.stat(ctx, 8);
+  let c0 := timestamp(tape, 0, 0, 3);
+  let c1 := fill(tape, 1, 0, hidden, 0, 256, 17);
+  let c2 := fill(tape, 2, before(), hidden, 64, 128, 171);
+  let c3 := copy(tape, 3, before() + after(), shown, 16, hidden, 48, 64);
+  -- Five threadgroups, written to byte 16 of the buffer in slot 2.
+  let c4 := dispatch(tape, 4, after(), groups, 1, 3, 0, 5);
+  let f4 := word(tape, 4, 1, 32 + after() + parameters());
+  let b4 := word(tape, 4, 10, sizes);
+  let o4 := offset(tape, 4, 2, 16);
+  let p4 := word(tape, 4, 49, 1);
+  let q4 := word(tape, 4, 50, 1);
+  let c5 := dispatch(tape, 5, indirect(), one, sizes, 8, x, 7);
+  let o5 := word(tape, 5, 3, 16);
+  let c6 := submit(tape, 6, after());
+  let c7 := dispatch(tape, 7, after(), one, 3, 8, x, 100);
+  -- This fill has nothing to do with the dispatch after it.
+  let c8 := fill(tape, 8, 0, hidden, 0, 256, 0);
+  let c9 := dispatch(tape, 9, alone(), one, 3, 8, x, 9);
+  -- The next dispatch needs this one, and gets a barrier without a flag.
+  let c10 := fill(tape, 10, before(), x, 0, 4, 255);
+  let c11 := dispatch(tape, 11, 0, one, 3, 8, x, 5);
+  -- Without threadgroups only the barrier is left.
+  let c12 := dispatch(tape, 12, after(), 0, 0, 0, 0, 0);
+  let c13 := timestamp(tape, 13, before(), 4);
+  if Metal.execBatch(ctx, tape, 0, 14) = 0 || Metal.sync(ctx) = 0 then 22 else
+  if !allDone(ctx, shown, x, 0) then 23 else
+  if since(ctx, 1, dispatches) != 5 || since(ctx, 8, indirects) != 1 then 24 else
+  if since(ctx, 2, barriers) != 9 then 25 else
+  if since(ctx, 3, commits) != 2 then 26 else
+  if Metal.stat(ctx, 131) = 0 || Metal.stat(ctx, 132) <= Metal.stat(ctx, 131) then 27 else 42
+
+-- Every command changes what the one before it wrote, and every other one has
+-- both barriers.
+partial def writeChain(tape: u64, one: u64, x: u64, n: u64, count: u64) : u64 uses [Store]
+  requires count <= 4096
+:= if n >= count then 1 else
+   let d := dispatch(tape, n, if n % 2 = 0 then before() + after() else 0, one, 1, 8, x, n);
+   writeChain(tape, one, x, n + 1, count)
+
+-- The same without barriers, but with a submit after each. The ring has 16
+-- command buffers, so they are all used more than once.
+partial def writeSubmits(tape: u64, one: u64, x: u64, n: u64, count: u64) : u64 uses [Store]
+  requires count <= 2048
+:= if n >= count then 1 else
+   let d := dispatch(tape, 2 * n, 0, one, 1, 8, x, n);
+   let s := submit(tape, 2 * n + 1, after());
+   writeSubmits(tape, one, x, n + 1, count)
+
+partial def chained(x: u64, n: u64, count: u64, w: u64) : u64
+  requires x < 4294967296 && count <= 4096 && w < 256
+:= if n >= count then x else chained(step(x, n, w), n + 1, count, w)
+
+partial def allChained(ctx: u64, x: u64, count: u64, w: u64) : bool uses [Metal]
+  requires count <= 4096 && w <= 8
+:= w = 8 || Metal.readU32(ctx, x, w * 4) = chained(0, 0, count, w) && allChained(ctx, x, count, w + 1)
+
+-- A command buffer has room for the parameters of 2,048 commands. The tape is
+-- replayed in two parts.
+partial def order(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
+  let x := Metal.alloc(ctx, 1024);
+  let y := Metal.alloc(ctx, 1024);
+  if x = 0 || y = 0 || Metal.sync(ctx) = 0 then 31 else
+  let commits := Metal.stat(ctx, 3);
+  let barriers := Metal.stat(ctx, 2);
+  let a := writeChain(tape, one, x, 0, 2060);
+  if Metal.execBatch(ctx, tape, 0, 1000) = 0 || Metal.execBatch(ctx, tape, 256000, 1060) = 0 || Metal.sync(ctx) = 0 then 32 else
+  if !allChained(ctx, x, 2060, 0) then 33 else
+  if since(ctx, 2, barriers) != 2060 || since(ctx, 3, commits) != 2 then 34 else
+  let b := writeSubmits(tape, one, y, 0, 40);
+  if Metal.execBatch(ctx, tape, 0, 80) = 0 || Metal.sync(ctx) = 0 then 35 else
+  if !allChained(ctx, y, 40, 0) then 36 else
+  if since(ctx, 2, barriers) != 2060 || since(ctx, 3, commits) != 42 then 37 else 42
+
+-- Whether command 0 is refused with exactly this text.
+partial def refused(ctx: u64, tape: u64, text: u64) : bool uses [Metal, Store] :=
+  if Metal.execBatch(ctx, tape, 0, 1) != 0 then false else
+  let e := Metal.errorStore();
+  let n := Store.len(e);
+  let r := n = Store.len(text) && Store.cmp(e, 0, text, 0, n) = 0;
+  let f := Store.free(e);
+  r
+
+partial def refusesDispatches(ctx: u64, tape: u64, one: u64, buf: u64, gone: u64) : u64 uses [Metal, Store] :=
+  let noPipeline := Store.lit("execBatch invalid PSO handle");
+  let a0 := dispatch(tape, 0, 0, 0, 1, 8, buf, 0);
+  if !refused(ctx, tape, noPipeline) then 51 else
+  let a1 := word(tape, 0, 0, 511);
+  if !refused(ctx, tape, noPipeline) then 52 else
+  let noBuffer := Store.lit("execBatch invalid buffer handle or offset");
+  let b0 := dispatch(tape, 0, 0, one, 1, 8, 0, 0);
+  if !refused(ctx, tape, noBuffer) then 53 else
+  let b1 := word(tape, 0, 8, gone);
+  if !refused(ctx, tape, noBuffer) then 54 else
+  let b2 := word(tape, 0, 8, buf);
+  let b3 := offset(tape, 0, 0, 65);
+  if !refused(ctx, tape, noBuffer) then 55 else
+  -- No buffer, an offset that is not a multiple of 4, too little room for three
+  -- words, and no threads.
+  let noSize := Store.lit("execBatch invalid indirect dispatch arguments");
+  let c0 := dispatch(tape, 0, indirect(), one, 0, 8, buf, 0);
+  let c1 := word(tape, 0, 3, 0);
+  if !refused(ctx, tape, noSize) then 56 else
+  let c2 := word(tape, 0, 2, buf);
+  let c3 := word(tape, 0, 3, 2);
+  if !refused(ctx, tape, noSize) then 57 else
+  let c4 := word(tape, 0, 3, 56);
+  if !refused(ctx, tape, noSize) then 58 else
+  let c5 := word(tape, 0, 3, 0);
+  let c6 := word(tape, 0, 5, 0);
+  if !refused(ctx, tape, noSize) then 59 else 42
+
+partial def refusesOthers(ctx: u64, tape: u64, buf: u64, gone: u64) : u64 uses [Metal, Store] :=
+  let noCopy := Store.lit("execBatch copyBuf invalid buffer or range");
+  let a0 := copy(tape, 0, 0, buf, 32, buf, 0, 33);
+  if !refused(ctx, tape, noCopy) then 61 else
+  let a1 := copy(tape, 0, 0, buf, 0, buf, 40, 25);
+  if !refused(ctx, tape, noCopy) then 62 else
+  let a2 := copy(tape, 0, 0, buf, 0, gone, 0, 8);
+  if !refused(ctx, tape, noCopy) then 63 else
+  let noFill := Store.lit("execBatch fillBuffer invalid buffer or range");
+  let b0 := fill(tape, 0, 0, buf, 60, 5, 0);
+  if !refused(ctx, tape, noFill) then 64 else
+  let b1 := fill(tape, 0, 0, gone, 0, 8, 0);
+  if !refused(ctx, tape, noFill) then 65 else
+  let c0 := timestamp(tape, 0, 0, 64);
+  if !refused(ctx, tape, Store.lit("execBatch writeTimestamp slot out of range")) then 66 else
+  let d0 := word(tape, 0, 1, 5 * operation());
+  if !refused(ctx, tape, Store.lit("execBatch unknown op 5")) then 67 else 42
+
+-- Nothing here may reach the GPU, so a sync at the end finds nothing to submit.
+partial def refusals(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
+  let buf := Metal.allocFast(ctx, 10);
+  let gone := Metal.alloc(ctx, 64);
+  if buf = 0 || Metal.freeBuf(ctx, gone) = 0 || Metal.sync(ctx) = 0 then 41 else
+  -- No buffer is shorter than 64 bytes.
+  if Metal.writeU32(ctx, buf, 60, 77) = 0 || Metal.readU32(ctx, buf, 60) != 77 || Metal.writeU32(ctx, buf, 64, 77) != 0 then 46 else
+  let barriers := Metal.stat(ctx, 2);
+  let commits := Metal.stat(ctx, 3);
+  let count := Store.len(tape) / 256;
+  let d := dispatch(tape, 0, 0, one, 1, 8, buf, 0);
+  if Metal.execBatch(ctx, tape, 4, 1) != 0 || Metal.execBatch(ctx, tape, 8, count) != 0 || Metal.execBatch(ctx, tape, 0, count + 1) != 0 then 43 else
+  let r := refusesDispatches(ctx, tape, one, buf, gone);
+  if r != 42 then r else
+  let q := refusesOthers(ctx, tape, buf, gone);
+  if q != 42 then q else
+  -- Two batches that have nothing to do: no commands, and a barrier without a
+  -- command before it.
+  let b := dispatch(tape, 0, before() + after(), 0, 0, 0, 0, 0);
+  if Metal.execBatch(ctx, tape, 0, 0) != 1 || Metal.execBatch(ctx, tape, 0, 1) != 1 || Metal.sync(ctx) = 0 then 44 else
+  if since(ctx, 2, barriers) != 0 || since(ctx, 3, commits) != 0 then 45 else 42
+
+partial def kernelNamed(ctx: u64, lib: u64, name: u64) : u64 uses [Metal, Store]
+:= Metal.pipeline(ctx, lib, name, 0, Store.len(name))
+
+partial def cases(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let one := kernelNamed(ctx, lib, Store.lit("batch_step"));
+  let groups := kernelNamed(ctx, lib, Store.lit("batch_groups"));
+  let all := kernelNamed(ctx, lib, Store.lit("batch_inputs"));
+  let tape := Store.alloc(2060 * 256);
+  if one = 0 || groups = 0 || all = 0 then 2 else
+  let a := inputs(ctx, tape, all);
+  if a != 42 then a else
+  let b := operations(ctx, tape, one, groups);
+  if b != 42 then b else
+  let c := order(ctx, tape, one);
+  if c != 42 then c else
+  refusals(ctx, tape, one)
+
+partial def batch() : u64 uses [Metal, Files.Read, Store] :=
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let path := Store.lit("tests/metal_batch.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  let r := cases(ctx, lib);
+  let c := Metal.close(ctx);
+  r
+
+#eval batch()

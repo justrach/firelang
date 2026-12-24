@@ -1,0 +1,242 @@
+-- Reach textures and acceleration structures only through ids in buffers.
+-- The kernels take no texture or acceleration structure argument, so a right
+-- answer proves that the id works and that nothing has to be bound.
+-- A successful #eval prints 42.
+
+-- Texel k of texture i. Red, green and blue are 0 or 255, which the sRGB
+-- decode leaves alone, and alpha is linear, so a kernel can return every byte.
+def texel(i: u64, k: u64) : u64
+  requires i < 512 && k < 4
+  ensures result < 4294967296
+:=
+  let m := i / 64;
+  (m % 2) * 255 + (m / 2 % 2) * 65280 + (m / 4 % 2) * 16711680 + (4 * (i % 64) + k) * 16777216
+
+partial def fill(px: u64, i: u64, k: u64) : u64 uses [Store]
+  requires i < 512 && k <= 4
+:=
+  if k = 4 then 1 else
+  let w := Store.setU32(px, k * 4, texel(i, k));
+  fill(px, i, k + 1)
+
+-- Create textures i up to n and store their ids in the table.
+partial def add(ctx: u64, table: u64, px: u64, i: u64, n: u64) : u64 uses [Metal, Store]
+  requires i <= n && n <= 512
+:=
+  if i = n then 1 else
+  let f := fill(px, i, 0);
+  let tex := Metal.texAllocRgba8(ctx, 2, 2);
+  if Metal.texUploadRgba8(ctx, tex, px, 0, 16) = 0 then 0 else
+  let id := Metal.texId(ctx, tex);
+  if id = 0 || Metal.writeU64(ctx, table, i * 8, id) = 0 then 0 else
+  add(ctx, table, px, i + 1, n)
+
+-- Metal.dispatch counts threadgroups. These have one thread, so n of them are n
+-- threads: at most 402 for tables and outputs of 512 entries, and at most 8 for
+-- rays, whose outputs have room for 16 distances.
+partial def launch(ctx: u64, pso: u64, table: u64, out: u64, n: u64) : u64 uses [Metal] :=
+  if Metal.setBuf(ctx, 0, table, 0) = 0 || Metal.setBuf(ctx, 1, out, 0) = 0 then 0 else
+  Metal.dispatch(ctx, pso, n, 1, 1, 1, 1, 1)
+
+-- Compare texels j up to 4 * n with what was uploaded.
+partial def same(ctx: u64, out: u64, j: u64, n: u64) : u64 uses [Metal]
+  requires n <= 512 && j <= 4 * n
+:=
+  if j = 4 * n then 1 else
+  if Metal.readU32(ctx, out, j * 4) != texel(j / 4, j % 4) then 0 else
+  same(ctx, out, j + 1, n)
+
+partial def textures(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let fn := Store.lit("read_textures");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let table := Metal.alloc(ctx, 4096);
+  let early := Metal.alloc(ctx, 8192);
+  let out := Metal.alloc(ctx, 8192);
+  let px := Store.alloc(16);
+  if pso = 0 || table = 0 || early = 0 || out = 0 then 10 else
+  -- More textures than the eight binding slots.
+  if add(ctx, table, px, 0, 12) = 0 || launch(ctx, pso, table, early, 12) = 0 then 11 else
+  -- Two more, created while the first dispatch is encoded but not submitted.
+  if add(ctx, table, px, 12, 14) = 0 || launch(ctx, pso, table, out, 14) = 0 then 12 else
+  if Metal.sync(ctx) = 0 then 13 else
+  if same(ctx, early, 0, 12) = 0 then 14 else
+  if same(ctx, out, 0, 14) = 0 then 15 else
+  -- The ids stay valid after a sync and while hundreds of textures are added.
+  if add(ctx, table, px, 14, 400) = 0 || launch(ctx, pso, table, out, 400) = 0 then 16 else
+  if Metal.sync(ctx) = 0 || same(ctx, out, 0, 400) = 0 then 17 else
+  -- A freed handle has no id. The next texture can take over its place.
+  let gone := Metal.texAllocRgba8(ctx, 2, 2);
+  if Metal.texFree(ctx, gone) = 0 || Metal.texId(ctx, gone) != 0 then 18 else
+  if Metal.texId(ctx, 0) != 0 || Metal.texId(ctx, 4096) != 0 then 19 else
+  if add(ctx, table, px, 400, 401) = 0 then 20 else
+  -- Entry 401 was never written. Zero is the null texture.
+  if launch(ctx, pso, table, out, 402) = 0 || Metal.sync(ctx) = 0 then 21 else
+  if same(ctx, out, 0, 401) = 0 || Metal.readU32(ctx, out, 6416) != 4294967295 then 22 else
+  let f := Store.free(px);
+  42
+
+def one() : u64 := 1065353216
+
+-- One triangle at height z, around x = y = 0.
+partial def corners(ctx: u64, z: u64) : u64 uses [Metal] :=
+  let vb := Metal.alloc(ctx, 64);
+  let a := Metal.writeU32(ctx, vb, 0, F32.neg(one()));
+  let b := Metal.writeU32(ctx, vb, 4, F32.neg(one()));
+  let c := Metal.writeU32(ctx, vb, 8, z);
+  let d := Metal.writeU32(ctx, vb, 12, F32.fromU64(3));
+  let e := Metal.writeU32(ctx, vb, 16, F32.neg(one()));
+  let f := Metal.writeU32(ctx, vb, 20, z);
+  let g := Metal.writeU32(ctx, vb, 24, F32.neg(one()));
+  let h := Metal.writeU32(ctx, vb, 28, F32.fromU64(3));
+  let i := Metal.writeU32(ctx, vb, 32, z);
+  vb
+
+partial def order(ctx: u64) : u64 uses [Metal] :=
+  let ib := Metal.alloc(ctx, 64);
+  let a := Metal.writeU32(ctx, ib, 4, 1);
+  let b := Metal.writeU32(ctx, ib, 8, 2);
+  ib
+
+-- One opaque instance: the transform moves it along z, and the four words after
+-- it are the options, the mask, the table offset and the structure.
+partial def instance(ctx: u64, z: u64) : u64 uses [Metal] :=
+  let inst := Metal.alloc(ctx, 64);
+  let a := Metal.writeU32(ctx, inst, 0, one());
+  let b := Metal.writeU32(ctx, inst, 16, one());
+  let c := Metal.writeU32(ctx, inst, 32, one());
+  let d := Metal.writeU32(ctx, inst, 44, z);
+  let e := Metal.writeU32(ctx, inst, 48, 4);
+  let f := Metal.writeU32(ctx, inst, 52, 255);
+  inst
+
+partial def scene(ctx: u64, blas: u64, z: u64) : u64 uses [Metal, Store] :=
+  let list := Store.alloc(8);
+  let a := Store.setWord(list, 0, blas);
+  let tlas := Metal.accelBuildInstances(ctx, instance(ctx, z), 1, list, 1);
+  let b := Store.free(list);
+  tlas
+
+partial def store(ctx: u64, world: u64, off: u64, accel: u64) : u64 uses [Metal] :=
+  let id := Metal.accelId(ctx, accel);
+  if id = 0 then 0 else Metal.writeU64(ctx, world, off, id)
+
+partial def accels(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let fn := Store.lit("trace_accels");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let near := Metal.accelBuildTriangles(ctx, corners(ctx, 0), 12, order(ctx), 1);
+  let far := Metal.accelBuildTriangles(ctx, corners(ctx, F32.neg(F32.fromU64(2))), 12, order(ctx), 1);
+  let a := scene(ctx, near, 0);
+  let b := scene(ctx, near, one());
+  let world := Metal.alloc(ctx, 64);
+  let out := Metal.alloc(ctx, 64);
+  if pso = 0 || world = 0 || out = 0 then 30 else
+  -- The third scene stays zero, which is the null structure.
+  if store(ctx, world, 0, a) = 0 || store(ctx, world, 8, b) = 0 || store(ctx, world, 24, far) = 0 then 31 else
+  if launch(ctx, pso, world, out, 8) = 0 || Metal.sync(ctx) = 0 then 32 else
+  -- The ray starts at z = 2. The planes are at 0, 1 and -2.
+  if Metal.readU32(ctx, out, 0) != F32.fromU64(2) then 33 else
+  if Metal.readU32(ctx, out, 4) != one() then 34 else
+  if Metal.readU32(ctx, out, 8) != 4294967295 then 35 else
+  if Metal.readU32(ctx, out, 12) != F32.fromU64(4) then 36 else
+  if Metal.readU32(ctx, out, 16) != 0 || Metal.readU32(ctx, out, 20) != 0 || Metal.readU32(ctx, out, 28) != 0 then 37 else
+  if Metal.accelFree(ctx, a) = 0 || Metal.accelId(ctx, a) != 0 || Metal.accelId(ctx, 0) != 0 then 38 else
+  42
+
+-- The input of Metal.accelBuild for one triangle or one instance.
+partial def record(kind: u64, points: u64, stride: u64, source: u64, input: u64) : u64 uses [Store] :=
+  let r := Store.alloc(96);
+  let a := Store.setWord(r, 0, kind);
+  let b := Store.setWord(r, 1, 1);
+  let c := Store.setWord(r, 2, 1);
+  let d := Store.setWord(r, 3, points);
+  let e := Store.setWord(r, 4, stride);
+  let f := Store.setWord(r, 5, source);
+  let g := Store.setWord(r, 8, input);
+  r
+
+-- Change the mesh and then the scene that shows it. Returns what the rays find.
+partial def move(ctx: u64, pso: u64, ids: u64, mesh: u64, m: u64, world: u64, w: u64, rebuild: u64) : u64 uses [Metal, Store] :=
+  let out := Metal.alloc(ctx, 64);
+  if Metal.accelUpdate(ctx, mesh, m, 0, rebuild) = 0 || Metal.accelUpdate(ctx, world, w, 0, rebuild) = 0 then 0 else
+  if launch(ctx, pso, ids, out, 8) = 0 then 0 else out
+
+-- The scene shows the mesh one lower, so its ray goes on for one more.
+partial def fell(ctx: u64, out: u64, distance: u64) : u64 uses [Metal]
+  requires distance < 10
+:=
+  if Metal.readU32(ctx, out, 0) != F32.fromU64(distance + 1) || Metal.readU32(ctx, out, 12) != F32.fromU64(distance) then 0 else
+  if Metal.readU32(ctx, out, 4) != 4294967295 || Metal.readU32(ctx, out, 16) != 0 || Metal.readU32(ctx, out, 28) != 0 then 0 else 1
+
+-- The ids of a mesh and a scene that move are written once. Then everything up
+-- to the sync is only recorded, and the traces bind nothing but the ids.
+partial def moving(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let fn := Store.lit("trace_accels");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let ids := Metal.alloc(ctx, 64);
+  let built := Metal.alloc(ctx, 64);
+  let m := record(1, 3, 12, order(ctx), corners(ctx, 0));
+  let mesh := Metal.accelBuild(ctx, m, 0);
+  let shown := Store.alloc(16);
+  let a := Store.setU32(shown, 0, 4);
+  let b := Store.setU32(shown, 4, 255);
+  let c := Store.setU32(shown, 12, mesh);
+  let w := record(2, 0, 48, shown, instance(ctx, F32.neg(one())));
+  let world := Metal.accelBuild(ctx, w, 0);
+  let i := Metal.accelId(ctx, mesh);
+  let j := Metal.accelId(ctx, world);
+  if pso = 0 || store(ctx, ids, 0, world) = 0 || store(ctx, ids, 24, mesh) = 0 then 50 else
+  if launch(ctx, pso, ids, built, 8) = 0 then 51 else
+  let d := Store.setWord(m, 8, corners(ctx, one()));
+  let refitted := move(ctx, pso, ids, mesh, m, world, w, 0);
+  let e := Store.setWord(m, 8, corners(ctx, F32.neg(F32.fromU64(2))));
+  let rebuilt := move(ctx, pso, ids, mesh, m, world, w, 1);
+  if refitted = 0 || rebuilt = 0 || Metal.sync(ctx) = 0 then 52 else
+  if Metal.accelId(ctx, mesh) != i || Metal.accelId(ctx, world) != j then 53 else
+  -- The mesh was at 0, then at 1 and then at -2.
+  if fell(ctx, built, 2) = 0 then 54 else
+  if fell(ctx, refitted, 1) = 0 then 55 else
+  if fell(ctx, rebuilt, 4) = 0 then 56 else
+  42
+
+-- 925353388 is 1.0e-5.
+partial def near(ctx: u64, out: u64, off: u64, distance: u64) : u64 uses [Metal] :=
+  F32.lt(F32.abs(F32.sub(Metal.readU32(ctx, out, off), distance)), 925353388)
+
+-- A mesh with two keyframes, at 0 and at 1.
+partial def swinging(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
+  let fn := Store.lit("trace_swing");
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let ids := Metal.alloc(ctx, 64);
+  let out := Metal.alloc(ctx, 64);
+  let m := record(1, 3, 12, order(ctx), corners(ctx, 0));
+  let a := Store.setWord(m, 2, 2);
+  let b := Store.setWord(m, 10, corners(ctx, one()));
+  let mesh := Metal.accelBuild(ctx, m, 0);
+  if pso = 0 || store(ctx, ids, 32, mesh) = 0 || launch(ctx, pso, ids, out, 3) = 0 || Metal.sync(ctx) = 0 then 60 else
+  let middle := F32.div(F32.fromU64(3), F32.fromU64(2));
+  if near(ctx, out, 0, F32.fromU64(2)) = 0 || near(ctx, out, 4, middle) = 0 || near(ctx, out, 8, one()) = 0 then 61 else
+  42
+
+partial def probe(version: u64) : u64 uses [Metal, Files.Read, Store]
+  requires version = 3 || version = 4
+:=
+  -- Textures of another context take ids too, so an id differs from its handle.
+  let other := Metal.open();
+  let pad := Metal.texAllocRgba8(other, 1, 1);
+  let ctx := Metal.open();
+  if ctx = 0 || pad = 0 then 1 else
+  let path := Store.lit("tests/metal_bindless.metal");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), version);
+  let r := if lib = 0 then 2 else textures(ctx, lib);
+  let s := if r != 42 then r else accels(ctx, lib);
+  let t := if s != 42 then s else moving(ctx, lib);
+  let u := if t != 42 then t else swinging(ctx, lib);
+  let c := Metal.close(ctx);
+  let d := Metal.close(other);
+  u
+
+partial def bindless() : u64 uses [Metal, Files.Read, Store] :=
+  let a := probe(3);
+  if a != 42 then a else probe(4)
+
+#eval bindless()

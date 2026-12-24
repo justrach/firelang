@@ -17,7 +17,8 @@ typedef struct {
     uint64_t len;
 } FireCodecMutBytes;
 
-static const uint8_t k_codec_empty[1] = {0};
+// Unused when a program only converts half floats.
+static const uint8_t k_codec_empty[1] __attribute__((unused)) = {0};
 
 #ifdef FIRE_SYS_CODEC_CRC32
 extern FireCodecResult fire_codec_crc32(const FireCodecBytes *src);

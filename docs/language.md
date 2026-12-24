@@ -311,7 +311,7 @@ On Windows:
 
 Both bootstrap paths first produce the current compiler from source, using either the installed compiler or the C11 seed. The driver then compares the stage 2 and 3 objects byte for byte before installing `.fire-build/firec` (`firec.exe` on Windows). This checks reproducibility before linking and signing, not correctness. `./bootstrap/build.sh` automatically selects an installed compiler or the seed.
 
-The compiler itself uses a trusted systems dialect with memory primitives, foreign calls and wrapping words. **Only use `--system` and `--system-scalar` on trusted sources.** In that dialect, `while cond { stmts }; rest` desugars to a tail-recursive helper. Inside the body, `x := e` introduces or rebinds a local, `x += e` (and `-=`, `*=`, `/=`, `%=`) updates in place, `e[i]` / `e[[i]]` are byte / word indexing, `return e` exits, and parameter and result `: u64` annotations may be omitted. Use assignment, not `let`. Ordinary `./firec` programs go through proof checking. See [SECURITY.md](../SECURITY.md) for this distinction and runtime limits. This first implementation accepts up to eight function arguments, 512 KiB of source (in both checked and trusted system modes) and 4,080 bytes per generated frame. Errors identify source byte offsets. `./firec port` uses the [Zig and Rust translator](tools.md#port-rust-and-zig-functions-to-checked-fire) with the self-hosted checker on Unix; on Windows, pass `--native-check`. Linting, Wasm, Zig library export, C output and counterexample models still use the optional Python tooling.
+The compiler itself uses a trusted systems dialect with memory primitives, foreign calls and wrapping words. **Only use `--system` and `--system-scalar` on trusted sources.** In that dialect, `while cond { stmts }; rest` desugars to a tail-recursive helper. Inside the body, `x := e` introduces or rebinds a local, `x += e` (and `-=`, `*=`, `/=`, `%=`) updates in place, `e[i]` / `e[[i]]` are byte / word indexing, `return e` exits, and parameter and result `: u64` annotations may be omitted. Use assignment, not `let`. Ordinary `./firec` programs go through proof checking. See [SECURITY.md](../SECURITY.md) for this distinction and runtime limits. This first implementation accepts up to eight function arguments, 1 MiB of source (in both checked and trusted system modes) and 4,080 bytes per generated frame. Errors identify source byte offsets. `./firec port` uses the [Zig and Rust translator](tools.md#port-rust-and-zig-functions-to-checked-fire) with the self-hosted checker on Unix; on Windows, pass `--native-check`. Linting, Wasm, Zig library export, C output and counterexample models still use the optional Python tooling.
 
 ### Native build flags and verification
 
@@ -344,7 +344,7 @@ Fire emits machine code directly. `zig cc` supplies the target linker, startup f
 | `windows-arm64` | COFF | Cross-linked PE executables only; Windows ARM64 execution unverified |
 
 <a id="x86-64-v3"></a>
-**`linux-x64-v3`** is `linux-x64` for CPUs of the [x86-64-v3 level](https://gitlab.com/x86-psABIs/x86-64-ABI): AVX, AVX2, BMI1, BMI2, LZCNT, POPCNT and MOVBE, in most x86 CPUs since 2013. The byte scans, the byte masks and `byteCount` then use 32-byte vectors, and `ctz` is one `TZCNT`. Everything else is the same code. Pick it when you know the CPU, and `linux-x64` when you do not: a program contains one level. On a CPU that lacks one of these, or under a system that does not save the AVX registers, `main` writes one line to stderr and ends with status 127 before it runs any such instruction (`xCpu` in `bootstrap/xfunction.fire`, tested by `bench/check_cpu_level.py`). An object made with `--lib` has no `main` and so no test: the program that links it has to know the CPU. Zig links these programs like the `linux-x64` ones, static with musl. Without Zig, an x86-64 Linux host links them with its own C compiler and C library.
+**`linux-x64-v3`** is `linux-x64` for CPUs of the [x86-64-v3 level](https://gitlab.com/x86-psABIs/x86-64-ABI): AVX, AVX2, BMI1, BMI2, LZCNT, POPCNT and MOVBE, in most x86 CPUs since 2013. The byte scans, the byte masks, `byteCount` and loops that add a multiple of one row of Floats to another then use 32-byte vectors, `ctz` is one `TZCNT` and `Float.floor` one `ROUNDSD`. A scan of single bits skips words without a hit. Everything else is the same code, and Float results have the same bits: FMA, which the level also has, is not used. The code for `linux-x64`, `windows-x64` and `macos-x64` needs nothing newer than SSE2, so any x86-64 CPU runs it. Pick it when you know the CPU, and `linux-x64` when you do not: a program contains one level. On a CPU that lacks one of these, or under a system that does not save the AVX registers, `main` writes one line to stderr and ends with status 127 before it runs any such instruction (`xCpu` in `bootstrap/xfunction.fire`, tested by `bench/check_cpu_level.py`). An object made with `--lib` has no `main` and so no test: the program that links it has to know the CPU. Zig links these programs like the `linux-x64` ones, static with musl. Without Zig, an x86-64 Linux host links them with its own C compiler and C library.
 
 The test costs two `CPUID` instructions. Virtual machines trap that instruction, for 9 µs each in one of them, where the test made a program start 0.01 to 0.02 ms later. A program linked to glibc started 0.7 to 0.9 ms later there, because the start of glibc runs many more of them: use Zig where start-up time matters.
 
@@ -450,6 +450,38 @@ The older explicit `@grid` spelling below still works. It expresses the optimize
 - The vector subset supports parameters, literals up to 255, shallow addition and `if` increments of 1 or 0 guarded by comparisons of parameters joined with `&&`. Fire generates scalar and eight-lane SIMD sweeps (NEON on ARM64, SSE2 on x64) and a Metal shader on Apple Silicon. The checker proves preconditions and `result <= row + column` for every cell under the predecessor bounds. This proves the cell fits, not that the chosen rule computes the intended algorithm.
 - Automatic mode uses scalar below 65,536 cells and SIMD from there, trying Metal at 200 million cells if available. `FIRE_BACKEND=simd` requests the CPU vector path on either architecture. Use `FIRE_TRACE=1` to check which backend ran. CPU-only builds link the C scheduler; Apple Silicon builds also link the Objective-C bridge.
 
+### Moving geometry for ray tracing
+
+`Metal.accelBuildTriangles` and `Metal.accelBuildInstances` make structures that never change. Use them for scenes at rest. For anything that moves, `Metal.accelBuild(ctx, rec, off)` makes a structure that `Metal.accelUpdate(ctx, accel, rec, off, rebuild)` changes in place, without a new allocation. One scene can have both. The two calls read a record of `u64` words at byte `off` of a Store:
+
+| Word | Content |
+|---|---|
+| 0 | Kind: 1 triangles, 2 instances, 3 B-spline, 4 Catmull-Rom, 5 linear or 6 Bezier curves. |
+| 1 | Number of triangles, instances or curve segments. |
+| 2 | Number of keyframes, 1 to 64. |
+| 3 | Number of vertices or control points. Unused for instances. |
+| 4 | Bytes from one vertex, control point or transform to the next. |
+| 5, 6 | A buffer with the indices and a byte offset. For instances, a Store and a byte offset. |
+| 7 | End caps of curves: 0 open, 1 flat, 2 round. Must be 0 for the other kinds. |
+| 8, 9 | A buffer with the vertices, control points or transforms and a byte offset. Each further keyframe adds two such words. |
+
+- A **triangle** has three `u32` indices. A vertex is three packed `f32`.
+- An **instance** in the Store is four `u32`: Metal's option bits, the mask, the intersection function table offset and the handle of the structure it shows. Its transform in the buffer is a packed column-major 4x3 matrix of twelve `f32`. The user id is the index of the instance. A mesh that never changes can come from `Metal.accelBuildTriangles`, which takes less memory in a large scene.
+- A **curve segment** has one `u32`, the index of its first control point. It uses four points in a row, or two if linear. A control point is a position and a radius, four packed `f32`. A radius must not be negative. Curves have a round cross-section. A kernel finds them only after `assume_geometry_type(geometry_type::curve)` on its intersector.
+- With more than one **keyframe**, the points or transforms move in straight lines between keyframes that are evenly spaced over the ray times 0 to 1. Other times use the first or the last keyframe. Trace triangles and curves with the `primitive_motion` tag and moving instances with `instance_motion`. Matrices do not interpolate rotations, so a fast turn needs more keyframes.
+
+Both calls record their work and return, but act as if they had finished. They see what earlier kernels wrote, earlier traces still see the old state, and later ones see the new state. No `Metal.barrier` or `Metal.sync` is needed around them, and the inputs can be freed right away. A CPU write to a buffer that such a call still has to read waits for the GPU. Alternate between two buffers to avoid the wait. Some calls wait themselves: when an input is a mapped file, which the program may close next, or a buffer from `Metal.aneAllocBuf`, when a new mesh is so large that its first build needs more scratch memory than a context keeps ready, and when an instance structure is the first to show static meshes that have to be compacted.
+
+`Metal.accelBuild` copies the indices and the instance words. An index past the end counts as the last valid one. An update must repeat words 0 to 7. It reads only the buffers named after them, which may be other ones than before. Update an instance structure after the structures it shows. These cannot be freed before it. An instance structure from `Metal.accelBuildInstances` has to be built again when a mesh in it has moved. A rejected call returns 0, leaves its reason in `Metal.errorStore()` and changes nothing. A record or instance list that runs past the end of its Store ends the program, as any such Store access does.
+
+An update with `rebuild` 0 refits the structure: it keeps the tree and moves its boxes. Rays then hit the same surfaces as with a new structure. Only on a shared edge may they report the other triangle, and distances may differ in the last bits. With `rebuild` 1, the update builds the tree anew in the same memory.
+
+- Refit when things move a little: waves, breathing, a walking figure, instances that drift. A refit costs a fraction of a build, and the fraction shrinks as the mesh grows. Rays keep their speed while the points stay close to where the last build saw them, compared with the size of the mesh.
+- Rebuild when parts have moved past each other or by a good part of the size of the mesh. The boxes of the old tree then overlap, and rays slow down more with every step. Rebuild every so many frames, or once the traces have become clearly slower, and refit in between.
+- The more rays a frame traces, the earlier a rebuild pays off. A structure of a few thousand instances is cheap to rebuild every frame.
+
+`python3 -B bench/check_metal_accel.py` also runs the tests for [updates](../tests/metal_refit.fire), [scenes with both kinds of structures](../tests/metal_mixed.fire), [motion](../tests/metal_motion.fire) and [curves](../tests/metal_curves.fire). `python3 bench/moving.py` compares new, rebuilt and refitted structures on your machine.
+
 ### Profiling explicit Metal dispatches
 
 On macOS 26 with Metal 4, a program using the `Metal` capability can record GPU timestamps inside a batch. Allocate a different index `i < 64` for each marker. The first marker allocates a counter heap on the context.
@@ -457,23 +489,86 @@ On macOS 26 with Metal 4, a program using the `Metal` capability can record GPU 
 | Call | Behavior |
 |---|---|
 | `Metal.stat(ctx, 64 + i)` | Encode a precise GPU timestamp after preceding work. Returns 1 on success, 0 on failure or reuse before sync. |
-| `Metal.sync(ctx)` | Wait for the batch and make its recorded timestamps available. |
+| `Metal.sync(ctx)` | Wait for the batch and make its recorded timestamps available. Returns 0 if the GPU failed to run it. |
 | `Metal.stat(ctx, 128 + i)` | Read the completed device timestamp in nanoseconds. Returns 0 for an absent, pending or unavailable sample. |
 
 For example, mark indices 0, 1 and 2 around two phases. Sync once at the end and read selectors 128, 129 and 130. Check for nonzero, ordered values before subtracting adjacent timestamps. The first successful marker after a sync clears the previous samples. The device clock has its own origin, so compare only values from the same context.
 
 Keep `Metal.barrier` between dependent dispatches. Precise timestamps can perturb scheduling. Use them for diagnosis and time uninstrumented runs separately for throughput. Dispatches that fill the parameter arena automatically commit and continue in a new command buffer. The queue waits for the previous GPU work at that boundary without requiring an extra CPU sync.
 
-Run the [timestamp](../tests/metal_timestamps.fire) and [rollover](../tests/metal_rollover.fire) probes from the checkout root. Each prints a result of 42 on success.
+Run the [timestamp](../tests/metal_timestamps.fire), [rollover](../tests/metal_rollover.fire), and [MSL 4.1 FP4](../tests/metal_msl41_fp4.fire) probes from the checkout root. Timestamp and rollover print 42 on success; the MSL 4.1 FP4 probe prints 42 when Apple10 + MSL 4.1 FP4 passes and 142 on a clean fallback/skip when `Metal.info(ctx, 7) == 0` (for example pre-Apple10 GPUs, macOS < 27, or `FIRE_METAL_MSL40=1`).
 
 ```sh
 ./fire run tests/metal_timestamps.fire
 ./fire run tests/metal_rollover.fire
+./fire run tests/metal_msl41_fp4.fire
 ./fire axioms tests/metal_timestamps.fire
 ./fire axioms tests/metal_rollover.fire
+./fire axioms tests/metal_msl41_fp4.fire
 ```
 
 Fire checks the caller's contracts. The Objective-C service, Metal shader, driver and GPU results remain trusted. These probes use the existing `fire_sys_metal_stat` service symbol.
+
+### Reaching Metal resources by id
+
+A kernel can bind eight textures and eleven buffers or acceleration structures. To reach more, or to choose one while the kernel runs, keep ids in a buffer. An id takes eight bytes and matches a texture or acceleration structure member of a shader struct.
+
+| Call | Behavior |
+|---|---|
+| `Metal.texId(ctx, tex)` | The id of a texture for a `texture2d<float>` member. Returns 0 if the handle is not live. |
+| `Metal.accelId(ctx, accel)` | The id of an acceleration structure. The member has the type that a kernel argument for the structure would have: `instance_acceleration_structure` for instances, `primitive_acceleration_structure` for triangles and curves, and `acceleration_structure` with the motion tags if there are keyframes. Returns 0 if the handle is not live. |
+
+```metal
+struct Scene {
+    instance_acceleration_structure world;
+    texture2d<float> images[2000];
+};
+
+kernel void shade(device const Scene &scene [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    texture2d<float> image = scene.images[i];
+    if (is_null_texture(image)) return;
+    // ...
+}
+```
+
+Fill the struct with `Metal.writeU64(ctx, buf, off, id)` and bind only the buffer. The context keeps every live texture and acceleration structure resident, including one created after earlier work was encoded, so nothing else has to be bound. A context holds up to 4,095 textures and 511 acceleration structures.
+
+An id is valid until `Metal.texFree` or `Metal.accelFree`. Both wait for the dispatches recorded before, since any of them may use the id. `Metal.accelUpdate` keeps the id. `Metal.accelId` counts as a use of the structure, like `Metal.setAccel`: the first one may wait for recorded builds, because compacting the structure later would change its id. After a resource is freed, a new one can get the same id, so overwrite the entry before the next dispatch. Zero is the null resource. Check for it with `is_null_texture`, `is_null_instance_acceleration_structure` or `is_null_primitive_acceleration_structure`, because using it is an error. Fire does not check which ids a buffer holds or that they match the types in the shader.
+
+`python3 -B bench/check_metal_residency.py` runs the [test](../tests/metal_bindless.fire). It also checks the residency set itself, because with unified memory a shader can read a resource that is missing from it.
+
+### Metal texture formats
+
+`Metal.texAlloc(ctx, w, h, format)` creates a two-dimensional texture and `Metal.texUpload(ctx, tex, store, off, bytes)` fills it from a store. The format is the value of the `MTLPixelFormat` constant with this name:
+
+| Format | Name | Bytes per texel | What a shader reads |
+|---:|---|---:|---|
+| 10 | `R8Unorm` | 1 | Red from 0 to 1 |
+| 25 | `R16Float` | 2 | Red as stored |
+| 70 | `RGBA8Unorm` | 4 | 0 to 1 without decoding, for normals, roughness and other data |
+| 71 | `RGBA8Unorm_sRGB` | 4 | 0 to 1 with red, green and blue decoded from sRGB, for colors |
+| 115 | `RGBA16Float` | 8 | As stored, so values can be negative or above 1 |
+| 125 | `RGBA32Float` | 16 | As stored |
+
+A shader sees `texture2d<float>` for all of them. Where a format has only red, green and blue read as 0 and alpha as 1. `F32.f16Bits` converts a value for the two half precision formats.
+
+An upload takes the rows from top to bottom without padding, so `bytes` must be `w * h` times the bytes per texel. It also records the work that makes the mipmaps, and later dispatches see every level without a `Metal.barrier`. `RGBA32Float` only has mipmaps if the GPU can filter 32-bit floats. If it can't, `get_num_mip_levels()` is 1 and a sampler must use `filter::nearest`.
+
+Each side can have up to 16,384 texels, or 32,768 when `Metal.info(ctx, 0)` is at least 10. Both calls return 0 for a format, size or byte count that they don't accept, and `Metal.errorStore()` holds the reason. Call `Metal.sync` before you upload to a texture that queued work still reads.
+
+`Metal.texAllocRgba8` and `Metal.texUploadRgba8` are the older names for format 71. That upload ignores extra bytes. `python3 -B bench/check_metal_residency.py` also runs the [test](../tests/metal_textures.fire) for all formats.
+
+### Metal shaders in several files
+
+`Metal.loadLib` expands every `#include "name"` in a `.metal` source before it compiles it. The name is relative to the file that has the include, and included files can include others.
+
+- An include means the same as to the offline `metal` compiler. `#if` can skip it, and a file goes in once if it has `#pragma once` or an include guard, and every time if it has neither.
+- Includes can't leave the directory of the file that you load, be it with `..`, an absolute path or a symbolic link. So load a file at the top of your shader directory.
+- A file can't include itself, not even through other files. Includes can be 32 deep and the whole source can have 16 MiB.
+- Compiler errors name the file and line of the mistake. An include that breaks a rule is an error at its own line, such as `shaders/light.metal:3:2: error: Cannot include "scene.metal": include cycle`.
+- `#include <name>` and names that don't exist go to the compiler as they are, and it reports the missing file. So do `#import` and `__has_include`, which can't see your files.
+
+The [include probe](../tests/metal_includes.fire) prints 42 on success. `python3 -B bench/check_metal_includes.py` compares the expansion of random files with the C preprocessor, without a GPU.
 
 ### Tuning a checked map program
 
@@ -508,13 +603,16 @@ Prefer `tune` for small programs. On one M4 Pro run of this example, `tune` took
 Ordinary checked Fire now includes a capability-gated systems runtime for building standalone native CLIs and systems programs directly via `./firec build` (no `--system` or `--lib` driver required):
 
 - **Owned & stack buffers**: `ByteBuf` (affine owned byte buffer, allowed in `def` and `partial def`, auto-dropped on scope exit), `MutByteBuf` (`mutBuf(b)` exclusive borrow), `Stat` (8-word stack-local stat record), `MutStat` (`mutStat(st)`), and `lit("...")` (zero-alloc static ASCII byte slices with exact `byteLen`).
-- **OS services (`uses [Cli, Io, Dir, Proc]`)**: `Cli.{argc,arg,argCopy,environ,exit}`, `Io.{open,openat,close,read,pread,write,mapFile,getcwd,fstat,lstat,fstatat,faccessat,isatty,cpus,now}`, `Dir.{opendir,fdopendir,dirfd,readdir,readbulk,readnames,closedir}`, and `Proc.{popen,pclose,write,system}` with typed `try ... catch` error handling (`Io.Missing`, `Io.Denied`, `Io.Invalid`, `Io.Failure`). Only a program that declares `Proc` can start commands.
+- **OS services (`uses [Cli, Io, Dir, Proc]`)**: `Cli.{argc,arg,argCopy,environ,exit}`, `Io.{open,openat,close,read,pread,write,seek,mapFile,getcwd,fstat,lstat,fstatat,faccessat,isatty,cpus,now}`, `Dir.{opendir,fdopendir,dirfd,readdir,readbulk,readnames,closedir}`, and `Proc.{popen,pclose,write,system}` with typed `try ... catch` error handling (`Io.Missing`, `Io.Denied`, `Io.Invalid`, `Io.Failure`). Only a program that declares `Proc` can start commands.
 - **Handle-based Store, Clock, F32, and Metal 3/4 services**:
   - `Store.*` (`uses [Store]`): bounds-checked byte/word store handles (`Store.{alloc,free,len,lit,u8,setU8,u16,setU16,u32,setU32,u64,setU64,word,setWord,word32,setWord32,copy,cmp,fromView,cmpView,copyView,crc32,adler32,base64,fnv1a64}`), plus `Files.{mmapOpen,mmapLen,mmapCopy,mmapU64,mmapClose,readStore,exists,decodeImageStore}` (up to 256 concurrent mmaps) and `Disk.{openWrite,writeStore,closeWrite,mkdirs}`.
   - `Clock.ns()` (`uses [Clock]`): monotonic nanosecond timestamp.
   - `F32.*`: IEEE-754 binary32 bit operations (`F32.{add,sub,mul,div,sqrt,rsqrtU32Bits,rsqrtProdBits,sin,cos,tan,atan2,acos,pow,exp,floor,abs,neg,min,max,lt,le,fromI64,fromU64,toI64,toU64,f16Bits}`) plus Store-backed `F32.parseStoreBits` and `F32.formatStore`.
-  - `Metal.*` (`uses [Metal]`, macOS 26.0+ Apple Silicon): Metal 3.2 / Metal 4.0 compute, textures, and hardware raytracing (`Metal.{open,loadLib,pipeline,alloc,mmapBuf,zero,writeU32,writeU64,readU32,upload,download,setBuf,setParam,dispatch,barrier,sync,stat,info,close,errorStore,deviceNameStore,freeBuf,bufGpuAddr,texAllocRgba8,texUploadRgba8,setTex,texFree,accelBuildTriangles,accelBuildInstances,setAccel,accelFree}`). Z3 proves shader version (`3` or `4`), buffer/accel slot `< 11`, texture slot `< 8`, and param index `< 16`. `Metal.loadLib` compiles `.metal` sources or loads precompiled `.metallib` archives directly when the path ends with `.metallib`. Limits: 32 libraries, 512 PSOs, 8,192 buffers per context. `Metal.info(ctx, which)` queries GPU family (`0`), raytracing (`1`), Apple7+ (`2`), `recommendedMaxWorkingSetSize` (`3`), `hasUnifiedMemory` (`4`), live `currentAllocatedSize` (`5`), and `maxThreadsPerThreadgroup.width` (`6`). `Metal.stat(ctx, which)` queries M3/M4 dispatches (`0`/`1`), barriers (`2`), commits (`3`), tracked VRAM bytes (`4`), `maxBufferLength` (`5`), triggers an async non-blocking commit (`6`), or polls GPU completion without blocking (`7`).
-- **Metal 4 compute primitives (`uses [Metal]`, macOS 26+)**: `Metal.allocPrivate(ctx, bytes)` allocates GPU-private (`MTLResourceStorageModePrivate`) buffers (CPU `readU32`/`writeU32`/`writeU64`/`upload`/`download` safely return `0`), `Metal.copyBuf(ctx, dst, dstOff, src, srcOff, bytes)` encodes inline `MTL4ComputeCommandEncoder` buffer copies, `Metal.zero` encodes GPU `fillBuffer` on private buffers or open encoders, `Metal.setParams(ctx, store, off, len)` uploads up to 256 bytes (64 `u32` words; `Metal.setParam` accepts index `< 64`), `Metal.dispatchIndirect(ctx, pso, indBuf, indOff, tx, ty, tz)` encodes indirect threadgroup dispatches (`Metal.stat(ctx, 8)` counts them), and `Metal.barrier` synchronizes `MTLStageDispatch | MTLStageBlit` when a GPU copy or fill precedes the barrier and always orders before both stages.
+  - `Metal.*` (`uses [Metal]`, macOS 26.0+ Apple Silicon): Metal 3.2 / Metal 4.0 / Metal 4.1 compute, textures, and hardware raytracing (`Metal.{open,loadLib,pipeline,alloc,mmapBuf,zero,writeU32,writeU64,readU32,upload,download,setBuf,setParam,dispatch,barrier,sync,stat,info,close,errorStore,deviceNameStore,freeBuf,bufGpuAddr,texAlloc,texUpload,texAllocRgba8,texUploadRgba8,setTex,texId,texFree,accelBuildTriangles,accelBuildInstances,accelBuild,accelUpdate,setAccel,accelId,accelFree}`). `Metal.dispatch(ctx, pso, gx, gy, gz, tx, ty, tz)` takes threadgroup counts, not thread counts: it runs `gx * tx` by `gy * ty` by `gz * tz` threads, and nothing stops them from writing past the end of a buffer. Z3 proves shader version (`3` or `4`), buffer/accel slot `< 11`, texture slot `< 8`, and param index `< 16`. `Metal.loadLib` compiles `.metal` sources or loads precompiled `.metallib` archives directly when the path ends with `.metallib`. On macOS 27.0+, version `4` compiles as MSL 4.1 unless `FIRE_METAL_MSL40=1` opts back into MSL 4.0; `MTLMathModeSafe` stays the default unless `FIRE_METAL_FAST_MATH=1` enables `MTLMathModeRelaxed`. Limits: 32 libraries, 512 PSOs, 8,192 buffers per context. `Metal.info(ctx, which)` queries GPU family (`0`), raytracing (`1`), Apple7+ (`2`), `recommendedMaxWorkingSetSize` (`3`), `hasUnifiedMemory` (`4`), live `currentAllocatedSize` (`5`), `maxThreadsPerThreadgroup.width` (`6`), and Apple10+ GPU with MSL 4.1 enabled for version-4 `.metal` source compilation (`7`). `Metal.stat(ctx, which)` queries M3/M4 dispatches (`0`/`1`), barriers (`2`), commits (`3`), tracked VRAM bytes (`4`), `maxBufferLength` (`5`), triggers an async non-blocking commit (`6`), or polls GPU completion without blocking (`7`).
+- **Metal 4 compute primitives (`uses [Metal]`, macOS 26+)**: `Metal.allocPrivate(ctx, bytes)` allocates GPU-private (`MTLResourceStorageModePrivate`) buffers (CPU `readU32`/`writeU32`/`writeU64`/`upload`/`download` safely return `0`), `Metal.allocFast(ctx, bytes)` allocates unzeroed shared buffers, `Metal.copyBuf(ctx, dst, dstOff, src, srcOff, bytes)` encodes inline `MTL4ComputeCommandEncoder` buffer copies, `Metal.zero` encodes GPU `fillBuffer` on private buffers or open encoders, `Metal.setParams(ctx, store, off, len)` uploads up to 256 bytes (64 `u32` words; `Metal.setParam` accepts index `< 64`), `Metal.dispatchIndirect(ctx, pso, indBuf, indOff, tx, ty, tz)` encodes indirect threadgroup dispatches (`Metal.stat(ctx, 8)` counts them), `Metal.execBatch(ctx, store, byteOff, cmdCount)` (`uses [Metal, Store]`) replays packed 256-byte multi-op command tapes (`op=0` direct/indirect compute & barrier-only, `op=1` `copyBuf`, `op=2` `fillBuffer`, `op=3` GPU-ordered multi-CB `commit`, `op=4` `MTL4CounterHeap` `writeTimestamp`), and `Metal.barrier` synchronizes `MTLStageDispatch | MTLStageBlit` when a GPU copy or fill precedes the barrier and always orders before both stages.
+- **Hardware ray tracing (`uses [Metal]`, macOS 26+)**: `Metal.accelBuildTriangles(ctx, vertices, stride, indices, count)` and `Metal.accelBuildInstances(ctx, instances, count, handles, handleCount)` record a build and return, so many builds run together on the GPU. Each acts as if it had finished before the call returned: it reads what the CPU and earlier dispatches wrote to its inputs, and never what is written later. The inputs can be overwritten or freed right away, and no `Metal.barrier` is needed around a build. A context keeps up to 64 MB of triangle structures as they were built. Beyond that, the first use of new ones waits for the recorded builds and compacts them. A build returns 0 if the stride is below 12 or not a multiple of 4, if a buffer is too short, or if an index lies outside the vertices. Indices that the GPU may still be writing cannot be checked. Keep every structure until the last trace of the instance structures that contain it. `python3 -B bench/check_metal_accel.py` runs the [ordering test](../tests/metal_accel.fire), and `python3 bench/raytracing.py` times builds and traced rays on generated scenes.
+- **Metal errors**: `Metal.sync` returns 0 if a command buffer failed, also one with recorded builds, and `Metal.errorStore()` holds the reason. The driver reports a failure a little after the batch has ended. If that is too late for the `Metal.sync` of a short batch, the next one returns 0. If the GPU finishes nothing for two minutes, the context is lost: every wait and every new command returns 0 from then on.
+- **Public CoreML + IOSurface ANE offload (`uses [Metal]`, macOS 26+)**: Built exclusively on public Apple frameworks (`Foundation`, `CoreML`, `CoreVideo`, `IOSurface`, `Metal`; linked only when imported). `Metal.aneLoad(ctx, specH, specOff, specLen)` (`uses [Metal, Store]`) loads a `.mlmodelc`/`.mlpackage` path or compiles/caches a `"FANE"` v1 128-byte binary descriptor (Static W8 `BLOBFILE` `1x1 conv` SwiGLU FFN with `CACHE_ONLY`/`BLOCKWISE`/`UNSCALED`/`FORCE_RECOMPILE`/`PRELOAD_BATCH` flags; see [sys_metal_ane_mil.h](../runtime/sys_metal_ane_mil.h)) using `MLComputeUnitsCPUAndNeuralEngine`. `PRELOAD_BATCH` loads up to 256 cached `.mlmodelc` models in parallel (`dispatch_apply`) on worker threads without touching `Store` or `_Thread_local` error state, staging them for O(1) claim by subsequent `CACHE_ONLY` calls. `Metal.aneAllocBuf(ctx, width, height, dtype)` allocates a 64B-aligned `IOSurface`-backed `CVPixelBuffer` (`0`=FP16, `1`=INT8) aliased zero-copy as an `MTLBuffer`. `Metal.aneSubmit(ctx, aneH, bindStore, bindOff, bindCount, waitGpu)` (`uses [Metal, Store]`) binds 16-byte `{u32 buf_h, u32 is_output, u64 slot_idx}` entries with `outputBackings` and dispatches asynchronously (optionally waiting on `c->event` via `MTLSharedEvent`). `Metal.aneWait(ctx, jobH, mode)` waits on CPU (`mode=0`, propagating errors into `Metal.errorStore()`) or queues a zero-stall GPU-side `MTL4CommandQueue waitForEvent:` (`mode=1`). `Metal.aneFree(ctx, aneH)` drains dependent jobs and releases the model.
 - **Pure word/byte/float primitives**: `byteGet64`/`byteSet64`/`byteGet32`/`byteSet32`, the [byte masks](#byte-masks) `byteEqMask`/`byteLtMask`, the [byte count](#counting-a-byte) `byteCount`, `Float.*` (IEEE-754 binary64 bits with hardware-inlined ARM64/SSE2 ops), and the [wrapping `Bit.*` / `bit*` / `ctz` ops](#wrapping-bit-operations) (`bitAnd`/`Bit.and` through `bitAdd`/`Bit.add`, `bitSub`/`Bit.sub`, `bitMul`/`Bit.mul`, with Z3 `b < 64` shift obligations and exact 6-step `fire_ctz`).
 - **Standalone entry & trust manifest**: A checked program with a 0-argument `main() : u64` and no `#eval` compiles directly to a standalone executable whose exit status is `main()`'s return value. Run `./firec --axioms FILE.fire` (or `fire axioms`) to verify proofs and print every imported external runtime symbol (`runtime/os.c`, `runtime/float.c`, `runtime/heap.c`, etc.).
 

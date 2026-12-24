@@ -187,6 +187,10 @@ def test(folder):
     huge = 'def big() : u64 := ' + ' ' * (262144 - 60) + '1\ndef use() : u64 := big()'
     check(huge, 0, 0)
     check(huge, 0, 0)
+    # A source of up to 1 MiB has room for this many declarations.
+    many = ''.join(f'def f{i}() : u64 := 1\n' for i in range(40000))
+    check(many, 0, 40000)
+    check(many, 40000, 0)
 
     # A damaged receipt, a busy DB, or a symlink cannot bless an obligation.
     with sqlite3.connect(database) as db:

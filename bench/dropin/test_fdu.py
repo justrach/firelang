@@ -11,7 +11,10 @@ import sys
 import tempfile
 import threading
 
+from test_fgrep import is_emulated
 
+
+LIMIT = 30  # seconds for one run; an emulator on a busy machine can need more
 LINE_RE = re.compile(rb'^\d+\t.+\n$')
 
 
@@ -67,7 +70,7 @@ def run_tool(binary, args, cwd, env, stdin=b'', user=None):
         env=env,
         input=stdin,
         capture_output=True,
-        timeout=30,
+        timeout=LIMIT,
         user=user,
         group=user,
         extra_groups=None if user is None else [],
@@ -394,6 +397,7 @@ THREAD_CASES = [
     ['-k', '-L', 'crowd'], ['-k', '-a', '-L', 'crowd', 'pairs'], ['-k', '-a', '-L', '--exclude=f', 'crowd/', 'many'],
     ['-k', '-L', 'none//', 'none/', 'pairs/a/', 'none'], ['-k', '-a', '-L', '--exclude=f', 'flat/sub7/below//', 'none//'],
     ['-c', *['pairs/a/f', 'none'] * 12000],
+    ['-s', '-k', 'rooms'], ['-k', '-d', '1', 'rooms'], ['-k', '-d', '2', 'rooms', 'pairs'], ['-k', '-d', '4', 'rooms'], ['-b', '-d', '3', '-S', 'rooms'], ['-k', 'rooms'],
     # What is left out depends on the name by which the walk comes to a directory first.
     ['-k', '-L', '--exclude=l*/x1', 'twice'], ['-k', '-L', '-a', '--exclude=d*/x1', 'twice'], ['-s', '-k', '-L', '--exclude=l?/x*/f', 'twice'],
     ['-k', '-L', '-a', '--exclude=l*/d*', 'many'], ['-k', '--exclude=./twice/k*/in/d1', './twice', 'twice/k3/in', 'twice/k11'],
@@ -461,6 +465,23 @@ def build_thread_fixtures(root):
             last = name
     (root / 'none').mkdir()
 
+    # Directories that are shared in parts, some levels down, where the threads add up the totals, and one
+    # of so many names that they are sorted, all of them links to one file.
+    for i in range(6):
+        for x in ('a', 'b'):
+            d = root / 'rooms' / 'east' / f'r{i}' / 'in' / x
+            d.mkdir(parents=True)
+            for k in range(280 + 90 * i):
+                (d / f'{k * 37 % 1009:04d}').write_bytes(b'r' * (k % 7000))
+            for k in range(i):
+                (d / f'0{k}s' / 'in').mkdir(parents=True)
+                (d / f'0{k}s' / 'in' / 'f').write_bytes(b'r' * 9000)
+            (d.parent / f'{x}2').write_bytes(b'r' * 3000)
+    hall = root / 'rooms' / 'east' / 'r7' / 'in' / 'hall'
+    hall.mkdir(parents=True)
+    for k in range(10100):
+        os.link(root / 'rooms' / 'east' / 'r0' / 'in' / 'a2', hall / f'{k}')
+
     for k in range(20):
         for i in range(6):
             for x in (0, 1):
@@ -506,8 +527,7 @@ def run_thread_cases(candidate, gnu_du, work, env):
 
     # Starting threads costs more than they save on a small tree. The memory they share does not
     # fit in 40 MB of address space, so this fails if they are started. An emulator would not fit either.
-    machine = lambda path: Path(path).read_bytes()[18:20]
-    if sys.platform.startswith('linux') and machine(candidate) == machine('/proc/self/exe'):
+    if sys.platform.startswith('linux') and not is_emulated(candidate):
         for i in range(20):
             (top / 'small' / f'd{i}').mkdir(parents=True)
             (top / 'small' / f'd{i}' / 'f').write_bytes(b'x')
@@ -725,6 +745,9 @@ def compare_outputs(cand_out, ref_out, sort_mode, label):
 
 
 def run_suite(candidate):
+    global LIMIT
+    if is_emulated(candidate):
+        LIMIT = 150
     ref_du = find_ref_du()
     gnu_du = find_gnu_du(ref_du)
     bsd_stock = is_bsd_stock_du(candidate)

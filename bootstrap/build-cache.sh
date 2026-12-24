@@ -58,7 +58,7 @@ cache_hashes() {
         "$root/runtime/float.c" "$root/runtime/float.h" "$root/runtime/disk.c" "$root/runtime/distances.c" "$root/runtime/grid.h" \
         "$root/runtime/sys_services.h" "$root/runtime/sys_store.c" "$root/runtime/sys_io.c" "$root/runtime/sys_math.c" \
         "$root/runtime/sys_codec.fire" "$root/runtime/sys_codec_abi.c" "$root/runtime/sys_image.m" \
-        "$root/runtime/sys_metal_internal.h" "$root/runtime/sys_metal_core.m" "$root/runtime/sys_metal_buf.m" "$root/runtime/sys_metal_rt.m" \
+        "$root/runtime/sys_metal_internal.h" "$root/runtime/sys_metal_core.m" "$root/runtime/sys_metal_queue.m" "$root/runtime/sys_metal_buf.m" "$root/runtime/sys_metal_src.m" "$root/runtime/sys_metal_tex.m" "$root/runtime/sys_metal_rt.m" "$root/runtime/sys_metal_rt_dyn.m" "$root/runtime/sys_metal_graph.m" "$root/runtime/sys_metal_ane_mil.h" "$root/runtime/sys_metal_ane_mil.c" "$root/runtime/sys_metal_ane.m" \
         "$root/bench/levenshtein.m"
 }
 

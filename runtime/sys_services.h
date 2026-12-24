@@ -137,6 +137,19 @@ uint64_t fire_sys_metal_accel_build_triangles(uint64_t ctx, uint64_t vert_buf, u
 uint64_t fire_sys_metal_accel_build_instances(uint64_t ctx, uint64_t inst_buf, uint64_t inst_count, uint64_t blas_store, uint64_t blas_count);
 uint64_t fire_sys_metal_set_accel(uint64_t ctx, uint64_t slot, uint64_t accel_h);
 uint64_t fire_sys_metal_accel_free(uint64_t ctx, uint64_t accel_h);
+uint64_t fire_sys_metal_tex_id(uint64_t ctx, uint64_t tex_h);
+uint64_t fire_sys_metal_accel_id(uint64_t ctx, uint64_t accel_h);
+uint64_t fire_sys_metal_tex_alloc(uint64_t ctx, uint64_t w, uint64_t h, uint64_t format);
+uint64_t fire_sys_metal_tex_upload(uint64_t ctx, uint64_t tex_h, uint64_t src_h, uint64_t src_off, uint64_t bytes);
+uint64_t fire_sys_metal_dyn_build(uint64_t ctx, uint64_t store, uint64_t off);
+uint64_t fire_sys_metal_dyn_update(uint64_t ctx, uint64_t accel_h, uint64_t store, uint64_t off, uint64_t rebuild);
+uint64_t fire_sys_metal_alloc_fast(uint64_t ctx, uint64_t bytes);
+uint64_t fire_sys_metal_exec_batch(uint64_t ctx, uint64_t store_h, uint64_t byte_off, uint64_t cmd_count);
+uint64_t fire_sys_metal_ane_load(uint64_t ctx, uint64_t spec_h, uint64_t spec_off, uint64_t spec_len);
+uint64_t fire_sys_metal_ane_alloc_buf(uint64_t ctx, uint64_t width, uint64_t height, uint64_t dtype);
+uint64_t fire_sys_metal_ane_submit(uint64_t ctx, uint64_t ane_h, uint64_t bind_store, uint64_t bind_off, uint64_t bind_count, uint64_t wait_gpu);
+uint64_t fire_sys_metal_ane_wait(uint64_t ctx, uint64_t job_h, uint64_t mode);
+uint64_t fire_sys_metal_ane_free(uint64_t ctx, uint64_t ane_h);
 
 #ifdef __cplusplus
 }
