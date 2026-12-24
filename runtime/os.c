@@ -216,14 +216,14 @@ static FireBuffer *do_io(int kind, uint64_t fd, void *buf, uint64_t len, uint64_
     uint8_t dummy = 0; void *p = len ? buf : &dummy;
     size_t n = len > INT_MAX ? INT_MAX : len; ssize_t rc;
     if (kind == 2 && __atomic_fetch_add(&g_writes, 1, __ATOMIC_SEQ_CST) >> 32) { __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST); for (;;) pause(); }
-    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : (kind == 2) ? write((int)fd, p, n) : lseek((int)fd, (off_t)off, len ? len == 1 ? SEEK_CUR : SEEK_END : SEEK_SET); }
+    do { rc = (kind == 0) ? read((int)fd, p, n) : (kind == 1) ? pread((int)fd, p, n, (off_t)off) : (kind == 2) ? write((int)fd, p, n) : lseek((int)fd, (off_t)off, len == 0 ? SEEK_SET : len == 1 ? SEEK_CUR : len == 2 ? SEEK_END : SEEK_HOLE); }
     while (rc < 0 && errno == EINTR);
     if (kind == 2) __atomic_fetch_sub(&g_writes, 1, __ATOMIC_SEQ_CST);
     return rc < 0 ? make_pair(0, clamp_err(map_errno(errno), 0, 1)) : make_pair((uint64_t)rc, 0);
 }
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *d) { return d ? do_io(0, fd, d->ptr, d->len, 0) : invalid(); }
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *d, uint64_t off) { return d ? do_io(1, fd, d->ptr, d->len, off) : invalid(); }
-FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) { return from < 3 ? do_io(3, fd, "", from, off) : invalid(); }
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) { return from < 4 ? do_io(3, fd, "", from, off) : invalid(); }
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *s) { return s ? do_io(2, fd, (void *)(uintptr_t)s->ptr, s->len, 0) : invalid(); }
 
 FireBuffer *fire_os_map_file(uint64_t fd) {
