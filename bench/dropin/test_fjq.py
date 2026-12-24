@@ -1387,6 +1387,10 @@ MODULE_CALLS = [
 ]
 
 
+MODULE_PATHS = ['../b', 'a/../b', '..', 'x/..', 'pack/pack', 'x/y/y', 'a//b', 'a///b', './b', '././b', './a/./b', 'a\\b', '../a\\b', 'q/q/../r', '../q/q', '//b', '/lib/b', 'a/', 'a//',
+                'a/b/a/b', '..b', '', '/', '.', '...', '/b', 'b/..b', 'aa/a', 'a/aa', 'pack/']
+
+
 def check_modules(ref_jq, candidate, work, env):
     """import, include, data files, -L and ~/.jq."""
     top = (work / 'modules').resolve()
@@ -1396,6 +1400,7 @@ def check_modules(ref_jq, candidate, work, env):
     here = {**env, 'HOME': str(top / 'home')}
     calls = [['-L', 'lib', '-nc', *call] for call in MODULE_CALLS]
     calls += [['-nc', *call, *flags] for call in MODULE_CALLS[:12] for flags in ([], ['-Llib/pack', '-L', './sub/../lib'], ['-L', str(top / 'lib')])]
+    calls += [['-L', 'lib', '-nc', f'import "{path}" as a{more}; 1'] for path in MODULE_PATHS for more in ('', ' {optional:true}')]
     calls += [['-nc', '-f', 'sub/prog.jq'], ['-nc', '-f', 'sub/prog2.jq'], ['-L', 'sub', '-nc', '-f', 'sub/prog.jq'], ['-nc', '1', '-L'], ['-nL', 'lib', '1'], ['--library-path', 'lib', '-n', '1'],
               ['-nc', 'include "lib/b"; g'], ['-nc', f'include "{top}/lib/b"; g'], ['-nc', 'include "b" {search:"%s/lib"}; g' % top], ['-L', 'nonex', '-nc', 'get_search_list'],
               ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
