@@ -18,7 +18,7 @@ function Get-FireHostTarget {
 # PowerShell 5.1 redirects native stdout as text. Keep object bytes intact.
 function Invoke-FireCompiler {
     param([string]$Compiler, [string]$Source, [string]$Object,
-          [ValidateSet('--system','--check','--explain','')][string]$Mode = '', [string]$Target = '')
+          [ValidateSet('--system','--check','--explain','--checked','--tested','')][string]$Mode = '', [string]$Target = '')
     $flags = $Mode
     if ($Target) {
         if (!$FireTriples.ContainsKey($Target)) { throw 'Unsupported Fire target' }
@@ -59,6 +59,11 @@ function Invoke-FireCompiler {
         }
         if ($writeError) { throw $writeError }
         if ($Mode -eq '--explain' -and $diagnostic) { [Console]::Error.WriteLine($diagnostic) }
+        if ($Mode -in '--checked','--tested') {
+            $places = [regex]::Matches($diagnostic, '(?m)^note: line').Count
+            if ($places -eq 1) { [Console]::Error.WriteLine('note: a proof is missing, so the program tests 1 place when it runs') }
+            elseif ($places) { [Console]::Error.WriteLine("note: proofs are missing, so the program tests $places places when it runs") }
+        }
     } finally {
         $src.Dispose()
         if ($dest) { $dest.Dispose() }

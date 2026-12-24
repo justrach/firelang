@@ -75,6 +75,11 @@ def main(): u64 uses [Io] := {
   conditions around: `while i < len(s) { ... s[i] ... i + 1 ...}`, `if d != 0 { ... x / d ... }`, or
   `requires i < len(s)` at the function. Or avoid the question: `+= -= *=` and `+% -% *%` wrap at 2^64 and need no proof,
   `at(s, i)` and `item(xs, i)` are 0 outside.
+- **Without a proof**: `fire run --checked FILE` and `fire build --checked FILE` accept a place without a proof. The program
+  tests it when it runs and stops there: `stopped at line 7, column 12: index 5 is outside, the length is 5`. With it
+  `+= -= *=` do not wrap either, and `at`, `item`, `setAt`, `setItem`, `last` and `pop` stop if the place does not exist, so
+  it also finds mistakes in a program that builds without it. `+%= -%= *%=` always wrap; `atOr(s, i, d)` and
+  `itemOr(xs, i, d)` are `d` outside.
 - **Buffers**: `push(b, x);` changes `b`. A function of yours may change its `ByteBuf` parameters too, and the caller has
   them behind the call: `def add(b: ByteBuf, x: u64): u64 := { push(b, x); len(b) }`, then `let n := add(b, 7);`. One that
   returns its buffer is a statement, `line(b, 7);`; within an expression, `print(push(b, x))`, it takes `b` away. So does
@@ -112,7 +117,7 @@ The library, without an import (`fire std` lists it, `fire std WORD` searches it
 | Walk through text | `lineEnd(s, i)`, `skipSpace(s, i)`, `wordEnd(s, i)`, `find(s, i, c)`, `findText(s, i, t)`: a place, `len(s)` if none |
 | Compare | `equal(s, t)`, `startsWith(s, t)`, `compare(s, t)`: 0 less, 1 equal, 2 greater |
 | Build text | `byteBuf(0)`, `push(b, c)`, `append(b, s)`, `pushMany(b, c, n)`, `setAt(b, i, c)` |
-| Lists of numbers | `byteBuf(0)`, `push64(xs, x)`, `count(xs)`, `item(xs, i)`, `setItem(xs, i, x)`, `addItem(xs, i, x)`: adds x, a shorter list grows, `insertItem(xs, i, x)`, `removeItem(xs, i)`, `last(xs)`, `pop(xs)` |
+| Lists of numbers | `byteBuf(0)`, `push64(xs, x)`, `count(xs)`, `item(xs, i)`, `itemOr(xs, i, d)`, `setItem(xs, i, x)`, `addItem(xs, i, x)`: adds x, a shorter list grows, `insertItem(xs, i, x)`, `removeItem(xs, i)`, `last(xs)`, `pop(xs)` |
 | Sort | `sort(xs)`, `sortRows(xs, w)` for rows of w numbers, `sortTexts(s, xs, w)` for texts `s[a..b]` |
 | Search a sorted list | `lowerBound(xs, x)`: how many are less than x, `upperBound(xs, x)`: how many are at most x |
 | Smallest first | `heapPush(h, x)`, `item(h, 0)` is the smallest, `heapPop(h)` takes it away; begin with `byteBuf(0)` |

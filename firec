@@ -13,6 +13,8 @@ use_driver_link=no
 previous=
 
 help() {
+    checks='  --checked  test when the program runs what Fire cannot prove, and stop with the place and status 101;
+             += -= *=, item, at, setItem, setAt, last and pop stop too, where they would wrap or do nothing'
     profiles='profiles: --release (-r), --fast, --small, or --profile dev|release|fast|small'
     targets='targets: linux-x64 linux-arm64 windows-x64 windows-arm64 macos-x64 macos-arm64'
     case ${1:-} in
@@ -40,11 +42,13 @@ help() {
         doctor) echo 'usage: fire doctor [--json]' ;;
         guide) echo 'usage: fire guide  (the language on one page)' ;;
         std) echo 'usage: fire std [WORD]  (functions that every program can use)' ;;
-        build) echo "usage: fire build [FILE] [-o PATH] [--lib SYMBOL] [--target TARGET] [PROFILE]
+        build) echo "usage: fire build [FILE] [-o PATH] [--lib SYMBOL] [--target TARGET] [--checked] [PROFILE]
        fire build FILE --system --lib SYMBOL -o OUT.o [--target TARGET]  (unproved)
+$checks
 $profiles
 $targets" ;;
-        run) echo "usage: fire run [FILE] [PROFILE]
+        run) echo "usage: fire run [FILE] [--checked] [PROFILE]
+$checks
 $profiles" ;;
         tune|evolve) echo "usage: fire $1 FILE [--map NAME:COUNT ...] [-o PATH]"
             if [ "$1" = evolve ]; then echo '       fire evolve propose [--push] | verify FILE  (macOS ARM64 checkout)'; fi ;;
@@ -59,8 +63,8 @@ $profiles" ;;
   axioms [FILE]               verify proofs and report external runtime axioms
   port / transpile FILE ...   translate scalar Zig or Rust to checked Fire
   explain [FILE]              show proof-guided rewrites and loop plans
-  build [FILE] [-o PATH] [--target TARGET] [PROFILE]
-  run [FILE] [PROFILE]        build and execute
+  build [FILE] [-o PATH] [--target TARGET] [--checked] [PROFILE]
+  run [FILE] [--checked] [PROFILE]  build and execute
   fmt [FILE] [--check]        normalize whitespace
   lint [FILE ...] [--strict] [--json]  check scalar code (Python 3.9+ and Z3)
   rules [CODE] [--json]       list lint rules or explain one warning
@@ -138,8 +142,27 @@ locate() {
 compile() {
     compiled=$1; shift
     proved=0
-    { located=$("$@" < "$compiled" 2>&1 >&4); } 4>&1 || proved=$?
-    [ "$proved" = 0 ] || located=${located:-"the compiler ended with status $proved and no message; this is a bug in Fire"}
+    case ${checked:-no} in
+        yes)
+            { located=$("$@" --checked < "$compiled" 2>&1 >&4); } 4>&1 || proved=$?
+            # A fact about a loop may hang on a place without a proof. Then the program tests more places.
+            case $proved:${located##*firec: byte } in
+                1:*'cannot prove'*|1:*inconclusive*)
+                    proved=0
+                    { located=$("$@" --tested < "$compiled" 2>&1 >&4); } 4>&1 || proved=$? ;;
+            esac ;;
+        *) { located=$("$@" < "$compiled" 2>&1 >&4); } 4>&1 || proved=$? ;;
+    esac
+    if [ "$proved" = 0 ]; then
+        notes=$(printf '%s\n' "$located" | grep -c '^note: line' || :)
+        case $notes in
+            0) ;;
+            1) echo 'note: a proof is missing, so the program tests 1 place when it runs' >&2 ;;
+            *) echo "note: proofs are missing, so the program tests $notes places when it runs" >&2 ;;
+        esac
+        return 0
+    fi
+    located=${located:-"the compiler ended with status $proved and no message; this is a bug in Fire"}
     locate "$compiled" "$located"
     return "$proved"
 }
@@ -324,7 +347,7 @@ case "$action:${1:-}" in
         "$root/firec" "$action" "$stage/maps.fire" -o "$out"
         exit ;;
 esac
-target=; triple=; out=; suffix=; profile=; input=; fmt_check=no; lib_sym=; incremental=no; sys_mode=no
+target=; triple=; out=; suffix=; profile=; input=; fmt_check=no; lib_sym=; incremental=no; sys_mode=no; checked=no
 while [ $# -gt 0 ]; do
     case $1 in
         -h|--help) help "$action"; exit ;;
@@ -334,6 +357,9 @@ while [ $# -gt 0 ]; do
             case $action in build|axioms) ;; *) usage ;; esac
             [ "$sys_mode" = no ] || usage
             sys_mode=yes ;;
+        --checked)
+            case $action in build|run) ;; *) usage ;; esac
+            checked=yes ;;
         --incremental)
             [ "$action:$incremental" = check:no ] || usage
             [ -f "$root/bootstrap/proofcache.c" ] || fail '--incremental requires a Fire source checkout'
@@ -379,6 +405,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+[ -z "$lib_sym" ] || [ "$checked" = no ] || fail '--checked is for programs, not for libraries'
 # Never compile an implicit project or link an executable as a system library.
 if [ "$sys_mode" = yes ]; then
     [ "$action" != build ] || [ -n "$lib_sym" ] || usage
@@ -562,7 +589,7 @@ cache=
 # shellcheck disable=SC3028
 case ${lib_sym:+lib}:$action:$target:${OSTYPE:-} in
     build::darwin*)
-        if [ -f "$input" ] && [ -r "$root/bootstrap/build-cache.sh" ]; then
+        if [ "$checked" = no ] && [ -f "$input" ] && [ -r "$root/bootstrap/build-cache.sh" ]; then
             # shellcheck source=bootstrap/build-cache.sh
             . "$root/bootstrap/build-cache.sh"
             use_driver_link=cold

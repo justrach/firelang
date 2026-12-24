@@ -1,0 +1,13 @@
+The same loop of 300,000,000 rounds (xorshift, then `if x & 1 = 0 { a += x; } else { b := b ^ i; }`), x86-64, `firec build`:
+
+  4_loop_fast_no_buffer.fire             0.62 s   all names in registers, the if is two cmov
+  4_loop_slow_buffer_in_function.fire    2.97 s   same loop; the function also has `let out := byteBuf(0);`,
+                                                  which the loop never touches. Every let is a stack slot, the
+                                                  condition is stored and tested twice with jumps.
+  4_loop_fast_in_helper.fire             0.63 s   the loop in a function of its own, called from the one with the buffer
+  C, cc -O2                              1.20 s   (a branch that is wrong half of the time)
+
+Smaller bodies do not fall off: with one shift instead of three the function with the buffer takes 0.47 s.
+Also slow: the loop in main with `print(f"{a} {b} {x}\n")` behind it (2.26 s), with `let s := readStdin();`
+before it (3.40 s), and with a ByteBuf parameter that the function changes behind the loop (3.34 s).
+A ByteBuf parameter that is only read costs nothing (0.59 s).

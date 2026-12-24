@@ -13,7 +13,7 @@ file == 1 && /^--/ { if (note == "#" || used) note = ""; used = 0; note = note (
 file == 1 && /^(partial )?def std\./ {
     sub(/^(partial )?def std\./, "")
     if ($0 ~ /^[A-Za-z0-9]*_\(/) next
-    sub(/ :=.*/, "")
+    sub(/ :=.*/, ""); sub(/ requires .*/, "")
     used = 1; show("  " $0, note); next
 }
 file == 1 && /^$/ { note = "" }

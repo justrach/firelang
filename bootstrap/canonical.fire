@@ -22,4 +22,4 @@ def spRe(guard):=if ce(e2(guard))=1 then woEx(ce(guard))else ce(guard)
 def spCu(guard,binder):=if ce(guard)<17||ce(guard)>20 then 0 else let a:=e2(guard);let c:=e3(guard);let x:=if ce(a)=1 then c else a;let k:=if ce(a)=1 then a else c;if ce(x)!=5||e6(x)!=1||e7(x)!=binder||ce(k)!=1||e6(k)!=1 then 0 else let b:=eN(k);let op:=spRe(guard);if op=17||op=20 then b else if b=18446744073709551615 then 0 else b+1
 -- Call only for a validated split. Keep the two subtrees attached to
 -- their original intervals even when the predicate has reversed polarity.
-def spAr(branch,lower:bool):=let a:=spRe(e2(branch))<=18;if a=lower then e3(branch)else e4(branch)
+def gq(branch,lower:bool):=let a:=spRe(e2(branch))<=18;if a=lower then e3(branch)else e4(branch)

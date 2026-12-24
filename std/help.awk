@@ -24,7 +24,7 @@ file == 2 {
         name = substr(line, 1, RLENGTH - 1); sub(/.*def /, "", name)
         head = line; sub(/^[ \t]*(partial )?def /, "", head)
         if (head ~ / :=/) sub(/ :=.*/, "", head)
-        if (library) { sub(/^std\./, "", name); sub(/^std\./, "", head) }
+        if (library) { sub(/^std\./, "", name); sub(/^std\./, "", head); sub(/ requires .*/, "", head) }
         if (name !~ /_$/) add(name, head)
     }
     if (!library) variables(line)
@@ -113,6 +113,8 @@ END {
         if (out == "" && word in sign) out = "\n  `" word "` is a function: " sign[word]
         if (out == "") out = "\n  A name begins as a parameter or with let NAME := VALUE; and ends with its block."
     } else out = block("?", said)
+    if (said ~ /inconclusive|^cannot prove (addition|subtraction|multiplication|divisor|shift|call req|slice bounds|byte|ByteBuf|(array|word slice|buffer|atomic) index)/)
+        out = out "\n  Or use --checked: fire run --checked FILE. Then the program tests this place when it runs."
     if (said ~ /^expected (u64|bool|Bytes|ByteBuf|MutBytes|MutByteBuf|Buffer|View|owned|nat)|argument|call requirement|this call|unhandled|error|service/) {
         word = call(at)
         if (word in sign) out = out "\n  " sign[word]

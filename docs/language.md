@@ -33,7 +33,8 @@ def digits(s: Bytes) : u64 := {
 |---|---|
 | `let x := e;` | begins the name `x`, which ends with its block. It may hide an `x` from outside. If the block then never uses the new one, that is an error, because `x := e;` was probably meant |
 | `x := e;` or `x = e;` | changes a name that exists already |
-| `x += e;` `-=` `*=` `/=` `%=` | the same with an operator; `+= -= *=` wrap at 2^64 like `+% -% *%` |
+| `x += e;` `-=` `*=` `/=` `%=` | the same with an operator; `+= -= *=` wrap at 2^64 like `+% -% *%`, except with [`--checked`](#places-without-a-proof) |
+| `x +%= e;` `-%=` `*%=` | the same with `+% -% *%`: wraps in every build |
 | `push(b, 1);` | changes `b`: a call that takes a `ByteBuf` first and returns one gives it back to the same name. `add(b, 1);` with any other result changes `b` too, if `add` does |
 | `if c { } else if d { } else { }` | without a value; `if c then a else b` is a value |
 | `while c { }` | |
@@ -84,11 +85,26 @@ def main() : u64 uses [Io] := {
 - Numbers are decimal (`1_000_000`) or, in versions after 0.0.3.12, hexadecimal (`0xFF`, `0x7ff0_0000_0000_0000`).
 - `+ - *` are proved to stay in range. `+% -% *%` wrap at 2^64. `& | ^ << >>` are the operators for `Bit.and`, `Bit.or`, `Bit.xor`, `Bit.shl` and `Bit.shr`, with the precedence of Rust; a shift distance is proved to be below 64.
 
-[`std/std.fire`](../std/std.fire) is the standard library, about 330 lines of checked Fire: input and output, numbers as text, search, lists of numbers, sorting, and maps from texts to numbers. Every program can use it without an import; `fire std` lists it. Fire checks and compiles only the functions that a program uses. A definition of your own with the same name wins, and `std.NAME` still means the one of the library. No function in it asks its caller for a proof. A place outside a text or a list reads as 0. Library packages and `--system` code do not get it. The hash of its maps is fixed, so someone who chooses the keys can make them slow.
+[`std/std.fire`](../std/std.fire) is the standard library, about 330 lines of checked Fire: input and output, numbers as text, search, lists of numbers, sorting, and maps from texts to numbers. Every program can use it without an import; `fire std` lists it. Fire checks and compiles only the functions that a program uses. A definition of your own with the same name wins, and `std.NAME` still means the one of the library. No function in it asks its caller for a proof. A place outside a text or a list reads as 0, or stops the program [with `--checked`](#places-without-a-proof). Library packages and `--system` code do not get it. The hash of its maps is fixed, so someone who chooses the keys can make them slow.
 
 An error of the compiler comes with its place and, for the common ones, with help from [`std/help.txt`](../std/help.txt): what the message means, the names closest to an unknown one, and the type of the function in question. `fire check --json` has the same text in `diagnostic`.
 
 A definition may be used above the place where it is defined; the order in the file does not matter. Functions may call themselves and each other, also from a loop. Such a function is *partial*, like one with a loop and like every function that calls a partial one: Fire does not prove that it ends. So theorems and contracts cannot use it, and its callers know only its `ensures`. What it promises is proved as usual, and a call in the circle may use the promises of the function that it calls. `partial def` says the same to the reader; the compiler does not need it. A function that calls itself as its last step runs as a loop. Every other call uses about 100 bytes of stack, also between the functions of a circle, so 8 MB are enough for some 50,000 calls inside each other. A deeper recursion ends the program with a segmentation fault: use a loop for work on every byte of a file.
+
+## Places without a proof
+
+`fire check`, `fire build` and `fire run` want a proof that no `+ - *` leaves the 64 bits, no index is outside, no divisor is 0, no shift is by more than 63, and that each `requires` holds at the call. `fire build --checked` and `fire run --checked` accept a program without some of these proofs. The program then tests those places when it runs and stops before anything wrong happens, with the status 101:
+
+```
+stopped at line 7, column 12: index 5 is outside, the length is 5
+```
+
+What is proved is not tested, and the compiler says how many places are left. With `--checked`
+
+- `+=`, `-=` and `*=` in your program do not wrap: they are proved or tested like `+`, `-` and `*`. `+%=`, `-%=` and `*%=` wrap in every build.
+- `at`, `item`, `setAt`, `setItem`, `last` and `pop` stop if the place does not exist. Without it they give 0 or change nothing. `atOr(s, i, d)` and `itemOr(xs, i, d)` give `d` outside in every build.
+
+So a program that runs to its end with `--checked` gives the same result without it, if it builds, and `--checked` finds mistakes that wrap or read 0 unseen. The option changes nothing about `ensures`, theorems, `@grid`, the services and the workers of parallel loops: these always need their proofs. A worker of `parFor` that is stopped ends the whole program. A program built this way is not proved, and `fire check` says what is missing.
 
 ## Contracts
 

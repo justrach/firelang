@@ -51,8 +51,8 @@ $commands = [ordered]@{
     port = '[--from zig|rust] FILE ... [-o OUT.fire]  translate scalar Zig or Rust to checked Fire'
     transpile = 'alias for port'
     explain = '[FILE]  show proof-guided rewrites and loop plans'
-    build = '[FILE] [-o PATH] [--target TARGET] [PROFILE]'
-    run = '[FILE] [PROFILE]  build and execute'
+    build = '[FILE] [-o PATH] [--target TARGET] [--checked] [PROFILE]'
+    run = '[FILE] [--checked] [PROFILE]  build and execute'
     fmt = '[FILE] [--check]  normalize whitespace'
     lint = '[FILE ...] [--strict] [--json]  check scalar code (Python 3.9+ and Z3)'
     rules = '[CODE] [--json]  list lint rules or explain one warning'
@@ -73,6 +73,10 @@ function Show-FireHelp([string]$Command) {
         foreach ($key in $commands.Keys) { Write-Output "  $key $($commands[$key])" }
         Write-Output '  --version, -V' 'Without FILE, use fire.toml and src/main.fire in the current directory.'
         Write-Output 'Checkout-only Python tools: wasm, emit-c, zig-lib'
+    }
+    if ($Command -cin 'build','run') {
+        Write-Output '  --checked  test when the program runs what Fire cannot prove, and stop with the place and status 101;' `
+                     '             += -= *=, item, at, setItem, setAt, last and pop stop too, where they would wrap or do nothing'
     }
     if (!$Command -or $Command -cin 'build','run') {
         Write-Output 'profiles: --release (-r), --fast, --small, or --profile dev|release|fast|small'
@@ -134,11 +138,12 @@ function Invoke-FireCommand {
         return
     }
     $file = $target = $name = $profile = ''
-    $fmtCheck = $jsonSeen = $false
+    $fmtCheck = $jsonSeen = $checked = $false
     for ($i = 1; $i -lt $args.Count; $i++) {
         $arg = [string]$args[$i]
         if ($arg -ceq '--json' -and $json -and !$jsonSeen) { $jsonSeen = $true; continue }
         if ($arg -ceq '--check' -and $action -ceq 'fmt') { $fmtCheck = $true; continue }
+        if ($arg -ceq '--checked' -and $action -cin 'build','run') { $checked = $true; continue }
         if ($arg -ceq '-o' -and $action -ceq 'build' -and !$name) {
             $name = [string]$args[++$i]
             if ([string]::IsNullOrWhiteSpace($name) -or $name.StartsWith('-')) { throw $usage }
@@ -239,7 +244,7 @@ function Invoke-FireCommand {
             Invoke-FireTests $compiler $source $tests $work $file
             return
         }
-        Invoke-FireChecked $compiler $source "$work/main.o" -Target $target -Name $shownName
+        Invoke-FireChecked $compiler $source "$work/main.o" -Mode $(if ($checked) { '--checked' } else { '' }) -Target $target -Name $shownName
         Invoke-FireLink "$work/main.o" $program -Target $target -Optimize $optimize
         if ($action -ceq 'run') { & $program; exit $LASTEXITCODE }
         if ($action -ceq 'doctor') {

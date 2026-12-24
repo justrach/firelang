@@ -1,0 +1,24 @@
+Messages that cost an attempt each. Every block is one file; the line below it is what firec check prints.
+
+--- a.fire
+def main(): u64 uses [Io] := { let a := 5; a ^= 3; print(f"{a}\n") }
+a.fire:1:47: expected an expression        (help: is empty. += -= *= /= %= and the undocumented +%= -%= *%= work; ^= &= |= <<= >>= do not)
+
+--- b.fire
+def f(x: u64): u64 throws [E] := { if x > 2 { throw E; } x }
+def g(): u64 := { let t := 0; for i in 0..5 { let q := try f(i) catch _ then break; t += q; } t }
+#eval g()
+b.fire:2:78: `break` is a reserved word; choose another name     (the same for continue)
+
+--- c.fire   (2 lines)
+def std.at(s: Bytes, i: u64): u64 := 0
+#eval std.at("a", 0)
+c.fire:119:5: duplicate declaration        (line 119 of std/std.fire, shown under the name of the program)
+
+--- d.fire   (1 line, ends inside an expression)
+def main(): u64 := 1 +
+firec: byte 24: expected an expression (line 3, column 1): #std     (first line of the message and of --json "diagnostic" shows the internal mark)
+
+--- e.fire
+def run(s: Bytes): u64 throws [Bad] uses [Io] := 0
+e.fire:1:37: expected ':=' after signature   (uses must stand before throws; the help says so, but either order could be read)

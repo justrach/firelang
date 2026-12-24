@@ -3,15 +3,15 @@
 -- supported hosts. Send the version of the *loaded* solver, not a CLI probe.
 def prCS():=
 -- 163/164: reusable b and byte cursor for the lowered part of a key.
-let b:=put(163,neB(262144));let c:=neB(24);let d:=sys_Z3_get_version(c,c+4,c+8,c+12);
+let b:=pu(163,gS(262144));let c:=gS(24);let d:=sys_Z3_get_version(c,c+4,c+8,c+12);
 -- The heap/slice preludes also affect solver tactic selection. Key them
 -- rather than disabling independent scalar proofs in a mixed program.
-let e:=rtStore(c+16,ce(106)+2*ce(108)+(if ce(112)=0 then 0 else 4));obWr(c,24)
-def prCE():=obWr(neB(24),24)
+let e:=rtStore(c+16,ce(106)+2*ce(108)+(if ce(112)=0 then 0 else 4));gC(c,24)
+def prCE():=gC(gS(24),24)
 -- The helper hashes opaque, length-framed bytes. Prefix the source with
 -- typed lowering data, including the *values* of generated literals: error
 -- IDs are arena indices and can change without editing this declaration.
-def prFi(value):bool:=let b:=ce(164);b<262144&& let c:=rtStore(ce(163)+b,value);let d:=put(164,b+8);true
+def fF(value):bool:=let b:=ce(164);b<262144&& let c:=rtStore(ce(163)+b,value);let d:=pu(164,b+8);true
 -- Accept only trees for which smRa can emit the ordinary equation. A
 -- service's ioN is a fresh, locally declared symbol, not a callee or a
 -- reusable value. A call through an opaque *wrapper* still has a D edge.
@@ -21,11 +21,11 @@ if op=16 then tag<8388608 else if tag!=0 then(op>=34&&op<=38&&tag=op)||(op=34&&t
 def prDe(e):bool:=if e=0 then true else let op:=ce(e);let a:=e8(e);if!prNo(e,op,a)then false else
 -- Heap callbacks were removed from the argument list by heCa.
 -- For array operations E[7] instead points to a local initializer.
-let i:=e7(e);let b:=(op=6&&i!=0)||(op>=40&&op<=42);if b&&i=0 then false else let c:=if b then put(alloc(1),i)else 0;let d:=e1(e);let f:=op=1&&e1(d)=0;let g:=(if e2(e)=0 then 0 else 1)+(if e5(e)=0 then 0 else 2)+(if f then 4 else 0)+(if b then 8 else 0);let h:=op+64*e6(e)+512*g+8192*a;
+let i:=e7(e);let b:=(op=6&&i!=0)||(op>=40&&op<=42);if b&&i=0 then false else let c:=if b then pu(ai(1),i)else 0;let d:=e1(e);let f:=op=1&&e1(d)=0;let g:=(if e2(e)=0 then 0 else 1)+(if e5(e)=0 then 0 else 2)+(if f then 4 else 0)+(if b then 8 else 0);let h:=op+64*e6(e)+512*g+8192*a;
 -- The upper bound of a local slice is both E[3] and E[2]'s next link.
-prFi(h)&&(!f||prFi(e2(d)))&&prDe(e2(e))&&(op=31||prDe(e3(e)))&&prDe(e4(e))&&prDe(e5(e))
-def prPa(p):bool:=if p=0 then prFi(0)else e1(p)>=1&&e1(p)<=7&&prFi(e1(p))&&prPa(e2(p))
-def prRe(d):bool:=if ce(8)=0||ce(57)!=0||e3(d)=0||e3(d)>4 then false else let a:=ce(d+17);let b:=ce(d+9);if a>=b||b>size()then false else
+fF(h)&&(!f||fF(e2(d)))&&prDe(e2(e))&&(op=31||prDe(e3(e)))&&prDe(e4(e))&&prDe(e5(e))
+def prPa(p):bool:=if p=0 then fF(0)else e1(p)>=1&&e1(p)<=7&&fF(e1(p))&&prPa(e2(p))
+def prRe(d):bool:=if ce(8)=0||ce(57)!=0||e3(d)=0||e3(d)>4 then false else let a:=ce(d+17);let b:=ce(d+9);if a>=b||b>d4()then false else
 -- D ids are local to this invocation. The driver replaces each with its
 -- transitive digest. Send the actual parsed g; never reopen the file.
-let c:=alloc(3);let e:=put(164,0);let f:=b-a;if!prFi(f)||!prFi(e3(d))||!prFi(eF(d))||!prFi(ce(d+18))||!prPa(e2(d))||!prDe(e4(d))||!prFi(0)||!prDe(e5(d))||!prFi(0)||!prDe(e6(d))||ce(164)+f>262144 then false else let id:=put(c,d);let g:=put(c+1,ce(164)+f);let h:=put(c+2,ce(1)-c-3);let m:=rtRoot()+c*8;let i:=obWr(m,(h+3)*8);let j:=obWr(ce(163),ce(164));let k:=obWr(source()+a,f);if sys_read(1,m,1)!=1||byte(m,0)>1 then(let l:=aC(a,"invalid proof cache reply");false)else byte(m,0)=1
+let c:=ai(3);let e:=pu(164,0);let f:=b-a;if!fF(f)||!fF(e3(d))||!fF(eF(d))||!fF(ce(d+18))||!prPa(e2(d))||!prDe(e4(d))||!fF(0)||!prDe(e5(d))||!fF(0)||!prDe(e6(d))||ce(164)+f>262144 then false else let id:=pu(c,d);let g:=pu(c+1,ce(164)+f);let h:=pu(c+2,ce(1)-c-3);let m:=rtRoot()+c*8;let i:=gC(m,(h+3)*8);let j:=gC(ce(163),ce(164));let k:=gC(dO()+a,f);if sys_read(1,m,1)!=1||ds(m,0)>1 then(let l:=aC(a,"invalid proof cache reply");false)else ds(m,0)=1

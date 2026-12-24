@@ -1,0 +1,15 @@
+macOS build cache: read only, not run (this machine is Linux). Nothing below is reproduced.
+
+Looked for a stale reuse and found none:
+- cache_hit hashes "$input", which at that point is the program with std/std.fire behind it (firec line 423 runs
+  before line 578), so a change of the library is seen. Packages are composed into the same file.
+- The record holds the hashes of the executable, compiler, firec, link.sh, build-cache.sh, sys-codec-runtime.sh,
+  console.tbd and of every runtime file that link.sh names after `arch=`; every header that a runtime file includes
+  is in cache_hashes (compared with `grep '#include "'` over runtime/).
+- Removing `: > "$work/external"` for the codec is covered: sys_codec.fire, sys_codec_abi.c, the script and the compiler
+  are all hashed.
+
+Suspected, cache not used: build-cache.sh line 20 turns the cache off for any LIBRARY_PATH other than /usr/local/lib and
+any CPATH other than /usr/local/include. Both values are already part of the key (lines 50 and 103), so the test only
+costs: a shell with LIBRARY_PATH=/opt/homebrew/lib (a usual way to find z3 or gmp) proves and links every build again,
+without a word. bench/check_build_cache.py cannot notice, its builds get only PATH, HOME, DEVELOPER_DIR and PKG_CONFIG_PATH.

@@ -1,0 +1,23 @@
+-- Each line "a b" is an interval [a, b]. Print the merged intervals in order.
+def main(): u64 uses [Io] := {
+  let s := readStdin();
+  let xs := byteBuf(0);
+  for line in lines(s) {
+    let v := numbers(line);
+    if count(v) >= 2 { push64(xs, item(v, 0)); push64(xs, item(v, 1)); }
+  }
+  sortRows(xs, 2);
+  let out := byteBuf(0);
+  let n := count(xs) / 2;
+  if n = 0 { return print("no intervals\n"); }
+  let lo := item(xs, 0);
+  let hi := item(xs, 1);
+  for i in 1..n {
+    let a := item(xs, 2 * i);
+    let b := item(xs, 2 * i + 1);
+    if a <= hi { hi := max(hi, b); }
+    else { append(out, f"{lo} {hi}\n"); lo := a; hi := b; }
+  }
+  append(out, f"{lo} {hi}\n");
+  print(out)
+}

@@ -20,6 +20,7 @@ from pathlib import Path
 from fuzz_statements import ROOT, run
 
 M = 2**64 - 1
+WRAP = '%'          # += and -= wrap; '': they stop
 SEEDS = '''
 def f(s: Bytes, p: u64, q: u64): u64 := { let i := 0; let t := 0; while i + 1 < len(s) { if s[i] > s[i + 1] { t += 1; } i += 1; } t }
 def f(s: Bytes, p: u64, q: u64): u64 := { let t := 0; let i := len(s); while i > 0 { i -= 1; t = t *% 31 +% s[i]; } t }
@@ -234,7 +235,7 @@ class Parser:
             self.eat()
             self.eat()
             e = self.value()
-            s = 'set', a, e if b == '=' else (b[0] + '%', ('name', a), e)     # += and -= wrap
+            s = 'set', a, e if b == '=' else (b[0] + WRAP, ('name', a), e)
         else:
             s = 'value', self.value()
             if self.t[self.i] != ';':

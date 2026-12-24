@@ -1,0 +1,13 @@
+def main(): u64 := {
+  let n := 20000000;
+  let a := pushMany(byteBuf(0), 1, n);
+  let c := 0;
+  for i in 2..n {
+    if at(a, i) = 1 {
+      c += 1;
+      let j := i *% i;
+      while j < n { a := setAt(a, j, 0); j += i; }
+    }
+  }
+  c % 100
+}

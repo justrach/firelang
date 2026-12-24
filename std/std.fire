@@ -77,7 +77,7 @@ partial def std.number_(s: Bytes, i: u64, x: u64) : u64 :=
   if i < len(s) && std.isDigit(s[i]) then std.number_(s, i + 1, x *% 10 +% (s[i] - '0')) else x
 
 -- The same for a signed number: a '-' may stand at i. The result is in two's complement.
-partial def std.signed(s: Bytes, i: u64) : u64 := if std.at(s, i) = '-' then 0 -% std.number(s, i +% 1) else std.number(s, i)
+partial def std.signed(s: Bytes, i: u64) : u64 := if std.at0_(s, i) = '-' then 0 -% std.number(s, i +% 1) else std.number(s, i)
 
 -- The end of the decimal digits that start at i. It is i if there are none.
 partial def std.numberEnd(s: Bytes, i: u64) : u64
@@ -106,21 +106,25 @@ partial def std.numbers_(s: Bytes, i: u64, signs: bool, xs: ByteBuf) : ByteBuf :
   else if !std.isDigit(s[i]) then std.numbers_(s, i + 1, signs, xs)
   else
     let x := std.number(s, i);
-    let x := if signs && std.at(s, i -% 1) = '-' then 0 -% x else x;
+    let x := if signs && std.at0_(s, i -% 1) = '-' then 0 -% x else x;
     std.numbers_(s, std.numberEnd(s, i), signs, push64(xs, x))
 
 -- # Bytes and text
 
--- Byte i of s, or 0 if i is outside.
-def std.at(s: Bytes, i: u64) : u64 := if i < len(s) then s[i] else 0
+-- Names that end with 0_ are the library's own: std.at0_ is what std.at means without --checked.
+def std.at0_(s: Bytes, i: u64) : u64 := if i < len(s) then s[i] else 0
+-- Byte i of s, or 0 if i is outside; atOr gives d there. With --checked the program stops if i is outside.
+def std.at(s: Bytes, i: u64) : u64 requires i < len(s) := s[i]
+def std.atOr(s: Bytes, i: u64, d: u64) : u64 := if i < len(s) then s[i] else d
 
 -- byteSet(b, i, x), byteSet32 and byteSet64 with a ByteBuf b are these.
 def std.setIn_(m: MutBytes, i: u64, x: u64) : u64 requires i < len(m) := byteSet(m, i, x)
 def std.setIn32_(m: MutBytes, i: u64, x: u64) : u64 requires len(m) >= 4 && i <= len(m) - 4 := byteSet32(m, i, x)
 def std.setIn64_(m: MutBytes, i: u64, x: u64) : u64 requires len(m) >= 8 && i <= len(m) - 8 := byteSet64(m, i, x)
 
--- b with byte i set to c, or b itself if there is no byte i
-def std.setAt(b: ByteBuf, i: u64, c: u64) : ByteBuf := if i < len(b) then set(b, i, c) else b
+def std.setAt0_(b: ByteBuf, i: u64, c: u64) : ByteBuf := if i < len(b) then set(b, i, c) else b
+-- b with byte i set to c, or b itself if there is no byte i. With --checked the program stops there.
+def std.setAt(b: ByteBuf, i: u64, c: u64) : ByteBuf requires i < len(b) := set(b, i, c)
 
 -- What kind of character the byte c is.
 def std.isDigit(c: u64) : bool := c >= '0' && c <= '9'
@@ -155,7 +159,7 @@ partial def std.findText(s: Bytes, i: u64, t: Bytes) : u64
   ensures (i <= len(s) -> i <= result) && result <= len(s)
 := if i >= len(s) then len(s)
   else if std.startsWith(s[i..], t) then i
-  else std.findText(s, std.find(s, i + 1, std.at(t, 0)), t)
+  else std.findText(s, std.find(s, i + 1, std.at0_(t, 0)), t)
 
 -- True if the text s starts with t.
 partial def std.startsWith(s: Bytes, t: Bytes) : bool := if len(t) <= len(s) then std.equal(s[0..len(t)], t) else false
@@ -184,11 +188,14 @@ partial def std.compare_(a: Bytes, b: Bytes, i: u64) : u64 :=
 -- How many numbers the list has.
 def std.count(xs: Bytes) : u64 := len(xs) / 8
 
--- Number i of the list, or 0 if i is outside.
-def std.item(xs: Bytes, i: u64) : u64 := if i < len(xs) / 8 then byteGet64(xs, i * 8) else 0
+def std.item0_(xs: Bytes, i: u64) : u64 := if i < len(xs) / 8 then byteGet64(xs, i * 8) else 0
+-- Number i of the list, or 0 if i is outside; itemOr gives d there. With --checked the program stops if i is outside.
+def std.item(xs: Bytes, i: u64) : u64 requires i < len(xs) / 8 := byteGet64(xs, i * 8)
+def std.itemOr(xs: Bytes, i: u64, d: u64) : u64 := if i < len(xs) / 8 then byteGet64(xs, i * 8) else d
 
--- The list with number i set to x. Nothing changes if i is outside.
-def std.setItem(xs: ByteBuf, i: u64, x: u64) : ByteBuf := if i < len(xs) / 8 then byteBufSet64(xs, i, x) else xs
+def std.setItem0_(xs: ByteBuf, i: u64, x: u64) : ByteBuf := if i < len(xs) / 8 then byteBufSet64(xs, i, x) else xs
+-- The list with number i set to x. Nothing changes if i is outside. With --checked the program stops there.
+def std.setItem(xs: ByteBuf, i: u64, x: u64) : ByteBuf requires i < len(xs) / 8 := byteBufSet64(xs, i, x)
 
 -- The list with x added to number i. A shorter list first gets zeros up to number i, so byteBuf(0) is good for counters.
 -- Nothing changes for an i of 2^40 or more.
@@ -218,9 +225,11 @@ def std.removeItem(xs: ByteBuf, i: u64) : ByteBuf := {
   xs
 }
 
--- The last number of the list, or 0 if it is empty; and the list without it.
-def std.last(xs: Bytes) : u64 := std.item(xs, len(xs) / 8 -% 1)
-def std.pop(xs: ByteBuf) : ByteBuf := if len(xs) >= 8 then byteBufTrunc(xs, len(xs) - 8) else xs
+def std.last0_(xs: Bytes) : u64 := std.item0_(xs, len(xs) / 8 -% 1)
+def std.pop0_(xs: ByteBuf) : ByteBuf := if len(xs) >= 8 then byteBufTrunc(xs, len(xs) - 8) else xs
+-- The last number of the list, or 0 if it is empty; and the list without it. With --checked an empty list stops the program.
+def std.last(xs: Bytes) : u64 requires len(xs) >= 8 := byteGet64(xs, len(xs) / 8 * 8 - 8)
+def std.pop(xs: ByteBuf) : ByteBuf requires len(xs) >= 8 := byteBufTrunc(xs, len(xs) - 8)
 
 -- A list as a queue that gives the smallest number first: item(h, 0) is the smallest, heapPush adds x, heapPop takes the
 -- smallest away. Begin with byteBuf(0) and change it only with these two. For pairs, push a << 32 | b.
@@ -229,27 +238,27 @@ def std.heapPush(h: ByteBuf, x: u64) : ByteBuf := {
   push64(h, x);
   while i > 0 {
     let up := (i - 1) / 2;
-    let y := std.item(h, up);
+    let y := std.item0_(h, up);
     if y <= x { break; }
     setItem(h, i, y);
     i := up;
   }
-  std.setItem(h, i, x)
+  std.setItem0_(h, i, x)
 }
 def std.heapPop(h: ByteBuf) : ByteBuf := {
-  let x := std.last(h);
+  let x := std.last0_(h);
   pop(h);
   let n := std.count(h);
   let i := 0;
   while i *% 2 +% 1 < n {
     let k := i *% 2 +% 1;
-    if std.item(h, k +% 1) < std.item(h, k) && k +% 1 < n { k += 1; }
-    let y := std.item(h, k);
+    if std.item0_(h, k +% 1) < std.item0_(h, k) && k +% 1 < n { k += 1; }
+    let y := std.item0_(h, k);
     if y >= x { break; }
     setItem(h, i, y);
     i := k;
   }
-  std.setItem(h, i, x)
+  std.setItem0_(h, i, x)
 }
 
 -- In a sorted list: how many numbers are smaller than x, which is also the place of the first one that is not; and
@@ -261,7 +270,7 @@ partial def std.bound_(xs: Bytes, x: u64, equal: u64, a: u64, n: u64) : u64 :=
   if n = 0 then a
   else
     let half := n / 2;
-    let y := std.item(xs, a +% half);
+    let y := std.item0_(xs, a +% half);
     let below := if y < x then 1 else if y = x then equal else 0;
     std.bound_(xs, x, equal, if below = 1 then a +% half +% 1 else a, if below = 1 then n -% half -% 1 else half)
 
@@ -295,7 +304,7 @@ partial def std.sorted_(s: Bytes, xs: Bytes, w: u64, i: u64) : bool :=
 partial def std.radix_(xs: ByteBuf, to: ByteBuf, w: u64, b: u64, differ: u64) : ByteBuf :=
   let c := w -% 1 -% b / 8;
   let shift := b % 8 * 8;
-  let differ := if shift = 0 then std.radixDiffer_(xs, c, w, std.item(xs, c), 0) else differ;
+  let differ := if shift = 0 then std.radixDiffer_(xs, c, w, std.item0_(xs, c), 0) else differ;
   if b >= w *% 8 then xs
   else if Bit.shr(differ, shift) % 256 = 0 then std.radix_(xs, to, w, b + 1, differ)
   else
@@ -362,10 +371,10 @@ partial def std.sortCopy_(xs: Bytes, i: u64, to: MutBytes, k: u64, w: u64) : u64
     std.sortCopy_(xs, i + 1, to, k + 1, w - 1)
 -- True if the row at a comes before the row at b.
 partial def std.sortBefore_(s: Bytes, xs: Bytes, w: u64, a: u64, b: u64) : bool :=
-  if len(s) > 0 then std.compareAt_(s, std.item(xs, a), std.item(xs, a +% 1), std.item(xs, b), std.item(xs, b +% 1)) = 0
+  if len(s) > 0 then std.compareAt_(s, std.item0_(xs, a), std.item0_(xs, a +% 1), std.item0_(xs, b), std.item0_(xs, b +% 1)) = 0
   else
-    let x := std.item(xs, a);
-    let y := std.item(xs, b);
+    let x := std.item0_(xs, a);
+    let y := std.item0_(xs, b);
     if x != y then x < y else if w <= 1 then false else std.sortBefore_(s, xs, w - 1, a +% 1, b +% 1)
 
 -- The order of the texts s[i..ie] and s[j..je], as compare gives it. Places outside of s count as its end.
@@ -460,24 +469,24 @@ partial def std.mapNew(m: ByteBuf, key: Bytes) : ByteBuf :=
   if std.mapFind(m, key) = 0 then std.mapPut_(m, key, 0, std.mapCount(m)) else m
 
 -- How many keys the map has.
-def std.mapCount(m: Bytes) : u64 := std.item(m, 0)
+def std.mapCount(m: Bytes) : u64 := std.item0_(m, 0)
 
 -- The entry of the text key, or 0.
-partial def std.mapFind(m: Bytes, key: Bytes) : u64 := let h := std.hash(key); std.item(m, std.mapSlot_(m, key, 2 + h % 1024, h / 1024))
+partial def std.mapFind(m: Bytes, key: Bytes) : u64 := let h := std.hash(key); std.item0_(m, std.mapSlot_(m, key, 2 + h % 1024, h / 1024))
 
 -- The entry after e, or 0 behind the last one. mapNext(m, 0) is the first one.
 def std.mapNext(m: Bytes, e: u64) : u64 :=
-  let n := if e = 0 then 1026 else e +% 6 +% (std.item(m, e +% 5) +% 7) / 8;
+  let n := if e = 0 then 1026 else e +% 6 +% (std.item0_(m, e +% 5) +% 7) / 8;
   if n < len(m) / 8 then n else 0
 
 -- The number, and the start and the end of the key of the entry e: the key is m[mapKey(m, e)..mapKeyEnd(m, e)].
-def std.mapValue(m: Bytes, e: u64) : u64 := if e = 0 then 0 else std.item(m, e +% 4)
+def std.mapValue(m: Bytes, e: u64) : u64 := if e = 0 then 0 else std.item0_(m, e +% 4)
 def std.mapKey(m: Bytes, e: u64) : u64
   ensures result <= std.mapKeyEnd(m, e)
-:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 else 0
+:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item0_(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 else 0
 def std.mapKeyEnd(m: Bytes, e: u64) : u64
   ensures result <= len(m)
-:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 + std.item(m, e + 5) else 0
+:= if e > 0 && e < len(m) / 8 && len(m) / 8 - e > 6 && std.item0_(m, e + 5) <= len(m) - (e + 6) * 8 then (e + 6) * 8 + std.item0_(m, e + 5) else 0
 
 -- Add the key of the entry e to b.
 partial def std.pushKey(b: ByteBuf, m: Bytes, e: u64) : ByteBuf := append(b, m[std.mapKey(m, e)..std.mapKeyEnd(m, e)])
@@ -487,14 +496,14 @@ partial def std.mapByKey(m: Bytes) : ByteBuf := std.mapColumn_(std.sortTexts(m, 
 partial def std.mapRows_(m: Bytes, e: u64, rows: ByteBuf) : ByteBuf :=
   if e = 0 then rows else std.mapRows_(m, std.mapNext(m, e), push64(push64(push64(rows, std.mapKey(m, e)), std.mapKeyEnd(m, e)), e))
 partial def std.mapColumn_(rows: Bytes, i: u64, w: u64, xs: ByteBuf) : ByteBuf :=
-  if i >= len(rows) / 8 then xs else std.mapColumn_(rows, i +% w, w, push64(xs, std.item(rows, i)))
+  if i >= len(rows) / 8 then xs else std.mapColumn_(rows, i +% w, w, push64(xs, std.item0_(rows, i)))
 
 -- The list of all entries, by number in descending order. Entries with the same number are in the order of their keys.
 partial def std.mapByValue(m: Bytes) : ByteBuf := std.mapColumn_(std.sortRows(std.mapRanks_(m, std.mapByKey(m), 0, byteBuf(0)), 3), 2, 3, byteBuf(0))
 partial def std.mapRanks_(m: Bytes, es: Bytes, i: u64, rows: ByteBuf) : ByteBuf :=
   if i >= len(es) / 8 then rows
   else
-    let e := std.item(es, i);
+    let e := std.item0_(es, i);
     std.mapRanks_(m, es, i + 1, push64(push64(push64(rows, 0xffffffffffffffff - std.mapValue(m, e)), i), e))
 
 -- How it works, in words of 8 bytes: word 0 has the number of keys, words 2 to 1025 the first entry for each value of
@@ -503,17 +512,17 @@ partial def std.mapPut_(m: ByteBuf, key: Bytes, keep: u64, x: u64) : ByteBuf :=
   let m := if len(m) < 8208 then byteBufGrow(m, 8208) else m;
   let h := std.hash(key);
   let slot := std.mapSlot_(m, key, 2 + h % 1024, h / 1024);
-  let e := std.item(m, slot);
-  if e > 0 then std.setItem(m, e +% 4, std.mapValue(m, e) *% keep +% x)
+  let e := std.item0_(m, slot);
+  if e > 0 then std.setItem0_(m, e +% 4, std.mapValue(m, e) *% keep +% x)
   else
     let e := len(m) / 8;
     let n := std.mapCount(m);
-    let m := std.setItem(std.setItem(m, slot, e), 0, n +% 1);
+    let m := std.setItem0_(std.setItem0_(m, slot, e), 0, n +% 1);
     let m := push64(push64(push64(push64(push64(push64(m, 0), 0), 0), 0), x), len(key));
     std.pushMany(append(m, key), 0, (8 - len(key) % 8) % 8)
 -- The place of the entry of key, or the free place where it belongs.
 partial def std.mapSlot_(m: Bytes, key: Bytes, slot: u64, h: u64) : u64 :=
-  let e := std.item(m, slot);
+  let e := std.item0_(m, slot);
   if e = 0 then slot
   else if std.equal(m[std.mapKey(m, e)..std.mapKeyEnd(m, e)], key) then slot
   else std.mapSlot_(m, key, e +% h % 4, h / 4)
@@ -525,3 +534,20 @@ partial def std.hash_(s: Bytes, i: u64, h: u64) : u64 :=
   else if len(s) - i >= 8 then std.hash_(s, i + 8, std.hashMix_(h, byteGet64(s, i)))
   else std.hash_(s, i + 1, std.hashMix_(h, s[i]))
 def std.hashMix_(h: u64, x: u64) : u64 := let y := Bit.xor(h, x) *% 0xff51afd7ed558ccd; Bit.xor(y, y / 0x100000000)
+
+-- The checks that --checked puts in where a proof is missing. p is the place: line * 4096 + column.
+partial def std.stopSay_(what: Bytes, p: u64) : u64 uses [Io, Cli] :=
+  let _ := std.eprint(f"stopped at line {p / 4096}, column {p % 4096}: {what}\n");
+  Cli.exit(101)
+partial def std.stopAdd_(a: u64, b: u64, p: u64) : u64 uses [Io, Cli] := std.stopSay_(f"{a} + {b} does not fit into 64 bits", p)
+partial def std.stopSub_(a: u64, b: u64, p: u64) : u64 uses [Io, Cli] := std.stopSay_(f"{a} - {b} would be negative", p)
+partial def std.stopMul_(a: u64, b: u64, p: u64) : u64 uses [Io, Cli] := std.stopSay_(f"{a} * {b} does not fit into 64 bits", p)
+partial def std.stopCall_(p: u64) : u64 uses [Io, Cli] := std.stopSay_("this call has a requirement that does not hold", p)
+partial def std.stopSite_(p: u64) : u64 uses [Io, Cli] := std.stopSay_("the index is outside, or the list is empty", p)
+partial def std.stopZero_(p: u64) : u64 uses [Io, Cli] := std.stopSay_("division by zero", p)
+partial def std.stopShift_(b: u64, p: u64) : u64 uses [Io, Cli] := std.stopSay_(f"a shift by {b}, more than 63", p)
+partial def std.stopIndex_(i: u64, n: u64, p: u64) : u64 uses [Io, Cli] := std.stopSay_(f"index {i} is outside, the length is {n}", p)
+partial def std.stopCopy_(n: u64, i: u64, len: u64, p: u64) : u64 uses [Io, Cli] :=
+  std.stopSay_(f"a copy of {n} bytes at {i} is outside, the length is {len}", p)
+partial def std.stopPart_(hi: u64, lo: u64, n: u64, p: u64) : u64 uses [Io, Cli] :=
+  if hi > n then std.stopSay_(f"[{lo}..{hi}] is outside, the length is {n}", p) else if lo > hi then std.stopSay_(f"[{lo}..{hi}] ends before it begins", p) else hi

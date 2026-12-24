@@ -1,0 +1,12 @@
+def main(): u64 := {
+  let best := 0; let arg := 0;
+  for n in 1..3000000 {
+    let x := n; let c := 0;
+    while x != 1 {
+      if x % 2 = 0 { x := x / 2; } else { x := x *% 3 +% 1; }
+      c += 1;
+    }
+    if c > best { best := c; arg := n; }
+  }
+  if arg = 2169 then 1 else 0
+}

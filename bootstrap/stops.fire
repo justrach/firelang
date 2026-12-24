@@ -1,0 +1,64 @@
+-- Checks when the program runs (--checked, cell 372): what the solver cannot prove about an operation. The program stops
+-- there with a message, so what comes behind may use the fact. Never in a contract or theorem (360): nobody runs those.
+-- 371: the list of these operations. rcAll puts calls of the library (the declarations 373) in when all proofs are done.
+def rcPu(e):bool:=let a:=ce(e);let b:=e2(e);a=1||a=5||(a=43||a=81||a=86)&&ce(b)=5||(a>=10&&a<=14&&rcPu(b)&&rcPu(e3(e)))
+-- A call with `requires`: its arguments get names, if they have none, and the clauses are tested with those.
+def rcAn(a):bool:=a=0||(ce(a)=1||ce(a)=5||e6(a)=1||e6(a)=2||e6(a)=9||e6(a)=10||e6(a)=12)&&rcAn(e5(a))
+def rcCl(e):bool:=e=0||ce(e)!=7&&rcCl(e2(e))&&rcCl(e3(e))&&rcCl(e4(e))&&rcCl(e5(e))
+def rcMa(x,p,a):=if p=0||x=0 then 0 else if x=p then a else rcMa(x,e2(p),e5(a))
+def rcSb(e,p,a):=if e=0 then 0 else let r:=if ce(e)=5 then rcMa(e7(e),p,a)else 0;let b:=if r=0 then rcSb(e2(e),p,a)+rcSb(e3(e),p,a)+rcSb(e4(e),p,a)else pu(e,ce(r))+pu(e+1,e1(r))+pu(e+7,e7(r));rcSb(e5(e),p,a)
+def rcTe(c,t,p,o:bool,b):=let n:=nA(9,t,c);let g:=pu(n+6,2);let k:=fE(if o then"std.stopSite_"else"std.stopCall_",13,p);let h:=pu(k+6,e6(b));rcIf(ai(14),t,n,k,b)
+def rcTs(c,p,a,t,n,b,o:bool):=if c=0 then b else let k:=e5(c);let z:=Cl(c+5);let v:=eJ(c);let y:=pu(c+5,k)+rcSb(v,p,a);rcTe(v,t,cB(t,n),o,rcTs(k,p,a,t,n,b,o))
+def rcNm(q,b,t):=let a:=ce(q);if a=0 then b else let k:=e5(a);let r:=rcNm(a+5,b,t);if ce(a)=1||ce(a)=5||e6(a)>2&&e6(a)<9||e6(a)>12 then r else let l:=nB(7,t,a,r);let v:=ai(14);let d:=pu(l+6,e6(b))+pu(v,5)+pu(v+1,t)+pu(v+5,e5(a))+pu(v+6,e6(a))+pu(v+7,l)+Cl(a+5)+pu(q,v);l
+def rcReq(e,n):=let t:=e1(e);let v:=ai(14);let c:=sys_memcpy(rtRoot()+v*8,rtRoot()+e*8,112)+Cl(v+5);let h:=rcNm(v+2,v,t);let d:=e7(e);let w:=if d=0 then rcCp(e2(v),v,cB(t,n))else rcTs(e4(d),e2(d),e2(v),t,n,v,ce(330)!=0&&eP(d)>ce(330));let q:=if h=v then w else rcIn(nB(7,t,cB(t,0),h),v,w);let g:=pu(e,ce(q))+pu(e+2,e2(q))+pu(e+3,e3(q))+pu(e+4,e4(q))+Cl(e+7);Cl(e+8)
+-- byteBufCopy: n bytes from place i fit into the text or buffer o, for both.
+def rcCp(o,v,p):=let i:=e5(o);let s:=e5(i);let j:=e5(s);let n:=e5(j);rcCq(o,i,n,p,rcCq(s,j,n,p,v))
+def rcCq(o,i,n,p,v):=let c:=eJ(o);let z:=Cl(c+5);let l:=nA(if e6(o)=12 then 86 else 81,e1(i),c);let y:=On(l+6);let k:=fE("std.stopCopy_",13,bZ(bN(n),bZ(bN(i),bZ(l,bN(p)))));let g:=pu(k+6,e6(v));rcIf(ai(14),e1(v),bX(22,bX(17,bN(l),bN(n)),bX(19,bN(i),gv(143,bN(l),bN(n)))),k,v)
+def rcIn(h,v,w):=let a:=if e3(h)=v then pu(h+3,w)else rcIn(e3(h),v,w);h
+def rcOk(e):bool:=let a:=ce(e);let b:=e2(e);ce(372)=1&&ce(357)=0&&ce(360)!=1&&(a>=10&&a<=14&&e6(e)=1||a=139||a=140||a=33||a=6&&(b7(e)=101||b7(e)=102||e7(e)!=0&&ce(e7(e)+19)!=1&&e4(e7(e))!=0&&rcAn(b)&&rcCl(e4(e7(e))))||b!=0&&ce(b)=5&&(a=91||a=44||a=45||a=82||a=83||a>=132&&a<=135||a=88||a=89||a=121||a=122||(a=94||a=95)&&rcPu(e5(b))||a=92&&rcAn(b)||(a=36||a=37||atIO(a))&&rcHp(e6(b))))
+def rcHp(t):bool:=t=4||t=5||t=8
+def rcHa(l,e):bool:=l!=0&&(ce(l)=e||rcHa(e1(l),e))
+def rcLi(i,b,l,s):=if i>=b then l*4096+(if b-s<4095 then b-s+1 else 4095)else if dQ(i)=10 then rcLi(i+1,b,l+1,i+1)else rcLi(i+1,b,l,s)
+def rcPo(e):=let p:=eP(e);let b:=e2(e);if p<d4()||b=0 then p else let q:=rcPo(b);if q<d4()||e5(b)=0 then q else rcPo(e5(b))
+def rcSay(e,m):=let p:=rcLi(0,rcPo(e),1,0);let a:=eb("note: line ");let b:=eW(p/4096);let c:=eb(", column ");let d:=eW(p%4096);let f:=eb(": ");let g:=eb(m);let h:=eb("; the program checks it when it runs");let j:=dG(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
+-- The failed goal, from A to Z in the text for the solver, is "(assert (not G)) ". It becomes "(assert (and G)) ".
+def rcMk(e,m,a,z):=let b:=if rcHa(ce(371),e)then 0 else(let b:=ai(2);let c:=pu(b,e)+pu(b+1,ce(371))+rcSay(e,m);pu(371,b));let c:=ce(150)+a;let d:=dG(c,9,97)+dG(c,10,110)+dG(c,11,100);pu(151,z)
+def rcFi(d,t):=if d=0 then aC(0,"unknown check")else if ce(d)<3&&dU(e1(d),t)then d else rcFi(e7(d),t)
+def fE(n,l,a):=let t:=dJ(n,l,1);let c:=nA(6,t,a);let b:=pu(c+7,rcFi(ce(373),t))+pu(c+6,1);c
+def cB(t,n):=let e:=dF(t,n);let a:=pu(e+6,1);e
+def bZ(a,b):=let c:=pu(a+5,b);a
+def rcLe(e):=let a:=ce(e);let b:=e2(e);let r:=e5(b);let c:=Cl(b+5);let s:=eJ(b);let d:=pu(b+5,r);let n:=nA(if a=44||a=45 then 43 else if rcHp(e6(b))then 35 else if a=88||a=89||a=121||a=122||(a>=91&&e6(b)=12)then 86 else 81,e1(e),s);let f:=pu(n+6,1);n
+-- A node in place of e, with its token and its place among arguments.
+def rcAt(n,k,t,a,b,c,y):=let z:=pu(n,k)+pu(n+1,t)+pu(n+2,a)+pu(n+3,b)+pu(n+4,c)+pu(n+6,y)+Cl(n+7)+Cl(n+8)+rcZr(n+9);n
+def rcZr(n):=Cl(n)+Cl(n+1)+Cl(n+2)+Cl(n+3)+Cl(n+4)
+def bX(k,a,b):=let n:=nB(k,e1(a),a,b);let g:=pu(n+6,if k>14 then 2 else 1);n
+def gv(k,a,b):=let n:=nA(k,e1(a),bZ(a,b));let g:=On(n+6);n
+def rcVa(l):=let n:=nA(5,e1(l),0);let g:=On(n+6)+pu(n+7,l);n
+def bN(a):=let c:=eJ(a);let g:=Cl(c+5);c
+def rcDv(n):=let m:=18446744073709551615;if n=0 then m else m/n
+def rcAo(e):bool:=ce(e)=1||ce(e)=5
+-- if c then the program stops else r, in the node n.
+def rcIf(n,t,c,s,r):=rcAt(n,8,t,c,s,r,e6(r))
+-- The operation k with x and y, which are names or numbers.
+def rcCo(n,k,t,x,y,p):=if k=10 then(let z:=rcAt(n,7,t,gv(142,x,y),0,0,1);let q:=bN(x);let g:=pu(z+3,rcIf(ai(14),t,bX(17,rcVa(z),q),fE("std.stopAdd_",12,bZ(bN(x),bZ(bN(y),p))),rcVa(z)));z)
+else if k=11 then rcIf(n,t,bX(17,bN(x),bN(y)),fE("std.stopSub_",12,bZ(bN(x),bZ(bN(y),p))),gv(143,x,y))
+else if k=12 then(let a:=if ce(y)=1 then bX(19,bN(x),cB(t,rcDv(eN(y))))else if ce(x)=1 then bX(19,bN(y),cB(t,rcDv(eN(x))))else(let h:=bX(16,gv(140,gv(137,bN(x),bN(y)),cB(t,32)),cB(t,0));let d:=bX(16,bX(13,gv(144,bN(x),bN(y)),bN(x)),bN(y));bX(21,h,bX(21,bX(16,bN(x),cB(t,0)),d)));rcIf(n,t,a,fE("std.stopMul_",12,bZ(bN(x),bZ(bN(y),p))),gv(144,x,y)))
+else if k<15 then rcIf(n,t,bX(15,bN(y),cB(t,0)),fE("std.stopZero_",13,p),bX(k,x,y))
+else rcIf(n,t,bX(19,bN(y),cB(t,63)),fE("std.stopShift_",14,bZ(bN(y),p)),gv(k,x,y))
+-- The operands get names first, the left one before the right one. The outer node is e itself.
+def rcOp(e,k,x,y,p):=let t:=e1(e);let i:=rcAo(x);let j:=rcAo(y);let b:=if i then e else ai(14);let c:=if j then b else ai(14);let w:=if j then y else rcVa(pu(b,b)*0+b);let v:=if i then x else rcVa(e);let o:=Cl(x+5)+Cl(y+5);let r:=rcCo(c,k,t,v,w,p);let m:=if j then 0 else rcAt(b,7,t,y,c,0,1);if i then e else rcAt(e,7,t,x,b,0,1)
+-- An index that is inside, or the program stops. m is the number of places, w how many bytes it takes if m counts bytes.
+def rcIx(i,m,w,p):=let t:=e1(i);let a:=Cl(i+5);let l:=if rcAo(i)then 0 else nB(7,t,i,0);let x:=if l=0 then i else rcVa(l);let c:=if w=0 then bX(20,bN(x),bN(m))else bX(22,bX(17,bN(m),cB(t,w)),bX(19,bN(x),gv(143,bN(m),cB(t,w))));let f:=rcIf(ai(14),t,c,fE("std.stopIndex_",14,bZ(bN(x),bZ(bN(m),p))),bN(x));if l=0 then f else let g:=pu(l+3,f)+On(l+6);l
+def rcDo(e):=let a:=ce(e);let b:=e2(e);let t:=e1(e);let p:=cB(t,rcLi(0,rcPo(e),1,0));let c:=e3(e);if a=6&&e7(e)!=0||a=92 then rcReq(e,rcLi(0,rcPo(e),1,0))else if a=33||a=6 then(let r:=e5(b);let l:=if a=6 then nA(6,dJ("Cli.argc",8,1),0)else nA(32,t,0);let g:=pu(l+6,1)+pu(l+7,if a=6 then 0 else e7(e));pu(e+2,bZ(rcIx(b,l,0,p),r)))else if a<=14 then rcOp(e,a,b,c,p)else let i:=e5(b);let r:=e5(i);if a=139||a=140 then rcOp(e,a,b,i,p)else let l:=bZ(rcLe(e),p);if a=91 then pu(b+5,fE("std.stopPart_",13,bZ(i,bZ(cB(t,0),l))))else if a=94||a=95 then(let g:=Cl(i+5);let k:=bZ(eJ(i),l);pu(i+5,fE("std.stopPart_",13,bZ(r,k))))else let w:=if a>=132 then rcIx(i,l,if a<=133 then 8 else 4,p)else if a>120 then rcIx(i,bX(13,bN(l),cB(t,8)),0,p)else rcIx(i,l,0,p);pu(b+5,bZ(w,r))
+def rcAll(l):=if l=0 then 0 else let a:=rcAll(e1(l));rcDo(ce(l))
+-- The code generators may compute the right operand first. In s[i] > s[i + 1] the test of i can be the proof for i + 1. So an
+-- operand that can stop gets a name if a later one reads, divides or calls: names are computed in their order.
+-- rcW is 0 for numbers, names and sums of them, 2 for an expression that has to wait for the tests in front of it, 3 if it can
+-- stop. The names of arguments belong to the nodes of their lets, so e becomes an empty let around those.
+-- rcWl does the same for the arguments of a call, + 4 if one that can stop stands in front of one that has to wait.
+def rcW(e):=if e=0||ce(e)=1||ce(e)=5 then 0 else let k:=ce(e);let l:=rcWl(e2(e));let a:=l%4;let b:=if k=47 then rcWh(e3(e))else if k>6&&k<23 then rcWo(rcW(e3(e)),rcW(e4(e)))else 0;let t:=e1(e);let z:=if k>9&&k<21&&a=3&&b!=0 then(let n:=ai(14);let c:=sys_memcpy(rtRoot()+n*8,rtRoot()+e*8,112)+Cl(n+5);let v:=rcVa(e);let x:=e2(n);let g:=pu(v+6,e6(x))+pu(n+2,v);rcAt(e,7,t,x,n,0,e6(e)))else if l>3&&(k=6||k>22)then(let n:=ai(14);let c:=sys_memcpy(rtRoot()+n*8,rtRoot()+e*8,112)+Cl(n+5);let h:=rcNm(n+2,n,t);if h=n then 0 else rcAt(e,7,t,cB(t,0),h,0,e6(e)))else 0;rcWo(if k=6 then 3 else if k>22||k=13||k=14 then 2 else 0,rcWo(a,b))
+def rcWo(a,b):=if a>b then a else b
+def rcWl(x):=if x=0 then 0 else let a:=rcW(x);let r:=rcWl(e5(x));rcWo(a,r%4)+(if r>3||a=3&&r!=0 then 4 else 0)
+def rcWh(h):=if h=0 then 0 else rcWo(rcW(e2(h)),rcWh(e1(h)))
+-- A loop is a definition too: its name was made by the compiler and stands behind the source.
+def rcOr(d):=if d=0 then 0 else let a:=if ce(d)<3&&(ce(330)=0||eP(d)<ce(330)||eP(d)>=d4())then rcW(e6(d))else 0;rcOr(e7(d))

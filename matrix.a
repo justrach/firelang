@@ -1,0 +1,15 @@
+def main(): u64 := {
+  let n := 200;
+  let a := byteBuf(0); let b := byteBuf(0); let c := byteBuf(0);
+  for i in 0..n *% n { a := push64(a, i *% 7 +% 3); b := push64(b, i *% 5 +% 1); }
+  for i in 0..n {
+    for j in 0..n {
+      let t := 0;
+      for k in 0..n { t += item(a, i *% n +% k) *% item(b, k *% n +% j); }
+      c := push64(c, t);
+    }
+  }
+  let h := 0;
+  for i in 0..count(c) { h := h *% 31 +% item(c, i); }
+  h % 251
+}

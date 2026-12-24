@@ -6,15 +6,15 @@ def roNu(e,value):bool:=ce(e)=1&&e6(e)=1&&eN(e)=value
 def roPa(e,op,a,b):bool:=!(ce(e)!=op&&woEx(ce(e))!=op)&& let x:=e2(e);let y:=e3(e);ce(x)=5&&e6(x)=1&&ce(y)=5&&e6(y)=1&&woPI(ce(e),e7(x),e7(y),op,a,b)
 -- Propagate an inclusive range down the initial-guess tree. At every leaf,
 -- the guess must cover the entire interval. Avoid squaring 2^32 in a u64.
-def roBo(e,x,low,high):bool:=e6(e)=1&& if ce(e)=1 then(let y:=eN(e);y=4294967296||(y<=4294967295&&y*y>=high))else ce(e)=8&& let a:=spCu(e2(e),x);a>low&&a<=high&&roBo(spAr(e,true),x,low,a-1)&&roBo(spAr(e,false),x,a,high)
+def roBo(e,x,low,high):bool:=e6(e)=1&& if ce(e)=1 then(let y:=eN(e);y=4294967296||(y<=4294967295&&y*y>=high))else ce(e)=8&& let a:=spCu(e2(e),x);a>low&&a<=high&&roBo(gq(e,true),x,low,a-1)&&roBo(gq(e,false),x,a,high)
 -- Both calls must pass (n, y, n/y) to the same pure helper.
 def roCa(e,fn,n,y):bool:=ce(e)=6&&e7(e)=fn&& let a:=e2(e);let b:=e5(a);let c:=e5(b);roR(a,n)&&roR(b,y)&&roPa(c,13,n,y)&&e5(c)=0
-def roSt(fn):bool:=ce(fn)=2&&e8(fn)=3&&e3(fn)=1&&eD(fn)=0&&eF(fn)=0&& let n:=e2(fn);let y:=e2(n);let q:=e2(y);e1(n)=1&&e1(y)=1&&e1(q)=1&& let a:=e6(fn);ce(a)=8&&roPa(e2(a),20,q,y)&&roR(e3(a),y)&& let b:=e4(a);ce(b)=7&& let e:=e2(b);ce(e)=13&&roPa(e2(e),10,q,y)&&roNu(e3(e),2)&& let c:=e3(b);ce(c)=7&& let d:=e2(c);ce(d)=8&&spCu(e2(d),b)=1&&roNu(spAr(d,true),1)&&roR(spAr(d,false),b)&&roCa(e3(c),fn,n,c)
+def roSt(fn):bool:=ce(fn)=2&&e8(fn)=3&&e3(fn)=1&&eD(fn)=0&&eF(fn)=0&& let n:=e2(fn);let y:=e2(n);let q:=e2(y);e1(n)=1&&e1(y)=1&&e1(q)=1&& let a:=e6(fn);ce(a)=8&&roPa(e2(a),20,q,y)&&roR(e3(a),y)&& let b:=e4(a);ce(b)=7&& let e:=e2(b);ce(e)=13&&roPa(e2(e),10,q,y)&&roNu(e3(e),2)&& let c:=e3(b);ce(c)=7&& let d:=e2(c);ce(d)=8&&spCu(e2(d),b)=1&&roNu(gq(d,true),1)&&roR(gq(d,false),b)&&roCa(e3(c),fn,n,c)
 -- For x>=2, floor((y+floor(x/y))/2) stays at least floor(sqrt(x)).
 -- It decreases while y exceeds that root, then the helper returns y.
-def roMa(d):bool:=let x:=e2(d);let a:=e6(d);ce(a)=8&&spCu(e2(a),x)=2&&roR(spAr(a,true),x)&& let y:=spAr(a,false);ce(y)=7&& let b:=e3(y);ce(b)=6&&e7(b)!=0&& let fn:=e7(b);roCa(b,fn,x,y)&&roSt(fn)&&roBo(e2(y),x,2,18446744073709551615)
+def roMa(d):bool:=let x:=e2(d);let a:=e6(d);ce(a)=8&&spCu(e2(a),x)=2&&roR(gq(a,true),x)&& let y:=gq(a,false);ce(y)=7&& let b:=e3(y);ce(b)=6&&e7(b)!=0&& let fn:=e7(b);roCa(b,fn,x,y)&&roSt(fn)&&roBo(e2(y),x,2,18446744073709551615)
 -- ARM64 binary64 conversion and sqrt introduce less than 2^-18 absolute
 -- error in the root (root<=2^32). Rounding to nearest integer therefore
 -- gives the floor or one above it. Check with integer arithmetic, treating
 -- 2^32 separately because its square would wrap. SBC subtracts !carry.
-def roFu(d):bool:=roMa(d)&& if aO()then xRoot()else let a:=put(d+10,pc());let b:=emit(2657288192);let c:=emit(509722624);let e:=emit(2657157121);let f:=emit(2600565794);let g:=emit(4066377791);let h:=emit(4198629376);let i:=emit(3659464736);let j:=emit(3596551104);true
+def roFu(d):bool:=roMa(d)&& if aO()then xRoot()else let a:=pu(d+10,pc());let b:=ah(2657288192);let c:=ah(509722624);let e:=ah(2657157121);let f:=ah(2600565794);let g:=ah(4066377791);let h:=ah(4198629376);let i:=ah(3659464736);let j:=ah(3596551104);true

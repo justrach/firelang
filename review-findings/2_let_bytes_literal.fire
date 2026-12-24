@@ -1,0 +1,3 @@
+-- `let a, b := bytes("AB");` is refused with a message that names bytes(s) as allowed.
+-- words("..."), lines("..."), split("...", c), bytes(s) for a name s and bytes(f"...") are all accepted.
+def main(): u64 uses [Io] := { let a, b := bytes("AB"); print(f"{a} {b}\n") }

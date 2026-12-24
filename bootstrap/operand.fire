@@ -1,10 +1,10 @@
 -- Straight-line word trees inside otherwise stack-based ARM64 functions.
 -- Restrict deferred arguments to immutable values. A call, branch, owner,
 -- nat or exhausted register file uses normal ordered stack lowering.
-def opFi(e,r):bool:=let op:=ce(e);r<18&&e6(e)<=2&& if op<10 then leA(e)else if bitIsOp(op)then op!=141&&opFi(e2(e),r)&&opFi(lBRs(e),aZ(r))else op<=20&&opFi(e2(e),r)&&opFi(e3(e),aZ(r))
+def opFi(e,r):bool:=let op:=ce(e);r<18&&e6(e)<=2&& if op<10 then leA(e)else if au(op)then op!=141&&opFi(e2(e),r)&&opFi(lBRs(e),aZ(r))else op<=20&&opFi(e2(e),r)&&opFi(e3(e),aZ(r))
 -- Write the left spine directly to its destination. Only the right subtree
 -- needs fresh registers, never argument registers or x11 (woOp scratch).
-def opEm(e,r):=let op:=ce(e);let t:=yRo(e);if op=5 then aE(r,b6(e))else if op<10 then leV(e,r)else if t!=0 then(let x:=aE(r,b6(t%1099511627776));biRo(t,r,r))else if bitIsOp(op)then(let x:=opEm(e2(e),r);let b:=lBRs(e);if biIm(op,b,r,r)then 0 else let d:=if r<9 then 9 else aZ(r);let y:=opEm(b,d);emit(biWo(op)+d*65536+r*33))else let a:=leB(e);let b:=ce(leKi(e));let h:=leIm(op,a,b);let ls:=if op=10&&h=4096 then leSa(a)else 0;let c:=opEm(if h>4096 then e2(a)else if ls!=0 then leB(a)else a,r);if h!=4096 then leAa(op,h,r,r)else let d:=if r<9 then 9 else aZ(r);let rs:=if op<=11&&ls=0 then leSa(b)else 0;if ls!=0||rs!=0 then(let f:=opEm(if rs!=0 then leB(b)else b,d);if ls!=0 then leSh(op,ls,r,d,r)else leSh(op,rs,r,r,d))else
+def fG(e,r):=let op:=ce(e);let t:=yRo(e);if op=5 then aE(r,b6(e))else if op<10 then leV(e,r)else if t!=0 then(let x:=aE(r,b6(t%1099511627776));biRo(t,r,r))else if au(op)then(let x:=fG(e2(e),r);let b:=lBRs(e);if biIm(op,b,r,r)then 0 else let d:=if r<9 then 9 else aZ(r);let y:=fG(b,d);ah(biWo(op)+d*65536+r*33))else let a:=leB(e);let b:=ce(fN(e));let h:=leIm(op,a,b);let ls:=if op=10&&h=4096 then leSa(a)else 0;let c:=fG(if h>4096 then e2(a)else if ls!=0 then leB(a)else a,r);if h!=4096 then leAa(op,h,r,r)else let d:=if r<9 then 9 else aZ(r);let rs:=if op<=11&&ls=0 then leSa(b)else 0;if ls!=0||rs!=0 then(let f:=fG(if rs!=0 then leB(b)else b,d);if ls!=0 then leSh(op,ls,r,d,r)else leSh(op,rs,r,r,d))else
 -- The fit check already reserved registers for both factors. MADD has
 -- the same low 64 bits as the separate multiply and add.
-if op=10&&ce(b)=12 then(let g:=aZ(d);let x:=opEm(e2(b),d);let y:=opEm(e3(b),g);emit(2600468480+g*65536+r*1024+d*32+r))else let f:=opEm(b,d);woOp(op,e8(e),r,r,d)
+if op=10&&ce(b)=12 then(let g:=aZ(d);let x:=fG(e2(b),d);let y:=fG(e3(b),g);ah(2600468480+g*65536+r*1024+d*32+r))else let f:=fG(b,d);fz(op,e8(e),r,r,d)

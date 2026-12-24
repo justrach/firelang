@@ -57,7 +57,7 @@ function Get-FireSignatures([string[]]$Lines) {
         if ($line -cmatch '^[ \t]*(?:partial )?def ([A-Za-z_][A-Za-z0-9_.]*)\(') {
             $name = $Matches[1]
             $head = ($line -creplace '^[ \t]*(partial )?def ', '') -creplace ' :=.*', ''
-            if ($library) { $name = $name -creplace '^std\.', ''; $head = $head -creplace '^std\.', '' }
+            if ($library) { $name = $name -creplace '^std\.', ''; $head = $head -creplace '^std\.| requires .*', '' }
             if (!$name.EndsWith('_')) { $signs[$name] = $head }
         }
     }
@@ -126,6 +126,9 @@ function Get-FireHelp([string]$Program, [int]$At, [string]$Said) {
     } else {
         foreach ($entry in $byMessage) { if ($Said.Contains($entry[0])) { $out = $entry[1]; break } }
     }
+    if ($Said -cmatch 'inconclusive|^cannot prove (addition|subtraction|multiplication|divisor|shift|call req|slice bounds|byte|ByteBuf|(array|word slice|buffer|atomic) index)') {
+        $out = @($out) + 'Or use --checked: fire run --checked FILE. Then the program tests this place when it runs.'
+    }
     if ($Said -cmatch '^expected (u64|bool|Bytes|ByteBuf|MutBytes|MutByteBuf|Buffer|View|owned|nat)|argument|call requirement|this call|unhandled|error|service') {
         $word = Get-FireCall $Program $At $Said
         if ($word -and $signs.Contains($word)) { $out = @($out) + $signs[$word] }
@@ -163,8 +166,14 @@ function Get-FireReport([string]$Message, [string]$Unit, [string]$Name, [int]$Fi
 function Invoke-FireChecked {
     param([string]$Compiler, [string]$Unit, [string]$Object, [string]$Mode = '', [string]$Target = '',
           [string]$Name = '', [int]$First = 0, [string]$Second = '')
-    try { Invoke-FireCompiler $Compiler $Unit $Object -Mode $Mode -Target $Target }
-    catch {
+    try {
+        try { Invoke-FireCompiler $Compiler $Unit $Object -Mode $Mode -Target $Target }
+        catch {
+            # A fact about a loop may hang on a place without a proof. Then the program tests more places.
+            if ($Mode -cne '--checked' -or ($_.Exception.Message -split 'firec: byte ')[-1] -cnotmatch 'cannot prove|inconclusive') { throw }
+            Invoke-FireCompiler $Compiler $Unit $Object -Mode '--tested' -Target $Target
+        }
+    } catch {
         if (!$Name) { throw }
         throw (Get-FireReport $_.Exception.Message $Unit $Name $First $Second)
     }
@@ -186,7 +195,7 @@ function Show-FireStd([string]$Word) {
             $note += $line
         } elseif (!$line) { $note = @() }
         elseif ($line -cmatch '^(?:partial )?def std\.([A-Za-z0-9]+\(.*)') {
-            $entries += ,@($title, ($note -join "`n"), "  $($Matches[1] -creplace ' :=.*', '')")
+            $entries += ,@($title, ($note -join "`n"), "  $($Matches[1] -creplace ' (:=|requires ).*', '')")
             $used = $true
         }
     }

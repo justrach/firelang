@@ -1,0 +1,28 @@
+-- Count words on stdin; print the ten most frequent, most frequent first, ties by word.
+def main(): u64 uses [Io] := {
+  let s := readStdin();
+  let m := byteBuf(0);
+  let total := 0;
+  for line in lines(s) {
+    for w in words(line) {
+      let low := byteBuf(0);
+      for c in bytes(w) { push(low, toLower(c)); }
+      mapAdd(m, low, 1);
+      total += 1;
+    }
+  }
+  let out := byteBuf(0);
+  append(out, f"{total} words, {mapCount(m)} different\n");
+  let shown := 0;
+  let es := mapByValue(m);
+  let i := count(es);
+  while i > 0 && shown < 10 {
+    i -= 1;
+    let e := item(es, i);
+    append(out, f"{mapValue(m, e):6} ");
+    pushKey(out, m, e);
+    push(out, '\n');
+    shown += 1;
+  }
+  print(out)
+}

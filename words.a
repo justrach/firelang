@@ -1,0 +1,16 @@
+def main(): u64 uses [Io] := {
+  let s := readStdin();
+  let lines := 0; let words := 0; let longest := 0; let h := 0;
+  let i := 0;
+  while i < len(s) {
+    if s[i] <= 32 { if s[i] = 10 { lines += 1; } i += 1; continue; }
+    let j := i;
+    while j < len(s) && s[j] > 32 { h := h *% 31 +% s[j]; j += 1; }
+    words += 1;
+    if j - i > longest { longest := j - i; }
+    i := j;
+  }
+  let b := pushNumber(byteBuf(0), lines); b := push(b, ' ');
+  b := pushNumber(b, words); b := push(b, ' '); b := pushNumber(b, longest); b := push(b, ' '); b := pushNumber(b, h);
+  print(push(b, '\n'))
+}

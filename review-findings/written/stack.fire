@@ -1,0 +1,57 @@
+-- A tiny stack machine: each line is "push N", "add", "sub", "mul", "dup", "swap", "pop", "print", "jz L", "jmp L".
+def run(prog: Bytes): u64 uses [Io] throws [Underflow(u64), BadOp(u64)] := {
+  let starts := byteBuf(0);
+  let i := 0;
+  while i < len(prog) {
+    push64(starts, i);
+    i := lineEnd(prog, i) + 1;
+  }
+  let st := byteBuf(0);
+  let out := byteBuf(0);
+  let pc := 0;
+  let steps := 0;
+  while pc < count(starts) && steps < 1000000 {
+    steps += 1;
+    let a := min(item(starts, pc), len(prog));
+    let line := prog[a..lineEnd(prog, a)];
+    let op, arg := words(line);
+    pc += 1;
+    if equal(op, "push") { push64(st, number(arg, 0)); }
+    else if equal(op, "print") {
+      if count(st) < 1 { throw Underflow(pc); }
+      append(out, f"{last(st)}\n");
+    }
+    else if equal(op, "pop") {
+      if count(st) < 1 { throw Underflow(pc); }
+      pop(st);
+    }
+    else if equal(op, "dup") {
+      if count(st) < 1 { throw Underflow(pc); }
+      push64(st, last(st));
+    }
+    else if equal(op, "jmp") { pc := number(arg, 0); }
+    else if equal(op, "jz") {
+      if count(st) < 1 { throw Underflow(pc); }
+      let x := last(st);
+      pop(st);
+      if x = 0 { pc := number(arg, 0); }
+    }
+    else if equal(op, "add") || equal(op, "sub") || equal(op, "mul") || equal(op, "swap") {
+      if count(st) < 2 { throw Underflow(pc); }
+      let y := last(st); pop(st);
+      let x := last(st); pop(st);
+      if equal(op, "add") { push64(st, x +% y); }
+      else if equal(op, "sub") { push64(st, x -% y); }
+      else if equal(op, "mul") { push64(st, x *% y); }
+      else { push64(st, y); push64(st, x); }
+    }
+    else if len(op) > 0 { throw BadOp(pc); }
+  }
+  print(out);
+  steps
+}
+
+def main(): u64 uses [Io] := {
+  let n := try run(readStdin()) catch Underflow(l) then return eprint(f"line {l}: stack underflow\n") catch BadOp(l) then return eprint(f"line {l}: unknown operation\n");
+  0
+}

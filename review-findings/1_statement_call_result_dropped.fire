@@ -1,0 +1,13 @@
+-- docs/language.md line 37: "a call that takes a ByteBuf first and returns one gives it back to the same name",
+-- line 72: "`line(out, 7);` means `out := line(out, 7);`".
+-- reads(b, 3); leaves b as it is (the new buffer is thrown away, silently).
+-- changes(b, 3); has the same signature and makes b the new buffer. Only the body of the callee decides.
+def reads(b: ByteBuf, n: u64): ByteBuf := { let c := byteBuf(n); push(c, len(b)); c }
+def changes(b: ByteBuf, n: u64): ByteBuf := { push(b, 1); byteBuf(n) }
+def main(): u64 uses [Io] := {
+  let b := byteBuf(10);
+  reads(b, 3);
+  let first := len(b);       -- 10; `b := reads(b, 3);` gives 4
+  changes(b, 3);
+  print(f"{first} {len(b)}\n")   -- prints "10 3"
+}

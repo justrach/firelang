@@ -1,0 +1,42 @@
+-- A binary min-heap of numbers written by hand, used to sort stdin numbers.
+def get(h: ByteBuf, i: u64): u64 := item(h, i)
+def up(h: ByteBuf, i: u64): ByteBuf := {
+  let j := i;
+  while j > 0 {
+    let p := (j - 1) / 2;
+    if get(h, p) <= get(h, j) { break; }
+    let t := get(h, p);
+    setItem(h, p, get(h, j));
+    setItem(h, j, t);
+    j := p;
+  }
+  h
+}
+def down(h: ByteBuf, n: u64): ByteBuf := {
+  let j := 0;
+  while j < n / 2 {
+    let c := 2 * j + 1;
+    if c + 1 < n && get(h, c + 1) < get(h, c) { c := c + 1; }
+    if get(h, j) <= get(h, c) { break; }
+    let t := get(h, c);
+    setItem(h, c, get(h, j));
+    setItem(h, j, t);
+    j := c;
+  }
+  h
+}
+def insert(h: ByteBuf, x: u64): ByteBuf := { push64(h, x); up(h, count(h) - 1); h }
+def take(h: ByteBuf): u64 := {
+  let x := get(h, 0);
+  let l := last(h);
+  pop(h);
+  if count(h) > 0 { setItem(h, 0, l); down(h, count(h)); }
+  x
+}
+def main(): u64 uses [Io] := {
+  let h := byteBuf(0);
+  for x in items(numbers(readStdin())) { insert(h, x); }
+  let out := byteBuf(0);
+  while count(h) > 0 { append(out, f"{take(h)}\n"); }
+  print(out)
+}

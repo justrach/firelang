@@ -1,28 +1,28 @@
 -- A typed u64 decision tree can return an integer constant on each
 -- interval. Recognize ordered splits of the same parameter and no effects.
 -- Reject redundant splits, unsupported arms and deep trees before emission.
-def thLe(e,p,lo,hi,depth):=if e6(e)!=1 then 0 else if ce(e)=1 then 1 else if ce(e)!=8||depth>=16 then 0 else let a:=spCu(e2(e),p);if a<=lo||a>hi then 0 else let b:=thLe(spAr(e,true),p,lo,a-1,depth+1);if b=0 then 0 else let c:=thLe(spAr(e,false),p,a,hi,depth+1);if c=0 then 0 else b+c
+def thLe(e,p,lo,hi,depth):=if e6(e)!=1 then 0 else if ce(e)=1 then 1 else if ce(e)!=8||depth>=16 then 0 else let a:=spCu(e2(e),p);if a<=lo||a>hi then 0 else let b:=thLe(gq(e,true),p,lo,a-1,depth+1);if b=0 then 0 else let c:=thLe(gq(e,false),p,a,hi,depth+1);if c=0 then 0 else b+c
 -- Each leaf denotes a half-open interval. Return either its output or
 -- its exclusive upper bound. Zero stands for 2^64 only in the latter case.
-def thAt(e,p,x,bound,limit:bool):=if ce(e)=1 then(if limit then bound else eN(e))else let k:=spCu(e2(e),p);let a:=x<k;thAt(spAr(e,a),p,x,if a then k else bound,limit)
-def thWo(x):=if aO()then(let a:=b4(x);b4(x/4294967296))else let a:=emit(x%4294967296);emit(x/4294967296)
+def gi(e,p,x,bound,limit:bool):=if ce(e)=1 then(if limit then bound else eN(e))else let k:=spCu(e2(e),p);let a:=x<k;gi(gq(e,a),p,x,if a then k else bound,limit)
+def thWo(x):=if aO()then(let a:=b4(x);b4(x/4294967296))else let a:=ah(x%4294967296);ah(x/4294967296)
 -- Visit CLZ buckets 0..64 in order, including the singleton zero. For
 -- each bucket prove it contains at most one split. A split must increase
 -- the result by exactly one, allowing a single unsigned borrow correction.
-def thTa(e,p,lo,hi,write:bool):bool:=let c:=thAt(e,p,lo,0,true);let f:=if c<=hi then c else 0;let d:=thAt(e,p,hi,0,false);!(f!=0&&(d=0||thAt(e,p,lo,0,false)!=d-1||thAt(e,p,f,0,true)!=thAt(e,p,hi,0,true)))&& let a:=if write then thWo(f)else 0;let b:=if write then thWo(d)else 0;lo=0||thTa(e,p,lo/2,lo-1,write)
-def thAl():=if pc()%4=0 then 0 else let a:=emit(3573751839);thAl()
+def thTa(e,p,lo,hi,write:bool):bool:=let c:=gi(e,p,lo,0,true);let f:=if c<=hi then c else 0;let d:=gi(e,p,hi,0,false);!(f!=0&&(d=0||gi(e,p,lo,0,false)!=d-1||gi(e,p,f,0,true)!=gi(e,p,hi,0,true)))&& let a:=if write then thWo(f)else 0;let b:=if write then thWo(d)else 0;lo=0||thTa(e,p,lo/2,lo-1,write)
+def thAl():=if pc()%4=0 then 0 else let a:=ah(3573751839);thAl()
 def thFu(d):bool:=let e:=e6(d);let p:=e2(d);
 -- The table occupies 1040 bytes. Keep short trees on the normal path.
-if thLe(e,p,0,18446744073709551615,0)<16 then false else if!thTa(e,p,9223372036854775808,18446744073709551615,false)then false else if aO()then xTh(e,p)else let a:=put(d+10,pc());let k:=(5-pc()%4)%4;
+if thLe(e,p,0,18446744073709551615,0)<16 then false else if!thTa(e,p,9223372036854775808,18446744073709551615,false)then false else if aO()then xTh(e,p)else let a:=pu(d+10,pc());let k:=(5-pc()%4)%4;
 -- clz x9,x0
-let b:=emit(3670020105);
+let b:=ah(3670020105);
 -- adr x10,table
-let c:=emit(268435658+k*32);
+let c:=ah(268435658+k*32);
 -- add x10,x10,x9,lsl #4
-let f:=emit(2332627274);
+let f:=ah(2332627274);
 -- ldp x9,x10,[x10]
-let g:=emit(2839554377);
+let g:=ah(2839554377);
 -- cmp x0,x9
-let h:=emit(3943235615);
+let h:=ah(3943235615);
 -- sbc x0,x10,xzr
-let i:=emit(3659465024);let l:=emit(3596551104);let j:=thAl();thTa(e,p,9223372036854775808,18446744073709551615,true)
+let i:=ah(3659465024);let l:=ah(3596551104);let j:=thAl();thTa(e,p,9223372036854775808,18446744073709551615,true)

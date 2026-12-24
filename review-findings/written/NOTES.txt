@@ -1,0 +1,15 @@
+Four programs written from docs/language.md and std/guide.md only. All four give the same output on x86-64, with
+--reference and as ARM64 under qemu, and run clean under valgrind. Attempts until the first correct run:
+
+wc.fire     1 build, but the output was in the wrong order: the guide does not say that mapByValue is descending
+            (`fire std mapByValue` does).
+merge.fire  1.
+heap.fire   2. `while 2 * j + 1 < n` : "cannot prove multiplication fits u64" (n is a parameter). Rewritten as
+            `while j < n / 2`.
+stack.fire  4. (1) `throws [...] uses [Io]`: "expected ':=' after signature", the order must be uses, throws.
+            (2) parseNumber throws BadNumber; the table in the guide lists it beside number(s, i) without a word.
+            (3) `prog[a..lineEnd(prog, a)]` with a from a list: "cannot prove byteBufSlice bounds"; min(a, len(prog)).
+
+While probing: `t := t + 1` and `t := t + c` for a byte c in a loop are refused ("cannot prove addition fits u64"),
+also in `for i in 0..n` and over the bytes of a text; ^= &= |= <<= >>= do not exist (four attempts lost);
+`catch _ then break` is refused; a block `{ ... }` as a statement cannot assign to a name outside of it.

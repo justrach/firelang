@@ -37,7 +37,7 @@ def zE(e,f:bool,g):=let h:=ce(e);if h=10 then(let a:=zE(e2(e),f,g);zE(e3(e),f,a)
 -- cmp ebx, [rsp + off]
 def zC(b):=let a:=a3(59,92,36);a7(b)
 -- cmp ebx, r10d
-def zN(h,g:bool,i):=let e:=xPc();let a:=zE(h,g,0);let b:=a7(if g then 243 else 102);let c:=zh(0,0,if g then 127 else 137,g);let d:=a3(131,195,if g then 8 else 1);let f:=if g then a3(68,57,211)else zC(i);xPatch(a9(130),e)
+def zN(h,g:bool,i):=let e:=dP();let a:=zE(h,g,0);let b:=a7(if g then 243 else 102);let c:=zh(0,0,if g then 127 else 137,g);let d:=a3(131,195,if g then 8 else 1);let f:=if g then a3(68,57,211)else zC(i);aw(a9(130),e)
 -- push rbx
 -- push rsi; push rdi
 -- return address, saves and ABI stack arguments
@@ -45,4 +45,4 @@ def zN(h,g:bool,i):=let e:=xPc();let a:=zE(h,g,0);let b:=a7(if g then 243 else 1
 -- and r10d, -8
 -- no lanes left, including j = 0
 -- pop rbx; ret
-def xGSwe(y,x:bool):=let a:=xPc();let b:=a7(83);let t:=aP();let c:=if!t then 0 else(let d:=bA(86,87);let e:=a3(72,139,116);let f:=bA(36,64);let u:=a3(72,139,124);bA(36,72));let u:=if t then 80 else 16;let g:=bA(49,219);let h:=if!x then 0 else(let i:=a3(68,139,84);let j:=bA(36,u);let k:=a3(65,131,226);let l:=a7(248);let m:=a9(132);let n:=aG(239,5,5);let o:=zN(y,true,u);aS(m));let v:=zC(u);let p:=a9(131);let q:=zN(y,false,u);let r:=aS(p);let s:=if t then bA(95,94)else 0;let w:=bA(91,195);a
+def xGSwe(y,x:bool):=let a:=dP();let b:=a7(83);let t:=aP();let c:=if!t then 0 else(let d:=bA(86,87);let e:=a3(72,139,116);let f:=bA(36,64);let u:=a3(72,139,124);bA(36,72));let u:=if t then 80 else 16;let g:=bA(49,219);let h:=if!x then 0 else(let i:=a3(68,139,84);let j:=bA(36,u);let k:=a3(65,131,226);let l:=a7(248);let m:=a9(132);let n:=aG(239,5,5);let o:=zN(y,true,u);aS(m));let v:=zC(u);let p:=a9(131);let q:=zN(y,false,u);let r:=aS(p);let s:=if t then bA(95,94)else 0;let w:=bA(91,195);a

@@ -1,0 +1,2 @@
+def work(n: u64): u64 := {  let a := 1; let b := 2; let x := 88172645463325252; for i in 0..n { x := x ^ (x << 13); x := x ^ (x >> 7); x := x ^ (x << 17); if x & 1 = 0 { a += x; } else { b := b ^ i; } }  a ^ b ^ x }
+def main(): u64 uses [Io] := print(f"{work(300000000)}\n")
