@@ -226,6 +226,7 @@ GNU_FLAGS = [
     ['--block-size=G'], ['--block-size=512', '-a'], ['--block-size', '100'],
     ['-hk', '-a'], ['-kh', '-a'], ['-hb'], ['-kb'],
     ['-k', '-d0'], ['-k', '-d', '1'], ['-k', '-d1', '-a'], ['-k', '--max-depth=1'], ['-k', '--max-depth', '2'],
+    ['-k', '-d', '-1'], ['-kad-2'], ['-k', '-d', ' +1'], ['-k', '-d', '-0'], ['-k', '-d', '-0x1'], ['-k', '-d', '9223372036854775807'], ['-k', '-d', '-1', '-d', '1'],
     ['-k', '-t', '10K'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
     ['-k', '-a', '--threshold=-4096'], ['-k', '-a', '-t', '0'], ['-k', '-a', '--th=12KB'], ['-k', '-a', '--thr', '12KB'],
     ['-k', '-a', '--exclude=*.bin'], ['-k', '-a', '--exclude', 'sub1'], ['-k', '-a', '--exclude=tree/sub1'],
@@ -256,6 +257,7 @@ GNU_ROOTS = [
 # Exit status and stdout only: the messages differ in the program name and some details.
 GNU_ERRORS = [
     ['-s', '-a', 'tree'], ['-s', '-d', '1', 'tree'], ['-dx', 'tree'], ['-d', '1K', 'tree'], ['-d'], ['--max-depth'],
+    ['-s', '-d', '-1', 'tree'], ['-d', '- 1', 'tree'], ['-d', '-', 'tree'], ['-d', '-1 ', 'tree'], ['-d', '08', 'tree'], ['-d', '9223372036854775808', 'tree'], ['-d', '-9223372036854775809', 'tree'],
     ['-t', '-0', 'tree'], ['-t', 'x', 'tree'], ['-t', '1Y', 'tree'], ['-B', 'foo', 'tree'], ['-B0', 'tree'],
     ['-B', '99999999Y', 'tree'], ['--s', 'tree'], ['--total=3', 'tree'], ['-q', 'tree'], ['--exclude'],
     ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'],
