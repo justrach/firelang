@@ -30,9 +30,9 @@ Capabilities in `D[15]` (`uses [...]`):
 |---:|---|---|
 | `1`..`64` | `Console.Write`, `Disk.Read`, `Disk.Write`, `Disk.Test`, `Lock`, `Atomic`, `Files.Read` | Existing capabilities |
 | `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.environ`, `Cli.exit` |
-| `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.seek`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
+| `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.seek`, `Io.mapFile`, `Io.getcwd`, `Io.chdir`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
 | `512` | `Dir` | `Dir.opendir`, `Dir.fdopendir`, `Dir.dirfd`, `Dir.readdir`, `Dir.readbulk`, `Dir.readnames`, `Dir.closedir` |
-| `16384` | `Proc` | `Proc.popen`, `Proc.pclose`, `Proc.write`, `Proc.system` |
+| `16384` | `Proc` | `Proc.popen`, `Proc.pclose`, `Proc.write`, `Proc.system`, `Proc.run` |
 
 The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console.Write` through `Dir` plus PR #28 services, not `Proc`: an `#eval` starts no command), and the proof query buffer is `8 MiB` (`bootstrap/proof.fire`). Pure `Io.*` constants, `ByteBuf` ops, `Stat` ops, `lit(...)`, `Bit.*`/`bit*`/`ctz`, and `Float.*` require no capability.
 
@@ -67,7 +67,7 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 - `Io.AT_SYMLINK_NOFOLLOW` = `1`
 - `Io.target` = the target this program is compiled for: `0` macos-arm64, `1` linux-x64, `2` windows-x64, `3` macos-x64, `4` linux-arm64, `5` windows-arm64. `linux-x64-v3` is `1` too. For defaults that differ per OS (`fdu`'s block size: 512 bytes on macOS, 1024 with GNU du), decided at build time instead of with a runtime `uname`.
 
-### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..162`)
+### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..166`)
 
 | Op ID | Exact Fire Spelling & Signature | Cap | Throws (`try ... catch ...`) | `errPayload` | C Symbol (`runtime/os.h`) |
 |---:|---|---|---|---|---|
@@ -103,15 +103,21 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 | `160` | `Proc.write(pipe: u64, src: Bytes) : u64` (`Io.write` to the pipe, except that a command which reads no more is `Io.Failure` instead of a `SIGPIPE` that ends this program) | `Proc` | `Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_pipe_write` |
 | `161` | `Proc.system(cmd: Bytes) : u64` (runs a command and returns its status) | `Proc` | `Io.Invalid, Io.Failure` | `1` | `fire_os_system` |
 | `162` | `Io.seek(fd: u64, offset: u64, from: u64) : u64` (sets the offset for the next `Io.read` or `Io.write` and returns it, counted from the start of the file; `offset` counts from there if `from` is 0, from the old offset if it is 1, so `Io.seek(fd, 0, 1)` only asks, and from the end if it is 2; who shares the open file, like the parent of standard input, shares the offset; a pipe or a terminal has none and is `Io.Invalid`) | `Io` | `Io.Invalid, Io.Failure` | `1` | `fire_os_seek` |
+| `163` | `Proc.run(argv: Bytes, capture: u64, out: MutByteBuf, err: MutByteBuf) : u64` (starts a program without a shell, waits for it and returns its status) | `Proc` | `Io.Missing, Io.Denied, Io.Invalid, Io.Failure` | `1` | `fire_os_run` |
+| `164` | `Io.chdir(path: Bytes) : u64` (changes the current directory of the whole program and returns 0; descriptors of open directories keep theirs) | `Io` | `Io.Missing, Io.Denied, Io.Invalid, Io.Failure` | `0` | `fire_os_chdir` |
+| `165` | `Io.errno() : u64` (the number that the system gave for the last error in this thread, to be asked right after the operation that failed; the numbers differ between systems: 40 is `ELOOP` on Linux and `EMSGSIZE` on macOS) | `Io` | — | — | `fire_os_errno` |
+| `166` | `Io.ignoreSigpipe() : u64` (from here on `Io.write` to a pipe that nobody reads is `Io.Failure` instead of a signal that ends the program; returns 0; programs that `Proc.run` starts have the signal as usual, those of `Proc.popen` and `Proc.system` do not) | `Io` | — | — | `fire_os_ignore_sigpipe` |
 
-**Commands.** `cmd` is the text up to its first NUL, which it has to hold (`lit("sort -n\0")`), else the call is `Io.Invalid`; `/bin/sh` runs it, `cmd.exe` on Windows. A status is that of `waitpid`: 256 times the exit code, or the number of the signal that ended the command, plus 128 if it left a core. The shell reports a command that it cannot find as exit code 127. A pipe handle is `generation << 32 | fd` like that of a directory: `Io.read(pipe % 4294967296, dst)` reads from it, a closed or invented handle is `Io.Invalid`, and so is `Io.close` of its descriptor. The descriptor is not passed on to other commands, so `Proc.pclose` waits for no command but its own. The runtime keeps no output back: what a program has buffered itself it has to write before it starts a command, if the order matters. Workers of `parFor` cannot use `Proc`.
+**Commands.** `cmd` is the text up to its first NUL, which it has to hold (`lit("sort -n\0")`), else the call is `Io.Invalid`; `/bin/sh` runs it, `cmd.exe` on Windows. A status is that of `waitpid`: 256 times the exit code, or the number of the signal that ended the command, plus 128 if it left a core. The shell reports a command that it cannot find as exit code 127. A pipe handle is `generation << 32 | fd` like that of a directory: `Io.read(pipe % 4294967296, dst)` reads from it, a closed or invented handle is `Io.Invalid`, and so is `Io.close` of its descriptor. The descriptor is not passed on to other commands, so `Proc.pclose` waits for no command but its own. The runtime keeps no output back: what a program has buffered itself it has to write before it starts a command, if the order matters. Workers of `parFor` may use `Proc` if their caller may. On macOS a command that one thread starts with `Proc.popen` or `Proc.system` in the same moment as another thread calls `Proc.popen` can get the pipe of that one, whose `Proc.pclose` then waits for it as well; `Proc.run` has no such moment.
+
+**Programs without a shell.** `argv` of `Proc.run` is the name of the program and its arguments, each with its NUL (`lit("ls\0-l\0a b\0")`); a last one without NUL is `Io.Invalid`. Nothing in them has a meaning to anybody but the program, so every file name arrives as it is. A name without a slash is looked for in `PATH`. With `capture` 0 the program has the input, output and error stream of this one, and `out` and `err` stay as they are. With 1 its input is empty, and what it writes is appended to `out` and `err`; the call returns when nobody can write to them any more, so also not before a background process that it left behind. Any other `capture` is `Io.Invalid`. The status is that of the commands above. A program that cannot be started is an error, `Io.errno()` tells why. Several threads can run one each at the same time, and no program sees the pipes of another. Not there on Windows yet: `Io.Failure`.
 
 ### 4.3 Types (`12..15`), `ByteBuf`, `Stat`, and `lit("...")`
 
 Types in `bootstrap/parse.fire`:
 - **`12`: `ByteBuf`** — owned affine heap buffer (`FireByteBuf *`: `{ uint8_t *data; uint64_t len; uint64_t cap; uint64_t error; }`). Allowed in **both `def` and `partial def`** as parameters, locals, moves, borrows, and return values. Auto-dropped via `fire_os_buf_free` when still live at scope exit (including unmoved parameters before self-tail jumps!).
 - **`13`: `MutByteBuf`** — exclusive mutable borrow (`mutBuf(b)`). May be passed as a call argument or accepted as a function parameter; never stored in `let`, never returned, and forbidden from aliasing any shared or mutable borrow in the same call.
-- **`14`: `Stat`** — 8-word (64-byte) stack-local `FireStat` (`dev, ino, mode, nlink, size, blocks, mtime_sec, kind`) created via `statNew()`. Never heap-allocated, cannot be aliased in `let` or returned; may be passed to read-only helpers taking `st: Stat`.
+- **`14`: `Stat`** — 9-word (72-byte) stack-local `FireStat` (`dev, ino, mode, nlink, size, blocks, mtime_sec, kind, owner`; `owner` is the user + 2^32 times the group, 0 on Windows) created via `statNew()`. Never heap-allocated, cannot be aliased in `let` or returned; may be passed to read-only helpers taking `st: Stat`.
 - **`15`: `MutStat`** — exclusive mutable borrow (`mutStat(st)` on a local `Stat`) for `Io.fstat`/`lstat`/`fstatat` or helpers taking `out: MutStat`. Never stored in `let`, never returned, forbidden from aliasing.
 
 Exact `ByteBuf`, `Stat`, and `lit` operations:
@@ -131,8 +137,8 @@ Exact `ByteBuf`, `Stat`, and `lit` operations:
 | `95` | `byteBufMut(b: ByteBuf, lo: u64, hi: u64) : MutBytes` | Exclusive mutable borrow of named `b`; req `lo <= hi <= byteBufLen(b)` | Stack `{ data + lo, hi - lo }` |
 | `96` | `mutBuf(b: ByteBuf) : MutByteBuf` | Exclusive mutable borrow of named `b` | Passes `b` pointer |
 | `97` | `byteBufPush(b: ByteBuf, byte: u64) : ByteBuf` | Moves `b`, appends 1 byte; req `byteBufLen(b) < 2^44` | Inline fast path (`len < cap`), else `fire_os_buf_push` |
-| `98` | `statNew() : Stat` | Zero-alloc 64-byte zeroed stack `FireStat` | Stack `memset(0)` + addr |
-| `99` | `statDev(st)` .. `statKind(st)` (`Stat -> u64`) | Shared borrow of named `st` (`statDev`, `statIno`, `statMode`, `statNlink`, `statSize`, `statBlocks`, `statMtime`, `statKind`) | Inline `[st + field * 8]` |
+| `98` | `statNew() : Stat` | Zero-alloc 72-byte zeroed stack `FireStat` | Stack `memset(0)` + addr |
+| `99` | `statDev(st)` .. `statOwner(st)` (`Stat -> u64`) | Shared borrow of named `st` (`statDev`, `statIno`, `statMode`, `statNlink`, `statSize`, `statBlocks`, `statMtime`, `statKind`, `statOwner`) | Inline `[st + field * 8]` |
 | `120` | `byteBufAppend(b: ByteBuf, src: Bytes) : ByteBuf` | Moves `b`, appends `src`; req `byteBufLen(b) + byteLen(src) <= 2^44` | `fire_os_buf_append` |
 | `121` | `byteBufGet64(b: ByteBuf, wordIdx: u64) : u64` | Shared borrow of named `b`; req `wordIdx * 8 + 8 <= byteBufLen(b)` | Inline unaligned `ldr` / `mov` (ARM64 + x64) |
 | `122` | `byteBufSet64(b: ByteBuf, wordIdx: u64, val: u64) : ByteBuf` | Moves `b`, writes little-endian u64; req `wordIdx * 8 + 8 <= byteBufLen(b)` | Inline unaligned `str` / `mov` (ARM64 + x64) |
@@ -180,7 +186,7 @@ When `cell(120) != 0` (`ctz` used), `smQuery` emits the `fire_ctz` prelude and r
 
 ### 4.6 `parFor` Worker Capabilities (`bootstrap/atomics.fire`)
 
-`atomWorker` and `atomFor` accept `(u64, Atomics) -> u64` workers declaring any subset of `[Atomic, Files.Read, Cli, Io, Dir]` (bitmask `992`) when the caller holds every capability bit used by the worker. Inside a `partial def`, `parFor(owner, n, worker, threads)` also accepts a `partial def` worker. It lowers to `fire_heap_for_threads`, which runs exactly `min(threads, n)` lanes on ordinary threads with 8 MiB stacks (never on a dispatch pool, because lanes may block). `Cli.exit` in a worker ends the process without joining the other lanes. `fire_os_exit` waits for the `Io.write` calls that other lanes have begun, because the kernel may cut a write short when the process ends, and holds up later ones. So a lane that waits for a full pipe delays the end, as it would delay the join. Only the first caller gets through (C leaves concurrent calls of `exit` undefined), and its code is the exit status. The command line is read-only, so the other `Cli` operations are safe in workers.
+`atomWorker` and `atomFor` accept `(u64, Atomics) -> u64` workers declaring any subset of `[Atomic, Files.Read, Cli, Io, Dir, Proc]` (bitmask `17376`) when the caller holds every capability bit used by the worker. Inside a `partial def`, `parFor(owner, n, worker, threads)` also accepts a `partial def` worker. It lowers to `fire_heap_for_threads`, which runs exactly `min(threads, n)` lanes on ordinary threads with 8 MiB stacks (never on a dispatch pool, because lanes may block). `Cli.exit` in a worker ends the process without joining the other lanes. `fire_os_exit` waits for the `Io.write` calls that other lanes have begun, because the kernel may cut a write short when the process ends, and holds up later ones. So a lane that waits for a full pipe delays the end, as it would delay the join. Only the first caller gets through (C leaves concurrent calls of `exit` undefined), and its code is the exit status. The command line is read-only, so the other `Cli` operations are safe in workers.
 
 What a worker shares with the others:
 
