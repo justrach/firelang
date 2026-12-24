@@ -24,7 +24,8 @@ are known. They are not passed over because of how a case looks, each has to be 
    block with the first NUL byte are printed, lines after that border are not. `border_moved` accepts a difference
    only if fgrep has printed what belongs before the border that 96 KiB blocks from the start of the file give,
    and GNU grep what belongs before another page border.
-2. A back-reference to a group that is repeated: `grep -E '(ab){0,2}\\1'` finds nothing in "abab". `backref_missed`
+2. A back-reference to a group that is repeated, or has a repeated one in it: `grep -E '(ab){0,2}\\1'` finds nothing
+   in "abab", and `grep -E '((a*)+)x\\1'` nothing in "x". `backref_missed`
    accepts a difference only if GNU grep selects fewer lines than fgrep, and Python's `re` finds a match in exactly
    the lines that fgrep selects.
 3. An assertion in a repeated group: `grep -i -o '.\\(.\\|\\>1[A]\\?[^a-]\\)\\{,2\\}b'` finds ".caB" in "-.caB 1A b", but
@@ -37,7 +38,9 @@ are known. They are not passed over because of how a case looks, each has to be 
 5. An assertion in a repeated group once more: in a UTF-8 locale `grep -E '(b+\\>.){2}'` finds "b bs" in "b bsb", though
    there is no word end before the "s", but `b+\\>.b+\\>.` does not. `assertion_lost` accepts a difference only for such a
    pattern, and if text and pattern are ASCII and GNU grep gives fgrep's result in the locale C. Patterns with other
-   characters are not made with an assertion in a group.
+   characters are not made with an assertion in a group. In the locale C it happens with -o, in a line that has another
+   match: `grep -o '.\\|\\S\\(x\\?\\b.\\)\\{2,\\}'` prints all of "xx-.", which `grep '\\S\\(x\\?\\b.\\)\\{2,\\}'` does not select.
+   There `matches_missed` accepts it, if Python's `re` gives what fgrep prints.
 
 These are not generated, because GNU grep itself has more than one answer, or one that nobody should copy:
 -A or -C in a UTF-8 locale and a text of several buffers with bytes that are no characters,
@@ -179,15 +182,16 @@ def small_expression(rng):
 
 
 def reference_expression(rng):
-    """An extended expression with one or two groups and a back-reference to one of them, mostly with loops around it."""
+    """An extended expression with one to three groups and a back-reference to one of them or two, mostly with loops around it."""
     def branch():
         return ''.join(rng.choice(['a', 'b', '[ab]', '.', '[a-z]', '\\w', '[^a]', 'x']) + rng.choice(['', '', '', '*', '+', '?', '{2}', '{1,3}'])
                        for _ in range(rng.randint(1, 3)))
-    count, text = rng.randint(1, 2), ''
+    count, text = rng.choice([1, 1, 1, 2, 2, 2, 3]), ''
     for _ in range(count):
         text += rng.choice(['', '', 'a', 'x', '\\b', '^']) + '(' + '|'.join(branch() for _ in range(rng.choice([1, 1, 1, 2]))) + ')'
         text += rng.choice(['', '', '', '+', '?'])
-    text += rng.choice(['', '', ' ', 'b', '[ab]*', '.*', '.', 'x?', 'b*', '[a-z]+']) + f'\\{rng.randint(1, count)}'
+    for _ in range(rng.choice([1, 1, 1, 2])):
+        text += rng.choice(['', '', ' ', 'b', '[ab]*', '.*', '.*', '.', 'x?', 'b*', '[a-z]+']) + f'\\{rng.randint(1, count)}'
     return text + rng.choice(['', '', '', '+', '{2}', '?']) + rng.choice(['', '', 'b', '\\b', '$', '.', '[ab]*', '[a-z]*x'])
 
 
@@ -546,7 +550,7 @@ def arguments(case):
 # ---- Known differences -------------------------------------------------------------------------------------------
 
 def groups(pattern, extended):
-    """Numbers of the groups that are repeated or inside a repeated one, and of those that are referred to."""
+    """Numbers of the groups that are repeated, inside a repeated one or around one, and of those that are referred to."""
     tokens = re.findall(r'\[\^?\]?(?:\[:[a-z]+:\]|[^\]])*\]|\\.|.', pattern, re.S)
     left, right = ('(', ')') if extended else ('\\(', '\\)')
     times = ('*', '+', '?', '{') if extended else ('*', '\\+', '\\?', '\\{')
@@ -558,7 +562,7 @@ def groups(pattern, extended):
         elif token == right and stack:
             first = stack.pop()
             if tokens[i + 1:i + 2] and tokens[i + 1] in times:
-                again.update(range(first, number + 1))
+                again.update(range(first, number + 1), stack)
         elif len(token) == 2 and token[0] == '\\' and token[1] in '123456789':
             named.add(int(token[1]))
     return again, named
@@ -609,16 +613,26 @@ def backref_missed(case, tools, work, env):
         return False
     flags = re.I if '-i' in case['options'] else 0
     form = '(?:{})\\Z' if '-x' in case['options'] else '(?:{})'
-    try:
-        tests = [re.compile(form.format(for_python(p, extended)).encode(), flags) for p in case['patterns']]
-    except re.error:
-        return False
+    ours = selected(tools[0], case, work, env, ['-j', case['threads']])
+    theirs = selected(tools[1], case, work, env, [])
+    # Characters as in the locale. A dot takes no byte that belongs to none; Python has no such thing, so that both have to agree
+    # about lines with such bytes.
+    read = (lambda data: data) if env['LC_ALL'] == 'C' else bytes.decode
     lines = case['files']['f'].split(b'\n')
     if lines[-1] == b'':
         lines.pop()
-    right = {i for i, line in enumerate(lines, 1) if any((t.match if '-x' in case['options'] else t.search)(line) for t in tests)}
-    ours = selected(tools[0], case, work, env, ['-j', case['threads']])
-    theirs = selected(tools[1], case, work, env, [])
+    right = set()
+    try:
+        tests = [re.compile(read(form.format(for_python(p, extended)).encode()), flags) for p in case['patterns']]
+    except re.error:
+        return False
+    for i, line in enumerate(lines, 1):
+        try:
+            hit = any((t.match if '-x' in case['options'] else t.search)(read(line)) for t in tests)
+        except UnicodeDecodeError:
+            hit = i in theirs
+        if hit:
+            right.add(i)
     return ours == right and theirs < ours
 
 
@@ -645,11 +659,16 @@ def line_before(case, tools, work, env):
     return ours == right and theirs != right
 
 
+def asserts_again(case):
+    """Is there an assertion in a repeated group?"""
+    return any(re.search(r'\\[bB<>][^(]*\)[*+?{\\]', p) for p in case['patterns'])
+
+
 def assertion_lost(case, tools, work, env):
     """Known difference 5: in a UTF-8 locale GNU grep forgets an assertion in a repeated group."""
     if env['LC_ALL'] == 'C' or case['options'][0] == '-F' or not all(map(bytes.isascii, case['files'].values())):
         return False
-    if not any(re.search(r'\\[bB<>][^(]*\)[*+?{\\]', p) for p in case['patterns']):
+    if not asserts_again(case):
         return False
     here = {**env, 'LC_ALL': 'C'}
     want, got = run_found(tools[1], {**case, 'args': arguments(case)}, work, here, None), run_found(tools[0], {**case, 'args': arguments(case)}, work, env, case['threads'])
@@ -669,7 +688,7 @@ def spans(tests, line):
 
 
 def matches_missed(case, tools, work, env):
-    """Known difference 3: GNU grep prints only some of the matches in a line."""
+    """Known difference 3, and 5 with -o: GNU grep prints only some of the matches in a line, or one that is too long."""
     chosen = set(case['options'])
     if not {'-o', '--color=always'} & chosen or {'-F', '-w', '-x', '-z'} & chosen or list(case['files']) != ['f']:
         return False
@@ -696,7 +715,7 @@ def matches_missed(case, tools, work, env):
         right += [b'%d:%s' % (at + a, line[a:b]) for a, b in known[line]]
         at += len(line) + 1
     ours, theirs = printed(tools[0], ['-j', case['threads']]), printed(tools[1], [])
-    return ours == right and set(theirs) < set(ours)
+    return ours == right and (set(theirs) < set(ours) or asserts_again(case))
 
 
 def before_border(case, border, ref, work, env):
