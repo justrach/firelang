@@ -4054,7 +4054,7 @@ partial def plCompile(a: MutBytes, what: u64, n: u64, f: u64, k: u64, m: u64) : 
     )
   )
 
--- Add the bytes that can come first from node q on to the set s. Is the end reached without any?
+-- Add all bytes that can come first from node q on to the set s. Is the end reached without any?
 partial def firstBytes(a: MutBytes, q: u64, s: u64, stamp: u64) : bool :=
   if q = 0 then false else
   let op := g32(a, q);
@@ -4072,7 +4072,9 @@ partial def firstBytes(a: MutBytes, q: u64, s: u64, stamp: u64) : bool :=
   let seen := Bit.add(q, if op = Q_ASSERT() then 12 else 4);
   if g32(a, seen) = stamp then false else
   let u := p32(a, seen, stamp);
-  if op = Q_SPLIT() && firstBytes(a, qAlt(a, q), s, stamp) then true else firstBytes(a, qOut(a, q), s, stamp)
+  let alt := if op = Q_SPLIT() then firstBytes(a, qAlt(a, q), s, stamp) else false;
+  let out := firstBytes(a, qOut(a, q), s, stamp);
+  alt || out
 
 -- Is the longest match also the first one in Perl's order? It is if the next byte always tells which way a split goes, and
 -- if the end is never reached by the way that is tried first. Then all matches from one place are on one path, and what

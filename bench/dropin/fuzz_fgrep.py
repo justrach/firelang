@@ -65,6 +65,7 @@ A case that fails is made smaller and printed as an entry for FOUND in test_fgre
 """
 import argparse
 import functools
+import itertools
 import os
 from pathlib import Path
 import random
@@ -337,6 +338,22 @@ def perl_expression(rng, letters, state, depth=0, fixed=False):
     return '|'.join(branches)
 
 
+def perl_loops(rng, depth=0):
+    """Loops and branches over a, b and c. Which match -P finds depends on what they try first."""
+    text = ''
+    for _ in range(rng.choice([1, 2, 2, 3])):
+        r = rng.random()
+        text += rng.choice('abc') if r < .55 or depth > 2 else rng.choice(['[ab]', '[^a]', '.']) if r < .65 else rng.choice(['(?:', '(?:', '(', '(?>'])
+        if r >= .65 and depth <= 2:
+            text += '|'.join(perl_loops(rng, depth + 1) for _ in range(rng.choice([1, 1, 2, 3]))) + ')'
+        text += rng.choice(['', '', '*', '*', '+', '?', '{0,2}', '{1,2}', '*?', '+?', '??', '*+'])
+    return text
+
+
+# every line of up to five of these letters
+LOOP_LINES = b''.join(b'%s\n' % ''.join(line).encode() for n in range(1, 6) for line in itertools.product('abc', repeat=n))
+
+
 def perl_text(rng, letters):
     lines = [''.join(rng.choice(letters) for _ in range(rng.choice([0, 1, 2, 4, 7, 12, 25]))) for _ in range(rng.randint(0, 14))]
     data = '\n'.join(lines).encode() + b'\n' * (rng.random() < .85)
@@ -515,7 +532,7 @@ def generate(seed, number, kind=None):
     rng = random.Random(f'{seed}/{number}')
     kind = kind or TURNS[number % len(TURNS)]
     case = {'names': ['f'], 'how': 'file', 'threads': rng.choice('12448'), 'kind': kind}
-    far = False
+    far = looped = False
     if kind == 'patterns':
         syntax = rng.choice(['-E', '-E', '-G', '-G', '-F'])
         case['names'] = ['f', 'g'] if rng.random() < .25 else ['f']
@@ -596,6 +613,9 @@ def generate(seed, number, kind=None):
         case['names'] = ['f', 'g'] if rng.random() < .1 else ['f']
         case['files'] = {name: perl_text(rng, letters) for name in case['names']}
         case['patterns'] = [perl_expression(rng, letters, {'groups': 0, 'ended': [], 'around': False})]
+        if rng.random() < .3:
+            case['patterns'], case['files'], case['names'] = [perl_loops(rng)], {'f': LOOP_LINES}, ['f']
+            looped = True
     elif kind == 'trees':
         syntax = '-E'
         words = rng.sample(WORDS, rng.choice([1, 1, 2, 3]))
@@ -629,6 +649,8 @@ def generate(seed, number, kind=None):
     if rng.random() < .02 and kind != 'perl':
         case['patterns'].append('')
     case['options'] = [syntax, *options(rng, COMMON if kind != 'matches' else MATCHES)]
+    if looped and rng.random() < .7:
+        case['options'] = [syntax, *rng.choice([['-o', '-n'], ['-o', '-n'], ['-o', '-b'], ['--color=always'], ['-o', '-n', '-w'], ['-o', '-i']])]
     if kind == 'trees' and 't' in case['names']:
         case['options'].append('-r')
     if kind != 'perl' and rng.random() < .4 and all(map(str.isascii, case['patterns'])) and all(map(bytes.isascii, case['files'].values())):
