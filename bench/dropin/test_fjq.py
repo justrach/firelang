@@ -1267,6 +1267,90 @@ def check_system(ref_jq, candidate, work, env):
     return passed + 1
 
 
+STREAM_TOKENS = ['[', '[', '[', '{', '{', ']', ']', '}', '}', ',', ',', ',', ',', ':', ':', '1', '2.50', '"a"', '"b\\n"', '"\u00e9"', 'true', 'null',
+                 'false', 'nan', 'x', 'tru', '"a\\q"', '"\\ud800"', '"', '"\\u12"', '-', '01', '1e1000', '"k":', '"k":', '"l":', '[]', '{}', '{"a":1}',
+                 '[1,2]', '"x\ty"', '\ufeff', '""', '"\\u0061":', '\v', '\x7f']
+STREAM_ERRORS = ['[1,2', '[1,2\n', '[1,x]', '[1,{"a":[2,{"b":3}],"c":}]', '{"a":1,}', '{"a" 1}', '{"a":1 "b"}', '{1:2}', '{[1]:2}', '{"a":{},[', '{"a":1,{',
+                 '[1 2]', '[1}', '{"a":1]', '[1,]', '[,1]', '1,2', '1:2', '1]', '1}', ']', '}', ',', ':', '[1]]', '{"a":1}}', '[[1][2]]', '[{}[]]', '[[1]{', '{"a":"b":1}',
+                 '[1:2]', '{"a"}', '{"a","b":1}', '{"a":1', '{"a":', '{"a"', '{', '[', '["a', '["a\\', '[tru', 'tru', '[-', '-', '[1.2.3]', '[nan,1', 'truefalse', '1"a"[2]3',
+                 '\n\n{', '\n[1]\n{\n', '\nx\n[2', '[1]\n2', '["\\u1', '["\\ud800"', '["\\ud800\\u12"', 'null\n\n\n', '', '\n', '\ufeff[1,x', '[1,2,3]\n[4,5\n[6']
+STREAM_PROGRAMS = [['-c', '.'], ['-c', '[., input_line_number]'], ['-nc', '[inputs]'], ['-nc', '[limit(3; inputs)]'], ['-nc', '[range(9) | try input catch .]'],
+                   ['-nc', 'range(9) | [(try input catch .), input_line_number]'], ['-c', '[., (try input catch .)]'], ['-c', 'select(length == 2) | .[1]'],
+                   ['-c', '-s', '.'], ['-c', '-s', 'length, input_line_number'], ['-c', '-e', '.[1]'], ['-c', 'try .[0] catch 1']]
+
+
+def stream_text(rng):
+    """One to four JSON texts, or tokens that often are none."""
+    def value(depth):
+        blank = lambda: rng.choice(['', '', '', ' ', '\n', '\t\n  '])
+        kind = rng.random()
+        if depth == 0 or kind < 0.4:
+            return rng.choice(['1', '"a"', 'null', 'true', '{}', '[]', '-0.5e3', '"\\u00e9x"', '123456789012345678901', '""'])
+        if kind < 0.7:
+            return '[' + ','.join(blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + ']'
+        keys = ['"a"', '"b"', '"\\u0062"', f'"long key {rng.randrange(9)}"', '""']
+        return '{' + ','.join(blank() + rng.choice(keys) + blank() + ':' + blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + '}'
+
+    kind = rng.random()
+    if kind < 0.35:
+        return ''.join(rng.choice(STREAM_TOKENS) + rng.choice(['', '', '', ' ', '\n']) for _ in range(rng.randrange(1, 14)))
+    text = rng.choice(['\n', '', ' ', '\n\n']).join(value(rng.randrange(1, 5)) for _ in range(rng.randrange(1, 5)))
+    if kind < 0.85:
+        start = rng.randrange(len(text))
+        text = text[:start] + rng.choice(['', rng.choice(STREAM_TOKENS), rng.choice(STREAM_TOKENS)]) + text[start + rng.randrange(3):]
+        if rng.random() < 0.3:
+            text = text[:rng.randrange(len(text) + 1)]
+    return text
+
+
+def check_stream(ref_jq, candidate, work, env):
+    """--stream and --stream-errors: what jq gives before an error, and where it goes on after one."""
+    passed = 0
+
+    def agree(args, text):
+        nonlocal passed
+        ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        if ref != cand and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            raise AssertionError(f'stream: args={args!r} text={text[:2000]!r}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
+        passed += 1
+
+    for text in STREAM_ERRORS:
+        for args in STREAM_PROGRAMS:
+            agree(['--stream', *args], text.encode())
+        agree(['--stream-errors', '-c', '.'], text.encode())
+        agree(['--stream-errors', '-c', '-s', '.'], text.encode())
+    rng = random.Random(1218)
+    for _ in range(600):
+        text = stream_text(rng)
+        # known differences: the line where one text ends and the next begins with --stream-errors
+        option, args = rng.choice([('--stream', rng.choice(STREAM_PROGRAMS)), ('--stream-errors', rng.choice([a for a in STREAM_PROGRAMS if 'line' not in a[-1]]))])
+        agree([option, *args], text.encode())
+        if '-s' not in args or option == '--stream':
+            for name in ('one.json', 'two.json'):
+                (work / name).write_bytes(stream_text(rng).encode() + b'\n')
+            agree([option, *args, 'one.json', 'two.json'], None)
+    # deeper than a text without --stream may be, and long ones where the error comes last
+    agree(['--stream', '-c', '.'], b'[' * 2000 + b'1' + b']' * 2000)
+    agree(['--stream', '-c', '.'], b'[' * 100000)
+    agree(['--stream', '-c', '.'], b'{"key":' * 1500 + b'[1,2}')
+    rows = json.dumps([{'id': i, 'name': f'n{i}', 'tags': ['a', {'b': [i, i * 1.5, None]}], 'long': 'x' * (i % 211)} for i in range(6000)]).encode()
+    for text in (rows, rows[:-1] + b',{"a":tru}]', rows[:-40], rows.replace(b'}, {', b'},\n{')[:-40]):
+        for args in (['--stream', '-c', '.'], ['--stream-errors', '-c', 'select(length == 2 or .[0][0] == 5999)'], ['--stream', '-c', '-s', 'length'],
+                     ['--stream', '-nc', 'reduce (try inputs catch "end") as $x (0; . + 1), input_line_number'], ['--stream', '-c', 'fromstream(1 | truncate_stream(inputs)) | .id']):
+            agree(args, text)
+    return passed
+
+
+# programs where a token stands, or does not, in place of another
+SOURCES = ['. as $__loc__ | 1', 'def f($__loc__): 1; f(2)', '. as [$__loc__] | 1', '. as {$__loc__} | 1', '. as {$__loc__: $x} | 1',
+           'reduce 1 as $__loc__ (0;1)', '{$__loc__:1}', '{$__loc__}', '{$__loc__, a:1}', '$__loc__ as $x | $x', '$__loc__::a',
+           '1 as $__loc__a | $__loc__a', '1 as $__loc_ | $__loc_', '{($__loc__|.file):1}', '$__loc__?', '$__loc__[]', '$__loc__."line"',
+           '$__loc__.line?', 'def f: $__loc__.line; f', '"\\($__loc__.line)"', '{a:$__loc__.line}', '$__loc__ | keys', '[$__loc__.line,$__loc__.file]',
+           '$__loc__ [ "line" ]', '@base64 "x\\($__loc__.line)"', '-$__loc__.line', '$__loc__.line + 1', '{if:1, $__loc__}', '$__loc__ = 3',
+           '[$__loc__] | .[0].line = 5', '{$__loc__} | .__loc__.file', '{a:1} | .$__loc__', '$__loc__.line as [$x] ?// $x | $x', 'label $__loc__ | 1',
+           '{"a":$__loc__}', '$__loc__$__loc__', '1\r', '1,\r\n2', '"a\rb"', '# c\r\n2', '\r1', '.\ra', '1 # a\r', '1 \x0c', '1 # a\\\n+2']
+
+
 def run_suite(candidate):
     ref_jq = find_ref_jq()
 
@@ -1457,10 +1541,6 @@ def run_suite(candidate):
                 for flags in ([], ['-e'], ['-s'], ['-n'], ['--seq']):
                     agree('errors', ['-c', *flags, program], documents)
                     passed += 1
-                if documents in BROKEN_TEXT:
-                    # known differences: with --stream jq gives the events before the
-                    # error, and it counts the lines of a parse error over all files
-                    continue
                 # without the last newline jq has forgotten the file at the last event
                 agree('errors', ['-c', '--stream', '-e', program], documents + b'\n')
                 passed += 1
@@ -1494,6 +1574,12 @@ def run_suite(candidate):
                 passed += 1
 
         passed += check_system(ref_jq, candidate, work, env)
+        passed += check_stream(ref_jq, candidate, work, env)
+        for program in SOURCES:
+            ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
+            if (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+                raise AssertionError(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
         passed += check_records(agree, work)
         passed += check_fields(agree)
         passed += check_changes(agree)

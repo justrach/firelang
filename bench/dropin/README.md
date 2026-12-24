@@ -112,9 +112,10 @@ Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do th
 ### Where `fjq` differs from jq 1.7.1
 
 - `now` is a whole number of seconds: the runtime has no finer clock.
-- Missing: modules (`-L`, `import`, `include`, `modulemeta`, `get_search_list`), `--stream-errors`, and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1`, `yn`, `get_jq_origin` and `get_prog_origin`.
-- With `--stream`, a text with an error gives only the error, not the events before it.
-- `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases.
+- Missing: modules (`-L`, `import`, `include`, `modulemeta`, `get_search_list`), and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1`, `yn`, `get_jq_origin` and `get_prog_origin`.
+- With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
+- `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
+- The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number.
 - `break` inside `try` is not caught by it, as in later releases.
 - `--help` and `--build-configuration` have texts of their own.
 - A variable of the environment without `=`, which no shell makes, is left out.

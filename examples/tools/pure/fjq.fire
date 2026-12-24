@@ -696,6 +696,12 @@ def ownEscape(m: MutBytes, p: u64, u: u64) : bool
   (u < 32 && u != 8 && u != 9 && u != 10 && u != 12 && u != 13 || u = 127) && rb(m, add(p, 5)) < 65 ||
   (u < 32 && u != 8 && u != 9 && u != 10 && u != 12 && u != 13 || u = 127) && rb(m, add(p, 5)) > 96
 
+-- Whether an escape cut off by the end of the text, at stop, may be a good one.
+partial def cutEscape(m: MutBytes, p: u64, stop: u64, n: u64) : bool
+  requires byteLen(m) >= 65536 :=
+  if n = 0 || p >= stop then true else
+  let c := rb(m, p);
+  if n = 5 && c != 117 || n = 6 && c != 92 || n < 5 && hexVal(c) = 16 then false else cutEscape(m, add(p, 1), stop, sub(n, 1))
 -- As strFind, but handles its stops: end | kind << 40, or 1 << 63 for a bad
 -- string, or 1 << 62 when the text ends first.
 partial def strSlow(m: MutBytes, p: u64, stop: u64, k: u64) : u64
@@ -710,11 +716,11 @@ partial def strSlow(m: MutBytes, p: u64, stop: u64, k: u64) : u64
   if c = 5 then (if q + 1 >= stop then 4611686018427387904 else 9223372036854775808) else
   let k2 := if c = 3 && k = 0 then 0 else k;
   if rb(m, q) = 92 then
-    if add(q, 6) > stop then 4611686018427387904 else
+    if add(q, 6) > stop then (if cutEscape(m, q, stop, 6) then 4611686018427387904 else 9223372036854775808) else
     let u := hex4(m, add(q, 2));
     if u = 65536 then 9223372036854775808 else
     if u >= 55296 && u < 56320 then
-      if add(q, 12) > stop then 4611686018427387904 else
+      if add(q, 12) > stop && cutEscape(m, add(q, 6), stop, 6) then 4611686018427387904 else
       let v := if rb(m, add(q, 6)) = 92 && rb(m, add(q, 7)) = 117 then hex4(m, add(q, 8)) else 0;
       if v < 56320 || v > 57343 then 9223372036854775808 else strSlow(m, add(q, 12), stop, 2)
     else strSlow(m, add(q, 6), stop, if ownEscape(m, q, u) && k2 < 2 then 1 else 2)
@@ -3475,6 +3481,7 @@ def TK_FIELD() : u64 := 2
 def TK_VAR() : u64 := 3
 def TK_NUM() : u64 := 4
 def TK_FORMAT() : u64 := 5
+def TK_LOC() : u64 := 6       -- $__loc__
 def TK_AS() : u64 := 10
 def TK_DEF() : u64 := 14
 def TK_IF() : u64 := 15
@@ -3513,7 +3520,7 @@ partial def skipSpace(m: MutBytes, p: u64, stop: u64) : u64
   requires byteLen(m) >= 65536 :=
   let c := rb(m, p);
   if p >= stop then stop else
-  if c = 32 || c = 10 || c = 9 || c = 13 then skipSpace(m, add(p, 1), stop) else
+  if c = 32 || c = 10 || c = 9 then skipSpace(m, add(p, 1), stop) else
   if c = 35 then skipSpace(m, lineEnd(m, p, stop), stop) else p
 
 partial def keyword(m: MutBytes, s: u64) : u64
@@ -3576,7 +3583,10 @@ partial def advance(m: MutBytes) : u64
     setTok(m, keyword(m, span(p, sub(e, p))), p, e)
   else
   if c = 46 && isIdStart(d) then setTok(m, 2, p, idEnd(m, add(p, 1))) else
-  if c = 36 && isIdStart(d) then setTok(m, 3, p, idEnd(m, add(p, 1))) else
+  if c = 36 && isIdStart(d) then
+    let e := idEnd(m, add(p, 1));
+    setTok(m, if spanIs(m, span(p, sub(e, p)), lit("$__loc__")) then TK_LOC() else 3, p, e)
+  else
   if c = 64 && isIdByte(d) then setTok(m, 5, p, idEnd(m, add(p, 1))) else
   if isDigit(c) || c = 46 && isDigit(d) then setTok(m, 4, p, numberEnd(m, p)) else
   let k := opToken(c, d, rb(m, add(p, 2)));
@@ -3690,11 +3700,11 @@ partial def markCall(m: MutBytes, e: u64, name: u64, n: u64) : u64
 partial def lineOf(m: MutBytes, p: u64, stop: u64, n: u64) : u64
   requires byteLen(m) >= 65536 :=
   if p >= stop then n else lineOf(m, add(p, 1), stop, if rb(m, p) = 10 then add(n, 1) else n)
-partial def locObject(m: MutBytes) : u64
+partial def locObject(m: MutBytes, pos: u64) : u64
   requires byteLen(m) >= 65536 :=
   let o := objVal(objNew(m, 2));
   let a := putKeyLit(m, o, lit("file"), strLit(m, lit("<top-level>")));
-  constNode(m, shared(putKeyLit(m, a, lit("line"), Float.fromU64(lineOf(m, get(m, 296), get(m, 312), 1)))))
+  constNode(m, shared(putKeyLit(m, a, lit("line"), Float.fromU64(lineOf(m, get(m, 296), pos, 1)))))
 
 partial def append(m: MutBytes, last: u64, item: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -3865,6 +3875,10 @@ partial def parseUnary(m: MutBytes, to: u64) : u64
     rule(m, R_AS(), to);
   rule(m, R_TRIES(), to)
 
+partial def parseName(m: MutBytes, to: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let bare := tokNow(m) = TK_FORMAT() && rb(m, skipSpace(m, get(m, 320), get(m, 288))) != 34;
+  if bare then (let a := advance(m); unexpected(m)) else rule(m, R_STRING(), to)
 partial def parseTerm(m: MutBytes, to: u64) : u64
   requires byteLen(m) >= 65536 :=
   let t := tokNow(m);
@@ -3880,13 +3894,12 @@ partial def parseTerm(m: MutBytes, to: u64) : u64
       if tokNow(m) != 34 && tokNow(m) != TK_FORMAT() then wr(m, to, id) else
       let n := nodeAt(m, pos, N_INDEX(), id, 0, 0, 0);
       let b := wr(m, to, n);
-      let d := rule(m, R_STRING(), opB(n));
+      let d := parseName(m, opB(n));
       rule(m, R_OPTIONAL(), to)
     else if t = TK_FIELD() then wr(m, to, optional(m, node(m, N_INDEX(), node(m, N_ID(), 0, 0, 0, 0), nameNode(m, name), 0, 0)))
     else if t = TK_NUM() then wr(m, to, num)
-    else if t = TK_VAR() then
-      if spanIs(m, name, lit("__loc__")) then (let z := set(m, 312, pos); wr(m, to, locObject(m))) else
-      wr(m, to, nodeAt(m, pos, N_VAR(), name, 0, 0, 0))
+    else if t = TK_VAR() then wr(m, to, nodeAt(m, pos, N_VAR(), name, 0, 0, 0))
+    else if t = TK_LOC() then wr(m, to, locObject(m, pos))
     else if t = 40 then (let b := expr(m, to); then_(m, 41))
     else if t = 91 then
       let n := node(m, N_ARR(), 0, 0, 0, 0);
@@ -3932,21 +3945,26 @@ partial def parseSuffix(m: MutBytes, to: u64) : u64
   else if t = 46 then
     let a := advance(m);
     let k := tokNow(m);
-    if k = 91 then rule(m, R_SUFFIX(), to) else
+    if k = 91 then
+      let b := advance(m);
+      let c := task(m, R_BRACKET(), to, 1, 0, 0);
+      let d := rule(m, R_OPTIONAL(), to);
+      rule(m, R_SUFFIX(), to)
+    else
     if k != 34 && k != TK_FORMAT() then unexpected(m) else
     let n := node(m, N_INDEX(), x, 0, 0, 0);
     let b := wr(m, to, n);
-    let c := rule(m, R_STRING(), opB(n));
+    let c := parseName(m, opB(n));
     let d := rule(m, R_OPTIONAL(), to);
     rule(m, R_SUFFIX(), to)
   else 0
 
-partial def parseBracket(m: MutBytes, to: u64) : u64
+partial def parseBracket(m: MutBytes, to: u64, dotted: u64) : u64
   requires byteLen(m) >= 65536 :=
   let t := tokNow(m);
   let x := rd(m, to);
   if t = 93 then (let a := advance(m); wr(m, to, node(m, N_EACH(), x, 0, 0, 0))) else
-  if t = 58 then
+  if t = 58 && dotted = 0 then
     let a := advance(m);
     let n := node(m, N_SLICE(), x, 0, 0, 0);
     let b := wr(m, to, n);
@@ -3956,7 +3974,7 @@ partial def parseBracket(m: MutBytes, to: u64) : u64
   let n := node(m, N_INDEX(), x, 0, 0, 0);
   let a := wr(m, to, n);
   let b := expr(m, opB(n));
-  rule(m, R_COLON(), n)
+  if dotted = 1 then then_(m, 93) else rule(m, R_COLON(), n)
 partial def parseColon(m: MutBytes, n: u64) : u64
   requires byteLen(m) >= 65536 :=
   if tokNow(m) != 58 then expect(m, 93) else
@@ -4004,13 +4022,14 @@ partial def parsePairs(m: MutBytes, list: u64) : u64
   let pos := get(m, 312);
   let pair := node(m, L_PAIR(), 0, 0, 0, 0);
   let a := addItem(m, list, pair);
-  if isName || t = TK_VAR() then
+  if isName || t = TK_VAR() || t = TK_LOC() then
     let b := wr(m, opA(pair), nameNode(m, name));
-    let var := if isName then 0 else if spanIs(m, name, lit("__loc__")) then locObject(m) else nodeAt(m, pos, N_VAR(), name, 0, 0, 0);
+    let var := if isName then 0 else if t = TK_LOC() then locObject(m, pos) else nodeAt(m, pos, N_VAR(), name, 0, 0, 0);
     let c := advance(m);
+    if t = TK_LOC() && tokNow(m) = 58 then unexpected(m) else
     task(m, R_PAIR(), pair, var, list, 0)
   else if t = 34 || t = TK_FORMAT() then
-    let b := rule(m, R_STRING(), opA(pair));
+    let b := parseName(m, opA(pair));
     task(m, R_PAIR(), pair, 0, list, 0)
   else if t = 40 then
     let b := advance(m);
@@ -4060,7 +4079,7 @@ partial def parseItem(m: MutBytes, list: u64, close: u64) : u64
   let a := addItem(m, list, k);
   let b :=
     if isName || t = TK_VAR() then (let c := wr(m, opA(k), nameNode(m, name)); advance(m)) else
-    if t = 34 || t = TK_FORMAT() then rule(m, R_STRING(), opA(k)) else
+    if t = 34 || t = TK_FORMAT() then parseName(m, opA(k)) else
     let c := expect(m, 40);
     let d := expr(m, opA(k));
     let e := then_(m, 41);
@@ -4215,7 +4234,7 @@ partial def parseAll(m: MutBytes, base: u64) : u64
     if kind = R_TERM() then parseTerm(m, to) else
     if kind = R_SUFFIX() then parseSuffix(m, to) else
     if kind = R_OPTIONAL() then wr(m, to, optional(m, rd(m, to))) else
-    if kind = R_BRACKET() then parseBracket(m, to) else
+    if kind = R_BRACKET() then parseBracket(m, to, b) else
     if kind = R_COLON() then parseColon(m, to) else
     if kind = R_STRING() then parseText(m, to) else
     if kind = R_PARTS() then parseParts(m, to, b) else
@@ -8092,10 +8111,31 @@ partial def putParseError(m: MutBytes, o: u64, e: u64) : u64
   if e = 18 then putLit(m, o, lit("Objects must consist of key:value pairs"), 0) else
   if e = 19 then putLit(m, o, lit("Unmatched ']'"), 0) else
   if e = 20 then putLit(m, o, lit("Unmatched '}'"), 0) else
-  if e = 22 then putLit(m, o, lit("Invalid \\uXXXX escape"), 0) else putLit(m, o, lit("String too long"), 0)
+  if e = 22 then putLit(m, o, lit("Invalid \\uXXXX escape"), 0) else
+  -- those from here on are for --stream
+  if e = 23 then putLit(m, o, lit("Expected a separator between values"), 0) else
+  if e = 24 then putLit(m, o, lit("Expected string key after '{', not '['"), 0) else
+  if e = 25 then putLit(m, o, lit("Expected string key after '{', not '{'"), 0) else
+  if e = 26 then putLit(m, o, lit("Expected string key after ',' in object, not '['"), 0) else
+  if e = 27 then putLit(m, o, lit("Expected string key after ',' in object, not '{'"), 0) else
+  if e = 28 then putLit(m, o, lit("Unmatched ']' at the top-level"), 0) else
+  if e = 29 then putLit(m, o, lit("Unmatched ']' in the middle of an object"), 0) else
+  if e = 30 then putLit(m, o, lit("Unmatched '}' at the top-level"), 0) else
+  if e = 31 then putLit(m, o, lit("Unmatched '}' in the middle of an array"), 0) else
+  if e = 32 then putLit(m, o, lit("Missing value in key:value pair"), 0) else
+  if e = 33 then putLit(m, o, lit("Expected another key:value pair"), 0) else putLit(m, o, lit("String too long"), 0)
 
--- The message for the text at [from, stop), whose first character is the one
--- after column `col` of line `line`. `items` is H_ITEMS for the elements of an array.
+-- The message for error e, which was noticed in front of H_TOKPOS, in a text at `from`, whose
+-- first character is the one after column `col` of line `line`.
+partial def putError(m: MutBytes, o: u64, e: u64, from: u64, line: u64, col: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let p := get(m, 16);
+  let o1 := putLit(m, putParseError(m, o, e % 128), if e >= 128 then lit(" at EOF at line ") else lit(" at line "), 0);
+  let o2 := putU(m, o1, countLines(m, from, p, line));
+  let start := lineStart(m, p, from);
+  let c := sub(p, start);
+  putU(m, putLit(m, o2, lit(", column "), 0), if start = from then add(c, col) else c)
+-- The same for the text at [from, stop) as a whole. `items` is H_ITEMS for the elements of an array.
 -- 1768 H_WHY: what `explain` returned
 partial def putBadText(m: MutBytes, o: u64, from: u64, stop: u64, line: u64, col: u64, items: u64) : u64
   requires byteLen(m) >= 65536 :=
@@ -8103,12 +8143,7 @@ partial def putBadText(m: MutBytes, o: u64, from: u64, stop: u64, line: u64, col
   let b := wb(m, base, if items = 3 then 2 else 1);
   let e := explain(m, from, stop, 0, if items = 2 then 2 else 0, base, if items = 0 then base else add(base, 1));
   let c0 := set(m, 1768, e);
-  let p := get(m, 16);
-  let o1 := putLit(m, putParseError(m, o, e % 128), if e >= 128 then lit(" at EOF at line ") else lit(" at line "), 0);
-  let o2 := putU(m, o1, countLines(m, from, p, line));
-  let start := lineStart(m, p, from);
-  let c := sub(p, start);
-  putU(m, putLit(m, o2, lit(", column "), 0), if start = from then add(c, col) else c)
+  putError(m, o, e, from, line, col)
 
 -- Parses the JSON text in a string. `num` accepts nothing but a number.
 partial def parseString(m: MutBytes, v: u64, num: bool) : u64
@@ -9874,7 +9909,7 @@ def OPT_STREAM() : u64 := 128
 def OPT_NUL() : u64 := 256        -- --raw-output0
 def OPT_FLUSH() : u64 := 512      -- --unbuffered
 def OPT_FILE() : u64 := 1024      -- -f
--- 2048 OPT_ASCII: -a
+def OPT_ERRORS() : u64 := 2048    -- --stream-errors
 def hasOpt(m: MutBytes, o: u64) : bool
   requires byteLen(m) >= 65536 :=
   Bit.and(get(m, 232), o) != 0
@@ -10110,11 +10145,18 @@ partial def skipBom(m: MutBytes) : u64
   let c := set(m, 1760, add(p, 3));
   0
 
+-- Whether an error is one that `streamStep` has found.
+def inSteps(m: MutBytes) : bool
+  requires byteLen(m) >= 65536 :=
+  Bit.and(get(m, 232), 192) = OPT_STREAM()
+
 partial def parseMessage(m: MutBytes, o: u64) : u64
   requires byteLen(m) >= 65536 :=
   if get(m, 1240) = 2 then putLit(m, o, lit("Malformed BOM"), 0) else
   let p := get(m, 168);
-  let text := putBadText(m, o, p, get(m, 176), add(add(linesTo(m, p), get(m, 1880)), 1), columnOf(m, p), get(m, 1680));
+  let line := add(add(linesTo(m, p), get(m, 1880)), 1);
+  let col := columnOf(m, p);
+  let text := if inSteps(m) then putError(m, o, get(m, 1768), p, line, col) else putBadText(m, o, p, get(m, 176), line, col, get(m, 1680));
   let end := set(m, 1984, if get(m, 1768) >= 128 then 1 else 0);
   text
 
@@ -10122,7 +10164,7 @@ partial def parseMessage(m: MutBytes, o: u64) : u64
 -- at its end, so that has to be read first.
 partial def unclear(m: MutBytes, r: u64) : bool
   requires byteLen(m) >= 65536 :=
-  if r != 32 || get(m, 184) != 0 || get(m, 1240) = 2 then false else
+  if r != 32 || get(m, 184) != 0 || get(m, 1240) = 2 || inSteps(m) then false else
   let heap := get(m, 48);
   let text := textStart(m, 200);
   if full(m) then false else
@@ -10339,6 +10381,284 @@ partial def byItems(m: MutBytes) : bool
   let d := set(m, 1680, 1);
   true
 
+-- After an error before p, jq drops what it has read: the rest of the line, or of
+-- 4095 bytes of a longer one.
+partial def passOver(m: MutBytes, p: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let used := linePart(m, p);
+  let c := set(m, 1872, columnOf(m, p));
+  let d := set(m, 1760, p);
+  let a := set(m, 168, p);
+  let b := set(m, 1600, sub(4095, used % 4095) % 4095);
+  if used = 0 then 0 else set(m, 1240, 3)
+
+-- At the end of the last file jq forgets where it was, unless it has not seen the end
+-- yet: then only when it is asked for one more input. It has if the last block that it
+-- needed is a short one, or if a value ended there: a number, a line of -R, an error (1984).
+-- 1608 H_ENDED
+partial def atEnd(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let stop := get(m, 176);
+  let p := get(m, 168);
+  let part := linePart(m, stop);
+  let word := inWord(m, p);
+  let whole := if get(m, 1984) != 0 then false else if part % 4095 = 0 then part = 0 || p < stop || !word && !hasOpt(m, OPT_LINES())
+    else add(p, if word then 1 else 0) <= sub(stop, part % 4095);
+  let a := set(m, 168, stop);
+  if whole && get(m, 1608) = 0 && !hasOpt(m, OPT_SLURP()) then set(m, 1608, 1) else set(m, 400, 0)
+
+-- --stream, a token at a time from the text: for one with an error, as the events before
+-- that come first, for a program that asks for the line, for one too long to be kept, and
+-- with --slurp. These functions do what jq's parser does, also with what is not JSON.
+-- 2024 H_SEEN: what came last in the open text, 0 outside of one
+def SEEN_ARRAY() : u64 := 1       -- [
+def SEEN_OBJECT() : u64 := 2      -- {
+def SEEN_COLON() : u64 := 3
+def SEEN_COMMA() : u64 := 4
+def SEEN_VALUE() : u64 := 5       -- a value whose event is out
+def SEEN_END() : u64 := 6         -- the bracket after such a value, with an event to come
+-- 2040 H_GIVEN: whether the last token had an event
+-- 2032 H_TRAIL: the open containers. The first words are the size of this space, where the
+-- entry of the innermost one is in it, or 0, and where the entries end. An entry has where
+-- the one before it is, the index or KEY() and the length of a key, which follows, or
+-- NO_KEY().
+def KEY() : u64 := 2305843009213693952
+def NO_KEY() : u64 := 4611686018427387904
+def LONG_TEXT() : u64 := 67108864
+partial def topAt(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  rd(m, add(get(m, 2032), 8))
+-- The word of the innermost container, NONE() outside of any.
+partial def topWord(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let top := topAt(m);
+  if top = 0 then NONE() else rd(m, add(add(get(m, 2032), top), 8))
+partial def setTop(m: MutBytes, w: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  wr(m, add(add(get(m, 2032), topAt(m)), 8), w)
+-- Space for n more bytes; false when memory is short. It moves up in the heap, and the
+-- window has to come after it then.
+partial def trailRoom(m: MutBytes, n: u64) : bool
+  requires byteLen(m) >= 65536 :=
+  let t := get(m, 2032);
+  let end := rd(m, add(t, 16));
+  if add(end, n) <= rd(m, t) then true else
+  let size := align8(Bit.mul(add(end, n), 2));
+  let more := add(add(size, get(m, 160)), 65536);
+  if add(get(m, 48), more) > get(m, 576) then (let z := set(m, 56, more); false) else
+  let to := alloc(m, size);
+  let a := copyOver(m, t, to, end);
+  let b := wr(m, to, size);
+  let c := set(m, 2032, to);
+  let d := keepHeap(m);
+  let e := set(m, 1064, align8(add(get(m, 48), 64)));
+  true
+partial def pushTrail(m: MutBytes, w: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := get(m, 2032);
+  let at := rd(m, add(t, 16));
+  let a := wr(m, add(t, at), rd(m, add(t, 8)));
+  let b := wr(m, add(add(t, at), 8), w);
+  let c := wr(m, add(t, 8), at);
+  wr(m, add(t, 16), add(at, 16))
+partial def popTrail(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := get(m, 2032);
+  let top := topAt(m);
+  let a := wr(m, add(t, 8), rd(m, add(t, top)));
+  let b := wr(m, add(t, 16), top);
+  set(m, 2024, if topAt(m) = 0 then 0 else SEEN_VALUE())
+partial def clearTrail(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := get(m, 2032);
+  let a := wr(m, add(t, 8), 0);
+  let b := wr(m, add(t, 16), 24);
+  set(m, 2024, 0)
+-- The path of entries [o, stop), after `a`.
+partial def trailPath(m: MutBytes, o: u64, stop: u64, a: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if o >= stop then a else
+  let w := rd(m, add(o, 8));
+  let n := if w >= KEY() && w < NO_KEY() then w - KEY() else 0;
+  let v := if w < KEY() then Float.fromU64(w) else if w = NO_KEY() then V_NULL() else strOf(m, add(o, 16), n);
+  trailPath(m, add(add(o, 16), align8(n)), stop, arrPush(m, a, v))
+-- [path], `up` levels fewer than are open, and with `leaf` if that is a value.
+partial def trailEvent(m: MutBytes, up: bool, leaf: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := get(m, 2032);
+  let path := trailPath(m, add(t, 24), add(t, if up then topAt(m) else rd(m, add(t, 16))), arrVal(arrNew(m, 4)));
+  let e := arrPush(m, arrVal(arrNew(m, 2)), path);
+  if leaf = V_NONE() then e else arrPush(m, e, leaf)
+-- The scalar at [p, stop), which has no error.
+partial def scalarAt(m: MutBytes, p: u64, stop: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let at := alloc(m, 64);
+  if full(m) then V_NULL() else
+  let a := set(m, 512, stop);
+  let b := set(m, 520, 1);
+  if tokenizeAt(m, p, at) != 0 then V_NULL() else eventScalar(m, at)
+partial def pastBlanks(m: MutBytes, p: u64, stop: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if p >= stop then stop else
+  let c := rb(m, p);
+  if c = 32 || c = 10 || c = 13 || c = 9 then pastBlanks(m, add(p, 1), stop) else p
+
+-- Error e, noticed in front of `at`.
+partial def badStep(m: MutBytes, e: u64, at: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let a := set(m, 1768, e);
+  let b := set(m, 16, at);
+  32
+-- Event v with the text used up to `next`; 3 if there was no memory for it.
+partial def goodStep(m: MutBytes, v: u64, next: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if full(m) then 3 else
+  let a := set(m, 1056, v);
+  let b := set(m, 168, next);
+  let c := set(m, 2040, 1);
+  0
+-- Closes the innermost container at the bracket before `next`. The word at [word, end) is
+-- its last value, if `word` is not 0.
+partial def closeStep(m: MutBytes, word: u64, end: u64, next: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if word != 0 then
+    let r := goodStep(m, trailEvent(m, false, scalarAt(m, word, end)), next);
+    if r != 0 then r else
+    let a := set(m, 2024, SEEN_END());
+    0
+  else
+  let seen := get(m, 2024);
+  let v := if seen = SEEN_ARRAY() then trailEvent(m, true, arrVal(arrNew(m, 0))) else if seen = SEEN_OBJECT() then trailEvent(m, true, objVal(objNew(m, 0))) else trailEvent(m, false, V_NONE());
+  let r := goodStep(m, v, next);
+  if r != 0 then r else
+  let a := popTrail(m);
+  0
+partial def commaStep(m: MutBytes, word: u64, end: u64, next: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let t := topWord(m);
+  let r := if word = 0 then 1 else goodStep(m, trailEvent(m, false, scalarAt(m, word, end)), next);
+  if r = 3 then r else
+  let a := setTop(m, if t >= KEY() then NO_KEY() else add(t, 1));
+  -- a key that was there is gone
+  let c := wr(m, add(get(m, 2032), 16), add(topAt(m), 16));
+  let b := set(m, 2024, SEEN_COMMA());
+  r
+partial def openStep(m: MutBytes, obj: bool, next: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if !trailRoom(m, 16) then 3 else
+  let a := pushTrail(m, if obj then NO_KEY() else 0);
+  let b := set(m, 2024, if obj then SEEN_OBJECT() else SEEN_ARRAY());
+  let c := set(m, 168, next);
+  1
+partial def keyStep(m: MutBytes, word: u64, end: u64, next: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let s := strSpan(m, scalarAt(m, word, end));
+  if full(m) || !trailRoom(m, align8(spanLen(s))) then 3 else
+  let to := add(get(m, 2032), add(topAt(m), 16));
+  let a := copyOver(m, spanAt(s), to, spanLen(s));
+  let b := setTop(m, Bit.or(KEY(), spanLen(s)));
+  let c := wr(m, add(get(m, 2032), 16), add(add(topAt(m), 16), align8(spanLen(s))));
+  let d := set(m, 2024, SEEN_COLON());
+  let e := set(m, 168, next);
+  1
+-- The next event of the text at p, after the word at [word, end), if `word` is not 0.
+-- Returns as `nextInput`. Nothing has changed if more text or memory is needed.
+partial def streamStep(m: MutBytes, p0: u64, stop: u64, word: u64, end: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let p := pastBlanks(m, p0, stop);
+  let eof := get(m, 184) != 0;
+  let t := topWord(m);
+  if p >= stop then (if !eof then 1 else if t = NONE() then 2 else badStep(m, 137, stop)) else
+  let c := rb(m, p);
+  let next := add(p, 1);
+  let seen := get(m, 2024);
+  let value := word != 0 || seen = SEEN_VALUE();
+  if c = 34 then
+    let q := quoteEnd(m, next, stop);
+    let after := add(q, 1);
+    if q >= stop then (if eof then badStep(m, 138, stop) else 1) else
+    let s := explainString(m, next, q);
+    if s < 64 then badStep(m, s, after) else
+    if value then badStep(m, 8, after) else
+    if t = NONE() then goodStep(m, trailEvent(m, false, scalarAt(m, p, after)), after) else
+    streamStep(m, after, stop, p, after)
+  else
+  let q := wordEnd(m, p, stop);
+  if q > p then
+    if q >= stop && !eof then 1 else
+    let s := explainWord(m, p, q, if value then 1 else 0);
+    if s < 64 then (if q >= stop then badStep(m, add(s, 128), stop) else badStep(m, s, add(q, 1))) else
+    if t != NONE() then streamStep(m, q, stop, p, q) else
+    -- the character after it comes before the value
+    let d := if q < stop then rb(m, q) else 32;
+    if d = 93 then badStep(m, 28, add(q, 1)) else
+    if d = 125 then badStep(m, 30, add(q, 1)) else
+    if d = 44 then badStep(m, 16, add(q, 1)) else
+    if d = 58 then badStep(m, 14, add(q, 1)) else
+    goodStep(m, trailEvent(m, false, scalarAt(m, p, q)), q)
+  else
+  let obj := t != NONE() && t >= KEY();
+  let bad :=
+    if c = 91 then
+      if word != 0 then 23 else if seen = SEEN_OBJECT() then 24 else if seen = SEEN_COMMA() && obj then 26 else 0
+    else if c = 123 then
+      if value then 23 else if seen = SEEN_OBJECT() then 25 else if seen = SEEN_COMMA() && obj then 27 else 0
+    else if c = 58 then
+      if !obj then 14 else if word = 0 then 13 else if rb(m, word) != 34 then 15 else 0
+    else if c = 44 then
+      if !value then 16 else if t = NO_KEY() then 18 else 0
+    else if c = 93 then
+      if t = NONE() then 28 else if word = 0 && seen = SEEN_COMMA() then 11 else if obj then 29 else 0
+    else
+      if t = NONE() then 30 else if word = 0 && seen = SEEN_COMMA() then 33 else if !obj then 31 else
+      if word != 0 then (if t = NO_KEY() then 18 else 0) else if seen = SEEN_COLON() then 32 else 0;
+  if bad != 0 then badStep(m, bad, next) else
+  let r := if c = 91 || c = 123 then openStep(m, c = 123, next) else
+    if c = 58 then keyStep(m, word, end, next) else
+    if c = 44 then commaStep(m, word, end, next) else closeStep(m, word, end, next);
+  -- 1: the token had no event
+  if r != 1 then r else
+  let a := set(m, 168, next);
+  let b := set(m, 2040, 0);
+  streamStep(m, next, stop, 0, 0)
+
+-- The next event, or that of --stream-errors for an error.
+partial def streamed(m: MutBytes) : u64
+  requires byteLen(m) >= 65536 :=
+  let at := get(m, 168);
+  let seen := get(m, 2024);
+  let used := at = get(m, 176) && get(m, 184) != 0 && get(m, 2040) != 0;
+  let r := if seen != SEEN_END() then streamStep(m, at, get(m, 176), 0, 0) else
+    if at = get(m, 176) && get(m, 184) = 0 then 1 else
+    let e := goodStep(m, trailEvent(m, false, V_NONE()), at);
+    if e != 0 then e else (let z := popTrail(m); 0);
+  -- jq has looked for more text before this one
+  let y := if used && (r = 0 || r = 32) then atEnd(m) else 0;
+  if r != 32 then r else
+  if !hasOpt(m, OPT_ERRORS()) then (let z := clearTrail(m); r) else
+  let text := textStart(m, 256);
+  let message := textEnd(m, text, parseMessage(m, strBody(text)));
+  let e := arrPush(m, arrVal(arrNew(m, 2)), message);
+  let v := arrPush(m, e, arrAt(m, trailEvent(m, false, V_NONE()), 0));
+  if full(m) then 3 else
+  let a := clearTrail(m);
+  let b := passOver(m, get(m, 16));
+  let c := set(m, 1056, v);
+  0
+-- All events of the text from `start` on, as one value; everything has been read.
+partial def allEvents(m: MutBytes, start: u64, list: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let bom := if get(m, 1240) = 1 then 0 else skipBom(m);
+  let r := if full(m) then 3 else streamed(m);
+  let more := if r = 0 then arrPush(m, list, shared(get(m, 1056))) else list;
+  -- jq stops at the end of the text, also where one more event would come or an error
+  if r = 2 || r = 0 && get(m, 168) = get(m, 176) && !full(m) then (let a := set(m, 1056, more); let b := set(m, 1040, 1); let c := set(m, 168, get(m, 176)); 0) else
+  if r = 0 then allEvents(m, start, more) else
+  if r != 3 then r else
+  let a := clearTrail(m);
+  let b := set(m, 168, start);
+  3
+
 -- The next document of the window for a program that takes one after the other.
 partial def nextDoc(m: MutBytes) : u64
   requires byteLen(m) >= 65536 :=
@@ -10402,10 +10722,12 @@ partial def nextInput(m: MutBytes, fresh: bool) : u64
   else
   let a := set(m, 512, stop);
   let b := set(m, 520, if eof then 1 else 0);
+  let steps := inSteps(m);
   if hasOpt(m, OPT_SLURP()) then
     if !eof then 1 else
-    if get(m, 1040) != 0 then 2 else
+    if get(m, 1040) != 0 then (if steps && get(m, 2024) != 0 then streamed(m) else 2) else
     let z := if hasOpt(m, OPT_SEQ()) then blankSeq(m, start, stop) else 0;
+    if hasOpt(m, OPT_STREAM()) then allEvents(m, start, arrVal(arrNew(m, 16))) else
     let r := readAll(m, start, tape);
     if r != 2 then r else
     let lim := if start = stop then tape else maxu(tape, get(m, 24));
@@ -10418,11 +10740,13 @@ partial def nextInput(m: MutBytes, fresh: bool) : u64
     0
   else
   let seq := hasOpt(m, OPT_SEQ());
+  if steps && (get(m, 2024) != 0 || get(m, 720) >= 2) then streamed(m) else
   let ready := if seq then nextText(m, start, stop, eof) else 0;
   if ready != 0 then ready else
   let p := if seq then get(m, 168) else start;
   let t := tokenizeAt(m, p, tape);
   let r := if seq then checkText(m, t, p, stop, tape) else t;
+  if steps && (r > 3 || r = 1 && sub(stop, start) >= LONG_TEXT()) then streamed(m) else
   if r != 0 then r else
   let lim := get(m, 24);
   let next := get(m, 16);
@@ -12044,32 +12368,6 @@ partial def hasNul(m: MutBytes, s: u64) : bool
   requires byteLen(m) >= 65536 :=
   findByte(m, spanAt(s), spanEnd(s), 0) < spanEnd(s)
 
--- After an error before p, jq drops what it has read: the rest of the line, or of
--- 4095 bytes of a longer one.
-partial def passOver(m: MutBytes, p: u64) : u64
-  requires byteLen(m) >= 65536 :=
-  let used := linePart(m, p);
-  let c := set(m, 1872, columnOf(m, p));
-  let d := set(m, 1760, p);
-  let a := set(m, 168, p);
-  let b := set(m, 1600, sub(4095, used % 4095) % 4095);
-  if used = 0 then 0 else set(m, 1240, 3)
-
--- At the end of the last file jq forgets where it was, unless it has not seen the end
--- yet: then only when it is asked for one more input. It has if the last block that it
--- needed is a short one, or if a value ended there: a number, a line of -R, an error (1984).
--- 1608 H_ENDED
-partial def atEnd(m: MutBytes) : u64
-  requires byteLen(m) >= 65536 :=
-  let stop := get(m, 176);
-  let p := get(m, 168);
-  let part := linePart(m, stop);
-  let word := inWord(m, p);
-  let whole := if part % 4095 = 0 then part = 0 || p < stop || !word && !hasOpt(m, OPT_LINES()) && get(m, 1984) = 0
-    else add(p, if word then 1 else 0) <= sub(stop, part % 4095);
-  let a := set(m, 168, stop);
-  if whole && get(m, 1608) = 0 && !hasOpt(m, OPT_SLURP()) then set(m, 1608, 1) else set(m, 400, 0)
-
 -- Space for more of the line. Values may still be in the text before it, so that a full
 -- window goes on elsewhere. Returns 0, or 3 when memory is short.
 partial def lineRoom(m: MutBytes) : u64
@@ -12223,6 +12521,7 @@ partial def longOpt(m: MutBytes, a: u64) : bool
   if argIs(m, a, lit("--unbuffered")) then setOpt(m, OPT_FLUSH()) else
   if argIs(m, a, lit("--seq")) then setOpt(m, OPT_SEQ()) else
   if argIs(m, a, lit("--stream")) then setOpt(m, OPT_STREAM()) else
+  if argIs(m, a, lit("--stream-errors")) then setOpt(m, 2176) else
   if argIs(m, a, lit("--args")) then (let z := set(m, 1152, 1); true) else
   if argIs(m, a, lit("--jsonargs")) then (let z := set(m, 1152, 2); true) else false
 partial def shortOpts(m: MutBytes, p: u64, stop: u64) : bool
@@ -12586,6 +12885,8 @@ partial def setup(m: MutBytes) : u64 :=
   let look := if Bit.and(get(m, 232), 206) = OPT_SLURP() && get(m, 720) = 0 then demand(m) else 0;
   let name := set(m, 1224, strLit(m, lit("<stdin>")));
   let a := set(m, 1088, levels);
+  let trail := if levels = 0 then 0 else set(m, 2032, alloc(m, 4096));
+  let trailed := if levels = 0 || full(m) then 0 else (let z := wr(m, get(m, 2032), 4096); clearTrail(m));
   let home := align8(add(get(m, 48), 64));
   let d := set(m, 1064, home);
   let e := set(m, 152, home);
