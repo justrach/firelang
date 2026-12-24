@@ -1,7 +1,7 @@
 name: Regression tests
 
 # The compiler, the runtime and the five command line tools on x64 Linux, ARM64 Linux and macOS, each on such a machine.
-# To test another branch: gh workflow run regressions.yml --ref BRANCH
+# For another branch: gh workflow run regressions.yml --ref BRANCH
 on:
   pull_request:
     paths:
@@ -14,7 +14,7 @@ on:
       - 'bench/languages/**'
       - '.github/workflows/regressions.yml'
   push:
-    branches: [main]
+    branches: [main, dropin-hillclimb]
     paths:
       - 'bootstrap/**'
       - 'runtime/**'
