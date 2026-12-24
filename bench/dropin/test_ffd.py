@@ -856,6 +856,147 @@ def thread_suite(candidate, ref_fd, base):
     return passed
 
 
+ODD_NAMES = ['..a', '...', 'a..', '.a', '.a.b', 'a.b.c', 'a.', "it's", 'say "hi"', 'sp  ace', ' lead', 'trail ', 'new\nline.txt', 'cr\rtab\t.x', '-rf', '--', '-', ';', '{}', '{/}',
+             '$HOME', '`x`', '*', 'back\\slash', 'é.txt', '日本.語', '\udcff.\udcfe', 'a|b&c', '%s%n', '=', '~', '#']
+PIECES = ['{}', '{/}', '{//}', '{.}', '{/.}', '{{', '}}', '{', '}', '{{}}', '{x}', '/', '.', 'a', ' ', '"', "'", 'é', '\\', '-', '']
+
+
+def command_suite(candidate, ref_fd, base):
+    """-x and -X. The commands print their arguments or end with some status; whatever they write goes to `base`."""
+    base.mkdir()
+    home = base / 'home'
+    home.mkdir()
+    env = make_env(home)
+    rng = random.Random(20261224)
+    place = base / 'tree'
+    for name in ODD_NAMES:
+        write(place / name / 'in.side', '')
+        write(place / 'd.ir' / name, '')
+        write(place / f'.{name}.end', '')
+    write(place / 'run/me first', '#!/bin/sh\nprintf "%s\\1" me "$PWD" "$0" "$@"; printf "\\3"\n')
+    (place / 'run/me first').chmod(0o755)
+    write(place / 'run/plain', 'echo no\n')
+    write(place / 'run/text', 'echo no\n')
+    (place / 'run/text').chmod(0o755)
+    passed = 0
+
+    def run(tool, args, where, **more):
+        r = subprocess.run([tool, *args], cwd=where, env=env, capture_output=True, timeout=60, **({'stdin': subprocess.DEVNULL} if 'input' not in more else {}), **more)
+        return r.returncode, r.stdout, r.stderr
+
+    def agree(args, where=place, end=b'\3', **more):
+        """The same status, and per result the same bytes. One thread also has to keep the order."""
+        nonlocal passed
+        want, got = run(ref_fd, args, where, **more), run(candidate, args, where, **more)
+        if '-j1' not in args:  # Also the arguments of one command are in any order.
+            cut = b'[\1\3 \n]' if any('X' in x for x in args) else re.escape(end) + b'\0?'
+            want, got = ((r[0], sorted(re.split(cut, r[1])), sorted(r[2].split(b'\n'))) for r in (want, got))
+        if want[0] == 2:  # Usage: the text is not fd's.
+            want, got = (2, b'', True), (got[0], got[1], got[2] != b'')
+        if want != got:
+            raise AssertionError(f'{args} in {where}:\n  fd : {str(want)[:3000]}\n  ffd: {str(got)[:3000]}')
+        passed += 1
+        return got
+
+    def show(count):
+        return ['printf', '%s\\1' * count + '\\3']
+
+    every = ['{}', '{/}', '{//}', '{.}', '{/.}']
+    for jobs in ('-j1', '-j4'):
+        for roots in ([], ['d.ir'], ['./d.ir/'], ['..'], ['../tree//'], [str(place)], ['d.ir/../run', 'd.ir']):
+            for more in ([], ['-H'], ['-a'], ['--path-separator', '+-'], ['--path-separator', '/'], ['--strip-cwd-prefix'], ['--strip-cwd-prefix=never'], ['-0'], ['-t', 'd']):
+                search = [jobs, *more, '.', *roots] if roots else [jobs, *more]
+                agree([*search, '-x', *show(5), *every])
+                for part in every:
+                    agree([*search, '-X', 'printf', '%s\\1', part])
+        for args in (['-x', 'echo'], ['-x', 'echo', ';'], ['-xecho'], ['-xecho', 'in'], ['-x=echo', 'in'], ['--exec=echo', 'in'], ['--exec=echo {}'], ['-Hx', 'echo'], ['-HX', 'echo'], ['--exec', 'echo', '{}', ';', 'in'],
+                     ['-x'], ['-X'], ['-x', ';'], ['-X', ';'], ['--exec='], ['-x', ''], ['-X', ''], ['-x', 'echo', '--', '-j', '8', '-X'], ['-x', '--', 'echo'], ['-x', 'echo', '\udcff'],
+                     ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
+                     ['-x', 'echo', ';', '-q'], ['-x', 'echo', ';', '-1'], ['-x', 'echo', ';', '--max-results', '3'], ['-x', 'echo', ';', '--max-results=0'], ['-X', 'echo', ';', '-q'],
+                     ['--batch-size', '3'], ['--batch-size', 'x', '-X', 'echo'], ['--batch-size', '-1', '-X', 'echo'], ['--batch-size=3', '-x', 'echo'], ['--batch-size'],
+                     ['nothing', '-x', 'false'], ['nothing', '-X', 'false'], ['nothing', '-x', './no/such'], ['nothing', '-0', '-x', 'echo'],
+                     ['-x', 'true'], ['-x', 'false'], ['-X', 'true'], ['-X', 'false'], ['-X', 'sh', '-c', 'exit 3'], ['-x', 'sh', '-c', 'kill -9 $$'], ['-X', 'sh', '-c', 'kill -9 $$'],
+                     ['-x', 'sh', '-c', 'case $0 in *side) exit 7;; esac; printf "%s\\3" "$0"'], ['-x', 'false', ';', '-x', 'echo', 'never'], ['-x', 'true', ';', '-x', 'echo', '{/}'],
+                     ['-X', 'false', ';', '-X', 'echo', 'yes'], ['-X', './no/such', ';', '-X', 'echo', 'never'], ['-X', 'echo', '1', ';', '-X', 'echo', '2'], ['-0', '-x', 'false'], ['-0', '-x', './no/such'],
+                     ['-0', '-x', 'printf', 'x\\n'], ['-0', '-x', 'true'], ['-0', '-X', 'echo'], ['-x', 'sh', '-c', 'echo out; echo err >&2; printf last'],
+                     ['me first', '-x', '{}'], ['me first', '-x', '{}', '{/.}', 'z'], ['me first', '-a', '-x', '{}'], ['me first', 'run', '-x', '{}'], ['-C', 'run', 'me first', '-x', '{}'], ['-C', 'run', 'me first', '-X', './me first', '{//}'],
+                     ['--base-directory', 'run', '.', '..', '-x', *show(5), *every], ['-C', 'run', '-a', '-x', *show(5), *every], ['-C', 'run', '-X', 'sh', '-c', 'pwd'],
+                     ['plain', '-x', '{}'], ['text', '-x', '{}'], ['-t', 'd', '^run$', '-x', '{}'], ['text', '-X', './run/text'], ['plain', '-X', './run/plain']):
+            agree([jobs, *args], end=b'\n')
+        # The commands of one result run one after another, and what they write stays together.
+        agree([jobs, '-x', 'printf', '1%s\\1', ';', '-x', 'printf', '2%s\\1', '{/}', ';', '-x', 'printf', '3%s\\3', '{.}'])
+        agree([jobs, '-x', 'sh', '-c', 'echo "1 $0"; sleep 0.002; echo "2 $0"; sleep 0.002; printf "3 %s\\3" "$0"'])
+        # With one thread a command reads what fd was given, with several nothing.
+        agree([jobs, 'side', '-x', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b''.join(b'line %d\n' % i for i in range(100)))
+        agree([jobs, 'side', '-X', 'sh', '-c', 'read a; printf "%s\\3" "$a"'], input=b'one\ntwo\n')
+    # Names of programs that do not exist, in messages.
+    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0']:
+        for kind in (['-x'], ['-X']):
+            if '\udcff' not in name and '\udcc3' not in name:
+                agree(['-j1', 'in.side', kind[0], './no/such/' + name])
+    agree(['-j1', '-x', './no/{/}/{}{.}'], where=place / 'd.ir')
+
+    # Any arguments, any options.
+    for round in range(500):
+        parts = [''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 5))) for _ in range(rng.randrange(1, 5))]
+        size = ['--batch-size', str(rng.randrange(0, 9))] if rng.random() < 0.3 else []
+        args = [rng.choice(['-j1', '-j4', '-j2', '-j9']) if not size else '-j1', *size]
+        for option in (['-H'], ['-a'], ['--path-separator', rng.choice(['\\', '::', 'é', '.', '{}'])], [rng.choice(['--strip-cwd-prefix', '--strip-cwd-prefix=always', '--strip-cwd-prefix=never', '--strip-cwd-prefix=auto'])],
+                       ['-t', rng.choice('fdx')], ['-d', str(rng.randrange(1, 4))], ['-0'], ['-C', rng.choice(['d.ir', 'run', '..', '.', str(place)])]):
+            if rng.random() < 0.2:
+                args += option
+
+        args += ['.', *rng.choice([[], [], ['.'], ['..'], ['./'], ['../tree/d.ir'] if '-C' not in args else ['./'], [str(place / 'd.ir')]])]
+        for _ in range(rng.choice([1, 1, 1, 2])):
+            args += ['-x' if '-X' not in args and (rng.random() < 0.5 or '-x' in args) and not size else '-X', *show(len(parts) + 1), *parts, 'z', ';']
+        agree(args)
+
+    # How many arguments fit into one command.
+    many = base / 'many'
+    for i in range(3000):
+        name = f'{i}' + 'n' * rng.randrange(1, 200)
+        write(many / f'{i % 7}' / name, '')
+    for limit in (512 << 10, 700_001, 3 << 20, 8 << 20):
+        for args in ([], ['-a'], ['--batch-size', '700']):
+            for command in (['sh', '-c', 'echo $#'], ['sh', '-c', 'echo $#', 'x', 'pre{}post' * 9, 'after'], ['sh', '-c', 'echo $#', 'x', '{//}', 'y' * 60_000]):
+                agree(['-j1', *args, '-X', *command, ';', '-X', 'echo', '{/}'], many, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (limit, resource.getrlimit(resource.RLIMIT_STACK)[1])))
+    agree(['-j1', '1n', '-X', 'echo', '{}' * 20_000], many)
+    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_072, '{}'], many)
+    agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_072], many)
+    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_072], many)
+
+    # Not more commands at once than -j says, and that many.
+    log = base / 'log'
+    env['LOG'] = str(log)
+    for jobs in (1, 3, 8):
+        write(log, '')
+        run(candidate, [f'-j{jobs}', '-x', 'sh', '-c', 'echo +1 >> "$LOG"; sleep 0.03; echo -1 >> "$LOG"'], place / 'd.ir')
+        now = peak = 0
+        for step in log.read_text().split():
+            now += int(step)
+            peak = max(peak, now)
+        if now or peak != jobs:
+            raise AssertionError(f'-j{jobs}: {peak} commands at once, {now} left')
+        passed += 1
+
+    # More paths than the threads have memory for to put them together: one does it again.
+    deep = base
+    for i in range(14):
+        deep = deep / (f'{i}' + 'd' * 240)
+    for i in range(41_000):
+        if i % 1000 == 0:
+            part = deep / f'p{i}'
+            part.mkdir(parents=True)
+        (part / f'{i}').touch()
+    for jobs in ('-j4', '-j1'):
+        for args in (['-t', 'f'], ['--show-errors', '-tf']):
+            code, out, err = run(candidate, [jobs, *args, '.', '/'.join(str(deep).split('/')[:-1]), '-X', 'sh', '-c', 'echo $#', 'x'], base)
+            if (code, sum(map(int, out.split())), err) != (0, 41_000, b''):
+                raise AssertionError(f'{jobs}: {code}, {out!r}, {err!r}')
+            passed += 1
+    return passed
+
+
 def sorted_lines(data, label):
     if data and not data.endswith(b'\n'):
         raise AssertionError(f'{label}: stdout missing trailing newline: {data[-64:]!r}')
@@ -945,6 +1086,9 @@ def run_suite(candidate, ref_fd):
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += thread_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += command_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
 
     print(f'test_ffd: {passed}/{passed} checks passed for {candidate}')
 
