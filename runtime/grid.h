@@ -15,7 +15,8 @@ typedef uint64_t (*Cell)(uint64_t diagonal, uint64_t above, uint64_t left,
 
 // Benchmark ABI: 2..88 words of 0..750 ASCII bytes. Enumerate i < j (ordered=0)
 // or all i != j (ordered=1) in input order. NULL sweep requests *only* Metal,
-// after fire_metal_init. Free the returned array; NULL means failure.
+// after fire_metal_init. Free the returned array; NULL means failure. CPU
+// sweeps stay on the caller's core, so timings match single-threaded kernels.
 uint64_t *fire_grid_run(const Word *words, uint64_t count, uint64_t ordered, Sweep sweep);
 
 // Same pair order and ownership. The shorter word supplies columns (first

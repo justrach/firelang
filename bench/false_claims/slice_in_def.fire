@@ -1,0 +1,5 @@
+-- false claim: the same for byteSlice
+-- expect: cannot prove subtraction stays nonnegative
+def g(s: Bytes) : u64 requires byteLen(s) > 0 := let v := byteSlice(s, 0, 1); byteGet(v, 0)
+partial def boom(k: u64) : u64 := if g(lit("a")) = g(lit("b")) then 7 else (0 - 1)
+#eval boom(0)

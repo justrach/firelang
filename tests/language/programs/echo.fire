@@ -1,0 +1,14 @@
+-- Arguments, standard input, both outputs and the exit status.
+-- args: "one" "two"
+-- stdin: "ab\ncd"
+-- stdout: "one\nab\ncd"
+-- stderr: "two"
+-- status: 7
+def main() : u64 uses [Io, Cli] := {
+  if Cli.argc() != 3 { return 1; }
+  let a := Cli.arg(1);
+  print(push(a, '\n'));
+  print(readStdin());
+  eprint(Cli.arg(2));
+  7
+}

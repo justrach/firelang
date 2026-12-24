@@ -1,0 +1,40 @@
+# Operations of the language itself. The text after -- is a remark. fire std shows this list.
+# Bytes: a text or a part of a buffer, to read
+len(s) : u64 -- the length, also of a ByteBuf
+s[i] : u64 -- byte i, which must be proved to be inside; at(s, i) needs no proof
+s[i..j] : Bytes -- the part from i up to j; s[i..] goes to the end. Bind it with let or pass it on
+lit("text") : Bytes -- the same as "text"
+byteGet64(s, i) : u64 -- the 8 bytes from byte i on, lowest first; also byteGet32
+byteCount(s, i, j, x) : u64 -- how many of the bytes from i up to j are x
+byteEqMask(s, i, x) : u64 -- bit k is set if byte i + k is x, for 64 bytes from i on; byteLtMask: if it is less than x
+# ByteBuf: a buffer that grows. It has one owner: a function that takes it returns the changed one
+byteBuf(n) : ByteBuf -- a new buffer of n zero bytes; byteBuf(0) is empty
+push(b, x) : ByteBuf -- with the byte x added
+append(b, s) : ByteBuf -- with the bytes of s added
+push64(b, x) : ByteBuf -- with the 8 bytes of the number x added
+set(b, i, x) : ByteBuf -- with byte i set to x
+byteBufGet64(b, i) : u64 -- number i of a list of 8-byte numbers; byteBufSet64(b, i, x) : ByteBuf sets it
+byteBufTrunc(b, n) : ByteBuf -- cut off after n bytes
+byteBufGrow(b, n) : ByteBuf -- at least n bytes long, filled with zeros
+byteBufDrop(b) : u64 -- free it now
+# MutBytes: a part of a buffer, to write. Use these two directly as an argument of Io.read or of your function
+byteBufMutBytes(b) : MutBytes -- all bytes of b
+byteBufMut(b, i, j) : MutBytes -- the bytes from i up to j
+byteSet(m, i, x) : u64 -- set byte i of a parameter m; the result is the stored byte. Also byteSet32 and byteSet64, which count i in bytes
+# Buffer: an array of n numbers
+buffer(n) : Buffer -- n zeros; a[i], len(a) and set(a, i, x) work on it
+borrow(a) : View -- to read it in another function
+# Numbers: + - * / % need a proof that the result fits, +% -% *% wrap at 2^64, & | ^ << >> work on bits
+ctz(x) : u64 -- the number of zero bits at the end, 64 for 0
+# Input and output, with `uses [Io]`. They throw Io.Denied, Io.Invalid and Io.Failure
+Io.read(fd, m) : u64 -- fill m (MutBytes) from the file fd; the number of bytes, 0 at the end
+Io.write(fd, s) : u64 -- write s; the number of bytes that were written
+Io.open(path, flags, mode) : u64 -- the number of the open file; also throws Io.Missing
+Io.close(fd) : u64
+# The command line, with `uses [Cli]`, and time, with `uses [Clock]`
+Cli.argc() : u64 -- the number of arguments, with the program itself
+Cli.arg(i) : ByteBuf -- argument i, for a proved i < Cli.argc()
+Clock.ns() : u64 -- a clock in nanoseconds
+# Threads: a loop that runs on all processors
+parRows(b, n, w, worker, ...) : ByteBuf -- worker(i, row, ...) for each of n rows of w bytes
+parSum(n, worker, ...) : u64 -- the sum of worker(i, ...) for i < n

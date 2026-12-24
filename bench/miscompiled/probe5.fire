@@ -1,0 +1,12 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 18446744073709551615
+-- reverse checksum: the caller passes n larger than the buffer
+partial def rsum(a: Bytes, i: u64, n: u64, s: u64) : u64 :=
+  if i >= n then s else
+  let j := Bit.sub(Bit.sub(n, 1), i);
+  if j >= byteLen(a) then 18446744073709551615 else
+  rsum(a, i + 1, n, Bit.add(Bit.mul(s, 31), byteGet(a, j)))
+partial def main() : u64 :=
+  let b := byteBuf(4); let secret := byteBufFill(64, 170);
+  let r := rsum(byteBufBytes(b), 0, 100000000, 0); let d := byteBufDrop(secret); r
+#eval main()

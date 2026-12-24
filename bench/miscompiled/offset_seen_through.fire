@@ -1,0 +1,24 @@
+-- wrong before the first release with reused stack slots on: x86-64
+-- expect: 10655140288517313280 11599472645953812592
+-- The address of `off` was computed again from `i * 4 + j`, in the stack slot that `bv` had by then.
+partial def fill(a: MutBytes, b: MutBytes, i: u64, j: u64) : u64 :=
+  if i >= 4 then 0 else
+  if j >= 4 then fill(a, b, i +% 1, 0) else
+  if byteLen(a) < 8 || byteLen(b) < 8 then 0 else
+  let off := (i *% 4 +% j) << 3;
+  if off > byteLen(a) - 8 || off > byteLen(b) - 8 then 0 else
+  let av := (i *% 131 +% j *% 17) & 1023;
+  let bv := (i *% 37 +% j *% 97) & 1023;
+  let half := 4647714815446351872;
+  let wa := byteSet64(a, off, Float.div(Float.sub(Float.fromU64(av), half), half));
+  let wb := byteSet64(b, off, Float.div(Float.sub(Float.fromU64(bv), half), half));
+  fill(a, b, i, j +% 1)
+partial def mix(b: ByteBuf, i: u64, t: u64) : u64 :=
+  if i < 16 && i * 8 + 8 <= len(b) then mix(b, i + 1, t *% 31 +% (byteBufGet64(b, i) >> 40)) else t
+partial def both(second: u64) : u64 :=
+  let a := byteBuf(128);
+  let b := byteBuf(128);
+  let r := fill(byteBufMutBytes(a), byteBufMutBytes(b), 0, 0);
+  if second = 0 then mix(a, 0, 0) else mix(b, 0, 0)
+#eval both(0)
+#eval both(1)

@@ -1,0 +1,11 @@
+-- false claim: the same, used to read far outside a buffer
+-- expect: cannot prove ByteBuf index < length
+def put(b: ByteBuf, x: u64) : ByteBuf
+  requires byteBufLen(b) = 8
+:= byteBufSet64(b, 0, x)
+partial def main() : u64 :=
+  let b1 := put(byteBuf(8), 0);
+  let b2 := put(byteBuf(8), 17592186044415);
+  let v := byteBuf(1);
+  if byteBufGet64(b1, 0) = 0 then byteBufGet(v, byteBufGet64(b2, 0)) else 5
+#eval main()

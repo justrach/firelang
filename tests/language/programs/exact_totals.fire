@@ -1,0 +1,155 @@
+-- Sums of whole numbers times 64-bit floats, exact and rounded once, with a big number in a buffer that two loops lend.
+-- An older compiler crashed on this program (a guess about a buffer's length behind an inner loop did not hold).
+-- The expected output comes from Python's fractions.
+-- stdin: "4 5 4\n0 0 77 -2147483648\n1 20 -2147483648 -1\n0 21 3 1\n-1 -2147483648 3 -1\n23a229f1c4069545 8000000000000000 3ca0000000000000 7fefffffffffffff\n0000000000000001 000fffffffffffff 9f461d802a759159 bff0000000000001\na049548e8a0a8c96 000fffffffffffff 000fffffffffffff 220aef57e4cc4132\nbff0000000000001 7fefffffffffffff bff0000000000001 3ca0000000000000\n3ca0000000000000 bff0000000000001 bff0000000000001 b24891917b121dc5\n"
+-- stdout: "fff0000000000000\n41e0000000000001\na3faef57e4cc4132\nc053400001000001\nc053400000000001\nffefffffffffffff\n3ff0000000000001\na20aef57e6618a1b\n7ff0000000000000\n41dffffffb000002\n7fefffffffffffff\nbff0000000000001\n220aef57e4cc4132\n7ff0000000000000\nc038000000000002\nffefffffffffffff\n3ff0000000000001\na20aef57e336f849\nfff0000000000000\n41dfffffff400002\n"
+-- Exact weighted totals. A total is kept in limbs of 18 bits, limb i counts 2^(18 i - 1074). A limb is a signed 64-bit
+-- sum, and 10000 products of a count below 2^31 and 18 bits of a value stay below 2^63, so carries wait until the end.
+-- A value is stored in two words: three limbs and the number of the first limb (from bit 54), then the fourth limb and
+-- the sign (bit 20).
+
+def getLimb(acc: MutBytes, i: u64): u64 requires len(acc) = 1088 := if i < 136 then byteGet64(acc, i * 8) else 0
+def putLimb(acc: MutBytes, i: u64, x: u64): u64 requires len(acc) = 1088 := if i < 136 then byteSet64(acc, i * 8, x) else 0
+
+-- Adds count[k] * value[k] for the n counts from a on and the n values from b on.
+def addProducts(acc: MutBytes, xs: Bytes, vs: Bytes, a: u64, b: u64, n: u64): u64
+  requires len(acc) = 1088
+:= {
+  for k in 0..n {
+    let i := a +% k;
+    let j := b +% k;
+    if i < len(xs) / 8 && j < len(vs) / 16 {
+      let w := byteGet64(vs, j * 16);
+      let z := byteGet64(vs, j * 16 + 8);
+      let s := 0 -% ((z >> 20) & 1);
+      let x := (byteGet64(xs, i * 8) ^ s) -% s;
+      let p := (w >> 54) & 127;
+      byteSet64(acc, p * 8, byteGet64(acc, p * 8) +% x *% (w & 262143));
+      byteSet64(acc, p * 8 + 8, byteGet64(acc, p * 8 + 8) +% x *% ((w >> 18) & 262143));
+      byteSet64(acc, p * 8 + 16, byteGet64(acc, p * 8 + 16) +% x *% ((w >> 36) & 262143));
+      byteSet64(acc, p * 8 + 24, byteGet64(acc, p * 8 + 24) +% x *% (z & 262143));
+    }
+  }
+  0
+}
+
+-- The total in the limbs lo to top - 1, rounded. All other limbs are 0, and afterwards these are too.
+def rounded(acc: MutBytes, lo: u64, top: u64): u64
+  requires len(acc) = 1088
+:= {
+  let carry := 0;
+  for i in lo..top {
+    let x := getLimb(acc, i) +% carry;
+    putLimb(acc, i, x & 262143);
+    carry := ((x +% 0x8000000000000000) >> 18) -% 0x200000000000;
+  }
+  let sign := 0;
+  if carry != 0 {
+    sign := 0x8000000000000000;
+    let c := 1;
+    for i in lo..top {
+      let y := (262143 -% getLimb(acc, i)) +% c;
+      putLimb(acc, i, y & 262143);
+      c := y >> 18;
+    }
+  }
+  let h := top;
+  while h > lo && getLimb(acc, h -% 1) = 0 { h := h -% 1; }
+  if h <= lo { return 0; }
+  h := h -% 1;
+  let high := getLimb(acc, h);
+  let bits := (64 -% leadingZeros(high)) & 31;
+  let place := h *% 18 +% bits -% 1;
+  let r := 0;
+  if place <= 52 {
+    r := (getLimb(acc, 2) << 36) +% (getLimb(acc, 1) << 18) +% getLimb(acc, 0);
+  } else {
+    let next := getLimb(acc, h -% 3);
+    let three := (high << 36) +% (getLimb(acc, h -% 1) << 18) +% getLimb(acc, h -% 2);
+    let t := (three << ((18 -% bits) & 31)) +% (next >> bits);
+    let sticky := (next & ((1 << bits) -% 1)) != 0;
+    if !sticky && h > 3 {
+      let i := h -% 3;
+      while i > lo {
+        i := i -% 1;
+        if getLimb(acc, i) != 0 { sticky := true; break; }
+      }
+    }
+    let m := t >> 1;
+    r := ((place -% 52) << 52) +% m;
+    if (t & 1) = 1 && (sticky || (m & 1) = 1) { r += 1; }
+    if r > 0x7ff0000000000000 { r := 0x7ff0000000000000; }
+  }
+  for i in lo..top { putLimb(acc, i, 0); }
+  r | sign
+}
+
+def hexNumber(s: Bytes, i: u64): u64 := {
+  let x := 0;
+  for j in i..i +% 16 {
+    let c := at(s, j);
+    x := x *% 16 +% (if c >= 'a' then c -% 87 else c -% 48);
+  }
+  x
+}
+
+-- The first limb of the value v.
+def firstLimb(v: u64): u64 := let e := (v >> 52) & 2047; (if e = 0 then 0 else e -% 1) / 18
+
+def pushValue(vs: ByteBuf, v: u64): ByteBuf := {
+  let e := (v >> 52) & 2047;
+  let m := (v & 0xfffffffffffff) +% (if e = 0 then 0 else 0x10000000000000);
+  let shift := (if e = 0 then 0 else e -% 1) % 18;
+  let a := (m << shift) & 262143;
+  let b := (m >> (18 - shift)) & 262143;
+  let c := (m >> (36 - shift)) & 262143;
+  let d := (m >> (54 - shift)) & 262143;
+  push64(vs, a | (b << 18) | (c << 36) | (firstLimb(v) << 54));
+  push64(vs, d | ((v >> 63) << 20))
+}
+
+def solve(s: Bytes): ByteBuf := {
+  let i := skipSpace(s, 0);
+  let r := number(s, i);
+  i := skipSpace(s, numberEnd(s, i));
+  let c := number(s, i);
+  i := skipSpace(s, numberEnd(s, i));
+  let n := number(s, i);
+  i := skipSpace(s, numberEnd(s, i));
+  let xs := byteBuf(0);
+  for k in 0..r *% n {
+    push64(xs, signed(s, i));
+    i := skipSpace(s, wordEnd(s, i));
+  }
+  let vs := byteBuf(0);
+  let lows := byteBuf(0);
+  let tops := byteBuf(0);
+  for q in 0..c {
+    let lo := 200;
+    let hi := 0;
+    for k in 0..n {
+      let v := hexNumber(s, i);
+      i := skipSpace(s, i +% 16);
+      pushValue(vs, v);
+      if v *% 2 != 0 {
+        lo := min(lo, firstLimb(v));
+        hi := max(hi, firstLimb(v));
+      }
+    }
+    push64(lows, if lo = 200 then 0 else lo);
+    push64(tops, hi +% 8);
+  }
+  let acc := byteBuf(1088);
+  let out := byteBuf(0);
+  for p in 0..r {
+    for q in 0..c {
+      addProducts(byteBufMutBytes(acc), xs, vs, p *% n, q *% n, n);
+      let t := rounded(byteBufMutBytes(acc), item(lows, q), item(tops, q));
+      pushHex(out, t, 16);
+      push(out, '\n');
+    }
+  }
+  out
+}
+
+def main(): u64 uses [Io] := print(solve(readStdin()))

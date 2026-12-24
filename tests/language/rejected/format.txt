@@ -1,0 +1,36 @@
+### 1:33 in a text with f in front, }} stands for one } and {{ for one {
+def f(x: u64): ByteBuf := f"{x} }"
+
+### 1:32 expected } after the value; in a text with f in front, {{ stands for one {
+def f(x: u64): ByteBuf := f"{x y}"
+
+### 1:30 expected an expression
+def f(x: u64): ByteBuf := f"{}"
+
+### 1:30 unknown variable
+def f(x: u64): ByteBuf := f"{y}"
+
+### 1:27 unterminated string
+def f(x: u64): ByteBuf := f"{x} and
+
+### 1:31 expected u64
+def f(x: bool): ByteBuf := f"{x}"
+
+### 1:29 unknown escape; use \n \t \r \0 or a backslash before a quote or backslash
+def f(x: u64): ByteBuf := f"\q{x}"
+
+### 1:33 cannot prove byteBufSlice bounds: lo <= hi <= len
+def f(s: Bytes): ByteBuf := f"{s[1..]}"
+
+### 1:29 expected ASCII in string
+def f(x: u64): ByteBuf := f"é{x}"
+
+### 2:10 expected u64
+def f(p: u64): u64 := p
+  +% f"a{p}"
+
+### 1:21 a theorem, a contract or a package cannot call `std.pushNumber`: it has a loop, calls itself or calls a function that does, so it may not end
+theorem t(p: u64) : len(f"{p}") > 0 := by decide
+
+### 1:73 cannot move or write a ByteBuf while shared reads are live
+def f(p: u64): u64 := { let b := byteBuf(0); for x in lines(b) { append(b, x); } len(b) }

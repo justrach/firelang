@@ -1,0 +1,50 @@
+[
+ {
+  "name": "direction-rule-instead-of-copy",
+  "description": "Drops the saved copy and picks the row order from the start rows, as for a grid without joined edges; overlap across the seam reads rows that were already overwritten.",
+  "old": "    for j in range(h):\n        paste(grid[(dy + j) % H], dx, saved[j])\n",
+  "new": "    order = range(h - 1, -1, -1) if dy % H > sy % H else range(h)\n    for j in order:\n        paste(grid[(dy + j) % H], dx, cut(grid[(sy + j) % H], sx, w))\n"
+ },
+ {
+  "name": "same-rows-copied-forward",
+  "description": "When source and destination rows are the same, cells are copied one by one from left to right, so an overlapping shift repeats cells.",
+  "old": "    for j in range(h):\n        paste(grid[(dy + j) % H], dx, saved[j])\n",
+  "new": "    for j in range(h):\n        if (dy - sy) % H == 0:\n            row = grid[(dy + j) % H]\n            for i in range(w):\n                row[(dx + i) % W] = row[(sx + i) % W]\n        else:\n            paste(grid[(dy + j) % H], dx, saved[j])\n"
+ },
+ {
+  "name": "row-sum-wraps-at-2^64",
+  "description": "The source row sy + j is computed in wrapping 64-bit arithmetic before the reduction modulo H.",
+  "old": "grid[(sy + j) % H], sx",
+  "new": "grid[((sy + j) & MASK64) % H], sx"
+ },
+ {
+  "name": "column-truncated-to-32-bits",
+  "description": "The destination column loses its upper 32 bits before the reduction modulo W.",
+  "old": "dx = dx % W",
+  "new": "dx = (dx & 0xffffffff) % W"
+ },
+ {
+  "name": "width-reduced-instead-of-limited",
+  "description": "A width above W is reduced modulo W, so a width of W or a multiple of it copies nothing.",
+  "old": "w = min(w, W)",
+  "new": "w = w % W"
+ },
+ {
+  "name": "seam-split-one-early",
+  "description": "The part of a row before the seam is one cell too short, which shifts the rest when a rectangle reaches the last column.",
+  "old": "len(row) - x)",
+  "new": "max(len(row) - x - 1, 0))"
+ },
+ {
+  "name": "empty-command-not-counted",
+  "description": "A command with w = 0 or h = 0 does not advance the position that decides when a digest is printed.",
+  "old": "        count += 1\n        if count % K == 0:",
+  "new": "        if w == 0 or h == 0:\n            continue\n        count += 1\n        if count % K == 0:"
+ },
+ {
+  "name": "final-digest-dropped-on-multiple",
+  "description": "The final digest is left out when the last command already printed one.",
+  "old": "    out.append(digest(grid))\n    sys",
+  "new": "    if N == 0 or N % K != 0:\n        out.append(digest(grid))\n    sys"
+ }
+]

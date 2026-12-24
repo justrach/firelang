@@ -212,7 +212,7 @@ def fields(r):
             lambda: '$0 = ' + r.choice(['$2 " " $1', 'substr($0, 2)', '$1', 's', '"a b  c"']),
             lambda: 'print ' + ', '.join(field(r) for _ in range(r.choice([1, 1, 2, 3]))),
             lambda: 'print',
-            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1']),
+            lambda: 'NF = ' + r.choice(['2', 'NF', '4', 'NF + 1', '1'] + ['NF / 2', '2.5'] * GNU),
             lambda: 'if (NF > 1) NF--; print NF',
             lambda: 's = s %s; if (length(s) > 200) s = ""' % field(r),
             lambda: 'print NF, (%s == %s), (%s < 5)' % (field(r), field(r), field(r)),

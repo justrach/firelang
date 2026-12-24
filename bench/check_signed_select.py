@@ -4,6 +4,7 @@
 The Darwin cross-link also requires llvm-mc, ld.lld and llvm-readelf on PATH.
 """
 from pathlib import Path
+import platform
 import runpy
 import subprocess as sp
 import sys
@@ -82,8 +83,11 @@ def main():
             raise SystemExit(f'expected 18, got {out!r}')
         if sys.platform == 'darwin':
             needed = check_darwin(tmp, exe)
-        else:
+        elif platform.machine() == 'x86_64':
             needed = sp.check_output(['readelf', '-d', str(exe)], text=True)
+        else:  # only x64 Linux has a runtime without a C library
+            print('PASS: signed select clamp')
+            return 0
         if 'Shared library' in needed or 'NEEDED' in needed:
             raise SystemExit(f'static ELF still has NEEDED:\n{needed}')
     print('PASS: signed select clamp + static syscall ELF')

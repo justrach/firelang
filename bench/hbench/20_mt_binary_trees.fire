@@ -1,0 +1,204 @@
+-- hbench 20_mt_binary_trees: build, count and free 174752 complete binary trees of
+-- depth 4 to 16 on several threads, next to a stretch tree of depth 17 and a
+-- long-lived tree of depth 16 on the main thread. Port of hlangdev/hbench
+-- 20_mt_binary_trees.c.
+--
+-- The trees, their number, one allocation and one release per node, and the order in
+-- which the nodes of a tree are allocated, counted and released are those of the C
+-- program. Differences:
+-- * Allocator. C calls malloc and free of the C library. Here a heap is one byte
+--   buffer, cut into slots of 16 bytes, with one free list. To allocate, take
+--   the first slot of the list, compare it with the end of the heap and load the
+--   link to the next slot from it (a slot that was never used has no link; the next
+--   one lies behind it). To release, store a link in the slot and make it the first
+--   one. The start of the list is a variable, not a word in memory. There are no
+--   block sizes, headers, size classes or locks, no checks for a double release,
+--   and free slots are not merged. This is much less work than malloc and free of
+--   glibc, where the C program spends most of its time.
+-- * A node takes 16 bytes, with glibc 32. A link is a byte offset into the heap (0 is
+--   null), not a pointer, and is compared with the end of the heap before use.
+-- * Heaps. In C each thread uses the heaps of malloc for the whole run. Here each work
+--   item creates a heap, which Fire fills with zeros, just large enough for one of
+--   its trees. All trees of the item use the same slots again. The main thread has
+--   one heap for the stretch tree and the long-lived tree. If a heap were too small,
+--   the counts would be wrong; C would abort.
+-- * No recursion. make_tree, check_tree and free_tree are loops that keep the open
+--   nodes on a stack of 512 bytes. A node with two leaves is done together with its
+--   leaves in one step. The links of any other node are written before the subtrees
+--   they point to are built, in C after it.
+-- * Threads. C starts 16. parFor uses one per CPU, at most 16, and the main thread is
+--   one of them. A work item is what one C thread does in one round for one depth:
+--   224 items of 2^(16 - depth) trees, 127000 to 131000 nodes each. A thread that is
+--   free takes the next items.
+-- * Each item adds its count to one shared word. In C each thread has a sum of its own,
+--   and main adds up the 16 sums.
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+-- A node is two offsets, left and right. A leaf has left = 0. Slot 0 of a heap is
+-- not used. The slots from offset top on were never used. A released slot starts with
+-- the offset of the next free slot; the slot after a never used one is the next one
+-- in the heap. So a new heap is a free list that starts at 16, with top = 16.
+def heapOk(n: u64) : bool := n >= 64 && n <= 4194304
+
+-- 2^(depth + 1) - 1 nodes and slot 0.
+def heapBytes(depth: u64) : u64
+  requires depth >= 1 && depth <= 17
+  ensures heapOk(result)
+:= Bit.shl(32, depth)
+
+-- In the loops below h is the heap, last the offset of its last slot, st the stack
+-- and sp the offset of its top entry. The stack grows down and is empty at 512.
+
+-- Build a tree of the given depth (at least 1) from the free list n. Its root is
+-- slot n. Returns the rest of the free list. An entry of the stack is a node whose
+-- left subtree is being built, and the depth of its right subtree.
+partial def makeTree(h: MutBytes, st: MutBytes, sp: u64, depth: u64, n: u64, last: u64, top: u64) : u64
+  requires heapOk(byteLen(h)) && last = byteLen(h) - 16 && byteLen(st) = 512 && sp <= 512
+:= if n > last then n
+  else
+    let a := if n >= top then n + 16 else byteGet64(h, n);
+    if depth > 1 then
+      if sp < 16 then n
+      else
+        let d := depth - 1;
+        let q := sp - 16;
+        let s1 := byteSet64(h, n, a);
+        let s2 := byteSet64(st, q, n);
+        let s3 := byteSet64(st, q + 8, d);
+        makeTree(h, st, q, d, a, last, top)
+    else if a > last then n
+    else
+      let b := if a >= top then a + 16 else byteGet64(h, a);
+      if b > last then n
+      else
+        let rest := if b >= top then b + 16 else byteGet64(h, b);
+        let s4 := byteSet64(h, a, 0);
+        let s5 := byteSet64(h, a + 8, 0);
+        let s6 := byteSet64(h, b, 0);
+        let s7 := byteSet64(h, b + 8, 0);
+        let s8 := byteSet64(h, n, a);
+        let s9 := byteSet64(h, n + 8, b);
+        if sp > 496 then rest
+        else
+          let p := byteGet64(st, sp);
+          if p > last then n
+          else
+            let s10 := byteSet64(h, p + 8, rest);
+            makeTree(h, st, sp + 16, byteGet64(st, sp + 8), rest, last, top)
+
+-- count plus the number of nodes of the tree n. The stack holds right subtrees.
+partial def checkTree(h: MutBytes, st: MutBytes, sp: u64, n: u64, count: u64, last: u64) : u64
+  requires heapOk(byteLen(h)) && last = byteLen(h) - 16 && byteLen(st) = 512 && sp <= 512
+:= if n > last then 0
+  else
+    let left := byteGet64(h, n);
+    if left = 0 then
+      if sp > 504 then Bit.add(count, 1)
+      else checkTree(h, st, sp + 8, byteGet64(st, sp), Bit.add(count, 1), last)
+    else if left > last then 0
+    else
+      let right := byteGet64(h, n + 8);
+      if byteGet64(h, left) = 0 then
+        if right > last then 0
+        else if byteGet64(h, right) != 0 then checkTree(h, st, sp, right, Bit.add(count, 2), last)
+        else if sp > 504 then Bit.add(count, 3)
+        else checkTree(h, st, sp + 8, byteGet64(st, sp), Bit.add(count, 3), last)
+      else if sp < 8 then 0
+      else
+        let q := sp - 8;
+        let s1 := byteSet64(st, q, right);
+        checkTree(h, st, q, left, Bit.add(count, 1), last)
+
+-- Release the nodes of the tree t, children first, to the free list that starts at
+-- free. Returns the new free list. The stack holds what is left to do: an even entry is
+-- a tree, an odd entry t + 1 is the single node t, whose subtrees are released.
+partial def freeTree(h: MutBytes, st: MutBytes, sp: u64, t: u64, free: u64, last: u64) : u64
+  requires heapOk(byteLen(h)) && last = byteLen(h) - 16 && byteLen(st) = 512 && sp <= 512
+:= if t > last then free
+  else if t % 2 = 0 then
+    let left := byteGet64(h, t);
+    if left = 0 then
+      let s1 := byteSet64(h, t, free);
+      if sp > 504 then t else freeTree(h, st, sp + 8, byteGet64(st, sp), t, last)
+    else if left > last then free
+    else
+      let right := byteGet64(h, t + 8);
+      if byteGet64(h, left) = 0 then
+        if right > last then free
+        else
+          let s2 := byteSet64(h, left, free);
+          if byteGet64(h, right) = 0 then
+            let s3 := byteSet64(h, right, left);
+            let s4 := byteSet64(h, t, right);
+            if sp > 504 then t else freeTree(h, st, sp + 8, byteGet64(st, sp), t, last)
+          else if sp < 8 then free
+          else
+            let q := sp - 8;
+            let s5 := byteSet64(st, q, t + 1);
+            freeTree(h, st, q, right, left, last)
+      else if sp < 16 then free
+      else
+        let r := sp - 16;
+        let s6 := byteSet64(st, r + 8, t + 1);
+        let s7 := byteSet64(st, r, right);
+        freeTree(h, st, r, left, free, last)
+  else
+    let s8 := byteSet64(h, t - 1, free);
+    if sp > 504 then t - 1 else freeTree(h, st, sp + 8, byteGet64(st, sp), t - 1, last)
+
+-- Build, count and free k trees, one after the other. sum plus their nodes.
+partial def trees(h: MutBytes, st: MutBytes, depth: u64, k: u64, free: u64, top: u64, sum: u64) : u64
+  requires heapOk(byteLen(h)) && byteLen(st) = 512
+:= if k = 0 then sum
+  else
+    let last := byteLen(h) - 16;
+    let rest := makeTree(h, st, 512, depth, free, last, top);
+    let s := checkTree(h, st, 512, free, sum, last);
+    let f := freeTree(h, st, 512, free, rest, last);
+    trees(h, st, depth, k - 1, f, if rest > top then rest else top, s)
+
+-- 16 C threads, 2 rounds, 7 depths.
+def items() : u64 := 224
+
+partial def worker(i: u64, total: Atomics) : u64 uses [Atomic]
+  requires i < items() && len(total) = 1
+:= let depth := 4 + i % 7 * 2;
+  let h := byteBuf(heapBytes(depth));
+  let st := byteBuf(512);
+  let n := trees(byteBufMutBytes(h), byteBufMutBytes(st), depth, Bit.shl(1, 16 - depth), 16, 16, 0);
+  atomicAdd(total, 0, n)
+
+partial def main() : u64 uses [Io, Atomic] :=
+  let h := byteBuf(heapBytes(17));
+  let st := byteBuf(512);
+  let last := byteBufLen(h) - 16;
+  let r := makeTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, 17, 16, last, 16);
+  let stretch := checkTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, 16, 0, last);
+  let long := freeTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, 16, r, last);
+  let rest := makeTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, 16, long, last, r);
+  let total := parFor(buffer(1), items(), worker);
+  let longCheck := checkTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, long, 0, last);
+  let f := freeTree(byteBufMutBytes(h), byteBufMutBytes(st), 512, long, rest, last);
+  let o1 := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let o2 := byteBufPush(pushNumber(o1, stretch, 20), 58);
+  let o3 := byteBufPush(pushNumber(o2, get(total, 0), 20), 58);
+  let o4 := byteBufPush(pushNumber(o3, longCheck, 20), 10);
+  if writeAll(byteBufBytes(o4), 0) then 0 else 1

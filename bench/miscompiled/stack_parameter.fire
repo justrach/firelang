@@ -1,0 +1,10 @@
+-- wrong in a development version on: x86-64
+-- No register was free to store `5` into the eighth parameter, which is on the stack, and the store was left out.
+-- expect: 5 5
+partial def f(m: MutBytes, i: u64, n: u64, j: u64, q: u64, p: u64, t: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:= if i >= n then s else
+  if i > byteLen(m) - 8 then s else f(m, 1, p, i, 3, q, Bit.mul(p, 7), 5)
+partial def run(p: u64) : u64 := let b := byteBuf(64); f(byteBufMutBytes(b), 1, 9, 3, 0, p, 8, 1)
+#eval run(8)
+#eval run(0)

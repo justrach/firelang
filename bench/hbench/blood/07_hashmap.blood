@@ -1,0 +1,155 @@
+namespace app
+
+// Kernel 07_hashmap: hand-written open-addressing map (linear probing, tombstones, growth).
+// Differences from the C program:
+// - keys and values start zeroed (as in the Rust program; C leaves them uninitialised);
+// - `put` probes in two loops, one up to the first tombstone and one past it, instead of one loop that
+//   asks at each slot whether it has seen a tombstone. It visits the same slots in the same order;
+// - each operation asserts once that the three arrays have equal lengths, which lets the compiler drop
+//   most bounds checks in the probe loops.
+
+const EMPTY: u8 = 0
+const FULL: u8 = 1
+const TOMB: u8 = 2
+
+@inline
+@overflow(wrap)
+priv fn mix64(x0: u64) -> u64 {
+    let x = x0 + 0x9E3779B97F4A7C15
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    x ^ (x >> 31)
+}
+
+pub struct HashMap {
+    keys: Vec<u64>
+    vals: Vec<u64>
+    states: Vec<u8>
+    cap: u64
+    count: u64
+    used: u64
+}
+
+priv fn HashMap.new(cap: u64) -> HashMap {
+    HashMap {
+        keys: Vec.filled(cap, 0u64)
+        vals: Vec.filled(cap, 0u64)
+        states: Vec.zeroed_u8(cap)
+        cap
+        count: 0
+        used: 0
+    }
+}
+
+@inline(never)
+priv fn HashMap.rehash(mut m: HashMap, new_cap: u64) {
+    let old = std.mem.replace(mut m, HashMap.new(new_cap))
+    for i in 0..old.cap {
+        if old.states[i] == FULL { m.put(old.keys[i], old.vals[i]) }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn HashMap.put(mut m: HashMap, key: u64, val: u64) {
+    if (m.used + 1) * 10 >= m.cap * 7 {
+        let next_cap = if m.count * 2 < m.cap { m.cap } else { m.cap * 2 }
+        m.rehash(next_cap)
+    }
+    let states: [u8] = m.states.view_of_mut()
+    let keys: [u64] = m.keys.view_of_mut()
+    let vals: [u64] = m.vals.view_of_mut()
+    let cap = states.len()
+    assert cap > 0 && keys.len() == cap && vals.len() == cap
+    let mask = cap - 1
+    let idx = mix64(key) & mask
+    // Up to the first tombstone, if there is one.
+    loop {
+        let st = states[idx]
+        if st == EMPTY {
+            m.used += 1
+            keys[idx] = key
+            vals[idx] = val
+            states[idx] = FULL
+            m.count += 1
+            return
+        }
+        if st == TOMB { break }
+        if keys[idx] == key {
+            vals[idx] = val
+            return
+        }
+        idx = (idx + 1) & mask
+    }
+    // Past it: a new key goes into that first tombstone.
+    let first_tomb = idx
+    loop {
+        idx = (idx + 1) & mask
+        let st = states[idx]
+        if st == EMPTY {
+            keys[first_tomb] = key
+            vals[first_tomb] = val
+            states[first_tomb] = FULL
+            m.count += 1
+            return
+        }
+        if st == FULL && keys[idx] == key {
+            vals[idx] = val
+            return
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn HashMap.get(m: HashMap, key: u64) -> Option<u64> {
+    let states: [u8] = m.states
+    let keys: [u64] = m.keys
+    let vals: [u64] = m.vals
+    let cap = states.len()
+    assert cap > 0 && keys.len() == cap && vals.len() == cap
+    let mask = cap - 1
+    let idx = mix64(key) & mask
+    loop {
+        let st = states[idx]
+        if st == EMPTY { return .None }
+        if st == FULL && keys[idx] == key { return .Some(vals[idx]) }
+        idx = (idx + 1) & mask
+    }
+}
+
+@overflow(wrap)
+priv fn HashMap.del(mut m: HashMap, key: u64) -> bool {
+    let states: [u8] = m.states.view_of_mut()
+    let keys: [u64] = m.keys
+    let cap = states.len()
+    assert cap > 0 && keys.len() == cap
+    let mask = cap - 1
+    let idx = mix64(key) & mask
+    loop {
+        let st = states[idx]
+        if st == EMPTY { return false }
+        if st == FULL && keys[idx] == key {
+            states[idx] = TOMB
+            m.count -= 1
+            return true
+        }
+        idx = (idx + 1) & mask
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let m = HashMap.new(16)
+    for i in 0u64..1_500_000 { m.put(mix64(i + 1), i * 3 + 7) }
+    for i in 0u64..500_000 { let _ = m.del(mix64(i + 1)) }
+    for i in 1_500_000u64..2_000_000 { m.put(mix64(i + 1), i * 3 + 7) }
+
+    let found: u64 = 0
+    let vsum: u64 = 0
+    for i in 0u64..2_000_000 {
+        if m.get(mix64(i + 1)) is .Some(v) {
+            found += 1
+            vsum = vsum.wrapping_add(v)
+        }
+    }
+    std.sys.Stdio.write_out("RESULT=${m.count}:$found:$vsum\n")?
+}

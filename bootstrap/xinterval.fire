@@ -1,29 +1,29 @@
--- thresholdTable already checked every bucket. Store the cuts and upper
+-- thTa already checked every bucket. Store the cuts and upper
 -- values separately so BSR indexes both directly at the x64 scale of 8.
 -- Doubling wraps after bit 63, placing the singleton zero at index 64.
-partial def xThresholdColumn(e:u64,p:u64,lo:u64,cuts:bool):bool:=let hi:=if lo=0 then 0 else lo*2-1;let v:=thresholdAt(e,p,if cuts then lo else hi,0,cuts);let a:=thresholdWord(if cuts&&v>hi then 0 else v);if lo=0 then true else xThresholdColumn(e,p,lo*2,cuts)
+def xTCol(e,p,lo,cuts:bool):bool:=let hi:=if lo=0 then 0 else lo*2-1;let v:=thAt(e,p,if cuts then lo else hi,0,cuts);let a:=thWo(if cuts&&v>hi then 0 else v);lo=0||xTCol(e,p,lo*2,cuts)
 -- Baseline x64, SysV and Win64. BSR is undefined at zero. If zero and
 -- one agree, setting bit zero before BSR is safe (bucket 1 has no cut).
-partial def xThreshold(e:u64,p:u64):bool:=let n:=bB(0);let a:=if thresholdAt(e,p,0,0,false)=thresholdAt(e,p,1,0,false)then(let b:=aF(0,n);let c:=a3(72,131,200);let o:=a7(1);let q:=a3(72,15,189);a7(192))else(let d:=xImm(64);let o:=a3(72,15,189);
+def xTh(e,p):bool:=let n:=bB(0);let a:=if thAt(e,p,0,0,false)=thAt(e,p,1,0,false)then(let b:=aF(0,n);let c:=a3(72,131,200);let o:=a7(1);let q:=a3(72,15,189);a7(192))else(let d:=xIm(64);let o:=a3(72,15,189);
 -- bsr rdx,arg
 let f:=a7(208+n);
 -- cmovnz eax,edx
 a3(15,69,194));
 -- lea rdx,[rip+g]
-let o:=a3(72,141,21);let g:=xSpace(4);let q:=a3(72,59,4+n*8);
+let o:=a3(72,141,21);let g:=xSp(4);let q:=a3(72,59,4+n*8);
 -- cmp arg,[rdx+rax*8]
 let r:=a7(194);let h:=a3(72,139,132);let i:=a7(194);
 -- mov rax,[rdx+rax*8+520]
 let j:=b4(65*8);let k:=a3(72,131,216);
 -- sbb rax,0; ret
-let s:=bA(0,195);let l:=xSpace((16-pc()%16)%16);let m:=aS(g);xThresholdColumn(e,p,1,true)&&xThresholdColumn(e,p,1,false)
+let s:=bA(0,195);let l:=xSp((16-pc()%16)%16);let m:=aS(g);xTCol(e,p,1,true)&&xTCol(e,p,1,false)
 -- SSE2 converts signed words. Double ((x >> 1) | (x & 1)) instead:
 -- the reconstructed input differs by at most one before rounding. For x>=1
 -- the root changes by at most sqrt(2)-1 (d is exact). With binary64
 -- error the total is still < 0.5. Truncating sqrt + 0.5 thus gives the
 -- floor or its successor. Subtract the high half of the square (one only
 -- for 2^32) plus the low-half k; these cannot both be nonzero.
-partial def xRoot():bool:=let v:=bB(0);let a:=a3(72,137,192+v*8);let w:=bA(137,194+v*8);
+def xRoot():bool:=let v:=bB(0);let a:=a3(72,137,192+v*8);let w:=bA(137,194+v*8);
 -- shr rax,1
 let b:=a3(72,209,232);
 -- and edx,1
@@ -37,7 +37,7 @@ let g:=a7(192);let h:=a3(242,15,81);
 -- sqrtsd xmm0,xmm0
 let i:=a7(192);let j:=a3(242,15,88);let y:=a7(5);
 -- addsd xmm0,[rip+0.5]
-let z:=xSpace(4);let k:=a3(242,72,15);
+let z:=xSp(4);let k:=a3(242,72,15);
 -- cvttsd2si rax,xmm0
 let l:=bA(44,192);
 -- mov r8,rax
@@ -45,4 +45,4 @@ let m:=a3(73,137,192);
 -- mul rax
 let n:=a3(72,247,224);let o:=a3(72,57,192+v);let p:=a3(72,131,210);
 -- adc rdx,0
-let q:=a7(0);let r:=a3(76,137,192);let s:=a3(72,41,208);let a0:=a7(195);let t:=aS(z);let u:=thresholdWord(4602678819172646912);true
+let q:=a7(0);let r:=a3(76,137,192);let s:=a3(72,41,208);let a0:=a7(195);let t:=aS(z);let u:=thWo(4602678819172646912);true

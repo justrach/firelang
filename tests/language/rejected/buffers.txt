@@ -1,0 +1,199 @@
+### 3:3 wrong number of OS call arguments
+def f(): u64 uses [Io] := {
+  let chunk := byteBuf(64);
+  Io.read(0)
+}
+
+### 1:17 missing argument
+def f(): u64 := byteBufLen()
+
+### 1:25 missing argument
+def f(st: Stat): u64 := statSize()
+
+### 1:31 Float.format cannot be used in contracts or theorems
+def f(bits: u64): u64 ensures Float.format(bits, "%.2f", bits) = 0 := 0
+
+### 1:17 Float.parse expects 1 argument
+def f(): u64 := Float.parse("1.5", 0)
+
+### 3:3 Float.format expects (bits, fmt, dst)
+def f(bits: u64): u64 := {
+  let out := byteBuf(0);
+  Float.format(bits, mutBuf(out))
+}
+
+### 4:12 byteBufCopy expects 5 arguments
+def f(): u64 := {
+  let a := byteBuf(4);
+  let b := byteBuf(4);
+  let c := byteBufCopy(b, a, 4);
+  len(c)
+}
+
+### 1:49 byteBufAppend expects 2 arguments
+def f(): u64 := { let b := byteBuf(4); let c := byteBufAppend(b); len(c) }
+
+### 1:28 missing ByteBuf argument
+def f(): u64 := { let b := byteBufPush(); len(b) }
+
+### 1:17 expected a named Stat variable
+def f(): u64 := statSize(0)
+
+### 1:23 expected a named variable
+def f(n: u64): u64 := byteBufLen(n + 1)
+
+### 2:11 byteBufCap depends on the allocator and cannot be used in contracts or theorems
+def make(n: u64): ByteBuf
+  ensures byteBufCap(result) >= n
+:= byteBuf(64)
+
+### 2:38 a view cannot be created in contracts or theorems; use byteBufGet, or make the slice a parameter
+def size(s: Bytes): u64 := len(s)
+def f(b: ByteBuf): u64 requires size(byteBufBytes(b)) > 0 := len(push(b, 1))
+
+### 1:33 mutating operation cannot be used in contracts or theorems
+def f(b: ByteBuf): u64 requires byteBufDrop(b) = 0 := 0
+
+### 3:12 cannot prove byteBufSlice bounds: lo <= hi <= len
+def f(): u64 := {
+  let b := byteBuf(4);
+  let v := byteBufSlice(b, 2, 8);
+  len(v)
+}
+
+### 1:49 cannot prove byteBufSlice bounds: lo <= hi <= len
+def f(): u64 := { let b := byteBuf(4); let v := byteBufSlice(b, 2, 1); len(v) }
+
+### 5:23 the proof does not know the value of this function, so it cannot be used in contracts or theorems
+def f(n: u64): u64 := {
+  let b := byteBuf(n);
+  len(b)
+}
+theorem all(n: u64) : f(n) = n := by decide
+
+### 3:18 the proof does not know the value of this function, so it cannot be used in contracts or theorems
+def f(n: u64): u64 := { let b := byteBuf(n); 1 }
+def g(n: u64): u64 := f(n) / 2
+theorem none() : g(5) = 0 := by decide
+
+### 2:28 cannot prove addition fits u64
+def f(n: u64): u64 := { let b := byteBuf(n); 1 }
+def g(n: u64): u64 := f(n) + 1
+
+### 3:34 cannot prove postcondition
+type Small := u64 where self < 7
+def f(n: u64): Small := { let b := byteBuf(n); n % 7 }
+def g(b: Buffer): Buffer ensures all(result, Small) := parMapInPlace(b, f)
+
+### 2:29 the proof does not know the value of this function, so it cannot be used in contracts or theorems
+def f(n: u64): u64 := { let b := byteBuf(n); 1 }
+def g(n: u64): u64 requires f(n) = 1 := n
+
+### 1:30 cannot prove postcondition
+def f(n: u64): u64 ensures n < 17592186044416 := { let b := byteBuf(n); 1 }
+
+### 1:80 cannot prove addition fits u64
+def f(n: u64): u64 := { let k := if n > 5 { let b := byteBuf(n); 1 } else 0; n + 1 }
+
+### 3:4 cannot prove ByteBuf index < length
+def f(): u64 := {
+  let b := byteBuf(4);
+  b[4]
+}
+
+### 1:51 cannot prove byte slice index < length
+def last(b: ByteBuf): u64 requires len(b) > 0 := b[len(b)]
+
+### 3:5 cannot prove byte slice index < length
+def f(b: ByteBuf, i: u64): u64
+  requires i <= len(b)
+:= b[i]
+
+### 3:23 cannot prove ByteBuf index < length
+def f(i: u64): u64 := {
+  let b := byteBuf(4);
+  if i <= 4 { return b[i]; }
+  0
+}
+
+### 3:12 cannot prove byteBufTrunc length <= len
+def f(): u64 := {
+  let b := byteBuf(4);
+  let c := byteBufTrunc(b, 8);
+  len(c)
+}
+
+### 3:3 cannot prove ByteBuf 64-bit word index in bounds
+def f(): u64 := {
+  let xs := byteBuf(4);
+  byteBufGet64(xs, 0)
+}
+
+### 4:12 cannot prove byteBufCopy bounds
+def f(): u64 := {
+  let a := byteBuf(4);
+  let b := byteBuf(2);
+  let c := byteBufCopy(b, 0, a, 0, 4);
+  len(c)
+}
+
+### 2:15 cannot prove Cli.arg index < Cli.argc()
+def f(): u64 uses [Cli] := {
+  let name := Cli.arg(1);
+  len(name)
+}
+
+### 1:17 missing buffer argument
+def f(): u64 := drop()
+
+### 1:47 read Atomics with atomicLoad
+def f(c: Atomics): u64 requires len(c) = 4 := get(c, 0)
+
+### 2:23 expected a named Buffer or View
+def first(v: View): u64 := len(v)
+def f(): u64 := first(borrow(buffer(4)))
+
+### 4:9 expected a Buffer or View
+def first(v: View): u64 requires len(v) > 0 := get(v, 0)
+def f(): u64 := {
+  let text := byteBuf(4);
+  first(borrow(text))
+}
+
+### 1:34 expected all(buffer, predicate)
+def f(b: Buffer): Buffer ensures all(result, 7) := b
+
+### 3:28 expected parMapInPlace(owner, function)
+type Byte := u64 where self <= 255
+def invert(x: Byte): Byte := 255 - x
+def f(): u64 := { let b := parMapInPlace(buffer(8), 255); len(b) }
+
+### 4:14 expected parMap(destination, source, function)
+def inc(x: u64): u64 := x +% 1
+def f(): u64 := {
+  let src := buffer(8);
+  let out := parMap(buffer(8), src, 1);
+  len(out)
+}
+
+### 1:46 all requires a pure, total u64 to bool predicate
+def f(b: Buffer): Buffer ensures all(result, small) := b
+
+### 2:53 parMap requires a pure, total u64 to u64 function
+def add(x: u64, y: u64): u64 := x +% y
+def f(): u64 := { let b := parMapInPlace(buffer(8), add); len(b) }
+
+### 2:42 all predicate must accept every u64 without preconditions
+def small(x: u64): bool requires x < 100 := x + 1 < 50
+def f(b: Buffer): Buffer requires all(b, small) := b
+
+### 2:53 a parallel callback cannot depend on byteBufCap
+def spare(x: u64): u64 := { let b := byteBuf(x % 8); byteBufCap(b) }
+def f(): u64 := { let b := parMapInPlace(buffer(8), spare); len(b) }
+
+### 2:29 all is only available in requires, ensures and theorems
+def even(x: u64): bool := x % 2 = 0
+def f(b: Buffer): u64 := if all(b, even) then 1 else 0
+
+### 1:53 cannot prove byteBufCopy bounds
+def f(b: ByteBuf): ByteBuf requires len(b) > 3 := { byteBufCopy(b, 1, b, 0, 4); b }

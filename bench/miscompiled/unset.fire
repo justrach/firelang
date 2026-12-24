@@ -1,0 +1,32 @@
+-- wrong in 0.0.3.12 on: x86-64, behind one or three more functions
+-- expect: 168
+partial def mark(bits: MutBytes, j: u64, maxK: u64, p: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
+  if j > maxK then 0 else
+  let i := Bit.shr(j, 3);
+  let w := byteSet(bits, i, Bit.or(byteGet(bits, i), Bit.shl(1, Bit.and(j, 7))));
+  let n := Bit.add(j, p);
+  if n < j then 0 else mark(bits, n, maxK, p)
+partial def outer(bits: MutBytes, k: u64, maxK: u64) : u64
+  requires byteLen(bits) > maxK / 8
+:=
+  if k > 15 then 0 else
+  let p := Bit.add(Bit.shl(k, 1), 1);
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  let m := if bit = 0 then mark(bits, Bit.shr(Bit.mul(p, p), 1), maxK, p) else 0;
+  outer(bits, k + 1, maxK)
+partial def tally(bits: Bytes, k: u64, maxK: u64, n: u64) : u64 :=
+  if k > maxK then n else
+  let i := Bit.shr(k, 3);
+  let bit := if i >= byteLen(bits) then 1 else Bit.and(Bit.shr(byteGet(bits, i), Bit.and(k, 7)), 1);
+  tally(bits, Bit.add(k, 1), maxK, if bit = 0 then Bit.add(n, 1) else n)
+partial def main() : u64 :=
+  let b := byteBufFill(64, 0);
+  if byteBufLen(b) != 64 then byteBufDrop(b) else
+  let m := outer(byteBufMutBytes(b), 1, 499);
+  let n := tally(byteBufBytes(b), 1, 499, 1);
+  let d := byteBufDrop(b);
+  n
+#eval main()

@@ -84,14 +84,17 @@ jobs:
       - run: python -B bench/check_indexed_mem.py
       - run: python -B bench/check_call_loop.py
       - run: python -B bench/check_system_while.py
+      - run: python -B bench/check_system_export.py
       - run: python -B bench/check_loop_lowering.py
       - run: python -B bench/check_neon_word.py
       - run: python -B bench/check_frame_fold.py
       - run: python -B bench/check_neon_safety.py
       - run: python -B bench/check_checked_slices.py
       - run: python -B bench/check_atomics.py
+      - run: python -B bench/check_map_pool.py
       - run: python -B bench/check_files.py
       - run: python -B bench/check_bytes_neon.py
+      - run: python -B bench/check_pair_cores.py
       - run: python -B bench/check_checked_bytes_atomics.py
       - run: python -B bench/check_os_fire.py
       - run: python -B bench/check_partial_heap.py
@@ -101,6 +104,7 @@ jobs:
       - run: python -B bench/check_bit_wrap.py
       - run: python -B bench/check_hbench.py
       - run: python -B bench/check_audit_policy.py --skip-gates
+      - run: python -B bench/check_build_cache.py
       - run: FIRE_Z3_DIR=.fire-build/solvers /bin/sh tools/package_native.sh dist/native
       - run: /bin/sh tools/package_executables.sh dist/agent
       # linux-x64 runs on every x64 CPU; linux-x64-v3 needs AVX2 and BMI2 (2013 and later) and scans faster.

@@ -1,0 +1,783 @@
+{
+ "seed": 39472486,
+ "tasks": [
+  "chunk-redactor",
+  "edge-histogram",
+  "exact-total",
+  "leaky-hierarchy",
+  "one-slip",
+  "ouroboros-log",
+  "photo-finish",
+  "quarantine-shelf",
+  "quota-sift",
+  "residue-dividends",
+  "seam-calendar",
+  "smear-clock",
+  "span-ledger",
+  "tail-unpacker",
+  "torus-blit",
+  "trap-vm"
+ ],
+ "versions": {
+  "fire": "fire 0.0.3.12",
+  "blood": "blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)"
+ },
+ "rows": [
+  {
+   "task": "chunk-redactor",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 10381,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 5572: at most eight parameters supported (line 129, column 13): partial def matchW(sv: Bytes, all: Bytes, n: u64, j: u64, off: u64, j0: u64, qoff: u64, qlen: u64, t: u64) : bool :=\nmain.fire:129:13: at most eight parameters supported\n  partial def matchW(sv: Bytes, all: Bytes, n: u64, j: u64, off: u64, j0: u64, qoff: u64, qlen: u64, t: u64) : bool :=\n              ^\n"
+  },
+  {
+   "task": "chunk-redactor",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5496,
+   "binary_bytes": 114808,
+   "cases": 50,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 6749.34,
+   "perf_samples": [
+    6566.38,
+    6986.38,
+    6749.34,
+    6909.77,
+    5790.02
+   ]
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 8454,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 1899: expected a named variable (line 52, column 15):   if writeAll(byteBufBytes(pushB(b3, 10)), 0) then 0 else 1\nmain.fire:52:15: expected a named variable\n    if writeAll(byteBufBytes(pushB(b3, 10)), 0) then 0 else 1\n                ^\n"
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [
+    [
+     "plain-many",
+     "wrong output"
+    ],
+    [
+     "decimal-many",
+     "wrong output"
+    ],
+    [
+     "few-steps-many",
+     "wrong output"
+    ],
+    [
+     "subnormal-many",
+     "wrong output"
+    ],
+    [
+     "mixed-scale-many",
+     "wrong output"
+    ],
+    [
+     "seeds",
+     "wrong output"
+    ],
+    [
+     "masks",
+     "wrong output"
+    ],
+    [
+     "many-bins",
+     "wrong output"
+    ],
+    [
+     "few-steps-per-bin",
+     "wrong output"
+    ],
+    [
+     "many-equal-edges",
+     "wrong output"
+    ],
+    [
+     "many-histograms",
+     "wrong output"
+    ]
+   ],
+   "source_bytes": 5640,
+   "binary_bytes": 118296,
+   "cases": 51,
+   "verdict": "wrong"
+  },
+  {
+   "task": "exact-total",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9414,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 9410: expected an expression (line 215, column 3):   ...\nmain.fire:215:3: expected an expression\n    ...\n    ^\n"
+  },
+  {
+   "task": "exact-total",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6083,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected type_mismatch: expected `i64`, found `u64` (app.finish) at main.blood:142:29 (expr 204)\n   --> main.blood:142:29\n    |\n142 |         let rem_mask: i64 = (1 << (hp % 30)) - 1\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 14355,
+   "binary_bytes": 47240,
+   "cases": 56,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 1181.59,
+   "perf_samples": [
+    1151.56,
+    1181.59,
+    1227.7,
+    1123.82,
+    1229.82
+   ]
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9071,
+   "verdict": "rejected",
+   "diagnostics": "[access] unsupported ownership: a value that is kept (stored, returned or moved on) must be owned, and copies are stated, never implicit: write `.clone()` where it is kept, `move x` if the caller gives it up, or return `-> view T` to hand back the parameter itself (app:app.main) at main.blood:115:40 (expr 187)\n   --> main.blood:115:40\n    |\n115 |             let m: std.bigint.BigInt = x\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "one-slip",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9666,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 1251: cannot prove byteBufAppend total length <= 2^44 (line 36, column 69):   if byteLen(s) < 1000 then (if byteBufLen(o) < 17592186044000 then byteBufAppend(o, s) else o) else o\nmain.fire:36:69: cannot prove byteBufAppend total length <= 2^44\n    if byteLen(s) < 1000 then (if byteBufLen(o) < 17592186044000 then byteBufAppend(o, s) else o) else o\n                                                                      ^\n"
+  },
+  {
+   "task": "one-slip",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 5155,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected type_mismatch: `try` wraps exactly one failure into a `Result<T, E>` and this call names 2: write `let x: Option<T> = try ...` to drop them, or catch them at the call (app.mulmod) at main.blood:47:16 (expr 11)\n  --> main.blood:47:16\n   |\n47 |     match (try std.u64.div_rem_wide(std.u64.Wide { hi: hr, lo: w.lo }, p)) {\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 9862,
+   "binary_bytes": 43144,
+   "cases": 57,
+   "verdict": "slow",
+   "perf": "timeout"
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6290,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected convention_mismatch: `app.skip_ws` takes argument 2 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (app.main) at main.blood:81:26 (expr 90)\n  --> main.blood:81:26\n   |\n81 |         pos = skip_ws(d, pos)\n  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "photo-finish",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 7928,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 6456: partial function not allowed in proofs or total definitions: `pushDec`; a definition that calls it must be a partial def as well (line 163, column 3):   pushDec(pushByte(pushDec(pushByte(o, 32), score), 32), id)\nmain.fire:163:3: partial function not allowed in proofs or total definitions: `pushDec`; a definition that calls it must be a partial def as well\n    pushDec(pushByte(pushDec(pushByte(o, 32), score), 32), id)\n    ^\n"
+  },
+  {
+   "task": "photo-finish",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [
+    [
+     "no-blocks-many-slots",
+     "exit 101"
+    ],
+    [
+     "empty-blocks",
+     "exit 101"
+    ],
+    [
+     "one-lowest-claim",
+     "exit 101"
+    ],
+    [
+     "corner-singles",
+     "exit 101"
+    ],
+    [
+     "corner-pairs",
+     "exit 101"
+    ],
+    [
+     "corner-pairs-shuffled",
+     "exit 101"
+    ],
+    [
+     "zero-scores",
+     "exit 101"
+    ],
+    [
+     "scores-down",
+     "exit 101"
+    ],
+    [
+     "equal-claims",
+     "exit 101"
+    ],
+    [
+     "best-in-the-middle",
+     "exit 101"
+    ],
+    [
+     "edge-values-0",
+     "exit 101"
+    ],
+    [
+     "edge-values-1",
+     "exit 101"
+    ],
+    [
+     "edge-values-2",
+     "exit 101"
+    ],
+    [
+     "edge-values-3",
+     "exit 101"
+    ],
+    [
+     "void-seams",
+     "exit 101"
+    ],
+    [
+     "void-only",
+     "exit 101"
+    ],
+    [
+     "void-mixed",
+     "exit 101"
+    ],
+    [
+     "void-across-blocks",
+     "exit 101"
+    ],
+    [
+     "gen-one",
+     "exit 101"
+    ],
+    [
+     "gen-fewer-than-threads",
+     "exit 101"
+    ],
+    [
+     "gen-seed-wraps",
+     "exit 101"
+    ],
+    [
+     "gen-ids-up",
+     "exit 101"
+    ],
+    [
+     "gen-ids-down",
+     "exit 101"
+    ],
+    [
+     "gen-ids-scrambled",
+     "exit 101"
+    ],
+    [
+     "gen-score-zero",
+     "exit 101"
+    ],
+    [
+     "gen-full-scores",
+     "exit 101"
+    ],
+    [
+     "gen-same-block-twice",
+     "exit 101"
+    ],
+    [
+     "gen-overlap",
+     "exit 101"
+    ],
+    [
+     "gen-then-list",
+     "exit 101"
+    ],
+    [
+     "list-then-gen",
+     "exit 101"
+    ],
+    [
+     "same-input-t1",
+     "exit 101"
+    ],
+    [
+     "same-input-t2",
+     "exit 101"
+    ],
+    [
+     "same-input-t5",
+     "exit 101"
+    ],
+    [
+     "same-input-t7",
+     "exit 101"
+    ],
+    [
+     "same-input-t8",
+     "exit 101"
+    ],
+    [
+     "crowd-one-slot",
+     "exit 101"
+    ],
+    [
+     "crowd-one-slot-ties",
+     "exit 101"
+    ],
+    [
+     "crowd-few-slots",
+     "exit 101"
+    ],
+    [
+     "crowd-short-blocks",
+     "exit 101"
+    ],
+    [
+     "wide-sparse",
+     "exit 101"
+    ],
+    [
+     "wide-print",
+     "exit 101"
+    ],
+    [
+     "wide-pairs-0",
+     "exit 101"
+    ],
+    [
+     "wide-pairs-1",
+     "exit 101"
+    ],
+    [
+     "random-0",
+     "exit 101"
+    ],
+    [
+     "random-1",
+     "exit 101"
+    ],
+    [
+     "random-2",
+     "exit 101"
+    ],
+    [
+     "random-3",
+     "exit 101"
+    ],
+    [
+     "random-4",
+     "exit 101"
+    ],
+    [
+     "random-5",
+     "exit 101"
+    ],
+    [
+     "random-6",
+     "exit 101"
+    ],
+    [
+     "random-7",
+     "exit 101"
+    ],
+    [
+     "random-8",
+     "exit 101"
+    ]
+   ],
+   "source_bytes": 4737,
+   "binary_bytes": 117992,
+   "cases": 57,
+   "verdict": "wrong"
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 10509,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 2969: partial function not allowed in proofs or total definitions: `writeAll`; a definition that calls it must be a partial def as well (line 76, column 6):   if writeAll(s, 0) then 0 else 1\nmain.fire:76:6: partial function not allowed in proofs or total definitions: `writeAll`; a definition that calls it must be a partial def as well\n    if writeAll(s, 0) then 0 else 1\n       ^\n"
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 5318,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected convention_mismatch: `app.used_insert` takes argument 1 by `mut`, but this argument is `move`; the callee writes it: write `mut` at the call (app.main) at main.blood:132:38 (expr 130)\n   --> main.blood:132:38\n    |\n132 |                     used_insert(move us, move ul, addr, size)\n  hint: replace `move` with `mut` at the call site (`f(mut x)`), since the callee mutates the argument in place\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "quota-sift",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6637,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 2991: use of moved ByteBuf; ownership already transferred or dropped (line 81, column 23):   let bs := base(getW(st, 5));\nmain.fire:81:23: use of moved ByteBuf; ownership already transferred or dropped\n    let bs := base(getW(st, 5));\n                        ^\n"
+  },
+  {
+   "task": "quota-sift",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3569,
+   "binary_bytes": 115472,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 177.83,
+   "perf_samples": [
+    180.35,
+    177.83,
+    160.8,
+    169.83,
+    218.43
+   ]
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8980,
+   "binary_bytes": 43144,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 760.33,
+   "perf_samples": [
+    745.15,
+    741.14,
+    760.33,
+    765.2,
+    772.55
+   ]
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5340,
+   "binary_bytes": 117016,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 4817.84,
+   "perf_samples": [
+    4807.82,
+    4927.88,
+    4817.84,
+    4815.48,
+    4842.83
+   ]
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 13450,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 5726: partial function not allowed in proofs or total definitions: `fillRange`; a definition that calls it must be a partial def as well (line 140, column 16):     let st1 := fillRange(st, base, blockStart(b), blockEnd(getW(byteBufBytes(st), 0), b), fill);\nmain.fire:140:16: partial function not allowed in proofs or total definitions: `fillRange`; a definition that calls it must be a partial def as well\n      let st1 := fillRange(st, base, blockStart(b), blockEnd(getW(byteBufBytes(st), 0), b), fill);\n                 ^\n"
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 8268,
+   "verdict": "rejected",
+   "diagnostics": "[check] rejected convention_mismatch: takes argument 5 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call (app.main) at main.blood:248:41 (expr 166)\n   --> main.blood:248:41\n    |\n248 |                 t.fit_walk(1, 0, p - 1, f)\n  hint: write `mut <arg>` at the call site (never `<arg>: mut`); if `<arg>` is a parameter of this function, mark it `mut p: T` in the signature too\nerror: 1 definition(s) refused\n"
+  },
+  {
+   "task": "smear-clock",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 12105,
+   "binary_bytes": 47240,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 1083.56,
+   "perf_samples": [
+    1083.56,
+    1068.49,
+    1114.96,
+    1099.59,
+    1062.31
+   ]
+  },
+  {
+   "task": "smear-clock",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [
+    [
+     "small-4",
+     "exit 101"
+    ],
+    [
+     "small-5",
+     "exit 101"
+    ],
+    [
+     "small-6",
+     "exit 101"
+    ],
+    [
+     "small-7",
+     "exit 101"
+    ],
+    [
+     "small-8",
+     "exit 101"
+    ],
+    [
+     "small-9",
+     "exit 101"
+    ],
+    [
+     "small-10",
+     "exit 101"
+    ],
+    [
+     "dense-1",
+     "exit 101"
+    ],
+    [
+     "dense-2",
+     "exit 101"
+    ],
+    [
+     "frozen-1",
+     "exit 101"
+    ],
+    [
+     "frozen-2",
+     "exit 101"
+    ],
+    [
+     "frozen-3",
+     "exit 101"
+    ],
+    [
+     "steps-back-1",
+     "exit 101"
+    ],
+    [
+     "steps-back-2",
+     "exit 101"
+    ],
+    [
+     "steps-back-3",
+     "exit 101"
+    ],
+    [
+     "steps-back-4",
+     "exit 101"
+    ],
+    [
+     "wide-1",
+     "exit 101"
+    ],
+    [
+     "wide-2",
+     "exit 101"
+    ],
+    [
+     "wide-3",
+     "exit 101"
+    ],
+    [
+     "slow-1",
+     "exit 101"
+    ],
+    [
+     "slow-2",
+     "exit 101"
+    ],
+    [
+     "slow-3",
+     "exit 101"
+    ],
+    [
+     "slow-4",
+     "exit 101"
+    ],
+    [
+     "ceiling-2",
+     "exit 101"
+    ],
+    [
+     "ceiling-3",
+     "exit 101"
+    ],
+    [
+     "ceiling-4",
+     "exit 101"
+    ],
+    [
+     "ceiling-5",
+     "exit 101"
+    ],
+    [
+     "last-ticks-1",
+     "exit 101"
+    ],
+    [
+     "last-ticks-3",
+     "exit 101"
+    ],
+    [
+     "last-ticks-4",
+     "exit 101"
+    ],
+    [
+     "many-1",
+     "exit 101"
+    ],
+    [
+     "many-2",
+     "wrong output"
+    ],
+    [
+     "many-3",
+     "exit 101"
+    ]
+   ],
+   "source_bytes": 8774,
+   "binary_bytes": 119832,
+   "cases": 49,
+   "verdict": "wrong"
+  },
+  {
+   "task": "span-ledger",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 11618,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 8311: expected an expression (line 220, column 26):     let leftMerge := lm <> 0 && fldV(vl, lm, 2) = w && Bit.add(fldV(vl, lm, 1), 1) = a;\nmain.fire:220:26: expected an expression\n      let leftMerge := lm <> 0 && fldV(vl, lm, 2) = w && Bit.add(fldV(vl, lm, 1), 1) = a;\n                           ^\n"
+  },
+  {
+   "task": "span-ledger",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 7178,
+   "binary_bytes": 136424,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 109.65,
+   "perf_samples": [
+    115.49,
+    113.82,
+    109.65,
+    109.23,
+    108.01
+   ]
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9458,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 7127: cannot prove byteBufPush length < 2^44 (line 172, column 3):   byteBufPush(pre, Bit.add(48, x % 10))\nmain.fire:172:3: cannot prove byteBufPush length < 2^44\n    byteBufPush(pre, Bit.add(48, x % 10))\n    ^\n"
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "blood",
+   "accepted": true,
+   "failed_cases": [
+    [
+     "length-huge-copy",
+     "exit 101"
+    ]
+   ],
+   "source_bytes": 7061,
+   "binary_bytes": 116184,
+   "cases": 58,
+   "verdict": "wrong"
+  },
+  {
+   "task": "torus-blit",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 6411,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 3040: cannot prove byteBufPush length < 2^44 (line 81, column 14):    let o2 := byteBufPush(o, if d < 10 then 48 + d else 87 + d);\nmain.fire:81:14: cannot prove byteBufPush length < 2^44\n     let o2 := byteBufPush(o, if d < 10 then 48 + d else 87 + d);\n               ^\n"
+  },
+  {
+   "task": "torus-blit",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 416,
+   "verdict": "rejected",
+   "diagnostics": "[load] rejected old_syntax: `let mut` was removed; write `let` instead (locals are mutable until borrowed) (main.blood) at main.blood:5:9\n --> main.blood:5:9\n  |\n5 |     let mut h: u64 = 14695981039346656037\n"
+  },
+  {
+   "task": "trap-vm",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9574,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 2111: partial function not allowed in proofs or total definitions: `numAcc`; a definition that calls it must be a partial def as well (line 54, column 38): def numAt(s: Bytes, i: u64) : u64 := numAcc(s, i, numEnd(s, i), 0)\nmain.fire:54:38: partial function not allowed in proofs or total definitions: `numAcc`; a definition that calls it must be a partial def as well\n  def numAt(s: Bytes, i: u64) : u64 := numAcc(s, i, numEnd(s, i), 0)\n                                       ^\n"
+  },
+  {
+   "task": "trap-vm",
+   "lang": "blood",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 9277,
+   "verdict": "rejected",
+   "diagnostics": "[load] rejected old_syntax: `let mut` was removed; write `let` instead (locals are mutable until borrowed) (main.blood) at main.blood:8:9\n --> main.blood:8:9\n  |\n8 |     let mut v: u64 = 0u64\n"
+  }
+ ]
+}

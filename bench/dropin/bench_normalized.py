@@ -74,6 +74,8 @@ def find_ref_tools():
             if found:
                 refs[key] = str(Path(found).resolve())
                 break
+    if platform.system() == 'Linux':                # GNU, so it has -b
+        refs.setdefault('gdu', refs['du'])
     for req in ('du', 'fd', 'rg', 'grep', 'jq', 'awk'):
         if req not in refs:
             raise SystemExit(f'missing required host reference tool: {req}')
@@ -377,7 +379,7 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files):
         ['fdu', '-d', '2', '-c', 'repo_a'],
         ['bdu', '-j', str(threads), '-d', '2', '-c', 'repo_a'],
         '.', norm='sorted-then-total', note=f'POSIX -d 2 -c (512B default){bdu_suffix}',
-        blood_note='bdu defaults to 1K blocks instead of POSIX 512-byte blocks when -k is omitted')
+        blood_note='' if platform.system() == 'Linux' else 'bdu defaults to 1K blocks instead of POSIX 512-byte blocks when -k is omitted')
     add('du', 'du-posix-depth-k-c',
         [refs['du'], '-k', '-d', '2', '-c', 'repo_a'],
         ['fdu', '-k', '-d', '2', '-c', 'repo_a'],

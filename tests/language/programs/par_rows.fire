@@ -1,0 +1,45 @@
+-- parRows gives each row of a buffer to one call of the worker, with its number and the shared
+-- values. parSum adds the results of all calls, modulo 2^64.
+-- stdout: "300000 0 38328576 ok\nsum 4999999950000000 wrap 18446744073709451616 none 0\n"
+partial def stamp(row: MutBytes, i: u64, c: u64, j: u64) : u64
+  requires byteLen(row) = 300 && j <= 300
+:= if j = 300 then 0
+  else
+    let _ := byteSet(row, j, i +% c +% j);
+    stamp(row, i, c, j + 1)
+partial def work(i: u64, row: MutBytes, offset: u64, word: Bytes) : u64
+  requires byteLen(row) = 300
+:= stamp(row, i, offset +% len(word), 0)
+def square(i: u64, base: u64) : u64 := i *% i +% base
+def itself(i: u64) : u64 := i
+def minusOne(i: u64) : u64 := 0 -% 1
+partial def total(s: Bytes) : u64 := {
+  let t := 0;
+  for i in 0..len(s) { t += s[i]; }
+  t
+}
+partial def check(s: Bytes) : bool := {
+  let good := true;
+  for i in 0..len(s) {
+    if s[i] != (i / 300 +% 7 +% i % 300) % 256 { good := false; }
+  }
+  good
+}
+partial def main() : u64 uses [Io] := {
+  let b := parRows(byteBuf(300000), 1000, 300, work, 3, "four");
+  let none := parRows(byteBuf(0), 0, 300, work, 3, "four");
+  let out := pushNumber(byteBuf(0), len(b));
+  push(out, ' ');
+  pushNumber(out, len(none));
+  push(out, ' ');
+  pushNumber(out, total(b));
+  append(out, if check(b) then " ok\n" else " wrong\n");
+  append(out, "sum ");
+  pushNumber(out, parSum(100000000, itself));
+  append(out, " wrap ");
+  pushNumber(out, parSum(100000, minusOne));
+  append(out, " none ");
+  pushNumber(out, parSum(0, square, 5));
+  push(out, '\n');
+  print(out)
+}

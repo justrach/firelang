@@ -1,0 +1,16 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 32481
+-- `Bit.add(7, p)` was computed once for the whole loop: the search for p stopped at the literal.
+partial def f(m: ByteBuf, i: u64, n: u64, j: u64, q: u64, p: u64, s: u64) : ByteBuf :=
+  let d := Bit.add(7, p);
+  if i = 0 then m else
+  if i >= byteBufLen(m) then m else
+  f(byteBufSet(m, i, d), i - 1, n, d, j, q, s)
+partial def total(b: Bytes, i: u64, n: u64) : u64 :=
+  if i >= byteLen(b) then n else total(b, i + 1, Bit.add(Bit.mul(n, 3), byteGet(b, i)))
+partial def run() : u64 :=
+  let c := f(byteBuf(8), 3, 1, 20, 30, 40, 1);
+  let r := total(byteBufBytes(c), 0, 0);
+  let d := byteBufDrop(c);
+  r
+#eval run()

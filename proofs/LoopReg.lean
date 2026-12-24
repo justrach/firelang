@@ -342,7 +342,12 @@ theorem unboxReboundSlice_unsound :
 
 /-! ## 5. Bounded Thread-Local LIFO `ByteBuf` Recycling Pool -/
 
+/-! The pool as a list: which buffers it takes and what one of it looks like to its next owner. The states of a
+    buffer, with mapped files and the large mappings that `os.c` takes for 1 MiB of zeros and more on Linux, are in
+    `SliceBufLoop.lean`. -/
+
 def poolLimit : Nat := 8
+/-- A new buffer of more bytes than this never comes from the pool. -/
 def maxPoolCap : Nat := 65536
 
 structure Buf where
@@ -354,8 +359,9 @@ structure Buf where
 def freshCalloc (reqLen : Nat) : Buf :=
   { cap := reqLen, len := reqLen, data := fun _ => 0, isMmap := false }
 
-def poolFree (slots : List Buf) (b : Buf) : List Buf :=
-  if !b.isMmap && b.cap ≤ maxPoolCap && slots.length < poolLimit then
+/-- `keep` is the largest capacity that the pool takes: 131072 in `os.c`, 65536 in `os_win.c`. -/
+def poolFree (keep : Nat) (slots : List Buf) (b : Buf) : List Buf :=
+  if !b.isMmap && 0 < b.cap && b.cap ≤ keep && slots.length < poolLimit then
     b :: slots
   else
     slots
@@ -381,30 +387,31 @@ def poolAllocUnzeroed (slots : List Buf) (reqLen : Nat) : Buf × List Buf :=
   else
     (freshCalloc reqLen, slots)
 
-/-- Soundness 5: `poolFree` keeps pool depth `≤ 8` (ignoring mmap and `cap > 65536`),
-    and `poolAllocZeroed` (zeroing `[0, reqLen)` on pop) returns a non-mmap buffer
+/-- Soundness 5: `poolFree` keeps pool depth `≤ 8` (ignoring mappings, empty buffers and
+    `cap > keep`), and `poolAllocZeroed` (zeroing `[0, reqLen)` on pop) returns a buffer
     of length `reqLen` with `reqLen ≤ cap` whose bytes across `[0, reqLen)` are
-    indistinguishable from fresh `calloc(1, reqLen)`. -/
-theorem poolAlloc_zeroed_equiv_calloc (slots : List Buf) (reqLen : Nat)
+    indistinguishable from fresh zeros, and no mapping if the pool may serve that size. -/
+theorem poolAlloc_zeroed_equiv_calloc (keep : Nat) (slots : List Buf) (reqLen : Nat)
     (hbound : slots.length ≤ poolLimit) :
     let res := poolAllocZeroed slots reqLen
     res.1.len = reqLen ∧
-    res.1.isMmap = false ∧
+    (reqLen ≤ maxPoolCap → res.1.isMmap = false) ∧
     reqLen ≤ res.1.cap ∧
     (∀ i, i < reqLen → res.1.data i = (freshCalloc reqLen).data i) ∧
     res.2.length ≤ poolLimit ∧
-    (∀ b, (poolFree slots b).length ≤ poolLimit) ∧
-    (∀ b, b.isMmap = true → poolFree slots b = slots) ∧
-    (∀ b, b.cap > maxPoolCap → poolFree slots b = slots) := by
+    (∀ b, (poolFree keep slots b).length ≤ poolLimit) ∧
+    (∀ b, b.isMmap = true → poolFree keep slots b = slots) ∧
+    (∀ b, b.cap > keep → poolFree keep slots b = slots) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · unfold poolAllocZeroed
     split
     · cases slots <;> rfl
     · rfl
-  · unfold poolAllocZeroed
+  · intro _
+    unfold poolAllocZeroed
     split
     · cases slots <;> rfl
-    · rfl
+    · omega
   · unfold poolAllocZeroed
     split
     · cases slots with
@@ -429,7 +436,7 @@ theorem poolAlloc_zeroed_equiv_calloc (slots : List Buf) (reqLen : Nat)
     · exact hbound
   · intro b
     unfold poolFree
-    by_cases hcond : (!b.isMmap && b.cap ≤ maxPoolCap && slots.length < poolLimit) = true
+    by_cases hcond : (!b.isMmap && 0 < b.cap && b.cap ≤ keep && slots.length < poolLimit) = true
     · simp only [hcond, ↓reduceIte, List.length_cons]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
       omega
@@ -437,14 +444,14 @@ theorem poolAlloc_zeroed_equiv_calloc (slots : List Buf) (reqLen : Nat)
   · intro b hm
     simp [poolFree, hm]
   · intro b hcap
-    have hle : ¬ (b.cap ≤ maxPoolCap) := by omega
+    have hle : ¬ (b.cap ≤ keep) := by omega
     simp [poolFree, hle]
 
 /-- Negative Counterexample 5: omitting `memset(b->data, 0, reqLen)` on pool pop
     exposes stale `0xA5` bytes from the previous owner, violating `calloc` equivalence. -/
 theorem poolAlloc_unzeroed_stale_unsound :
     let dirty : Buf := { cap := 792, len := 792, data := fun _ => 0xA5, isMmap := false }
-    let pooled := poolFree [] dirty
+    let pooled := poolFree 65536 [] dirty
     let popped := (poolAllocUnzeroed pooled 16).1
     popped.data 0 = 0xA5 ∧
     (freshCalloc 16).data 0 = 0 ∧

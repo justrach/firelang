@@ -10,7 +10,7 @@ Each script takes a candidate binary path (or command name on `PATH`) on `argv[1
 |---|---|---|
 | `test_fdu.py` | `/usr/bin/du` (and `gdu` or Python GNU `-b` oracle) | `-s`, `-k`, `-a`, `-c`, `-d N`, `-b` apparent bytes (regular files and symlinks only, as GNU coreutils >= 9.2), multi-path args, `<size>\t<path>\n`, hardlink inode dedup, symlinks not followed, missing path exit `> 0` |
 | `test_ffd.py` | `fd` | `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f\|d\|l`, `-e ext` (excluding `foo.jpg.bak`), `-F`, `-g`, `-i`/`-s`/smart-case, `-d N`, `-p`, `.gitignore` + negation, regex, exit codes |
-| `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
+| `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-b`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
 | `test_fjq.py` | `/usr/bin/jq` | `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `null` on missing keys / out-of-range array indices (not exit 2), >2.5 MiB pretty mixed-key JSON, NDJSON streams, `\|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, `{}`/`[]`, escapes & Unicode surrogates |
 | `test_fawk.py` | `/usr/bin/awk` | `-F` (char & regex), `-v var=val`, `-f progfile`, multi-file `NR`/`FNR`, `BEGIN`/`END`, pattern-action, `$0..$NF`, `NF`/`FS`/`OFS`, floats/negatives/string-to-0 coercion, associative arrays + `for (k in a)`, `if`/`else`/`while`/`for`, `print`/`printf`, `length`/`substr`/`split`/`sub`/`gsub` |
 
@@ -26,7 +26,7 @@ python3 -B bench/dropin/test_fawk.py /usr/bin/awk
 
 Notes:
 - **Emulators**: `test_fawk.py` gives a program that runs in an emulator more time, and `test_fgrep.py` leaves out one limit of its memory. They see an emulated program by the processor that it is for. Set `FIRE_EMULATED=1` where that does not show it, as for x64 programs that `qemu-x86_64 -cpu qemu64` runs on an x64 host.
-- **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file/symlink/directory `st_size` + `(st_dev, st_ino)` hardlink dedup) for `fdu` and all other candidates.
+- **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file and symlink `st_size`, nothing for directories, hard links once) for `fdu` and all other candidates.
 - **`fgrep` vs `rg`**: `fgrep` targets POSIX/GNU `grep` semantics (`/usr/bin/grep`). If `/opt/homebrew/bin/rg` is passed to `test_fgrep.py`, grep-only colliding flags (`-E` encoding vs ERE, `-r` replace vs recursive, zero-count `-c`, multi-file `<stdin>` prefix) are explicitly skipped and logged; `fdu`/`fgrep` candidates run 100% of cases with zero skips.
 
 ### Real-World & Differential Fuzz Suite (`test_realworld_fuzz.py`)
@@ -38,6 +38,8 @@ python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --s
 python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --seed 99991
 python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --quick
 ```
+
+`fuzz_fjq.py` makes texts for the tokenizer of `fjq`, whole and broken, and compares output, messages and exit status with those of jq: `python3 -B bench/dropin/fuzz_fjq.py .fire-build/tools/fjq --cases 3000 --seed 1`.
 
 Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed in `~17s`, `739` quick in `~7s`):
 - `fjq`: `298 real + 736 fuzz = 1034` cases/seed (exact match vs `/usr/bin/jq` on all tracked repo JSON and valid fuzz docs; numbers beyond RFC 8259 such as `01`, `1.`, `.5`, `NaN` and `Infinity` match as well, and after a runtime error both go on with the next input).
@@ -111,6 +113,20 @@ Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` 
 
 Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py`, `fuzz_fgrep.py`, `test_fawk.py` and `fuzz_fawk.py` about characters. `fawk` has the output of GNU awk in both. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
 
+### Where `fjq` differs from jq 1.7.1
+
+- `now` is a whole number of seconds: the runtime has no finer clock.
+- Missing: `modulemeta`, and the functions `erf`, `erfc`, `j0`, `j1`, `jn`, `y0`, `y1` and `yn`.
+- The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
+- With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
+- `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
+- The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number.
+- `break` inside `try`, or behind a pattern with `?//`, is not caught by it, as in later releases.
+- `TZ` is read by the rules of glibc, and `mktime` knows the years before 1900, on every system: jq leaves both to the C library, so that of macOS answers differently for `TZ=nonsense`, and refuses such years with `invalid gmtime representation`.
+- `--help` and `--build-configuration` have texts of their own.
+- A variable of the environment without `=`, which no shell makes, is left out.
+- What `--seq` says about malformed texts, and some of what stands after `jq: error:` on standard error, can differ in wording.
+
 ### Blood's own benchmark
 
 `--split blood` asks what Blood's `blood-dev bench-cli-suite` asks of the five tools that Fire has a counterpart for: 12 workloads on the files of its corpus `cli-suite-corpus-v3`, generated here and checked against the SHA-256s that Blood's tests pin (`bench/dropin/blood_suite.py`).
@@ -121,6 +137,36 @@ python3 -B bench/dropin/bench_corpora.py run --root DIR --split blood --fire-dir
 ```
 
 Two differences from Blood's runner: every tool gets the same `-j`, and `rg` and `bgrep` get `--include-zero` in `tree_count`, because `grep -c` names every file it reads. The files are synthetic and uniform, so by `AGENTS.md` Rule 6 they are neither for tuning nor for a headline. Name the split wherever a number from it appears.
+
+## Held-Out 3-Way Results (Linux x86-64, `--threads 1`, `--seed 73914682`, December 2026)
+
+Fire at commit `3ad6fd6`, Blood's tools (bawk 0.2.0, bdu 0.1.3, bfd 0.1.5, bgrep 0.1.9, bjq 0.1.2), and the host's GNU Awk 5.2.1, jq 1.7, ripgrep 14.1.0, fd 10.5.2 and GNU du 9.4, on an Intel Xeon at 2.3 GHz with nothing else running. 6 rounds after 2 warmups in rotated order, one run with a seed that no earlier run had used. Median milliseconds; above 1× Fire is faster. Raw samples and checksums: [`results_linux_x86_64.json`](results_linux_x86_64.json).
+
+| Workload | Fire | Blood | Reference | Reference / Fire | Blood / Fire |
+|---|---:|---:|---:|---:|---:|
+| `awk-access-filter-sum` | 8.78 | 11.02 | 32.86 | 3.74× | 1.26× |
+| `awk-access-status-hist` | 7.77 | 10.74 | 26.97 | 3.47× | 1.38× |
+| `awk-access-coerce-regex` | 10.71 | 14.84 | 29.85 | 2.79× | 1.38× |
+| `jq-pretty-filter` | 9.66 | 8.65 | 77.50 | 8.02× | 0.90× |
+| `jq-ndjson-construct` | 10.32 | 20.72 | 57.25 | 5.55× | 2.01× |
+| `jq-pretty-sort-keys` | 15.58 | 48.06 | 68.94 | 4.43× | 3.09× |
+| `grep-short-literal-1t` | 1.53 | 1.95 | 3.25 | 2.13× | 1.27× |
+| `grep-long-literal-1t` | 2.22 | 2.06 | 2.91 | 1.31× | 0.93× |
+| `grep-regex-1t` | 2.66 | 2.50 | 4.14 | 1.56× | 0.94× |
+| `grep-multifile-matched` | 1.91 | 2.68 | 3.94 | 2.06× | 1.40× |
+| `fd-ext-fire` | 1.39 | 1.64 | 3.96 | 2.86× | 1.18× |
+| `fd-regex-hidden-path` | 1.96 | 2.09 | 4.56 | 2.33× | 1.07× |
+| `fd-noignore-glob` | 1.43 | 1.60 | 3.09 | 2.17× | 1.12× |
+| `du-posix-summary-k` | 1.93 | 2.07 | 2.82 | 1.46× | 1.07× |
+| `du-posix-depth-c` | 1.62 | 1.73 | 2.90 | 1.79× | 1.07× |
+| `du-posix-depth-k-c` | 1.53 | 1.89 | 3.43 | 2.24× | 1.24× |
+| `du-apparent-bytes` | 2.16 | 2.21 | 2.94 | 1.36× | 1.02× |
+
+All 17 Fire outputs are the same bytes as the reference's. So are Blood's.
+
+- Against the reference tools Fire is more than 5% faster in 17 of 17 workloads and slower in none.
+- Against Blood it is more than 5% faster in 13 and more than 5% slower in 3: `jq-pretty-filter`, `grep-long-literal-1t`, `grep-regex-1t`.
+- Most of these runs take one to three milliseconds, and starting a process is a good part of that.
 
 ## Held-Out 3-Way Results (Apple Silicon, `--threads 1`, `--seed 20261231`)
 

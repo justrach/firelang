@@ -1,0 +1,21 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- No register was left, so the compare `g0 > j + q` moved g1 to a floating-point register. The conditional
+-- move after it still read a general register: the old s.
+-- expect: 7 5
+partial def pick(m: MutBytes, i: u64, n: u64, j: u64, q: u64, s: u64) : u64
+  requires byteLen(m) >= 64
+:= if i = 0 then s else
+  let g0 := byteGet64(m, 40);
+  let g1 := byteGet64(m, 0);
+  let g3 := byteGet64(m, 40);
+  pick(m, i - 1, i, i, byteGet64(m, 0), if g0 > Bit.add(j, q) then g1 else g3)
+def seed(m: MutBytes) : u64
+  requires byteLen(m) >= 64
+:= let x := byteSet64(m, 0, 7);
+  byteSet64(m, 40, 5)
+partial def run(q: u64) : u64 :=
+  let b := byteBuf(64);
+  let x := seed(byteBufMutBytes(b));
+  pick(byteBufMutBytes(b), 1, 1, 0, q, 1)
+#eval run(0)
+#eval run(50)

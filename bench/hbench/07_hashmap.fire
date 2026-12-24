@@ -1,0 +1,178 @@
+-- hbench 07_hashmap: hash map from u64 to u64 with linear probing and deleted
+-- marks. 1.5M puts, 500K deletes, 500K puts, 2M lookups; it starts at 16 slots
+-- and grows at 70% load. Algorithm of the hlangdev/hbench C kernel (BSD-3-Clause).
+--
+-- The same as in C: three separate arrays (keys, vals, one state byte per
+-- slot), the hash, the order of the slots visited, the growth rule, fresh arrays
+-- and a full reinsertion at each growth, wrapping arithmetic.
+-- Different from C:
+-- * There is no struct. The capacity is the length of the state array; count
+--   and used are loop parameters.
+-- * byteBuf returns zeroed memory for keys and vals too (calloc, not malloc).
+-- * put has two loops: one up to the first slot that is empty, deleted or holds
+--   the key, and a second one that goes on behind a deleted slot. C has one loop
+--   that remembers the first deleted slot. The slots visited are the same.
+-- * Lookups and deletes share one probe loop, find.
+-- * The load test is not repeated for each key moved during a growth, where it
+--   cannot fire. It runs once more for the put that caused the growth.
+-- * A map of more than 2^30 slots ends the program with status 1.
+-- All array accesses are proved in bounds; there are no bounds checks at run time.
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+def mix64(x: u64) : u64 :=
+  let a := Bit.add(x, 11400714819323198485);
+  let b := Bit.mul(Bit.xor(a, Bit.shr(a, 30)), 13787848793156543929);
+  let c := Bit.mul(Bit.xor(b, Bit.shr(b, 27)), 10723151780598845931);
+  Bit.xor(c, Bit.shr(c, 31))
+
+-- The array lengths of a map with cap slots. The state of a slot is
+-- 0 (empty), 1 (full) or 2 (deleted).
+def shape(keys: u64, vals: u64, cap: u64) : bool :=
+  cap >= 1 && cap <= 1073741824 && keys = cap * 8 && vals = cap * 8
+
+def none() : u64 := 18446744073709551615
+
+-- Slot of key, or none.
+partial def find(keys: MutBytes, states: MutBytes, key: u64, i: u64) : u64
+  requires shape(byteLen(keys), byteLen(keys), byteLen(states)) && i < byteLen(states)
+  ensures result < byteLen(states) || result = none()
+:= let st := byteGet(states, i);
+  if st = 0 then none()
+  else if st = 1 && byteGet64(keys, i * 8) = key then i
+  else find(keys, states, key, Bit.and(i + 1, byteLen(states) - 1))
+
+-- The first slot from i on that is empty or deleted or holds key.
+partial def probe(keys: MutBytes, states: MutBytes, key: u64, i: u64) : u64
+  requires shape(byteLen(keys), byteLen(keys), byteLen(states)) && i < byteLen(states)
+  ensures result < byteLen(states)
+:= if byteGet(states, i) != 1 then i
+  else if byteGet64(keys, i * 8) = key then i
+  else probe(keys, states, key, Bit.and(i + 1, byteLen(states) - 1))
+
+-- Store key and val, probing from slot i. A new key goes into the first deleted
+-- slot on the way, if any, else into the empty slot at the end. Result: 0 if the
+-- key was there, 1 if it took an empty slot, 2 if it took a deleted one.
+partial def put(keys: MutBytes, vals: MutBytes, states: MutBytes, key: u64, val: u64, i: u64) : u64
+  requires shape(byteLen(keys), byteLen(vals), byteLen(states)) && i < byteLen(states)
+:= let at := probe(keys, states, key, i);
+  let st := byteGet(states, at);
+  let old := if st = 1 then at
+    else if st = 0 then none()
+    else find(keys, states, key, Bit.and(at + 1, byteLen(states) - 1));
+  if old < byteLen(states) then
+    let _v := byteSet64(vals, old * 8, val);
+    0
+  else
+    let _k := byteSet64(keys, at * 8, key);
+    let _v := byteSet64(vals, at * 8, val);
+    let _s := byteSet(states, at, 1);
+    if st = 0 then 1 else 2
+
+-- Put the full slots i, i + 1, ... of the old arrays into the new ones. The
+-- result is n plus their number.
+partial def move(oldKeys: Bytes, oldVals: Bytes, oldStates: Bytes, keys: MutBytes, vals: MutBytes, states: MutBytes, i: u64, n: u64) : u64
+  requires shape(byteLen(oldKeys), byteLen(oldVals), byteLen(oldStates))
+  requires shape(byteLen(keys), byteLen(vals), byteLen(states))
+  requires i <= byteLen(oldStates)
+:= if i = byteLen(oldStates) then n
+  else if byteGet(oldStates, i) = 1 then
+    let key := byteGet64(oldKeys, i * 8);
+    let _p := put(keys, vals, states, key, byteGet64(oldVals, i * 8),
+      Bit.and(mix64(key), byteLen(states) - 1));
+    move(oldKeys, oldVals, oldStates, keys, vals, states, i + 1, Bit.add(n, 1))
+  else move(oldKeys, oldVals, oldStates, keys, vals, states, i + 1, n)
+
+-- Delete keys i to end - 1. The result is n plus the number that were there.
+partial def delAll(keys: MutBytes, states: MutBytes, i: u64, end: u64, n: u64) : u64
+  requires shape(byteLen(keys), byteLen(keys), byteLen(states)) && i <= end
+:= if i = end then n
+  else
+    let key := mix64(i + 1);
+    let at := find(keys, states, key, Bit.and(mix64(key), byteLen(states) - 1));
+    if at = none() then delAll(keys, states, i + 1, end, n)
+    else
+      let _s := byteSet(states, at, 2);
+      delAll(keys, states, i + 1, end, Bit.add(n, 1))
+
+partial def report(count: u64, found: u64, sum: u64) : u64 uses [Io] :=
+  let a := byteBufAppend(byteBuf(0), lit("RESULT="));
+  let b := byteBufPush(pushNumber(a, count, 20), 58);
+  let c := byteBufPush(pushNumber(b, found, 20), 58);
+  let d := byteBufPush(pushNumber(c, sum, 20), 10);
+  if writeAll(byteBufBytes(d), 0) then 0 else 1
+
+-- Look up keys i to end - 1 and print the result.
+partial def getAll(keys: MutBytes, vals: Bytes, states: MutBytes, i: u64, end: u64, count: u64, found: u64, sum: u64) : u64 uses [Io]
+  requires shape(byteLen(keys), byteLen(vals), byteLen(states)) && i <= end
+:= if i = end then report(count, found, sum)
+  else
+    let key := mix64(i + 1);
+    let at := find(keys, states, key, Bit.and(mix64(key), byteLen(states) - 1));
+    if at = none() then getAll(keys, vals, states, i + 1, end, count, found, sum)
+    else getAll(keys, vals, states, i + 1, end, count, Bit.add(found, 1), Bit.add(sum, byteGet64(vals, at * 8)))
+
+def firstKeys() : u64 := 1500000
+def deleted() : u64 := 500000
+def allKeys() : u64 := 2000000
+
+-- Put keys i to end - 1. count is the number of full slots and used also counts
+-- the deleted ones. After the first keys come the deletes, then the other keys,
+-- then the lookups: only this function owns the arrays, so the program goes on
+-- from here.
+partial def putAll(keys: ByteBuf, vals: ByteBuf, states: ByteBuf, i: u64, end: u64, count: u64, used: u64) : u64 uses [Io]
+  requires shape(byteBufLen(keys), byteBufLen(vals), byteBufLen(states)) && i <= end && end <= allKeys()
+:= let cap := byteBufLen(states);
+  if i = end then
+    if end = allKeys() then
+      let rc := getAll(byteBufMutBytes(keys), byteBufBytes(vals), byteBufMutBytes(states), 0, allKeys(), count, 0, 0);
+      let _k := byteBufDrop(keys);
+      let _v := byteBufDrop(vals);
+      let _s := byteBufDrop(states);
+      rc
+    else
+      let gone := delAll(byteBufMutBytes(keys), byteBufMutBytes(states), 0, deleted(), 0);
+      putAll(keys, vals, states, i, allKeys(), Bit.sub(count, gone), used)
+  else if Bit.mul(Bit.add(used, 1), 10) >= cap * 7 then
+    let next := if Bit.mul(count, 2) < cap then cap else cap * 2;
+    if next > 1073741824 then
+      let _k := byteBufDrop(keys);
+      let _v := byteBufDrop(vals);
+      let _s := byteBufDrop(states);
+      1
+    else
+    let newKeys := byteBuf(next * 8);
+    let newVals := byteBuf(next * 8);
+    let newStates := byteBuf(next);
+    let n := move(byteBufBytes(keys), byteBufBytes(vals), byteBufBytes(states),
+      byteBufMutBytes(newKeys), byteBufMutBytes(newVals), byteBufMutBytes(newStates), 0, 0);
+    let _k := byteBufDrop(keys);
+    let _v := byteBufDrop(vals);
+    let _s := byteBufDrop(states);
+    putAll(newKeys, newVals, newStates, i, end, n, n)
+  else
+    let key := mix64(i + 1);
+    let r := put(byteBufMutBytes(keys), byteBufMutBytes(vals), byteBufMutBytes(states),
+      key, i * 3 + 7, Bit.and(mix64(key), cap - 1));
+    putAll(keys, vals, states, i + 1, end,
+      if r = 0 then count else Bit.add(count, 1), if r = 1 then Bit.add(used, 1) else used)
+
+partial def main() : u64 uses [Io] :=
+  putAll(byteBuf(128), byteBuf(128), byteBuf(16), 0, firstKeys(), 0, 0)

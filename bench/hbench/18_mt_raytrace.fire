@@ -1,0 +1,531 @@
+-- hbench 18_mt_raytrace: 1024 x 1024 pixels, 4 x 4 samples per pixel, six spheres
+-- over a tiled floor, one light, shadows, up to 4 bounces; prints 100 times the sum
+-- of each colour channel. Port of hlangdev/hbench 18_mt_raytrace.c.
+--
+-- Differences from the C program:
+-- * C starts 16 threads and gives each every 16th row. parFor uses one thread per
+--   CPU, at most 16, and hands out blocks of rows as threads become free.
+-- * Threads share memory only as atomic words. The sums of the rows are 3072 words
+--   of one zeroed buffer (C: three arrays from malloc), each stored once.
+-- * The loops and functions of C are one loop here, ray. Its parameter st says what
+--   comes next, and the two loops over the spheres are written out. Each row has a
+--   buffer of its own for the scene, the constants and the variables of the ray.
+-- * C remembers with a flag that a ray hit something. Here the distance is then less
+--   than 1e30, where it started. After a colour channel was clamped to 0 or 1, the
+--   comparisons start again from red. y becomes a double once per row, in C once per
+--   line of samples (gcc also does it once per row). C also computes the height of a point on the floor for its
+--   tile and does not use it; that is left out.
+-- * A ray that hits the floor leaves the loop for the two calls of floor and enters
+--   it again. Fire keeps a loop that contains Float.floor on the stack, and this one is
+--   too large for that.
+-- The other operations on doubles are those of the C source, in the same order, up to
+-- the order of the two operands of an addition or multiplication. The sums of every
+-- row have the same bits as in C.
+--
+-- Fire has no float literals. These are the bits of the doubles used below, apart
+-- from those in scene:
+--   4596373779694328218 = 0.2   4597094355634707497 = 0.22  4598355363530371236 = 0.26
+--   4599976659396224614 = 0.35  4602678819172646912 = 0.5   4605831338911806259 = 0.85
+--   4607182418800017408 = 1.0   4608083138725491507 = 1.2   4636737291354636288 = 100.0
+
+-- The buffer of a row, by byte offset:
+--   0..383    six spheres of 64 bytes: centre, radius, colour, mirror weight
+--   384..575  constants, see scene
+--   576 normal    600 colour    624 mirror weight of the nearest hit so far
+--   632 direction    656 origin of the ray
+--   680 point hit    704 distance to the floor    712, 720 tile coordinates of the hit
+--   728 distance to the light    736 weight    744 number of rays started
+--   752 colour of the sample    776 sums of the pixel    800 sums of the row
+--   824 v    832 number of the sample in the row: x * 16 + sy * 4 + sx    840 y
+
+-- One sphere (64 bytes): centre, radius, colour, mirror weight.
+partial def sphere(b: ByteBuf, x: u64, y: u64, z: u64, r: u64, red: u64, green: u64, blue: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) = byteBufLen(b) + 56
+:= let b1 := byteBufPush64(byteBufPush64(byteBufPush64(b, x), y), z);
+  byteBufPush64(byteBufPush64(byteBufPush64(byteBufPush64(b1, r), red), green), blue)
+
+partial def push4(b: ByteBuf, p: u64, q: u64, r: u64, t: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000
+  ensures byteBufLen(result) = byteBufLen(b) + 32
+:= byteBufPush64(byteBufPush64(byteBufPush64(byteBufPush64(b, p), q), r), t)
+
+partial def scene() : ByteBuf
+  ensures byteBufLen(result) = 848
+:= -- (0, 0, -4.5) 1.0 (.90, .25, .20) .35
+  let s0 := byteBufPush64(sphere(byteBuf(0), 0, 0, 13840124604862955520, 4607182418800017408, 4606281698874543309, 4598175219545276416, 4596373779694328218), 4599976659396224614);
+  -- (-2.1, -.2, -5.2) .8 (.20, .85, .30) .25
+  let s1 := byteBufPush64(sphere(s0, 13835283235263532237, 13819745816549104026, 13840912734797745357, 4605380978949069210, 4596373779694328218, 4605831338911806259, 4599075939470750515), 4598175219545276416);
+  -- (2, .1, -5) .9 (.20, .45, .95) .45
+  let s2 := byteBufPush64(sphere(s1, 4611686018427387904, 4591870180066957722, 13840687554816376832, 4606281698874543309, 4596373779694328218, 4601778099247172813, 4606732058837280358), 4601778099247172813);
+  -- (-.8, 1.2, -6.2) .7 (.95, .85, .20) .30
+  let s3 := byteBufPush64(sphere(s2, 13828753015803845018, 4608083138725491507, 13842038634704587981, 4604480259023595110, 4606732058837280358, 4605831338911806259, 4596373779694328218), 4599075939470750515);
+  -- (1.1, -.4, -3.2) .45 (.85, .30, .90) .50
+  let s4 := byteBufPush64(sphere(s3, 4607632778762754458, 13824249416176474522, 13837760215058586010, 4601778099247172813, 4605831338911806259, 4599075939470750515, 4606281698874543309), 4602678819172646912);
+  -- (-1.2, -.55, -3.4) .35 (.25, .90, .90) .40
+  let s5 := byteBufPush64(sphere(s4, 13831455175580267315, 13826501215990159770, 13838210575021323059, 4599976659396224614, 4598175219545276416, 4606281698874543309, 4606281698874543309), 4600877379321698714);
+  -- 384: 1e-4; the light (4, 6, -1), and -1 is also the height of the floor
+  let c0 := push4(s5, 4547007122018943789, 4616189618054758400, 4618441417868443648, 13830554455654793216);
+  -- 416: .14, .86, .6, .01
+  let c1 := push4(c0, 4594212051873190380, 4605921410904353669, 4603579539098121011, 4576918229304087675);
+  -- 448: .15, .25, .45, .35
+  let c2 := push4(c1, 4594572339843380019, 4598175219545276416, 4601778099247172813, 4599976659396224614);
+  -- 480: .45, .5, -1e-6, 1e-6
+  let c3 := push4(c2, 4601778099247172813, 4602678819172646912, 13740701229962882445, 4517329193108106637);
+  -- 512: 1, 1.5, 2, 4
+  let c4 := push4(c3, 4607182418800017408, 4609434218613702656, 4611686018427387904, 4616189618054758400);
+  -- 544: 1024, 1/16, -1.6, 1e30
+  let c5 := push4(c4, 4652218415073722368, 4589168020290535424, 13833256615431215514, 5055640609639927018);
+  byteBufGrow(c5, 848)
+
+-- What st means, and what a to f hold (what they do not need, a to f just carry):
+--   1, 2    colour of a light or a dark tile, then 18
+--   3       start a sample; d = 1.6 * 1.6; 4 for a new v, else e = v * v
+--   4       v and e = v * v
+--   5       the ray from the camera
+--   10..15  nearest hit: sphere 0 to 5; (a, b, c) = direction, d = distance so far
+--   16, 17  nearest hit: the floor; ends the loop with 1 if the floor is hit
+--   18      point hit
+--   19      direction to the light from (a, b, c); (d, e, f) = point hit
+--   20..25  shadow: sphere 0 to 5; (a, b, c) = to the light, (d, e, f) = start
+--   26      a = diffuse and b = specular light
+--   27      add the colour of the hit, mirror the direction
+--   28      add the sky
+--   29      normalize the mirrored direction (a, b, c), next bounce
+--   30      clamp and add the sample (a, b, c); end of pixel; end of row, result 0
+--   64 + o  hit from inside the sphere at offset o, at distance d; back to 10..15
+partial def ray(s: MutBytes, st: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) : u64
+  requires byteLen(s) = 848 && st <= 384
+:= if st = 1 then
+    let r1 := byteSet64(s, 600, 4605831338911806259);
+    let g1 := byteSet64(s, 608, 4605831338911806259);
+    let b1 := byteSet64(s, 616, 4605831338911806259);
+    ray(s, 18, byteGet64(s, 632), byteGet64(s, 640), byteGet64(s, 648), byteGet64(s, 704), e, f)
+  else if st = 2 then
+    let r2 := byteSet64(s, 600, 4596373779694328218);
+    let g2 := byteSet64(s, 608, 4597094355634707497);
+    let b2 := byteSet64(s, 616, 4598355363530371236);
+    ray(s, 18, byteGet64(s, 632), byteGet64(s, 640), byteGet64(s, 648), byteGet64(s, 704), e, f)
+  else if st = 3 then
+    let zz := Float.mul(byteGet64(s, 560), byteGet64(s, 560));
+    if Bit.and(byteGet64(s, 832), 3) = 0 then ray(s, 4, a, b, c, zz, e, f) else
+    ray(s, 5, a, b, c, zz, Float.mul(byteGet64(s, 824), byteGet64(s, 824)), f)
+  else if st = 4 then
+    let sy := Float.div(Float.add(Float.fromI64(Bit.and(Bit.shr(byteGet64(s, 832), 2), 3)), byteGet64(s, 488)), byteGet64(s, 536));
+    let v := Float.sub(byteGet64(s, 512), Float.div(Float.mul(Float.add(sy, byteGet64(s, 840)), byteGet64(s, 528)), byteGet64(s, 544)));
+    let v0 := byteSet64(s, 824, v);
+    ray(s, 5, a, b, c, d, Float.mul(v, v), f)
+  else if st = 5 then
+    let n5 := byteGet64(s, 832);
+    let sx := Float.div(Float.add(Float.fromI64(Bit.and(n5, 3)), byteGet64(s, 488)), byteGet64(s, 536));
+    let u := Float.sub(Float.div(Float.mul(Float.add(sx, Float.fromI64(Bit.shr(n5, 4))), byteGet64(s, 528)), byteGet64(s, 544)), byteGet64(s, 512));
+    let uk := Float.div(byteGet64(s, 512), Float.sqrt(Float.add(Float.add(Float.mul(u, u), e), d)));
+    let ux := Float.mul(u, uk);
+    let uy := Float.mul(uk, byteGet64(s, 824));
+    let uz := Float.mul(uk, byteGet64(s, 560));
+    let x5 := byteSet64(s, 632, ux);
+    let y5 := byteSet64(s, 640, uy);
+    let z5 := byteSet64(s, 648, uz);
+    let ox5 := byteSet64(s, 656, 0);
+    let oy5 := byteSet64(s, 664, 4599976659396224614);
+    let oz5 := byteSet64(s, 672, 4608083138725491507);
+    let ar5 := byteSet64(s, 752, 0);
+    let ag5 := byteSet64(s, 760, 0);
+    let ab5 := byteSet64(s, 768, 0);
+    let bo5 := byteSet64(s, 744, 1);
+    let w5 := byteSet64(s, 736, 4607182418800017408);
+    ray(s, 10, ux, uy, uz, byteGet64(s, 568), e, f)
+  else if st = 10 then
+    let cx0 := Float.sub(byteGet64(s, 656), byteGet64(s, 0));
+    let cy0 := Float.sub(byteGet64(s, 664), byteGet64(s, 8));
+    let cz0 := Float.sub(byteGet64(s, 672), byteGet64(s, 16));
+    let b0 := Float.add(Float.add(Float.mul(cx0, a), Float.mul(cy0, b)), Float.mul(cz0, c));
+    let c0 := Float.sub(Float.add(Float.add(Float.mul(cx0, cx0), Float.mul(cy0, cy0)), Float.mul(cz0, cz0)), Float.mul(byteGet64(s, 24), byteGet64(s, 24)));
+    let disc0 := Float.sub(Float.mul(b0, b0), c0);
+    if Float.cmp(disc0, 0) != 2 then ray(s, 11, a, b, c, d, e, f) else
+    let q0 := Float.sqrt(disc0);
+    let nb0 := Float.neg(b0);
+    let t0 := Float.sub(nb0, q0);
+    if Float.cmp(byteGet64(s, 384), t0) = 2 then
+      let far0 := Float.add(nb0, q0);
+      if Float.cmp(far0, byteGet64(s, 384)) = 2 && Float.cmp(d, far0) = 2 then ray(s, 64, a, b, c, far0, e, f)
+      else ray(s, 11, a, b, c, d, e, f)
+    else if Float.cmp(t0, byteGet64(s, 384)) = 2 && Float.cmp(d, t0) = 2 then
+      let k0 := Float.div(byteGet64(s, 512), byteGet64(s, 24));
+      let hx0 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t0), byteGet64(s, 656)), byteGet64(s, 0)), k0));
+      let hy0 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t0), byteGet64(s, 664)), byteGet64(s, 8)), k0));
+      let hz0 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t0), byteGet64(s, 672)), byteGet64(s, 16)), k0));
+      let hr0 := byteSet64(s, 600, byteGet64(s, 32));
+      let hg0 := byteSet64(s, 608, byteGet64(s, 40));
+      let hb0 := byteSet64(s, 616, byteGet64(s, 48));
+      let hm0 := byteSet64(s, 624, byteGet64(s, 56));
+      ray(s, 11, a, b, c, t0, e, f)
+    else ray(s, 11, a, b, c, d, e, f)
+  else if st = 11 then
+    let cx1 := Float.sub(byteGet64(s, 656), byteGet64(s, 64));
+    let cy1 := Float.sub(byteGet64(s, 664), byteGet64(s, 72));
+    let cz1 := Float.sub(byteGet64(s, 672), byteGet64(s, 80));
+    let b1 := Float.add(Float.add(Float.mul(cx1, a), Float.mul(cy1, b)), Float.mul(cz1, c));
+    let c1 := Float.sub(Float.add(Float.add(Float.mul(cx1, cx1), Float.mul(cy1, cy1)), Float.mul(cz1, cz1)), Float.mul(byteGet64(s, 88), byteGet64(s, 88)));
+    let disc1 := Float.sub(Float.mul(b1, b1), c1);
+    if Float.cmp(disc1, 0) != 2 then ray(s, 12, a, b, c, d, e, f) else
+    let q1 := Float.sqrt(disc1);
+    let nb1 := Float.neg(b1);
+    let t1 := Float.sub(nb1, q1);
+    if Float.cmp(byteGet64(s, 384), t1) = 2 then
+      let far1 := Float.add(nb1, q1);
+      if Float.cmp(far1, byteGet64(s, 384)) = 2 && Float.cmp(d, far1) = 2 then ray(s, 128, a, b, c, far1, e, f)
+      else ray(s, 12, a, b, c, d, e, f)
+    else if Float.cmp(t1, byteGet64(s, 384)) = 2 && Float.cmp(d, t1) = 2 then
+      let k1 := Float.div(byteGet64(s, 512), byteGet64(s, 88));
+      let hx1 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t1), byteGet64(s, 656)), byteGet64(s, 64)), k1));
+      let hy1 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t1), byteGet64(s, 664)), byteGet64(s, 72)), k1));
+      let hz1 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t1), byteGet64(s, 672)), byteGet64(s, 80)), k1));
+      let hr1 := byteSet64(s, 600, byteGet64(s, 96));
+      let hg1 := byteSet64(s, 608, byteGet64(s, 104));
+      let hb1 := byteSet64(s, 616, byteGet64(s, 112));
+      let hm1 := byteSet64(s, 624, byteGet64(s, 120));
+      ray(s, 12, a, b, c, t1, e, f)
+    else ray(s, 12, a, b, c, d, e, f)
+  else if st = 12 then
+    let cx2 := Float.sub(byteGet64(s, 656), byteGet64(s, 128));
+    let cy2 := Float.sub(byteGet64(s, 664), byteGet64(s, 136));
+    let cz2 := Float.sub(byteGet64(s, 672), byteGet64(s, 144));
+    let b2 := Float.add(Float.add(Float.mul(cx2, a), Float.mul(cy2, b)), Float.mul(cz2, c));
+    let c2 := Float.sub(Float.add(Float.add(Float.mul(cx2, cx2), Float.mul(cy2, cy2)), Float.mul(cz2, cz2)), Float.mul(byteGet64(s, 152), byteGet64(s, 152)));
+    let disc2 := Float.sub(Float.mul(b2, b2), c2);
+    if Float.cmp(disc2, 0) != 2 then ray(s, 13, a, b, c, d, e, f) else
+    let q2 := Float.sqrt(disc2);
+    let nb2 := Float.neg(b2);
+    let t2 := Float.sub(nb2, q2);
+    if Float.cmp(byteGet64(s, 384), t2) = 2 then
+      let far2 := Float.add(nb2, q2);
+      if Float.cmp(far2, byteGet64(s, 384)) = 2 && Float.cmp(d, far2) = 2 then ray(s, 192, a, b, c, far2, e, f)
+      else ray(s, 13, a, b, c, d, e, f)
+    else if Float.cmp(t2, byteGet64(s, 384)) = 2 && Float.cmp(d, t2) = 2 then
+      let k2 := Float.div(byteGet64(s, 512), byteGet64(s, 152));
+      let hx2 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t2), byteGet64(s, 656)), byteGet64(s, 128)), k2));
+      let hy2 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t2), byteGet64(s, 664)), byteGet64(s, 136)), k2));
+      let hz2 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t2), byteGet64(s, 672)), byteGet64(s, 144)), k2));
+      let hr2 := byteSet64(s, 600, byteGet64(s, 160));
+      let hg2 := byteSet64(s, 608, byteGet64(s, 168));
+      let hb2 := byteSet64(s, 616, byteGet64(s, 176));
+      let hm2 := byteSet64(s, 624, byteGet64(s, 184));
+      ray(s, 13, a, b, c, t2, e, f)
+    else ray(s, 13, a, b, c, d, e, f)
+  else if st = 13 then
+    let cx3 := Float.sub(byteGet64(s, 656), byteGet64(s, 192));
+    let cy3 := Float.sub(byteGet64(s, 664), byteGet64(s, 200));
+    let cz3 := Float.sub(byteGet64(s, 672), byteGet64(s, 208));
+    let b3 := Float.add(Float.add(Float.mul(cx3, a), Float.mul(cy3, b)), Float.mul(cz3, c));
+    let c3 := Float.sub(Float.add(Float.add(Float.mul(cx3, cx3), Float.mul(cy3, cy3)), Float.mul(cz3, cz3)), Float.mul(byteGet64(s, 216), byteGet64(s, 216)));
+    let disc3 := Float.sub(Float.mul(b3, b3), c3);
+    if Float.cmp(disc3, 0) != 2 then ray(s, 14, a, b, c, d, e, f) else
+    let q3 := Float.sqrt(disc3);
+    let nb3 := Float.neg(b3);
+    let t3 := Float.sub(nb3, q3);
+    if Float.cmp(byteGet64(s, 384), t3) = 2 then
+      let far3 := Float.add(nb3, q3);
+      if Float.cmp(far3, byteGet64(s, 384)) = 2 && Float.cmp(d, far3) = 2 then ray(s, 256, a, b, c, far3, e, f)
+      else ray(s, 14, a, b, c, d, e, f)
+    else if Float.cmp(t3, byteGet64(s, 384)) = 2 && Float.cmp(d, t3) = 2 then
+      let k3 := Float.div(byteGet64(s, 512), byteGet64(s, 216));
+      let hx3 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t3), byteGet64(s, 656)), byteGet64(s, 192)), k3));
+      let hy3 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t3), byteGet64(s, 664)), byteGet64(s, 200)), k3));
+      let hz3 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t3), byteGet64(s, 672)), byteGet64(s, 208)), k3));
+      let hr3 := byteSet64(s, 600, byteGet64(s, 224));
+      let hg3 := byteSet64(s, 608, byteGet64(s, 232));
+      let hb3 := byteSet64(s, 616, byteGet64(s, 240));
+      let hm3 := byteSet64(s, 624, byteGet64(s, 248));
+      ray(s, 14, a, b, c, t3, e, f)
+    else ray(s, 14, a, b, c, d, e, f)
+  else if st = 14 then
+    let cx4 := Float.sub(byteGet64(s, 656), byteGet64(s, 256));
+    let cy4 := Float.sub(byteGet64(s, 664), byteGet64(s, 264));
+    let cz4 := Float.sub(byteGet64(s, 672), byteGet64(s, 272));
+    let b4 := Float.add(Float.add(Float.mul(cx4, a), Float.mul(cy4, b)), Float.mul(cz4, c));
+    let c4 := Float.sub(Float.add(Float.add(Float.mul(cx4, cx4), Float.mul(cy4, cy4)), Float.mul(cz4, cz4)), Float.mul(byteGet64(s, 280), byteGet64(s, 280)));
+    let disc4 := Float.sub(Float.mul(b4, b4), c4);
+    if Float.cmp(disc4, 0) != 2 then ray(s, 15, a, b, c, d, e, f) else
+    let q4 := Float.sqrt(disc4);
+    let nb4 := Float.neg(b4);
+    let t4 := Float.sub(nb4, q4);
+    if Float.cmp(byteGet64(s, 384), t4) = 2 then
+      let far4 := Float.add(nb4, q4);
+      if Float.cmp(far4, byteGet64(s, 384)) = 2 && Float.cmp(d, far4) = 2 then ray(s, 320, a, b, c, far4, e, f)
+      else ray(s, 15, a, b, c, d, e, f)
+    else if Float.cmp(t4, byteGet64(s, 384)) = 2 && Float.cmp(d, t4) = 2 then
+      let k4 := Float.div(byteGet64(s, 512), byteGet64(s, 280));
+      let hx4 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t4), byteGet64(s, 656)), byteGet64(s, 256)), k4));
+      let hy4 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t4), byteGet64(s, 664)), byteGet64(s, 264)), k4));
+      let hz4 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t4), byteGet64(s, 672)), byteGet64(s, 272)), k4));
+      let hr4 := byteSet64(s, 600, byteGet64(s, 288));
+      let hg4 := byteSet64(s, 608, byteGet64(s, 296));
+      let hb4 := byteSet64(s, 616, byteGet64(s, 304));
+      let hm4 := byteSet64(s, 624, byteGet64(s, 312));
+      ray(s, 15, a, b, c, t4, e, f)
+    else ray(s, 15, a, b, c, d, e, f)
+  else if st = 15 then
+    let cx5 := Float.sub(byteGet64(s, 656), byteGet64(s, 320));
+    let cy5 := Float.sub(byteGet64(s, 664), byteGet64(s, 328));
+    let cz5 := Float.sub(byteGet64(s, 672), byteGet64(s, 336));
+    let b5 := Float.add(Float.add(Float.mul(cx5, a), Float.mul(cy5, b)), Float.mul(cz5, c));
+    let c5 := Float.sub(Float.add(Float.add(Float.mul(cx5, cx5), Float.mul(cy5, cy5)), Float.mul(cz5, cz5)), Float.mul(byteGet64(s, 344), byteGet64(s, 344)));
+    let disc5 := Float.sub(Float.mul(b5, b5), c5);
+    if Float.cmp(disc5, 0) != 2 then ray(s, 16, a, b, c, d, e, f) else
+    let q5 := Float.sqrt(disc5);
+    let nb5 := Float.neg(b5);
+    let t5 := Float.sub(nb5, q5);
+    if Float.cmp(byteGet64(s, 384), t5) = 2 then
+      let far5 := Float.add(nb5, q5);
+      if Float.cmp(far5, byteGet64(s, 384)) = 2 && Float.cmp(d, far5) = 2 then ray(s, 384, a, b, c, far5, e, f)
+      else ray(s, 16, a, b, c, d, e, f)
+    else if Float.cmp(t5, byteGet64(s, 384)) = 2 && Float.cmp(d, t5) = 2 then
+      let k5 := Float.div(byteGet64(s, 512), byteGet64(s, 344));
+      let hx5 := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, t5), byteGet64(s, 656)), byteGet64(s, 320)), k5));
+      let hy5 := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, t5), byteGet64(s, 664)), byteGet64(s, 328)), k5));
+      let hz5 := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, t5), byteGet64(s, 672)), byteGet64(s, 336)), k5));
+      let hr5 := byteSet64(s, 600, byteGet64(s, 352));
+      let hg5 := byteSet64(s, 608, byteGet64(s, 360));
+      let hb5 := byteSet64(s, 616, byteGet64(s, 368));
+      let hm5 := byteSet64(s, 624, byteGet64(s, 376));
+      ray(s, 16, a, b, c, t5, e, f)
+    else ray(s, 16, a, b, c, d, e, f)
+  else if st = 16 then
+    if Float.cmp(byteGet64(s, 496), b) = 2 then ray(s, 17, a, b, c, d, e, f)
+    else if Float.cmp(b, byteGet64(s, 504)) = 2 then ray(s, 17, a, b, c, d, e, f)
+    else if Float.cmp(byteGet64(s, 568), d) = 2 then ray(s, 18, a, b, c, d, e, f)
+    else ray(s, 28, a, b, c, d, e, f)
+  else if st = 17 then
+    let ft := Float.div(Float.sub(byteGet64(s, 408), byteGet64(s, 664)), b);
+    if Float.cmp(ft, byteGet64(s, 384)) = 2 && Float.cmp(d, ft) = 2 then
+      let gx := byteSet64(s, 712, Float.mul(Float.add(Float.mul(a, ft), byteGet64(s, 656)), byteGet64(s, 520)));
+      let gz := byteSet64(s, 720, Float.mul(Float.add(Float.mul(c, ft), byteGet64(s, 672)), byteGet64(s, 520)));
+      let gt := byteSet64(s, 704, ft);
+      let nx := byteSet64(s, 576, 0);
+      let ny := byteSet64(s, 584, 4607182418800017408);
+      let nz := byteSet64(s, 592, 0);
+      let nr := byteSet64(s, 624, 4596373779694328218);
+      1
+    else if Float.cmp(byteGet64(s, 568), d) = 2 then ray(s, 18, a, b, c, d, e, f)
+    else ray(s, 28, a, b, c, d, e, f)
+  else if st = 18 then
+    let px := Float.add(Float.mul(a, d), byteGet64(s, 656));
+    let py := Float.add(Float.mul(b, d), byteGet64(s, 664));
+    let pz := Float.add(Float.mul(c, d), byteGet64(s, 672));
+    let px8 := byteSet64(s, 680, px);
+    let py8 := byteSet64(s, 688, py);
+    let pz8 := byteSet64(s, 696, pz);
+    ray(s, 19, Float.sub(byteGet64(s, 392), px), Float.sub(byteGet64(s, 400), py), Float.sub(byteGet64(s, 408), pz), px, py, pz)
+  else if st = 19 then
+    let dist := Float.sqrt(Float.add(Float.add(Float.mul(a, a), Float.mul(b, b)), Float.mul(c, c)));
+    let ld9 := byteSet64(s, 728, dist);
+    let lk := Float.div(byteGet64(s, 512), dist);
+    ray(s, 20, Float.mul(a, lk), Float.mul(b, lk), Float.mul(c, lk),
+      Float.add(Float.mul(byteGet64(s, 576), byteGet64(s, 384)), d), Float.add(Float.mul(byteGet64(s, 584), byteGet64(s, 384)), e), Float.add(Float.mul(byteGet64(s, 592), byteGet64(s, 384)), f))
+  else if st = 20 then
+    let sx0 := Float.sub(d, byteGet64(s, 0));
+    let sy0 := Float.sub(e, byteGet64(s, 8));
+    let sz0 := Float.sub(f, byteGet64(s, 16));
+    let sb0 := Float.add(Float.add(Float.mul(sx0, a), Float.mul(sy0, b)), Float.mul(sz0, c));
+    let sc0 := Float.sub(Float.add(Float.add(Float.mul(sx0, sx0), Float.mul(sy0, sy0)), Float.mul(sz0, sz0)), Float.mul(byteGet64(s, 24), byteGet64(s, 24)));
+    let sd0 := Float.sub(Float.mul(sb0, sb0), sc0);
+    if Float.cmp(sd0, 0) != 2 then ray(s, 21, a, b, c, d, e, f) else
+    let sn0 := Float.neg(sb0);
+    let st0 := Float.sub(sn0, Float.sqrt(sd0));
+    if Float.cmp(st0, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st0) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 21, a, b, c, d, e, f)
+  else if st = 21 then
+    let sx1 := Float.sub(d, byteGet64(s, 64));
+    let sy1 := Float.sub(e, byteGet64(s, 72));
+    let sz1 := Float.sub(f, byteGet64(s, 80));
+    let sb1 := Float.add(Float.add(Float.mul(sx1, a), Float.mul(sy1, b)), Float.mul(sz1, c));
+    let sc1 := Float.sub(Float.add(Float.add(Float.mul(sx1, sx1), Float.mul(sy1, sy1)), Float.mul(sz1, sz1)), Float.mul(byteGet64(s, 88), byteGet64(s, 88)));
+    let sd1 := Float.sub(Float.mul(sb1, sb1), sc1);
+    if Float.cmp(sd1, 0) != 2 then ray(s, 22, a, b, c, d, e, f) else
+    let sn1 := Float.neg(sb1);
+    let st1 := Float.sub(sn1, Float.sqrt(sd1));
+    if Float.cmp(st1, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st1) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 22, a, b, c, d, e, f)
+  else if st = 22 then
+    let sx2 := Float.sub(d, byteGet64(s, 128));
+    let sy2 := Float.sub(e, byteGet64(s, 136));
+    let sz2 := Float.sub(f, byteGet64(s, 144));
+    let sb2 := Float.add(Float.add(Float.mul(sx2, a), Float.mul(sy2, b)), Float.mul(sz2, c));
+    let sc2 := Float.sub(Float.add(Float.add(Float.mul(sx2, sx2), Float.mul(sy2, sy2)), Float.mul(sz2, sz2)), Float.mul(byteGet64(s, 152), byteGet64(s, 152)));
+    let sd2 := Float.sub(Float.mul(sb2, sb2), sc2);
+    if Float.cmp(sd2, 0) != 2 then ray(s, 23, a, b, c, d, e, f) else
+    let sn2 := Float.neg(sb2);
+    let st2 := Float.sub(sn2, Float.sqrt(sd2));
+    if Float.cmp(st2, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st2) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 23, a, b, c, d, e, f)
+  else if st = 23 then
+    let sx3 := Float.sub(d, byteGet64(s, 192));
+    let sy3 := Float.sub(e, byteGet64(s, 200));
+    let sz3 := Float.sub(f, byteGet64(s, 208));
+    let sb3 := Float.add(Float.add(Float.mul(sx3, a), Float.mul(sy3, b)), Float.mul(sz3, c));
+    let sc3 := Float.sub(Float.add(Float.add(Float.mul(sx3, sx3), Float.mul(sy3, sy3)), Float.mul(sz3, sz3)), Float.mul(byteGet64(s, 216), byteGet64(s, 216)));
+    let sd3 := Float.sub(Float.mul(sb3, sb3), sc3);
+    if Float.cmp(sd3, 0) != 2 then ray(s, 24, a, b, c, d, e, f) else
+    let sn3 := Float.neg(sb3);
+    let st3 := Float.sub(sn3, Float.sqrt(sd3));
+    if Float.cmp(st3, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st3) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 24, a, b, c, d, e, f)
+  else if st = 24 then
+    let sx4 := Float.sub(d, byteGet64(s, 256));
+    let sy4 := Float.sub(e, byteGet64(s, 264));
+    let sz4 := Float.sub(f, byteGet64(s, 272));
+    let sb4 := Float.add(Float.add(Float.mul(sx4, a), Float.mul(sy4, b)), Float.mul(sz4, c));
+    let sc4 := Float.sub(Float.add(Float.add(Float.mul(sx4, sx4), Float.mul(sy4, sy4)), Float.mul(sz4, sz4)), Float.mul(byteGet64(s, 280), byteGet64(s, 280)));
+    let sd4 := Float.sub(Float.mul(sb4, sb4), sc4);
+    if Float.cmp(sd4, 0) != 2 then ray(s, 25, a, b, c, d, e, f) else
+    let sn4 := Float.neg(sb4);
+    let st4 := Float.sub(sn4, Float.sqrt(sd4));
+    if Float.cmp(st4, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st4) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 25, a, b, c, d, e, f)
+  else if st = 25 then
+    let sx5 := Float.sub(d, byteGet64(s, 320));
+    let sy5 := Float.sub(e, byteGet64(s, 328));
+    let sz5 := Float.sub(f, byteGet64(s, 336));
+    let sb5 := Float.add(Float.add(Float.mul(sx5, a), Float.mul(sy5, b)), Float.mul(sz5, c));
+    let sc5 := Float.sub(Float.add(Float.add(Float.mul(sx5, sx5), Float.mul(sy5, sy5)), Float.mul(sz5, sz5)), Float.mul(byteGet64(s, 344), byteGet64(s, 344)));
+    let sd5 := Float.sub(Float.mul(sb5, sb5), sc5);
+    if Float.cmp(sd5, 0) != 2 then ray(s, 26, a, b, c, d, e, f) else
+    let sn5 := Float.neg(sb5);
+    let st5 := Float.sub(sn5, Float.sqrt(sd5));
+    if Float.cmp(st5, byteGet64(s, 384)) = 2 && Float.cmp(byteGet64(s, 728), st5) = 2 then ray(s, 27, 0, 0, c, d, e, f)
+    else ray(s, 26, a, b, c, d, e, f)
+  else if st = 26 then
+    let ndl := Float.add(Float.add(Float.mul(byteGet64(s, 576), a), Float.mul(byteGet64(s, 584), b)), Float.mul(byteGet64(s, 592), c));
+    if Float.cmp(ndl, 0) != 2 then ray(s, 27, 0, 0, c, d, e, f) else
+    let hx := Float.sub(a, byteGet64(s, 632));
+    let hy := Float.sub(b, byteGet64(s, 640));
+    let hz := Float.sub(c, byteGet64(s, 648));
+    let hk := Float.div(byteGet64(s, 512), Float.sqrt(Float.add(Float.add(Float.mul(hx, hx), Float.mul(hy, hy)), Float.mul(hz, hz))));
+    let ndh := Float.add(Float.add(Float.mul(Float.mul(hx, hk), byteGet64(s, 576)), Float.mul(Float.mul(hy, hk), byteGet64(s, 584))), Float.mul(Float.mul(hz, hk), byteGet64(s, 592)));
+    if Float.cmp(ndh, 0) != 2 then ray(s, 27, ndl, 0, c, d, e, f) else
+    let p2 := Float.mul(ndh, ndh);
+    let p4 := Float.mul(p2, p2);
+    let p8 := Float.mul(p4, p4);
+    let p16 := Float.mul(p8, p8);
+    ray(s, 27, ndl, Float.mul(Float.mul(p16, p16), byteGet64(s, 432)), c, d, e, f)
+  else if st = 27 then
+    let shade := Float.add(Float.mul(a, byteGet64(s, 424)), byteGet64(s, 416));
+    let part := Float.mul(Float.sub(byteGet64(s, 512), byteGet64(s, 624)), byteGet64(s, 736));
+    let ar7 := byteSet64(s, 752, Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 600), shade), b), part), byteGet64(s, 752)));
+    let ag7 := byteSet64(s, 760, Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 608), shade), b), part), byteGet64(s, 760)));
+    let ab7 := byteSet64(s, 768, Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 616), shade), b), part), byteGet64(s, 768)));
+    let w7 := Float.mul(byteGet64(s, 736), byteGet64(s, 624));
+    let w8 := byteSet64(s, 736, w7);
+    if Float.cmp(byteGet64(s, 440), w7) = 2 then ray(s, 30, byteGet64(s, 752), byteGet64(s, 760), byteGet64(s, 768), d, e, f) else
+    let two := Float.mul(Float.add(Float.add(Float.mul(byteGet64(s, 632), byteGet64(s, 576)), Float.mul(byteGet64(s, 640), byteGet64(s, 584))), Float.mul(byteGet64(s, 648), byteGet64(s, 592))), byteGet64(s, 528));
+    ray(s, 29, Float.sub(byteGet64(s, 632), Float.mul(byteGet64(s, 576), two)), Float.sub(byteGet64(s, 640), Float.mul(byteGet64(s, 584), two)), Float.sub(byteGet64(s, 648), Float.mul(byteGet64(s, 592), two)), d, e, f)
+  else if st = 28 then
+    let sky := Float.mul(Float.add(b, byteGet64(s, 512)), byteGet64(s, 488));
+    ray(s, 30, Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 472), sky), byteGet64(s, 448)), byteGet64(s, 736)), byteGet64(s, 752)),
+      Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 480), sky), byteGet64(s, 456)), byteGet64(s, 736)), byteGet64(s, 760)),
+      Float.add(Float.mul(Float.add(Float.mul(byteGet64(s, 488), sky), byteGet64(s, 464)), byteGet64(s, 736)), byteGet64(s, 768)), d, e, f)
+  else if st = 29 then
+    let rk := Float.div(byteGet64(s, 512), Float.sqrt(Float.add(Float.add(Float.mul(a, a), Float.mul(b, b)), Float.mul(c, c))));
+    let rx := Float.mul(a, rk);
+    let ry := Float.mul(b, rk);
+    let rz := Float.mul(c, rk);
+    let ox9 := byteSet64(s, 656, Float.add(Float.mul(byteGet64(s, 576), byteGet64(s, 384)), byteGet64(s, 680)));
+    let oy9 := byteSet64(s, 664, Float.add(Float.mul(byteGet64(s, 584), byteGet64(s, 384)), byteGet64(s, 688)));
+    let oz9 := byteSet64(s, 672, Float.add(Float.mul(byteGet64(s, 592), byteGet64(s, 384)), byteGet64(s, 696)));
+    let bounce := byteGet64(s, 744);
+    if bounce >= 4 then ray(s, 30, byteGet64(s, 752), byteGet64(s, 760), byteGet64(s, 768), d, e, f) else
+    let bo9 := byteSet64(s, 744, bounce + 1);
+    let x9 := byteSet64(s, 632, rx);
+    let y9 := byteSet64(s, 640, ry);
+    let z9 := byteSet64(s, 648, rz);
+    ray(s, 10, rx, ry, rz, byteGet64(s, 568), e, f)
+  else if st = 30 then
+    if Float.cmp(a, byteGet64(s, 512)) = 2 then ray(s, 30, 4607182418800017408, b, c, d, e, f)
+    else if Float.cmp(0, a) = 2 then ray(s, 30, 0, b, c, d, e, f)
+    else if Float.cmp(b, byteGet64(s, 512)) = 2 then ray(s, 30, a, 4607182418800017408, c, d, e, f)
+    else if Float.cmp(0, b) = 2 then ray(s, 30, a, 0, c, d, e, f)
+    else if Float.cmp(c, byteGet64(s, 512)) = 2 then ray(s, 30, a, b, 4607182418800017408, d, e, f)
+    else if Float.cmp(0, c) = 2 then ray(s, 30, a, b, 0, d, e, f)
+    else
+    let qr := byteSet64(s, 776, Float.add(a, byteGet64(s, 776)));
+    let qg := byteSet64(s, 784, Float.add(b, byteGet64(s, 784)));
+    let qb := byteSet64(s, 792, Float.add(c, byteGet64(s, 792)));
+    let n := byteGet64(s, 832);
+    let n1 := byteSet64(s, 832, Bit.add(n, 1));
+    if Bit.and(n, 15) != 15 then ray(s, 3, a, b, c, d, e, f) else
+    let rr := byteSet64(s, 800, Float.add(Float.mul(byteGet64(s, 776), byteGet64(s, 552)), byteGet64(s, 800)));
+    let rg := byteSet64(s, 808, Float.add(Float.mul(byteGet64(s, 784), byteGet64(s, 552)), byteGet64(s, 808)));
+    let rb := byteSet64(s, 816, Float.add(Float.mul(byteGet64(s, 792), byteGet64(s, 552)), byteGet64(s, 816)));
+    let zr := byteSet64(s, 776, 0);
+    let zg := byteSet64(s, 784, 0);
+    let zb := byteSet64(s, 792, 0);
+    if n = 16383 then 0 else ray(s, 3, a, b, c, d, e, f)
+  else if st < 64 then 0
+  else
+    let o := st - 64;
+    let ik := Float.div(byteGet64(s, 512), byteGet64(s, o + 24));
+    let ix := byteSet64(s, 576, Float.mul(Float.sub(Float.add(Float.mul(a, d), byteGet64(s, 656)), byteGet64(s, o)), ik));
+    let iy := byteSet64(s, 584, Float.mul(Float.sub(Float.add(Float.mul(b, d), byteGet64(s, 664)), byteGet64(s, o + 8)), ik));
+    let iz := byteSet64(s, 592, Float.mul(Float.sub(Float.add(Float.mul(c, d), byteGet64(s, 672)), byteGet64(s, o + 16)), ik));
+    let ir := byteSet64(s, 600, byteGet64(s, o + 32));
+    let ig := byteSet64(s, 608, byteGet64(s, o + 40));
+    let ib := byteSet64(s, 616, byteGet64(s, o + 48));
+    let im := byteSet64(s, 624, byteGet64(s, o + 56));
+    ray(s, 11 + o / 64, a, b, c, d, e, f)
+
+-- r is the result of ray: 1 for a ray that hit the floor and needs the colour of the
+-- tile, 0 at the end of the row.
+partial def rays(s: MutBytes, r: u64) : u64
+  requires byteLen(s) = 848
+:= if r = 0 then 0 else
+  let cx := Float.toI64(Float.floor(byteGet64(s, 712)));
+  let cz := Float.toI64(Float.floor(byteGet64(s, 720)));
+  rays(s, ray(s, if Bit.and(Bit.add(cx, cz), 1) = 1 then 1 else 2, 0, 0, 0, 0, 0, 0))
+
+partial def row(y: u64, sums: Atomics) : u64 uses [Atomic]
+  requires y < 1024 && len(sums) = 3072
+:= let b := byteBufSet64(scene(), 105, Float.fromU64(y));
+  if byteBufLen(b) != 848 then 0 else
+  let r := ray(byteBufMutBytes(b), 3, 0, 0, 0, 0, 0, 0);
+  let done := rays(byteBufMutBytes(b), r);
+  let sr := atomicStore(sums, y, byteBufGet64(b, 100));
+  let sg := atomicStore(sums, y + 1024, byteBufGet64(b, 101));
+  atomicStore(sums, y + 2048, byteBufGet64(b, 102))
+
+partial def total(v: View, i: u64, end: u64, acc: u64) : u64
+  requires i <= end && end <= len(v)
+:= if i = end then acc else total(v, i + 1, end, Float.add(acc, get(v, i)))
+
+partial def pushNumber(b: ByteBuf, x: u64, k: u64) : ByteBuf
+  requires byteBufLen(b) <= 1000 && k <= 20
+  ensures byteBufLen(result) <= byteBufLen(b) + k
+:= if k = 0 then b
+  else if x < 10 then byteBufPush(b, 48 + x)
+  else byteBufPush(pushNumber(b, x / 10, k - 1), 48 + x % 10)
+
+def writeSome(s: Bytes) : u64 uses [Io]
+  ensures result <= byteLen(s)
+:= try Io.write(Io.stdout, s)
+  catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+partial def writeAll(s: Bytes, at: u64) : bool uses [Io]
+  requires at <= byteLen(s)
+:= if at = byteLen(s) then true
+  else
+    let n := writeSome(byteSlice(s, at, byteLen(s)));
+    if n = 0 then false else writeAll(s, at + n)
+
+-- (long long)(x * 100.0 + 0.5). The sums are positive.
+def hundredths(x: u64) : u64 := Float.toI64(Float.add(Float.mul(x, 4636737291354636288), 4602678819172646912))
+
+partial def main() : u64 uses [Atomic, Io] :=
+  let sums := parFor(buffer(3072), 1024, row);
+  let tr := total(borrow(sums), 0, 1024, 0);
+  let tg := total(borrow(sums), 1024, 2048, 0);
+  let tb := total(borrow(sums), 2048, 3072, 0);
+  let a := pushNumber(byteBufAppend(byteBuf(0), lit("RESULT=")), hundredths(tr), 20);
+  let b := pushNumber(byteBufPush(a, 58), hundredths(tg), 20);
+  let c := pushNumber(byteBufPush(b, 58), hundredths(tb), 20);
+  let out := byteBufPush(c, 10);
+  if writeAll(byteBufBytes(out), 0) then 0 else 1

@@ -1,0 +1,7 @@
+-- wrong in 0.0.3.12 on: arm64
+-- expect: 3176
+partial def f(i: u64, n: u64, j: u64, q: u64, t: u64, s: u64) : u64 :=
+  if i >= n then Bit.add(Bit.mul(j, 1000), s) else
+  if j = q then f(i + 1, n, j, q, i, i) else
+  f(i + 1, Bit.add(Bit.mul(t, 3), Bit.mul(t, 56)), t, q, n, s)
+#eval f(5, 40, 8, 3, 3, 1)

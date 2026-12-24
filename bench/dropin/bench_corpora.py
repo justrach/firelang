@@ -117,6 +117,16 @@ def packages_table(src, dst):
                 row[k] = v
 
 
+def packages_records(src, lines, array):
+    """The same table as small flat JSON records, one on each line and all in one array."""
+    names = ('package', 'version', 'section', 'installed', 'size', 'description')
+    with open(src, encoding='utf-8') as fh:
+        rows = [json.dumps({k: int(v) if v.isdigit() and k in ('installed', 'size') else v for k, v in zip(names, line.rstrip('\n').split('\t'))},
+                           ensure_ascii=False, separators=(',', ':')) for line in fh]
+    lines.write_text(''.join(row + '\n' for row in rows), encoding='utf-8')
+    array.write_text('[' + ','.join(rows) + ']\n', encoding='utf-8')
+
+
 def access_log(dst, seed, rows):
     """Variable-width web log. The only generated input; no public one is as large."""
     rng = random.Random(seed)
@@ -203,6 +213,7 @@ def build(split, root, dl):
     slice_lines(dl / 'contents.gz', root / 'contents.txt', 300_000_000 if held else 90_000_000, 100_000_000)
     slice_lines(dl / 'packages.gz', root / 'packages.txt', 0, 1 << 40)
     packages_table(root / 'packages.txt', root / 'packages.tsv')
+    packages_records(root / 'packages.tsv', root / 'packages.ndjson', root / 'packages.json')
     access_log(root / 'access.tsv', 77003 if held else 4242, 500_000)
     if held:
         with tarfile.open(dl / 'flights.tar.gz') as tar:
@@ -296,6 +307,12 @@ def workloads(split, threads):
     jq('doc-keys', ['-r', '.versions | keys[]', 'pretty.json'])
     jq('doc-iterate', ['-r', '.versions[] | .version + " " + .dist.shasum', 'compact.json'])
     jq('slurp-map', ['-s', '-c', 'map(.vers) | length', 'crates.ndjson'])
+
+    if not held:  # these have no held-out counterpart yet
+        jq('records-select', ['-c', 'select(.installed > 10000)', 'packages.ndjson'])
+        jq('records-project', ['-c', 'select(.size > 1000000) | {package, version}', 'packages.ndjson'])
+        jq('array-count', ['map(select(.installed > 10000)) | length', 'packages.json'])
+        jq('array-group', ['-c', 'group_by(.section) | map({section: .[0].section, n: length})', 'packages.json'])
 
     def grep(name, fire, rg, unordered=False):
         rg = ['--no-config', '-j', j, *rg]

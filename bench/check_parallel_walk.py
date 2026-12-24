@@ -52,7 +52,7 @@ def builds(work):
     exe = work / 'walk'
     subprocess.run([str(ROOT / 'firec'), 'build', str(EXAMPLE), '-o', str(exe)], check=True, capture_output=True)
     yield 'native', [exe]
-    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static')
+    cross, qemu = shutil.which('aarch64-linux-gnu-gcc'), shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')
     if platform.machine() == 'x86_64' and cross and qemu:
         obj, arm = work / 'walk-arm64.o', work / 'walk-arm64'
         with open(EXAMPLE, 'rb') as src:

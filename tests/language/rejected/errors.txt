@@ -1,0 +1,111 @@
+### 1:41 duplicate error case
+def parse(s: Bytes): u64 throws [Empty, Empty] := if len(s) = 0 then throw Empty else 0
+
+### 1:178 at most 32 error cases
+def f(x: u64): u64 throws [E0, E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12, E13, E14, E15, E16, E17, E18, E19, E20, E21, E22, E23, E24, E25, E26, E27, E28, E29, E30, E31, E32] := x
+
+### 1:38 an error carries one u64: Name(u64)
+def parse(s: Bytes): u64 throws [Bad(Bytes)] := 0
+
+### 2:1 expected ')'
+def f(x: u64): u64 := (x +% 1
+def zero(): u64 := 0
+
+### 2:43 expected 'then' after catch name
+def f(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def g(x: u64): u64 := try f(x) catch Zero 0
+
+### 1:27 expected '[' after throws
+def f(x: u64): u64 throws Zero := if x = 0 then throw Zero else x
+
+### 1:31 a function that throws returns u64, bool, nat or Buffer
+def f(x: u64): ByteBuf throws [Zero] := if x = 0 then throw Zero else byteBuf(x)
+
+### 1:33 expected ']' after throws
+def f(x: u64): u64 throws [Zero Big] := x
+
+### 2:23 expected a call after try
+def half(x: u64): u64 := x / 2
+def f(x: u64): u64 := try half
+
+### 1:28 expected lock after with
+def f(x: u64): u64 := with x
+
+### 1:45 expected lock(slot)
+def f(x: u64): u64 uses [Lock] := with lock x do x
+
+### 1:46 expected ')' after lock slot
+def f(x: u64): u64 uses [Lock] := with lock(1, 2) do x
+
+### 1:48 expected do after lock(slot)
+def f(x: u64): u64 uses [Lock] := with lock(1) x
+
+### 1:63 expected ';' after deferred action
+def f(x: u64): u64 uses [Console.Write] := defer printWord(0) printWord(x)
+
+### 1:64 throw requires a return position
+def f(x: u64): u64 throws [Zero] := 100 / (if x = 0 then throw Zero else x)
+
+### 1:47 error `Zero` is not in the throws list of this function; add it there or catch it
+def check(x: u64): u64 := if x = 0 then throw Zero else x
+
+### 1:65 error `Big` carries a value: throw it with one, or catch it
+def check(x: u64): u64 throws [Big(u64)] := if x > 9 then throw Big else x
+
+### 1:60 error `Big` carries no value here; declare it as Name(u64) in the throws list
+def check(x: u64): u64 throws [Big] := if x > 9 then throw Big(x) else x
+
+### 1:67 an error with a value needs a u64 or bool result
+def make(n: u64): Buffer throws [Big(u64)] := if n > 9 then throw Big(n) else buffer(n)
+
+### 1:5 declared error `Odd` is never raised or propagated
+def half(x: u64): u64 throws [Odd] := x / 2
+
+### 2:27 this call does not throw `Big`
+def f(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def g(x: u64): u64 := try f(x) catch Zero then 0 catch Big then 9
+
+### 2:40 `return` in a handler needs a call that is bound by let or returned
+def f(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def g(x: u64): u64 := max(x, 1) +% try f(x) catch Zero then return 0
+
+### 2:43 this error carries no value
+def f(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def g(x: u64): u64 := try f(x) catch Zero(n) then n
+
+### 2:27 try requires a throwing call
+def half(x: u64): u64 := x / 2
+def f(x: u64): u64 := try half(x) catch _ then 0
+
+### 1:63 invalid expression in postcondition
+def f(x: u64): u64 throws [Zero] ensures (if x = 0 then throw Zero else result > 0) := if x = 0 then throw Zero else x
+
+### 2:23 unhandled error Zero; catch the error or propagate it with try and throws
+def check(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def f(x: u64): u64 := check(x)
+
+### 1:62 unhandled error Files.Missing; catch the error or propagate it with try and throws
+def f(): u64 uses [Files.Read] := { let p := bytes("a.txt"); Files.fileBytes(borrow(p)) }
+
+### 1:30 unhandled error Io.Denied; catch the error or propagate it with try and throws
+def main(): u64 uses [Io] := Io.write(1, "hello\n")
+
+### 2:37 throwing call requires error handling
+def check(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def f(x: u64): u64 ensures result = check(x) := x
+
+### 2:37 invalid expression in a proof or contract
+def check(x: u64): u64 throws [Zero] := if x = 0 then throw Zero else x
+def f(x: u64): u64 ensures result = try check(x) catch Zero then 0 := x
+
+### 1:5 declared error `B` is never raised or propagated
+def f(x: u64): u64 throws [A, B] := if x = 0 then throw A else x
+
+### 5:58 a `catch` that gives a value cannot change a ByteBuf from outside; use the value of the `try` in an `if` behind it
+def check(x: u64): u64 throws [Aa, Bb(u64)] := { if x = 0 { throw Aa; } if x = 1 { throw Bb(x); } return x; }
+def add(b: ByteBuf, x: u64): u64 := { push(b, x); return len(b); }
+def f(x: u64): u64 := {
+  let b := byteBuf(4);
+  let z := try check(x) catch Aa then 1 catch Bb(e) then add(b, e);
+  return z +% len(b);
+}

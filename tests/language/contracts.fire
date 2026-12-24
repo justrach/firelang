@@ -1,0 +1,215 @@
+-- requires is what a caller must show. The body may use it.
+def pred(x: u64) : u64 requires x > 0 := x - 1
+#eval pred(1) -- = 0
+#eval pred(18446744073709551615) -- = 18446744073709551614
+-- A test, a requires of the caller or a constant argument shows it.
+def predOrZero(x: u64) : u64 := if x > 0 then pred(x) else 0
+def predTwice(x: u64) : u64 requires x >= 2 := pred(pred(x))
+#eval predOrZero(0) -- = 0
+#eval predOrZero(5) -- = 4
+#eval predTwice(2) -- = 0
+
+-- Several requires hold together.
+def spread(low: u64, high: u64, n: u64) : u64
+  requires low <= high
+  requires n > 0
+  requires high <= 1000000
+:= (high - low) * 100 / n
+#eval spread(3, 3, 1) -- = 0
+#eval spread(0, 1000000, 1) -- = 100000000
+#eval spread(10, 20, 3) -- = 333
+-- requires can speak about a text.
+def lastByte(s: Bytes) : u64 requires len(s) > 0 := s[len(s) - 1]
+def lastOr(s: Bytes) : u64 := if len(s) > 0 then lastByte(s) else 0
+#eval lastByte("abc") -- = 99
+#eval lastOr("") -- = 0
+
+-- ensures states what the result is, and the caller uses it.
+def wrapped(i: u64, n: u64) : u64
+  requires i < n
+  ensures result < n
+:= (i + 1) % n
+def twoSteps(i: u64, n: u64) : u64 requires i < n := n - 1 - wrapped(wrapped(i, n), n)
+#eval wrapped(6, 8) -- = 7
+#eval wrapped(7, 8) -- = 0
+#eval wrapped(0, 1) -- = 0
+#eval twoSteps(6, 8) -- = 7
+-- Several ensures, and one that compares the result with two parameters.
+def larger(a: u64, b: u64) : u64
+  ensures result >= a
+  ensures result >= b
+  ensures result = a || result = b
+:= if a > b then a else b
+def aboveBoth(a: u64, b: u64) : u64 := let m := larger(a, b); m - a + (m - b)
+#eval larger(3, 3) -- = 3
+#eval larger(2, 9) -- = 9
+#eval aboveBoth(2, 9) -- = 7
+#eval aboveBoth(9, 2) -- = 7
+def capped(x: u64) : u64
+  ensures result <= 100 && result <= x
+  ensures x <= 100 -> result = x
+:= if x > 100 then 100 else x
+def roomLeft(x: u64) : u64 := 100 - capped(x)
+#eval roomLeft(0) -- = 100
+#eval roomLeft(101) -- = 0
+
+-- A postcondition is proved on every path, also where the body returns early.
+def atMostNine(x: u64) : u64
+  ensures result <= 9
+:= {
+  if x < 10 { return x; }
+  if x < 100 { return x / 10; }
+  x % 10
+}
+def digitFromEnd(x: u64) : u64 := 9 - atMostNine(x)
+#eval atMostNine(9) -- = 9
+#eval atMostNine(73) -- = 7
+#eval atMostNine(1234) -- = 4
+#eval digitFromEnd(10) -- = 8
+
+-- The ensures of a function with a loop is all that a caller knows about it.
+def count(s: Bytes, c: u64) : u64
+  ensures result <= len(s)
+:= {
+  let n := 0;
+  for i in 0..len(s) {
+    if s[i] = c && n < i + 1 { n += 1; }
+  }
+  min(n, len(s))
+}
+def others(s: Bytes, c: u64) : u64 := len(s) - count(s, c)
+#eval others("banana", 'a') -- = 3
+#eval others("", 'a') -- = 0
+partial def place(s: Bytes, i: u64, c: u64) : u64
+  requires i <= len(s)
+  ensures i <= result && result <= len(s)
+  ensures result = len(s) || s[result] = c
+:= if i = len(s) then i else if s[i] = c then i else place(s, i + 1, c)
+-- The second ensures makes s[i] safe behind the test.
+def found(s: Bytes) : u64 := let i := place(s, 0, '='); if i < len(s) then s[i] + i else 0
+#eval found("ab=1") -- = 63
+#eval found("ab") -- = 0
+#eval found("=") -- = 61
+
+-- Contracts of bool functions.
+def isEven(x: u64) : bool
+  ensures result -> x % 2 = 0
+  ensures !result -> x % 2 = 1
+:= x % 2 = 0
+def half(x: u64) : u64 := if isEven(x) then x / 2 else (x - 1) / 2
+#eval isEven(0) -- = true
+#eval half(9) -- = 4
+#eval half(10) -- = 5
+def inRange(x: u64) : bool ensures result = (10 <= x && x < 20) := x >= 10 && x < 20
+def offset(x: u64) : u64 := if inRange(x) then x - 10 else 99
+#eval offset(10) -- = 0
+#eval offset(19) -- = 9
+#eval offset(20) -- = 99
+#eval offset(9) -- = 99
+
+-- A plain def can be used inside a contract.
+def fits(x: u64) : bool := x < 1000
+def times1000(x: u64) : u64 requires fits(x) ensures result < 1000000 := x * 1000
+#eval times1000(999) -- = 999000
+
+-- The length of a buffer that comes back.
+def letters(n: u64) : ByteBuf
+  requires n <= 1000
+  ensures len(result) = n
+:= byteBuf(n)
+def lettersLast(n: u64) : u64 requires n > 0 && n <= 1000 := let b := letters(n); b[n - 1]
+#eval lettersLast(1) -- = 0
+#eval lettersLast(1000) -- = 0
+def filled(n: u64, c: u64) : ByteBuf
+  ensures len(result) > 0
+:= {
+  let b := byteBuf(0);
+  push(b, c);
+  for i in 1..n { push(b, c); }
+  if len(b) = 0 { push(b, c); }
+  b
+}
+def firstFilled(n: u64) : u64 := let b := filled(n, 'q'); b[0] *% 100 +% len(b)
+#eval firstFilled(0) -- = 11301
+#eval firstFilled(5) -- = 11305
+
+-- A refinement type is a u64 with a condition. A parameter requires it.
+type Digit := u64 where self < 10
+type Even := u64 where self % 2 = 0
+def glyph(d: Digit) : u64 := '0' + d
+def sumDigits(a: Digit, b: Digit) : u64 := a + b
+#eval glyph(0) -- = 48
+#eval glyph(9) -- = 57
+#eval sumDigits(9, 9) -- = 18
+-- A refined result promises it.
+def lastDigit(x: u64) : Digit := x % 10
+def lastGlyph(x: u64) : u64 := glyph(lastDigit(x))
+def room(x: u64) : u64 := 9 - lastDigit(x)
+#eval lastGlyph(1234) -- = 52
+#eval room(18446744073709551615) -- = 4
+-- The type is also a test.
+def checkedGlyph(x: u64) : u64 := if Digit(x) then glyph(x) else '?'
+#eval Digit(9) -- = true
+#eval Digit(10) -- = false
+#eval checkedGlyph(10) -- = 63
+#eval checkedGlyph(3) -- = 51
+def next(d: Digit) : Digit := (d + 1) % 10
+#eval next(next(9)) -- = 1
+def halfOfEven(x: Even) : u64 := x / 2
+#eval halfOfEven(0) -- = 0
+#eval halfOfEven(8) -- = 4
+
+-- A theorem is proved for every value of its parameters. -> and → mean: if.
+theorem wrapsAtEnd(n: u64) : n > 0 -> wrapped(n - 1, n) = 0 := by decide
+theorem advances(i: u64, n: u64) : i < n → i + 1 < n → wrapped(i, n) = i + 1 := by decide
+theorem largerWins(a: u64, b: u64) :
+  a <= b → larger(a, b) = b
+:= by decide
+theorem symmetric(a: u64, b: u64) : larger(a, b) = larger(b, a) := by decide
+theorem evenHalf(x: u64) : isEven(x) -> half(x) * 2 = x := by decide
+theorem noParameter() : pred(1) = 0 := by decide
+theorem nextInRange(d: Digit) : next(d) < 10 := by decide
+theorem nextOfNine(d: Digit) : d = 9 -> next(d) = 0 := by decide
+theorem signs(a: u64, b: u64) : a -% b +% b = a := by decide
+theorem either(x: u64) : x < 10 || x >= 10 := by decide
+theorem bits(x: u64) : x & 7 = x % 8 := by decide
+#eval wrapped(2, 3) + half(wrapped(2, 3)) -- = 0
+-- A buffer that does not change is the same text for each function that reads it.
+def firstOf(s: Bytes) : u64 := if len(s) > 0 then s[0] else 0
+def sameTwice(b: ByteBuf) : u64 := { let a := firstOf(b); let c := firstOf(b); if a = c { 1 } else { 100 / 0 } }
+def sameShown(x: u64) : u64 := sameTwice(push(byteBuf(0), x))
+#eval sameShown(3)  -- = 1
+-- What is known of a part or a borrowed text inside an arm is known behind it, under the same test.
+def partOfPart(p: u64, s: Bytes) : u64 := { if p > 1 && len(s) > 9 { let a := s[0..3]; let b := a[1..3]; p = len(b); } p }
+#eval partOfPart(5, "0123456789")  -- = 2
+#eval partOfPart(5, "012")  -- = 5
+def twoTests(p: u64, s: Bytes) : u64 := {
+  let k := 0;
+  if len(s) > 9 { let a := s[0..3]; k = len(a); }
+  if len(s) > 9 { p = s[k]; }
+  p
+}
+#eval twoTests(1, "0123456789")  -- = 51
+def bufferInArm(p: u64) : u64 := { if p > 1 { let b := byteBuf(3); let j := lineEnd(b, 0); let a := b[0..j]; p = len(a); } p }
+#eval bufferInArm(2)  -- = 3
+partial def total(v: MutBytes, i: u64) : u64 := if i >= len(v) then 0 else let _ := byteSet(v, i, i); i + 1 - 1 +% total(v, i + 1)
+partial def changedInArm(p: u64, s: Bytes) : u64 :=
+  let n := if p > 1 then
+      let b := byteBuf(5);
+      let t := total(byteBufMutBytes(b), 0);
+      let c := len(b);
+      t +% lineEnd(byteBufBytes(b), 1) *% 100 +% c *% 10000
+    else 0;
+  if p > 7 then changedInArm(p - 7, s) else n
+#eval changedInArm(3, "")  -- = 50510
+#eval changedInArm(8, "")  -- = 0
+-- In requires and ensures an equation behind a let is still a comparison: the := behind it begins the body.
+def afterLet(s: Bytes, x: u64) : u64
+  requires let n := 2; len(s) = n + 1
+  requires let y := x; y < 9
+  ensures let y := result; y = x + 3
+:= let a := len(s); let b := a + x; b
+#eval afterLet("abc", 4)  -- = 7
+def clauseThenBlock(x: u64) : u64 requires let n := 5; x = n ensures let r := result; r = 6 := { let y := x; y += 1; y }
+#eval clauseThenBlock(5)  -- = 6
+theorem letThenEquation(x: u64) : let y := x; y = x := by decide

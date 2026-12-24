@@ -1,0 +1,24 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- expect: 5
+-- (byteLen(a) - 8) / 8 in a loop that needs many registers and keeps the length in one of them. The shift was
+-- by 4 places instead of 3.
+partial def fill(b: MutBytes, i: u64) : u64
+  requires i <= 64 && byteLen(b) = 64
+:= if i = 64 then 0 else
+  let w := byteSet(b, i, if i = 4 then 7 else 1);
+  fill(b, i + 1)
+partial def low(p: u64, q: u64, r: u64, a: Bytes, i: u64, s: u64, t: u64) : u64
+  requires byteLen(a) = 64 && i <= 7 && p <= 8 && s <= 32
+:= if i = 7 then 0 else
+  low((i * 1), q, r, a, i + 1, (i * 2), Bit.sub(Bit.sub(1, i), 9259542123273814144))
+partial def find(a: Bytes, i: u64, x: u64, b: Bytes) : u64
+  requires byteLen(a) = 64 && byteLen(b) = 64 && i <= 7
+:= if i = 7 then 99 else
+  let v := low((i * 1), Bit.shl(1, 1), 1, a, 0, (i * 4), x);
+  if Bit.and(x, 63) = ((byteLen(a) - 8) / 8) then Bit.add(i, v) else
+  find(a, i + 1, byteGet(b, i), b)
+partial def test() : u64 :=
+  let m := byteBuf(64);
+  let f := fill(byteBufMutBytes(m), 0);
+  find(byteBufBytes(m), 0, 1, byteBufBytes(m))
+#eval test()

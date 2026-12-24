@@ -1,0 +1,50 @@
+[
+  {
+    "name": "end-wraps-64",
+    "description": "The position after the span is computed in 64 bits, so a span that reaches the last position seems to end at 0.",
+    "old": "assign(first, last + 1, owner)",
+    "new": "assign(first, (last + 1) % SPACE, owner)"
+  },
+  {
+    "name": "total-wraps-64",
+    "description": "The total is kept in 64 bits, so an owner of every position is reported with 0 positions.",
+    "old": "out.append(str(totals.get(numbers[0], 0)))",
+    "new": "out.append(str(totals.get(numbers[0], 0) % SPACE))"
+  },
+  {
+    "name": "no-merge-above",
+    "description": "A painted span is not joined with a run of the same owner that starts right after it.",
+    "old": "if i + 1 < len(owners) and owners[i + 1] == owner:",
+    "new": "if False:"
+  },
+  {
+    "name": "no-merge-below",
+    "description": "A painted span is not joined with a run of the same owner that ends right before it.",
+    "old": "if i > 0 and owners[i - 1] == owner:",
+    "new": "if False:"
+  },
+  {
+    "name": "owner-zero-is-nobody",
+    "description": "Owner 0 doubles as the mark for positions without an owner when a position is looked up.",
+    "old": "out.append('none' if owner is None else str(owner))",
+    "new": "out.append(str(owner) if owner else 'none')"
+  },
+  {
+    "name": "ends-swapped",
+    "description": "A span whose first position is above its last one is painted with the ends exchanged instead of being empty.",
+    "old": "            if first > last:\n                continue\n",
+    "new": "            first, last = min(first, last), max(first, last)\n"
+  },
+  {
+    "name": "stale-totals",
+    "description": "Only the first run under a new span is subtracted from the total of its old owner.",
+    "old": "for k in range(i, j):",
+    "new": "for k in range(i, min(j, i + 1)):"
+  },
+  {
+    "name": "gaps-counted",
+    "description": "Stretches without an owner that lie between two runs are counted as runs too.",
+    "old": "out.append(str(len(owners) - owners.count(None)))",
+    "new": "out.append(str(len(owners) - (owners[0] is None) - (len(owners) > 1 and owners[-1] is None)))"
+  }
+]

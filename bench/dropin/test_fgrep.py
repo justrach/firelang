@@ -26,6 +26,23 @@ that these cases agree:
 - With -q, -l and -L GNU grep leaves standard input where the last of its reads has ended. It reads 96 KiB at a time,
   but behind a line of several KiB that a read has cut it can be less, depending on where malloc has put the buffer.
   fgrep leaves it at the end of a block of 96 KiB.
+- -z and a file in which one of GNU grep's reads brings nothing but NUL bytes: it drops them all, though the first one may
+  end a line, and that line then goes on behind them. Its reads have different sizes, so this comes and goes.
+
+-P follows PCRE2 10.42, which GNU grep 3.11 uses in Ubuntu 24.04. There \\w, \\d, \\s, \\b and [[:alpha:]] know
+only ASCII in a UTF-8 locale as well, and -i knows all letters; later versions differ. The known differences:
+
+- \\p and \\P know the general categories, the scripts, Any, L&, Xan, Xps, Xsp, Xwd and Xuc, all with the characters of
+  Unicode 14.0.0 as in PCRE2 10.42, but not the other properties, like Alphabetic, Emoji or bidi classes.
+- Refused with exit code 2 and a message that names it: those properties, \\X, \\G, \\C, (?|...), conditions, recursion and calls of
+  groups, verbs like (*FAIL) or (*UCP), callouts, (?J), (?xx), a back-reference inside its own group or in a group that looks
+  behind, and the interval {65535}.
+- Where GNU grep gives up with "exceeded PCRE's backtracking limit" and exit code 2, as for (a+)+$ and a line of 60 KB,
+  fgrep has the answer.
+- `printf 'cb\\n' | grep -P '(?=cb)x?c'` finds nothing, because PCRE2 looks for the last c behind the first one, which the
+  group that looks ahead has named already. With (*NO_START_OPT) before it the pattern is found, and so it is by fgrep.
+- `printf xxccb | grep -P '(?>.+b|)cc'` finds "cc", though the group has taken "ccb" and does not give it back. That is the
+  machine code of PCRE2. With (*NO_JIT) before the pattern its interpreter finds nothing, and neither does fgrep.
 """
 import argparse
 import os
@@ -39,6 +56,7 @@ import sys
 import tempfile
 import termios
 import time
+import unicodedata
 
 
 def resolve_bin(arg):
@@ -887,6 +905,22 @@ def check_left_input(ref_grep, candidate, work, env):
                     raise AssertionError(f'cat {name} | {args}{" > /dev/null" * null}: cat ends with {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
                                          f'{str(got[1])[:100]} for {str(want[1])[:100]}, {got[2]} for {want[2]}')
                 passed += 1
+    # lines, runs of lines for -v and NUL bytes at the borders of the blocks that GNU grep reads
+    for border in (98304, 196608):
+        for off in (-2, 0, 2):
+            at = border + off
+            lines, runs = b'q\n' * ((at - 4) // 2), b'k\n' * (at // 2 - 2)
+            shapes = ((lines + b'5 k\n' + b'q\n' * 70000, ('-q k', '-l k', '-L k', '-m1 k', '-q -v q')),
+                      (lines + b'\0\n5\n' + b'q\n' * 70000, ('-I -q 5', '-I -l 5', '-I -L 5', '-I 5', '-I -m1 5')),
+                      (runs + b'q\n' * 5 + b'k\n' + b'q\n' * 7 + b'k\n' * 70000, ('-v -m1 k', '-v -m2 k', '-v -m3 k', '-v -m4 k', '-v -m7 k')))
+            for data, some in shapes:
+                (work / 'in_border').write_bytes(data)
+                for args, null in [(args, null) for args in some for null in (False, True)]:
+                    want, got = (left(binary, args.split(), 'border', 0, null) for binary in (ref_grep, candidate))
+                    if got != want:
+                        raise AssertionError(f'{args}{" > /dev/null" * null}, a line that ends at {at}: standard input left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, '
+                                             f'{str(got[1])[:100]} for {str(want[1])[:100]}')
+                    passed += 1
     for script in ('"$0" -m1 5; head -1', '"$0" -m2 -A3 7; "$0" -m1 7; tail -n 1', 'n=0; while "$0" -m1 1; do n=$((n+1)); done; echo $n',
                    'while "$0" -m1 "1$"; do read x; echo "then $x"; done', '"$0" -c 5; cat', '"$0" -q 5; cat', '"$0" 9 > /dev/null; cat', 'cat in_few | ("$0" -m1 5; cat >/dev/null)'):
         want, got = (subprocess.run(['/bin/sh', '-c', script, str(binary)], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
@@ -935,8 +969,174 @@ def check_denied(ref_grep, candidate, root, env):
     return len(cases)
 
 
-def run_suite(candidate):
+def is_gnu_grep(ref_grep):
+    version = subprocess.run([str(ref_grep), '--version'], capture_output=True, timeout=30)
+    return b'GNU grep' in version.stdout
+
+
+EDGE_TEXT = b"""foo bar foobar
+
+bar-foo _foo foo_
+  b\\n a.b fox fx
+x1 b^a {1}a +a *a a{1
+the aa then other
+ end-
+foo
+"""
+
+# What GNU grep defines and other greps do not, or do in another way.
+GNU_CASES = [
+    # Word assertions
+    *[(f'assertion {mode or "BRE"} {pat}', [*([mode] if mode else []), *flags, pat], EDGE_TEXT)
+      for mode in ('', '-E')
+      for flags in ([], ['-o', '-b'], ['-c', '-v'])
+      for pat in (r'\bfoo\b', r'\<foo', r'foo\>', r'\Bfoo', r'foo\B', r'\<', r'\>', r'\b', r'\B', r'\bfoo\B',
+                  r'\<[a-z]*\>', r'\W\<.', r'.\>\W', r'\b\b', r'\b\B', r'^\b', r'\b$', r'\B$', r'x\>1', r'\<\>')],
+    ('assertions beside -w and -i', ['-w', '-i', '-n', r'FOO\>'], EDGE_TEXT),
+    ('assertion between literals', ['-c', r'bar\b-\bfoo'], EDGE_TEXT),
+    ('buffer anchors', ['-n', '-e', r'\`foo\>', '-e', r"end-\'"], EDGE_TEXT),
+    ('repeated group of assertions', ['-E', '-n', r'(\<foo\>.?)+$'], EDGE_TEXT),
+
+    # One byte named inside brackets
+    *[(f'bracket {pat}', ['-n', pat], EDGE_TEXT) for pat in
+      ('[[=a=]]', '[[.a.]b]*b', '[^[=a=]]', '[[=]=]a]', '[[.ab.]]', '[[=a]', '[[=a=]-c]', '[[.-.]]')],
+
+    # Empty alternatives
+    *[(f'empty alternative {" ".join(args)}', args, EDGE_TEXT) for args in (
+        ['-E', 'zz|'], ['-E', '|zz'], ['-E', 'foo(x|)bar'], ['-E', '(|x)1'], ['-E', 'a||zz'], ['-E', '(|)'], ['-E', '-o', '(foo|)(bar|)'],
+        [r'zz\|'], [r'\|zz'], [r'foo\(x\|\)bar'], ['-E', '-x', 'foo|'], ['-E', '-w', '-n', 'foo|'], ['-E', '-v', '-c', 'foo|'])],
+
+    # Quantifiers: several in a row, without an atom, {,n}, and `{` as a literal
+    *[(f'quantifier {" ".join(args)}', args, EDGE_TEXT) for args in (
+        [r'fo\?x'], [r'fo\+x'], [r'a\{1'], [r'\+a'], [r'\{1\}a'], ['*a'], [r'\(*a\)'], ['^*a'], [r'o\{,1\}x'],
+        ['-E', '-o', 'o+*x'], ['-E', '-o', 'o+?x'], ['-E', '-o', 'fo**'], ['-E', 'o{,1}x'], ['-E', 'o{,}x'], ['-E', 'o{2}{0}x'],
+        ['-E', 'a{1'], ['-E', 'a{1,x}'], ['-E', 'zz{x|fx'], ['-E', '*fx'], ['-E', 'a{2,1}'], [r'a\{2,1\}'], ['-E', 'a{}'])],
+
+    # -b and --byte-offset, also for context lines, -o and input read in pieces
+    ('-b', ['-b', 'foo'], EDGE_TEXT),
+    ('-b -n -H', ['-b', '-n', '-H', 'foo'], EDGE_TEXT),
+    ('--byte-offset -o', ['--byte-offset', '-o', '-F', 'foo'], EDGE_TEXT),
+    ('-b -v', ['-b', '-v', 'foo'], EDGE_TEXT),
+    ('-b -c', ['-b', '-c', 'foo'], EDGE_TEXT),
+    ('-b -C 1', ['-b', '-n', '-C', '1', 'fx'], EDGE_TEXT),
+    ('-b -A 1 -m 1', ['-b', '-A', '1', '-m', '1', '-F', 'foo'], EDGE_TEXT),
+    ('-b in two files', ['-b', '-F', 'foo', 'multi_a.txt', 'multi_b.txt'], None),
+    *[(f'-b in a big {place} {" ".join(args)}', ['-b', *args, *(['blocks.txt'] if place == 'file' else [])], place)
+      for place in ('file', 'pipe')
+      for args in (['-F', 'needle_32'], ['-F', '-n', '-o', 'final'], ['-E', '-c', 'q$'], ['-E', '[a-z]+_no_eol'], ['-B', '1', 'needle_3'])],
+
+    # -o prints matches, and with -v the only lines that have any are context
+    ('-v -o', ['-v', '-o', '-F', 'foo'], EDGE_TEXT),
+    ('-v -o, no line selected', ['-v', '-o', ''], EDGE_TEXT),
+    ('-v -o -C 1', ['-v', '-o', '-n', '-b', '-C', '1', 'foo'], EDGE_TEXT),
+    ('-v -o -c', ['-v', '-o', '-c', 'foo'], EDGE_TEXT),
+    ('-o -A 1', ['-o', '-A', '1', 'foo'], EDGE_TEXT),
+    ('-o -B 2', ['-o', '-B', '2', 'fx'], EDGE_TEXT),
+    ('-o of an empty match', ['-o', '-n', 'q*'], EDGE_TEXT),
+
+    # Context of no lines still separates groups
+    ('-A 0', ['-A', '0', 'foo'], EDGE_TEXT),
+    ('-B 0', ['-B', '0', '-n', '-F', 'foo'], EDGE_TEXT),
+    ('-C 0 -o', ['-C', '0', '-o', '-F', 'foo'], EDGE_TEXT),
+    ('--context=0', ['--context=0', '-F', 'foo'], EDGE_TEXT),
+    ('-A 0 in two files', ['-A', '0', '-F', 'foo', 'multi_a.txt', 'multi_b.txt'], None),
+    ('-A wins over a later -C', ['-A', '0', '-C', '1', '-n', 'fx'], EDGE_TEXT),
+    ('-B wins over an earlier -C', ['-C', '1', '-B', '0', '-n', 'fx'], EDGE_TEXT),
+    ('-C 1 -c', ['-C', '1', '-c', 'foo'], EDGE_TEXT),
+    ('-C 1 -l', ['-C', '1', '-l', 'foo'], EDGE_TEXT),
+
+    # The last one of -h and -H counts; -m 0 and an inverted empty pattern
+    ('-h -H', ['-h', '-H', 'foo'], EDGE_TEXT),
+    ('-H -h', ['-H', '-h', 'foo'], EDGE_TEXT),
+    ('-m 0', ['-m', '0', '-c', 'foo'], EDGE_TEXT),
+    ('-m 0 before a bad pattern', ['-m', '0', '['], EDGE_TEXT),
+    ('-m 0 -L', ['-m', '0', '-L', 'foo'], EDGE_TEXT),
+    ('-v -c with an empty pattern', ['-v', '-c', ''], EDGE_TEXT),
+    ('-v -c -w with an empty pattern', ['-v', '-c', '-w', ''], EDGE_TEXT),
+    ('-F -w with an empty pattern', ['-F', '-w', '-n', ''], EDGE_TEXT),
+    ('-F -x -w with an empty pattern', ['-F', '-x', '-w', '-n', ''], EDGE_TEXT),
+]
+
+
+def random_pattern(rng, ere):
+    anchors = ('^', '$', r'\b', r'\<', r'\>', r'\B')
+    atoms = ('foo', 'bar', 'a', 'b', 'x', '[ab]', '[^a]', '.', r'\.', '[a-z]', '[[:digit:]]', r'\w', r'\W', '_', 'aa', ' ', *anchors)
+    quantifiers = ('*', '+', '?', '{1,2}') if ere else ('*', r'\+', r'\?', r'\{1,2\}')
+    out = ''
+    for _ in range(rng.randint(1, 4)):
+        atom = rng.choice(atoms)
+        out += atom
+        if rng.random() < .25 and atom not in anchors:
+            out += rng.choice(quantifiers)
+        if rng.random() < .1:
+            out += '|' if ere else r'\|'
+    if rng.random() < .15:
+        out = f'({out})' if ere else rf'\({out}\)'
+    return out
+
+
+def random_case(rng):
+    words = ('foo', 'bar', 'foobar', 'a', 'ab', 'a_b', 'x1', 'foo-bar', '', 'error', 'Error', 'the', 'aa', 'aaa', 'b', ' ',
+             'foo bar', 'a.b', '(x)', 'end.', '_a')
+    lines = [' '.join(rng.choice(words) for _ in range(rng.randint(0, 5))) for _ in range(rng.randint(1, 12))]
+    text = '\n'.join(lines) + ('\n' if rng.random() < .9 else '')
+    mode = rng.choice(('-E', '-E', '', '-F'))
+    pattern = rng.choice(words) if mode == '-F' else random_pattern(rng, mode == '-E')
+    flags = [flag for flag in ('-i', '-v', '-w', '-x', '-c', '-n', '-o', '-q', '-b', '-h', '-H') if rng.random() < .13]
+    # GNU grep 3.11 has two bugs where -o meets -w, so these are not generated.
+    # `echo foo | grep -owx foo` prints an empty line after the match, and
+    # `echo foo aa the | grep -ow '[a-z].\{1,2\}'` misses `aa`, which it finds
+    # without `foo`: a shorter match is only tried for the first one of a line.
+    if '-o' in flags and '-w' in flags:
+        flags.remove('-w' if mode != '-F' or '-x' in flags else '-o')
+    if rng.random() < .2:
+        flags += [rng.choice(('-A', '-B', '-C')), str(rng.randint(0, 2))]
+    if rng.random() < .08:
+        flags += ['-m', str(rng.randint(1, 3))]
+    return [*([mode] if mode else []), *flags, '-e', pattern], text.encode()
+
+
+def check_random(candidate, ref_grep, work, env, count, seed):
+    """Random options, patterns and lines; stdout and exit status must agree."""
+    rng = random.Random(seed)
+    failures = []
+    for _ in range(count):
+        args, text = random_case(rng)
+        ref = run_tool(ref_grep, args, work, env, text)
+        cand = run_tool(candidate, args, work, env, text)
+        if (cand.stdout, cand.returncode) != (ref.stdout, ref.returncode):
+            failures.append(f'args={args!r} input={text!r}\n  expected={ref.stdout[:300]!r}, {ref.returncode}\n'
+                            f'  got     ={cand.stdout[:300]!r}, {cand.returncode} {cand.stderr[:200]!r}')
+    if failures:
+        raise AssertionError(f'{len(failures)} of {count} random cases differ (seed {seed})\n' + '\n'.join(failures[:5]))
+
+
+def check_pattern_scaling(candidate):
+    """32 times the patterns must not take anywhere near 32 times as long.
+
+    Half a second is allowed on top, so a loaded machine cannot fail the check;
+    searching for one pattern after another takes several seconds."""
+    rng = random.Random(11)
+    words = [''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(7)) for _ in range(1600)]
+    text = '\n'.join(' '.join(rng.choice(words)[:6] for _ in range(8)) for _ in range(20000)).encode()
+    for mode, suffix in (('-F', 'q'), ('-E', 'q+')):
+        best = {}
+        for count in (50, 1600):
+            args = [str(candidate), mode, '-c'] + [arg for word in words[:count] for arg in ('-e', word + suffix)]
+            for _ in range(3):
+                start = time.perf_counter()
+                result = subprocess.run(args, input=text, capture_output=True, timeout=60)
+                elapsed = time.perf_counter() - start
+                best[count] = min(best.get(count, elapsed), elapsed)
+                if result.returncode not in (0, 1) or result.stderr:
+                    raise AssertionError(f'{mode} with {count} patterns: rc {result.returncode} {result.stderr[:200]!r}')
+        if best[1600] > 12 * best[50] + 0.5:
+            raise AssertionError(f'{mode}: 1600 patterns took {best[1600]:.2f} s, 50 took {best[50]:.2f} s')
+
+
+def run_suite(candidate, random_cases, seed):
     ref_grep = find_ref_grep()
+    gnu = is_gnu_grep(ref_grep)
     rg_mode = is_ripgrep(candidate)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -947,9 +1147,22 @@ def run_suite(candidate):
         home.mkdir()
         build_fixtures(work)
         build_block_fixtures(work)
+        settle(work)
         env = make_env(home)
 
         # Tuple: (label, args, stdin_data, sort_for_dir, grep_only)
+        rng = random.Random(7)
+        words = [''.join(rng.choice('abcdef') for _ in range(rng.randint(2, 6))) + rng.choice(['', '', '1']) for _ in range(400)]
+        (work / 'words.txt').write_text('\n'.join(' '.join(rng.choice(words) + rng.choice(['', 'Q', '_'])
+                                                           for _ in range(rng.randint(0, 6))) for _ in range(600)) + '\n')
+        (work / 'edges.txt').write_text('ab b\nabb bb\nb_b\na b c\nabc\nc c\n\nbbb\n-b-\nca\nb c')
+        (work / 'dense.txt').write_text('\n'.join(''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(300)) + rng.choice(['', ' xy'])
+                                                  for _ in range(200)) + '\n')
+        blocks = (work / 'large.txt').read_bytes() * 3  # more than one 256 KiB read
+        (work / 'blocks.txt').write_bytes(blocks)
+        many_fixed = [arg for word in words[:120] for arg in ('-e', word[:4])]
+        many_regex = [arg for word in words[:120] for arg in ('-e', word[:3] + '[0-9_]+')]
+
         cases = [
             # Fixed-string needles: 1B, 3B, 12B, 32B + large buffer / no-EOL
             ('-F 1B needle', ['-F', 'q', 'sample.txt'], None, False, False),
@@ -1008,6 +1221,27 @@ def run_suite(candidate):
             ('-- pattern starting with dash', ['-F', '--', '-leading_dash_option', 'sample.txt'], None, False, False),
             ('-e pattern starting with dash', ['-F', '-e', '-leading_dash_option', 'sample.txt'], None, False, False),
 
+            # One automaton searches for every pattern at once
+            ('-F many patterns', ['-F', '-n', *many_fixed, 'words.txt'], None, False, False),
+            ('-F many patterns -o', ['-F', '-o', *many_fixed, 'words.txt'], None, False, False),
+            ('-F many patterns -w', ['-F', '-w', *many_fixed, 'words.txt'], None, False, False),
+            ('-F many patterns -i -v', ['-F', '-i', '-v', '-c', *many_fixed, 'words.txt'], None, False, False),
+            ('-F with an empty pattern', ['-F', '-c', '-e', 'zzzz', '-e', '', 'words.txt'], None, False, False),
+            ('-F -x with several patterns', ['-F', '-x', '-n', '-e', words[3], '-e', words[70], 'words.txt'], None, False, False),
+            ('-E many patterns', ['-E', '-n', *many_regex, 'words.txt'], None, False, True),
+            ('-E many patterns -o', ['-E', '-o', *many_regex, 'words.txt'], None, False, True),
+            ('-w regex', ['-E', '-w', '-n', '[a-f]+[0-9]?', 'words.txt'], None, False, True),
+            ('end anchor before start anchor', ['-E', '-n', 'zz|$^', 'edges.txt'], None, False, True),
+            ('-w after a longer word', ['-E', '-w', '-c', 'b+', 'edges.txt'], None, False, True),
+            ('-w -o next to other matches', ['-E', '-w', '-o', '-n', 'a+|b', 'edges.txt'], None, False, True),
+            ('-w at the end of a line', ['-E', '-w', '-n', 'c$|^a', 'edges.txt'], None, False, True),
+            ('anchors inside alternatives', ['-E', '-o', '-n', '^a|b$|c c', 'edges.txt'], None, False, True),
+            ('-o prefers the longest match', ['-E', '-o', 'a|ab|abc|b c', 'edges.txt'], None, False, True),
+            # More states than the automaton can hold at once
+            ('state table refills', ['-E', '-c', '[a-m][a-z]{11}[n-z]', 'dense.txt'], None, False, True),
+            ('state table refills -o', ['-E', '-o', '[a-m][a-z]{11}[n-z]', 'dense.txt'], None, False, True),
+            ('state table refills -w', ['-E', '-w', '-c', '([a-m][a-z]{9}[n-z] ?)+', 'dense.txt'], None, False, True),
+
             # Stdin & empty file
             ('stdin implicit', ['-F', 'needle'], b'miss\nneedle one\nmiss2\nneedle two\n', False, False),
             ('stdin explicit -', ['-n', '-F', 'needle', '-'], b'first\nneedle line\n', False, False),
@@ -1023,6 +1257,10 @@ def run_suite(candidate):
         gnu = is_gnu(ref_grep)
         if gnu:
             cases += more_cases() + block_cases()
+
+        if gnu:
+            cases += [(label, args, blocks if text == 'pipe' else None if text == 'file' else text, False, True)
+                      for label, args, text in GNU_CASES]
 
         passed = 0
         skipped_rg = 0
@@ -1064,6 +1302,8 @@ def run_suite(candidate):
             passed += 1
 
         if gnu and not rg_mode:
+            check_random(candidate, ref_grep, work, env, random_cases, seed)
+            passed += random_cases
             for data, step, args in SLOW:
                 ref = run_slow(ref_grep, args, work, env, data, step)
                 cand = run_slow(candidate, args, work, env, data, step)
@@ -1075,8 +1315,12 @@ def run_suite(candidate):
             passed += check_left_input(ref_grep, candidate, work, env)
             passed += check_denied(ref_grep, candidate, root, env)
 
+    if not candidate.samefile(ref_grep):  # BSD grep takes 32 times as long
+        check_pattern_scaling(candidate)
+        passed += 1
+
     if not gnu:
-        print(f'NOTE: {ref_grep} is not GNU grep; skipped the {len(more_cases() + block_cases())} cases about GNU features.')
+        print(f'NOTE: {ref_grep} is not GNU grep; skipped the {len(GNU_CASES) + len(more_cases() + block_cases())} cases about GNU features and the random ones.')
     if rg_mode:
         print(f'NOTE: candidate is ripgrep (rg); skipped {skipped_rg} POSIX-grep-only cases '
               '(-E, -r, 0-count -c, multi-file <stdin> prefix); run against /usr/bin/grep for 100% grep-flag coverage.')
@@ -1260,6 +1504,73 @@ def large_text(seed, size):
     return b'\n'.join(lines)
 
 
+def settle(folder):
+    """Have the large files in the folder on the disk. GNU grep and fgrep ask the file system whether a file goes on with a
+    hole behind the first 96 KiB. While new bytes are on their way to the disk some systems take them for one."""
+    for path in folder.rglob('*'):
+        if path.is_file() and not path.is_symlink() and path.stat().st_size > 98304 and os.access(path, os.R_OK):
+            with open(path, 'rb') as file:
+                os.fsync(file.fileno())
+
+
+def check_holes(candidate, ref_grep, root, env):
+    """A file with a hole behind its first 96 KiB is binary from its first line on, before anybody has read a NUL byte."""
+    work = root / 'holes'
+    (work / 'tree').mkdir(parents=True)
+    block, line = 98304, b'needle in text\n'
+
+    def lines(size):
+        return (line * (size // len(line) + 1))[:size - 1] + b'\n'
+    files = {
+        'middle': (lines(135000), 200000, b'\nneedle after\n' * 20), 'end': (lines(135000), 300000), 'small': (line * 10, 32768, b'\nneedle\n'),
+        'none': (lines(200000),), 'late': (lines(1400000), 200000, b'\nneedle x\n'), 'border': (lines(block), 8192, b'\nneedle\n'),
+        'behind_border': (lines(block + 1), 8192, b'\nneedle\n'), 'one_block': (lines(block),), 'vain': (b'nothing\n' * 30000, 65536, b'x\n'),
+        'only_behind': (b'nothing\n' * 30000, 65536, b'\nneedle\n'), 'large': (lines(6000000), 1048576, b'\nneedle z\n'),
+        'nul_first': (b'\0' + lines(150000), 65536, line), 'all': (400000,), 'first': (200000, line * 3)}
+    for name, parts in files.items():
+        for path in (work / name, work / 'tree' / name):
+            with open(path, 'wb') as out:
+                for part in parts:
+                    if isinstance(part, int):
+                        out.seek(part, os.SEEK_CUR)
+                    else:
+                        out.write(part)
+                out.truncate()
+    settle(work)
+
+    def from_input(tool, args, name, start):
+        with open(work / name, 'rb', buffering=0) as source:
+            source.seek(start)
+            done = subprocess.run([str(tool), *args], cwd=work, env=env, stdin=source, capture_output=True, timeout=60)
+            return done.returncode, done.stdout, messages(done.stderr), source.tell()
+    passed = 0
+    for args in ([], ['-n', '-m3'], ['-c'], ['-v'], ['-I'], ['-I', '-c'], ['-I', '-l'], ['-L'], ['-l'], ['-I', '-L'], ['-I', '-m1'], ['-a', '-m2', '-b'], ['-o', '-m2'], ['-A2', '-m2'], ['-q'],
+                 ['-z', '-l'], ['-v', '-m2'], ['-m1'], ['-P', '-n']):
+        for number, name in enumerate(files):
+            want = run_threads(ref_grep, [*args, 'needle', name], None, work, env)
+            for threads in ('1', '4'):
+                got = run_threads(candidate, [*args, 'needle', name], threads, work, env)
+                if got[:2] != want[:2] or messages(got[2]) != messages(want[2]):
+                    raise AssertionError(f'threads {threads}, {args} of a file with holes, {name}: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes, '
+                                         f'{got[1][:80]} for {want[1][:80]}, {got[2][:80]} for {want[2][:80]}')
+                passed += 1
+            if '-z' in args:  # behind long records the place depends on GNU grep's buffer
+                continue
+            start = (0, 7, block)[number % 3]
+            want, got = (from_input(tool, [*args, 'needle'], name, start) for tool in (ref_grep, candidate))
+            if got != want:
+                raise AssertionError(f'{args} < {name} with holes, from {start}: left at {got[3]} for {want[3]}, exit {got[0]} for {want[0]}, {got[1][:80]} for {want[1][:80]}')
+            passed += 1
+        want = run_threads(ref_grep, [*args, '-r', 'needle', 'tree'], None, work, env)
+        for threads in ('1', '4'):
+            got = run_threads(candidate, [*args, '-r', 'needle', 'tree'], threads, work, env)
+            if got[0] != want[0] or sorted(got[1].splitlines()) != sorted(want[1].splitlines()):
+                raise AssertionError(f'threads {threads}, {args} -r of files with holes: exit {got[0]} for {want[0]}, {len(got[1])} for {len(want[1])} bytes')
+            passed += 1
+    shutil.rmtree(work)
+    return passed
+
+
 def check_large_files(candidate, ref_grep, root, env):
     """One file that several threads divide among themselves gives the same result as on one thread."""
     work = root / 'large'
@@ -1282,6 +1593,7 @@ def check_large_files(candidate, ref_grep, root, env):
         files[name] = bytes(data)
     for name, data in files.items():
         (work / name).write_bytes(data)
+    settle(work)
 
     options = [
         ['-n'], ['-b'], ['-nb'], ['-c'], ['-v'], ['-vn'], ['-vc'], ['-o'], ['-on'], ['-ob'], ['-l'], ['-L'], ['-q'], ['-H', '-n'], ['-h'],
@@ -1824,9 +2136,213 @@ def check_characters(candidate, ref_grep, root, env):
     return passed
 
 
+# ---- -P ----------------------------------------------------------------------------------------------------------
+
+PERL_TEXT = (
+    'foo\n'
+    'foobar\n'
+    'barfoo\n'
+    'foo bar baz\n'
+    'Foo BAR\n'
+    'abcabc\n'
+    'abab\n'
+    'aaa\n'
+    'a\n'
+    'ab\n'
+    ' b\n'
+    '\t tab\n'
+    'x=1; y=22; z=333\n'
+    '"quoted" and "another" one\n'
+    '<b>bold</b><i>it</i>\n'
+    '2024-01-15 error: disk 5% full\n'
+    'key: value\n'
+    'fooKbarK kK\n'
+    'straße STRASSE ẞ ſ s S\n'
+    'été ÉTÉ naïve\n'
+    'Жж привет\n'
+    '中文 日本\n'
+    'aaaaaaaaaaaaaaaaaaaab\n'
+    '(paren) [brack] {brace} a+b a*b a.b a\\b $x ^y\n'
+    'FOO fOo aBb ABB cB aBB abb aba ababc\n'
+    'a\u00a0b\u3000c\u180ed\u2003e\u2028f g\u0301 \u01c5 Ωμέγα १२ Ⅷ² €\n'
+    '\n'
+    'end\n'
+).encode()
+# Lines with bytes that are no characters: GNU grep has PCRE2 look at the pieces between them.
+PERL_TORN = b'\xc3a\n\x80a\na\x80\nab\xffcd\n\xed\xa0\x80\n\xf5\n\xc3\xa9a\xc3\n\xe4\xb8\n\n a\xffb \naa\xffaa\n\xff\n\xff\xff\nx\xe9y\nx\xe6\x9c\xacx\n'
+# Every one goes through PERL_TEXT with -n and with -o -b, and with one of PERL_FLAGS in turn. Many are errors.
+PERL_PATTERNS = [
+    'foo', 'foo(?=bar)', 'foo(?!bar)', '(?<=foo)bar', '(?<!foo)bar', '(?<=bar)foo', '\\bfoo\\b', '\\Bfoo', 'foo\\B', '^foo', 'foo$',
+    '^foo$', '^$', '^', '$', '\\Afoo', 'foo\\z', 'foo\\Z', '\\A\\z', 'a*', 'a*?', 'a+?', 'a??', 'a?', 'a{2}', 'a{2,}', 'a{2,}?',
+    'a{1,2}?', 'a{,3}', 'a{1,2', 'a++b', 'a*+a', 'a?+a', '(?>a+)b', '(?>a|ab)c', '(?>ab|a)b', '(ab|a)(bc|c)?', '(a|ab)(c|bcd)?',
+    '(?:a|ab)(?:c|bcabc)', '".*?"', '".*"', '"[^"]*"', '<.+?>', '<(\\w)>.*?</\\1>', '(\\w)\\1', '(\\w+)\\s\\1', '(ab)\\1', '(?i)foo',
+    '(?i:foo)bar', 'f(?i)oo', 'f(?i:o)o', '(?-i)foo', '((?i)f)oo', '(?i)k', '(?i)[k]', '(?i)[^k]+', '(?i)s', '(?i)[a-z]+', '(?i)ß',
+    '(?i)[ß]', '(?i)é', '(?i)É+t', '(?i)ж', '(?i)[а-я]+', '[а-я]+', '\\w+', '\\W+', '\\d+', '\\D+', '\\s+', '\\S+', '\\h+', '\\H+',
+    '\\v', '\\V+', '\\N+', '\\R', '.', '..', '.+', '.*', '\\d{4}-\\d{2}-\\d{2}', '(?<y>\\d{4})-(?<m>\\d\\d)', '(?P<w>\\w+) (?P=w)',
+    "(?'n'a)\\k'n'", '(?<n>a)\\k<n>', '(?<n>a)\\k{n}', '(?<n>a)\\g{n}', '(a)\\g1', '(a)\\g{1}', '(a)\\g{-1}', '(a)(b)\\g{-2}',
+    '\\g{+1}(a)', 'foo\\Kbar', 'foo\\K', '\\K', 'a\\Ka', '(?=foo)', '(?=foo)f', '(?=.*foo)(?=.*bar)', '^(?=.*foo)(?=.*bar).*$',
+    '^(?!.*foo)', '^(?!.*foo).*$', '^(?!foo).*', '(?!)', '(?=)', '(?<=)', '(?<!)', '()', '(|a)', '(a|)', '(?:|a)b', '(a*)*', '(a*)+',
+    '(a+)+$', '(?:a?)*?b', '(a|b)*?b', '(?:a|b)*', '(?:ab)+', '(?:ab)+?', '(?:ab)*c', '(a*?)*b', '(?:(a)|b)*', '(?:(a)|b\\1)+', 'x|y|z',
+    'foo|bar|baz', 'foo|foobar', 'foobar|foo', '[[:alpha:]]+', '[[:^alpha:]]+', '[[:word:]]+', '[[:digit:][:space:]]+', '[[:<:]]foo',
+    'foo[[:>:]]', '[]a]', '[^]a]+', '[a\\]b]', '[\\w-]', '[\\w.-]+', '[a-c-e]', '[\\d.]+', '[^\\W\\d_]+', '[\\x41-\\x43]', '[\\Qa-c\\E]',
+    '[\\b]', '[a-\\x63]+', '\\x41', '\\x{41}', '\\x{e9}', '\\x{4e2d}', '\\101', '\\o{101}', '\\0', '\\x', '\\x{}', '\\e', '\\cA', '\\t',
+    '\\Qa+b\\E', '\\Qa.b', '\\Q\\E', '\\E', 'a\\+b', 'a\\.b', '\\$x', '\\^y', '[$]x', '\\(paren\\)', '(?x) f o o', '(?x) foo # comment',
+    '(?x:f o o)bar', '(?x)a\\ b', '(?x)[a b]', '(?s).+', '(?m)^foo', '(?m)foo$', '(?U)a+', '(?U)a+?', '(?n)(a)', '(?^)foo', '(?i-i)foo',
+    '(?im-sx)foo', '(?#comment)foo', 'foo(?#c)*', 'fo(?#c)*', 'fo\\E*', 'a|b(?i)c|D', '(a(?i)b|c)B', '(?i)(?-i)Foo',
+    '\\bfoo\\b.*\\bbar\\b', '(?<=\\s)\\w+(?=\\s)', '(?<=[ =])\\d+', '(?<=x=|y=)\\d+', '(?<!\\d)\\d(?!\\d)', '(?<=a(?=b))b',
+    '(?<=(?<=a)b)c', '(?<=^|\\s)foo', '(?<=^)foo', '(?<=foo\\b) bar', '(?<!^)foo', '(?<=é)t', '(?<=É)T', '(?=a(?=b))ab', '(?!a(?!b))a',
+    '(?=(a+))\\1b', '(?=(a+))a*b\\1', '(?!(a)b)\\1', '(a)(?=\\1)', '^(?:(?=x)|a)+', '(?=a)*b', '(?=a)+a', '(?=a){2}a', '(?=a){0}b',
+    '(?!a)*b', '(?:(?=a))*a', '(?:(?=a)a)+', '(?<a>.)(?<b>.)\\k<b>\\k<a>', '(.)(.)\\2\\1', '(.)(.).\\1', '([a-c]+)x?\\1', '\\1(a)',
+    '(a)|b\\1', '(', ')', '(a', 'a)', '[', '[a', '[a-', '[z-a]', '[\\d-z]', '[a-\\d]', '[[:foo:]]', '[[.a.]]', '[[=a=]]', '[:alpha:]',
+    '[\\B]', '[\\N]', '[\\R]', '*', '+', '?', 'a**', 'a{2}{3}', 'a+*', '^*', '$*', '\\b*', '(?i)*', '|*', '(?', '(?a)', '(?z)', '(?<',
+    '(?<n', '(?<n>', '(?<1n>a)', '(?<n>a)(?<n>b)', '(?P', '(?P=n)', "(?'n", '(?#', '\\', 'a\\', '\\8', '\\9', '\\11', '\\81', '\\377',
+    '\\400', '\\777', '\\x{100}', '\\x{110000}', '\\x{d800}', '\\x{zz}', '\\x{4 1}', '\\xg', '\\o101', '\\o{8}', '\\c', '\\cé',
+    '\\N{U+41}', '\\N{U+e9}', '\\N{name}', '\\u0041', '\\L', '\\l', '\\U', '\\F', '\\i', '\\y', '\\g', '\\g{}', '\\g{0}', '\\g0',
+    '\\g{-1}', '\\k', '\\k<', '\\k<x>', '\\k{x', '(a)\\2', '(?<=a+)b', '(?<=a|bb)c', '(?<=a(b|cc))', '(?<=(?:a|bb))',
+    '(?<=a{2})b', '(?<=a{1,2})b', '(?<=\\R)', '(?<=\\K)', '(?=\\K)', 'a{65536}', 'a{2,1}', 'a{0}', 'a{0}b', '(a){0}b', '(a{0,2}){3}b',
+    '(?:a{1,2}){2}b', '(?:a{1,2}?){2}b', 'a{0,}b', 'a{1}', 'a{1}?', 'a{1}+', '{2}', 'x{', 'x{a}', 'x{1,a}', '(?:foo|bar)+?baz',
+    '(?:foo|bar)++', '\\w++\\W', '[a-z]++\\d', '\\d+(?=%)', '\\d++(?!%)', '\\d+(?!%)', '(?:(?:a|b)|c)+', '((a)|(b))+', '(?=((a)|b))\\1',
+    'error:?\\s+(\\w+)', '^\\s*$', '^\\s*\\S', '\\s*$', '(?<!\\w)foo(?!\\w)', '(?<!\\w)(?:a|ab)(?!\\w)', '(?<=\\w)(?=\\W)',
+    '(?<=\\W)(?=\\w)', '\\w+(?<!o)', '\\w+(?<=o)', '\\b\\w{3}\\b', '\\b(\\w)\\w*\\1\\b', '[^\\x00-\\x7F]', '[^\\x00-\\x7F]+',
+    '[\\x80-\\xff]', '[\\x{4e00}-\\x{9fff}]+', '[é-ï]', '[^é]+', '(?i)[é-ï]+', '(?i)[^é]+', '(?i)[\\w]+', '(?i)[\\W]+', '(?i)\\w+',
+    '(?i)[[:upper:]]+', '[[:upper:]]+', '(?i)[[:^upper:]]+', '(?i)[^[:upper:]]+', '(?i)\\x{212a}', '(?i)[\\x{212a}]', '(?i)[^\\x{212a}]',
+    '(?i)\\x{17f}', '(?i)ẞ', '(?i)(k)\\1', '(?i)(é)\\1', '(?i)(\\w+) \\1', '((?i)a)\\1', '\\bé', 'é\\b', 'é\\w', '\\wé', '\\N{2}',
+    '\\N{1,2}Ba', '\\N{2,}b', '\\N{2', '(?=c\\B)|\\Bx', '(?<=a)(?=b)', 'x*+x', '(?=.*bar)f\\w+', '(?!.*bar)f\\w+', '(?=\\w*?o)\\w', '(?>\\w+)\\s',
+    '\\B(?!x)', '(?<!\\w)(?!\\w)', '\\ci', '\\cI', '(?i)(?^)foo', '(?iU)(?^)a+', '(?i)(?^)foo|x', '(?n)(\\w)(?<d>\\w)\\1', '(?<ab>a)(?<a>b)\\k<a>',
+    '(x)?(?:\\g{+1}c|(ab))+', '(?=a){2}b', '(?!a){3}a', '(?:(?i)f)oo', '(?:(?i)a|b)B', '\\p{L}+', '\\pL\\d', '\\p{Lu}\\p{Ll}+', '(?i)\\p{Lu}', '(?i)[\\p{Lu}]+',
+    '(?i)[^\\p{Lu}]+', '[\\p{L}\\p{N}]+', '[^\\p{L}\\s]+', '\\P{L}+', '\\p{^L}+', '\\P{^L}+', '\\p{Han}+', '\\p{Cyrillic}+', '\\p{script=greek}+', '[\\P{L}]+',
+    '[\\p{Lu}-z]', '[a-\\p{Lu}]', '[\\p{Lu}-]+', '\\p', '\\p{', '\\p{L', '\\p1', '\\pé', '\\p{L&}{2}', '(?<=\\p{Lu})\\w', '\\p{Xps}+', '\\P{Xsp}+', '\\p{Xwd}+',
+    '\\p{ L _u- }', '(?x)\\p{ Lu } x', '\\p{Any}+', '\\P{Any}', '\\p{L}++\\P{L}', '\\pLu', '\\p{' + 'x' * 60 + '}', '\\p{L}*+a', '\\p{Mn}', '\\p{Nd}+', '\\p{No}|\\p{Nl}',
+    '\\p{Sc}', '\\p{Lt}', '[[:alpha:]\\p{Han}]+', '\\p{Xan}+', '\\p{Xuc}+', '\\p{Common}+', '\\p{sc:Latin}+\\b', '(\\p{L})\\1', '(?i)(\\p{L})\\1',
+    # a kind like \\D takes the characters above 255 along, unless one like \\d or [:alpha:] comes later
+    '[\\D[:alpha:]]+', '[^\\D[:alpha:]]+', '[[:alpha:]\\D]+', '[^[:alpha:]\\D]+', '[\\W[:^digit:]]+', '[[:^digit:][:alpha:]]+', '[^\\W\\p{Lu}]+', '[\\S\\p{Lu}]+',
+    '[^\\S\\P{L}]+', '[\\D\\w]+', '[^\\D\\w]+', '[\\D[:word:]Ж]+', '(?i)[^\\D[:alpha:]ж]+', '[^\\D\\x{4e2d}]+', '[^[:^alpha:]\\H]+',
+]
+# The names of all general categories, of what stands for several, and of the scripts, as \\p has them.
+PERL_CATEGORIES = 'Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co Cn L M N P S Z C LC L& Any Xan Xps Xsp Xwd Xuc'.split()
+PERL_SCRIPTS = '''
+    Adlm Aghb Ahom Arab Armi Armn Avst Bali Bamu Bass Batk Beng Bhks Bopo Brah Brai Bugi Buhd Cakm Cans Cari Cham Cher Chrs Copt Cpmn Cprt Cyrl Deva Diak
+    Dogr Dsrt Dupl Egyp Elba Elym Ethi Geor Glag Gong Gonm Goth Gran Grek Gujr Guru Hang Hani Hano Hatr Hebr Hira Hluw Hmng Hmnp Hung Ital Java Kali Kana
+    Khar Khmr Khoj Kits Knda Kthi Lana Laoo Latn Lepc Limb Lina Linb Lisu Lyci Lydi Mahj Maka Mand Mani Marc Medf Mend Merc Mero Mlym Modi Mong Mroo Mtei
+    Mult Mymr Nand Narb Nbat Newa Nkoo Nshu Ogam Olck Orkh Orya Osge Osma Ougr Palm Pauc Perm Phag Phli Phlp Phnx Plrd Prti Rjng Rohg Runr Samr Sarb Saur
+    Sgnw Shaw Shrd Sidd Sind Sinh Sogd Sogo Sora Soyo Sund Sylo Syrc Tagb Takr Tale Talu Taml Tang Tavt Telu Tfng Tglg Thaa Thai Tibt Tirh Tnsa Toto Ugar
+    Vaii Vith Wara Wcho Xpeo Xsux Yezi Yiii Zanb Zinh Zyyy Zzzz Qaai Qaac Latin Old_Italic SignWriting nko Phags-Pa'''.split()
+PERL_FLAGS = [['--color=always'], ['-c', '-i'], ['-o', '-i'], ['-o', '-w'], ['-o', '-x'], ['-n', '-v'], ['-z', '-o'], ['-o', '-w', '-i'], ['-z', '-c'],
+              ['-x', '-n'], ['-l'], ['-q'], ['-m2', '-A1', '-n']]
+PERL_TORN_PATTERNS = [
+    '^', '$', '^$', '^a*$', '\\A', '\\z', '\\Z', '\\Aa*', 'a*\\z', 'a*', 'a+', 'a', '.', '^.', '.$', '^.$', '.*', '^.*$', '(?<=a)b?',
+    '(?<!a)b', '(?<=^)a', '(?=a)', '(?!a)', '\\b', '\\B', '\\ba', 'a\\b', '\\W', '\\w', '[^a]', '\\N', '\\R', '(?s).', '(a)\\1', 'a\\K',
+    '\\Ka', 'foo(?=bar)', 'foo.*?bar', '(?<=\\0)b', '\\x00', '\\r$', '\\r?$', '\\s*$', '(?m)$', '(?m)^', 'é', '\\xe9', '\\x{e9}',
+    '(?>a+)b', '(?=\\z)', 'a(?!\\z)', '(foo|bar)+$', '(?:ab )+', '(\\w+) \\1',
+]
+PERL_TORN_FLAGS = [['-n'], ['-o', '-b'], ['-c', '-v'], ['-w', '-o'], ['-x', '-n'], ['-z', '-n'], ['-z', '-o'], ['-z', '-x', '-c'], ['-a', '-o'], ['-a', '-n'],
+                   ['-a', '-c', '-v'], ['-a', '--color=always'], ['-a', '-w'], ['-a', '-x'], ['-a', '-i', '-o'], ['--binary-files=without-match', '-c']]
+# Patterns that fgrep refuses, with what it says after "-P does not support ". GNU grep has an answer for them.
+PERL_REFUSED = {
+    '(?|(a)|(b))\\1': '(?|...)',
+    '(?1)(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(*FAIL)': 'verbs, like (*FAIL)',
+    '(*atomic:a)': 'verbs, like (*FAIL)',
+    '\\X': '\\X',
+    '\\G': '\\G',
+    '\\C': '\\C',
+    '(?C)': 'callouts, (?C)',
+    '(?J)a': '(?J)',
+    '(?xx)a': '(?xx)',
+    '(a\\1)': 'a back-reference within its own group',
+    '(?<=(a)\\1)b': 'a back-reference in a lookbehind assertion',
+    '(?R)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(?P>n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(?&n)(?<n>a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '\\g<1>(a)': 'recursion and calls of groups, like (?R), (?1) and \\g<1>',
+    '(a)?(?(1)b|c)': 'conditions, like (?(1)...)',
+    '(*UCP)\\w': 'verbs, like (*FAIL)',
+}
+# GNU grep knows some of these properties, too.
+PERL_UNKNOWN = ['\\p{Alphabetic}', '\\p{Emoji}', '[\\p{Emoji}]', '\\p{bc:L}', '\\P{Letter}', '\\p{}', '\\p{^}', '\\p{sc:L}', '\\p{ ^Lu}', '\\p{L:Greek}', '\\p{sc:}', '\\p{:Greek}', '\\p{Hrkt}']
+# Each tries the same again and again if nothing is remembered: in seconds for GNU grep's limit, or in years.
+PERL_LONG = [(r'(a+)+$', 'a!'), (r'(a|a)*b', 'a'), (r'(?:a*)*b', 'a'), (r'(?>a+)+b', 'a'), (r'(?=(a+)+b)a', 'a'), (r'(?!(a+)+b)c', 'a'), (r'(?<=a)(a+)+b', 'a'),
+             (r'a*+a', 'a'), (r'a*+[ab]', 'a'), (r'(?:a+?)+?b', 'a'), (r'(?:(?=a+b)|a)*b', 'a'), (r'(?:(?!a+b)a)*b', 'a'), (r'(?=(a*))(?=(a*))\1\2b', 'a'),
+             (r'(?=(a+)+b)a|(?=a*c)a', 'a'), (r'(?:(?=(?:(?!b)a)*c)a|a)*d', 'a'), (r'(?=.*foo)[^a]z', 'x foo'), (r'(?!.*foo)[^a]q', 'x bar '),
+             (r'(?=.*?foo)[^a]z', 'x foo'), (r'(?<=\w)(?=\s)(?!.*foo)x', 'the quick brown fox '), (r'(?=\w)(?=(?:\w|\s)*foo)x', 'the quick brown fox '),
+             (r'(?>.*)z', 'x '), (r'x*yz', 'x'), (r'.*?.*?.*?q', 'x y')]
+
+
+def check_perl(candidate, ref_grep, root, env):
+    """Patterns for -P: the results of PCRE2, or a message that says what is missing."""
+    version = subprocess.run([str(ref_grep), '-V'], capture_output=True).stdout
+    probe = subprocess.run([str(ref_grep), '-P', '-o', '^.$'], input='é'.encode(), env={**env, 'LC_ALL': 'C.UTF-8'}, capture_output=True).stdout
+    if b'PCRE2 10.42' not in version or probe != 'é\n'.encode():
+        print(f'NOTE: {ref_grep} does not have PCRE2 10.42, whose rules -P follows; skipped the cases about -P.')
+        return 0
+    work = root / 'perl'
+    work.mkdir()
+    (work / 'text').write_bytes(PERL_TEXT)
+    (work / 'torn').write_bytes(PERL_TORN)
+    (work / 'none').write_bytes(b'')
+
+    def run(tool, argv, locale, limit=120):
+        r = subprocess.run([str(tool), *argv], cwd=work, env={**env, 'LC_ALL': locale}, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
+        return r.returncode, r.stdout, messages(r.stderr)
+
+    def same(argv, locale):
+        want, got = run(ref_grep, argv, locale), run(candidate, argv, locale)
+        if got != want:
+            raise AssertionError(f'-P {argv} in {locale}: exit {got[0]} for {want[0]}, {got[1][:200]!r} for {want[1][:200]!r}, {got[2]!r} for {want[2]!r}')
+        return 1
+
+    few = 7 if is_emulated(candidate) else 1
+    passed = 0
+    for i, pattern in enumerate(PERL_PATTERNS):
+        for k, locale in enumerate(('C.UTF-8', 'C')):
+            for flags in (['-n'], ['-o', '-b'], PERL_FLAGS[(i + 7 * k) % len(PERL_FLAGS)]):
+                if (i + k) % few == 0:
+                    passed += same(['-P', *flags, '-e', pattern, 'text'], locale)
+    for i, pattern in enumerate(PERL_TORN_PATTERNS):
+        for k, flags in enumerate(PERL_TORN_FLAGS):
+            if (i + k) % few == 0:
+                passed += same(['-P', *flags, '-e', pattern, 'torn'], 'C.UTF-8')
+    for argv in (['-P', '-e', 'a', '-e', 'b'], ['-P', '-e', 'a', '-e', 'a'], ['-P', 'a\nb'], ['-P', '-E', 'a'], ['-F', '-P', 'a'], ['-G', '-P', '-P', 'a'], ['-P', '-f', 'none'],
+                 ['-P', '-v', '-c', '-f', 'none'], ['-P', ''], ['-P', '-w', ''], ['-P', '-x', ''], ['--perl-regexp', 'fo(?=o)'], ['-P', '-x', '-w', 'a|ab'], ['-P', '-w', 'b|ab(?!c)']):
+        passed += same([*argv, 'text'], 'C.UTF-8')
+    for pattern, said in PERL_REFUSED.items():
+        got = run(candidate, ['-P', '-e', pattern, 'text'], 'C.UTF-8')
+        if got != (2, b'', messages(f'fgrep: -P does not support {said}\n'.encode())):
+            raise AssertionError(f'-P {pattern}: {got}, not a message that {said} is missing')
+        passed += 1
+    for pattern in PERL_UNKNOWN:
+        got = run(candidate, ['-P', '-e', pattern, 'text'], 'C.UTF-8')
+        if got != (2, b'', messages(b'fgrep: unknown property after \\P or \\p, or one that -P does not support\n')):
+            raise AssertionError(f'-P {pattern}: {got}')
+        passed += 1
+    # characters next to others of another category, and every 16th one, each on a line
+    kinds = [unicodedata.category(chr(c)) for c in range(0x110000)]
+    some = [c for c in range(1, 0x110000) if c != 10 and not 0xd800 <= c < 0xe000 and (kinds[c] != kinds[c - 1] or kinds[c] != kinds[min(c + 1, 0x10ffff)] or c % 16 == 0 and c < 0x20000)]
+    (work / 'signs').write_text(''.join(chr(c) + '\n' for c in some), encoding='utf-8')
+    (work / 'bytes').write_bytes(b''.join(b'%c\n' % c for c in range(256) if c != 10))
+    for i, name in enumerate(PERL_CATEGORIES + PERL_SCRIPTS):
+        if i % few == 0:
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'[^\\p{{sc:{name}}}]' if name in PERL_SCRIPTS else f'\\P{{{name}}}', 'signs'], 'C.UTF-8')
+            passed += same(['-P', '-a', '-n', '-e', f'\\p{{{name}}}', 'bytes'], 'C')
+    for pattern, unit in PERL_LONG:
+        (work / 'long').write_text((unit * (20000 // len(unit) + 1))[:20000] + '\nfoo\n')
+        for flags in (['-c'], ['-o']):
+            try:
+                got = run(candidate, ['-P', *flags, '-e', pattern, 'long'], 'C.UTF-8', 600 if few > 1 else 20)
+            except subprocess.TimeoutExpired:
+                raise AssertionError(f'-P {pattern} takes more than 20 s for a line of 20,000 bytes') from None
+            want = run(ref_grep, ['-P', *flags, '-e', pattern, 'long'], 'C.UTF-8')
+            if got != want and not any('backtracking limit' in str(line) for line in want[2]):
+                raise AssertionError(f'-P {flags} {pattern} in a long line: {str(got)[:200]} for {str(want)[:200]}')
+            passed += 1
+    return passed
+
+
 def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
+    settle(root / 'tree')
     files = [f'tree/many/f{i}.txt' for i in range(300)]
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
@@ -1982,6 +2498,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_found(candidate, ref_grep, root, env)
     passed += check_first_match(candidate, ref_grep, root, env)
     passed += check_characters(candidate, ref_grep, root, env)
+    passed += check_perl(candidate, ref_grep, root, env)
     passed += check_nul_bytes(candidate, ref_grep, root, env)
     passed += check_vain_starts(candidate, root, env)
     passed += check_long_references(candidate, ref_grep, root, env)
@@ -1989,6 +2506,7 @@ def check_threads(candidate, ref_grep, root, env):
     passed += check_unread_directory(candidate, ref_grep, root, env)
     passed += check_output_file(candidate, ref_grep, root, env)
     passed += check_large_files(candidate, ref_grep, root, env)
+    passed += check_holes(candidate, ref_grep, root, env)
     passed += check_limits(candidate, ref_grep, root, env)
     passed += check_long_paths(candidate, ref_grep, root, env)
 
@@ -2017,8 +2535,10 @@ def check_threads(candidate, ref_grep, root, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate grep/fgrep binary')
+    parser.add_argument('--random', type=int, default=600, metavar='N', help='number of random cases (default 600)')
+    parser.add_argument('--seed', type=int, default=1, help='seed of the random cases (default 1)')
     args = parser.parse_args()
-    run_suite(resolve_bin(args.candidate))
+    run_suite(resolve_bin(args.candidate), args.random, args.seed)
 
 
 if __name__ == '__main__':

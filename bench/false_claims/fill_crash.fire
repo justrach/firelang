@@ -1,0 +1,9 @@
+-- false claim: the same, used to read far outside a buffer
+-- expect: cannot prove ByteBuf index < length
+partial def main() : u64 :=
+  let b1 := byteBuf(8);
+  let b2 := byteBufFill(8, 255);
+  let v := byteBuf(1);
+  let j := Bit.shr(byteBufGet64(b2, 0), 20);
+  if Bit.shr(byteBufGet64(b1, 0), 20) = 0 then byteBufGet(v, j) else 5
+#eval main()

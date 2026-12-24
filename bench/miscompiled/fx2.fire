@@ -1,0 +1,14 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 510 449 4634063279075885568 2 512 4634063279075885056
+partial def f(p: u64) : u64 := if p = 0 then Bit.sub(512, Float.cmp(Float.fromI64(289), Float.fromI64(63))) else f(p - 1)
+partial def g(p: u64) : u64 := if p = 0 then Bit.sub(Bit.xor(512, p), Float.toI64(Float.fromI64(63))) else g(p - 1)
+partial def h(p: u64) : u64 := if p = 0 then Bit.add(Bit.xor(512, p), Float.fromI64(63)) else h(p - 1)
+partial def k(p: u64) : u64 := if p = 0 then Float.cmp(Float.fromI64(289), Float.fromI64(63)) else k(p - 1)
+partial def m(p: u64) : u64 := if p = 0 then Bit.xor(512, p) else m(p - 1)
+partial def n(p: u64) : u64 := if p = 0 then Float.fromI64(63) else n(p - 1)
+#eval f(3)
+#eval g(3)
+#eval h(3)
+#eval k(3)
+#eval m(3)
+#eval n(3)

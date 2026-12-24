@@ -1,0 +1,187 @@
+// hbench 18_mt_raytrace in Blood: a 1024 x 1024 ray tracer with 4 x 4 samples per pixel, six spheres and a
+// checkered floor, up to four bounces, scalar f64, 16 workers; worker t takes rows t, t + 16, t + 32, ...
+// Differences from the C program:
+// - C starts 16 threads. Blood's library has no call that starts a thread; run_workers(16, ..) starts 16
+//   tasks, one per worker, on the PoolTasks thread pool, which runs as many at a time as there are CPUs.
+// - C's workers write row sums into shared arrays. Here each worker returns the sums of its 64 rows and main
+//   puts them into three arrays in row order (as the Rust version does), then adds them up from row 0.
+// - A hit is returned as an Option of a struct (as in the Rust version), where C fills out-parameters.
+// - Indexing is bounds checked, integer arithmetic is overflow checked, and converting a float to an integer
+//   saturates, where C leaves a value out of range undefined (none occurs).
+// The floating-point operations and their order are the same.
+namespace app
+
+@derive(Copy)
+priv struct Vec3 { x: f64, y: f64, z: f64 }
+
+@derive(Copy)
+priv struct Sphere { center: Vec3, radius: f64, color: Vec3, refl: f64 }
+
+@derive(Copy)
+priv struct Hit { t: f64, n: Vec3, col: Vec3, refl: f64 }
+
+@inline priv fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline priv fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline priv fn Vec3.scale(a: Vec3, s: f64) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+@inline priv fn Vec3.dot(a: Vec3, b: Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline priv fn Vec3.norm(a: Vec3) -> Vec3 { a.scale(1.0 / a.dot(a).sqrt()) }
+
+priv const SPHERES: [Sphere; 6] = [
+    Sphere { center: Vec3 { x: 0.0, y: 0.0, z: -4.5 }, radius: 1.0, color: Vec3 { x: 0.90, y: 0.25, z: 0.20 }, refl: 0.35 },
+    Sphere { center: Vec3 { x: -2.1, y: -0.2, z: -5.2 }, radius: 0.8, color: Vec3 { x: 0.20, y: 0.85, z: 0.30 }, refl: 0.25 },
+    Sphere { center: Vec3 { x: 2.0, y: 0.1, z: -5.0 }, radius: 0.9, color: Vec3 { x: 0.20, y: 0.45, z: 0.95 }, refl: 0.45 },
+    Sphere { center: Vec3 { x: -0.8, y: 1.2, z: -6.2 }, radius: 0.7, color: Vec3 { x: 0.95, y: 0.85, z: 0.20 }, refl: 0.30 },
+    Sphere { center: Vec3 { x: 1.1, y: -0.4, z: -3.2 }, radius: 0.45, color: Vec3 { x: 0.85, y: 0.30, z: 0.90 }, refl: 0.50 },
+    Sphere { center: Vec3 { x: -1.2, y: -0.55, z: -3.4 }, radius: 0.35, color: Vec3 { x: 0.25, y: 0.90, z: 0.90 }, refl: 0.40 },
+]
+
+priv fn intersect_scene(ro: Vec3, rd: Vec3) -> Option<Hit> {
+    let best = Hit { t: 1e30, n: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, col: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, refl: 0.0 }
+    let hit = false
+    for sp in SPHERES {
+        let oc = ro.sub(sp.center)
+        let b = oc.dot(rd)
+        let c = oc.dot(oc) - sp.radius * sp.radius
+        let disc = b * b - c
+        if disc > 0.0 {
+            let s = disc.sqrt()
+            let t = -b - s
+            if t < 1e-4 { t = -b + s }
+            if t > 1e-4 && t < best.t {
+                let p = ro.add(rd.scale(t))
+                best = Hit { t, n: p.sub(sp.center).scale(1.0 / sp.radius), col: sp.color, refl: sp.refl }
+                hit = true
+            }
+        }
+    }
+    if rd.y < -1e-6 || rd.y > 1e-6 {
+        let t = (-1.0 - ro.y) / rd.y
+        if t > 1e-4 && t < best.t {
+            let p = ro.add(rd.scale(t))
+            let cx = (p.x * 1.5).floor().to_i32()
+            let cz = (p.z * 1.5).floor().to_i32()
+            let col = if ((cx + cz) & 1) != 0 { Vec3 { x: 0.85, y: 0.85, z: 0.85 } } else { Vec3 { x: 0.20, y: 0.22, z: 0.26 } }
+            best = Hit { t, n: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, col, refl: 0.20 }
+            hit = true
+        }
+    }
+    if hit { .Some(best) } else { .None }
+}
+
+priv fn in_shadow(p: Vec3, ldir: Vec3, max_d: f64) -> bool {
+    for sp in SPHERES {
+        let oc = p.sub(sp.center)
+        let b = oc.dot(ldir)
+        let c = oc.dot(oc) - sp.radius * sp.radius
+        let disc = b * b - c
+        if disc > 0.0 {
+            let t = -b - disc.sqrt()
+            if t > 1e-4 && t < max_d { return true }
+        }
+    }
+    false
+}
+
+priv fn trace_ray(origin: Vec3, dir: Vec3) -> Vec3 {
+    let ro = origin
+    let rd = dir
+    let light_pos = Vec3 { x: 4.0, y: 6.0, z: -1.0 }
+    let accum = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    let weight: f64 = 1.0
+    for _bounce in 0..4 {
+        let .Some(h) = intersect_scene(ro, rd) else {
+            let sky = 0.5 * (rd.y + 1.0)
+            let bg = Vec3 { x: 0.15 + 0.35 * sky, y: 0.25 + 0.45 * sky, z: 0.45 + 0.50 * sky }
+            return accum.add(bg.scale(weight))
+        }
+        let p = ro.add(rd.scale(h.t))
+        let to_l = light_pos.sub(p)
+        let ldist = to_l.dot(to_l).sqrt()
+        let ldir = to_l.scale(1.0 / ldist)
+
+        let diff: f64 = 0.0
+        let spec: f64 = 0.0
+        if !in_shadow(p.add(h.n.scale(1e-4)), ldir, ldist) {
+            let ndl = h.n.dot(ldir)
+            if ndl > 0.0 {
+                diff = ndl
+                let hvec = ldir.sub(rd).norm()
+                let ndh = h.n.dot(hvec)
+                if ndh > 0.0 {
+                    let p2 = ndh * ndh
+                    let p4 = p2 * p2
+                    let p8 = p4 * p4
+                    let p16 = p8 * p8
+                    spec = p16 * p16 * 0.6
+                }
+            }
+        }
+
+        let shade = 0.14 + 0.86 * diff
+        let local_c = Vec3 { x: h.col.x * shade + spec, y: h.col.y * shade + spec, z: h.col.z * shade + spec }
+        accum = accum.add(local_c.scale(weight * (1.0 - h.refl)))
+        weight *= h.refl
+        if weight < 0.01 { break }
+
+        let rdn = rd.dot(h.n)
+        rd = rd.sub(h.n.scale(2.0 * rdn)).norm()
+        ro = p.add(h.n.scale(1e-4))
+    }
+    accum
+}
+
+@inline
+priv fn clamp01(v: f64) -> f64 { if v > 1.0 { 1.0 } else if v < 0.0 { 0.0 } else { v } }
+
+priv const WIDTH: u64 = 1024
+priv const HEIGHT: u64 = 1024
+priv const AA: u64 = 4
+priv const THREADS: u64 = 16
+
+/// The sums of every row that worker `tid` renders.
+priv fn render_stripe(tid: u64) -> Vec<Vec3> {
+    let cam = Vec3 { x: 0.0, y: 0.35, z: 1.2 }
+    let inv_aa = 1.0 / (AA * AA).to_f64()
+    let out = Vec.with_capacity<Vec3>(HEIGHT / THREADS)
+    for i in 0..HEIGHT / THREADS {
+        let y = (tid + i * THREADS).to_f64()
+        let row = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+        for x in 0..WIDTH {
+            let px = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+            for sy in 0..AA {
+                let v = 1.0 - 2.0 * (y + (sy.to_f64() + 0.5) / AA.to_f64()) / HEIGHT.to_f64()
+                for sx in 0..AA {
+                    let u = 2.0 * (x.to_f64() + (sx.to_f64() + 0.5) / AA.to_f64()) / WIDTH.to_f64() - 1.0
+                    let c = trace_ray(cam, Vec3 { x: u, y: v, z: -1.6 }.norm())
+                    px = px.add(Vec3 { x: clamp01(c.x), y: clamp01(c.y), z: clamp01(c.z) })
+                }
+            }
+            row = row.add(px.scale(inv_aa))
+        }
+        out.push(row)
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let stripes = provide { std.tasks.PoolTasks } {
+        std.tasks.run_workers(THREADS) { tid => render_stripe(tid) }
+    }
+    let row_r = Vec.filled(HEIGHT, 0.0f64)
+    let row_g = Vec.filled(HEIGHT, 0.0f64)
+    let row_b = Vec.filled(HEIGHT, 0.0f64)
+    for tid in 0..THREADS {
+        for i in 0..stripes[tid].len() {
+            let y = tid + i * THREADS
+            row_r[y] = stripes[tid][i].x
+            row_g[y] = stripes[tid][i].y
+            row_b[y] = stripes[tid][i].z
+        }
+    }
+    let sum = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    for y in 0..HEIGHT { sum = sum.add(Vec3 { x: row_r[y], y: row_g[y], z: row_b[y] }) }
+    let qr = (sum.x * 100.0 + 0.5).to_i64()
+    let qg = (sum.y * 100.0 + 0.5).to_i64()
+    let qb = (sum.z * 100.0 + 0.5).to_i64()
+    std.sys.Stdio.write_out("RESULT=$qr:$qg:$qb\n")?
+}

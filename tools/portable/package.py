@@ -45,7 +45,7 @@ def package(release, stem, files, binaries, windows):
     return path
 
 
-def build(work, release):
+def build(work, release, targets):
     version = (ROOT / 'VERSION').read_text().strip()
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', version):
         raise SystemExit('expected a numeric release in VERSION')
@@ -53,7 +53,7 @@ def build(work, release):
                 'LICENSE': (ROOT / 'LICENSE').read_bytes()}
     (release / 'VERSION').write_bytes(metadata['VERSION'])
     manifest = checksums({'VERSION': metadata['VERSION']})
-    for target in TARGETS:
+    for target in targets:
         stem = f'fire-tools-{version}-{target}'
         print('Packaging', stem, flush=True)
         dest = work / stem
@@ -77,6 +77,7 @@ def build(work, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', metavar='NEW_DIR')
+    parser.add_argument('--target', action='append', choices=TARGETS, help='build only this kit (can be repeated)')
     args = parser.parse_args()
     out = Path(args.output).absolute()
     if out.exists() or out.is_symlink():
@@ -85,7 +86,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=out.parent, prefix='.fire-tools-') as temp:
         release = Path(temp) / 'release'
         release.mkdir()
-        build(Path(temp), release)
+        build(Path(temp), release, args.target or TARGETS)
         if out.exists() or out.is_symlink():
             parser.error(f'destination exists: {out}')
         release.rename(out)

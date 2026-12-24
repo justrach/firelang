@@ -1,0 +1,10 @@
+[
+  {"name": "tie-prefers-higher-id", "description": "On equal scores the higher id wins instead of the lower one.", "old": "FLIP = MASK ", "new": "FLIP = 0 "},
+  {"name": "old-best-dropped", "description": "A new best claim replaces the old best, but the old best is not moved to second place.", "old": "            second[slot] = best[slot]\n", "new": ""},
+  {"name": "equal-claim-merged", "description": "A claim that equals the current best in score and id is taken for the same claim and skipped.", "old": "elif k > second[slot]:", "new": "elif k > second[slot] and k != best[slot]:"},
+  {"name": "zero-score-is-empty", "description": "Score 0 is used as the mark of an empty place, so real claims with score 0 vanish.", "old": "if k >= 0]", "new": "if k >> 64 > 0]"},
+  {"name": "signed-scores", "description": "Scores are compared as signed 64-bit integers, so scores from 2^63 up rank below all others.", "old": "        if k > best[slot]:\n            second[slot] = best[slot]\n            best[slot] = k\n        elif k > second[slot]:\n", "new": "        sign = 1 << 127\n        if k ^ sign > best[slot] ^ sign:\n            second[slot] = best[slot]\n            best[slot] = k\n        elif k ^ sign > second[slot] ^ sign:\n"},
+  {"name": "slot-cut-to-32-bits", "description": "The slot of a listed claim is cut to 32 bits before the range check, so some void claims count.", "old": "if slot >= slots:", "new": "slot &= 0xFFFFFFFF\n                if slot >= slots:"},
+  {"name": "uneven-share-lost", "description": "Each thread takes n / T claims of a generated block and nobody takes the remainder.", "old": "for i in range(count):", "new": "for i in range(count - count % threads):"},
+  {"name": "zero-modulus-gives-zero", "description": "R = 0 gives score 0 instead of the unreduced value.", "old": "if modulus else b", "new": "if modulus else 0"}
+]

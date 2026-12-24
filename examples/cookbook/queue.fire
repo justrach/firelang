@@ -1,0 +1,98 @@
+-- A priority queue of pairs (key, value) of u64. The smallest key comes first, among equal keys the smallest value.
+--   queueNew()                      an empty queue             let q := queueNew();
+--   queuePush(q, key, value)        adds a pair                queuePush(q, 5, 7);
+--   queuePop(q)                     removes the first pair     queuePop(q);
+--   queueKey(q), queueValue(q)      the first pair, it stays   let x := queueValue(q);
+--   queueSize(q)                    the number of pairs        while queueSize(q) > 0 { ... queuePop(q); }
+-- Equal pairs are all kept. If the queue is empty, queueKey and queueValue are 0 and queuePop does nothing.
+-- For the largest key first, push 0xffffffffffffffff - key.
+-- Cost: queuePush and queuePop O(log n), whatever the keys are; the others O(1).
+-- Memory: 16 to 32 bytes per pair. Limit: 2^40 pairs, there the program stops.
+-- To use it, copy everything above the line "-- Example and test".
+
+-- The pairs form a binary heap: pair i is in words 2i and 2i + 1 and is not smaller than pair (i - 1) / 2.
+def queueNew() : ByteBuf := byteBuf(0)
+def queueSize(q: Bytes) : u64 := count(q) / 2
+def queueKey(q: Bytes) : u64 := item(q, 0)
+def queueValue(q: Bytes) : u64 := item(q, 1)
+
+def queuePush(q: ByteBuf, key: u64, value: u64) : ByteBuf := {
+  let n := len(q) / 16;
+  push64(q, key);
+  push64(q, value);
+  queueUp(byteBufMutBytes(q), n, key, value);
+  q
+}
+
+def queuePop(q: ByteBuf) : ByteBuf := {
+  let n := len(q) / 16;
+  if n = 0 { return q; }
+  let key := byteBufGet64(q, n * 2 - 2);
+  let value := byteBufGet64(q, n * 2 - 1);
+  let i := queueDown(byteBufMutBytes(q), 0);
+  queueUp(byteBufMutBytes(q), i, key, value);
+  byteBufTrunc(q, n * 16 - 16)
+}
+
+-- Puts a pair in place i or, as long as it is smaller than the parent, above.
+partial def queueUp(q: MutBytes, i: u64, key: u64, value: u64) : u64
+  requires i < len(q) / 16
+:= {
+  if i > 0 {
+    let p := (i - 1) / 2;
+    let k := byteGet64(q, p * 16);
+    let v := byteGet64(q, p * 16 + 8);
+    if key < k || (key = k && value < v) {
+      byteSet64(q, i * 16, k);
+      byteSet64(q, i * 16 + 8, v);
+      return queueUp(q, p, key, value);
+    }
+  }
+  byteSet64(q, i * 16, key);
+  byteSet64(q, i * 16 + 8, value)
+}
+
+-- Fills place i with its smaller child, and so on. The result is the place left free. A child without a sibling is
+-- the last pair, which queuePop puts there itself.
+partial def queueDown(q: MutBytes, i: u64) : u64
+  requires i < len(q) / 16
+  ensures result < len(q) / 16
+:= {
+  let c := i * 2 + 1;
+  if c + 1 >= len(q) / 16 { return i; }
+  let k := byteGet64(q, c * 16);
+  let v := byteGet64(q, c * 16 + 8);
+  let k2 := byteGet64(q, c * 16 + 16);
+  let v2 := byteGet64(q, c * 16 + 24);
+  if k2 < k || (k2 = k && v2 < v) {
+    byteSet64(q, i * 16, k2);
+    byteSet64(q, i * 16 + 8, v2);
+    return queueDown(q, c + 1);
+  }
+  byteSet64(q, i * 16, k);
+  byteSet64(q, i * 16 + 8, v);
+  queueDown(q, c)
+}
+
+-- Example and test
+-- Input: a command on each line, a letter with its numbers. A missing number is 0, other lines are skipped.
+--   p k v  push a pair    r  remove the first pair    c  start again with an empty queue
+--   t      print the first pair                       n  print the size
+-- printf 'p 5 7\np 3 9\nt\nr\nt\nn\n' | ./queue
+-- prints 3 9 5 7 1
+def runQueue(s: Bytes) : ByteBuf := {
+  let q := queueNew();
+  let b := byteBuf(0);
+  for line in lines(s) {
+    let c := at(line, 0);
+    let x, y := items(numbers(line));
+    if c = 'p' { queuePush(q, x, y); }
+    if c = 'r' { queuePop(q); }
+    if c = 'c' { q := queueNew(); }
+    if c = 't' { append(b, f"{queueKey(q)} {queueValue(q)}\n"); }
+    if c = 'n' { append(b, f"{queueSize(q)}\n"); }
+  }
+  b
+}
+
+def main() : u64 uses [Io] := print(runQueue(readStdin()))

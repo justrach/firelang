@@ -13,7 +13,52 @@ case ${OSTYPE-}:${HOSTTYPE-} in
     *) host=$(uname -sm) ;;
 esac
 profile=${FIRE_PROFILE:-dev}
+# firec sources this file after setting root. $0 is then firec itself.
+[ "$prepared" = --prepared ] ||
 root=$(CDPATH='' cd "${0%/*}/.." && pwd)
+# The C runtimes are the same for every program, so compile them once for each
+# set of flags. Fail if there is no private cache; the caller then compiles as
+# usual, and reports any error. Like the macOS cache, this one lives beside the
+# trusted compiler, and only an owner-private directory can supply objects.
+linux_objects() {
+    [ "${FIRE_CACHE:-1}" = 1 ] || return 1
+    level=; flags=; names=
+    for arg do
+        case $arg in
+            "${0%/*}"/../runtime/*.c) arg=${arg##*/}; names="$names ${arg%.c}" ;;
+            -O*) level=$arg ;; # The last one applies to every source.
+            -std=*|-D*|-f*|-pthread) flags="$flags $arg" ;;
+        esac
+    done
+    [ -n "$names" ] && cc_path=$(command -v "${CC:-cc}") || return 1
+    store=$root/.fire-build/cache
+    [ -d "$store" ] || (umask 077; mkdir "$store") 2>/dev/null || return 1
+    [ ! -L "$store" ] && [ "$(stat -c %u:%a "$store" 2>/dev/null)" = "$(id -u):700" ] || return 1
+    # An upgrade replaces the compiler or the C library's headers.
+    key=$({
+        printf '%s\n' "$cc_path" "$level$flags" "$names" "${CPATH-}" "${C_INCLUDE_PATH-}" "${COMPILER_PATH-}" "${GCC_EXEC_PREFIX-}"
+        stat -Lc '%s %Y %i' "$cc_path" /usr/include/features.h 2>/dev/null
+        cd "$root/runtime" && cat ./*.h && for name in $names; do cat "$name.c" || exit 1; done
+    } | sha256sum) || return 1
+    key=${key%% *}
+    [ -n "$key" ] || return 1
+    objects() { (cd "$store" && for name in $names; do sha256sum "$key-$name.o" || exit 1; done) 2>/dev/null; }
+    if [ -f "$store/$key.ok" ] && [ "$(objects)" = "$(cat "$store/$key.ok")" ]; then return 0; fi
+    (
+        fresh=$(mktemp -d "$store/new.XXXXXXXX") || exit 1
+        trap 'rm -rf "$fresh"' EXIT
+        trap 'exit 1' INT TERM HUP
+        pids=
+        for name in $names; do
+            # shellcheck disable=SC2086
+            "$cc_path" $level $flags -c "$root/runtime/$name.c" -o "$fresh/$key-$name.o" 2>/dev/null &
+            pids="$pids $!"
+        done
+        for pid in $pids; do wait "$pid" || exit 1; done
+        # Each move replaces a file in one step. The list of digests comes last.
+        mv -f "$fresh"/*.o "$store" && objects > "$fresh/ok" && mv -f "$fresh/ok" "$store/$key.ok"
+    )
+}
 if [ "${host%% *}" = Linux ]; then
     tool_work=
     codec_work=
@@ -93,7 +138,7 @@ EOF
             if [ "$os" = yes ]; then
                 set -- "$@" -pthread
             else
-                case $imports in *fire_heap_*|*fire_disk_*|*fire_tools_*) set -- "$@" -pthread ;; esac
+                case $imports in *fire_heap_*|*fire_disk_*|*fire_tools_*|*fire_distances*) set -- "$@" -pthread ;; esac
             fi
             set -- "$@" -fPIE -pie -fstack-protector-strong -Wl,-z,relro,-z,now,-z,noexecstack
             case $profile in
@@ -103,6 +148,14 @@ EOF
         *) echo 'tune and evolve require Apple Silicon' >&2; exit 1 ;;
     esac
     status=0
+    if [ "$kind" = program ] && linux_objects "$@"; then
+        # Same command, with each runtime source replaced by its object.
+        for arg do
+            shift
+            case $arg in "${0%/*}"/../runtime/*.c) arg=${arg##*/}; arg=$store/$key-${arg%.c}.o ;; esac
+            set -- "$@" "$arg"
+        done
+    fi
     "${CC:-cc}" "$obj" -o "$out" "$@" || status=$?
     exit "$status"
 fi
@@ -218,7 +271,6 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
         set -- "$@" "$bridge/float.o"
     fi
     if [ "$sys_codec" = yes ]; then
-        if [ "$prepared" = --prepared ]; then : > "$work/external"; fi
         /bin/sh "$root/bootstrap/sys-codec-runtime.sh" "$root" "$bridge" "$imports" "macos-$arch"
         set -- "$@" "$bridge/sys_codec.a"
     fi

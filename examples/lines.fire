@@ -1,0 +1,14 @@
+-- Print a file with line numbers: `fire build examples/lines.fire -o lines`, then `./lines FILE`.
+def numbered(s: Bytes) : ByteBuf := {
+  let b := byteBuf(0);
+  let n := 0;
+  for line in lines(s) { n += 1; append(b, f"{n:6}  {line}\n"); }
+  b
+}
+
+def main() : u64 uses [Cli, Io] := {
+  if Cli.argc() != 2 { return eprint("usage: lines FILE\n"); }
+  let name := Cli.arg(1);
+  let file := try openFile(name) catch _ then return eprint("cannot open the file\n");
+  print(numbered(readAll(file, byteBuf(0))))
+}

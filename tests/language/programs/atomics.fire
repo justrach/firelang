@@ -1,0 +1,78 @@
+-- parFor lends one Buffer to all workers as Atomics. Every atomic operation gives the old value, and
+-- after parFor the buffer has the results of all of them.
+-- stdout: "100000 4999950000 99999 0 100000 1 ok\n"
+def tally(i: u64, c: Atomics) : u64 uses [Atomic]
+  requires len(c) = 6
+:=
+  let _ := atomicAdd(c, 0, 1);
+  let _ := atomicAdd(c, 1, i);
+  let _ := atomicMax(c, 2, i);
+  let _ := atomicMin(c, 3, i);
+  let _ := atomicSub(c, 4, 0 -% 1);
+  atomicCas(c, 5, 0, 1)
+
+-- Each worker sets one bit of a word of its own group of 64, clears one and flips one.
+def bits(i: u64, c: Atomics) : u64 uses [Atomic]
+  requires len(c) = 3
+:=
+  let _ := atomicOr(c, 0, 1 << i % 64);
+  let _ := atomicAnd(c, 1, 0 -% 1 -% (1 << i % 64));
+  atomicXor(c, 2, 1 << i % 64)
+
+-- One worker after the other on one word: what each operation gives and leaves behind.
+def alone(i: u64, c: Atomics) : u64 uses [Atomic]
+  requires len(c) = 12
+:=
+  let a := atomicStore(c, 0, 40);
+  let b := atomicSwap(c, 0, 50);
+  let missed := atomicCas(c, 0, 40, 60);
+  let hit := atomicCas(c, 0, 50, 70);
+  let now := atomicLoad(c, 0);
+  let _ := atomicStore(c, 1, a);
+  let _ := atomicStore(c, 2, b);
+  let _ := atomicStore(c, 3, missed);
+  let _ := atomicStore(c, 4, hit);
+  let _ := atomicStore(c, 5, now);
+  let _ := atomicStore(c, 6, atomicAdd(c, 0, 5));
+  let _ := atomicStore(c, 7, atomicSub(c, 0, 100));
+  let _ := atomicStore(c, 8, atomicMax(c, 0, 3));
+  let _ := atomicStore(c, 9, atomicMin(c, 0, 3));
+  atomicStore(c, 10, atomicLoad(c, 0))
+
+def counters(n: u64) : Buffer uses [Atomic]
+  ensures len(result) = 6
+:= parFor(set(buffer(6), 3, 18446744073709551615), n, tally)
+def bitWords(n: u64) : Buffer uses [Atomic]
+  ensures len(result) = 3
+:= parFor(set(buffer(3), 1, 18446744073709551615), n, bits)
+def steps(n: u64) : Buffer uses [Atomic]
+  ensures len(result) = 12
+:= parFor(buffer(12), n, alone)
+
+def bitsRight(x: u64) : bool uses [Atomic] := {
+  let w := bitWords(64 +% x);
+  w[0] = 18446744073709551615 && w[1] = 0 && w[2] = 18446744073709551615
+}
+def stepsRight(x: u64) : bool uses [Atomic] := {
+  let s := steps(1 +% x);
+  -- store gives the stored value, swap and cas the old one; 70 + 5 - 100 wraps to 2^64 - 25.
+  s[1] = 40 && s[2] = 40 && s[3] = 50 && s[4] = 50 && s[5] = 70 && s[6] = 70 && s[7] = 75 && s[8] = 18446744073709551591 && s[9] = 18446744073709551591 && s[10] = 3 && s[0] = 3
+}
+def show(out: ByteBuf, c: View) : ByteBuf := {
+  for i in 0..len(c) {
+    if i < len(c) {
+      pushNumber(out, get(c, i));
+      push(out, ' ');
+    }
+  }
+  out
+}
+def report(out: ByteBuf) : ByteBuf uses [Atomic] := {
+  let c := counters(100000);
+  show(out, borrow(c))
+}
+def main() : u64 uses [Io, Atomic] := {
+  let out := report(byteBuf(0));
+  append(out, if bitsRight(0) && stepsRight(0) then "ok\n" else "wrong\n");
+  print(out)
+}

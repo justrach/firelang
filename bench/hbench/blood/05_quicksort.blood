@@ -1,0 +1,112 @@
+// hbench 05_quicksort: fill 2,000,000 u64 from splitmix64, sort them with an explicit-stack
+// median-of-3 Hoare quicksort (insertion sort at 17 items or fewer), check the order.
+// Differences from the C program: the array is zero-filled when made (as in the Rust program),
+// and array accesses are bounds-checked.
+namespace app
+
+const N: u64 = 2_000_000
+
+@inline
+@overflow(wrap)
+priv fn insertion_sort(mut a: [u64], lo: u64, hi: u64) {
+    for i in lo + 1..=hi {
+        let key = a[i]
+        let j = i
+        while j > lo && a[j - 1] > key {
+            a[j] = a[j - 1]
+            j -= 1
+        }
+        a[j] = key
+    }
+}
+
+@inline
+priv fn swap(mut a: [u64], i: u64, j: u64) {
+    let t = a[i]
+    a[i] = a[j]
+    a[j] = t
+}
+
+@overflow(wrap)
+priv fn quicksort(mut a: [u64]) {
+    let n = a.len()
+    if n <= 1 { return }
+    let stack_lo: [u64; 128] = [0; 128]
+    let stack_hi: [u64; 128] = [0; 128]
+    let sp: u64 = 0
+    stack_lo[sp] = 0
+    stack_hi[sp] = n - 1
+    sp += 1
+
+    while sp > 0 {
+        sp -= 1
+        let lo = stack_lo[sp]
+        let hi = stack_hi[sp]
+        while hi > lo {
+            if hi - lo <= 16 {
+                insertion_sort(mut a, lo, hi)
+                break
+            }
+            let mid = lo + ((hi - lo) >> 1)
+            if a[mid] < a[lo] { swap(mut a, lo, mid) }
+            if a[hi] < a[lo] { swap(mut a, lo, hi) }
+            if a[hi] < a[mid] { swap(mut a, mid, hi) }
+            let pivot = a[mid]
+
+            let i = lo
+            let j = hi
+            loop {
+                while a[i] < pivot { i += 1 }
+                while a[j] > pivot { j -= 1 }
+                if i >= j { break }
+                swap(mut a, i, j)
+                i += 1
+                j -= 1
+            }
+
+            if j - lo < hi - (j + 1) {
+                if j + 1 < hi {
+                    stack_lo[sp] = j + 1
+                    stack_hi[sp] = hi
+                    sp += 1
+                }
+                hi = j
+            } else {
+                if lo < j {
+                    stack_lo[sp] = lo
+                    stack_hi[sp] = j
+                    sp += 1
+                }
+                lo = j + 1
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn fill(mut a: [u64]) {
+    let s: u64 = 0x123456789ABCDEF0
+    for slot in mut a {
+        s += 0x9E3779B97F4A7C15
+        let z = s
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+        slot = z ^ (z >> 31)
+    }
+}
+
+priv fn is_sorted(a: [u64]) -> bool {
+    for i in 1..a.len() {
+        if a[i - 1] > a[i] { return false }
+    }
+    true
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let v: Vec<u64> = Vec.filled(N, 0)
+    let a = v.view_of_mut()
+    fill(mut a)
+    quicksort(mut a)
+    let ok: u64 = if is_sorted(a) { 1 } else { 0 }
+    std.sys.Stdio.write_out("RESULT=$ok:${a[0]}:${a[N >> 1]}:${a[N - 1]}\n")?
+}

@@ -1,0 +1,280 @@
+{
+ "seed": 202652737,
+ "tasks": [
+  "chunk-redactor",
+  "edge-histogram",
+  "exact-total",
+  "leaky-hierarchy",
+  "one-slip",
+  "ouroboros-log",
+  "photo-finish",
+  "quarantine-shelf",
+  "quota-sift",
+  "residue-dividends",
+  "seam-calendar",
+  "smear-clock",
+  "span-ledger",
+  "tail-unpacker",
+  "torus-blit",
+  "trap-vm"
+ ],
+ "versions": {
+  "fire": "fire 0.0.3.12"
+ },
+ "rows": [
+  {
+   "task": "chunk-redactor",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4351,
+   "binary_bytes": 55432,
+   "cases": 50,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 469.31,
+   "perf_samples": [
+    471.91,
+    465.36,
+    473.32,
+    469.31,
+    467.4
+   ]
+  },
+  {
+   "task": "edge-histogram",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 3541,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 3515: a loop cannot give away a buffer from outside, as its next round needs it (line 115, column 36):   for h in 0..t { out := hist(out, pos, s); }\nmain.fire:115:36: a loop cannot give away a buffer from outside, as its next round needs it\n    for h in 0..t { out := hist(out, pos, s); }\n                                     ^\nhelp:\n  A function that only reads it borrows it. One that changes it returns it: b := f(b);. To free or give it\n  away after the first match, leave the loop with break and do it behind the loop.\n"
+  },
+  {
+   "task": "exact-total",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3451,
+   "binary_bytes": 47240,
+   "cases": 59,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 722.51,
+   "perf_samples": [
+    721.52,
+    715.67,
+    722.51,
+    723.65,
+    726.89
+   ]
+  },
+  {
+   "task": "leaky-hierarchy",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 5106,
+   "binary_bytes": 51336,
+   "cases": 56,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 305.93,
+   "perf_samples": [
+    306.13,
+    313.98,
+    303.49,
+    305.93,
+    303.82
+   ]
+  },
+  {
+   "task": "one-slip",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3479,
+   "binary_bytes": 51336,
+   "cases": 55,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 124.09,
+   "perf_samples": [
+    124.47,
+    124.93,
+    123.74,
+    123.08,
+    124.09
+   ]
+  },
+  {
+   "task": "ouroboros-log",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 4591,
+   "binary_bytes": 51336,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 649.65,
+   "perf_samples": [
+    658.47,
+    649.76,
+    649.65,
+    647.87,
+    645.69
+   ]
+  },
+  {
+   "task": "photo-finish",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 3064,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 2247: cannot prove divisor is nonzero (line 81, column 20):         offer(t, a % m, score, first ^ j);\nmain.fire:81:20: cannot prove divisor is nonzero\n          offer(t, a % m, score, first ^ j);\n                     ^\nhelp:\n  Test it first: if b = 0 then 0 else a / b, or if b = 0 { return 0; } before it.\n"
+  },
+  {
+   "task": "quarantine-shelf",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 3837,
+   "binary_bytes": 47240,
+   "cases": 51,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 193.81,
+   "perf_samples": [
+    195.94,
+    194.53,
+    193.81,
+    192.92,
+    191.51
+   ]
+  },
+  {
+   "task": "quota-sift",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 2156,
+   "binary_bytes": 43144,
+   "cases": 57,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 258.74,
+   "perf_samples": [
+    266.88,
+    256.36,
+    255.5,
+    258.74,
+    266.21
+   ]
+  },
+  {
+   "task": "residue-dividends",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 2375,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 1572: a loop cannot give away a buffer from outside, as its next round needs it (line 55, column 36):           settle(bal, ws, pool, v, tot);\nmain.fire:55:36: a loop cannot give away a buffer from outside, as its next round needs it\n            settle(bal, ws, pool, v, tot);\n                                     ^\nhelp:\n  A function that only reads it borrows it. One that changes it returns it: b := f(b);. To free or give it\n  away after the first match, leave the loop with break and do it behind the loop.\n"
+  },
+  {
+   "task": "seam-calendar",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 8188,
+   "binary_bytes": 63624,
+   "cases": 52,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 167.07,
+   "perf_samples": [
+    167.07,
+    163.44,
+    165.59,
+    170.72,
+    169.58
+   ]
+  },
+  {
+   "task": "smear-clock",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 2979,
+   "binary_bytes": 47240,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 384.64,
+   "perf_samples": [
+    384.21,
+    388.24,
+    384.64,
+    382.43,
+    388.96
+   ]
+  },
+  {
+   "task": "span-ledger",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 9473,
+   "binary_bytes": 47240,
+   "cases": 49,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 176.86,
+   "perf_samples": [
+    181.05,
+    178.3,
+    175.7,
+    176.03,
+    176.86
+   ]
+  },
+  {
+   "task": "tail-unpacker",
+   "lang": "fire",
+   "accepted": true,
+   "failed_cases": [],
+   "source_bytes": 2771,
+   "binary_bytes": 47240,
+   "cases": 58,
+   "verdict": "correct",
+   "perf": "ok",
+   "perf_ms": 437.97,
+   "perf_samples": [
+    432.31,
+    430.64,
+    437.97,
+    441.36,
+    444.09
+   ]
+  },
+  {
+   "task": "torus-blit",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 2800,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 326: cannot prove byteBufCopy bounds (line 9, column 9):         byteBufCopy(d, di, s, si, n);\nmain.fire:9:9: cannot prove byteBufCopy bounds\n          byteBufCopy(d, di, s, si, n);\n          ^\n"
+  },
+  {
+   "task": "trap-vm",
+   "lang": "fire",
+   "accepted": false,
+   "failed_cases": [],
+   "source_bytes": 3939,
+   "verdict": "rejected",
+   "diagnostics": "firec: byte 3765: use of moved ByteBuf; ownership already transferred or dropped (line 121, column 13):     if item(mem, 8) = 0 { append(out, f\"HALT {item(mem, 9)} {item(mem, 11)}\\n\"); }\nmain.fire:121:13: use of moved ByteBuf; ownership already transferred or dropped\n      if item(mem, 8) = 0 { append(out, f\"HALT {item(mem, 9)} {item(mem, 11)}\\n\"); }\n              ^\nhelp:\n  A function that changes its ByteBuf, gives it back or names it anew takes the buffer away; one that only reads it\n  borrows it. A function that changes it returns it, and push(b, 1); alone means b := push(b, 1);.\n  In let c := push(b, 1); the buffer has the name c from then on.\n  If one branch of an `if` takes the buffer, it is gone behind the `if`: let each branch return a buffer.\n"
+  }
+ ]
+}

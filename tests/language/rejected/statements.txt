@@ -1,0 +1,138 @@
+### 1:37 expected '{'
+def f(x: u64): u64 := { while x > 0 x -= 1; x }
+
+### 1:53 expected '{'
+def f(x: u64): u64 := { if x > 9 { return 9; } else return x; }
+
+### 1:36 expected ';'
+def f(x: u64): u64 := { let y := x return y }
+
+### 1:40 only a name can change: setAt(b, i, x); sets a byte, and setItem(xs, i, x); a number of a list
+def f(b: ByteBuf): ByteBuf := { len(b) := 0; b }
+
+### 1:47 here = compares, and nothing uses the answer: only a name can be set
+def f(n: u64): u64 := { let x := n; min(n, 3) = 4; x }
+
+### 1:39 nothing uses this value
+def f(n: u64): u64 := { let x := n; x +% 1; x }
+
+### 1:39 nothing uses this value
+def f(n: u64): u64 := { let x := n; x < 3; x }
+
+### 1:57 a value cannot change a name outside of it: `t`; a new one begins with let
+def f(x: u64): u64 := { let t := 0; let y := if x > 0 { t := 1; 2 } else { 3 }; t +% y }
+
+### 1:25 unknown variable `total`; a new one begins with let
+def f(x: u64): u64 := { total := x; total }
+
+### 1:48 unknown variable `total`; a new one begins with let
+def f(s: Bytes): u64 := { for i in 0..len(s) { total += s[i]; } 0 }
+
+### 1:49 a..b ends before b; write a..b +% 1
+def f(n: u64): u64 := { let t := 0; for i in 0..=n { t += i; } t }
+
+### 1:63 the function ends here without a value; the last one has no ';'
+def f(n: u64): u64 := { let t := 0; for i in 0..n { t += i; } }
+
+### 1:65 a loop cannot use a local array; use a list of numbers
+def area(w: u64, h: u64): u64 := { let a := [w, h]; let t := 0; for i in 0..2 { t += get(a, i); } t }
+
+### 1:75 the loop cannot give `p` back; use u64
+def f(n: u64): u64 := { let p: nat := 1; let q: nat := 1; for i in 0..n { for j in 0..n { p := p * 2; q := q * 3; } } if p < q then 1 else 0 }
+
+### 1:75 the loop cannot give `t`, a part of a text, to what follows; keep the numbers i and j
+def f(s: Bytes, n: u64): u64 := { let t := s; let k := 0; for i in 0..n { for j in 0..n { t := s; k += 1; } } len(t) +% k }
+
+### 1:45 `return` cannot leave a loop inside a value
+def f(x: u64): u64 := { let y := if x > 0 { for i in 0..x { return i; } 1 } else { 2 }; y }
+
+### 1:21 an #eval has no loop with `return`; put it into a function
+#eval { let t := 0; for i in 0..3 { if i = 2 { return i; } t += i; } t }
+
+### 1:659 this loop needs more than 32 variables of the function; put a part of it into a function of its own
+def f(a: u64): u64 := { let a1 := a +% 1; let a2 := a +% 2; let a3 := a +% 3; let a4 := a +% 4; let a5 := a +% 5; let a6 := a +% 6; let a7 := a +% 7; let a8 := a +% 8; let a9 := a +% 9; let a10 := a +% 10; let a11 := a +% 11; let a12 := a +% 12; let a13 := a +% 13; let a14 := a +% 14; let a15 := a +% 15; let a16 := a +% 16; let a17 := a +% 17; let a18 := a +% 18; let a19 := a +% 19; let a20 := a +% 20; let a21 := a +% 21; let a22 := a +% 22; let a23 := a +% 23; let a24 := a +% 24; let a25 := a +% 25; let a26 := a +% 26; let a27 := a +% 27; let a28 := a +% 28; let a29 := a +% 29; let a30 := a +% 30; let a31 := a +% 31; let a32 := a +% 32; let t := 0; for i in 0..a { t += a1 +% a2 +% a3 +% a4 +% a5 +% a6 +% a7 +% a8 +% a9 +% a10 +% a11 +% a12 +% a13 +% a14 +% a15 +% a16 +% a17 +% a18 +% a19 +% a20 +% a21 +% a22 +% a23 +% a24 +% a25 +% a26 +% a27 +% a28 +% a29 +% a30 +% a31 +% a32; } t }
+
+### 1:39 `return`, `break` and `continue` cannot stand inside a value
+def f(x: u64): u64 := 1 + (if x > 0 { return 1; } else { 2 })
+
+### 1:34 expected ';' or '}' after a statement
+def f(x: u64): u64 := { return x x }
+
+### 1:45 `return`, `break` and `continue` cannot stand inside a value
+def f(x: u64): u64 := { let y := if x = 0 { return 1; } else { x }; y }
+
+### 1:43 expected 'in': for i in 0..n { ... }
+def f(n: u64): u64 := { let t := 0; for i := 0; i < n; i += 1 { t += i; } t }
+
+### 1:46 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(n: u64): u64 := { let t := 0; for i in range(n) { t += i; } t }
+
+### 2:1 the function ends with a loop; its value comes after the loop
+def f(n: u64): u64 := let t := 0; while t < n { t += 1; }
+def g(): u64 := 0
+
+### 1:50 unknown variable
+def f(x: u64): u64 := { if x > 0 { let y := x; } y }
+
+### 1:63 unknown variable
+def f(n: u64): u64 := { let t := 0; for i in 0..n { t += i; } i }
+
+### 1:40 unknown variable
+def f(s: Bytes): u64 ensures result <= length := len(s)
+
+### 1:49 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(xs: Bytes): u64 := { let t := 0; for x in xs { t += x; } t }
+
+### 1:48 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(s: Bytes): u64 := { let t := 0; for x in split(s) { t += len(x); } t }
+
+### 1:48 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(s: Bytes): u64 := { let t := 0; for x in words(s, ' ') { t += len(x); } t }
+
+### 1:49 expected '..' between the bounds
+def f(n: u64): u64 := { let t := 0; for i in 0 .n { t += i; } t }
+
+### 1:39 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(p: Bytes): u64 := { let a, b := p; 0 }
+
+### 1:39 expected lines(s), words(s), split(s, c), bytes(s) or items(xs), or in a loop a range a..b
+def f(p: Bytes): u64 := { let a, b := words(p, 1); len(a) }
+
+### 1:34 expected an identifier
+def f(p: Bytes): u64 := { let a, := words(p); len(a) }
+
+### 1:35 expected ':='
+def f(p: Bytes): u64 := { let a, b: Bytes := words(p); len(a) }
+
+### 1:62 expected Bytes
+def f(p: Bytes): u64 := { let a, b := words(p); let c := a + 1; c }
+
+### 1:75 cannot move or write a ByteBuf while shared reads are live
+def f(p: Bytes): u64 := { let t := byteBuf(0); let a, b := words(t); push(t, 1); len(a) }
+
+### 1:54 this block does not use its new `a`; without let, the one outside changes
+def f(p: Bytes): u64 := { let a := 1; if a = 1 { let a, b := words(p); len(b); } a }
+
+### 1:50 cannot prove byte slice index < length
+def f(p: Bytes): u64 := { let a, b := words(p); b[0] }
+
+### 1:43 expected Bytes
+def f(p: u64): u64 := { let a, b := words(p); len(b) }
+
+### 1:62 expected '{'
+def f(n: u64): u64 := { let x := 1; if n < 5 { x = 2; } else x = 3; x }
+
+### 1:62 expected '{'
+def f(n: u64): u64 := { let x := 1; if n < 5 { x = 2; } else 3; x }
+
+### 1:78 expected '{'
+def f(n: u64): u64 := { let x := 1; for i in 0..n { if i < 5 { x = 2; } else x = 3 } x }
+
+### 1:61 expected '{'
+def f(n: u64): bool := { let x := 1; if n < 5 { true } else x = 3 }
+
+### 1:71 expected '{'
+def f(b: ByteBuf, n: u64): ByteBuf := { if n < 5 { push(b, 1); } else push(b, 2); b }
+
+### 1:62 expected '{'
+def f(n: u64): u64 := { let x := 1; if n < 5 { x = 2; } else return 3; x }

@@ -1,0 +1,136 @@
+-- if c then a else b is a value.
+def sign(x: u64) : u64 := if x = 0 then 0 else 1
+#eval sign(0) -- = 0
+#eval sign(18446744073709551615) -- = 1
+#eval (if 1 < 2 then 10 else 20) + 1 -- = 11
+#eval 1 + (if 1 > 2 then 10 else 20) -- = 21
+-- The else branch reaches as far as it can.
+def tail(c: bool) : u64 := if c then 1 else 2 + 3
+#eval tail(true) -- = 1
+#eval tail(false) -- = 5
+
+-- else if chains take the first true condition. Each limit goes to the right side.
+def size(x: u64) : u64 := if x < 10 then 1 else if x < 100 then 2 else if x < 1000 then 3 else 4
+#eval size(0) -- = 1
+#eval size(9) -- = 1
+#eval size(10) -- = 2
+#eval size(99) -- = 2
+#eval size(100) -- = 3
+#eval size(999) -- = 3
+#eval size(1000) -- = 4
+-- Here two conditions hold, and the first wins.
+def firstWins(x: u64) : u64 := if x % 3 = 0 then 3 else if x % 5 = 0 then 5 else 1
+#eval firstWins(15) -- = 3
+#eval firstWins(10) -- = 5
+#eval firstWins(7) -- = 1
+
+-- A condition proves what the branch needs.
+def safeSub(a: u64, b: u64) : u64 := if b <= a then a - b else 0
+def safeDiv(a: u64, b: u64) : u64 := if b = 0 then 0 else a / b
+def safeNext(a: u64) : u64 := if a < 18446744073709551615 then a + 1 else a
+#eval safeSub(5, 5) -- = 0
+#eval safeSub(4, 5) -- = 0
+#eval safeSub(18446744073709551615, 1) -- = 18446744073709551614
+#eval safeDiv(9, 0) -- = 0
+#eval safeDiv(9, 2) -- = 4
+#eval safeNext(18446744073709551614) -- = 18446744073709551615
+#eval safeNext(18446744073709551615) -- = 18446744073709551615
+def byteOr(s: Bytes, i: u64) : u64 := if i < len(s) then s[i] else 0
+def third(i: u64) : u64 := let s := "abc"; byteOr(s, i)
+#eval third(2) -- = 99
+#eval third(3) -- = 0
+
+-- Branches in braces give a value, with their own names.
+def block(a: u64, b: u64) : u64 := if a > b { let d := a - b; d *% 2 } else { let d := b - a; d *% 3 }
+#eval block(10, 4) -- = 12
+#eval block(4, 10) -- = 18
+#eval block(4, 4) -- = 0
+def blockChain(x: u64) : u64 := if x = 0 { 10 } else if x = 1 { 20 } else { 30 }
+#eval blockChain(0) -- = 10
+#eval blockChain(1) -- = 20
+#eval blockChain(2) -- = 30
+-- A block value can be bound by let and used in a sum.
+def bound(c: bool) : u64 := {
+  let a := if c { 5 } else { 8 };
+  let b := if a > 6 then a % 7 else a * 2;
+  a * 100 + b
+}
+#eval bound(true) -- = 510
+#eval bound(false) -- = 801
+-- A block can hold statements before its value.
+def busy(c: bool, x: u64) : u64 := {
+  let y := if c {
+    let t := x % 100;
+    t += 1;
+    t *= 2;
+    t
+  } else {
+    7
+  };
+  y +% 1
+}
+#eval busy(true, 4) -- = 11
+#eval busy(false, 4) -- = 8
+
+-- then may come before a block.
+def withThen(x: u64) : u64 := {
+  let r := 1;
+  if x > 3 then { r := 2; }
+  r
+}
+def thenValue(x: u64) : u64 := if x > 3 then { let d := x - 3; d } else { 0 }
+#eval withThen(3) -- = 1
+#eval withThen(4) -- = 2
+#eval thenValue(10) -- = 7
+#eval thenValue(3) -- = 0
+
+-- Nested ifs: each else belongs to the nearest if.
+def quadrant(a: bool, b: bool) : u64 := if a then if b then 1 else 2 else if b then 3 else 4
+#eval quadrant(true, true) -- = 1
+#eval quadrant(true, false) -- = 2
+#eval quadrant(false, true) -- = 3
+#eval quadrant(false, false) -- = 4
+def nested(a: u64, b: u64, c: u64) : u64 :=
+  if a < b {
+    if b < c { 123 } else if a < c { 132 } else { 312 }
+  } else {
+    if a < c { 213 } else if b < c { 231 } else { 321 }
+  }
+#eval nested(1, 2, 3) -- = 123
+#eval nested(1, 3, 2) -- = 132
+#eval nested(2, 3, 1) -- = 312
+#eval nested(2, 1, 3) -- = 213
+#eval nested(3, 1, 2) -- = 231
+#eval nested(3, 2, 1) -- = 321
+-- An if inside a condition.
+def pick(a: bool, x: u64) : u64 := if (if a then x > 5 else x < 5) then 1 else 0
+#eval pick(true, 6) -- = 1
+#eval pick(true, 4) -- = 0
+#eval pick(false, 4) -- = 1
+#eval pick(false, 6) -- = 0
+
+-- Conditions on bools, and ifs that give bools.
+def exactlyOne(a: bool, b: bool, c: bool) : bool :=
+  if a then !b && !c else if b then !c else c
+#eval exactlyOne(true, false, false) -- = true
+#eval exactlyOne(false, true, false) -- = true
+#eval exactlyOne(false, false, true) -- = true
+#eval exactlyOne(false, false, false) -- = false
+#eval exactlyOne(true, false, true) -- = false
+#eval exactlyOne(false, true, true) -- = false
+def fromBool(b: bool) : u64 := if b then 1 else 0
+#eval fromBool(3 > 2) + fromBool(2 > 3) + fromBool(!false) -- = 2
+def majority(a: bool, b: bool, c: bool) : bool := if a && b || a && c || b && c { true } else { false }
+#eval majority(true, false, true) -- = true
+#eval majority(false, true, false) -- = false
+
+-- A value if can give a text or a buffer.
+def word(x: u64) : u64 := let s := if x = 0 then "zero" else "many"; len(s) *% 1000 +% s[0]
+#eval word(0) -- = 4122
+#eval word(2) -- = 4109
+def built(c: bool) : u64 := {
+  let b := if c then push(byteBuf(0), 'y') else push(push(byteBuf(0), 'n'), 'o');
+  len(b) *% 1000 +% b[0]
+}
+#eval built(true) -- = 1121
+#eval built(false) -- = 2110

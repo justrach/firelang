@@ -1,0 +1,10 @@
+-- Cli.exit ends the program at once, from any function, with the given status.
+-- stdout: "before\n"
+-- status: 3
+def stop(code: u64) : u64 uses [Cli] := Cli.exit(code)
+def main() : u64 uses [Io, Cli] := {
+  print("before\n");
+  stop(3);
+  print("after\n");
+  0
+}

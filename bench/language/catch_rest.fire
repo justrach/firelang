@@ -1,0 +1,18 @@
+-- catch _ handles every error without a handler of its own. The exit status is 42.
+partial def f(x: u64) : u64 throws [A, B(u64), C] := if x = 1 then throw A else if x = 2 then throw B(7) else if x = 3 then throw C else x *% 2 % 100
+partial def v(x: u64) : u64 := let y := try f(x) catch B(k) then k catch _ then 1000; y +% 1
+partial def w(x: u64) : u64 := let y := try f(x) catch A then 5 catch _ then return 2000; y +% 1
+partial def w2(x: u64) : u64 := let y := try f(x) catch C then 5 catch B(k) then k +% 1 catch _ then return 2000; y +% 1
+partial def u(x: u64) : u64 := try f(x) catch _ then 3
+partial def z(x: u64) : u64 := let y := try f(x) catch _ then return x; y
+def n(x: nat) : nat throws [E, F] := if x = 0 then throw E else if x = 1 then throw F else x
+def nn(x: nat) : nat := let y := try n(x) catch _ then 9; y + 1
+def buf(x: u64) : Buffer throws [E, F] := if x = 0 then throw E else if x = 1 then throw F else buffer(x)
+def bb(x: u64) : u64 := let y := try buf(x) catch _ then buffer(77); len(y)
+def bc(x: u64) : u64 := let y := try buf(x) catch F then return 1 catch _ then return 2; len(y)
+theorem t(x: u64) : (x = 0 && bb(x) = 77) || (x = 1 && bb(x) = 77) || bb(x) = x := by decide
+partial def bl(x: u64) : bool throws [E] := if x = 0 then throw E else x > 5
+partial def io() : u64 uses [Io] := let r := try Io.write(1, "hey\n") catch _ then 0; let q := try Io.write(99, "hey\n") catch _ then 50; r *% 100 +% q
+partial def main() : u64 uses [Io] :=
+  if w2(1) = 2000 && w2(2) = 9 && w2(3) = 6 && v(1) = 1001 && v(2) = 8 && v(3) = 1001 && v(5) = 11 && w(1) = 6 && w(2) = 2000 && w(3) = 2000 && w(4) = 9 && u(1) = 3 && u(2) = 3 && u(9) = 18 && z(1) = 1 && z(8) = 16
+    && bb(0) = 77 && bb(5) = 5 && bc(1) = 1 && bc(0) = 2 && bc(4) = 4 && io() = 450 && (try bl(0) catch _ then false) = false && (try bl(6) catch _ then false) then 42 else 1

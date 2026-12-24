@@ -1,0 +1,129 @@
+-- A hash map from u64 to u64. Every key and every value is allowed. For texts as keys use the maps of the library.
+--   mapNew()                       an empty map                      let m := mapNew();
+--   mapSet(m, key, value)          key gets this value               mapSet(m, 5, 7);
+--   mapAdd(m, key, value)          adds to the value, first 0        mapAdd(m, 5, 1);
+--   mapRemove(m, key)              nothing if key is not there       mapRemove(m, 5);
+--   mapGet(m, key, default)        the value of key                  let x := mapGet(m, 5, 0);
+--   mapHas(m, key)                 true if key is there              if mapHas(m, 5) { ... }
+--   mapSize(m)                     the number of entries             for i in 0..mapSize(m) { ... }
+--   mapKey(m, i), mapValue(m, i)   entry i, 0 if there is none       let k := mapKey(m, 0);
+-- The entries are in the order of insertion, until mapRemove moves the last one into the gap. So to remove
+-- while you visit, go from the last entry to the first. mapAdd wraps at 2^64.
+-- Cost: O(1) on average. The hash is fixed: someone who chooses the keys can make each call O(n).
+-- Memory: 32 to 64 bytes per entry; mapRemove gives none back. Limit: 2^31 - 1 entries, more new keys are left out.
+-- mapGet, mapSet and other names hide those of the library, which are then std.mapGet and so on.
+-- To use it, copy everything above the line "-- Example and test".
+
+-- Word 0 is the number of entries. Entry e = 1, 2, ... has its key in word 2e and its value in word 2e + 1. The words
+-- from cap to 2 * cap - 1 are an index, at most half full: 0 in a free place, else hash << 32 | e. The search for a key
+-- starts at the place that its hash gives and goes on to the next one. cap is a power of 2.
+def mapNew() : ByteBuf := byteBuf(0)
+def mapSize(m: Bytes) : u64 := item(m, 0)
+def mapKey(m: Bytes, i: u64) : u64 := if i < mapSize(m) then item(m, i *% 2 +% 2) else 0
+def mapValue(m: Bytes, i: u64) : u64 := if i < mapSize(m) then item(m, i *% 2 +% 3) else 0
+
+def mapHash(key: u64) : u64 :=
+  let h := key *% 0x9e3779b97f4a7c15;
+  ((h ^ (h >> 32)) *% 0x9e3779b97f4a7c15) >> 32
+
+-- The entry of key, or the free place in the index where it belongs, which is cap or more. h is the hash of key, and
+-- the search starts at i = h.
+partial def mapSeek(m: Bytes, cap: u64, key: u64, h: u64, i: u64) : u64 :=
+  let p := cap +% (i & (cap -% 1));
+  let e := item(m, p);
+  if e = 0 then p
+  else if e >> 32 = h && item(m, (e & 0xffffffff) *% 2) = key then e & 0xffffffff
+  else mapSeek(m, cap, key, h, i +% 1)
+
+def mapHas(m: Bytes, key: u64) : bool := {
+  let h := mapHash(key);
+  mapSeek(m, len(m) / 16, key, h, h) < len(m) / 16
+}
+def mapGet(m: Bytes, key: u64, default: u64) : u64 := {
+  let h := mapHash(key);
+  let e := mapSeek(m, len(m) / 16, key, h, h);
+  if e < len(m) / 16 then byteGet64(m, e * 16 + 8) else default
+}
+
+def mapSet(m: ByteBuf, key: u64, value: u64) : ByteBuf := mapStore(m, key, value, false)
+def mapAdd(m: ByteBuf, key: u64, value: u64) : ByteBuf := mapStore(m, key, value, true)
+partial def mapStore(m: ByteBuf, key: u64, value: u64, add: bool) : ByteBuf :=
+  let h := mapHash(key);
+  let cap := len(m) / 16;
+  let e := mapSeek(m, cap, key, h, h);
+  let n := mapSize(m) +% 1;
+  if e < cap then byteBufSet64(m, e * 2 + 1, if add then byteBufGet64(m, e * 2 + 1) +% value else value)
+  else if n < cap / 2 && e < cap * 2 then
+    let m := byteBufSet64(byteBufSet64(m, n * 2, key), n * 2 + 1, value);
+    byteBufSet64(byteBufSet64(m, e, (h << 32) | n), 0, n)
+  else if cap > 0xffffffff then m
+  else mapStore(mapGrow(m), key, value, add)
+
+-- The first place in the index from i on that has x.
+partial def mapPlace(m: Bytes, cap: u64, x: u64, i: u64) : u64 :=
+  let p := cap +% (i & (cap -% 1));
+  if item(m, p) = x then p else mapPlace(m, cap, x, i +% 1)
+
+-- Twice the space. The entries stay where they are, and what the index had is entered into the new one.
+def mapGrow(m: ByteBuf) : ByteBuf := {
+  let cap := len(m) / 16;
+  m := byteBufGrow(m, max(min(len(m), 0x1000000000) * 2, 128));
+  for i in cap..cap *% 2 {
+    let x := item(m, i);
+    if x != 0 { setItem(m, mapPlace(m, cap *% 2, 0, x >> 32), x); }
+  }
+  m
+}
+
+def mapRemove(m: ByteBuf, key: u64) : ByteBuf := {
+  let cap := len(m) / 16;
+  let h := mapHash(key);
+  let e := mapSeek(m, cap, key, h, h);
+  let n := mapSize(m);
+  if e >= cap || n >= cap { return m; }
+  let gap := mapPlace(m, cap, (h << 32) | e, h);
+  -- The last entry moves to the place of the removed one.
+  let last := byteBufGet64(m, n * 2);
+  let g := mapHash(last);
+  setItem(m, mapPlace(m, cap, (g << 32) | n, g), (g << 32) | e);
+  m := byteBufSet64(m, e * 2 + 1, byteBufGet64(m, n * 2 + 1));
+  m := byteBufSet64(m, e * 2, last);
+  m := byteBufSet64(m, 0, n -% 1);
+  mapClose(m, cap, gap, gap +% 1)
+}
+-- Frees the place gap of the index. A later word moves there if its search passes the gap.
+partial def mapClose(m: ByteBuf, cap: u64, gap: u64, i: u64) : ByteBuf :=
+  let p := cap +% (i & (cap -% 1));
+  let x := item(m, p);
+  if x = 0 then setItem(m, gap, 0)
+  else if ((p -% (x >> 32)) & (cap -% 1)) < ((p -% gap) & (cap -% 1)) then mapClose(m, cap, gap, i +% 1)
+  else mapClose(setItem(m, gap, x), cap, p, i +% 1)
+
+-- Example and test
+-- Input: a command on each line, a letter with its numbers. A missing number is 0, other lines are skipped.
+--   s k v  set    a k v  add    r k  remove    c  start again with an empty map
+-- These print something:
+--   g k d  value of k, or d     h k  1 if k is there, else 0    n  size
+--   e i    entry number i       v    all entries, one per line
+-- printf 's 5 7\na 5 1\na 6 2\ng 5\nr 5\nv\n' | ./map
+-- prints 8 6 2
+def runMap(s: Bytes) : ByteBuf := {
+  let m := mapNew();
+  let b := byteBuf(0);
+  for line in lines(s) {
+    let c := at(line, 0);
+    let x, y := items(numbers(line));
+    if c = 's' { mapSet(m, x, y); }
+    if c = 'a' { mapAdd(m, x, y); }
+    if c = 'r' { mapRemove(m, x); }
+    if c = 'c' { m := mapNew(); }
+    if c = 'g' { append(b, f"{mapGet(m, x, y)}\n"); }
+    if c = 'h' { append(b, if mapHas(m, x) then "1\n" else "0\n"); }
+    if c = 'n' { append(b, f"{mapSize(m)}\n"); }
+    if c = 'e' { append(b, f"{mapKey(m, x)} {mapValue(m, x)}\n"); }
+    if c = 'v' { for i in 0..mapSize(m) { append(b, f"{mapKey(m, i)} {mapValue(m, i)}\n"); } }
+  }
+  b
+}
+
+def main() : u64 uses [Io] := print(runMap(readStdin()))

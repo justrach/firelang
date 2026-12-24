@@ -1,0 +1,8 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 765642
+partial def L(i: u64, s: u64) : u64 :=
+  if i = 0 then s else
+  let w := i;
+  let y := if w > 3 then 1 else w;
+  L(i - 1, Bit.add(Bit.mul(s, 10), Bit.add(y, i)))
+#eval L(6, 0)

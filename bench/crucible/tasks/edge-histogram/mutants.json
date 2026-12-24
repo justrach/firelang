@@ -1,0 +1,10 @@
+[
+ {"name": "upper-limit-inclusive", "description": "a value equal to hi goes into the last bin instead of over", "old": "elif v >= hi:", "new": "elif v > hi:"},
+ {"name": "upper-limit-from-formula", "description": "over is decided by the formula at k = n instead of by hi", "old": "elif v >= hi:", "new": "elif v >= width * n / n + lo:"},
+ {"name": "step-precomputed", "description": "edges are multiples of a rounded bin width", "old": "((width * k) / n) + lo", "new": "k * (width / n) + lo"},
+ {"name": "one-step-correction", "description": "the bin is estimated by arithmetic and corrected by at most one step", "old": "bins[bisect.bisect_right(edges, v) - 1] += 1", "new": "g = int(min(n - 1, (v - lo) * n / width)); g += (g + 1 < n and edges[g + 1] <= v) - (edges[g] > v); bins[g] += 1"},
+ {"name": "first-of-equal-edges", "description": "among equal edges the smallest k gets the value", "old": "bisect.bisect_right(edges, v) - 1", "new": "bisect.bisect_left(edges, edges[bisect.bisect_right(edges, v) - 1])"},
+ {"name": "width-overflow-accepted", "description": "the check for an infinite width is missing", "old": "return isfinite(hi - lo)", "new": "return True"},
+ {"name": "nan-count-kept", "description": "the NaN counter is not reset between histograms", "old": "under = over = nan = 0", "new": "under = over = 0; nan = locals().get('nan', 0)"},
+ {"name": "generator-starts-at-one", "description": "generated values use i = 1..count instead of 0..count-1", "old": "(seed + i * 0x9e3779b97f4a7c15)", "new": "(seed + (i + 1) * 0x9e3779b97f4a7c15)"}
+]

@@ -40,6 +40,14 @@ REMOVED_EMITTERS = (
 )
 
 ALLOWED_NEON_BYTES_DEFS = {
+    'nbCb', 'nbCmpLt', 'nbCmpLen', 'nbGuardStop', 'nbFt',
+    'nbFs', 'nbMg', 'nbShrnFound', 'nbEmitHit64',
+    'nbFindLoop64', 'nbFindLoop16', 'nbEmitByteFind', 'nbByteFind',
+    'nbFind2Loop', 'nbEmitByteFind2', 'nbCmpRemDelta', 'nbFS',
+    'nbHD', 'nbGO', 'nbFind2', 'xbOk', 'nbR',
+    'nbFindStopOther', 'nbFindEitherLoop64', 'nbFindEitherLoop16',
+    'nbEmitByteFindEither', 'nbByteFindEither',
+    'nbCopyLoops', 'nbEmitByteCopy', 'nbCA', 'nbLG', 'nbCopyG', 'nbByteCopy',
     'nbCondBr', 'nbCmpLt', 'nbCmpLen', 'nbFindParamByTy',
     'nbFindStepReg', 'nbMatchGet', 'nbShrnFound', 'nbEmitHit64',
     # byteFind, byteFindEither and byteFind2 (also after a Bit.or) share the
@@ -513,8 +521,8 @@ def verify_compiler_clean():
         assert not re.search(r'\bnbCgTry\b', txt), f'nbCgTry still referenced in {fire_file}'
 
 
-def compile_obj(work, name, src, sym, target=None, ref=False):
-    cmd = [str(FIREC)]
+def compile_obj(work, name, src, sym, target=None, ref=False, firec=FIREC):
+    cmd = [str(firec)]
     if target:
         cmd.append(f'--{target}')
     cmd += ['--lib-reference' if ref else '--lib', sym]

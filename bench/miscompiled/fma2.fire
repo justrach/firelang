@@ -1,0 +1,10 @@
+-- wrong in 0.0.3.12 on: x86-64, ARM64
+-- expect: 0
+-- The checker proves a = b (same uninterpreted term), so `0 - 1` is accepted as dead code.
+partial def go(n: u64, s: u64, y: u64, z: u64) : u64 :=
+  if n = 0 then 0 else
+  let m := Float.mul(y, z);
+  let a := Float.add(s, m);
+  let b := Float.add(s, Float.mul(y, z));
+  if a = b then go(Bit.sub(n, 1), b, y, z) else 0 - 1
+#eval go(1000, 0, Float.div(Float.fromI64(1), Float.fromI64(7)), Float.div(Float.fromI64(5), Float.fromI64(9)))

@@ -1,21 +1,26 @@
 -- Function entry points and evaluated expressions on x86-64.
-partial def xPrint(d:u64,l:u64):u64:=let m:=cell(d+3);let a:=cell(d+1);let b:=cgLabelStart(pos(a)+cell(a+1));let c:=xLiteral(bB(1),source()+b,cell(d+9)-b);let h:=if m!=2 then xPass(2,l)else(let i:=aJ(0,l);let e:=a3(72,133,192);let n:=a9(132);let j:=xString(bB(2),"true");let f:=a9(233);let g:=aS(n);let k:=xString(bB(2),"false");aS(f));xPrintf(if m=1 then"%s = %llu"else if m=2 then"%s = %s"else"%s = %Zd",m=3)
-partial def xNats(c:u64,d:u64):u64:=if c=0 then 0 else let b:=xPass(0,cell(c));let a:=xExternal(d);xNats(cell(c+1),d)
-partial def xInitParams(p:u64):u64:=if p=0 then 0 else let a:=if cell(p+1)=3 then xMove(cell(p+3),cell(p+5))else 0;xInitParams(cell(p+2))
-partial def xBinaryIO(e:u64):u64:=let a:=a7(185);let b:=b4(e);let c:=a7(186);let d:=b4(32768);xExternal("_setmode")
+def xPrint(d,l):=let m:=e3(d);let a:=e1(d);let b:=cgLS(pos(a)+e1(a));let c:=xLit(bB(1),source()+b,ce(d+9)-b);let h:=if m!=2 then xPa(2,l)else(let i:=aJ(0,l);let e:=a3(72,133,192);let n:=a9(132);let j:=xSt(bB(2),"true");let f:=a9(233);let g:=aS(n);let k:=xSt(bB(2),"false");aS(f));xPr(if m=1 then"%s = %llu"else if m=2 then"%s = %s"else"%s = %Zd",m=3)
+def xat(c,d):=if c=0 then 0 else let b:=xPa(0,ce(c));let a:=xEt(d);xat(e1(c),d)
+def xIPar(p):=if p=0 then 0 else let a:=if e1(p)=3 then xMo(e3(p),e5(p))else 0;xIPar(e2(p))
+def xBi(e):=let a:=a7(185);let b:=b4(e);let c:=a7(186);let d:=b4(32768);xEt("_setmode")
 -- mov ecx, fd
 -- mov edx, _O_BINARY
 -- Win64 8-param framed self-tails: home args in callee-saved GPRs
 -- (rbx/r12-r14/rsi/rdi) plus r10/r11. Lets stay on the stack so they
 -- cannot alias those homes. SysV keeps Linux R8 let-homes instead.
-partial def xArgCnt(e:u64):u64:=if e=0 then 0 else 1+xArgCnt(cell(e+5))
-partial def xMx(a:u64,b:u64):u64:=if a>b then a else b
-partial def xMaxArgs(e:u64):u64:=if e=0 then 0 else let a:=cell(e+7);xMx(if cell(e)=6 then xArgCnt(cell(e+2))+(if a!=0&&cell(a+3)=3 then 1 else 0)else 0,xMx(xMx(xMaxArgs(cell(e+2)),xMaxArgs(cell(e+3))),xMx(xMaxArgs(cell(e+4)),xMaxArgs(cell(e+5)))))
-partial def xFunction(d:u64):u64:=let b:=put(d+10,pc());let c:=cell(d)=4;let e:=a4()&&!c&&a6(cell(d+1),"main");let f:=if e then entry(b)else 0;let g:=e&&aP()&&cell(258)=0;if!c&&!g&&(wordIntervals(d)||xWordLoop(d)||xScalarFunction(d))then 0 else let a:=put(233,0);let C:=cell(d)=2&&cgRebinds(cell(d+6),d);let j:=!c&&cell(d+3)=3;let ma:=if aP()then 0 else xMaxArgs(cell(d+6));let B:=!aP()&&!c&&!j&&(C||cgCallCount(cell(d+6),0)>=2)&&ma<=9;let E:=put(212,if B then 1 else 0);let h:=put(200,if aP()then 72 else if B then 56 else if ma>9 then(ma-6)*8 else 24);let i:=put(201,0);let G:=put(202,d);let D:=if j then cgSlot(1)else 0;let F:=put(211,cgRegParams(cell(d+2),C,B,0));let m:=cgBody(cell(d+6));let n:=xEnter(cell(200));let H:=if B then xCS(0,true)else 0;let o:=if j then aM(bB(0),D)else 0;let p:=xSave(cell(d+2),if j then 1 else 0);let q:=if g then(let r:=xBinaryIO(0);xBinaryIO(1))else 0;let s:=xNats(cell(201),"__gmpz_init");let t:=if C then xInitParams(cell(d+2))else 0;let u:=put(203,pc())+put(293,0);let K:=!c&&!j&&cell(201)=0&&!cgHasOwnerDrop(cell(d+2));let v:=if K then xPut(16384,cell(d+6),cell(d)=2)else xExpr(cell(d+6),cell(d)=2);let w:=if c then xPrint(d,v)else if!j then 0 else(let x:=xPass(0,D);let y:=xPass(1,v);xExternal("__gmpz_set"));let z:=cgHeapDropParams(cell(d+2));let A:=xNats(cell(201),"__gmpz_clear");let I:=if!c&&!j&&!K then xTake(0,cell(d+6))else 0;let J:=if B then xCS(0,false)else 0;xLeave()
+def xArgCnt(e):=if e=0 then 0 else 1+xArgCnt(e5(e))
+def xMx(a,b):=if a>b then a else b
+def xMA(e):=if e=0 then 0 else let a:=ce(e);xMx(if a=6 then xArgCnt(e2(e))+(if e7(e)!=0&&ce(e7(e)+3)=3 then 1 else 0)else 0,xMx(xMA(e2(e)),xMx(if a=7||(a>=8&&a<=23)||a=31 then xMA(e3(e))else 0,xMx(if a=8 then xMA(e4(e))else 0,xMA(e5(e))))))
+-- 7: the high half of a product. 8: (h, l) / d for the arguments h, l and d. DIV faults unless h < d,
+-- so h is divided first if it is not; for d = 0 the answer is 0.
+def xStdOp(k):=let r:=if k=7 then(let a:=aF(0,bB(0));let b:=a3(72,247,224+bB(1));aF(0,2))else(let a:=aF(10,bB(2));let b:=aF(11,bB(1));let c:=aF(2,bB(0));let d:=aN(59,2,10);let e:=a9(130);let f:=aF(0,2);let g:=aN(51,2,2);let h:=a3(77,133,210);let i:=a9(132);let j:=a3(73,247,242);let l:=aS(e);let m:=aF(0,11);let n:=a3(73,247,242);let o:=a7(195);let p:=aS(i);aF(0,2));a7(195)
+def xFu(d):=let b:=put(d+10,xPc());if ce(d)<3&&eD(d)>6 then xStdOp(eD(d))else let c:=ce(d)=4;let e:=a4()&&!c&&a6(e1(d),"main");let f:=if e then entry(b)else 0;let g:=e&&aP()&&ce(258)=0;if!c&&!g&&(woIn(d)||xWordLoop(d)||xca(d)||xlLe(d))then 0 else let a:=Cl(233);let C:=ce(d)=2&&cgRe(e6(d),d);let j:=!c&&e3(d)=3;let ma:=xMA(e6(d));let B:=!aP()&&!c&&!j&&(C||cgCC(e6(d),0)>=2)&&ma<=9;let E:=put(212,if B then 1 else 0)+put(200,if aP()then xMx(9,ma)*8 else if B then 56 else if ma>9 then(ma-6)*8 else 24)+Cl(201)+put(202,d);let D:=if j then cgSl(1)else 0;let F:=put(211,cgRegParams(e2(d),C,B,0));let m:=cgPA(d);let n:=xEn(ce(200));let H:=if B then xSaveCS()else 0;let o:=if j then aM(bB(0),D)else 0;let p:=xSave(e2(d),if j then 1 else 0);let q:=if g then(let r:=xBi(0);xBi(1))else 0;let s:=xat(ce(201),"__gmpz_init");let t:=if C then xIPar(e2(d))else 0;let u:=put(203,xPc())+Cl(284);let v:=xExpr(e6(d),ce(d)=2);let w:=if c then xPrint(d,v)else if!j then 0 else(let x:=xPa(0,D);let y:=xPa(1,v);xEt("__gmpz_set"));let z:=cgHD(e2(d));let A:=xat(ce(201),"__gmpz_clear");let I:=if!c&&!j then aJ(0,v)else 0;let J:=if B then xLoadCS()else 0;xLe()
 -- Up to eight arguments plus a hidden nat result pointer.
 -- The Windows CRT otherwise translates CRLF and stops reading at ^Z.
-partial def xFunctions(d:u64):u64:=if d=0 then 0 else let a:=if cell(d)=3 then 0 else if cell(d)=4&&cell(d+13)=9 then xToolEmit(d)else if cell(d)=4&&cell(d+13)=4 then xGridEval(d)else if cell(d)=4&&cell(d+13)!=0 then aC(pos(cell(d+1)),"map evaluations require the Apple backend")else xFunction(d);xFunctions(cell(d+7))
-partial def xEvals(d:u64,b:u64):u64:=if d=0 then b else if cell(d)!=4 then xEvals(cell(d+7),b)else let a:=xCall(d);xEvals(cell(d+7),b+1)
+def xFun(d):=if d=0 then 0 else let a:=if ce(d)=3 then 0 else if ce(d)=4&&eD(d)=9 then xToolEmit(d)else if ce(d)=4&&eD(d)=4 then xri(d)else if ce(d)=4&&eD(d)!=0 then aC(eP(d),"map evaluations require the Apple backend")else xFu(d);xFun(e7(d))
+def xEv(d,b):=if d=0 then b else if ce(d)!=4 then xEv(e7(d),b)else let a:=xCa(d);xEv(e7(d),b+1)
+def xMain(h):=let a:=entry(pc());let b:=xEn(32)+(if ce(9)=0 then 0 else xCpu());let c:=if ce(114)!=0 then xEt("fire_os_init_args")else 0;let e:=xEv(h,0);if e>0 then(let f:=bA(49,192);xLe())else let d:=cgME(cgCM(h));let g:=xCa(d);xLe()
+def xGenerate(d):=let a:=obTe()+xSp(32);let b:=xFun(d);let c:=if a4()then scEx(d)else if ce(258)!=0 then xCh(d)else xMain(d);xFix(ce(204))
 -- linux-x64-v3: main asks the CPU before any AVX or BMI instruction can run, and ends
 -- with a message and status 127 if one is missing. The C start code is plain x86-64.
 -- A virtual machine traps CPUID (9 us here, more elsewhere), so there are two and no
@@ -24,8 +29,5 @@ partial def xEvals(d:u64,b:u64):u64:=if d=0 then b else if cell(d)!=4 then xEval
 -- MOVBE has leaf 7. LZCNT has a leaf of its own, but a CPU without it runs it as BSR:
 -- of 296 that is 8 instead of 23. r8 keeps rbx, edi and rsi still hold argc and argv.
 -- xNeed: and r, m; cmp r, m; jne
-partial def xNeed(r:u64,m:u64):u64:=let a:=bA(129,224+r)+b4(m)+bA(129,248+r)+b4(m);a9(133)
-partial def xCpu():u64:=let e:=a3(73,137,216)+bF(0,1)+bA(15,162);let a:=xNeed(1,415236096);let f:=bF(1,0)+a3(15,1,208);let b:=xNeed(0,6);let g:=bF(0,7)+bF(1,0)+bA(15,162);let c:=xNeed(3,296);let h:=jF(243,15,189,219);let d:=xNeed(3,23);let i:=a3(76,137,195);let j:=a9(233);let s:="this program needs an x86-64-v3 CPU (AVX2, BMI, LZCNT, MOVBE) and a system that saves AVX registers; use its linux-x64 build";let k:=xbP3(a,b,c)+aS(d)+xString(6,s)+setByte(cell(251),pc()-1,10)+bF(7,2)+bF(2,length(s)+1)+bF(0,1)+bA(15,5)+bF(7,127)+bF(0,231)+bA(15,5);aS(j)
-partial def xMain(h:u64):u64:=let a:=entry(pc());let b:=xEnter(32)+(if cell(9)=0 then 0 else xCpu());let c:=if cell(114)!=0 then xExternal("fire_os_init_args")else 0;let e:=xEvals(h,0);if e>0 then(let f:=bA(49,192);xLeave())else let d:=cgMainEntryCheck(cgCheckedMain(h));let g:=xCall(d);xLeave()
--- In place of the position of a jump, 0, 1 and 32 mean none, always and refused (xlJF). So no function lies below 32.
-partial def xGenerate(d:u64):u64:=let a:=objText()+xSpace(32);let b:=xFunctions(d);let c:=if a4()then scalarExport(d)else if cell(258)!=0 then xCheckedEntry(d)else xMain(d);xFix(cell(204))
+def xNeed(r,m):=let a:=bA(129,224+r)+b4(m)+bA(129,248+r)+b4(m);a9(133)
+def xCpu():=let e:=a3(73,137,216)+bF(0,1)+bA(15,162);let a:=xNeed(1,415236096);let f:=bF(1,0)+a3(15,1,208);let b:=xNeed(0,6);let g:=bF(0,7)+bF(1,0)+bA(15,162);let c:=xNeed(3,296);let h:=jF(243,15,189,219);let d:=xNeed(3,23);let i:=a3(76,137,195);let j:=a9(233);let s:="this program needs an x86-64-v3 CPU (AVX2, BMI, LZCNT, MOVBE) and a system that saves AVX registers; use its linux-x64 build";let k:=xbP3(a,b,c)+aS(d)+xSt(6,s)+sBt(ce(251),pc()-1,10)+bF(7,2)+bF(2,length(s)+1)+bF(0,1)+bA(15,5)+bF(7,127)+bF(0,231)+bA(15,5);aS(j)

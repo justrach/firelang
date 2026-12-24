@@ -1,0 +1,45 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 95
+partial def appU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let b1 := if n >= 10 then appU64(b, n / 10) else b;
+  if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 48 + (n % 10)) else b1
+
+partial def wr(s: Bytes) : u64 uses [Io] :=
+  try Io.write(Io.stdout, s)
+  catch Io.Denied then 0
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+partial def mix(x: u64) : u64 :=
+  let a := Bit.mul(Bit.xor(x, Bit.shr(x, 30)), 13787848793156543929);
+  let b := Bit.mul(Bit.xor(a, Bit.shr(a, 27)), 10723151780598845931);
+  Bit.xor(b, Bit.shr(b, 31))
+
+partial def shift(a: MutBytes, lo: u64, j: u64, n: u64, key: u64) : u64
+  requires n <= 2000000 && byteLen(a) >= n * 8 && j < n
+:=
+  if j <= lo then byteSet64(a, j * 8, key) else
+  let v := byteGet64(a, (j - 1) * 8);
+  if v > key then
+    let w := byteSet64(a, j * 8, v);
+    shift(a, lo, j - 1, n, key)
+  else byteSet64(a, j * 8, key)
+
+partial def acc(a: MutBytes, i: u64, n: u64, s: u64) : u64
+  requires n <= 2000000 && byteLen(a) >= n * 24
+:= if i >= n then s else
+  let w := byteSet64(a, i * 24, i + 5);
+  let v := byteSet64(a, i * 24 + 8, w);
+  acc(a, i + 1, n, Bit.add(s, v))
+
+partial def main() : u64 uses [Io] :=
+  let a := byteBuf(24000);
+  let x := shift(byteBufMutBytes(a), 0, 9, 1000, 42);
+  let y := acc(byteBufMutBytes(a), 0, 10, 0);
+  let r := y;
+  let s0 := appU64(byteBuf(0), r);
+  let s1 := if byteBufLen(s0) < 17592186044416 then byteBufPush(s0, 10) else s0;
+  let w := wr(byteBufBytes(s1));
+  let d := byteBufDrop(s1);
+  let e := byteBufDrop(a);
+  0

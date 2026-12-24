@@ -1,0 +1,23 @@
+-- wrong in 0.0.3.12 on: ARM64
+-- Each arm passes another let on as t. Both lets got the register of t, although the first was
+-- still needed.
+-- expect: 4605212093963042816 4607745368753438720
+partial def loop(b: Bytes, i: u64, s: u64, t: u64) : u64
+  requires byteLen(b) = 64
+:= if i >= 8 then s else
+  let w := Float.sub(s, t);
+  let x := Float.add(byteGet64(b, i * 8), 4602678819172646912);
+  if i % 2 = 0 then (let y := Float.mul(byteGet64(b, i * 8), 4602678819172646912); loop(b, i + 1, Float.sub(x, w), y)) else
+  loop(b, i + 1, w, x)
+partial def fill(v: MutBytes, i: u64, x: u64) : u64
+  requires byteLen(v) = 64 && x < 101
+:= if i >= 8 then 0 else
+  let z := byteSet64(v, i * 8, Float.div(Float.fromU64(x), Float.fromU64(64)));
+  fill(v, i + 1, (x * 7 + 3) % 101)
+partial def run(x: u64) : u64
+  requires x < 101
+:= let a := byteBuf(64);
+  let f := fill(byteBufMutBytes(a), 0, x);
+  if byteBufLen(a) != 64 then 1 else loop(byteBufBytes(a), 0, 4602678819172646912, 4602678819172646912)
+#eval run(5)
+#eval run(17)

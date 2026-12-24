@@ -51,6 +51,8 @@ static const char runtime[] =
     "#define f_sys_Z3_get_version(a,b,c,d) (Z3_get_version((unsigned*)a,(unsigned*)b,(unsigned*)c,(unsigned*)d),0)\n"
     "extern void Z3_del_config(void*), Z3_del_context(void*);\n"
     "extern const char *Z3_eval_smtlib2_string(void*,const char*);\n"
+    "extern void Z3_set_error_handler(void*,void*);\n"
+    "#define f_sys_Z3_set_error_handler(c,h) (Z3_set_error_handler((void*)c,(void*)h),0)\n"
     "#define f_sys_Z3_mk_config() (W)Z3_mk_config()\n"
     "#define f_sys_Z3_mk_context(p) (W)Z3_mk_context((void*)p)\n"
     "#define f_sys_Z3_del_config(p) (Z3_del_config((void*)p),0)\n"
@@ -284,9 +286,9 @@ static void emit(Expr *e, int dst) {
     }
 }
 
+/* No type means u64. */
 static void type(void) {
-    need(":");
-    if (!eat("u64")) need("bool");
+    if (eat(":") && !eat("u64")) need("bool");
 }
 
 static void definition(int prototypes) {

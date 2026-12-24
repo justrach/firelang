@@ -1,0 +1,18 @@
+[
+ {"name": "refill-wraps-at-2-128", "description": "The old level plus the refill is kept in 128 bits, but the exact sum can need 129.",
+  "old": "units[k] + num[k] * (t - seen[k]))", "new": "units[k] + num[k] * (t - seen[k]) & 2**128 - 1)"},
+ {"name": "fraction-dropped", "description": "The fraction of a token is lost whenever a level is brought up to date.",
+  "old": "units[k] = units_at(k, now)", "new": "units[k] = units_at(k, now) // den[k] * den[k]"},
+ {"name": "clock-goes-back", "description": "A command with an earlier time moves the clock back.",
+  "old": "now = max(now, t)", "new": "now = t"},
+ {"name": "denied-take-drains", "description": "A take that is denied keeps what the chain already paid.",
+  "old": "                out.append('deny')\n", "new": "                out.append('deny')\n                for k in path:\n                    units[k] %= den[k]\n"},
+ {"name": "room-ignores-fraction", "description": "A put counts a partly filled token as free room, so a level can exceed its capacity.",
+  "old": "room = (full[k] - units[k]) // den[k]", "new": "room = full[k] // den[k] - units[k] // den[k]"},
+ {"name": "set-without-refill", "description": "A set does not first fill the bucket up to the clock, so the new rate also covers the time before it.",
+  "old": "            settle(b)\n", "new": ""},
+ {"name": "chain-sum-wraps-at-2-64", "description": "The tokens of a chain are added up in 64 bits.",
+  "old": "        return total\n", "new": "        return total & END\n"},
+ {"name": "last-time-excluded", "description": "The search for the earliest time leaves out the last time, 2^64 - 1.",
+  "old": "elif payable(path, END) < a:", "new": "elif payable(path, END - 1) < a:"}
+]

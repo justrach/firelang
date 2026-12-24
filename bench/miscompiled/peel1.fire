@@ -1,0 +1,16 @@
+-- wrong in 0.0.3.12 on: x86-64
+-- expect: 100 200 300
+partial def go(a: Bytes, i: u64, n: u64, st: u64) : u64 :=
+  if st = 0 then
+    if byteLen(a) < 8 then 100 else
+    if i > 3 then
+      (if byteLen(a) < 64 then 200 else go(a, Bit.add(i, byteGet(a, 63)), n, 1))
+    else go(a, Bit.add(i, 1), n, 0)
+  else if i >= n then 300 else go(a, Bit.add(i, 1), n, 1)
+partial def run(len: u64, n: u64) : u64 :=
+  if len > 1000 then 0 else
+  let b := byteBuf(len);
+  go(byteBufBytes(b), 0, n, 0)
+#eval run(4, 20)
+#eval run(16, 20)
+#eval run(64, 20)

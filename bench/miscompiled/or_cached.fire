@@ -1,0 +1,20 @@
+-- wrong in 0.0.3.12 on: arm64
+-- expect: 9608186463703353623
+partial def mark(m: MutBytes, i: u64, j: u64, q: u64, s: u64) : u64
+  requires byteLen(m) >= 8
+:=
+  if i = 0 then s else
+  if Bit.add(Bit.mul(i, 12), 1) >= byteLen(m) then s else
+  if j >= 7 || byteGet(m, Bit.add(Bit.mul(i, 12), 1)) != q then
+    (let w := byteSet(m, Bit.add(Bit.mul(i, 12), 1), q);
+     mark(m, i - 1, q, j, s))
+  else mark(m, i - 1, 0, j, s)
+partial def sum(m: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(m) then s else sum(m, i + 1, Bit.add(Bit.mul(s, 31), byteGet(m, i)))
+partial def run(i: u64, j: u64, q: u64) : u64 :=
+  let b := byteBuf(64);
+  let r := mark(byteBufMutBytes(b), i, j, q, 1);
+  let h := sum(byteBufMutBytes(b), 0, r);
+  let d := byteBufDrop(b);
+  h
+#eval run(5, 0, 50)

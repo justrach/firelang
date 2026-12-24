@@ -27,11 +27,11 @@ REJECTED = [
      'def f() : u64 uses [Files.Read] := let p := bytes("a");\n'
      '  try Files.fileBytes(borrow(p)) catch Files.Missing then 0 catch Files.Denied then 0\n'
      '  catch Files.Invalid then 0 catch Files.Failure then 0',
-     'catch names an error not thrown by this call'),
+     'this call does not throw `Files.Invalid`'),
     ('declare an impossible error',
      'def f() : u64 uses [Files.Read] throws [Files.Missing, Files.Denied, Files.Invalid, Files.Failure] :=\n'
      '  let p := bytes("a"); try Files.fileBytes(borrow(p))',
-     'declared error is never raised or propagated'),
+     'is never raised or propagated'),
     ('unproved column',
      'def f(c: u64) : u64 uses [Files.Read] throws [Files.Missing, Files.Denied, Files.Invalid, Files.Failure] :=\n'
      '  let p := bytes("a"); try Files.sumColumn(borrow(p), c)',
@@ -54,15 +54,15 @@ REJECTED = [
     ('parFor worker uses Files.Read without caller effect',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Files.Read] requires len(c) = 1 :=\n'
      '  let p := bytes("a");\n'
-     '  let n := try Files.fileBytes(borrow(p)) catch Files.Missing then 0 catch Files.Denied then 0 catch Files.Failure then 0;\n'
+     '  let n := try Files.fileBytes(borrow(p)) catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Failure then return 0;\n'
      '  atomicAdd(c, 0, n)\n'
      'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(1), n, w)',
-     'operation requires uses [Files.Read]'),
+     "missing service in caller's uses list"),
     ('parFor worker cannot propagate throws',
      'def w(i: u64, c: Atomics) : u64 uses [Files.Read] throws [Files.Missing, Files.Denied, Files.Failure] requires len(c) = 1 :=\n'
      '  let p := bytes("a"); try Files.fileBytes(borrow(p))\n'
      'def h(n: u64) : Buffer uses [Atomic, Files.Read] := parFor(buffer(1), n, w)',
-     'parFor requires a total (u64, Atomics) to u64 worker'),
+     'a parallel worker takes (u64, Atomics) for parFor'),
     ('jsonCount missing effect',
      'def f() : u64 throws [Files.Missing, Files.Denied, Files.Invalid, Files.Failure] :=\n'
      '  let p := bytes("a"); let w := bytes("."); try Files.jsonCount(borrow(p), borrow(w))',
@@ -382,23 +382,23 @@ def scanWorker(i: u64, totals: Atomics) : u64 uses [Atomic, Files.Read]
    ) else if lane = 1 then (
      let p := bytes("tiny.csv");
      let v := try Files.sumCsv(borrow(p), 2)
-       catch Files.Missing then 0 catch Files.Denied then 0 catch Files.Invalid then 0 catch Files.Failure then 0;
+       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
      let j := bytes("good.json");
      let flt := bytes(".items[].v");
      let js := try Files.jsonSum(borrow(j), borrow(flt))
-       catch Files.Missing then 0 catch Files.Denied then 0 catch Files.Invalid then 0 catch Files.Failure then 0;
+       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
      let s0 := atomicAdd(totals, 1, v);
      atomicAdd(totals, 4, js)
    ) else if lane = 2 then (
      let p := bytes("lanes/ok1");
      let v := try Files.fileBytes(borrow(p))
-       catch Files.Missing then 0 catch Files.Denied then 0 catch Files.Failure then 0;
+       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Failure then return 0;
      atomicAdd(totals, 2, v)
    ) else (
      let p1 := bytes("lanes/ok1");
      let w1 := bytes("f.");
      let a := try Files.countFiles(borrow(p1), borrow(w1))
-       catch Files.Missing then 0 catch Files.Denied then 0 catch Files.Invalid then 0 catch Files.Failure then 0;
+       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
      let p2 := bytes("nope.txt");
      let w2 := bytes("a");
      let b := safeCountLines(borrow(p2), borrow(w2), 100, 0);

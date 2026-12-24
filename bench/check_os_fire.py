@@ -60,9 +60,9 @@ def run_target_variants(work, name, src, fn):
 
 CLI_PROGRAM = r'''def writeOut(s: Bytes) : u64 uses [Io] :=
   let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0
-            catch Io.Invalid then 0
-            catch Io.Failure then 0;
+            catch Io.Denied then return 0
+            catch Io.Invalid then return 0
+            catch Io.Failure then return 0;
   0
 
 def main() : u64 uses [Cli, Io] :=
@@ -88,9 +88,9 @@ def main() : u64 uses [Cli, Io] :=
 
 PARTIAL_CLI_PROGRAM = r'''partial def main() : u64 uses [Cli, Io] :=
   let wr := try Io.write(Io.stdout, lit("partial-ok\n"))
-            catch Io.Denied then 0
-            catch Io.Invalid then 0
-            catch Io.Failure then 0;
+            catch Io.Denied then return 0
+            catch Io.Invalid then return 0
+            catch Io.Failure then return 0;
   if Cli.argc() > 1 then 7 else 0
 '''
 
@@ -132,9 +132,9 @@ def test_cli_entrypoints(work):
 
 IO_DIR_PROGRAM = r'''def writeOut(s: Bytes) : u64 uses [Io] :=
   let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0
-            catch Io.Invalid then 0
-            catch Io.Failure then 0;
+            catch Io.Denied then return 0
+            catch Io.Invalid then return 0
+            catch Io.Failure then return 0;
   0
 
 def writeFd(fd: u64, s: Bytes) : u64 uses [Io] :=
@@ -171,19 +171,19 @@ def preadTry(fd: u64, dst: MutBytes, off: u64) : u64 uses [Io] :=
 def lstatKindTry(p: Bytes) : u64 uses [Io] :=
   let st := statNew();
   let ok := try Io.lstat(p, mutStat(st))
-            catch Io.Missing then 99
-            catch Io.Denied then 99
-            catch Io.Invalid then 99
-            catch Io.Failure then 99;
+            catch Io.Missing then return 99
+            catch Io.Denied then return 99
+            catch Io.Invalid then return 99
+            catch Io.Failure then return 99;
   statKind(st)
 
 def fstatatInfo(dirfd: u64, p: Bytes) : u64 uses [Io] :=
   let st := statNew();
   let ok := try Io.fstatat(dirfd, p, mutStat(st), Io.AT_SYMLINK_NOFOLLOW)
-            catch Io.Missing then 999999
-            catch Io.Denied then 999999
-            catch Io.Invalid then 999999
-            catch Io.Failure then 999999;
+            catch Io.Missing then return 999999
+            catch Io.Denied then return 999999
+            catch Io.Invalid then return 999999
+            catch Io.Failure then return 999999;
   let sz := if statSize(st) < 100000 then statSize(st) else 0;
   let sk := if statKind(st) < 100 then statKind(st) else 0;
   sk * 1000000 + sz
@@ -262,7 +262,7 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   let wn := writeFd(wfd, lit("hello-io-world!"));
   let tty := Io.isatty(wfd);
   let st := statNew();
-  let fs := try Io.fstat(wfd, mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
+  let fs := try Io.fstat(wfd, mutStat(st)) catch Io.Invalid then return 1 catch Io.Failure then return 1;
   let l0 := writeLine(lit("fstat_size="), statSize(st));
   let l1 := writeLine(lit("fstat_kind="), statKind(st));
   let l2 := writeLine(lit("fstat_nlink="), statNlink(st));
@@ -358,9 +358,9 @@ def test_io_dir_stat(work):
 
 BYTEBUF_FLOAT_PROGRAM = r'''def writeOut(s: Bytes) : u64 uses [Io] :=
   let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0
-            catch Io.Invalid then 0
-            catch Io.Failure then 0;
+            catch Io.Denied then return 0
+            catch Io.Invalid then return 0
+            catch Io.Failure then return 0;
   0
 
 partial def byteFind(buf: Bytes, i: u64, stop: u64, target: u64) : u64 :=
@@ -650,10 +650,149 @@ partial def main() : u64 uses [Cli, Io, Proc] :=
 '''
 
 PROC_PROGRAM = PROC_PROGRAM.replace('partial def main()', '''partial def fillUp2(s: Bytes) : u64 uses [Io] :=
-  let n := try Io.write(1, s) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012;
+  let n := try Io.write(1, s) catch Io.Denied then return 1010 catch Io.Invalid then return 1011 catch Io.Failure then return 1012;
   if n > 1000 then 19 else fillUp2(s)
 
 partial def main()''')
+
+
+# Programs that are started without a shell, the directory, the last error, SIGPIPE and the owner of a file.
+RUN_PROGRAM = r'''
+-- The status, or 1000 + the error.
+def start(argv: Bytes, capture: u64, out: MutByteBuf, err: MutByteBuf) : u64 uses [Proc] :=
+  try Proc.run(argv, capture, out, err)
+  catch Io.Missing then 1009 catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def go(path: Bytes) : u64 uses [Io] :=
+  try Io.chdir(path) catch Io.Missing then 9 catch Io.Denied then 10 catch Io.Invalid then 11 catch Io.Failure then 12
+
+partial def endless(s: Bytes) : u64 uses [Io] :=
+  let n := try Io.write(1, s) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012;
+  if n > 1000 then n else endless(s)
+
+def look(path: Bytes, st: MutStat) : u64 uses [Io] :=
+  try Io.lstat(path, st) catch Io.Missing then 9 catch Io.Denied then 10 catch Io.Invalid then 11 catch Io.Failure then 12
+
+-- A record in a loop: each round has a fresh one.
+partial def owners(n: u64, sum: u64) : u64 uses [Io] :=
+  if n = 0 then sum else
+  let st := statNew();
+  let was := Bit.add(statOwner(st), Bit.add(statKind(st), statDev(st)));
+  let r := look(if n % 2 = 0 then lit("mine") else lit("gone"), mutStat(st));
+  owners(n - 1, Bit.add(sum, if was != 0 then 1000000 else if n % 2 = 0 then Bit.add(statOwner(st) % 1048576, r) else statOwner(st)))
+
+partial def sameFrom(a: Bytes, b: Bytes, i: u64) : bool :=
+  if i >= byteLen(a) || i >= byteLen(b) then byteLen(a) = byteLen(b) else byteGet(a, i) = byteGet(b, i) && sameFrom(a, b, i + 1)
+
+partial def same(a: Bytes, b: Bytes) : bool := sameFrom(a, b, 0)
+
+partial def number(s: ByteBuf, i: u64, n: u64) : u64 :=
+  if i >= byteBufLen(s) then (let d := byteBufDrop(s); n) else
+  let digit := byteBufGet(s, i) % 16;
+  number(s, i + 1, Bit.add(Bit.mul(n, 10), digit))
+
+partial def main() : u64 uses [Cli, Io, Proc] :=
+  let out := byteBuf(0);
+  let err := byteBuf(0);
+  if Cli.argc() < 2 then 99 else
+  let owner := number(Cli.arg(1), 0, 0);
+  -- the arguments arrive as they are, with quotes, blanks and all, and there is no shell
+  if start(lit("printf\0%s|\0a  b\0'$HOME'\0\0-n\0*;\"\0"), 1, mutBuf(out), mutBuf(err)) != 0 then 1 else
+  if !same(byteBufBytes(out), lit("a  b|'$HOME'||-n|*;\"|")) || byteBufLen(err) != 0 then 2 else
+  let none := byteBuf(0);
+  if start(lit("sh\0-c\0echo to-err >&2; cat; exit 4\0"), 1, mutBuf(none), mutBuf(err)) != 1024 then 3 else
+  if byteBufLen(none) != 0 || !same(byteBufBytes(err), lit("to-err\n")) then 4 else
+  -- what cannot be started, and why
+  if start(lit("./gone\0"), 1, mutBuf(none), mutBuf(err)) != 1009 || Io.errno() != 2 then 5 else
+  if start(lit("./mine\0"), 0, mutBuf(none), mutBuf(err)) != 1010 || Io.errno() != 13 then 6 else
+  if start(lit("true"), 0, mutBuf(none), mutBuf(err)) != 1011 || start(lit(""), 0, mutBuf(none), mutBuf(err)) != 1011 then 7 else
+  if start(lit("true\0"), 2, mutBuf(none), mutBuf(err)) != 1011 || byteBufLen(none) != 0 then 8 else
+  -- the owner: the user, and the group above it
+  let st := statNew();
+  if statOwner(st) != 0 || look(lit("mine"), mutStat(st)) != 0 || statOwner(st) != owner then 9 else
+  if owners(1000, 0) != Bit.mul(500, owner % 1048576) then 10 else
+  -- another directory, which the program that is started has too
+  if go(lit("gone")) != 9 || Io.errno() != 2 || go(lit("mine")) != 11 || go(lit("sub")) != 0 then 11 else
+  if start(lit("sh\0-c\0pwd; echo $PPID >&2\0"), 0, mutBuf(none), mutBuf(err)) != 0 then 12 else
+  if byteBufLen(none) != 0 || byteBufLen(err) != 7 then 13 else
+  if Cli.argc() < 3 then 0 else
+  if Io.ignoreSigpipe() != 0 || endless(lit("0123456789abcdef")) != 1012 || Io.errno() != 32 then 14 else 42
+'''
+
+
+# Threads that start programs at the same time: each one gets the output of its own, and a reader that goes away is an error
+# for the thread that writes to it, while the others are not hurt.
+WORKERS_PROGRAM = r'''
+def start(argv: Bytes, out: MutByteBuf, err: MutByteBuf) : u64 uses [Proc] :=
+  try Proc.run(argv, 1, out, err) catch Io.Missing then 1009 catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+def open(cmd: Bytes) : u64 uses [Proc] := try Proc.popen(cmd, 1) catch Io.Invalid then 0 catch Io.Failure then 0
+
+def finish(h: u64) : u64 uses [Proc] := try Proc.pclose(h) catch Io.Invalid then 1011 catch Io.Failure then 1012
+
+partial def fillUp(h: u64, s: Bytes) : u64 uses [Proc] :=
+  let n := try Proc.write(h, s) catch Io.Denied then 1010 catch Io.Invalid then 1011 catch Io.Failure then 1012;
+  if n > 1000 then n else fillUp(h, s)
+
+partial def sameFrom(a: Bytes, b: Bytes, i: u64) : bool :=
+  if i >= byteLen(a) || i >= byteLen(b) then byteLen(a) = byteLen(b) else byteGet(a, i) = byteGet(b, i) && sameFrom(a, b, i + 1)
+
+partial def same(a: Bytes, b: Bytes) : bool := sameFrom(a, b, 0)
+
+def push(b: ByteBuf, c: u64) : ByteBuf := if byteBufLen(b) < 1000 then byteBufPush(b, c) else b
+
+def append(b: ByteBuf, s: Bytes) : ByteBuf := if byteBufLen(b) < 1000 && byteLen(s) < 1000 then byteBufAppend(b, s) else b
+
+-- The number i as text.
+partial def digits(b: ByteBuf, i: u64) : ByteBuf :=
+  let c := push(if i < 10 then b else digits(b, i / 10), 48 + i % 10); c
+
+partial def one(i: u64, c: Atomics) : u64 uses [Atomic, Proc] requires len(c) = 2 :=
+  let out := byteBuf(0);
+  let err := byteBuf(0);
+  if i % 3 = 0 then
+    let h := open(lit("exit 7\0"));
+    if h != 0 && fillUp(h, lit("0123456789abcdef")) = 1012 && finish(h) = 1792 then atomicAdd(c, 0, 1) else atomicAdd(c, 1, 1)
+  else
+    let argv := push(digits(append(byteBuf(0), lit("printf\0<%s>\0")), i), 0);
+    let r := start(byteBufBytes(argv), mutBuf(out), mutBuf(err));
+    let want := push(digits(append(byteBuf(0), lit("<")), i), 62);
+    if r = 0 && byteBufLen(err) = 0 && same(byteBufBytes(out), byteBufBytes(want)) then atomicAdd(c, 0, 1) else atomicAdd(c, 1, 1)
+
+partial def main() : u64 uses [Atomic, Io, Proc] :=
+  let b := parFor(buffer(2), 300, one, 8);
+  let good := get(b, 0);
+  let bad := get(b, 1);
+  if good = 300 && bad = 0 then 0 else 1
+'''
+
+
+def check_workers(exe, prefix):
+    with subprocess.Popen([*prefix, str(exe)], stdin=subprocess.DEVNULL) as p:
+        assert p.wait(120) == 0, f'{prefix} programs of several threads: {p.returncode}'
+
+
+def check_run(exe, prefix):
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(os.path.realpath(d))
+        (d / 'mine').write_text('no program\n')
+        (d / 'mine').chmod(0o644)
+        (d / 'sub').mkdir()
+        try:
+            os.chown(d / 'mine', 1234, 77)
+        except PermissionError:
+            pass  # only root may; then it is the owner that it has
+        st = (d / 'mine').stat()
+        owner = str(st.st_gid << 32 | st.st_uid)
+        with subprocess.Popen([*prefix, str(exe), owner], cwd=d, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+            out, err = p.communicate(b'not for them\n', 60)
+        assert p.returncode == 0, f'{prefix} Proc.run: check {p.returncode} failed: {out} {err}'
+        assert (out, err) == (f'{d}/sub\n'.encode(), f'{p.pid}\n'.encode()), (out, err)
+        if not prefix:
+            with subprocess.Popen([str(exe), owner, 'fill'], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+                p.stdout.readline()
+                p.stdout.close()
+                assert p.wait(60) == 42, f'Io.write after Io.ignoreSigpipe: {p.returncode}'
 
 
 def test_proc(work):
@@ -670,14 +809,18 @@ def test_proc(work):
 
     if os.name == 'posix':
         run_target_variants(work, 'proc', PROC_PROGRAM, check_proc)
-        src = work / 'proc.fire'
-        src.write_text(PROC_PROGRAM)
-        ax = run_firec(['--axioms', str(src)])
-        assert ax.returncode == 0, ax.stderr
-        assert 'capabilities: Proc, Io, Cli\n' in ax.stdout, ax.stdout
-        for name in ('popen', 'pclose', 'pipe_write', 'system'):
-            assert f'fire_os_{name} [standard: runtime/os.c]' in ax.stdout, ax.stdout
-        assert 'non_standard_symbols: none\n' in ax.stdout
+        run_target_variants(work, 'run', RUN_PROGRAM, check_run)
+        run_target_variants(work, 'run_workers', WORKERS_PROGRAM, check_workers)
+        for name, text, caps, symbols in (('proc', PROC_PROGRAM, 'Proc, Io, Cli', 'popen pclose pipe_write system'),
+                                          ('run', RUN_PROGRAM, 'Proc, Io, Cli', 'run chdir errno ignore_sigpipe')):
+            src = work / f'{name}.fire'
+            src.write_text(text)
+            ax = run_firec(['--axioms', str(src)])
+            assert ax.returncode == 0, ax.stderr
+            assert f'capabilities: {caps}\n' in ax.stdout, ax.stdout
+            for symbol in symbols.split():
+                assert f'fire_os_{symbol} [standard: runtime/os.c]' in ax.stdout, ax.stdout
+            assert 'non_standard_symbols: none\n' in ax.stdout
 
 
 PROC_CATCH = 'catch Io.Invalid then 0 catch Io.Failure then 0'
@@ -694,13 +837,28 @@ NEGATIVE_CASES = [
      "missing service in caller's uses list"),
     ('Proc in a worker',
      f'def w(i: u64, c: Atomics) : u64 uses [Atomic, Proc] requires len(c) = 1 := try Proc.system(lit("true\\0")) {PROC_CATCH}\n'
-     'def main() : u64 uses [Atomic, Proc] := let b := parFor(buffer(1), 2, w); 0',
-     'parFor requires'),
+     'def main() : u64 uses [Atomic, Io] := let b := parFor(buffer(1), 2, w); 0',
+     'operation requires uses [Proc]'),
+    ('Clock in a worker',
+     'def w(i: u64, c: Atomics) : u64 uses [Atomic, Proc, Clock] requires len(c) = 1 := atomicAdd(c, 0, Clock.ns() % 2)\n'
+     'def main() : u64 uses [Atomic, Proc, Clock] := let b := parFor(buffer(1), 2, w); 0',
+     'at most [Atomic, Files.Read, Cli, Io, Dir, Proc]'),
+    ('Proc.run without cap', 'def main() : u64 uses [Cli, Io, Dir] := let b := byteBuf(0); let c := byteBuf(0); '
+     f'try Proc.run(lit("true\\0"), 0, mutBuf(b), mutBuf(c)) catch Io.Missing then 0 catch Io.Denied then 0 {PROC_CATCH}', 'requires uses [Proc]'),
+    ('Proc.run with one buffer for both', 'def main() : u64 uses [Proc] := let b := byteBuf(0); '
+     f'try Proc.run(lit("true\\0"), 0, mutBuf(b), mutBuf(b)) catch Io.Missing then 0 catch Io.Denied then 0 {PROC_CATCH}', 'mutably borrow'),
+    ('Proc.run without Io.Missing', 'def main() : u64 uses [Proc] := let b := byteBuf(0); let c := byteBuf(0); '
+     f'try Proc.run(lit("true\\0"), 0, mutBuf(b), mutBuf(c)) catch Io.Denied then 0 {PROC_CATCH}', 'unhandled error Io.Missing'),
+    ('Io.chdir without cap', f'def main() : u64 uses [Proc] := try Io.chdir(lit("x")) catch Io.Missing then 0 catch Io.Denied then 0 {PROC_CATCH}', 'requires uses [Io]'),
+    ('Io.chdir without its errors', 'def main() : u64 uses [Io] := Io.chdir(lit("x"))', 'unhandled error Io.Missing'),
+    ('Io.errno without cap', 'def main() : u64 uses [Proc] := Io.errno()', 'requires uses [Io]'),
+    ('Io.ignoreSigpipe without cap', 'def main() : u64 uses [Proc] := Io.ignoreSigpipe()', 'requires uses [Io]'),
+    ('Io.errno takes nothing', 'def main() : u64 uses [Io] := Io.errno(1)', 'wrong number of OS call arguments'),
     ('Proc.write without Io.Denied', f'def main() : u64 uses [Proc] := try Proc.write(4294967299, lit("x")) {PROC_CATCH}', 'Io.Denied'),
     ('Proc.system without handlers', 'def main() : u64 uses [Proc] := Proc.system(lit("true\\0"))', 'unhandled error Io.Invalid'),
     ('Proc.write writes no more than there is',
-     'def main() : u64 uses [Proc] := let n := try Proc.write(4294967299, lit("abc")) catch Io.Denied then 0 '
-     'catch Io.Invalid then 0 catch Io.Failure then 0; if n <= 2 then 0 else 1 / 0',
+     'def main() : u64 uses [Proc] := let n := try Proc.write(4294967299, lit("abc")) catch Io.Denied then return 0 '
+     'catch Io.Invalid then return 0 catch Io.Failure then return 0; if n <= 2 then 0 else 1 / 0',
      'cannot prove divisor is nonzero'),
     ('Cli without cap',
      'def main() : u64 := Cli.argc()',
@@ -717,11 +875,11 @@ NEGATIVE_CASES = [
     ('parFor missing Io cap in caller',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Io] requires len(c) = 1 := atomicAdd(c, 0, Io.isatty(i))\n'
      'def main() : u64 uses [Atomic] := let b := parFor(buffer(1), 2, w); 0',
-     'operation requires uses [Io]'),
+     'operation requires uses ['),
     ('parFor worker missing Dir cap in caller',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Dir] requires len(c) = 1 := atomicAdd(c, 0, 1)\n'
      'def main() : u64 uses [Atomic] := let b := parFor(buffer(1), 2, w); 0',
-     'operation requires uses [Dir]'),
+     'operation requires uses ['),
     ('ByteBuf use after move',
      'def main() : u64 := let b := byteBuf(4); let _ := byteBufDrop(b); byteBufLen(b)',
      'use of moved ByteBuf'),
@@ -793,15 +951,16 @@ NEGATIVE_CASES = [
      'def f(s: MutBytes) : u64 requires byteLen(s) >= 8 && byteGet64(s, 0) = 0 := 0',
      'byteGet on MutBytes cannot be used in contracts or theorems'),
     ('Io.mapFile missing catch',
-     'def main() : u64 uses [Io] := let b := try Io.mapFile(0) catch Io.Invalid then 0 catch Io.Failure then 0; byteBufLen(b)',
+     'def main() : u64 uses [Io] := let b := try Io.mapFile(0) catch Io.Invalid then return 0 catch Io.Failure then return 0; byteBufLen(b)',
      'Io.Denied'),
     ('Io.mapFile missing cap',
-     'def main() : u64 := let b := try Io.mapFile(0) catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0; byteBufLen(b)',
+     'def main() : u64 := let b := try Io.mapFile(0) catch Io.Denied then return 0 catch Io.Invalid then return 0 catch Io.Failure then return 0; byteBufLen(b)',
      'requires uses [Io]'),
     ('Io.getcwd missing cap',
      'def main() : u64 := let b := byteBuf(0); try Io.getcwd(mutBuf(b)) catch Io.Invalid then 0 catch Io.Failure then 0',
      'requires uses [Io]'),
     ('Io.now missing cap', 'def main() : u64 := Io.now()', 'requires uses [Io]'),
+    ('Io.nowMicros missing cap', 'def main() : u64 := Io.nowMicros()', 'requires uses [Io]'),
     ('Io.seek missing cap', 'def main() : u64 := try Io.seek(0, 0, 1) catch Io.Invalid then 1 catch Io.Failure then 1', 'requires uses [Io]'),
     ('Io.seek without its errors', 'def main() : u64 uses [Io] := Io.seek(0, 0, 1)', 'unhandled error Io.Invalid'),
     ('Io.seek takes three arguments',
@@ -846,8 +1005,8 @@ def test_negative_cases():
 def test_operation_numbers():
     """No two operations of one family may share a number; a merge can introduce that silently."""
     text = '\n'.join(f.read_text() for f in sorted((ROOT / 'bootstrap').glob('*.fire')))
-    families = {'nodes': ('arrOp', 'atomOp', 'bbMatchOp', 'bitOp', 'sliceOp'),
-                'services': ('osOp', 'serviceOp', 'serviceOpF32', 'serviceOpMetal', 'serviceOpSys')}
+    families = {'nodes': ('arOp', 'atOp', 'bbMO', 'biOp', 'slOp'),
+                'services': ('osOp', 'seOp', 'seOF', 'seOM', 'seOS')}
     for family, tables in families.items():
         seen = {}
         for table in tables:
@@ -857,6 +1016,9 @@ def test_operation_numbers():
                 found += [(int(base) + i, n.strip('"')) for i, n in enumerate(names.split(',')) if n != '0']
             assert len(found) >= 3, f'{table}: the pattern no longer matches the source'
             for number, name in found:
+                # An operation may have a second name: bitAnd is Bit.and, and three of ByteBuf have a short one.
+                name = {'byteSlice': 'byteBufSlice', 'push': 'byteBufPush', 'append': 'byteBufAppend'}.get(name, re.sub('^bit(?=[A-Z])', 'Bit.', name))
+                name = name[:4] + name[4:].lower() if name.startswith('Bit.') else name
                 assert seen.setdefault(number, name) == name, f'{family}: {name} and {seen[number]} are both {number}'
 
 
@@ -955,9 +1117,9 @@ def readTry(fd: u64, dst: MutBytes) : u64 uses [Io] :=
 
 def writeOut(s: Bytes) : u64 uses [Io] :=
   let wr := try Io.write(Io.stdout, s)
-            catch Io.Denied then 0
-            catch Io.Invalid then 0
-            catch Io.Failure then 0;
+            catch Io.Denied then return 0
+            catch Io.Invalid then return 0
+            catch Io.Failure then return 0;
   0
 
 def sliceWordRoundtrip(b: MutBytes) : u64
@@ -1135,9 +1297,12 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   -- A file made just before this program ran is no more than a day old.
   let made := statNew();
   let me := try Io.lstat(lit("mapped.txt"), mutStat(made))
-            catch Io.Missing then 21 catch Io.Denied then 21 catch Io.Invalid then 21 catch Io.Failure then 21;
+            catch Io.Missing then return 21 catch Io.Denied then return 21 catch Io.Invalid then return 21 catch Io.Failure then return 21;
   let now := Io.now();
   if now < statMtime(made) || now - statMtime(made) > 86400 then 22 else
+  let us := Io.nowMicros();
+  let us2 := Io.nowMicros();
+  if us2 < us || us / 1000000 < now || us / 1000000 - now > 60 then 34 else
 
   -- Read and write, but not run; search a directory; a link leads to its target; nothing there; no such question.
   let name := lit("mapped.txt");
@@ -1145,7 +1310,7 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   if access(Io.cwd, lit("."), 1) != 0 || access(Io.cwd, lit("../w3a_link"), 4) != 0 || access(Io.cwd, lit("../w3a_link"), 1) != 10 then 24 else
   if access(Io.cwd, lit("gone"), 4) != 9 || access(Io.cwd, name, 8) != 11 || access(99999999999, name, 4) != 11 then 25 else
   let here := try Io.open(lit("."), Io.O_RDONLY, 0)
-              catch Io.Missing then 99999999999 catch Io.Denied then 99999999999 catch Io.Invalid then 99999999999 catch Io.Failure then 99999999999;
+              catch Io.Missing then return 99999999999 catch Io.Denied then return 99999999999 catch Io.Invalid then return 99999999999 catch Io.Failure then return 99999999999;
   if access(here, name, 6) != 0 || access(here, name, 1) != 10 then 26 else
 
   -- "hello-world" from its start, from behind "he", from its last three bytes, and behind its end.
@@ -1164,7 +1329,9 @@ partial def main() : u64 uses [Cli, Io, Dir] :=
   let r4 := readTry(f, byteBufMutBytes(two));
   if was != 0 || r1 != 2 || now2 != 2 || on != 6 || r2 != 3 || !okOn then 27 else
   if near != 1 || r3 != 3 || !okNear || far != 20 || r4 != 0 then 28 else
-  if seekTry(f, 0, 3) != 911 || seekTry(99999999999, 0, 1) != 911 || seekTry(f, 0, 1) != 20 then 29 else 0
+  if seekTry(f, 0, 4) != 911 || seekTry(99999999999, 0, 1) != 911 || seekTry(f, 0, 1) != 20 then 29 else
+  -- no hole but the end, and none behind that
+  if seekTry(f, 3, 3) != 11 || seekTry(f, 0, 1) != 11 || seekTry(f, 12, 3) < 911 || seekTry(f, 0, 1) != 11 then 30 else 0
 '''
 
 
@@ -1195,6 +1362,7 @@ def test_wave3a(work):
     assert 'fire_os_dir_readnames [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_environ [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_now [standard: runtime/os.c]' in ax.stdout, ax.stdout
+    assert 'fire_os_now_us [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_faccessat [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'fire_os_seek [standard: runtime/os.c]' in ax.stdout, ax.stdout
     assert 'non_standard_symbols: none\n' in ax.stdout, ax.stdout

@@ -1,7 +1,9 @@
 """Fire-specific diagnostics over a successfully checked syntax tree."""
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 
-from syntax import Def, Eval, Theorem
+from check import Checker
+from syntax import Def, Eval, Expr, FireError, Theorem
 
 
 # Public rule IDs are also used in JSON diagnostics and editor integrations.
@@ -16,6 +18,7 @@ RULES = {
     'F203': 'Identical comparison operands. Check that both sides are intended.',
     'F301': 'Non-tail recursion. Consider an accumulator to avoid stack exhaustion.',
     'F302': 'Unnecessary partial definition. Use def if all calls are total.',
+    'F401': 'Weak specification (--mutants). Add a contract or theorem that a wrong body fails.',
 }
 
 
@@ -102,3 +105,38 @@ def lint(declarations, checked):
     for declaration in declarations:
         rules.declaration(declaration)
     return sorted(rules.findings, key=lambda item: (item.pos, item.code))
+
+
+def _calls(e):
+    return ({e.value} if e.op == 'call' else set()).union(*map(_calls, e.args))
+
+
+def mutants(declarations, start=0):
+    """Report each specified total function from start whose proofs also pass with a constant or a parameter as its body."""
+    calls = [_calls(d.body).union(*map(_calls, getattr(d, 'requires', []) + getattr(d, 'ensures', [])))
+             for d in declarations]
+    proved = set().union(*(c for d, c in zip(declarations, calls) if isinstance(d, Theorem)))
+    findings, checked = [], Checker()
+    for i, d in enumerate(declarations):
+        # No contract can state an effect, so a pure body would always pass.
+        if (d.pos >= start and isinstance(d, Def) and not d.partial and not d.effects
+                and (d.ensures or d.name in proved)):
+            # Earlier proofs stand. Later ones can change only up to the last declaration that reaches this one.
+            reach, end = {d.name}, i + 1
+            for j in range(end, len(declarations)):
+                if reach & calls[j]:
+                    reach.add(getattr(declarations[j], 'name', None))
+                    end = j + 1
+            bodies = [('bool', 'false'), ('bool', 'true')] if d.ty == 'bool' else [('int', '0'), ('int', '1')]
+            for op, value in bodies + [('var', name) for name, ty in d.params if ty == d.ty]:
+                if (op, value) == (d.body.op, d.body.value):
+                    continue
+                try:
+                    deepcopy(checked).check([replace(d, body=Expr(op, value=value, pos=d.body.pos)),
+                                             *declarations[i + 1:end]])
+                except FireError:
+                    continue
+                findings.append(Finding(d.pos, 'F401', f"'{d.name}' could return {value} and every proof would still pass"))
+                break
+        checked.check([d])
+    return findings

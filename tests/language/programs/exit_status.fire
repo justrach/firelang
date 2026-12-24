@@ -1,0 +1,6 @@
+-- eprint gives 1, so it can end main with that status. print gives 0.
+-- stdout: "out\n"
+-- stderr: "bad input\n"
+-- status: 1
+def main() : u64 uses [Io] :=
+  if print("out\n") != 0 then 9 else eprint("bad input\n")

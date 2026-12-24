@@ -1,0 +1,41 @@
+namespace app
+
+// Kernel 01_sieve: odd-only bit sieve of the primes up to 100,000,000; prints their count and XOR.
+// Differences from the C program: none in the work done. Bits are shifted as u64 where C promotes to
+// int, because LLVM turns that into better code.
+
+@overflow(wrap)
+priv fn run_sieve(limit: u64) -> (u64, u64) {
+    let max_k = (limit - 1) >> 1
+    let nbytes = (max_k >> 3) + 1
+    let bits: Vec<u8> = Vec.zeroed_u8(nbytes)
+
+    let k: u64 = 1
+    loop {
+        let p = (k << 1) + 1
+        if p * p > limit { break }
+        if ((bits[k >> 3].to_u64() >> (k & 7)) & 1) == 0 {
+            let j = (p * p - 1) >> 1
+            while j <= max_k {
+                bits[j >> 3] |= (1u64 << (j & 7)).to_u8()
+                j += p
+            }
+        }
+        k += 1
+    }
+
+    let count: u64 = 1
+    let xsum: u64 = 2
+    for i in 1..=max_k {
+        if ((bits[i >> 3].to_u64() >> (i & 7)) & 1) == 0 {
+            count += 1
+            xsum ^= (i << 1) + 1
+        }
+    }
+    (count, xsum)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let (count, xsum) = run_sieve(100_000_000)
+    std.sys.Stdio.write_out("RESULT=$count:$xsum\n")?
+}

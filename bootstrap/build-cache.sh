@@ -25,7 +25,7 @@ cache_setup() {
     link_tools=$tools
     [ "${FIRE_CACHE:-1}" = 1 ] && [ -x /usr/bin/openssl ] || return 0
     store=$root/.fire-build/cache
-    if [ ! -d "$store" ]; then (umask 077; /bin/mkdir "$store") 2>/dev/null || return 0; fi
+    if [ ! -d "$store" ]; then (umask 077; /bin/mkdir -p "$store") 2>/dev/null || return 0; fi
     [ ! -L "$store" ] && [ -w "$store" ] || return 0
     # System libraries live in the dyld shared cache. Track the OS build,
     # SDK and actual toolchain, not the nonexistent /usr/lib files.
@@ -34,7 +34,8 @@ cache_setup() {
         if [ -f "$solver" ]; then set -- "$@" "$solver"; fi
     done
     stamp=$(exec /usr/bin/stat -Lf '%z:%u:%Lp:%i:%Fm:%Fc' "$@" 2>/dev/null) || return 0
-    [ "${stamp%%:*}" -le 1048576 ] || return 0
+    # The largest source, with 64 KiB for the library behind it.
+    [ "${stamp%%:*}" -le 1114112 ] || return 0
     # Omit the input and cache directory timestamps (the latter changes
     # on every write). Only an owner-private directory can supply objects.
     nl='

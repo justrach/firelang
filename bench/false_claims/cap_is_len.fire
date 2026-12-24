@@ -1,0 +1,7 @@
+-- false claim: a new buffer has the capacity that was asked for
+-- expect: cannot prove subtraction stays nonnegative
+partial def main() : u64 :=
+  let a := byteBuf(500); let d := byteBufDrop(a);
+  let b := byteBuf(1);
+  if byteBufCap(b) = 1 then 7 else (0 - 1)
+#eval main()

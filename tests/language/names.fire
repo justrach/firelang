@@ -1,0 +1,221 @@
+// Names, definitions and comments. A comment starts with -- or //.
+
+-- let begins a name, and one expression can have several.
+def area(w: u64, h: u64) : u64 := let a := w % 100; let b := h % 100; a * b
+#eval area(6, 7) -- = 42
+#eval area(106, 7) -- = 42
+
+-- A name used again hides the old one. The new value can read the old one.
+def again(x: u64) : u64 := let y := x % 10; let y := y * y; let y := y + 1; y
+#eval again(3) -- = 10
+#eval again(19) -- = 82
+def hidden(x: u64) : u64 := let x := x % 10; let x := x * 10 + x; x
+#eval hidden(7) -- = 77
+-- The new name may have another type.
+def retyped(x: u64) : u64 := let x := x > 5; if x then 1 else 0
+#eval retyped(6) -- = 1
+#eval retyped(5) -- = 0
+
+-- let with a type.
+def typed(x: u64) : u64 := {
+  let small: u64 := x % 16;
+  let odd: bool := small % 2 = 1;
+  let text: Bytes := "four";
+  let out: ByteBuf := byteBuf(0);
+  push(out, 'x');
+  if odd { small + len(text) + len(out) } else { small }
+}
+#eval typed(3) -- = 8
+#eval typed(18) -- = 2
+
+-- let mut begins a name that is changed later. A name from plain let can change too, and so can a parameter.
+def withMut(x: u64) : u64 := {
+  let mut total := x % 100;
+  total += 5;
+  let other := total;
+  other := other * 2;
+  total + other
+}
+#eval withMut(1) -- = 18
+def bump(x: u64) : u64 := {
+  x += 1;
+  x += 1;
+  x
+}
+#eval bump(40) -- = 42
+#eval bump(18446744073709551615) -- = 1
+-- A changed parameter does not change the name of the caller.
+def twiceBumped(x: u64) : u64 := {
+  let y := bump(x);
+  x *% 1000 +% y
+}
+#eval twiceBumped(5) -- = 5007
+-- A copy keeps the old value.
+def copy(x: u64) : u64 := {
+  let a := x % 10;
+  let b := a;
+  a := 9;
+  a * 10 + b
+}
+#eval copy(4) -- = 94
+
+-- A name from inside of a block ends with its block, and another block can use it again.
+def bothBranches(c: bool) : u64 := {
+  let r := 0;
+  if c {
+    let t := 7;
+    r := t;
+  } else {
+    let t := 9;
+    r := t;
+  }
+  r
+}
+#eval bothBranches(true) -- = 7
+#eval bothBranches(false) -- = 9
+-- After the block the name is free, also for another type.
+def reusedAfter(c: bool) : u64 := {
+  let r := 0;
+  if c {
+    let t := 5;
+    r := t;
+  }
+  let t := "seven..";
+  r * 0 +% len(t) +% r
+}
+#eval reusedAfter(true) -- = 12
+#eval reusedAfter(false) -- = 7
+-- In a block that gives a value, a let hides the outer name only inside of it.
+def inValue(c: bool) : u64 := {
+  let x := 3;
+  let y := if c { let x := 90; x + 1 } else { x + 2 };
+  y *% 100 +% x
+}
+#eval inValue(true) -- = 9103
+#eval inValue(false) -- = 503
+-- A name from the body of a loop ends there, and the name of a for loop is free after it.
+def afterLoop(n: u64) : u64 := {
+  let sum := 0;
+  for i in 0..n {
+    let square := i *% i;
+    sum += square;
+  }
+  let square := 2;
+  let i := 7;
+  sum *% 100 +% square *% 10 +% i
+}
+#eval afterLoop(4) -- = 1427
+#eval afterLoop(0) -- = 27
+
+-- partial def and plain def. A plain def may call a partial def.
+partial def countDown(n: u64, steps: u64) : u64 := if n = 0 then steps else countDown(n / 2, steps +% 1)
+def bits(n: u64) : u64 := countDown(n, 0)
+#eval bits(0) -- = 0
+#eval bits(1) -- = 1
+#eval bits(255) -- = 8
+#eval bits(256) -- = 9
+
+-- The order of definitions is free.
+def first(x: u64) : u64 := second(x) +% 1
+def second(x: u64) : u64 := third(x) *% 2
+def third(x: u64) : u64 := x +% 3
+#eval first(4) -- = 15
+#eval later() -- = 99
+def later() : u64 := 99
+
+-- fn is def, and -> gives the result type as : does.
+fn tripled(x: u64) -> u64 { x *% 3 }
+fn isZero(x: u64) -> bool := x = 0
+def quadrupled(x: u64) -> u64 := x *% 4
+fn halved(x: u64): u64 := x / 2
+#eval tripled(14) -- = 42
+#eval isZero(0) -- = true
+#eval quadrupled(5) -- = 20
+#eval halved(9) -- = 4
+
+-- Spaces around the colons do not matter.
+def tight(x:u64):u64:=x+%1
+def spaced(x : u64) : u64 := x +% 2
+def mixed(x: u64): u64 := { x +% 3 }
+def wrapped(
+  x: u64,
+  y: u64
+): u64
+:=
+  x +% y
+#eval tight(1) -- = 2
+#eval spaced(1) -- = 3
+#eval mixed(1) -- = 4
+#eval wrapped(20, 22) -- = 42
+
+-- Comments at the end of a line, between statements and inside an expression.
+-- A // comment stands on its own line or after one of ; { := and the like.
+def commented(x: u64) : u64 := { // after the brace
+  // on its own line
+  let y := x +% 1; // after a statement
+  y *% -- inside an expression
+    2 -- before the closing brace
+}
+#eval commented(20) -- = 42
+def afterSign(x: u64) : u64 := // after :=
+  x +% 1
+#eval afterSign(1) -- = 2
+-- A comment sign inside a text is text.
+def signs() : u64 := let a := "--"; let b := "// x"; len(a) * 10 + len(b)
+#eval signs() -- = 24
+
+-- Names may have digits and underscores, and may begin like a reserved word.
+def names_1(x_1: u64) : u64 := let _y := x_1; let iffy := _y; let letter := iffy; let format := letter; let define2 := format; define2
+#eval names_1(31) -- = 31
+def Upper(x: u64) : u64 := x +% 1
+def upper(x: u64) : u64 := x +% 2
+#eval Upper(0) * 10 + upper(0) -- = 12
+
+-- An own definition wins over the one of the library, and std. still names the library.
+def max(a: u64, b: u64) : u64 := a +% b
+#eval max(3, 4) -- = 7
+#eval std.max(3, 4) -- = 4
+-- A parameter or a let may have the name of a function of the library.
+def reused(count: u64, item: u64) : u64 := let min := count % 100; let last := item % 100; min * 100 + last
+#eval reused(12, 34) -- = 1234
+
+-- A function without parameters.
+def answer() : u64 := 42
+#eval answer() + answer() -- = 84
+
+-- bool parameters and results.
+def both(a: bool, b: bool) : bool := a && b
+def neither(a: bool, b: bool) : bool := !a && !b
+def differ(a: bool, b: bool) : bool := a != b
+def same(a: bool, b: bool) : bool := a = b
+def flip(a: bool) : bool := !a
+def choose(c: bool, a: bool, b: bool) : bool := if c then a else b
+#eval both(true, true) -- = true
+#eval both(true, false) -- = false
+#eval neither(false, false) -- = true
+#eval neither(false, true) -- = false
+#eval differ(true, false) -- = true
+#eval same(false, false) -- = true
+#eval same(true, false) -- = false
+#eval flip(flip(true)) -- = true
+#eval choose(false, true, false) -- = false
+#eval choose(flip(false), true, false) -- = true
+
+-- Up to eight parameters, each in its own place.
+def five(a: u64, b: u64, c: u64, d: u64, e: u64) : u64 := a *% 10000 +% b *% 1000 +% c *% 100 +% d *% 10 +% e
+def seven(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) : u64 := five(a, b, c, d, e) *% 100 +% f *% 10 +% g
+def eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) : u64 := seven(a, b, c, d, e, f, g) *% 10 +% h
+#eval five(1, 2, 3, 4, 5) -- = 12345
+#eval seven(1, 2, 3, 4, 5, 6, 7) -- = 1234567
+#eval eight(1, 2, 3, 4, 5, 6, 7, 8) -- = 12345678
+#eval eight(8, 7, 6, 5, 4, 3, 2, 1) -- = 87654321
+-- Calls as arguments of a call with eight parameters.
+#eval eight(third(0), third(1), third(2), third(3), third(4), third(5), 1, third(6)) -- = 34567819
+partial def rotate(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) : u64 :=
+  if n = 0 then seven(a, b, c, d, e, f, g) else rotate(n - 1, b, c, d, e, f, g, a)
+#eval rotate(0, 1, 2, 3, 4, 5, 6, 7) -- = 1234567
+#eval rotate(3, 1, 2, 3, 4, 5, 6, 7) -- = 4567123
+def mixedKinds(a: u64, b: bool, c: Bytes, d: u64, e: bool, f: Bytes, g: u64, h: bool) : u64 :=
+  a +% (if b then 10 else 0) +% len(c) *% 100 +% d *% 1000 +% (if e then 10000 else 0) +% len(f) *% 100000 +% g *% 1000000
+    +% (if h then 10000000 else 0)
+#eval mixedKinds(1, true, "ab", 3, false, "abcd", 5, true) -- = 15403211

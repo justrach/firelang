@@ -199,6 +199,7 @@ def build_fixtures(root):
     os.symlink('a/b/data', links / 'to_file')
     os.symlink('../tree', links / 'to_tree')
     os.symlink('../empty_dir', links / 'to_empty')
+    os.symlink('round', links / 'round')
 
     odd = root / 'odd names'
     odd.mkdir()
@@ -226,6 +227,7 @@ GNU_FLAGS = [
     ['--block-size=G'], ['--block-size=512', '-a'], ['--block-size', '100'],
     ['-hk', '-a'], ['-kh', '-a'], ['-hb'], ['-kb'],
     ['-k', '-d0'], ['-k', '-d', '1'], ['-k', '-d1', '-a'], ['-k', '--max-depth=1'], ['-k', '--max-depth', '2'],
+    ['-k', '-d', '-1'], ['-kad-2'], ['-k', '-d', ' +1'], ['-k', '-d', '-0'], ['-k', '-d', '-0x1'], ['-k', '-d', '9223372036854775807'], ['-k', '-d', '-1', '-d', '1'],
     ['-k', '-t', '10K'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
     ['-k', '-a', '--threshold=-4096'], ['-k', '-a', '-t', '0'], ['-k', '-a', '--th=12KB'], ['-k', '-a', '--thr', '12KB'],
     ['-k', '-a', '--exclude=*.bin'], ['-k', '-a', '--exclude', 'sub1'], ['-k', '-a', '--exclude=tree/sub1'],
@@ -256,10 +258,12 @@ GNU_ROOTS = [
 # Exit status and stdout only: the messages differ in the program name and some details.
 GNU_ERRORS = [
     ['-s', '-a', 'tree'], ['-s', '-d', '1', 'tree'], ['-dx', 'tree'], ['-d', '1K', 'tree'], ['-d'], ['--max-depth'],
+    ['-s', '-d', '-1', 'tree'], ['-d', '- 1', 'tree'], ['-d', '-', 'tree'], ['-d', '-1 ', 'tree'], ['-d', '08', 'tree'], ['-d', '9223372036854775808', 'tree'], ['-d', '-9223372036854775809', 'tree'],
     ['-t', '-0', 'tree'], ['-t', 'x', 'tree'], ['-t', '1Y', 'tree'], ['-B', 'foo', 'tree'], ['-B0', 'tree'],
     ['-B', '99999999Y', 'tree'], ['--s', 'tree'], ['--total=3', 'tree'], ['-q', 'tree'], ['--exclude'],
-    ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'],
+    ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'], ['-X', 'tree', 'tree'], ['--files0-from=tree'],
     ['-kD', 'tree/broken_sym'], ['-kL', 'tree/broken_sym', 'hl_a'], ['-kaL', 'tree'], ['-k', '', 'hl_a'],
+    ['-k', 'tree/small.txt/', 'tree/small.txt/x', 'hl_a'], ['-k', 'n' * 300, 'hl_a'], ['-kD', 'links/round', 'hl_a'], ['-kL', 'links/round'],
     ['-k', 'nope', 'hl_a', 'nope2'],
 ]
 # How GNU du picks a unit when no option does. Linux only: fdu reads /proc/self/environ.
@@ -271,7 +275,14 @@ UNIT_ENVIRONMENTS = [
 ]
 
 
-def run_gnu_cases(candidate, gnu_du, work, env):
+def reasons(err):
+    """Why things could not be read, in the words of the system: '' where du has none. How a path is quoted is the
+    program's own affair."""
+    said = re.split(rb'(?:^|\n)[^\n ]*du: ', err)
+    return sorted(b'' if text.rstrip()[-1:] in b'\'"' else text.rstrip().rsplit(b': ', 1)[-1] for text in said if text.startswith((b'cannot access ', b'cannot read ', b'cannot open ')))
+
+
+def run_gnu_cases(candidate, gnu_du, work, env, bulk=False):
     """Every option on every root, against GNU du. On Linux both list a directory in readdir
     order, so the output has to match line for line, including which name of a hard-linked file
     gets its size. On other systems GNU du may order entries differently, so lines are sorted."""
@@ -286,8 +297,12 @@ def run_gnu_cases(candidate, gnu_du, work, env):
             raise AssertionError(f'{label}: exit {cand.returncode}, expected {ref.returncode}; {cand.stderr!r} {ref.stderr!r}')
         if bool(cand.stderr) != bool(ref.stderr):
             raise AssertionError(f'{label}: stderr {cand.stderr!r}, expected like {ref.stderr!r}')
+        if reasons(cand.stderr) != reasons(ref.stderr):
+            raise AssertionError(f'{label}: reasons {cand.stderr!r}, expected {ref.stderr!r}')
         a, b = cand.stdout, ref.stdout
-        if not exact:
+        if bulk and 'large' in args: # which name of a file comes first depends on the order
+            a, b = sorted(line.split(b'\t')[0] for line in a.split(b'\n')), sorted(line.split(b'\t')[0] for line in b.split(b'\n'))
+        elif not exact:
             a, b = sorted(a.split(b'\n')), sorted(b.split(b'\n'))
         if a != b:
             raise AssertionError(f'{label}: stdout mismatch\nexpected={ref.stdout!r}\ngot     ={cand.stdout!r}')
@@ -496,9 +511,10 @@ def build_thread_fixtures(root):
     return dirs
 
 
-def run_thread_cases(candidate, gnu_du, work, env):
+def run_thread_cases(candidate, gnu_du, work, env, bulk=False):
     """The same stdout, stderr and exit status for every thread count. On Linux stdout and the
-    status are those of GNU du as well."""
+    status are those of GNU du as well. With `bulk` only the last total is where files with several
+    names are in a directory that GNU du goes through by inode."""
     passed = 0
     top = work.parent / 'threads'
     top.mkdir()
@@ -507,6 +523,8 @@ def run_thread_cases(candidate, gnu_du, work, env):
 
     def check(args, user=None, exe=candidate, prefix=(), cwd=top):
         first = None
+        said = lambda done: done.stdout
+        if bulk and any(arg.startswith('crowd') for arg in args): said = lambda done: done.stdout.splitlines()[-1:]
         if exact:
             ref = run_tool('/usr/bin/env', [*prefix, gnu_du, *args], cwd, env, user=user)
         for n in THREADS:
@@ -518,7 +536,7 @@ def run_thread_cases(candidate, gnu_du, work, env):
                 a, b = getattr(got, what), getattr(first, what)
                 if a != b:
                     raise AssertionError(f'{label}: {what} differs from -j 1\nexpected={b!r}\ngot     ={a!r}')
-            if exact and (got.returncode, got.stdout, bool(got.stderr)) != (ref.returncode, ref.stdout, bool(ref.stderr)):
+            if exact and (got.returncode, said(got), reasons(got.stderr)) != (ref.returncode, said(ref), reasons(ref.stderr)):
                 raise AssertionError(f'{label}: not like GNU du\nexpected={ref!r}\ngot     ={got!r}')
         return len(THREADS)
 
@@ -744,7 +762,7 @@ def compare_outputs(cand_out, ref_out, sort_mode, label):
     raise ValueError(f'unknown sort_mode: {sort_mode}')
 
 
-def run_suite(candidate):
+def run_suite(candidate, bulk=False):
     global LIMIT
     if is_emulated(candidate):
         LIMIT = 150
@@ -864,12 +882,12 @@ def run_suite(candidate):
                 passed += 1
 
         if gnu_du is not None and not bsd_stock:
-            passed += run_gnu_cases(candidate, gnu_du, work, env)
+            passed += run_gnu_cases(candidate, gnu_du, work, env, bulk)
 
         if any(ref is not None and os.path.samefile(candidate, ref) for ref in (ref_du, gnu_du)):
             print('NOTE: the reference du has no -j; skipped the thread cases.')
         else:
-            passed += run_thread_cases(candidate, gnu_du, work, env)
+            passed += run_thread_cases(candidate, gnu_du, work, env, bulk)
 
     print(f'test_fdu: {passed}/{passed} checks passed for {candidate}')
 
@@ -877,8 +895,9 @@ def run_suite(candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate du/fdu binary')
+    parser.add_argument('--bulk', action='store_true', help='the program is that of bench/check_bulk.py, which as on macOS never goes by inode')
     args = parser.parse_args()
-    run_suite(resolve_bin(args.candidate))
+    run_suite(resolve_bin(args.candidate), args.bulk)
 
 
 if __name__ == '__main__':

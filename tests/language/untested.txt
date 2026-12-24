@@ -1,0 +1,70 @@
+# The runner puts the standard library behind each program: the input never ends early, --system cannot read the library, and a package with the library is refused for the library's own definitions.
+unexpected end of input
+contracts and theorems require checked mode
+a package needs a definition and a theorem
+# No program of checked mode reaches it: the only literal of this kind that is not in --system comes from Store.lit, which is allowed.
+strings require system mode
+# An earlier check of the compiler refuses the input first (the lexer, the check of nat literals, the list of types).
+unterminated escape in string literal
+invalid natural number
+unsupported proof type
+# Internal errors of the compiler.
+invalid arena read
+invalid arena write
+unsupported proof declaration
+unknown service operation
+the solver could not read the query for this definition; that is a mistake in Fire, not in your program
+# Limits that need a huge program or huge memory use.
+out of memory
+compiler arena exhausted
+source exceeds 1 MiB
+proof query too large
+# Needs a failing read of standard input, which the runner does not offer.
+cannot read input
+# Not a message: a part of a query to the solver.
+(let ((sv
+# I did not find out how: in checked mode the uses list or the unhandled error is reported first, and --system cannot read the library.
+OS operation requires error handling
+file operation requires error handling
+disk operation requires error handling
+# I did not find out how.
+unsupported proof expression
+unsupported call in proof
+# Internal check of a code generator or of the object writer. The parser and type checker stop a wrong program before it.
+conditional branch out of range
+unknown runtime function
+intrinsic outside compiler
+invalid heap operation
+invalid instruction patch
+invalid main entry
+invalid x64 branch
+checked entry branch out of range
+empty external symbol
+invalid call relocation
+invalid grid term
+# Internal: the ownership pass runs after the type checker, which reports these mistakes first or never makes the state.
+missing owner in checked scope
+cannot transfer a proof result
+mutable borrow requires a named variable
+expected a named ByteBuf variable
+mutable borrow cannot be stored in let
+# The condition cannot be false: matrixDecl is entered only when the first parameter type is the word bytes.
+expected bytes
+# Needs a huge program.
+object word too large
+object text exceeds 8 MiB
+object file too large
+object text too large
+# Needs a failing write of the object to standard output, not a mistake in the source.
+cannot write object
+# Only the Metal shader writer raises it, and no program reaches it with an operator that it does not know.
+unsupported map operator
+# I did not find out how: the term check allows additions only to a small depth, so no program filled the registers.
+@grid exceeds vector register limit
+@grid exceeds scalar register limit
+# These work with files of a disk or of --lib programs: bench/check_checked_bytes_atomics.py, check_compiled_security.py and check_files.py run them.
+Disk.Read
+Disk.Write
+Disk.Test
+Files.Read
+Console.Read

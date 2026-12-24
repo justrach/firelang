@@ -12,6 +12,7 @@ import argparse
 import os
 from pathlib import Path
 import random
+import re
 import resource
 import shlex
 import shutil
@@ -197,6 +198,13 @@ def du_flags(r, tree):
 TREE = Path('above/above/tree')
 
 
+def reasons(err):
+    """Why things could not be read, in the words of the system: '' where du has none. How a path is quoted is the
+    program's own affair."""
+    said = re.split(rb'(?:^|\n)[^\n ]*du: ', err)
+    return sorted(b'' if text.rstrip()[-1:] in b'\'"' else text.rstrip().rsplit(b': ', 1)[-1] for text in said if text.startswith((b'cannot access ', b'cannot read ', b'cannot open ')))
+
+
 class Tools:
     def __init__(self, args, work):
         self.work, self.threads, self.files = work, args.threads.split(','), None
@@ -261,7 +269,7 @@ class Tools:
         code, out, err = self.reference('du', flags)
         for j in self.threads:
             got = self.run('fdu', [f'-j{j}', *flags], self.seconds)
-            if (got[0], got[1], got[2].count(b': cannot ')) == (code, out, err.count(b': cannot ')): continue
+            if (got[0], got[1], reasons(got[2])) == (code, out, reasons(err)): continue
             a, b = out.split(b'\n'), got[1].split(b'\n')
             text = f'exit {got[0]} for {code}, missing {[x for x in a if x not in b][:4]}, too many {[x for x in b if x not in a][:4]}'
             yield j, text + f', errors {got[2][:200]!r} for {err[:200]!r}'
