@@ -29,9 +29,54 @@ CONTRACT = 'a function that checks a promise while it runs cannot be used in a c
 POST = 'cannot prove postcondition'
 
 F3 = 'def f(x: u64) : u64\n  checks result != 3\n:= x\n'
+ORDER = '''def first(x: u64) : u64
+  checks x > 0
+:= x
+def second(x: u64) : u64
+  requires x > 0
+  checks x > 1
+:= x
+def compare(x: u64) : bool := first(x) > second(x)
+#eval compare(2)
+#eval compare(0)
+'''
+BIGGEST = '''def biggest(s: Bytes, i: u64, m: u64) : u64
+  requires i <= len(s) && m < 256
+  ensures result < 256
+  decreases len(s) - i
+:= if i = len(s) then m else biggest(s, i + 1, if s[i] > m then s[i] else m)
+'''
+ADJACENT = '''def position(s: Bytes, i: u64) : u64
+  ensures result = i
+  checks i < len(s)
+:= i
+def adjacent(s: Bytes, i: u64) : bool
+  requires i +% 1 != len(s)
+:= s[position(s, i)] > s[i + 1]
+#eval adjacent(lit("ba"), 0)
+#eval adjacent(lit(""), 0)
+'''
+# Origin 4 always raises Io.Invalid without touching the descriptor. The
+# handler returns to its caller, while a failed runtime promise cannot.
+SEEK = '''def testSeek(x: u64) : u64 uses [Io]
+  ensures result = 77
+  checks result = 77
+:= let v := if x = 0 then 0 else try Io.seek(0, 0, 4) catch Io.Invalid then 77 catch Io.Failure then 99;
+   v
+#eval testSeek(1)
+#eval testSeek(0)
+'''
 
 # (program, exit code, what it prints)
 RIGHT = {
+    'seek returns before a later stop': (SEEK, 1, ['testSeek(1) = 77\nFire: check failed in testSeek: result = 77\n']),
+    'left test before dependent right test': (ORDER, 1, ['compare(2) = false', 'Fire: check failed in first: x > 0']),
+    'left test guards the adjacent byte': (ADJACENT, 1, [' = true\n', 'Fire: check failed in position: i < len(s)']),
+    'call arguments in proof order': (ORDER.replace('def compare', 'def pair(a: u64, b: u64) : bool := a > b\ndef compare')
+                                      .replace('first(x) > second(x)', 'pair(first(x), second(x))'),
+                                      1, ['compare(2) = false', 'Fire: check failed in first: x > 0']),
+    'loop with a proved invariant': (BIGGEST + '#eval biggest(lit(""), 0, 0)\n#eval biggest(lit("abracadabra"), 0, 0)\n',
+                                     0, [' = 0\n', ' = 114\n']),
     'kept': ('def f(a: u64) : u64\n  checks result * 2 = a\n:= a / 2\n#eval f(6)\n', 0, ['f(6) = 3']),
     'broken': ('def f(a: u64) : u64\n  checks result * 2 = a\n:= a / 2\n#eval f(6)\n#eval f(7)\n', 1, ['f(6) = 3', 'Fire: check failed in f: result * 2 = a']),
     'second promise': ('def f(a: u64) : u64\n  checks result <= a\n  checks result != 4\n:= a / 2\n#eval f(8)\n', 1, ['Fire: check failed in f: result != 4']),
@@ -66,6 +111,12 @@ RIGHT = {
     'the word is not reserved': ('def checks(checks: u64) : u64\n  checks result = checks\n:= checks\n#eval checks(4)\n', 0, ['checks(4) = 4']),
 }
 WRONG = {
+    'seek does not exclude the else branch': (SEEK.replace('ensures result = 77', 'ensures x = 0'), POST),
+    'index test cannot run after the load': ('def read(s: Bytes, i: u64) : u64\n  checks i < len(s)\n:= s[i]\n',
+                                             'cannot prove byte slice index < length'),
+    'right test cannot justify the left': (ORDER.replace('first(x) > second(x)', 'second(x) < first(x)'), 'cannot prove call requirement'),
+    'failed invariant on entry': (BIGGEST + '#eval biggest(lit("x"), 0, 256)\n', 'cannot prove call requirement'),
+    'failed invariant on a back edge': (BIGGEST.replace('then s[i] else m', 'then 256 else m'), 'cannot prove call requirement'),
     'theorem about it': (BAD.format('false') + 'theorem t(x: u64) : bad(x) = 0 -> 1 = 2 := by decide\n', CONTRACT),
     'in ensures': (BAD.format('false') + 'def g(x: u64) : u64\n  ensures bad(x) = x || result = 9\n:= x\n', CONTRACT),
     'in requires': (BAD.format('false') + 'def g(x: u64) : u64\n  requires bad(x) = x\n:= x\n', CONTRACT),
@@ -90,14 +141,51 @@ WRONG = {
     'another literal': ('def f(x: u64) : u64\n  ensures (let s := lit("b"); byteGet(s, 0) = x)\n  checks (let s := lit("a"); byteGet(s, 0) = x)\n:= x\n', POST),
     'before ensures': ('def f(x: u64) : u64\n  checks result > 1\n  ensures result > 0\n:= x\n', "expected ':=' after signature"),
 }
+
+# Plain compound assignments retain their documented wrapping behavior. A
+# postcondition tested on return cannot excuse unsafe arithmetic in the body.
+for op, arg, value, message in [
+    ('+', 2**64 - 1, 1, 'addition fits u64'),
+    ('-', 0, 2**64 - 2, 'subtraction stays nonnegative'),
+    ('*', 2**63, 0, 'multiplication fits u64'),
+]:
+    fn = 'def change(x: u64) : u64\n  checks result = ' + str(value) + '\n:= { let y := x; '
+    for token in [op + '=', op + '%=']:
+        RIGHT[f'{token} wraps'] = (fn + f'y {token} 2; y }}\n#eval change({arg})\n', 0, [f'change({arg}) = {value}'])
+    WRONG[f'ordinary {op} in assignment'] = (fn + f'y = y {op} 2; y }}\n', 'cannot prove ' + message)
+
+
+def guarded_lists(seed):
+    """The first operand establishes the bound for the later access.
+
+    Cover local arrays and the packed eight-byte words used by the standard
+    library. Include a trailing partial word that cannot be read as an item.
+    """
+    rng = random.Random(seed)
+    for n in (1, 2, 7, 16, 27):
+        values = [rng.randrange(0, 256) for _ in range(n)]
+        indices = [0, n - 1, *(rng.randrange(n) for _ in range(5))]
+        data = ''.join(chr(rng.randrange(65, 91)) for _ in range(n * 8 + rng.randrange(1, 8)))
+        words = [int.from_bytes(data[i:i + 8].encode(), 'little') for i in range(0, n * 8, 8)]
+        for kind, body, want in [
+            ('array', f'let a := {values}; index(i, len(a)) +% get(a, i)', values),
+            ('packed list', f'let a := lit("{data}"); index(i, len(a) / 8) +% byteGet64(a, i * 8)', words),
+        ]:
+            code = ('def index(i: u64, n: u64) : u64\n  checks i < n\n:= i\n'
+                    f'def probe(i: u64) : u64 := {body}\n')
+            code += ''.join(f'#eval probe({i})\n' for i in indices + [n])
+            lines = ''.join(f'probe({i}) = {i + want[i]}\n' for i in indices)
+            yield f'{kind} of length {n}', (code, 1, [lines + 'Fire: check failed in index: i < n\n'])
+
+
 # (name, rule in the source, broken rule, a false program that only the broken rule accepts)
 FAULTS = [
     ('calls are not marked', 'put(d+23,q)+put(d+15,eF(d)+32768)', 'put(d+23,q)', WRONG['in all'][0]),
     ('callers are not marked', 'let z:=tyMark(d);put(e+7,d)', 'put(e+7,d)', WRONG['through a caller'][0].replace(':= bad(x)', ':= let a := bad(x); 1')),
     ('theorems may use it', 'eF(d)>=32768&&ce(107)!=0', 'false', WRONG['theorem about it'][0]),
-    ('stopping is a fact everywhere', 'e8(v)=162 then smAt(e2(b),0)', 'e8(v)=162 then a2("(assert false) ")', 'def f(x: u64) : u64\n  ensures result > 5\n  checks result > 1\n:= x\n'),
+    ('stopping is a fact everywhere', 'e8(v)=169 then smAt(e2(b),0)', 'e8(v)=169 then a2("(assert false) ")', 'def f(x: u64) : u64\n  ensures result > 5\n  checks result > 1\n:= x\n'),
     ('all literals of one length are the same', '&&sys_memcmp(ce(e+11),ce(f+11),n)=0 then', ' then', WRONG['another literal'][0]),
-    ('the wrong thing is tested', 'aI(8,t,f,erW(t,0),err(', 'aI(8,t,stL(3,t),erW(t,0),err(',
+    ('the wrong thing is tested', 'aI(8,t,f,eW(t,0),err(', 'aI(8,t,sT(3,t),eW(t,0),err(',
      'def f(x: u64) : u64\n  ensures result > 5\n  checks result > 1\n:= x\n'),
     ('loops are not marked', 'if eF(d)<32768||eF(a)>=32768', 'if ce(a)=2||eF(d)<32768||eF(a)>=32768', WRONG['through a loop'][0].replace('g(x) = 1 :=', 'g(x) = 7 -> x = 0 :=').replace('ensures result = 7', 'ensures n = 0')),
 ]
@@ -148,6 +236,15 @@ def launcher():
         got = fire('axioms', '--lib', 'entry', path)
         if not got[0] or 'proof: verified' in got[1] or POST not in got[2]:
             return f'library axioms with a false claim: {got}'
+        # An explicit check happens only after the subtraction. Every command
+        # must still reject the unproved operation before it can execute.
+        path.write_text('def rest(size: u64, used: u64) : u64\n  checks result <= size\n'
+                        ':= { let left := size; left = left - used; left }\n#eval rest(3, 5)\n')
+        binary = Path(tmp) / 'rest'
+        for args in [('check', path), ('build', path, '-o', binary), ('run', path)]:
+            got = fire(*args)
+            if got[0] != 1 or 'cannot prove subtraction stays nonnegative' not in got[2] or binary.exists():
+                return f'{args[0]} with a check after an unsafe subtraction: {got}'
     pack = subprocess.run([str(ROOT / '.fire-build/firec'), '--package', 'p'], input='def p.f(x: u64) : u64\n  checks result > 0\n:= x\ntheorem p.t(x: u64) : x = x := by decide\n',
                           capture_output=True, text=True)
     return None if pack.returncode and 'packages allow only pure total definitions' in pack.stderr else f'package: {pack}'
@@ -183,6 +280,35 @@ def right(compiler, program):
     if got != code or any(line not in output for line in lines):
         return f'expected {code} {lines}, got {got} {output!r}'
     return None
+
+
+def order_mutation(compiler, tmp):
+    """Before counting the fault, require an exact match from the stock compiler.
+
+    Swap the calls and flip > to < after proof. This preserves the comparison
+    of two values, but moves a call ahead of the test its precondition needs.
+    """
+    def execute(tool, name):
+        status, obj, notes = compile_fire(tool, ORDER)
+        if status or notes.count(NOTE) != 2:
+            raise SystemExit(f'{name}: failed to compile the order test: {status} {notes}')
+        path = tmp / name
+        path.with_suffix('.o').write_bytes(obj)
+        subprocess.run(['sh', str(ROOT / 'bootstrap/link.sh'), 'program', str(path.with_suffix('.o')), str(path)],
+                       check=True, timeout=120)
+        r = subprocess.run([str(path)], capture_output=True, text=True, timeout=30)
+        return r.returncode, r.stdout, r.stderr
+
+    stock = execute(compiler, 'stock')
+    expected = (1, 'compare(2) = false\n', 'Fire: check failed in first: x > 0\n')
+    if stock != expected:
+        raise SystemExit(f'order baseline failed: expected {expected}, got {stock}')
+    rule = 'let l:=sCk(c);if a=16&&e8(e)!=0'
+    changed = 'let l:=sCk(c);if a=19&&ce(b)=6&&ce(c)=6 then put(e,17)+put(e+2,c)+put(e+3,b)else if a=16&&e8(e)!=0'
+    mutant = build((compiler, sources(), tmp, 'swapped calls', rule, changed))
+    broken = execute(mutant, 'mutated')
+    if broken != (1, stock[1], 'Fire: check failed in second: x > 1\n'):
+        raise SystemExit(f'order mutation did not produce the expected different failure: {broken}')
 
 
 # Random programs. An expression is a pair of Fire text and a Python function of the environment.
@@ -279,25 +405,18 @@ def main():
     opts = parser.parse_args()
     failed = []
     with tempfile.TemporaryDirectory(prefix='fire-checks-') as tmp, ThreadPoolExecutor(opts.jobs) as pool:
-        for (name, p), problem in zip(RIGHT.items(), pool.map(lambda p: right(opts.compiler, p), RIGHT.values())):
+        cases = {**RIGHT, **dict(guarded_lists(opts.seed))}
+        for (name, p), problem in zip(cases.items(), pool.map(lambda p: right(opts.compiler, p), cases.values())):
             if problem:
                 failed.append(f'{name}: {problem}\n{p[0]}')
-        print(f'{len(RIGHT)} programs keep, or stop at, their promises', flush=True)
+        print(f'{len(cases)} runtime examples tested', flush=True)
         for (name, (text, want)), (code, _, error) in zip(WRONG.items(), pool.map(lambda p: compile_fire(opts.compiler, p[0], '--check'), WRONG.values())):
             if code == 0 or want not in error:
                 failed.append(f'{name}: expected {want!r}, got {code} {error!r}\n{text}')
-        print(f'{len(WRONG)} wrong programs rejected for the right reason', flush=True)
+        print(f'{len(WRONG)} expected rejections tested', flush=True)
         problem = launcher()
         if problem:
             failed.append(problem)
-        print('the commands say which promises are not proved', flush=True)
-        broken = pool.map(build, [(opts.compiler, sources(), Path(tmp), *f[:3]) for f in FAULTS])
-        for (name, _, _, false), bad in zip(FAULTS, broken):
-            if compile_fire(opts.compiler, false, '--check')[0] == 0:
-                failed.append(f'accepts a false program ({name}):\n{false}')
-            if compile_fire(bad, false, '--check')[0]:
-                failed.append(f'this check cannot see the fault "{name}":\n{false}\n{compile_fire(bad, false, "--check")[2]}')
-        print(f'{len(FAULTS)} compilers with a broken rule each are noticed', flush=True)
         seen = Counter()
         for result, text, why in pool.map(judge, [(opts.compiler, f'{opts.seed}.{i}', i % 10 == 0) for i in range(opts.count)]):
             seen[result] += 1
@@ -306,10 +425,22 @@ def main():
         print(f'{opts.count} random programs: {dict(seen)}', flush=True)
         if seen['may stop, claims proved'] < opts.count // 20:
             failed.append(f'too few useful programs: {dict(seen)}')
-    for f in failed[:8]:
-        print('FAIL:', f)
-    if failed:
-        raise SystemExit(f'FAIL: {len(failed)} problems')
+        for name, _, _, false in FAULTS:
+            code, _, error = compile_fire(opts.compiler, false, '--check')
+            if code != 1 or not any(reason in error for reason in (CONTRACT, POST, 'all requires a pure')):
+                failed.append(f'unexpected baseline ({name}): {code} {error}\n{false}')
+        if failed:
+            raise SystemExit('baseline failed before mutation testing:\n' + '\n'.join(failed[:8]))
+        print('the commands say which promises are not proved', flush=True)
+        order_mutation(opts.compiler, Path(tmp))
+        broken = pool.map(build, [(opts.compiler, sources(), Path(tmp), *f[:3]) for f in FAULTS])
+        for (name, _, _, false), bad in zip(FAULTS, broken):
+            code, _, error = compile_fire(bad, false, '--check')
+            if code:
+                failed.append(f'this check cannot see the fault "{name}":\n{false}\n{error}')
+        if failed:
+            raise SystemExit('\n'.join(failed))
+        print(f'{len(FAULTS) + 1} compilers with a broken rule each are noticed', flush=True)
     print('PASS: a promise that is not proved is tested, and nothing false follows from it')
 
 

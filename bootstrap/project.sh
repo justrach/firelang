@@ -160,7 +160,9 @@ test_file() {
                       if (/#eval/) { print 1; exit } }' < "$1")
     if [ -n "$examples" ]; then
         native_program "$source" program
-        "$work/program"
+        # The examples must never write to the JSON cache statistics pipe.
+        if [ "${FIRE_INTERNAL_CHECK_STATS-}" = 3 ]; then "$work/program" 3>&-
+        else "$work/program"; fi
     else
         compile "$source" "$compiler" --check
     fi

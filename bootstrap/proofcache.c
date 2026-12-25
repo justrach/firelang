@@ -1,4 +1,4 @@
-// POSIX side of the compiler's check-only protocol (proofcache.fire). No
+// POSIX side of the compiler's incremental protocol (proofcache.fire). No
 // solver or SQLite dependency is added to executables built by Fire.
 //
 // The compiler asks here before it asks Z3. The key of a question is a digest
@@ -398,7 +398,13 @@ static void publish(void) {
 // of the question, the logic and budget (its preludes are the compiler's); then both texts.
 // The reply is an answer, or 0; then the compiler sends one, or 0 for nothing to keep.
 static int exchange(int fd, const Digest compiler, const Digest helper) {
-    struct { Digest compiler, helper; uint64_t solver[2]; } origin;
+    struct { Digest compiler, helper, library; uint64_t solver[2]; } origin = {0};
+    const char *library = getenv("FIRE_INTERNAL_SOLVER");
+    if (library && !strcmp(library, "unknown")) {
+        fputs("fire: cannot identify solver library\n", stderr);
+        disable();
+    }
+    if (library && !SHA256((const unsigned char *)library, strlen(library), origin.library)) return 0;
     Digest active, prefix, key;
     unsigned char *text = NULL;
     size_t room = 0;
@@ -429,8 +435,41 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
     }
 }
 
+// The same compiler process that discharged the obligations emits the object
+// after the end frame. Drain it before waiting for the child, even on objects
+// larger than the socket buffer. The driver only publishes on success.
+static int finish(int fd, int emit) {
+    unsigned char buf[65536];
+    int received = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (!n) return received == emit;
+        if (n < 0 || !emit) return 0;
+        received = 1;
+        for (ssize_t at = 0; at < n;) {
+            ssize_t sent = write(STDOUT_FILENO, buf + at, (size_t)(n - at));
+            if (sent < 0 && errno == EINTR) continue;
+            if (sent <= 0) return 0;
+            at += sent;
+        }
+    }
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    // fireproof DIR [--emit [--TARGET] [--lib NAME]]
+    int emit = argc > 2;
+    if (argc < 2 || (emit && strcmp(argv[2], "--emit"))) return 2;
+    char *args[6] = {"firec"};
+    int n = 1, at = 3;
+    if (at < argc && strcmp(argv[at], "--lib")) args[n++] = argv[at++];
+    args[n++] = "--incremental";
+    if (!emit) args[n++] = "--check";
+    else if (at < argc) {
+        if (argc - at != 2 || strcmp(argv[at], "--lib")) return 2;
+        args[n++] = "--lib";
+        args[n++] = argv[at + 1];
+    }
     int trusted = safe(argv[1], 1, 022);
     int pair[2];
     Digest compiler, helper;
@@ -450,14 +489,14 @@ int main(int argc, char **argv) {
         // outlives the compiler must not keep either report pipe open.
         if (stats && !strcmp(stats, "3")) close(3);
         close(4);
-        execl("./firec", "firec", "--incremental", (char *)NULL);
+        execv("./firec", args);
         perror("fire: launch compiler");
         _exit(1);
     }
     close(pair[1]);
     signal(SIGPIPE, SIG_IGN);
     open_store(trusted);
-    int complete = exchange(pair[0], compiler, helper);
+    int complete = exchange(pair[0], compiler, helper) && finish(pair[0], emit);
     close(pair[0]);
     int status;
     while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 1;

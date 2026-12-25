@@ -1,7 +1,7 @@
 -- Bounded search over pure expression trees. The cost model proposes a
 -- direction; only the proof engine can admit a move. No codegen in this pass.
 -- 156: expansion fuel, 157: attempts, 158: steps accepted (per definition).
-def xLn(b):=if ce(4)!=5 then 0 else let a:=say(b);let c:=sBt(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
+def xLn(b):=if ce(4)!=5 then 0 else let a:=say(b);let c:=sB(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
 -- Reject even unused effectful bindings before inlining. Only expand
 -- nonrecursive, first-order trees, and never reuse a source operator node.
 def z8(g,f,a,b,c,h):=let e:=aI(g,e1(f),a,b,c);let d:=put(e+6,h);e
@@ -18,6 +18,6 @@ def zc(e,i,h,j):=let a:=e2(i);let b:=e3(i);let c:=z8(j,e,h,a,0,2);let d:=z8(21,e
 -- For ifs only hoist atoms: equality alone cannot justify speculation.
 def zX(e,a,b):=if ce(a)!=10||ce(b)!=10||ce(e2(a))!=5||ce(e2(b))!=5 then e else if ce(e3(a))!=8||!grTe(a,0)||a5(e3(b))!=1 then e else let c:=e2(b);let d:=zc(e,a,c,19);if d!=e then d else zc(e,a,c,20)
 def zj(e,g:bool):=let h:=ce(e);if h<=5||ce(157)>=16 then e else let a:=put(e+2,zj(e2(e),g));let b:=put(e+3,zj(e3(e),g));if h=8 then(let c:=put(e+4,zj(e4(e),g));let d:=if g then zX(e,b,c)else e;if d!=e then d else if g&&a5(b)=1&&a5(c)=0 then e else let f:=if ce(b)<=5 then zd(e,b,"replace branch by first value")else e;if f!=e||ce(c)>5 then f else zd(e,c,"replace branch by second value"))else if h<10||h>12||(g&&a5(b)=1)then e else if g&&ce(b)=8 then e else let f:=zd(e,a,"keep left operand");if f!=e then f else zd(e,b,"keep right operand")
-def zQ(i,j):=if ce(4)!=5 then 0 else let a:=say("  search: ");let b:=saNu(ce(158));let c:=say("/");let d:=saNu(ce(157));let e:=say(" moves proved; tree cost ");let h:=saNu(i);let f:=say(" -> ");let g:=saNu(j);xLn("")
+def zQ(i,j):=if ce(4)!=5 then 0 else let a:=say("  search: ");let b:=Ct(ce(158));let c:=say("/");let d:=Ct(ce(157));let e:=say(" moves proved; tree cost ");let h:=Ct(i);let f:=say(" -> ");let g:=Ct(j);xLn("")
 def clSe(m,l:bool):=if!zi(m)then(let a:=xLn("  kept source: outside the pure arithmetic search");m)else let b:=put(156,192)+Cl(157)+Cl(158);let e:=z6(m);if e=0 then(let a:=xLn("  expansion limit; kept source");m)else let k:=z7(m);let f:=zj(e,l);let g:=z7(f);let h:=zQ(k,g);if g>=k||!zw(m,f)then(let i:=xLn("  kept source: no proven whole-tree improvement");m)else let j:=sCk(f);let n:=xLn("  proved: whole expression equivalent and arithmetic safe");f
 def clSc(d,b):=if ce(4)=6||ce(4)=2 then 0 else let a:=if ce(4)=5 then xLn(toS(e1(d)))else 0;put(d+6,clSe(b,false))

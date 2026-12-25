@@ -1,0 +1,124 @@
+name: Held-out Fire and Blood comparisons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dropin-held-${{ github.ref }}
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            runner: ubuntu-24.04
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: ${{ matrix.host }}
+          scope: native
+
+      - name: Verify that the pinned Blood archives are still stable
+        run: |
+          mkdir evidence
+          { git rev-parse HEAD; uname -a; lscpu; nproc; fd --version; rg --version; jq --version; } > evidence/host.log
+          python -B - <<'PY' 2>&1 | tee evidence/stable.log
+          import os, subprocess
+          from bench.dropin.fetch_blood import RELEASES
+          host = os.environ['HOST']
+          for (tool, version), files in RELEASES.items():
+              base = f'https://anoma.ly/release/{tool}'
+              url = f'{base}/cli/stable/{host}'
+              expected = f'{base}/files/{files[host]}/{tool}-{version}-{host}.tar.gz'
+              actual = subprocess.check_output(['curl', '-fsS', '--retry', '3', '--max-time', '30',
+                                                '-o', '/dev/null', '-w', '%{redirect_url}', url], text=True)
+              if actual != expected:
+                  raise SystemExit(f'{tool} stable release differs from {expected}: {actual}')
+              print(url, actual)
+          PY
+          python -B bench/dropin/fetch_blood.py "$HOST" .fire-build/blood 2>&1 | tee evidence/fetch-blood.log
+
+      - name: Build checked releases and disclose their trust boundaries
+        run: |
+          exec > >(tee evidence/build.log) 2>&1
+          mkdir -p .fire-build/{tools,unstripped}
+          for tool in fdu ffd fgrep fjq fawk; do
+            src="examples/tools/pure/$tool.fire"
+            exe=".fire-build/tools/$tool"
+            ./firec --axioms "$src" | tee "evidence/$tool.axioms"
+            grep -Fxq 'proof: verified' "evidence/$tool.axioms"
+            grep -Fxq 'non_standard_symbols: none' "evidence/$tool.axioms"
+            ./firec build --release "$src" -o "$exe"
+            nm "$exe" > "evidence/$tool.nm" 2>&1
+            nm -D "$exe" >> "evidence/$tool.nm"
+            readelf -d "$exe" > "evidence/$tool.readelf"
+            # Release binaries are stripped. Keep a second symbol table from the same source.
+            ./firec build --profile dev "$src" -o ".fire-build/unstripped/$tool"
+            nm ".fire-build/unstripped/$tool" > "evidence/$tool.unstripped.nm"
+          done
+          sha256sum .fire-build/firec .fire-build/{tools,blood}/* > evidence/SHA256SUMS
+          python -B - <<'PY' 2>&1 | tee evidence/audit.log
+          from pathlib import Path
+          from bench.check_audit_policy import PURE_CLIS, Report, check_binary
+          report = Report()
+          for kind in ('tools', 'unstripped'):
+              for tool in PURE_CLIS:
+                  check_binary(report, Path('.fire-build') / kind / tool, f'{kind}/{tool}')
+          if any(status != 'PASS' for _, status, _ in report.rows):
+              raise SystemExit('binary audit did not pass')
+          PY
+
+      - name: Require all five reference suites before timing
+        run: |
+          failed=0
+          for tool in fdu ffd fgrep fjq fawk; do
+            python -B "bench/dropin/test_$tool.py" ".fire-build/tools/$tool" 2>&1 | tee "evidence/$tool.log" || failed=1
+          done
+          exit "$failed"
+
+      - name: Fetch only the public held-out split
+        run: |
+          python -B bench/dropin/bench_corpora.py fetch --root "$RUNNER_TEMP/corpus" --splits held 2>&1 | tee evidence/fetch-corpus.log
+          cp "$RUNNER_TEMP/corpus/held/manifest.json" evidence/
+
+      - name: Compare both locales at matched worker counts
+        run: |
+          failed=0
+          for locale in C C.UTF-8; do
+            for threads in 1 4; do
+              extra=()
+              if [[ $threads == 4 ]]; then extra+=(--parallel-only); fi
+              prefix="evidence/held-$locale-$threads"
+              python -B bench/dropin/bench_normalized.py --corpus-root "$RUNNER_TEMP/corpus" --split held \
+                --candidate-dir .fire-build/tools --blood-dir .fire-build/blood --locale "$locale" \
+                --warmups 2 --rounds 6 --threads "$threads" "${extra[@]}" --out "$prefix.json" 2>&1 | tee "$prefix.log" || failed=1
+            done
+          done
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: held-${{ matrix.host }}-${{ github.run_attempt }}
+          path: evidence/

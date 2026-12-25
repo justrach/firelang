@@ -1,17 +1,19 @@
 def qK(a,b):=sys_strcmp(a,b)
 def byte(a,b):=rtByte(a+b)
-def sBt(a,b,c):=rtSetByte(a+b,c)
-def length(a):=sys_strlen(a)
+def sB(a,b,c):=rtSetByte(a+b,c)
+def lE(a):=sys_strlen(a)
 def digit(a):bool:=48<=a&&a<=57
-def say(a):=sys_write(2,a,length(a))
-def saNu(a):=let b:=if a>=10 then saNu(a/10)else 0;sys_write(2,"0123456789"+a%10,1)
-def aC(a,b):=faNam(a,b,0,0)
-def saAt(i,b,l,s):=if i<b&&i<size()then(let n:=src(i)=10;saAt(i+1,b,if n then l+1 else l,if n then i+1 else s))else let a:=say(" (line ");let c:=saNu(l);let d:=say(", column ");let e:=saNu(b-s+1);let f:=say("): ");saLi(s,s)
-def saLi(s,i):=if i<size()&&src(i)!=10 then saLi(s,i+1)else sys_write(2,source()+s,i-s)
+def say(a):=sys_write(2,a,lE(a))
+-- saNu
+def Ct(a):=let b:=if a>=10 then Ct(a/10)else 0;sys_write(2,"0123456789"+a%10,1)
+def aC(a,b):=fA(a,b,0,0)
+def saAt(i,b,l,s):=if i<b&&i<size()then(let n:=src(i)=10;saAt(i+1,b,if n then l+1 else l,if n then i+1 else s))else let a:=say(" (line ");let c:=Ct(l);let d:=say(", column ");let e:=Ct(b-s+1);let f:=say("): ");saLi(s,s)
+def saLi(s,i):=if i<size()&&src(i)!=10 then saLi(s,i+1)else sys_write(2,sC()+s,i-s)
 -- A name that the compiler made stands behind the source: the place is then 353, the last one that was checked.
-def faNam(n,c,a,d):=let b:=if n>size()then ce(353)else n;let e:=say("firec: byte ");let f:=saNu(b);let g:=say(": ");let h:=say(c);let i:=if a=0 then 0 else let i:=say(a);say(d);let k:=if size()=0 then 0 else saAt(0,b,1,0);let j:=pNL();let x:=if ce(304)=1 then wDone()else 0;sys_exit(1)
-def pNL():=let g:=sBt(rtRoot()+320,0,10);sys_write(2,rtRoot()+320,1)
-def pNo(a,b):=if ce(7)=0||ce(357)!=0 then 0 else let c:=say("fire-proof ");let d:=saNu(eP(a));let e:=say(" ");let f:=say(b);pNL()
+def fA(n,c,a,d):=let b:=if n>size()then ce(353)else n;let e:=say("firec: byte ");let f:=Ct(b);let g:=say(": ");let h:=say(c);let i:=if a=0 then 0 else let i:=say(a);say(d);let k:=if size()=0 then 0 else saAt(0,b,1,0);let j:=pNL();let x:=if ce(304)=1 then wDone()else 0;sys_exit(1)
+def pNL():=let g:=sB(rtRoot()+320,0,10);sys_write(2,rtRoot()+320,1)
+-- pNo
+def Cn(a,b):=if ce(7)=0||ce(357)!=0 then 0 else let c:=say("fire-proof ");let d:=Ct(eP(a));let e:=say(" ");let f:=say(b);pNL()
 def neB(b):=let a:=sys_calloc(1,b);if a=0 then aC(0,"out of memory")else a
 -- ce(n) reads arena cell n. Comments and docs write cell(n).
 def ce(a):=if a>=8388608 then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)
@@ -30,23 +32,23 @@ def put(a,b):=if a=0||a>=8388608 then aC(0,"invalid arena write")else rtStore(rt
 -- Clear a cell, or set it to 1.
 def Cl(a):=put(a,0)
 def On(a):=put(a,1)
-def alloc(b):=let a:=ce(1);if b>8380000-a then aC(0,"compiler arena exhausted")else let c:=put(1,a+b);a
-def source():=ce(2)
+def aL(b):=let a:=ce(1);if b>8380000-a then aC(0,"compiler arena exhausted")else let c:=put(1,a+b);a
+def sC():=ce(2)
 def size():=ce(3)
 def a4():bool:=ce(4)=1||ce(4)=3
-def src(a):=if a>=size()then 0 else byte(source(),a)
-def pos(a):=ce(a)
-def maT(c,a,b):bool:=a=length(b)&&sys_memcmp(source()+c,b,a)=0
-def a6(a,b):bool:=maT(pos(a),e1(a),b)
-def same(a,b):bool:=e1(a)=e1(b)&&sys_memcmp(source()+pos(a),source()+pos(b),e1(a))=0
-def toS(a):=let b:=e1(a);let c:=neB(b+1);sys_memcpy(c,source()+pos(a),b)
+def src(a):=if a>=size()then 0 else byte(sC(),a)
+def po(a):=ce(a)
+def maT(c,a,b):bool:=a=lE(b)&&sys_memcmp(sC()+c,b,a)=0
+def a6(a,b):bool:=maT(po(a),e1(a),b)
+def sE(a,b):bool:=e1(a)=e1(b)&&sys_memcmp(sC()+po(a),sC()+po(b),e1(a))=0
+def toS(a):=let b:=e1(a);let c:=neB(b+1);sys_memcpy(c,sC()+po(a),b)
 def wA(a,c,b):=if a=c then b else let d:=src(a);if d=95 then wA(a+1,c,b)else if b>1844674407370955161||b=1844674407370955161&&d>53 then aC(a,"literal does not fit in u64")else wA(a+1,c,b*10+d-48)
 def heOf(c):=if digit(c)then c-48 else if 65<=c&&c<=70 then c-55 else if 97<=c&&c<=102 then c-87 else 16
-def wB(a,c,b):=if a=c then b else let d:=heOf(src(a));if d=16 then wB(a+1,c,b)else if b>=1152921504606846976 then aC(a,"literal does not fit in u64")else wB(a+1,c,b*16+d)
-def aA(a):=let p:=pos(a);let c:=p+e1(a);if c=p then e2(a)else if src(p)=39 then(if src(p+1)=92 then leEs(src(p+2),p)else src(p+1))else if c>p+2&&src(p+1)=120 then wB(p+2,c,0)else wA(p,c,0)
+def AU(a,c,b):=if a=c then b else let d:=heOf(src(a));if d=16 then AU(a+1,c,b)else if b>=1152921504606846976 then aC(a,"literal does not fit in u64")else AU(a+1,c,b*16+d)
+def aA(a):=let p:=po(a);let c:=p+e1(a);if c=p then e2(a)else if src(p)=39 then(if src(p+1)=92 then leEs(src(p+2),p)else src(p+1))else if c>p+2&&src(p+1)=120 then AU(p+2,c,0)else wA(p,c,0)
 -- The number that a literal E stands for, and the place of a node E in the source.
 def eN(e):=aA(e1(e))
-def eP(e):=pos(e1(e))
+def eP(e):=po(e1(e))
 def neSo(d):=let a:=sys_Z3_mk_config();let b:=sys_Z3_mk_context(a);let c:=sys_Z3_del_config(a)+sys_Z3_set_error_handler(b,0);put(d,b)
 def solve(b):=let c:=if ce(154)=0 then neSo(154)else ce(154);let a:=sys_Z3_eval_smtlib2_string(c,b);if sys_strncmp(a,"unsat",5)=0&&byte(a,5)=10&&byte(a,6)=0 then 1 else if sys_strncmp(a,"sat",3)=0&&byte(a,3)=10&&byte(a,4)=0 then 2 else if sys_strncmp(a,"(error",6)=0 then aC(ce(153),"the solver could not read the query for this definition; that is a mistake in Fire, not in your program")else 0
 -- The largest source in every mode. firec, fire, seed.c, build-cache.sh and
@@ -60,8 +62,8 @@ def aO():bool:=ce(5)>=1&&ce(5)<=3
 def b5():bool:=ce(5)=2||ce(5)=5
 def taM():bool:=ce(5)=0||ce(5)=3
 def taFi():bool:=ce(5)=0||ce(5)=1||ce(5)=4
-def paDe(a,d,e:bool,f:bool):=if a=0 then if e&&f then 0 else aC(0,"a package needs a definition and a theorem")else let b:=e1(a);let c:=length(d);if ce(a)!=1&&ce(a)!=3||eF(a)!=0 then aC(pos(b),"packages allow only pure total definitions, refinements and theorems")else if c=0||c+1>=e1(b)||src(pos(b)+c)!=46||sys_memcmp(source()+pos(b),d,c)!=0 then aC(pos(b),"expected a qualified declaration in the package namespace")else paDe(e7(a),d,e||ce(a)=1,f||ce(a)=3)
-def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then aC(0,"source exceeds 1 MiB")else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);if ce(8)!=0 then prCE()else if b=2||b=5 then 0 else let k:=if b=0 then stOs(a)+foCA(a)else if b=1 then foSA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let m:=if taM()then writeObject()else xWr();0
-def liNa(b,a):=let c:=byte(b,a);if a>127 then aC(0,"export name too long")else if a>0&&c=0 then let d:=neB(a+2);let e:=sBt(d,0,95);let f:=sys_memcpy(d+1,b,a);put(258,d)else if leLe(c)||a>0&&digit(c)then liNa(b,a+1)else aC(0,"invalid export name")
-def coAr(a,c):=let b:=if a>=2 then rtLoad(c+8)else 0;let d:=a=3&&qK(b,"--lib")=0;let e:=a=3&&qK(b,"--lib-reference")=0;let f:=a=3&&qK(b,"--system")=0;let k:=if d||e||f then liNa(rtLoad(c+16),0)else 0;let g:=if a=3&&qK(b,"--package")=0 then put(6,rtLoad(c+16))else 0;let h:=if a=2&&qK(b,"--editor")=0 then On(7)else 0;let i:=if a=2&&qK(b,"--incremental")=0 then On(8)else 0;let j:=if g!=0||h!=0||i!=0 then 2 else if a=1||d then 0 else if f||a=2&&qK(b,"--system")=0 then 1 else if a=2&&qK(b,"--check")=0 then 2 else if a=2&&qK(b,"--system-scalar")=0 then 3 else if a=2&&qK(b,"--grid")=0 then 4 else if a=2&&qK(b,"--explain")=0 then 5 else if e||a=2&&qK(b,"--reference")=0 then 6 else aC(0,"expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");sys_exit(coIn(j))
+def paDe(a,d,e:bool,f:bool):=if a=0 then if e&&f then 0 else aC(0,"a package needs a definition and a theorem")else let b:=e1(a);let c:=lE(d);if ce(a)!=1&&ce(a)!=3||eF(a)!=0 then aC(po(b),"packages allow only pure total definitions, refinements and theorems")else if c=0||c+1>=e1(b)||src(po(b)+c)!=46||sys_memcmp(sC()+po(b),d,c)!=0 then aC(po(b),"expected a qualified declaration in the package namespace")else paDe(e7(a),d,e||ce(a)=1,f||ce(a)=3)
+def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then aC(0,"source exceeds 1 MiB")else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);let n:=if ce(8)=0 then 0 else prCE();if b=2||b=5 then 0 else let k:=if b<2 then stOs(a)+foCA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let m:=if taM()then writeObject()else xWr();0
+def liNa(b,a):=let c:=byte(b,a);if a>127 then aC(0,"export name too long")else if a>0&&c=0 then let d:=neB(a+2);let e:=sB(d,0,95);let f:=sys_memcpy(d+1,b,a);put(258,d)else if leLe(c)||a>0&&digit(c)then liNa(b,a+1)else aC(0,"invalid export name")
+def coAr(a,c):=let b:=if a>=2 then rtLoad(c+8)else 0;if a>=2&&qK(b,"--incremental")=0 then(let i:=On(8);coAr(a-1,c+8))else let d:=a=3&&qK(b,"--lib")=0;let e:=a=3&&qK(b,"--lib-reference")=0;let f:=a=3&&qK(b,"--system")=0;let k:=if d||e||f then liNa(rtLoad(c+16),0)else 0;let g:=if a=3&&qK(b,"--package")=0 then put(6,rtLoad(c+16))else 0;let h:=if a=2&&qK(b,"--editor")=0 then On(7)else 0;let j:=if g!=0||h!=0 then 2 else if a=1||d then 0 else if f||a=2&&qK(b,"--system")=0 then 1 else if a=2&&qK(b,"--check")=0 then 2 else if a=2&&qK(b,"--system-scalar")=0 then 3 else if a=2&&qK(b,"--grid")=0 then 4 else if a=2&&qK(b,"--explain")=0 then 5 else if e||a=2&&qK(b,"--reference")=0 then 6 else aC(0,"expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");sys_exit(coIn(j))
 def main(a,b):=let e:=rtSetRoot(neB(67108864));let d:=if a>1 then rtLoad(b+8)else 0;let c:=taId(d);let f:=put(5,if c=6 then rtTarget()else c);if c=6 then coAr(a,b)else coAr(a-1,b+8)

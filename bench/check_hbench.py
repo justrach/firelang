@@ -42,9 +42,9 @@ GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
 # ldr Xt, [Xn, Xm, lsl #3]  (option=LSL, S=1 on 64-bit)
 LDR_X_LSL3 = 0xF8607800
 LDR_X_LSL3_MASK = 0xFFE0FC00
-# The loop uses caller-saved d7 for the hoisted FP comparison literal.
-FMOV_D7_4 = 0x1E621007  # fmov d7, #4.0
-FCMP_D0_D7 = 0x1E672000  # fcmp d0, d7
+# The loop uses caller-saved d4 for the hoisted FP comparison literal.
+FMOV_D4_4 = 0x1E621004  # fmov d4, #4.0
+FCMP_D0_D4 = 0x1E642000  # fcmp d0, d4
 # sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
 SUB_LSL3 = 0xCB000C00
 SUB_LSL3_MASK = 0xFFE0FC00
@@ -468,10 +468,10 @@ def main():
             raise AssertionError('05_quicksort missing cmp xN, xN, lsr #3')
         mandel = fire_exes['04_mandelbrot'].read_bytes()
         mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
-        if FMOV_D7_4 not in mw:
-            raise AssertionError('04_mandelbrot missing fmov d7, #4.0')
-        if FCMP_D0_D7 not in mw[mw.index(FMOV_D7_4) + 1:]:
-            raise AssertionError('04_mandelbrot missing fcmp d0, d7 after hoisted 4.0')
+        if FMOV_D4_4 not in mw:
+            raise AssertionError('04_mandelbrot missing fmov d4, #4.0')
+        if FCMP_D0_D4 not in mw[mw.index(FMOV_D4_4) + 1:]:
+            raise AssertionError('04_mandelbrot missing fcmp d0, d4 after hoisted 4.0')
     check_formb_invert_fail_expr()
     check_floatd_live_reg_soundness()
     print('hbench RESULT= parity OK')

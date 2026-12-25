@@ -4,6 +4,40 @@
 # Sourced by firec and link.sh on macOS, and by the two scripts that build
 # checked runtimes on macOS and Linux. Keep all cache state beside the
 # trusted compiler, never in an arbitrary project. A read-only kit still works.
+
+# Resolve the install name, which can point outside pkg-config's current
+# prefix. The release kit uses paths relative to the executable. Decline
+# reuse for a dynamic search path we cannot resolve unambiguously.
+cache_dylib() {
+    links=$(/usr/bin/otool -L "$1" 2>/dev/null) || return 1
+    path=$(printf '%s\n' "$links" |
+        sed -n "s|^[[:space:]]*\\(.*lib$2[^/]*\\.dylib\\) (compatibility .*|\\1|p") || return 1
+    case $path in
+        @loader_path/*|@executable_path/*) path=${1%/*}/${path#*/} ;;
+        /*|'') ;;
+        *) return 1 ;;
+    esac
+    printf '%s' "$path"
+}
+
+cache_solver() {
+    case $1 in
+        Darwin)
+            [ -z "${DYLD_LIBRARY_PATH-}${DYLD_INSERT_LIBRARIES-}" ] || return 1
+            cache_dylib "$2" z3 ;;
+        Linux)
+            ldd "$2" 2>/dev/null | sed -n 's|.*libz3[^ ]* => \(/.*\) (0x.*|\1|p' ;;
+        *) return 1 ;;
+    esac
+}
+
+# Once per driver invocation, including a project with many test files.
+# The compiler itself also reports the version of its loaded solver.
+cache_solver_digest() {
+    solver=$(cache_solver "$(uname -s)" "$1") || return 1
+    if [ -n "$solver" ]; then library_digest "$solver"; fi
+}
+
 cache_setup() {
     cache=
     link_tools=/usr/bin
@@ -18,7 +52,6 @@ cache_setup() {
     fi
     # xcrun also sets these defaults when it launches other developer tools.
     [ -z "${SDKROOT-}" ] || [ "$SDKROOT" -ef "$sdk_dir" ] || return 0
-    [ "${CPATH:-/usr/local/include}" = /usr/local/include ] && [ "${LIBRARY_PATH:-/usr/local/lib}" = /usr/local/lib ] || return 0
     # Skip repeated xcrun dispatch via /usr/bin/{nm,ld} on standard layouts.
     [ -x "$tools/nm" ] && [ -x "$tools/ld" ] || return 0
     # Used by the linker, including when firec sources it directly.
@@ -31,9 +64,8 @@ cache_setup() {
     # System libraries live in the dyld shared cache. Track the OS build,
     # SDK and actual toolchain, not the nonexistent /usr/lib files.
     set -- "${1:-$root/bootstrap/link.sh}" "$store" "$tools/clang" "$tools/ld" "$sdk_dir/SDKSettings.plist" /System/Library/CoreServices/SystemVersion.plist
-    for solver in "$root/.fire-build/libz3.dylib" "$root/lib/libz3.dylib" /opt/homebrew/opt/z3/lib/libz3.dylib /usr/local/opt/z3/lib/libz3.dylib; do
-        if [ -f "$solver" ]; then set -- "$@" "$solver"; fi
-    done
+    solver=$(cache_solver Darwin "$root/.fire-build/firec") || return 0
+    if [ -n "$solver" ]; then set -- "$@" "$solver"; fi
     stamp=$(exec /usr/bin/stat -Lf '%z:%u:%Lp:%i:%Fm:%Fc' "$@" 2>/dev/null) || return 0
     # The largest source, with 64 KiB for the library behind it.
     [ "${stamp%%:*}" -le 1114112 ] || return 0
@@ -43,7 +75,13 @@ cache_setup() {
 '
     stamp=${stamp#*"$nl"}
     case ${stamp#*:} in "${UID-}:700:"*) ;; *) return 0 ;; esac
-    stamp=$developer$nl${stamp#*"$nl"}
+    stamp=$developer$nl$solver$nl${stamp#*"$nl"}
+    # Empty and relative components of compiler search paths depend on cwd.
+    # Record each variable separately; a colon can belong to either list.
+    case ${CPATH-}${LIBRARY_PATH-} in
+        *"$nl"*) return 0 ;;
+        ?*) stamp="$stamp$nl$PWD$nl${CPATH-}$nl${LIBRARY_PATH-}" ;;
+    esac
     cache=$store
 }
 
@@ -101,7 +139,39 @@ EOF
     receipt=$cache/$digest-$profile-$optimization.ok
     actual="$hashes
 $stamp
-${HOSTTYPE-}:${MACOSX_DEPLOYMENT_TARGET-}:${CPATH-}:${LIBRARY_PATH-}"
+${HOSTTYPE-}:${MACOSX_DEPLOYMENT_TARGET-}"
+}
+
+# The link step records which optional inputs matter, including static GMP.
+# On lookup, re-resolve the link choices as well as any actual install name.
+cache_extras() {
+    binary=$1
+    shift
+    case $needs in -|-g|-t|-gt) ;; *) return 1 ;; esac
+    case $needs in *g*)
+        libdir=$(pkg-config --variable=libdir gmp) || return 1
+        case $libdir in /*) ;; *) return 1 ;; esac
+        for candidate in "$libdir/libgmp.tbd" "$libdir/libgmp.dylib" "$libdir/libgmp.a"; do
+            if [ -f "$candidate" ]; then set -- "$@" "$candidate"; fi
+        done
+        [ "$#" -gt 0 ] || return 1
+        linked=$(cache_dylib "$binary" gmp) || return 1
+        if [ -n "$linked" ]; then set -- "$@" "$linked"
+        elif [ ! -f "$libdir/libgmp.a" ]; then return 1; fi ;;
+    esac
+    case $needs in *t*)
+        if [ -f "$root/THIRD_PARTY_NOTICES.txt" ]; then
+            [ ! -L "$root/runtime/tools.a" ] || return 1
+            set -- "$@" "$root/runtime/tools.a"
+        else
+            core=$root/examples/tools/core
+            set -- "$@" "$root/bootstrap/tools-runtime.sh" "$core"/*.fire "$core/tools_os.c"
+        fi ;;
+    esac
+    if [ "$#" -gt 0 ]; then
+        extra=$(library_digest "$@") || return 1
+        actual=$actual$nl$extra
+    fi
 }
 
 cache_hit() {
@@ -111,19 +181,24 @@ cache_hit() {
     # Darwin's sh reads a file directly, without spawning cat.
     # shellcheck disable=SC3034
     expected=$(< "$receipt")
-    previous=${expected#*"$nl"}
+    rest=${expected#*"$nl"}
+    needs=${rest%%"$nl"*}
+    cache_extras "$out" || return 1
+    previous=${rest#*"$nl"}
     [ "$actual" = "$previous" ]
 }
 
 cache_publish() {
-    printf '%s\n' "$object_hash" "$actual" > "$work/receipt" && mv -f "$work/receipt" "$receipt"
+    printf '%s\n' "$object_hash" "$needs" "$actual" > "$work/receipt" && mv -f "$work/receipt" "$receipt"
 }
 
 # An edit always runs the checker. If only the source hash changed, keep
 # the linked executable, but only after matching the new object as well.
 cache_link_hit() {
+    [ ! -f "$work/external" ] || return 1
     [ -n "${previous-}" ] && [ -f "$out" ] && [ -x "$out" ] && [ ! -L "$out" ] || return 1
     cache_receipt "$work/source.fire" "$out" "$work/main.o" || return 1
+    cache_extras "$out" || return 1
     [ "$object_hash" = "${expected%%"$nl"*}" ] && [ "${actual#*"$nl"}" = "${previous#*"$nl"}" ] || return 1
     cache_publish
 }
@@ -131,6 +206,10 @@ cache_link_hit() {
 cache_save() {
     [ ! -f "$work/external" ] || return 1
     cache_receipt "$work/source.fire" "$work/program" "$work/main.o" || return 1
+    needs=-
+    if [ -f "$work/gmp" ]; then needs=${needs}g; fi
+    if [ -f "$work/tools" ]; then needs=${needs}t; fi
+    cache_extras "$work/program" || return 1
     cache_publish
 }
 
@@ -151,15 +230,13 @@ library_find() {
         Darwin)
             cache_setup
             [ -n "$cache" ] || return 1
-            # A source build can link a solver outside the default prefixes.
-            solver=$(/usr/bin/otool -L "$compiler" 2>/dev/null | sed -n 's/^[[:space:]]*\(\/.*\/libz3[^/]*\.dylib\) .*/\1/p')
             stamp="$stamp $(/usr/bin/stat -Lf '%z %Fm %i' "$c_path")" || return 1 ;;
         Linux)
             cache=$root/.fire-build/cache
             [ -d "$cache" ] || (umask 077; mkdir "$cache") 2>/dev/null || return 1
             [ ! -L "$cache" ] && [ "$(stat -c %u:%a "$cache" 2>/dev/null)" = "$(id -u):700" ] || return 1
             # An upgrade replaces the compiler, the C library's headers or Z3.
-            solver=$(ldd "$compiler" 2>/dev/null | sed -n 's|.*libz3[^ ]* => \(/.*\) (0x.*|\1|p')
+            solver=$(cache_solver Linux "$compiler") || return 1
             stamp=$(stat -Lc '%n %s %Y %i' "$c_path" /usr/include/features.h "$root"/.fire-build/libz3.* /usr/lib/*/libz3.so /usr/local/lib/libz3.so 2>/dev/null) || : ;;
         *) return 1 ;;
     esac

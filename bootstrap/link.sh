@@ -193,8 +193,7 @@ if [ "$kind" = compiler ]; then
 fi
 if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
     case "$imports" in *__gmp*)
-        # External libraries resolved by pkg-config aren't in build receipts.
-        if [ "$prepared" = --prepared ]; then : > "$work/external"; fi
+        if [ "$prepared" = --prepared ]; then : > "$work/gmp"; fi
         set -- "$@" "-L$(pkg-config --variable=libdir gmp)" -lgmp ;;
     esac
     case "$imports" in *_fire_tools_*)
@@ -202,9 +201,7 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
             echo 'tool evaluations require an Apple Silicon program' >&2
             exit 1
         fi
-        # Runtime sources change independently of the compiler. Never reuse
-        # a program receipt without tracking those sources.
-        if [ "$prepared" = --prepared ]; then : > "$work/external"; fi
+        if [ "$prepared" = --prepared ]; then : > "$work/tools"; fi
         if [ -f "$root/THIRD_PARTY_NOTICES.txt" ]; then
             tool_work=$root/runtime
             if [ ! -f "$tool_work/tools.a" ] || [ -L "$tool_work/tools.a" ]; then

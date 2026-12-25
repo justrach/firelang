@@ -92,14 +92,31 @@ To cross-build static musl Linux binaries of the five pure-Fire CLIs (`aarch64` 
 FIRE_LINUX_ARCH=aarch64 ./examples/tools/build_linux.sh  # or FIRE_LINUX_ARCH=x86_64
 ```
 
-Both `examples/tools/build.sh` and `examples/tools/build_linux.sh` invoke `./firec build --release [--target linux-arm64|linux-x64] examples/tools/pure/<tool>.fire -o "$out/<tool>"` in parallel for `fgrep`, `ffd`, `fdu`, `fjq`, and `fawk` on top of the thin generic C11 shims in `runtime/os.c` (403 lines; `runtime/os.h` 134 lines), `runtime/float.c` (152 lines; `runtime/float.h` 24 lines), and `runtime/heap.c` (220 lines). Stripped `bootstrap/*.fire` size is **457,068 bytes** (`< 524,288` B; stage 2 and stage 3 compiler objects are byte-identical under `sh bootstrap/build.sh --seed`). `examples/tools/build.sh` also builds `fnav` separately in `--system` mode (using `harness/base.fire`, `runtime/tools/sys_*.fire`, `fault.fire`, `tree.fire`, and `nav/*.fire`, plus `runtime/tools/linux_sys.c` on Linux); On x64 Linux, `build.sh` also builds the five with `--target linux-x64-v3` into `$out/v3` (`FIRE_TOOLS_V3=0` leaves them out). `build_linux.sh` builds only the five pure-Fire CLIs (both `linux-arm64` and `linux-x64` cross-builds verified for all 5 CLIs).
+Both build scripts compile the five checked Fire programs in `examples/tools/pure/` with `./firec build --release`. The generic C shims are `runtime/os.c`, `runtime/heap.c` and `runtime/float.c`. Native Windows builds use `runtime/os_win.c` in place of `runtime/os.c`. These C files are outside the proof boundary.
 
-- `fgrep` (`examples/tools/pure/fgrep.fire`, 170,567 bytes): ERE regular expressions (`-E`/default) and `-F` fixed-string matching, `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m`, `-A`/`-B`/`-C`, `-r`, `-e`, `--`, stdin `-`, and exit codes `0` (match), `1` (no match), `2` (error).
-- `ffd` (`examples/tools/pure/ffd.fire`, 160,286 bytes): regex search (plus `-F`/`-g`), `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f|d|l`, `-e`, `-i`/`-s`/smart-case, `-d N`, `-p`, and `.gitignore` filtering with negation.
-- `fdu` (`examples/tools/pure/fdu.fire`, 32,415 bytes): tab-separated `<size>\t<path>\n` output, directory totals, cross-directory hardlink inode deduplication, `-s`, `-k`, `-a`, `-c`, `-d N`, and GNU-compatible `-b` apparent bytes.
-- `fjq` (`examples/tools/pure/fjq.fire`, 257,613 bytes): returns `null` on missing keys or out-of-range array indices (not exit 2), handles documents > 1 MiB, streams NDJSON, and supports `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, and `{}`/`[]` constructors.
-- `fawk` (`examples/tools/pure/fawk.fire`): POSIX awk with the output of GNU awk: all of its statements, operators, variables and built-in functions, `-F`, `-v`, `-f`, output to files, pipes to and from commands (`print | cmd`, `cmd | getline`), `system`, `close` with the exit status, `fflush`, and `nextfile`, `delete` of a whole array, `length` of an array and `switch`, which many awks add. `-S` or `--sandbox` refuses, as in GNU awk, all redirection, `system` and operands that the command line does not have; Fire Code runs `fawk` this way. Co-processes (`|&`) are not supported. In a UTF-8 locale, by the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set, `length`, `substr`, `index`, `match`, `split`, `printf`, `FS` and regular expressions work on characters, and classes, `tolower` and `toupper` know those of Unicode 15.1.0 from tables that `examples/tools/unicode_tables.py` makes; in other locales and with `-b` they work on bytes. The locale need not be installed. One regular expression with sets can tell about 125 groups of characters apart, and is refused beyond that. Options of GNU awk that would change nothing here are accepted (`-O`, `-s`, `-r`, `-t`, `-L`), and `-e` takes the text of a program; the others are refused with a message. So is what only GNU awk has: functions like `gensub`, `strftime` and `asort`, a third argument of `match` and a fourth of `split`, `@include`, arrays of arrays. Names like `RT`, `FPAT`, `FIELDWIDTHS`, `IGNORECASE`, `PROCINFO`, `BEGINFILE` and `ENDFILE` are ordinary variables, as in other awks.
+`examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the five utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds only the five utilities for Linux. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
+
+To measure the current checkout, run these commands from the repository root. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
+
+```sh
+wc -l runtime/os.c runtime/os_win.c runtime/heap.c runtime/float.c
+wc -c examples/tools/pure/*.fire
+LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c
+sh bootstrap/build.sh --seed
+```
+
+| Command | Try it | What it does |
+| --- | --- | --- |
+| [`fgrep`](pure/fgrep.fire) | `fgrep -nF 'error' build.log` | Search lines with basic regular expressions, `-E` for extended expressions, `-F` for literal text or `-P` for supported Perl patterns. |
+| [`ffd`](pure/ffd.fire) | `ffd -e fire -t f . examples` | Find files with ignore rules, Unicode properties, custom output, `--owner` and color. On Unix, use `-x` or `-X` to run commands. |
+| [`fdu`](pure/fdu.fire) | `fdu -sk examples` | Total disk usage, count hard links once, show apparent sizes with `-b` or modification times with `--time`. |
+| [`fjq`](pure/fjq.fire) | `fjq -r '.name' package.json` | Filter JSON and NDJSON, load modules and process large documents with `--stream`. |
+| [`fawk`](pure/fawk.fire) | `fawk -F, '{print $1}' data.csv` | Process delimited text with pattern-action rules, associative arrays and built-in functions. |
+
+The [differential tests](../../bench/dropin/) show what is covered on each platform. Some host-specific behavior varies by utility version and locale.
 - `fnav ACTION DIR QUERY` (native `build.sh` only, `--system`) builds a fresh in-memory index of `.fire` declarations and same-line calls, ignoring strings and `--` comments. `around` shows matching declarations and callers, one location per caller (32 results). `callpath` finds a shortest path between unambiguous names. `context` ranks up to eight matching declarations and their callers by identifier fragment. `status` accepts an empty query. This is lexical navigation, not type resolution. Duplicate names are left out of the graph, so choose a narrower directory when needed.
+
+On macOS `fdu` does what the `du` there does with every command line that one takes, and what GNU `du` does with all others. `-B` is the option of GNU `du` there too, and without an option sizes are in 512-byte blocks or those of `BLOCKSIZE`.
 
 See [Fire Code](../../README.md#fire-code--a-terminal-coding-agent-in-fire) for the ranking experiment and approval rules.
 
@@ -156,7 +173,7 @@ def ringRows() : u64 uses [Files.Read]
 - Every caller up to `#eval` declares `uses [Files.Read]`. `parFor` workers may combine `uses [Atomic, Files.Read]` when they catch all `Files.*` errors locally and the caller also declares `Files.Read`; library builds avoid `strerror` so concurrent callers and threads stay race-free. Paths, literals and substrings are borrowed `View`s of byte words, for example `borrow(bytes("rows.txt"))`. Column numbers are words, and the compiler must prove they are at least 1.
 - Each call returns a value or one of the reserved errors, which the caller must `catch` or declare in `throws`. The program keeps running either way. Nothing is printed. `fileBytes` cannot report `Files.Invalid`, so declaring or catching it there is rejected.
 - `Files.Missing`: a path component does not exist. `Files.Denied`: an empty, hidden (`.name`) or absolute component, a control byte or a word above 255 in the path, a symbolic link, the wrong kind of file, or a permission error, including one found deep in a walk. `Files.Invalid`: a literal containing LF or a word above 255, a substring containing NUL, or a malformed number, NUL byte or `u64` overflow in a summed column. `Files.Failure`: any other I/O error, or directories nested deeper than 64. If a walk meets several faults, it reports the one that a single thread would meet first, so the answer does not depend on timing.
-- These use the checked `examples/tools/core/*.fire` (`--lib`) scanners assembled by `bootstrap/tools-runtime.sh` with the slimmed `examples/tools/core/tools_os.c` (1,851 lines; matching/formatting/parallel-dispatch logic removed from C; retired `FIRE_TOOL_*` CLI drivers removed), separate from the standalone pure-Fire CLIs in `examples/tools/pure/`. Hidden entries are skipped and links are never followed. `"."` names the working directory for the two directory walks. Allocation failure still ends the process.
+- These use the checked `examples/tools/core/*.fire` (`--lib`) scanners assembled by `bootstrap/tools-runtime.sh` with the slimmed `examples/tools/core/tools_os.c`, separate from the standalone pure-Fire CLIs in `examples/tools/pure/`. Hidden entries are skipped and links are never followed. `"."` names the working directory for the two directory walks. Allocation failure still ends the process.
 - `findFiles` and `selectJson` remain top-level `#eval` printers.
 - Apple Silicon and Linux (`linux-x64`, `linux-arm64`): macOS x64 and Windows targets reject `Files.*` when compiling to native code. `bench/check_files.py` checks the rejected programs, answers on generated trees (including the parallel paths), every error, an error from a worker thread, and that repeated failures leak no descriptors.
 
@@ -164,18 +181,32 @@ def ringRows() : u64 uses [Files.Read]
 
 Keep the four tool implementations and their trust boundaries distinct:
 
-1. **Five standalone pure-Fire drop-in CLIs (`examples/tools/pure/{fdu,ffd,fgrep,fjq,fawk}.fire`)** — compiled directly via `./firec build --release` (`mode: checked`, `proof: verified`) on top of thin, **unproved** generic C11 shims: `runtime/os.c` on macOS and Linux or `runtime/os_win.c` on Windows, plus `runtime/float.c` and `runtime/heap.c`. Zero `tools_os.c`, zero `--lib`, zero `--system`. The historical `runtime/os.c` symbol counts below were verified on `136a751` (with the `fold.fire`, `loop.fire`, `xloop.fire`, `xgenerate.fire`, and `generate.fire` fixes in this commit) with `./firec --axioms examples/tools/pure/<tool>.fire` (at `d05db42`, each imported 1 extra `runtime/heap.c` symbol: `15`/`25`/`23`/`19`/`20`):
+1. **Five standalone pure-Fire drop-in CLIs** use checked Fire and the unproved shims listed above. Each program has its own capabilities and imports. After building the native tools, print the compiler's trust manifest and inspect the symbols and shared libraries for the same build.
 
-   | CLI | Source bytes | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
-   |---|---:|---|---|---|---:|
-   | `fdu` | 32,415 | `checked` / `verified` | `Io, Dir, Cli` | 14 (13 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `ffd` | 160,286 | `checked` / `verified` | `Io, Dir, Cli` | 24 (23 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `fgrep` | 170,567 | `checked` / `verified` | `Io, Dir, Cli` | 22 (21 `runtime/os.c`, 1 `runtime/heap.c`) | `none` |
-   | `fjq` | 257,613 | `checked` / `verified` | `Io, Cli` | 18 (15 `runtime/os.c`, 2 `runtime/float.c`, 1 `runtime/heap.c`) | `none` |
-   | `fawk` | 261,372 | `checked` / `verified` | `Io, Cli` | 19 (14 `runtime/os.c`, 4 `runtime/float.c`, 1 `runtime/heap.c`) | `none` |
+   ```sh
+   for tool in fdu ffd fgrep fjq fawk; do
+       ./firec --axioms "examples/tools/pure/$tool.fire" || exit 1
+       binary=".fire-build/tools/$tool"
+       nm "$binary" || exit 1
+       case $(uname -s) in
+           Darwin) otool -L "$binary" || exit 1 ;;
+           Linux) readelf -d "$binary" || exit 1 ;;
+       esac
+   done
+   ```
+
+   | CLI | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
+   |---|---|---|---|---|
+   | `fdu` | `checked` / `verified` | `Io, Cli, Dir, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 34 (29 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
+   | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
+
+   The [CI audit](../../docs/ci.md) checks for unexpected runtime symbols and library dependencies. A verified function still relies on its imported C functions.
 
 2. **`fnav` (`examples/tools/fnav.fire`)** — built by `examples/tools/build.sh` in trusted **`--system`** mode (skips proof checking except for `rank.fire` + `proof.fire` checked separately with `--check`; links `runtime/tools/linux_sys.c` on Linux). Never present `fnav` as formally proved Fire.
-3. **`Files.*` / `#eval tools.*` library runtime (`bootstrap/tools-runtime.sh`)** — links Z3-proved checked `examples/tools/core/*.fire` `--lib` modules alongside the slimmed, **unproved** 1,847-line `examples/tools/core/tools_os.c` (syscall/thread/allocation wrapper only; matching, formatting, and grep/awk parallel dispatch live in checked Fire; retired `FIRE_TOOL_*` CLI drivers removed). Not linked into `hbench` or `examples/tools/pure/*`.
+3. **`Files.*` / `#eval tools.*` library runtime (`bootstrap/tools-runtime.sh`)** — links Z3-proved checked `examples/tools/core/*.fire` `--lib` modules alongside the slimmed, **unproved** `examples/tools/core/tools_os.c` (syscall/thread/allocation wrapper only; matching, formatting, and grep/awk parallel dispatch live in checked Fire; retired `FIRE_TOOL_*` CLI drivers removed). Not linked into `hbench` or `examples/tools/pure/*`.
 4. **Historical portable Go kits** — separate Go implementations used for Linux, Windows and Intel macOS in v0.0.3.10. Never present portable Go archives as native Fire benchmark results.
 
 ## Conformance and held-out benchmark

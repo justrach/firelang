@@ -9,6 +9,11 @@
 -- scanAhead lets workers scan them and everything below, in any order. The replay uses a result
 -- where there is one and scans the directory itself where there is not, so what the workers could
 -- not do (no room left, an error) is never missing from the output, and never different.
+--
+-- On macOS fdu does what the du there does with every command line that one takes (see fitsApple), and what
+-- GNU du does with the others. That du counts again what a second operand or a followed link reaches again,
+-- ends at a link that leads back up, does not count a directory that it may not read, and has a way of its
+-- own with -h, -t and -x.
 
 -- cfg: 32 words of settings, then the --exclude patterns that only need the name of an entry, those that
 -- need its whole path, and the root paths. Each is a tag byte (`n`, `p` or `r`), the string and a NUL. The
@@ -41,6 +46,10 @@ def cThreads() : u64 := 24     -- from -j; 0: choose
 def cPosix() : u64 := 25       -- GNU du and POSIXLY_CORRECT is set
 def cRootsAt() : u64 := 26     -- where the patterns end; a worker needs nothing after that
 def cWholeAt() : u64 := 27     -- where the patterns for whole paths start
+def cGnu() : u64 := 28         -- on macOS, 1: the arguments are none for the du there (see fitsApple)
+def cThreshApple() : u64 := 29 -- what that du makes of -t, or 0 if it takes no such size
+def cDepthApple() : u64 := 30  -- and of -d, plus 1
+def cTime() : u64 := 31        -- low two bits: 1 modification, 2 access, 3 change. Above: style offset
 def cBase() : u64 := 256
 
 -- The settings the walk looks at for every directory or entry, as one word of bits. The two
@@ -61,6 +70,10 @@ def bText() : u64 := 16384     -- lines for files are made right after a scan (s
 def bKeys() : u64 := 32768     -- followed links need a record of kindKey
 def bPlain() : u64 := 65536    -- lines start with a number without a suffix, and none is left out
 def bWhole() : u64 := 131072   -- there are patterns that need the whole path
+def bApple() : u64 := 262144   -- do as the du of macOS does
+def bTime() : u64 := 1572864   -- two bits starting at bit 19, as in cTime
+def bLatin() : u64 := 2097152  -- macOS du in the C locale prints one byte per character
+def timed(bits: u64) : bool := Bit.and(bits, bTime()) != 0
 
 -- arena: words. First the state of the walk, then one frame per open directory, each followed
 -- by the records of that directory. The first frame is no directory: its records are the roots.
@@ -117,12 +130,19 @@ def kindPairs() : u64 := 101
 -- In a directory that has to be sorted this comes before the record for a followed link. It has the
 -- inode of the link itself, by which GNU du sorts.
 def kindKey() : u64 := 99
+-- A directory of another device that counts, but is not read: only the du of macOS has that, with -x.
+def kindMount() : u64 := 98
 
 def kindDir() : u64 := 4
 def kindFile() : u64 := 8
 def kindLink() : u64 := 10
-def isMac() : bool := Io.target = 0 || Io.target = 3
-def isLinux() : bool := Io.target = 1 || Io.target = 4
+def isDarwin() : bool := Io.target = 0 || Io.target = 3
+-- Whether to be the du of macOS, and whether Dir.readbulk gets the metadata of many entries in one call.
+-- bench/check_bulk.py sets one of the two to true, to run on Linux what else runs on macOS alone.
+def isMac() : bool := isDarwin()
+def hasBulk() : bool := isMac()
+def isLinux() : bool := (Io.target = 1 || Io.target = 4) && !isMac()
+def asApple(bits: u64) : bool := isMac() && Bit.and(bits, bApple()) != 0
 def maxLen() : u64 := 17592186044416
 def none() : u64 := 18446744073709551615
 def tooLarge() : u64 := 18446744073709551614
@@ -194,32 +214,56 @@ partial def writeRange(fd: u64, b: ByteBuf, off: u64) : ByteBuf uses [Io] :=
   let n := writeOnce(fd, byteBufSlice(b, off, end));
   if n = 0 || n > end - off then b else writeRange(fd, b, off + n)
 
-partial def fail(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
+partial def failWith(status: u64, a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
   let msg := push(append(append(append(append(byteBuf(0), lit("fdu: ")), a), b), c), 10);
   let w := writeRange(Io.stderr, msg, 0);
-  Cli.exit(1)
+  Cli.exit(status)
 
-def errText(id: u64, b: ByteBuf) : ByteBuf :=
-  if id = 9 then append(b, lit("No such file or directory"))
-  else if id = 10 then append(b, lit("Permission denied"))
-  else if id = 11 then append(b, lit("Invalid argument"))
-  else append(b, lit("Input/output error"))
+partial def fail(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] := failWith(1, a, b, c)
+
+-- For arguments that make no sense.
+partial def refuse(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] := failWith(if isMac() then 64 else 1, a, b, c)
+
+partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
+  let head := if n >= 10 then appendU64(b, n / 10) else b;
+  push(head, 48 + n % 10)
+
+-- An error is the id that Io gives it with the number of the system above, to be asked for at once.
+def lastError(id: u64) : u64 uses [Io] := Bit.add(Bit.shl(Io.errno(), 4), id)
+def errorId(e: u64) : u64 := Bit.and(e, 15)
+def tooManyLinks() : u64 := if isDarwin() then 62 else 40
+
+-- What the C library calls it. The numbers of Windows are others, so there the id has to do.
+partial def errText(e: u64, b: ByteBuf) : ByteBuf :=
+  let id := errorId(e);
+  let n := if isDarwin() || Io.target = 1 || Io.target = 4 then Bit.shr(e, 4) else 0;
+  if n = 0 then append(b, if id = 9 then lit("No such file or directory") else if id = 10 then lit("Permission denied")
+    else if id = 11 then lit("Invalid argument") else lit("Input/output error"))
+  else if n = tooManyLinks() then append(b, lit("Too many levels of symbolic links"))
+  else if n = (if isDarwin() then 63 else 36) then append(b, lit("File name too long"))
+  else if n = (if isDarwin() then 60 else 110) then append(b, if isDarwin() then lit("Operation timed out") else lit("Connection timed out"))
+  else if n = (if isDarwin() then 70 else 116) then append(b, if isDarwin() then lit("Stale NFS file handle") else lit("Stale file handle"))
+  else if n = (if isDarwin() then 57 else 107) then append(b, if isDarwin() then lit("Socket is not connected") else lit("Transport endpoint is not connected"))
+  else if n = 11 && isDarwin() then append(b, lit("Resource deadlock avoided"))
+  else if n = 1 then append(b, lit("Operation not permitted")) else if n = 2 then append(b, lit("No such file or directory"))
+  else if n = 5 then append(b, lit("Input/output error")) else if n = 12 then append(b, lit("Cannot allocate memory"))
+  else if n = 13 then append(b, lit("Permission denied")) else if n = 20 then append(b, lit("Not a directory"))
+  else if n = 22 then append(b, lit("Invalid argument")) else if n = 24 then append(b, lit("Too many open files"))
+  else if n = 23 then append(b, lit("Too many open files in system"))
+  else appendU64(append(b, lit("Unknown error ")), n)
 
 -- Warn about one path. The caller makes the exit status 1.
-partial def report(what: Bytes, path: Bytes, id: u64) : u64 uses [Io] :=
+partial def report(what: Bytes, path: Bytes, e: u64) : u64 uses [Io] :=
+  if byteLen(path) = 0 && !isMac() then (let w := writeRange(Io.stderr, append(byteBuf(0), lit("fdu: invalid zero-length file name\n")), 0); 1) else
   let m1 := append(append(append(byteBuf(0), lit("fdu: ")), what), lit(" '"));
-  let m2 := errText(id, append(append(m1, path), lit("': ")));
-  let w := writeRange(Io.stderr, push(m2, 10), 0);
+  let m2 := append(append(m1, path), if e = 0 then lit("'") else lit("': "));
+  let w := writeRange(Io.stderr, push(if e = 0 then m2 else errText(e, m2), 10), 0);
   1
 
 partial def flush(out: ByteBuf) : ByteBuf uses [Cli, Io] :=
   let left := writeRange(Io.stdout, out, 0);
   let e := if byteBufLen(left) = 0 then 0 else fail(lit("write error"), lit(""), lit(""));
   left
-
-partial def appendU64(b: ByteBuf, n: u64) : ByteBuf :=
-  let head := if n >= 10 then appendU64(b, n / 10) else b;
-  push(head, 48 + n % 10)
 
 partial def appendPacked(b: ByteBuf, bytes: u64) : ByteBuf :=
   if bytes = 0 then b else appendPacked(push(b, Bit.and(bytes, 255)), Bit.shr(bytes, 8))
@@ -262,10 +306,27 @@ partial def appendHuman(b: ByteBuf, amt: u64, tenths: u64, rnd: u64, exp: u64, b
         let b1 := appendU64(b, up);
         if exp > 0 then push(b1, unitLetter(exp, base)) else b1
 
+partial def pushBlanks(b: ByteBuf, n: u64) : ByteBuf := if n = 0 then b else pushBlanks(push(b, 32), n - 1)
+
+-- The way of humanize_number on macOS: to the nearest, in four places, bytes with a B. `rest` is what was
+-- left when `n` was divided by the base last.
+partial def appendInFour(b: ByteBuf, n: u64, rest: u64, exp: u64, base: u64) : ByteBuf
+  requires base = 1000 || base = 1024
+:=
+  if exp < 6 && (n >= 1000 || (n = 999 && rest >= base / 2)) then appendInFour(b, n / base, n % base, exp + 1, base) else
+  let dot := exp != 0 && (n < 9 || (n = 9 && rest < (if base = 1000 then 950 else 973)));
+  let tenths := Bit.add(Bit.mul(rest, 10), base / 2) / base;
+  let whole := appendU64(byteBuf(0), Bit.add(n, if dot then tenths / 10 else Bit.add(rest, base / 2) / base));
+  let number := if dot then push(push(whole, 46), 48 + tenths % 10) else whole;
+  let text := push(number, if exp = 0 then 66 else unitLetter(exp, base));
+  let len := byteBufLen(text);
+  append(pushBlanks(b, if len < 4 then 4 - len else 0), byteBufBytes(text))
+
 partial def appendSize(b: ByteBuf, cfg: Bytes, n: u64) : ByteBuf
   requires byteLen(cfg) >= 256
 :=
   let base := cfgGet(cfg, cHuman());
+  if (base = 1000 || base = 1024) && asApple(cfgGet(cfg, cBits())) then appendInFour(b, n, 0, 0, base) else
   if base = 1000 || base = 1024 then appendHuman(b, n, 0, 0, 0, base) else
   let block := cfgGet(cfg, cBlock());
   let units := if block > 1 then ceilDiv(n, block) else n;
@@ -289,10 +350,25 @@ partial def startLine(b: ByteBuf, cfg: Bytes, n: u64) : ByteBuf
     if units < 10000000 then appendCount(b, units, 9, 1) else push(appendU64(b, units), 9)
   else push(appendSize(b, cfg, n), 9)
 
+-- macOS du decodes filesystem names as UTF-8. Its C locale represents a scalar
+-- below 256 by one byte and all other scalars by a question mark. This applies to
+-- display only. Walks, excludes and links always use the original bytes.
+partial def appleName(b: ByteBuf, s: Bytes, start: u64, i: u64) : ByteBuf :=
+  if i >= byteLen(s) then appendRange(b, s, start, Bit.sub(byteLen(s), start)) else
+  if byteLen(s) - i >= 8 && Bit.and(byteGet64(s, i), 9259542123273814144) = 0 then appleName(b, s, start, i + 8) else
+  let c := byteGet(s, i);
+  if c < 128 then appleName(b, s, start, i + 1) else
+  let n := if c >= 240 then 4 else if c >= 224 then 3 else if c >= 194 then 2 else 1;
+  let to := Bit.add(i, n);
+  let d := if c >= 194 && c <= 195 && i + 1 < byteLen(s) then Bit.add(Bit.shl(c - 194, 6), byteGet(s, i + 1)) else 63;
+  appleName(push(appendRange(b, s, start, Bit.sub(i, start)), d), s, to, to)
+
 partial def appendLine(b: ByteBuf, cfg: Bytes, n: u64, path: Bytes) : ByteBuf
   requires byteLen(cfg) >= 256
 :=
-  push(append(startLine(b, cfg, n), path), cfgGet(cfg, cEol()))
+  let line := startLine(b, cfg, n);
+  let shown := if isMac() && Bit.and(cfgGet(cfg, cBits()), bLatin()) != 0 then appleName(line, path, 0, 0) else append(line, path);
+  push(shown, cfgGet(cfg, cEol()))
 
 partial def flushFull(out: ByteBuf) : ByteBuf uses [Cli, Io] := if byteBufLen(out) >= 32768 then flush(out) else out
 
@@ -322,7 +398,7 @@ partial def seenSlot(s: Bytes, key: u64, dev: u64, slot: u64, mask: u64) : u64 :
   else seenSlot(s, key, dev, Bit.add(slot, 1), mask)
 
 def seenHash(key: u64, dev: u64) : u64 :=
-  let h := Bit.mul(Bit.xor(key, Bit.mul(dev, 11400714819323198485)), 13787848793156543929);
+  let h := Bit.mul(Bit.xor(key, Bit.mul(Bit.and(dev, 4294967295), 11400714819323198485)), 13787848793156543929);
   Bit.xor(h, Bit.shr(h, 32))
 
 partial def seenFind(s: Bytes, key: u64, dev: u64) : u64 :=
@@ -363,6 +439,30 @@ partial def seenAdd(seen: ByteBuf, dev: u64, ino: u64) : ByteBuf :=
   else if byteBufLen(s) < 32 || at > byteBufLen(s) - 16 then s else
   let s1 := byteBufSet64(byteBufSet64(s, at / 8, key), at / 8 + 1, dev);
   byteBufSet64(byteBufSet64(s1, 0, Bit.add(count, 1)), 1, 1)
+
+-- The same for the du of macOS, which forgets a file once it has seen as many names as there are links: the
+-- next one counts again. How many are still to come is in the set above the device, which has 32 bits there.
+partial def linkSlot(s: Bytes, key: u64, dev: u64, slot: u64, mask: u64) : u64 :=
+  let at := Bit.and(slot, Bit.and(mask, 1099511627775)) * 16;
+  if byteLen(s) < 32 || at > byteLen(s) - 32 then 0 else
+  let have := byteGet64(s, at + 16);
+  if have = 0 || (have = key && Bit.and(byteGet64(s, at + 24), 4294967295) = dev) then at / 8 + 2
+  else linkSlot(s, key, dev, Bit.add(slot, 1), mask)
+
+partial def seenLink(seen: ByteBuf, dev: u64, ino: u64, links: u64) : ByteBuf :=
+  let len := byteBufLen(seen);
+  if len < 32 then seen else
+  let count := byteBufGet64(seen, 0);
+  let s := if count >= Bit.shr(len, 5) then seenGrow(seen) else seen;
+  let key := if ino = none() then ino else ino + 1;
+  let low := Bit.and(dev, 4294967295);
+  let at := linkSlot(byteBufBytes(s), key, low, seenHash(key, low), Bit.sub(Bit.shr(byteBufLen(s), 4), 2));
+  if at = 0 || byteBufLen(s) < 32 || at > byteBufLen(s) / 8 - 2 then s else
+  let known := byteBufGet64(s, at) != 0;
+  let left := Bit.shr(byteBufGet64(s, at + 1), 32);
+  let next := if left = 0 then Bit.sub(links, 1) else left - 1;
+  let s1 := byteBufSet64(byteBufSet64(s, at, key), at + 1, Bit.or(low, Bit.shl(next, 32)));
+  byteBufSet64(byteBufSet64(s1, 0, if known then count else Bit.add(count, 1)), 1, if left = 0 then 1 else 0)
 
 partial def isSeen(seen: Bytes, dev: u64, ino: u64) : bool :=
   Bit.and(seenFind(seen, if ino = none() then ino else ino + 1, dev), 1) != 0
@@ -586,20 +686,20 @@ def closeFd(fd: u64) : u64 uses [Io] :=
 
 def statAt(dir: u64, name: Bytes, out: MutStat, flags: u64) : u64 uses [Io] :=
   try Io.fstatat(dir, name, out, flags)
-  catch Io.Missing then 9
-  catch Io.Denied then 10
-  catch Io.Invalid then 11
-  catch Io.Failure then 12
+  catch Io.Missing then lastError(9)
+  catch Io.Denied then lastError(10)
+  catch Io.Invalid then lastError(11)
+  catch Io.Failure then lastError(12)
 
--- What openDir returns: a descriptor, or an error id with noDir() added.
+-- What openDir returns: a descriptor, or an error with noDir() added.
 def noDir() : u64 := 9223372036854775808
 
 def openDir(at: u64, path: Bytes, follow: bool) : u64 uses [Io] :=
   try Io.openat(at, path, Io.O_RDONLY + Io.O_DIRECTORY + (if follow then 0 else Io.O_NOFOLLOW), 0)
-  catch Io.Missing then 9223372036854775808 + 9
-  catch Io.Denied then 9223372036854775808 + 10
-  catch Io.Invalid then 9223372036854775808 + 11
-  catch Io.Failure then 9223372036854775808 + 12
+  catch Io.Missing then Bit.add(9223372036854775808, lastError(9))
+  catch Io.Denied then Bit.add(9223372036854775808, lastError(10))
+  catch Io.Invalid then Bit.add(9223372036854775808, lastError(11))
+  catch Io.Failure then Bit.add(9223372036854775808, lastError(12))
 
 -- The offset of the last `/` before `i`, or 0.
 partial def lastSlash(s: Bytes, i: u64) : u64 :=
@@ -621,22 +721,22 @@ partial def openStepwise(at: u64, path: Bytes, from: u64, ours: bool, follow: bo
 -- After openDir gave `d`: the system refuses a path that is too long or leads through too many
 -- links. Going name by name still works then.
 partial def orStepwise(d: u64, at: u64, path: Bytes, from: u64, follow: bool) : u64 uses [Io] :=
-  if d = noDir() + 11 then openStepwise(at, path, from, false, follow) else d
+  if d >= noDir() && errorId(d) = 11 then openStepwise(at, path, from, false, follow) else d
 
 partial def openPath(path: Bytes, follow: bool) : u64 uses [Io] :=
   orStepwise(openDir(Io.cwd, path, follow), Io.cwd, path, 0, follow)
 
 def statFd(fd: u64, out: MutStat) : u64 uses [Io] :=
   try Io.fstat(fd, out)
-  catch Io.Invalid then 11
-  catch Io.Failure then 12
+  catch Io.Invalid then lastError(11)
+  catch Io.Failure then lastError(12)
 
 -- The stat of path[from..], which is relative to `at`, however long it is.
 partial def statPath(at: u64, path: Bytes, from: u64, out: MutStat) : u64 uses [Io] :=
   let name := appendRange(byteBuf(0), path, from, if from <= byteLen(path) then byteLen(path) - from else 0);
   let e := statAt(at, byteBufBytes(name), out, Io.AT_SYMLINK_NOFOLLOW);
   let slash := lastSlash(byteBufBytes(name), byteBufLen(name));
-  if e != 11 || slash = 0 || slash >= byteBufLen(name) then e else
+  if errorId(e) != 11 || slash = 0 || slash >= byteBufLen(name) then e else
   let last := append(byteBuf(0), byteBufSlice(name, slash + 1, byteBufLen(name)));
   let dir := openStepwise(at, byteBufSlice(name, 0, slash), 0, false, true);
   if dir >= noDir() then e else
@@ -684,7 +784,7 @@ def addRecord(arena: ByteBuf, name: Bytes, st: Stat, err: u64) : ByteBuf :=
   let a1 := byteBufPush64(byteBufPush64(arena, kind), if mode = 0 then lateMode() else if err = 0 then mode else 0);
   let a2 := byteBufPush64(byteBufPush64(a1, statNlink(st)), statDev(st));
   -- The size of a directory matters to workIn alone, and on macOS stands for a count (see scanBulk).
-  let size := if isMac() && kind = kindDir() then 0 else statSize(st);
+  let size := if hasBulk() && kind = kindDir() then 0 else statSize(st);
   let a3 := byteBufPush64(byteBufPush64(a2, if err = 0 then statIno(st) else err), size);
   let a4 := byteBufPush64(byteBufPush64(a3, statBlocks(st)), n);
   let end := byteBufLen(a4);
@@ -792,6 +892,27 @@ def closeShared(b: ByteBuf, at: u64) : ByteBuf :=
   if at = 0 || at > 2199023255551 || at * 8 + 64 > len || len > maxLen() then b else
   byteBufGrow(byteBufSet64(b, at + rNameLen(), len - at * 8 - 64), (len + 7) / 8 * 8)
 
+-- The filesystem's signed seconds sort as unsigned words after flipping the sign bit.
+-- Zero and one remain the failed/late stat markers, outside the filesystem date range.
+def timeBias() : u64 := 9223372036854775808
+def timeKey(seconds: u64) : u64 := Bit.add(seconds, timeBias())
+
+theorem preEpochSortsFirst(t: u64) : t < timeBias() → timeKey(Bit.sub(0, 1)) < timeKey(t) := by decide
+
+-- The walk only asks about mode to distinguish failed and deferred stats. Store seconds
+-- there and nanoseconds in the unused size field. Mark the latter so it is not a hint to
+-- the scheduler about how many entries a directory might have.
+def timedRecord(arena: ByteBuf, name: Bytes, st: Stat, err: u64, bits: u64) : ByteBuf :=
+  let at := byteBufLen(arena) / 8;
+  let a := addRecord(arena, name, st, err);
+  if !timed(bits) || err != 0 || at > 2199023255551 || at * 8 + 64 > byteBufLen(a) then a else
+  let what := Bit.shr(Bit.and(bits, bTime()), 19);
+  let t := if what = 2 then statAtime(st) else if what = 3 then statCtime(st) else statMtime(st);
+  let ns := if what = 2 then statAtimeNsec(st) else if what = 3 then statCtimeNsec(st) else statMtimeNsec(st);
+  let b := byteBufSet64(a, at + rMode(), timeKey(t));
+  if Bit.and(bits, 3) = 0 then byteBufSet64(b, at + rSize(), Bit.or(timeBias(), ns))
+  else byteBufSet64(b, at + rBlocks(), ns)
+
 def pushPair(b: ByteBuf, x: u64, y: u64) : ByteBuf :=
   if byteBufLen(b) > 17592180000000 then b else byteBufPush64(byteBufPush64(b, x), y)
 
@@ -803,6 +924,13 @@ partial def addKey(arena: ByteBuf, name: Bytes, kind: u64, fd: u64, bits: u64) :
   let e := statAt(fd, name, mutStat(st), Io.AT_SYMLINK_NOFOLLOW);
   let a := if e = 0 then addRecord(arena, lit(""), st, 0) else arena;
   if at < byteBufLen(a) / 8 then byteBufSet64(a, at, kindKey()) else a
+
+-- With -x, note that the last record, at word `rec`, is a directory of another device than `dev`.
+def markMount(arena: ByteBuf, rec: u64, dev: u64, bits: u64) : ByteBuf :=
+  if !asApple(bits) || Bit.and(bits, bOneFs()) = 0 || rec > 2199023255551 || rec * 8 + 64 > byteBufLen(arena) then arena else
+  if byteBufGet64(arena, rec) = kindDir() && byteBufGet64(arena, rec + rMode()) != 0 && byteBufGet64(arena, rec + rDev()) != dev then
+    byteBufSet64(byteBufSet64(arena, rec, kindMount()), rec + rNlink(), 1)
+  else arena
 
 -- A stat for each of the names from word `at` on. `pairs` is where the last record is if it is of
 -- pairs. This runs once per file, so the case of most files comes first and the numbers are written
@@ -830,11 +958,12 @@ partial def scanNames(arena: ByteBuf, names: ByteBuf, at: u64, fd: u64, sum: u64
   if Bit.or(e, Bit.and(bits, 4128)) = 0 && kind != 4 && statNlink(st) < 2 then
     scanNames(arena, names, after, fd, Bit.add(sum, size), bits, dev, pairs)
   else
-  if e = 0 && Bit.and(bits, 32) != 0 && statDev(st) != dev then
+  if e = 0 && Bit.and(bits, 32) != 0 && statDev(st) != dev && !asApple(bits) then
     scanNames(arena, names, after, fd, sum, bits, dev, pairs)
   else if e != 0 || kind = 4 then
     let k := addKey(closeShared(arena, pairs), byteBufSlice(names, from, end), Bit.and(tag, 255), fd, bits);
-    let a := addRecord(k, byteBufSlice(names, from, end), st, e);
+    let last := byteBufLen(k) / 8;
+    let a := markMount(timedRecord(k, byteBufSlice(names, from, end), st, e, bits), last, dev, bits);
     scanNames(a, names, after, fd, sum, bits, dev, 0)
   else if Bit.and(bits, 4096) = 0 && statNlink(st) <= 1 then
     scanNames(arena, names, after, fd, Bit.add(sum, size), bits, dev, pairs)
@@ -845,7 +974,7 @@ partial def scanNames(arena: ByteBuf, names: ByteBuf, at: u64, fd: u64, sum: u64
     scanNames(pushPair(a, statIno(st), size), names, after, fd, sum, bits, dev, to)
   else
     let k := addKey(arena, byteBufSlice(names, from, end), Bit.and(tag, 255), fd, bits);
-    let a := addRecord(k, byteBufSlice(names, from, end), st, 0);
+    let a := timedRecord(k, byteBufSlice(names, from, end), st, 0, bits);
     scanNames(a, names, after, fd, sum, bits, dev, 0)
 
 partial def appendFile(b: ByteBuf, cfg: Bytes, bits: u64, size: u64, dir: Bytes, name: Bytes) : ByteBuf
@@ -895,7 +1024,7 @@ partial def scanList(arena: ByteBuf, names: ByteBuf, fd: u64, bits: u64, dev: u6
 
 -- Whether to read directories with Dir.readbulk, which on macOS gets the metadata of many entries in
 -- one call. It does not follow links.
-def inBulk(bits: u64) : bool := isMac() && Bit.and(bits, bFollow()) = 0
+def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow() + bTime()) = 0
 
 def withCount(bits: u64, count: u64) : u64 := Bit.add(Bit.and(bits, 4294967295), Bit.shl(count, 32))
 
@@ -921,25 +1050,27 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, de
 -- that is not known; Dir.readbulk gives it as the size of a directory. It saves the last call, which
 -- gives nothing, when it is reached exactly at the end of a batch that had room for more: a record is
 -- at most a third longer in the 32 KB that it is read to.
-partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Dir] :=
+partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Io, Dir] :=
   let len := byteBufLen(bulk);
   let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
-  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, if Bit.and(bits, bOneFs()) != 0 then dev else none()) else start;
+  let within := if Bit.and(bits, bOneFs()) != 0 && !asApple(bits) then dev else none();
+  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, within) else start;
   let sum := if simple then word(byteBufBytes(arena), aSum() * 8) else before;
   if off > 2199023255551 || off * 8 + 72 > len then
     let left := Bit.shr(bits, 32);
     let n := if left = 1 && off != 0 && len < 16384 then 0 else readBatch(d, mutBuf(bulk));
+    let e := if n = none() then lastError(12) else 0;
     if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg) else
     let b := byteBufDrop(bulk);
-    scanned(arena, sum, if n = 0 then 0 else 12)
+    scanned(arena, sum, e)
   else
   let kind := byteBufGet64(bulk, off);
   let from := off * 8 + 64;
   let end := Bit.add(from, byteBufGet64(bulk, off + 7));
   if end < from || end > len then (let b := byteBufDrop(bulk); scanned(arena, sum, 12)) else
   let next := Bit.shr(end + 7, 3);
-  if (Bit.and(bits, bOneFs()) != 0 && byteBufGet64(bulk, off + 3) != dev)
+  if (within != none() && byteBufGet64(bulk, off + 3) != dev)
      || (Bit.and(bits, bPatterns()) != 0 && isNamed(cfg, cBase(), byteBufSlice(bulk, from, end))) then
     scanBulk(arena, bulk, d, next, sum, bits, dev, cfg)
   else if Bit.and(bits, bRecords()) = 0 && kind != 4 && byteBufGet64(bulk, off + 2) <= 1 then
@@ -948,7 +1079,8 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   else
     -- Keep the padded record in one copy, without first clearing its space.
     let stop := Bit.shl(next, 3);
-    let a := if stop < end || stop > len then arena else append(arena, byteBufSlice(bulk, off * 8, stop));
+    let at := byteBufLen(arena) / 8;
+    let a := if stop < end || stop > len then arena else markMount(append(arena, byteBufSlice(bulk, off * 8, stop)), at, dev, bits);
     scanBulk(a, bulk, d, next, sum, bits, dev, cfg)
 
 -- The word after the record at word `rec` of the arena.
@@ -1093,23 +1225,34 @@ partial def noteSorted(arena: ByteBuf, f: u64, fd: u64, n: u64, bits: u64) : Byt
   let b := if own then a else byteBufSet64(byteBufSet64(a, f + fFd(), Io.cwd), f + fFdPath(), 0);
   byteBufSet64(b, aSorts(), if first = 2 then sortsHere(fd, n, bits) else first)
 
--- The unit of work: append the records of the open directory `fd`, whose frame is `f`, to the arena, set aSum to the total of the entries that need no record and aScanErr to
--- an error id or 0. What it finds depends on nothing but the directory, its path and the options, so
--- workers can do the same in any order, each with its own arena.
-partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
-  if inBulk(bits) then scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg)
-  else
+-- scanDir with a list of the names.
+partial def scanByName(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
     let names := byteBuf(0);
     let got := readNames(fd, mutBuf(names));
+    let e := if got = none() then lastError(12) else 0;
     let large := got > sortsAbove() && got != none();
     let noted := if large then noteSorted(arena, f, fd, got, bits) else arena;
-    let a := scanned(noted, 0, if got = none() && !isRemoved(fd) then 12 else 0);
+    let a := scanned(noted, 0, if got = none() && !isRemoved(fd) then e else 0);
     let small := !large || wordAt(byteBufBytes(a), aSorts()) = 0;
     if small && Bit.and(bits, bPatterns() + bText()) = 0 then scanNames(a, names, 0, fd, 0, bits, dev, 0)
     else if small then scanList(a, names, fd, bits, dev, cfg, path) else
     let b := scanSorted(a, byteBufBytes(names), 0, got, fd, dev, cfg, path);
     let c := byteBufDrop(names);
     b
+
+-- The unit of work: append the records of the open directory `fd`, whose frame is `f`, to the arena,
+-- set aSum to the total of the entries that need no record and aScanErr to an error or 0. What it finds
+-- depends on nothing but the directory, its path and the options, so workers can do the same in any
+-- order, each with its own arena.
+partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
+  if !inBulk(bits) then scanByName(arena, f, fd, bits, dev, cfg, path) else
+  let len := byteBufLen(arena);
+  let a := scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg);
+  let e := wordAt(byteBufBytes(a), aScanErr());
+  -- Without the permission to look at the entries, macOS gives nothing with their metadata. The names
+  -- can be had, and then each is an error of its own.
+  if e = 0 || (Bit.shr(e, 4) != 13 && Bit.shr(e, 4) != 1) || byteBufLen(a) != len then a else
+  scanByName(a, f, fd, Bit.and(bits, 4294967295), dev, cfg, path)
 
 -- The traversal.
 
@@ -1118,7 +1261,7 @@ def isShown(cfg: Bytes, depth: u64, n: u64) : bool
 :=
   depth <= cfgGet(cfg, cMaxDepth()) && passesThreshold(cfg, n)
 
--- fts drops all but one of several trailing slashes.
+-- The fts of GNU du drops all but one of several trailing slashes.
 partial def trimSlashes(path: ByteBuf) : ByteBuf :=
   let n := byteBufLen(path);
   if n > 2 && byteBufGet(path, n - 1) = 47 && byteBufGet(path, n - 2) = 47 then trimSlashes(byteBufTrunc(path, n - 1)) else path
@@ -1133,7 +1276,8 @@ partial def rootFrom(cfg: Bytes, off: u64) : u64 :=
 partial def rootPath(path: ByteBuf, cfg: Bytes, off: u64) : ByteBuf :=
   let end := nulFrom(cfg, off);
   let from := Bit.add(off, 1);
-  trimSlashes(appendRange(trunc(path, 0), cfg, from, if end >= from then end - from else 0))
+  let p := appendRange(trunc(path, 0), cfg, from, if end >= from then end - from else 0);
+  if asApple(setting(cfg, cBits())) then p else trimSlashes(p)
 
 -- Whether a followed link leads back to a directory that is still open.
 partial def isOpen(arena: Bytes, f: u64, dev: u64, ino: u64) : bool :=
@@ -1144,7 +1288,7 @@ partial def isOpen(arena: Bytes, f: u64, dev: u64, ino: u64) : bool :=
 -- How much work a directory is likely to be, from its own size: 1 for a small one of about 16 names.
 -- Most filesystems store the names in it, so a big one has many entries. On macOS that does not
 -- matter, because Dir.readbulk leaves nothing to share.
-def workIn(size: u64) : u64 := if size <= 4096 || isMac() then 1 else size / 512
+def workIn(size: u64) : u64 := if size <= 4096 || hasBulk() || size >= timeBias() then 1 else size / 512
 
 -- The work in the directories among the records from word `rec` on.
 partial def workFrom(arena: Bytes, rec: u64, sum: u64) : u64 :=
@@ -1383,7 +1527,7 @@ partial def openEntry(c: Atomics, top: Bytes, cfg: Bytes, entry: u64, bits: u64)
   let dir := loadAt(c, Bit.add(block, bDir()));
   let root := loadAt(c, Bit.add(block, bEntry())) = 0 && loadAt(c, Bit.add(block, bSum())) = 0;
   let follow := Bit.and(bits, if root then bFollow() + bFollowRoots() else bFollow()) != 0;
-  let match := Bit.and(bits, if root then bPatterns() else if isMac() then bWhole() else 0) != 0;
+  let match := Bit.and(bits, if root then bPatterns() else if hasBulk() then bWhole() else 0) != 0;
   let n := loadAt(c, Bit.add(rec, rNameLen()));
   let path := if dir = none() || match then entryPath(byteBuf(0), c, top, entry)
               else appendShared(byteBuf(0), c, Bit.add(rec, 8), n);
@@ -1830,12 +1974,12 @@ partial def isEmpty(path: Bytes) : bool uses [Io, Dir] :=
   let c := closeFd(fd);
   n = 0
 
--- The path to print for the directory with the new frame `f`: with -L, fts forgets the slash after the
--- path of a root when it finds nothing in it.
-partial def framePath(path: ByteBuf, arena: Bytes, f: u64) : ByteBuf uses [Io, Dir] :=
+-- The path to print for the directory with the new frame `f`: with -L, the fts of GNU du forgets the slash
+-- after the path of a root when it finds nothing in it.
+partial def framePath(path: ByteBuf, arena: Bytes, f: u64, bits: u64) : ByteBuf uses [Io, Dir] :=
   let n := byteBufLen(path);
   let slash := n > 1 && byteBufGet(path, n - 1) = 47;
-  if slash && !isMac() && frameField(arena, f, fNext()) = frameField(arena, f, fEnd()) && isEmpty(byteBufBytes(path)) then byteBufTrunc(path, n - 1) else path
+  if slash && !asApple(bits) && frameField(arena, f, fNext()) = frameField(arena, f, fEnd()) && isEmpty(byteBufBytes(path)) then byteBufTrunc(path, n - 1) else path
 
 -- Append the records of the next roots, up to `left`. One that does not count because it was seen
 -- before is left out, so that no worker scans it again.
@@ -1852,7 +1996,7 @@ partial def addRoots(arena: ByteBuf, path: ByteBuf, cfg: Bytes, bits: u64, seen:
   let next := byteBufSet64(arena, aNextRoot(), Bit.add(nulFrom(cfg, root), 1));
   let known := e = 0 && Bit.and(bits, bHashAll() + bCountLinks()) = bHashAll() && isSeen(seen, statDev(st), statIno(st));
   if known then addRoots(next, p, cfg, bits, seen, left)
-  else addRoots(addRecord(next, byteBufBytes(p), st, e), p, cfg, bits, seen, left - 1)
+  else addRoots(timedRecord(next, byteBufBytes(p), st, e, bits), p, cfg, bits, seen, left - 1)
 
 -- Replace the records of the first frame by those of the next roots.
 partial def nextRoots(arena: ByteBuf, cfg: Bytes, bits: u64, seen: Bytes) : ByteBuf uses [Io] :=
@@ -2062,12 +2206,355 @@ def credit(arena: ByteBuf, f: u64, field: u64, n: u64) : ByteBuf
 def failed(arena: ByteBuf, bad: u64) : ByteBuf :=
   if byteBufLen(arena) >= 64 then byteBufSet64(arena, aFailed(), bad) else arena
 
+-- Civil dates and TZif transitions follow the same rules as ffd.
+def byteAt(s: Bytes, i: u64) : u64 := if i < byteLen(s) then byteGet(s, i) else 0
+
+partial def lettersEnd(s: Bytes, i: u64) : u64 :=
+  let c := Bit.or(byteAt(s, i), 32);
+  if c >= 97 && c <= 122 then lettersEnd(s, Bit.add(i, 1)) else i
+
+partial def decimalEnd(s: Bytes, i: u64) : u64 :=
+  let c := byteAt(s, i);
+  if c >= 48 && c <= 57 then decimalEnd(s, Bit.add(i, 1)) else i
+
+partial def number(s: Bytes, i: u64, end: u64, n: u64) : u64 :=
+  if i >= end || i >= byteLen(s) then n else number(s, i + 1, end, Bit.add(Bit.mul(n, 10), Bit.sub(byteGet(s, i), 48)))
+
+-- Count from March 1 of year zero, starting each year in March so its leap day comes last.
+-- A cycle has 146097 days. The result is year * 512 + month * 32 + day.
+def civil(t: u64) : u64 :=
+  let days := Bit.add(t, 62162035200) / 86400;
+  let d := days % 146097;
+  let y := Bit.sub(Bit.add(Bit.sub(d, d / 1460), d / 36524), d / 146096) / 365;
+  let year := Bit.add(Bit.mul(days / 146097, 400), y);
+  let doy := Bit.sub(d, Bit.sub(Bit.add(Bit.mul(y, 365), y / 4), y / 100));
+  let m := Bit.add(Bit.mul(doy, 5), 2) / 153;
+  let month := if m < 10 then m + 3 else m - 9;
+  let day := Bit.sub(Bit.add(doy, 1), Bit.add(Bit.mul(m, 153), 2) / 5);
+  Bit.add(Bit.shl(if month <= 2 then Bit.add(year, 1) else year, 9), Bit.add(Bit.shl(month, 5), day))
+
+theorem epochDate() : civil(0) = 1970 * 512 + 33 := by decide
+theorem leapDate() : civil(1709164800) = 2024 * 512 + 2 * 32 + 29 := by decide
+theorem beforeEpoch() : civil(Bit.sub(0, 1)) = 1969 * 512 + 12 * 32 + 31 := by decide
+
+def monthLength(year: u64, month: u64) : u64 :=
+  if month = 2 then (if year % 4 = 0 && (year % 100 != 0 || year % 400 = 0) then 29 else 28)
+  else if month = 4 || month = 6 || month = 9 || month = 11 then 30 else 31
+
+-- Days from 1970-01-01 to a date of the Gregorian calendar, counting years from March.
+def daysTo(year: u64, month: u64, day: u64) : u64 :=
+  if year < 1600 || year > 9999 || month < 1 || month > 12 || day < 1 || day > monthLength(year, month) then none() else
+  let y := if month <= 2 then year - 1 else year;
+  let m := if month <= 2 then month + 9 else month - 3;
+  let leaps := Bit.add(Bit.sub(y / 4, y / 100), y / 400);
+  let days := Bit.add(Bit.add(y * 365, leaps), Bit.add((m * 153 + 2) / 5, day));
+  Bit.sub(days, 719469)
+
+partial def bigEndian(s: Bytes, i: u64, n: u64, acc: u64) : u64 :=
+  if n = 0 then acc else bigEndian(s, Bit.add(i, 1), n - 1, Bit.or(Bit.shl(acc, 8), byteAt(s, i)))
+
+-- Time zones. One is the content of its file, or a rule such as EST5EDT,M3.2.0,M11.1.0. Offsets are
+-- seconds east of UTC modulo 2^64, as are the times here, which can be before the epoch.
+
+-- The seconds in [+-]hours[:minutes[:seconds]] at `i`.
+partial def clockTime(s: Bytes, i: u64) : u64 :=
+  let c := byteAt(s, i);
+  let from := if c = 43 || c = 45 then Bit.add(i, 1) else i;
+  let h := decimalEnd(s, from);
+  let m := if byteAt(s, h) = 58 then decimalEnd(s, Bit.add(h, 1)) else h;
+  let e := if m > h && byteAt(s, m) = 58 then decimalEnd(s, Bit.add(m, 1)) else m;
+  let minutes := if m > h then number(s, Bit.add(h, 1), m, 0) else 0;
+  let seconds := if e > m then number(s, Bit.add(m, 1), e, 0) else 0;
+  let t := Bit.add(Bit.mul(number(s, from, h, 0), 3600), Bit.add(Bit.mul(minutes, 60), seconds));
+  if c = 45 then Bit.sub(0, t) else t
+
+partial def clockEnd(s: Bytes, i: u64) : u64 :=
+  let c := byteAt(s, i);
+  if (c >= 48 && c <= 58) || c = 43 || c = 45 then clockEnd(s, Bit.add(i, 1)) else i
+
+partial def zoneNameEnd(s: Bytes, i: u64) : u64 :=
+  if byteAt(s, i) = 60 then Bit.add(byteFind(s, i, byteLen(s), 62), 1) else lettersEnd(s, i)
+
+-- What clocks show at the change described at `i`: M3.2.0/1 is one o'clock on the second Sunday
+-- of March, and week 5 is the last. Two o'clock goes without saying.
+partial def changeIn(s: Bytes, i: u64, year: u64) : u64 :=
+  let m := decimalEnd(s, Bit.add(i, 1));
+  let w := decimalEnd(s, Bit.add(m, 1));
+  let d := decimalEnd(s, Bit.add(w, 1));
+  let month := number(s, Bit.add(i, 1), m, 0);
+  let first := daysTo(year, month, 1);
+  -- The epoch was a Thursday, day 4.
+  let past := Bit.add(Bit.sub(number(s, Bit.add(w, 1), d, 0), Bit.add(first, 4) % 7), 7) % 7;
+  let nth := Bit.add(first, Bit.add(past, Bit.mul(Bit.sub(number(s, Bit.add(m, 1), w, 0), 1), 7)));
+  let day := if nth >= Bit.add(first, monthLength(year, month)) then Bit.sub(nth, 7) else nth;
+  Bit.add(Bit.mul(day, 86400), if byteAt(s, d) = 47 then clockTime(s, Bit.add(d, 1)) else 7200)
+
+partial def ruleOffset(s: Bytes, i: u64, t: u64, label: bool) : u64 :=
+  let zone := zoneNameEnd(s, i);
+  let standard := Bit.sub(0, clockTime(s, zone));
+  let name := clockEnd(s, zone);
+  let summer := zoneNameEnd(s, name);
+  let end := clockEnd(s, summer);
+  let local := Bit.add(t, standard);
+  if summer = name || local >= Bit.shl(1, 62) then (if label then i else standard)
+  else if byteAt(s, end) != 44 then (if label then i else standard) else
+  let other := if end > summer then Bit.sub(0, clockTime(s, summer)) else Bit.add(standard, 3600);
+  let year := Bit.shr(civil(local), 9);
+  let on := Bit.sub(changeIn(s, Bit.add(end, 1), year), standard);
+  let off := Bit.sub(changeIn(s, Bit.add(byteFind(s, Bit.add(end, 1), byteLen(s), 44), 1), year), other);
+  if (if on < off then on <= t && t < off else on <= t || t < off) then (if label then name else other) else if label then i else standard
+
+-- The big-endian number in the 4 or 8 bytes at `i`, which has a sign.
+partial def signedAt(z: Bytes, i: u64, n: u64) : u64 :=
+  let v := bigEndian(z, i, n, 0);
+  if n = 4 && v >= 2147483648 then Bit.sub(v, 4294967296) else v
+
+-- How many of the `n` times at `i` are not after `t`.
+partial def changesUntil(z: Bytes, i: u64, n: u64, size: u64, t: u64, k: u64) : u64 :=
+  let half := Bit.shl(1, 63);
+  if k >= n || Bit.add(signedAt(z, Bit.add(i, Bit.mul(k, size)), size), half) > Bit.add(t, half) then k
+  else changesUntil(z, i, n, size, t, Bit.add(k, 1))
+
+-- The offset by a time zone file. The header at `h` counts from byte 20 on what follows it: two
+-- kinds of flags, leap seconds, changes, kinds of local time and letters of names. Then come the
+-- times of the changes, the kind each is to, and the kinds, which begin with an offset. In files
+-- of version 2 or later there is a second header after that data, with times of 8 bytes, and a
+-- rule on a line of its own for what follows the last change.
+partial def fileOffset(z: Bytes, h: u64, t: u64, label: bool) : u64 :=
+  let size := if h = 0 then 4 else 8;
+  let flags := Bit.add(bigEndian(z, Bit.add(h, 20), 4, 0), bigEndian(z, Bit.add(h, 24), 4, 0));
+  let leaps := bigEndian(z, Bit.add(h, 28), 4, 0);
+  let changes := bigEndian(z, Bit.add(h, 32), 4, 0);
+  let letters := bigEndian(z, Bit.add(h, 40), 4, 0);
+  let times := Bit.add(h, 44);
+  let to := Bit.add(times, Bit.mul(changes, size));
+  let kinds := Bit.add(to, changes);
+  let names := Bit.add(kinds, Bit.mul(bigEndian(z, Bit.add(h, 36), 4, 0), 6));
+  let end := Bit.add(Bit.add(names, letters), Bit.add(Bit.mul(leaps, Bit.add(size, 4)), flags));
+  if h = 0 && byteAt(z, 4) >= 50 then fileOffset(z, end, t, label) else
+  if end > byteLen(z) then 0 else
+  let k := changesUntil(z, times, changes, size, t, 0);
+  let rule := Bit.add(end, 1);
+  if k = changes && h != 0 && rule < byteLen(z) && byteAt(z, rule) != 10 then ruleOffset(z, rule, t, label)
+  else
+  let which := Bit.add(kinds, Bit.mul(if k = 0 then 0 else byteAt(z, Bit.add(to, Bit.sub(k, 1))), 6));
+  if label then Bit.add(names, byteAt(z, Bit.add(which, 5))) else signedAt(z, which, 4)
+
+partial def offsetAt(z: Bytes, t: u64) : u64 :=
+  if equalAt(z, 0, lit("TZif"), 0) then fileOffset(z, 0, t, false) else ruleOffset(z, 0, t, false)
+
+
+-- The C locale conversions of GNU du's +FORMAT.
+partial def padTime(out: ByteBuf, n: u64, width: u64, pad: u64) : ByteBuf :=
+  if n < 10 && width > 1 then padTime(push(out, pad), n, width - 1, pad) else
+  let b := if n >= 10 then padTime(out, n / 10, if width > 0 then width - 1 else 0, pad) else out;
+  push(b, 48 + n % 10)
+
+partial def timeNumber(out: ByteBuf, n: u64, digits: u64, width: u64, flag: u64, fill: u64) : ByteBuf :=
+  let min := if flag = 45 then 0 else digits;
+  let pad := if flag = 95 then 32 else if flag = 48 then 48 else fill;
+  padTime(out, n, if width > min then width else min, pad)
+
+partial def two(out: ByteBuf, n: u64) : ByteBuf := padTime(out, n, 2, 48)
+
+partial def fraction(out: ByteBuf, n: u64, scale: u64, len: u64) : ByteBuf :=
+  if len = 0 then out else
+  let d := if scale = 0 then 0 else (n / scale) % 10;
+  fraction(push(out, 48 + d), n, scale / 10, len - 1)
+
+partial def timeOffset(out: ByteBuf, delta: u64, colons: u64) : ByteBuf :=
+  let negative := delta >= timeBias();
+  let value := if negative then Bit.sub(0, delta) else delta;
+  let hours := two(push(out, if negative then 45 else 43), value / 3600);
+  if colons = 3 && value % 3600 = 0 then hours else
+  let minutes := two(if colons = 0 then hours else push(hours, 58), value / 60 % 60);
+  if colons = 2 || (colons = 3 && value % 60 != 0) then two(push(minutes, 58), value % 60) else minutes
+
+partial def timeZoneName(out: ByteBuf, zone: Bytes, t: u64) : ByteBuf :=
+  if byteLen(zone) = 0 then append(out, lit("UTC")) else
+  let i := if equalAt(zone, 0, lit("TZif"), 0) then fileOffset(zone, 0, t, true) else ruleOffset(zone, 0, t, true);
+  let start := if byteAt(zone, i) = 60 then Bit.add(i, 1) else i;
+  let stop := if start != i then byteFind(zone, start, byteLen(zone), 62)
+              else if equalAt(zone, 0, lit("TZif"), 0) && nulFrom(zone, i) < byteLen(zone) then nulFrom(zone, i) else lettersEnd(zone, i);
+  appendRange(out, zone, start, Bit.sub(stop, start))
+
+partial def timeName(out: ByteBuf, names: Bytes, n: u64, short: bool) : ByteBuf :=
+  let i := Bit.mul(n, 9);
+  let stop := if short then Bit.add(i, 3) else byteFind(names, i, Bit.add(i, 9), 32);
+  appendRange(out, names, i, Bit.sub(stop, i))
+
+partial def weekdayName(out: ByteBuf, n: u64, short: bool) : ByteBuf :=
+  timeName(out, lit("Sunday   Monday   Tuesday  WednesdayThursday Friday   Saturday "), n, short)
+
+partial def monthName(out: ByteBuf, n: u64, short: bool) : ByteBuf :=
+  timeName(out, lit("January  February March    April    May      June     July     August   SeptemberOctober  November December "), Bit.sub(n, 1), short)
+
+partial def hms(out: ByteBuf, h: u64, m: u64, s: u64) : ByteBuf :=
+  two(push(two(push(two(out, h), 58), m), 58), s)
+
+-- The Thursday of an ISO week determines its year. The first Thursday in
+-- January is in week one.
+def isoYearWeek(day: u64, monday: u64) : u64 :=
+  let thursday := Bit.sub(Bit.add(day, 3), monday);
+  let year := Bit.shr(civil(Bit.mul(thursday, 86400)), 9);
+  let week := Bit.add(Bit.sub(thursday, daysTo(year, 1, 1)) / 7, 1);
+  Bit.add(Bit.mul(year, 100), week)
+
+partial def significantNanos(ns: u64, width: u64) : u64 :=
+  if width <= 1 || ns % 10 != 0 then width else significantNanos(ns / 10, width - 1)
+
+partial def timeField(out: ByteBuf, zone: Bytes, t: u64, ns: u64, delta: u64, c: u64, width: u64, flag: u64, colons: u64) : ByteBuf :=
+  let local := Bit.add(t, delta);
+  let date := civil(local);
+  let year := Bit.shr(date, 9);
+  let month := Bit.and(Bit.shr(date, 5), 15);
+  let day := Bit.and(date, 31);
+  let shifted := Bit.add(local, 62162035200);
+  let h := shifted / 3600 % 24;
+  let m := shifted / 60 % 60;
+  let s := shifted % 60;
+  let hour := (h + 11) % 12 + 1;
+  if c = 70 then two(push(two(push(padTime(out, year, 4, 48), 45), month), 45), day)
+  else if c = 84 || c = 88 then hms(out, h, m, s)
+  else if c = 82 then two(push(two(out, h), 58), m)
+  else if c = 78 then
+    let places := if width = 0 then 9 else width;
+    let digits := if flag = 45 || flag = 95 then minU64(places, significantNanos(ns, 9)) else places;
+    let b := fraction(out, ns, 100000000, digits);
+    if flag = 95 && places > digits then pushBlanks(b, places - digits) else b
+  else if c = 122 then timeOffset(out, delta, colons)
+  else if c = 90 then timeZoneName(out, zone, t)
+  else if c = 115 then
+    let neg := t >= timeBias();
+    let w := if neg && width > 0 then width - 1 else width;
+    timeNumber(if neg then push(out, 45) else out, if neg then Bit.sub(0, t) else t, 1, w, flag, 48)
+  else if c = 89 then timeNumber(out, year, 4, width, flag, 48)
+  else if c = 121 then timeNumber(out, year % 100, 2, width, flag, 48)
+  else if c = 67 then timeNumber(out, year / 100, 2, width, flag, 48)
+  else if c = 109 then timeNumber(out, month, 2, width, flag, 48)
+  else if c = 100 || c = 101 then timeNumber(out, day, 2, width, flag, if c = 101 then 32 else 48)
+  else if c = 72 || c = 107 then timeNumber(out, h, 2, width, flag, if c = 107 then 32 else 48)
+  else if c = 73 || c = 108 then timeNumber(out, hour, 2, width, flag, if c = 108 then 32 else 48)
+  else if c = 77 then timeNumber(out, m, 2, width, flag, 48)
+  else if c = 83 then timeNumber(out, s, 2, width, flag, 48)
+  else if c = 114 then append(hms(out, hour, m, s), if h < 12 then lit(" AM") else lit(" PM"))
+  else if c = 112 then append(out, if h < 12 then lit("AM") else lit("PM"))
+  else if c = 80 then append(out, if h < 12 then lit("am") else lit("pm"))
+  else if c = 68 || c = 120 then two(push(two(push(two(out, month), 47), day), 47), year % 100)
+  else if c = 66 || c = 98 || c = 104 then monthName(out, month, c != 66)
+  else if c = 113 then appendU64(out, (month + 2) / 3)
+  else if c = 37 || c = 110 || c = 116 then push(out, if c = 37 then 37 else if c = 110 then 10 else 9)
+  else
+  let days := shifted / 86400;
+  let weekday := (days + 3) % 7;
+  let monday := (weekday + 6) % 7;
+  let unixDay := Bit.sub(days, 719468);
+  let ordinal := Bit.sub(unixDay, daysTo(year, 1, 1));
+  if c = 65 || c = 97 then weekdayName(out, weekday, c = 97)
+  else if c = 99 then
+    let names := push(monthName(push(weekdayName(out, weekday, true), 32), month, true), 32);
+    padTime(push(hms(push(padTime(names, day, 2, 32), 32), h, m, s), 32), year, 4, 48)
+  else if c = 106 then timeNumber(out, Bit.add(ordinal, 1), 3, width, flag, 48)
+  else if c = 119 || c = 117 then timeNumber(out, if c = 119 then weekday else monday + 1, 1, width, flag, 48)
+  else if c = 85 || c = 87 then
+    let week := Bit.sub(Bit.add(ordinal, 7), if c = 85 then weekday else monday) / 7;
+    timeNumber(out, week, 2, width, flag, 48)
+  else if c = 71 || c = 103 || c = 86 then
+    let iso := isoYearWeek(unixDay, monday);
+    timeNumber(out, if c = 86 then iso % 100 else if c = 103 then iso / 100 % 100 else iso / 100, if c = 71 then 4 else 2, width, flag, 48)
+  else push(push(out, 37), c)
+
+partial def timeCase(out: ByteBuf, i: u64, lower: bool) : ByteBuf :=
+  if i >= byteBufLen(out) then out else
+  let c := byteBufGet(out, i);
+  let value := if lower && c >= 65 && c <= 90 then c + 32 else if !lower && c >= 97 && c <= 122 then c - 32 else c;
+  timeCase(byteBufSet(out, i, value), i + 1, lower)
+
+partial def formatTime(out: ByteBuf, fmt: Bytes, zone: Bytes, i: u64, t: u64, ns: u64, delta: u64) : ByteBuf :=
+  if i >= byteLen(fmt) then out else
+  let at := byteFind(fmt, i, byteLen(fmt), 37);
+  let b := appendRange(out, fmt, i, Bit.sub(at, i));
+  if at >= byteLen(fmt) then b else
+  let f := byteAt(fmt, at + 1);
+  let flag := if f = 45 || f = 48 || f = 95 || f = 94 || f = 35 then f else 0;
+  let start := Bit.add(at, if flag = 0 then 1 else 2);
+  let end := decimalEnd(fmt, start);
+  let width := minU64(number(fmt, start, end, 0), 4096);
+  let mod := byteAt(fmt, end);
+  let count := if mod != 58 then 0 else if byteAt(fmt, Bit.add(end, 1)) != 58 then 1 else if byteAt(fmt, Bit.add(end, 2)) = 58 then 3 else 2;
+  let pos := Bit.add(end, if mod = 69 || mod = 79 then 1 else count);
+  if pos >= byteLen(fmt) then appendRange(b, fmt, at, byteLen(fmt) - at) else
+  let c := byteGet(fmt, pos);
+  let atField := byteBufLen(b);
+  let field := timeField(b, zone, t, ns, delta, c, width, flag, count);
+  let lower := flag = 35 && (c = 112 || c = 80 || c = 90);
+  let upper := flag = 94 || (flag = 35 && (c = 97 || c = 65 || c = 98 || c = 66 || c = 104));
+  let next := if lower || upper then timeCase(field, atField, lower) else field;
+  formatTime(next, fmt, zone, pos + 1, t, ns, delta)
+
+partial def emitDated(out: ByteBuf, cfg: Bytes, n: u64, path: Bytes, clock: Bytes, key: u64, ns: u64) : ByteBuf uses [Cli, Io]
+  requires byteLen(cfg) >= 256
+:=
+  let i := Bit.add(32, word(clock, 16));
+  let end := Bit.add(i, word(clock, 24));
+  if i < 32 || end < i || end > byteLen(clock) then emitLine(out, cfg, n, path) else
+  let t := Bit.sub(key, timeBias());
+  let zone := byteSlice(clock, i, end);
+  let b := formatTime(startLine(out, cfg, n), byteSlice(clock, 32, i), zone, 0, t, ns, offsetAt(zone, t));
+  flushFull(push(append(push(b, 9), path), cfgGet(cfg, cEol())))
+
+
+-- The replay keeps a stack of latest timestamps separate from the directory frames. The
+-- first pair is the grand total, followed by the format and zone lengths, their bytes and
+-- padding, then a pair per open directory. Only accepted entries contribute, so even a scan
+-- ahead cannot give a second link's timestamp to the wrong directory.
+def recNano(arena: Bytes, rec: u64, bits: u64) : u64 :=
+  let slot := if Bit.and(bits, 3) = 0 then rSize() else rBlocks();
+  Bit.and(wordAt(arena, Bit.add(rec, slot)), 1073741823)
+
+def topSecond(clock: Bytes) : u64 := word(clock, Bit.sub(byteLen(clock), 16))
+def topNano(clock: Bytes) : u64 := word(clock, Bit.sub(byteLen(clock), 8))
+
+def later(s: u64, n: u64, t: u64, m: u64) : bool := s > t || (s = t && n > m)
+
+theorem finerTimes(s: u64, n: u64, m: u64) : n > m → later(s, n, s, m) := by decide
+
+def newest(clock: ByteBuf, i: u64, sec: u64, ns: u64) : ByteBuf :=
+  if i > 2199023255551 || i * 8 + 16 > byteBufLen(clock) then clock else
+  if later(sec, ns, byteBufGet64(clock, i), byteBufGet64(clock, i + 1)) then
+    byteBufSet64(byteBufSet64(clock, i, sec), i + 1, ns)
+  else clock
+
+def topTime(clock: ByteBuf, sec: u64, ns: u64) : ByteBuf :=
+  let n := byteBufLen(clock);
+  let start := Bit.add(32, Bit.add(word(byteBufBytes(clock), 16), word(byteBufBytes(clock), 24)));
+  -- GNU du starts a nonempty directory's aggregate at the Unix epoch. An
+  -- empty directory, like a file, reports its own time even before 1970.
+  if n < 16 || n - 16 < start then clock else
+  if sec < timeBias() then newest(clock, n / 8 - 2, timeBias(), 0)
+  else newest(clock, n / 8 - 2, sec, ns)
+
+def noteTime(clock: ByteBuf, sec: u64, ns: u64) : ByteBuf := topTime(newest(clock, 0, sec, ns), sec, ns)
+
+def pushTime(clock: ByteBuf, arena: Bytes, rec: u64, bits: u64) : ByteBuf :=
+  if byteBufLen(clock) > 17592180000000 then clock else
+  let sec := wordAt(arena, Bit.add(rec, rMode()));
+  let ns := recNano(arena, rec, bits);
+  byteBufPush64(byteBufPush64(newest(clock, 0, sec, ns), sec), ns)
+
+def popTime(clock: ByteBuf, bits: u64) : ByteBuf :=
+  let sec := topSecond(byteBufBytes(clock));
+  let ns := topNano(byteBufBytes(clock));
+  let up := trunc(clock, Bit.sub(byteBufLen(clock), 16));
+  if Bit.and(bits, bSeparate()) = 0 then topTime(up, sec, ns) else topTime(up, timeBias(), 0)
+
+
 -- After the last root. Returns the exit status.
-partial def finish(cfg: Bytes, arena: Bytes, out: ByteBuf) : u64 uses [Cli, Io]
+partial def finish(cfg: Bytes, arena: Bytes, out: ByteBuf, clock: Bytes) : u64 uses [Cli, Io]
   requires byteLen(cfg) >= 256
 :=
   let total := Bit.add(frameField(arena, aBase(), fOwn()), frameField(arena, aBase(), fSub()));
-  let o := if cfgGet(cfg, cTotal()) != 0 then emitLine(out, cfg, total, lit("total")) else out;
+  let o := if cfgGet(cfg, cTotal()) != 0 then emitDated(out, cfg, total, lit("total"), clock, word(clock, 0), word(clock, 8)) else out;
   let d := byteBufDrop(flush(o));
   word(arena, aFailed() * 8)
 
@@ -2077,11 +2564,12 @@ def recordSize(arena: Bytes, rec: u64, bits: u64) : u64 :=
 
 -- Whether --exclude still has to be applied to the records of frame `f`: to roots, and for whole paths
 -- to what Dir.readbulk gave.
-def isUnfiltered(f: u64, bits: u64) : bool := Bit.and(bits, if f = aBase() then bPatterns() else if isMac() then bWhole() else 0) != 0
+def isUnfiltered(f: u64, bits: u64) : bool := Bit.and(bits, if f = aBase() then bPatterns() else if hasBulk() then bWhole() else 0) != 0
 
 -- Whether the walk needs the path of a record that is no directory: to print, match or complain.
 def needsPath(arena: Bytes, f: u64, rec: u64, bits: u64) : bool :=
   f = aBase() || Bit.and(bits, bAll()) != 0 || isUnfiltered(f, bits) || word(arena, Bit.mul(Bit.add(rec, rMode()), 8)) = 0
+    || (asApple(bits) && word(arena, Bit.mul(rec, 8)) = kindMount())
 
 -- Go on after the record at word `at`, which added `n` to the directory.
 def pastShared(arena: ByteBuf, ahead: View, f: u64, at: u64, n: u64) : ByteBuf :=
@@ -2151,7 +2639,7 @@ partial def openRecord(arena: ByteBuf, path: Bytes, name: Bytes, from: u64, f: u
   if d < noDir() then noteOpened(arena, path, f, rec, late, d, bits) else
   let first := orStepwise(d, at, path, from, follow);
   -- Too many open files look like this. Try again without the ones of the walk.
-  if first = noDir() + 12 && holdsOpen(byteBufBytes(arena), f) then
+  if first >= noDir() && errorId(first) = 12 && holdsOpen(byteBufBytes(arena), f) then
     noteOpened(closeFrames(arena, f), path, f, rec, late, openPath(path, follow), bits)
   else noteOpened(arena, path, f, rec, late, first, bits)
 
@@ -2173,9 +2661,19 @@ def isWorth(arena: Bytes) : bool :=
   word(arena, aUsed() * 8) < 1073741824 && byteLen(arena) < 4294967296
     && waiting >= 2 && Bit.add(waiting, word(arena, aScans() * 8)) >= 32
 
+-- Remember a file, for each name that it has or, as the du of macOS does, for as many names as it has.
+partial def seenOne(seen: ByteBuf, dev: u64, ino: u64, links: u64, bits: u64) : ByteBuf :=
+  if asApple(bits) then seenLink(seen, dev, ino, links) else seenAdd(seen, dev, ino)
+
+-- Print what there is and end, as the du of macOS does at some links.
+partial def endAt(out: ByteBuf, why: Bytes, path: Bytes) : ByteBuf uses [Cli, Io] :=
+  let o := flush(out);
+  let e := fail(why, path, lit(""));
+  o
+
 -- One step at a time: `f` is the open directory's frame and `rec` a record whose turn it is (0:
 -- none). `path` is the open directory, or the record's path once that is needed.
-partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, out: ByteBuf, seen: ByteBuf, f: u64, rec: u64) : u64 uses [Cli, Atomic, Io, Dir]
+partial def walkLoop(cfg: Bytes, clock: ByteBuf, path: ByteBuf, arena: ByteBuf, ahead: Buffer, out: ByteBuf, seen: ByteBuf, f: u64, rec: u64) : u64 uses [Cli, Atomic, Io, Dir]
   requires byteLen(cfg) >= 256
 :=
   let len := byteBufLen(arena);
@@ -2183,6 +2681,7 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
   let bits := byteGet64(cfg, 184);   -- cBits(), read at every step
   -- Frames and records always lie inside the arena; testing it here lets the reads below be bare.
   if len < 216 || f > words - 15 || rec > words - 8 then
+    let d0 := byteBufDrop(clock);
     let d1 := byteBufDrop(path);
     let d2 := byteBufDrop(arena);
     let d3 := drop(ahead);
@@ -2197,23 +2696,23 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
     if more && byteBufGet64(arena, aSerial()) = 0 && isWorth(byteBufBytes(arena)) then
       let waiting := byteBufGet64(arena, aWaiting());
       let threads := threadCount(cfg);
-      if threads < 2 then walkLoop(cfg, path, byteBufSet64(arena, aSerial(), 1), ahead, out, seen, f, 0) else
+      if threads < 2 then walkLoop(cfg, clock, path, byteBufSet64(arena, aSerial(), 1), ahead, out, seen, f, 0) else
       let b := scanAhead(ahead, cfg, byteBufBytes(path), byteBufBytes(arena), f, startCount(threads, waiting));
       let a := takeFrames(byteBufSet64(arena, aWaiting(), 0), f, wordOf(borrow(b), hFirst()), blocksEnd(borrow(b)));
       -- Followed links can lead to the same directories in every run, so there are only a few, and
       -- one that ran out of room is the last.
       let last := Bit.and(bits, bFollow()) != 0 && (wordOf(borrow(b), hFull()) != none() || wordOf(borrow(b), hRun()) >= 3);
-      walkLoop(cfg, path, startOver(a, last), b, out, seen, f, 0)
+      walkLoop(cfg, clock, path, startOver(a, last), b, out, seen, f, 0)
     else if kind >= kindText() then
       let text := Bit.and(bits, bText()) != 0;
       let o := if text then flushFull(appendText(out, cfg, byteBufBytes(arena), borrow(ahead), f, next)) else out;
       let s := if text then seen else seenShared(seen, byteBufBytes(arena), borrow(ahead), f, next);
       let a := pastShared(arena, borrow(ahead), f, next, if text then 0 else word(byteBufBytes(s), 8));
-      walkLoop(cfg, path, a, ahead, o, s, f, 0)
+      walkLoop(cfg, clock, path, a, ahead, o, s, f, 0)
     else if shared then
       let below := Bit.add(byteBufGet64(arena, f + fDepth()), 1);
       let flat := Bit.and(bits, bTotals()) != 0 && below >= cfgGet(cfg, cMaxDepth());
-      let plain := kind = kindDir() && Bit.and(bits, bFollow() + bHashAll()) = 0 && !isUnfiltered(f, bits);
+      let plain := kind = kindDir() && Bit.and(bits, bFollow() + bHashAll() + bTime()) = 0 && !isUnfiltered(f, bits);
       let block := if plain then lastBlock(borrow(ahead), next, flat) else 0;
       if block != 0 then
         -- Print it and add its size here, without a frame.
@@ -2222,26 +2721,27 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
         let shown := if Bit.and(bits, bSeparate()) != 0 then own else all;
         let keep := byteBufGet64(arena, f + fPathLen());
         let a := pastShared(credit(arena, f, fSub(), all), borrow(ahead), f, next, 0);
-        if !isShown(cfg, below, shown) then walkLoop(cfg, path, a, ahead, out, seen, f, 0) else
+        if !isShown(cfg, below, shown) then walkLoop(cfg, clock, path, a, ahead, out, seen, f, 0) else
         let p := takeName(path, borrow(ahead), next);
         let o := emitLine(out, cfg, shown, byteBufBytes(p));
-        walkLoop(cfg, trunc(p, keep), a, ahead, o, seen, f, 0)
+        walkLoop(cfg, clock, trunc(p, keep), a, ahead, o, seen, f, 0)
       else
       let a := takeAhead(arena, borrow(ahead), f, next);
       let p := if kind = kindDir() || needsPath(byteBufBytes(a), f, f + frameWords(), bits) then takeName(path, borrow(ahead), next) else path;
-      walkLoop(cfg, p, a, ahead, out, seen, f, f + frameWords())
+      walkLoop(cfg, clock, p, a, ahead, out, seen, f, f + frameWords())
     else if more && next <= words - 8 then
       let p := if kind = kindDir() || needsPath(byteBufBytes(arena), f, next, bits) then
         let start := next * 8 + 64;
         let n := byteBufGet64(arena, next + rNameLen());
         if start > len || n > len - start then path else append(appendSlash(path), byteBufSlice(arena, start, start + n))
       else path;
-      walkLoop(cfg, p, takeLocal(arena, f, next), ahead, out, seen, f, next)
-    else if byteBufGet64(arena, f + fMore()) != 0 then walkLoop(cfg, path, nextPart(arena, borrow(ahead), f), ahead, out, seen, f, 0)
+      walkLoop(cfg, clock, p, takeLocal(arena, f, next), ahead, out, seen, f, next)
+    else if byteBufGet64(arena, f + fMore()) != 0 then walkLoop(cfg, clock, path, nextPart(arena, borrow(ahead), f), ahead, out, seen, f, 0)
     else if f = aBase() then
       let a := nextRoots(arena, cfg, bits, byteBufBytes(seen));
-      if byteBufLen(a) > 216 then walkLoop(cfg, path, a, ahead, out, seen, f, 0) else
-      let bad := finish(cfg, byteBufBytes(a), out);
+      if byteBufLen(a) > 216 then walkLoop(cfg, clock, path, a, ahead, out, seen, f, 0) else
+      let bad := finish(cfg, byteBufBytes(a), out, byteBufBytes(clock));
+      let d0 := byteBufDrop(clock);
       let d1 := byteBufDrop(path);
       let d2 := byteBufDrop(a);
       let d3 := drop(ahead);
@@ -2255,39 +2755,55 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
       let prev := byteBufGet64(arena, f + fPrev());
       let print := isShown(cfg, byteBufGet64(arena, f + fDepth()), shown);
       let keep := if prev > words - 15 then 0 else byteBufGet64(arena, prev + fPathLen());
-      let o := if print then emitLine(out, cfg, shown, byteBufBytes(path)) else out;
+      let o := if !print then out else if !timed(bits) then emitLine(out, cfg, shown, byteBufBytes(path))
+               else emitDated(out, cfg, shown, byteBufBytes(path), byteBufBytes(clock), topSecond(byteBufBytes(clock)), topNano(byteBufBytes(clock)));
+      let rest := if timed(bits) then popTime(clock, bits) else clock;
       let d := byteBufGet64(arena, f + fDir());
       let c := if d != none() then closeFd(d) else 0;
       let used := byteBufGet64(arena, f + fKeep());
       let a := credit(byteBufTrunc(byteBufSet64(arena, aUsed(), used), f * 8), prev, fSub(), all);
-      walkLoop(cfg, trunc(path, keep), a, ahead, o, seen, prev, 0)
+      walkLoop(cfg, rest, trunc(path, keep), a, ahead, o, seen, prev, 0)
   else
     let keep := byteBufGet64(arena, f + fPathLen());
     let excluded := isUnfiltered(f, bits) && isExcluded(cfg, cBase(), byteBufBytes(path), 0);
-    if excluded then walkLoop(cfg, trunc(path, keep), arena, ahead, out, seen, f, 0) else
+    if excluded then walkLoop(cfg, clock, trunc(path, keep), arena, ahead, out, seen, f, 0) else
     let ino := byteBufGet64(arena, rec + rIno());
     if byteBufGet64(arena, rec + rMode()) = 0 then
-      let e := report(lit("cannot access"), byteBufBytes(path), ino);
-      walkLoop(cfg, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
+      let follow := Bit.and(bits, if f = aBase() then bFollow() + bFollowRoots() else bFollow()) != 0;
+      let st := statNew();
+      let e1 := if follow && (errorId(ino) = 9 || asApple(bits)) then statPath(byteBufGet64(arena, f + fFd()), byteBufBytes(path), byteBufGet64(arena, f + fFdPath()), mutStat(st)) else 1;
+      let link := e1 = 0 && statKind(st) = kindLink();
+      if link && asApple(bits) then
+        -- A link that leads nowhere counts itself, and one that leads round in circles ends it all.
+        let o := if Bit.shr(ino, 4) = tooManyLinks() then endAt(out, lit("Too many symlinks at "), byteBufBytes(path)) else out;
+        walkLoop(cfg, clock, path, setRecord(arena, rec, st, 0), ahead, o, seen, f, rec)
+      else
+      -- GNU du has no reason to give for a link that leads nowhere.
+      let e := report(lit("cannot access"), byteBufBytes(path), if link then 0 else ino);
+      walkLoop(cfg, clock, trunc(path, keep), failed(arena, e), ahead, out, seen, f, 0)
     else
     let dir := byteBufGet64(arena, rec + rKind()) = kindDir();
+
     let dev := byteBufGet64(arena, rec + rDev());
     -- Whether it can turn up again, so that only the first time counts.
     let linked := !dir && byteBufGet64(arena, rec + rNlink()) > 1;
     let check := Bit.and(bits, bCountLinks()) = 0 && (linked || Bit.and(bits, bHashAll()) != 0);
-    let s := if check then seenAdd(seen, dev, ino) else seen;
+    let s := if check then seenOne(seen, dev, ino, byteBufGet64(arena, rec + rNlink()), bits) else seen;
     let again := check && word(byteBufBytes(s), 8) = 0;
     let loops := dir && Bit.and(bits, bFollow()) != 0 && isOpen(byteBufBytes(arena), f, dev, ino);
     let depth := Bit.add(byteBufGet64(arena, f + fDepth()), 1);
-    if again || loops then walkLoop(cfg, trunc(path, keep), arena, ahead, out, s, f, 0)
+    if again || loops then
+      let o := if loops && asApple(bits) then endAt(out, lit("Can't follow symlink cycle at "), byteBufBytes(path)) else out;
+      walkLoop(cfg, clock, trunc(path, keep), arena, ahead, o, s, f, 0)
     else if dir then
       let block := if byteBufGet64(arena, f + fAhead()) = 0 then 0 else blockOf(borrow(ahead), byteBufGet64(arena, rec + rScan()));
       if block != 0 then
         let flat := Bit.and(bits, bTotals()) != 0 && depth >= cfgGet(cfg, cMaxDepth());
         let n := byteBufLen(path);
+        let next := if timed(bits) then pushTime(clock, byteBufBytes(arena), rec, bits) else clock;
         let a := aheadFrame(arena, borrow(ahead), n, f, block, flat, dev, ino);
-        let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words) else path;
-        walkLoop(cfg, p, a, ahead, out, s, words, 0)
+        let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words, bits) else path;
+        walkLoop(cfg, next, p, a, ahead, out, s, words, 0)
       else
       let n := byteBufLen(path);
       let start := byteBufGet64(arena, f + fFdPath());
@@ -2301,31 +2817,37 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
       if gone then
         -- It could not be opened. Now that its record is complete, start over with it.
         let c := if d < noDir() then closeFd(d) else 0;
-        walkLoop(cfg, path, r, ahead, out, s, f, rec)
-      else if isMac() && d = noDir() + 10 then
-        -- BSD du diagnoses a directory it cannot open and omits it from the listing.
-        let e := report(lit("cannot read directory"), byteBufBytes(path), 10);
-        walkLoop(cfg, trunc(path, keep), failed(r, e), ahead, out, s, f, 0)
+        walkLoop(cfg, clock, path, r, ahead, out, s, f, rec)
       else if many then
         -- Only now its size is known. Give it back, for several threads to scan.
         let c := closeFd(d);
-        walkLoop(cfg, trunc(path, keep), giveBack(r, f, rec), ahead, out, s, f, 0)
+        walkLoop(cfg, clock, trunc(path, keep), giveBack(r, f, rec), ahead, out, s, f, 0)
+      else if asApple(bits) && d >= noDir() then
+        -- What cannot be opened does not count there.
+        let bad := report(lit("cannot read directory"), byteBufBytes(path), if whole then d - noDir() else 12);
+        walkLoop(cfg, clock, trunc(path, keep), failed(r, 1), ahead, out, s, f, 0)
       else
       let a := openFrame(r, byteBufBytes(path), f, rec, bits, d, cfg);
       if byteBufLen(a) = len && byteBufGet64(a, aOpened()) = none() then
         let size := byteBufGet64(a, aSum());
         let o := if isShown(cfg, depth, size) then emitLine(out, cfg, size, byteBufBytes(path)) else out;
-        walkLoop(cfg, trunc(path, keep), credit(a, f, fSub(), size), ahead, o, s, f, 0)
+        walkLoop(cfg, clock, trunc(path, keep), credit(a, f, fSub(), size), ahead, o, s, f, 0)
       else
       let e := if byteBufLen(a) < 96 then 12 else byteBufGet64(a, aScanErr());
       let bad := if e = 0 then 0 else report(lit("cannot read directory"), byteBufBytes(path), e);
-      let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words) else path;
-      walkLoop(cfg, p, if bad = 0 then a else failed(a, 1), ahead, out, s, words, 0)
+      let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words, bits) else path;
+      let next := if timed(bits) then pushTime(clock, byteBufBytes(a), rec, bits) else clock;
+      walkLoop(cfg, next, p, if bad = 0 then a else failed(a, 1), ahead, out, s, words, 0)
     else
       let size := recordSize(byteBufBytes(arena), rec, bits);
-      let print := (f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
-      let o := if print then emitLine(out, cfg, size, byteBufBytes(path)) else out;
-      walkLoop(cfg, trunc(path, keep), credit(arena, f, fOwn(), size), ahead, o, s, f, 0)
+      let mount := byteBufGet64(arena, rec + rKind()) = kindMount();
+      let print := (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
+      let sec := if timed(bits) then byteBufGet64(arena, rec + rMode()) else 0;
+      let ns := if timed(bits) then recNano(byteBufBytes(arena), rec, bits) else 0;
+      let o := if !print then out else if !timed(bits) then emitLine(out, cfg, size, byteBufBytes(path))
+               else emitDated(out, cfg, size, byteBufBytes(path), byteBufBytes(clock), sec, ns);
+      let updated := if timed(bits) then noteTime(clock, sec, ns) else clock;
+      walkLoop(cfg, updated, trunc(path, keep), credit(arena, f, fOwn(), size), ahead, o, s, f, 0)
 
 -- Numbers and sizes on the command line.
 
@@ -2403,29 +2925,82 @@ partial def setBlockSize(cfg: ByteBuf, s: Bytes) : ByteBuf :=
   if size = 0 || size >= tooLarge() then cfgSet(cfg, cBlockSet(), 0)
   else cfgSet(setUnit(cfg, size, 0), cSuffix(), unitSuffix(s))
 
+-- The short options that the du of macOS has as well. Its -B is another one: it says how much a file takes at
+-- least.
+def isApple(c: u64) : bool :=
+  c = 72 || c = 76 || c = 80 || c = 97 || c = 99 || c = 100 || c = 104 || c = 106 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
+
+def noteOption(cfg: ByteBuf, apple: bool) : ByteBuf := if apple || !isMac() then cfg else cfgSet(cfg, cGnu(), 1)
+
+-- A size for the du of macOS, or 0 if it takes no such size. It has a letter for the unit at most, looks at
+-- nothing after that and knows no negative sizes: -1 is 2^64 - 1.
+partial def appleSize(s: Bytes) : u64 :=
+  let neg := byteLen(s) > 0 && byteGet(s, 0) = 45;
+  let from := if neg then 1 else 0;
+  let end := digitsEnd(s, from, 10);
+  let c := if end < byteLen(s) then byteGet(s, end) else 66;
+  let exp := unitExp(c);
+  let n := if end > from then scaleBy(digitsValue(s, from, end, 10, 0), if exp <= 6 then exp else 0, 1024) else 0;
+  if n >= tooLarge() || (exp = 0 && c != 66 && c != 98) || exp > 6 || (neg && exp != 0) then 0 else if neg then Bit.sub(0, n) else n
+
 partial def setThreshold(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let neg := byteLen(s) > 0 && byteGet(s, 0) = 45;
   let n := parseSize(s, if neg then 1 else 0);
-  let e := if n = tooLarge() then fail(lit("--threshold argument '"), s, lit("' too large"))
-           else if n = none() || (neg && n = 0) then fail(lit("invalid --threshold argument '"), s, lit("'"))
+  let apple := if isMac() then appleSize(s) else 0;
+  let e := if apple != 0 then 0
+           else if n = tooLarge() then refuse(lit("--threshold argument '"), s, lit("' too large"))
+           else if n = none() || (neg && n = 0) then refuse(lit("invalid --threshold argument '"), s, lit("'"))
            else 0;
-  cfgSet(cfgSet(cfg, cThreshold(), n), cThreshNeg(), if neg then 1 else 0)
+  let c := noteOption(cfg, apple != 0);
+  cfgSet(cfgSet(cfgSet(c, cThreshold(), n), cThreshNeg(), if neg then 1 else 0), cThreshApple(), apple)
 
+partial def blanksEnd(s: Bytes, i: u64) : u64 :=
+  if i < byteLen(s) && (byteGet(s, i) = 32 || (byteGet(s, i) >= 9 && byteGet(s, i) <= 13)) then blanksEnd(s, i + 1) else i
+
+partial def depthValue(s: Bytes, i: u64, base: u64, most: u64, acc: u64) : u64
+  requires base = 8 || base = 10 || base = 16
+:=
+  if i >= byteLen(s) then acc else
+  let d := digitOf(byteGet(s, i));
+  if d >= base || d > most || acc > (most - d) / base then none() else depthValue(s, i + 1, base, most, Bit.add(Bit.mul(acc, base), d))
+
+-- The depth is a number as strtoimax reads it, and may be negative: then there is no limit, as with the
+-- number as it is here, 2^64 less. The du of macOS takes no negative number, but anything else as atoi does.
 partial def setMaxDepth(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
-  let n := if byteLen(s) > 0 && digitOf(byteGet(s, byteLen(s) - 1)) < 16 then parseSize(s, 0) else none();
-  let e := if n = none() then fail(lit("invalid maximum depth '"), s, lit("'")) else 0;
-  cfgSet(cfgSet(cfg, cMaxDepth(), n), cDepthSet(), 1)
+  let i := blanksEnd(s, 0);
+  let sign := if i < byteLen(s) then byteGet(s, i) else 0;
+  let neg := sign = 45;
+  let first := if neg || sign = 43 then Bit.add(i, 1) else i;
+  let zero := Bit.add(first, 1) < byteLen(s) && first < byteLen(s) && byteGet(s, first) = 48;
+  let hex := zero && first + 1 < byteLen(s) && (byteGet(s, first + 1) = 120 || byteGet(s, first + 1) = 88);
+  let from := if hex then first + 2 else first;
+  let n := if from >= byteLen(s) then none()
+           else depthValue(s, from, if hex then 16 else if zero then 8 else 10, if neg then 9223372036854775808 else 9223372036854775807, 0);
+  let end := digitsEnd(s, first, 10);
+  let atoi := if end > first then digitsValue(s, first, end, 10, 0) else 0;
+  let apple := isMac() && atoi <= 2147483647 && (!neg || atoi = 0);
+  let e := if n = none() && !apple then refuse(lit("invalid maximum depth '"), s, lit("'")) else 0;
+  let c := cfgSet(noteOption(cfg, apple), cDepthApple(), if apple then atoi + 1 else 0);
+  cfgSet(cfgSet(c, cMaxDepth(), if neg then Bit.sub(0, n) else n), cDepthSet(), 1)
 
 partial def setThreads(cfg: ByteBuf, s: Bytes) : ByteBuf uses [Cli, Io] :=
   let n := byteLen(s);
   let good := n > 0 && digitsEnd(s, 0, 10) = n;
-  let e := if good then 0 else fail(lit("invalid number of threads '"), s, lit("'"));
+  let e := if good then 0 else refuse(lit("invalid number of threads '"), s, lit("'"));
   cfgSet(cfg, cThreads(), digitsValue(s, 0, n, 10, 0))
 
-partial def readFile(path: Bytes) : ByteBuf uses [Cli, Io] :=
+-- The file that `flag` names, -X or --files0-from. GNU du has other words for each.
+partial def readFile(path: Bytes, patterns: bool) : ByteBuf uses [Cli, Io] :=
   let std := byteLen(path) = 1 && equalAt(path, 0, lit("-"), 0);
   let fd := if std then Io.stdin else openRead(path);
-  let e := if fd = none() then fail(lit("cannot open '"), path, lit("' for reading")) else 0;
+  let e1 := if fd = none() then lastError(12) else 0;
+  let st := statNew();
+  let isDir := e1 = 0 && statFd(fd, mutStat(st)) = 0 && statKind(st) = kindDir();
+  let why := if isDir then append(byteBuf(0), lit("Is a directory")) else errText(e1, byteBuf(0));
+  let w1 := append(byteBuf(0), if patterns then lit(": ") else if isDir then lit(": read error: ") else lit("' for reading: "));
+  let w2 := append(append(w1, byteBufBytes(why)), if patterns then lit("\nTry 'fdu --help' for more information.") else lit(""));
+  let e := if e1 = 0 && !isDir then 0 else if patterns then refuse(lit(""), path, byteBufBytes(w2))
+           else fail(if isDir then lit("") else lit("cannot open '"), path, byteBufBytes(w2));
   let data := readAll(fd, byteBuf(0));
   let c := if std then 0 else closeFd(fd);
   data
@@ -2488,33 +3063,44 @@ partial def applyFlag(cfg: ByteBuf, c: u64) : ByteBuf uses [Cli, Io] :=
     let w := flush(append(byteBuf(0), lit("fdu (Fire) 0.0.3, compatible with GNU du 9.4\n")));
     cfgSet(cfg, Cli.exit(0), 0)
   else if c = 63 then
-    let w := flush(append(byteBuf(0), lit("Usage: fdu [OPTION]... [FILE]...\nSummarize device usage of the set of FILEs, recursively for directories.\n\n  -0, --null  -a, --all  --apparent-size  -B, --block-size=SIZE  -b, --bytes\n  -c, --total  -D, -H, --dereference-args  -d, --max-depth=N  --files0-from=F\n  -h, --human-readable  --inodes  -j, --threads=N  -k\n  -L, --dereference  -l, --count-links  -m\n  -P, --no-dereference  -S, --separate-dirs  --si  -s, --summarize\n  -t, --threshold=SIZE  -X, --exclude-from=FILE  --exclude=PATTERN\n  -x, --one-file-system  --help  --version\n")));
+    let w := flush(append(byteBuf(0), lit("Usage: fdu [OPTION]... [FILE]...\nSummarize device usage of the set of FILEs, recursively for directories.\n\n  -0, --null  -a, --all  --apparent-size  -B, --block-size=SIZE  -b, --bytes\n  -c, --total  -D, -H, --dereference-args  -d, --max-depth=N  --files0-from=F\n  -h, --human-readable  --inodes  -j, --threads=N  -k\n  -L, --dereference  -l, --count-links  -m\n  -P, --no-dereference  -S, --separate-dirs  --si  -s, --summarize\n  -t, --threshold=SIZE  -X, --exclude-from=FILE  --exclude=PATTERN\n  --time[=atime|ctime]  --time-style=full-iso|long-iso|iso|+FORMAT\n  -x, --one-file-system  --help  --version\n")));
     cfgSet(cfg, Cli.exit(0), 0)
   else cfg
 
-def takesValue(c: u64) : bool := c = 106 || c = 66 || c = 100 || c = 116 || c = 88 || c = 101 || c = 70
+def takesValue(c: u64) : bool := c = 89 || c = 106 || c = 66 || c = 100 || c = 116 || c = 88 || c = 101 || c = 70
 
 partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes) : ByteBuf uses [Cli, Io] :=
-  if c = 100 then setMaxDepth(cfg, s)
+  if c = 89 then
+    let style := Bit.shl(Bit.add(byteBufLen(cfg), 1), 2);
+    let mode := Bit.and(setting(byteBufBytes(cfg), cTime()), 3);
+    cfgSet(push(append(push(cfg, 116), s), 0), cTime(), Bit.or(style, mode))
+  else if c = 100 then setMaxDepth(cfg, s)
   else if c = 106 then setThreads(cfg, s)
   else if c = 116 then setThreshold(cfg, s)
   else if c = 66 then
     let set := setBlockSize(cfg, s);
-    let e := if setting(byteBufBytes(set), cBlockSet()) = 0 then fail(lit("invalid --block-size argument '"), s, lit("'")) else 0;
+    let e := if setting(byteBufBytes(set), cBlockSet()) = 0 then refuse(lit("invalid --block-size argument '"), s, lit("'")) else 0;
     set
   else if c = 101 then addPattern(cfg, s, 0, byteLen(s))
   else if c = 88 then
-    let data := readFile(s);
+    let data := readFile(s, true);
     addPatternLines(cfg, byteBufBytes(data), 0)
   else
     -- 70, --files0-from: the roots come from a NUL-separated list instead.
-    let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then fail(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
-    let data := readFile(s);
+    let e := if setting(byteBufBytes(cfg), cRoots()) != 0 then refuse(lit("file operands cannot be combined with --files0-from"), lit(""), lit("")) else 0;
+    let data := readFile(s, false);
     addRootList(cfgSet(cfg, cFiles0(), 1), byteBufBytes(data), 0)
 
 def isShort(c: u64) : bool :=
   c = 106 || c = 48 || c = 97 || c = 98 || c = 99 || c = 100 || c = 104 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
   || c = 66 || c = 68 || c = 72 || c = 76 || c = 80 || c = 83 || c = 88
+
+
+-- Whether the du of macOS takes the arguments. fdu then does what that one does, and otherwise what GNU du
+-- does, including the default unit for GNU-only options.
+def fitsApple(cfg: Bytes) : bool :=
+  let one := (if setting(cfg, cAll()) != 0 then 1 else 0) + (if setting(cfg, cSummarize()) != 0 then 1 else 0) + (if setting(cfg, cDepthSet()) != 0 then 1 else 0);
+  isMac() && setting(cfg, cGnu()) = 0 && one <= 1
 
 partial def prefixAt(t: Bytes, i: u64, a: Bytes, j: u64, end: u64) : bool :=
   if j >= end || j >= byteLen(a) then true
@@ -2542,34 +3128,72 @@ partial def applyShorts(cfg: ByteBuf, i: u64, pos: u64) : ByteBuf uses [Cli, Io]
   let len := byteBufLen(arg);
   if pos >= len then cfg else
   let c := byteBufGet(arg, pos);
-  if !isShort(c) then cfgSet(cfg, fail(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
-  else if takesValue(c) then
-    if pos + 1 < len then applyValue(cfg, c, byteBufSlice(arg, pos + 1, len))
+  if !isShort(c) then cfgSet(cfg, refuse(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
+  else
+  let set := noteOption(cfg, isApple(c));
+  if takesValue(c) then
+    if pos + 1 < len then applyValue(set, c, byteBufSlice(arg, pos + 1, len))
     else if i < 4294967296 && i + 1 < Cli.argc() then
       let v := Cli.arg(i + 1);
-      cfgSet(applyValue(cfg, c, byteBufBytes(v)), cSkipArg(), 1)
-    else cfgSet(cfg, fail(lit("option requires an argument -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
-  else applyShorts(applyFlag(cfg, if c = 72 then 68 else c), i, pos + 1)
+      cfgSet(applyValue(set, c, byteBufBytes(v)), cSkipArg(), 1)
+    else cfgSet(set, refuse(lit("option requires an argument -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
+  else applyShorts(applyFlag(set, if c = 72 then 68 else c), i, pos + 1)
 
-partial def applyLong(cfg: ByteBuf, i: u64) : ByteBuf uses [Cli, Io] :=
-  if i >= Cli.argc() then cfg else
+partial def timePrefix(s: Bytes, from: u64, stop: u64, name: Bytes, i: u64) : bool :=
+  if from >= stop then i > 0
+  else if from >= byteLen(s) || i >= byteLen(name) || byteGet(s, from) != byteGet(name, i) then false
+  else timePrefix(s, from + 1, stop, name, i + 1)
+
+partial def timeOption(s: Bytes) : u64 uses [Cli, Io] :=
+  let n := byteLen(s);
+  if timePrefix(s, 0, n, lit("atime"), 0) || timePrefix(s, 0, n, lit("access"), 0) || timePrefix(s, 0, n, lit("use"), 0) then 2
+  else if timePrefix(s, 0, n, lit("ctime"), 0) || timePrefix(s, 0, n, lit("status"), 0) then 3
+  else fail(lit("invalid argument '"), s, lit("' for '--time'"))
+
+-- TIME_STYLE also accepts locale, posix- prefixes and a second format on another
+-- line. An explicit --time-style takes precedence. It does not imply --time.
+partial def timeStyle(s: Bytes, i: u64, env: bool, locale: bool) : ByteBuf uses [Cli, Io] :=
+  let b := byteBuf(0);
+  if i = none() || (locale && equalAt(s, i, lit("locale"), 0) && byteAt(s, Bit.add(i, 6)) = 0) then append(b, lit("%F %R"))
+  else if env && equalAt(s, i, lit("posix-"), 0) then timeStyle(s, Bit.add(i, 6), true, false)
+  else
+  let end := nulFrom(s, i);
+  if i < end && i < byteLen(s) && byteGet(s, i) = 43 then
+    let stop := if env then byteFind(s, i, end, 10) else end;
+    appendRange(b, s, i + 1, Bit.sub(stop, i + 1))
+  else if timePrefix(s, i, end, lit("full-iso"), 0) then append(b, lit("%F %T.%N %z"))
+  else if timePrefix(s, i, end, lit("long-iso"), 0) then append(b, lit("%F %R"))
+  else if timePrefix(s, i, end, lit("iso"), 0) then append(b, lit("%F"))
+  else
+    let value := appendRange(b, s, i, Bit.sub(end, i));
+    let e := fail(lit("invalid argument '"), byteBufBytes(value), lit("' for 'time style'"));
+    value
+
+partial def applyLong(before: ByteBuf, i: u64) : ByteBuf uses [Cli, Io] :=
+  if i >= Cli.argc() then before else
   let arg := Cli.arg(i);
   let len := byteBufLen(arg);
   let eq := lineEnd(byteBufBytes(arg), 0, 61);
   let threads := eq = 9 && equalAt(byteBufBytes(arg), 0, lit("--threads"), 0);
   -- --threads is not one of GNU du's options, so it does not make shorter prefixes ambiguous.
-  let c := if threads then 106 else longLetter(lit("aall Aapparent-size Bblock-size bbytes lcount-links Ldereference Ddereference-args eexclude Xexclude-from Ffiles0-from hhuman-readable iinodes Isi dmax-depth 0null Pno-dereference xone-file-system Sseparate-dirs ssummarize ctotal tthreshold ?help Vversion Ttime Ttime-style"), 0, byteBufBytes(arg), eq, 0);
-  if c = 0 then cfgSet(cfg, fail(lit("unrecognized option '"), byteBufBytes(arg), lit("'")), 0)
-  else if c = 1 then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' is ambiguous")), 0)
-  else if c = 84 then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' is not supported")), 0)
+  -- The only long one of the du of macOS is --si.
+  let si := isMac() && eq = 3 && equalAt(byteBufBytes(arg), 0, lit("--s"), 0);
+  let c := if threads then 106 else if si then 73 else longLetter(lit("aall Aapparent-size Bblock-size bbytes lcount-links Ldereference Ddereference-args eexclude Xexclude-from Ffiles0-from hhuman-readable iinodes Isi dmax-depth 0null Pno-dereference xone-file-system Sseparate-dirs ssummarize ctotal tthreshold ?help Vversion Ttime Ytime-style"), 0, byteBufBytes(arg), eq, 0);
+  let cfg := noteOption(before, c = 73 || c = 106);
+  if c = 0 then cfgSet(cfg, refuse(lit("unrecognized option '"), byteBufBytes(arg), lit("'")), 0)
+  else if c = 1 then cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' is ambiguous")), 0)
+  else if c = 84 then
+    let which := if eq < len then timeOption(byteBufSlice(arg, eq + 1, len)) else 1;
+    let style := Bit.shr(setting(byteBufBytes(cfg), cTime()), 2);
+    cfgSet(cfg, cTime(), Bit.or(Bit.shl(style, 2), which))
   else if !takesValue(c) then
-    if eq < len then cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' doesn't allow an argument")), 0)
+    if eq < len then cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' doesn't allow an argument")), 0)
     else applyFlag(cfg, c)
   else if eq < len then applyValue(cfg, c, byteBufSlice(arg, eq + 1, len))
   else if i < 4294967296 && i + 1 < Cli.argc() then
     let v := Cli.arg(i + 1);
     cfgSet(applyValue(cfg, c, byteBufBytes(v)), cSkipArg(), 1)
-  else cfgSet(cfg, fail(lit("option '"), byteBufBytes(arg), lit("' requires an argument")), 0)
+  else cfgSet(cfg, refuse(lit("option '"), byteBufBytes(arg), lit("' requires an argument")), 0)
 
 partial def parseArgs(cfg: ByteBuf, i: u64, options: bool) : ByteBuf uses [Cli, Io] :=
   if i >= Cli.argc() || i > 4294967296 then cfg else
@@ -2582,8 +3206,8 @@ partial def parseArgs(cfg: ByteBuf, i: u64, options: bool) : ByteBuf uses [Cli, 
     let d := byteBufDrop(arg);
     parseArgs(cfg, i + 1, false)
   else if !dash then
-    let e := if setting(byteBufBytes(cfg), cFiles0()) != 0 then fail(lit("extra operand '"), byteBufBytes(arg), lit("'")) else 0;
-    let more := options && setting(byteBufBytes(cfg), cPosix()) = 0;
+    let e := if setting(byteBufBytes(cfg), cFiles0()) != 0 then refuse(lit("extra operand '"), byteBufBytes(arg), lit("'")) else 0;
+    let more := options && setting(byteBufBytes(cfg), cPosix()) = 0 && !fitsApple(byteBufBytes(cfg));
     let c := addRoot(cfg, byteBufBytes(arg), 0, n);
     let d := byteBufDrop(arg);
     parseArgs(c, i + 1, more)
@@ -2602,8 +3226,8 @@ partial def envValue(env: Bytes, i: u64, name: Bytes) : u64 :=
   let end := nulFrom(env, i);
   if end >= byteLen(env) then none() else envValue(env, end + 1, name)
 
--- POSIXLY_CORRECT makes GNU du take what follows the first operand for operands, count in 512-byte
--- blocks and change a detail of --exclude.
+-- POSIXLY_CORRECT makes GNU du take what follows the first operand for operands, as the du of macOS does,
+-- count in 512-byte blocks and change a detail of --exclude.
 partial def posixFromEnv(cfg: ByteBuf) : ByteBuf uses [Cli] :=
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
@@ -2613,26 +3237,40 @@ partial def unitFromEnv(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
   if setting(byteBufBytes(cfg), cBlockSet()) != 0 then cfg else
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
-  let posix := isMac() || setting(byteBufBytes(cfg), cPosix()) != 0;
+  let apple := fitsApple(byteBufBytes(cfg));
+  let posix := apple || setting(byteBufBytes(cfg), cPosix()) != 0;
   let base := cfgSet(cfg, cBlock(), if posix then 512 else 1024);
-  let v1 := if isMac() then none() else envValue(byteBufBytes(env), 0, lit("DU_BLOCK_SIZE="));
-  let v2 := if v1 != none() || isMac() then v1 else envValue(byteBufBytes(env), 0, lit("BLOCK_SIZE="));
+  let v1 := if apple then none() else envValue(byteBufBytes(env), 0, lit("DU_BLOCK_SIZE="));
+  let v2 := if v1 != none() || apple then v1 else envValue(byteBufBytes(env), 0, lit("BLOCK_SIZE="));
   let v3 := if v2 != none() then v2 else envValue(byteBufBytes(env), 0, lit("BLOCKSIZE="));
   if v3 > byteBufLen(env) then base else
   let end := nulFrom(byteBufBytes(env), v3);
   if end < v3 || end > byteBufLen(env) then base else
   let set := setBlockSize(base, byteBufSlice(env, v3, end));
-  if !isMac() then set
-  else if setting(byteBufBytes(set), cBlockSet()) = 0 || setting(byteBufBytes(set), cBlock()) < 512 then cfgSet(cfgSet(set, cBlock(), 512), cSuffix(), 0)
+  if !apple then set
+  else if setting(byteBufBytes(set), cBlockSet()) = 0 || setting(byteBufBytes(set), cBlock()) < 512 then cfgSet(cfgSet(cfgSet(set, cBlock(), 512), cSuffix(), 0), cHuman(), 0)
   else cfgSet(set, cSuffix(), 0)
 
+-- What the du of macOS makes of its options -d and -t. It compares in units, and nothing if -t is below 512.
+partial def resolveApple(cfg: ByteBuf) : ByteBuf :=
+  if !fitsApple(byteBufBytes(cfg)) then cfgSet(cfg, cGnu(), 1) else
+  let block := setting(byteBufBytes(cfg), cBlock());
+  let unit := if block < 512 then 512 else block;
+  let least := Bit.shr(setting(byteBufBytes(cfg), cThreshApple()), 9);
+  let depth := setting(byteBufBytes(cfg), cDepthApple());
+  let c := if depth = 0 then cfg else cfgSet(cfg, cMaxDepth(), depth - 1);
+  cfgSet(cfgSet(c, cThreshNeg(), 0), cThreshold(), if least = 0 then 0 else Bit.add(Bit.mul((least - 1) / (unit / 512), unit), 1))
+
 -- Settings that depend on more than one option.
-partial def resolve(cfg: ByteBuf) : ByteBuf uses [Cli, Io] :=
+partial def resolve(given: ByteBuf) : ByteBuf uses [Cli, Io] :=
+  let cfg := if isMac() then resolveApple(given) else given;
   let sum := setting(byteBufBytes(cfg), cSummarize()) != 0;
   let depth := setting(byteBufBytes(cfg), cMaxDepth());
   let deep := sum && setting(byteBufBytes(cfg), cDepthSet()) != 0;
-  let e1 := if sum && setting(byteBufBytes(cfg), cAll()) != 0 then fail(lit("cannot both summarize and show all entries"), lit(""), lit("")) else 0;
-  let e2 := if deep && depth != 0 then fail(lit("warning: summarizing conflicts with --max-depth"), lit(""), lit("")) else 0;
+  let e1 := if sum && setting(byteBufBytes(cfg), cAll()) != 0 then refuse(lit("cannot both summarize and show all entries"), lit(""), lit("")) else 0;
+  let sign := if depth >= 9223372036854775808 then append(byteBuf(0), lit("-")) else byteBuf(0);
+  let shown := appendU64(sign, if depth >= 9223372036854775808 then Bit.sub(0, depth) else depth);
+  let e2 := if deep && depth != 0 then refuse(lit("warning: summarizing conflicts with --max-depth="), byteBufBytes(shown), lit("")) else 0;
   let e3 := if deep then writeOnce(Io.stderr, lit("fdu: warning: summarizing is the same as using --max-depth=0\n")) else 0;
   let c1 := if sum then cfgSet(cfg, cMaxDepth(), 0) else cfg;
   let inodes := setting(byteBufBytes(c1), cInodes()) != 0;
@@ -2673,24 +3311,71 @@ def optionBits(cfg: Bytes) : u64 :=
   let b3 := Bit.or(b2, Bit.or(bitIf(cfg, cDerefArgs(), bFollowRoots()), bitIf(cfg, cCountLinks(), bCountLinks())));
   -- Only GNU du skips a file or directory that a second root or a followed link reaches again.
   let many := setting(cfg, cRoots()) > 1 || setting(cfg, cFiles0()) != 0 || setting(cfg, cDerefAll()) != 0;
-  let twice := many && !isMac();
-  let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else 0));
+  let apple := isMac() && setting(cfg, cGnu()) = 0;
+  let twice := many && !apple;
+  let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else if apple then bApple() else 0));
+  -- A total alone loses its timestamp. Replay every record, even when only the root is shown.
+  let when := Bit.and(setting(cfg, cTime()), 3);
+  if when != 0 then Bit.or(Bit.or(b4, bRecords()), Bit.shl(when, 19)) else
   let b5 := if Bit.and(b4, bOneFs() + bFollow() + bHashAll()) = 0 then Bit.or(b4, bLate()) else b4;
   let all := setting(cfg, cAll()) != 0;
-  let b6 := if twice || all || (isMac() && whole) then Bit.or(b5, bRecords()) else b5;
-  let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 then b6 else Bit.or(b6, bPairs()))
+  let b6 := if twice || all || (hasBulk() && whole) then Bit.or(b5, bRecords()) else b5;
+  let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 || apple then b6 else Bit.or(b6, bPairs()))
             else if isLinux() && !twice && Bit.and(b6, bOneFs()) = 0 then Bit.or(b6, bText()) else b6;
   -- A total cannot leave out what was seen before.
   let b8 := if setting(cfg, cMaxDepth()) != none() && !twice then Bit.or(b7, bTotals()) else b7;
   let plain := setting(cfg, cHuman()) = 0 && setting(cfg, cSuffix()) = 0 && setting(cfg, cThreshold()) = 0 && setting(cfg, cThreshNeg()) = 0;
   if plain then Bit.or(b8, bPlain()) else b8
 
+-- TZ can name a zoneinfo file, an absolute file or a POSIX rule.
+partial def localZone(env: Bytes) : ByteBuf uses [Io] :=
+  let i := envValue(env, 0, lit("TZ="));
+  let from := if byteAt(env, i) = 58 then Bit.add(i, 1) else i;
+  let end := nulFrom(env, from);
+  let value := appendRange(byteBuf(0), env, from, Bit.sub(end, from));
+  let folder := if byteAt(env, from) = 47 then byteBuf(0) else append(byteBuf(0), lit("/usr/share/zoneinfo/"));
+  let path := append(folder, byteBufBytes(value));
+  let fd := if i = none() then openRead(lit("/etc/localtime"))
+            else if end <= from then none() else openRead(byteBufBytes(path));
+  if fd = none() then value else
+  let z := readAll(fd, trunc(value, 0));
+  let c := closeFd(fd);
+  z
+
+partial def newClock(cfg: Bytes) : ByteBuf uses [Cli, Io] :=
+  let choice := setting(cfg, cTime());
+  if Bit.and(choice, 3) = 0 then byteBuf(0) else
+  let env := byteBuf(0);
+  let n := Cli.environ(mutBuf(env));
+  let style := Bit.shr(choice, 2);
+  let format := if style > 0 then timeStyle(cfg, style, false, false)
+                else timeStyle(byteBufBytes(env), envValue(byteBufBytes(env), 0, lit("TIME_STYLE=")), true, true);
+  let zone := localZone(byteBufBytes(env));
+  let total := byteBufPush64(byteBufPush64(byteBuf(0), timeBias()), 0);
+  let header := byteBufPush64(byteBufPush64(total, byteBufLen(format)), byteBufLen(zone));
+  let clock := append(append(header, byteBufBytes(format)), byteBufBytes(zone));
+  let len := byteBufLen(clock);
+  if len > 17592180000000 then clock else byteBufGrow(clock, (len + 7) / 8 * 8)
+
+
+partial def singleByteLocale() : bool uses [Cli] :=
+  let env := byteBuf(0);
+  let n := Cli.environ(mutBuf(env));
+  let all := envValue(byteBufBytes(env), 0, lit("LC_ALL="));
+  let ctype := if byteAt(byteBufBytes(env), all) = 0 then envValue(byteBufBytes(env), 0, lit("LC_CTYPE=")) else all;
+  let i := if byteAt(byteBufBytes(env), ctype) = 0 then envValue(byteBufBytes(env), 0, lit("LANG=")) else ctype;
+  let len := Bit.sub(nulFrom(byteBufBytes(env), i), i);
+  i = none() || len = 0 || (len = 1 && byteAt(byteBufBytes(env), i) = 67) || (len = 5 && equalAt(byteBufBytes(env), i, lit("POSIX"), 0))
+
 partial def main() : u64 uses [Cli, Atomic, Io, Dir] :=
   let blank := cfgSet(cfgSet(cfgSet(byteBuf(cBase()), cMaxDepth(), none()), cEol(), 10), cBlock(), 1024);
-  let parsed := patternsFirst(resolve(unitFromEnv(parseArgs(posixFromEnv(blank), 1, true))));
-  let bits := optionBits(byteBufBytes(parsed));
+  let args := resolve(unitFromEnv(parseArgs(posixFromEnv(blank), 1, true)));
+  let clock := newClock(byteBufBytes(args));
+  let parsed := patternsFirst(args);
+  let flags := optionBits(byteBufBytes(parsed));
+  let bits := if asApple(flags) && singleByteLocale() then Bit.or(flags, bLatin()) else flags;
   let set := cfgSet(parsed, cBits(), bits);
   let cfg := if byteBufLen(set) < 256 then byteBufGrow(set, 256) else set;
   -- Nothing would keep the workers from following links in circles without bHashAll.
   let serial := setting(byteBufBytes(cfg), cThreads()) = 1 || Bit.and(bits, bFollow() + bHashAll()) = bFollow();
-  walkLoop(byteBufBytes(cfg), byteBuf(0), newArena(if serial then 1 else 0), buffer(0), byteBuf(0), seenNew(), aBase(), 0)
+  walkLoop(byteBufBytes(cfg), clock, byteBuf(0), newArena(if serial then 1 else 0), buffer(0), byteBuf(0), seenNew(), aBase(), 0)

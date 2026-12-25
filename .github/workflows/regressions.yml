@@ -1,22 +1,36 @@
 name: Regression tests
 
 # The compiler, the runtime and the five command line tools on x64 Linux, with qemu also ARM64 Linux.
-# downloads.yml has the checks that need macOS; it runs for releases only.
+# Share the macOS checks with downloads.yml. Build Windows tests once on Linux.
 on:
   pull_request:
     paths:
       - 'bootstrap/**'
       - 'runtime/**'
+      - 'firec'
+      - 'tests/metal*'
+      - 'bench/macos_checks.sh'
+      - 'bench/metal_ci.py'
+      - 'bench/os_win_mock.h'
+      - 'tools/portable/**'
+      - '.github/actions/fire-setup/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
       - 'bench/dropin/**'
       - 'bench/languages/**'
       - '.github/workflows/regressions.yml'
   push:
-    branches: [main]
+    branches: [main, dropin-hillclimb]
     paths:
       - 'bootstrap/**'
       - 'runtime/**'
+      - 'firec'
+      - 'tests/metal*'
+      - 'bench/macos_checks.sh'
+      - 'bench/metal_ci.py'
+      - 'bench/os_win_mock.h'
+      - 'tools/portable/**'
+      - '.github/actions/fire-setup/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
       - 'bench/dropin/**'
@@ -26,6 +40,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: regressions-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -38,41 +56,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install the references, qemu and the linkers
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: linux-x64
+      - name: Install the pinned Lean toolchain for the full audit
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gawk jq pkg-config llvm qemu-user-static gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-x86-64
-          cargo install fd-find --version 10.5.2 --locked --root "$RUNNER_TEMP/fd"
-          echo "$RUNNER_TEMP/fd/bin" >> "$GITHUB_PATH"
-          python -m pip install --only-binary=:all: ziglang==0.15.2
-          python -c 'import ziglang; print(next(iter(ziglang.__path__)))' >> "$GITHUB_PATH"
-      - name: Install the pinned Z3
-        run: |
-          python - <<'EOF'
-          import hashlib, pathlib, subprocess, sys, zipfile
-          sys.path.insert(0, 'tools')
-          from release_solvers import ARCHIVES
-          platform, digest = ARCHIVES['linux-x64']
-          name = 'z3-4.15.4-' + platform
-          url = f'https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/{name}.zip'
-          archive = pathlib.Path('.fire-build/z3.zip'); archive.parent.mkdir(exist_ok=True)
-          subprocess.run(['curl', '--proto', '=https', '--retry', '3', '-fsSL', url, '-o', archive], check=True)
-          assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, 'Z3 archive has another digest'
-          zipfile.ZipFile(archive).extractall('.fire-build')
-          (pathlib.Path('.fire-build') / name).rename('.fire-build/z3-host')
-          EOF
-          z3="$PWD/.fire-build/z3-host"
-          mkdir -p "$z3/lib/pkgconfig"
-          mv "$z3/bin/libz3.so" "$z3/lib/"
-          chmod 755 "$z3/bin/z3"
-          printf 'Name: z3\nDescription: Pinned Z3 4.15.4 release solver\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$z3/lib/pkgconfig/z3.pc"
-          {
-            echo "PKG_CONFIG_PATH=$z3/lib/pkgconfig"
-            echo "LIBRARY_PATH=$z3/lib"
-            echo "LD_LIBRARY_PATH=$z3/lib"
-          } >> "$GITHUB_ENV"
-          echo "$z3/bin" >> "$GITHUB_PATH"
-      - run: sh bootstrap/build.sh --seed
+          toolchain=$(tr -d '[:space:]' < lean-toolchain)
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain "$toolchain"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Compiler
         run: |
           python -B bench/check_random_loops.py
@@ -84,12 +75,12 @@ jobs:
           python -B bench/check_inline.py
           python -B bench/check_byte_masks.py
           python -B bench/check_cpu_level.py
-          python -B bench/check_hbench.py
           python -B bench/check_languages.py
           python -B bench/check_source_limit.py
       - name: Runtime
         run: |
-          python -B bench/check_os_fire.py
+          python -B bench/check_os_fire.py --require-r5 --require-r7
+          python -B bench/check_os_win.py
           python -B bench/check_atomics.py
           python -B bench/check_partial_heap.py
           python -B bench/check_parallel_walk.py
@@ -97,18 +88,107 @@ jobs:
           python -B bench/dropin/check_bench_normalized.py
       - name: Build the five tools
         run: |
-          mkdir -p .fire-build/regressions
+          mkdir -p .fire-build/tools
           for tool in fdu ffd fgrep fjq fawk; do
-            ./firec build --release --target linux-x64 "examples/tools/pure/$tool.fire" -o ".fire-build/regressions/$tool"
+            ./firec build --release --target linux-x64 "examples/tools/pure/$tool.fire" -o ".fire-build/tools/$tool"
           done
-      - name: The five tools against their references
+      - name: Full audit including hbench, proof cache, the five differential suites and Lean
         run: |
           python -B bench/check_fdu_limits.py
-          for tool in fdu ffd fgrep fjq fawk; do
-            python -B "bench/dropin/test_$tool.py" ".fire-build/regressions/$tool"
-          done
+          python -B bench/check_audit_policy.py --require-lean
       - name: The five tools on random input
         run: |
-          python -B bench/dropin/fuzz_walk.py .fire-build/regressions/ffd .fire-build/regressions/fdu
-          python -B bench/dropin/fuzz_fgrep.py .fire-build/regressions/fgrep
-          python -B bench/dropin/fuzz_fawk.py .fire-build/regressions/fawk
+          python -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd .fire-build/tools/fdu
+          python -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep
+          python -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk
+      - name: Cross-build the Windows kits and runtime tests
+        run: |
+          sh tools/package_tools.sh .fire-build/windows/kits --target windows-x64 --target windows-arm64
+          python -B bench/check_os_win.py --build .fire-build/windows/runtime
+          python -B bench/check_os_fire.py --build-windows .fire-build/windows/os
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: .fire-build/windows/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # The full audit runs the baseline suites. Keep the v3 builds and process-heavy
+  # grep and jq suites off its critical path to the Windows runners.
+  linux-x64-v3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: linux-x64
+          scope: native
+      - name: Build and compare all five linux-x64-v3 tools against the host references
+        run: |
+          mkdir -p .fire-build/tools/v3
+          for tool in fdu ffd fgrep fjq fawk; do
+            binary=".fire-build/tools/v3/$tool"
+            ./firec build --release --target linux-x64-v3 "examples/tools/pure/$tool.fire" -o "$binary"
+            python -B "bench/dropin/test_${tool}.py" "$binary"
+          done
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: macos-arm64
+      - name: Check the SDK and every Metal service
+        run: python -B bench/metal_ci.py
+      - name: Build the native command line tools before the symbol and CLI checks
+        run: sh examples/tools/build.sh
+      - name: Check the compiled tools
+        run: python -B bench/check_compiled_security.py --tools-dir .fire-build/tools
+      - name: Run the macOS release checks
+        run: sh bench/macos_checks.sh
+
+  windows:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-windows-${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: windows
+      - run: python -B bench/check_os_win.py --run windows/runtime
+      - run: python -B bench/check_os_fire.py --run-windows windows/os
+      - name: The five tools
+        shell: python
+        run: |
+          import os, pathlib, shutil, subprocess, sys
+          archive, = pathlib.Path('windows/kits').glob(f"fire-tools-*-windows-{os.environ['RUNNER_ARCH'].lower()}.zip")
+          shutil.unpack_archive(archive, 'kit')
+          kit, = pathlib.Path('kit').iterdir()
+          subprocess.run([sys.executable, '-I', 'tools/portable/smoke.py', kit], check=True)

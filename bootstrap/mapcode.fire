@@ -3,24 +3,24 @@
 -- dup.4s vr,w9
 -- bsl.16b
 -- Runtime only calls this with a nonzero multiple of four, separate buffers.
-def zl(e,r):bool:=r<8&& let a:=ce(e);if a=5 then(let c:=neO(1319115776,r,0,0);true)else if a=1 then(let n:=imm(9,eN(e)%4294967296);let d:=emit(1308888352+r);true)else zl(e2(e),r)&&zl(e3(e),r+1)&& if a=8 then(zl(e4(e),r+2)&& let f:=neO(1851792384,r,r+1,r+2);true)else let g:=if a=10 then 1319142400 else if a=11 then 1856013312 else if a=12 then 1319148544 else if a<=16 then 1856015360 else if a=17||a=19 then 1855992832 else 1855994880;let h:=if a=17||a=18 then neO(g,r,r+1,r)else neO(g,r,r,r+1);let i:=if a=16 then emit(1847613440+r*33)else 0;true
+def zl(e,r):bool:=r<8&& let a:=ce(e);if a=5 then(let c:=neO(1319115776,r,0,0);true)else if a=1 then(let n:=imm(9,eN(e)%4294967296);let d:=eI(1308888352+r);true)else zl(e2(e),r)&&zl(e3(e),r+1)&& if a=8 then(zl(e4(e),r+2)&& let f:=neO(1851792384,r,r+1,r+2);true)else let g:=if a=10 then 1319142400 else if a=11 then 1856013312 else if a=12 then 1319148544 else if a<=16 then 1856015360 else if a=17||a=19 then 1855992832 else 1855994880;let h:=if a=17||a=18 then neO(g,r,r+1,r)else neO(g,r,r,r+1);let i:=if a=16 then eI(1847613440+r*33)else 0;true
 -- ldr q0,[x0],#16
 -- str q1,[x1],#16
 -- subs x2,x2,#4
 -- Emit only fixed syntax and normalized integer constants. Never splice a
 -- user-supplied identifier, comment, literal spelling or other raw text.
-def zR(g):bool:=let b:=emit(1019282432);if!zl(g,1)then(let c:=put(250,b);false)else let d:=emit(1015088161);let a:=emit(4043313218);let e:=emit(1409286145+(b-pc())%524288*32);let f:=emit(3596551104);true
+def zR(g):bool:=let b:=eI(1019282432);if!zl(g,1)then(let c:=put(250,b);false)else let d:=eI(1015088161);let a:=eI(4043313218);let e:=eI(1409286145+(b-pc())%524288*32);let f:=eI(3596551104);true
 def paSy(a):=if a=10 then"+"else if a=11 then"-"else if a=12 then"*"else if a=15 then"=="else if a=16 then"!="else if a=17 then"<"else if a=18 then"<="else if a=19 then">"else if a=20 then">="else aC(0,"unsupported map operator")
 -- The bounded proof text buffer is free after proveAll completes.
-def zo(e):=let h:=ce(e);if h=5 then a2("x")else if h=1 then(let n:=smN(eN(e)%4294967296);a2("u"))else let c:=smC(40);let a:=zo(e2(e));let d:=a2(if h=8 then"?"else paSy(h));let b:=zo(e3(e));let f:=if h!=8 then 0 else(let g:=smC(58);zo(e4(e)));smC(41)
-def Z1(i):=let a:=Cl(151);let b:=a2("#include <metal_stdlib>");let c:=smC(10);let d:=a2("using namespace metal; kernel void fire_map(");let e:=a2("device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &n [[buffer(2)]], uint i [[thread_position_in_grid]]) {");let f:=a2("if (i >= n) return; uint x = src[i]; dst[i] = ");let g:=zo(i);let h:=a2("; }");literal(6,ce(150),ce(151))
+def zo(e):=let h:=ce(e);if h=5 then a2("x")else if h=1 then(let n:=smN(eN(e)%4294967296);a2("u"))else let c:=sM(40);let a:=zo(e2(e));let d:=a2(if h=8 then"?"else paSy(h));let b:=zo(e3(e));let f:=if h!=8 then 0 else(let g:=sM(58);zo(e4(e)));sM(41)
+def Z1(i):=let a:=Cl(151);let b:=a2("#include <metal_stdlib>");let c:=sM(10);let d:=a2("using namespace metal; kernel void fire_map(");let e:=a2("device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &n [[buffer(2)]], uint i [[thread_position_in_grid]]) {");let f:=a2("if (i >= n) return; uint x = src[i]; dst[i] = ");let g:=zo(i);let h:=a2("; }");Aa(6,ce(150),ce(151))
 -- A relative address also works in a relocated PIE. Large source files can
 -- place the scalar function outside ADR's direct +/-1 MiB reach.
-def zW(b):=if b=0 then 0 else let a:=emit(eN(b));zW(e5(b))
+def zW(b):=if b=0 then 0 else let a:=eI(eN(b));zW(e5(b))
 -- adr xr,.
-def z5(r,c):=let a:=emit(268435456+r);let b:=imm(9,(a-c)*4);emit(3405774848+9*65536+r*33)
-def zp(d):=if d=0 then 0 else let a:=e1(d);let n:=e1(a)-2;let b:=emit(n);let c:=inBy(source()+pos(a)+1,n,0);zp(e5(d))
+def z5(r,c):=let a:=eI(268435456+r);let b:=imm(9,(a-c)*4);eI(3405774848+9*65536+r*33)
+def zp(d):=if d=0 then 0 else let a:=e1(d);let n:=e1(a)-2;let b:=eI(n);let c:=inBy(sC()+po(a)+1,n,0);zp(e5(d))
 -- adr x0,pc+8
-def zT(d):=let q:=ce(d+14);let a:=eD(q)=6&&ce(q+11)=0;let b:=if a then ce(q+10)else gridSweep(q,false);let c:=if a then 0 else gridSweep(q,true);let e:=put(d+10,pc());let f:=enterFrame(16);let g:=emit(268435520);let h:=emit(0);let i:=zp(e6(d));let j:=jHr(h);let k:=imm(1,eF(d));let o:=imm(2,ce(d+11));let l:=imm(3,e4(d));let s:=z5(4,b);let v:=if a then 0 else z5(5,c);let m:=if a then 0 else if taM()then grSh(q)else imm(6,0);let n:=cSt(if a then 5 else 7,toS(e1(q)));let p:=eXt(if a then"fire_distances_cell"else"fire_distances");leFr()
+def zT(d):=let q:=ce(d+14);let a:=eD(q)=6&&ce(q+11)=0;let b:=if a then ce(q+10)else gD(q,false);let c:=if a then 0 else gD(q,true);let e:=put(d+10,pc());let f:=eE(16);let g:=eI(268435520);let h:=eI(0);let i:=zp(e6(d));let j:=B4(h);let k:=imm(1,eF(d));let o:=imm(2,ce(d+11));let l:=imm(3,e4(d));let s:=z5(4,b);let v:=if a then 0 else z5(5,c);let m:=if a then 0 else if taM()then grSh(q)else imm(6,0);let n:=cSt(if a then 5 else 7,toS(e1(q)));let p:=BL(if a then"fire_distances_cell"else"fire_distances");leFr()
 -- adr x1,pc+8
-def paEv(d):=if eD(d)=4 then zT(d)else let u:=ce(d+14);let a:=e6(u);let b:=pc();let c:=e4(d)=1&&zR(a);let e:=put(d+10,pc());let f:=enterFrame(16);let g:=z5(4,ce(u+10));let r:=if c then z5(5,b)else imm(5,0);let h:=if c then Z1(a)else imm(6,0);let i:=imm(7,if c then e-b-5 else 0);let j:=e1(d);let k:=cgLS(pos(j)+e1(j));let l:=literal(0,source()+k,ce(d+9)-k);let m:=if eD(d)=2 then imm(1,0)else(let n:=emit(268435521);let o:=emit(0);let p:=zW(e6(d));jHr(o));let q:=imm(2,eF(d));let s:=imm(3,ce(d+11));let t:=eXt("fire_parallel");leFr()
+def paEv(d):=if eD(d)=4 then zT(d)else let u:=ce(d+14);let a:=e6(u);let b:=pc();let c:=e4(d)=1&&zR(a);let e:=put(d+10,pc());let f:=eE(16);let g:=z5(4,ce(u+10));let r:=if c then z5(5,b)else imm(5,0);let h:=if c then Z1(a)else imm(6,0);let i:=imm(7,if c then e-b-5 else 0);let j:=e1(d);let k:=cgLS(po(j)+e1(j));let l:=Aa(0,sC()+k,ce(d+9)-k);let m:=if eD(d)=2 then imm(1,0)else(let n:=eI(268435521);let o:=eI(0);let p:=zW(e6(d));B4(o));let q:=imm(2,eF(d));let s:=imm(3,ce(d+11));let t:=BL("fire_parallel");leFr()

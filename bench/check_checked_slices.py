@@ -3,6 +3,7 @@
 import ctypes
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -193,6 +194,14 @@ def check_runtime_and_kernels(arch_target: str = None, use_rosetta: bool = False
         wa_opt, wa_ref = emit_pair('waccept', 'c_waccept', WORD_ACCEPT_FIRE)
 
         if arch_target is None:
+            disassemble = ['otool', '-tV'] if sys.platform == 'darwin' else ['objdump', '-d']
+
+            def has_neon(asm, instruction):
+                # otool puts the lane arrangement on the opcode (umax.4s).
+                # ELF disassemblers put it on the vector register (umax v0.4s).
+                op, lanes = instruction.split('.')
+                return re.search(rf'\b{op}(?:\s+v[0-9]+)?\.{lanes}\b', asm) is not None
+
             for obj, must_have in [
                 (gr_opt, ('umax.4s', 'fmax.4s')),
                 (ng_opt, ('fcmgt.4s',)),
@@ -200,12 +209,12 @@ def check_runtime_and_kernels(arch_target: str = None, use_rosetta: bool = False
                 (ws_opt, ('cmeq.4s',)),
                 (wa_opt, ('cmeq.4s', 'bic.16b')),
             ]:
-                dis = subprocess.check_output(['otool', '-tV', str(obj)], text=True)
+                dis = subprocess.check_output([*disassemble, str(obj)], text=True)
                 for ins in must_have:
-                    assert ins in dis, f'{obj.name} missing expected ARM64 NEON ins {ins}'
+                    assert has_neon(dis, ins), f'{obj.name} missing expected ARM64 NEON ins {ins}'
             for obj in (gr_ref, ng_ref, fg_ref, ws_ref, wa_ref):
-                dis = subprocess.check_output(['otool', '-tV', str(obj)], text=True)
-                assert 'fcmgt.4s' not in dis and 'umax.4s' not in dis and 'cmeq.4s' not in dis, f'{obj.name} should be scalar'
+                dis = subprocess.check_output([*disassemble, str(obj)], text=True)
+                assert not any(has_neon(dis, ins) for ins in ('fcmgt.4s', 'umax.4s', 'cmeq.4s')), f'{obj.name} should be scalar'
 
         # Rename ref symbols via objcopy/separate harness? Simpler: link two tiny shared dylibs or C executables!
         # Let's link opt executable and ref executable using the same C harness via -DMODE!
@@ -516,7 +525,9 @@ test "checked Fire zig-lib bindings across all examples and ABI defenses" {
     try std.testing.expectError(error.InvalidInput, has_target.call(has_target.Words.fromSlice(empty_u32), 11));
 }
 ''')
-        subprocess.run(['zig', 'test', str(zig_test), *objs], check=True)
+        # With a target Zig takes the libSystem it brings along; that of a newer SDK can be one it does not know.
+        target = ['-target', 'aarch64-macos'] if sys.platform == 'darwin' else []
+        subprocess.run(['zig', 'test', *target, str(zig_test), *objs], check=True)
 
 
 def check_cross_targets():

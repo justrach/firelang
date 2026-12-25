@@ -73,8 +73,8 @@ def main(): u64 uses [Io] := {
   library calls that signed.
 - **Proofs**: before it builds, Fire proves that no `+ - *` overflows, no index is outside and no divisor is 0. It uses the
   conditions around: `while i < len(s) { ... s[i] ... i + 1 ...}`, `if d != 0 { ... x / d ... }`, or
-  `requires i < len(s)` at the function. Or avoid the question: `+= -= *=` and `+% -% *%` wrap at 2^64 and need no proof,
-  `at(s, i)` and `item(xs, i)` are 0 outside.
+  `requires i < len(s)` at the function. For checked subtraction use `x = x - y;`. The assignments `+= -= *=` and
+  `+%= -%= *%=` wrap at 2^64 like `+% -% *%`. `at(s, i)` and `item(xs, i)` return 0 outside.
 - **Buffers**: `push(b, x);` changes `b`. A function of yours may change its `ByteBuf` parameters too, and the caller has
   them behind the call: `def add(b: ByteBuf, x: u64): u64 := { push(b, x); len(b) }`, then `let n := add(b, 7);`. One that
   returns its buffer is a statement, `line(b, 7);`; within an expression, `print(push(b, x))`, it takes `b` away. So does

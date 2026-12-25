@@ -1,5 +1,6 @@
 """Strict differential conformance suite for fdu (drop-in replacement for du)."""
 import argparse
+import errno
 import os
 from pathlib import Path
 import random
@@ -16,6 +17,7 @@ from test_fgrep import is_emulated
 
 LIMIT = 30  # seconds for one run; an emulator on a busy machine can need more
 LINE_RE = re.compile(rb'^\d+\t.+\n$')
+WHY = {os.strerror(n).encode() for n in errno.errorcode}
 
 
 def resolve_bin(arg):
@@ -34,6 +36,28 @@ def find_ref_du():
         if found:
             return Path(found).resolve()
     raise SystemExit('reference du binary not found')
+
+
+def find_mac_du():
+    return Path('/usr/bin/du') if sys.platform == 'darwin' else None
+
+
+# What fdu has to do on macOS: what /usr/bin/du does with every command line that one takes, and what GNU du does with
+# the others. /usr/bin/du ends with 64 if it does not take one, and so does fdu if GNU du does not take it either. The
+# one exception is -B, by which /usr/bin/du means something else.
+def reference(args, mac, gnu, run):
+    """The status, stdout and stderr to compare with, or None if there is no GNU du and it takes one. `run` gives
+    those of one of the two; `mac` is None on other systems."""
+    ref = run(mac) if mac else None
+    if ref and not any(os.fsencode(arg)[:2] == b'-B' for arg in args):
+        if ref[0] != 64:
+            return ref
+    if not gnu:
+        return None
+    code, out, err = run(gnu)
+    if ref and ref[0] == 64 and code == 1 and (b"--help' for more" in err or b' argument ' in err):
+        return ref
+    return code, out, err
 
 
 def find_gnu_du(ref_du):
@@ -119,7 +143,7 @@ def apparent_du_oracle(cwd, args):
         if stat.S_ISDIR(st.st_mode):
             subtotal = 0
             with os.scandir(fs_path) as it:
-                entries = sorted(it, key=lambda e: e.name)
+                entries = list(it)
             for entry in entries:
                 child_disp = f'{disp_path}/{entry.name}' if disp_path != '.' else f'./{entry.name}'
                 subtotal += walk(Path(entry.path), child_disp, depth + 1)
@@ -199,6 +223,7 @@ def build_fixtures(root):
     os.symlink('a/b/data', links / 'to_file')
     os.symlink('../tree', links / 'to_tree')
     os.symlink('../empty_dir', links / 'to_empty')
+    os.symlink('round', links / 'round')
 
     odd = root / 'odd names'
     odd.mkdir()
@@ -226,7 +251,8 @@ GNU_FLAGS = [
     ['--block-size=G'], ['--block-size=512', '-a'], ['--block-size', '100'],
     ['-hk', '-a'], ['-kh', '-a'], ['-hb'], ['-kb'],
     ['-k', '-d0'], ['-k', '-d', '1'], ['-k', '-d1', '-a'], ['-k', '--max-depth=1'], ['-k', '--max-depth', '2'],
-    ['-k', '-t', '10K'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
+    ['-k', '-d', '-1'], ['-kad-2'], ['-k', '-d', ' +1'], ['-k', '-d', '-0'], ['-k', '-d', '-0x1'], ['-k', '-d', '9223372036854775807'], ['-k', '-d', '-1', '-d', '1'],
+    ['-k', '-t', '10K'], ['-m', '-t', '10K'], ['-ht', '5000'], ['-k', '-a', '-t', '10KB'], ['-k', '-t', '-10K'], ['-k', '-a', '-t4097'], ['-k', '-a', '--threshold=12KB'],
     ['-k', '-a', '--threshold=-4096'], ['-k', '-a', '-t', '0'], ['-k', '-a', '--th=12KB'], ['-k', '-a', '--thr', '12KB'],
     ['-k', '-a', '--exclude=*.bin'], ['-k', '-a', '--exclude', 'sub1'], ['-k', '-a', '--exclude=tree/sub1'],
     ['-k', '-a', '--exclude=sub1/deep'], ['-k', '-a', '--exclude=*/deep/*'], ['-k', '-a', '--exclude=[a-m]*'],
@@ -256,11 +282,15 @@ GNU_ROOTS = [
 # Exit status and stdout only: the messages differ in the program name and some details.
 GNU_ERRORS = [
     ['-s', '-a', 'tree'], ['-s', '-d', '1', 'tree'], ['-dx', 'tree'], ['-d', '1K', 'tree'], ['-d'], ['--max-depth'],
+    ['-s', '-d', '-1', 'tree'], ['-d', '- 1', 'tree'], ['-d', '-', 'tree'], ['-d', '-1 ', 'tree'], ['-d', '08', 'tree'], ['-d', '9223372036854775808', 'tree'], ['-d', '-9223372036854775809', 'tree'],
     ['-t', '-0', 'tree'], ['-t', 'x', 'tree'], ['-t', '1Y', 'tree'], ['-B', 'foo', 'tree'], ['-B0', 'tree'],
     ['-B', '99999999Y', 'tree'], ['--s', 'tree'], ['--total=3', 'tree'], ['-q', 'tree'], ['--exclude'],
-    ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'],
+    ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'], ['-X', 'tree', 'tree'], ['--files0-from=tree'],
     ['-kD', 'tree/broken_sym'], ['-kL', 'tree/broken_sym', 'hl_a'], ['-kaL', 'tree'], ['-k', '', 'hl_a'],
+    ['-k', 'tree/small.txt/', 'tree/small.txt/x', 'hl_a'], ['-k', 'n' * 300, 'hl_a'], ['-kD', 'links/round', 'hl_a'], ['-kL', 'links/round'],
     ['-k', 'nope', 'hl_a', 'nope2'],
+    # A link to a directory above it, between things that are fine.
+    ['-kL', 'links/a'], ['-kaL', 'tree/sub1', 'links/a', 'tree'], ['-hcL', 'hl_a', 'links/a/b/up'], ['-ksL', 'links/a/b'], ['-kLS', 'links/a'],
 ]
 # How GNU du picks a unit when no option does. Linux only: fdu reads /proc/self/environ.
 UNIT_ENVIRONMENTS = [
@@ -271,31 +301,52 @@ UNIT_ENVIRONMENTS = [
 ]
 
 
-def run_gnu_cases(candidate, gnu_du, work, env):
-    """Every option on every root, against GNU du. On Linux both list a directory in readdir
-    order, so the output has to match line for line, including which name of a hard-linked file
-    gets its size. On other systems GNU du may order entries differently, so lines are sorted."""
+def reasons(err):
+    """Why things could not be read, in the words of the system: '' where du has none. The rest of a message is the
+    program's own affair."""
+    said = [(text, text.rstrip().rsplit(b': ', 1)[-1]) for text in re.split(rb'(?:^|\n)[^\n ]*du: ', err)]
+    return sorted(why if why in WHY else b'' for text, why in said if why in WHY or text.startswith(b'cannot access '))
+
+
+def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
+    """Every option on every root, against GNU du and on macOS the du there. On Linux both list a
+    directory in readdir order, so the output has to match line for line, including which name of a
+    hard-linked file gets its size. All cases that differ are reported."""
     exact = sys.platform.startswith('linux')
+    wrong, left_out = [], []
 
     def check(args, cwd=work, more_env=None, stdin=b'', out_only=False, user=None, exe=candidate):
         e = {**env, **(more_env or {})}
-        ref = run_tool(gnu_du, args, cwd, e, stdin, user)
+        ran = []
+
+        def run(du):
+            ran.append(du)
+            done = run_tool(du, args, cwd, e, stdin, user)
+            return done.returncode, done.stdout, done.stderr
+
+        ref = reference(args, mac_du, gnu_du, run)
+        if ref is None:
+            left_out.append(args)
+            return 0
+        code, b, err = ref
         cand = run_tool(exe, args, cwd, e, stdin, user)
-        label = f'GNU {args} {more_env or ""}'
-        if cand.returncode != ref.returncode:
-            raise AssertionError(f'{label}: exit {cand.returncode}, expected {ref.returncode}; {cand.stderr!r} {ref.stderr!r}')
-        if bool(cand.stderr) != bool(ref.stderr):
-            raise AssertionError(f'{label}: stderr {cand.stderr!r}, expected like {ref.stderr!r}')
-        a, b = cand.stdout, ref.stdout
-        if not exact:
-            a, b = sorted(a.split(b'\n')), sorted(b.split(b'\n'))
-        if a != b:
-            raise AssertionError(f'{label}: stdout mismatch\nexpected={ref.stdout!r}\ngot     ={cand.stdout!r}')
+        a = cand.stdout
+        expected = f'expected as {ran[-1]} {code} {b[-2000:]!r} {err[-2000:]!r}\ngot {cand.returncode} {a[-2000:]!r} {cand.stderr[-2000:]!r}'
+        same = (cand.returncode, bool(cand.stderr), reasons(cand.stderr)) == (code, bool(err), reasons(err))
+        if not same or a != b:
+            wrong.append(f'{args} {more_env or ""}: {expected}')
         return 1
+
+    def finish(passed):
+        if left_out:
+            print(f'NOTE: no GNU du here (brew install coreutils); left out {len(left_out)} cases that /usr/bin/du does not take')
+        if wrong:
+            raise AssertionError('\n'.join(wrong[:60]) + f'\n{len(wrong)} of {passed} cases differ')
+        return passed
 
     passed = 0
     for flags in GNU_FLAGS:
-        for roots in GNU_ROOTS if exact else GNU_ROOTS[:1]:
+        for roots in GNU_ROOTS:
             passed += check([*flags, *roots])
     for args in GNU_ERRORS:
         passed += check(args)
@@ -304,8 +355,35 @@ def run_gnu_cases(candidate, gnu_du, work, env):
     passed += check(['-k', '-a', '-X', '-', 'tree'], stdin=b'*.dat\nsmall*')
     passed += check(['-k', '--', 'tree'])
     passed += check(['tree', '-k', '-a'])
-    if not exact:
-        return passed
+    passed += check(['-k', '--all', 'tree', '--total'])
+    passed += denied_cases(candidate, work, check)
+    if mac_du:
+        # Around where -h and --si drop the decimal place or take the next unit.
+        sizes = work.parent / 'sizes'
+        sizes.mkdir()
+        for blocks in (2, 244, 245, 2427, 2430, 2441, 2535, 2550):
+            (sizes / str(blocks)).write_bytes(bytes(blocks * 4096))
+        # That du counts an operand each time, so a hundred of the largest come to just below a gigabyte.
+        for args in (['-h', '-a', 'sizes'], ['--si', '-a', 'sizes'], ['-h', '-a', '-S', 'sizes'], ['--si', '-c', *['sizes/2441'] * 100]):
+            passed += check(args, cwd=work.parent)
+        shutil.rmtree(sizes)
+        # Links that lead back up, with nothing before them that ends the run as well.
+        cycle = work.parent / 'cycle'
+        (cycle / 'below').mkdir(parents=True)
+        (cycle / 'file').write_bytes(bytes(9000))
+        for name, target in (('self', '.'), ('below/up', '..')):
+            (cycle / name).symlink_to(target)
+            for args in (['-k', '-L', 'cycle'], ['-k', '-a', '-L', 'cycle/file', 'cycle/below', 'cycle'], ['-k', '-L', '-S', 'cycle']):
+                passed += check(args, cwd=work.parent)
+            (cycle / name).unlink()
+        shutil.rmtree(cycle)
+        # Other filesystems are mounted in there. The second place is for a run on Linux with --mac-du.
+        for place, inside in (('/System/Volumes', '/System/Volumes/Data'), ('/dev', '/dev/shm')):
+            if os.path.ismount(inside):
+                for args in (['-k', '-x', place], ['-k', '-a', '-x', place], ['-k', '-x', '-L', place], ['-k', '-S', '-x', place]):
+                    passed += check(args)
+    if not exact or mac_du:
+        return finish(passed)
 
     for extra in UNIT_ENVIRONMENTS:
         for args in (['tree'], ['-a', 'tree'], ['-k', 'tree'], ['--apparent-size', '-a', 'tree'], ['--inodes', 'tree']):
@@ -354,7 +432,12 @@ def run_gnu_cases(candidate, gnu_du, work, env):
     passed += check(['-k', 'deep'], cwd=work.parent)
     passed += check(['-k', '-a', '-c', 'deep/'], cwd=work.parent)
 
-    # A directory without search permission, one without read permission. Root ignores both.
+    return finish(passed)
+
+
+def denied_cases(candidate, work, check):
+    """A directory without search permission, one without read permission. Root ignores both."""
+    passed = 0
     denied = work.parent / 'denied'
     for name in ('no_read', 'no_search', 'fine'):
         (denied / name / 'sub').mkdir(parents=True)
@@ -367,7 +450,7 @@ def run_gnu_cases(candidate, gnu_du, work, env):
     (denied / 'no_search').chmod(0o644)
     try:
         user = 65534 if os.geteuid() == 0 else None
-        for args in (['-k', 'denied'], ['-k', '-a', 'denied'], ['-s', '-k', 'denied/no_read', 'denied/no_search']):
+        for args in (['-k', 'denied'], ['-k', '-a', 'denied'], ['-s', '-k', 'denied/no_read', 'denied/no_search'], ['-b', 'denied'], ['-k', '-L', 'denied']):
             passed += check(args, cwd=work.parent, user=user, exe=exe)
     finally:
         for name in ('no_read', 'no_search'):
@@ -496,7 +579,7 @@ def build_thread_fixtures(root):
     return dirs
 
 
-def run_thread_cases(candidate, gnu_du, work, env):
+def run_thread_cases(candidate, gnu_du, work, env, bulk=False):
     """The same stdout, stderr and exit status for every thread count. On Linux stdout and the
     status are those of GNU du as well."""
     passed = 0
@@ -518,7 +601,7 @@ def run_thread_cases(candidate, gnu_du, work, env):
                 a, b = getattr(got, what), getattr(first, what)
                 if a != b:
                     raise AssertionError(f'{label}: {what} differs from -j 1\nexpected={b!r}\ngot     ={a!r}')
-            if exact and (got.returncode, got.stdout, bool(got.stderr)) != (ref.returncode, ref.stdout, bool(ref.stderr)):
+            if exact and (got.returncode, got.stdout, reasons(got.stderr)) != (ref.returncode, ref.stdout, reasons(ref.stderr)):
                 raise AssertionError(f'{label}: not like GNU du\nexpected={ref!r}\ngot     ={got!r}')
         return len(THREADS)
 
@@ -636,8 +719,8 @@ def run_thread_cases(candidate, gnu_du, work, env):
         passed += 1
     for args in (['-j', 'x', 'many'], ['-j', '', 'many'], ['-j-1', 'many'], ['-j2x', 'many'], ['--threads=', 'many'], ['-j'], ['--threads']):
         got = run_tool(candidate, args, top, env)
-        if got.returncode != 1 or got.stdout or not got.stderr:
-            raise AssertionError(f'{args}: expected exit 1 and a message, got {got!r}')
+        if got.returncode not in (1, 64) or got.stdout or not got.stderr:
+            raise AssertionError(f'{args}: expected exit 1, or 64 as on macOS, and a message, got {got!r}')
         passed += 1
 
     return passed + run_mounts(candidate, gnu_du, top, env) + run_changing_tree(candidate, top, env)
@@ -723,25 +806,10 @@ def verify_tab_lines(data, label):
             raise AssertionError(f'{label}: expected <size>\\t<path>\\n, got line {line!r}')
 
 
-def compare_outputs(cand_out, ref_out, sort_mode, label):
+def compare_outputs(cand_out, ref_out, label):
     verify_tab_lines(cand_out, label)
-    if sort_mode == 'exact':
-        if cand_out != ref_out:
-            raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
-        return
-    if sort_mode == 'sorted':
-        if sorted(cand_out.splitlines(keepends=True)) != sorted(ref_out.splitlines(keepends=True)):
-            raise AssertionError(f'{label}: sorted lines mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
-        return
-    if sort_mode == 'sorted-then-total':
-        c_lines = cand_out.splitlines(keepends=True)
-        r_lines = ref_out.splitlines(keepends=True)
-        if not c_lines or not r_lines or c_lines[-1] != r_lines[-1] or not c_lines[-1].endswith(b'\ttotal\n'):
-            raise AssertionError(f'{label}: total line mismatch\nexpected={r_lines[-1:]!r}\ngot     ={c_lines[-1:]!r}')
-        if sorted(c_lines[:-1]) != sorted(r_lines[:-1]):
-            raise AssertionError(f'{label}: body lines mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
-        return
-    raise ValueError(f'unknown sort_mode: {sort_mode}')
+    if cand_out != ref_out:
+        raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
 
 
 def run_bsd_denied_cases(candidate, ref_du, root, env):
@@ -769,19 +837,106 @@ def run_bsd_denied_cases(candidate, ref_du, root, env):
                 got = run_tool(candidate, [*prefix, *args], root, env, user=user)
                 if got.returncode != ref.returncode or not got.stderr:
                     raise AssertionError(f'{args} {prefix}: expected exit {ref.returncode} and a diagnostic, got {got!r}')
-                compare_outputs(got.stdout, ref.stdout, 'exact', f'{args} {prefix}')
+                compare_outputs(got.stdout, ref.stdout, f'{args} {prefix}')
                 passed += 1
     finally:
         denied.chmod(0o755)
     return passed
 
 
-def run_suite(candidate):
+def run_time_cases(candidate, gnu_du, root, env):
+    """Compare complete rows, including NULs, embedded newlines and subsecond timestamps."""
+    base = root / 'clock'
+    sub = base / 'nested'
+    sub.mkdir(parents=True)
+    leaf = sub / 'file'
+    leaf.write_bytes(b'clock')
+    sibling = base / 'also'
+    sibling.write_bytes(b'a second file')
+    (base / 'link').symlink_to('nested/file')
+    os.link(leaf, sub / 'same-inode')
+    # The newest descendant wins by a fraction, even when its line is omitted.
+    instant = 1709210096 * 10**9  # 2024-02-29 at 12:34:56 UTC
+    for path, offset in ((leaf, 987654321), (sibling, 123456789), (base / 'link', -10**9), (sub, -2 * 10**9), (base, -3 * 10**9)):
+        os.utime(path, ns=(instant - 60 * 10**9, instant + offset), follow_symlinks=False)
+    cases = [
+        (['--time', 'clock'], {}),
+        (['--time', '-ac', '--time-style=full-iso', 'clock'], {}),
+        (['--time-style', 'iso', '--time', '-bSc', 'clock'], {}),
+        (['--time', '--time-style=long-iso', '-a0', 'clock'], {}),
+        (['--time', '-d', '-1', '--time-style=+%s.%N', 'clock'], {}),
+        (['-d', '-1', 'clock'], {}),
+        (['-k', '--max-depth=-1', 'clock'], {}),
+        (['--time', '-d0', '--time-style=+%F/%R:%S.%6N', 'clock'], {}),
+        (['--time', '--exclude=nested', '--time-style=+%s.%N', '-c', 'clock'], {}),
+        (['--time', '--exclude=clock', '--time-style=+%s.%N', '-c', 'clock'], {}),
+        (['--time', '--time-style=+%Y %b %d %r %U %W %G %V %z %Z %:z %::z %:::z %3N %10N %q %s %c %%', 'clock'], {'TZ': 'America/Los_Angeles'}),
+        (['--time', '--time-style=+%a %A %B %j %F %T %z %Z', 'clock'], {'TZ': 'Asia/Kathmandu'}),
+        (['--time', '--time-style=+%s:%3N:%%:%#Z:%^a:%^b:%_d:%Z', 'clock'], {}),
+        (['--time', '--time-style=+%F %T %z %Z', 'clock'], {'TZ': 'EST5EDT,M3.2.0,M11.1.0'}),
+        (['--time', '--time-style=+%Y%m%d-%H%M%S-%z-%Z', 'clock'], {'TZ': 'UTC0'}),
+        (['--time', '--time-style=+%s.%N', '-Lac', 'clock'], {}),
+        (['--time', '--time-style=+%s.%N', '--inodes', '-ac', 'clock'], {}),
+        (['--time', '--time-style=+%F\n%T', 'clock'], {}),
+        (['--time', '--time-style=+', 'clock'], {}),
+        (['--time-style=iso', 'clock'], {}),
+        (['--time-style=bogus', 'clock'], {}),
+        (['--time', 'clock'], {'TIME_STYLE': 'full-iso'}),
+        (['--time', 'clock'], {'TIME_STYLE': 'posix-iso'}),
+        (['--time', 'clock'], {'TIME_STYLE': 'locale'}),
+        (['--time', 'clock'], {'TIME_STYLE': 'posix-locale'}),
+        (['--time', 'clock'], {'TIME_STYLE': '+%s\nunused'}),
+        (['--time', '--time-style=iso', 'clock'], {'TIME_STYLE': 'bad'}),
+        (['--time', '--time-style=iso', '--time-style=full-iso', 'clock'], {}),
+        (['--time', '--time-style=bogus', 'clock'], {}),
+        (['--time=mtime', 'clock'], {}),
+        (['--time=', 'clock'], {}),
+        (['--time=wrong', 'clock'], {}),
+    ]
+    # Looking at a directory can advance atime. A file's stat does not read its contents.
+    cases.extend(([f'--time={mode}', '--time-style=full-iso', 'clock/nested/file'], {})
+                 for mode in ('atime', 'access', 'use', 'ctime', 'status', 'a', 'st'))
+    # A broad tree makes parallel replay and the serial walk visit the same records.
+    wide = root / 'many-clocks'
+    wide.mkdir()
+    for i in range(64):
+        folder = wide / str(i)
+        folder.mkdir()
+        file = folder / 'child'
+        file.write_bytes(b'child')
+        os.utime(file, ns=(instant, instant + i))
+        os.utime(folder, ns=(instant, instant))
+    os.utime(wide, ns=(instant, instant))
+    cases.append((['--time', '--time-style=full-iso', '-ac', 'many-clocks'], {}))
+    old = root / 'pre-epoch'
+    old.mkdir()
+    early = old / 'midnight'
+    early.touch()
+    for path in (old, early):
+        os.utime(path, ns=(-10**9, -10**9))
+    cases.append((['--time', '--time-style=+%F %T %s %-N %e %k %l %c', '-ac', 'pre-epoch'], {}))
+    passed = 0
+    stock = os.path.samefile(candidate, gnu_du)
+    for args, more in cases:
+        e = {**env, 'TZ': 'UTC', **more}
+        ref = run_tool(gnu_du, args, root, e)
+        for prefix in ([[]] if stock else [[], ['-j', '1'], ['-j', '4']]):
+            got = run_tool(candidate, [*prefix, *args], root, e)
+            if (got.returncode, got.stdout, bool(got.stderr)) != (ref.returncode, ref.stdout, bool(ref.stderr)):
+                raise AssertionError(f'{args} {more} {prefix}: expected {ref!r}, got {got!r}')
+            passed += 1
+    return passed
+
+
+def run_suite(candidate, bulk=False, mac_du=None):
     global LIMIT
     if is_emulated(candidate):
         LIMIT = 150
     ref_du = find_ref_du()
     gnu_du = find_gnu_du(ref_du)
+    mac_du = mac_du or find_mac_du()
+    ref_du = mac_du or ref_du
+    wrong = None
     bsd_stock = is_bsd_stock_du(candidate)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -794,46 +949,43 @@ def run_suite(candidate):
         env = make_env(home)
 
         posix_cases = [
-            ('default tree', ['tree'], work, 'sorted'),
-            ('default cwd', [], work / 'hl_a', 'sorted'),
-            ('-s tree', ['-s', 'tree'], work, 'exact'),
-            ('-s empty_dir', ['-s', 'empty_dir'], work, 'exact'),
-            ('-s zero file', ['-s', 'tree/zero.bin'], work, 'exact'),
-            ('-k tree', ['-k', 'tree'], work, 'sorted'),
-            ('-s -k tree', ['-s', '-k', 'tree'], work, 'exact'),
-            ('-a tree', ['-a', 'tree'], work, 'sorted'),
-            ('-a -k tree', ['-a', '-k', 'tree'], work, 'sorted'),
-            ('-c tree', ['-c', 'tree'], work, 'sorted-then-total'),
-            ('-s -c multi', ['-s', '-c', 'tree', 'empty_dir'], work, 'exact'),
-            ('-c -k hardlink dirs', ['-c', '-k', 'hl_a', 'hl_b'], work, 'exact'),
-            ('-d 0 tree', ['-d', '0', 'tree'], work, 'exact'),
-            ('-d 1 tree', ['-d', '1', 'tree'], work, 'sorted'),
-            ('-d 2 tree', ['-d', '2', 'tree'], work, 'sorted'),
-            ('-d 1 -c tree', ['-d', '1', '-c', 'tree'], work, 'sorted-then-total'),
-            ('multi-path args', ['-s', 'tree', 'empty_dir', 'tree/small.txt'], work, 'exact'),
-            ('hardlink dedup dir order ab', ['-s', 'hl_a', 'hl_b'], work, 'exact'),
-            ('hardlink dedup dir order ba', ['-s', 'hl_b', 'hl_a'], work, 'exact'),
-            ('hardlink dedup same dir', ['-s', 'hl_same'], work, 'exact'),
-            ('hardlink dedup file args', ['-s', 'hl_a/shared.bin', 'hl_b/shared_link.bin'], work, 'exact'),
-            ('symlink dir not followed', ['-s', 'tree/sym_dir'], work, 'exact'),
-            ('symlink file not followed', ['-s', 'tree/sym_file'], work, 'exact'),
-            ('broken symlink ok', ['-s', 'tree/broken_sym'], work, 'exact'),
+            ('default tree', ['tree'], work),
+            ('default cwd', [], work / 'hl_a'),
+            ('-s tree', ['-s', 'tree'], work),
+            ('-s empty_dir', ['-s', 'empty_dir'], work),
+            ('-s zero file', ['-s', 'tree/zero.bin'], work),
+            ('-k tree', ['-k', 'tree'], work),
+            ('-s -k tree', ['-s', '-k', 'tree'], work),
+            ('-a tree', ['-a', 'tree'], work),
+            ('-a -k tree', ['-a', '-k', 'tree'], work),
+            ('-c tree', ['-c', 'tree'], work),
+            ('-s -c multi', ['-s', '-c', 'tree', 'empty_dir'], work),
+            ('-c -k hardlink dirs', ['-c', '-k', 'hl_a', 'hl_b'], work),
+            ('-d 0 tree', ['-d', '0', 'tree'], work),
+            ('-d 1 tree', ['-d', '1', 'tree'], work),
+            ('-d 2 tree', ['-d', '2', 'tree'], work),
+            ('-d 1 -c tree', ['-d', '1', '-c', 'tree'], work),
+            ('multi-path args', ['-s', 'tree', 'empty_dir', 'tree/small.txt'], work),
+            ('hardlink dedup dir order ab', ['-s', 'hl_a', 'hl_b'], work),
+            ('hardlink dedup dir order ba', ['-s', 'hl_b', 'hl_a'], work),
+            ('hardlink dedup same dir', ['-s', 'hl_same'], work),
+            ('hardlink dedup file args', ['-s', 'hl_a/shared.bin', 'hl_b/shared_link.bin'], work),
+            ('symlink dir not followed', ['-s', 'tree/sym_dir'], work),
+            ('symlink file not followed', ['-s', 'tree/sym_file'], work),
+            ('broken symlink ok', ['-s', 'tree/broken_sym'], work),
         ]
-
-        if sys.platform.startswith('linux'):
-            posix_cases = [(label, args, cwd, 'exact') for label, args, cwd, _ in posix_cases]
 
         passed = 0
         if sys.platform == 'darwin':
             passed += run_bsd_denied_cases(candidate, ref_du, root, env)
-        for label, args, cwd, sort_mode in posix_cases:
+        for label, args, cwd in posix_cases:
             ref = run_tool(ref_du, args, cwd, env)
             if ref.returncode != 0 or ref.stderr:
                 raise RuntimeError(f'reference du failed on {label}: rc={ref.returncode} err={ref.stderr!r}')
             cand = run_tool(candidate, args, cwd, env)
             if cand.returncode != 0 or cand.stderr:
                 raise AssertionError(f'{label}: expected rc=0, empty stderr; got rc={cand.returncode}, err={cand.stderr!r}')
-            compare_outputs(cand.stdout, ref.stdout, sort_mode, label)
+            compare_outputs(cand.stdout, ref.stdout, label)
             passed += 1
 
         error_cases = [
@@ -849,22 +1001,22 @@ def run_suite(candidate):
             if not cand.stderr:
                 raise AssertionError(f'{label}: expected non-empty stderr on error')
             if allow_partial:
-                compare_outputs(cand.stdout, ref.stdout, 'exact', label)
+                compare_outputs(cand.stdout, ref.stdout, label)
             elif cand.stdout:
                 raise AssertionError(f'{label}: expected empty stdout on error, got {cand.stdout!r}')
             passed += 1
 
         # `-b` is GNU only.
         b_cases = [
-            ('-b tree default walk', ['-b', 'tree'], work, 'sorted'),
-            ('-b -s tree', ['-b', '-s', 'tree'], work, 'exact'),
-            ('-b -a tree', ['-b', '-a', 'tree'], work, 'sorted'),
-            ('-b -s hardlink ab', ['-b', '-s', 'hl_a', 'hl_b'], work, 'exact'),
-            ('-b -s hardlink ba', ['-b', '-s', 'hl_b', 'hl_a'], work, 'exact'),
-            ('-b -s hardlink same', ['-b', '-s', 'hl_same'], work, 'exact'),
-            ('-b -a sub1', ['-b', '-a', 'tree/sub1'], work, 'sorted'),
-            ('-b -d 1 tree', ['-b', '-d', '1', 'tree'], work, 'sorted'),
-            ('-b -s -c multi', ['-b', '-s', '-c', 'hl_a', 'hl_b', 'tree/sym_dir'], work, 'exact'),
+            ('-b tree default walk', ['-b', 'tree'], work),
+            ('-b -s tree', ['-b', '-s', 'tree'], work),
+            ('-b -a tree', ['-b', '-a', 'tree'], work),
+            ('-b -s hardlink ab', ['-b', '-s', 'hl_a', 'hl_b'], work),
+            ('-b -s hardlink ba', ['-b', '-s', 'hl_b', 'hl_a'], work),
+            ('-b -s hardlink same', ['-b', '-s', 'hl_same'], work),
+            ('-b -a sub1', ['-b', '-a', 'tree/sub1'], work),
+            ('-b -d 1 tree', ['-b', '-d', '1', 'tree'], work),
+            ('-b -s -c multi', ['-b', '-s', '-c', 'hl_a', 'hl_b', 'tree/sym_dir'], work),
         ]
 
         # Validate Python apparent-bytes oracle against exact invariants even when skipped for BSD du.
@@ -883,7 +1035,7 @@ def run_suite(candidate):
             print(f'NOTE: candidate is macOS stock /usr/bin/du (lacks GNU -b); skipped {len(b_cases)} GNU -b cases '
                   '(enforced via Python GNU-du -b oracle for fdu and all other candidates).')
         else:
-            for label, args, cwd, sort_mode in b_cases:
+            for label, args, cwd in b_cases:
                 if gnu_du is not None:
                     ref = run_tool(gnu_du, args, cwd, env)
                     if ref.returncode != 0 or ref.stderr:
@@ -894,16 +1046,24 @@ def run_suite(candidate):
                 cand = run_tool(candidate, args, cwd, env)
                 if cand.returncode != 0 or cand.stderr:
                     raise AssertionError(f'{label}: expected rc=0, empty stderr; got rc={cand.returncode}, err={cand.stderr!r}')
-                compare_outputs(cand.stdout, expected_out, sort_mode, label)
+                compare_outputs(cand.stdout, expected_out, label)
                 passed += 1
 
         if gnu_du is not None and not bsd_stock:
-            passed += run_gnu_cases(candidate, gnu_du, work, env)
+            passed += run_time_cases(candidate, gnu_du, root, env)
+
+        if (gnu_du is not None or mac_du) and not bsd_stock:
+            try:
+                passed += run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk)
+            except AssertionError as error:
+                wrong = error
 
         if any(ref is not None and os.path.samefile(candidate, ref) for ref in (ref_du, gnu_du)):
             print('NOTE: the reference du has no -j; skipped the thread cases.')
         else:
-            passed += run_thread_cases(candidate, gnu_du, work, env)
+            passed += run_thread_cases(candidate, None if mac_du else gnu_du, work, env, bulk)
+        if wrong:
+            raise wrong
 
     print(f'test_fdu: {passed}/{passed} checks passed for {candidate}')
 
@@ -911,8 +1071,10 @@ def run_suite(candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate du/fdu binary')
+    parser.add_argument('--bulk', action='store_true', help='the program is that of bench/check_bulk.py, which as on macOS never goes by inode')
+    parser.add_argument('--mac-du', type=Path, help='the du of macOS, to compare with it on another system')
     args = parser.parse_args()
-    run_suite(resolve_bin(args.candidate))
+    run_suite(resolve_bin(args.candidate), args.bulk, args.mac_du)
 
 
 if __name__ == '__main__':

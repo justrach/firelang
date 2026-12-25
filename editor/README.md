@@ -22,7 +22,7 @@ Hover on `+` to see the overflow proof and `%` to see why the divisor is safe. H
 ## What gets checked
 
 - Native `firec --editor` reads the current source on stdin. It runs the ordinary checked-language proof pass, not `--system`, an executable build or `#eval`. It reports the first failure. A proof note belongs to one operation under the assumptions of its reachable paths, not to the whole program. Notes are cleared on edit and shown only after a successful check of that version.
-- In a project with `fire.toml`, `src/main.fire` and `tests/*.fire` include the pinned libraries from the saved `fire.lock`. The matching `firepkg` next to `firec` checks hashes and package proofs offline. Tests also include main, preferring its open buffer. Other documents are checked individually. Use `fire test` for the entire project. Trusted bootstrap fragments that require concatenation or system mode aren't standalone checked programs.
+- In a project with `fire.toml`, `src/main.fire` and `tests/*.fire` include the pinned libraries from the saved `fire.lock`. The matching `firepkg` next to `firec` checks hashes and package proofs offline. Tests also include main, preferring its open buffer. The combined source limit is 1 MiB of UTF-8, including the library and main prefixes. Other documents are checked individually. Use `fire test` for the entire project. Trusted bootstrap fragments that require concatenation or system mode aren't standalone checked programs.
 - Completion and declaration hovers use a lightweight source index, not a type checker. Restricted Mode keeps syntax and local names without invoking native tools or loading the project. Trust only reviewed code and toolchains: the compiler isn't a sandbox.
 
 ## Build from a checkout

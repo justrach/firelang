@@ -117,18 +117,18 @@ partial def trMeet(e:u64,truth:bool,x:u64,g:u64):u64:=
 
 -- The conditions on the way from an expression to node t: (condition, value, next),
 -- the innermost first. 1 is the end, and 0 says that t is not in the expression.
-partial def trOn(c:u64,v:u64,p:u64):u64:=let a:=alloc(3);let b:=put(a,c)+put(a+1,v)+put(a+2,p);a
+partial def trOn(c:u64,v:u64,p:u64):u64:=let a:=aL(3);let b:=put(a,c)+put(a+1,v)+put(a+2,p);a
 partial def trPath(e:u64,t:u64,p:u64):u64:=if e=0 then 0 else if e=t then p else let a:=ce(e);let b:=ce(e+2);let c:=trPathAll(b,t,p);if c!=0 then c else if a=8 then(let y:=trPath(ce(e+3),t,trOn(b,1,p));if y!=0 then y else trPath(ce(e+4),t,trOn(b,0,p)))else if a>=21&&a<=23 then trPath(ce(e+3),t,trOn(b,if a=22 then 0 else 1,p))else trPath(ce(e+3),t,p)
 partial def trPathAll(e:u64,t:u64,p:u64):u64:=if e=0 then 0 else let a:=trPath(e,t,p);if a!=0 then a else trPathAll(ce(e+5),t,p)
 -- The node with an obligation at a position. The position is that of its token.
-partial def trDuty(a:u64):bool:=a=6||a>=10&&a<=14||a=16||a=31||a=33||a>=36&&a<=41||slIO(a)||bitIsOp(a)||bbI(a)
-partial def trAt(e:u64,at:u64):u64:=if e=0 then 0 else if pos(ce(e+1))=at&&trDuty(ce(e))then e else let a:=trAtAll(ce(e+2),at);if a!=0 then a else let b:=trAt(ce(e+3),at);if b!=0 then b else trAt(ce(e+4),at)
+partial def trDuty(a:u64):bool:=a=6||a>=10&&a<=14||a=16||a=31||a=33||a>=36&&a<=41||Bq(a)||bI(a)||bbI(a)
+partial def trAt(e:u64,at:u64):u64:=if e=0 then 0 else if po(ce(e+1))=at&&trDuty(ce(e))then e else let a:=trAtAll(ce(e+2),at);if a!=0 then a else let b:=trAt(ce(e+3),at);if b!=0 then b else trAt(ce(e+4),at)
 partial def trAtAll(e:u64,at:u64):u64:=if e=0 then 0 else let a:=trAt(e,at);if a!=0 then a else trAtAll(ce(e+5),at)
-partial def trClauseAt(c:u64,at:u64):u64:=if c=0||pos(ce(c+1))=at then c else trClauseAt(ce(c+5),at)
+partial def trClauseAt(c:u64,at:u64):u64:=if c=0||po(ce(c+1))=at then c else trClauseAt(ce(c+5),at)
 -- The call that stops the program for a promise with "checks" at this position, or 0. The
 -- parser put it into the last bindings of the body.
-partial def trStopAt(e:u64,at:u64):u64:=if ce(e)!=7 then 0 else let b:=ce(e+2);let s:=if ce(b)=8 then ce(b+4)else 0;if s!=0&&ce(s)=6&&ce(s+8)=162&&pos(ce(s+1))=at then s else trStopAt(ce(e+3),at)
-partial def trTarget(d:u64,at:u64):u64:=let s:=trStopAt(ce(d+6),at);let c:=if s!=0 then 0 else trClauseAt(ce(d+5),at);let t:=if s!=0 then s else if c!=0 then c else if ce(d)=3&&pos(ce(ce(d+6)+1))=at then ce(d+6)else trAt(ce(d+6),at);let p:=if t=0||c!=0 then 1 else trPath(ce(d+6),t,1);put(732,t)+put(733,p)
+partial def trStopAt(e:u64,at:u64):u64:=if ce(e)!=7 then 0 else let b:=ce(e+2);let s:=if ce(b)=8 then ce(b+4)else 0;if s!=0&&ce(s)=6&&ce(s+8)=169&&po(ce(s+1))=at then s else trStopAt(ce(e+3),at)
+partial def trTarget(d:u64,at:u64):u64:=let s:=trStopAt(ce(d+6),at);let c:=if s!=0 then 0 else trClauseAt(ce(d+5),at);let t:=if s!=0 then s else if c!=0 then c else if ce(d)=3&&po(ce(ce(d+6)+1))=at then ce(d+6)else trAt(ce(d+6),at);let p:=if t=0||c!=0 then 1 else trPath(ce(d+6),t,1);put(732,t)+put(733,p)
 -- The first condition that has the wrong value.
 partial def trTurn(p:u64,g:u64):u64:=if p<=1 then 0 else let q:=trTurn(ce(p+2),g);if q!=0 then q else if trPeek(ce(p),g)=ce(p+1)then 0 else p
 partial def trClauseAny(c:u64):u64:=if ce(c+5)=0||trBelow(2)=0 then c else trClauseAny(ce(c+5))
@@ -145,7 +145,7 @@ partial def trBreak(e:u64,x:u64,g:u64):u64:=
     else trAim(r,if a=10 then max-p+1 else if p=0 then max else max/p+1,x,g))
   else if a=139||a=140 then trAim(ce(l+5),64+trBelow(2),x,g)
   else if a=33 then trAim(l,trPeek(e,g)*0+trBelow(12),x,g)
-  else if l=0||ce(l+5)=0||bitIsOp(a)||ce(l)!=5&&ce(l)!=6 then 0
+  else if l=0||ce(l+5)=0||bI(a)||ce(l)!=5&&ce(l)!=6 then 0
   else let i:=ce(l+5);let k:=trPeek(i,g);let last:=if a=94||a=95 then ce(i+5)else i;
   let width:=if a=132||a=133 then 8 else if a=134||a=135 then 4 else 1;
   let size:=if a=121||a=122 then 8 else 1;
@@ -188,7 +188,7 @@ partial def trHunt(x:u64,steps:u64):u64:=let r:=trTry(x,12);let k:=ce(728);let a
 -- An input counts only if it is a value of its types: a bool is 0 or 1, and a byte below 256.
 partial def trProperItems(l:u64,i:u64,t:u64):bool:=if i>=rtLoad(l)then true else let v:=rtLoad(l+8+i*8);if v!=trMask(t,v)then false else trProperItems(l,i+1,t)
 partial def trProper(p:u64,x:u64):bool:=p=0||(let t:=ce(p+1);let v:=rtLoad(x);(if t=2 then v<2 else trScalar(t)||trProperItems(v,0,t))&&trProper(ce(p+2),x+8))
-partial def trBroken(x:u64):u64:=if!trProper(ce(ce(709)+2),x)then 3 else let e:=pos(ce(ce(702)+1))=ce(725);let a:=if ce(726)=0||e&&ce(726)=1 then trCopy(ce(723),x)+put(726,if e then 2 else 1)+put(727,ce(702))else 0;1
+partial def trBroken(x:u64):u64:=if!trProper(ce(ce(709)+2),x)then 3 else let e:=po(ce(ce(702)+1))=ce(725);let a:=if ce(726)=0||e&&ce(726)=1 then trCopy(ce(723),x)+put(726,if e then 2 else 1)+put(727,ce(702))else 0;1
 partial def trSmallRuns(k:u64,max:u64,m:u64):u64:=if k>=max||ce(726)=2||ce(718)=0 then 0 else let x:=ce(722);let a:=trSmall(ce(ce(709)+2),x,k,m);let b:=trTry(x,0);trSmallRuns(k+1,max,m)
 partial def trRandomRuns(k:u64,n:u64):u64:=
   if k=0||ce(726)=2||ce(718)=0 then 0 else

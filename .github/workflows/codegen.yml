@@ -5,7 +5,7 @@ on:
   pull_request:
     paths: ['bootstrap/**', 'runtime/**', 'std/**', 'bench/**', 'tests/**', 'firec', '.github/workflows/codegen.yml']
   push:
-    branches: [main, 'claude/**']
+    branches: [main, dropin-hillclimb, 'claude/**']
     paths: ['bootstrap/**', 'runtime/**', 'std/**', 'bench/**', 'tests/**', 'firec', '.github/workflows/codegen.yml']
 
 permissions:
@@ -45,6 +45,9 @@ jobs:
       - name: The compiler compiles itself for every target
         if: ${{ matrix.part == 'checks' }}
         run: python3 -B bench/check_self_targets.py
+      - name: Register loops that return to buffer cleanup
+        if: ${{ matrix.part == 'checks' }}
+        run: python3 -B bench/check_loop_prefix.py
       - name: Termination and postconditions of measured loops
         if: ${{ matrix.part == 'checks' }}
         run: python3 -B bench/check_loop_promises.py
@@ -68,7 +71,11 @@ jobs:
         run: python3 -B bench/check_rotate.py
       - name: Byte searches, copies and comparisons in vector instructions
         if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: python3 -B bench/check_bytes_linux.py
+        run: |
+          python3 -B bench/check_bytes_linux.py
+          # GNU objdump cannot disassemble Mach-O. llvm supplies llvm-objdump.
+          llvm-objdump --version
+          python3 -B bench/check_cross_os_simd.py --require-simd
       - name: Parallel rows and sums, with accepted programs broken in turn
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: python3 -B bench/check_parallel.py

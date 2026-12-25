@@ -2,7 +2,7 @@
 """Loops written in other shapes, and small helpers that the compiler inlines (bootstrap/fold.fire).
 
 The register allocators know loops whose self-call is the last else arm. shTail and shNot turn the
-other shapes into that one, and foldInline puts small helpers in place of their calls. The programs
+other shapes into that one, and foldHelper puts small helpers in place of their calls. The programs
 print values computed here in Python. Then each rule is broken on purpose, one at a time, and the
 programs have to notice (proofs/LoopShape.lean has the rules as theorems, with counterexamples).
 
@@ -140,7 +140,7 @@ def both(firec, arm64, work):
     got = run(firec, arm64, work, PROGRAM, expected()) or run(firec, arm64, work, LARGE, [('large(1)', large())])
     # 150 calls of `mix` stay calls: as copies they are 300 multiplications and three times the code.
     size = (work / 'a.o').stat().st_size
-    return got or (f'{size} bytes for `large`' if size > 14000 else '')
+    return got or (f'{size} bytes for `large`' if size > 8000 else '')
 
 
 BROKEN = [
@@ -149,8 +149,8 @@ BROKEN = [
     ('arms swapped, test not negated', '+put(e+4,y)+put(e+2,shNot(e2(e)))', '+put(e+4,y)'),
     ('&& treated as ||', 'if a=21 then y else k,if a=21 then k else y', 'if a=21 then k else y,if a=21 then y else k'),
     ('true answers 0', 'shWord(t,3-a)', 'shWord(t,a-2)'),
-    ('a read moves behind a write', '(g&&(y3(c)||y0(b,p)<2)&&(foQu(b,true)||foQu(c,false)))', '(y3(c)||y0(b,p)<2)'),
-    ('no limit for the copies', '+foldSize(b)<=430', '+foldSize(b)<=25000'),
+    ('a read moves behind a write', 's&&(y3(c)||y0(e6(d),p)<2)then', '(y3(c)||y0(e6(d),p)<2)then'),
+    ('no limit for the copies', 'ce(299)+r>340', 'ce(299)+r>34000'),
     ('the copy keeps the old names', 'if b!=0&&ce(b)=7&&ce(b+9)!=0 then ce(b+9)else e7(j)', 'e7(j)'),
 ]
 

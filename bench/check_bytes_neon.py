@@ -40,18 +40,18 @@ REMOVED_EMITTERS = (
 )
 
 ALLOWED_NEON_BYTES_DEFS = {
-    'nbCb', 'nbCmpLt', 'nbCmpLen', 'nbFt',
-    'nbFs', 'nbMg', 'nbShrnFound', 'nbEmitHit64',
-    'nbCmpRemDelta', 'nbHD', 'nbGO',
-    'nbCopyLoops', 'nbEmitByteCopy', 'nbCA', 'nbLG', 'nbCopyG', 'nbByteCopy',
+    'nC', 'BK', 'Bm', 'nbFt',  # nbCb, nbCmpLt, nbCmpLen
+    'nF', 'Br', 'Bx', 'nbEmitHit64',  # nbFs, nbMg, nbShrnFound
+    'nD', 'nbHD', 'nbGO',  # nbCmpRemDelta
+    'nbCopyLoops', 'B2', 'nbCA', 'Bk', 'BJ', 'nbByteCopy',  # nbEmitByteCopy, nbLG, nbCopyG
     # byteFind, byteFindEither and byteFind2 (also after a Bit.or) share the
     # matchers xbFd and xbF3 in xbytes.fire, for both CPUs, and this one emitter.
-    'nbFindCmp', 'nbFindAdv', 'nbTo', 'nbFindCore', 'nbEmitFind',
+    'Bs', 'nbFindAdv', 'nbTo', 'B1', 'nbEmitFind',  # nbFindCmp, nbFindCore
     # byteEqMask and byteLtMask for any slice, index and byte (ops 154 and 155).
     'nbMask',
     # byteCount for any slice, range and byte (op 156).
     'nbCount',
-    'nbEqualLoop', 'nbEmitByteEqual', 'nbByteEqual',
+    'nbEqualLoop', 'BF', 'nbByteEqual',  # nbEmitByteEqual
     'neonBytesTry',
 }
 

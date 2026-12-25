@@ -1,0 +1,5 @@
+-- false claim: a caller believes more than a function that reads a view promises
+-- expect: cannot prove subtraction stays nonnegative
+def first(b: ByteBuf) : u64 ensures result < 256 := if byteBufLen(b) = 0 then 0 else let v := byteBufBytes(b); byteGet(v, 0)
+partial def f(x: u64) : u64 := let b := byteBufFill(1, x); let r := first(b); 254 - r
+#eval f(3)

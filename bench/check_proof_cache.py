@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that `fire check --incremental` never changes a verdict.
+"""Check that incremental checking, testing and building preserve verdicts.
 
 The cache keeps answers of the solver. A wrong key would give the answer to one
 question to another, so this check looks for programs that would show it:
@@ -41,7 +41,8 @@ theorem small() : mid() < 4 := by decide
 
 def edits(folder):
     # One trusted driver, an unrelated project and no inherited database.
-    for filename in ('fire', 'firec', 'bootstrap/project.sh', 'bootstrap/proofcache.c', '.fire-build/firec'):
+    for filename in ('fire', 'firec', 'bootstrap/project.sh', 'bootstrap/proofcache.c', '.fire-build/firec',
+                     'bootstrap/link.sh', 'bootstrap/build-cache.sh', 'bootstrap/console.tbd', 'bootstrap/linux_rt.py'):
         dest = folder / filename
         dest.parent.mkdir(mode=0o700, exist_ok=True)
         shutil.copy2(ROOT / filename, dest)
@@ -78,12 +79,58 @@ def edits(folder):
     source.write_text(PROGRAM)
     plain = run('check', '--json')
     assert plain.returncode == 0 and 'cache' not in json.loads(plain.stdout), plain
-    for action in ('build', 'run', 'test', 'explain'):
+    for action in ('run', 'explain'):
         assert run(action, '--incremental').returncode == 2
+    assert run('build', '--incremental', '--system', '--lib', 'x', 'src/main.fire', '-o', 'x.o').returncode == 2
+    assert run('check', '--incremental', '--axioms').returncode == 2
     assert not database.exists()
     cold = run('check', '--incremental', 'src/main.fire')
     assert cold.returncode == 0 and 'hits=0 ' in cold.stderr and 'misses=0' not in cold.stderr, cold
     assert database.is_file() and other.read_bytes() == b'never use this project-local cache'
+    # Checking, building and testing share answers. A hit must still produce
+    # fresh code and run every example, including examples in separate files.
+    # The first build also asks about optional rewrites skipped by --check.
+    for warm in (False, True):
+        built = run('build', '--incremental', '-o', 'demo')
+        assert built.returncode == 0 and re.search(r'hits=[1-9]\d* ', built.stderr), built
+        if warm:
+            assert 'misses=0' in built.stderr, built
+    demo = project / 'demo'
+    previous = demo.read_bytes()
+    assert subprocess.check_output([demo], text=True) == 'mid() = 1\n'
+    (project / 'tests/main.fire').write_text('theorem same() : mid() = 1 := by decide\n')
+    second = project / 'tests/more.fire'
+    second.write_text('#eval spare()\n')
+    plain = run('test', '--json')
+    expected = json.loads(plain.stdout)
+    assert plain.returncode == 0 and 'spare() = 42' in expected['output'], plain
+    for warm in (False, True):
+        tested = run('test', '--json', '--incremental')
+        report = json.loads(tested.stdout)
+        stats = report.pop('cache')
+        assert tested.returncode == 0 and report == expected and stats['hits'] >= 3, tested
+        if warm:
+            assert stats['misses'] == 0, tested
+    second.write_text('theorem falseClaim() : mid() = 0 := by decide\n')
+    failed = run('test', '--json', '--incremental')
+    failure = json.loads(failed.stdout)
+    assert failed.returncode and 'tests/more.fire' in failure['diagnostic'] and failure['cache']['misses'], failed
+    source.write_text(PROGRAM.replace(':= 1', ':= 42'))
+    rejected = run('build', '--incremental', '-o', 'demo')
+    assert rejected.returncode and 'cannot prove theorem' in rejected.stderr and demo.read_bytes() == previous, rejected
+    source.write_text(PROGRAM.split('#eval')[0] + 'def main() : u64 := mid()\n')
+    for target in ('linux-x64', 'macos-arm64'):
+        args = ('build', '--target', target, '--lib', 'example')
+        for name, flags in (('plain.o', ()), ('warm.o', ('--incremental',))):
+            compiled = run(*args, *flags, '-o', name)
+            assert compiled.returncode == 0, compiled
+        assert (project / 'plain.o').read_bytes() == (project / 'warm.o').read_bytes()
+        # Output larger than the socket buffer must be drained before waitpid.
+        large = ''.join(f'#eval {i}\n' for i in range(12000)).encode()
+        normal = subprocess.check_output([compiler, '--' + target], input=large, timeout=30)
+        cached = subprocess.run([compiler.with_name('fireproof'), compiler.parent, '--emit', '--' + target],
+                                input=large, capture_output=True, check=True, timeout=30)
+        assert len(normal) > 131072 and normal == cached.stdout
     check('-- moved declaration offsets\n' + PROGRAM, False)
     check(PROGRAM.replace(':= 1', ':= 2'))
     # An unrelated declaration moves every later name.
@@ -260,6 +307,14 @@ def edits(folder):
     compiler.write_text('#!/bin/sh\nexit 0\n')
     broken = run('check', '--json', '--incremental')
     assert broken.returncode != 0 and 'incomplete proof cache protocol' in json.loads(broken.stdout)['diagnostic']
+    # A valid end frame without an object, or a failed compiler after writing
+    # part of one, must never replace a checked library.
+    lib = project / 'warm.o'
+    keep = lib.read_bytes()
+    for size, status in ((40, 0), (64, 1)):
+        compiler.write_text(f'#!/bin/sh\nhead -c {size} /dev/zero\nexit {status}\n')
+        broken = run('build', '--incremental', '--lib', 'example', '-o', 'warm.o')
+        assert broken.returncode and lib.read_bytes() == keep, broken
     # A worker that is still busy after a failure must not hold up the report.
     compiler.write_text('#!/bin/sh\nsleep 25 < /dev/null > /dev/null 2>&1 &\nexit 1\n')
     start = time.monotonic()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared frame words (`cgPlan` in bootstrap/frame.fire) against an oracle.
+"""Shared frame words (`cP` in bootstrap/frame.fire) against an oracle.
 
 Exclusive arms of an `if` take turns on one range of frame words and saved
 registers, and a let gives back the words that computed its value. What
@@ -664,14 +664,14 @@ def wide(arms):
 
 # Ways to break the planner. Each must make at least one program fail.
 MUTANTS = {
-    'forget the longer arm': ('put(200,xMx(t,cell(200)))+', 'put(200,cell(200))+'),
-    'forget the registers of the longer arm': ('put(211,xMx(u,cell(211)))', 'put(211,cell(211))'),
-    'share the words of a nat': ('else if cell(e+6)=3 then b6(e)else cgSlot(1);put(e+9,m)', 'else cgSlot(cell(e+6));put(e+9,m)'),
-    'share a header that a jump carries': ('put(298,if e!=0&&cgRebinds(e,cell(202))then 1 else 0)', 'put(298,0)'),
-    'put the result inside the arms': ('else cgSlot(1);put(e+9,m)', 'else if a=8 then(let x:=cgSlot(1);r)else cgSlot(1);put(e+9,m)'),
+    'forget the longer arm': ('put(200,xMx(t,ce(200)))+', 'put(200,ce(200))+'),
+    'forget the registers of the longer arm': ('put(211,xMx(u,ce(211)))', 'put(211,ce(211))'),
+    'share the words of a nat': ('else if e6(e)=3 then b6(e)else cgSl(1);put(e+9,m)', 'else cgSl(e6(e));put(e+9,m)'),
+    'share a header that a jump carries': ('put(298,if e!=0&&cgRe(e,ce(202))then 1 else 0)', 'put(298,0)'),
+    'put the result inside the arms': ('else cgSl(1);put(e+9,m)', 'else if a=8 then(let x:=cgSl(1);r)else cgSl(1);put(e+9,m)'),
     'give back the word of the let too': ('let i:=cgFree(s+8);put(d+9,s)', 'let i:=cgFree(s);put(d+9,s)'),
-    'forget the largest frame': ('put(200,xMx(cell(287),cell(200)))', 'cell(200)'),
-    'give back the bounds of an array slice': ('!arrLocal(d)&&(', 'cell(d)!=30&&('),
+    'forget the largest frame': ('put(200,xMx(ce(287),ce(200)))', 'ce(200)'),
+    'give back the bounds of an array slice': ('!arLo(d)&&(', 'ce(d)!=30&&('),
     'reserve a word too little for a header': ('let c:=put(200,b+a);b', 'let c:=put(200,b+a-8);b'),
 }
 

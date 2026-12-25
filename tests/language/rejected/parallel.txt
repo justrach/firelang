@@ -13,7 +13,7 @@ def f(): u64 := parSum(one, 10)
 ### 1:17 expected parFor(owner, count, worker, ...), parRows(bytes, count, width, worker, ...) or parSum(count, worker, ...)
 def f(): u64 := parSum(10, i * i)
 
-### 2:28 a parallel worker takes (u64, Atomics) for parFor, (u64, MutBytes) for parRows or (u64) for parSum, then up to four u64, Bytes or View, and returns u64; it uses at most [Atomic, Files.Read, Cli, Io, Dir]
+### 2:28 a parallel worker takes (u64, Atomics) for parFor, (u64, MutBytes) for parRows or (u64) for parSum, then up to four u64, Bytes or View, and returns u64; it uses at most [Atomic, Files.Read, Cli, Io, Dir, Proc]
 def ok(i: u64): bool := i % 3 = 0
 def f(): u64 := parSum(10, ok)
 

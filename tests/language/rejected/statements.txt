@@ -136,3 +136,24 @@ def f(b: ByteBuf, n: u64): ByteBuf := { if n < 5 { push(b, 1); } else push(b, 2)
 
 ### 1:62 expected '{'
 def f(n: u64): u64 := { let x := 1; if n < 5 { x = 2; } else return 3; x }
+
+### 4:3 unused ByteBuf; assign it with b := ... or discard it with let _ := ...
+def reads(b: ByteBuf, n: u64) : ByteBuf := { let c := byteBuf(n); push(c, len(b)); c }
+def f() : u64 := {
+  let b := byteBuf(10);
+  reads(b, 3);
+  len(b)
+}
+
+### 2:3 unused ByteBuf; assign it with b := ... or discard it with let _ := ...
+def f() : u64 := {
+  byteBuf(3);
+  0
+}
+
+### 3:3 unused ByteBuf; assign it with b := ... or discard it with let _ := ...
+def fresh(n: u64) : ByteBuf := byteBuf(n)
+def f() : u64 := {
+  fresh(3);
+  0
+}

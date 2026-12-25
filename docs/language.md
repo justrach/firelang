@@ -33,16 +33,24 @@ def digits(s: Bytes) : u64 := {
 |---|---|
 | `let x := e;` | begins the name `x`, which ends with its block. It may hide an `x` from outside. If the block then never uses the new one, that is an error, because `x := e;` was probably meant |
 | `x := e;` or `x = e;` | changes a name that exists already |
-| `x += e;` `-=` `*=` `/=` `%=` | the same with an operator; `+= -= *=` wrap at 2^64 like `+% -% *%` |
-| `push(b, 1);` | changes `b`: a call that takes a `ByteBuf` first and returns one gives it back to the same name. `add(b, 1);` with any other result changes `b` too, if `add` does |
+| `x += e;` `-=` `*=` | wrap at 2^64 like `+% -% *%` |
+| `x +%= e;` `-%=` `*%=` | explicit spellings of the same wrapping assignments |
+| `x /= e;` `%=` | divide or take the remainder. Fire must prove that the divisor is nonzero |
+| `push(b, 1);` | assigns the returned buffer to `b`. If a function returns another argument, that name gets the result. `add(b, 1);` with any other result changes `b` too, if `add` does |
 | `if c { } else if d { } else { }` | without a value; `if c then a else b` is a value |
 | `while c { }` | |
 | `for line in lines(s) { }` | every line without its `\n`, as a part of `s`; also `words(s)`, and `split(s, c)` for the parts between the bytes `c` |
 | `for x in items(xs) { }` | every number of a list; `bytes(s)`: every byte of a text |
-| `let a, b := words(s);` | names the first words; also `split(s, c)`, `lines(s)`, `items(xs)` and `bytes(s)`. What is not there is `""` or 0, what is left over is ignored |
+| `let a, b := words(s);` | names the first words; also `split(s, c)`, `lines(s)`, `items(xs)` and `bytes(s)`, including `bytes("AB")`. What is not there is `""` or 0, what is left over is ignored |
 | `for i in a..b { }` | `i` from `a` to `b - 1`; `b` is read once; `i += 1;` in the body skips one (if the body sets `i` to 2^64 - 1, the next round has 0) |
 | `break;` `continue;` `return e;` `throw E;` | `return` and `throw` leave the function |
 | `s += try f(x);` | a `try` may stand inside of a value; without `catch`, its error leaves the function |
+
+For a subtraction that must stay nonnegative, write `left = left - used;`.
+Fire rejects it unless the surrounding conditions or the function's requirements
+prove that `used <= left`. Both `left -= used;` and `left -%= used;` give
+`18446744073709551614` when `left` is 3 and `used` is 5. The same choice
+between a proved expression and wrapping assignment applies to addition and multiplication.
 
 `f"{n}: {name}\n"` builds a text: a new `ByteBuf` with the parts one after the other. A value in braces is a `u64`, which is written in decimal, or `Bytes` or a `ByteBuf`. A width follows a colon: `{n:6}` puts spaces in front of a number, `{n:06}` zeros, and `{name:20}` puts spaces behind a text. `{{` and `}}` stand for braces. `append(b, f"...")` writes the parts to `b` without a buffer in between.
 
@@ -71,6 +79,7 @@ def main() : u64 uses [Io] := {
 
 - **A call as a statement changes the buffer**: `line(out, 7);` means `out := line(out, 7);`. Inside of an expression, `print(push(b, 1))`, the call takes `b` away, and `let c := push(b, 1);` gives the buffer the name `c`.
 - **A function that only reads its buffer borrows it.** The caller keeps the buffer. Reading is `len(x)`, `x[i]`, `x[i..j]`, a loop over it, a value in `f"{x}"`, or handing it to a function that only reads. The compiler finds this out from the body, or you write `Bytes` for the parameter, which also takes texts and parts of them.
+- **A fresh buffer needs a destination when the function only borrows its input.** If `reads(b, 3)` only reads `b` and returns a new buffer, write `b := reads(b, 3);` to replace it, `let c := reads(b, 3);` to keep both, or `let _ := reads(b, 3);` to discard the result.
 - **A function that changes its buffer hands it back.** After `let n := add(b, 1);` the caller has `b` with the change, whatever `add` returns and however many buffers it changes. The function may also assign to the name, `b := byteBuf(0);`, or change the buffer through other functions. Operands are evaluated from left to right, so `add(b, 1) * 10 + add(b, 2)` is what it looks like. The two buffers of one call must be different ones.
 - **It takes the buffer away** if it returns it, gives it another name (`let c := b`), or hands it to a function that takes it away. So do functions that change it and have `throws` or `ensures`, or stand in a contract, a theorem or a parallel loop: these have no way to hand it back. Return the buffer there. If only one branch of an `if` takes a buffer, it is gone behind the `if`.
 - A new buffer without a name can be an argument too, `f(push(byteBuf(0), 1))`. It is freed after the call. So is a buffer whose name ends.
@@ -168,6 +177,12 @@ def half(x: u64) : u64
 
 A caller can rely on the condition after a successful call. Fire still proves that each test can run safely, including its arithmetic, function calls and reads of owned values. The test runs even if its caller discards the result.
 
+`checks` takes effect **on return**. A clause such as `checks result <= size`
+cannot make `size - used` safe inside the function. Both `fire check` and
+`fire build` require a proof before accepting the subtraction. The proposed
+[`--checked` mode](https://github.com/justrach/firelang/issues/168) for inserting
+tests automatically is still experimental and unavailable in this compiler.
+
 - Write `checks` after any `ensures` clauses. Each test runs in declaration order. A recursive function can have its result tested by wrapping the call in another function.
 - The native compiler accepts these tests on nonrecursive `def` and `partial def` functions without `decreases`, `throws`, `@parallel` or `@grid`. Contracts and theorems cannot call a function that depends on a runtime test. Packages and `--lib` entries cannot depend on one either.
 - `fire check`, `fire build` and `fire test` report each unproved condition. On macOS and Linux, `fire check` and `fire test` also look for an input that breaks it. Finding such an input leaves the runtime check in place. `fire run` prints a diagnostic only when the condition fails.
@@ -227,6 +242,19 @@ def count(b: Bytes, i: u64, x: u64, n: u64) : u64
 
 Each step increases `i` by one, so the number of remaining bytes decreases. Changing the second argument back to `i` would fail the termination check. In [square_root.fire](../examples/square_root.fire), a binary search decreases the width of an interval instead.
 
+To state an invariant that Fire cannot infer for a `for` or `while` loop,
+write the loop as a recursive function. The current grammar puts the invariant
+in `requires`. For example, `biggest(s, 0, 0)` starts with a maximum below 256.
+At every recursive call, `m` is either the previous maximum or a byte of `s`.
+
+```fire
+def biggest(s: Bytes, i: u64, m: u64) : u64
+  requires i <= len(s) && m < 256
+  ensures result < 256
+  decreases len(s) - i
+:= if i = len(s) then m else biggest(s, i + 1, if s[i] > m then s[i] else m)
+```
+
 Callers use a loop's explicit postconditions. To describe the value computed by a recursive function, the postcondition itself can refer to a smaller call.
 
 ```fire
@@ -284,7 +312,7 @@ let white := parSum(307200, isWhite, b);
 - `parRows(owner, count, width, worker, shared...)` consumes a `ByteBuf` that nobody reads, calls `worker(i, row, shared...)` for every `i < count`, and returns the owner. `row` is a `MutBytes` over the bytes from `i * width` up to `i * width + width`. Fire proves that `count * width` does not overflow and fits the buffer, and the worker's `requires` for every index and every row of that width. In the caller's proofs the buffer keeps its length; its bytes are unknown until you read them.
 - `parSum(count, worker, shared...)` calls `worker(i, shared...)` for every `i < count` and returns the sum of the results modulo 2^64. The sum is the same for any number of threads. Its value is unknown to the prover.
 - Up to four shared values follow the worker's name, here and in `parFor`. They are `u64`, `Bytes` or `View`. All workers read the same ones. Fire rejects a shared value that reads the owner itself.
-- Workers are ordinary definitions, with the rules of `parFor` below: they use at most `Atomic`, `Files.Read`, `Cli`, `Io` and `Dir`, and the caller declares what they use. Threads start only if work remains after 50 microseconds.
+- Workers are ordinary definitions, with the rules of `parFor` below: they use at most `Atomic`, `Files.Read`, `Cli`, `Io`, `Dir` and `Proc`, and the caller declares what they use. Threads start only if work remains after 50 microseconds.
 
 `bench/check_parallel.py` checks the rejected programs, breaks accepted ones on purpose, and compares results with a Python model on x86-64, ARM64 and Windows.
 
@@ -302,7 +330,7 @@ def histogram(n: u64) : Buffer uses [Atomic]
 := parFor(buffer(16), n, tally)
 ```
 
-- `parFor(owner, n, worker, shared...)` consumes a unique, unborrowed owner, calls `worker(i, counters, shared...)` for every `i < n`, and returns the owner when all have finished. The calling thread starts alone and hands out blocks to as many threads as there are processors (at most 16) only if work remains after 50 microseconds, or on Linux if the pace so far predicts 40 more, so a small loop costs no threads and items may take very different times. On Linux these threads are reused by later loops. A loop inside a worker runs on that worker. A worker must not wait for another one: they may run one after the other. Pure ARM64 workers without shared values compile inline to frame-free `RangeFn` loops via `fire_heap_for_range`. The worker is a `(u64, Atomics, shared...) → u64` definition: a `def`, or a `partial def` with loops of its own. It uses at most `Atomic`, `Files.Read`, `Cli`, `Io` and `Dir`, handles every error itself, and requires the caller to declare every service the worker uses. Fire proves its requirements for every index below `n`.
+- `parFor(owner, n, worker, shared...)` consumes a unique, unborrowed owner, calls `worker(i, counters, shared...)` for every `i < n`, and returns the owner when all have finished. The calling thread starts alone and hands out blocks to as many threads as there are processors (at most 16) only if work remains after 50 microseconds, or on Linux if the pace so far predicts 40 more, so a small loop costs no threads and items may take very different times. On Linux these threads are reused by later loops. A loop inside a worker runs on that worker. A worker must not wait for another one: they may run one after the other. Pure ARM64 workers without shared values compile inline to frame-free `RangeFn` loops via `fire_heap_for_range`. The worker is a `(u64, Atomics, shared...) → u64` definition: a `def`, or a `partial def` with loops of its own. It uses at most `Atomic`, `Files.Read`, `Cli`, `Io`, `Dir` and `Proc`, handles every error itself, and requires the caller to declare every service the worker uses. Fire proves its requirements for every index below `n`.
 - `parFor(owner, n, worker, threads)` runs on exactly `min(threads, n)` threads, up to 1,024. The calling thread is one of them and each has an 8 MiB stack. Every thread takes one contiguous range of indices, so `parFor(b, n, worker, n)` gives each index its own thread. If the system refuses a thread, the caller runs the remaining indices itself, one after another: an index must not wait for a later index to start. These threads are new ones that only this call uses, so here a worker may wait for another one. See [a parallel `find`](../examples/parallel_walk.fire) for a shared work queue.
 - A worker may end the program with `Cli.exit(code)`, and every caller up to `main` then declares `Cli`. An `Io.write` that another thread has begun is completed first, and none begins after that. Otherwise nothing waits for the other threads: they stop wherever they are, and what they have not passed to `Io.write` is lost. If several workers call it, the exit code is that of the first. A program whose work is done saves the time in which the threads give back their memory.
 - `atomicWait(c, i, seen)` sleeps until word `i` differs from `seen` and returns the word it saw. It may never return, so only a `partial def` can use it. `atomicWake(c, i)` wakes the sleepers after a change; without it they may sleep through the change. Load the word first and pass that value as `seen`: a change between the two is then never missed.
@@ -371,6 +399,10 @@ Checked `+`, `-` and `*` on `u64` must prove they stay in range. `Bit.add`, `Bit
 - `ctz` (count trailing zeros; 64 when the word is 0)
 
 On x64 the scalar backend keeps the left operand in `RAX` and the right operand in `R8+r` with REX.B, so `Bit.mul` is `IMUL RAX, r8` — never `IMUL RAX, RAX`. `bench/check_bit_wrap.py` checks wraparound identities for `Bit.add` / `Bit.sub` / `Bit.mul` and that a frame-free `Float.sqrt` loop emits a legal `fsqrt` (not the unallocated 1-source encoding `0x1E62C000`).
+
+## Rounding of Floats
+
+Each `Float` operation rounds its result to the nearest binary64 (ties to even), on every target. A product inside a sum, as in `Float.add(Float.mul(a, b), c)`, is rounded before the sum, so a `let` that names the product changes nothing and a program gives the same digits on ARM64 and on x64. The prover relies on it: it takes both forms for the same number. No code uses fused multiply-add instructions, which round only once. `bench/check_float_rounding.py` checks sums and differences of products, straight and in loops.
 
 ## Byte masks
 

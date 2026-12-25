@@ -1,12 +1,14 @@
-"""Random trees and random flags: ffd against fd, and fdu against GNU du, with one and with several threads.
+"""Random trees and random flags: ffd against fd, and fdu against du, with one and with several threads.
 
     python3 bench/dropin/fuzz_walk.py path/to/ffd path/to/fdu [--trees N] [--seed S] [--threads 1,4] [--fd FD] [--du DU]
 
 One of the two may be left out. A tree and its commands follow from the seed and the number of the tree
 alone, so `--tree K` runs one of them again. Some cases run with few open files allowed, which must not be seen.
 A failing case is made smaller as long as it still fails, and printed as shell commands that build the tree, with
-the command and what differs. Sorting is the only thing done to output, and only to fd's: with several threads
-neither fd nor ffd has an order. With -j 1 both have to print the same bytes, and fdu always has to.
+the command and what differs. Only unordered parallel fd output beyond the sort buffer is compared as
+sorted records. With -j 1 both have to print the same bytes, and fdu always has to. On macOS the stock
+du is used in place. GNU-only cases require GNU coreutils du (gdu or --du), and are counted separately
+when it is unavailable.
 """
 import argparse
 import os
@@ -19,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from test_fdu import find_mac_du, reasons, reference
 
 NOBODY = 65534
 
@@ -181,7 +185,6 @@ def du_flags(r, tree):
     # A unit always, since that of macOS is another one.
     out = [r.choice(['-k', '-k', '-k', '-b', '-h', '--si', '-B1', '-BM', '--inodes', '--apparent-size'])]
     if out == ['--apparent-size']: out += ['-k']
-    if out == ['--inodes'] and sys.platform == 'darwin': out = ['-k']
     some = lambda p: r.random() < p
     if some(.3): out += ['-s']
     elif some(.5): out += ['-a']
@@ -202,6 +205,20 @@ def du_flags(r, tree):
 TREE = Path('above/above/tree')
 
 
+def gnu_du(explicit):
+    """A du that speaks GNU options, never a second copy of BSD du."""
+    for name in ([explicit] if explicit else ['gdu', 'du']):
+        found = shutil.which(name)
+        if not found:
+            continue
+        probe = subprocess.run([found, '--version'], capture_output=True, timeout=10)
+        if probe.returncode == 0 and b'GNU coreutils' in probe.stdout:
+            return Path(found).absolute()
+    if explicit:
+        raise SystemExit(f'fuzz_walk: --du needs GNU coreutils du, got {explicit!r}; use --mac-du for BSD du')
+    return None
+
+
 class Tools:
     def __init__(self, args, work):
         self.work, self.threads, self.files = work, args.threads.split(','), None
@@ -210,13 +227,22 @@ class Tools:
         os.makedirs(work / 'home')
         os.makedirs((work / TREE).parent)
         self.path = {}
+        self.checked = self.no_gnu = 0
         for tool in args.tools:
             name = next((name for name in ('ffd', 'fdu') if name in os.path.basename(tool)), None)
             if not name or name in self.path: raise SystemExit(f'one ffd and one fdu, not {tool}')
             self.path[name] = shutil.copy(tool, work / 'bin' / name)
-            found = shutil.which(getattr(args, name[1:]) or ('gdu' if name == 'fdu' and shutil.which('gdu') else name[1:]))
-            if not found: raise SystemExit(f'{name[1:]} not found: use --{name[1:]}')
-            self.path[name[1:]] = shutil.copy(found, work / 'bin' / name[1:])
+        # A copy of a signed system executable can be killed by Darwin before main.
+        # Keep host references at their installed paths, including multicall symlinks.
+        if 'ffd' in self.path:
+            found = shutil.which(args.fd or 'fd')
+            if not found: raise SystemExit('fd not found: use --fd')
+            self.path['fd'] = Path(found).absolute()
+        if 'fdu' in self.path:
+            self.path['mac'] = Path(args.mac_du).absolute() if args.mac_du else find_mac_du()
+            self.path['du'] = gnu_du(args.du)
+            if not self.path['du'] and not self.path['mac']:
+                raise SystemExit('GNU coreutils du not found: use --du')
         # Root reads every directory, so somebody else has to run the tools, if he can get here.
         self.user = {}
         if os.geteuid() == 0:
@@ -239,7 +265,10 @@ class Tools:
         # gets as much time as fd did.
         for self.seconds in 30, 300:
             answer = self.run(name, flags, self.seconds)
-            if isinstance(answer[0], int): return answer
+            if isinstance(answer[0], int):
+                if answer[0] < 0:
+                    raise SystemExit(f'fuzz_walk: reference {self.path[name]} terminated by signal {-answer[0]}')
+                return answer
         raise SystemExit(f'fuzz_walk: {name} {b" ".join(map(os.fsencode, flags))!r} was not done after five minutes')
 
     def differs(self, name, flags):
@@ -249,24 +278,35 @@ class Tools:
 
     def fd(self, flags):
         # A long time for collecting what is sorted, since fd's 100 ms are over early on a busy machine.
-        same = ['--max-buffer-time', '100000']
-        code, out, _ = self.reference('fd', ['-j1', *same, *flags])
-        if code == 2: return  # what fd does not accept is for test_ffd.py
-        end = b'\0' if '-0' in flags else b'\n'
         for j in self.threads:
-            got = self.run('ffd', [f'-j{j}', *same, *flags], self.seconds)
+            args = [f'-j{j}', '--max-buffer-time', '100000', *flags]
+            # A filename can contain a newline. NUL keeps each unordered parallel
+            # record whole, with exactly the same invocation on both sides.
+            if j != '1' and '-0' not in flags:
+                args.insert(1, '-0')
+            end = b'\0' if '-0' in args else b'\n'
+            code, out, _ = self.reference('fd', args)
+            got = self.run('ffd', args, self.seconds)
+            self.checked += 1
             ours, want = got[1], out
-            if j != '1': ours, want = sorted(ours.split(end)), sorted(want.split(end))
+            if j != '1' and ours.count(end) > 1000 and want.count(end) > 1000:
+                ours, want = sorted(ours.split(end)), sorted(want.split(end))
             if (got[0], ours) == (code, want): continue
             a, b = set(out.split(end)), set(got[1].split(end))
             text = f'exit {got[0]} for {code}, missing {sorted(a - b)[:5]}, too many {sorted(b - a)[:5]}'
             yield j, text if a != b or got[0] != code else 'another order'
 
     def du(self, flags):
-        code, out, err = self.reference('du', flags)
+        ref = reference(flags, 'mac' if self.path['mac'] else None, 'du' if self.path['du'] else None,
+                        lambda name: self.reference(name, flags))
+        if ref is None:
+            self.no_gnu += 1
+            return
+        code, out, err = ref
         for j in self.threads:
             got = self.run('fdu', [f'-j{j}', *flags], self.seconds)
-            if (got[0], got[1], got[2].count(b': cannot ')) == (code, out, err.count(b': cannot ')): continue
+            self.checked += 1
+            if (got[0], got[1], bool(got[2]), reasons(got[2])) == (code, out, bool(err), reasons(err)): continue
             a, b = out.split(b'\n'), got[1].split(b'\n')
             text = f'exit {got[0]} for {code}, missing {[x for x in a if x not in b][:4]}, too many {[x for x in b if x not in a][:4]}'
             yield j, text + f', errors {got[2][:200]!r} for {err[:200]!r}'
@@ -296,10 +336,11 @@ def main():
     parser.add_argument('--tree', type=int, help='only this one')
     parser.add_argument('--threads', default='1,4')
     for name in ('fd', 'du'): parser.add_argument(f'--{name}', help='the reference')
+    parser.add_argument('--mac-du', help='the du of macOS, to compare with it on another system')
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix='fuzz-walk-')).resolve()
     os.chmod(work, 0o755)
-    runs = bad = 0
+    runs = bad = no_gnu = 0
     try:
         tools = Tools(args, work)
         for k in [args.tree] if args.tree is not None else range(args.trees):
@@ -310,8 +351,10 @@ def main():
                      for name, flags, times in (('ffd', fd_flags, 6), ('fdu', du_flags, 4)) for _ in range(times)]
             for name, flags, tools.files in cases:
                 if name not in tools.path: continue
-                runs += len(tools.threads)
+                before, skipped = tools.checked, tools.no_gnu
                 found = tools.differs(name, flags)
+                runs += tools.checked - before
+                no_gnu += tools.no_gnu - skipped
                 if not found: continue
                 bad += 1
                 print(f'--seed {args.seed} --tree {k}: {name} -j{found[0]} {shlex.join(os.fsdecode(x) for x in flags)}'
@@ -324,6 +367,10 @@ def main():
     finally:
         subprocess.run(['chmod', '-R', 'u+rwx', str(work)])
         shutil.rmtree(work)
+    if no_gnu:
+        print(f'NOTE: {no_gnu} GNU-only du cases skipped (install coreutils or pass --du)')
+    if not runs:
+        raise SystemExit('fuzz_walk: no comparable cases')
     print(f'fuzz_walk: seed {args.seed}, {runs} runs with {args.threads} threads, {bad} cases differ' + (' (stopped)' if bad >= 5 else ''))
     return 1 if bad else 0
 

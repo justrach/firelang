@@ -390,66 +390,58 @@ def check_leaks(work, top):
 
 
 def check_parallel_files(work, top):
-    """Run Files.* concurrently from 8 parFor threads with atomicAdd,
-    covering successes and concurrent Missing/Denied/Invalid error unwinding."""
-    src = '''def safeCountLines(p: View, w: View, onMissing: u64, onDenied: u64) : u64 uses [Files.Read] :=
-  try Files.countLines(p, w)
-  catch Files.Missing then onMissing
-  catch Files.Denied then onDenied
-  catch Files.Invalid then 0
-  catch Files.Failure then 0
-
-def safeJsonCount(p: View, flt: View, onInvalid: u64) : u64 uses [Files.Read] :=
-  try Files.jsonCount(p, flt)
-  catch Files.Missing then 0
-  catch Files.Denied then 0
-  catch Files.Invalid then onInvalid
-  catch Files.Failure then 0
-
-def scanWorker(i: u64, totals: Atomics) : u64 uses [Atomic, Files.Read]
-  requires len(totals) = 5
+    """Keep the 32-descriptor case and compare with the same calls under 256.
+    Preserve the first unexpected worker error even when testing another slot."""
+    src = '''def scanLane(i: u64, totals: Atomics) : u64 uses [Atomic, Files.Read]
+  throws [Files.Missing, Files.Denied, Files.Invalid, Files.Failure]
+  requires len(totals) = 6
 := let lane := i % 4;
    if lane = 0 then (
      let p := bytes("small.txt");
      let w := bytes("ring");
-     let v := safeCountLines(borrow(p), borrow(w), 0, 0);
+     let v := try Files.countLines(borrow(p), borrow(w));
      atomicAdd(totals, 0, v)
    ) else if lane = 1 then (
      let p := bytes("tiny.csv");
-     let v := try Files.sumCsv(borrow(p), 2)
-       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
+     let v := try Files.sumCsv(borrow(p), 2);
      let j := bytes("good.json");
      let flt := bytes(".items[].v");
-     let js := try Files.jsonSum(borrow(j), borrow(flt))
-       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
+     let js := try Files.jsonSum(borrow(j), borrow(flt));
      let s0 := atomicAdd(totals, 1, v);
      atomicAdd(totals, 4, js)
    ) else if lane = 2 then (
      let p := bytes("lanes/ok1");
-     let v := try Files.fileBytes(borrow(p))
-       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Failure then return 0;
+     let v := try Files.fileBytes(borrow(p));
      atomicAdd(totals, 2, v)
    ) else (
      let p1 := bytes("lanes/ok1");
      let w1 := bytes("f.");
-     let a := try Files.countFiles(borrow(p1), borrow(w1))
-       catch Files.Missing then return 0 catch Files.Denied then return 0 catch Files.Invalid then return 0 catch Files.Failure then return 0;
+     let a := try Files.countFiles(borrow(p1), borrow(w1));
      let p2 := bytes("nope.txt");
      let w2 := bytes("a");
-     let b := safeCountLines(borrow(p2), borrow(w2), 100, 0);
+     let b := try Files.countLines(borrow(p2), borrow(w2)) catch Files.Missing then 100;
      let p3 := bytes("locked.txt");
-     let c := safeCountLines(borrow(p3), borrow(w2), 0, 200);
+     let c := try Files.countLines(borrow(p3), borrow(w2)) catch Files.Denied then 200;
      let pj := bytes("deep_bad.json");
      let fj := bytes(".");
-     let d := safeJsonCount(borrow(pj), borrow(fj), 7);
+     let d := try Files.jsonCount(borrow(pj), borrow(fj)) catch Files.Invalid then 7;
      let s0 := atomicAdd(totals, 3, a);
      let s1 := atomicAdd(totals, 3, b);
      let s2 := atomicAdd(totals, 3, c);
      atomicAdd(totals, 4, d)
    )
 
+def scanWorker(i: u64, totals: Atomics) : u64 uses [Atomic, Files.Read]
+  requires len(totals) = 6
+:= try scanLane(i, totals)
+   catch Files.Missing then atomicCas(totals, 5, 0, 1000005)
+   catch Files.Denied then atomicCas(totals, 5, 0, 1000006)
+   catch Files.Invalid then atomicCas(totals, 5, 0, 1000007)
+   catch Files.Failure then atomicCas(totals, 5, 0, 1000008)
+
 def runConcurrent(n: u64, slot: u64) : u64 uses [Atomic, Files.Read] :=
-  let totals := parFor(buffer(5), n, scanWorker);
+  let totals := parFor(buffer(6), n, scanWorker);
+  if len(totals) = 6 && get(totals, 5) != 0 then get(totals, 5) else
   if slot < len(totals) then get(totals, slot) else 0
 
 def okBytes() : u64 uses [Files.Read] :=
@@ -470,8 +462,6 @@ partial def again(n: u64, acc: Buffer) : u64 uses [Files.Read] :=
 #eval runConcurrent(4096, 4)
 '''
     exe = build(work, 'par_files', src)
-    got = subprocess.run(['/bin/sh', '-c', 'ulimit -n 32 && exec "$0"', str(exe)], cwd=top,
-                         capture_output=True, text=True)
     want = [
         'again(100, buffer(1)) = 1000',
         'runConcurrent(4096, 0) = 3072',
@@ -480,8 +470,16 @@ partial def again(n: u64, acc: Buffer) : u64 uses [Files.Read] :=
         'runConcurrent(4096, 3) = 308224',
         f'runConcurrent(4096, 4) = {1024 * 35 + 1024 * 7}',
     ]
-    if got.returncode != 0 or got.stderr or got.stdout.splitlines() != want:
-        raise AssertionError(f'concurrent Files.* failed: rc={got.returncode}, out={got.stdout!r}, err={got.stderr!r}')
+    for limit in (32, 256):
+        got = subprocess.run(['/bin/sh', '-c', 'ulimit -n "$1" && exec "$0"', str(exe), str(limit)],
+                             cwd=top, capture_output=True, text=True)
+        for line in got.stdout.splitlines():
+            for name, code in ERRORS:
+                if line.endswith(f' = {code}'):
+                    raise AssertionError(f'unexpected Files.{name} under ulimit -n {limit}: {line}')
+        if got.returncode != 0 or got.stderr or got.stdout.splitlines() != want:
+            raise AssertionError(f'concurrent Files.* under ulimit -n {limit}: '
+                                 f'rc={got.returncode}, out={got.stdout!r}, err={got.stderr!r}')
 
 
 def main():
@@ -490,8 +488,8 @@ def main():
         print('SKIP: Files.* requires macOS arm64 or Linux (x64/arm64)')
         return 0
     if os.geteuid() == 0:
-        print('SKIP: permission cases need a non-root user')
-        return 0
+        print('FAIL: Files.* permission cases need a non-root user', file=sys.stderr)
+        return 1
     check_rejections()
     with tempfile.TemporaryDirectory(prefix='fire-files-') as td:
         work = Path(td)

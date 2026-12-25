@@ -480,3 +480,17 @@ def twoFar(a: ByteBuf, b: ByteBuf, n: u64) : u64 {
 def far(k: u64) : u64 { let b := byteBuf(5); let r := roundsOf(b, k); return r *% 256 +% at(b, 0); }
 #eval far(3000000) -- = 1472
 #eval twoFar(byteBuf(5), byteBuf(2), 3000000) -- = 257
+
+-- A call that borrows the input and returns a new buffer needs an explicit destination.
+def reads(b: ByteBuf, n: u64) : ByteBuf := { let c := byteBuf(n); push(c, len(b)); c }
+def changes(b: ByteBuf, n: u64) : ByteBuf := { push(b, 1); byteBuf(n) }
+def destinations() : u64 := {
+  let b := byteBuf(10);
+  let _ := reads(b, 3);
+  let before := len(b);
+  b := reads(b, 3);
+  let first := len(b);
+  changes(b, 3);
+  before *% 100 +% first *% 10 +% len(b)
+}
+#eval destinations()  -- = 1043

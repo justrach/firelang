@@ -874,6 +874,13 @@ def build(firec, work, variant, names):
     else:
         sources = {n: KERNELS[n][1] for n in names} | {n: m[4] for n, m in (MASKS | COUNTS).items() if (target, n) != ('windows-x64', 'push')}
         objs = [compile_obj(firec, work, f'{tag}-{n}', src, [f'--{target}', form, f'k_{n}']) for n, src in sources.items()]
+        # A deep expression used to multiply in x18. An OS interrupt can
+        # clobber the result even if a run with the same inputs just passed.
+        if target == 'macos-arm64' and form == '--lib' and 'chain' in names:
+            chain = work / f'{tag}-chain.o'
+            asm = subprocess.check_output(['otool', '-tv', chain], text=True)
+            assert re.search(r'\bret\b', asm), 'no instructions in chain'
+            assert not re.search(r'\b[xw]18\b', asm), 'chain used the reserved ARM64 platform register'
         for obj in objs if target == 'windows-x64' else []:
             subprocess.run(['objcopy', '-I', 'pe-x86-64', '-O', 'elf64-x86-64', str(obj)], check=True)
     if target.endswith('-v3'):
@@ -909,7 +916,7 @@ MUTATIONS = [
     ('neon_bytes.fire', 'qB(4181721100+h*32,3943432511,0)', 'qB(4181721100+h*32,3942842687,0)', 'linux-arm64'),
     ('neon_bytes.fire', '3406302187,2597004684', '3406301163,2597004684', 'linux-arm64'),
     ('neon_bytes.fire', 'let x:=qA(4043374879,0);let L', 'let x:=qA(4043373855,0);let L', 'linux-arm64'),
-    ('neon_bytes.fire', 'let G:=nbCb(qA(4043374879,0),L,2)', 'let G:=nbCb(qA(4043373855,0),L,2)', 'linux-arm64'),
+    ('neon_bytes.fire', 'let G:=nC(qA(4043374879,0),L,2)', 'let G:=nC(qA(4043373855,0),L,2)', 'linux-arm64'),
     ('neon_bytes.fire', 'let z:=qA(4043325727,0);let K', 'let z:=qA(4043324703,0);let K', 'linux-arm64'),
     ('neon_bytes.fire', 'let v:=qA(4043570207+e*32,0)', 'let v:=qA(4044356639+e*32,0)', 'linux-arm64'),
     ('neon_bytes.fire', 'qA(4043570207+f*32,0)', 'qA(4044356639+f*32,0)', 'linux-arm64'),
@@ -933,10 +940,9 @@ MUTATIONS = [
     ('xbytes.fire', 'aX(15,c,256)', 'aX(15,c,257)', 'native'),
     ('xbytes.fire', 'aX(15,c,256)', 'aX(15,c,255)', 'native'),
     ('xbytes.fire', 'a3(72+h/8,247,208+h%8)', 'a3(72+h/8,247,216+h%8)', 'native'),
-    ('xloop.fire', 'let s1:=xlHold(I)', 'let s1:=0', 'native'),
-    ('xloop.fire', 'let s2:=xlHold(C)', 'let s2:=0', 'native'),
-    ('xloop.fire', 'let s4:=xlHold(h)', 'let s4:=0', 'native'),
-    ('xscalar.fire', 'aN(188,0,0)+aN(68,0,t)', 'aN(188,0,0)', 'reference linux-x64'),
+    ('xloop.fire', 'let s1:=xD(I)', 'let s1:=0', 'native'),
+    ('xloop.fire', 'let s2:=xD(C)', 'let s2:=0', 'native'),
+    ('xloop.fire', 'let s4:=xD(h)', 'let s4:=0', 'native'),
     ('neon_bytes.fire', '4043309087+261120+c*32', '4043309087+260096+c*32', 'linux-arm64'),
     ('neon_bytes.fire', '4043309087+261120+c*32', '4043309087+262144+c*32', 'linux-arm64'),
     ('neon_bytes.fire', '(if q then 2592079872 else 3665821696)', '2592079872', 'linux-arm64'),
@@ -954,8 +960,8 @@ MUTATIONS = [
     ('xbytes.fire', 'aS(y)+xbVz()', 'aS(y)+put(10,0)', 'linux-x64-v3'),
     # rcx holds a parameter in a small function: the temporary of ctz, the distance of a shift. Only the
     # reference form still compiles such a function this way; the other forms use the register path.
-    ('xscalar.fire', 'then xTz(2)else', 'then 0 else', 'reference linux-x64'),
-    ('xscalar.fire', 'then xTz(2)else', 'then xTz(1)else', 'reference linux-x64'),
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then 0 else', 'reference linux-x64'),
+    ('xscalar.fire', 'then xbTz(0,0,2)else', 'then xbTz(0,0,1)else', 'reference linux-x64'),
     ('xscalar.fire', 'if d then a3(72,137,209)else 0 else', '0 else', 'reference linux-x64'),
     # byteCount: rounds before a lane wraps, what is left, the first and last sums.
     ('xbytes.fire', 'bF(0,63)', 'bF(0,64)', 'native'),
@@ -963,7 +969,7 @@ MUTATIONS = [
     ('xbytes.fire', 'let a:=aX(15,10,w);let z', 'let a:=aX(15,10,w-1);let z', 'native'),
     ('xbytes.fire', 'xbAd(w,w);let h', 'xbAd(w,w-1);let h', 'native'),
     ('xbytes.fire', 'xbCb()+aX(15,10,16)', 'xbCb()+aX(15,10,15)', 'native'),
-    ('xbytes.fire', 'xbAd(16,16)+xPatch', 'xbAd(16,15)+xPatch', 'native'),
+    ('xbytes.fire', 'xbAd(16,16)+xA', 'xbAd(16,15)+xA', 'native'),
     ('xbytes.fire', 'aX(15,2,255)', 'aX(15,2,511)', 'native'),
     ('xbytes.fire', 'xbFs()+aS(y)', 'aS(y)', 'native'),
     ('xbytes.fire', 'xbAl()+xbCb()', 'xbCb()', 'linux-x64-v3'),
@@ -977,15 +983,15 @@ MUTATIONS = [
     # What the prover is told.
     ('slice.fire', 'if a>153 then"64"else"4"', 'if a>153 then"63"else"4"', 'prover'),
     ('slice.fire', 'if(b>153||(b=82', 'if(b>255||(b=82', 'prover'),
-    ('slice.fire', 'smA(e5(b));let g:=smA(e5(e5(b)));a2(")"))else if(a=132', 'smA(e5(b));let g:=smA(e5(b));a2(")"))else if(a=132', 'prover'),
-    ('slice.fire', 'smA(e5(b));let g:=smA(e5(e5(b)));a2(")"))else if(a=132', 'smA(e5(e5(b)));let g:=smA(e5(e5(b)));a2(")"))else if(a=132', 'prover'),
+    ('slice.fire', 'sD(e5(b));let g:=sD(e5(e5(b)));a2(")"))else if(a=132', 'sD(e5(b));let g:=sD(e5(b));a2(")"))else if(a=132', 'prover'),
+    ('slice.fire', 'sD(e5(b));let g:=sD(e5(e5(b)));a2(")"))else if(a=132', 'sD(e5(e5(b)));let g:=sD(e5(e5(b)));a2(")"))else if(a=132', 'prover'),
     ('slice.fire', 'if a=154 then"(weqm "else"(wltm "', '"(weqm "', 'prover'),
-    ('slice.fire', 'a2("(and (bvule")+smA(q)+smA(r)', 'a2("(and (bvule")+smA(q)+smA(q)', 'prover'),
-    ('slice.fire', 'smA(r)+a2(" (wlen ")', 'smA(q)+a2(" (wlen ")', 'prover'),
+    ('slice.fire', 'a2("(and (bvule")+sD(q)+sD(r)', 'a2("(and (bvule")+sD(q)+sD(q)', 'prover'),
+    ('slice.fire', 'sD(r)+a2(" (wlen ")', 'sD(q)+a2(" (wlen ")', 'prover'),
     ('slice.fire', '(ite (bvule n (bvsub', '(ite (bvult n (bvsub', 'prover'),
-    ('slice.fire', 'smA(q)+smA(r)+smA(e5(r))', 'smA(q)+smA(q)+smA(e5(r))', 'prover'),
-    ('slice.fire', 'smA(q)+smA(r)+smA(e5(r))', 'smA(r)+smA(r)+smA(e5(r))', 'prover'),
-    ('slice.fire', 'smA(q)+smA(r)+smA(e5(r))', 'smA(q)+smA(r)+smA(r)', 'prover'),
+    ('slice.fire', 'sD(q)+sD(r)+sD(e5(r))', 'sD(q)+sD(q)+sD(e5(r))', 'prover'),
+    ('slice.fire', 'sD(q)+sD(r)+sD(e5(r))', 'sD(r)+sD(r)+sD(e5(r))', 'prover'),
+    ('slice.fire', 'sD(q)+sD(r)+sD(e5(r))', 'sD(q)+sD(r)+sD(r)', 'prover'),
 ]
 
 

@@ -1,4 +1,4 @@
-# Incremental native proof checks
+# Incremental proofs for native checks, tests and builds
 
 On macOS and Linux, opt in per invocation. The first run builds a helper with
 `cc` and SQLite. It uses CommonCrypto on macOS. On Linux, install the SQLite and
@@ -10,6 +10,8 @@ so the compiler and helper agree on the protocol.
 ./fire check --incremental example.fire
 ./fire check --incremental example.fire --json
 ./fire -C my-project check --incremental --json
+./fire -C my-project test --incremental --json
+./fire -C my-project build --incremental --release
 ```
 
 With no file, project resolution and `fire.lock` composition work as for
@@ -24,9 +26,22 @@ A successful check can return the following JSON.
 A hit is a question to the solver whose answer was known. A miss was asked and
 answered in this run. On a failed proof, `ok` is false, `diagnostic` replaces
 `output` and the process exits nonzero. The counts cover questions up to the
-failure. The verdict and the message are those of plain `./fire check`,
-which never uses this cache. Builds, runs, package admission, tests, the editor
-and `explain` never use it either.
+failure. Check and test accept `--json`. A text-mode test reports counts for
+each compilation. Its JSON result adds the counts across all files.
+
+A check can warm the store for a later test or build. Project tests still
+check each combination of the program and an individual test file. Unchanged
+questions about the program use the answers from the first pass, while new or
+changed questions still go to Z3. Tests execute the examples on every run.
+
+An incremental build uses one compiler process for verification and object
+generation. It also supports checked `--lib` builds and `--target`. On macOS
+it skips the shortcut for an existing executable so the helper always runs.
+The runtime caches work independently. A failed proof or an incomplete helper
+exchange leaves the previous output in place.
+
+Without `--incremental`, no command reads this proof store. Runs, package
+admission, the editor, `--system` builds and `explain` never use it.
 
 ## What is remembered
 
@@ -51,9 +66,12 @@ The SHA-256 key of a question covers
 - every definition it uses, directly or indirectly, and any constraints on
   the constants in those definitions,
 - every other command that may affect the answer,
-- the compiler and helper binaries and the version number of the loaded Z3.
+- the compiler and helper binaries, the loaded Z3 version and the linked
+  solver library when dynamically linked.
 
-If you rebuild Z3 without changing its version, delete the store.
+The driver fingerprints the solver once per invocation, including project
+tests. A solver rebuilt under the same version gets new keys. If the driver
+cannot resolve a dynamic install name, it disables persistence for that run.
 
 Generated names such as `v2051` end in a source position. The key numbers them in
 order of first use instead, so an edit does not change the keys of other

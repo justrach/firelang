@@ -98,8 +98,6 @@ FireByteBuf *fire_os_buf_alloc(uint64_t len) {
     return buf_alloc_fill(len, 0);
 }
 FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) { return buf_alloc_fill(len, (int)(v & 0xffU)); }
-uint64_t fire_os_buf_len(const FireByteBuf *b) { if (!b) os_fatal("null ByteBuf"); return b->len; }
-uint64_t fire_os_buf_cap(const FireByteBuf *b) { if (!b) os_fatal("null ByteBuf"); return b->cap; }
 FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
     if (!b || n > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf grow invalid");
     if (n <= b->len) return b;
@@ -110,9 +108,6 @@ FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) {
     if (cap > b->cap || b->error) buf_ensure_cap(b, cap);
     return b;
 }
-FireByteBuf *fire_os_buf_trunc(FireByteBuf *b, uint64_t n) {
-    if (!b || n > b->len) os_fatal("ByteBuf truncate out of bounds"); b->len = n; return b;
-}
 uint64_t fire_os_buf_free(FireByteBuf *b) {
     if (!b) return 0;
     BufPool *pl = &g_pool;
@@ -120,27 +115,11 @@ uint64_t fire_os_buf_free(FireByteBuf *b) {
     if (b->error) UnmapViewOfFile(b->data); else free(b->data);
     free(b); return 0;
 }
-uint64_t fire_os_buf_get(const FireByteBuf *b, uint64_t i) {
-    if (!b || i >= b->len) os_fatal("ByteBuf index out of bounds"); return (uint64_t)b->data[i];
-}
-FireByteBuf *fire_os_buf_set(FireByteBuf *b, uint64_t i, uint64_t v) {
-    if (!b || i >= b->len) os_fatal("ByteBuf index out of bounds"); b->data[i] = (uint8_t)(v & 0xffU); return b;
-}
 FireByteBuf *fire_os_buf_copy(FireByteBuf *dst, uint64_t d, const FireBytes *src, uint64_t s, uint64_t n) {
     if (!dst || !src || d > dst->len || n > dst->len - d || s > src->len || n > src->len - s ||
         (n > 0 && (!dst->data || !src->ptr))) os_fatal("ByteBuf copy out of bounds");
     if (n > 0) memmove(dst->data + d, src->ptr + s, (size_t)n);
     return dst;
-}
-FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte) {
-    if (!b || b->len >= FIRE_OS_MAX_BYTES) os_fatal("ByteBuf push overflow");
-    buf_ensure_cap(b, b->len + 1); b->data[b->len++] = (uint8_t)(byte & 0xffU); return b;
-}
-FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val) {
-    if (!b || b->len > FIRE_OS_MAX_BYTES - 8) os_fatal("ByteBuf push64 overflow");
-    buf_ensure_cap(b, b->len + 8);
-    memcpy(b->data + b->len, &val, 8);
-    b->len += 8; return b;
 }
 FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src) {
     if (!b || !src || (src->len > 0 && !src->ptr)) os_fatal("ByteBuf append invalid");
@@ -149,16 +128,9 @@ FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src) {
     buf_ensure_cap(b, b->len + src->len); memcpy(b->data + b->len, src->ptr, (size_t)src->len);
     b->len += src->len; return b;
 }
-static uint8_t *buf_word_ptr(const FireByteBuf *b, uint64_t wi) {
-    if (!b || b->len < 8 || wi > (b->len - 8) / 8) os_fatal("ByteBuf word index out of bounds");
-    return b->data + wi * 8;
-}
-uint64_t fire_os_buf_get64(const FireByteBuf *b, uint64_t wi) {
-    uint64_t v; memcpy(&v, buf_word_ptr(b, wi), 8); return v;
-}
-FireByteBuf *fire_os_buf_set64(FireByteBuf *b, uint64_t wi, uint64_t val) {
-    memcpy(buf_word_ptr(b, wi), &val, 8); return b;
-}
+/* These two are only called when there is no room. */
+FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte) { return fire_os_buf_append(b, &(FireBytes){&(uint8_t){(uint8_t)byte}, 1}); }
+FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val) { return fire_os_buf_append(b, &(FireBytes){(const uint8_t *)&val, 8}); }
 
 /* Never expose raw process handles as Fire integers. Directory streams own
    their fd until closedir, the pipes of commands until pclose; generation tags
@@ -276,6 +248,13 @@ static FireBuffer *transfer(uint64_t fd, void *buf, uint64_t len, int write, uin
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *s) { return s ? transfer(fd, (void *)s->ptr, s->len, 1, UINT64_MAX) : invalid(); }
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *d) { return d ? transfer(fd, d->ptr, d->len, 0, UINT64_MAX) : invalid(); }
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *d, uint64_t off) { return d && off <= INT64_MAX ? transfer(fd, d->ptr, d->len, 0, off) : invalid(); }
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t off, uint64_t from) {
+    HANDLE h = off > INT64_MAX || from > 2 ? INVALID_HANDLE_VALUE : borrow(fd); LARGE_INTEGER to = {.QuadPart = (int64_t)off}, at = {0};
+    if (h == INVALID_HANDLE_VALUE) return invalid();
+    /* a handle that is copied shares its offset, and only a file on a disk has one */
+    BOOL ok = GetFileType(h) == FILE_TYPE_DISK && SetFilePointerEx(h, to, &at, from == 0 ? FILE_BEGIN : from == 1 ? FILE_CURRENT : FILE_END);
+    CloseHandle(h); return ok ? make_pair((uint64_t)at.QuadPart, 0) : invalid();
+}
 FireBuffer *fire_os_map_file(uint64_t fd) {
     HANDLE h = borrow(fd); LARGE_INTEGER size;
     if (h == INVALID_HANDLE_VALUE) return invalid();
@@ -283,11 +262,12 @@ FireBuffer *fire_os_map_file(uint64_t fd) {
     if (GetFileType(h) != FILE_TYPE_DISK || !GetFileSizeEx(h, &size) || (uint64_t)size.QuadPart > FIRE_OS_MAX_BYTES) {
         CloseHandle(h); return invalid();
     }
-    FireByteBuf *b = fire_os_buf_alloc(0);
+    /* A view has no capacity, so that the first push copies it: its header is never one of the pool, which has one. */
+    FireByteBuf *b = size.QuadPart ? calloc(1, sizeof(FireByteBuf)) : fire_os_buf_alloc(0);
     if (size.QuadPart) {
-        HANDLE map = CreateFileMappingW(h, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+        HANDLE map = b ? CreateFileMappingW(h, NULL, PAGE_WRITECOPY, 0, 0, NULL) : NULL;
         if (map) { b->data = MapViewOfFile(map, FILE_MAP_COPY, 0, 0, size.QuadPart); CloseHandle(map); }
-        if (!b->data) { free(b); CloseHandle(h); return failure(); }
+        if (!b || !b->data) { free(b); CloseHandle(h); return failure(); }
         b->len = b->error = size.QuadPart;
     }
     CloseHandle(h); return make_pair((uintptr_t)b, 0);
@@ -321,14 +301,26 @@ uint64_t fire_os_getcwd(FireByteBuf *dst) {
     int ok = len && len < n && utf8(dst, w, len);
     free(w); return ok ? 0 : FIRE_OS_ERR_FAILURE;
 }
+uint64_t fire_os_chdir(const FireBytes *path) {
+    wchar_t *w = path_at(FIRE_OS_AT_FDCWD, path); if (!w) return FIRE_OS_ERR_INVALID;
+    BOOL ok = SetCurrentDirectoryW(w); DWORD err = GetLastError(); free(w); return ok ? 0 : winerr(err);
+}
+uint64_t fire_os_errno(void) { return GetLastError(); }
+uint64_t fire_os_ignore_sigpipe(void) { return 0; } /* there is no such signal */
 static uint64_t kind(DWORD attr) {
     return (attr & FILE_ATTRIBUTE_REPARSE_POINT) ? FIRE_DT_LNK : (attr & FILE_ATTRIBUTE_DIRECTORY) ? FIRE_DT_DIR : FIRE_DT_REG;
 }
+/* Win32 timestamps count 100 ns intervals since 1601. */
+static void stat_time(LARGE_INTEGER t, uint64_t *sec, uint64_t *nsec) {
+    *sec = (uint64_t)t.QuadPart / 10000000 - 11644473600ULL;
+    *nsec = (uint64_t)t.QuadPart % 10000000 * 100;
+}
 static uint64_t stat_handle(HANDLE h, FireStat *out) {
-    BY_HANDLE_FILE_INFORMATION i; FILE_STANDARD_INFO std;
+    BY_HANDLE_FILE_INFORMATION i; FILE_STANDARD_INFO std; FILE_BASIC_INFO times;
     *out = (FireStat){0};
     if (h == INVALID_HANDLE_VALUE) return FIRE_OS_ERR_INVALID;
-    BOOL ok = GetFileInformationByHandle(h, &i) && GetFileInformationByHandleEx(h, FileStandardInfo, &std, sizeof(std));
+    BOOL ok = GetFileInformationByHandle(h, &i) && GetFileInformationByHandleEx(h, FileStandardInfo, &std, sizeof(std)) &&
+              GetFileInformationByHandleEx(h, FileBasicInfo, &times, sizeof(times));
     CloseHandle(h);
     if (!ok) return FIRE_OS_ERR_FAILURE;
     out->kind = kind(i.dwFileAttributes);
@@ -337,18 +329,38 @@ static uint64_t stat_handle(HANDLE h, FireStat *out) {
     out->dev = i.dwVolumeSerialNumber; out->nlink = i.nNumberOfLinks;
     out->ino = ((uint64_t)i.nFileIndexHigh << 32) | i.nFileIndexLow;
     out->size = std.EndOfFile.QuadPart; out->blocks = std.AllocationSize.QuadPart / 512;
-    out->mtime_sec = (((uint64_t)i.ftLastWriteTime.dwHighDateTime << 32) | i.ftLastWriteTime.dwLowDateTime) / 10000000 - 11644473600ULL;
+    stat_time(times.LastAccessTime, &out->atime_sec, &out->atime_nsec);
+    stat_time(times.LastWriteTime, &out->mtime_sec, &out->mtime_nsec);
+    stat_time(times.ChangeTime, &out->ctime_sec, &out->ctime_nsec);
     return 0;
 }
 uint64_t fire_os_fstat(uint64_t fd, FireStat *out) { return out ? stat_handle(borrow(fd), out) : FIRE_OS_ERR_INVALID; }
-uint64_t fire_os_fstatat(uint64_t d, const FireBytes *p, FireStat *out, uint64_t f) {
-    if (!out || f > FIRE_AT_SYMLINK_NOFOLLOW) return FIRE_OS_ERR_INVALID;
+static uint64_t metadata_handle(uint64_t d, const FireBytes *p, uint64_t f, HANDLE *h) {
     wchar_t *w = path_at(d, p);
     if (!w) return FIRE_OS_ERR_INVALID;
     DWORD attr = FILE_FLAG_BACKUP_SEMANTICS | (f ? FILE_FLAG_OPEN_REPARSE_POINT : 0);
-    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, SHARE, NULL, OPEN_EXISTING, attr, NULL);
+    *h = CreateFileW(w, FILE_READ_ATTRIBUTES, SHARE, NULL, OPEN_EXISTING, attr, NULL);
     DWORD err = GetLastError(); free(w);
-    return h == INVALID_HANDLE_VALUE ? winerr(err) : stat_handle(h, out);
+    return *h == INVALID_HANDLE_VALUE ? winerr(err) : 0;
+}
+uint64_t fire_os_fstatat(uint64_t d, const FireBytes *p, FireStat *out, uint64_t f) {
+    if (!out || f > FIRE_AT_SYMLINK_NOFOLLOW) return FIRE_OS_ERR_INVALID;
+    HANDLE h; uint64_t err = metadata_handle(d, p, f, &h);
+    if (err) { *out = (FireStat){0}; return err; }
+    return stat_handle(h, out);
+}
+uint64_t fire_os_realpath(const FireBytes *path, FireByteBuf *dst) {
+    if (!dst) return FIRE_OS_ERR_INVALID;
+    dst->len = 0;
+    HANDLE h; uint64_t err = metadata_handle(FIRE_OS_AT_FDCWD, path, 0, &h);
+    if (err) return err;
+    wchar_t *w = malloc(32768 * sizeof(*w));
+    DWORD len = w ? GetFinalPathNameByHandleW(h, w, 32768, FILE_NAME_NORMALIZED) : 0;
+    err = w ? winerr(GetLastError()) : FIRE_OS_ERR_FAILURE;
+    CloseHandle(h);
+    /* Return the normalized extended path, including its prefix for long and UNC names. */
+    if (len) err = len < 32768 && utf8(dst, w, len) ? 0 : FIRE_OS_ERR_INVALID;
+    free(w); return err;
 }
 uint64_t fire_os_faccessat(uint64_t d, const FireBytes *p, uint64_t access) { /* as far as the mode tells */
     FireStat st; uint64_t err = access > 7 ? FIRE_OS_ERR_INVALID : fire_os_fstatat(d, p, &st, 0);
@@ -356,7 +368,7 @@ uint64_t fire_os_faccessat(uint64_t d, const FireBytes *p, uint64_t access) { /*
 }
 uint64_t fire_os_lstat(const FireBytes *p, FireStat *out) { return fire_os_fstatat(FIRE_OS_AT_FDCWD, p, out, FIRE_AT_SYMLINK_NOFOLLOW); }
 uint64_t fire_os_cpus(void) { DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS); return n ? n : 1; }
-uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_now_us(void) { FILETIME t; GetSystemTimePreciseAsFileTime(&t); return (((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime) / 10 - 11644473600000000ULL; } /* counts tenths of them from 1601 on */
 uint64_t fire_os_clock_ns(void) {
     LARGE_INTEGER ticks, rate;
     if (!QueryPerformanceFrequency(&rate) || rate.QuadPart <= 0 ||
@@ -365,6 +377,7 @@ uint64_t fire_os_clock_ns(void) {
     /* Convert the remainder separately so a long uptime doesn't overflow. */
     return (t / hz) * 1000000000 + (t % hz) * 1000000000 / hz;
 }
+uint64_t fire_os_now(void) { return fire_os_now_us() / 1000000; }
 uint64_t fire_os_isatty(uint64_t fd) {
     HANDLE h = borrow(fd); DWORD mode;
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -480,5 +493,9 @@ FireBuffer *fire_os_system(const FireBytes *cmd) {
     if (!w) return invalid();
     int rc = _wsystem(w); free(w);
     return rc == -1 ? failure() : make_pair((uint64_t)(rc & 255) << 8, 0);
+}
+/* Not there yet: a program would get one string that it splits itself, and programs do not agree on how. */
+FireBuffer *fire_os_run(const FireBytes *argv, uint64_t capture, FireByteBuf *out, FireByteBuf *err) {
+    (void)argv; (void)capture; (void)out; (void)err; SetLastError(ERROR_NOT_SUPPORTED); return failure();
 }
 #endif

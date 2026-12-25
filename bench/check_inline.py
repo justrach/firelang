@@ -39,15 +39,10 @@ BELOW = '''def below(a: u64, b: u64) : bool := a < b
 
 def pick(a: u64, b: u64) : u64 := if below(a, b) then a else b
 '''
-# Over the helper node budget (48), so the call must survive.
-LARGE = '''def rests(a: u64, b: u64) : u64 := a % 3 + a % 5 + a % 7 + a % 11 + a % 13 + a % 17 + a % 19 + a % 23 + b % 3 + b % 5 + b % 7 + b % 11 + b % 13 + b % 17 + b % 19 + b % 23
+# Over the helper node budget (32), so the call must survive.
+LARGE = '''def halves(a: u64, b: u64) : u64 := a / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 + b / 2
 
-def twice(a: u64, b: u64) : u64 := rests(a, b) + rests(b, a) * 1000
-'''
-# The same with divisions that become a single one, so it is small after all.
-FOLDED = '''def halves(a: u64, b: u64) : u64 := a / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 / 2 + b / 2
-
-def both(a: u64, b: u64) : u64 := halves(a, b) / 2 + halves(b, a) / 2
+def twice(a: u64, b: u64) : u64 := halves(a, b) / 2 + halves(b, a) / 2
 '''
 # A compound argument used once is substituted.
 COMPOUND = '''def bump(a: u64) : u64
@@ -58,7 +53,8 @@ def outer(a: u64) : u64
   requires a < 500
 := bump(a + a)
 '''
-# An argument that branches, holds a let or is used twice is computed once, under a name of its own.
+# Branching, let-bound and multi-use arguments become a let in front of the body:
+# the call goes away and nothing is evaluated twice.
 IF_ARG = '''def inc(c: u64) : u64
   requires c < 100
 := c + 1
@@ -218,10 +214,6 @@ def spin(k, n, i=0, acc=0):
     return acc
 
 
-def rests(a, b):
-    return sum(a % k + b % k for k in (3, 5, 7, 11, 13, 17, 19, 23))
-
-
 # name, source, calls copied, [(call text, expected value)]
 CASES = [
     ('ring', RING, 1, [(f'spin({k}, 0, {n}, 0)', spin(k, n))
@@ -231,9 +223,7 @@ CASES = [
         for i, n in [(M-2, M+3), (2**64-3, 2**64-1)]]),
     ('bool', BELOW, 1, [(f'pick({a}, {b})', min(a, b))
                         for a, b in [(0, 0), (1, 2), (2, 1), (18446744073709551615, 0), (7, 18446744073709551615)]]),
-    ('large', LARGE, 0, [(f'twice({a}, {b})', rests(a, b) + rests(b, a) * 1000)
-                         for a, b in [(0, 0), (9, 5), (18446744073709551615, 18446744073709551614)]]),
-    ('folded', FOLDED, 2, [(f'both({a}, {b})',
+    ('large', LARGE, 0, [(f'twice({a}, {b})',
                           ((a // (1 << 16) + b // 2) // 2 + (b // (1 << 16) + a // 2) // 2))
                          for a, b in [(0, 0), (9, 5), (18446744073709551615, 18446744073709551615)]]),
     ('compound', COMPOUND, 1, [(f'outer({a})', (a + a) * 3 + 1) for a in [0, 1, 499]]),
@@ -241,11 +231,11 @@ CASES = [
     ('let_arg', LET_ARG, 1, [('letInc(0)', 2), ('letInc(5)', 7), ('letInc(48)', 50)]),
     ('multi_use', MULTI_USE, 1, [('outer(0)', 2), ('outer(5)', 12), ('outer(249)', 500)]),
     ('order', ORDER, 1, [('order(3)', 33070708), ('order(9)', 99070708)]),
-    ('store_first', STORE_FIRST, 1, [('exchange(3)', 37), ('exchange(9)', 97)]),
+    ('store_first', STORE_FIRST, 2, [('exchange(3)', 37), ('exchange(9)', 97)]),
     ('read_first', READ_FIRST, 1, [('shifted(3)', 7003), ('shifted(200)', 7200)]),
     ('count', COUNT, 0, [('run(0)', 45), ('run(5)', 3690)]),
-    ('byte_get_arg', BYTE_GET_ARG, 1, [('runByte(0)', 7), ('runByte(1)', 42)]),
-    ('byte_get64_arg', BYTE_GET64_ARG, 1, [('runGet64(0)', 48), ('runGet64(8)', 65)]),
+    ('byte_get_arg', BYTE_GET_ARG, 3, [('runByte(0)', 7), ('runByte(1)', 42)]),
+    ('byte_get64_arg', BYTE_GET64_ARG, 3, [('runGet64(0)', 48), ('runGet64(8)', 65)]),
 ]
 
 
@@ -318,8 +308,7 @@ def check(tmp, arch, flag, link, runner):
     out = [int(line.rpartition(' ')[2]) for line in sp.check_output([*runner, exe], text=True, timeout=30).splitlines()]
     assert out == loop_values(), f'{arch} loops: got {out}, want {loop_values()}'
     left = frame_loops(disassemble(obj))
-    # Two jumps back of roots: x64 has no register loop with a Float under an if that gives a u64.
-    assert left == (2 if arch == 'x64' else 0), f'{arch}: {left} loops of LOOPS keep their variables in a frame'
+    assert not left, f'{arch}: {left} loops of LOOPS keep their variables in a frame'
     report['loops'] = dict(evals=len(out), frame_loops=left)
     return report
 

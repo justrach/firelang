@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import locale
 import json
 import os
 import platform
@@ -110,14 +111,14 @@ def apparent_du_b_oracle(cwd, paths):
     return b''.join(lines)
 
 
-def make_env(home):
+def make_env(home, language='C'):
     return {
         'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
         'HOME': str(home),
         'XDG_CONFIG_HOME': str(home),
         'RIPGREP_CONFIG_PATH': '/dev/null',
-        'LC_ALL': 'C',
-        'LANG': 'C',
+        'LC_ALL': language,
+        'LANG': language,
         'NO_COLOR': '1',
     }
 
@@ -468,11 +469,23 @@ def measure(w, cwd, env, warmups, rounds):
     return samples, status, failed, want
 
 
+def parallel_workload(w):
+    # All public fd/du searches accept -j. Only recursive grep uses a pool.
+    return w['tool'] in ('du', 'fd') or (w['tool'] == 'grep' and '-r' in w['cand_cmd'])
+
+
 def run_benchmark(args):
     refs = find_ref_tools()
     cand_dir = args.candidate_dir.resolve() if args.candidate_dir else None
     blood_dir = args.blood_dir.resolve() if args.blood_dir else None
     selected = {TOOL_ALIASES[t] for t in args.only} if args.only else {'du', 'fd', 'grep', 'jq', 'awk'}
+
+    if args.parallel_only:
+        if not args.split or args.threads < 2 or not cand_dir:
+            raise SystemExit('--parallel-only needs a public split, a candidate and --threads >= 2')
+        selected &= {'du', 'fd', 'grep'}
+        if not selected:
+            raise SystemExit('no parallel workloads selected')
 
     if cand_dir:
         for tool in sorted(selected):
@@ -490,7 +503,15 @@ def run_benchmark(args):
         root = Path(tmp).resolve()
         home = root / 'home'
         home.mkdir()
-        env = make_env(home)
+        # Reject unavailable locales before collecting any measurements.
+        previous = locale.setlocale(locale.LC_ALL)
+        try:
+            locale.setlocale(locale.LC_ALL, args.locale)
+        except locale.Error:
+            raise SystemExit(f'locale unavailable: {args.locale}')
+        finally:
+            locale.setlocale(locale.LC_ALL, previous)
+        env = make_env(home, args.locale)
 
         if args.split:
             work = args.corpus_root.resolve() / args.split
@@ -506,7 +527,7 @@ def run_benchmark(args):
         workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split)
         results = []
         for w in workloads:
-            if w['tool'] not in selected:
+            if w['tool'] not in selected or (args.parallel_only and not parallel_workload(w)):
                 continue
             samples, status, failed, want = measure(w, work / w['cwd'], env, warmups, rounds)
             role_sha = {r: status.get(r, {}).get('sha256') for r in samples}
@@ -587,6 +608,8 @@ def run_benchmark(args):
             'os': platform.system() + ' ' + platform.mac_ver()[0] if platform.system() == 'Darwin' else platform.platform(),
             'machine': platform.machine(),
             'threads': args.threads,
+            'locale': args.locale,
+            'parallel_only': args.parallel_only,
             'seed': None if args.split else args.seed,
             'split': args.split or 'generated',
             'quick': args.quick,
@@ -618,6 +641,8 @@ def main():
     parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
     parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
+    parser.add_argument('--parallel-only', action='store_true', help='Run just public fd, du and recursive grep at matched worker counts')
+    parser.add_argument('--locale', default='C', help='Installed locale for all three executables, e.g. en_US.UTF-8')
     parser.add_argument('--threads', type=int, default=1, help='Matched worker concurrency (default: 1 for 1v1 parity)')
     parser.add_argument('--rounds', type=int, help='Measured rounds per workload')
     parser.add_argument('--warmups', type=int, help='Warmup runs per workload')

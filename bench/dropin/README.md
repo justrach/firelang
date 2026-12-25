@@ -39,6 +39,8 @@ python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --s
 python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools --quick
 ```
 
+`fuzz_fjq.py` makes texts for the tokenizer of `fjq`, whole and broken, and compares output, messages and exit status with those of jq: `python3 -B bench/dropin/fuzz_fjq.py .fire-build/tools/fjq --cases 3000 --seed 1`.
+
 Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed in `~17s`, `739` quick in `~7s`):
 - `fjq`: `298 real + 736 fuzz = 1034` cases/seed (exact match vs `/usr/bin/jq` on all tracked repo JSON and valid fuzz docs; numbers beyond RFC 8259 such as `01`, `1.`, `.5`, `NaN` and `Infinity` match as well, and after a runtime error both go on with the next input).
 - `fawk`: `31 real + 481 fuzz = 512` cases/seed (exact match vs `/usr/bin/awk`).
@@ -48,13 +50,17 @@ Results on `.fire-build/tools` (0 failures across every run; `2,037` cases/seed 
 
 ### Random Searches Against GNU grep (`fuzz_fgrep.py`)
 
-`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The five differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
+`fuzz_fgrep.py` compares `fgrep` with `/usr/bin/grep` on random expressions and options in short lines, on what `-o` prints, on back-references with loops around them, on hits and line ends around the borders of 64-byte blocks and of reads, on words that stand in most lines among others that are almost the same, on expressions and lines with characters of one to four bytes, some of them broken, in the locale `C.UTF-8`, in which four in ten of the other all-ASCII cases run too, on directory trees, and on files of several megabytes that 1, 2, 4 or 8 threads divide among themselves. Standard output, the exit code and whether there is a message must agree. Case `i` of a seed is always the same. The differences from GNU grep 3.11 that are known are proved for each case by the rules in the file's docstring, never passed over by the look of a case. A case that fails is made smaller and printed as an entry for `FOUND` in `test_fgrep.py`, which the conformance suite then repeats.
 
 ```sh
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep                        # 1200 cases of seed 1, about a minute
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --cases 20000 --seed 7
 python3 -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep --kind large --seed 3
 ```
+
+Where `grep` is not GNU grep, as on macOS, the reference is `ggrep`, which is its name from Homebrew. Characters outside ASCII and `-P` are left out where the reference has other tables than fgrep follows, and a line of the output says so.
+
+One difference depends on more than the file: GNU grep keeps the larger buffer that a long line made necessary. A file whose first NUL byte is behind the first 96 KiB is searched as text up to there, unless a file with a long line came before it: `grep needle text-then-nul` prints lines of which `grep needle long-line text-then-nul` prints none. fgrep always prints them, with one thread or with many, and wherever the file stands.
 
 ### Random Trees for `ffd` and `fdu` (`fuzz_walk.py`)
 
@@ -67,7 +73,9 @@ python3 -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd --trees 2000 --seed 7
 
 ### Random Programs for `fawk` (`fuzz_fawk.py`)
 
-`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. The docstring has the exact rule for differences that are known between the awks, among them that GNU awk 5.2.1 leaves an infinite field out of `$0` and ends the record with undefined bytes instead (`printf 'a 1e999 b\n' | gawk '{ $2 += 1; print }'`); more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
+`fuzz_fawk.py` writes random awk programs with an input for each and compares `fawk` with an awk of the host: `gawk` decides, else `original-awk` (the BSD awk), else `/usr/bin/awk`; the first line of the output says which. Case `I` of seed `S` is always the same one. Where `gawk` decides only its answer counts: that another awk does as `fawk` is not enough, or `fawk` could become a mixture of all of them. The few kinds of programs for which it is enough are in `AGREED`, each with the reason (`sub()` without a match on an element or a field that does not exist, an element without a value that is printed or given to a function, a field that is given to a function that changes the record, `split()` at a match of nothing at the start, `RS` set between a paragraph and the first use of its fields). The smallest part that still differs has to be of that kind, another awk has to do as `fawk`, and the difference has to be gone when the program is changed so that the reason is. The run prints how often each came up. The docstring has the other two differences that are known, one of them that GNU awk 5.2.1 leaves an infinite field out of `$0` and ends the record with undefined bytes instead (`printf 'a 1e999 b\n' | gawk '{ $2 += 1; print }'`); more than 3 % of these fail the run too. A failing case is made smaller and printed as an entry for `cases` in `test_fawk.py`: when the fault is fixed, put it there.
+
+On macOS its awk decides. It has faults of its own; the search looks for each with a small program first and leaves out what that awk gets wrong (`getline x` at the end of the input changes `x`, `0x10` is 16) and the programs about characters, and prints that with the reason. The candidate has to be the `fawk` for macOS.
 
 ```sh
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk                         # 4,000 cases, about a minute
@@ -76,7 +84,15 @@ python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --kind keys --cases 
 python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --seed 7 --case 4711    # one case again
 ```
 
+`fawk` does as GNU awk on Linux and Windows and as the awk of the BSDs when it is built for macOS, whose awk that is: in `-Ft`, in the name of standard input, in the order in which commands end, in when the output is written if commands or files are opened or closed in between, and in the status when the output cannot be written. One thing is not followed: in a UTF-8 locale the awk of macOS (version 20200816) counts bytes in `length()` and `substr()`, although it matches and compares characters; `fawk` counts characters there, as POSIX wants and as the later versions of that awk do. `isBsd()` in `fawk.fire` says which, by the target and not by what the system has at run time, so a container without `/proc` changes nothing. `test_fawk.py` builds `fawk` for Linux with this one line changed too and compares it with `original-awk`; `--as-bsd` runs the whole suite on such a program.
+
+What does not fit is told, not cut: a width, a precision or a text of 1 GiB or more ends the program with status 2. `test_fawk.py --large` checks that, which takes up to 12 GB of memory. `CONVFMT` and `OFMT` may ask for up to 4,000 digits.
+
 ## Normalized Benchmark Runner
+
+Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.
+
+The [manual Linux workflow](../../.github/workflows/dropin-held.yml) checks the stable Blood downloads against the pinned digests before comparing. The historical tables below describe older binaries. Use the recorded program hashes to identify each run.
 
 Run `bench/dropin/bench_normalized.py` on the public corpora for comparisons. Set `PATH` so `fd --version` reports the intended reference version (CI uses 10.5.2). The runner and the two `fd` conformance suites use this same executable.
 
@@ -117,6 +133,18 @@ Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` 
 `bench/dropin/bench_corpora.py` covers public corpora at real sizes, in two splits that share no file: tune on `--split dev`, publish from `--split held` (`AGENTS.md` Rule 6). The held-out queries are packed in `bench/dropin/held_out.py`, which nobody who tunes the tools may open; one that was seen must be replaced by someone who does no tuning.
 
 Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py`, `fuzz_fgrep.py`, `test_fawk.py` and `fuzz_fawk.py` about characters. `fawk` has the output of GNU awk in both. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
+
+### Where `fjq` differs from jq 1.7.1
+
+- The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
+- With `--stream` or `--stream-errors`, `input_line_number` where a file ends without a newline, and the line in `jq: error (at ...)`, can differ; so can `--stream-errors --slurp` over several files if one of them ends in the middle of a text.
+- `toarray`, `trim`, `ltrim`, `rtrim`, `have_decnum`, `have_literal_numbers` and `@base32d` are there, as in later releases, and `pow10`, which jq has only if its C library has it.
+- The last digit of `cbrt`, `tgamma`, `lgamma`, `log10`, `sinh`, `tanh`, `asinh` and their like can differ: jq prints what its C library makes of them (`27 | cbrt` is 3.0000000000000004 with glibc), `fjq` the nearest number. Near the zeros of the Bessel functions more digits differ, since glibc has fewer that are right there.
+- `break` inside `try`, or behind a pattern with `?//`, is not caught by it, as in later releases.
+- `TZ` is read by the rules of glibc, and `mktime` knows the years before 1900, on every system: jq leaves both to the C library, so that of macOS answers differently for `TZ=nonsense`, and refuses such years with `invalid gmtime representation`.
+- `--help` and `--build-configuration` have texts of their own.
+- A variable of the environment without `=`, which no shell makes, is left out.
+- What `--seq` says about malformed texts, what `modulemeta` writes to standard error about a module with a mistake in it, and some of what stands after `jq: error:` on standard error, can differ in wording.
 
 ### Blood's own benchmark
 

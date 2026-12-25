@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stack slots that are used again (bootstrap/frame.fire: cgPlan; proofs/SlotReuse.lean).
+"""Stack slots that are used again (bootstrap/frame.fire: cP; proofs/SlotReuse.lean).
 
 The proof needs two facts about the code generators: the planner sees every expression at one place only, and its code
 is generated once, at that place. This builds a compiler that counts both and stops at two, and compiles the
@@ -20,17 +20,16 @@ SYSTEM = 'macos' if platform.system() == 'Darwin' else 'linux'
 HOST = f'--{SYSTEM}-' + ('arm64' if platform.machine() in ('arm64', 'aarch64') else 'x64')
 
 COUNT = [   # one more word per node, for the counters
-    ('alloc(14)', 'alloc(15)', 5),
-    ('def cgPlan(e):=if e=0 then 0 else let a:=ce(e);',
-     'def cgPlan(e):=if e=0 then 0 else let a:=ce(e);let zz:=if a>5&&put(e+14,ce(e+14)+1)>1 then aC(a,"planned twice")else 0;', 1),
-    ('def xExpr(e,v:bool):=', 'def xExpr(e,v:bool):=let zz:=if ce(e)>5&&put(e+14,ce(e+14)+65536)>=131072 then aC(ce(e),"generated twice")else 0;', 1),
-    ('def cgInto(e,p:bool,n):=', 'def cgInto(e,p:bool,n):=let zz:=if ce(e)>5&&put(e+14,ce(e+14)+65536)>=131072 then aC(ce(e),"generated twice")else 0;', 1),
+    ('aL(14)', 'aL(15)', 7),
+    ('def cP(e):=if e=0 then 0 else let a:=ce(e);',
+     'def cP(e):=if e=0 then 0 else let a:=ce(e);let zz:=if a>5&&put(e+14,ce(e+14)+1)>1 then aC(a,"planned twice")else 0;', 1),
+    ('def xP(e,v:bool):=', 'def xP(e,v:bool):=let zz:=if ce(e)>5&&put(e+14,ce(e+14)+65536)>=131072 then aC(ce(e),"generated twice")else 0;', 1),
+    ('def cG(e,p:bool,n):=', 'def cG(e,p:bool,n):=let zz:=if ce(e)>5&&put(e+14,ce(e+14)+65536)>=131072 then aC(ce(e),"generated twice")else 0;', 1),
 ]
 BROKEN = [
-    ('an address computed from the parts of a named offset', 'if b!=0&&ce(b)=5 then b else 0', 'b'),
-    ('back behind the left operand', 'let a:=cgPlan(e);cgPlanArgs(', 'let u:=ce(200);let a:=cgPlan(e)+put(200,u);cgPlanArgs('),
-    ('the slot of the value is not kept', 'cgBack(s+7)', 'cgBack(s-1)'),
-    ('the frame ends at the last slot in use', '+cgPlan(e);let b:=Cl(341);cgBack(stMax(ce(342),ce(200)))', '+cgPlan(e);put(341,0)'),
+    ('the place of a name is free while the name lives', 'let i:=cgFree(s+8);put(d+9,s)', 'let i:=cgFree(s);put(d+9,s)'),
+    ('the place of a value is free at once', 'if e6(e)=3 then b6(e)else cgSl(1);put(e+9,m)', 'if e6(e)=3 then b6(e)else(let q:=cgSl(1);let y:=cgFree(q);q);put(e+9,m)'),
+    ('the frame ends at the last slot in use', 'let c:=cgPlanArgs(e);put(200,xMx(ce(287),ce(200)))', 'cgPlanArgs(e)'),
 ]
 
 

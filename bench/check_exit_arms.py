@@ -22,8 +22,8 @@ FUZZ = [sys.executable, '-B', ROOT / 'bench/fuzz_loops.py']
 
 # (name, code, broken code). xlRx also restores the names, but no loop is known that needs it: its callers do so too.
 BROKEN = [
-    ('the names keep the registers they had in the first arm', 'let o:=xlEx(e3(e),i);let r:=xlRs(S);o&&', 'let o:=xlEx(e3(e),i);let r:=0;o&&'),
-    ('the names keep the registers of a failed attempt', '+put(248,m)+xlRs(S);0)', '+put(248,m);0)'),
+    ('the names keep the registers they had in the first arm', 'let o:=xlEx(e3(e),i);let r:=xl(S);o&&', 'let o:=xlEx(e3(e),i);let r:=0;o&&'),
+    ('the names keep the registers of a failed attempt', '+put(248,m)+xl(S);0)', '+put(248,m);0)'),
     ('a test that may be skipped moves a name', 'if v=32||(S!=0&&!xlKp(e2(S)))then 99', 'if v=32 then 99'),
     ('a way out does not return', 'let a:=aF(0,l);let b:=xlRet();true', 'let a:=aF(0,l);true'),
     ('a - b, computed in the register of b', 'if!x then aF(h,q)else if o=143 then a3(72+h/8,247,216+h%8)else 0', 'if!x then aF(h,q)else 0'),
@@ -31,7 +31,7 @@ BROKEN = [
     ('x - 1, but not below 0, looks at the wrong flag of the difference', 'let s:=aX(11,l,1);let g:=aN(66,l,d);l', 'let s:=aX(11,l,1);let g:=aN(68,l,d);l'),
     ('a comparison as a value keeps the upper bits of its register', 'let b:=a7(192+l%8);let m:=a3(64+l/8*5,15,182);let n:=a7(192+l%8*9);l', 'let b:=a7(192+l%8);l'),
     ('the copy of the first truth value overwrites the second', 'let c:=if b=l then 0 else aF(l,a);let d:=aN(if q=21 then 35 else 11,l,if b=l then a else b);l', 'let c:=aF(l,a);let d:=aN(if q=21 then 35 else 11,l,b);l'),
-    ('one arm of a choice without a jump is computed over the other', 'let D:=aF(l,z);let t:=xlHold(l);let j:=xlN(i,l);', 'let D:=aF(l,z);let t:=0;let j:=i;'),
+    ('one arm of a choice without a jump is computed over the other', 'let D:=aF(l,z);let t:=xD(l);let j:=xN(i,l);', 'let D:=aF(l,z);let t:=0;let j:=i;'),
     ('a test asked once in front of the loop jumps to an exit that a small function does not have', 'let m0:=xlRet();', 'let m0:=xlPN(249,a9(233));'),
     ('a stored byte answers with all 64 bits', 'else if n=133 then u else xlSz(', 'else if n!=135 then u else xlSz('),
     ('a stored 32-bit word answers with all 64 bits', 'else if n=133 then u else xlSz(', 'else if n!=83 then u else xlSz('),

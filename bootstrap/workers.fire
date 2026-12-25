@@ -22,10 +22,10 @@
 -- A record is the answer plus 1 and the query from its scope (s) to the zero byte.
 -- Each record ends with the query kind (including the solver budget) and prefix length.
 -- Leave two trailing zero bytes per group, including groups after the last record that fits.
-def wLog(s,d):=let p:=ce(301);let n:=length(s)+1;if sys_P_kill(ce(303),0)!=0 then sys__exit(1)else if(p-ce(308))%16777216+n+514>16777216 then 0 else let c:=sBt(p,0,d+1)+sys_memcpy(p+1,s,n);put(301,p+1+n)
+def wLog(s,d):=let p:=ce(301);let n:=lE(s)+1;if sys_P_kill(ce(303),0)!=0 then sys__exit(1)else if(p-ce(308))%16777216+n+514>16777216 then 0 else let c:=sB(p,0,d+1)+sys_memcpy(p+1,s,n);put(301,p+1+n)
 -- 0: not recorded. Two zero bytes follow the last record of a group. (check-sat)
 -- on bit-vectors (154) is the last word, so its "unknown" is not taken from a worker.
-def wFind(s,m):=let p:=ce(301);let b:=ce(160);let r:=p-(p-ce(308))%16777216;if p=0||qK(p+1,s)!=0 then Cl(301)else let v:=rtLoad(r+8388616);if v>b||sys_memcmp(ce(150)+v,r+v,b-v)!=0 then Cl(301)else let c:=rtStore(r+8388616,b)+put(301,p+2+length(s));let q:=byte(p,0);if q=1&&m=154 then 0 else q
+def wFind(s,m):=let p:=ce(301);let b:=ce(160);let r:=p-(p-ce(308))%16777216;if p=0||qK(p+1,s)!=0 then Cl(301)else let v:=rtLoad(r+8388616);if v>b||sys_memcmp(ce(150)+v,r+v,b-v)!=0 then Cl(301)else let c:=rtStore(r+8388616,b)+put(301,p+2+lE(s));let q:=byte(p,0);if q=1&&m=154 then 0 else q
 def wDone():=let m:=ce(302)+16;let a:=rtStore(m,ce(306))+rtStore(m+8,ce(307))+put(301,ce(301)+2);sys_write(rtWord(m-4),m,16)
 -- wWait
 def wW(g):=let f:=ce(302);let a:=rtLoad(f+64+g*8);if a!=0||sys_read(rtWord(f+8),f+16,16)!=16 then a else let b:=rtStore(f+64+rtLoad(f+16)*8,rtLoad(f+24));wW(g)
@@ -49,5 +49,5 @@ def wDe(a):=let h:=rtTarget()%3;let f:=put(302,neB(4096));let e:=sys_getenv("FIR
 -- Workers skip ordinary obligations outside their groups, but still try every
 -- optional rewrite and every loop guess so they emit the same definitions.
 -- No worker can approve a program, only the main process can.
-def wTag(m):=let b:=ce(151);let c:=smC(59)+smN(m)+smC(32)+smN(ce(160))+smC(0);put(151,b)
+def wTag(m):=let b:=ce(151);let c:=sM(59)+smN(m)+sM(32)+smN(ce(160))+sM(0);put(151,b)
 def wAsk(m):=let k:=ce(304);if k=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else let s:=ce(150)+ce(160);let u:=if ce(8)=0 then 0 else proofAsk(s,ce(151)-ce(160),m);let w:=if k=3 then(let g:=wTag(m);wFind(s,m))else 0;let r:=if u!=0 then u else w;let d:=if r!=0 then r-1 else if m=154 then smBv(ce(151))else smIv(m);let a:=if k=1 then wTag(m)+wLog(s,d)else if u!=0||ce(8)=0 then 0 else if r=0 then proofTell(m,d)else proofTell(m,r-1);d

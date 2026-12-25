@@ -1,0 +1,10 @@
+-- A read in one arm may change the old size. Guarding only the call does not guarantee equality.
+-- expect: cannot prove postcondition
+def read(fd: u64, m: MutStat) : u64 uses [Io] :=
+  try Io.fstat(fd, m) catch Io.Invalid then 1 catch Io.Failure then 1
+def g(fd: u64) : u64 uses [Io] ensures result = 0 :=
+  let st := statNew();
+  let before := statSize(st);
+  let x := if fd = 0 then (let r := read(fd, mutStat(st)); statSize(st)) else before;
+  if before = x then 0 else 1
+#eval 1

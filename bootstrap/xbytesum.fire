@@ -4,18 +4,18 @@
 -- Win64 saves/restores nonvolatile XMM6/XMM7 in a 32-byte stack slot.
 def bN(r,d):=if d>=4 then 0 else let a:=aG(112,5,r);let b:=a7(if d=1 then 177 else 78);let c:=aG(254,r,5);bN(r,d*2)
 -- pshufd: pair neighbors or exchange halves
-def xbCo(i,e):=let a:=aG(126,1,0);let d:=aN(3,xHo(i+2),0);if i+1=e then 0 else let b:=aG(115,3,1);let c:=a7(4);xbCo(i+1,e)
+def xbCo(i,e):=let a:=aG(126,1,0);let d:=aN(3,Cs(i+2),0);if i+1=e then 0 else let b:=aG(115,3,1);let c:=a7(4);xbCo(i+1,e)
 -- movd eax,xmm1
 -- psrldq xmm1,4
-def xbSe(i,b):=if i=b then 0 else let a:=if i=0 then aF(0,xHo(2))else aN(3,0,xHo(i+2));xbSe(i+1,b)
+def xbSe(i,b):=if i=b then 0 else let a:=if i=0 then aF(0,Cs(2))else aN(3,0,Cs(i+2));xbSe(i+1,b)
 -- Each byte contributes to its own group and every later group in
 -- the same vector. Use unaligned loads for the inline weight vectors.
 def xbWe(i,b):=if i=16 then 0 else let a:=bA(16/b-i/b,0);xbWe(i+1,b)
 def xbXS(f:bool):=let a:=if f then aX(11,4,32)else 0;let g:=if f then 127 else 111;let b:=a3(243,15,g);let c:=bA(52,36);let d:=a3(243,15,g);let e:=a3(124,36,16);if f then 0 else aX(10,4,32)
-def xbPr(r,s,t):=let a:=aG(114,6,4);let b:=a7(s);let u:=a3(243,15,111);let c:=a7(45);let d:=xSp(4);let v:=a3(243,15,111);let e:=a7(53);let f:=xSp(4);let o:=aG(245,5,1);let g:=aG(245,6,2);let p:=aG(254,4,5);let h:=aG(254,4,6);let i:=bN(4,1);let j:=aG(126,4,0);let q:=aN(3,t,0);let k:=a9(233);let l:=aS(d);let m:=xbWe(0,r);let n:=xPatch(f,pc()-16);aS(k)
+def xbPr(r,s,t):=let a:=aG(114,6,4);let b:=a7(s);let u:=a3(243,15,111);let c:=a7(45);let d:=xSp(4);let v:=a3(243,15,111);let e:=a7(53);let f:=xSp(4);let o:=aG(245,5,1);let g:=aG(245,6,2);let p:=aG(254,4,5);let h:=aG(254,4,6);let i:=bN(4,1);let j:=aG(126,4,0);let q:=aN(3,t,0);let k:=a9(233);let l:=aS(d);let m:=xbWe(0,r);let n:=xA(f,pc()-16);aS(k)
 -- pslld xmm4,shift
 -- pmaddwd
-def xByteLoop(Q,P:bool):=let R:=xHo(0);let a:=xHo(Q+2);let b:=if Q=1 then 4 else if Q=2 then 3 else 2;let S:=if P then 6 else 4;let T:=if aP()&&P then xbXS(true)else 0;let c:=pc();let d:=aF(0,xHo(1));let e:=aN(43,0,R);let f:=a9(130);let g:=bA(168,Q-1);let h:=a9(133);let U:=a3(72,193,232);let i:=a7(4);let j:=a9(132);let V:=bF(11,128);let k:=aN(59,0,11);let l:=aN(66,11,0);let m:=if!P then 0 else(let c0:=xbSe(0,Q);let d0:=aN(175,0,11);let n:=a3(72,193,224);let o:=a7(b);aN(3,a,0));let p:=aG(239,0,0);let q:=aG(239,1,1);let r:=aG(239,2,2);let s:=if P then aG(239,3,3)else 0;let t:=if P then aG(239,4,4)else 0;let u:=pc();let v:=a3(243,15,111);let w:=a7(40+R);let x:=aG(111,S,5);let y:=if!P then 0 else(let z:=aG(111,7,5);let A:=aG(246,7,0);let B:=aG(254,4,3);aG(254,3,7));let W:=aG(96,5,0);let X:=aG(104,S,0);let C:=aG(253,1,5);let D:=aG(253,2,S);let E:=aX(10,R,16);let c0:=aX(11,11,1);let F:=xPatch(a9(133),u);let G:=if P then xbPr(Q,b,a)else 0;let H:=aG(253,1,2);let I:=aG(111,5,1);let d0:=aG(97,1,0);let J:=aG(105,5,0);let K:=aG(254,1,5);let L:=bN(1,Q);let M:=xbCo(0,Q);let N:=xPatch(a9(233),c);let O:=aS(f);let Y:=aS(h);let Z:=aS(j);if aP()&&P then xbXS(false)else 0
+def xByteLoop(Q,P:bool):=let R:=Cs(0);let a:=Cs(Q+2);let b:=if Q=1 then 4 else if Q=2 then 3 else 2;let S:=if P then 6 else 4;let T:=if aP()&&P then xbXS(true)else 0;let c:=pc();let d:=aF(0,Cs(1));let e:=aN(43,0,R);let f:=a9(130);let g:=bA(168,Q-1);let h:=a9(133);let U:=a3(72,193,232);let i:=a7(4);let j:=a9(132);let V:=bF(11,128);let k:=aN(59,0,11);let l:=aN(66,11,0);let m:=if!P then 0 else(let c0:=xbSe(0,Q);let d0:=aN(175,0,11);let n:=a3(72,193,224);let o:=a7(b);aN(3,a,0));let p:=aG(239,0,0);let q:=aG(239,1,1);let r:=aG(239,2,2);let s:=if P then aG(239,3,3)else 0;let t:=if P then aG(239,4,4)else 0;let u:=pc();let v:=a3(243,15,111);let w:=a7(40+R);let x:=aG(111,S,5);let y:=if!P then 0 else(let z:=aG(111,7,5);let A:=aG(246,7,0);let B:=aG(254,4,3);aG(254,3,7));let W:=aG(96,5,0);let X:=aG(104,S,0);let C:=aG(253,1,5);let D:=aG(253,2,S);let E:=aX(10,R,16);let c0:=aX(11,11,1);let F:=xA(a9(133),u);let G:=if P then xbPr(Q,b,a)else 0;let H:=aG(253,1,2);let I:=aG(111,5,1);let d0:=aG(97,1,0);let J:=aG(105,5,0);let K:=aG(254,1,5);let L:=bN(1,Q);let M:=xbCo(0,Q);let N:=xA(a9(233),c);let O:=aS(f);let Y:=aS(h);let Z:=aS(j);if aP()&&P then xbXS(false)else 0
 -- test al,lanes-1
 -- cmovb r11,rax
 -- movdqu xmm5,[ptr]

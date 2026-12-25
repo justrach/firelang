@@ -1,16 +1,23 @@
 """Strict differential conformance suite for ffd (drop-in replacement for fd)."""
 import argparse
 import datetime
+import grp
 import os
 from pathlib import Path
 import platform
+import pty
+import pwd
 import random
 import re
 import resource
+import select
 import shutil
+import socket
+import stat
 import subprocess
 import tempfile
 import time
+import tty
 
 
 def resolve_bin(arg):
@@ -95,6 +102,15 @@ def build_fixtures(root):
     os.symlink('../foo.jpg', links / 'sym.jpg')
     os.symlink('../src', links / 'sym_dir')
     os.symlink('missing_target', links / 'broken_link')
+
+
+def write_odd(path):
+    """An empty file, unless the system wants names in UTF-8, as macOS does, and this one is not."""
+    try:
+        write(path, '')
+    except OSError:
+        if platform.system() != 'Darwin' or os.fsencode(path).decode(errors='ignore') == str(path):
+            raise
 
 
 def write(path, data='x\n'):
@@ -536,11 +552,23 @@ def run_option_suite(candidate, ref_fd, base):
     if os.path.exists('/dev/full'):
         for args in ([], ['-1'], ['-u', '.', 'many'], ['-q'], ['nothing_here']):
             for redirect in ('> /dev/full', '>&-'):
-                codes = [subprocess.run(['sh', '-c', f'exec "$0" "$@" {redirect}', str(tool), *args], cwd=work, env=env, stderr=subprocess.DEVNULL).returncode
-                         for tool in (ref_fd, candidate)]
-                if codes[0] != codes[1]:
-                    raise AssertionError(f'{args!r} {redirect}: expected rc={codes[0]}, got rc={codes[1]}')
+                ends = [subprocess.run(['sh', '-c', f'exec "$0" "$@" {redirect}', str(tool), *args], cwd=work, env=env, stderr=subprocess.PIPE) for tool in (ref_fd, candidate)]
+                if (ends[0].returncode, ends[0].stderr) != (ends[1].returncode, ends[1].stderr):
+                    raise AssertionError(f'{args!r} {redirect}: {ends!r}')
                 passed += 1
+
+    # Nobody reads: that is no error to talk about, but one for the exit status.
+    for args in ([], ['-j1'], ['-j4', '-u'], ['-u', '.', 'many'], ['-j1', '-u', '.', 'many'], ['-u', '--color=always', '.', 'many'], ['-q'], ['-1'], ['nothing_here'], ['-X', 'echo'], ['-j1', '-d1', '-x', 'echo'], ['-j3', '-d1', '-x', 'echo'], ['-l']):
+        ends = []
+        for tool in (ref_fd, candidate):
+            reader, writer = os.pipe()
+            os.close(reader)
+            done = subprocess.run([str(tool), *args], cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.PIPE, timeout=60)
+            os.close(writer)
+            ends.append((done.returncode, done.stderr))
+        if ends[0] != ends[1]:
+            raise AssertionError(f'{args!r} to a closed pipe: {ends!r}')
+        passed += 1
 
     # Search paths are looked at before patterns. The names of files in messages can be read.
     odd = base / 'odd'
@@ -860,7 +888,10 @@ def thread_suite(candidate, ref_fd, base):
     place.mkdir()
     build_thread_tree(place, 11, 300)
     dirs = sorted(Path(x) for x, _, _ in os.walk(place) if Path(x) != place)
-    shut = [x for k, x in enumerate(dirs) if k % 9 == 4 and '.git' not in x.parts]
+    shut = []  # None of them inside of another, where nobody would get to it.
+    for k, x in enumerate(reversed(dirs)):
+        if k % 5 == 0 and '.git' not in x.parts and not any(x in y.parents for y in shut):
+            shut.append(x)
     someone = {}
     binaries = {}
     if os.geteuid() == 0:
@@ -877,7 +908,8 @@ def thread_suite(candidate, ref_fd, base):
             path.chmod((0, 0o444, 0o111)[k % 3])
         plain = run
         run = lambda binary, args, where, **more: plain(binaries.get(binary, binary), args, where, **more)
-        for args in (['-u'], [], ['-L', '-u'], ['-t', 'e', '-u'], ['-S', '+1b', '-u'], ['--one-file-system', '-u'], ['-a', '-u'], ['.', 'top0', './top1', '-u']):
+        for args in (['-u'], [], ['-L', '-u'], ['-t', 'e', '-u'], ['-S', '+1b', '-u'], ['--one-file-system', '-u'], ['-a', '-u'], ['.', 'top0', './top1', '-u'],
+                     ['--owner', '65534', '-u'], ['--owner', '!65534', '-u'], ['--owner', ':!0', '-u']):
             check(args, place, wants=someone, **someone)
         # The same for the places a search begins in, which messages name as they were given.
         place = base / 'roots'
@@ -957,7 +989,7 @@ def thread_suite(candidate, ref_fd, base):
         for count, where in [(x, place) for x in THREADS] + [(x, small) for x in THREADS * 6] + [([*x, 'file'], small) for x in THREADS * 3]:
             with open('/dev/full', 'wb') as full:
                 done = subprocess.run([str(candidate), *count, '-u'], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=full, stderr=subprocess.PIPE, timeout=60)
-            if done.returncode != 1 or done.stderr.count(b'\n') != 1 or not done.stderr.startswith(b'[fd error]: Could not write to output'):
+            if done.returncode != 1 or done.stderr != b'[fd error]: Could not write to output: No space left on device (os error 28)\n':
                 raise AssertionError(f'threads: {count!r} to /dev/full in {where.name}: rc={done.returncode}, err={done.stderr!r}')
             passed += 1
     for count in THREADS:
@@ -966,6 +998,452 @@ def thread_suite(candidate, ref_fd, base):
         if (ends[0].returncode, ends[0].stderr) != (ends[1].returncode, ends[1].stderr):
             raise AssertionError(f'threads: {count!r} without stdout: rc={ends[1].returncode}, err={ends[1].stderr!r}')
         passed += 1
+    return passed
+
+
+ODD_NAMES = ['..a', '...', 'a..', '.a', '.a.b', 'a.b.c', 'a.', "it's", 'say "hi"', 'sp  ace', ' lead', 'trail ', 'new\nline.txt', 'cr\rtab\t.x', '-rf', '--', '-', ';', '{}', '{/}',
+             '$HOME', '`x`', '*', 'back\\slash', 'é.txt', '日本.語', '\udcff.\udcfe', 'a|b&c', '%s%n', '=', '~', '#']
+PIECES = ['{}', '{/}', '{//}', '{.}', '{/.}', '{{', '}}', '{', '}', '{{}}', '{x}', '/', '.', 'a', ' ', '"', "'", 'é', '\\', '-', '']
+
+
+def unicode_suite(candidate, ref_fd, base):
+    """Match Unicode properties with their aliases, negations and set operations."""
+    env = make_env(base)
+    place = base / 'names'
+    for name in ('alpha', 'Alpha', 'K', 'ſ', 'ß', 'é', 'Δelta', 'ΑΘ', 'Ж', 'Юля', '東京', 'カナ',
+                 'かな', 'उदाहरण', '한', 'Ⅷ', '१६', '١', '↘', '😀', '_', '9x', 'e\u0301', 'x y', 'a-0'):
+        write(place / name)
+    patterns = [r'^\pL+$', r'^\p{Letter}', r'^\p{gc=Ll}', r'^\p{Uppercase_Letter}',
+                r'^\p{IsLatin}', r'^\p{Script:Greek}', r'\P{Latin}', r'\p{Cyrillic}',
+                r'^\p{sc=Hani}', r'^\p{scx=Kana}', r'^\pN', r'\p{Nd}', r'\p{digit}',
+                r'\p{Mark}', r'\pS', r'\pP', r'\p{Zs}', r'\p{ASCII}', r'^\P{ASCII}',
+                r'\p{Alphabetic}', r'\p{Emoji}', r'[\pL\pN]', r'[\p{L}&&\P{ASCII}]',
+                r'\p{gc=NotAClass}', r'\P', r'\p{}', r'\p{L', r'[\pL-x]']
+    passed = 0
+    for pattern in patterns:
+        for mode in ([], ['-i'], ['-s']):
+            args = ['-j1', *mode, pattern]
+            ref, got = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+            if (ref.returncode, ref.stdout, bool(ref.stderr)) != (got.returncode, got.stdout, bool(got.stderr)):
+                raise AssertionError(f'{args!r}: fd {ref!r}, ffd {got!r}')
+            passed += 1
+    return passed
+
+
+def around_suite(candidate, ref_fd, base):
+    """-E with several roots: what a pattern is about begins at the first one, also in a root around that. fd takes
+    its bytes from the front of each path, so that below `x x2` or `x .` the pattern `/2` is about `x2` too."""
+    home = base / 'nothing'
+    home.mkdir(parents=True)
+    env = make_env(home)
+    rng = random.Random(11)
+    names = ('x', 'xy', 'y', 'y2', '2', 'k', 'g', '.h', 'a.b')
+    passed = 0
+
+    def agree(args, place):
+        nonlocal passed
+        def run(binary, count):
+            done = subprocess.run([str(binary), count, *args], cwd=place, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            # Equal paths may be spelled differently, and their relative
+            # order varies with scheduling in both parallel walks.
+            out = sorted_lines(done.stdout, binary) if count == '-j4' else done.stdout
+            return done.returncode, out, done.stderr
+        for count in ('-j1', '-j4'):
+            want = run(ref_fd, count)
+            got = run(candidate, count)
+            if got != want:
+                raise AssertionError(f'roots around the first: {count} {args!r} in {place.name}: expected rc={want[0]}, err={want[2][:4]!r}, got rc={got[0]}, '
+                                     f'err={got[2][:4]!r}, missing={sorted(set(want[1]) - set(got[1]))[:8]!r} extra={sorted(set(got[1]) - set(want[1]))[:8]!r}')
+            passed += 1
+
+    # The second one is large enough for several threads.
+    for place, count in ((base / 'few' / 'work', 0), (base / 'many' / 'work', 260)):
+        dirs = ['x', 'x/y', 'x/y/k', 'x/y2', 'x/y2/k', 'x/z', 'xy', 'xy/k', 'x/z/y']
+        for _ in range(count):
+            dirs.append(f'{rng.choice(dirs)}/{rng.choice(names)}')
+        for path in dirs:
+            (place / path).mkdir(parents=True, exist_ok=True)
+        for path in dirs:
+            for name in ('g', '2') if count == 0 else (rng.choice(('g', 'f')),):
+                if not (place / path / name).exists():
+                    write(place / path / name)
+        for path in ('x/y', 'x/z', 'xy'):
+            write(place / path / '.fdignore', 'f\n/k\n')
+        for glob in ('/', '/*', '/g', '/2', '/2/g', '2', '/y', '/y/g', '/y/k', 'y/k', '/k/', '!/y', '/z/y', '//', 'x/y', '/x/y/g', '/x/y2/g'):
+            for roots in (['x/y', 'x'], ['x/y/', 'x'], ['x/y', './x'], ['x/y', '.'], ['x', '.'], ['x/y', 'x/y2'], ['x/y/', 'x/y2'], ['x/z/y', 'x', '.']):
+                agree(['-E', glob, '.', *roots], place)
+            agree(['-HI', '-E', glob, '.', 'x/y', 'x'], place)
+            agree(['-a', '-E', glob, '.', 'x/y/', '.'], place)
+            agree(['-a', '-E', glob, '.', f'{place}/x/y/', 'x'], place)
+        everywhere = sorted(set(dirs))
+        for _ in range(60):
+            globs = [rng.choice(('', '/', '/', '!')) + '/'.join(rng.choice((*names, '*', '?', 'y*', '**', '[xy]', '{x,y2}')) for _ in range(rng.choice((1, 1, 2, 3))))
+                     + rng.choice(('', '', '/')) for _ in range(rng.choice((1, 1, 2)))]
+            first = rng.choice(everywhere)
+            roots = [first, first.rpartition('/')[0] or '.', *(rng.choice(everywhere) for _ in range(rng.choice((0, 0, 1, 2))))]
+            roots = [rng.choice(('', '', '', './', '././')) + x + rng.choice(('', '', '/', '/.')) for x in roots]
+            agree([*rng.choice(([], [], ['-I'], ['-H'], ['-u'], ['-a'], ['-td'], ['-p'])), *(x for glob in globs for x in ('-E', glob)), '--', rng.choice(('', 'y', 'g')), *roots], place)
+    return passed
+
+
+def command_suite(candidate, ref_fd, base):
+    """-x and -X. The commands print their arguments or end with some status; whatever they write goes to `base`."""
+    base.mkdir()
+    home = base / 'home'
+    home.mkdir()
+    env = make_env(home)
+    rng = random.Random(20261224)
+    place = base / 'tree'
+    for name in ODD_NAMES:
+        write_odd(place / name / 'in.side')
+        write_odd(place / 'd.ir' / name)
+        write_odd(place / f'.{name}.end')
+    few = base / 'few'
+    for where in (place, few):
+        write(where / 'run/me first', '#!/bin/sh\nprintf "%s\\1" me "$PWD" "$0" "$@"; printf "\\3"\n')
+        (where / 'run/me first').chmod(0o755)
+        write(where / 'run/plain', 'echo no\n')
+        write(where / 'run/text', 'echo no\n')
+        (where / 'run/text').chmod(0o755)
+    for name in ('d.ir/in.side', 'd.ir/..a', "d.ir/it's\n", 'new\nline.txt', '-rf'):
+        write(few / name, '')
+    passed = 0
+
+    def run(tool, args, where, **more):
+        r = subprocess.run([tool, *args], cwd=where, env=env, capture_output=True, timeout=60, **({'stdin': subprocess.DEVNULL} if 'input' not in more else {}), **more)
+        return r.returncode, r.stdout, r.stderr
+
+    def agree(args, where=place, end=b'\3', **more):
+        """The same status, and per result the same bytes. One thread also has to keep the order."""
+        nonlocal passed
+        want, got = run(ref_fd, args, where, **more), run(candidate, args, where, **more)
+        if want[0] == 2:  # Usage: the text is not fd's.
+            want, got = (want[0], want[1], bool(want[2])), (got[0], got[1], bool(got[2]))
+        elif '-j1' not in args:
+            # Each successful printf terminates one complete record. Never
+            # split on whitespace, which may be part of an argument.
+            if '-0' in args and '-x' in args:
+                end += b'\0'
+            def records(data):
+                if not data:
+                    return []
+                if not data.endswith(end):
+                    raise AssertionError(f'incomplete command output: {data[-80:]!r}')
+                return sorted(data[:-len(end)].split(end))
+            want, got = ((r[0], records(r[1]), r[2]) for r in (want, got))
+        if want != got:
+            shown = [x if len(x) < 100 else x[:60] + f'... ({len(x)})' for x in args]
+            raise AssertionError(f'{shown} in {where}:\n  fd : {str(want)[:3000]}\n  ffd: {str(got)[:3000]}')
+        passed += 1
+        return got
+
+    def show(count):
+        return ['printf', '%s\\1' * count + '\\3']
+
+    every = ['{}', '{/}', '{//}', '{.}', '{/.}']
+    for jobs in ('-j1', '-j4'):
+        for i, roots in enumerate(([], ['d.ir'], ['./d.ir/'], ['..'], ['../tree//'], [str(place)], ['d.ir/../run', 'd.ir'])):
+            for k, more in enumerate(([], ['-H'], ['-a'], ['--path-separator', '+-'], ['--path-separator', '/'], ['--strip-cwd-prefix'], ['--strip-cwd-prefix=never'], ['-0'], ['-t', 'd'])):
+                search = [jobs, *more, '.', *roots] if roots else [jobs, *more]
+                if i == 0 or k == 0:  # That is a process for each result.
+                    agree([*search, '-x', *show(5), *every])
+                agree([*search, '-X', 'printf', '%s\\1', ','.join(every)], end=b'\1')
+        for args in (['-x', 'echo'], ['-x', 'echo', ';'], ['-xecho'], ['-xecho', 'in'], ['-x=echo', 'in'], ['--exec=echo', 'in'], ['--exec=echo {}'], ['-Hx', 'echo'], ['-HX', 'echo'], ['--exec', 'echo', '{}', ';', 'in'],
+                     ['-x'], ['-X'], ['-x', ';'], ['-X', ';'], ['--exec='], ['-x', ''], ['-X', ''], ['-x', 'echo', '--', '-j', '8', '-X'], ['-x', '--', 'echo'], ['-x', 'echo', '\udcff'],
+                     ['-x', 'echo', ';;', 'a', ';', 'in'], ['-X', 'echo', ';x', '\\;', ';'], ['-x', 'echo', ';', '-X', 'echo'], ['-X', '{}'], ['-X', 'a{/}', 'b'], ['-X', 'echo', '{}', '{}'], ['-X', 'echo', '{}{/}', 'x'], ['-X', 'echo', '{{}}', '{}'],
+                     ['-x', 'echo', ';', '-q'], ['-x', 'echo', ';', '-1'], ['-x', 'echo', ';', '--max-results', '3'], ['-x', 'echo', ';', '--max-results=0'], ['-X', 'echo', ';', '-q'],
+                     ['--batch-size', '3'], ['--batch-size', 'x', '-X', 'echo'], ['--batch-size', '-1', '-X', 'echo'], ['--batch-size=3', '-x', 'echo'], ['--batch-size'],
+                     ['nothing', '-x', 'false'], ['nothing', '-X', 'false'], ['nothing', '-x', './no/such'], ['nothing', '-0', '-x', 'echo'],
+                     ['-x', 'true'], ['-x', 'false'], ['-X', 'true'], ['-X', 'false'], ['-X', 'sh', '-c', 'exit 3'], ['-x', 'sh', '-c', 'kill -9 $$'], ['-X', 'sh', '-c', 'kill -9 $$'],
+                     ['-x', 'sh', '-c', 'case $0 in *side) exit 7;; esac; printf "%s\\3" "$0"'], ['-x', 'false', ';', '-x', 'echo', 'never'], ['-x', 'true', ';', '-x', 'echo', '{/}'],
+                     ['-X', 'false', ';', '-X', 'echo', 'yes'], ['-X', './no/such', ';', '-X', 'echo', 'never'], ['-X', 'echo', '1', ';', '-X', 'echo', '2'], ['-0', '-x', 'false'], ['-0', '-x', './no/such'],
+                     ['-0', '-x', 'printf', 'x\\n'], ['-0', '-x', 'true'], ['-0', '-X', 'echo'], ['-x', 'sh', '-c', 'echo out; echo err >&2; printf last'],
+                     ['me first', '-x', '{}'], ['me first', '-x', '{}', '{/.}', 'z'], ['me first', '-a', '-x', '{}'], ['me first', 'run', '-x', '{}'], ['-C', 'run', 'me first', '-x', '{}'], ['-C', 'run', 'me first', '-X', './me first', '{//}'],
+                     ['--base-directory', 'run', '.', '..', '-x', *show(5), *every], ['-C', 'run', '-a', '-x', *show(5), *every], ['-C', 'run', '-X', 'sh', '-c', 'pwd'],
+                     ['plain', '-x', '{}'], ['text', '-x', '{}'], ['-t', 'd', '^run$', '-x', '{}'], ['text', '-X', './run/text'], ['plain', '-X', './run/plain']):
+            # Commands with unframed output (echo, pwd, etc.) need a
+            # deterministic walk to compare even filenames containing LF.
+            if jobs == '-j1':
+                agree([jobs, *args], few)
+        # The commands of one result run one after another, and what they write stays together.
+        agree([jobs, '-x', 'printf', '1%s\\1', ';', '-x', 'printf', '2%s\\1', '{/}', ';', '-x', 'printf', '3%s\\3', '{.}'], few)
+        agree([jobs, '-x', 'sh', '-c', 'echo "1 $0"; sleep 0.002; echo "2 $0"; sleep 0.002; printf "3 %s\\3" "$0"'], few)
+        # With one thread a command reads what fd was given, with several nothing.
+        for kind in ('-x', '-X'):
+            agree([jobs, kind, 'sh', '-c', 'read a; printf "%s\\3" "$a"'], few, input=b''.join(b'line %d\n' % i for i in range(100)))
+    # Names of programs that do not exist, in messages.
+    for name in ODD_NAMES + ['\u0301e', 'a\u0301', '\x7f', '\x01', '\u200b', '\u00ad', '\U0001f600', '\ue000', '\u2028', '\U000e0001', '\x1b[1m', '\udcc3', '\ufeff', '\u0085', '\u00a0', '\u2003', '\u202f', '\u3000', '\u1680', '\u205f', '\ufffd', '\u200a', '\u2029']:
+        if '\udcff' not in name and '\udcc3' not in name:
+            for kind in (['-x'], ['-X']):
+                agree(['-j1', '^-rf$', *kind, './no/such/' + name], few)
+    agree(['-j1', '-x', './no/{/}/{}{.}'], place / 'd.ir')
+
+    # Any arguments, any options.
+    for _ in range(60):
+        parts = [''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 5))) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
+        size = ['--batch-size', str(rng.randrange(0, 9))] if rng.random() < 0.3 else []
+        args = ['-j1', *size]
+        for option in (['-H'], ['-a'], ['--path-separator', rng.choice(['\\', '::', 'é', '.', '{}'])], [rng.choice(['--strip-cwd-prefix', '--strip-cwd-prefix=always', '--strip-cwd-prefix=never', '--strip-cwd-prefix=auto'])],
+                       ['-t', rng.choice('fdx')], ['-d', str(rng.randrange(1, 4))], ['-0'], ['-C', rng.choice(['d.ir', 'run', '..', '.', str(place)])]):
+            if rng.random() < 0.2:
+                args += option
+
+        args += ['.', *rng.choice([[], [], ['.'], ['..'], ['./'], ['../tree/d.ir'] if '-C' not in args else ['./'], [str(place / 'd.ir')]])]
+        kind = '-X' if size or rng.random() < 0.7 else '-x'
+        for _ in range(rng.choice([1, 1, 1, 2])):
+            args += [kind, *show(len(parts) + 1), *parts, 'z', ';']
+        agree(args, few if kind == '-x' and rng.random() < 0.9 else place)
+
+    # What the system can have against a program: strace says it in place of the system, where it may.
+    echo = os.path.realpath(shutil.which('echo'))
+    for error in ('EPERM', 'EIO', 'E2BIG', 'ENOEXEC', 'ENOMEM', 'EACCES', 'EFAULT', 'ENOTDIR', 'EISDIR', 'EINVAL', 'ENFILE', 'EMFILE', 'ETXTBSY', 'EAGAIN', 'ENAMETOOLONG', 'ELOOP') if shutil.which('strace') else ():
+        want, got = (subprocess.run(['strace', '-f', '-qq', '-o', '/dev/null', '-P', echo, '-e', 'trace=execve', '-e', f'inject=execve:error={error}', str(tool), '-j1', '-X', echo],
+                                    cwd=few, capture_output=True, stdin=subprocess.DEVNULL, timeout=60) for tool in (ref_fd, candidate))
+        if b'(os error ' not in want.stderr:
+            break
+        if (want.returncode, want.stdout, want.stderr) != (got.returncode, got.stdout, got.stderr):
+            raise AssertionError(f'{error} for a program: fd {want}, ffd {got}')
+        passed += 1
+
+    # How many arguments fit into one command.
+    many = base / 'many'
+    for i in range(3000):
+        name = f'{i}' + 'n' * rng.randrange(1, 200)
+        write(many / f'{i % 7}' / name, '')
+    for limit in (512 << 10, 700_001, 3 << 20, 8 << 20):
+        for args in ([], ['-a'], ['--batch-size', '700']):
+            for command in (['sh', '-c', 'echo $#'], ['sh', '-c', 'echo $#', 'x', 'pre{}post' * 9, 'after'], ['sh', '-c', 'echo $#', 'x', '{//}', 'y' * 60_000]):
+                agree(['-j1', *args, '-X', *command, ';', '-X', 'echo', '{/}'], many, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (limit, resource.getrlimit(resource.RLIMIT_STACK)[1])))
+    agree(['-j1', '1n', '-X', 'echo', '{}' * 20_000], many)
+    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_071, '{}'], many)
+    agree(['-j1', '1n', '-X', 'echo', 'x' * 131_065 + '{}'], many)
+    agree(['-j1', '1n', '-X', 'echo', '{}', 'x' * 131_071], many)
+    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_071], many)
+    agree(['-j1', '1n', '-x', 'echo', 'x' * 131_065 + '{}'], many)
+    # Some paths make an argument that is too long. What came before them is still run.
+    lengths = base / 'lengths'
+    for i in range(1, 7):
+        for c in 'abc':
+            write(lengths / (c * i), '')
+    for more in range(131_063, 131_069):
+        for args in (['-X', 'printf', '%.9s|', '{}' + 'x' * more], ['-X', 'printf', '%.9s|', '{}' + 'x' * more, ';', '-X', 'echo', '{}']):
+            agree(['-j1', *args], lengths)
+
+    # A long argument, and little memory for the stack.
+    agree(['-j1', '-X', 'echo', 'é' * 30_000, '{}'], preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, (512 << 10, resource.getrlimit(resource.RLIMIT_STACK)[1])))
+
+    # Not more commands at once than -j says, and that many: the first ones wait for each other.
+    log = base / 'log'
+    env['LOG'] = str(log)
+    for jobs in (1, 3, 8):
+        write(log, '')
+        wait = f'n=0; until [ $(grep -c + "$LOG") -ge {jobs} ] || [ $n -gt 200 ]; do sleep 0.02; n=$((n+1)); done'
+        run(candidate, [f'-j{jobs}', '-x', 'sh', '-c', f'echo +1 >> "$LOG"; {wait}; sleep 0.03; echo -1 >> "$LOG"'], place / 'd.ir')
+        now = peak = 0
+        for step in log.read_text().split():
+            now += int(step)
+            peak = max(peak, now)
+        if now or peak != jobs:
+            raise AssertionError(f'-j{jobs}: {peak} commands at once, {now} left')
+        passed += 1
+
+    # The path below needs more than Darwin's 1024 byte limit.
+    if os.pathconf(base, 'PC_PATH_MAX') < 4096:
+        return passed
+    # More paths than the threads have memory for to put them together: one does it again.
+    deep = base
+    for i in range(14):
+        deep = deep / (f'{i}' + 'd' * 240)
+    for i in range(41_000):
+        if i % 1000 == 0:
+            part = deep / f'p{i}'
+            part.mkdir(parents=True)
+        (part / f'{i}').touch()
+    for jobs in ('-j4', '-j1'):
+        for args in (['-t', 'f'], ['--show-errors', '-tf']):
+            code, out, err = run(candidate, [jobs, *args, '.', '/'.join(str(deep).split('/')[:-1]), '-X', 'sh', '-c', 'echo $#', 'x'], base)
+            if (code, sum(map(int, out.split())), err) != (0, 41_000, b''):
+                raise AssertionError(f'{jobs}: {code}, {out!r}, {err!r}')
+            passed += 1
+    return passed
+
+
+KINDS = ['no', 'fi', 'di', 'ln', 'pi', 'so', 'do', 'bd', 'cd', 'or', 'su', 'sg', 'st', 'ow', 'tw', 'ex', 'mi', 'mh', 'ca', 'rs', 'lc', 'xx', '']
+ENDINGS = ['*.txt', '*.TXT', '*.Txt', '*txt', '*t', '*', '*.tar.gz', '*.gz', '*.GZ', '*README', '*readme', '*ReadMe', '*\u00e9', '*E', '*.', '*x y', '*.b']
+
+
+def random_style(rng):
+    """A list of codes, mostly a good one."""
+    if rng.random() < 0.15:
+        return rng.choice(['', '0', '00', '000', '0;0', 'x', '1;', ';1', '256', '+1', '1=2', '-1', '1 ', '38', '38;5', '1;38;5', '38;2;1;2', '48;2;300;1;1', '39', '1;22', '58;5;9'])
+    pieces = [str(rng.randrange(0, 110)), '38;5;%d' % rng.randrange(256), '48;5;%d' % rng.randrange(256), '38;2;%d;0;255' % rng.randrange(256), '48;2;1;%d;3' % rng.randrange(256),
+              '0%d' % rng.randrange(1, 10), str(rng.randrange(30, 38)), str(rng.randrange(40, 48)), str(rng.randrange(90, 98)), str(rng.randrange(100, 108)), '58;5;%d' % rng.randrange(256)]
+    return ';'.join(rng.choice(pieces) for _ in range(rng.randrange(1, 5)))
+
+
+def look_suite(candidate, ref_fd, base):
+    """How results are shown: --color, --hyperlink, --format, -l, and on a terminal. And --owner."""
+    base.mkdir()
+    home = base / 'home'
+    home.mkdir()
+    plain = make_env(home)
+    del plain['NO_COLOR']
+    rng = random.Random(20261225)
+    place = base / 'tr\u00e9e x'
+    for name in ODD_NAMES + ['soft\u00adhyphen', 'mark\ufeff', 'left\u200eright', 'note\ufffb', 'tag\U000e0041', 'del\x7f', 'c1\u0085', '\x1b[31mred']:
+        write_odd(place / name / 'in.side')
+        write_odd(place / 'd.ir' / name)
+    for name in ('a.txt', 'a.TXT', 'a.Txt', 'b.txt', '.txt', 'txt', 'x.tar.gz', 'x.gz', 'X.GZ', 'README', 'readme', 'ReadMe', 'myREADME', 'caf\u00e9', 'E', 'e', 'end.', 'x y', 'c.b', 'bad\udcff.txt'):
+        write_odd(place / 'names' / name)
+    kinds = place / 'kinds'
+    for mode, name in ((0o4755, 'setuid'), (0o2755, 'setgid'), (0o6644, 'both.txt'), (0o755, 'run'), (0o654, 'group.txt'), (0o645, 'other'), (0o1644, 'sticky')):
+        write(kinds / name, '')
+        (kinds / name).chmod(mode)
+    for mode, name in ((0o1777, 'tw'), (0o777, 'ow'), (0o1755, 'st'), (0o755, 'di'), (0o2775, 'gd')):
+        (kinds / name).mkdir()
+        (kinds / name).chmod(mode)
+    write(kinds / 'two', '')
+    os.link(kinds / 'two', kinds / 'names.txt')
+    for name, target in (('link', 'run'), ('dirlink', 'di'), ('lost', 'no such'), ('loop', 'loop'), ('lost.txt', '../no'), ('pipelink', 'pipe')):
+        (kinds / name).symlink_to(target)
+    os.mkfifo(kinds / 'pipe')
+    here = os.getcwd()
+    os.chdir(kinds)  # The path of a socket has to be short.
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind('socket')
+    os.chdir(here)
+    root = os.geteuid() == 0
+    if root:
+        try:
+            os.mknod(kinds / 'null', stat.S_IFCHR | 0o666, os.makedev(1, 3))
+            os.mknod(kinds / 'disk', stat.S_IFBLK | 0o600, os.makedev(7, 200))
+        except PermissionError:
+            pass
+        for name, user, group in (('run', 1, 1), ('two', 1, 2), ('di', 2, 1), ('link', 65534, 65534), ('other', 4294967000, 0)):
+            try:
+                os.chown(kinds / name, user, group, follow_symlinks=False)
+            except OSError:
+                pass  # A container may not have all of them.
+    passed = 0
+
+    def run(tool, args, where, env):
+        r = subprocess.run([tool, *args], cwd=where, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def on_terminal(tool, args, where, env):
+        ours, theirs = pty.openpty()
+        # Compare bytes written to a terminal, without PTY line processing.
+        tty.setraw(theirs)
+        p = subprocess.Popen([tool, *args], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.PIPE)
+        out = b''
+        while True:  # Our own descriptor of the other side keeps the system from throwing away what was not read yet.
+            ended = p.poll() is not None
+            if select.select([ours], [], [], 0 if ended else 0.01)[0]:
+                out += os.read(ours, 65536)
+            elif ended:
+                break
+        os.close(theirs)
+        os.close(ours)
+        err = p.stderr.read()
+        p.stderr.close()
+        return p.wait(timeout=60), out, err
+
+    def agree(args, where=place, env=plain, runner=run, unordered=False):
+        nonlocal passed
+        args = ['--max-buffer-time=5000', *args]
+        want, got = runner(ref_fd, args, where, env), runner(candidate, args, where, env)
+        if want[0] == 2:
+            want, got = (want[0], want[1], bool(want[2])), (got[0], got[1], bool(got[2]))
+        elif unordered:
+            want, got = ((r[0], sorted_lines(r[1], str(args)), r[2]) for r in (want, got))
+        if want != got:
+            i = next((k for k, (a, b) in enumerate(zip(want[1], got[1])) if a != b), min(len(want[1]), len(got[1])))
+            only = [(len(o[1]), i, o[1][max(0, i - 80):i + 100], o[2][:140]) for o in (want, got)] if want[0] != 2 else ''
+            raise AssertionError(f'{args} in {where} with {env.get("LS_COLORS")!r}:\n  {only}\n  fd : {str(want)[:1500]}\n  ffd: {str(got)[:1500]}')
+        passed += 1
+        return got
+
+    looks = [['--color=always'], ['--hyperlink=always'], ['--color=always', '--hyperlink'], ['--color', 'always', '--hyper=always', '--format', '<{}|{/.}>'], ['--format', '{//}:{/}:{.}:{{}}'], []]
+    searches = [[], ['-j1'], ['-j4', '.'], ['.', '.'], ['.', './'], ['.', 'd.ir', 'kinds'], ['.', 'kinds//'], ['.', 'd.ir/../names/.'], ['.', '../' + place.name], ['.', str(place)], ['-a'], ['-H'], ['-0'], ['-L'], ['-j1', '-L', '.', 'kinds'],
+                ['--path-separator=+-'], ['--path-separator', '\x1b'], ['--path-separator=/', '.', 'kinds//'], ['--strip-cwd-prefix=never'], ['--strip-cwd-prefix', '-0'], ['-C', 'kinds'], ['-C', 'd.ir', '-a'], ['-t', 'd'], ['-t', 'l'], ['-1', '-j1', 'README'],
+                ['nothing'], ['-q']]
+    for look in looks:
+        for search in searches:
+            agree([*look, *search])
+            agree([*look, *search], runner=on_terminal)
+    for args in (['--color=never'], ['--color=auto'], ['--color'], ['--color='], ['--color=Always'], ['-c', 'always'], ['-calways'], ['--color=always', '--color=never'], ['--hyperlink'], ['--hyperlink=auto'], ['--hyperlink=never'], ['--hyperlink=no'], ['--hyperlink', '--color=never'],
+                 ['--format'], ['--format', ''], ['--format='], ['--format', '-{}'], ['--format', '--'], ['--format', 'x', '--format={/}'], ['--format', 'a\nb{}\t'], ['--format', '\udcff'], ['-j1', '--format', '{}', '-x', 'echo'], ['--format', '{}', '-X', 'echo', ';', '-j1'], ['--format', '{}', '-l'],
+                 ['-j1', '--color=always', '-x', 'echo'], ['--hyperlink=always', '-X', 'echo', ';', '-j1']):  # with several threads the paths are in any order in the line
+        agree(args)
+        agree(args, runner=on_terminal)
+    for _ in range(60):
+        agree(['--format', ''.join(rng.choice(PIECES) for _ in range(rng.randrange(1, 7))), *rng.choice(searches[:-1])])
+    for more in ({'NO_COLOR': '1'}, {'NO_COLOR': ''}, {'LS_COLORS': ''}, {'LS_COLORS': 'fi=0'}, {'LS_COLORS': 'no=31'}, {'LS_COLORS': 'di=35:*.txt=\udcff'}, {'TERM': 'dumb'}):
+        for args in ([], ['--color=always'], ['--color=never'], ['--hyperlink'], ['-l']):
+            agree(args, env={**plain, **more})
+            agree(args, env={**plain, **more}, runner=on_terminal)
+
+    # The same trees exercise built-in styles even if LS_COLORS is unset.
+    every = base / 'every'
+    for ending in ('README', 'LICENSE', 'README.md', 'TODO', 'INSTALL.txt', 'source.rs',
+                   'main.c', 'script.py', 'doc.pdf', 'x.xml', 'fig.svg', 'log.gz',
+                   'config.toml', 'test.lock', 'text.txt', 'bin.so', 'unknown.data'):
+        write(every / ending, '')
+        write(every / 'upper' / ending.upper(), '')
+    for jobs in ('-j1', '-j4'):
+        agree(['--color=always', '-H', jobs], every)
+
+    # Colors of all sorts, one for each file, first with each code after some that it may undo.
+    styles = base / 'styles'
+    for k in range(400):
+        write(styles / f'x.s{k}', '')
+    undo = [f'{c};{more}{code}' for c in ('1;2;3;4;5;7;8;9', '6;31', '38;5;1;48;5;2', '1;2;58;5;9', '95;105') for more in ('', '3;') for code in (*range(20, 30), 0, 39, 49, 59)]
+    codes = [str(c) for c in range(111)] + ['0' * n for n in range(1, 5)] + ['1;' + ';'.join('38 5 7 48 5 9 58 5 3 4'.split()[:n]) for n in range(1, 11)] + ['4;' + ';'.join('38 2 7 48 8 48 2 1 0 255 4'.split()[:n]) for n in range(1, 12)]
+    for k in range(12):
+        some = undo + codes if k == 0 else [random_style(rng) for _ in range(400)]
+        agree(['--color=always'], styles, {**plain, 'LS_COLORS': ':'.join(f'*.s{i}={style}' for i, style in enumerate(some))})
+
+    # And in any combination. The dangling links and the mode bits count only where they have an entry.
+    for k in range(120):
+        entries = [rng.choice(KINDS if rng.random() < 0.6 else ENDINGS) + rng.choice(['=', '=', '=', '=', '=', '=', '=', '=', '', '==']) + random_style(rng) for _ in range(rng.randrange(1, 25))]
+        if k % 3 == 0:
+            entries = ['fi='] + entries
+        env = {**plain, 'LS_COLORS': ':'.join(entries) + rng.choice(['', ':', '::'])}
+        agree(['--color=always', '.', 'kinds', 'names', rng.choice(['-L', '-H', '-j1'])], env=env)
+    env = {**plain, 'LS_COLORS': ':'.join(f'*{k}.txt={k % 9 + 1};{31 + k % 7}' for k in range(3000))}
+    agree(['--color=always'], env=env)
+
+    # So many results that they are written while the search goes on.
+    many = base / 'many'
+    for k in range(30):
+        for i in range(120):
+            write(many / f'dir{k}' / 'below' / f'file {i}{".txt" if i % 3 else ".gz"}', '')
+    for jobs in ('-j1', '-j4', '-j13'):
+        for look in looks[:-1]:
+            agree([*look, jobs], many, unordered=jobs != '-j1')
+            agree([*look, jobs, '--max-results', '3700'], many, unordered=jobs != '-j1')
+
+    # Which results are first, and which two ls gets at a time, is settled with one thread only: fd hands them on as
+    # they come. On a terminal ls aligns the names that it gets together.
+    for args in ([], ['.'], ['-a'], ['-0'], ['-1', '-j1'], ['-q'], ['--max-results=2', '-j1'], ['-x', 'echo'], ['-X', 'echo'], ['--batch-size=2', '-j1'], ['--color=always'], ['--color=never', '.', 'kinds'], ['--hyperlink=always'], ['nothing'], ['-C', 'kinds'], ['--path-separator=XX'],
+                 ['-t', 'd'], ['-aT'], ['--strip-cwd-prefix'], ['.', 'kinds', '--list-details']):
+        for more in ('-l', '--list-details'):
+            agree([more, *args])
+        agree(['-l', *args], runner=on_terminal)
+    agree(['-l'], many)
+
+    # Owners. Names are those of the machine at hand.
+    users = [pwd.getpwuid(0).pw_name, pwd.getpwuid(os.geteuid()).pw_name, *(x.pw_name for x in pwd.getpwall()[:4]), '0', '1', '2', '+1', '65534', '4294967000', '', 'no such user', '4294967296', '-1', '01', '0x1', 'root ', pwd.getpwuid(0).pw_name[:-1]]
+    groups = [grp.getgrgid(0).gr_name, *(x.gr_name for x in grp.getgrall()[:4]), '0', '1', '2', '65534', '', 'no such group', grp.getgrgid(0).gr_name[:-1]]
+    for user in users:
+        for sign in ('', '!'):
+            agree(['--owner=' + sign + user])
+            agree(['-o', sign + user, '-j4', '-L', '.', 'kinds'])
+    for _ in range(80):
+        agree(['-o', rng.choice(['', '!']) + rng.choice(users) + ':' + rng.choice(['', '!']) + rng.choice(groups), *rng.choice([[], ['-j4'], ['-td'], ['-S', '-1k'], ['-S+1b'], ['--changed-within=1d'], ['-L'], ['-tl'], ['-tx'], ['-te']])])
+    for args in (['-o'], ['-o', ':'], ['-o', '0:0:0'], ['-o', '::'], ['-o', 'no such', '-o', '0'], ['-o', '1', '-o', '0'], ['-o', '1', '-o', ':'], ['-o1'], ['-j1', '--owner', '!1:!1', '-x', 'echo'], ['-o', '0', '-q'], ['-o', '99', '-q'], ['-o', '0', '-1']):
+        agree(args)
+
     return passed
 
 
@@ -1058,6 +1536,16 @@ def run_suite(candidate, ref_fd):
 
     with tempfile.TemporaryDirectory() as tmp:
         passed += thread_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += unicode_suite(candidate, ref_fd, Path(tmp).resolve() / 'unicode')
+        passed += around_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += command_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        passed += look_suite(candidate, ref_fd, Path(tmp).resolve() / 'base')
 
     print(f'test_ffd: {passed}/{passed} checks passed for {candidate}')
 

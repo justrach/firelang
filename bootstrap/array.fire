@@ -1,25 +1,25 @@
-def Ag(b,a):=if a>=256 then aC(pos(ce(50)),"array exceeds 256 elements")else let c:=put(b,pEx(1));if pEa(",")then Ag(c+5,a+1)else let d:=qN("]","expected ']' after array elements");a+1
-def arLi():=let a:=stL(30,pTa());let b:=put(a+8,if pEa("]")then 0 else Ag(a+2,0));a
+def Ag(b,a):=if a>=256 then aC(po(ce(50)),"array exceeds 256 elements")else let c:=put(b,pX(1));if pe(",")then Ag(c+5,a+1)else let d:=qN("]","expected ']' after array elements");a+1
+def arLi():=let a:=sT(30,Be());let b:=put(a+8,if pe("]")then 0 else Ag(a+2,0));a
 def arLo(a):bool:=ce(a)=30||ce(a)=31
 def Ai(c,d):=let b:=e2(c);if ce(b)!=5 then 0 else let a:=tyL(e1(b),d);if ce(a)=7&&arLo(e2(a))then e2(a)else 0
-def arOp(b,d):=if ce(b)!=6||a4()then 0 else let a:=e1(b);let c:=if e8(b)=22 then 33 else if e8(b)=23 then 31 else svK(a,31,"slice","len","get",0,0,0);if c!=0&&geOp(b,d)!=0 then 0 else if c=0||Ai(b,d)!=0||tyD(a)=0 then c else 0
-def Aj(a,b):=if a=0 then 0 else let c:=tyE(a,b,1);Aj(e5(a),b)
-def arTC(a,d,b):=let e:=Ai(a,d);let f:=e1(a);if e=0 then aC(pos(f),"expected a local array or slice name")else let c:=ce(e2(a)+5);let g:=tyArgs(f,c,0,d,if b=31 then 2 else if b=32 then 0 else 1,0);let h:=jA(a,b,a+7,e);let i:=put(a+2,c);let j:=if b=31 then put(a+3,e5(c))else 0;1
-def arTI(a,b):=if ce(a)=30 then Aj(e2(a),b)else if arOp(a,b)=31 then arTC(a,b,31)else tyE(a,b,0)
+def arOp(b,d):=if ce(b)!=6||a4()then 0 else let a:=e1(b);let c:=if e8(b)=22 then 33 else if e8(b)=23 then 31 else sK(a,31,"slice","len","get",0,0,0);if c!=0&&geOp(b,d)!=0 then 0 else if c=0||Ai(b,d)!=0||tyD(a)=0 then c else 0
+def Aj(a,b):=if a=0 then 0 else let c:=tE(a,b,1);Aj(e5(a),b)
+def arTC(a,d,b):=let e:=Ai(a,d);let f:=e1(a);if e=0 then aC(po(f),"expected a local array or slice name")else let c:=ce(e2(a)+5);let g:=tA(f,c,0,d,if b=31 then 2 else if b=32 then 0 else 1,0);let h:=jA(a,b,a+7,e);let i:=put(a+2,c);let j:=if b=31 then put(a+3,e5(c))else 0;1
+def arTI(a,b):=if ce(a)=30 then Aj(e2(a),b)else if arOp(a,b)=31 then arTC(a,b,31)else tE(a,b,0)
 def smAW(a):=let b:=a2("(_ bv");let c:=smN(a);a2(" 64)")
 def smLe(a):=if ce(a)=30 then smAW(e8(a))else let b:=aV("(bvsub v",e3(a)+1);let c:=aV(" v",e2(a)+1);a2(")")
-def smAA(a,b:bool):=if a=0 then 0 else let c:=if b then let c:=aV("(v",a+1);let d:=smA(a);a2(")")else smBi(a+1,a);smAA(e5(a),b)
+def smAA(a,b:bool):=if a=0 then 0 else let c:=if b then let c:=aV("(v",a+1);let d:=sD(a);a2(")")else smBi(a+1,a);smAA(e5(a),b)
 def smAL(a,b):=if e2(a)=0 then aD(b)else let c:=a2("(let (");let d:=smAA(e2(a),true);let e:=a2(") ");let f:=aD(b);a2(")")
-def smAB(a):=let b:=bE();let c:=aV("(and (bvule v",e2(a)+1);let d:=aV(" v",e3(a)+1);let e:=aV(") (bvule v",e3(a)+1);let f:=smC(32);let g:=smLe(e7(a));let h:=a2("))");let i:=bD(b,a,"cannot prove slice bounds: start <= end <= length");pNo(a,"Slice bounds proved: start <= end <= length")
+def smAB(a):=let b:=bE();let c:=aV("(and (bvule v",e2(a)+1);let d:=aV(" v",e3(a)+1);let e:=aV(") (bvule v",e3(a)+1);let f:=sM(32);let g:=smLe(e7(a));let h:=a2("))");let i:=bD(b,a,"cannot prove slice bounds: start <= end <= length");Cn(a,"Slice bounds proved: start <= end <= length")
 def smAC(a,b):=let d:=sCA(e2(a));let e:=smAA(e2(a),false);let f:=if ce(a)=31 then smAB(a)else 0;sCk(b)
-def smAG(a):=let b:=e2(a);let d:=sCk(b);let c:=bE();let e:=a2("(bvult ");let f:=aD(b);let g:=smC(32);let h:=smLe(e7(a));let i:=a2(")");let j:=bD(c,a,"cannot prove array index < length");pNo(a,"Array index proved in bounds")
+def smAG(a):=let b:=e2(a);let d:=sCk(b);let c:=bE();let e:=a2("(bvult ");let f:=aD(b);let g:=sM(32);let h:=smLe(e7(a));let i:=a2(")");let j:=bD(c,a,"cannot prove array index < length");Cn(a,"Array index proved in bounds")
 def Ac(a):=if ce(a)=30 then a else Ac(e7(a))
-def smAI(a,b):=if ce(a)=30 then aD(b)else let c:=aV("(bvadd v",e2(a)+1);let d:=smC(32);let e:=smAI(e7(a),b);a2(")")
-def smAS(b,a,c):=if a=0 then smAW(0)else if e5(a)=0 then aV("v",a+1)else let d:=aV("(ite (= i",b);let e:=smC(32);let f:=smAW(c);let g:=aV(") v",a+1);let h:=smC(32);let i:=smAS(b,e5(a),c+1);a2(")")
-def smGe(a):=let b:=e7(a);let c:=aV("(let ((i",a);let d:=smC(32);let e:=smAI(b,e2(a));let f:=a2(")) ");let g:=smAS(a,ce(Ac(b)+2),0);a2(")")
-def Ah(a,b):=if a=0 then 0 else let c:=if ce(a)=1 then put(a+9,b)else cgPlan(a);Ah(e5(a),b+8)
+def smAI(a,b):=if ce(a)=30 then aD(b)else let c:=aV("(bvadd v",e2(a)+1);let d:=sM(32);let e:=smAI(e7(a),b);a2(")")
+def smAS(b,a,c):=if a=0 then smAW(0)else if e5(a)=0 then aV("v",a+1)else let d:=aV("(ite (= i",b);let e:=sM(32);let f:=smAW(c);let g:=aV(") v",a+1);let h:=sM(32);let i:=smAS(b,e5(a),c+1);a2(")")
+def smGe(a):=let b:=e7(a);let c:=aV("(let ((i",a);let d:=sM(32);let e:=smAI(b,e2(a));let f:=a2(")) ");let g:=smAS(a,ce(Ac(b)+2),0);a2(")")
+def Ah(a,b):=if a=0 then 0 else let c:=if ce(a)=1 then put(a+9,b)else cP(a);Ah(e5(a),b+8)
 def arPl(a):=let b:=put(a+9,ce(200));let c:=put(200,b+8*e8(a));let d:=Ah(e2(a),b);b
-def Ab(a):=if aO()then xExpr(a,false)else cgE(a,false)
+def Ab(a):=if aO()then xP(a,false)else BG(a,false)
 def Af(b,a):=if b=0 then 0 else let c:=Ab(b);let d:=if c=a then 0 else if aO()then xMo(a,c)else cgMo(a,c);Af(e5(b),a+8)
 def arAc(a,d):=let b:=e7(a);let e:=Ab(e2(a));let g:=if ce(a)=31 then Ab(e3(a))else 0;let c:=Ac(b);let f:=b6(c);if aO()then let h:=aJ(0,e);let i:=if b=c then 0 else let i:=aJ(1,b6(b));xWo(10,0);let j:=if ce(a)=31 then 0 else if e8(c)=0 then xIm(0)else let j:=jF(72,139,132,196);b4(f);aM(0,d)else let h:=aE(9,e);let i:=if b=c then 0 else let i:=aE(10,b6(b));woOp(10,0,9,9,10);let j:=if ce(a)=31 then 0 else if e8(c)=0 then imm(9,0)else qA(2432697322+f*1024,4167661897);aH(9,d)
 def arLe(a,b):=if aO()then let c:=if ce(a)=30 then xIm(e8(a))else let c:=aJ(0,b6(e3(a)));let d:=aJ(1,b6(e2(a)));xWo(11,0);aM(0,b)else let c:=if ce(a)=30 then imm(9,e8(a))else let c:=aE(9,b6(e3(a)));let d:=aE(10,b6(e2(a)));woOp(11,0,9,9,10);aH(9,b)

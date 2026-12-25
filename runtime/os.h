@@ -84,7 +84,7 @@ typedef struct FireByteBuf {
     uint64_t error;
 } FireByteBuf;
 
-/* Portable 8-word stat record normalized across macOS and Linux. */
+/* The stack record made by statNew. Preserve the field order in bootstrap/bytebuf.fire. */
 typedef struct FireStat {
     uint64_t dev;
     uint64_t ino;
@@ -94,7 +94,11 @@ typedef struct FireStat {
     uint64_t blocks;
     uint64_t mtime_sec;
     uint64_t kind;
+    uint64_t owner; /* the user in the low half, the group in the high half */
+    uint64_t atime_sec, ctime_sec;
+    uint64_t atime_nsec, mtime_nsec, ctime_nsec;
 } FireStat;
+_Static_assert(sizeof(FireStat) == 112, "Stat layout must match bootstrap/frame.fire");
 
 /* Cli */
 void fire_os_init_args(int argc, char **argv);
@@ -105,24 +109,17 @@ uint64_t fire_os_environ(FireByteBuf *dst);
 _Noreturn void fire_os_exit(uint64_t code);
 _Noreturn void fire_os_stop(const FireBytes *m);
 
-/* ByteBuf */
+/* ByteBuf. Compiled programs read and write the length, the bytes and the words themselves. */
 FireByteBuf *fire_os_buf_alloc(uint64_t len);
 FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t byte_val);
-uint64_t fire_os_buf_len(const FireByteBuf *buf);
-uint64_t fire_os_buf_cap(const FireByteBuf *buf);
 FireByteBuf *fire_os_buf_grow(FireByteBuf *buf, uint64_t new_len);
 FireByteBuf *fire_os_buf_reserve(FireByteBuf *buf, uint64_t min_cap);
-FireByteBuf *fire_os_buf_trunc(FireByteBuf *buf, uint64_t new_len);
 uint64_t fire_os_buf_free(FireByteBuf *buf);
-uint64_t fire_os_buf_get(const FireByteBuf *buf, uint64_t index);
-FireByteBuf *fire_os_buf_set(FireByteBuf *buf, uint64_t index, uint64_t value);
 FireByteBuf *fire_os_buf_copy(FireByteBuf *dst, uint64_t dst_off,
                               const FireBytes *src, uint64_t src_off, uint64_t n);
 FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte);
 FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val);
 FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src);
-uint64_t fire_os_buf_get64(const FireByteBuf *b, uint64_t word_idx);
-FireByteBuf *fire_os_buf_set64(FireByteBuf *b, uint64_t word_idx, uint64_t val);
 
 /* Io (pair-returning ops yield FireBuffer[2] = { value, error }; status ops yield 0 or error) */
 FireBuffer *fire_os_open(const FireBytes *path, uint64_t flags, uint64_t mode);
@@ -131,8 +128,16 @@ uint64_t fire_os_close(uint64_t fd);
 FireBuffer *fire_os_read(uint64_t fd, const FireMutBytes *dst);
 FireBuffer *fire_os_pread(uint64_t fd, const FireMutBytes *dst, uint64_t offset);
 FireBuffer *fire_os_write(uint64_t fd, const FireBytes *src);
+/* Sets the offset for the next read or write, counted from the start (0), from where it is (1) or from the end (2), and gives it. */
+FireBuffer *fire_os_seek(uint64_t fd, uint64_t offset, uint64_t from);
 FireBuffer *fire_os_map_file(uint64_t fd);
 uint64_t fire_os_getcwd(FireByteBuf *dst);
+uint64_t fire_os_realpath(const FireBytes *path, FireByteBuf *dst);
+uint64_t fire_os_chdir(const FireBytes *path);
+/* The number the system has for the last error in this thread. */
+uint64_t fire_os_errno(void);
+/* From here on a write to a pipe that nobody reads is an error and not the end of the process. */
+uint64_t fire_os_ignore_sigpipe(void);
 uint64_t fire_os_fstat(uint64_t fd, FireStat *out);
 uint64_t fire_os_lstat(const FireBytes *path, FireStat *out);
 uint64_t fire_os_fstatat(uint64_t dirfd, const FireBytes *path, FireStat *out, uint64_t flags);
@@ -140,9 +145,10 @@ uint64_t fire_os_fstatat(uint64_t dirfd, const FireBytes *path, FireStat *out, u
 uint64_t fire_os_faccessat(uint64_t dirfd, const FireBytes *path, uint64_t access);
 uint64_t fire_os_isatty(uint64_t fd);
 uint64_t fire_os_cpus(void);
-uint64_t fire_os_now(void);
 /* Clock.ns, monotonic nanoseconds with an arbitrary epoch. Zero on failure. */
 uint64_t fire_os_clock_ns(void);
+uint64_t fire_os_now(void); /* seconds since the epoch, */
+uint64_t fire_os_now_us(void); /* and microseconds */
 
 /* Dir */
 FireBuffer *fire_os_opendir(const FireBytes *path);
@@ -159,5 +165,9 @@ FireBuffer *fire_os_popen(const FireBytes *cmd, uint64_t write);
 FireBuffer *fire_os_pclose(uint64_t pipe_handle);
 FireBuffer *fire_os_pipe_write(uint64_t pipe_handle, const FireBytes *src);
 FireBuffer *fire_os_system(const FireBytes *cmd);
+/* Runs a program without a shell and waits for it. argv has its name, looked for in PATH if there is no slash in it, and its
+   arguments, each with its NUL. With `capture` 0 it has the input and output of this process. With 1 its input is empty and what
+   it writes is added to out and err, until nobody can write more. */
+FireBuffer *fire_os_run(const FireBytes *argv, uint64_t capture, FireByteBuf *out, FireByteBuf *err);
 
 #endif

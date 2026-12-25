@@ -68,6 +68,15 @@ def edges():
 
 FITS = 'def f(a: u64, b: u64) : u64\n  requires {}\n:= {}\n'
 ACCEPT = {
+    'bounded product of remainders': '''def limit(x: u64, most: u64) : u64 := if x < most then x else most
+def f(a: u64, b: u64, c: u64, d: u64) : u64 :=
+  let w := limit(a, 48) % 49;
+  let x := limit(b, 32) % 33;
+  let y := limit(c, 4) % 5;
+  let z := limit(d, 3) % 4;
+  2 * (3 + z) * y * w * (x * (2 * z + 1) + 1)
+#eval f(1, 2, 3, 4)
+''',
     'product fits': FITS.format('a <= 4294967295 && b <= 4294967297', 'a * b'),
     'sum fits': FITS.format('a <= 9223372036854775807 && b <= 9223372036854775808', 'a + b'),
     'scaled quotient': FITS.format('b > 0 && a <= 1000000000000', '(a / b) * b + a % b'),
@@ -115,6 +124,11 @@ FALSE_LAWS = [
 
 
 def main():
+    # A fast run of the bounded product alone cannot catch wall-clock cutoffs.
+    for name in ('proof.fire', 'proofint.fire'):
+        source = (ROOT / 'bootstrap' / name).read_text()
+        assert '(set-option :timeout' not in source, f'{name}: time-based proof limit'
+        assert '(set-option :rlimit ' in source, f'{name}: missing solver work limit'
     truths, lies = edges()
     for name, source in ACCEPT.items():
         accept(name, source)

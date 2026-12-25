@@ -23,6 +23,14 @@ def place(s: Bytes) : u64 := { let a, b, c := items(numbers(s)); a *% 100 +% b *
 def pair(s: Bytes) : u64 := { let a, b := bytes(s); a *% 1000 +% b }
 #eval pair("abc")  -- = 97098
 #eval pair("a")  -- = 97000
+-- The outer bytes is the iterator, including on a literal. Inside an argument bytes still makes a Buffer.
+def literalPair() : u64 := { let a, b := bytes("AB"); a *% 1000 +% b }
+def escapedPair() : u64 := { let a, b, c := bytes("A\n"); a *% 10000 +% b *% 100 +% c }
+def digits(b: Buffer) : ByteBuf := f"{len(b)}"
+def nestedPair() : u64 := { let a, b := bytes(digits(bytes("AB"))); a *% 1000 +% b }
+#eval literalPair()  -- = 65066
+#eval escapedPair()  -- = 651000
+#eval nestedPair()  -- = 50000
 -- A new name can hide the text, the separator or a name of the function.
 def hideFirst(line: Bytes) : ByteBuf := { let line, rest := split(line, '#'); f"<{line}|{rest}>" }
 def hideSecond(line: Bytes) : ByteBuf := { let rest, line := split(line, '#'); f"<{line}|{rest}>" }

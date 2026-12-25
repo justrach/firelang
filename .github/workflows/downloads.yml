@@ -17,8 +17,8 @@ permissions:
 jobs:
   package:
     runs-on: macos-15
-    # Serialize proof checks for all five utilities on each of six targets, and for x64 Linux at two CPU levels.
-    timeout-minutes: 140
+    # Six native kits and seven utility kits. Linux x64 has baseline and v3 utilities.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,10 +37,17 @@ jobs:
         run: |
           version=$(cat VERSION)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          notes="docs/releases/v$version.md"
+          git ls-files --error-unmatch -- "$notes"
+          test -s "$notes" && test ! -L "$notes" || { echo "::error::Expected nonempty release notes at $notes"; exit 1; }
           if [[ $GITHUB_REF_TYPE == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           if [[ $PUBLISH == true ]]; then test "$GITHUB_REF" = refs/heads/main; fi
           if [[ $ATTACH == true ]]; then test "$GITHUB_REF_TYPE" = tag; fi
-      - run: brew install pkg-config gmp cjson shellcheck fd
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: macos-arm64
+          scope: references
+      - run: brew install pkg-config gmp cjson shellcheck
       - run: shellcheck -x firec bootstrap/project.sh bootstrap/tools-runtime.sh bootstrap/link.sh tools/package_native.sh tools/package_code.sh examples/tools/build.sh examples/tools/build_linux.sh
       - name: Install Zig for cross-linking
         run: |
@@ -72,49 +79,7 @@ jobs:
           PKG_CONFIG_PATH="$host_z3/lib/pkgconfig:${PKG_CONFIG_PATH:-}" pkg-config --modversion z3
           "$host_z3/bin/z3" --version
       - run: /bin/sh bootstrap/build.sh --seed
-      - run: python -B bench/check_inline.py
-      - run: python -B bench/check_general_code.py
-      - run: python -B bench/check_f32_argmax.py
-      - run: python -B bench/check_frame_slots.py
-      - run: python -B bench/check_loop_registers.py
-      - run: python -B bench/check_loop_promises.py
-      - run: python -B bench/check_random_loops.py
-      - run: python -B bench/check_byte_masks.py
-      - run: python -B bench/check_cpu_level.py
-      - run: python -B bench/check_tool_targets.py
-      - run: python -B bench/check_word_mem.py --arm64-only
-      - run: python -B bench/check_indexed_mem.py
-      - run: python -B bench/check_call_loop.py
-      - run: python -B bench/check_system_while.py
-      - run: python -B bench/check_system_export.py
-      - run: python -B bench/check_loop_lowering.py
-      - run: python -B bench/check_neon_word.py
-      - run: python -B bench/check_frame_fold.py
-      - run: python -B bench/check_map_sum.py
-      - run: ./firec run tests/test_sys_codecs_services.fire
-      - run: ./firec run tests/test_store_image.fire
-      - run: python -B bench/check_neon_safety.py
-      - run: python -B bench/check_checked_slices.py
-      - run: python -B bench/check_atomics.py
-      - run: python -B bench/check_map_pool.py
-      - run: python -B bench/check_files.py
-      - run: python -B bench/check_proved_runtimes.py
-      - run: python -B bench/check_bytes_neon.py
-      - run: python -B bench/check_pair_cores.py
-      - run: python -B bench/check_checked_bytes_atomics.py
-      - run: python -B bench/check_os_fire.py
-      - run: python -B bench/check_partial_heap.py
-      - run: python -B bench/check_parallel_walk.py
-      - run: python -B bench/check_run.py
-      - run: python -B bench/check_cross_os_simd.py
-      - run: python -B bench/check_regloop_bugs.py --require-regloop --require-r4 --require-r5 --require-r6 --require-r7 --require-r8
-      - run: python -B bench/check_parallel_proofs.py
-      - run: python -B bench/check_proof_cache.py
-      - run: python -B bench/check_failing_inputs.py
-      - run: python -B bench/check_run_time_checks.py
-      - run: python -B bench/check_bit_wrap.py
-      - run: python -B bench/check_hbench.py
-      - run: python -B bench/check_audit_policy.py --skip-gates
+      - run: sh bench/macos_checks.sh
       - run: python -B bench/check_build_cache.py
       - run: FIRE_Z3_DIR=.fire-build/solvers /bin/sh tools/package_native.sh dist/native
       - run: /bin/sh tools/package_executables.sh dist/agent
@@ -133,12 +98,24 @@ jobs:
           python -B bench/check_compiled_security.py --tools-dir "$kit"
       - name: Stage release files and verify checksums
         run: |
+          version=$(cat VERSION)
+          cmp VERSION dist/native/VERSION
+          cmp VERSION dist/utilities/VERSION
+          for kit in native utilities agent; do
+            (cd "dist/$kit" && shasum -a 256 -c SHA256SUMS)
+          done
           mkdir downloads
-          cp dist/native/VERSION dist/native/install.* dist/native/fire.pyz dist/native/fire-* downloads/
-          cp dist/agent/*.tar.gz downloads/
-          find dist/utilities -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} downloads/ \;
+          cp dist/native/VERSION dist/native/install.sh dist/native/install.ps1 dist/native/fire.pyz downloads/
+          # Require the exact archives exercised by the six smoke hosts, including both Linux x64 levels.
+          for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
+            case "$target" in windows-*) ext=zip ;; *) ext=tar.gz ;; esac
+            cp "dist/native/fire-$version-$target.$ext" "dist/utilities/fire-tools-$version-$target.$ext" downloads/
+          done
+          cp "dist/utilities/fire-tools-$version-linux-x64-v3.tar.gz" "dist/agent/fire-executables-$version-macos-arm64.tar.gz" downloads/
+          git show "$GITHUB_SHA:docs/releases/v$version.md" > downloads/RELEASE_NOTES.md
+          cmp "docs/releases/v$version.md" downloads/RELEASE_NOTES.md
           cd downloads
-          shasum -a 256 VERSION install.sh install.ps1 fire.pyz fire-* > SHA256SUMS
+          shasum -a 256 VERSION install.sh install.ps1 fire.pyz fire-* RELEASE_NOTES.md > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -152,8 +129,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-15, macos-15-intel]
+        include:
+          - os: ubuntu-24.04-arm
+            differential: linux-arm64
+          - os: macos-15
+            differential: macos-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    # The two ARM64 hosts run the full differential suites on top of the smoke checks.
+    timeout-minutes: ${{ matrix.differential && 90 || 18 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,17 +171,30 @@ jobs:
           kit, = pathlib.Path('kit').iterdir()
           subprocess.run([sys.executable, '-I', 'tools/portable/smoke.py', kit], check=True)
           if (host, arch) == ('macos', 'arm64'):
-              suites = ['fdu', 'fgrep', 'fjq', 'fawk']
-              if shutil.which('fd'):
-                  suites.append('ffd')
-              for tool in suites:
-                  subprocess.run([sys.executable, '-B', f'bench/dropin/test_{tool}.py', kit / tool], check=True)
               bundle, = pathlib.Path('downloads').glob('fire-executables-*.tar.gz')
               shutil.unpack_archive(bundle, 'agent')
               root, = pathlib.Path('agent').iterdir()
               subprocess.run([root / 'fire', 'lint', '--strict', 'examples/ring.fire'], check=True)
               subprocess.run([root / 'firelang', 'check', 'examples/ring.fire'], check=True)
               subprocess.run([root / 'firecode', '--demo-tools'], check=True)
+      - uses: ./.github/actions/fire-setup
+        if: matrix.differential
+        with:
+          host: ${{ matrix.differential }}
+          scope: references
+      - name: Compare the five packaged ARM64 tools against native references
+        if: matrix.differential
+        env:
+          HOST: ${{ matrix.differential }}
+        run: |
+          version=$(cat downloads/VERSION)
+          # test_fawk uses the compiler for its Fire Code and BSD behavior cases.
+          native="fire-$version-$HOST"
+          tar -xzf "downloads/$native.tar.gz" --strip-components=1 "$native/.fire-build"
+          test -x .fire-build/firec
+          for tool in fdu ffd fgrep fjq fawk; do
+            python -B "bench/dropin/test_${tool}.py" "kit/fire-tools-$version-$HOST/$tool"
+          done
   publish:
     if: github.ref_type == 'tag' || (inputs.publish && github.ref == 'refs/heads/main')
     needs: smoke
@@ -217,6 +213,7 @@ jobs:
         run: |
           cd downloads
           sha256sum -c SHA256SUMS
+          test -s RELEASE_NOTES.md
           version=$(cat VERSION)
           tag=v$version
           if [[ $ATTACH == true ]]; then
@@ -226,28 +223,5 @@ jobs:
               test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
             fi
-            gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Fire $version" --notes-file - <<'NOTES'
-          Fire 0.0.3.12 adds cross-OS x86-64 SSE2 and ARM64 NEON byte-slice/fill lowering, `Slice`/`MutSlice` and linear `ByteBuf` register-loop promotion with zero-frame inner-loop inlining, a thread-local `ByteBuf` pool (`fill`/`reserve`/`push64`), x86-64 zero-frame register safety fixes, and six new Lean 4 compiler-pass proof modules (180 audited compiler-pass theorems across 11 modules; 14 `proofs/*.lean` files total), while preserving all v0.0.3.10/v0.0.3.11 features and native six-target `fire-tools` (#106, #108, #109).
-
-          - **Cross-OS SIMD byte idioms:** Adds `bootstrap/xbytes.fire` for generic x86-64 SSE2 `byteFind`, `byteFindEither`, `byteEqual`, `byteCopy`, and 32B-unrolled `fill64` (Win64 volatile `XMM0..XMM5` safe) alongside ARM64 NEON byte/word fill parity across macOS, Linux, and Windows on x64 and ARM64.
-          - **Register-loop promotion, inlining & correctness fixes:** Adds 16-bit `cell(259)` busy GPR mask, secondary `%r14` slice pinning, preheader invariant hoisting with `cell(283)` pin mask, transitive scale-8 alias liveness, conditional caller-save framing, zero-frame promoted-`ByteBuf` inner loop inlining with peeled capacity guards, destination coalescing, `lqLM` fallthrough keeping in-place `axpy2` on SSE2 `mulpd`/`movupd`, and volatile-only `xlF`/`xlFreeAD` in zero-frame x86-64 loops (fixing a `%rbx` clobber caught on `macos-x64` Rosetta).
-          - **Runtime & pure-Fire CLIs:** Adds a bounded `_Thread_local` LIFO `ByteBuf` pool (`len == 0` fast path), `ByteBuf.fill`, `ByteBuf.reserve`, and `ByteBuf.push64` in `runtime/os.{h,c}` (439 lines) and the merged full Win32 `runtime/os_win.c`. All six `fire-tools` archives continue to compile from the same checked Fire sources.
-          - **Honest TCB & Lean 4 proofs:** Adds `SimdBytes.lean`, `LoopReg.lean`, `LoopInline.lean`, `LoopBranchBuf.lean`, `LoopCoalesce.lean`, and `SliceBufLoop.lean` (`Lean.collectAxioms`-audited, zero `sorry`/`admit`/custom `axiom`). These are model-level proofs of pass invariants, not end-to-end verification of `bootstrap/*.fire` (`--system`) or the thin C runtime shims (`runtime/os.c`, `runtime/os_win.c`, `runtime/heap.c`, `runtime/float.c`).
-
-          For standalone utilities, download `fire-tools-VERSION-OS-ARCH`, verify the archive against `SHA256SUMS`, and extract it. No compiler installation is required.
-
-          Download the `fire-VERSION-OS-ARCH` kit for the native CLI. Extract it with `.fire-build` intact and add the extracted directory to `PATH`.
-
-          ```sh
-          fire init hello
-          fire -C hello check
-          fire -C hello lint --strict
-          fire rules
-          fire -C hello run
-          ```
-
-          Use `fire transpile file.zig file.rs -o module.fire` to translate pure scalar functions. Fire checks the resulting module before writing it. This is not a full Rust or Zig compiler.
-
-          Lint, rules and transpilation need Python 3.9+. Build and run need a system linker (Zig on Windows). The Apple Silicon `fire-executables` kit also includes Fire Code. The five `fire-tools` utilities run independently.
-          NOTES
+            gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Fire $version" --notes-file RELEASE_NOTES.md
           fi

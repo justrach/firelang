@@ -145,6 +145,34 @@ test('tests use unsaved main, verified library signatures and watched lock chang
   assert.doesNotMatch((await request('hover', spec, proof, proof.indexOf('answer'))).contents.value, /Theorem proved/);
 });
 
+test('sources up to 1 MiB, as in the compiler', async t => {
+  const { open, change, diagnostics } = await start(t);
+  const uri = 'untitled:large.fire', code = 'def f(x: u64) : u64 := x / 2\n';
+  const sized = size => '-- ' + '.'.repeat(size - code.length - 4) + '\n' + code;
+  assert.deepEqual(await open(uri, sized(1 << 20)), []);
+  const refused = diagnostics(uri, 2, ds => ds.length > 0);
+  await change(uri, 2, sized((1 << 20) + 1));
+  assert.match((await refused)[0].message, /at most 1 MiB of source/);
+});
+
+test('a test and its saved main share the 1 MiB UTF-8 byte limit', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-lsp-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const sub of ['src', 'tests']) fs.mkdirSync(path.join(root, sub));
+  fs.writeFileSync(path.join(root, 'fire.toml'), '[package]\nname = "demo"\n');
+  const main = 'def f() : u64 := 42\n-- 🔥';
+  const proof = 'theorem answer() : f() = 42 := by decide\n';
+  const pad = (1 << 20) - Buffer.byteLength(main + '\n' + proof);
+  fs.writeFileSync(path.join(root, 'src/main.fire'), main + '.'.repeat(pad));
+
+  const { open, change, diagnostics } = await start(t);
+  const uri = URI.file(path.join(root, 'tests/answer.fire')).toString();
+  assert.deepEqual(await open(uri, proof), []);
+  const refused = diagnostics(uri, 2, ds => ds.length > 0);
+  await change(uri, 2, proof + ' ');
+  assert.match((await refused)[0].message, /at most 1 MiB of source/);
+});
+
 test('restricted mode only indexes local source', async t => {
   const { open, request } = await start(t, { trusted: false, compilerPath: 'invalid' });
   const uri = 'untitled:restricted.fire', text = fixture('ring');

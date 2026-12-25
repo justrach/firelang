@@ -51,6 +51,23 @@ def g(fd: u64) : u64 uses [Io] ensures result = 0 :=
   let x := statSize(st); if x = statSize(st) && statMode(st) = statMode(st) then 0 else 1
 #eval 1
 ''',
+    'stat_in_branch': '''def read(fd: u64, m: MutStat) : u64 uses [Io] :=
+  try Io.fstat(fd, m) catch Io.Invalid then 1 catch Io.Failure then 1
+def g(fd: u64) : u64 uses [Io] ensures result = 0 :=
+  let st := statNew();
+  let before := statSize(st);
+  let x := if fd = 0 then (let r := read(fd, mutStat(st)); statSize(st)) else before;
+  if fd = 0 || before = x then 0 else 1
+#eval 1
+''',
+    'stat_in_and': '''def read(fd: u64, m: MutStat) : u64 uses [Io] :=
+  try Io.fstat(fd, m) catch Io.Invalid then 1 catch Io.Failure then 1
+def g(fd: u64) : bool uses [Io] ensures result :=
+  let st := statNew();
+  let ok := fd = 0 && (let r := read(fd, mutStat(st)); statMode(st) = statMode(st));
+  ok || fd != 0
+#eval 1
+''',
     'f32_same_argument': '''def g(x: u64, y: u64) : u64 := F32.add(F32.fromU64(x), y)
 theorem t(a: u64, b: u64) : a = b → g(a, 3) = g(b, 3) := by decide
 #eval g(1, 0)
@@ -59,12 +76,27 @@ theorem t(a: u64, b: u64) : a = b → g(a, 3) = g(b, 3) := by decide
 def cb(x: u64) : u64 := let b := byteBufFill(8, x); let v := h(byteBufBytes(b)); let d := byteBufDrop(b); v
 def main() : u64 := let s := set(set(buffer(2), 0, 1), 1, 2); let d := parMap(buffer(2), s, cb); get(d, 1)
 ''',
+    'promise_after_writes': '''def fill(b: MutBytes, v: u64) : u64 := if byteLen(b) = 0 then 0 else byteSet(b, 0, v)
+def grow(n: u64) : u64 requires n < 100 ensures result = n + 3 :=
+  let b := byteBuf(n); let w := fill(byteBufMutBytes(b), 7); let c := byteBufPush(b, 1); let x := fill(byteBufMutBytes(c), 9);
+  let l := byteBufLen(c) + 2; let d := byteBufDrop(c); l
+#eval grow(3)
+''',
 }
+# Declarations with the same hash are in one list, which has nothing to do with what they promise.
+TRUE['many_promises'] = ''.join(
+    f'def p{i}(x: u64) : u64 requires x < 100 ensures result = x + {i} := x + {i}\n' for i in range(100)
+) + 'def all(x: u64) : u64 requires x < 100 ensures result < 200 := let a := p0(x); ' + ' '.join(
+    f'let b{i} := p{i}(x);' for i in range(1, 100)) + ' b99\n#eval all(1)\n'
 
 
 def check(path: Path) -> tuple[bool, str]:
     r = subprocess.run([FIREC, 'check', str(path)], cwd=ROOT, capture_output=True, text=True)
-    return r.returncode == 0, r.stdout + r.stderr
+    said = r.stdout + r.stderr
+    for error in ('Error:', '(error "', 'solver could not read', 'solver inconclusive'):
+        if error in said:
+            raise AssertionError(f'{path.name}: {said}')
+    return r.returncode == 0, said
 
 
 def main() -> None:

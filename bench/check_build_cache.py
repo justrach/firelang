@@ -5,6 +5,7 @@ script that notes each call and starts the real one. The programs are built but 
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
 import os
 import platform
 import re
@@ -18,6 +19,11 @@ COMPILER = ROOT / '.fire-build/firec'
 PLAIN = '#eval 6 * 7\n'
 # Together these need every runtime that the link step compiles.
 PROGRAMS = {
+    'tools': '''def go() : u64 uses [Files.Read] := let p := bytes("rows.txt"); let w := bytes("ring");
+  try Files.countLines(borrow(p), borrow(w))
+  catch Files.Missing then 1 catch Files.Denied then 2 catch Files.Invalid then 3 catch Files.Failure then 4
+#eval go()
+''',
     'codec': '''partial def main() : u64 uses [Store] := let s := Store.lit("fire"); Store.fnv1a64(s, 0, Store.len(s))
 #eval main()
 ''',
@@ -47,7 +53,7 @@ PROGRAMS = {
 class Copy:
     def __init__(self, folder):
         self.folder, self.root = folder, folder / 'checkout'
-        for name in ('bootstrap', 'runtime', 'std'):
+        for name in ('bootstrap', 'runtime', 'std', 'examples/tools/core'):
             shutil.copytree(ROOT / name, self.root / name)
         for name in ('bench', '.fire-build'):
             (self.root / name).mkdir()
@@ -91,7 +97,6 @@ def reuse(copy):
         print(f'The Metal services need the macOS 26 SDK, not {sdk.strip()}. Skipping them.')
         del programs['metal']
         parts = {part for part in parts if not part.startswith('sys_metal')}
-    # GMP lies outside the checkout, and no record covers it.
     if subprocess.run(['pkg-config', '--exists', 'gmp'], env=copy.env).returncode == 0:
         programs['GMP'] = (ROOT / 'examples/factorial.fire').read_text()
 
@@ -107,15 +112,39 @@ def reuse(copy):
     for name in programs:
         if (folder / name).read_bytes() != (folder / f'{name}-uncached').read_bytes():
             raise SystemExit(f'FAIL: {name}: another program without the cache')
-        build(name, 'built' if name == 'GMP' else 'reused', name)
+        build(name, 'reused', name)
+    for name in ('examples/tools/core/bytes.fire', 'examples/tools/core/tools_os.c', 'bootstrap/tools-runtime.sh'):
+        with (copy.root / name).open('a') as file:
+            file.write('\n')
+        build('tools', 'built', 'tools')
+        build('tools', 'reused', 'tools')
+    if 'GMP' in programs:
+        # Change pkg-config's link directory without touching installed libraries.
+        lib = subprocess.check_output(['pkg-config', '--variable=libdir', 'gmp'], env=copy.env, text=True).strip()
+        local = folder / 'libgmp.dylib'
+        if (Path(lib) / local.name).is_file():
+            shutil.copy(Path(lib) / local.name, local)
+            (folder / 'gmp.pc').write_text(f'libdir={folder}\nName: gmp\nDescription: private GMP\nVersion: 1\n')
+            build('GMP', 'built', 'GMP', PKG_CONFIG_PATH=str(folder))
+            build('GMP', 'reused', 'GMP', PKG_CONFIG_PATH=str(folder))
+            build('GMP', 'built', 'GMP')
+    # A kit has a prebuilt tools archive. Losing it must not leave a usable
+    # receipt, even if the existing executable still has the right digest.
+    archive = copy.root / 'runtime/tools.a'
+    subprocess.run(['/bin/sh', copy.root / 'bootstrap/tools-runtime.sh', copy.root, archive.parent, '_fire_tools_lines'],
+                   env={**copy.env, 'CALLS': str(folder / 'kit.calls')}, check=True)
+    (copy.root / 'THIRD_PARTY_NOTICES.txt').touch()
+    build('tools', 'built', 'tools')
+    build('tools', 'reused', 'tools')
+    archive.unlink()
+    build('tools', 'checked', 'tools', error='tool runtime missing')
     unused = parts - {path.stem.split('-', 1)[1] for path in copy.cache.glob('*.o')}
     if unused:
         raise SystemExit(f'FAIL: no program here needs {sorted(unused)}')
 
 
 def linked(root):
-    """The files that the link step names, and all headers. Programs with tools are never reused, and only tune
-    and evolve need the other two exceptions."""
+    """The common runtime files. The tools runtime has its own tests."""
     text = (root / 'bootstrap/link.sh').read_text().split('\narch=', 1)[1]
     text += (root / 'bootstrap/sys-codec-runtime.sh').read_text()
     names = set(re.findall(r'\$root/((?:bench|bootstrap|runtime)/[\w.-]+)', text))
@@ -159,6 +188,13 @@ def changes(copy):
     build('first profile again', 'built')
     build('other macOS version', 'built', MACOSX_DEPLOYMENT_TARGET='14.0')
     build('that version again', 'reused', MACOSX_DEPLOYMENT_TARGET='14.0')
+    paths = dict(CPATH='/opt/homebrew/include', LIBRARY_PATH='/opt/homebrew/lib')
+    build('nondefault search paths', 'built', **paths)
+    build('same search paths', 'reused', **paths)
+    build('just headers', 'built', CPATH=paths['CPATH'])
+    build('same headers', 'reused', CPATH=paths['CPATH'])
+    build('just libraries', 'built', LIBRARY_PATH=paths['LIBRARY_PATH'])
+    build('same libraries', 'reused', LIBRARY_PATH=paths['LIBRARY_PATH'])
     build('first version again', 'built')
     build('cache turned off', 'built', FIRE_CACHE='0')
     build('cache turned on', 'reused')
@@ -173,6 +209,40 @@ def changes(copy):
         append(copy.root / name)
         build(name, 'built')
     build('unchanged at the end', 'reused')
+    # Give the forwarding compiler a real install name in a private prefix.
+    # The system solver and the checkout's compiler remain untouched.
+    compiler = copy.root / '.fire-build/firec'
+    forward = compiler.with_name('forward')
+    compiler.rename(forward)
+    solver = project / 'another prefix/libz3.dylib'
+    solver.parent.mkdir()
+    subprocess.run(['cc', '-dynamiclib', '-o', solver, '-x', 'c', '-'], input='int version(void){return 1;}',
+                   check=True, text=True)
+    subprocess.run(['cc', '-o', compiler, '-x', 'c', '-', '-x', 'none', solver],
+                   input=f'#include <unistd.h>\nint version(void);\nint main(int c,char **v){{return version() && execv("{forward}",v);}}',
+                   check=True, text=True)
+    build('custom solver', 'built')
+    build('same solver', 'reused')
+    solver.touch()
+    build('solver changed', 'built')
+    build('new solver again', 'reused')
+
+    # The forwarded compiler always reports the same Z3 version. Replacing
+    # its linked library must also invalidate individual solver answers.
+    source.write_text('def leaf() : u64 := 1\ntheorem small() : leaf() < 4 := by decide\n')
+
+    def incremental(warm):
+        result = subprocess.run([copy.fire, 'check', source, '--incremental', '--json'], capture_output=True,
+                                text=True, env={**copy.env, 'CALLS': str(project / 'checks')}, check=True)
+        counts = json.loads(result.stdout)['cache']
+        assert counts['hits' if warm else 'misses'] > 0 and counts['misses' if warm else 'hits'] == 0, result
+
+    incremental(False)
+    incremental(True)
+    subprocess.run(['cc', '-dynamiclib', '-o', solver, '-x', 'c', '-'], input='int version(void){return 2;}',
+                   check=True, text=True)
+    incremental(False)
+    incremental(True)
 
 
 def main():

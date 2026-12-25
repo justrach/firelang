@@ -15,6 +15,29 @@ import termios
 import time
 
 
+FOUND, LIMIT = [], [20]
+SKIPPED = []
+
+
+def differ(text):
+    """Keeps a difference and goes on, so that one run shows more than the first one."""
+    FOUND.append(text)
+    print('DIFFERENT:', text, flush=True)
+    if len(FOUND) >= LIMIT[0]:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences, the rest is not checked')
+
+
+def died(ref, cand, args):
+    """Whether jq itself died of a signal: that says nothing about the candidate."""
+    if cand.returncode < 0:
+        raise AssertionError(f'candidate died of signal {-cand.returncode}: {args!r}')
+    if ref.returncode < 0:
+        SKIPPED.append(args)
+        print(f'note: this jq died of signal {-ref.returncode}: {args!r}')
+        return True
+    return False
+
+
 def resolve_bin(arg):
     path = Path(arg)
     if path.exists() or os.sep in arg:
@@ -262,7 +285,7 @@ PROGRAMS = [
     (r'fromstream(tostream), [truncate_stream(1; tostream)]?', b'{"a":[1,{"b":2}],"c":[]}'),
     (r'walk(if type == "number" then . + 1 elif type == "array" then sort else . end)', b'[3,1,{"a":[2,1]}]'),
     (r'INDEX(.k), [IN(.[]; {"v": null}, 3)], (map(.v) | IN(1, null))', LIST),
-    (r'[splits("a")], ascii_downcase, @text, env.HOME == $ENV.HOME, input_line_number', b'"xaya"'),
+    (r'[splits("a")], ascii_downcase, @text, [env.HOME, $ENV.HOME], input_line_number', b'"xaya"'),
     (r'bsearch(3), bsearch(0), bsearch(9)', b'[1,3,5]'),
     (r'[limit(3; .. )] | length, getpath(["user", "name"]), getpath(["x", "y"]), [paths], [paths(type == "number")]', RECORD),
     (r'pick(.user.name), pick(.id, .zz)', RECORD),
@@ -677,6 +700,24 @@ def check_equal_strings(agree):
     return len(letters) + 1
 
 
+# A ? behind some terms belongs to them, behind others it ends the `try` they are in.
+TRIED = ['.a', '.a.b', '.a?', '.[]', '.[0]', '."a"', '.a?.b', '1', '.', '..', '"x"', '@json "x"', '[1]', '{a}', '(1)', '((1)?)', '(.a?)', 'error', 'error("x")', 'not', 'if . then 1 else 2 end', 'reduce . as $x (0; 1)',
+         '-1', '--1', '-.a', 'try .a', 'try 1', 'try 1 catch 2', 'try .a catch .b', '. as $q | 1', 'def f: 1; f', 'label $p | 1', '1 + 2']
+TRIES = ['try %s? catch 3', 'try %s catch 3', 'try %s? catch 3?', 'try %s?? catch 3', '[try %s?] | 1', 'try %s? catch 3 catch 4', '[-%s?]', 'try %s? | 2']
+
+
+def check_comparisons(agree):
+    """Numbers as they are in the text against constants, whole or not, small or not."""
+    texts = ['0', '-0', '1', '-1', '2', '9', '10', '-10', '99', '400', '404', '-404', '1234567', '9999999', '-9999999', '16777214', '16777215', '16777216', '16777217', '99999999', '100000000', '-99999999', '4294967296',
+             '1.0', '0.0', '0.5', '1e0', '4e2', '400.0', '400.5', '1e1000', '1E-9', '12345678901234567890', 'nan', 'true', 'null', '"1"', '[1]', '{}']
+    records = ''.join(f'{{"a":{text}}}\n{{"b":[{text}, 1]}}\n' for text in texts).encode()
+    constants = ['0', '-0', '1', '-1', '2', '10', '400', '9999999', '16777215', '16777216', '99999999', '100000000', '0.5', '400.5', '4e2', '1e1000', 'null', '"1"']
+    for constant in constants:
+        for form in ('(.a, .b[0]) %s C', 'select(.a %s C) | 1', 'if .a %s C and .b[0] %s C then 1 else 2 end', '[.b[]? | select(. %s C)]', '(.a %s C) as $x | $x', '(.a + 0) %s C'):
+            agree('comparisons', ['-c', '[' + ', '.join(f'({form})'.replace('%s', sign).replace('C', f'({constant})' if constant[0] == '-' else constant) for sign in ('<', '<=', '==', '!=', '>=', '>')) + ']'], records)
+    return len(constants) * 6
+
+
 def check_changes(agree):
     """Sorting and updating of random values."""
     rng, passed = random.Random(8128), 0
@@ -696,7 +737,7 @@ def check_changes(agree):
         agree('changes', ['-c', *args, '. as $root | ' + changes], '\n'.join(update_text(rng) for _ in range(8)).encode())
         passed += 1
     for program in ['.a |= empty', '.a[] |= empty', '.[0] |= empty', '.a.b |= select(. != null)', '.b[-1][1:] = "x"', '.a.b.c.d = 1 | del(.a.b.c.d)', 'reduce range(3000) as $i (.; .["k\\($i % 20)"] += $i)',
-                    '.[nan] = 1', '.[5000000000] = 1', '.a[1.7] |= [.]', '.a["b"] += {c: 1}', '.a[$ENV.x]? = 1', 'del(.a.b?)', 'del(.[-1])', 'del(.a[0].b, .c)']:
+                    '.[nan] = 1', '.[5000000000] = 1', '.a[1.7] |= [.]', '.a["b"] += {c: 1}', '.a[$ENV.x]? = 1', '[0] as $k | .[$k] = 1', 'null as $k | .[$k] = 1', 'true as $k | .[$k] += 1', '.[[0]] = 1', '. += 1', '. //= [1]', '. -= [1]', '. = [.]', 'del(.a.b?)', 'del(.[-1])', 'del(.a[0].b, .c)']:
         for text in [b'null', b'{}', b'[]', b'[1,[2]]', b'{"a":null,"b":[]}', b'{"a":[{"b":1},{"b":[2]},3]}', b'{"a":{"b":{"c":{}}}}', b'7', b'"s"']:
             agree('change', ['-c', program], text)
             passed += 1
@@ -704,6 +745,46 @@ def check_changes(agree):
     for constant in values:
         tests = ', '.join(f'. {test} {constant}, {constant} {test} .' for test in ['<', '<=', '>', '>=', '==', '!='])
         agree('comparison', ['-c', f'[{tests}, . < nan, . > nan, nan < ., . == nan]'], '\n'.join(values).encode())
+        passed += 1
+    return passed
+
+
+# Steps of a `reduce` that make its value longer, in place if nothing else refers to it.
+PIECE = ['[$x]', '[$x.a?]', '[$x, 1]', '$x', '{a: $x}', '{b: 1, "k\\($x.b? // 0)": $x}', '($x, [1])', 'null', '[[$x]]', '($x.c? // [2])', '[.]', '{a: .}', '.', '[length?]', '{a}', '($x | tojson)',
+         '(if $x then [1] else [2] end)', '(if $x == 1 then [7] end)', '[$x | arrays | .[1:]]', '($x | (.c? // .)[]?)', '[$x == 1 and $x]', '($x.b? // $x)', '[$x.a?] + [$x]', '"q"', '1', '[1, 2, 3][(. += [9] | length):]', '[1, 2, 3][:(. += [9] | length)]', '[(length, $x)]', '($x, [length])', '[$x and .]', '[. or $x]',
+         '(if (. += [9] | length) > 3 then [$x] else [2] end)', '(if $x then [. += [9] | length] else [2] end)',
+         '(if $x == 1 then [7] else [. += [9] | length] end)', '([-$x]?)', '"\\(length)"', '{(tojson): $x}', '[.[]?]']
+GROW = ['. + P', '. + P + P', 'P + .', '. += P', '. -= P', '. *= P', '. //= P', '. = P', '. - P', '.a += P', '.a = P', '.[0] += P', '.[-1] = P', '.[$x.b? // 0] += P', '.[$x.c? // 0] = P', '. as $s | (. + P) | [$s, .]',
+        '. as $s | . + P + $s', '[., . + P]', '(. + P), (. + P)', '(. + P) | (. + P)', 'try (. + P) catch [.]', '(. + P)? // .', 'first(. + P, .)', '[limit(2; . + P, .)] | .[-1]', 'reduce ($x, 3) as $x (.; . + P)',
+        'if $x then . + P else . + P end', '[foreach ($x, 2) as $x (.; . + P)] | .[-1]', 'label $o | (. + P) | ., break $o', '. + P | .[0:2]?', '. + (P as $y | $y)', '[(. + P), .] | .[1]', 'def f: . + P; f | f', '(. + P) as $t | $t + P']
+
+
+def check_growing(agree):
+    """Values that get longer in every step."""
+    rng, passed = random.Random(6174), 0
+    texts = [b'[{"a":0,"b":"0","c":[0]},{"a":[1],"b":"b"},{"a":null},1]', b'[1,"x",null,[2]]', b'[[1],[2,3],[4]]', b'["ab","cd","\xc3\xa9"]', b'[{"a":{"b":1},"b":{"c":2}},{"a":{"c":3},"b":{"c":4}}]']
+    for step in GROW:
+        for start in ['[]', '{}', '""', 'null', '[1,2]', '{a: []}', '{"a":[1]}', '.', '.[0]']:
+            made = [re.sub(r'\bP\b', lambda piece: rng.choice(PIECE), step) for _ in range(4)]
+            agree('growing', ['-c', ', '.join(f'(try reduce .[] as $x ({start}; {one}) catch ["E", .])' for one in made)], b'\n'.join(texts))
+            passed += 1
+    # something new in something old that has room for it, when a fork made in between goes on
+    for start, step in [('[1,2,3]', '.[length] = N'), ('[1,2,3]', '. + N'), ('[1,2,3]', '. += N'), ('{a: [1,2,3]}', '.a += N'), ('({a: 1} | .b = 2)', '. + {"k\\($x | length)": N}'), ('({a: 1} | .b = 2)', '. * {"k\\($x | length)": N}'),
+                        ('({a: {b: 1}} | .a.c = 2)', '.a |= . * {"k\\($x | length)": N}'), ('({a: 1} | .b = 2)', '.["k\\($x | length)"] = N'), ('({a: {b: 1}} | .a.c = 2)', '.a["k\\($x | length)"] = N'), ('{a: [1,2,3]}', 'setpath(["a", (.a | length)]; N)'),
+                        ('{a: [1,2,3]}', '.a[length:] = N'), ('{a: [1,2,3]}', '(.a, .b) += N'), ('[[1,2,3],[4,5,6]]', '.[] += N'), ('[1,2,3,4]', '.[] |= [., N]'), ('{a: [1,2,3], b: 5}', '.[] |= [., N]')]:
+        for after in ['label $o | (S) | ., break $o', 'first((S) | ., 1)', '[limit(1; (S) | ., 1)] | .[0]', 'label $o | [S] | .[0] | ., break $o', 'label $o | {z: .} | (.z |= (S)) | .z | ., break $o', '(S) as $t | [[range(9)]] as $u | $t',
+                      '(S) | . as $t | [[range(9)]] | $t', '[S, [[1]]] | .[0]', 'S']:
+            new = rng.choice(['($x | [[.]])', '[[$x]]', '[$x, [$x]]', '($x | [{a: .}])'])
+            agree('new in old', ['-c', f'reduce .[] as $x ({start}; {after})'.replace('S', step).replace('N', new) + ', ([.[] as $x | ' + f'{start} | {after}]'.replace('S', step).replace('N', new) + ')'], b'["ab",[1],{"b":1,"c":[2],"d":null},"abcd",[1,2,3,4,5]]')
+            passed += 1
+    # the input inside of what is added to it
+    for one in ['if $x[0] > 1 then [.] else [5] end', 'if $x[0] < 2 then [5] else [.] end', 'if [.] == 2 then [5] else [6, $x] end', '$x[([.] | length):]', '$x[:(. + [$x] | length)]', '[., $x]', '([.] | . + .)', '[[.], $x] | .[0]', '($x | [.])', '[$x as [$q] | $q, .]', '["\\(.)"]', '[{a: .}]', '[{"b": $x, a: .}]']:
+        for form in ['. += (S)', '. + (S)', '. + [$x] + (S)']:
+            agree('growing', ['-c', f'reduce .[] as $x ([1]; {form}), reduce .[] as $x ({{a: [1]}}; .a |= ({form})), reduce .[] as $x ({{a: [1]}}; .a += (S))'.replace('S', one)], b'[[1,2,3],[4,5,6],[2,3,4]]')
+            passed += 1
+    # far too slow, or too big for the memory, if every step makes a new array
+    for step, size in [('. + [$i]', 70000), ('. + {"k\\($i)": $i}', 70000), ('. + "ab"', 70000), ('. + (if $i % 2 == 0 then [$i] else [] end)', 70000), ('. += [$i]', 3000), ('. + [$i] + [1, 2]', 3000), ('.a += [$i]', 3000)]:
+        agree('growing', ['-nc', f'reduce range({size}) as $i (null; {step}) | length, (.a? // . | .[-2:]? // length)'], b'')
         passed += 1
     return passed
 
@@ -728,6 +809,26 @@ WHOLE = ['map(E)', '[.[] | E]', 'length', '.[N] | E', '.[R] | W', 'sort_by(E) | 
          '[.[0], .[1]] | W', '. as $x | [empty] | map(E), ($x | W)', 'label $o | .[] | E, break $o', '(.[0], .[1]) | E', '. as [$p, $q] | [$p, $q] | W', 'map(E) | add', 'map(E) | unique', '[.[] | E] | min, max',
          'map(.a = N) | W', 'map(del(.a)) | W', '.[0].a |= N | W', 'def z: E; map(z) | W', 'def z(q): map(q); z(E) | W', '[range(length) as $i | .[$i] | E]', 'flatten | W', 'reverse | W', 'map([E]) | W', '.[R] | .[N] | E',
          'sort_by(E) | .[N] | E', 'unique_by(E) | .[R] | .[N] | E', '.[N], .[N] | E']
+
+
+# Programs that go over the elements once, so that they can run while these are read, and
+# some that cannot. S is a filter that does not matter to jq's error messages about labels.
+MEANWHILE = [
+    '[.[] | E]', 'map(E)', 'map(select(E))', 'map(select(E) | E)', 'reduce .[] as $x (0; . + 1)', 'reduce .[] as $x (null; [$x | E] | .[0])',
+    'reduce .[] as $x ({}; .[$x | E | tostring] += 1)', 'reduce .[] as $x ([]; if length < 9 then . + [$x | E] else . end)', '[foreach .[] as $x (0; . + 1; select(. % 97 == 1) | [., ($x | E)])]',
+    'foreach .[] as $x (null; $x | E; select(. == 1))', 'first(.[] | E)', '[limit(5; .[] | E)]', '[limit(3000; .[] | E)]', 'any(.[]; E)', 'all(.[]; E)', 'try (.[] | E) catch .', '[.[] | try error(E) catch .]',
+    'label $o | .[] | (E), break $o', '[label $o | .[] | if E then ., break $o else 1 end]', '(.[] | select(E)) // "none"', '[.[]?]', '[.[]? | .a?]', '.[] | E', '.[] | select(E) | E', '[[.[] | E]]', '{a: 1, b: [.[] | E]}',
+    '"a\\([.[] | E] | length)"', '[.[] | E] as $q | $q | length', '[.[] | [.[]?] | length]', '[.[] | [E, E]]', '[.[] | {a: ., b: [.]}]', '[.[] | ., .]', '[.[] | (E), .]', '[.[] | ., (E)]', '5 as $n | [.[] | select(E) | $n]',
+    '"c" as $k | map(.[$k]?)', '[.[] | [E] | length] | add', '(map(E) | length) as $n | $n + 1', 'map(E) | length', '[.[] | select(E)] | length', 'map(select(E) | {a, b}) | length', 'map({a, b: .c?}) | length', 'map("\\(.a?)") | length',
+    '[.[] | if E then {a} else {b} end] | length', '[.[] | {a} | .a] | length', 'map({(.a): 1}) | length', '[.[] | E] | length as $n | [$n, .[0]]', 'map(E) | sort | .[0:3]', 'map(E) | group_by(.) | map([.[0], length])',
+    'reduce .[] as $x ([]; if length < 300 then . + [[$x | E]] else . end) | [.[] | [.[0]]]', 'map(E) | first, last', 'map(select(E)) | sort_by(E) | .[0:2]', 'map(select(E)) | map(E)', '[.[] | select(E)] | .[0], .[-1]', '. as $r | [.[] | E] | [length, ($r | length)]', '[.[] | E], [.[] | E]', '[.[], .[]] | length',
+    '[range(2) as $i | .[] | E] | length', '(1, 2) as $i | [.[] | E] | length', '[.[] | . as [$x] ?// $x | $x]', '[.[] | E] | add', 'map(E) | tojson', '[.[] | E | tojson] | .[-1]', '(.[] | E) as $x | 1', 'map(.a.b.c)', 'map(.a[0])', 'map(-(.a | numbers))',
+    '[.[] | input_line_number] | unique', '[.[] | input?] | length', '[.[] | E | error]', '.[] | error', '[.[] | keys?] | length', 'map(to_entries?) | length', 'map(.b? | strings | .[1:3])', 'map(.a? | tostring | ltrimstr("x"))', 'map(tojson | fromjson)', 'length',
+    # some elements only
+    '.[-1] | E', '.[-2:] | map(E)', '.[3:7][] | E', '[.[0], .[-1] | E]', '[.[2, -3] | E]', '.[-700:][:3] | map(E)', '.[-300] | E', '.[500:503] | map(E)', '.[1:][1:][:2] | map(E)', '[.[0:2], .[1:3] | map(E)]', '.[-2:][-1:] | map(E)',
+    '(.[-1] | E), length', '[(.[-2], .[-1:][]) | E]', '.[:-900] | length', '.[2:-900] | .[-1] | E', '.[1.5:3.5] | map(E)', '.[-1.5:] | map(E)', '[.[-0:][:2][] | E]', '. as $r | [$r[-2:][] | E], $r[1]', '.[10000000:]', '.[-10000000:3] | map(E)', '.[:0]',
+    '2 as $n | .[-$n:] | map(E)', '.[-1][0]?', '.[-1].b[-1]?', '.[-1].b[1:]?', '[.[-5:][] | [.b[]?] | .[-1:]]', '.[-1:] == .[-2:]', 'last | E', 'nth(4) | E', 'last(.[-9:][] | E)', '.[null:2] | map(E)', 'to_entries[-1].key', '(map([., 1]) | .[-1:]) | map(.[0] | E)']
+TALLEST = ['"' + 'y' * 100000 + '"', '"' + 'y' * 300000 + '"', '[' + ','.join(['{"a":1,"b":"q"}'] * 12000) + ']']
 
 
 def part_program(rng, depth=0):
@@ -770,6 +871,53 @@ def check_parts(agree):
         agree('long array', ['-c', rng.choice(['.[] | .a?', '[.[] | .a? | numbers] | add', 'map(type) | group_by(.) | map([.[0], length])', '.foo', '.[100:110] | length', 'input', '[., input] | length',
                                                'input_line_number', '[paths(type == "number")] | length', '.a.b?'])], text)
         passed += 1
+    for _ in range(30):
+        size, plain, elements = rng.choice([140000, 200000, 300000]), rng.random() < 0.5, []
+        while size > 0:
+            elements.append(record_text(rng) if plain or rng.random() < 0.85 else rng.choice(['1', 'null', '"x"', '"\\u00e9\\n"', '[]', '[1,[2]]', '-1.50', '{}', '1e500', '[{"a":[{"b":2}]}]', '"' + 'z' * rng.choice([10, 300, 5000]) + '"',
+                                                                                            '{"a":{"b":{"c":[1,2,{"d":"\\u0041"}]}},"a\\u0062":3,"c":"0123456789012345678901234567890"}', '[' + record_text(rng, 0) + ']']))
+            size -= len(elements[-1])
+        if rng.random() < 0.25:
+            elements[rng.randrange(len(elements))] = rng.choice(TALLEST)
+        slurp = rng.random() < 0.35
+        text = '\n'.join(elements) if slurp else gap() + '[' + ','.join(gap() + element for element in elements) + gap() + ']'
+        if rng.random() < 0.3:
+            at = rng.randrange(len(text))
+            text = text[:at] + rng.choice(['', '"', '\\', ',', ':', '}', '[', ']', '\0', ' 1', ',]', 'nul']) + text[at + rng.choice([0, 1, 1, 2]):]
+        if rng.random() < 0.4:
+            text += rng.choice(['\n{"a":1}', '\n[1,{"a":2}]\n[3]', ' 7', ' ' + text, '\n[]' + text, ']', ',', 'x'])
+        for _ in range(9):
+            program = re.sub(r'(?<![\w$])E(?!\w)', lambda piece: '(' + rng.choice(ELEMENT) + ')', rng.choice(MEANWHILE))
+            agree('elements as they come', [rng.choice(['-c', '-c', '-r', '-ec', '-Sc'])] + ['-s'] * slurp + [program], text.encode())
+            passed += 1
+    # elements that all lie at the same places in memory when their turn comes
+    same = '[' + ','.join('{"a":[' + ','.join(str(100000 + (i * 7919 + j * 31) % 900000) for j in range(1000)) + '],"b":1}' for i in range(60)) + ']'
+    small = '[' + ','.join('{"a":%d,"b":[%d,"x%d"],"c":{"d":"t%d"}}' % (i * 7919 % 10007, i, i % 13, i) for i in range(4000)) + ']'
+    wide = '[' + ','.join('{"a":%d,"b":[%d,"x%d"],"c":{"d":"%s"}}' % (i * 7919 % 10007, i, i % 13, 'z' * 250) for i in range(900)) + ']'
+    long = '[' + ','.join('{"a":%d,"b":["é%d"]}' % (i * 7919 % 10007, i % 13) for i in range(9000))
+    ones = '[{"a":1},{"a":[' + '1,' * 400000 + '1],"b":1},' + ','.join('{"a":%d,"b":2}' % i for i in range(6000)) + ']'
+    for text, programs in [
+        (same, ['[.[] | .a + [0] | .[0]]', 'map(.a | sort | .[0])', '[.[].a | .[0] = 1 | .[1]]', 'map(.a | reverse | .[0])', 'map(.a | .[2:4])', 'map(.a | index(100000))']),
+        (small, ['reduce .[] as $x ([]; if length < 300 then . + [[$x.a]] else . end) | [.[] | [.[0]]]', '[.[] | {(.c.d): .a}] | .[0], .[-1]', 'reduce .[] as $x ({}; if length < 99 then .[$x.c.d] = [$x.a] else . end)']),
+        (small + ' 3]', ['map(.a) | length']), (small + ' "x",', ['map(.a) | length']), (wide + '\n[null]\n{"a":null}', ['.[]? | (.a?, .x?) | type']), (small + '\n[1,{"a":2}]\n[3]\n' + small + '[]', ['[.[] | .a?] | length', '.[-1]', 'map(.c?) | .[:2]']),
+        (small, ['[.[] | "\\(.a)" | select(. > "5")] | length', '[.[] | {a: .c.d} | .a, .a] | length', '[.[] | {a} | {b: .a} | select(.b > 5000)] | length', '[.[] | {a} as $o | $o.a, 1] | length', '[.[] | {a} | error] | length']),
+        (long + ' x]', ['map(.a) | length']), (long + ',\n ' + long[1:] + '] 1 ' + long + ' x]', ['map(.a?) | length']), (long + ',\n ' + long[1:], ['.[-1]']),
+        (wide, ['[.[] as $x | .[] | .a] | length', '[.[] as $x | .[] | .a] | add']), (ones, ['map(.b) | add', '[.[] | .a | tojson | length] | add'])]:
+        for program in programs:
+            agree('elements in parts', ['-c', program], text.encode())
+            passed += 1
+    # more elements than a range can name
+    agree('elements in parts', ['-c', '.[3:] | map(.a?) | length'], b'[' + b'1,' * 8388700 + b'{"a":5}]')
+    passed += 1
+    # keys that differ in one place, at the start, in the middle, at the end or in length
+    keys = ['a', 'b', 'n1', 'n2', 'm1', 'name_a', 'name_b', 'nbme_a', 'name_abcdef_1', 'name_abcdef_2', 'name_bbcdef_1', 'a key longer than 16 bytes', 'a key longer than 16 bytez', 'a key longer then 16 bytes', 'a key longer than 16 byte',
+            'é', 'éa', '', '0123456789abcdef', '0123456789abcdeg', '012345678', '012345679']
+    spell = lambda key: '\\u%04x' % ord(key[0]) + key[1:] if key[:1].isalnum() and rng.random() < 0.02 else key
+    records = ['{' + ','.join('"%s":%s' % (spell(key), rng.choice(['%d' % i, '"%s"' % key, '[%d]' % i, '{"a":%d,"b":2}' % i])) for key in rng.sample(keys, rng.randint(3, len(keys))) + rng.sample(keys, rng.choice([0, 0, 0, 2]))) + '}' for i in range(1500)]
+    for _ in range(14):
+        wanted = ['.["%s"]' % key + rng.choice(['', '', '.a?', ' | type']) for key in rng.sample(keys, rng.choice([1, 2, 2, 3, 5, 9]))]
+        agree('keys alike', ['-c', '[.[] | [' + ', '.join(f'({one})' for one in wanted) + ']], length'], ('[' + ','.join(records) + ']').encode())
+        passed += 1
     # where jq is after the last value: a line end after it keeps the file open
     for body in (b'[1,2]', b'7', b'[' + b','.join([b'{"a":1}'] * 9000) + b']', b'[\n' + b',\n'.join([b'{"a":1}'] * 20000) + b'\n]'):
         for end in (b'', b'\n', b'\n\n', b' ', b'\n ', b' \n', b' \n \t', b'\n3', b' 3 ', b'\n[4]\n '):
@@ -782,6 +930,131 @@ def check_parts(agree):
                 filler = '{"a":1,"bcd":[1,2,3,4,5,6]}'
                 agree('depth', ['-c', 'map(.a?) | length'], ('[' + ','.join([filler] * before + [nested] + [filler] * 5000) + ']').encode())
                 passed += 1
+    return passed
+
+
+# Programs that read fields of one value in several places, whatever is in between.
+FIELD_KEYS = ['a', 'b', 'id', 'ab', 'abc', 'abd', 'abe', 'name', 'path', 'pith', 'exactly8', 'exactly9_', 'longer_key', 'longer_kez', 'longer_kexlonger', 'longer_keylonger', 'seventeen_letters', 'zz', 'é', '']
+FIELD_PROGRAMS = [
+    'select(.a >= 1) | {a, b, id}', 'select(.a == "x" and .b > 1) | .id', 'select(.a == "x" or .b > 1) | .id, .ab', 'select(.a | tostring | test("[0-2]")) | {b, id}', 'if .a > 1 then {b, id} else empty end',
+    'if .a then .b elif .b then .id else .a end', 'select(.a) | select(.b) | {id, a}', 'select((.a | not) and .b != .id) | [.a, .b, .id]', '(.a // .b) as $x | {x: $x, a, id}', '.a // .b // .id // "none"',
+    '[.a, .b, .id]', '.a, .b, .id', '{a, b, c: {a, id: .id}, d: [.b, .ab]}', '{a, b, id, ab, abc, abd, abe, name, path, pith, zz}', '{abc, abd, abe, ab}', '{abd, abc}, {abe, abd}', '{longer_key, longer_kez}', '{longer_kexlonger, longer_keylonger}',
+    '{exactly8, exactly9_, seventeen_letters}', '[.["é"], .[""], .zz]', '[.a.b, .a.id, .b.a]?', '.a.b.id, .a.b.a', '{a: .a.b, b: .a.id, c: .b}?', '. as $x | .a | {q: ., b: $x.b, id: $x.id}', '. as {a: $p, b: $q} | [$p, $q, .id]',
+    '. as {a: $p} ?// [$p] | [$p, .b?, .id?]', '(.a, .b) as $x | {x: $x, id, ab}', '{a: (.a, .b), b: (.id, .ab), c: .name}', '[.a, (.b, .id | tostring), .ab]', '(try error(.a) catch .), .b, .id', '(.a | try error("x") catch .), .b', '[.a?, .b?]',
+    '(try (.a, error(.b)) catch [., 1]), .id', '.[.a | tostring]?, .a, .b', 'label $o | .a, .b, break $o, .id', 'label $o | (.a, .b | if . == null then break $o else . end), .id', 'reduce (.a, .b, .id) as $x (0; . + ($x | tojson | length))',
+    '[foreach (.a, .b) as $x (.; .; [$x, .id, .ab])]', '. as $x | [range(3) | . as $i | if $i == 1 then $x.a else $x.b end], $x.id', '[limit(2; .a, .b, .id)]', 'first(.a, .b), .b', '[.a, .b] == [.b, .a]', '(.a + .b)?, (.b - .id)?', '[.a < .b, .b < .id]',
+    '"\\(.a)-\\(.b)-\\(.id)"', '@json "\\(.a) \\(.b)"', 'def f: {a, b}; f, f, .id', 'def f: if .a? then .a | f else 1 end; {f: f, a, b}', 'def f(g; $x): [g, $x, .a, .b]; f(.id; .ab)', 'def f(g): .b, g; .a, f(.id)', '.a = .b | {a, b, id}', '.a |= 1 | [.a, .b]',
+    '[path(.a, .b)], .id', 'del(.a, .b), .a, .b', '{a, b} | {a, b}', '{a, b} + {id, ab} | [.a, .id]', 'to_entries | map(select(.value) | {key, value})', '[.[]?] | length, (.[0], .[1])', 'has("a") and .b, .a', 'type, .a, .b', 'length, .a, .b', '. == {a, b}, .a',
+    'select(.a >= 1 and .a <= 3 and .b != null) | .a', 'select([.a, .b] | any) | .id', 'select(.id | type == "number") | {id, half: (.id / 2)}', 'select(.a.b == null) | [.a.b, .a.id]', '(.a | length?), (.b | length?)', '[.a, .a, .a, .b]', 'if .a == .b then .a else [.a, .b] end | tojson',
+    # what comes from several places is the value itself on some ways only
+    '(if .a == 1 then . else .b end) | [.id?, .ab?]', '(if .a == 1 then . elif .b then .b else . end) | [.id?, .ab?], .a?', '(., .b, .a) | [.a?, .id?]', '[(.b, ., .id) | (.a?, .id?)]', '(.a // .b // .) | [.a?, .id?]',
+    'if .a then (if .b then . else .id end) else .ab end | {a, b, id}?', 'reduce (1, 2) as $x (.; {a: .b, b: .a})', 'foreach (1, 2, 3) as $x (.; {a: .b, b: .a}; [.a, .b, $x])', '. as {a: $x} ?// $x | [$x.a?, $x.b?] | if .[1] == null then error("x") else . end',
+    # places that nothing gets to
+    '{b: {a, c: .b}, name: (select(null) | .a)}', '{b: {id, c: .a[]?}, name: (empty | .a)}', '{b: (if null then .a else .b end), c: (if 1 then .a else .b end), id}', '[.a, .b, (select(false) | .a, .b)], .id', '(.a, .b, empty | .id?), (null // .a), (1 // .b)',
+    # a value kept for behind a way that leads out of the part
+    '.b = ((.a, .id) + {"zz": [limit(2; .abc)], "abc": .b})', '.b = ((.a, .longer_key[]) + {"pith", "zz": [limit(2; .abc)]})',
+    '(.b = ((select(.id? >= null) | (.a, .id[]?, .["longer_key"][])) + {"longer_kexlonger", "zz": ([limit(2; .abc?)]), "abc": (.b), "pith"}))',
+    # and what is taken from a slot is needed again
+    '(1, 2) as $i | .b, (.a | .[$i | tostring]? = 5)?', '(1, 2) as $i | .id, (.a | .[$i | tostring] |= 5)?, .b', '(1, 2) as $i | [.id, (.a | .[($i | tostring), "b"]? = 5)?]', '(1, 2) as $i | [.a, .b, .id] | .[1] = $i', '[limit(3; repeat({a: .b, b: .a}))]',
+    ' | '.join('select(.%s != 404)' % key for key in FIELD_KEYS[:17]) + ' | {a, b, id}', '{' + ', '.join('k%d: [.a, .b, .id | tostring]' % i for i in range(40)) + '}', ', '.join(['.a', '.b', '.id', '.ab', '.abc'] * 12),
+]
+
+
+def field_text(rng, depth=2):
+    """An object with some of the keys, now and then one twice or written with an escape."""
+    def key(name):
+        at = rng.randrange(len(name)) if name and rng.random() < 0.04 else None
+        return json.dumps(name, ensure_ascii=False) if at is None else '"' + name[:at] + '\\u%04x' % ord(name[at]) + name[at + 1:] + '"'
+
+    def value(depth):
+        kind = rng.random()
+        if kind < 0.65 or depth == 0:
+            return rng.choice(['1', '2', '3', '0', '-1', '-0', '1.5', '1e3', '12345678901234567890', '404', '1.0', '0.10', '"x"', '""', '"abc"', '"\\u0061"', '"a string that does not fit"', '"é"', 'true', 'false', 'null', '[]', '{}'])
+        return field_text(rng, depth - 1) if kind < 0.85 else '[' + ','.join(value(depth - 1) for _ in range(rng.randint(0, 3))) + ']'
+    names = [rng.choice(FIELD_KEYS[:rng.choice([3, 7, 20])]) for _ in range(rng.randint(0, 9))]
+    if rng.random() < 0.8:
+        names = list(dict.fromkeys(names))
+    space = rng.choice(['', '', '', ' ', '\n  '])
+    return '{' + ','.join(space + key(name) + ':' + space + value(depth) for name in names) + '}'
+
+
+def field_program(rng, depth, held=()):
+    """A program that reads fields of its input and of the values that variables have."""
+    def path():
+        name = rng.choice(FIELD_KEYS[:rng.choice([3, 7, 20])])
+        return '.' + name if name.isascii() and name.isidentifier() and rng.random() < 0.8 else f'.[{json.dumps(name, ensure_ascii=False)}]'
+
+    def part(less=1, more=()):
+        return field_program(rng, depth - less, (*held, *more))
+
+    def test():
+        left = field_program(rng, 0, held)
+        kind = rng.random()
+        if kind < 0.08:
+            return rng.choice(['null', 'false', '1', 'empty', 'true'])
+        if kind < 0.7:
+            return left + rng.choice([' > ', ' >= ', ' == ', ' != ', ' < ', ' <= ']) + rng.choice(['1', '2', '"x"', 'null', 'true', '3.5', '"abc"'])
+        return rng.choice([left, f'({left} | type) == "number"', f'({left} | tostring | test("[0-2x]"))', f'({part()})', f'{left} == 1 and {part(9)}', f'{left} != 1 or {part(9)}'])
+    fresh = '$v%d' % len(held)
+    kind = rng.randrange(40)
+    if depth <= 0 or kind < 11:
+        text = (rng.choice(held) if held and rng.random() < 0.4 else '') + path()
+        return text + rng.choice(['', '', '', '', path(), '?', '[]?', '[]']) if rng.random() < 0.88 else rng.choice(['.', '.', '.', '1', '"x"', 'null', 'empty', 'input_line_number'])
+    if kind < 14:
+        return f'({part()} {rng.choice(["+", "-", "==", "!=", ">", "<", "and", "or"])} {part()})'
+    if kind < 18:
+        return '{' + ', '.join(f'{json.dumps(rng.choice(FIELD_KEYS), ensure_ascii=False)}' + (f': ({part()})' if rng.random() < 0.6 else '') for _ in range(rng.randint(1, 4))) + '}'
+    if kind < 22:
+        return rng.choice(['[%s]', '(%s)']) % ', '.join(part() for _ in range(rng.randint(1, 3)))
+    if kind < 26:
+        return f'(select({test()}) | {part()})'
+    if kind < 29:
+        return f'if {test()} then {part()} else {part()} end'
+    if kind < 31:
+        return f'({part()} // {part()})'
+    if kind == 31:
+        return rng.choice([f'(try {part()} catch .)', f'(try error({part()}) catch {part()})', f'(({part()})?)'])
+    if kind < 34:
+        return f'({rng.choice([".", path()])} as {fresh} | {part(1, [fresh])})'
+    if kind == 34:
+        return rng.choice([f'(reduce ({part()}) as {fresh} (0; . + ({part(2, [fresh])} | tojson | length)))', f'[foreach ({part()}) as {fresh} (0; . + 1; [., ({part(2, [fresh])})])]'])
+    if kind == 35:
+        return rng.choice([f'first({part()})', f'[limit(2; {part()})]', f'isempty({part()})', f'({part()} | {rng.choice(["type", "tojson", "length?", "not"])})', f'"\\({part()})-\\({part()})"'])
+    if kind == 36:
+        return rng.choice([f'(label $l{depth} | {part()}, break $l{depth}, {part()})', f'(label $l{depth} | {part()} | if {test()} then ., break $l{depth} else {part()} end)'])
+    if kind == 37:
+        return rng.choice([f'({path()} = {part()})', f'({path()} |= {part()})', f'[path({path()}, {path()})]', f'del({path()}, {path()})', f'(has("a") and {test()})', f'(def g($x; h): h, $x, {part(2)}; g({part()}; {part()}))'])
+    if kind == 38:
+        return f'(. as {{a: {fresh}}} | {part(1, [fresh])})'
+    return f'({part()} | {part()})'
+
+
+def check_fields(agree):
+    """Several fields of one value: all of them, some, none, twice, and values that are no objects."""
+    rng, passed = random.Random(2741), 0
+    others = [json.dumps({'a': 1, 'a' + 'x' * 64: 2, 'abc' + 'x' * 64: 3, 'abc': 4, 'b' + 'x' * 128: 5, 'exactly8' + 'x' * 64: 6}), '[1,{"a":2}]', 'null', '5', '"s"', '{}', '[]', 'true', '{"a":{"b":{"a":1,"id":2},"id":[1]},"b":{"a":null}}']
+    for program in FIELD_PROGRAMS:
+        documents = [field_text(rng) for _ in range(40)] + ['{"a":2,"b":3,"id":1,"ab":4,"abc":5,"abd":6,"abe":7}']
+        agree('fields of one value', ['-c', program], '\n'.join(documents).encode())
+        for other in others:
+            agree('fields of one value', ['-c', program], f'{documents[0]}\n{other}\n{documents[1]}'.encode())
+        agree('fields of one value', ['-c', f'.[] | {program}'], f'[{",".join(documents)}]'.encode())
+        agree('fields of one value', ['-c', f'map({program})'], f'[{",".join(documents[:7])}]'.encode())
+        agree('fields of one value', ['-c', f'[{program}] | length'], '\n'.join(documents[:7]).encode())
+        agree('fields of one value', ['-nc', f'inputs | {program}'], '\n'.join(documents[:7]).encode())
+        agree('fields of one value', ['-nc', '--argjson', 'x', documents[-1], f'$x | {program}'], b'')
+        passed += 15
+    for _ in range(900):
+        documents = [field_text(rng) if rng.random() < 0.88 else rng.choice(others) for _ in range(8)]
+        program = field_program(rng, rng.randint(1, 5))
+        if rng.random() < 0.12:
+            program = f'def f: {program}; ' + rng.choice(['f', 'f, f', '[f]', '(f, f)?', '. as $q | f'])
+        flags = rng.choice([['-c'], ['-c'], ['-c'], [], ['-rc'], ['-cS'], ['-ec']])
+        if rng.random() < 0.2:
+            agree('random fields', [*flags, rng.choice(['.[] | %s', 'map(%s)', '[.[] | %s] | length']) % f'({program})'], f'[{",".join(documents)}]'.encode())
+        else:
+            agree('random fields', [*flags, program], '\n'.join(documents).encode())
+        passed += 1
     return passed
 
 
@@ -898,7 +1171,7 @@ def check_numbers(ref_jq, candidate, agree, work, env, unfit):
             want = run_tool(ref_jq, ['-c', '.'], work, env, document)
             got = trickle(candidate, ['-c', '.'], work, env, [document[i:i + 1] for i in range(len(document))])
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'trickled {document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'trickled {document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
             passed += 1
     cuts = [(text, i) for text in short if text in good for i in range(len(text) + 1)]
     for text, i in rng.sample(cuts, 120):
@@ -950,7 +1223,7 @@ def check_blocks(ref_jq, candidate, agree, work, env):
             pieces = [document[at:at + 1] for at in range(len(document))] if place is None else [document[:place], document[place:]]
             got = trickle(candidate, args, work, env, pieces)
             if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
-                raise AssertionError(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'input in parts\nargs={args!r}\ncut={place!r}\nstdin={document!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
         return len(places)
 
     # A string with quotes in it between two objects.
@@ -1056,7 +1329,7 @@ def check_patterns(ref_jq, candidate, work, env):
         done = subprocess.run([str(binary), '-c', *args], cwd=work, env=env, input=text, capture_output=True, timeout=3600)
         if done.returncode or done.stderr:
             raise AssertionError(f'{binary} {args!r}: {done.returncode} {done.stderr!r}')
-        return done.stdout.splitlines()
+        return done.stdout.splitlines(keepends=True)
 
     def text_of(codes):
         return ''.join(map(chr, codes))
@@ -1115,6 +1388,553 @@ def check_patterns(ref_jq, candidate, work, env):
         items.append([pattern(rng), rng.choice(['i', 'gi', 'gi', 'g', 'gix']), ''.join(rng.choice(rng.choice(some)) for _ in range(rng.randrange(1, 10)))])
     program = '. as [$p, $f, $s] | [try ($s | [match($p; $f) | [.offset, .length, .string, (.captures | map([.offset, .length, .string, .name]))]]) catch .]'
     return passed + both('pattern', [program], items, lambda i: items[i])
+
+# What comes from the system: (arguments, what is added to the environment). Dates in a zone
+# that has a name, one that is a rule, and what is neither.
+ZONES = [None, '', ':', 'UTC', 'Asia/Tokyo', ':Asia/Tokyo', 'Asia/Kathmandu', '/usr/share/zoneinfo/America/New_York', 'EST5EDT', 'America/Sao_Paulo',
+         'XYZ-3', 'EST5EDT,M3.2.0,M11.1.0', 'ABC5DEF4,M4.1.0/3,M10.5.0/1', 'ABC3DEF,M10.1.0,M3.3.0', 'ABC5DEF,J60,J300', 'ABC5DEF', 'ABC3DEF0',
+         '<+0530>-5:30', 'AB5', 'nonsense', '../../../etc/passwd', 'Asia']
+ZONED = '. as [$t, $s] | [($t | strflocaltime("%H:%M %Z %z %c %s %F"), (localtime | mktime, strftime("%Z %z"))), ($s | strptime("%Y-%m-%d %H:%M") | mktime, strftime("%Z %z"), strflocaltime("%Z %z"))]'
+TIMES = b'[0, "2024-07-01 10:00"] [1720000000, "1999-12-31 23:59"] [1711000000, "2024-02-29 00:00"] [1698600000.5, "1970-01-01 00:00"] [4000000000, "2099-06-01 12:30"] [-2000000000.25, "1960-01-01 05:00"]'
+# The mktime of macOS and the BSDs refuses the years before 1900.
+EARLY = b' [-5000000000.25, "1899-12-31 23:00"]' if sys.platform == 'linux' else b''
+VARIABLES = [
+    (program, more)
+    for more in ({}, {'HOME': '/h'}, {'HOME': '/h', 'A': 'b=c', 'E': '', 'U': '\u00e9\udcff\udce3\udc81', 'N\udcff': '1'}, {'B' * 3000: 'x' * 100000})
+    for program in ('[env.HOME, $ENV.HOME]', 'env', '$ENV | keys', 'env | to_entries', '$ENV.A, env.E, $ENV.U', 'def f: $ENV.HOME; [f, env.PATH]')]
+CLOCK = ['now | type', '[limit(3; repeat(now | type))]', 'now as $a | now as $b | $b >= $a and $b - $a < 9', 'def now: 5; now, (now | now)', '[now, now] | length',
+         'try (now | .a) catch "x"', 'reduce range(9) as $i (0; if now > 0 then . + 1 else . end)', '(now | todate | length), (now | gmtime | length)', 'now |= 3',
+         '. as $x | [now | . > 1] | unique', 'first(range(5) | select(now > . and now < 1e10))']
+INDENTS = ['-1', '-2', '0', '3', '7', '8', '', 'x', '3x', '8x', '-1x', '+3', ' 3', '\t\n 2', '--1', '- 1', '1.9', '07', '99999999999', '4294967295', '4294967297', '-4294967295',
+           '9223372036854775800', '9223372036854775808', '99999999999999999999999', '-9999999999999999999999']
+
+
+def check_system(ref_jq, candidate, work, env):
+    """The environment, time zones and the clock, also without /proc, as on macOS, and --indent."""
+    cases = [(['-c', ZONED], {} if zone is None else {'TZ': zone}, TIMES + EARLY) for zone in ZONES]
+    cases += [(['-nc', program], more, None) for program, more in VARIABLES]
+    cases += [(['-c', program], {}, b'1 2') for program in CLOCK]
+    for width in INDENTS:
+        for others in ([], ['-c'], ['--tab'], ['-S']):
+            cases += [(['--indent', width, *others, '.'], {}, b'[1,{"b":[],"a":[2]}]'), ([*others, '--indent', width, '.'], {}, b'[1,{"b":[],"a":[2]}]')]
+    cases += [(['-n', '1', '--indent'], {}, None), (['--indent'], {}, None), (['-n', '65 | ascii'], {}, None), (['-n', 'def ascii: 5; ascii'], {}, None),
+              (['-n', '--arg', 'JQ_BUILD_CONFIGURATION', '4', '$JQ_BUILD_CONFIGURATION'], {}, None), (['-n', '$JQ_BUILD_CONFIGURATION | type'], {}, None)]
+    ways = [('', [])]
+    hidden = ['unshare', '-rm', 'sh', '-c', 'mount -t tmpfs none /proc && exec "$@"', 'sh']
+    if Path('/proc/self/stat').exists():
+        if shutil.which('unshare') and subprocess.run([*hidden, 'test', '!', '-e', '/proc/self'], capture_output=True).returncode == 0:
+            ways.append((' without /proc', hidden))
+        else:
+            print('test_fjq: what fjq does without /proc, as on macOS, is NOT checked, which needs unshare -rm')
+    passed = 0
+    for label, way in ways:
+        for args, more, text in cases:
+            here = {**env, **more}
+            # through the same shell for both, which may add variables of its own
+            ref, cand = (subprocess.run([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+            if not died(ref, cand, args) and (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+                text = f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r:.2000}\nhere={cand!r:.2000}'
+                differ(text)
+            passed += 1
+        # the time is right, and `now` looks at the clock each time
+        for program, text in (('now', b'1'), ('now, ([range(300000)] | length | empty), now', b'1')):
+            early = int(time.time())
+            done = subprocess.run([*way, str(candidate), program], cwd=work, env=env, input=text, capture_output=True, timeout=30)
+            times = [float(line) for line in done.stdout.split()]
+            if done.returncode or not times or not early <= times[0] <= times[-1] <= time.time():
+                differ(f'now{label}: {done!r}')
+            passed += 1
+        with subprocess.Popen([*way, str(candidate), '--unbuffered', 'now'], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tool:
+            tool.stdin.write(b'1\n')
+            tool.stdin.flush()
+            first = float(tool.stdout.readline())
+            time.sleep(1.1)
+            tool.stdin.write(b'2\n')
+            tool.stdin.close()
+            second = float(tool.stdout.readline())
+        if not 1 <= second - first < 60:
+            differ(f'now{label}: {first} and {second} for inputs more than a second apart')
+        passed += 1
+    built = subprocess.run([str(candidate), '--build-configuration'], cwd=work, env=env, capture_output=True, timeout=30)
+    if built.returncode or built.stdout.count(b'\n') != 1:
+        differ(f'--build-configuration: {built!r}')
+    return passed + 1
+
+
+STREAM_TOKENS = ['[', '[', '[', '{', '{', ']', ']', '}', '}', ',', ',', ',', ',', ':', ':', '1', '2.50', '"a"', '"b\\n"', '"\u00e9"', 'true', 'null',
+                 'false', 'nan', 'x', 'tru', '"a\\q"', '"\\ud800"', '"', '"\\u12"', '-', '01', '1e1000', '"k":', '"k":', '"l":', '[]', '{}', '{"a":1}',
+                 '[1,2]', '"x\ty"', '\ufeff', '""', '"\\u0061":', '\v', '\x7f']
+STREAM_ERRORS = ['[1,2', '[1,2\n', '[1,x]', '[1,{"a":[2,{"b":3}],"c":}]', '{"a":1,}', '{"a" 1}', '{"a":1 "b"}', '{1:2}', '{[1]:2}', '{"a":{},[', '{"a":1,{',
+                 '[1 2]', '[1}', '{"a":1]', '[1,]', '[,1]', '1,2', '1:2', '1]', '1}', ']', '}', ',', ':', '[1]]', '{"a":1}}', '[[1][2]]', '[{}[]]', '[[1]{', '{"a":"b":1}',
+                 '[1:2]', '{"a"}', '{"a","b":1}', '{"a":1', '{"a":', '{"a"', '{', '[', '["a', '["a\\', '[tru', 'tru', '[-', '-', '[1.2.3]', '[nan,1', 'truefalse', '1"a"[2]3',
+                 '\n\n{', '\n[1]\n{\n', '\nx\n[2', '[1]\n2', '["\\u1', '["\\ud800"', '["\\ud800\\u12"', 'null\n\n\n', '', '\n', '\ufeff[1,x', '[1,2,3]\n[4,5\n[6']
+STREAM_PROGRAMS = [['-c', '.'], ['-c', '[., input_line_number]'], ['-nc', '[inputs]'], ['-nc', '[limit(3; inputs)]'], ['-nc', '[range(9) | try input catch .]'],
+                   ['-nc', 'range(9) | [(try input catch .), input_line_number]'], ['-c', '[., (try input catch .)]'], ['-c', 'select(length == 2) | .[1]'],
+                   ['-c', '-s', '.'], ['-c', '-s', 'length, input_line_number'], ['-c', '-e', '.[1]'], ['-c', 'try .[0] catch 1']]
+
+
+def stream_text(rng):
+    """One to four JSON texts, or tokens that often are none."""
+    def value(depth):
+        blank = lambda: rng.choice(['', '', '', ' ', '\n', '\t\n  '])
+        kind = rng.random()
+        if depth == 0 or kind < 0.4:
+            return rng.choice(['1', '"a"', 'null', 'true', '{}', '[]', '-0.5e3', '"\\u00e9x"', '123456789012345678901', '""'])
+        if kind < 0.7:
+            return '[' + ','.join(blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + ']'
+        keys = ['"a"', '"b"', '"\\u0062"', f'"long key {rng.randrange(9)}"', '""']
+        return '{' + ','.join(blank() + rng.choice(keys) + blank() + ':' + blank() + value(depth - 1) + blank() for _ in range(rng.randrange(5))) + '}'
+
+    kind = rng.random()
+    if kind < 0.35:
+        return ''.join(rng.choice(STREAM_TOKENS) + rng.choice(['', '', '', ' ', '\n']) for _ in range(rng.randrange(1, 14)))
+    text = rng.choice(['\n', '', ' ', '\n\n']).join(value(rng.randrange(1, 5)) for _ in range(rng.randrange(1, 5)))
+    if kind < 0.85:
+        start = rng.randrange(len(text))
+        text = text[:start] + rng.choice(['', rng.choice(STREAM_TOKENS), rng.choice(STREAM_TOKENS)]) + text[start + rng.randrange(3):]
+        if rng.random() < 0.3:
+            text = text[:rng.randrange(len(text) + 1)]
+    return text
+
+
+def check_stream(ref_jq, candidate, work, env):
+    """--stream and --stream-errors: what jq gives before an error, and where it goes on after one."""
+    passed = 0
+
+    def agree(args, text):
+        nonlocal passed
+        ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
+        passed += 1
+
+    for text in STREAM_ERRORS:
+        for args in STREAM_PROGRAMS:
+            agree(['--stream', *args], text.encode())
+        agree(['--stream-errors', '-c', '.'], text.encode())
+        agree(['--stream-errors', '-c', '-s', '.'], text.encode())
+    rng = random.Random(1218)
+    for _ in range(600):
+        text = stream_text(rng)
+        # known differences: the line where one text ends and the next begins with --stream-errors
+        option, args = rng.choice([('--stream', rng.choice(STREAM_PROGRAMS)), ('--stream-errors', rng.choice([a for a in STREAM_PROGRAMS if 'line' not in a[-1]]))])
+        agree([option, *args], text.encode())
+        if '-s' not in args or option == '--stream':
+            for name in ('one.json', 'two.json'):
+                (work / name).write_bytes(stream_text(rng).encode() + b'\n')
+            agree([option, *args, 'one.json', 'two.json'], None)
+    # deeper than a text without --stream may be, and long ones where the error comes last
+    agree(['--stream', '-c', '.'], b'[' * 2000 + b'1' + b']' * 2000)
+    agree(['--stream', '-c', '.'], b'[' * 100000)
+    agree(['--stream', '-c', '.'], b'{"key":' * 1500 + b'[1,2}')
+    rows = json.dumps([{'id': i, 'name': f'n{i}', 'tags': ['a', {'b': [i, i * 1.5, None]}], 'long': 'x' * (i % 211)} for i in range(6000)]).encode()
+    for text in (rows, rows[:-1] + b',{"a":tru}]', rows[:-40], rows.replace(b'}, {', b'},\n{')[:-40]):
+        for args in (['--stream', '-c', '.'], ['--stream-errors', '-c', 'select(length == 2 or .[0][0] == 5999)'], ['--stream', '-c', '-s', 'length'],
+                     ['--stream', '-nc', 'reduce (try inputs catch "end") as $x (0; . + 1), input_line_number'], ['--stream', '-c', 'fromstream(1 | truncate_stream(inputs)) | .id']):
+            agree(args, text)
+    return passed
+
+
+# programs where a token stands, or does not, in place of another
+SOURCES = ['. as $__loc__ | 1', 'def f($__loc__): 1; f(2)', '. as [$__loc__] | 1', '. as {$__loc__} | 1', '. as {$__loc__: $x} | 1',
+           'reduce 1 as $__loc__ (0;1)', '{$__loc__:1}', '{$__loc__}', '{$__loc__, a:1}', '$__loc__ as $x | $x', '$__loc__::a',
+           '1 as $__loc__a | $__loc__a', '1 as $__loc_ | $__loc_', '{($__loc__|.file):1}', '$__loc__?', '$__loc__[]', '$__loc__."line"',
+           '$__loc__.line?', 'def f: $__loc__.line; f', '"\\($__loc__.line)"', '{a:$__loc__.line}', '$__loc__ | keys', '[$__loc__.line,$__loc__.file]',
+           '$__loc__ [ "line" ]', '@base64 "x\\($__loc__.line)"', '-$__loc__.line', '$__loc__.line + 1', '{if:1, $__loc__}', '$__loc__ = 3',
+           '[$__loc__] | .[0].line = 5', '{$__loc__} | .__loc__.file', '{a:1} | .$__loc__', '$__loc__.line as [$x] ?// $x | $x', 'label $__loc__ | 1',
+           '{"a":$__loc__}', '$__loc__$__loc__', '1\r', '1,\r\n2', '"a\rb"', '# c\r\n2', '\r1', '.\ra', '1 # a\r', '1 \x0c', '1 # a\\\n+2']
+
+
+MODULES = {
+    'lib/a.jq': 'module {"name":"a","version":1,"x":[1,{"y":null}]};\nimport "b" as b;\nimport "b" as c {search:"./"};\ninclude "inc";\n'
+                'import "d" as $d {"extra":true};\ndef f: "a.f" + b::g;\ndef f($x): $x + 1;\ndef h(g): [g, g];\ndef _p: 1;\n'
+                'def loc: $__loc__;\ndef dd: $d;\ndef dd2: $d::d;\ndef k: inc1;\n',
+    'lib/b.jq': 'def g: "b.g"; def same: "b";\n', 'lib/inc.jq': '# all of\n# this\ndef inc1: "inc1"; def same: "inc"; def map(f): "mymap";',
+    'lib/d.json': '{"k":[1,2]} 3 "x"\n', 'lib/pack/pack.jq': 'def p: "pack";\n', 'home/.jq': 'def fromhome: "home"; def keys: "homekeys";\n',
+    'lib/bad.jq': 'def nn: nosuch; def q: 1;\n', 'lib/syn.jq': 'def x: ;\n', 'lib/main.jq': '1\n', 'lib/meta.jq': 'module 1; def z: 1;\n',
+    'lib/badd.json': '{"a":\n', 'lib/empty.jq': '', 'lib/empty.json': '', 'lib/rea.jq': 'include "a"; def viaa: f;\n',
+    'lib/cy1.jq': 'import "cy2" as y; def u: 1;\n', 'lib/cy2.jq': 'import "cy1" as x; def v: 2;\n', 'lib/isdir.jq/x': '', 'lib/dd.json/x': '',
+    'lib/args.jq': 'def aa: $x, $__prog_args; def ab: $x; def ac: input; def ad: $ENV.HOME == env.HOME;\n', 'lib/late.jq': 'def one: 1;\nimport "b" as b;',
+    'lib/around.jq': 'def h: $ENV.HOME; def i: env | has("HOME");', 'lib/zone.jq': 'def z: 0 | strflocaltime("%Z");', 'lib/unf.jq': 'def one: 1', 'lib/twice.jq': 'def f: 1; def g: f; def f: 2; def h: f; def r: if . > 3 then . else . + 1 | r end;\n',
+    'sub/prog.jq': 'import "sib" as s; s::t, get_prog_origin\n', 'sub/prog2.jq': 'import "sib" as s {search:"./"}; s::t, get_prog_origin\n', 'sub/sib.jq': 'def t: "sib";\n',
+}
+MODULE_CALLS = [
+    ['import "a" as a; a::f, a::f(3), a::h(1,2), a::loc.line, a::dd, a::dd2, a::k, a::_p'], ['import "a" as a; a::b::g'], ['include "a"; f, k'], ['include "a"; g'],
+    ['include "a"; b::g'], ['include "a"; inc1'], ['import "a" as a; f'], ['import "nosuch" as a; f'], ['import "pack" as a; a::p'], ['fromhome, ({}|keys)'],
+    ['keys, ({a: 1} | to_entries)'], ['include "inc"; [1] | map(.), with_entries(.)'], ['include "inc"; include "b"; same'], ['include "b"; include "inc"; same'],
+    ['import "b" as a; import "inc" as a; a::same'], ['import "d" as $d; $d, $d::d'], ['import "d" as $d; 1 as $d | $d, $d::d'], ['import "d" as $d; def f: $d; f, $d::d[1]'],
+    ['--arg', 'd', '5', 'import "d" as $d; $d, $ARGS.named'], ['import "d" as $d; . as $x | [$d[0].k[] as $q | $q + 1], ({} | .a = $d[1]), $d[0].k'],
+    ['import "badd" as $d; $d'], ['import "bad" as d; d::q'], ['import "bad" as d; d::nn'], ['import "syn" as d; d::x'], ['import "main" as d; 1'], ['import "meta" as d; d::z'],
+    ['import "empty" as d; 1'], ['import "empty" as $d; $d'], ['import "rea" as d; d::viaa'], ['import "rea" as d; d::f'], ['import "isdir" as d; 1'], ['import "dd" as $d; 1'],
+    ['import "cy1" as d; d::u'], ['--arg', 'x', '7', 'import "args" as d; d::ab, d::ad'], ['--arg', 'x', '7', 'import "args" as d; d::aa'], ['import "args" as d; d::ab'],
+    ['import "d" as d; 1'], ['import "d" as $d {raw:true}; $d'], ['import "a" as $a {search:"lib"}; $a'], ['include "a" ; include "d"; 1'], ['import "x/pack" as d; 1'],
+    ['import "twice" as t; t::f, t::g, t::h, (0 | t::r)'], ['import "a" as a; import "a" as z; a::f(1), z::f(2)'], ['import "a" as a; def f: 5; f, a::f'],
+    ['import "b" as b; def g: b::g; [limit(1; repeat(g))], (def z: b::same; z)'], ['module {a:1}; 1'], ['module 1; 1'], ['module {a:$x}; 1'], ['module {"x":[1,"a",null,{"q":true}]}; include "a"; [f(1)], $__loc__'],
+    ['import "a" as a;'], [''], ['import "a\\(1)" as a; 1'], ['import "a" as a {search:.x}; 1'], ['import "a" as a [1]; 1'], ['import "a" as a {search:3}; a::f'], ['1; import "a" as a; 1'],
+    ['def f: 1; import "b" as b; f'], ['import "b" as if; if::g'], ['include "b" as x; 1'], ['import "b"; 1'], ['import b as b; 1'], ['include "late"; one'], ['include "unf"; one'],
+    ['include "nosuch1"; include "nosuch"; zzz'], ['include "bad"; include "bad"; nn'], ['import "a" as a {"optional":true}; a::f'], ['import "q" as a {"optional":true}; 1'],
+    ['import "q" as a {"optional":true}; a::x'], ['include ""; 1'], ['include "."; 1'], ['include "b" {"search":["","lib",3]}; g'], ['include "b" {search:"x"}; g'],
+    ['def a::b: 3; a::b'], ['1 as $a::b | $a::b'], ['get_search_list, get_prog_origin'], ['include "a" {search:"./lib"}; f'], ['import "a" as a; a::loc.file, input_filename'],
+]
+
+
+MODULE_PATHS = ['../b', 'a/../b', '..', 'x/..', 'pack/pack', 'x/y/y', 'a//b', 'a///b', './b', '././b', './a/./b', 'a\\b', '../a\\b', 'q/q/../r', '../q/q', '//b', '/lib/b', 'a/', 'a//',
+                'a/b/a/b', '..b', '', '/', '.', '...', '/b', 'b/..b', 'aa/a', 'a/aa', 'pack/']
+
+
+def check_modules(ref_jq, candidate, work, env):
+    """import, include, data files, -L and ~/.jq."""
+    top = (work / 'modules').resolve()
+    for name, text in MODULES.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(text)
+    here = {**env, 'HOME': str(top / 'home')}
+    calls = [['-L', 'lib', '-nc', *call] for call in MODULE_CALLS]
+    calls += [['-nc', *call, *flags] for call in MODULE_CALLS[:12] for flags in ([], ['-Llib/pack', '-L', './sub/../lib'], ['-L', str(top / 'lib')])]
+    calls += [['-L', 'lib', '-nc', f'import "{path}" as a{more}; 1'] for path in MODULE_PATHS for more in ('', ' {optional:true}')]
+    calls += [['-nc', '-f', 'sub/prog.jq'], ['-nc', '-f', 'sub/prog2.jq'], ['-L', 'sub', '-nc', '-f', 'sub/prog.jq'], ['-nc', '1', '-L'], ['-nL', 'lib', '1'], ['--library-path', 'lib', '-n', '1'],
+              ['-nc', 'include "lib/b"; g'], ['-nc', f'include "{top}/lib/b"; g'], ['-nc', 'include "b" {search:"%s/lib"}; g' % top], ['-L', 'nonex', '-nc', 'get_search_list'],
+              ['-L', 'lib/../lib', '-L', 'sub/', '-L', '~/foo', '-L', '$ORIGIN/z', '-L', '', '-nc', 'get_search_list'], ['-L', 'lib', '-c', 'include "a"; [., f(1)]'], ['-L', '', '-nc', 'include "lib/b"; g'], ['-L', '', '-nc', 'include "b"; g'], ['-L', 'nonex', '-L', 'lib', '-nc', 'include "b"; g'], ['-L', 'nonex', '-L', 'lib/../lib', '-nc', 'get_search_list'],
+              ['-L', 'lib', '-c', 'import "args" as d; [., d::ac]'], ['-L', 'lib', '-nc', 'import "around" as d; d::h, d::i'], ['-L', 'lib', '-nc', 'import "zone" as d; d::z'], ['-L', 'lib', '-nc', 'import "args" as d; d::ac, d::ad'], ['-L', 'lib', '-nc', 'import "args" as d; [d::ac]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
+    passed = 0
+    for args in calls:
+        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        if 'import "cy1" as d; d::u' in args and (cand.returncode != 3 or cand.stdout or b'circular import' not in cand.stderr):
+            differ(f'circular import must fail cleanly: {cand!r}')
+        # a message without a place in a program is the same as well
+        alone = ref.returncode == 3 and b' at /' not in ref.stderr and b'top-level' not in ref.stderr
+        if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or alone and ref.stderr != cand.stderr):
+            differ(f'modules: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    for home in ({}, {'HOME': str(top / 'lib')}, {'HOME': str(top / 'none')}, {'HOME': ''}, {'HOME': 'home'}):
+        ref, cand = (subprocess.run([str(tool), '-nc', '[1] | keys'], cwd=top, env={**{k: v for k, v in env.items() if k != 'HOME'}, **home}, capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        if not died(ref, cand, home) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'modules: home={home!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    return passed
+
+
+def check_library_order(ref_jq, candidate, work, env):
+    """Default ~/.jq as a directory, search precedence, and like-named code and data."""
+    root = (work / 'libraries').resolve()
+    home = root / 'home'
+    defaults = home / '.jq'
+    for directory, label in ((defaults, 'default'), (root / 'one', 'one'), (root / 'two', 'two')):
+        directory.mkdir(parents=True)
+        (directory / 'm.jq').write_text(f'def name: "{label}"; def twice: .*2;')
+        (directory / 'm.json').write_text(f'{{"name":"{label}"}}\n[1, 2]\n')
+    (root / 'one' / 'nested.jq').write_text('include "m" {search:"./"}; def run: [name, twice];')
+    (root / 'one' / 'uñicode.jq').write_text('def origin: $__loc__.file;')
+    (root / 'one' / 'sibling.jq').write_text('def path: $__loc__.file;')
+    (root / 'one' / 'alias.jq').write_text('include "sibling" {search:"./"}; def source: [path, $__loc__.file];')
+    (root / 'one' / 'program.jq').write_text('get_prog_origin')
+    (root / 'alias.jq').symlink_to('one/alias.jq')
+    (root / 'link').symlink_to('one', target_is_directory=True)
+    (root / 'program.jq').symlink_to('one/program.jq')
+    here = {**env, 'HOME': str(home)}
+    program = 'import "m" as m; import "m" as $d; [m::name, $d, $d::d[0].name, (3 | m::twice)]'
+    calls = [
+        [program], ['-Lone', program], ['-L', 'one', '-Ltwo', program],
+        ['-Ltwo', '-L', 'one', program], ['-L', 'missing', program],
+        ['-L', '~/.jq', program], ['-Lone', 'include "m"; 3 | twice'],
+        ['-Lone', 'import "m" as $d; import "m" as $r {raw:true}; [$d, $r]'],
+        ['-Ltwo', 'import "m" as m {search:["missing","one"]}; m::name'],
+        ['-Ltwo', 'import "one/nested" as n; 3 | n::run'],
+        ['-Lone', 'include "uñicode"; origin'],
+        ['-Llink', 'include "sibling"; [path, get_search_list]'],
+        ['-L', 'missing', '-L', 'link/../link/', 'get_search_list'],
+        ['include "alias"; source'], ['include "link/alias"; source'],
+        ['-f', 'link/program.jq'], ['-f', 'program.jq'],
+    ]
+    for args in calls:
+        ref, cand = (run_tool(tool, ['-nc', *args], root, here) for tool in (ref_jq, candidate))
+        if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'library order: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+    return len(calls)
+
+
+def check_module_facts(ref_jq, candidate, work, env):
+    """modulemeta: what a module says about itself, its imports and the names of its functions."""
+    top = (work / 'facts').resolve()
+    (top / 'sub').mkdir(parents=True)
+    constants = ['-1', '3-1', '(2*3)', '7/2', '7%3', '(1==1)', '(1<2)', '("a"+"b")', '(1/0)', '(1+1+1)', '[1,2+3]', '{b:(1+2)}', '([1]+[2])', '1.10', '(1.10+0)', '(100000000000000000000+0)', '({a:1}+{b:2})', '("a"*2)',
+                 '(1|2)', '(null+1)', '("a,b"/",")', '"x\\(1)"', '$x', '[]', '{}', 'null', '[.x, 1]', '[1, .x]', '{(1): 2}', '{("a"): 2}', '(1,2)', '{a: (1,2)}', '{a: 1, b: .x}']
+    texts = {'b': 'def b: 1;', 'c': 'module {};', 'e': ' ', 'comment': '# c', 'sum': '1+1', 'main': 'def x: 1; .', 'sub/c': 'module {a:1};', 'bad': 'syntax error (', 'three': 'module 3; def x: 1;', 'sub/sub': 'def q: 1;',
+             'a': 'module {"name":"a","version":1.50,"k":[1,{"x":"\\u0061"}],"deps":3,"defs":4}; import "b" as b; import "./sub/c" as c {"search":"./","z":1}; import "d" as $d; import "d" as $e {search:["../q","x"]}; import "d" as $r {raw:true};'
+                  'include "b" {"as":"zz","relpath":7,"is_data":0}; def f: 1; def g(x): def h: 2; x; def f(a;b;$c): 3; def f: 4;',
+             'none': 'import "nope" as n; def x: y;', 'names': 'def z: 1; def a: z; def z: 2; def b(x; $y; $z): 1; def _x: 1; def m::x: 1;', 'late': 'import "b" as b; module {};', 'large': ' '.join(f'def f{i}: {i};' for i in range(2500)), 'wide': 'def f: [' + '1,' * 600000 + '1]; def g(a): f;'}
+    texts |= {f'constant{i}': 'module {a:%s};' % text for i, text in enumerate(constants)}
+    for name, text in texts.items():
+        (top / f'{name}.jq').write_text(text)
+    calls = [(['-nc', '--arg', 'x', name, '$x | modulemeta', *flags], b'') for name in [*(name for name in texts if name not in ('large', 'wide')), 'nope', './a', '../facts/b', '/nope', '', 'sub/sub', 'sub', 'b.jq', 'q\\b'] for flags in ([], ['-L', '.'], ['-L', 'nonex', '-L', str(top)])]
+    calls += [(['-L', '.', '-c', *args], data) for args, data in [
+        (['-n', '"large", "wide" | modulemeta'], b''),
+        (['-n', '[range(300) as $i | ("a", "b", "e") | modulemeta | .defs | length] | add'], b''), (['-n', 'def f($n): if $n == 0 then ("a" | modulemeta) else (f($n - 1) | {x: .}) end; f(50)'], b''),
+        (['.x as $x | .n | modulemeta | [$x, .deps[0]]'], b'{"n":"a","x":[1,2]}\n{"n":"b","x":3}\n{"n":"zz"}\n{"n":"e"}\n[1]\n'), (['[.[] | try modulemeta catch .]'], b'["a","b",null,"nope","../x"]'),
+        (['-n', 'reduce ("a", "b", "c") as $m ([]; . + [$m | modulemeta]) | ., (.[0].deps |= length)'], b''), (['-n', '[inputs | modulemeta]'], b'"a" "b" "c"'), (['-n', 'input as $a | ($a | modulemeta), input'], b'"a" "b" "c"'),
+        (['-n', 'import "b" as b; b::b, ("b" | modulemeta)'], b''), (['-n', 'def modulemeta: 7; "b" | modulemeta'], b''), (['-n', '[builtins | .[] | select(startswith("module"))]'], b''), (['-n', 'path("b" | modulemeta)'], b''),
+        (['-n', 'try ("b" | modulemeta | error) catch .'], b''), (['map(modulemeta | .defs) | length'], b'[' + b'"a",' * 3000 + b'"b"]'), (['-n', 'first("a" | modulemeta), ("three", "b" | modulemeta)'], b''),
+        (['-n', '("b" | modulemeta | .defs[0]) |= ascii_upcase'], b''), (['-n', '3 | modulemeta'], b''), (['modulemeta'], b'"a\\u0000b"\n"b"'), (['try modulemeta catch .'], b'"\\u0000" "b\\u0000"'), (['-n', '"b" as $x | $x | modulemeta as {defs: [$a]} | $a, $x'], b'')]]
+    # A module name cannot contain NUL. Apple's jq 1.7.1 still opens the
+    # file named by the prefix. Check refusal independently in that case.
+    probe = run_tool(ref_jq, ['-L', '.', '-c', 'modulemeta'], top, env, b'"b\\u0000tail"')
+    truncates = probe.returncode == 0 and probe.stdout == b'{"deps":[],"defs":["b/0"]}\n'
+    if truncates:
+        print('note: host jq truncates module names at NUL. Checking rejection separately for two inputs.')
+    for args, data in calls:
+        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env={**env, 'HOME': str(top / 'none')}, input=data, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        if truncates and b'\\u0000' in data:
+            if args[-1] == 'modulemeta':
+                expected = (0, b'{"deps":[],"defs":["b/0"]}\n', b'jq: error (at <stdin>:1): Module path contains a NUL byte\n')
+            else:
+                expected = (0, b'"Module path contains a NUL byte"\n' * 2, b'')
+            if (cand.returncode, cand.stdout, cand.stderr) != expected:
+                differ(f'modulemeta must reject embedded NUL: {cand!r}')
+            continue
+        # the message about a text that is no module may have other words
+        if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or (ref.returncode or not ref.stderr) and ref.stderr != cand.stderr or bool(ref.stderr) != bool(cand.stderr)):
+            differ(f'modulemeta: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+    return len(calls)
+
+
+def check_shapes(agree):
+    """Objects one after the other with the same keys, nearly the same or others, for what is remembered about keys."""
+    rng = random.Random(4243)
+    programs = ['keys', 'length', '., keys', 'keys_unsorted', 'to_entries | length', '[keys[] | length]', 'keys, length', '.["k1"], keys, .', '[.[]?, keys]', 'del(.a) | keys, length', '. + {"zz": 1} | keys', '[keys, keys]',
+                'keys as $k | $k, .', 'map(keys?)', '[.[]? | keys?, length?]', '(keys | .[0] |= length), keys', 'keys |= length', 'tojson | length', 'with_entries(.value |= length?)', 'has("a"), keys', 'reduce range(40) as $i ([keys, keys]; .[0] += [$i])', 'reduce range(40) as $i (keys; . + [$i])']
+    word = lambda n: ''.join(rng.choice('abkx1_') for _ in range(n))
+    passed = 0
+    for _ in range(200):
+        start = word(rng.choice([0, 1, 7, 8, 15, 16, 16]))
+        names = [start + word(rng.choice([0, 1, 1, 2, 7, 8, 9, 16, 17, 24])) for _ in range(rng.choice([2, 3, 4, 6, 9, 33, 40]))]
+        # texts up to the size that is remembered, and longer ones
+        names = rng.choice([names, names, names, [*names, '\\u0061', 'é', '\\"'], [start[:1], word(rng.randint(1140, 1230))], [*names[:3], word(1190), word(1300)], [word(200) for _ in range(rng.randint(3, 7))]])
+        shapes = [rng.sample(names, rng.choice([len(names), rng.randint(0, len(names))])) for _ in range(rng.choice([1, 2, 5]))]
+        # one key with another character somewhere
+        for shape in shapes[:3]:
+            at = rng.randrange(len(shape)) if shape else 0
+            if shape and shape[at].isascii() and '\\' not in shape[at] and shape[at]:
+                place = rng.choice([0, 7, 8, 15, 16, len(shape[at]) - 1, rng.randrange(len(shape[at]))]) % len(shape[at])
+                shapes.append([*shape[:at], shape[at][:place] + 'Z' + shape[at][place + 1:], *shape[at + 1:]])
+        shapes += [shape[::-1] for shape in shapes[:2]] + [shape[:-1] for shape in shapes[:2]] + [shape + shape[:1] for shape in shapes[:1]]
+        value = lambda: rng.choice(['1', '"%s"' % word(3), 'null', '{"b":1,"a":[{}]}', '[1,{"a":2}]', '{}', '[]', '-1.50'])
+        texts = ['{' + ','.join(f'"{name}":{value() if rng.random() < rng.choice([0, 0, 1]) else 7}' for name in rng.choice(shapes)) + '}' for _ in range(rng.choice([3, 30]))]
+        text = '\n'.join(texts) if rng.random() < 0.6 else '[' + ','.join(texts) + ']'
+        for program in rng.sample(programs, 5):
+            agree('keys again', [rng.choice(['-c', '-c', '-Sc', '-S']), program], text.encode())
+            passed += 1
+    # keys whose order changes with one character, and texts around the size that is remembered
+    for size in [1, 9, 15, 16, 17, 23, 24, 25, 40]:
+        text = ''.join('{"a":1,"%s":2,"%s":3}\n' % ('a' * size + x + 'X', 'a' * size + 'mX') for x in 'bbbzzzbb')
+        for program in ('keys', '[keys, length]', '.b = 1 | keys'):
+            agree('keys again', ['-c', program], text.encode())
+            passed += 1
+    for size in range(1096, 1208, 8):
+        text = ''.join('{"b":2,"%s":%d,"a":3}\n' % ('c' * size, i) + '{"%s":%d,"b":2}\n' % ('c' * size, i) for i in range(4))
+        agree('keys again', ['-c', 'keys, length'], text.encode())
+        passed += 1
+    return passed
+
+
+# Paths that go on from a value that is not part of the input: an error, which `?` does not cover.
+ELSEWHERE = ['try path([1]|.[]?) catch .', 'try path(1|.[]?) catch .', '[path(1|.[]?)]', 'try path(null|.[]?) catch .', 'try path(1|.a?) catch .', 'try path([1]|.a?) catch .',
+            'try path([1]|.[0]?) catch .', 'try path({}|.[]?|empty) catch .', 'try path([1]|first(.[]?)) catch .', '[1]|try path(.[0] as $x|$x|.[]?) catch .', '[1]|path((1|.[]?)?)',
+            '[1]|path(try (1|.[]?) catch 3)', 'try path(1|.[0:1]?) catch .', '[1]|path(.a?)', '[[1]]|[path(.[0].a?, .[0]["a"]?, .[]?[0]?, .["x"]?, .[0][0:1]?)]',
+            '{"a":1}|[path(.a[0]?, .a.b?, .a[]?, .[0]?, .[1:]?)]', '{"a":1}|[path((.a|tostring|.[0]?)?)]', '{"a":1}|try ((.a|tostring|.[0]?) = 1) catch .',
+            '{"a":[1]}|try ((.a|map(.)|.[]?) |= 1) catch .', '{"a":1}|try del([.a]|.[0]?) catch .', '{"a":1}|[paths(..)], [paths(.a?)]', '[1]|try path(.[0]|tojson|.["a"]?) catch .',
+            '{"a":1}|try path({b:2}|.["a","b"]?) catch .', '{"a":1}|try path({b:2}|."a"?.b?) catch .', 'try path([1]|..) catch .', '[path([1]|..|numbers)]',
+            'try ([1,[2]]|path(.[1]|tojson|fromjson|..|numbers)) catch .', 'try path([1]|getpath([0])) catch .', 'try path([1]|getpath(["a"])) catch .',
+            '[[1]]|path([[1]]|getpath([0])|getpath([0])|empty)', 'path([[1]]|getpath([0])|getpath([0])|select(. == 2))', 'try path([[1]]|getpath([0])|.[0]) catch .', '[path(null|getpath(["a"]))]',
+            '[path([null]|getpath([0, 1]))]', '[1]|try path([1]|getpath([0])) catch .']
+
+
+def check_elsewhere(agree):
+    """A path expression that leaves the input."""
+    for program in ELSEWHERE:
+        agree('elsewhere', ['-nc', program], b'')
+    return len(ELSEWHERE)
+
+
+# Everything in a value, one after the other, and what can be done with that.
+WALKS = ['..', 'paths', 'tostream', 'path(..)', 'paths(S)', 'path(.. | S)', 'path(.. | .a?)', 'path(.. | ..)', 'path(.[]? | ..)', 'path(.a?, ..)', 'path(getpath(["a", 0])? | ..)', 'path(.. | select(paths == ["a"]))',
+         'path(first(.. | S))', '(.. | S)', '(path(..)?, 1)', '(paths | tostream)', '(.. | tostream)', 'path(if type == "array" then .. else . end)', 'path(.. as $x | $x | ..)', 'path(limit(3; ..) | ..)', 'path(.a? as $x | $x | .. | S)', '[[2], 1] | path([.[]] | .. | S)', 'path([[1]] | getpath([0]) | ..)', 'recurse(.[]?; . != 1)']
+SOME = ['numbers', 'strings', 'scalars', 'arrays', 'objects', 'select(. == 1)', 'select(type == "object")', 'select(length > 1)?', 'nulls', 'select(. != [])', '.[0]?', 'empty', 'select(tojson | length < 9)']
+AROUND = ['W', '[W]', '[limit(3; W)]', 'first(W)', '[W | length?]', 'reduce W as $p ([]; . + [$p])', '[foreach W as $p (0; . + 1; [., $p])] | .[-2:]', 'label $f | W | ., break $f', '[W] | length', 'try (W | error) catch .',
+          '. as $d | [W as $p | try ($d | getpath($p)) catch 0]', '[W, W]', '[W | [W]] | length', 'isempty(W)', 'any(W; . == null)', '{a: ., b: [.]} | [W]', '[.[]? | W]', 'def f: W; [f, f]', '[W as [$a] ?// $a | $a]',
+          '[paths as $x | W] | length', '([W] | length) as $n | [$n, [W][-1]]', '[W] | [.[] | tostream] | length', '[.] | [W]', '. + . | [W]', '[W | tojson] | add', 'W as $x | [$x, first(W)]', '[W |= 1]?', 'try (W |= 1) catch .',
+          '(.. | S) |= [.]', '(.. | S) |= empty', 'del(.. | S)', 'del(paths(S))?', '[paths(S)] as $p | delpaths($p)', 'reduce paths(S) as $p (.; setpath($p; 0))', 'fromstream(tostream)', '[tostream] | fromstream(.[])',
+          '[1 | truncate_stream(tostream?)]', '[1 | truncate_stream([[0], 1], [[1, 0], 2], [[1, 0]], [[1]])]', 'fromstream(1 | truncate_stream(tostream?))', 'to_entries? | [W]', 'walk(if S then . else . end)?', 'input as $x | [W] | [., ($x | [W])]']
+
+
+def walk_text(rng, depth):
+    if depth == 0 or rng.random() < 0.25:
+        return rng.choice(['1', '0', '-2.50', '1e3', 'null', 'true', 'false', '"a"', '""', '"\\u00e9\\n"', '[]', '{}', '[ ]', '100000000000000000001'])
+    n = rng.choice([1, 1, 2, 3, 5])
+    if rng.random() < 0.5:
+        return '[' + rng.choice([',', ' , ']).join(walk_text(rng, depth - 1) for _ in range(n)) + ']'
+    keys = [rng.choice(['a', 'b', 'c', 'd', '\\u0061', 'long key', 'x\\ny', '']) for _ in range(n)]
+    return '{' + ','.join(f'"{key}":{walk_text(rng, depth - 1)}' for key in (keys if rng.random() < 0.3 else dict.fromkeys(keys))) + '}'
+
+
+def check_walks(agree):
+    """`..`, paths and tostream over random values."""
+    rng, passed = random.Random(4004), 0
+    for around in AROUND * 9:
+        program = around.replace('W', rng.choice(WALKS))
+        while 'S' in program:
+            program = program.replace('S', rng.choice(SOME), 1)
+        docs = [walk_text(rng, rng.choice([0, 1, 2, 2, 3, 3])) for _ in range(12)]
+        agree('walk', ['-c', f'try ({program}) catch ["error", .]' if 'input' not in program else program], '\n'.join(docs).encode())
+        passed += 1
+    for program in ['def paths: 7; [paths]', 'def tostream: 7; [tostream]', 'def recurse: 7; [recurse, ..]', 'def paths(f): 7; [paths(1), paths]', 'def f(paths): [paths]; f(3)', 'def recurse(f): 7; [recurse(.[]?), ..]']:
+        agree('own walk', ['-c', program], b'[1,[2]]')
+        passed += 1
+    deep = '[' * 300 + '{"a":[1,{"b":' * 200 + '2' + '}]}' * 200 + ']' * 300
+    wide = json.dumps([[i, {'k': [str(i)] * (i % 4)}] for i in range(30000)])
+    for text in (deep, wide):
+        for program in ['[paths] | length, .[-1]', '[tostream] | length, .[-3:]', '[path(..)] | length, .[7]', '[paths(type == "number")] | length, .[-1]', 'first(tostream), [limit(4; paths)]', 'reduce tostream as $e (0; . + ($e | length))',
+                        '[paths(strings)] | length', 'reduce paths as $p (0; . + ($p | length))', '[foreach tostream as $e (0; . + 1; select(. % 9999 == 0))]', '[.. | numbers] | length']:
+            agree('long walk', ['-c', program], text.encode())
+            passed += 1
+    # Memory has to grow several times in the middle of these.
+    for program in ['[tostream] | length, ([to_entries[:-1][] | select(.key != .value[0][0])] | length)', '[paths] == [range(length) | [.]]', '[path(..)] | length, .[1:3], .[-1]']:
+        agree('walk that needs memory', ['-c', program], b'[' + b'0,' * 700000 + b'0]')
+        passed += 1
+    return passed
+
+
+def check_whole_numbers(agree):
+    """Numbers of every length, printed after a calculation."""
+    rng = random.Random(4253)
+    numbers = [0, 1, 9] + [10 ** k + d for k in range(1, 19) for d in (-1, 0, 1)] + [7 * 10 ** k for k in range(18)] + [rng.randrange(10 ** rng.randint(1, 18)) for _ in range(4000)]
+    text = '\n'.join(f'{n}\n-{n}' for n in numbers).encode()
+    programs = ['. + 0', '-.', '[. * 1]', '{a: (. + 0)}', '(. + 0) | tostring', '(. + 1) | @text', '. / 2', '[. % 1000]', '. % 100000 / 100', 'tostring | length', '"\\(. + 0)"', '{(. + 0 | tostring): 1}']
+    for program in programs:
+        agree('whole numbers', ['-c', program], text)
+    return len(programs)
+
+
+def check_special_functions(ref_jq, candidate, work, env):
+    """erf, erfc and the Bessel functions: near what the C library of jq says, whose last digits are not always right."""
+    rng = random.Random(4259)
+    points = [rng.choice([1, 1, 1, -1]) * (rng.uniform(0, 100) if rng.random() < 0.6 else 10 ** rng.uniform(-20, 2)) for _ in range(300)] + [1.0, 3.0, 25.0, 24.999999, 6.0, 12.5, 13.0, 14.25]
+    pairs = [(rng.randint(-3, 20), abs(x)) for x in points] + [(n, x) for n in (3, 10, 12) for x in (2.404825557695773, 5.520078110286311, 8.653727912911013)] + [(200, 150.5), (1000, 900.0), (-7, 3.5)]
+    calls = [(f'map({name})', points, 1e-15) for name in ('erf', 'erfc', 'j0', 'j1', 'y0', 'y1')] + [(f'map({name}(.[0]; .[1]))', pairs, 1e-14) for name in ('jn', 'yn')]
+    exact = ['0 | j0, j1, y0, y1, erf, erfc', 'infinite | j0, y1, erf, erfc', '(-infinite) | erf, erfc, y0', 'nan | j0, erf', '30, -30, 6, -6 | erf', '30, -30 | erfc', 'yn(3; 0), jn(3; 0), jn(0; 0), yn(3; -1), jn(1.9; 0)', '"a" | erf', 'jn("a"; 1)', 'yn(1; "b")', '(-0.0) | erf'] + ([] if sys.platform == 'darwin' else ['1e-320, 1e-300, 5e-324, -1e-310 | erf'])
+    passed = 0
+    for program, values, least in calls:
+        ref, cand = (run_tool(tool, ['-c', program], work, env, json.dumps(values).encode()) for tool in (ref_jq, candidate))
+        if ref.returncode == 3 or died(ref, cand, program):
+            continue
+        for x, a, b in zip(values, json.loads(ref.stdout), json.loads(cand.stdout), strict=True):
+            if (a is None) != (b is None) or a is not None and a != b and abs(a - b) > 1e-12 * abs(a) + (0 if isinstance(x, tuple) and abs(x[0]) > x[1] else least):
+                differ(f'{program} of {x}: jq {a}, here {b}')
+            passed += 1
+    # the nearest doubles, worked out with 130 digits
+    for program, value in [
+        ('2.2180181514271453 | erfc', 0.0017083093759642785), ('2.75 | erfc', 0.00010062192211963683), ('3.245273407906118 | erfc', 4.442884233642663e-06),
+        ('3.4964206018820603 | erfc', 7.626691440177934e-07), ('3.751957310899201 | erfc', 1.1201462326998026e-07),
+        ('4.626373179961756 | erfc', 6.04261606363269e-11), ('5.5 | erfc', 7.357847917974398e-15), ('0.3 | erf', 0.3286267594591274),
+        ('0.75 | erf', 0.7111556336535151), ('1.25 | erf', 0.9229001282564583), ('jn(4; 2.404825557695773)', 0.06474666616417797),
+        ('jn(5; 2.404825557695773)', 0.01638924320480585), ('jn(7; 2.404825557695773)', 0.000600688365732954),
+        ('jn(7; 5.520078110286311)', 0.0881464684159767), ('jn(3; 8.653727912911013)', -0.2424536993367385), ('jn(12; 7.5)', 0.0052250446858034625),
+        ('jn(20; 3.0)', 1.2275946737992987e-15), ('yn(2; 0.8935769662791675)', -1.9683157370519102), ('yn(3; 2.197141326031017)', -0.9481163659927728),
+        ('yn(4; 3.957678419314858)', -0.5019982485307807), ('yn(6; 12.5)', -0.13608311614292767), ('yn(9; 2.5)', -2100.112139274669),
+        ('2.404825557695773 | j0', -6.10876525973673e-17), ('3.8317059702075125 | j1', -6.149807356994906e-17), ('25.25 | j1', -0.09653920971948139),
+        ('0.8935769662791675 | y0', -2.3389279284062102e-17), ('20.0 | y0', 0.06264059680938383)]:
+        out = run_tool(candidate, ['-nc', program], work, env, None)
+        if out.returncode or float(out.stdout) != value:
+            differ(f'{program}: here {out!r}, and it is {value!r}')
+        passed += 1
+    for program in exact:
+        ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
+        if not died(ref, cand, program) and ref.returncode != 3 and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+        passed += 1
+    return passed
+
+
+def check_search_paths(ref_jq, candidate, work, env):
+    """Modules that import others, in places that `search` and -L name in many ways."""
+    rng = random.Random(1851)
+    search = ['""', '"."', '"./"', '"sub"', '"./sub"', '"/"', '["","sub"]', '["sub",""]', '[null,"",3]', '"deep"', '"./deep"', '"~"', '"$ORIGIN"', '[]', 'null', '".."', '{"a":1}', '"sub/"']
+    where = lambda share: ' {search:%s}' % rng.choice(search) if rng.random() < share else ''
+    passed = 0
+    for round_ in range(30):
+        home = work / f'search{round_}'
+        (home / 'sub/deep').mkdir(parents=True)
+        (home / 'deep').mkdir()
+        for folder in ('.', 'sub', 'deep', 'sub/deep'):
+            for name, other in zip('abcd', 'bcd ', strict=True):
+                if rng.random() < 0.6:
+                    text = f'def me: "{folder}/{name}"; def all: [me];'
+                    if other != ' ' and rng.random() < 0.7:
+                        text = f'import "{rng.choice(["", "", "sub/", "deep/"])}{other}" as z{where(0.6)}; def all: ["{folder}/{name}", z::all];'
+                    (home / folder / f'{name}.jq').write_text(text)
+        for _ in range(12):
+            name = rng.choice(['a', 'b', 'c', 'd', 'sub/a', 'sub/b', 'deep/c', 'deep/d', 'sub/deep/d', './a'])
+            args = ['-nc', *(x for _ in range(rng.randrange(3)) for x in ('-L', rng.choice(['', '.', './', 'sub', 'deep', './deep', 'sub/deep', 'nope', '..', '/'])))]
+            program = rng.choice([f'import "{name}" as m{where(0.4)}; m::all', f'include "{name}"{where(0.4)}; all', f'"{name}" | modulemeta',
+                                  f'import "{name}" as m{where(0.4)}; [m::all, ("{name}" | modulemeta)]', f'"{name}" | try modulemeta catch .'])
+            if rng.random() < 0.3:
+                (home / 'sub/program.jq').write_text(program)
+                args += ['-f', 'sub/program.jq']
+            else:
+                args.append(program)
+            ref, cand = (run_tool(tool, args, home, env, None) for tool in (ref_jq, candidate))
+            if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                files = {str(p.relative_to(home)): p.read_text() for p in sorted(home.rglob('*.jq'))}
+                differ(f'search: args={args!r} files={files!r}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
+    return passed
+
+
+def check_cuts(ref_jq, candidate, work, env):
+    """Strings that end in the middle of an escape at the end of a file, with another file behind it."""
+    starts = [f'["{x}' for x in ['a\\', '\\u', '\\u1', '\\u12x', '\\ud800', '\\ud800\\', '\\ud800\\u', '\\ud800\\udc', '\\ud800x', '\\ud800\\n', '\\ud800\\u00e', '\\ud800\\u00eg', '\\q', '\\ud8', '\\udc0', '\\udc00', '\\u00e9',
+                                 '\\ud83d\\ude0', 'x\\u004', '\\ud800"', '\\q"', '\\u12"', '\\ud800\\"', '\\ud800" ']] + ['\n\n["\\ud800"', '"\\ud800"', '"\\u12"', '"\\q"']
+    passed = 0
+    for start in starts:
+        (work / 'cut1').write_text(start)
+        for end in ['1"]\n2\n', '\n\n"]\n[3]', 'x"]', '00"]\n', 'u00e9"]\n\n5', '', '"]\n\nx', ' \n\n']:
+            (work / 'cut2').write_text(end)
+            for args in (['--stream', '-c', '.'], ['-c', '[., input_filename]'], ['--stream-errors', '-c', '[., input_line_number]'], ['-nc', '[range(4) | try input catch .]']):
+                ref, cand = (run_tool(tool, [*args, 'cut1', 'cut2'], work, env, None) for tool in (ref_jq, candidate))
+                if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                    differ(f'cut: args={args!r} files={start!r} {end!r}\njq  ={ref!r}\nhere={cand!r}')
+                passed += 1
+    # so many events that the memory for them has to grow on the way
+    many = json.dumps({'a': [[i] for i in range(200000)], 'b': 2}).encode()
+    ref, cand = (run_tool(tool, ['-c', '-s', '--stream', 'length, .[-3:], .[399990]'], work, env, many) for tool in (ref_jq, candidate))
+    if not died(ref, cand, 'many events') and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+        differ(f'many events: jq={ref!r}\nhere={cand!r}')
+    passed += 1
+    # words, numbers and strings in two parts
+    for text in [b'[1,true,{"a":null,"b":12.5e3},"x\\u00e9y"] [false]\n', b'[tru,1]\n', b'[1,2,{"a":nul}]\n[1]\n', b'{"abc":[1,{"d":[]}]} 5 "t"\n']:
+        ref = run_tool(ref_jq, ['--stream', '-c', '.'], work, env, text)
+        for at in range(1, len(text) - 1):
+            cand = trickle(candidate, ['--stream', '-c', '.'], work, env, [text[:at], text[at:]])
+            if not died(ref, cand, text) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                differ(f'pieces: {text!r} cut at {at}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
+    return passed
+
+
+def check_clock(candidate, work, env):
+    """`now` has microseconds."""
+    passed = parts = 0
+    for _ in range(8):
+        before = time.time()
+        out = run_tool(candidate, ['-nc', '[now, ([range(1000) | now] | .[-1] - .[0]), (now | todate | length)]'], work, env, None)
+        after = time.time()
+        moment, last, size = json.loads(out.stdout)
+        if out.returncode or not before - 0.01 <= moment <= after + 0.01 or not -1 < last < 5 or size != 20:
+            differ(f'now: {out!r} between {before} and {after}')
+        parts += moment % 1 != 0
+        passed += 1
+    if parts < 6:
+        differ('now: only whole seconds')
+    return passed
 
 
 def run_suite(candidate):
@@ -1207,16 +2027,16 @@ def run_suite(candidate):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if cand.returncode != ref.returncode:
-                raise AssertionError(
+                differ(
                     f'{label}: exit code mismatch (expected {ref.returncode}, got {cand.returncode})\n'
                     f'args={args!r}\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stderr or ref.stderr:
-                raise AssertionError(
+                differ(
                     f'{label}: unexpected stderr\nref_err={ref.stderr[:200]!r}\ncand_err={cand.stderr[:200]!r}'
                 )
             if cand.stdout != ref.stdout:
-                raise AssertionError(
+                differ(
                     f'{label}: stdout mismatch\nargs={args!r}\n'
                     f'expected_len={len(ref.stdout)} head={ref.stdout[:200]!r}\n'
                     f'got_len     ={len(cand.stdout)} head={cand.stdout[:200]!r}'
@@ -1238,12 +2058,12 @@ def run_suite(candidate):
         for label, args, stdin_data in error_cases:
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
-            if ref.returncode <= 0 or cand.returncode <= 0:
-                raise AssertionError(f'{label}: expected rc > 0, got ref={ref.returncode}, cand={cand.returncode}')
+            if ref.returncode <= 0 or (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+                differ(f'{label}: error mismatch, jq={ref!r}, candidate={cand!r}')
             if not cand.stderr:
-                raise AssertionError(f'{label}: expected non-empty stderr on error')
+                differ(f'{label}: expected non-empty stderr on error')
             if cand.stdout:
-                raise AssertionError(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
+                differ(f'{label}: expected empty stdout on error, got {cand.stdout[:200]!r}')
             passed += 1
 
         cut = cuts_at_nul(ref_jq, work, env)
@@ -1252,19 +2072,19 @@ def run_suite(candidate):
             ref = run_tool(ref_jq, args, work, env, stdin_data)
             cand = run_tool(candidate, args, work, env, stdin_data)
             if cut(stdin_data) and cand.returncode in (0, 5):
+                SKIPPED.append(args)
                 return
-            if ref.returncode < 0 <= cand.returncode:
-                print(f'note: this jq died of signal {-ref.returncode}: {label} {args!r}')
+            if died(ref, cand, args):
                 return
             got, want = (cand.returncode, cand.stdout, cand.stderr), (ref.returncode, ref.stdout, ref.stderr)
             # jq pads the program text in its message about a compile error
-            if got[0] == want[0] == 3 and got[2].split() == want[2].split():
+            if got[0] == want[0] == 3 and got[1] == want[1] and got[2].split() == want[2].split():
                 return
             # and names itself in a message about the command line
             if got[0] == want[0] == 2 and got[1] == want[1] and got[2] and want[2]:
                 return
             if got != want:
-                raise AssertionError(f'{label}\nargs={args!r}\nstdin={stdin_data!r}\njq  ={want!r}\nhere={got!r}')
+                differ(f'{label}\nargs={args!r}\nstdin={stdin_data!r:.2000}\njq  ={want!r:.2000}\nhere={got!r:.2000}')
 
         for program, documents in PROGRAMS:
             agree('program', ['-c', program], documents)
@@ -1301,7 +2121,6 @@ def run_suite(candidate):
         passed += check_numbers(ref_jq, candidate, agree, work, env, unfit)
 
         passed += check_blocks(ref_jq, candidate, agree, work, env)
-        passed += check_patterns(ref_jq, candidate, work, env)
 
         # an error ends the work on one input, not on the ones after it
         for documents in ERROR_TEXT + BROKEN_TEXT:
@@ -1310,10 +2129,6 @@ def run_suite(candidate):
                 for flags in ([], ['-e'], ['-s'], ['-n'], ['--seq']):
                     agree('errors', ['-c', *flags, program], documents)
                     passed += 1
-                if documents in BROKEN_TEXT:
-                    # known differences: with --stream jq gives the events before the
-                    # error, and it counts the lines of a parse error over all files
-                    continue
                 # without the last newline jq has forgotten the file at the last event
                 agree('errors', ['-c', '--stream', '-e', program], documents + b'\n')
                 passed += 1
@@ -1338,9 +2153,46 @@ def run_suite(candidate):
                 agree('--seq', ['--seq', '-c', '.'], text)
                 passed += 1
 
+        for expression in TRIED:
+            for form in TRIES:
+                args, document = ['-c', form % expression], b'{"a":{"b":1}}'
+                ref, cand = (run_tool(tool, args, work, env, document) for tool in (ref_jq, candidate))
+                if not died(ref, cand, args) and ((ref.returncode, ref.stdout) != (cand.returncode, cand.stdout) or ref.returncode != 3 and ref.stderr != cand.stderr):
+                    differ(f'try: args={args!r}\njq  ={ref!r}\nhere={cand!r}')
+                passed += 1
+
+        passed += check_system(ref_jq, candidate, work, env)
+        passed += check_stream(ref_jq, candidate, work, env)
+        # what stands in front of an escape and behind it decides whether the text can be printed as it is
+        pieces = ['', 'a', 'eight888', '\\/', '\\n', '\\"', '\\u001f', '\\u001F', '\\u007f', '\\u00e9', '\\ud83d\\ude00', '\u00e9', '\\u0041', '\x7f']
+        strings = ['"' + a + b + c + '"' for a in pieces for b in pieces for c in pieces]
+        for form in ('%s\n', '{"a":%s}\n', '{%s:1}\n', '[%s,2]'):
+            text = ''.join(form % x for x in strings).encode()
+            for args in (['-c', '.'], ['-c', '.[]?'], ['-r', '.a?'], ['-c', '--stream', '.']):
+                agree('escapes', args, text)
+                passed += 1
+        for program in SOURCES:
+            ref, cand = (run_tool(tool, ['-nc', program], work, env, None) for tool in (ref_jq, candidate))
+            if not died(ref, cand, program) and (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
+                differ(f'program {program!r}\njq  ={ref!r}\nhere={cand!r}')
+            passed += 1
+        passed += check_modules(ref_jq, candidate, work, env)
+        passed += check_library_order(ref_jq, candidate, work, env)
+        passed += check_module_facts(ref_jq, candidate, work, env)
+        passed += check_search_paths(ref_jq, candidate, work, env)
+        passed += check_shapes(agree)
+        passed += check_walks(agree)
+        passed += check_elsewhere(agree)
+        passed += check_whole_numbers(agree)
+        passed += check_special_functions(ref_jq, candidate, work, env)
+        passed += check_clock(candidate, work, env)
+        passed += check_cuts(ref_jq, candidate, work, env)
         passed += check_records(agree, work)
+        passed += check_fields(agree)
         passed += check_changes(agree)
+        passed += check_growing(agree)
         passed += check_equal_strings(agree)
+        passed += check_comparisons(agree)
         passed += check_parts(agree)
 
         rng = random.Random(4099)
@@ -1350,13 +2202,24 @@ def run_suite(candidate):
             agree('random', ['-c', *flags, program], b'\n'.join(random_text(rng) for _ in range(rng.choice([1, 1, 2, 5]))))
             passed += 1
 
+        # The full Unicode tables can leave hundreds of MiB resident in Python.
+        # Run these last to avoid copying that address space into later subprocesses.
+        passed += check_patterns(ref_jq, candidate, work, env)
+
+    if FOUND:
+        raise SystemExit(f'test_fjq: {len(FOUND)} differences for {candidate}')
+    if SKIPPED:
+        print(f'test_fjq: {len(SKIPPED)} comparisons skipped due to host jq limitations')
+        passed -= len(SKIPPED)
     print(f'test_fjq: {passed}/{passed} checks passed for {candidate}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', help='Path or name of candidate jq/fjq binary')
+    parser.add_argument('--first', action='store_true', help='stop at the first difference')
     args = parser.parse_args()
+    LIMIT[0] = 1 if args.first else LIMIT[0]
     run_suite(resolve_bin(args.candidate))
 
 

@@ -23,7 +23,7 @@ help() {
        add accepts --replace for upgrades. Append --json for agents.' ;;
         worktree) echo 'usage: fire worktree add NAME | list [--porcelain]' ;;
         check|test) echo "usage: fire $1 [FILE] [--json]"
-            if [ "$1" = check ] && [ -f "$root/bootstrap/proofcache.c" ]; then
+            if [ -f "$root/bootstrap/proofcache.c" ]; then
                 echo '  --incremental  reuse eligible proofs (native SQLite helper)'
             fi ;;
         axioms) echo 'usage: fire axioms [FILE] [--lib SYMBOL] [--system]' ;;
@@ -44,7 +44,10 @@ help() {
         build) echo "usage: fire build [FILE] [-o PATH] [--lib SYMBOL] [--target TARGET] [PROFILE]
        fire build FILE --system --lib SYMBOL -o OUT.o [--target TARGET]  (unproved)
 $profiles
-$targets" ;;
+$targets"
+            if [ -f "$root/bootstrap/proofcache.c" ]; then
+                echo '  --incremental  reuse eligible proofs on checked builds'
+            fi ;;
         run) echo "usage: fire run [FILE] [PROFILE]
 $profiles" ;;
         tune|evolve) echo "usage: fire $1 FILE [--map NAME:COUNT ...] [-o PATH]"
@@ -77,7 +80,7 @@ Run fire help <command> for details."
             if [ -f "$root/harness/launch.sh" ]; then echo '  code [options]              open Fire Code'; fi
             if [ ! -f "$root/THIRD_PARTY_NOTICES.txt" ]; then echo "
 Source tools: tune evolve climb verify wasm emit-c zig-lib
-  check --incremental [FILE] [--json]  reuse eligible proofs (native SQLite helper)
+  check, test and build accept --incremental to reuse eligible proofs
   verify FILE [-o PREFIX]     check scalar Fire with Z3 and Lean
   verify FILE.lean --trust-lean   run trusted Lean code (not dual verification)
   climb step [--from PR]      test one generation or continue a GitHub proposal
@@ -185,6 +188,11 @@ EOF
 # TEXT. Its stdout stays ours; fd 3 is left for the helper's cache stats.
 compile() {
     compiled=$1; shift
+    if [ "$incremental" = yes ]; then
+        shift # replace the compiler with its helper
+        if [ "${1-}" = --check ]; then set -- "$proof_helper" "$root/.fire-build"
+        else set -- "$proof_helper" "$root/.fire-build" --emit "$@"; fi
+    fi
     proved=0
     { located=$("$@" < "$compiled" 2>&1 >&4 4>&-); } 4>&1 || proved=$?
     report "$compiled" "$proved" "$located"
@@ -359,20 +367,19 @@ case $action in
         done
         if [ "$json" = yes ]; then
             load_project
-            if [ "$action:$incremental" != check:yes ]; then json_report "$@"; fi
+            if [ "$incremental" = no ] || [ "$action" = doctor ]; then json_report "$@"; fi
             # json_report captures both normal streams, including any errors
             # before the compiler starts. Only the helper writes stats to fd 3.
             export FIRE_INTERNAL_CHECK_STATS=3
             status=0
             report=$(json_report "$@" 3>&1) || status=$?
-            nl='
-'
-            case $report in
-                *"$nl"*)
-                    stats=${report%%"$nl"*}; report=${report#*"$nl"}
-                    printf '%s,"cache":%s}\n' "${report%\}}" "$stats" ;;
-                *) printf '%s\n' "$report" ;;
-            esac
+            # A project test runs a separate compiler for each test file.
+            # shellcheck disable=SC2016 # $2 and $4 are awk fields.
+            printf '%s\n' "$report" | command -p awk -F '[:,}]' '
+                /^\{"hits":[0-9]+,"misses":[0-9]+\}$/ { hits+=$2; misses+=$4; seen=1; next }
+                seen { sub(/}$/, ""); printf "%s,\"cache\":{\"hits\":%.0f,\"misses\":%.0f}}\n", $0, hits, misses; next }
+                { print }
+            '
             exit "$status"
         fi ;;
 esac
@@ -416,7 +423,7 @@ while [ $# -gt 0 ]; do
             [ "$sys_mode" = no ] || usage
             sys_mode=yes ;;
         --incremental)
-            [ "$action:$incremental" = check:no ] || usage
+            case $action:$incremental in check:no|test:no|build:no) ;; *) usage ;; esac
             [ -f "$root/bootstrap/proofcache.c" ] || fail '--incremental requires a Fire source checkout'
             incremental=yes ;;
         --lib|--lib=*)
@@ -460,6 +467,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+if [ "$incremental" = yes ]; then [ "$sys_mode" = no ] && [ "$action" != axioms ] || usage; fi
 # Never compile an implicit project or link an executable as a system library.
 if [ "$sys_mode" = yes ]; then
     [ "$action" != build ] || [ -n "$lib_sym" ] || usage
@@ -500,24 +508,28 @@ case $action:$sys_mode in
         add_std "$input" "$stdwork/main.fire"
         input=$stdwork/main.fire ;;
 esac
+if [ "$incremental" = yes ]; then
+    # A solver rebuilt with the same version still changes the proof keys.
+    # An unresolved dynamic dependency disables persistence for this run.
+    # shellcheck source=bootstrap/build-cache.sh
+    . "$root/bootstrap/build-cache.sh"
+    FIRE_INTERNAL_SOLVER=$(cache_solver_digest "$compiler") || FIRE_INTERNAL_SOLVER=unknown
+    export FIRE_INTERNAL_SOLVER
+    proof_helper=$root/.fire-build/fireproof
+    if [ ! -x "$proof_helper" ] || [ "$root/bootstrap/proofcache.c" -nt "$proof_helper" ]; then
+        (
+            temp=$(mktemp -d "$root/.fire-build/proof.XXXXXXXX")
+            trap 'rm -rf "$temp"' EXIT
+            set -- -lsqlite3
+            if [ "$(uname -s)" != Darwin ]; then set -- "$@" -lcrypto; fi
+            "${CC:-cc}" -std=c11 -O2 "$root/bootstrap/proofcache.c" -o "$temp/fireproof" "$@"
+            mv -f "$temp/fireproof" "$proof_helper"
+        )
+    fi
+fi
 case $action in
     check|explain)
-        if [ "$incremental" = yes ]; then
-            helper=$root/.fire-build/fireproof
-            if [ ! -x "$helper" ] || [ "$root/bootstrap/proofcache.c" -nt "$helper" ]; then
-                (
-                    temp=$(mktemp -d "$root/.fire-build/proof.XXXXXXXX")
-                    trap 'rm -rf "$temp"' EXIT
-                    set -- -lsqlite3
-                    if [ "$(uname -s)" != Darwin ]; then set -- "$@" -lcrypto; fi
-                    "${CC:-cc}" -std=c11 -O2 "$root/bootstrap/proofcache.c" -o "$temp/fireproof" "$@"
-                    mv -f "$temp/fireproof" "$helper"
-                )
-            fi
-            compile "$input" "$helper" "$root/.fire-build"
-        else
-            compile "$input" "$compiler" "--$action"
-        fi
+        compile "$input" "$compiler" "--$action"
         printf 'checked %s\n' "$original_input"; exit ;;
     axioms)
         new_work "${TMPDIR:-/tmp}"
@@ -648,8 +660,10 @@ case $action in
 esac
 cache=
 # shellcheck disable=SC3028
-case ${lib_sym:+lib}:$action:$target:${OSTYPE:-} in
-    :build::darwin*)
+# Explicit proof-cache requests always go through the helper, even with an
+# existing native executable. The independent runtime cache remains available.
+case ${lib_sym:+lib}:$action:$target:$incremental:${OSTYPE:-} in
+    :build::no:darwin*)
         if [ -f "$input" ] && [ -r "$root/bootstrap/build-cache.sh" ]; then
             # shellcheck source=bootstrap/build-cache.sh
             . "$root/bootstrap/build-cache.sh"

@@ -1,15 +1,16 @@
--- Private --incremental protocol. Stdin is still ordinary Fire; only this
--- check-only mode uses a duplex socket as stdout. Little-endian words on all
+-- Private --incremental prefix. Stdin is ordinary Fire, stdout is a duplex
+-- socket until the end of the proof phase. Little-endian words on all
 -- supported hosts. Send the version of the *loaded* solver, not a CLI probe.
--- Check-only mode returns before code generation can reuse these slots.
+-- A zero frame ends the exchange. Reset the scratch slots before loop
+-- lowering. For a build the regular object follows on the same stream.
 -- 163: three words for a message. 164: how much of the context (150) was sent.
 -- 165: how many more questions were new than known, lately.
 def prCS():=let c:=put(163,neB(24));let d:=sys_Z3_get_version(c,c+4,c+8,c+12);obWr(c,16)
-def prCE():=obWr(neB(24),24)
+def prCE():=obWr(neB(24),24)+Cl(8)+Cl(163)+Cl(164)+Cl(165)
 -- Ask before Z3 does any work. The question is the n bytes at s, in the scope
 -- that follows the context (160), for logic m. The reply is 0 for a question that
 -- the helper cannot answer, else the answer of solve plus 1.
 def proofAsk(s,n,m):=let h:=ce(163);let a:=ce(150)+ce(164);let b:=s-a;let c:=rtStore(h,b)+rtStore(h+8,n)+rtStore(h+16,m)+obWr(h,24)+obWr(a,b+n)+put(164,ce(160));if sys_read(1,h,1)!=1||byte(h,0)>3 then aC(0,"invalid proof cache reply")else let d:=byte(h,0);let e:=put(165,if d=0 then ce(165)+1 else if ce(165)=0 then 0 else ce(165)-1);d
 -- An integer non-proof only triggers the fallback, or leaves a rewrite
 -- disabled. Never keep an inconclusive reply from the final solver.
-def proofTell(m,d):=let h:=sBt(ce(163),0,if d=0&&m=154 then 0 else d+1);obWr(ce(163),1)
+def proofTell(m,d):=let h:=sB(ce(163),0,if d=0&&m=154 then 0 else d+1);obWr(ce(163),1)

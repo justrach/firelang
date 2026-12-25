@@ -7,7 +7,8 @@ import Lean.Util.CollectAxioms
 --   * Round 7:
 --     - bootstrap/slice.fire, generate.fire, xgenerate.fire (bytesWordsLt /
 --       wget64b / wlt64 + BFS self-loop replacement equivalence)
---     - bootstrap/bytebuf.fire, runtime/os.c, runtime/os_win.c (byteBufReserve)
+--     - bootstrap/bytebuf.fire, runtime/os.c, runtime/os_win.c, runtime/float.c
+--       (the states of a ByteBuf: what each operation does to header and memory)
 --     - bootstrap/loop.fire, bootstrap/xloop.fire (linear ByteBuf register
 --       promotion, checked-+ capacity guard, exit [b + 8] := b_len writeback)
 --     - bootstrap/xloop.fire (xlArmD in-place coalesced tail immediate op)
@@ -481,37 +482,192 @@ theorem row_tag_all_lt_count (count v0 v1 v2 tag : Nat)
   refine ⟨h0, h1, h2, ?_⟩
   rcases htag with ⟨hc, ht⟩ | ⟨hc, ht⟩ <;> omega
 
-/-! ## 2. `byteBufReserve` Preservation & Uninitialized-Tail Isolation -/
+/-! ## 2. The States of a `ByteBuf` in `runtime/os.c`, `os_win.c` and `float.c`
 
-/-- Runtime `FireByteBuf` model including `error` (nonzero iff mmap-backed with `cap = 0`). -/
+The model has the header, the memory that `data` points to, and the calls that take that memory: `realloc` and
+`free` take a block, `munmap` (`UnmapViewOfFile`) and `mremap` a mapping of just this size. A call with other
+memory, and an access behind the end, is a `fault`. `failed` is a refusal of the system or of a size above 2^44:
+the runtime ends the process, or gives an error and leaves the buffer as it was.
+
+Not in the model: 64-bit wrap (all sizes are at most 2^44), pages, threads, a file that gets shorter while it is
+mapped, and the C code itself, which these definitions follow by hand. -/
+
+/-- `FireByteBuf`. `error` is the size of the mapping that `data` points to, and 0 for a block or nothing. -/
 structure Buf where
   len   : Nat
   cap   : Nat
   error : Nat
   data  : Nat → UInt8
 
-/-- Structural `runtime/os.c` invariant for `FireByteBuf`. -/
+/-- What the buffer owns: nothing, a block of `malloc`, a private view of a file (`Io.mapFile`), which can be
+    written but not grow, or a large anonymous mapping (Linux, from 1 MiB of zeros), which can. -/
+inductive Mem where
+  | none
+  | block (size : Nat)
+  | view (size : Nat)
+  | large (size : Nat)
+
+def Mem.size : Mem → Nat
+  | .none => 0
+  | .block n | .view n | .large n => n
+
+structure Owned where
+  buf : Buf
+  mem : Mem
+
+/-- `FIRE_OS_MAX_BYTES`. -/
+def maxBytes : Nat := 17592186044416
+
+/-- The states that exist. -/
+def Valid (o : Owned) : Prop :=
+  o.mem.size ≤ maxBytes ∧ o.buf.len ≤ o.mem.size ∧
+  match o.mem with
+  | .none | .block _ => o.buf.error = 0 ∧ o.buf.cap = o.mem.size
+  | .view n => 0 < n ∧ o.buf.error = n ∧ o.buf.cap = 0
+  | .large n => 0 < n ∧ o.buf.error = n ∧ o.buf.cap = n
+
+/-- What the header alone tells in every state. -/
 def BufWf (b : Buf) : Prop :=
-  (b.error = 0 → b.len ≤ b.cap) ∧ (b.error ≠ 0 → b.cap = 0 ∧ b.error = b.len)
+  (b.error = 0 → b.len ≤ b.cap) ∧ (b.error ≠ 0 → b.len ≤ b.error ∧ (b.cap = 0 ∨ b.cap = b.error))
 
-/-- Models `buf_ensure_cap` allocation strategy: always returns `newCap ≥ max cap want`. -/
-structure GrowOracle where
-  nextCap : Nat → Nat → Nat
-  ge_left : ∀ cur want, cur ≤ nextCap cur want
-  ge_want : ∀ cur want, want ≤ nextCap cur want
-  backing : Nat → UInt8
+theorem valid_bufWf (o : Owned) (h : Valid o) : BufWf o.buf := by
+  obtain ⟨b, m⟩ := o
+  cases m <;> simp only [Valid, BufWf, Mem.size] at * <;> omega
 
-/-- Exact model of `fire_os_buf_reserve` + inline `req ≤ cap` fast path. -/
-def byteBufReserve (b : Buf) (req : Nat) (g : GrowOracle) : Buf :=
-  if req ≤ b.cap && b.error == 0 then b
-  else if req ≤ b.cap && req == 0 then b  -- inline fast path on mmap when req = 0
+/-- `keep`: room is enough to leave a mapping as it is (`os.c`; `os_win.c` and `float.c` copy it to a block first).
+    `remap`: there is `mremap` (`os.c` on Linux). `refuse`: the system gives no memory now. `fresh`: what is in new
+    memory. -/
+structure Env where
+  keep   : Bool
+  remap  : Bool
+  refuse : Bool
+  fresh  : Nat → UInt8
+
+inductive Out (α : Type) where
+  | ok (a : α)
+  | failed
+  | fault
+
+/-- The loop that doubles the capacity. The first number bounds its rounds. -/
+def growTo : Nat → Nat → Nat → Nat
+  | 0, cap, _ => cap
+  | f + 1, cap, want => if cap < want then growTo f (if cap ≤ maxBytes / 2 then cap * 2 else maxBytes) want else cap
+
+theorem growTo_spec (f cap want : Nat) (hc : 0 < cap) (hm : cap ≤ maxBytes) (hw : want ≤ maxBytes)
+    (hf : want ≤ cap + f) :
+    want ≤ growTo f cap want ∧ cap ≤ growTo f cap want ∧ growTo f cap want ≤ maxBytes := by
+  induction f generalizing cap with
+  | zero => simp only [growTo]; omega
+  | succ f ih =>
+    simp only [growTo]
+    split
+    · split
+      · have := ih (cap * 2) (by omega) (by omega) (by omega); omega
+      · have := ih maxBytes (by omega) (by omega) (by omega); omega
+    · omega
+
+/-- New memory that starts with the first `n` bytes of the old. -/
+def moved (e : Env) (b : Buf) (n : Nat) : Nat → UInt8 := fun i => if i < n then b.data i else e.fresh i
+
+/-- `buf_ensure_cap`; in `float.c` it is written out in `append_chars`. -/
+def ensureCap (e : Env) (o : Owned) (need : Nat) : Out Owned :=
+  let b := o.buf
+  if maxBytes < need then .failed
+  else if need ≤ b.cap ∧ (e.keep = true ∨ b.error = 0) then .ok o
   else
-    let want := if b.error ≠ 0 && b.len > req then b.len else req
-    let newCap := g.nextCap b.cap want
-    { len   := b.len
-      cap   := newCap
-      error := 0
-      data  := fun i => if i < b.len then b.data i else g.backing i }
+    let want := if b.error ≠ 0 ∧ need < b.len then b.len else need
+    let cap := growTo want (if b.cap = 0 then 64 else b.cap) want
+    if e.refuse then .failed
+    else if e.remap = true ∧ b.error ≠ 0 ∧ b.cap ≠ 0 then
+      match o.mem with
+      | .large n => if n = b.error then .ok ⟨{ b with cap := cap, error := cap, data := moved e b n }, .large cap⟩ else .fault
+      | _ => .fault
+    else if b.error ≠ 0 then
+      match o.mem with
+      | .view n | .large n =>
+        if n = b.error ∧ b.len ≤ n then .ok ⟨{ b with cap := cap, error := 0, data := moved e b b.len }, .block cap⟩ else .fault
+      | _ => .fault
+    else
+      match o.mem with
+      | .none => .ok ⟨{ b with cap := cap, data := e.fresh }, .block cap⟩
+      | .block n => .ok ⟨{ b with cap := cap, data := moved e b n }, .block cap⟩
+      | _ => .fault
+
+/-- `fire_os_buf_reserve`. Compiled code calls it only for more than `cap`, which changes nothing: see
+    `byteBufReserve_inline`. -/
+def byteBufReserve (e : Env) (o : Owned) (req : Nat) : Out Owned :=
+  if maxBytes < req then .failed
+  else if o.buf.cap < req ∨ o.buf.error ≠ 0 then ensureCap e o req
+  else .ok o
+
+/-- Bytes stored from index `at_` on; the length stays. -/
+def store (o : Owned) (at_ : Nat) (src : List UInt8) : Out Owned :=
+  if at_ + src.length ≤ o.mem.size then
+    .ok ⟨{ o.buf with data := fun i => if at_ ≤ i ∧ i < at_ + src.length then src.getD (i - at_) 0 else o.buf.data i }, o.mem⟩
+  else .fault
+
+def Out.bind {α β : Type} : Out α → (α → Out β) → Out β
+  | .ok a, f => f a
+  | .failed, _ => .failed
+  | .fault, _ => .fault
+
+/-- Stores `src` behind the last byte and moves the length. -/
+def extend (o : Owned) (src : List UInt8) : Out Owned :=
+  (store o o.buf.len src).bind fun r => .ok ⟨{ r.buf with len := o.buf.len + src.length }, r.mem⟩
+
+/-- `fire_os_buf_append`, `_push` (one byte), `_push64` (eight) and `_grow` (zeros). -/
+def byteBufAppend (e : Env) (o : Owned) (src : List UInt8) : Out Owned :=
+  if src.length = 0 then .ok o
+  else if maxBytes < o.buf.len + src.length then .failed
+  else (ensureCap e o (o.buf.len + src.length)).bind fun r => extend r src
+
+/-- A push of compiled code: it looks at `cap` only, never at `error`. -/
+def inlinePush (e : Env) (o : Owned) (src : List UInt8) : Out Owned :=
+  if o.buf.len + src.length ≤ o.buf.cap then extend o src else byteBufAppend e o src
+
+/-- `fire_os_buf_trunc`. -/
+def byteBufTrunc (o : Owned) (n : Nat) : Out Owned :=
+  if n ≤ o.buf.len then .ok ⟨{ o.buf with len := n }, o.mem⟩ else .failed
+
+/-- `fire_os_buf_set`. -/
+def byteBufSet (o : Owned) (i : Nat) (v : UInt8) : Out Owned :=
+  if i < o.buf.len then store o i [v] else .failed
+
+/-- `fire_os_buf_free`: `some` buffer goes to the pool, which has `held` already and takes `limit` bytes at most. -/
+def byteBufFree (limit held : Nat) (o : Owned) : Out (Option Owned) :=
+  if o.buf.error = 0 ∧ 0 < o.buf.cap ∧ o.buf.cap ≤ limit ∧ held < 8 then .ok (some o)
+  else if o.buf.error ≠ 0 then
+    match o.mem with
+    | .view n | .large n => if n = o.buf.error then .ok none else .fault
+    | _ => .fault
+  else
+    match o.mem with
+    | .none | .block _ => .ok none
+    | _ => .fault
+
+def emptyHeader : Owned := ⟨{ len := 0, cap := 0, error := 0, data := fun _ => 0 }, .none⟩
+
+/-- `fire_os_buf_fill` of `os.c`. `header` is what the pool gave, or a new one, and only one of the pool has memory. -/
+def byteBufFill (e : Env) (header : Owned) (len : Nat) (v : UInt8) : Out Owned :=
+  if maxBytes < len then .failed
+  else if 65536 < len ∧ v = 0 then
+    if e.refuse then .failed
+    else if e.remap = true ∧ 1048576 ≤ len then .ok ⟨{ len := len, cap := len, error := len, data := fun _ => 0 }, .large len⟩
+    else .ok ⟨{ len := len, cap := len, error := 0, data := fun _ => 0 }, .block len⟩
+  else (ensureCap e ⟨{ header.buf with len := 0, error := 0 }, header.mem⟩ len).bind fun r => extend r (List.replicate len v)
+
+/-- The same of `os_win.c`: a block of the pool grows to just the size that is asked for. -/
+def byteBufFillWin (e : Env) (header : Owned) (len : Nat) (v : UInt8) : Out Owned :=
+  if maxBytes < len then .failed
+  else if len ≤ header.buf.cap then extend ⟨{ header.buf with len := 0, error := 0 }, header.mem⟩ (List.replicate len v)
+  else if e.refuse then .failed
+  else extend ⟨{ len := 0, cap := len, error := 0, data := e.fresh }, .block len⟩ (List.replicate len v)
+
+/-- `fire_os_map_file` for a file that is not empty: the C code sets `data`, `len` and `error` of the header and leaves
+    its `cap`. -/
+def mapFile (e : Env) (header : Owned) (size : Nat) (file : Nat → UInt8) : Out Owned :=
+  if maxBytes < size ∨ e.refuse = true then .failed
+  else .ok ⟨{ header.buf with data := file, len := size, error := size }, .view size⟩
 
 /-- Checked readable accessors (`get`, `get64`, `slice`, `bytes`) read strictly
     within `[0, b.len)`, returning `none` for any byte at or past `b.len`. -/
@@ -527,6 +683,323 @@ def bufSlice (b : Buf) (lo hi : Nat) : Option (List UInt8) :=
 def bufBytes (b : Buf) : List UInt8 :=
   (List.range b.len).map b.data
 
+/-- No fault, and a result is in a state that exists, has these bytes and room for this many. -/
+def Good (want : List UInt8) (room : Nat) : Out Owned → Prop
+  | .ok r => Valid r ∧ bufBytes r.buf = want ∧ room ≤ r.buf.cap
+  | .failed => True
+  | .fault => False
+
+private theorem bufBytes_congr (a b : Buf) (hl : a.len = b.len) (hd : ∀ i, i < b.len → a.data i = b.data i) :
+    bufBytes a = bufBytes b := by
+  unfold bufBytes
+  rw [hl]
+  exact List.map_congr_left fun i hi => hd i (List.mem_range.mp hi)
+
+private theorem bufBytes_length (b : Buf) : (bufBytes b).length = b.len := by simp [bufBytes]
+
+private theorem moved_kept (e : Env) (b : Buf) (n i : Nat) (h : i < n) : moved e b n i = b.data i := by simp [moved, h]
+
+/-- Room: every state stays one, with the same length and bytes. -/
+theorem ensureCap_good (e : Env) (o : Owned) (need : Nat) (h : Valid o) :
+    Good (bufBytes o.buf) (max o.buf.cap need) (ensureCap e o need) := by
+  obtain ⟨b, m⟩ := o
+  have hb : ∀ w : Nat, w ≤ maxBytes → b.cap ≤ maxBytes →
+      w ≤ growTo w (if b.cap = 0 then 64 else b.cap) w ∧ b.cap ≤ growTo w (if b.cap = 0 then 64 else b.cap) w ∧
+      0 < growTo w (if b.cap = 0 then 64 else b.cap) w ∧ growTo w (if b.cap = 0 then 64 else b.cap) w ≤ maxBytes := by
+    intro w hw hcap
+    have hs := growTo_spec w (if b.cap = 0 then 64 else b.cap) w (by split <;> omega) (by simp only [maxBytes] at *; split <;> omega) hw (by omega)
+    split at hs <;> simp_all <;> omega
+  unfold ensureCap
+  dsimp only
+  split
+  · trivial
+  · rename_i hneed
+    split
+    · rename_i hroom; exact ⟨h, rfl, by dsimp only at hroom ⊢; omega⟩
+    · rename_i hroom
+      have hwant : (if b.error ≠ 0 ∧ need < b.len then b.len else need) ≤ maxBytes ∧
+          need ≤ (if b.error ≠ 0 ∧ need < b.len then b.len else need) ∧
+          (b.error ≠ 0 → b.len ≤ (if b.error ≠ 0 ∧ need < b.len then b.len else need)) := by
+        have := h.1; have := h.2.1; split <;> simp_all <;> omega
+      have hcap : b.cap ≤ maxBytes := by
+        cases m <;> simp only [Valid, Mem.size] at h <;> omega
+      generalize (if b.error ≠ 0 ∧ need < b.len then b.len else need) = want at hwant
+      obtain ⟨g1, g2, g3, g4⟩ := hb want hwant.1 hcap
+      generalize growTo want (if b.cap = 0 then 64 else b.cap) want = cap at g1 g2 g3 g4
+      split
+      · trivial
+      · split
+        · rename_i hr
+          cases m <;> simp only [Valid, Mem.size] at h <;> try omega
+          rename_i n
+          dsimp only; rw [ite_eq_left (by omega)]
+          exact ⟨⟨g4, by simp only [Mem.size]; omega, g3, rfl, rfl⟩,
+            bufBytes_congr _ _ rfl fun i hi => moved_kept e b n i (by omega), by simp only; omega⟩
+        · split
+          · rename_i hr he
+            cases m <;> simp only [Valid, Mem.size] at h <;> try omega
+            all_goals
+              dsimp only; rw [ite_eq_left (by omega)]
+              exact ⟨⟨g4, by simp only [Mem.size]; omega, rfl, rfl⟩,
+                bufBytes_congr _ _ rfl fun i hi => moved_kept e b b.len i hi, by simp only; omega⟩
+          · rename_i hr he
+            cases m <;> simp only [Valid, Mem.size] at h <;> try omega
+            · exact ⟨⟨g4, by simp only [Mem.size]; omega, by simp only; omega, rfl⟩,
+                bufBytes_congr _ _ rfl fun i hi => by omega, by simp only; omega⟩
+            · rename_i n
+              exact ⟨⟨g4, by simp only [Mem.size]; omega, by simp only; omega, rfl⟩,
+                bufBytes_congr _ _ rfl fun i hi => moved_kept e b n i (by omega), by simp only; omega⟩
+
+private theorem bufBytes_getElem (b : Buf) (i : Nat) (h : i < (bufBytes b).length) : (bufBytes b)[i] = b.data i := by
+  simp [bufBytes]
+
+private theorem bufBytes_ext (b : Buf) (l : List UInt8) (hl : b.len = l.length)
+    (hd : ∀ i (h : i < l.length), b.data i = l[i]) : bufBytes b = l :=
+  List.ext_getElem (by rw [bufBytes_length, hl]) fun i h1 h2 => by rw [bufBytes_getElem]; exact hd i h2
+
+/-- Bytes behind the last one, where there is room for them. -/
+theorem extend_good (o : Owned) (src : List UInt8) (h : Valid o) (hroom : o.buf.len + src.length ≤ o.buf.cap) :
+    Good (bufBytes o.buf ++ src) o.buf.cap (extend o src) := by
+  obtain ⟨b, m⟩ := o
+  have hsize : b.len + src.length ≤ m.size := by
+    cases m <;> simp only [Valid, Mem.size] at h ⊢ <;> simp only at hroom <;> omega
+  unfold extend store
+  dsimp only
+  rw [ite_eq_left hsize]
+  refine ⟨?_, ?_, Nat.le_refl _⟩
+  · cases m <;> simp only [Valid, Mem.size] at h hsize ⊢ <;> omega
+  · refine bufBytes_ext _ _ (by simp [bufBytes_length]) fun i hi => ?_
+    rw [List.length_append, bufBytes_length] at hi
+    by_cases hlt : i < b.len
+    · rw [List.getElem_append_left (by rw [bufBytes_length]; exact hlt), bufBytes_getElem]
+      simp only; rw [ite_eq_right (by omega)]
+    · rw [List.getElem_append_right (by rw [bufBytes_length]; omega)]
+      simp only [bufBytes_length]
+      rw [ite_eq_left (by omega), List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]; rfl
+
+private theorem Good.mono {want : List UInt8} {a b : Nat} {r : Out Owned} (hab : b ≤ a) (h : Good want a r) :
+    Good want b r := by
+  cases r with
+  | ok r => exact ⟨h.1, h.2.1, Nat.le_trans hab h.2.2⟩
+  | failed => trivial
+  | fault => exact h
+
+/-- Soundness 2a: `reserve` keeps length and bytes in every state, ends in a state that exists, and gives the room. -/
+theorem byteBufReserve_spec (e : Env) (o : Owned) (req : Nat) (h : Valid o) :
+    Good (bufBytes o.buf) (max o.buf.cap req) (byteBufReserve e o req) := by
+  unfold byteBufReserve
+  split
+  · trivial
+  · split
+    · exact ensureCap_good e o req h
+    · exact ⟨h, rfl, by omega⟩
+
+/-- Compiled code does not call `reserve` for what `cap` has: `os.c` would do nothing then. -/
+theorem byteBufReserve_inline (e : Env) (o : Owned) (req : Nat) (hk : e.keep = true) (hc : req ≤ o.buf.cap)
+    (hm : req ≤ maxBytes) : byteBufReserve e o req = .ok o := by
+  unfold byteBufReserve ensureCap
+  rw [ite_eq_right (by omega)]
+  split
+  · dsimp only; rw [ite_eq_right (by omega), ite_eq_left ⟨hc, Or.inl hk⟩]
+  · rfl
+
+/-- `append`, `push`, `push64` and `grow`: the bytes are the old ones and then the new ones. -/
+theorem byteBufAppend_spec (e : Env) (o : Owned) (src : List UInt8) (h : Valid o) :
+    Good (bufBytes o.buf ++ src) (if src.length = 0 then o.buf.cap else o.buf.len + src.length) (byteBufAppend e o src) := by
+  unfold byteBufAppend
+  split
+  · rename_i h0; exact ⟨h, by rw [List.length_eq_zero_iff.mp h0, List.append_nil], Nat.le_refl _⟩
+  · split
+    · trivial
+    · have hg := ensureCap_good e o (o.buf.len + src.length) h
+      cases hr : ensureCap e o (o.buf.len + src.length) with
+      | failed => trivial
+      | fault => rw [hr] at hg; exact hg
+      | ok r =>
+        rw [hr] at hg
+        obtain ⟨hv, hb, hc⟩ := hg
+        have hl : r.buf.len = o.buf.len := by rw [← bufBytes_length r.buf, hb, bufBytes_length]
+        have hx := extend_good r src hv (by omega)
+        rw [hb] at hx
+        exact hx.mono (by omega)
+
+/-- Soundness 2d: what a header with room allows. In a state that exists, the memory has at least `cap` bytes: a view,
+    which could not take them, has `cap` 0. So compiled code may push where `cap` has room and need not read `error`. -/
+theorem capNeZero_implies_writable (o : Owned) (h : Valid o) (hcap : o.buf.cap ≠ 0) :
+    o.mem.size = o.buf.cap ∧ ∀ n, o.mem ≠ .view n := by
+  obtain ⟨b, m⟩ := o
+  cases m <;> simp only [Valid, Mem.size] at h ⊢ <;> simp only at hcap <;> first | omega | exact ⟨by omega, by simp⟩
+
+/-- A push of compiled code gives the same bytes as the call, in every state. -/
+theorem inlinePush_spec (e : Env) (o : Owned) (src : List UInt8) (h : Valid o) :
+    Good (bufBytes o.buf ++ src) 0 (inlinePush e o src) := by
+  unfold inlinePush
+  split
+  · rename_i hr; exact (extend_good o src h hr).mono (Nat.zero_le _)
+  · exact (byteBufAppend_spec e o src h).mono (Nat.zero_le _)
+
+theorem byteBufTrunc_spec (o : Owned) (n : Nat) (h : Valid o) :
+    Good ((bufBytes o.buf).take n) o.buf.cap (byteBufTrunc o n) := by
+  unfold byteBufTrunc
+  split
+  · rename_i hn
+    refine ⟨?_, ?_, Nat.le_refl _⟩
+    · obtain ⟨b, m⟩ := o
+      cases m <;> simp only [Valid, Mem.size] at h ⊢ <;> simp only at hn <;> omega
+    · exact bufBytes_ext _ _ (by simp [bufBytes_length]; omega) fun i hi => by rw [List.getElem_take, bufBytes_getElem]
+  · trivial
+
+/-- A view can be written in place: it is private to the process. -/
+theorem byteBufSet_spec (o : Owned) (i : Nat) (v : UInt8) (h : Valid o) :
+    Good ((bufBytes o.buf).set i v) o.buf.cap (byteBufSet o i v) := by
+  unfold byteBufSet store
+  split
+  · rename_i hi
+    have hs := h.2.1
+    rw [ite_eq_left (by simp; omega)]
+    refine ⟨h, ?_, Nat.le_refl _⟩
+    refine bufBytes_ext _ _ (by simp [bufBytes_length]) fun k hk => ?_
+    rw [List.getElem_set, bufBytes_getElem]
+    simp only [List.length_singleton]
+    by_cases hik : i = k
+    · subst hik; rw [ite_eq_left (by omega), ite_eq_left rfl]; simp
+    · rw [ite_eq_right (by omega), ite_eq_right hik]
+  · trivial
+
+/-- Each state is given back with the call that its memory came from, and only blocks go to the pool. -/
+theorem byteBufFree_spec (limit held : Nat) (o : Owned) (h : Valid o) :
+    byteBufFree limit held o = .ok none ∨
+      (byteBufFree limit held o = .ok (some o) ∧ o.buf.error = 0 ∧ 0 < o.buf.cap ∧ o.mem = .block o.buf.cap ∧ held < 8) := by
+  obtain ⟨b, m⟩ := o
+  unfold byteBufFree
+  dsimp only
+  split
+  · rename_i hp
+    refine Or.inr ⟨rfl, hp.1, hp.2.1, ?_, hp.2.2.2⟩
+    cases m <;> simp only [Valid, Mem.size] at h <;> first | omega | (rw [h.2.2.2] at hp; omega) | (rw [h.2.2.2])
+  · refine Or.inl ?_
+    split
+    · cases m <;> simp only [Valid, Mem.size] at h <;> try omega
+      all_goals (dsimp only; rw [ite_eq_left (by omega)])
+    · cases m <;> simp only [Valid, Mem.size] at h <;> first | omega | simp
+
+/-- A header of the pool, or a new one. -/
+def Header (o : Owned) : Prop := Valid o ∧ o.buf.error = 0
+
+private theorem Header.emptied {o : Owned} (h : Header o) :
+    Valid ⟨{ o.buf with len := 0, error := 0 }, o.mem⟩ := by
+  obtain ⟨b, m⟩ := o
+  obtain ⟨h, he⟩ := h
+  cases m <;> first
+    | exact ⟨h.1, Nat.zero_le _, rfl, h.2.2.2⟩
+    | (simp only [Valid, Mem.size] at h he; omega)
+
+private theorem bufBytes_zero (b : Buf) (h : b.len = 0) : bufBytes b = [] := by simp [bufBytes, h]
+
+/-- A new buffer has just the bytes that are asked for, whatever its block or its pages were before. -/
+theorem byteBufFill_spec (e : Env) (header : Owned) (len : Nat) (v : UInt8) (h : Header header) :
+    Good (List.replicate len v) len (byteBufFill e header len v) := by
+  unfold byteBufFill
+  split
+  · trivial
+  · split
+    · rename_i hz
+      obtain ⟨hl, rfl⟩ := hz
+      split
+      · trivial
+      · split
+        · exact ⟨⟨by simp only [Mem.size]; omega, Nat.le_refl _, by omega, rfl, rfl⟩,
+            bufBytes_ext _ _ (by simp) fun i hi => by simp, Nat.le_refl _⟩
+        · exact ⟨⟨by simp only [Mem.size]; omega, Nat.le_refl _, rfl, rfl⟩,
+            bufBytes_ext _ _ (by simp) fun i hi => by simp, Nat.le_refl _⟩
+    · have hg := ensureCap_good e _ len h.emptied
+      cases hr : ensureCap e ⟨{ header.buf with len := 0, error := 0 }, header.mem⟩ len with
+      | failed => trivial
+      | fault => rw [hr] at hg; exact hg
+      | ok r =>
+        rw [hr] at hg
+        obtain ⟨hv, hb, hc⟩ := hg
+        have hl : r.buf.len = 0 := by rw [← bufBytes_length r.buf, hb, bufBytes_length]
+        have hx := extend_good r (List.replicate len v) hv (by simp; omega)
+        rw [hb, bufBytes_zero _ rfl, List.nil_append] at hx
+        exact hx.mono (by omega)
+
+theorem byteBufFillWin_spec (e : Env) (header : Owned) (len : Nat) (v : UInt8) (h : Header header) :
+    Good (List.replicate len v) len (byteBufFillWin e header len v) := by
+  unfold byteBufFillWin
+  split
+  · trivial
+  · split
+    · rename_i hc
+      have hx := extend_good _ (List.replicate len v) h.emptied (by simpa using hc)
+      rw [bufBytes_zero _ rfl, List.nil_append] at hx
+      exact hx.mono hc
+    · split
+      · trivial
+      · have hx := extend_good ⟨{ len := 0, cap := len, error := 0, data := e.fresh }, .block len⟩ (List.replicate len v)
+          ⟨by simp only [Mem.size]; omega, Nat.zero_le _, rfl, rfl⟩ (by simp)
+        rw [bufBytes_zero _ rfl, List.nil_append] at hx
+        exact hx
+
+/-- A mapped file is a state that exists when its header is a new one. -/
+theorem mapFile_spec (e : Env) (size : Nat) (file : Nat → UInt8) (hs : 0 < size) :
+    Good ((List.range size).map file) 0 (mapFile e emptyHeader size file) := by
+  unfold mapFile
+  split
+  · trivial
+  · exact ⟨⟨by simp only [Mem.size]; omega, Nat.le_refl _, hs, rfl, rfl⟩, rfl, Nat.zero_le _⟩
+
+/-- What a program does with a buffer after it has it. -/
+inductive BufOp where
+  | reserve (n : Nat)
+  | append (src : List UInt8)
+  | push (src : List UInt8)
+  | trunc (n : Nat)
+  | set (i : Nat) (v : UInt8)
+
+def BufOp.run (e : Env) (o : Owned) : BufOp → Out Owned
+  | .reserve n => byteBufReserve e o n
+  | .append src => byteBufAppend e o src
+  | .push src => inlinePush e o src
+  | .trunc n => byteBufTrunc o n
+  | .set i v => byteBufSet o i v
+
+def BufOp.bytes (l : List UInt8) : BufOp → List UInt8
+  | .reserve _ => l
+  | .append src | .push src => l ++ src
+  | .trunc n => l.take n
+  | .set i v => l.set i v
+
+/-- Each step may meet another answer of the system. -/
+def runOps : List (Env × BufOp) → Owned → Out Owned
+  | [], o => .ok o
+  | (e, op) :: rest, o => (op.run e o).bind (runOps rest)
+
+/-- Soundness 2c: any sequence of operations, from any state that exists, ends in one with the bytes that the same
+    operations give on a list, or the runtime gives up. It never touches memory that the buffer does not own. -/
+theorem runOps_spec (ops : List (Env × BufOp)) (o : Owned) (h : Valid o) :
+    Good (ops.foldl (fun l s => s.2.bytes l) (bufBytes o.buf)) 0 (runOps ops o) := by
+  induction ops generalizing o with
+  | nil => exact ⟨h, rfl, Nat.zero_le _⟩
+  | cons s rest ih =>
+    obtain ⟨e, op⟩ := s
+    have hg : Good (op.bytes (bufBytes o.buf)) 0 (op.run e o) := by
+      cases op with
+      | reserve n => exact (byteBufReserve_spec e o n h).mono (Nat.zero_le _)
+      | append src => exact (byteBufAppend_spec e o src h).mono (Nat.zero_le _)
+      | push src => exact inlinePush_spec e o src h
+      | trunc n => exact (byteBufTrunc_spec o n h).mono (Nat.zero_le _)
+      | set i v => exact (byteBufSet_spec o i v h).mono (Nat.zero_le _)
+    simp only [runOps, List.foldl_cons]
+    cases hr : op.run e o with
+    | failed => trivial
+    | fault => rw [hr] at hg; exact hg
+    | ok r =>
+      rw [hr] at hg
+      obtain ⟨hv, hb, _⟩ := hg
+      rw [← hb]
+      exact ih r hv
+
 private theorem read64LEAt_congr (d1 d2 : Nat → UInt8) (off : Nat)
     (h : ∀ k, k < 8 → d1 (off + k) = d2 (off + k)) :
     read64LEAt d1 off = read64LEAt d2 off := by
@@ -541,113 +1014,110 @@ private theorem read64LEAt_congr (d1 d2 : Nat → UInt8) (off : Nat)
   have h7 := h 7 (by omega)
   rw [h0, h1, h2, h3, h4, h5, h6, h7]
 
-/-- Soundness 2a: `byteBufReserve` preserves `len`, preserves `BufWf`, guarantees
-    `res.cap ≥ max old.cap req`, and preserves every readable byte in `[0, old.len)`. -/
-theorem byteBufReserve_spec (b : Buf) (req : Nat) (g : GrowOracle) (hwf : BufWf b) :
-    let res := byteBufReserve b req g
-    res.len = b.len ∧
-    res.cap ≥ max b.cap req ∧
-    BufWf res ∧
-    (∀ i, i < b.len → res.data i = b.data i) ∧
-    (req > 0 → res.error = 0 ∧ res.cap ≥ req) := by
-  dsimp only [byteBufReserve]
-  by_cases h1 : (req ≤ b.cap && b.error == 0) = true
-  · rw [ite_eq_left h1]
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
-    refine ⟨rfl, by omega, hwf, fun _ _ => rfl, ?_⟩
-    intro _
-    exact ⟨h1.2, by omega⟩
-  · rw [ite_eq_right h1]
-    by_cases h2 : (req ≤ b.cap && req == 0) = true
-    · rw [ite_eq_left h2]
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h2
-      refine ⟨rfl, by omega, hwf, fun _ _ => rfl, ?_⟩
-      intro hpos; omega
-    · rw [ite_eq_right h2]
-      let want := if b.error ≠ 0 && b.len > req then b.len else req
-      have hgeCur : b.cap ≤ g.nextCap b.cap want := g.ge_left b.cap want
-      have hgeWant : want ≤ g.nextCap b.cap want := g.ge_want b.cap want
-      have hcapReq : req ≤ want := by
-        dsimp only [want]
-        by_cases h : (decide (b.error ≠ 0) && decide (b.len > req)) = true
-        · rw [ite_eq_left h]
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-          omega
-        · rw [ite_eq_right h]; omega
-      have hlenCap : b.len ≤ g.nextCap b.cap want := by
-        by_cases herr : b.error = 0
-        · have hle := hwf.1 herr; omega
-        · have hlenWant : b.len ≤ want := by
-            dsimp only [want]
-            by_cases hgt : b.len > req
-            · have ht : (decide (b.error ≠ 0) && decide (b.len > req)) = true := by
-                simp [herr, hgt]
-              rw [ite_eq_left ht]; omega
-            · have hf : ¬ ((decide (b.error ≠ 0) && decide (b.len > req)) = true) := by
-                simp [herr, hgt]
-              rw [ite_eq_right hf]; omega
-          omega
-      change b.len = b.len ∧
-        g.nextCap b.cap want ≥ max b.cap req ∧
-        BufWf { len := b.len, cap := g.nextCap b.cap want, error := 0,
-                data := fun i => if i < b.len then b.data i else g.backing i } ∧
-        (∀ i, i < b.len → (if i < b.len then b.data i else g.backing i) = b.data i) ∧
-        (req > 0 → 0 = 0 ∧ g.nextCap b.cap want ≥ req)
-      refine ⟨rfl, by omega, ⟨fun _ => hlenCap, fun hne => absurd rfl hne⟩, ?_, ?_⟩
-      · intro i hi; simp [hi]
-      · intro _; exact ⟨rfl, by omega⟩
-
-/-- Soundness 2b: uninitialized tail bytes `[old.len, res.cap)` are completely
-    unobservable through `bufGet`, `bufGet64`, `bufSlice`, and `bufBytes`, even
-    for two arbitrarily different backing arrays `g1.backing` vs `g2.backing`. -/
-theorem byteBufReserve_hides_tail (b : Buf) (req : Nat) (g1 g2 : GrowOracle)
-    (i wi lo hi : Nat) :
-    let r1 := byteBufReserve b req g1
-    let r2 := byteBufReserve b req g2
-    bufGet r1 i = bufGet r2 i ∧
-    bufGet64 r1 wi = bufGet64 r2 wi ∧
-    bufSlice r1 lo hi = bufSlice r2 lo hi ∧
-    bufBytes r1 = bufBytes r2 := by
-  have hlen : (byteBufReserve b req g1).len = b.len ∧ (byteBufReserve b req g2).len = b.len := by
-    constructor <;> (unfold byteBufReserve; split <;> (try split) <;> rfl)
-  have hdata : ∀ k, k < b.len →
-      (byteBufReserve b req g1).data k = b.data k ∧
-      (byteBufReserve b req g2).data k = b.data k := by
+/-- Soundness 2b: uninitialized tail bytes `[len, cap)` are unobservable through `bufGet`, `bufGet64`, `bufSlice`
+    and `bufBytes`: what new memory held, and whether the system moved a mapping or a block, makes no difference. -/
+theorem byteBufReserve_hides_tail (e1 e2 : Env) (o r1 r2 : Owned) (req : Nat) (h : Valid o)
+    (h1 : byteBufReserve e1 o req = .ok r1) (h2 : byteBufReserve e2 o req = .ok r2) (i wi lo hi : Nat) :
+    bufGet r1.buf i = bufGet r2.buf i ∧
+    bufGet64 r1.buf wi = bufGet64 r2.buf wi ∧
+    bufSlice r1.buf lo hi = bufSlice r2.buf lo hi ∧
+    bufBytes r1.buf = bufBytes r2.buf := by
+  have g1 := byteBufReserve_spec e1 o req h
+  have g2 := byteBufReserve_spec e2 o req h
+  rw [h1] at g1
+  rw [h2] at g2
+  have hb : bufBytes r1.buf = bufBytes r2.buf := g1.2.1.trans g2.2.1.symm
+  have hl : r1.buf.len = r2.buf.len := by rw [← bufBytes_length r1.buf, hb, bufBytes_length]
+  have hd : ∀ k, k < r2.buf.len → r1.buf.data k = r2.buf.data k := by
     intro k hk
-    constructor <;> (unfold byteBufReserve; split <;> (try split) <;> simp [hk])
-  dsimp only
-  refine ⟨?_, ?_, ?_, ?_⟩
+    have hk1 : k < (bufBytes r1.buf).length := by rw [bufBytes_length]; omega
+    rw [← bufBytes_getElem r1.buf k hk1, ← bufBytes_getElem r2.buf k (by rw [bufBytes_length]; exact hk)]
+    simp only [hb]
+  refine ⟨?_, ?_, ?_, hb⟩
   · unfold bufGet
-    rw [hlen.1, hlen.2]
-    by_cases hk : i < b.len
-    · simp only [hk, ↓reduceIte, (hdata i hk).1, (hdata i hk).2]
+    rw [hl]
+    by_cases hk : i < r2.buf.len
+    · simp only [hk, ↓reduceIte, hd i hk]
     · simp [hk]
   · unfold bufGet64
-    rw [hlen.1, hlen.2]
-    by_cases hk : wi * 8 + 8 ≤ b.len
+    rw [hl]
+    by_cases hk : wi * 8 + 8 ≤ r2.buf.len
     · simp only [hk, ↓reduceIte]
       congr 1
       apply read64LEAt_congr
       intro m hm
-      rw [(hdata (wi * 8 + m) (by omega)).1, (hdata (wi * 8 + m) (by omega)).2]
+      exact hd (wi * 8 + m) (by omega)
     · simp [hk]
   · unfold bufSlice
-    rw [hlen.1, hlen.2]
-    by_cases hk : (lo ≤ hi && hi ≤ b.len) = true
+    rw [hl]
+    by_cases hk : (lo ≤ hi && hi ≤ r2.buf.len) = true
     · simp only [hk, ↓reduceIte]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hk
       congr 1
       apply List.map_congr_left
       intro m hm
       have hmlt : m < hi - lo := List.mem_range.mp hm
-      rw [(hdata (lo + m) (by omega)).1, (hdata (lo + m) (by omega)).2]
+      exact hd (lo + m) (by omega)
     · simp [hk]
-  · unfold bufBytes
-    rw [hlen.1, hlen.2]
-    apply List.map_congr_left
-    intro m hm
-    have hmlt : m < b.len := List.mem_range.mp hm
-    rw [(hdata m hmlt).1, (hdata m hmlt).2]
+
+/-- A `Buffer` of `runtime/heap.c`. A failure is one of no words with the number of the error, and has nothing to
+    read or write. -/
+structure WordBuf where
+  length : Nat
+  error  : Nat
+  words  : Nat → BitVec 64
+
+def heapFailure (error : Nat) : WordBuf := { length := 0, error := error, words := fun _ => 0 }
+def heapGet (b : WordBuf) (i : Nat) : Out (BitVec 64) := if i < b.length then .ok (b.words i) else .failed
+
+theorem heapFailure_has_no_words (error i : Nat) :
+    (heapFailure error).error = error ∧ heapGet (heapFailure error) i = .failed := ⟨rfl, rfl⟩
+
+private def linux : Env := { keep := true, remap := true, refuse := false, fresh := fun _ => 0xAA }
+private def windows : Env := { keep := false, remap := false, refuse := false, fresh := fun _ => 0xAA }
+/-- What a buffer of 8,000 bytes and a push leave in the pool. -/
+private def pooled : Owned := ⟨{ len := 8001, cap := 16000, error := 0, data := fun _ => 1 }, .block 16000⟩
+
+/-- The rule that this file had before `os.c` got large mappings: `error` is set for views only. -/
+def OldBufWf (b : Buf) : Prop := (b.error = 0 → b.len ≤ b.cap) ∧ (b.error ≠ 0 → b.cap = 0 ∧ b.error = b.len)
+
+/-- Negative Counterexample 2a: 1 MiB of zeros on Linux is a state that exists, `error` and `cap` are both set, and
+    the old rule excludes it. A view that `trunc` made shorter is another one. -/
+theorem oldBufWf_misses_states_counterexample :
+    (∃ r, byteBufFill linux emptyHeader 1048576 0 = .ok r ∧ Valid r ∧ r.buf.error ≠ 0 ∧ r.buf.cap ≠ 0 ∧ ¬ OldBufWf r.buf) ∧
+    (∃ r, (mapFile linux emptyHeader 9 fun _ => 7).bind (byteBufTrunc · 4) = .ok r ∧ Valid r ∧ ¬ OldBufWf r.buf) := by
+  constructor
+  · refine ⟨⟨{ len := 1048576, cap := 1048576, error := 1048576, data := fun _ => 0 }, .large 1048576⟩, rfl, ?_, ?_, ?_, ?_⟩
+    · simp [Valid, Mem.size, maxBytes]
+    · simp
+    · simp
+    · simp [OldBufWf]
+  · refine ⟨⟨{ len := 4, cap := 0, error := 9, data := fun _ => 7 }, .view 9⟩, rfl, ?_, ?_⟩
+    · simp [Valid, Mem.size, maxBytes]
+    · simp [OldBufWf]
+
+/-- Negative Counterexample 2b: a view with room. `Io.mapFile` of `os_win.c` took its header from the pool, and so
+    the capacity of the buffer before. A push of compiled code then writes behind the view; with a new header it
+    copies the view first. -/
+theorem view_with_cap_counterexample :
+    (∃ r, mapFile windows pooled 4096 (fun _ => 7) = .ok r ∧ ¬ Valid r ∧ r.buf.cap = 16000 ∧ inlinePush windows r [33] = .fault) ∧
+    (∃ r, mapFile windows emptyHeader 4096 (fun _ => 7) = .ok r ∧ Valid r ∧ inlinePush windows r [33] ≠ .fault) := by
+  constructor
+  · refine ⟨⟨{ len := 4096, cap := 16000, error := 4096, data := fun _ => 7 }, .view 4096⟩, rfl, ?_, rfl, rfl⟩
+    simp [Valid]
+  · have hv : Valid ⟨{ len := 4096, cap := 0, error := 4096, data := fun _ => 7 }, .view 4096⟩ := by
+      simp [Valid, Mem.size, maxBytes]
+    refine ⟨⟨{ len := 4096, cap := 0, error := 4096, data := fun _ => 7 }, .view 4096⟩, rfl, hv, fun hf => ?_⟩
+    have hg := inlinePush_spec windows _ [33] hv
+    rw [hf] at hg
+    exact hg
+
+/-- Negative Counterexample 2c: the same header after the system refused the mapping, which that code did not see. The
+    length of the file is over the old block, a read ends behind it, and `free` unmaps what is no mapping. -/
+theorem refused_mapping_counterexample :
+    let r : Owned := ⟨{ pooled.buf with len := 20000, error := 20000 }, pooled.mem⟩
+    ¬ Valid r ∧ r.mem.size ≤ 16000 ∧ 16000 < r.buf.len ∧ byteBufFree 65536 0 r = .fault := by
+  refine ⟨?_, ?_, ?_, rfl⟩ <;> simp [Valid, Mem.size, pooled]
 
 /-! ## 3. Linear `ByteBuf` Register Promotion & Checked-`+` Capacity Guard -/
 
@@ -682,7 +1152,8 @@ private theorem not_uaddOverflow_iff (a b : BitVec 64) :
 /-- Soundness 3a: under a dominating checked-`+` preheader capacity guard
     (`!uaddOverflow lim K` and `!(lim + K > cap)`) and in-loop length guard
     (`!(len > lim)`), every intermediate push offset `delta ≤ maxPush ≤ K` fits
-    in `cap` without 64-bit wrap, and `cap ≠ 0` (hence non-mmap under `os.c`). -/
+    in `cap` without 64-bit wrap, and `cap ≠ 0`, so that `data` is no view of a file and
+    its memory has `cap` bytes (`capNeZero_implies_writable`). -/
 theorem checkedCapGuard_push_safe
     (lim K cap len : BitVec 64) (maxPush delta : Nat)
     (hNoOvf : uaddOverflow lim K = false)
@@ -723,13 +1194,6 @@ theorem checkedCapGuard_push_safe
     have h0 : (0#64 : BitVec 64).toNat = 0 := by decide
     omega
   exact ⟨by omega, hCapLt, hCapNeZero⟩
-
-/-- Soundness 3b: non-zero capacity implies non-mmap under the `os.c` invariant. -/
-theorem capNeZero_implies_heapOwned (b : Buf) (hwf : BufWf b) (hcap : b.cap ≠ 0) :
-    b.error = 0 := by
-  by_cases herr : b.error = 0
-  · exact herr
-  · exact absurd (hwf.2 herr).1 hcap
 
 /-- Memory model vs register-promoted `(b_data, b_len)` model for linear `ByteBuf` loops. -/
 inductive BufStep where
@@ -1222,7 +1686,7 @@ def innerAllWritesSafe (L_H K_H : BitVec 64) (bodySteps : Nat → List BufStep)
     pushing `K_H ≤ 64` bytes is guarded by checked-add `L_H + K_H ≤ b_cap` (no 64-bit
     wrap) and `b_len ≤ L_H`, then:
     (1) every push stays strictly within `[0, b_cap)`,
-    (2) `cap ≠ 0` whenever at least one iteration enters the body (non-mmap), and
+    (2) `cap ≠ 0` whenever at least one iteration enters the body (no view of a file), and
     (3) zero-writeback register-promoted `H` refines unpromoted memory `H` identically. -/
 theorem inlineInner_safe_and_refines
     (L_H K_H : BitVec 64) (bodySteps : Nat → List BufStep)
@@ -1752,10 +2216,28 @@ def auditAll : Lean.Elab.Command.CommandElabM Unit := do
     ``relaxList_replaceOobWithSelf_eq,
     ``bfs_replaceOobWithSelf_equiv,
     ``row_tag_all_lt_count,
+    ``valid_bufWf,
+    ``growTo_spec,
+    ``ensureCap_good,
+    ``extend_good,
     ``byteBufReserve_spec,
+    ``byteBufReserve_inline,
     ``byteBufReserve_hides_tail,
+    ``byteBufAppend_spec,
+    ``inlinePush_spec,
+    ``byteBufTrunc_spec,
+    ``byteBufSet_spec,
+    ``byteBufFree_spec,
+    ``byteBufFill_spec,
+    ``byteBufFillWin_spec,
+    ``mapFile_spec,
+    ``runOps_spec,
+    ``heapFailure_has_no_words,
+    ``oldBufWf_misses_states_counterexample,
+    ``view_with_cap_counterexample,
+    ``refused_mapping_counterexample,
     ``checkedCapGuard_push_safe,
-    ``capNeZero_implies_heapOwned,
+    ``capNeZero_implies_writable,
     ``regBuf_refines_memBuf,
     ``wrappingAdd_capGuard_unsound,
     ``peelMutableLenGuard_unsound,

@@ -3,12 +3,12 @@
 -- On exit E[10] = 1 / P[6] = 0 asks both backends to drop the owner.
 def oF(a):bool:=if ce(a)=7 then ce(a+10)=1 else e6(a)=0
 def ownState(b,a:bool):=if ce(b)=7 then put(b+10,if a then 1 else 0)else put(b+6,if a then 0 else 1)
-def owPu(e,f):=let a:=alloc(4);let b:=put(a,e)+put(a+2,f);let d:=ownState(e,true);a
+def owPu(e,f):=let a:=aL(4);let b:=put(a,e)+put(a+2,f);let d:=ownState(e,true);a
 def owPa(p,e):=if p=0 then e else let d:=e1(p);let a:=if d=4||d=5||d=8 then On(106)else 0;let b:=if d>=4 then On(109)else 0;let c:=if d=4||d=12 then owPu(p,e)else e;owPa(e2(p),c)
 def oN(b,a):=if a=0 then aC(0,"missing owner in checked scope")else if ce(a)=b then a else oN(b,e2(a))
-def oh(e,i,g:bool):=let f:=e7(e);let h:=eP(e);if f=0 then aC(h,"cannot transfer a proof result")else let a:=oN(f,i);let b:=e6(e)=12;if!oF(f)then aC(h,if e1(e)=(if ce(f)=7 then e1(f)else ce(f))then"a loop cannot give away a buffer from outside, as its next round needs it"else if b then"use of moved ByteBuf; ownership already transferred or dropped"else"use of moved Buffer; ownership already transferred or dropped")else if e3(a)!=0 then aC(h,"cannot borrow or move while mutably borrowed")else if!g then(let c:=pNo(e,"Shared read of a live owner");let d:=put(a+1,e1(a)+1);a)else if e1(a)!=0 then aC(h,if b then"cannot move or write a ByteBuf while shared reads are live"else"cannot move or write a Buffer while shared reads are live")else let c:=pNo(e,"Ownership transferred with no outstanding loans");ownState(f,false)
+def oh(e,i,g:bool):=let f:=e7(e);let h:=eP(e);if f=0 then aC(h,"cannot transfer a proof result")else let a:=oN(f,i);let b:=e6(e)=12;if!oF(f)then aC(h,if e1(e)=(if ce(f)=7 then e1(f)else ce(f))then"a loop cannot give away a buffer from outside, as its next round needs it"else if b then"use of moved ByteBuf; ownership already transferred or dropped"else"use of moved Buffer; ownership already transferred or dropped")else if e3(a)!=0 then aC(h,"cannot borrow or move while mutably borrowed")else if!g then(let c:=Cn(e,"Shared read of a live owner");let d:=put(a+1,e1(a)+1);a)else if e1(a)!=0 then aC(h,if b then"cannot move or write a ByteBuf while shared reads are live"else"cannot move or write a Buffer while shared reads are live")else let c:=Cn(e,"Ownership transferred with no outstanding loans");ownState(f,false)
 def owMB(a,f):=let c:=e7(a);let e:=eP(a);if ce(a)!=5 then aC(e,"mutable borrow requires a named variable")else if e6(a)=14&&ce(c)!=7 then aC(e,"cannot mutably borrow a borrowed Stat parameter; use MutStat")else let b:=oN(c,f);if!oF(c)then aC(e,"use of moved ByteBuf; ownership already transferred or dropped")else if e1(b)!=0||e3(b)!=0 then aC(e,"cannot mutably borrow while already borrowed")else let d:=On(b+3);b
-def owLCo(e,g:bool,f):=if e=0 then f else let d:=alloc(3);let a:=put(d,e)+put(d+1,if g then 1 else 0)+put(d+2,f);d
+def owLCo(e,g:bool,f):=if e=0 then f else let d:=aL(3);let a:=put(d,e)+put(d+1,if g then 1 else 0)+put(d+2,f);d
 def owLA(b,c):=if b=0 then c else if c=0 then b else if e2(b)=0 then(let d:=put(b+2,c);b)else let a:=owLA(e2(b),c);b
 def owRl(a):=if a=0 then 0 else put(a+1,e1(a)-1)
 -- A View or borrow is either a named loan or a fresh borrow from a named owner.
@@ -36,7 +36,7 @@ def oK(a,e,h):=if a=0 then ownMoves(h,e)else let f:=e6(a);let b:=if f=5||f=9||f=
 -- dropped in the other one, so no drop flag exists at run time.
 -- The loans of slices that `let` names hold in the rest of a body: [name, loans, next]. They end before the
 -- first expression after which nothing mentions the name. A slice of a slice holds the same loans again.
-def ownHold(e,l,n):=if l=0 then n else let a:=alloc(3);let b:=put(a,e)+put(a+1,l)+put(a+2,n);a
+def ownHold(e,l,n):=if l=0 then n else let a:=aL(3);let b:=put(a,e)+put(a+1,l)+put(a+2,n);a
 def owKe(p,x):=if p=0 then 0 else let n:=owKe(e2(p),x);if y0(x,ce(p))!=0 then ownHold(ce(p),e1(p),n)else let r:=oe(e1(p));n
 def oM(l):=if l=0 then 0 else let a:=ce(l);let b:=put(a+1,e1(a)+1);oM(e2(l))
 def ownAgains(p):=if p=0 then 0 else oM(e1(p))+ownAgains(e2(p))
@@ -44,7 +44,7 @@ def ownAlias(p,v,e,n):=if p=0 then n else let m:=ownAlias(e2(p),v,e,n);if y0(v,c
 def oD(e,o,w):=let p:=owKe(w,e);let k:=ce(e);if k=7 then owLt(e,o,p)else if k!=8 then(let r:=od(e,o);owFr(p))else let j:=od(e2(e),o);let s:=oP(o);let m:=oD(e3(e),o,p);let l:=oB(o,s,e,true,p);let a:=ownAgains(p);let r:=oD(e4(e),o,p);oB(o,s,e,false,p)
 def owFr(p):=if p=0 then 0 else oe(e1(p))+owFr(e2(p))
 def owLt(e,h,p):=let a:=e2(e);let g:=e6(a);if g=7||g=10||g=13||g=15||(g=14&&ce(a)=5)then aC(eP(e),if g=7 then"cannot alias a MutWords slice in let"else if g=10 then"cannot alias a MutBytes slice in let"else if g=13 then"cannot bind MutByteBuf in let"else if g=15 then"cannot bind MutStat in let"else"cannot alias a Stat in let")else let b:=if g=5||g=9 then oL(a,h,false)else(let c:=od(a,h);0);let d:=if g=4||g=12||g=14 then owPu(e,h)else h;let r:=oD(e3(e),d,if g=5||g=9 then ownAlias(p,a,e,ownHold(e,b,p))else p);if(g=4||g=12)&&ce(e+10)=1&&ownLoops(e3(e))then(let s:=ownDrop(e+3,d,0);Cl(e+10))else r
-def oP(d):=if d=0 then 0 else let a:=alloc(3);let b:=put(a,if oF(ce(d))then 1 else 0)+put(a+2,oP(e2(d)));a
+def oP(d):=if d=0 then 0 else let a:=aL(3);let b:=put(a,if oF(ce(d))then 1 else 0)+put(a+2,oP(e2(d)));a
 def y0(e,p):=if e=0 then 0 else(if ce(e)=5&&e7(e)=p then 1 else 0)+y0(e2(e),p)+y0(e3(e),p)+y0(e4(e),p)+y0(e5(e),p)
 -- When one arm of an `if` moves the owner h and the other does not, the other one, in slot q, drops it: before the
 -- first expression after which nothing reads h, so that a loop stays a loop, or at the end.
@@ -57,9 +57,9 @@ def ownNamed(p,v,f):bool:=p!=0&&((ce(p)=v&&oO(e1(p),f))||ownNamed(e2(p),v,f))
 def ownCan(a,f,p):bool:=a=0||((if ce(a)=5 then!ownNamed(p,e7(a),f)else ce(a)<5||e6(a)<5||e6(a)=12)&&ownCan(e5(a),f,p))
 def oC(e):bool:=e!=0&&(owAt(e)||oC(e5(e)))
 def owAt(a):bool:=ce(a)=6||ce(a)>=30||(ce(a)>5&&(oC(e2(a))||oC(e3(a))||oC(e4(a))))
-def ownLift(s,x,l):=let a:=ce(s);if a=0 then l else if!owAt(a)then ownLift(a+5,x,l)else let t:=e1(x);let v:=stL(5,t);let b:=put(v+6,e6(a))+put(v+5,e5(a))+put(s,v)+Cl(a+5);let e:=nB(7,erT(t),a,ownLift(v+5,x,l));let c:=put(v+7,e)+put(e+6,e6(x));e
-def ownDrop(q,f,p):=let h:=ce(f);let x:=ce(q);let t:=e1(x);let c:=y0(x,h)!=0||ownUses(p,x,f);let k:=ce(x);let g:=ce(e2(x)+6);if c&&k=7 then ownDrop(x+3,f,if(g=5||g=9)&&(y0(e2(x),h)!=0||ownUses(p,e2(x),f))then ownHold(x,owLCo(f,false,0),p)else p)else if c&&k=8 then ownDrop(x+3,f,p)+ownDrop(x+4,f,p)else let y:=stL(5,t);let a:=put(y+6,smVT(h))+put(y+7,h);let z:=nA(if e6(y)=4 then 38 else 93,t,y);let b:=On(z+6);let n:=c&&k=6&&e7(x)=ce(174)&&ownCan(e2(x),f,p);let v:=if c&&!n then stL(5,t)else x;let l:=nB(7,erT(t),z,v);let w:=put(l+6,e6(x));let r:=if n then ownLift(x+2,x,l)else if c then nB(7,erT(t),x,l)else l;let d:=put(r+6,e6(x))+(if c&&!n then put(v+6,e6(x))+put(v+7,r)else 0);put(q,r)
-def oB(f,d,g,e:bool,p):=if f=0 then 0 else let a:=if oF(ce(f))then 1 else 0;let b:=if e then(let c:=put(d+1,a);ownState(ce(f),ce(d)=1))else if a!=e1(d)then(let h:=ce(f);if ce(g)!=8 then faNam(eP(g),"`&&` and `||` cannot move `",toS(if ce(h)=7 then e1(h)else ce(h)),"`; use `if`")else let c:=ownDrop(g+(if a=1 then 4 else 3),f,p);ownState(h,false))else 0;oB(e2(f),e2(d),g,e,p)
+def ownLift(s,x,l):=let a:=ce(s);if a=0 then l else if!owAt(a)then ownLift(a+5,x,l)else let t:=e1(x);let v:=sT(5,t);let b:=put(v+6,e6(a))+put(v+5,e5(a))+put(s,v)+Cl(a+5);let e:=nB(7,eR(t),a,ownLift(v+5,x,l));let c:=put(v+7,e)+put(e+6,e6(x));e
+def ownDrop(q,f,p):=let h:=ce(f);let x:=ce(q);let t:=e1(x);let c:=y0(x,h)!=0||ownUses(p,x,f);let k:=ce(x);let g:=ce(e2(x)+6);if c&&k=7 then ownDrop(x+3,f,if(g=5||g=9)&&(y0(e2(x),h)!=0||ownUses(p,e2(x),f))then ownHold(x,owLCo(f,false,0),p)else p)else if c&&k=8 then ownDrop(x+3,f,p)+ownDrop(x+4,f,p)else let y:=sT(5,t);let a:=put(y+6,smVT(h))+put(y+7,h);let z:=nA(if e6(y)=4 then 38 else 93,t,y);let b:=On(z+6);let n:=c&&k=6&&e7(x)=ce(174)&&ownCan(e2(x),f,p);let v:=if c&&!n then sT(5,t)else x;let l:=nB(7,eR(t),z,v);let w:=put(l+6,e6(x));let r:=if n then ownLift(x+2,x,l)else if c then nB(7,eR(t),x,l)else l;let d:=put(r+6,e6(x))+(if c&&!n then put(v+6,e6(x))+put(v+7,r)else 0);put(q,r)
+def oB(f,d,g,e:bool,p):=if f=0 then 0 else let a:=if oF(ce(f))then 1 else 0;let b:=if e then(let c:=put(d+1,a);ownState(ce(f),ce(d)=1))else if a!=e1(d)then(let h:=ce(f);if ce(g)!=8 then fA(eP(g),"`&&` and `||` cannot move `",toS(if ce(h)=7 then e1(h)else ce(h)),"`; use `if`")else let c:=ownDrop(g+(if a=1 then 4 else 3),f,p);ownState(h,false))else 0;oB(e2(f),e2(d),g,e,p)
 -- In-place mapping has no separate source g: move the unique h.
 -- parFor moves the unique h to the workers and returns it after join.
 -- Proof-only clauses use immutable snapshots and never transfer storage.

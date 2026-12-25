@@ -14,6 +14,22 @@ def cases(jobs=1, split=None):
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_shared_locale(self):
+        self.assertEqual(bench.make_env(Path('home'))['LC_ALL'], 'C')
+        env = bench.make_env(Path('home'), 'en_US.UTF-8')
+        self.assertEqual((env['LANG'], env['LC_ALL']), ('en_US.UTF-8', 'en_US.UTF-8'))
+
+    def test_parallel_only(self):
+        rows = cases(4, 'dev')
+        chosen = [w for w in rows.values() if bench.parallel_workload(w)]
+        self.assertEqual({w['tool'] for w in chosen}, {'grep', 'du', 'fd'})
+        self.assertEqual({w['name'] for w in chosen if w['tool'] == 'grep'},
+                         {'grep-tree-list', 'grep-tree-lines'})
+        for w in chosen:
+            for tag in ('cand_cmd', 'blood_cmd'):
+                cmd = w[tag]
+                self.assertEqual(cmd[cmd.index('-j') + 1], '4')
+
     def test_workers(self):
         for jobs in (1, 4):
             for split in (None, 'dev'):
