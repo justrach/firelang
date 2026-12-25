@@ -88,6 +88,8 @@ python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --seed 7 --case 4711
 
 What does not fit is told, not cut: a width, a precision or a text of 1 GiB or more ends the program with status 2. `test_fawk.py --large` checks that, which takes up to 12 GB of memory. `CONVFMT` and `OFMT` may ask for up to 4,000 digits.
 
+For supported GNU extensions, diagnostic messages and differences on macOS, see [GNU awk features in fawk](../../docs/gnu-awk.md).
+
 ## Normalized Benchmark Runner
 
 Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.

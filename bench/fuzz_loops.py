@@ -738,8 +738,13 @@ def program(loops, unused):
 SHIMS = ('os', 'heap', 'float')
 WINE = ['env', '-i', 'HOME=/tmp', 'PATH=/usr/bin:/bin', 'LANG=C.UTF-8', 'WINEDEBUG=-all']
 TARGETS = {platform.machine(): ([], ['cc'], ['-lm', '-pthread'], [], SHIMS),
-           'arm64': (['--linux-arm64'], ['aarch64-linux-gnu-gcc', '-static'], ['-lm', '-pthread'], ['qemu-aarch64'], SHIMS),
+           'linux-arm64': (['--linux-arm64'], ['aarch64-linux-gnu-gcc', '-static'], ['-lm', '-pthread'], ['qemu-aarch64'], SHIMS),
            'windows': (['--windows-x64'], ['x86_64-w64-mingw32-gcc'], [], WINE, ('os_win', 'heap', 'float'))}
+
+
+def requested_targets(args):
+    # platform.machine() is 'arm64' on Apple Silicon. Keep it distinct from the Linux cross build.
+    return [platform.machine()] + ['linux-arm64'] * args.arm64 + ['windows'] * args.windows
 
 
 def prepare(target, tmp):
@@ -778,7 +783,7 @@ def main():
     ap.add_argument('--first', action='store_true', help='stop at the first batch that is wrong, for a compiler broken on purpose')
     ap.add_argument('--keep', type=Path, help='write each failing program here, cut down')
     a = ap.parse_args()
-    targets = [platform.machine()] + ['arm64'] * a.arm64 + ['windows'] * a.windows
+    targets = requested_targets(a)
     r = random.Random(a.seed)
     done, bad, rejected = 0, [], 0
     with tempfile.TemporaryDirectory(prefix='fire-loops-') as d:

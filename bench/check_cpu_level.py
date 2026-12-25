@@ -267,7 +267,7 @@ def check(firec, work, qemu, native, quiet=False):
 
 def check_linked(firec, work, qemu, native):
     """What `firec build` makes with Zig: a static file that needs no loader."""
-    sC, exe = work / 'program.fire', work / 'program'
+    source, exe = work / 'program.fire', work / 'program'
     source.write_text(PROGRAM)
     tool(firec, 'build', '--release', '--target', 'linux-x64-v3', source, '-o', exe)
     text = tool('readelf', '-lWd', exe)

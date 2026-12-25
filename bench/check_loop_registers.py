@@ -1136,6 +1136,54 @@ partial def go(n: u64, x: u64, y: u64, z: u64, w: u64) : u64 :=
   u64 x = p, y = q, z = 5, w = p ^ q;
   for (; n; n--) { u64 s = (x + n) * (y ^ z) ^ 3 * w + 5, t = x ^ y * n; x = y + 1; y = z + s; z = w; w = t; }
   return (x * 31 ^ y) * 31 ^ z * 7 ^ w;'''),
+    # fuzz_loops seed 1, batches 41 and 64. On ARM64, computing argument ten
+    # again reads the old ninth argument while the new ninth is still live.
+    'general_tail_flags': (f'''
+partial def go(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, x: bool, y: bool) : u64 :=
+  if n = 0 then (if x then 2 else 0) + (if y then 1 else 0) else
+  go(n - 1, a, b, c, d, e, f, g, !x, !x)
+{MAIN}go(n, 1, 2, 3, 4, 5, 6, 7, p < q, p = q)''', '''
+  u64 x = p < q, y = p == q;
+  for (; n; n--) { y = !x; x = !x; }
+  return 2 * x + y;'''),
+    'general_tail_words': (f'''
+partial def go(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, x: u64, y: u64) : u64 :=
+  if n = 0 then Bit.add(Bit.mul(x, 31), y) else
+  go(n - 1, a, b, c, d, e, f, g, Bit.add(x, 1), Bit.add(x, 2))
+{MAIN}go(n, 1, 2, 3, 4, 5, 6, 7, p, q)''', '''
+  u64 x = p, y = q;
+  for (; n; n--) { y = x + 2; x++; }
+  return x * 31 + y;'''),
+    'general_tail_swap': (f'''
+partial def go(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, x: bool, y: bool) : u64 :=
+  if n = 0 then (if x then 2 else 0) + (if y then 1 else 0) else
+  go(n - 1, a, b, c, d, e, f, g, y, !x)
+{MAIN}go(n, 1, 2, 3, 4, 5, 6, 7, p < q, p = q)''', '''
+  u64 x = p < q, y = p == q;
+  for (; n; n--) { u64 t = x; x = y; y = !t; }
+  return 2 * x + y;'''),
+    'general_tail_float': (f'''
+partial def go(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, x: u64, y: u64) : u64 :=
+  if n = 0 then Bit.xor(Bit.mul(x, 31), y) else
+  go(n - 1, a, b, c, d, e, f, g, Float.add(x, {ONE}), Float.add(x, {TWO}))
+{MAIN}go(n, 1, 2, 3, 4, 5, 6, 7, f, g)''', '''
+  for (; n; n--) { g = U(D(f) + 2); f = U(D(f) + 1); }
+  return f * 31 ^ g;'''),
+    # At sixteen parameters every argument past the eighth but the last
+    # needs its own waiting place. Send a value through all of them.
+    'general_tail_16': (f'''
+partial def go(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64,
+               x: u64, y: u64, z: u64, h: u64, i: u64, j: u64, k: u64, l: u64) : u64 :=
+  if n = 0 then Bit.xor(Bit.mul(x, 31), l) else
+  go(n - 1, a, b, c, d, e, f, g, Bit.add(x, 1), Bit.add(x, 2), Bit.add(y, 3), Bit.add(z, 4),
+     Bit.add(h, 5), Bit.add(i, 6), Bit.add(j, 7), Bit.add(k, 8))
+{MAIN}go(n, 1, 2, 3, 4, 5, 6, 7, p, q, 8, 9, 10, 11, 12, 13)''', '''
+  u64 v[8] = {p, q, 8, 9, 10, 11, 12, 13};
+  for (; n; n--) {
+    for (int i = 7; i > 0; i--) v[i] = v[i - 1] + i + 1;
+    v[0]++;
+  }
+  return v[0] * 31 ^ v[7];'''),
     # Every parameter of the next round is needed by one that is computed later.
     'general_rotate': (f'''{FAR}
 partial def go(n: u64, x: u64, y: u64, z: u64, w: u64) : u64 :=
@@ -1901,7 +1949,7 @@ partial def leaf(x: u64, y: u64) : u64 := Bit.xor(Bit.mul(x, 1099511628211), Bit
     if (u < 77) { x += 81985529216486895u; acc = v; } else { x ^= v; acc = v * 1099511628211u + 1; }
   }
   return (acc ^ x) + (p * 1099511628211u ^ q ^ 81985529216486895u);'''),
-    # A new Stat is 64 bytes of the frame that are cleared through a pointer, next to stored parameters.
+    # A new Stat is 112 bytes of the frame that are cleared through a pointer, next to stored parameters.
     'buffer_stat': (f'''
 partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
   let s := statNew();
@@ -1911,6 +1959,17 @@ partial def look(x: u64, y: u64, z: u64, w: u64) : u64 :=
 {MAIN}
   Bit.add(look(p, q, n, 7), Bit.mul(look(q, n, 11, p), 9))''', '''
   return p * 3 * q + (n ^ 35) + (q * 3 * n + (11 ^ p * 5)) * 9;'''),
+    # The last paired zero store uses offset 96 from the Stat pointer.
+    # Keep two live parameters at offsets 96 and 104 from SP. A frame
+    # reload must distinguish the two bases even at the same offset.
+    'buffer_stat_pair': (f'''
+partial def look(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, x: u64, y: u64) : u64 :=
+  let s := statNew();
+  let t := Bit.add(Bit.mul(x, 3), statSize(s));
+  let u := Bit.xor(y, statBlocks(s));
+  Bit.add(Bit.add(t, u), Bit.add(Bit.add(a, b), Bit.add(Bit.add(c, d), Bit.add(Bit.add(e, f), Bit.add(g, h)))))
+{MAIN}look(n, 1, 2, 3, 4, 5, 6, 7, p, q)''', '''
+  return n + 28 + 3 * p + q;'''),
 }
 
 # Each go has already checked byteLen(b) >= 8. The two forms agree there,
@@ -2385,7 +2444,9 @@ MUTATIONS = [
     ('arm.fire', 'wordAt(a):=if a>=pc()then 0 else let f:=ce', 'wordAt(a):=let f:=ce', 'linux-arm64', 'first_branch'),
     ('frame.fire', ';let b:=cD(n,h);let c:=', ';let b:=false;let c:=', 'linux-arm64', 'general_rotate'),
     ('frame.fire', 'ce(e)=5&&(b6(e)=h||cD(loSO(e,8),h)))||cD', 'ce(e)=5&&b6(e)=h)||cD', 'linux-arm64', 'general_scaled'),
-    ('frame.fire', 'else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then aH(i,h)else 0', 'else h);if b&&!k then aH(i,h)+cgTail(e2(p),n,i+1)else cgTail(e2(p),n,i+1)', 'linux-arm64', 'general_rotate'),
+    ('frame.fire', 'else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then cgMo(h,cgArg(i))else 0', 'else h);if b&&!k then cgMo(h,cgArg(i))+cgTail(e2(p),n,i+1)else cgTail(e2(p),n,i+1)', 'linux-arm64', 'general_rotate'),
+    ('frame.fire', 'if b then cgArg(i)else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then cgMo(h,cgArg(i))else 0',
+     'if b then 16384+i else h);let d:=cgTail(e2(p),n,i+1);if b&&!k then aH(i,h)else 0', 'arm64', 'general_tail_'),
     # Constants: the fields of a mask, equal halves, operands that change places, and registers of their own.
     ('arm.fire', 's*2048)+(s-r)%s*65536+k', 's*2048)+r*65536+k', 'linux-arm64', 'const_masks'),
     ('arm.fire', '65536-s*2048)+(s-r)%', '65536-s*1024)+(s-r)%', 'linux-arm64', 'const_masks'),
@@ -2539,7 +2600,15 @@ def main() -> int:
                         print(f'{"CAUGHT" if bad else "NOT CAUGHT"} {v[0]} {file}: {old!r} -> {new!r}: {bad}', flush=True)
                     continue
                 kind = next((k for k, (programs, _) in sets.items() if any(n.startswith(name) for n in programs)), 'shapes')
-                run = [v for v in todo if v[0].startswith(where) and v[2] == '--lib' and (v[1] == 'linux-arm64' or v[1].endswith('x64'))]
+                # Match the code generator, independent of the runner label.
+                # Linux ARM64 may be native or under qemu. The 'native'
+                # cases exercise the x64 generator and its shape oracle.
+                if where == 'arm64':
+                    run = [v for v in todo if v[2] == '--lib' and v[1].endswith('arm64')]
+                elif where == 'native':
+                    run = [v for v in todo if v[2] == '--lib' and v[1] == host and host.endswith('x64')]
+                else:
+                    run = [v for v in todo if v[2] == '--lib' and v[1] == where]
                 if not run or kind not in sets:
                     print(f'SKIP mutation in {file} ({where} cannot run here)')
                     continue

@@ -10,13 +10,12 @@ usage: fuzz_buffers.py [--seed N] [--batches N] [--loops N] [--arm64] [--windows
 """
 import argparse
 import copy
-import platform
 import random
 import sys
 import tempfile
 from pathlib import Path
 
-from fuzz_loops import FIREC, M, OPS, build_and_run, prepare
+from fuzz_loops import FIREC, M, OPS, build_and_run, prepare, requested_targets
 
 SIZE = 64
 KIND = {'B': 'Bytes', 'M': 'MutBytes', 'V': 'View'}
@@ -331,7 +330,7 @@ def main():
     ap.add_argument('--keep', type=Path, help='write each failing program here, cut down')
     a = ap.parse_args()
     r, done, bad, rejected = random.Random(a.seed), 0, 0, 0
-    targets = [platform.machine()] + ['arm64'] * a.arm64 + ['windows'] * a.windows
+    targets = requested_targets(a)
     with tempfile.TemporaryDirectory(prefix='fire-buffers-') as d:
         tmp = Path(d)
         for target in targets:

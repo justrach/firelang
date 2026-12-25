@@ -20,7 +20,8 @@ jobs:
         # The random programs take longer than everything else together, so they have machines of their own.
         part: [checks, loops, statements, bounds, proofs]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The checks job also runs the mutation suites and cross-compiles all tools.
+    timeout-minutes: ${{ matrix.part == 'checks' && 60 || 30 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

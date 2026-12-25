@@ -8,14 +8,13 @@ sixteen are handed to the next round over the stack. The names are numbers, flag
 usage: fuzz_names.py [--seed N] [--batches N] [--arm64] [--windows] [--firec PATH]
 """
 import argparse
-import platform
 import random
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fuzz_loops import FIREC, build_and_run, prepare  # noqa: E402
+from fuzz_loops import FIREC, build_and_run, prepare, requested_targets  # noqa: E402
 
 M = (1 << 64) - 1
 OPS = {'+%': lambda a, b: (a + b) & M, '-%': lambda a, b: (a - b) & M, '*%': lambda a, b: (a * b) & M, '^': lambda a, b: a ^ b,
@@ -178,7 +177,7 @@ def main():
     ap.add_argument('--windows', action='store_true', help='also run the Windows x64 code under wine (needs mingw-w64)')
     ap.add_argument('--firec', type=Path, default=FIREC, help='compiler to test')
     a = ap.parse_args()
-    targets = [platform.machine()] + ['arm64'] * a.arm64 + ['windows'] * a.windows
+    targets = requested_targets(a)
     r, done, bad, wide = random.Random(a.seed), 0, 0, 0
     with tempfile.TemporaryDirectory(prefix='fire-names-') as d:
         tmp = Path(d)

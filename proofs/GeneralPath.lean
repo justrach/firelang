@@ -2,9 +2,9 @@ import Std
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
--- Model-level soundness of the general ARM64 path: `cgTry`, `cgLift`, `cgSpill` and `cgTail`
--- in bootstrap/frame.fire, `cgInst` in bootstrap/generate.fire and `scalarFinish` in
--- bootstrap/scalar.fire. The same evaluator as in register loops, `aB`, compiles the operations.
+-- Model-level soundness of the general ARM64 path: `cgTry`, `cgLift`, `cgSpill`, `cgTail`
+-- and `cgArg` in bootstrap/frame.fire, `cgInst` in bootstrap/generate.fire and `scalarFinish`
+-- in bootstrap/scalar.fire. The same evaluator as in register loops, `aB`, compiles the operations.
 --
 -- A variable has a home that nothing else writes: a register the callee preserves, or a slot
 -- of the frame. The invariants:
@@ -16,8 +16,9 @@ import Lean.Util.CollectAxioms
 --      records of what a register holds are empty here (`lRe` in `cgStart`).
 --   3. `cgSpill` leaves an operand for later only if no operand after it has a call.
 --   4. `cgTail` writes an argument to its home at once only if no later argument reads that
---      home. The others wait in x0..x7, which `aB` does not use. What an argument reads is what
---      its code reads, which can be more than the variables in it: with `t := w * 8`, a load at
+--      home. The others wait in their argument registers x0..x7 or outgoing slots. The
+--      staged model shows that scratch writes cannot disturb those places. An argument
+--      can read more homes than the variables in it suggest. With `t := w * 8`, a load at
 --      `t` becomes [x11, w, lsl #3] (`loopScaleOf`). `tail_sound` needs a list of the read homes
 --      that leaves none out; that is its assumption `Complete`. `cgReads` makes the list, and it
 --      follows the same let as `loopScaleOf`. Nothing else here asks what a later expression
@@ -339,6 +340,97 @@ theorem tail_sound (seen : Expr → List Nat) (code : Expr → Expr) (complete :
           exact free (List.any_eq_true.2 ⟨a, ha, by simpa using complete a.2 _ hx⟩)
         simp only [set]; rw [ite_eq_right this]
 
+-- `cgArg` assigns a distinct place to each waiting value. Slot indices here are byte
+-- offsets. `Cj` takes the largest argument count in the program, at least this arity.
+def cgArg (i : Nat) : Home := if i < 8 then .reg i else .slot (i * 8 - 64)
+def outgoing (n : Nat) : Nat := if n > 12 then (n - 8) * 8 else 32
+
+theorem cgArg_layout (i arity n : Nat) (index : i < arity) (small : arity ≤ 16) (bound : arity ≤ n) :
+    (i < 8 ∧ cgArg i = .reg i) ∨
+    (8 ≤ i ∧ i ≤ 15 ∧ cgArg i = .slot (i * 8 - 64) ∧ i * 8 - 64 + 8 ≤ outgoing n) := by
+  by_cases h : i < 8
+  · exact .inl ⟨h, by simp [cgArg, h]⟩
+  · refine .inr ⟨by omega, by omega, by simp [cgArg, h], ?_⟩
+    unfold outgoing
+    split <;> omega
+
+-- Parameter homes remain in the logical file `m` of `tail`. A separate state models
+-- argument registers, scratch registers and outgoing slots. This relies on `cgSt`
+-- placing homes beyond the outgoing area or in preserved registers, and on `spill_sound`
+-- leaving no call that can reuse the argument places. A later expression can overwrite
+-- scratch registers arbitrarily, as can the slot-to-slot move via x9 on the way back.
+def scratch (s : State) (values : File) : State :=
+  { s with reg := fun r => if 8 ≤ r ∧ r < 19 then values r else s.reg r }
+
+def stage (s : State) (h : Home) (v : Nat) : State :=
+  match h with
+  | .reg r => { s with reg := set s.reg r v }
+  | .slot k => { s with slot := set s.slot k v }
+
+theorem scratch_preserves (s : State) (values : File) (i : Nat) :
+    read (scratch s values) (cgArg i) = read s (cgArg i) := by
+  unfold cgArg
+  split <;> simp only [read, scratch] <;> split <;> omega
+
+theorem stage_read (s : State) (v i j : Nat) :
+    read (stage s (cgArg i) v) (cgArg j) = if j = i then v else read s (cgArg j) := by
+  unfold cgArg
+  split <;> split <;> simp only [stage, read, set]
+  · rw [ite_eq_right (by omega)]
+  · rw [ite_eq_right (by omega)]
+  · have same : j * 8 - 64 = i * 8 - 64 ↔ j = i := by omega
+    simp only [same]
+
+-- The same left-to-right decisions as `tail`, now saving and reloading each delayed
+-- argument in the actual place chosen for its index. `clobber` supplies arbitrary
+-- scratch results from argument evaluation and, separately, from a final move.
+def staged (place : Nat → Home) (seen : Expr → List Nat) (code : Expr → Expr)
+    (clobber : Nat → Bool → File) : Nat → List (Nat × Expr) → File → State → File × State
+  | _, [], m, s => (m, s)
+  | i, (h, e) :: l, m, s =>
+    let t := scratch s (clobber i false)
+    let v := (code e).value m
+    if l.any (fun a => (seen a.2).contains h) then
+      let rest := staged place seen code clobber (i + 1) l m (stage t (place i) v)
+      (set rest.1 h (read rest.2 (place i)), scratch rest.2 (clobber i true))
+    else staged place seen code clobber (i + 1) l (set m h v) t
+
+theorem staged_refines (seen : Expr → List Nat) (code : Expr → Expr) (clobber : Nat → Bool → File)
+    (i : Nat) (l : List (Nat × Expr)) (m : File) (s : State) :
+    let result := staged cgArg seen code clobber i l m s
+    result.1 = tail seen code l m ∧ ∀ j < i, read result.2 (cgArg j) = read s (cgArg j) := by
+  induction l generalizing i m s with
+  | nil => exact ⟨rfl, fun _ _ => rfl⟩
+  | cons a l ih =>
+    simp only [staged, tail]
+    split
+    · obtain ⟨same, keep⟩ := ih (i + 1) m (stage (scratch s (clobber i false)) (cgArg i) ((code a.2).value m))
+      constructor
+      · rw [same, keep i (by omega), stage_read, ite_eq_left rfl]
+      · intro j hj
+        rw [scratch_preserves, keep j (by omega), stage_read, ite_eq_right (by omega), scratch_preserves]
+    · obtain ⟨same, keep⟩ := ih (i + 1) (set m a.1 ((code a.2).value m)) (scratch s (clobber i false))
+      refine ⟨same, fun j hj => ?_⟩
+      rw [keep j (by omega), scratch_preserves]
+
+theorem staged_sound (seen : Expr → List Nat) (code : Expr → Expr) (complete : Complete seen code)
+    (clobber : Nat → Bool → File) (l : List (Nat × Expr)) (m : File) (s : State)
+    (distinct : (l.map Prod.fst).Nodup) :
+    ∀ a ∈ l, (staged cgArg seen code clobber 0 l m s).1 a.1 = (code a.2).value m := by
+  rw [(staged_refines seen code clobber 0 l m s).1]
+  exact tail_sound seen code complete l m distinct
+
+-- Suffix at the ninth argument. Its new value 42 must wait until the next argument
+-- has read the old home. Computing that argument leaves 9 in x8, losing 42 if the
+-- index is used as a register number instead of going through `cgArg`.
+theorem tail_scratch_counterexample :
+    let args : List (Nat × Expr) := [(0, .const 42), (1, .op (· + ·) (.var 0) (.const 1))]
+    let m : File := fun _ => 8
+    let s : State := ⟨fun _ => 0, fun _ => 0⟩
+    let clobber := fun (i : Nat) (_ : Bool) (r : Nat) => if i = 9 ∧ r = 8 then 9 else 0
+    (staged Home.reg Expr.vars id clobber 8 args m s).1 0 ≠ 42 ∧
+    (staged cgArg Expr.vars id clobber 8 args m s).1 0 = 42 := by decide
+
 -- The code may compute a variable t again from the let that made it, where `pick` says so, and
 -- then reads the variables of the let. Those have not changed since: `Fresh`.
 def fold (lets : Nat → Option Expr) (pick : Nat → Bool) : Expr → Expr
@@ -484,7 +576,8 @@ theorem rebind_clash_counterexample :
 
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let thms := [``value_congr, ``eval_sound, ``lift_sound, ``tree_sound, ``finish_sound, ``spill_quiet, ``spill_sound,
-    ``tail_other, ``tail_sound, ``reads_complete, ``fold_value, ``tail_fold_sound, ``rebind_other, ``rebind_sound, ``lift_overlap_counterexample, ``lift_in_place_counterexample,
+    ``tail_other, ``tail_sound, ``cgArg_layout, ``scratch_preserves, ``stage_read, ``staged_refines, ``staged_sound,
+    ``tail_scratch_counterexample, ``reads_complete, ``fold_value, ``tail_fold_sound, ``rebind_other, ``rebind_sound, ``lift_overlap_counterexample, ``lift_in_place_counterexample,
     ``finish_branch_counterexample,
     ``finish_record_counterexample, ``spill_order_counterexample, ``tail_swap_counterexample,
     ``tail_unseen_counterexample, ``rebind_clash_counterexample]

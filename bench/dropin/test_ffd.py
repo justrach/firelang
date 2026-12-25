@@ -946,13 +946,15 @@ def thread_suite(candidate, ref_fd, base):
             path.chmod(0o755)
     run = plain
 
-    # A current directory that was deleted in the meantime.
+    # A current directory that was deleted in the meantime. Give these
+    # tiny searches enough time to sort even when a worker is descheduled.
+    # thread_suite separately compares streaming and buffered output.
     for args in ([], ['.', '.'], ['.', './', str(base / 'roots/y')], ['-a'], ['-C', '.'], ['-C', 'x/..'], ['-C', str(base / 'roots/w')], ['.', '../roots/w']) if recent else ():
         gone = base / 'gone'
         ends = []
         for binary in (ref_fd, candidate):
             gone.mkdir()
-            ends.append(run(binary, args, gone, preexec_fn=lambda: os.rmdir(gone)))
+            ends.append(run(binary, ['--max-buffer-time=100000', *args], gone, preexec_fn=lambda: os.rmdir(gone)))
         if ends[0] != ends[1]:
             raise AssertionError(f'deleted directory: {args!r}: expected={ends[0]!r} got={ends[1]!r}')
         passed += 1
@@ -1040,8 +1042,11 @@ def around_suite(candidate, ref_fd, base):
     names = ('x', 'xy', 'y', 'y2', '2', 'k', 'g', '.h', 'a.b')
     passed = 0
 
-    def agree(args, place):
+    def agree(args, place, delay='100000'):
         nonlocal passed
+        # Pin the same deadline on both sides. With fd's default deadline
+        # one walk can stream while the other finishes in time to sort.
+        args = ['--max-buffer-time', delay, *args]
         def run(binary, count):
             done = subprocess.run([str(binary), count, *args], cwd=place, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
             # Equal paths may be spelled differently, and their relative
@@ -1052,8 +1057,9 @@ def around_suite(candidate, ref_fd, base):
             want = run(ref_fd, count)
             got = run(candidate, count)
             if got != want:
+                at = next((i for i, pair in enumerate(zip(want[1], got[1])) if pair[0] != pair[1]), min(len(want[1]), len(got[1])))
                 raise AssertionError(f'roots around the first: {count} {args!r} in {place.name}: expected rc={want[0]}, err={want[2][:4]!r}, got rc={got[0]}, '
-                                     f'err={got[2][:4]!r}, missing={sorted(set(want[1]) - set(got[1]))[:8]!r} extra={sorted(set(got[1]) - set(want[1]))[:8]!r}')
+                                     f'err={got[2][:4]!r}, first difference at {at}: fd {want[1][at:at+80]!r}, ffd {got[1][at:at+80]!r}')
             passed += 1
 
     # The second one is large enough for several threads.
@@ -1075,6 +1081,8 @@ def around_suite(candidate, ref_fd, base):
             agree(['-HI', '-E', glob, '.', 'x/y', 'x'], place)
             agree(['-a', '-E', glob, '.', 'x/y/', '.'], place)
             agree(['-a', '-E', glob, '.', f'{place}/x/y/', 'x'], place)
+        # Compare the same overlapping roots in forced walk order, too.
+        agree(['-E', '/x/y/g', '.', 'x/z/y', 'x', '.'], place, delay='0')
         everywhere = sorted(set(dirs))
         for _ in range(60):
             globs = [rng.choice(('', '/', '/', '!')) + '/'.join(rng.choice((*names, '*', '?', 'y*', '**', '[xy]', '{x,y2}')) for _ in range(rng.choice((1, 1, 2, 3))))
@@ -1425,7 +1433,11 @@ def look_suite(candidate, ref_fd, base):
 
     # Which results are first, and which two ls gets at a time, is settled with one thread only: fd hands them on as
     # they come. On a terminal ls aligns the names that it gets together.
-    for args in ([], ['.'], ['-a'], ['-0'], ['-1', '-j1'], ['-q'], ['--max-results=2', '-j1'], ['-x', 'echo'], ['-X', 'echo'], ['--batch-size=2', '-j1'], ['--color=always'], ['--color=never', '.', 'kinds'], ['--hyperlink=always'], ['nothing'], ['-C', 'kinds'], ['--path-separator=XX'],
+    # A custom separator makes every ls lookup fail. GNU ls prints errors
+    # in argument order. Compare the full list with one worker and a single
+    # failing name with default and explicit parallelism.
+    for args in ([], ['.'], ['-a'], ['-0'], ['-1', '-j1'], ['-q'], ['--max-results=2', '-j1'], ['-x', 'echo'], ['-X', 'echo'], ['--batch-size=2', '-j1'], ['--color=always'], ['--color=never', '.', 'kinds'], ['--hyperlink=always'], ['nothing'], ['-C', 'kinds'], ['--path-separator=XX', '-j1'],
+                 ['--path-separator=XX', '^myREADME$'], ['--path-separator=XX', '-j4', '^myREADME$'],
                  ['-t', 'd'], ['-aT'], ['--strip-cwd-prefix'], ['.', 'kinds', '--list-details']):
         for more in ('-l', '--list-details'):
             agree([more, *args])
