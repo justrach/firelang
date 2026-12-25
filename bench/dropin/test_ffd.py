@@ -59,6 +59,24 @@ def run_tool(binary, args, cwd, env):
     )
 
 
+def deadline_reference(ref_fd, args, place, env, buffered=None):
+    """Establish the requested order before invoking the candidate.
+
+    fd 10.5.2 can sort a small result even with a zero deadline if its
+    receiver starts after the traversal ends. Retry only that exact buffered
+    output. A reference error or failure to exercise the mode fails the test.
+    """
+    for attempt in range(10):
+        ref = run_tool(ref_fd, args, place, env)
+        if ref.returncode or ref.stderr or not ref.stdout:
+            raise AssertionError(f'fd buffering {args!r}: {ref!r}')
+        if ref.stdout != buffered:
+            if attempt:
+                print(f'fd returned the buffered order {attempt} times before streaming with {args!r}')
+            return ref
+    raise AssertionError(f'fd did not exercise streaming in 10 runs with {args!r}')
+
+
 def build_fixtures(root):
     (root / '.git').mkdir()
     (root / '.gitignore').write_text(
@@ -674,8 +692,10 @@ def thread_suite(candidate, ref_fd, base):
     env = make_env(home)
     recent = version_of(ref_fd) >= (10, 5, 2)
     passed = 0
+    binaries = {}
 
     def run(binary, args, place, **more):
+        binary = binaries.get(binary, binary)
         done = subprocess.run([str(binary), *args], cwd=place, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, **more)
         end = b'\0' if b'\0' in done.stdout else b'\n'
         return done.returncode, done.stdout.split(end), sorted(done.stderr.splitlines())
@@ -780,16 +800,7 @@ def thread_suite(candidate, ref_fd, base):
         buffered = None
         for delay in ('100000', '0', '1'):
             args = ['-j1', '--max-buffer-time', delay, *flags]
-            for attempt in range(10):
-                ref = run_tool(ref_fd, args, place, env)
-                if ref.returncode or not ref.stdout:
-                    raise AssertionError(f'fd buffering {args!r}: {ref!r}')
-                if ref.stdout != buffered:
-                    break
-            else:
-                raise AssertionError(f'fd did not exercise streaming in 10 runs with {args!r}')
-            if attempt:
-                print(f'fd returned the buffered order {attempt} times before streaming with {args!r}')
+            ref = deadline_reference(ref_fd, args, place, env, buffered)
             if delay == '100000':
                 buffered = ref.stdout
             cand = run_tool(candidate, args, place, env)
@@ -921,7 +932,6 @@ def thread_suite(candidate, ref_fd, base):
         if k % 5 == 0 and '.git' not in x.parts and not any(x in y.parents for y in shut):
             shut.append(x)
     someone = {}
-    binaries = {}
     if os.geteuid() == 0:
         someone = {'user': 65534, 'group': 65534, 'extra_groups': []}
         base.chmod(0o755)
@@ -934,8 +944,6 @@ def thread_suite(candidate, ref_fd, base):
     try:
         for k, path in reversed(list(enumerate(shut))):
             path.chmod((0, 0o444, 0o111)[k % 3])
-        plain = run
-        run = lambda binary, args, where, **more: plain(binaries.get(binary, binary), args, where, **more)
         for args in (['-u'], [], ['-L', '-u'], ['-t', 'e', '-u'], ['-S', '+1b', '-u'], ['--one-file-system', '-u'], ['-a', '-u'], ['.', 'top0', './top1', '-u'],
                      ['--owner', '65534', '-u'], ['--owner', '!65534', '-u'], ['--owner', ':!0', '-u']):
             check(args, place, wants=someone, **someone)
@@ -970,9 +978,9 @@ def thread_suite(candidate, ref_fd, base):
         for args in (['x'], ['x', 'd'], ['x', 'l'], ['x', 'e'], ['x', 'e', 'd', 'l'], ['x', '-S-1b'], ['x', '--changed-within=1d'], ['x', '-L'], ['x', 'd', 'l', '-L']):
             check(['-u', *(f'-t{x}' if len(x) == 1 else x for x in args)], place, counts=(['-j1'], ['-j4']), wants=someone, **someone)
     finally:
+        binaries.clear()
         for path in shut:
             path.chmod(0o755)
-    run = plain
 
     # A current directory that was deleted in the meantime. Give these
     # tiny searches enough time to sort even when a worker is descheduled.
@@ -1082,7 +1090,12 @@ def around_suite(candidate, ref_fd, base):
             out = sorted_lines(done.stdout, binary) if count == '-j4' else done.stdout
             return done.returncode, out, done.stderr
         for count in ('-j1', '-j4'):
-            want = run(ref_fd, count)
+            if count == '-j1' and delay == '0':
+                buffered = deadline_reference(ref_fd, [count, '--max-buffer-time', '100000', *args[2:]], place, env)
+                ref = deadline_reference(ref_fd, [count, *args], place, env, buffered.stdout)
+                want = ref.returncode, ref.stdout, ref.stderr
+            else:
+                want = run(ref_fd, count)
             got = run(candidate, count)
             if got != want:
                 at = next((i for i, pair in enumerate(zip(want[1], got[1])) if pair[0] != pair[1]), min(len(want[1]), len(got[1])))
