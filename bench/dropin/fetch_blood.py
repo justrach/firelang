@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""fetch_blood.py PLATFORM DIR: the released Blood tools that ours are timed against, for linux-x64, linux-arm64 or
-macos-arm64. Each address has the SHA-256 of its file in it, which has to match."""
+"""Fetch or verify the pinned Blood CLI releases used in Fire comparisons."""
+import argparse
 import hashlib
 import io
 from pathlib import Path
-import sys
 import tarfile
-from urllib.request import urlopen
+from tempfile import TemporaryDirectory
+from urllib.request import Request, urlopen
 
 RELEASES = {
     ('bgrep', '0.1.9'): {
@@ -32,18 +32,47 @@ RELEASES = {
 }
 
 
-def main():
-    platform, out = sys.argv[1], Path(sys.argv[2])
-    out.mkdir(parents=True, exist_ok=True)
+def fetch(platform, out, *, require_stable=False, verify=False):
+    binaries = {}
     for (tool, version), files in RELEASES.items():
         digest = files[platform]
-        with urlopen(f'https://anoma.ly/release/{tool}/files/{digest}/{tool}-{version}-{platform}.tar.gz', timeout=60) as f:
+        base = f'https://anoma.ly/release/{tool}'
+        pinned = f'{base}/files/{digest}/{tool}-{version}-{platform}.tar.gz'
+        url = f'{base}/cli/stable/{platform}' if require_stable else pinned
+        with urlopen(Request(url, headers={'Cache-Control': 'no-cache'}), timeout=60) as f:
+            if require_stable and f.geturl() != pinned:
+                raise SystemExit(f'{tool} stable release changed: expected {pinned}, got {f.geturl()}')
             data = f.read()
-        assert hashlib.sha256(data).hexdigest() == digest, f'{tool}: another file than before'
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f'{tool}: archive SHA-256 mismatch for {pinned}')
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            (out / tool).write_bytes(archive.extractfile(tool).read())
-        (out / tool).chmod(0o755)
-        print(tool, version, platform)
+            binaries[tool] = archive.extractfile(tool).read()
+        if verify and (not (out / tool).is_file() or (out / tool).read_bytes() != binaries[tool]):
+            raise SystemExit(f'{out / tool} missing or different from {pinned}')
+        print(tool, version, platform, 'stable' if require_stable else 'pinned',
+              pinned, 'binary_sha256=' + hashlib.sha256(binaries[tool]).hexdigest())
+
+    # A changed pin or a failed download must not leave a mixed comparison set.
+    if not verify:
+        out.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=out) as tmp:
+            for tool, binary in binaries.items():
+                path = Path(tmp) / tool
+                path.write_bytes(binary)
+                path.chmod(0o755)
+                path.replace(out / tool)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('platform', choices=('linux-x64', 'linux-arm64', 'macos-arm64'))
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--require-stable', action='store_true',
+                        help='require each current stable release to match its pinned URL and digest')
+    parser.add_argument('--verify', action='store_true',
+                        help='compare existing executables with the downloaded releases without writing files')
+    args = parser.parse_args()
+    fetch(args.platform, args.directory, require_stable=args.require_stable, verify=args.verify)
 
 
 if __name__ == '__main__':

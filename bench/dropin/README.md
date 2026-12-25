@@ -98,16 +98,24 @@ For supported GNU extensions, diagnostic messages and differences on macOS, see 
 
 Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.
 
-The [manual Linux workflow](../../.github/workflows/dropin-held.yml) checks the stable Blood downloads against the pinned digests before comparing. The historical tables below describe older binaries. Use the recorded program hashes to identify each run.
+For a current comparison, check the five stable Blood releases before timing. The [manual Linux workflow](../../.github/workflows/dropin-held.yml) uses the same check. Choose `macos-arm64`, `linux-arm64` or `linux-x64` for the machine running the tools.
+
+```sh
+python3 -B bench/dropin/fetch_blood.py macos-arm64 .fire-build/blood --require-stable
+```
+
+Each stable download must resolve to its pinned release URL and match the archive SHA-256. If a release has changed, review the pins before running a new comparison. The command prints the executable hashes for comparison with `blood_binaries` in the benchmark JSON. Add `--verify` to check an existing directory against the downloads without replacing any files.
+
+Use the same command without `--require-stable` to reproduce a pinned run after Blood releases a newer version. Stable CLI releases and development builds can differ. The historical tables below describe older binaries.
 
 Run `bench/dropin/bench_normalized.py` on the public corpora for comparisons. Set `PATH` so `fd --version` reports the intended reference version (CI uses 10.5.2). The runner and the two `fd` conformance suites use this same executable.
 
 ```sh
 python3 -B bench/dropin/check_bench_normalized.py
 python3 -B bench/dropin/bench_corpora.py fetch --root DIR --splits dev,held
-python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split dev --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --out dev.json
+python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split dev --candidate-dir .fire-build/tools --blood-dir .fire-build/blood --threads 1 --out dev.json
 # Freeze the binaries before using the held-out split.
-python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --out held.json
+python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --candidate-dir .fire-build/tools --blood-dir .fire-build/blood --threads 1 --out held.json
 ```
 
 Each workload first runs the reference, Fire and Blood in separate processes. The runner checks stdout and exit status before taking any samples and checks them again on every warmup and timed run. Only parallel `fd` listings allow line sorting. Single-threaded traversals and awk arrays must agree byte for byte. A mismatch discards all timings for that workload. The remaining workloads still run, and the command exits nonzero after writing the JSON report. It records failed participants, exit codes, output sizes and digests, raw timings for passing workloads, and binary hashes. Run `--only fd --threads 4` separately to compare unordered parallel listings. Report the thread count and all mismatches alongside any comparison.

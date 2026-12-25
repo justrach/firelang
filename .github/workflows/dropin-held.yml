@@ -43,21 +43,7 @@ jobs:
         run: |
           mkdir evidence
           { git rev-parse HEAD; uname -a; lscpu; nproc; fd --version; rg --version; jq --version; } > evidence/host.log
-          python -B - <<'PY' 2>&1 | tee evidence/stable.log
-          import os, subprocess
-          from bench.dropin.fetch_blood import RELEASES
-          host = os.environ['HOST']
-          for (tool, version), files in RELEASES.items():
-              base = f'https://anoma.ly/release/{tool}'
-              url = f'{base}/cli/stable/{host}'
-              expected = f'{base}/files/{files[host]}/{tool}-{version}-{host}.tar.gz'
-              actual = subprocess.check_output(['curl', '-fsS', '--retry', '3', '--max-time', '30',
-                                                '-o', '/dev/null', '-w', '%{redirect_url}', url], text=True)
-              if actual != expected:
-                  raise SystemExit(f'{tool} stable release differs from {expected}: {actual}')
-              print(url, actual)
-          PY
-          python -B bench/dropin/fetch_blood.py "$HOST" .fire-build/blood 2>&1 | tee evidence/fetch-blood.log
+          python -B bench/dropin/fetch_blood.py "$HOST" .fire-build/blood --require-stable 2>&1 | tee evidence/stable.log
 
       - name: Build checked releases and disclose their trust boundaries
         run: |

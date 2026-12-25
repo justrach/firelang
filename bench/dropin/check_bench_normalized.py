@@ -1,13 +1,74 @@
 """Exercise the comparison gate without reading any held-out queries."""
+import hashlib
 import io
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import bench_normalized as bench
+import fetch_blood
+
+
+class BloodReleaseTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.out = Path(directory.name)
+        self.platform = 'macos-arm64'
+        self.binary = b'test binary'
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as archive:
+            for tool in ('bfd', 'bdu'):
+                member = tarfile.TarInfo(tool)
+                member.size = len(self.binary)
+                archive.addfile(member, io.BytesIO(self.binary))
+        self.data = buf.getvalue()
+        digest = hashlib.sha256(self.data).hexdigest()
+        self.pins = {(tool, '1.0'): {self.platform: digest} for tool in ('bfd', 'bdu')}
+        self.base = 'https://anoma.ly/release'
+        self.urls = {t: f'{self.base}/{t}/files/{digest}/{t}-1.0-{self.platform}.tar.gz' for t, _ in self.pins}
+
+    def fetch(self, *, stable=True, verify=False):
+        def download(req, timeout):
+            tool = req.full_url.split('/')[4]
+            expected = f'{self.base}/{tool}/cli/stable/{self.platform}' if stable else self.urls[tool]
+            self.assertEqual(req.full_url, expected)
+            response = io.BytesIO(self.data)
+            response.geturl = lambda: self.urls[tool]
+            return response
+
+        with patch.object(fetch_blood, 'RELEASES', self.pins), patch.object(fetch_blood, 'urlopen', download), \
+                patch('sys.stdout', new_callable=io.StringIO):
+            fetch_blood.fetch(self.platform, self.out, require_stable=stable, verify=verify)
+
+    def test_stable_and_pinned(self):
+        self.fetch(stable=False)
+        self.assertEqual((self.out / 'bfd').read_bytes(), self.binary)
+        self.fetch(verify=True)
+        (self.out / 'bdu').write_bytes(b'older')
+        with self.assertRaisesRegex(SystemExit, 'bdu.*different'):
+            self.fetch(verify=True)
+        self.assertEqual((self.out / 'bdu').read_bytes(), b'older')
+
+    def test_changed_release_does_not_mix_versions(self):
+        (self.out / 'bfd').write_bytes(b'original')
+        self.urls['bdu'] = self.urls['bdu'].replace('1.0-', '2.0-')
+        with self.assertRaisesRegex(SystemExit, 'bdu stable release changed'):
+            self.fetch()
+        self.assertEqual((self.out / 'bfd').read_bytes(), b'original')
+        self.assertFalse((self.out / 'bdu').exists())
+
+    def test_wrong_digest(self):
+        self.data += b'corrupt'
+        for stable in (True, False):
+            with self.assertRaisesRegex(SystemExit, 'SHA-256 mismatch'):
+                self.fetch(stable=stable)
+        self.assertEqual(list(self.out.iterdir()), [])
 
 
 def cases(jobs=1, split=None, *, flat_jq=False):
