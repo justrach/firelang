@@ -10,8 +10,6 @@
 -- Sections: words and buffers, OS calls, patterns (regex and glob, compiled to a small program
 -- and run as a lazily built DFA), ignore rules, entry filters, the walk, several threads, the
 -- command line.
---
--- What isMac() chooses, among others the number of threads, was not tested on macOS.
 
 -- Words and buffers. The `at`/`put` helpers are for cold code: out of range reads as 0.
 
@@ -1546,7 +1544,7 @@ def aRules() : u64 := 3        -- rules in the block being compiled
 def aBad() : u64 := 4          -- a pattern was malformed
 def aGlobal() : u64 := 5       -- the block of git's global excludes file
 def aBottom() : u64 := 6       -- where the stack begins
-def aCwd() : u64 := 7          -- the part of a prefix that is the current directory
+def aCwd() : u64 := 7          -- scratch while building one root's initial list
 def aOwn() : u64 := 8          -- by class, the blocks of the directory at hand
 def aStarved() : u64 := 15     -- 1: there was no descriptor for a file or directory
 def aDone() : u64 := 16        -- how many directories were read before threads were started
@@ -1574,6 +1572,19 @@ def tSize() : u64 := 129
 
 def slot(a: u64, b: u64) : u64 := Bit.and(Bit.add(Bit.mul(a, 5), b), 63)
 
+-- Pack the suffix as a block offset (1..64, leaving zero for a short
+-- name), but the prefix relative to its table. Its last bucket is word
+-- 128 of the block and would not fit in seven bits as a block offset.
+def ruleSlots(ends: u64, starts: u64) : u64 :=
+  Bit.or(Bit.shl(Bit.add(tEnds(), ends), 3), Bit.shl(starts, 19))
+
+def prefixOffset(slots: u64) : u64 := Bit.and(Bit.shr(slots, 16), 504)
+
+theorem ruleBucketsStayDistinct(ends: u64, starts: u64) :
+  ends < 64 && starts < 64 →
+    Bit.and(ruleSlots(ends, starts), 1016) = Bit.shl(Bit.add(tEnds(), ends), 3) &&
+    prefixOffset(ruleSlots(ends, starts)) = Bit.shl(starts, 3) := by decide
+
 -- A rule: these words, then the tokens of the directories it names, then those of the last
 -- segment. A token below 256 is that byte.
 def uNext() : u64 := 0
@@ -1591,11 +1602,13 @@ def tokStar() : u64 := 257
 def tokDirs() : u64 := 258     -- any number of whole directories, each with its slash
 def tokSet() : u64 := 1024     -- plus the offset in the block of 256 bits
 
--- The list of a directory: whether git's rules count, how many elements, then the elements in
--- the order they are to be asked.
+-- Keep the length of the working-directory prefix with each root's rules.
+-- Different roots can enter their first repository after all roots were
+-- pushed, including on another worker.
 def lGit() : u64 := 0
 def lCount() : u64 := 1
-def lFirst() : u64 := 2
+def lCwd() : u64 := 2
+def lFirst() : u64 := 3
 
 -- An element says how to get from an entry's path to the path a block's rules are about: skip so
 -- many bytes of the directory's prefix and put the text at eText before what is left.
@@ -1974,7 +1987,7 @@ partial def ask(a: Bytes, e: u64, last: u64, q: u64, s: Bytes, name: u64, slots:
   if block > 2199023255551 || block * 8 + 1032 > byteLen(a) then 0 else
   let general := byteGet64(a, block * 8);
   let ends := byteGet64(a, block * 8 + Bit.and(slots, 1016));
-  let starts := byteGet64(a, block * 8 + Bit.and(Bit.shr(slots, 16), 1016));
+  let starts := byteGet64(a, block * 8 + tStarts() * 8 + prefixOffset(slots));
   if Bit.or(general, Bit.or(ends, starts)) = 0 then ask(a, e + 5, last, q, s, name, slots, kind) else
   let from := Bit.and(name, 4294967295);
   let stop := Bit.shr(name, 32);
@@ -1990,9 +2003,9 @@ partial def verdict(a: Bytes, q: u64, s: Bytes, from: u64, n: u64, kind: u64) : 
   let list := at(a, Bit.add(q, qList()));
   let first := Bit.add(list, lFirst());
   let last := Bit.add(first, Bit.mul(at(a, Bit.add(list, lCount())), eSize()));
-  let ends := Bit.add(tEnds(), slot(byteAt(s, Bit.sub(stop, 2)), byteAt(s, Bit.sub(stop, 1))));
-  let starts := Bit.add(tStarts(), slot(byteAt(s, from), byteAt(s, Bit.add(from, 1))));
-  let slots := if n < 2 then 0 else Bit.or(Bit.shl(ends, 3), Bit.shl(starts, 19));
+  let ends := slot(byteAt(s, Bit.sub(stop, 2)), byteAt(s, Bit.sub(stop, 1)));
+  let starts := slot(byteAt(s, from), byteAt(s, Bit.add(from, 1)));
+  let slots := if n < 2 then 0 else ruleSlots(ends, starts);
   ask(a, first, last, q, s, Bit.or(from, Bit.shl(stop, 32)), slots, kind)
 
 -- Paths.
@@ -2156,8 +2169,9 @@ partial def copyClass(a: ByteBuf, els: Bytes, i: u64, class: u64) : ByteBuf :=
 partial def writeList(a: ByteBuf, els: Bytes, class: u64) : ByteBuf :=
   if class > kExplicit() then a else writeList(copyClass(a, els, 0, class), els, class + 1)
 
-partial def newList(a: ByteBuf, els: Bytes, git: bool) : ByteBuf :=
-  writeList(pushWord(pushWord(a, if git then 1 else 0), wordCount(els) / 5), els, 0)
+partial def newList(a: ByteBuf, els: Bytes, git: bool, cwd: u64) : ByteBuf :=
+  let header := pushWord(pushWord(a, if git then 1 else 0), wordCount(els) / eSize());
+  writeList(pushWord(header, cwd), els, 0)
 
 -- The elements of the parent's list that hold below a directory; `border` says that it is a
 -- repository of its own, where the rules git has for the one around it end.
@@ -2189,9 +2203,10 @@ partial def enter(a: ByteBuf, cfg: Bytes, names: Bytes, i: u64, q: u64, bits: u6
   let first := Bit.add(list, lFirst());
   let last := Bit.add(first, Bit.mul(at(byteBufBytes(a1), Bit.add(list, lCount())), eSize()));
   let e2 := inherit(e1, byteBufBytes(a1), first, last, border);
-  let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), at(byteBufBytes(a1), aCwd()), 0, 0) else e2;
+  let cwd := at(byteBufBytes(a1), Bit.add(list, lCwd()));
+  let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), cwd, 0, 0) else e2;
   let new := wordCount(byteBufBytes(a1));
-  let a2 := if changed then put(put(newList(a1, byteBufBytes(e3), git), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list) else a1;
+  let a2 := if changed then put(put(newList(a1, byteBufBytes(e3), git, cwd), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list) else a1;
   pushWord(a2, q)
 
 -- Entry filters.
@@ -3398,20 +3413,22 @@ def forAll(cfg: Bytes, a: Bytes, q: u64, bits: u64, down: u64) : u64 :=
   let f2 := if depth < byteGet64(cfg, cMinDepth() * 8) then Bit.or(f1, noLine()) else f1;
   if Bit.and(bits, bRules()) = 0 then f2 else if at(a, Bit.add(list, lCount())) = 0 then f2 else Bit.or(f2, bListed())
 
--- Decide about the entries from names[i..] on, of which `all` says what goes for all of them, where
--- there are no ignore rules and nothing else is out of the ordinary. With i odd, all that is left is
+-- Decide about the entries from names[i..] on, of which `all` says what goes for all of them.
+-- With ignore rules, let their verdict decide about dotfiles. With i odd, all that is left here is
 -- to match the names from names[i-1..] on. The answer is 0 if there is an entry of unknown type.
 partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64, all: u64) : ByteBuf :=
   if byteBufLen(names) < 48 then names else
   let back := byteBufGet64(names, nBack());
   let next := if Bit.and(i, 1) != 0 then byteBufLen(names)
-              else decideTypes(byteBufMutBytes(names), i, back, Bit.xor(Bit.shr(bits, typeShift()), none()), if Bit.and(bits, bHidden()) != 0 then 0 else 255, Bit.and(all, leaf() + noLine()), 0);
+              else decideTypes(byteBufMutBytes(names), i, back, Bit.xor(Bit.shr(bits, typeShift()), none()), if Bit.and(all, bHidden() + bListed()) != 0 then 0 else 255, Bit.and(all, leaf() + noLine()), 0);
   if next < byteBufLen(names) then byteBufSet64(names, nAnswer(), 0) else
   let last := byteBufGet64(names, nBack());
   let end := byteBufLen(names);
   let first := Bit.and(i, 18446744073709551614);
   -- If all are looked at here, none gets a line and there is no directory, nobody has to go through them.
-  let leafy := Bit.shr(last, 32) = 0 && nameWord(byteBufBytes(names), Bit.sub(first, 8)) = none();
+  -- On a DFA resume the preceding word may be filename bytes, even
+  -- eight 0xff bytes. Only the initial pass begins after the sentinel.
+  let leafy := i = first && Bit.shr(last, 32) = 0 && nameWord(byteBufBytes(names), Bit.sub(first, 8)) = none();
   let answer := Bit.add(decided(), Bit.sub(first, 8));
   let lines := i != first || byteBufGet64(names, nLines()) != 0;
   if leafy && !lines then byteBufSet64(byteBufSet64(names, nDirs(), 0), nAnswer(), answer) else
@@ -3424,12 +3441,34 @@ partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, 
   let n2 := if from >= end || Bit.and(bits, bMatch()) = 0 then n1 else fitNames(n1, cfg, a, q, d, from, if plain then Bit.sub(bits, bMarks()) else bits);
   if leafy && at(byteBufBytes(n2), nAnswer()) >= decided() && skipOthers(byteBufBytes(n2), from) >= end then put(n2, nAnswer(), answer) else n2
 
+-- An ignore rule can remove a line or prevent a descent. Check only
+-- entries still eligible for either. Walk backwards to the sentinel:
+-- learning a DFA transition may have resumed midway through the names.
+partial def filterListed(names: ByteBuf, a: Bytes, q: u64, i: u64, bits: u64, dirs: u64) : ByteBuf :=
+  let k := Bit.shr(i, 3);
+  if k > 2199023255551 || k * 8 + 8 > byteBufLen(names) then names else
+  let w := byteBufGet64(names, k);
+  if w >= decided() || w = 0 then put(names, nDirs(), dirs) else
+  let on := Bit.sub(i, Bit.shr(w, 32));
+  let down := Bit.and(w, leaf() + 255) = 4;
+  if !down && Bit.and(w, noLine()) != 0 then filterListed(names, a, q, on, bits, dirs) else
+  let v := verdict(a, q, byteBufBytes(names), nameAt(i), nameLength(w), if Bit.and(w, 255) = 4 then 1 else 0);
+  let hidden := v = 0 && Bit.and(bits, bHidden()) = 0 && byteAt(byteBufBytes(names), nameAt(i)) = 46;
+  if v != 1 && !hidden then filterListed(names, a, q, on, bits, dirs) else
+  let n1 := byteBufSet64(names, k, Bit.or(w, leaf() + noLine()));
+  filterListed(n1, a, q, on, bits, if down && dirs > 0 then dirs - 1 else dirs)
+
 -- Decide about the entries of directory `q` from names[i..] on, in the simplest way that will do.
 partial def decideNames(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64) : ByteBuf uses [Io, Dir] :=
   let all := Bit.or(bits, forAll(cfg, a, q, bits, 0));
-  let n1 := if Bit.and(all, bListed() + bRare() + bFollow()) != 0 then put(names, nAnswer(), 0) else decidePlain(names, cfg, a, q, d, i, bits, all);
-  let back := at(byteBufBytes(n1), nBack());
-  if at(byteBufBytes(n1), nAnswer()) != 0 then n1 else decideAll(n1, cfg, a, q, d, i, back, all)
+  let back := at(byteBufBytes(names), nBack());
+  -- A resume at an even offset past the first entry belongs to decideAll.
+  if Bit.and(all, bRare() + bFollow()) != 0 || (Bit.and(i, 1) = 0 && back != 8) then decideAll(names, cfg, a, q, d, i, back, all) else
+  let n1 := decidePlain(names, cfg, a, q, d, i, bits, all);
+  let answer := at(byteBufBytes(n1), nAnswer());
+  if answer = 0 then decideAll(n1, cfg, a, q, d, i, back, all)
+  else if answer < decided() || !has(all, bListed()) then n1
+  else filterListed(n1, a, q, answer - decided(), bits, at(byteBufBytes(n1), nDirs()))
 
 -- `peek` where nothing about directory `q` speaks against it; `all` says what goes for the entries of
 -- those in it.
@@ -3562,7 +3601,6 @@ partial def sayUnread(a: Bytes, q: u64, bits: u64) : u64 uses [Io] :=
 
 -- What they share is one array of words. Words that are written often are 16 apart, so that they
 -- are not in the same line of a cache.
-def hTaken() : u64 := 0         -- 1: a worker has the stack the walk left behind
 def hBusy() : u64 := 16
 def hIdle() : u64 := 32         -- how many workers are idle
 def hResults() : u64 := 48      -- how many results there are, or more once that is --max-results
@@ -3575,7 +3613,7 @@ def hPrint() : u64 := 112       -- the lock for writing lines and messages
 def hWritten() : u64 := 113     -- how many bytes were written
 def hKept() : u64 := 128        -- where the next lines to be sorted go
 def hSettings() : u64 := 144    -- where the settings are, and how many words
-def hArena() : u64 := 146       -- where the arena is, and how many words
+def hArena() : u64 := 146       -- where the initial arena begins
 def hBottom() : u64 := 148      -- where the stack begins in it
 def hDfa() : u64 := 149         -- where the DFA is, and how many words
 def hMail() : u64 := 151        -- where the first box is, and the size of each
@@ -3594,6 +3632,7 @@ def mWords() : u64 := 17
 def mWaiting() : u64 := 18
 def mFirst() : u64 := 19
 def mMoved() : u64 := 20
+def mSeed() : u64 := 21         -- initial gifts point into the immutable arena, later gifts use mStack
 def mStack() : u64 := 32
 
 -- At most 1000 lines are sorted, and none is longer than two times 4096 bytes and a bit.
@@ -3796,8 +3835,7 @@ def call(c: Atomics, p: u64, what: u64) : u64 uses [Atomic] :=
   if p >= len(c) then 0 else if atomicSwap(c, p, what) = 3 then atomicWake(c, p) else 0
 
 -- Lay out the lowest `n` of the waiting directories as the gift of worker `me`, or as many as fit.
--- Whoever becomes idle looks at all gifts afterwards, so only a worker that is idle by now has to be
--- called.
+-- Count it before publishing it, since another worker can take it at once.
 partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
   let top := topRecord(byteBufBytes(a));
   let bottom := at(byteBufBytes(a), aBottom());
@@ -3825,9 +3863,17 @@ partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic
   let n4 := storeAt(c, Bit.add(p, mMoved()), Bit.sub(from, first));
   let b := atomicAdd(c, hBusy(), 1);
   let s := storeAt(c, Bit.add(p, mGift()), 1);
-  let who := if atomicLoad(c, hIdle()) = 0 then none() else pickIdle(c, 0);
-  let w := if who = none() then 0 else call(c, boxOf(c, who), 1);
   put(a1, aLow(), end)
+
+-- Reserve one worker before splitting the stack. Otherwise every busy worker
+-- can copy a gift for the same idle peer. Picking clears its bit, so it must
+-- get a call even if the gift did not fit or somebody else already took it.
+partial def offer(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
+  let who := pickIdle(c, 0);
+  if who = none() then a else
+  let a1 := give(c, a, me, n);
+  let w := call(c, boxOf(c, who), 1);
+  a1
 
 -- Wait for a call. Most waits are for the first gift and for the end, and take longer than any number of
 -- tries worth its time: this many take about a microsecond.
@@ -3875,12 +3921,14 @@ partial def nextStack(c: Atomics, a: ByteBuf, me: u64, busy: bool, bits: u64) : 
   if p != none() then
     let b := if busy then atomicSub(c, hBusy(), 1) else 0;
     let l := if busy || has(bits, bShallow()) then 0 else atomicAdd(c, hLoose(), 1);
-    let from := Bit.add(p, mStack());
+    let seed := loadAt(c, Bit.add(p, mSeed()));
+    let from := if seed = 0 then Bit.add(p, mStack()) else seed;
     let a1 := loadWords(a, c, from, Bit.add(from, loadAt(c, Bit.add(p, mWords()))));
     let end := wordCount(byteBufBytes(a1));
     let first := loadAt(c, Bit.add(p, mFirst()));
     let a2 := taken(a1, end, first, loadAt(c, Bit.add(p, mMoved())));
     let waiting := loadAt(c, Bit.add(p, mWaiting()));
+    let r := if seed = 0 then 0 else storeAt(c, Bit.add(p, mSeed()), 0);
     let s := storeAt(c, Bit.add(p, mGift()), 0);
     put(put(put(a2, aWaiting(), waiting), aLow(), first), aStuck(), 0)
   else
@@ -3997,7 +4045,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let me := at(byteBufBytes(out), oMe());
   -- A spare stack is useful only to a worker that needs one. Keep everything
   -- local while everybody is occupied, then split with the first idle peer.
-  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else give(c, arena, me, waiting / 2);
+  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
   let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits);
   let state := at(byteBufBytes(a1), q);
@@ -4042,12 +4090,11 @@ partial def ending(c: Atomics, cfg: Bytes, bits: u64) : u64 uses [Atomic, Io] re
 partial def worker(i: u64, c: Atomics) : u64 uses [Atomic, Io, Dir, Cli] requires len(c) >= 2097152 :=
   let cfg := loadPart(c, hSettings());
   let dfa := loadPart(c, hDfa());
-  let first := atomicSwap(c, hTaken(), 1) = 0;
   let bottom := atomicLoad(c, hBottom());
-  let arena := loadAll(c, atomicLoad(c, hArena()), if first then atomicLoad(c, hArena() + 1) else bottom);
+  let arena := loadAll(c, atomicLoad(c, hArena()), bottom);
   -- Room for what they come to hold as a rule. To let them grow step by step moves them, and the system
   -- has to give and to take back memory while the other threads need its lock.
-  let out := put(put(put(byteBufReserve(byteBuf(4096), 80000), oEnd(), oLines()), oMe(), i), oBusy(), if first then 1 else 0);
+  let out := put(put(byteBufReserve(byteBuf(4096), 80000), oEnd(), oLines()), oMe(), i);
   let bits := at(byteBufBytes(cfg), cBits());
   let quietly := if has(bits, bShowErrors()) then Bit.or(Bit.xor(bits, bShowErrors()), bNotes()) else bits;
   let have := byteBufLen(arena);
@@ -4127,6 +4174,22 @@ partial def mayHold(threads: u64) : u64 uses [Io] :=
   let each := (room - 3) / threads;
   if each < 4 then 2 else if each - 2 > mostHeld() then mostHeld() else each - 2
 
+-- pushRest leaves consecutive unread records above aBottom, each referring
+-- only to rules in the common prefix. Divide them at record boundaries.
+-- Each gift points into the original arena and taken moves its first record
+-- to aBottom. Every worker can take every gift, including a worker whose
+-- peers could not be started.
+partial def seedGifts(b: Buffer, a: Bytes, source: u64, p: u64, stride: u64, end: u64, waiting: u64, boxes: u64) : Buffer :=
+  if boxes = 0 then b else
+  let bottom := at(a, aBottom());
+  let n := waiting / boxes;
+  let top := at(a, Bit.sub(end, 1));
+  let from := if boxes = 1 then bottom else nthWaiting(a, top, Bit.sub(n, 1), none());
+  let b1 := putShared(putShared(b, Bit.add(p, mSeed()), Bit.add(source, from)), Bit.add(p, mWords()), Bit.sub(end, from));
+  let b2 := putShared(putShared(b1, Bit.add(p, mFirst()), bottom), Bit.add(p, mMoved()), Bit.sub(from, bottom));
+  let b3 := putShared(putShared(b2, Bit.add(p, mWaiting()), n), Bit.add(p, mGift()), 1);
+  seedGifts(b3, a, source, Bit.add(p, stride), stride, from, Bit.sub(waiting, n), boxes - 1)
+
 -- Leave the rest of the walk to several threads. `q` is on top of the stack and was not read yet.
 partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, threads: u64, q: u64, bits: u64) : u64 uses [Atomic, Io, Dir, Cli] :=
   let o1 := reportRest(out, cfg, byteBufBytes(arena), q, byteBufBytes(names), Bit.or(bits, bShared()));
@@ -4160,10 +4223,14 @@ partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
   let b0 := putWords(putWords(buffer(size), byteBufBytes(settings), 0, n1, hEnd()), byteBufBytes(a2), 0, n2, Bit.add(hEnd(), n1));
   let b1 := putWords(b0, byteBufBytes(dfa), 0, n3, Bit.add(Bit.add(hEnd(), n1), n2));
   let b2 := putShared(putShared(putShared(b1, hSettings(), hEnd()), hSettings() + 1, n1), hArena(), Bit.add(hEnd(), n1));
-  let b3 := putShared(putShared(putShared(b2, hArena() + 1, n2), hBottom(), q), hDfa(), Bit.add(Bit.add(hEnd(), n1), n2));
+  let b3 := putShared(putShared(b2, hBottom(), q), hDfa(), Bit.add(Bit.add(hEnd(), n1), n2));
   let b4 := putShared(putShared(b3, hDfa() + 1, n3), hKept(), kept);
-  let b5 := putShared(putShared(putShared(b4, hMail(), mail), hMail() + 1, Bit.and(Bit.sub(size, mail) / threads, 18446744073709551600)), hWorkers(), threads);
-  let b6 := putShared(putShared(b5, hBusy(), 1), hLoose(), 1);
+  let stride := Bit.and(Bit.sub(size, mail) / threads, 18446744073709551600);
+  let b5 := putShared(putShared(putShared(b4, hMail(), mail), hMail() + 1, stride), hWorkers(), threads);
+  -- Only the gifts count until a worker takes one. None holds a descriptor yet.
+  let waiting := at(byteBufBytes(a2), aWaiting());
+  let boxes := if waiting < threads then waiting else threads;
+  let b6 := seedGifts(putShared(b5, hBusy(), boxes), byteBufBytes(a2), Bit.add(hEnd(), n1), mail, stride, n2, waiting, boxes);
   let b7 := putShared(putShared(b6, hResults(), count), hWritten(), before);
   let b8 := putShared(putShared(putShared(b7, hLines(), lines), hLines() + 1, n4), hLeft(), threads);
   let b9 := putWords(b8, byteBufBytes(o2), 0, n4, lines);
@@ -5196,7 +5263,7 @@ partial def aboveRules(a: ByteBuf, els: ByteBuf, cfg: Bytes, real: Bytes, end: u
     let e1 := if git then pushElement(els, kGitGlobal(), global, here, 0, 0) else els;
     let e2 := explicitElements(e1, byteBufBytes(a), explicit, here);
     let list := wordCount(byteBufBytes(a));
-    put(newList(a, byteBufBytes(e2), git), aBlock(), list)
+    put(newList(a, byteBufBytes(e2), git, here), aBlock(), list)
   else
   let dir := appendRange(byteBuf(0), real, 0, end);
   let here := git && (all || end >= repo);

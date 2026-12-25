@@ -411,6 +411,62 @@ def version_of(ref_fd):
     return tuple(int(x) for x in re.findall(r'\d+', text)[:3])
 
 
+def check_rule_roots(candidate, ref_fd, base):
+    """Check raw output on small result sets, including threaded searches."""
+    home = base / 'rule-home'
+    home.mkdir()
+    env = make_env(home)
+    passed = 0
+
+    def compare(args):
+        nonlocal passed
+        ref = run_tool(ref_fd, args, buckets, env)
+        cand = run_tool(candidate, args, buckets, env)
+        if ref.returncode or not ref.stdout or cand.returncode or cand.stdout != ref.stdout:
+            raise AssertionError(f'rule roots {args}: expected {ref.stdout!r}, got {cand.stdout!r}')
+        passed += 1
+
+    # 'lc' hashes to bucket 63, the final prefix bucket. Verify the
+    # complete, ordered output including a later exception to that rule.
+    buckets = base / 'buckets'
+    for name in ('lcov.info', 'sub/lcov.info', 'sub/lc-keep', 'sub/other', 'l', 'report.lc'):
+        write(buckets / name)
+    write(buckets / '.ignore', 'lc*\n!lc-keep\n')
+    for options in ([], ['-I', '-E', 'lc*'], ['-I', '-E', '*lc'], ['-E', '*lc']):
+        for workers in ('-j1', '-j4'):
+            compare([workers, *options, '.'])
+
+    # Enough search roots to fork before opening any of them. Split the
+    # uneven queue with fewer workers than roots and at the cap. A hidden
+    # directory can be included by a rule even if its own name fails -e.
+    roots = [f'root-{i}' for i in range(13)]
+    for i, root in enumerate(roots):
+        directory = buckets / root
+        write(directory / '.ignore', '!.keep/\n*.log\n' + ('!ok.log\n' if i % 2 else ''))
+        for name in ('.keep/match.txt', '.skip/no.txt', 'sub/ok.log', 'sub/z.log', 'sub/ok.txt'):
+            write(directory / name)
+    for options in ([], ['-e', 'txt'], ['-t', 'd'], ['--min-depth', '2', '-e', 'log']):
+        for workers in ('-j1', '-j4', '-j16'):
+            compare([workers, '--max-buffer-time', '100000', *options, 'match|ok|sub', *roots])
+    # Reading one parent first lets the walker start an extra worker
+    # without a queue of its own. It should wake on donation or completion.
+    compare(['-j16', '--max-buffer-time', '100000', '-e', 'txt', 'match|ok'])
+
+    # Mix relative roots with and without ./, each entering a repository
+    # under a directory with its own rules. Global patterns are relative
+    # to the working directory in both argument orders.
+    write(home / 'git/ignore', '/alpha/sub/hide\n/beta/sub/hide\n')
+    for root in ('alpha', 'beta'):
+        write(buckets / root / '.ignore', 'something-else\n')
+        write(buckets / root / 'sub/.git/HEAD')
+        for name in ('show', 'hide'):
+            write(buckets / root / 'sub' / name)
+    for paths in (['./alpha', 'beta'], ['beta', './alpha']):
+        for workers in ('-j1', '-j4'):
+            compare([workers, '-t', 'f', 'show|hide', *paths, *roots])
+    return passed
+
+
 def run_option_suite(candidate, ref_fd, base):
     """Compare stdout and exit status on a tree of awkward cases; returns how many agreed."""
     work = base / 'up' / 'work'
@@ -433,6 +489,8 @@ def run_option_suite(candidate, ref_fd, base):
             extra = set(cand.stdout.split(end)) - set(ref.stdout.split(end))
             raise AssertionError(f'{where}: missing={sorted(missing)[:8]!r} extra={sorted(extra)[:8]!r}')
         return ref
+
+    passed += check_rule_roots(candidate, ref_fd, base)
 
     # Text that is not UTF-8 is an error, except in paths.
     for args in (['a?'], ['-F', '?'], ['-g', '?a'], ['--and', '?', 'a'], ['-e', '?'], ['-ea?'], ['--extension=?'], ['-E', '?'], ['--exclude=?'],
