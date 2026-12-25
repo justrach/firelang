@@ -271,7 +271,7 @@ def normalize_output(data, mode):
     raise ValueError(f'unknown mode: {mode}')
 
 
-def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *, flat_jq=False):
+def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *, flat_jq=False, everyday_awk=False):
     cases = []
 
     def add(tool, name, ref_cmd, cand_cmd, blood_cmd, cwd, note='', oracle=None):
@@ -288,6 +288,16 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
             'note': note,
             'oracle': oracle,
         })
+
+    if everyday_awk:
+        if split == 'held':
+            from everyday_awk_held import CASES
+        else:
+            from everyday_awk_dev import CASES
+        for name, args in CASES:
+            add('awk', f'awk-everyday-{name}', [refs['awk'], *args], ['fawk', *args], ['bawk', *args],
+                '.', note=f'public everyday awk ({split})')
+        return cases
 
     if flat_jq:
         # Both encodings come from the same package table. Do not load the default questions.
@@ -483,6 +493,29 @@ def measure(w, cwd, env, warmups, rounds):
     return samples, status, failed, want
 
 
+def grep_output_checks(w, cwd, env):
+    """Untimed raw stdout evidence only. Never retry the comparison gate."""
+    def check(cmd):
+        try:
+            proc = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return {'error': 'timeout'}
+        except OSError as error:
+            return {'error': str(error)}
+        return dict(exit=proc.returncode, bytes=len(proc.stdout), sha256=sha256_bytes(proc.stdout),
+                    stderr_bytes=len(proc.stderr))
+
+    checks = {}
+    for role in ('ref', 'cand', 'blood'):
+        cmd = w[f'{role}_cmd']
+        if cmd:
+            serial = cmd.copy()
+            serial[serial.index('-j') + 1] = '1'
+            checks[role] = dict(repeat=check(cmd), serial=check(serial))
+    return checks
+
+
 def parallel_workload(w):
     # All public fd/du searches accept -j. Only recursive grep uses a pool.
     return w['tool'] in ('du', 'fd') or (w['tool'] == 'grep' and '-r' in w['cand_cmd'])
@@ -538,8 +571,10 @@ def run_benchmark(args):
             work = root / 'work'
             work.mkdir()
             meta, corpus_files = generate_corpora(work, args.seed, args.quick)
-        workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split, flat_jq=args.flat_jq)
+        workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split,
+                                    flat_jq=args.flat_jq, everyday_awk=args.everyday_awk)
         results = []
+        rejected_grep = []
         for w in workloads:
             if w['tool'] not in selected or (args.parallel_only and not parallel_workload(w)):
                 continue
@@ -596,6 +631,11 @@ def run_benchmark(args):
                     'ratio_vs_blood': ratio_blood,
                 })
             results.append(entry)
+            if (failed and args.threads > 1 and w['tool'] == 'grep' and w['cand_cmd']
+                    and parallel_workload(w) and w['norm'] == 'bytes' and exp_code == 0
+                    and all(status.get(r, {}).get('exit') == 0 and not status[r]['stderr']
+                            for r in samples if w[f'{r}_cmd'])):
+                rejected_grep.append((w, entry))
 
             parts = [f"{w['name']:26}"]
             if cand_med is not None:
@@ -616,6 +656,11 @@ def run_benchmark(args):
                 parts.append(f"sha={exp_sha[:12]}")
             parts.append(f"({w['note']})")
             print('  '.join(parts), flush=True)
+
+        # Extra reads must not affect launch order, warm the next measured
+        # workload, or change any failure or timing decision.
+        for w, entry in rejected_grep:
+            entry['grep_output_checks'] = grep_output_checks(w, work / w['cwd'], env)
 
         report = {
             'utc': datetime.now(timezone.utc).isoformat(),
@@ -640,6 +685,8 @@ def run_benchmark(args):
         }
         if args.flat_jq:
             report['supplement'] = 'flat-jq'
+        if args.everyday_awk:
+            report['supplement'] = 'everyday-awk'
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -657,7 +704,9 @@ def main():
     parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
     parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
-    parser.add_argument('--flat-jq', action='store_true', help='Only the single-worker package selection supplement on a public split')
+    supplement = parser.add_mutually_exclusive_group()
+    supplement.add_argument('--everyday-awk', action='store_true', help='Only six single-worker awk questions on a public split')
+    supplement.add_argument('--flat-jq', action='store_true', help='Only the single-worker package selection supplement on a public split')
     parser.add_argument('--parallel-only', action='store_true', help='Run just public fd, du and recursive grep at matched worker counts')
     parser.add_argument('--locale', default='C', help='Installed locale for all three executables, e.g. en_US.UTF-8')
     parser.add_argument('--threads', type=int, default=1, help='Matched worker concurrency (default: 1 for 1v1 parity)')
@@ -677,6 +726,10 @@ def main():
         if not args.split or args.threads != 1 or args.parallel_only or any(TOOL_ALIASES[t] != 'jq' for t in args.only or []):
             parser.error('--flat-jq needs a public split, --threads 1 and only jq')
         args.only = ['jq']
+    if args.everyday_awk:
+        if not args.split or args.threads != 1 or args.parallel_only or any(TOOL_ALIASES[t] != 'awk' for t in args.only or []):
+            parser.error('--everyday-awk needs a public split, --threads 1 and only awk')
+        args.only = ['awk']
     run_benchmark(args)
 
 

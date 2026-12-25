@@ -86,6 +86,8 @@ jobs:
           python -B bench/check_parallel_walk.py
           ./firec run tests/test_sys_codecs_services.fire
           python -B bench/dropin/check_bench_normalized.py
+          python -B bench/dropin/check_blood_dev.py
+          python -B bench/test_mac_idle.py
       - name: Build the five tools
         run: |
           mkdir -p .fire-build/tools

@@ -8,7 +8,7 @@ Strict differential conformance test suites and a held-out, non-uniform, matched
 
 ## Conformance Suites
 
-Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]` and compares **stdout**, **stderr presence on errors**, and **exit code** byte-for-byte against the host reference tool with **zero custom flags** and **zero output-rewriting normalizers**. Line sorting is applied **only** where directory traversal order is inherently unspecified (`fd`, `du` multi-level/`-a`/`-d`, `grep -r`).
+Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]` and compares **stdout**, **stderr presence on errors**, and **exit code** byte-for-byte against the host reference tool with **zero custom flags** and **zero output-rewriting normalizers**. Recursive grep checks preserve the order of stdout even with four workers. The optional ripgrep candidate runs with `-j 1` to match the serial system grep.
 
 | Script | Reference Tool | Key Covered Semantics |
 |---|---|---|
@@ -98,7 +98,7 @@ For supported GNU extensions, diagnostic messages and differences on macOS, see 
 
 Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.
 
-For a current comparison, check the five stable Blood releases before timing. The [manual Linux workflow](../../.github/workflows/dropin-held.yml) uses the same check. Choose `macos-arm64`, `linux-arm64` or `linux-x64` for the machine running the tools.
+For a stable comparison, check the five Blood releases before timing. The [manual Linux workflow](../../.github/workflows/dropin-held.yml) uses the same check. Choose `macos-arm64`, `linux-arm64` or `linux-x64` for the machine running the tools.
 
 ```sh
 python3 -B bench/dropin/fetch_blood.py macos-arm64 .fire-build/blood --require-stable
@@ -107,6 +107,20 @@ python3 -B bench/dropin/fetch_blood.py macos-arm64 .fire-build/blood --require-s
 Each stable download must resolve to its pinned release URL and match the archive SHA-256. If a release has changed, review the pins before running a new comparison. The command prints the executable hashes for comparison with `blood_binaries` in the benchmark JSON. Add `--verify` to check an existing directory against the downloads without replacing any files.
 
 Use the same command without `--require-stable` to reproduce a pinned run after Blood releases a newer version. Stable CLI releases and development builds can differ. The historical tables below describe older binaries.
+
+### Build Blood from source on Apple Silicon
+
+Use a clean Mac with Xcode Command Line Tools and `jq`. This runs upstream build scripts, so choose a machine without credentials. The output directory must be new.
+
+```sh
+python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev
+```
+
+The script fetches `anomalyco/blood` at the tip of `dev` once. It verifies the seed compiler pinned by that commit, then runs Blood’s macOS release build for each app. The five tools share one revision. The compiler stays in a temporary directory. Check `provenance.json` for the commit, seed, versions and SHA-256 hashes. To repeat a run, pass `--ref` followed by the recorded 40-character commit ID and choose another new directory.
+
+After the differential suites pass, use `--blood-dir .fire-build/blood-dev` in the commands below. Compare the executable hashes in the result JSON with those in `provenance.json`. A matching version number alone cannot identify a build.
+
+### Run the comparison
 
 Run `bench/dropin/bench_normalized.py` on the public corpora for comparisons. Set `PATH` so `fd --version` reports the intended reference version (CI uses 10.5.2). The runner and the two `fd` conformance suites use this same executable.
 
@@ -119,6 +133,25 @@ python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --can
 ```
 
 Each workload first runs the reference, Fire and Blood in separate processes. The runner checks stdout and exit status before taking any samples and checks them again on every warmup and timed run. Only parallel `fd` listings allow line sorting. Single-threaded traversals and awk arrays must agree byte for byte. A mismatch discards all timings for that workload. The remaining workloads still run, and the command exits nonzero after writing the JSON report. It records failed participants, exit codes, output sizes and digests, raw timings for passing workloads, and binary hashes. Run `--only fd --threads 4` separately to compare unordered parallel listings. Report the thread count and all mismatches alongside any comparison.
+
+If a parallel recursive grep row fails on stdout alone, the runner follows up after the last workload. Each entry in `grep_output_checks` records an untimed repeat with the original arguments and another with only the worker count changed to one. Compare `repeat` with the original `status` for each program to see if its raw output changed. Equal serial hashes can help explain a scheduling difference. They cannot establish that order was the only difference in the parallel run. The row stays rejected.
+
+### Recording CPU activity on macOS
+
+Choose the minimum and median CPU idle thresholds before the session. For example, this command requires a 90% minimum and a 95% median in a 30-second window before launching the runner. It checks those thresholds again after the runner exits.
+
+```sh
+python3 -B bench/mac_idle.py --log activity.jsonl --min-idle 90 --median-idle 95 -- \
+    python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held \
+    --candidate-dir .fire-build/tools --blood-dir .fire-build/blood \
+    --threads 4 --parallel-only --out held-parallel.json
+```
+
+Use new paths for each session. Keep the entire JSONL log with the report, including failed windows. The default window uses six five-second `iostat` observations. `--attempts N` allows up to N preflight windows and the runner starts at most once. The wrapper returns 75 for a skipped launch or a failed postflight and preserves a nonzero child status. Overlapping observations include the workload itself. They provide context only and cannot establish isolation or justify removing individual timings.
+
+The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) runs on `main`. It builds the checked tools, runs the differential suites, and compares against a pinned Blood source build. Both worker counts share one newly downloaded public split. Compare the archived input hashes before comparing sessions. Changing registry indexes can give different results.
+
+The same workflow independently checks all 20 kernels against C and a separate weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change. Each of the four sessions has its own idle log. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
 
 ### Optional flat package selection
 
@@ -139,6 +172,49 @@ flat_packages "$REPLICA" flat-replica.json
 ```
 
 Report all four workloads separately for each root, including any failures. Check that the reference output hashes match within each encoding pair. Compare both package file hashes in the manifests across roots. Identical files give repeated measurements of one input. Keep these results separate from the default suite.
+
+### Optional everyday awk workloads
+
+`--everyday-awk` runs six new programs inspired by the behavior labels in [#156](https://github.com/justrach/firelang/issues/156).
+The original 120 calls and inputs are unavailable. This supplement has its own report and does not count toward
+the default score or establish how the original calls perform.
+
+| Row suffix | Development question | Publication question |
+| --- | --- | --- |
+| `trim` | Trim both ends of every pretty-printed registry line using two substitutions. | Use one global substitution and print the changed lines. |
+| `difference` | Print Contents rows whose last listed package is absent from the package table. | Print named package table rows whose metadata lacks a homepage. |
+| `unique` | Print the first package for each version. | Keep the first row per description, including long descriptions. |
+| `first` | Print each filename and its first line across three files. | Print just the first line of each of three files. |
+| `regex` | Match terms in package descriptions. | Match prefixes and suffixes of package names. |
+| `state` | Pair each package name with its installed size at or above a threshold. | Count consecutive rows in the same section and print long runs. |
+
+The difference row compares package names across two files and emits whole records in input order.
+The match key is a package name. Exact whole-line subtraction remains untested. Each process reads each named file once.
+The two package formats derive from the same upstream index. The fetcher skips the first line of the index,
+so the first record can have a placeholder name. No generated access logs are used.
+[Development arguments](everyday_awk_dev.py) and [publication arguments](everyday_awk_held.py) give the
+exact programs, flags and files. Leave the publication module closed while tuning.
+
+Set `ROOT` to a public corpus directory and `FIRE` and `BLOOD` to verified executable directories.
+Use `dev` during development. Freeze binaries and questions before the separate `held` run.
+
+```sh
+set -e
+python3 -B bench/dropin/bench_corpora.py fetch --root "$ROOT" --splits dev,held
+python3 -B bench/dropin/test_fawk.py "$FIRE/fawk"
+run_everyday_awk() {
+    python3 -B bench/dropin/bench_normalized.py --everyday-awk --corpus-root "$ROOT" --split "$1" \
+        --candidate-dir "$FIRE" --blood-dir "$BLOOD" --threads 1 --locale C \
+        --warmups 2 --rounds 6 --out "everyday-awk-$1.json"
+}
+run_everyday_awk dev
+# Only after freezing binaries and questions on a quiet host
+run_everyday_awk held
+```
+
+Keep the manifest and binary hashes with all six results, including failures. All participants receive
+identical arguments. The usual byte and exit checks and 60-second per-process timeout apply.
+The JSON field `supplement` is `everyday-awk`. Development times are for local use only.
 
 ### Generated smoke tests
 

@@ -1,6 +1,7 @@
 """Exercise the comparison gate without reading any held-out queries."""
 import hashlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -71,9 +72,10 @@ class BloodReleaseTest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
 
-def cases(jobs=1, split=None, *, flat_jq=False):
+def cases(jobs=1, split=None, *, flat_jq=False, everyday_awk=False):
     refs = {t: t for t in ('awk', 'jq', 'rg', 'fd', 'du')}
-    rows = bench.build_workloads(refs, Path('fire'), Path('blood'), jobs, ['file'], split, flat_jq=flat_jq)
+    rows = bench.build_workloads(refs, Path('fire'), Path('blood'), jobs, ['file'], split,
+                                 flat_jq=flat_jq, everyday_awk=everyday_awk)
     return {r['name']: r for r in rows}
 
 
@@ -113,6 +115,37 @@ class ComparisonTest(unittest.TestCase):
             with patch.object(sys, 'argv', base + public):
                 bench.main()
             self.assertEqual(run.call_args.args[0].only, ['jq'])
+
+    def test_everyday_awk_routing(self):
+        self.assertFalse(any(k.startswith('awk-everyday-') for k in cases(split='dev')))
+        with patch.dict(sys.modules, {'held_out': None, 'everyday_awk_held': None}):
+            dev = cases(split='dev', everyday_awk=True)
+        names = {'trim', 'difference', 'unique', 'first', 'regex', 'state'}
+        self.assertEqual(set(dev), {'awk-everyday-' + n for n in names})
+        for name, row in dev.items():
+            self.assertEqual((row['tool'], row['norm'], row['time_ref']), ('awk', 'bytes', True))
+            args = row['ref_cmd'][1:]
+            files = [a for a in args if a.endswith(('.csv', '.tsv', '.txt', '.json', '.ndjson'))]
+            self.assertEqual(len(files), len(set(files)), name)
+            self.assertEqual(len(files), {'awk-everyday-difference': 2, 'awk-everyday-first': 3}.get(name, 1))
+            for role in ('cand', 'blood'):
+                self.assertEqual(row[role + '_cmd'][1:], args)
+        stub = SimpleNamespace(CASES=[('stub', ['{ print $1 }', 'packages.tsv'])])
+        with patch.dict(sys.modules, {'held_out': None, 'everyday_awk_dev': None, 'everyday_awk_held': stub}):
+            self.assertEqual(set(cases(split='held', everyday_awk=True)), {'awk-everyday-stub'})
+
+    def test_everyday_awk_options(self):
+        base = ['bench', '--everyday-awk', '--candidate-dir', 'fire', '--blood-dir', 'blood']
+        public = ['--corpus-root', 'data', '--split', 'dev']
+        with patch.object(bench, 'run_benchmark') as run:
+            for extra in ([], public + ['--threads', '2'], public + ['--only', 'jq'],
+                          public + ['--parallel-only'], public + ['--flat-jq']):
+                with patch.object(sys, 'argv', base + extra), patch.object(sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit):
+                    bench.main()
+            run.assert_not_called()
+            with patch.object(sys, 'argv', base + public):
+                bench.main()
+            self.assertEqual(run.call_args.args[0].only, ['awk'])
 
     def test_parallel_only(self):
         rows = cases(4, 'dev')
@@ -167,6 +200,58 @@ class ComparisonTest(unittest.TestCase):
         samples, failed = self.compare([good] * 6 + [(0, b'b\n')], rounds=2)
         self.assertEqual(set(failed), {'cand'})
         self.assertFalse(any(samples.values()))
+
+    def test_recursive_grep_rejection(self):
+        # Reverse two paths on the first parallel reference invocation.
+        # Later serial agreement cannot recover the row or authorize a sort.
+        good, other = b'a\nb\n', b'b\na\n'
+        calls = []
+        rows = [w for w in cases(4, 'dev').values() if w['name'].startswith('grep-tree-')]
+
+        def timed(cmd, cwd, env):
+            data = good if calls else other
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, data, b''), 1.0
+
+        def untimed(cmd, **kwargs):
+            self.assertEqual(len(calls), 9)  # failed preflight, then a full successful row
+            return subprocess.CompletedProcess(cmd, 0, good, b'')
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'dev').mkdir()
+            (root / 'dev/manifest.json').write_text('{}')
+            report = root / 'report.json'
+            binary = root / 'fgrep'
+            binary.touch(mode=0o755)
+            argv = ['bench', '--only', 'grep', '--threads', '4', '--candidate-dir', directory,
+                    '--blood-dir', directory, '--split', 'dev', '--corpus-root', directory,
+                    '--rounds', '1', '--warmups', '0', '--out', str(report)]
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', io.StringIO()), \
+                    patch.object(bench, 'find_ref_tools', return_value={}), \
+                    patch.object(bench, 'inspect_blood_tools', return_value={}), \
+                    patch.object(bench, 'build_workloads', return_value=rows), \
+                    patch.object(bench, 'time_cmd', timed), \
+                    patch.object(bench.platform, 'platform', return_value='test host'), \
+                    patch.object(subprocess, 'run', side_effect=untimed) as probes, \
+                    self.assertRaisesRegex(SystemExit, '1/2 workloads failed parity'):
+                bench.main()
+            failed, passed = json.loads(report.read_text())['results']
+        self.assertNotIn('grep_output_checks', passed)
+        self.assertEqual(set(failed['failed']), {'cand', 'blood'})
+        self.assertEqual(failed['expected_sha256'], bench.sha256_bytes(other))
+        self.assertIsNone(failed['ratio_vs_blood'])
+        self.assertEqual(probes.call_count, 6)
+        for i, role in enumerate(('ref', 'cand', 'blood')):
+            self.assertEqual(failed[role + '_samples_ms'], [])
+            self.assertEqual(passed[role + '_samples_ms'], [1.0])
+            parallel = rows[0][role + '_cmd']
+            serial = parallel.copy()
+            serial[serial.index('-j') + 1] = '1'
+            self.assertEqual(probes.call_args_list[2*i].args[0], parallel)
+            self.assertEqual(probes.call_args_list[2*i+1].args[0], serial)
+            for check in failed['grep_output_checks'][role].values():
+                self.assertEqual(check, dict(exit=0, bytes=len(good), sha256=bench.sha256_bytes(good), stderr_bytes=0))
 
     def test_parallel_unordered_paths(self):
         good = (0, b'a\nb\n')

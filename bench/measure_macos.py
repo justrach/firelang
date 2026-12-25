@@ -1,0 +1,189 @@
+"""Manual macos-26 workflow. Prepare each suite before opening its idle window.
+
+A session qualifies only if both windows pass. The four sessions retain their
+own idle logs even on failure. Never select individual rounds for low load.
+"""
+import argparse
+import gzip
+import hashlib
+import importlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import check_audit_policy as audit
+from check_1brc import exact
+from hbench import run as hbench
+
+BLOOD = '2db3254393de0df409b36ac396cd2fce1dbc3446'
+INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
+OUT = Path('evidence')
+PYTHON = [sys.executable, '-uB']
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def download(path, pin):
+    subprocess.run(['curl', '--proto', '=https', '--retry', '3', '--max-time', '900',
+                    '-fsSL', '-o', path, pin['url']], check=True)
+    actual = digest(path)
+    print(pin['url'], actual)
+    if actual != pin['sha256']:
+        raise SystemExit(f'{path.name}: expected {pin["sha256"]}, refusing changed input')
+
+
+def disclose(source, binary):
+    proof = subprocess.check_output(['./firec', '--axioms', source], text=True)
+    (OUT / f'{source.stem}.axioms').write_text(proof)
+    if (not {'mode: checked', 'proof: verified', 'non_standard_symbols: none'} <= set(proof.splitlines())
+            or 'fire_tools_' in proof):
+        raise SystemExit(proof)
+    with (OUT / f'{source.stem}.symbols').open('x') as log:
+        for cmd in (['nm'], ['nm', '-u'], ['otool', '-L']):
+            subprocess.run([*cmd, binary], stdout=log, check=True)
+    report = audit.Report()
+    audit.check_binary(report, binary, source.stem)
+    if any(status != 'PASS' for _, status, _ in report.rows):
+        raise SystemExit(f'{source}: failed binary audit')
+    print(source, digest(source), binary, digest(binary))
+
+
+def session(name, command):
+    # Even the version probes of the external binaries get no Actions environment.
+    home = Path(os.environ['RUNNER_TEMP']) / name
+    home.mkdir()
+    env = dict(PATH=os.environ['PATH'], HOME=str(home), TMPDIR=str(home) + '/')
+    return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
+                           '--min-idle', '90', '--median-idle', '95', '--attempts', '3',
+                           '--', *PYTHON, *command], env=env).returncode
+
+
+def tools(tmp):
+    fire = Path('.fire-build/tools')
+    fire.mkdir(exist_ok=True)
+    for tool in audit.PURE_CLIS:
+        source = Path(f'examples/tools/pure/{tool}.fire')
+        subprocess.run(['./firec', 'build', '--release', source, '-o', fire / tool], check=True)
+        disclose(source, fire / tool)
+        subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
+
+    blood = tmp / 'blood'
+    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', BLOOD], check=True)
+    shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
+    # Registry indexes change. Fetch once and freeze the manifest for both runs.
+    subprocess.run([*PYTHON, 'bench/dropin/bench_corpora.py', 'fetch', '--root', tmp,
+                    '--splits', 'held'], check=True)
+    shutil.copyfile(tmp / 'held/manifest.json', OUT / 'manifest.json')
+
+    # bench_normalized writes the complete report (including recursive grep
+    # order diagnostics) before returning a failure for any excluded workload.
+    failed = False
+    for n in (1, 4):
+        label = f'held-{n}'
+        rc = session(label, ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
+                             '--candidate-dir', fire, '--blood-dir', blood, '--locale', 'C',
+                             '--warmups', '2', '--rounds', '6', '--threads', str(n),
+                             '--out', OUT / f'{label}.json', *(['--parallel-only'] if n == 4 else [])])
+        failed |= rc != 0
+    return int(failed)
+
+
+def weather(tmp, pins):
+    # Reproduce the station/date/flag selection in the published receipt.
+    for name in ('ghcnd-stations.txt', '2023.csv.gz', '2024.csv.gz'):
+        download(tmp / name, pins['source_files'][name])
+    with (tmp / 'ghcnd-stations.txt').open('rb') as stations:
+        labels = {s[:11]: s[41:71].strip().replace(b';', b',') + b' [' + s[:11] + b']' for s in stations}
+    data = tmp / 'measurements.txt'
+    with data.open('xb') as out:
+        for year in (2023, 2024):
+            with gzip.open(tmp / f'{year}.csv.gz') as rows:
+                for line in rows:
+                    if line.startswith((b'USC', b'USW')) and b',TMAX,' in line:
+                        station, _, _, value, m, q, flag = line.rstrip(b'\r\n').split(b',')[:7]
+                        if m.strip() or q.strip() or flag not in (b'0', b'1', b'7', b'A', b'K', b'R', b'W', b'X'):
+                            continue
+                        t = int(value)
+                        if t != -9999:
+                            out.write(labels[station] + (b';-' if t < 0 else b';') + b'%d.%d\n' % divmod(abs(t), 10))
+    if digest(data) != pins['sha256']:
+        raise SystemExit('NOAA conversion differs from the pinned observations')
+    print(pins['dataset_doi'], pins['rows'], pins['sha256'])
+    source = Path('bench/1brc/1brc.fire')
+    binary = tmp / '1brc'
+    subprocess.run(['./firec', 'build', '--release', source, '-o', binary], check=True)
+    disclose(source, binary)
+    expected = exact(data.read_bytes())
+    (OUT / 'weather.reference').write_bytes(expected)
+    if subprocess.check_output([binary, data]) != expected:
+        raise SystemExit('1brc disagrees with the integer reference')
+    return session('weather', [__file__, 'sample-weather', str(tmp)])
+
+
+def kernels(tmp):
+    if len(hbench.BENCHES) != 20:
+        raise SystemExit('expected all 20 hbench kernels')
+    hbench.BUILD.mkdir(exist_ok=True)
+    plan = {}
+    for name in hbench.BENCHES:
+        fire, c = (hbench.build(lang, name, None, str(tmp)) for lang in ('fire', 'c'))
+        disclose(hbench.HERE / f'{name}.fire', fire)
+        with (OUT / f'{name}.c.symbols').open('x') as log:
+            for cmd in (['nm'], ['otool', '-L']):
+                subprocess.run([*cmd, c], stdout=log, check=True)
+        print(c, digest(c))
+        expected = subprocess.check_output([c], timeout=hbench.TIMEOUT_S)
+        if (not expected.startswith(b'RESULT=') or len(expected.splitlines()) != 1
+                or subprocess.check_output([fire], timeout=hbench.TIMEOUT_S) != expected):
+            raise SystemExit(f'{name}: Fire and C disagree before timing')
+        plan[name] = dict(fire=str(fire), c=str(c), result=expected.decode().strip())
+    (OUT / 'hbench.parity.json').write_text(json.dumps(plan, indent=2) + '\n')
+    return session('hbench', [__file__, 'sample-hbench', str(tmp)])
+
+
+def sample(suite, tmp):
+    # Keep every observation, including the warmup. Fail at the first drift.
+    if suite == 'hbench':
+        plan = json.loads((OUT / 'hbench.parity.json').read_text())
+    else:
+        rows = importlib.import_module('1brc.run')
+        plan = {'1brc': {'fire': tmp / '1brc', 'result': digest(OUT / 'weather.reference')}}
+    with (OUT / f'{suite}.jsonl').open('x') as log:
+        for name, case in plan.items():
+            expected = case.pop('result')
+            for i in range(6):
+                for lang, path in case.items():
+                    if suite == 'hbench':
+                        wall, cpu, result = hbench.once(Path(path), hbench.TIMEOUT_S, (expected + '\n').encode())
+                    else:
+                        wall, cpu = rows.once([path, tmp / 'measurements.txt'], tmp / 'actual')
+                        result = digest(tmp / 'actual')
+                    print(json.dumps(dict(case=name, language=lang, warmup=i == 0, round=i,
+                                          wall_ms=wall, cpu_ms=cpu, result=result, matched=result == expected)),
+                          file=log, flush=True)
+                    if result != expected:
+                        raise SystemExit(f'{name}: {lang} output changed')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('suite', choices=['tools', 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
+    parser.add_argument('tmp', nargs='?', type=Path)
+    args = parser.parse_args()
+    if args.suite.startswith('sample-'):
+        sample(args.suite.removeprefix('sample-'), args.tmp)
+    else:
+        work = Path(os.environ['RUNNER_TEMP']) / ('prepare-' + args.suite)
+        work.mkdir()
+        inputs = json.loads(INPUTS.read_text())
+        if args.suite == 'tools':
+            sys.exit(tools(work))
+        if args.suite == 'hbench':
+            sys.exit(kernels(work))
+        sys.exit(weather(work, inputs['weather']))

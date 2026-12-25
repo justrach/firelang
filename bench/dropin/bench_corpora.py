@@ -39,7 +39,7 @@ from time import perf_counter_ns
 
 import blood_suite
 
-UBUNTU = 'http://archive.ubuntu.com/ubuntu'
+UBUNTU = 'https://archive.ubuntu.com/ubuntu'
 NPM = 'https://registry.npmjs.org'
 CRATES = 'https://index.crates.io'
 

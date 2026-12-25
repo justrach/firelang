@@ -103,7 +103,9 @@ Each tool has its own [compatibility tests](bench/dropin/) against host utilitie
 
 ### How fast are the tools?
 
-On an M3 Ultra, all five packaged utilities led their primary comparisons with Blood. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
+On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
+
+We also [built all five tools from Blood’s development branch](docs/blood-dev-macos.md). With that build, the four-worker search lead changed hands between passes. The other four packaged Fire tools led on matching queries.
 
 <a id="fire-code--a-terminal-coding-agent-in-fire"></a>
 
