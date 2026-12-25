@@ -40,16 +40,10 @@ REMOVED_EMITTERS = (
 )
 
 ALLOWED_NEON_BYTES_DEFS = {
-    'nbCb', 'nbCmpLt', 'nbCmpLen', 'nbGuardStop', 'nbFt',
+    'nbCb', 'nbCmpLt', 'nbCmpLen', 'nbFt',
     'nbFs', 'nbMg', 'nbShrnFound', 'nbEmitHit64',
-    'nbFindLoop64', 'nbFindLoop16', 'nbEmitByteFind', 'nbByteFind',
-    'nbFind2Loop', 'nbEmitByteFind2', 'nbCmpRemDelta', 'nbFS',
-    'nbHD', 'nbGO', 'nbFind2', 'xbOk', 'nbR',
-    'nbFindStopOther', 'nbFindEitherLoop64', 'nbFindEitherLoop16',
-    'nbEmitByteFindEither', 'nbByteFindEither',
+    'nbCmpRemDelta', 'nbHD', 'nbGO',
     'nbCopyLoops', 'nbEmitByteCopy', 'nbCA', 'nbLG', 'nbCopyG', 'nbByteCopy',
-    'nbCondBr', 'nbCmpLt', 'nbCmpLen', 'nbFindParamByTy',
-    'nbFindStepReg', 'nbMatchGet', 'nbShrnFound', 'nbEmitHit64',
     # byteFind, byteFindEither and byteFind2 (also after a Bit.or) share the
     # matchers xbFd and xbF3 in xbytes.fire, for both CPUs, and this one emitter.
     'nbFindCmp', 'nbFindAdv', 'nbTo', 'nbFindCore', 'nbEmitFind',
@@ -57,8 +51,6 @@ ALLOWED_NEON_BYTES_DEFS = {
     'nbMask',
     # byteCount for any slice, range and byte (op 156).
     'nbCount',
-    'nbCmpRemDelta', 'nbFind2HasDelta', 'nbFind2GuardOk',
-    'nbCopyLoops', 'nbEmitByteCopy', 'nbCopyArgsOk', 'nbLenGuard', 'nbCopyG', 'nbByteCopy',
     'nbEqualLoop', 'nbEmitByteEqual', 'nbByteEqual',
     'neonBytesTry',
 }
@@ -515,6 +507,9 @@ def verify_compiler_clean():
     missing = sorted(ALLOWED_NEON_BYTES_DEFS - defs)
     assert not extra, f'unexpected definitions in {nb_path}: {extra}'
     assert not missing, f'missing generic kernel definitions in {nb_path}: {missing}'
+    shared = (ROOT / 'bootstrap/xbytes.fire').read_text()
+    for matcher in ('xbFd', 'xbF3'):
+        assert re.search(rf'^(?:partial\s+)?def\s+{matcher}\b', shared, re.M), f'missing shared byte matcher {matcher}'
 
     for fire_file in sorted((ROOT / 'bootstrap').glob('*.fire')):
         txt = fire_file.read_text()

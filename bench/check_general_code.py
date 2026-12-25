@@ -721,6 +721,16 @@ partial def full(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) : u64 :
                 c, d, e, f = d + q & MASK, e + m & MASK, f ^ q, c + m & MASK
             source += f'#eval one({a}, {b})\n#eval loop(5, {a}, {b}, 1)\n#eval full(5, {a}, {b}, 1, 2, 3, 4)\n'
             want += [str(a // b * 31 + a % b & MASK), str(r), str(((c * 3 + d) * 3 + e) * 3 + f & MASK)]
+    # A literal power of two takes a different path in a register loop. A shift
+    # by zero must leave the input intact, and the top bit is unsigned.
+    for shift in range(64):
+        d = 1 << shift
+        source += (f'partial def div{shift}(n: u64, x: u64) : u64 :=\n'
+                   f'  if n = 0 then x else div{shift}(n - 1, x / {d})\n')
+        for x in (d - 1, d, d + 1, MASK):
+            for n in (1, 2):
+                source += f'#eval div{shift}({n}, {x})\n'
+                want.append(str(x // (d ** n)))
     return source, want
 
 
@@ -925,6 +935,48 @@ def spilled_values():
     return SPILLED, want
 
 
+def helper_order():
+    """An earlier length or byte read must stay ahead of a subsequent write after inlining."""
+    source = """partial def pair(a: u64, b: u64) : u64 := Bit.add(Bit.mul(a, 1000), b)
+partial def grow(b: ByteBuf, i: u64, s: u64) : u64 :=
+  if i >= 5 || byteBufLen(b) >= 100 then let d := byteBufDrop(b); s else
+  let r := pair(byteBufLen(b), (let c := byteBufPush(b, 1); let n := byteBufLen(c); let d := byteBufDrop(c); n));
+  grow(byteBuf(3), i + 1, Bit.add(s, r))
+def twice(c: u64) : u64 := if c > 9 && c < 20 then Bit.mul(c, c) else Bit.add(c, c)
+partial def note(b: MutBytes, i: u64, x: u64) : u64 :=
+  if i >= byteLen(b) then 0 else let old := byteGet(b, i); let w := byteSet(b, i, x); old
+partial def scan(b: MutBytes, i: u64, s: u64) : u64 :=
+  if i >= byteLen(b) then s else scan(b, i + 1, Bit.add(Bit.mul(s, 7), Bit.sub(twice(byteGet(b, i)), twice(note(b, i, 12)))))
+partial def bytes(n: u64) : u64 :=
+  let b := byteBuf(4); let x := note(byteBufMutBytes(b), 1, n); let r := scan(byteBufMutBytes(b), 0, 1); let d := byteBufDrop(b); r
+#eval grow(byteBuf(3), 0, 0)
+#eval bytes(15)
+#eval bytes(200)
+"""
+    # Five pairs have lengths 3 and 4. In scan both operands read the same
+    # old byte, so their difference vanishes and the seed becomes 7**4.
+    return source, [str(5 * 3004), str(7**4), str(7**4)]
+
+
+def staged_moves():
+    """Cross the ABI register limit with a cycle, a duplicate, and an unchanged argument."""
+    source = """partial def rotate(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64,
+                   g: u64, h: u64, i: u64, j: u64, k: u64, l: u64) : u64 :=
+  if n = 0 then
+    a +% b *% 2 +% c *% 4 +% d *% 8 +% e *% 16 +% f *% 32 +%
+    g *% 64 +% h *% 128 +% i *% 256 +% j *% 512 +% k *% 1024 +% l *% 2048
+  else rotate(n - 1, j, a, b, d, k, l, f, d, g, c, e, a)
+"""
+    want = []
+    for n in range(14):
+        source += f'#eval rotate({n}, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)\n'
+        words = tuple(range(1, 13))
+        for _ in range(n):
+            words = tuple(words[i] for i in (9, 0, 1, 3, 10, 11, 5, 3, 6, 2, 4, 0))
+        want.append(str(sum(w << k for k, w in enumerate(words))))
+    return source, want
+
+
 # The compiler looked at the instruction before a branch, and there is none when the object begins with one.
 FIRST = {'p': lambda p, q, a: p, '!p': lambda p, q, a: not p, 'p && q': lambda p, q, a: p and q, '!p || a = 7': lambda p, q, a: not p or a == 7,
          'p = q': lambda p, q, a: p == q, 'a != 0': lambda p, q, a: a != 0}
@@ -940,7 +992,8 @@ def first_branch(test):
 
 FIXED = {'moved offsets': moved_offsets, 'connectives': connectives, 'captured lets': captured_lets,
          'parked products': parked_products, 'unused stores': unused_store, 'operand order': operand_order,
-         'spilled values': spilled_values, 'constants': constants, 'masks': masks, 'divisions': divisions, 'addresses': addresses,
+         'helper order': helper_order, 'staged moves': staged_moves, 'spilled values': spilled_values,
+         'constants': constants, 'masks': masks, 'divisions': divisions, 'addresses': addresses,
          **{f'first branch on {test}': functools.partial(first_branch, test) for test in FIRST}}
 
 

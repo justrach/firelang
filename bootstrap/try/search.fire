@@ -1,0 +1,209 @@
+-- Inputs. One word per parameter: the value of a u64, nat or bool, or the address
+-- of a list (its length, then its elements) for a buffer or slice. Every run gets
+-- a fresh copy of the lists, so a run cannot change the input.
+partial def trRandom():u64:=let s:=ce(711)*6364136223846793005+1442695040888963407;let a:=put(711,s);s/4294967296
+partial def trBelow(n:u64):u64:=trRandom()%n
+partial def trInput(x:u64,i:u64):u64:=rtLoad(x+i*8)
+partial def trScalar(t:u64):bool:=t<=3
+partial def trBytes(t:u64):bool:=t=9||t=10||t=12||t=13
+partial def trKnown(p:u64):bool:=p=0||(let t:=ce(p+1);(trScalar(t)||t=4||t=5||t=6||t=7||trBytes(t))&&trKnown(ce(p+2)))
+partial def trMask(t:u64,v:u64):u64:=if trBytes(t)then v%256 else if t=6||t=7 then v%4294967296 else v
+-- Lists live in one of two halves of a fixed block (734: its start, 735: free, 736: end
+-- of this half). trClean copies what is still needed to the other half when this one
+-- runs low: it is only called when 722, 723 and 724 hold every input in use. There is no
+-- other allocation during the search, so its memory has a fixed limit.
+partial def trHalf():u64:=50331648
+partial def trReserve():u64:=12582912
+partial def trLongest():u64:=100000
+partial def trSpend(n:u64):u64:=let left:=ce(718);put(718,if left<n then 0 else left-n)
+partial def trList(len:u64):u64:=let l:=ce(735);let n:=8+len*8;if len>1000000||l+n>ce(736)then sys_exit(2)else let a:=put(735,l+n)+trSpend(len)+rtStore(l,len);l
+partial def trMove(p:u64,x:u64):u64:=if p=0 then 0 else let l:=rtLoad(x);let a:=if trScalar(ce(p+1))||l=0 then 0 else let o:=trList(rtLoad(l));rtStore(x,o)+sys_memcpy(o+8,l+8,rtLoad(l)*8);trMove(ce(p+2),x+8)
+partial def trStartHalf(start:u64):u64:=put(735,start)+put(736,start+trHalf())
+partial def trClean():u64:=if ce(736)-ce(735)>=trReserve()then 0 else let p:=ce(ce(709)+2);let base:=ce(734);let a:=trStartHalf(if ce(736)>base+trHalf()then base else base+trHalf())+put(728,0);trMove(p,ce(722))+trMove(p,ce(723))+trMove(p,ce(724))
+partial def trLoadWords(l:u64,o:u64,i:u64,len:u64,t:u64):u64:=if i>=len then 0 else let v:=rtLoad(l+8+i*8);let a:=if t<=5 then rtStore(o+i*8,v)else if trBytes(t)then rtSetByte(o+i,v)else rtSetWord(o+i*4,v);trLoadWords(l,o,i+1,len,t)
+partial def trValue(t:u64,v:u64):u64:=if trScalar(t)then v else let len:=rtLoad(v);let s:=trSpend(len);let o:=if t<=5 then trBuffer(len,0)else if t=12||t=13 then trNewBytes(len)else trView(trMemory(len*(if trBytes(t)then 1 else 4)),len);let a:=if ce(700)!=0 then 0 else trLoadWords(v,if t<=5 then o+16 else if t=12||t=13 then rtLoad(o+8)else rtLoad(o),0,len,t);o
+partial def trPlace(p:u64,x:u64,g:u64):u64:=if p=0 then 0 else let v:=trValue(ce(p+1),rtLoad(x));let a:=trSet(g,ce(p+4),v);trPlace(ce(p+2),x+8,g)
+
+-- Run the declaration once. The answer is 700.
+partial def trPromises(c:u64,g:u64):u64:=if c=0||ce(700)!=0 then 0 else let v:=trExpr(c,g,0);if ce(700)!=0 then 0 else if v=0 then trFail(c,5,0,0,g)else trPromises(ce(c+5),g)
+partial def trRun(x:u64):u64:=
+  let d:=ce(709);
+  let budget:=if ce(718)<200000 then ce(718)else 200000;
+  let a:=put(700,0)+put(701,budget)+put(707,ce(715))+put(717,0);
+  let g:=trFrame(d);
+  let b:=trPlace(ce(d+2),x,g)+put(730,g);
+  let c:=trRequires(ce(d+4),g,0);
+  let h:=put(712,ce(712)+1);
+  let end:=if ce(700)!=0 then ce(700)else if c!=0 then(let i:=put(717,c)+put(706,g);put(700,3)*0+3)else
+    let i:=put(713,ce(713)+1);
+    let m:=if trMeasure(d)=0 then 0 else trSet(g,0,trExpr(trMeasure(d),g,0));
+    let v:=trExpr(ce(d+6),g,0);
+    let j:=trSet(g,2,v);
+    let k:=if ce(d)=3&&v=0 then trFail(ce(d+6),3,0,0,g)else trPromises(ce(d+5),g);ce(700);
+  let r:=if end=4 then 0 else end;
+  let l:=trSpend(budget-ce(701));
+  let o:=if r=2 then put(714,ce(714)+1)else 0;r
+
+-- Steer an input: change it so that an expression gets a wanted value. This walks
+-- from the expression back to the parameters of the function under test, through
+-- arithmetic, let bindings, the branch that is taken, and calls. It is a guess that
+-- the next run confirms or not.
+partial def trPeek(e:u64,g:u64):u64:=let a:=put(700,0)+put(701,2000);trExpr(e,g,0)
+partial def trIndex(p:u64,b:u64,i:u64):u64:=if p=0 then 99 else if p=b then i else trIndex(ce(p+2),b,i+1)
+partial def trCaller(g:u64):u64:=trGet(g,4)
+-- The binding of a variable: 0 for the result.
+partial def trBound(e:u64):u64:=if ce(e+8)=1 then 0 else ce(e+7)
+-- The argument that a call passes for parameter b of frame g.
+partial def trArgument(b:u64,g:u64):u64:=svN(ce(trGet(g,3)+2),trIndex(ce(rtLoad(g+8)+2),b,0))
+-- The parameter of the function under test that an expression names, or 99.
+partial def trRoot(e:u64,g:u64):u64:=let a:=ce(e);if a=5 then(let b:=trBound(e);if b=0 then 99 else if ce(b)=7 then trRoot(ce(b+2),g)else if trGet(g,3)=0 then trIndex(ce(ce(709)+2),b,0)else trRoot(trArgument(b,g),trCaller(g)))else if a=39||a=96||a=123||a=124||ce(e+8)=62 then trRoot(ce(e+2),g)else 99
+partial def trGrow(l:u64,len:u64):u64:=let o:=trList(len);let k:=if rtLoad(l)<len then rtLoad(l)else len;let a:=sys_memcpy(o+8,l+8,k*8);trFill(o,k,len)
+partial def trFill(o:u64,i:u64,len:u64):u64:=if i>=len then o else let a:=rtStore(o+8+i*8,if trBelow(3)=0 then trAny()%256 else trBelow(4));trFill(o,i+1,len)
+partial def trAimSize(e:u64,want:u64,x:u64,g:u64):u64:=let i:=trRoot(e,g);if i>=8||want>trLongest()then 0 else rtStore(x+i*8,trGrow(trInput(x,i),want))
+partial def trSetBytes(l:u64,k:u64,n:u64,v:u64):u64:=if n=0 then 0 else let a:=rtStore(l+8+k*8,v%256);trSetBytes(l,k+1,n-1,v/256)
+-- Element k, or the n bytes from k on.
+partial def trAimItem(e:u64,k:u64,n:u64,want:u64,x:u64,g:u64):u64:=let i:=trRoot(e,g);if i>=8||k>=trLongest()then 0 else let old:=trInput(x,i);let o:=trGrow(old,if k+n>rtLoad(old)then k+n else rtLoad(old));let a:=if n=1 then rtStore(o+8+k*8,trMask(ce(trNth(ce(ce(709)+2),i)+1),want))else trSetBytes(o,k,n,want);rtStore(x+i*8,o)
+-- The search walks into the body of a called function that has not run in this frame. Give
+-- its let bindings their values first.
+partial def trLet(e:u64,g:u64):bool:=if trGet(g,3)=0 then true else let s:=put(700,0)+put(701,2000);let b:=ce(e+2);let v:=if arLo(b)then trArray(b,g,0)else trExpr(b,g,0);let a:=trKeepValue(g,ce(e+9),v);trRunning()
+partial def trAim(e:u64,want:u64,x:u64,g:u64):u64:=
+  let a:=ce(e);let l:=ce(e+2);let r:=ce(e+3);let fuel:=ce(731);
+  if fuel=0 then 0 else let u:=put(731,fuel-1);
+  if a=5 then(let b:=trBound(e);
+    if b=0 then trAim(ce(rtLoad(g+8)+6),want,x,g)
+    else if ce(b)=7 then trAim(ce(b+2),want,x,g)
+    else if trGet(g,3)!=0 then trAim(trArgument(b,g),want,x,trCaller(g))
+    else let i:=trIndex(ce(ce(709)+2),b,0);if i>=8||!trScalar(ce(e+6))then 0 else rtStore(x+i*8,if ce(e+6)=2 then want%2 else want))
+  else if a=8 then(let c:=trPeek(l,g);trAim(if c=0 then ce(e+4)else r,want,x,g))
+  else if a=7 then(if trLet(e,g)then trAim(r,want,x,g)else 0)
+  else if a=6 then(let d:=ce(e+7);if d=0 then 0 else let s:=put(700,0)+put(701,2000);let h:=trEnter(e,d,g,0);trAim(ce(d+6),want,x,h))
+  else if a=43||a=81||a=35||a=86 then trAimSize(l,want,x,g)
+  else if a=82||a=36||a=44||a=88 then trAimItem(l,trPeek(ce(l+5),g),1,want,x,g)
+  else if a=132||a=134 then trAimItem(l,trPeek(ce(l+5),g),if a=132 then 8 else 4,want,x,g)
+  else if a=121 then trAimItem(l,trPeek(ce(l+5),g)*8,8,want,x,g)
+  else if a=136 then trAim(l,want,x,g)
+  else if a=139||a=140 then(let k:=trPower(trPeek(ce(l+5),g)%64);trAim(l,if a=139 then want/k else want*k,x,g))
+  else if a<10||a>14 then 0
+  else let p:=trPeek(l,g);let q:=trPeek(r,g);let side:=ce(l)!=1&&(ce(r)=1||trBelow(2)=0);
+  if a=10 then(if side then trAim(l,want-q,x,g)else trAim(r,want-p,x,g))
+  else if a=11 then(if side then trAim(l,want+q,x,g)else trAim(r,p-want,x,g))
+  else if a=12 then(if side then(if q=0 then 0 else trAim(l,want/q,x,g))else if p=0 then 0 else trAim(r,want/p,x,g))
+  else if q=0 then 0 else if a=13 then trAim(l,want*q+trBelow(4)%q,x,g)else trAim(l,p-p%q+want,x,g)
+partial def trMeet(e:u64,truth:bool,x:u64,g:u64):u64:=
+  let a:=ce(e);let l:=ce(e+2);let r:=ce(e+3);let fuel:=ce(731);
+  if fuel=0 then 0 else let u:=put(731,fuel-1);
+  if a=9 then trMeet(l,!truth,x,g)
+  else if a=21||a=22||a=23 then(
+    let p:=trPeek(l,g);
+    if(a=21)=truth then(if a=21&&p=1||a=22&&p=0||a=23&&p=1 then trMeet(r,truth,x,g)else trMeet(l,if a=23 then true else truth,x,g))
+    else if trBelow(2)=0 then trMeet(l,if a=23 then !truth else truth,x,g)else trMeet(r,truth,x,g))
+  else if a=8 then(let c:=trPeek(l,g);trMeet(if c=0 then ce(e+4)else r,truth,x,g))
+  else if a=7 then(if trLet(e,g)then trMeet(r,truth,x,g)else 0)
+  else if a=6 then(let d:=ce(e+7);if d=0 then 0 else let s:=put(700,0)+put(701,2000);let h:=trEnter(e,d,g,0);trMeet(ce(d+6),truth,x,h))
+  else if a=5 then(let b:=trBound(e);
+    if b=0 then trMeet(ce(rtLoad(g+8)+6),truth,x,g)
+    else if ce(b)=7 then trMeet(ce(b+2),truth,x,g)
+    else if trGet(g,3)!=0 then trMeet(trArgument(b,g),truth,x,trCaller(g))
+    else let i:=trIndex(ce(ce(709)+2),b,0);if i>=8 then 0 else rtStore(x+i*8,if truth then 1 else 0))
+  else if a<15||a>20 then 0 else
+  let p:=trPeek(l,g);let q:=trPeek(r,g);
+  let op:=if truth then a else if a=15 then 16 else if a=16 then 15 else if a=17 then 20 else if a=18 then 19 else if a=19 then 18 else 17;
+  let left:=ce(l)!=1&&(ce(r)=1||trBelow(2)=0);
+  let v:=if left then q else p;
+  let d:=if trBelow(2)=0 then 0 else trBelow(4);
+  let up:=(op=19||op=20)=left;
+  let want:=if op=15 then v else if op=16 then v+1 else let s:=if op=17||op=19 then d+1 else d;if up then v+s else if v<s then 0 else v-s;
+  if left then trAim(l,want,x,g)else trAim(r,want,x,g)
+
+-- The conditions on the way from an expression to node t: (condition, value, next),
+-- the innermost first. 1 is the end, and 0 says that t is not in the expression.
+partial def trOn(c:u64,v:u64,p:u64):u64:=let a:=alloc(3);let b:=put(a,c)+put(a+1,v)+put(a+2,p);a
+partial def trPath(e:u64,t:u64,p:u64):u64:=if e=0 then 0 else if e=t then p else let a:=ce(e);let b:=ce(e+2);let c:=trPathAll(b,t,p);if c!=0 then c else if a=8 then(let y:=trPath(ce(e+3),t,trOn(b,1,p));if y!=0 then y else trPath(ce(e+4),t,trOn(b,0,p)))else if a>=21&&a<=23 then trPath(ce(e+3),t,trOn(b,if a=22 then 0 else 1,p))else trPath(ce(e+3),t,p)
+partial def trPathAll(e:u64,t:u64,p:u64):u64:=if e=0 then 0 else let a:=trPath(e,t,p);if a!=0 then a else trPathAll(ce(e+5),t,p)
+-- The node with an obligation at a position. The position is that of its token.
+partial def trDuty(a:u64):bool:=a=6||a>=10&&a<=14||a=16||a=31||a=33||a>=36&&a<=41||slIO(a)||bitIsOp(a)||bbI(a)
+partial def trAt(e:u64,at:u64):u64:=if e=0 then 0 else if pos(ce(e+1))=at&&trDuty(ce(e))then e else let a:=trAtAll(ce(e+2),at);if a!=0 then a else let b:=trAt(ce(e+3),at);if b!=0 then b else trAt(ce(e+4),at)
+partial def trAtAll(e:u64,at:u64):u64:=if e=0 then 0 else let a:=trAt(e,at);if a!=0 then a else trAtAll(ce(e+5),at)
+partial def trClauseAt(c:u64,at:u64):u64:=if c=0||pos(ce(c+1))=at then c else trClauseAt(ce(c+5),at)
+-- The call that stops the program for a promise with "checks" at this position, or 0. The
+-- parser put it into the last bindings of the body.
+partial def trStopAt(e:u64,at:u64):u64:=if ce(e)!=7 then 0 else let b:=ce(e+2);let s:=if ce(b)=8 then ce(b+4)else 0;if s!=0&&ce(s)=6&&ce(s+8)=162&&pos(ce(s+1))=at then s else trStopAt(ce(e+3),at)
+partial def trTarget(d:u64,at:u64):u64:=let s:=trStopAt(ce(d+6),at);let c:=if s!=0 then 0 else trClauseAt(ce(d+5),at);let t:=if s!=0 then s else if c!=0 then c else if ce(d)=3&&pos(ce(ce(d+6)+1))=at then ce(d+6)else trAt(ce(d+6),at);let p:=if t=0||c!=0 then 1 else trPath(ce(d+6),t,1);put(732,t)+put(733,p)
+-- The first condition that has the wrong value.
+partial def trTurn(p:u64,g:u64):u64:=if p<=1 then 0 else let q:=trTurn(ce(p+2),g);if q!=0 then q else if trPeek(ce(p),g)=ce(p+1)then 0 else p
+partial def trClauseAny(c:u64):u64:=if ce(c+5)=0||trBelow(2)=0 then c else trClauseAny(ce(c+5))
+-- The way is right: now break the obligation itself.
+partial def trBreak(e:u64,x:u64,g:u64):u64:=
+  let a:=ce(e);let l:=ce(e+2);let max:=18446744073709551615;let first:=trBelow(2)=0;
+  if a>=15&&a<=23||a=5||a=9||a=2||a=3 then trMeet(e,false,x,g)
+  else if a=6&&ce(e+7)=0 then 0
+  else if a=6 then(let d:=ce(e+7);if d=0||ce(d+4)=0 then(if d!=0&&ce(d+3)=2 then trMeet(e,false,x,g)else 0)else let s:=put(700,0)+put(701,2000);let h:=trEnter(e,d,g,0);trMeet(trClauseAny(ce(d+4)),false,x,h))
+  else if a>=10&&a<=14 then(let r:=ce(e+3);let p:=trPeek(l,g);let q:=trPeek(r,g);
+    if a>=13 then trAim(r,0,x,g)
+    else if a=11 then(if first&&q>0 then trAim(l,q-1,x,g)else trAim(r,p+1,x,g))
+    else if first then trAim(l,if a=10 then max-q+1 else if q=0 then max else max/q+1,x,g)
+    else trAim(r,if a=10 then max-p+1 else if p=0 then max else max/p+1,x,g))
+  else if a=139||a=140 then trAim(ce(l+5),64+trBelow(2),x,g)
+  else if a=33 then trAim(l,trPeek(e,g)*0+trBelow(12),x,g)
+  else if l=0||ce(l+5)=0||bitIsOp(a)||ce(l)!=5&&ce(l)!=6 then 0
+  else let i:=ce(l+5);let k:=trPeek(i,g);let last:=if a=94||a=95 then ce(i+5)else i;
+  let width:=if a=132||a=133 then 8 else if a=134||a=135 then 4 else 1;
+  let size:=if a=121||a=122 then 8 else 1;
+  let o:=trPeek(l,g);
+  if ce(700)!=0 then 0 else
+  let t:=ce(l+6);let len:=if t=4||t=5||t=12||t=13 then rtLoad(o)else rtLoad(o+8);
+  if last!=i&&trBelow(3)=0 then trAim(i,trPeek(last,g)+1,x,g)
+  else if first then trAim(last,(if len<width then 0 else len-width+1)/size,x,g)
+  else trAimSize(l,trPeek(last,g)*size+trBelow(width),x,g)
+partial def trSteer(x:u64):u64:=let g:=ce(730);let a:=put(731,200);let p:=trTurn(ce(733),g);if p!=0 then trMeet(ce(p),ce(p+1)=1,x,g)else trBreak(ce(732),x,g)
+
+-- Three sources: all small inputs, random ones near interesting numbers, and
+-- changes to inputs that requires already accepted.
+partial def trAny():u64:=let k:=trBelow(16);if k<6&&ce(721)!=0 then rtLoad(ce(720)+trBelow(ce(721))*8)else if k<14 then trBelow(10)else if k=14 then trBelow(1000)else trRandom()*4294967296+trRandom()%4294967296
+partial def trAnyList(t:u64):u64:=let k:=trBelow(8);let v:=trAny();let len:=if k=0&&v<=300 then v else if k=1 then trBelow(24)else trBelow(6);let l:=trList(len);trAnyItems(l,0,len,t)
+partial def trAnyItems(l:u64,i:u64,len:u64,t:u64):u64:=if i>=len then l else let v:=if i>0&&trBelow(4)=0 then rtLoad(l+i*8)else trMask(t,trAny());let a:=rtStore(l+8+i*8,v);trAnyItems(l,i+1,len,t)
+partial def trAnyValue(t:u64):u64:=if t=2 then trBelow(2)else if t=3 then trAny()%4294967296 else if trScalar(t)then trAny()else trAnyList(t)
+partial def trAnyInput(p:u64,x:u64):u64:=if p=0 then 0 else let a:=rtStore(x,trAnyValue(ce(p+1)));trAnyInput(ce(p+2),x+8)
+partial def trSmall(p:u64,x:u64,k:u64,m:u64):u64:=if p=0 then 0 else let t:=ce(p+1);let n:=if t=2 then 2 else m;let v:=if trScalar(t)then k%n else trSmallList(trList(k%n),0,k%n,t);let a:=rtStore(x,v);trSmall(ce(p+2),x+8,k/n,m)
+partial def trSmallList(l:u64,i:u64,len:u64,t:u64):u64:=if i>=len then l else let a:=rtStore(l+8+i*8,if trBelow(2)=0 then trBelow(3)else trMask(t,trAny()));trSmallList(l,i+1,len,t)
+partial def trNth(p:u64,i:u64):u64:=if i=0 then p else trNth(ce(p+2),i-1)
+partial def trSize(t:u64,v:u64):u64:=if trScalar(t)then v else rtLoad(v)
+-- Change one parameter: near its old value, near another parameter, or anything.
+partial def trChange(p:u64,x:u64,n:u64):u64:=
+  let i:=trBelow(n);let j:=trBelow(n);let t:=ce(trNth(p,i)+1);let old:=trInput(x,i);
+  let k:=trBelow(4);
+  let near:=trSize(ce(trNth(p,if k=0 then i else j)+1),trInput(x,if k=0 then i else j))+trBelow(3)-1;
+  rtStore(x+i*8,if k=3||t=2 then trAnyValue(t)else if trScalar(t)then near else if near<=600 then trGrow(old,near)else trAnyValue(t))
+partial def trCopy(to:u64,from:u64):u64:=sys_memcpy(to,from,64)
+-- Repair a rejected input a few times. Then run it, and keep it if it was allowed.
+partial def trTry(x:u64,repairs:u64):u64:=
+  let clean:=trClean();
+  let r:=trRun(x);
+  if r=1 then trBroken(x)
+  else if r!=3||repairs=0 then r
+  else let e:=ce(717);let g:=ce(706);let y:=ce(724);let a:=trCopy(y,x);let b:=put(731,200)+trMeet(e,true,x,g);if sys_memcmp(x,y,64)=0 then 3 else trTry(x,repairs-1)
+-- Then steer it to the place that the prover named, one condition at a time.
+partial def trHunt(x:u64,steps:u64):u64:=let r:=trTry(x,12);let k:=ce(728);let a:=if r=0 then trCopy(ce(729)+k%64*64,x)+put(728,k+1)else 0;if r!=0||steps=0||ce(732)=0||ce(718)=0 then r else let y:=ce(724);let b:=trClean()+trCopy(y,x)+trSteer(x);if sys_memcmp(x,y,64)=0 then r else trHunt(x,steps-1)
+-- The first failure counts, but one at the place that the prover named is better.
+-- An input counts only if it is a value of its types: a bool is 0 or 1, and a byte below 256.
+partial def trProperItems(l:u64,i:u64,t:u64):bool:=if i>=rtLoad(l)then true else let v:=rtLoad(l+8+i*8);if v!=trMask(t,v)then false else trProperItems(l,i+1,t)
+partial def trProper(p:u64,x:u64):bool:=p=0||(let t:=ce(p+1);let v:=rtLoad(x);(if t=2 then v<2 else trScalar(t)||trProperItems(v,0,t))&&trProper(ce(p+2),x+8))
+partial def trBroken(x:u64):u64:=if!trProper(ce(ce(709)+2),x)then 3 else let e:=pos(ce(ce(702)+1))=ce(725);let a:=if ce(726)=0||e&&ce(726)=1 then trCopy(ce(723),x)+put(726,if e then 2 else 1)+put(727,ce(702))else 0;1
+partial def trSmallRuns(k:u64,max:u64,m:u64):u64:=if k>=max||ce(726)=2||ce(718)=0 then 0 else let x:=ce(722);let a:=trSmall(ce(ce(709)+2),x,k,m);let b:=trTry(x,0);trSmallRuns(k+1,max,m)
+partial def trRandomRuns(k:u64,n:u64):u64:=
+  if k=0||ce(726)=2||ce(718)=0 then 0 else
+  let p:=ce(ce(709)+2);let x:=ce(722);let kept:=ce(728);
+  let a:=if kept!=0&&trBelow(2)=0 then trCopy(x,ce(729)+trBelow(if kept<64 then kept else 64)*64)+trChange(p,x,n)else trAnyInput(p,x)+(if trBelow(2)=0 then trChange(p,x,n)else 0);
+  let r:=trHunt(x,if k%4=0 then 0 else 12);
+  trRandomRuns(k-1,n)
+
+-- Make a broken input smaller while the same place still fails.
+partial def trStill(x:u64):bool:=trRun(x)=1&&ce(702)=ce(727)
+partial def trKeep(x:u64,i:u64,v:u64):bool:=let old:=trInput(x,i);if v=old then false else let a:=rtStore(x+i*8,v);if trStill(x)then true else(let b:=rtStore(x+i*8,old);false)
+partial def trLess(x:u64,i:u64,step:u64):u64:=if step=0 then 0 else let v:=trInput(x,i);let a:=if v>=step then trKeep(x,i,v-step)else false;trLess(x,i,step/2)
+partial def trWithout(l:u64,k:u64,n:u64):u64:=let len:=rtLoad(l);let o:=trList(len-n);let a:=sys_memcpy(o+8,l+8,k*8)+sys_memcpy(o+8+k*8,l+8+(k+n)*8,(len-n-k)*8);o
+partial def trShorter(x:u64,i:u64,k:u64,n:u64):u64:=if n=0||ce(718)=0 then 0 else let c:=trClean();let l:=trInput(x,i);if k+n>rtLoad(l)then trShorter(x,i,0,n/2)else if trKeep(x,i,trWithout(l,k,n))then trShorter(x,i,k,n)else trShorter(x,i,k+n,n)
+partial def trWith(l:u64,k:u64,v:u64):u64:=let o:=trWithout(l,0,0);let a:=rtStore(o+8+k*8,v);o
+partial def trLower(x:u64,i:u64,k:u64):u64:=let c:=trClean();let l:=trInput(x,i);if k>=rtLoad(l)||ce(718)=0 then 0 else let v:=rtLoad(l+8+k*8);let a:=v=0||trKeep(x,i,trWith(l,k,0))||v>97&&trKeep(x,i,trWith(l,k,97))||trKeep(x,i,trWith(l,k,1))||trKeep(x,i,trWith(l,k,v/2))||trKeep(x,i,trWith(l,k,v-1));trLower(x,i,k+1)
+partial def trShrinkOne(p:u64,x:u64,i:u64):u64:=if p=0 then 0 else let t:=ce(p+1);let v:=trInput(x,i);let a:=if t=2 then(if v=0 then 0 else let a:=trKeep(x,i,0);0)else if trScalar(t)then(let a:=trKeep(x,i,0);trLess(x,i,9223372036854775808))else let n:=rtLoad(v);let a:=trShorter(x,i,0,n);trLower(x,i,0);trShrinkOne(ce(p+2),x,i+1)
+partial def trShrink(p:u64,x:u64,rounds:u64):u64:=let y:=ce(724);let a:=trCopy(y,x);let b:=trShrinkOne(p,x,0);if rounds=0||sys_memcmp(x,y,64)=0||ce(718)=0 then 0 else trShrink(p,x,rounds-1)

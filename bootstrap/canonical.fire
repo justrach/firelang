@@ -11,10 +11,10 @@ def woPI(op,x,y,want,a,b):bool:=(op=want&&x=a&&y=b)||(x=b&&y=a&&woEx(op)=want)
 def woIn(d):bool:=ce(4)<=1&&eD(d)=0&&eF(d)=0&&e8(d)=1&&ce(e2(d)+1)=1&&e3(d)=1&&(roFu(d)||thFu(d))
 -- Identify two branches that differ only in their base register.
 def woCm(yes,no):bool:=ce(yes)>=10&&ce(yes)<=14&&ce(yes)=ce(no)&&e6(yes)=1&&ce(e2(yes))=5&&ce(e2(no))=5&&ce(e3(yes))=1&&ce(e3(no))=1&&a5(e3(yes))=a5(e3(no))
-def woSu(e,a,b):bool:=ce(e)=11&&e6(e)=1&&ce(e2(e))=5&&ce(e3(e))=5&&ce(e2(e)+7)=e7(a)&&ce(e3(e)+7)=e7(b)
+def wD(e,a,b):bool:=ce(e)=11&&e6(e)=1&&ce(e2(e))=5&&ce(e3(e))=5&&ce(e2(e)+7)=e7(a)&&ce(e3(e)+7)=e7(b)
 -- A guarded unsigned difference uses the comparison's borrow flag. Equal
 -- operands give zero either way. 1 = absolute; 2/3 = saturate a-b/b-a.
-def woDf(test,yes,no):=if ce(test)<17||ce(test)>20||(ce(yes)!=11&&ce(no)!=11)then 0 else let a:=e2(test);let b:=e3(test);if ce(a)!=5||ce(b)!=5||e6(a)!=1 then 0 else let c:=if ce(test)>=19 then yes else no;let d:=if ce(test)>=19 then no else yes;if woSu(c,a,b)then(if woSu(d,b,a)then 1 else if a5(d)=0 then 2 else 0)else if a5(c)=0&&woSu(d,b,a)then 3 else 0
+def woDf(test,yes,no):=if ce(test)<17||ce(test)>20||(ce(yes)!=11&&ce(no)!=11)then 0 else let a:=e2(test);let b:=e3(test);if ce(a)!=5||ce(b)!=5||e6(a)!=1 then 0 else let c:=if ce(test)>=19 then yes else no;let d:=if ce(test)>=19 then no else yes;if wD(c,a,b)then(if wD(d,b,a)then 1 else if a5(d)=0 then 2 else 0)else if a5(c)=0&&wD(d,b,a)then 3 else 0
 -- View an unsigned comparison with one literal as `variable < cut`.
 -- First put the literal on the right. For >= and > the lower interval
 -- is the else arm. Never turn an inclusive MAX into a wrapped boundary.

@@ -37,10 +37,11 @@ def xSt(a,p):=xLit(a,p,length(p))
 def xEn(n):=if n>4080 then frTL()else let a:=a7(85);let d:=a3(72,137,229);let b:=(n+15)/16*16;let c:=a3(72,if b<128 then 131 else 129,236);if b<128 then a7(b)else b4(b)
 def xLe():=bA(201,195)
 -- 16384+r is a GPR home (rbx/r12-r14 on x64, x19+ on ARM).
-def xStack(e,d,c):=let a:=a3(72+d/8*4,e,(if c<128 then 68 else 132)+d%8*8);let b:=a7(36);if c<128 then a7(c)else b4(c)
-def aM(b,a):=if a>=16384 then aF(a-16384,b)else let p:=xPc();let r:=xStack(137,b,a);put(285,p)+put(286,a*16+b)+On(287)+put(284,xPc())
+-- xStack
+def Xu(e,d,c):=let a:=a3(72+d/8*4,e,(if c<128 then 68 else 132)+d%8*8);let b:=a7(36);if c<128 then a7(c)else b4(c)
+def aM(b,a):=if a>=16384 then aF(a-16384,b)else let p:=xPc();let r:=Xu(137,b,a);put(285,p)+put(286,a*16+b)+On(287)+put(284,xPc())
 def xLast(a):bool:=ce(284)=xPc()&&ce(286)/16=a
-def aJ(b,a):=if a>=1048576 then(let e:=a-1048576;bF(b,if ce(e)=1 then eN(e)else 3-ce(e)))else if a>=16384 then aF(b,a-16384)else if xLast(a)then aF(b,ce(286)%16)else xStack(if a>=4096&&a<8192 then 141 else 139,b,a%4096)
+def aJ(b,a):=if a>=1048576 then(let e:=a-1048576;bF(b,if ce(e)=1 then eN(e)else 3-ce(e)))else if a>=16384 then aF(b,a-16384)else if xLast(a)then aF(b,ce(286)%16)else Xu(if a>=4096&&a<8192 then 141 else 139,b,a%4096)
 def aJx(b,a):=let r:=ce(286)%16;if xLast(a)&&ce(287)=1 then(let z:=put(250,ce(285))+Cl(284);aF(b,r))else aJ(b,a)
 def xPair(f,g):=if xLast(g)&&f!=g then(let a:=aJx(1,g);aJx(0,f))else let a:=aJx(0,f);aJx(1,g)
 def xSaveCS():=let a:=aM(3,24);let b:=aM(12,32);let c:=aM(13,40);let d:=aM(14,48);if!aP()then 0 else(let e:=aM(6,56);aM(7,64))
@@ -51,7 +52,7 @@ def xPa(i,c):=let b:=bB(i);let a:=aJ(b,c);if b=0 then aM(0,xAOf(i))else 0
 -- C runtime calls take ABI arguments. The memory intrinsics use rax/rcx.
 def xSave(p,i):=if p=0 then 0 else let d:=bB(i);let a:=if d!=0 then 0 else(let b:=a3(72,139,133);b4(16+xAOf(i)));let c:=aM(d,e5(p));xSave(e2(p),i+1)
 -- Ordering comparisons are unsigned except GMP.
-def xIn(t,f):=if!a4()then aC(pos(t),"intrinsic outside compiler")else if a6(t,"rtTarget")then xIm(ce(5))else if a6(t,"rtRoot")then a3(76,137,248)else if e1(t)>4&&maT(pos(t),4,"sys_")then(let a:=xPA(f,0);let b:=if aP()&&a6(t,"sys_read")then"_read"else if aP()&&a6(t,"sys_write")then"_write"else toS(t)+4;xEt(b))else let c:=aJ(0,b6(f));if a6(t,"rtSetRoot")then a3(73,137,199)else if a6(t,"rtLoad")then a3(72,139,0)else if a6(t,"rtWord")then bA(139,0)else if a6(t,"rtByte")||a6(t,"rtHalf")then a3(15,if a6(t,"rtByte")then 182 else 183,0)else let d:=aJ(1,b6(e5(f)));let e:=if a6(t,"rtStore")then a3(72,137,8)else if a6(t,"rtSetWord")then bA(137,8)else if a6(t,"rtSetHalf")then a3(102,137,8)else if a6(t,"rtSetByte")then bA(136,8)else aC(pos(t),"unknown runtime function");a3(72,137,200)
+def xIn(t,f):=if!a4()then aC(pos(t),"intrinsic outside compiler")else if a6(t,"rtTarget")then xIm(ce(5))else if a6(t,"rtRoot")then a3(76,137,248)else if e1(t)>4&&maT(pos(t),4,"sys_")then(let a:=xPA(f,0);xEt(sysName(t)))else let c:=aJ(0,b6(f));if a6(t,"rtSetRoot")then a3(73,137,199)else if a6(t,"rtLoad")then a3(72,139,0)else if a6(t,"rtWord")then bA(139,0)else if a6(t,"rtByte")||a6(t,"rtHalf")then a3(15,if a6(t,"rtByte")then 182 else 183,0)else let d:=aJ(1,b6(e5(f)));let e:=if a6(t,"rtStore")then a3(72,137,8)else if a6(t,"rtSetWord")then bA(137,8)else if a6(t,"rtSetHalf")then a3(102,137,8)else if a6(t,"rtSetByte")then bA(136,8)else aC(pos(t),"unknown runtime function");a3(72,137,200)
 -- SETcc al; MOVZX eax, al.
 def xCo(b,a:bool):=if b=15 then 4 else if b=16 then 5 else if b=17 then(if a then 12 else 2)else if b=18 then(if a then 14 else 6)else if b=19 then(if a then 15 else 7)else(if a then 13 else 3)
 -- RAX is the accumulator. RDX is scratch, never an input register.

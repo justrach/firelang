@@ -1,0 +1,84 @@
+-- Checked test for runtime codecs and services:
+--   F32.bf16Bits (IEEE-754 RNE + quiet-NaN), F32.log,
+--   Store.base64 <-> Store.base64Decode (strict RFC 4648).
+
+def mLitBad1() : u64 uses [Store] := Store.lit("abc")
+def mLitBad2() : u64 uses [Store] := Store.lit("!!!!")
+def mLitBad3() : u64 uses [Store] := Store.lit("AB==")
+def mLitBad4() : u64 uses [Store] := Store.lit("AA=A")
+def mLitBad5() : u64 uses [Store] := Store.lit("AA==AAAA")
+def mLitEmpty() : u64 uses [Store] := Store.lit("")
+
+def mTestBf16() : u64 :=
+  let z0 := F32.bf16Bits(0);
+  let zm := F32.bf16Bits(2147483648);
+  let ip := F32.bf16Bits(2139095040);
+  let im := F32.bf16Bits(4286578688);
+  let one := F32.bf16Bits(1065353216);
+  let tie0 := F32.bf16Bits(1065385984);
+  let tie1 := F32.bf16Bits(1065451520);
+  let qnan := F32.bf16Bits(2139095041);
+  if z0 = 0 && zm = 32768 && ip = 32640 && im = 65408 &&
+     one = 16256 && tie0 = 16256 && tie1 = 16258 && qnan = 32704
+  then 1 else 0
+
+def mTestLog() : u64 :=
+  let l1 := F32.log(1065353216);
+  let e2 := F32.exp(F32.fromU64(2));
+  let le2 := F32.log(e2);
+  let diff := F32.abs(F32.sub(le2, F32.fromU64(2)));
+  let eps := F32.div(F32.fromU64(1), F32.fromU64(100000));
+  if l1 = 0 && F32.lt(diff, eps) = 1 then 1 else 0
+
+partial def mFillPattern(s: u64, i: u64, n: u64) : u64 uses [Store]
+  requires n < 10000
+:=
+  if i >= n then 0 else
+  let w := Store.setU8(s, i, (i * 37 + 13) % 256);
+  mFillPattern(s, i + 1, n)
+
+partial def mRoundtripLen(n: u64) : u64 uses [Store]
+  requires n < 10000
+:=
+  let src := Store.alloc(if n = 0 then 1 else n);
+  let f := mFillPattern(src, 0, n);
+  let enc := Store.base64(src, 0, n);
+  let dec := Store.base64Decode(enc, 0, Store.len(enc));
+  let ok := if dec != 0 && Store.len(dec) = n && (n = 0 || Store.cmp(src, 0, dec, 0, n) = 0) then 1 else 0;
+  let u1 := if dec != 0 then Store.free(dec) else 0;
+  let u2 := Store.free(enc);
+  let u3 := Store.free(src);
+  ok
+
+partial def mTestBase64() : u64 uses [Store] :=
+  let r0 := mRoundtripLen(0);
+  let r1 := mRoundtripLen(1);
+  let r2 := mRoundtripLen(2);
+  let r3 := mRoundtripLen(3);
+  let r4 := mRoundtripLen(4);
+  let r17 := mRoundtripLen(17);
+  let r257 := mRoundtripLen(257);
+  let de := Store.base64Decode(mLitEmpty(), 0, 0);
+  let eOk := if de != 0 && Store.len(de) = 0 then 1 else 0;
+  let fe := if de != 0 then Store.free(de) else 0;
+  let b1 := Store.base64Decode(mLitBad1(), 0, 3);
+  let b2 := Store.base64Decode(mLitBad2(), 0, 4);
+  let b3 := Store.base64Decode(mLitBad3(), 0, 4);
+  let b4 := Store.base64Decode(mLitBad4(), 0, 4);
+  let b5 := Store.base64Decode(mLitBad5(), 0, 8);
+  if r0 = 1 && r1 = 1 && r2 = 1 && r3 = 1 && r4 = 1 && r17 = 1 && r257 = 1 &&
+     eOk = 1 && b1 = 0 && b2 = 0 && b3 = 0 && b4 = 0 && b5 = 0
+  then 1 else 0
+
+theorem f32_log_congr(x: u64) : F32.log(x) = F32.log(x) := by decide
+theorem f32_bf16_congr(x: u64) : F32.bf16Bits(x) = F32.bf16Bits(x) := by decide
+
+partial def main() : u64 uses [Console.Write, Store] :=
+  let tBf := mTestBf16();
+  let tLg := mTestLog();
+  let tB64 := mTestBase64();
+  if tBf = 1 && tLg = 1 && tB64 = 1 then
+    Console.exit(0)
+  else
+    let e := Console.exit(if tBf = 0 then 11 else if tLg = 0 then 12 else 13);
+    1

@@ -28,17 +28,18 @@ mkdir "$release"
 
 # Only listed drivers, release metadata, binaries and runtimes are shipped.
 # In particular, never recurse through the checkout or copy a build directory.
-drivers='firec firec.cmd bootstrap/driver.ps1 bootstrap/windows.ps1 bootstrap/link.sh bootstrap/linux_rt.py bootstrap/sys-codec-runtime.sh bootstrap/build-cache.sh bootstrap/proofcache.c bootstrap/console.tbd bootstrap/project.sh bootstrap/project.ps1 bootstrap/help.ps1 std/std.fire std/builtins.txt std/help.txt std/help.awk std/list.awk std/guide.md std/new/main.fire std/new/test.fire std/new/AGENTS.md VERSION LICENSE runtime/heap.c runtime/heap.h runtime/os.c runtime/os.h runtime/os_win.c runtime/float.c runtime/float.h runtime/disk.c runtime/distances.c runtime/grid.h runtime/metal.m runtime/metal.h runtime/plan.h runtime/parallel.m runtime/sys_services.h runtime/sys_store.c runtime/sys_io.c runtime/sys_math.c runtime/sys_codec.fire runtime/sys_codec_abi.c runtime/sys_image.m runtime/sys_metal_internal.h runtime/sys_metal_core.m runtime/sys_metal_queue.m runtime/sys_metal_buf.m runtime/sys_metal_src.m runtime/sys_metal_tex.m runtime/sys_metal_rt.m runtime/sys_metal_rt_dyn.m runtime/sys_metal_graph.m runtime/sys_metal_ane_mil.h runtime/sys_metal_ane_mil.c runtime/sys_metal_ane.m bench/levenshtein.m'
+drivers='firec firec.cmd bootstrap/driver.ps1 bootstrap/windows.ps1 bootstrap/link.sh bootstrap/linux_rt.py bootstrap/sys-codec-runtime.sh bootstrap/build-cache.sh bootstrap/proofcache.c bootstrap/run.c bootstrap/console.tbd bootstrap/project.sh bootstrap/project.ps1 bootstrap/help.ps1 std/std.fire std/builtins.txt std/help.txt std/help.awk std/list.awk std/guide.md std/new/main.fire std/new/test.fire std/new/AGENTS.md VERSION LICENSE runtime/heap.c runtime/heap.h runtime/os.c runtime/os.h runtime/os_win.c runtime/float.c runtime/float.h runtime/disk.c runtime/distances.c runtime/grid.h runtime/metal.m runtime/metal.h runtime/plan.h runtime/parallel.m runtime/sys_services.h runtime/sys_store.c runtime/sys_io.c runtime/sys_math.c runtime/sys_codec.fire runtime/sys_codec_abi.c runtime/sys_image.m runtime/sys_metal_internal.h runtime/sys_metal_core.m runtime/sys_metal_queue.m runtime/sys_metal_buf.m runtime/sys_metal_src.m runtime/sys_metal_tex.m runtime/sys_metal_rt.m runtime/sys_metal_rt_dyn.m runtime/sys_metal_graph.m runtime/sys_metal_ane_mil.h runtime/sys_metal_ane_mil.c runtime/sys_metal_ane.m bench/levenshtein.m'
 # The arm64 kit links tools from a single static archive. Its trusted
 # build inputs are part of the release consistency check, not the kit.
 tool_inputs='bootstrap/tools-runtime.sh examples/tools/core/bytes.fire examples/tools/core/grep.fire examples/tools/core/awk.fire examples/tools/core/jq.fire examples/tools/core/tree.fire examples/tools/core/tools_os.c'
 # Refuse a mixed release if the compiler, CLI or tools change during packaging.
 # shellcheck disable=SC2086
-shasum -a 256 .fire-build/firec bootstrap/*.fire bootstrap/packages.go $drivers $tool_inputs runtime/tools/*.fire > "$work/inputs"
+shasum -a 256 .fire-build/firec bootstrap/*.fire bootstrap/try/* bootstrap/packages.go $drivers $tool_inputs runtime/tools/*.fire > "$work/inputs"
 cp VERSION tools/install.sh tools/install.ps1 "$release/"
 python3 -I tools/package_fire.py "$release/fire.pyz" >/dev/null
 chmod 755 "$release/install.sh"
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire > "$work/compiler.fire"
+awk -f bootstrap/try/shake.awk bootstrap/try/*.fire bootstrap/*.fire > "$work/try.fire"
 for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
     echo "Packaging Fire $version for $target"
     name=fire-$version-$target
@@ -125,6 +126,20 @@ for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-
             files="$files fire.cmd"
             ;;
     esac
+    # firetry explains failed proofs. It needs no solver. The Windows driver does not call it yet.
+    finder=$bin/firetry
+    case $target in
+        macos-*)
+            .fire-build/firec "--$target" --system < "$work/try.fire" > "$work/try.o"
+            /usr/bin/ld -arch "$arch" -platform_version macos "$minimum" "$sdk_version" \
+                -syslibroot "$sdk" "$work/try.o" -lSystem -o "$finder"
+            codesign -f -s - "$finder"
+            files="$files .fire-build/firetry" ;;
+        linux-*)
+            .fire-build/firec "--$target" --system < "$work/try.fire" > "$work/try.o"
+            zig cc -target "$arch-linux-gnu" -s "$work/try.o" -o "$finder"
+            files="$files .fire-build/firetry" ;;
+    esac
     os=${target%-*}; cpu=${target#*-}; helper=$bin/firepkg
     case $os in macos) os=darwin ;; windows) helper=$helper.exe ;; esac
     if [ "$cpu" = x64 ]; then cpu=amd64; fi
@@ -142,6 +157,7 @@ for target in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-
         set -- "$@" "$name/$file"
     done
     chmod 755 "$kit/fire" "$kit/firec" "$kit/bootstrap/link.sh" "$compiler" "$helper"
+    [ ! -f "$finder" ] || chmod 755 "$finder"
     if [ -n "$solvers" ]; then chmod 755 "$bin/$tool"; fi
     case $target in
         windows-*) (cd "$work" && zip -X -q "$release/$name.zip" "$@") ;;

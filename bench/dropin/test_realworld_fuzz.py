@@ -35,7 +35,7 @@ def find_bin(name, fallbacks=()):
 
 def make_env(empty_home):
     return {
-        'PATH': '/usr/bin:/bin:/opt/homebrew/bin:/Users/rachpradhan/.local/bin',
+        'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
         'HOME': str(empty_home),
         'XDG_CONFIG_HOME': str(empty_home),
         'RIPGREP_CONFIG_PATH': '/dev/null',
@@ -702,7 +702,7 @@ def make_random_tree(root, rng, with_hardlinks=False):
 
 def test_ffd(tools_dir, rng, env, work, quick):
     ffd = tools_dir / 'ffd'
-    fd = find_bin('/Users/rachpradhan/.local/bin/fd', ('fd',))
+    fd = find_bin('fd')
     if not fd:
         print('ffd  : SKIP (reference fd not installed)')
         return 0

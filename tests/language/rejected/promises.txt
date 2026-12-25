@@ -1,0 +1,72 @@
+### 3:4 a measured loop cannot wait
+def f(n: u64, a: Atomics) : u64 uses [Atomic]
+  decreases n
+:= atomicWait(a, 0, n)
+
+### 2:13 decreases needs a total def
+partial def f(n: u64) : u64
+  decreases n
+:= f(n)
+
+### 3:13 decreases excludes throws and map attributes
+def f(n: u64) : u64 throws [E]
+  ensures result = 7
+  decreases n
+:= 7
+
+### 2:13 decreases takes one number
+def f(n: u64) : u64
+  decreases n, n
+:= f(n)
+
+### 2:13 decreases follows ensures
+def f(n: u64) : u64
+  decreases n
+  ensures result = 7
+:= 7
+
+### 2:15 decreases needs a u64 or a nat
+def f(n: u64) : u64
+  decreases n = 0
+:= if n = 0 then 7 else f(n - 1)
+
+### 4:4 cannot prove that the measure gets smaller
+def f(n: u64) : u64
+  ensures result = 7
+  decreases n
+:= f(n)
+
+### 4:18 a definition with decreases cannot call partial code
+partial def p(n: u64) : u64 := p(n)
+def f(n: u64) : u64
+  decreases n
+:= if n = 0 then p(1) else f(n - 1)
+
+### 4:24 mutual recursion with decreases
+def f(n: u64) : u64
+  decreases n
+:= g(n)
+def g(n: u64) : u64 := f(n)
+
+### 1:5 'checks' cannot be combined with decreases, throws or a map attribute
+def f(x: u64) : u64
+  checks result > 1
+  decreases x
+:= if x = 0 then 0 else f(x - 1)
+
+### 1:13 'checks' needs a function that does not call itself
+partial def f(x: u64) : u64
+  checks result > 1
+:= if x = 0 then 0 else f(x - 1)
+
+### 4:21 a function that checks a promise while it runs cannot be used in a contract or theorem
+def bad(x: u64) : u64
+  checks false
+:= x
+theorem t(x: u64) : bad(x) = 0 -> 1 = 2 := by decide
+
+### 4:15 @parallel requires a pure definition
+def bad(x: u64) : u64
+  checks false
+:= x
+@parallel def g(x: u64) : u64 := bad(x)

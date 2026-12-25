@@ -50,7 +50,18 @@ def main():
     check(CLOCK + RANGE.replace('0 < width', '0 <= width'), 'cannot prove divisor is nonzero')
     check(CLOCK + NAT.replace(':= x % width', ':= width'), bad)
     check('def tick() : u64 uses [Clock] ensures result = 0 := Clock.ns()', bad)
-    print('PASS service, scalar and mixed-domain proofs with five negative controls')
+    # The whole short-circuit expression returns the function result. Its
+    # guarded operand must not get a separate binding or postcondition.
+    reads = """def compare() : bool uses [Disk.Read] ensures result :=
+    let a := Disk.read(4);
+    let b := Disk.read(4);
+    """
+    for valid, invalid in [('a = b || b != a', 'a = b || b = a'),
+                           ('a = a && b = b', 'a = b && b = b'),
+                           ('a = b -> b = a', 'a = b -> b != a')]:
+        check(reads + valid)
+        check(reads + invalid, bad)
+    print('PASS service, scalar and mixed-domain proofs with eight negative controls')
 
 
 if __name__ == '__main__':

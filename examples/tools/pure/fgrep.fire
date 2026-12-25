@@ -279,6 +279,8 @@ def W_AGAIN() : u64 := 67344  -- the current entry could not be opened once, for
 def W_PART() : u64 := 67328  -- searching a part of a file ahead of its turn: nothing found is certain yet
 def F_SEEK() : u64 := 67320  -- read the current file by position: other threads use its descriptor, too
 def F_WHOLE() : u64 := 67280  -- 1 a short read of the current file reaches its end, see lastRead; 2 one did
+def F_ASK() : u64 := 67392  -- length of the next logical read, 0 for ordinary fixed blocks
+def F_SAVED() : u64 := 67400  -- bytes of that read already in the buffer
 def P_WARN() : u64 := 67272  -- another thread tells what is wrong with the patterns
 
 -- ============================================================================
@@ -7005,6 +7007,7 @@ partial def printGroups(a: MutBytes, io: ByteBuf, pos: u64, stop: u64) : ByteBuf
 --     48 ..   56   fixed at the start, below; 44 is 1 once a thread got its memory, 45 SH_TOLD
 --     57           1 once nodes were dropped
 --     58 ..   60   how many directories may be open, fixed at the start as well
+--     61           input capacity after a long line, in output order
 --     64 ..  319   the options: a copy of the scalars in the arena
 --    320 ..  831   users of each open directory, one word in eight
 --   1024 ..        blocks of 512 words, then the command line, then the patterns
@@ -7041,6 +7044,7 @@ def SH_DROPPED() : u64 := 57
 def SH_FIRSTDEEP() : u64 := 58  -- directories that the first thread, and each of a group, may keep open
 def SH_DEEP() : u64 := 59
 def SH_SLOTS() : u64 := 60  -- directories that wait for other threads
+def SH_CAP() : u64 := 61
 def SH_OPTIONS() : u64 := 64
 def SH_DIRS() : u64 := 320
 def SH_MIN() : u64 := 1024
@@ -8152,6 +8156,74 @@ def countBytes(a: MutBytes, n: u64) : u64
   requires byteLen(a) >= AR()
 := byteSet64(a, W_BYTES(), Bit.add(byteGet64(a, W_BYTES()), n))
 
+-- GNU grep 3.11 keeps its input allocation from file to file. A long line can grow it, changing
+-- which complete lines precede the first block containing a NUL in a later file. Model its capacity
+-- separately from our physical reads. It reserves one page and a word, grows by half, and fits at
+-- least the saved text and another page, even if less than a page remains in the file.
+def growInput(room: u64, save: u64, left: u64) : u64 :=
+  let need := Bit.add(save, 4096);
+  if room >= need then room else
+  let more := least(Bit.add(room, Bit.add(room, 4104) / 2), Bit.add(save, left));
+  if more > need then more else need
+
+-- Until the first NUL, take a whole logical read at a time. An incomplete one stays with the
+-- unfinished line when makeRoom moves it. Only the worker whose turn it is updates SH_CAP.
+partial def inputBlocks(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64, room: u64, ask: u64, last: bool) : ByteBuf uses [Atomic, Io]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  if stop < lo || stop > byteBufLen(io) || ask = 0 || halted(a) then io else
+  if !last && stop - lo < ask then (
+    let u := byteSet64(a, F_ASK(), ask);
+    let v := byteSet64(a, F_SAVED(), stop - lo);
+    io
+  ) else
+  let hi := Bit.add(lo, least(ask, stop - lo));
+  let z := byteFind(byteBufBytes(io), lo, hi, 0);
+  if z < hi then (
+    let u := byteSet64(a, F_ASK(), 0);
+    let i2 := foundNul(a, io, z, stop);
+    if halted(a) then i2 else searchBinary(a, i2, c, lo, stop)
+  ) else
+  let i2 := searchTo(a, io, c, lo, hi);
+  if halted(a) || Bit.sub(hi, lo) < ask then i2 else
+  let save := Bit.sub(hi, byteGet64(a, F_KEEP()));
+  let left := Bit.sub(byteGet64(a, F_SIZE()), Bit.add(byteGet64(a, F_BASE()), hi));
+  let next := growInput(room, save, left);
+  let u := if next > room then st(c, SH_CAP(), next) else 0;
+  let size := Bit.mul(Bit.sub(next / 4096, save / 4096), 4096);
+  inputBlocks(a, i2, c, hi, stop, next, size, last)
+
+-- A line ending within the last page of each block leaves the ordinary read size unchanged.
+partial def shortEnds(b: Bytes, lo: u64, hi: u64) : bool :=
+  if hi <= lo || hi - lo < BLOCK() then true else
+  let end := Bit.add(lo, BLOCK());
+  byteFind(b, Bit.sub(end, 4096), end, 10) < end && shortEnds(b, end, hi)
+
+partial def inputChunk(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, lo: u64, stop: u64) : ByteBuf uses [Atomic, Io]
+  requires byteLen(a) >= AR() && len(c) >= 1024
+:=
+  let ask := byteGet64(a, F_ASK());
+  if ask != 0 then (
+    let from := Bit.sub(lo, byteGet64(a, F_SAVED()));
+    let u := byteSet64(a, F_SAVED(), 0);
+    inputBlocks(a, io, c, from, stop, ld(c, SH_CAP()), ask, false)
+  ) else
+  if stop <= lo || stop - lo < BLOCK() || byteGet64(a, F_SEEK()) != 0 || byteGet64(a, F_BIN()) != 0
+     || (byteGet64(a, O_RECUR()) = 0 && ld(c, SH_COUNT()) < 2)
+     || !(printsLines(a) || (byteGet64(a, O_BINARY()) = 1 && byteGet64(a, O_EOL()) != 0))
+     then digest(a, io, c, lo, stop) else
+  let i2 := awaitTurn(a, io, c);
+  let room := ld(c, SH_CAP());
+  if halted(a) then i2 else
+  if (room = BLOCK() && byteGet64(a, O_BEFORE()) = 0 && shortEnds(byteBufBytes(i2), lo, stop)) || statFd(a, fd) != 8
+     then digest(a, i2, c, lo, stop) else
+  -- A part searched ahead of its turn cannot know the incoming buffer size.
+  let u := byteSet64(a, W_SPLIT(), 0);
+  let v := byteSet64(a, W_SHARE(), 0);
+  -- readStart may have skipped nonmatching lines beyond the first logical block.
+  let w := if Bit.add(byteGet64(a, F_BASE()), lo) = 0 then moveTo(a, lo, lo) else 0;
+  inputBlocks(a, i2, c, lo, stop, room, room / 4096 * 4096, false)
+
 -- Is the byte before `fill` a NUL byte that makes the file binary, which is not known yet?
 def endsInNul(a: MutBytes, b: Bytes, fill: u64) : bool
   requires byteLen(a) >= AR()
@@ -8197,12 +8269,16 @@ partial def readLoop(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64) : ByteBuf us
   let n := if byteGet64(a, F_WHOLE()) = 2 then 0
            else if byteGet64(a, F_SEEK()) != 0 then readAt(a, fd, byteBufMut(i1, fill, top), Bit.add(byteGet64(a, F_BASE()), fill))
            else readInto(a, fd, byteBufMut(i1, fill, top));
-  if n = 0 || n > size then lastLine(a, i1, c, fill) else
+  if n = 0 || n > size then (
+    let saved := byteGet64(a, F_SAVED());
+    let i2 := if saved = 0 then i1 else inputBlocks(a, i1, c, Bit.sub(fill, saved), fill, ld(c, SH_CAP()), byteGet64(a, F_ASK()), true);
+    if halted(a) then i2 else lastLine(a, i2, c, fill)
+  ) else
   let stop := Bit.add(fill, n);
   let u := filled(a, stop, n < size, len);
   let e := lastRead(a, n < size, Bit.add(byteGet64(a, F_BASE()), stop));
   let w := countBytes(a, n);
-  readLoop(a, digest(a, i1, c, fill, stop), c, fd)
+  readLoop(a, inputChunk(a, i1, c, fd, fill, stop), c, fd)
 
 -- What comes after the lines of a file: 0 nothing, 1 its name, 2 its count, 3 the note about a binary match.
 def ending(a: MutBytes) : u64
@@ -8276,6 +8352,8 @@ def newFile(a: MutBytes, fill: u64, pos: u64) : u64
   let v3 := byteSet64(a, W_OUT(), byteGet64(a, G_OUT()));
   let v4 := byteSet64(a, W_USED(), byteGet64(a, G_USED()));
   let v5 := byteSet64(a, F_SEEK(), 0);
+  let v6 := byteSet64(a, F_ASK(), 0);
+  let v7 := byteSet64(a, F_SAVED(), 0);
   byteSet64(a, F_FILL(), fill)
 
 -- Search the open file fd, whose name is in the name area and whose first bytes, up to `fill`, are read
@@ -8286,7 +8364,7 @@ partial def searchFile(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, fill: u64,
   let u := newFile(a, fill, pos);
   let first := firstSize(firstOnly(a));
   let v := filled(a, fill, fill > IO_LO() && fill - IO_LO() < first, byteBufLen(io));
-  restOfFile(a, if fill > IO_LO() then digest(a, io, c, IO_LO(), fill) else io, c, fd)
+  restOfFile(a, if fill > IO_LO() then inputChunk(a, io, c, fd, IO_LO(), fill) else io, c, fd)
 
 -- Does a file without a matching line leave no trace?
 def dropsMisses(a: MutBytes) : bool
@@ -8337,7 +8415,8 @@ partial def readStart(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   let m := if n = 0 || !short || byteGet64(a, F_WHOLE()) = 2 then 0 else readInto(a, fd, byteBufMut(io, stop, stop + 8192));
   let last := short && m = 0 && byteGet64(a, F_ERR()) = 0;
   let end0 := if last && n != 0 then endLine(a, byteBufMutBytes(io), stop) else 0;
-  let done := last && (n = 0 || misses(a, byteBufBytes(io), end0));
+  -- A file with no match may still change the capacity for the next one.
+  let done := last && (n = 0 || ((n < BLOCK() || shortEnds(byteBufBytes(io), IO_LO(), stop)) && misses(a, byteBufBytes(io), end0)));
   let u := byteSet64(a, F_FILL(), if done then 0 else Bit.add(stop, m));
   io
 
@@ -9951,7 +10030,7 @@ partial def launch(a0: ByteBuf, log: Bytes, pats: Bytes, skipFirst: bool, count:
   let b3 := put(put(b2, SH_PATS(), patAt), SH_PATN(), byteLen(pats));
   let b4 := put(put(b3, SH_THREADS(), threads), SH_COUNT(), count);
   let b5 := put(b4, SH_START(), if skipFirst then nextRec(log, findRec(log, 0, 6, 0)) else 0);
-  let b6 := putLimits(put(b5, SH_ARENA(), arena), files, threads);
+  let b6 := putLimits(put(put(b5, SH_CAP(), BLOCK()), SH_ARENA(), arena), files, threads);
   -- block 0 is not used: 0 stands for no block
   let b7 := put(put(b6, SH_TOP(), 1), SH_SPARE(), if threads > 1 then BLOCKS() - 1 else 0);
   let b8 := if at0 && byteBufLen(a0) >= AR() then putFile(b7, byteBufMutBytes(a0), file, threads) else b7;

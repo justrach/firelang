@@ -89,7 +89,7 @@ static size_t g_stdin_pos = 0, g_stdin_len = 0;
 
 uint64_t fire_sys_console_read_line_store(uint64_t max_bytes) {
     uint64_t cap = max_bytes ? max_bytes : 65536u;
-    if (cap > 16777216u) cap = 16777216u;
+    if (cap > 268435456u) cap = 268435456u;
     size_t out_cap = cap < 256u ? (size_t)cap : 256u, out_len = 0;
     uint8_t *out = malloc(out_cap ? out_cap : 1u);
     if (!out) fire_sys_fatal("out of memory in Console.readLineStore");
@@ -255,6 +255,11 @@ uint64_t fire_sys_dir_mkdirs(uint64_t path_h, uint64_t path_off, uint64_t path_l
 #ifndef __APPLE__
 uint64_t fire_sys_decode_image_store(uint64_t path_h, uint64_t path_off, uint64_t path_len) {
     (void)path_h; (void)path_off; (void)path_len;
+    return 0;
+}
+
+uint64_t fire_sys_store_decode_image(uint64_t h, uint64_t off, uint64_t len) {
+    (void)h; (void)off; (void)len;
     return 0;
 }
 #endif

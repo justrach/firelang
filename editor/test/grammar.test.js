@@ -29,6 +29,7 @@ test('VS Code TextMate: Fire contracts, qualified names, parallel operations and
     def: 'keyword.declaration', pkg: 'entity.name.namespace', get: 'entity.name.function', x: 'variable.parameter',
     Byte: 'entity.name.type', Buffer: 'storage.type', requires: 'keyword.control.contract', '≤': 'keyword.operator.comparison',
   });
+  scopes('decreases n', { decreases: 'keyword.control.contract' });
   scopes('ensures result ≠ 0 → true', { ensures: 'keyword.control.contract', result: 'variable.language', '→': 'keyword.operator.logical' });
   scopes('parMapInPlace(words, invert) -- def', { parMapInPlace: 'support.function.builtin', def: 'comment.line.double-dash' });
   scopes('"-- #eval"', { '#eval': 'string.quoted.double' });

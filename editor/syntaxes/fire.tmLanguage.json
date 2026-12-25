@@ -66,7 +66,7 @@
     },
     {
       "comment": "A colon can also introduce a theorem expression. Only match refinements at type boundaries.",
-      "match": "(:)\\s*(?!(?:if|let|true|false)\\b)(?:([A-Za-z_][A-Za-z0-9_]*)(\\.))?([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*(?:[,)]|:=(?!\\s*by\\b)|(?:uses|requires|ensures)\\b|--|$))",
+      "match": "(:)\\s*(?!(?:if|let|true|false)\\b)(?:([A-Za-z_][A-Za-z0-9_]*)(\\.))?([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*(?:[,)]|:=(?!\\s*by\\b)|(?:uses|requires|ensures|checks|decreases)\\b|--|$))",
       "captures": {
         "1": { "name": "punctuation.separator.type.fire" },
         "2": { "name": "entity.name.namespace.fire" },
@@ -80,7 +80,7 @@
     },
     {
       "name": "keyword.control.contract.fire",
-      "match": "\\b(?:requires|ensures|where|uses)\\b"
+      "match": "\\b(?:requires|ensures|checks|decreases|where|uses)\\b"
     },
     {
       "name": "keyword.control.proof.fire",

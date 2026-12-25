@@ -9,8 +9,9 @@ def aC(a,b):=faNam(a,b,0,0)
 def saAt(i,b,l,s):=if i<b&&i<size()then(let n:=src(i)=10;saAt(i+1,b,if n then l+1 else l,if n then i+1 else s))else let a:=say(" (line ");let c:=saNu(l);let d:=say(", column ");let e:=saNu(b-s+1);let f:=say("): ");saLi(s,s)
 def saLi(s,i):=if i<size()&&src(i)!=10 then saLi(s,i+1)else sys_write(2,source()+s,i-s)
 -- A name that the compiler made stands behind the source: the place is then 353, the last one that was checked.
-def faNam(n,c,a,d):=let b:=if n>size()then ce(353)else n;let e:=say("firec: byte ");let f:=saNu(b);let g:=say(": ");let h:=say(c);let i:=if a=0 then 0 else let i:=say(a);say(d);let k:=if size()=0 then 0 else saAt(0,b,1,0);let j:=sBt(rtRoot()+8*40,0,10);let l:=sys_write(2,rtRoot()+8*40,1);sys_exit(1)
-def pNo(a,b):=if ce(7)=0||ce(357)!=0 then 0 else let c:=say("fire-proof ");let d:=saNu(eP(a));let e:=say(" ");let f:=say(b);let g:=sBt(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
+def faNam(n,c,a,d):=let b:=if n>size()then ce(353)else n;let e:=say("firec: byte ");let f:=saNu(b);let g:=say(": ");let h:=say(c);let i:=if a=0 then 0 else let i:=say(a);say(d);let k:=if size()=0 then 0 else saAt(0,b,1,0);let j:=pNL();let x:=if ce(304)=1 then wDone()else 0;sys_exit(1)
+def pNL():=let g:=sBt(rtRoot()+320,0,10);sys_write(2,rtRoot()+320,1)
+def pNo(a,b):=if ce(7)=0||ce(357)!=0 then 0 else let c:=say("fire-proof ");let d:=saNu(eP(a));let e:=say(" ");let f:=say(b);pNL()
 def neB(b):=let a:=sys_calloc(1,b);if a=0 then aC(0,"out of memory")else a
 -- ce(n) reads arena cell n. Comments and docs write cell(n).
 def ce(a):=if a>=8388608 then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)
@@ -39,10 +40,10 @@ def maT(c,a,b):bool:=a=length(b)&&sys_memcmp(source()+c,b,a)=0
 def a6(a,b):bool:=maT(pos(a),e1(a),b)
 def same(a,b):bool:=e1(a)=e1(b)&&sys_memcmp(source()+pos(a),source()+pos(b),e1(a))=0
 def toS(a):=let b:=e1(a);let c:=neB(b+1);sys_memcpy(c,source()+pos(a),b)
-def woDi(a,c,b):=if a=c then b else let d:=src(a);if d=95 then woDi(a+1,c,b)else if b>1844674407370955161||b=1844674407370955161&&d>53 then aC(a,"literal does not fit in u64")else woDi(a+1,c,b*10+d-48)
+def wA(a,c,b):=if a=c then b else let d:=src(a);if d=95 then wA(a+1,c,b)else if b>1844674407370955161||b=1844674407370955161&&d>53 then aC(a,"literal does not fit in u64")else wA(a+1,c,b*10+d-48)
 def heOf(c):=if digit(c)then c-48 else if 65<=c&&c<=70 then c-55 else if 97<=c&&c<=102 then c-87 else 16
-def woHe(a,c,b):=if a=c then b else let d:=heOf(src(a));if d=16 then woHe(a+1,c,b)else if b>=1152921504606846976 then aC(a,"literal does not fit in u64")else woHe(a+1,c,b*16+d)
-def aA(a):=let p:=pos(a);let c:=p+e1(a);if c=p then e2(a)else if src(p)=39 then(if src(p+1)=92 then leEs(src(p+2),p)else src(p+1))else if c>p+2&&src(p+1)=120 then woHe(p+2,c,0)else woDi(p,c,0)
+def wB(a,c,b):=if a=c then b else let d:=heOf(src(a));if d=16 then wB(a+1,c,b)else if b>=1152921504606846976 then aC(a,"literal does not fit in u64")else wB(a+1,c,b*16+d)
+def aA(a):=let p:=pos(a);let c:=p+e1(a);if c=p then e2(a)else if src(p)=39 then(if src(p+1)=92 then leEs(src(p+2),p)else src(p+1))else if c>p+2&&src(p+1)=120 then wB(p+2,c,0)else wA(p,c,0)
 -- The number that a literal E stands for, and the place of a node E in the source.
 def eN(e):=aA(e1(e))
 def eP(e):=pos(e1(e))

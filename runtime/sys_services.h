@@ -33,6 +33,7 @@ uint64_t fire_sys_f32_atan2(uint64_t y, uint64_t x);
 uint64_t fire_sys_f32_acos(uint64_t a);
 uint64_t fire_sys_f32_pow(uint64_t a, uint64_t b);
 uint64_t fire_sys_f32_exp(uint64_t a);
+uint64_t fire_sys_f32_log(uint64_t a);
 uint64_t fire_sys_f32_floor(uint64_t a);
 uint64_t fire_sys_f32_abs(uint64_t a);
 uint64_t fire_sys_f32_neg(uint64_t a);
@@ -46,6 +47,7 @@ uint64_t fire_sys_f32_to_i64(uint64_t a);
 uint64_t fire_sys_f32_to_u64(uint64_t a);
 uint64_t fire_sys_f32_format_store(uint64_t a);
 uint64_t fire_sys_f32_to_f16_bits(uint64_t a);
+uint64_t fire_sys_f32_to_bf16_bits(uint64_t a);
 
 // ---- CLI ----
 uint64_t fire_sys_cli_arg_store(uint64_t idx);
@@ -85,6 +87,7 @@ uint64_t fire_sys_store_copy_view(uint64_t h, uint64_t off, const FireBuffer *v)
 uint64_t fire_sys_store_crc32(uint64_t h, uint64_t off, uint64_t len);
 uint64_t fire_sys_store_adler32(uint64_t h, uint64_t off, uint64_t len);
 uint64_t fire_sys_store_base64(uint64_t h, uint64_t off, uint64_t len);
+uint64_t fire_sys_store_base64_decode(uint64_t h, uint64_t off, uint64_t len);
 uint64_t fire_sys_store_fnv1a64(uint64_t h, uint64_t off, uint64_t len);
 
 // ---- Files & Disk ----
@@ -96,6 +99,7 @@ uint64_t fire_sys_mmap_close(uint64_t mm);
 uint64_t fire_sys_read_store(uint64_t path_h, uint64_t path_off, uint64_t path_len);
 uint64_t fire_sys_file_exists(uint64_t path_h, uint64_t path_off, uint64_t path_len);
 uint64_t fire_sys_decode_image_store(uint64_t path_h, uint64_t path_off, uint64_t path_len);
+uint64_t fire_sys_store_decode_image(uint64_t h, uint64_t off, uint64_t len);
 uint64_t fire_sys_file_open_write(uint64_t path_h, uint64_t path_off, uint64_t path_len);
 uint64_t fire_sys_file_write_store(uint64_t fh, uint64_t h, uint64_t off, uint64_t len);
 uint64_t fire_sys_file_close_write(uint64_t fh);

@@ -1562,22 +1562,50 @@ def has_cold_exit_after_backedge(body: str, is_x64: bool) -> bool:
                 if mu and int(mu.group(1), 16) > hi_a:
                     return False
         return any(addr > hi_a and ret_re.search(text) for addr, text in insns)
-    # x86-64: reject if any conditional branch jumps over an intervening `jmp > hi_a`.
-    cond_re = re.compile(r'^\s*j(?!mp\b)[a-z]+\s+0x([0-9a-fA-F]+)\b', re.I)
-    epi_jmps = [
-        a for a, t in insns
-        if lo_a <= a < hi_a and (mu := uncond_re.search(t)) and int(mu.group(1), 16) > hi_a
-    ]
-    for addr, text in insns:
-        if lo_a <= addr < hi_a:
-            if ret_re.search(text):
+    # x64 can return directly from an exit block before the bottom test.
+    # The hot path must jump over that return to an instruction in the loop.
+    loop = {a: t for a, t in insns if lo_a <= a <= hi_a}
+    jumps = {a: int(m[1], 16) for a, t in loop.items() if (m := uncond_re.match(t))}
+    cond_re = re.compile(r'^j(?!mpq?\b)[a-z]+\s+0x([0-9a-fA-F]+)\b', re.I)
+    branches = [(a, int(m[1], 16)) for a, t in loop.items() if (m := cond_re.match(t))]
+    resume = lo_a
+    for addr, text in loop.items():
+        if addr < resume:
+            # A jump inside the skipped block cannot extend the skipped range.
+            if ret_re.search(text) and any(src < addr < dst for src, dst in branches):
                 return False
-            mc = cond_re.search(text)
-            if mc:
-                tgt = int(mc.group(1), 16)
-                if any(addr < ej < tgt for ej in epi_jmps):
-                    return False
+            continue
+        if ret_re.search(text):
+            return False
+        if addr in jumps and addr < hi_a:
+            resume = jumps[addr]
+            if resume <= addr or resume not in loop:
+                return False
+    # A conditional jump over a jump to the epilogue also puts the exit inline.
+    if any(src < jmp < dst for jmp, end in jumps.items() if end > hi_a for src, dst in branches):
+        return False
     return any(addr > hi_a and ret_re.search(text) for addr, text in insns)
+
+
+def check_cold_exit_layouts() -> None:
+    """Mutate the disassembly around a direct return between the body and latch."""
+    body = '10: je 0x20\n12: addq\n16: jmp 0x30\n20: movq\n23: retq\n30: cmpq\n34: jb 0x10\n38: retq'
+    assert has_cold_exit_after_backedge(body, True)
+    assert has_cold_exit_after_backedge(body.replace('jmp ', 'jmpq '), True)
+    for old, new in [
+        ('addq', 'retq'),             # return in the hot body
+        ('jmp 0x30', 'nop'),          # fall through into the cold block
+        ('jmp 0x30', 'jne 0x30'),     # hot path needs a conditional jump
+        ('jmp 0x30', 'jmp 0x38'),     # jumps out of the loop
+        ('jmp 0x30', 'jmp 0x31'),     # no instruction at the destination
+        ('je 0x20', 'je 0x30'),       # conditional jump over the return
+        ('38: retq', '38: nop'),      # missing final return
+        ('jb 0x10', 'nop'),           # no backedge
+    ]:
+        assert not has_cold_exit_after_backedge(body.replace(old, new), True), (old, new)
+    assert not has_cold_exit_after_backedge('10: je 0x20\n16: jmp 0x30\n20: jb 0x10\n30: retq', True)
+    assert not has_cold_exit_after_backedge('10: jmp 0x20\n12: jmp 0x30\n20: retq\n30: jb 0x10\n38: retq', True)
+    assert not has_cold_exit_after_backedge('10: b 0x20\n14: ret\n20: b.lo 0x10\n24: ret', False)
 
 
 def parse_macho64(data: bytes, target: str) -> dict:
@@ -2812,6 +2840,7 @@ def main() -> int:
         print(f'ERROR: firec not found at {firec}', file=sys.stderr)
         return 1
     dis_cmd = find_disassembler()
+    check_cold_exit_layouts()
 
     (ROOT / '.fire-build').mkdir(exist_ok=True)
     missing_opt: list[str] = []

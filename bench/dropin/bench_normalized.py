@@ -1,4 +1,4 @@
-"""Held-out, non-uniform, matched-concurrency benchmark runner for pure-Fire drop-in CLIs."""
+"""Compare pure Fire CLIs on generated fixtures or disjoint public development and held-out corpora."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -62,7 +62,7 @@ def find_ref_tools():
     candidates = {
         'du': ['/usr/bin/du', 'du'],
         'gdu': ['gdu'],
-        'fd': ['/Users/rachpradhan/.local/bin/fd', 'fd'],
+        'fd': ['fd'],
         'rg': ['/opt/homebrew/bin/rg', 'rg'],
         'grep': ['/usr/bin/grep', 'grep'],
         'jq': ['/usr/bin/jq', 'jq'],
@@ -110,21 +110,20 @@ def apparent_du_b_oracle(cwd, paths):
     return b''.join(lines)
 
 
-def make_env(home, threads):
+def make_env(home):
     return {
-        'PATH': '/usr/bin:/bin:/opt/homebrew/bin:/Users/rachpradhan/.local/bin',
+        'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
         'HOME': str(home),
         'XDG_CONFIG_HOME': str(home),
         'RIPGREP_CONFIG_PATH': '/dev/null',
         'LC_ALL': 'C',
         'LANG': 'C',
         'NO_COLOR': '1',
-        'FIRE_THREADS': str(threads),
     }
 
 
 def generate_corpora(work, seed, quick):
-    """Build held-out non-uniform realistic corpora for all five tool classes."""
+    """Build non-uniform fixtures for all five tool classes."""
     rng = random.Random(seed)
     meta = {}
 
@@ -268,30 +267,35 @@ def normalize_output(data, mode):
         if data and not data.endswith(b'\n'):
             raise ValueError('output missing trailing newline before line sort')
         return b'\n'.join(sorted(data[:-1].split(b'\n'))) + (b'\n' if data else b'')
-    if mode == 'sorted-then-total':
-        lines = data.splitlines(keepends=True)
-        if not lines or not lines[-1].endswith(b'\ttotal\n'):
-            raise ValueError('expected trailing total line')
-        return b''.join(sorted(lines[:-1]) + [lines[-1]])
     raise ValueError(f'unknown mode: {mode}')
 
 
-def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files):
+def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None):
     cases = []
 
-    def add(tool, name, ref_cmd, cand_cmd, blood_cmd, cwd, norm='bytes', note='', oracle=None, blood_note=''):
+    def add(tool, name, ref_cmd, cand_cmd, blood_cmd, cwd, note='', oracle=None):
+        # Host du has no -j, so use it only for correctness in parallel runs.
         cases.append({
             'tool': tool,
             'name': name,
             'ref_cmd': ref_cmd,
+            'time_ref': tool != 'du' or threads == 1,
             'cand_cmd': ([str(cand_dir / FIRE_BIN_NAME[tool]), *cand_cmd[1:]] if cand_dir else None),
             'blood_cmd': ([str(blood_dir / BLOOD_BIN_NAME[tool]), *blood_cmd[1:]] if (blood_dir and blood_cmd) else None),
             'cwd': cwd,
-            'norm': norm,
+            'norm': 'sorted-lines' if tool == 'fd' and threads > 1 else 'bytes',
             'note': note,
             'oracle': oracle,
-            'blood_note': blood_note,
         })
+
+    if split:
+        import bench_corpora
+        for w in bench_corpora.workloads(split, threads):
+            ref, *args = w['ref']
+            tool = TOOL_ALIASES[w['tool']]
+            add(tool, w['name'], [refs[ref], *args], [w['tool'], *w['fire']],
+                [BLOOD_BIN_NAME[tool], *w['blood']], '.', note=f'public corpus ({split})')
+        return cases
 
     # awk: strictly 1-thread vs 1-thread
     add('awk', 'awk-access-filter-sum',
@@ -303,7 +307,7 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files):
         [refs['awk'], '-F', '\t', '{ c[$4]++ } END { for (k in c) print k, c[k] }', 'access.tsv'],
         ['fawk', '-F', '\t', '{ c[$4]++ } END { for (k in c) print k, c[k] }', 'access.tsv'],
         ['bawk', '-F', '\t', '{ c[$4]++ } END { for (k in c) print k, c[k] }', 'access.tsv'],
-        '.', norm='sorted-lines', note='1-thread vs 1-thread; sorted for unordered for(k in c)')
+        '.', note='1-thread vs 1-thread, including array iteration order')
     add('awk', 'awk-access-coerce-regex',
         [refs['awk'], '-F', '\t', '/\\/api\\/v[12]\\// { bytes += $5 + 0 } END { printf "%.0f\\n", bytes }', 'access.tsv'],
         ['fawk', '-F', '\t', '/\\/api\\/v[12]\\// { bytes += $5 + 0 } END { printf "%.0f\\n", bytes }', 'access.tsv'],
@@ -330,73 +334,71 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files):
     # grep: matched concurrency (--threads 1 -> rg -j 1[, bgrep -j 1])
     add('grep', 'grep-short-literal-1t',
         [refs['rg'], '--no-config', '-j', '1', '-F', '-c', 'err', 'corpus_all.txt'],
-        ['fgrep', '-F', '-c', 'err', 'corpus_all.txt'],
+        ['fgrep', '-j', '1', '-F', '-c', 'err', 'corpus_all.txt'],
         ['bgrep', '--no-config', '-j', '1', '-F', '-c', 'err', 'corpus_all.txt'],
         '.', note=f'1-thread vs 1-thread (rg -j 1{", bgrep -j 1" if blood_dir else ""})')
     add('grep', 'grep-long-literal-1t',
         [refs['rg'], '--no-config', '-j', '1', '-F', '-n', 'parse_header_frame_boundary', 'corpus_all.txt'],
-        ['fgrep', '-F', '-n', 'parse_header_frame_boundary', 'corpus_all.txt'],
+        ['fgrep', '-j', '1', '-F', '-n', 'parse_header_frame_boundary', 'corpus_all.txt'],
         ['bgrep', '--no-config', '-j', '1', '-F', '-n', 'parse_header_frame_boundary', 'corpus_all.txt'],
         '.', note=f'1-thread vs 1-thread (rg -j 1{", bgrep -j 1" if blood_dir else ""})')
     add('grep', 'grep-regex-1t',
         [refs['rg'], '--no-config', '-j', '1', '-c', r'fn [a-z_][a-z0-9_]*\(', 'corpus_all.txt'],
-        ['fgrep', '-E', '-c', r'fn [a-z_][a-z0-9_]*\(', 'corpus_all.txt'],
+        ['fgrep', '-j', '1', '-E', '-c', r'fn [a-z_][a-z0-9_]*\(', 'corpus_all.txt'],
         ['bgrep', '--no-config', '-j', '1', '-c', r'fn [a-z_][a-z0-9_]*\(', 'corpus_all.txt'],
         '.', note=f'1-thread vs 1-thread ({"rg/bgrep" if blood_dir else "rg"} ERE default{" without -E" if blood_dir else ""} vs fgrep -E)')
     add('grep', 'grep-multifile-matched',
         [refs['rg'], '--no-config', '-j', str(threads), '-F', '-l', 'TODO_AUDIT', *corpus_files],
-        ['fgrep', '-F', '-l', 'TODO_AUDIT', *corpus_files],
+        ['fgrep', '-j', str(threads), '-F', '-l', 'TODO_AUDIT', *corpus_files],
         ['bgrep', '--no-config', '-j', str(threads), '-F', '-l', 'TODO_AUDIT', *corpus_files],
-        '.', norm='sorted-lines' if threads > 1 else 'bytes',
-        note=f'matched concurrency (-j {threads} for {"rg/bgrep" if blood_dir else "rg"})')
+        '.', note=f'matched concurrency (-j {threads} for {"rg/bgrep" if blood_dir else "rg"})')
 
     # fd: matched -j <threads>
     add('fd', 'fd-ext-fire',
         [refs['fd'], '-j', str(threads), '-e', 'fire', '-t', 'f'],
         ['ffd', '-j', str(threads), '-e', 'fire', '-t', 'f'],
         ['bfd', '-j', str(threads), '-e', 'fire', '-t', 'f'],
-        'repo_a', norm='sorted-lines', note=f'matched -j {threads}')
+        'repo_a', note=f'matched -j {threads}')
     add('fd', 'fd-regex-hidden-path',
         [refs['fd'], '-j', str(threads), '-H', '-p', r'src/.*/unit_[0-9]+\.(rs|py)$'],
         ['ffd', '-j', str(threads), '-H', '-p', r'src/.*/unit_[0-9]+\.(rs|py)$'],
         ['bfd', '-j', str(threads), '-H', '-p', r'src/.*/unit_[0-9]+\.(rs|py)$'],
-        'repo_a', norm='sorted-lines', note=f'matched -j {threads}')
+        'repo_a', note=f'matched -j {threads}')
     add('fd', 'fd-noignore-glob',
         [refs['fd'], '-j', str(threads), '-I', '-g', '*.tmp'],
         ['ffd', '-j', str(threads), '-I', '-g', '*.tmp'],
         ['bfd', '-j', str(threads), '-I', '-g', '*.tmp'],
-        'repo_a', norm='sorted-lines', note=f'matched -j {threads}')
+        'repo_a', note=f'matched -j {threads}')
 
     # du: POSIX + GNU -b
-    bdu_suffix = f' (bdu -j {threads})' if blood_dir else ''
+    du_suffix = f' (-j {threads} on the tools that support it)'
     add('du', 'du-posix-summary-k',
         [refs['du'], '-s', '-k', 'repo_a', 'repo_b'],
-        ['fdu', '-s', '-k', 'repo_a', 'repo_b'],
+        ['fdu', '-j', str(threads), '-s', '-k', 'repo_a', 'repo_b'],
         ['bdu', '-j', str(threads), '-s', '-k', 'repo_a', 'repo_b'],
-        '.', note=f'POSIX -s -k with cross-dir hardlink dedup{bdu_suffix}')
+        '.', note=f'POSIX -s -k with cross-dir hardlink dedup{du_suffix}')
     add('du', 'du-posix-depth-c',
         [refs['du'], '-d', '2', '-c', 'repo_a'],
-        ['fdu', '-d', '2', '-c', 'repo_a'],
+        ['fdu', '-j', str(threads), '-d', '2', '-c', 'repo_a'],
         ['bdu', '-j', str(threads), '-d', '2', '-c', 'repo_a'],
-        '.', norm='sorted-then-total', note=f'POSIX -d 2 -c (512B default){bdu_suffix}',
-        blood_note='' if platform.system() == 'Linux' else 'bdu defaults to 1K blocks instead of POSIX 512-byte blocks when -k is omitted')
+        '.', note=f'POSIX -d 2 -c (host default units){du_suffix}')
     add('du', 'du-posix-depth-k-c',
         [refs['du'], '-k', '-d', '2', '-c', 'repo_a'],
-        ['fdu', '-k', '-d', '2', '-c', 'repo_a'],
+        ['fdu', '-j', str(threads), '-k', '-d', '2', '-c', 'repo_a'],
         ['bdu', '-j', str(threads), '-k', '-d', '2', '-c', 'repo_a'],
-        '.', norm='sorted-then-total', note=f'POSIX -k -d 2 -c (exact 3-way 1K blocks){bdu_suffix}')
+        '.', note=f'POSIX -k -d 2 -c (exact 3-way 1K blocks){du_suffix}')
     if 'gdu' in refs:
         add('du', 'du-apparent-bytes',
             [refs['gdu'], '-b', '-s', 'repo_a', 'repo_b'],
-            ['fdu', '-b', '-s', 'repo_a', 'repo_b'],
+            ['fdu', '-j', str(threads), '-b', '-s', 'repo_a', 'repo_b'],
             ['bdu', '-j', str(threads), '-b', '-s', 'repo_a', 'repo_b'],
-            '.', note=f'gdu -b -s apparent bytes{bdu_suffix}')
+            '.', note=f'gdu -b -s apparent bytes{du_suffix}')
     else:
         add('du', 'du-apparent-bytes',
             None,
-            ['fdu', '-b', '-s', 'repo_a', 'repo_b'],
+            ['fdu', '-j', str(threads), '-b', '-s', 'repo_a', 'repo_b'],
             ['bdu', '-j', str(threads), '-b', '-s', 'repo_a', 'repo_b'],
-            '.', note=f'Python GNU du -b oracle (gdu absent){bdu_suffix}', oracle='du-b')
+            '.', note=f'Python GNU du -b oracle (gdu absent){du_suffix}', oracle='du-b')
 
     return cases
 
@@ -406,6 +408,64 @@ def time_cmd(cmd, cwd, env):
     proc = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     elapsed_ms = (perf_counter_ns() - start) / 1e6
     return proc, elapsed_ms
+
+
+def measure(w, cwd, env, warmups, rounds):
+    """Establish parity before rotating the launch order; recheck every sample."""
+    cmds = {r: w[f'{r}_cmd'] for r in ('ref', 'cand', 'blood') if w[f'{r}_cmd']}
+    samples = {r: [] for r in ('ref', 'cand', 'blood')}
+    status = {}
+    failed = {}
+    if w['oracle'] == 'du-b':
+        want = (0, sha256_bytes(apparent_du_b_oracle(cwd, ['repo_a', 'repo_b'])))
+    else:
+        want = None
+
+    def run(role, phase):
+        try:
+            proc, ms = time_cmd(cmds[role], cwd, env)
+        except subprocess.TimeoutExpired:
+            status.pop(role, None)
+            failed[role] = f'{phase}: timeout'
+            return None
+        try:
+            data = normalize_output(proc.stdout, w['norm'])
+        except ValueError as e:
+            failed[role] = f'{phase}: {e}'
+            data = proc.stdout
+        status[role] = dict(exit=proc.returncode, sha256=sha256_bytes(data), bytes=len(data),
+                            stderr=proc.stderr[:240].decode('utf-8', 'replace'))
+        if w['norm'] != 'bytes':
+            status[role]['raw_sha256'] = sha256_bytes(proc.stdout)
+        got = (proc.returncode, status[role]['sha256'])
+        # grep and rg also have a successful no-match outcome.
+        if proc.stderr or (proc.returncode != 0 and not (w['tool'] == 'grep' and proc.returncode == 1)):
+            failed[role] = f'{phase}: exit={proc.returncode}, stderr={proc.stderr[:120]!r}'
+        elif want is not None and got != want:
+            failed[role] = f'{phase}: exit or stdout differs from reference'
+        elif phase == 'timed':
+            samples[role].append(ms)
+        return got
+
+    for role in cmds:
+        result = run(role, 'preflight')
+        if role == 'ref':
+            want = result
+    # Discard all timings for a row if even one later sample disagrees.
+    # Keep the failing hashes and exit codes in the report.
+    roles = [role for role in cmds if role != 'ref' or w['time_ref']]
+    for rnd in range(-warmups, rounds):
+        if failed or not roles:
+            break
+        shift = rnd % len(roles)
+        for role in roles[shift:] + roles[:shift]:
+            run(role, 'timed' if rnd >= 0 else 'warmup')
+            if failed:
+                break
+    if failed:
+        for values in samples.values():
+            values.clear()
+    return samples, status, failed, want
 
 
 def run_benchmark(args):
@@ -428,80 +488,28 @@ def run_benchmark(args):
 
     with tempfile.TemporaryDirectory(prefix='dropin_bench.') as tmp:
         root = Path(tmp).resolve()
-        work = root / 'work'
         home = root / 'home'
-        work.mkdir()
         home.mkdir()
-        env = make_env(home, args.threads)
+        env = make_env(home)
 
-        meta, corpus_files = generate_corpora(work, args.seed, args.quick)
-        workloads = [w for w in build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files) if w['tool'] in selected]
-
+        if args.split:
+            work = args.corpus_root.resolve() / args.split
+            manifest = work / 'manifest.json'
+            if not manifest.is_file():
+                raise SystemExit(f'missing {manifest}, first use bench_corpora.py fetch --root {args.corpus_root} --splits {args.split}')
+            meta = json.loads(manifest.read_text())
+            corpus_files = None
+        else:
+            work = root / 'work'
+            work.mkdir()
+            meta, corpus_files = generate_corpora(work, args.seed, args.quick)
+        workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split)
         results = []
         for w in workloads:
-            cwd = work / w['cwd']
-            if w['oracle'] == 'du-b':
-                expected_raw = apparent_du_b_oracle(cwd, ['repo_a', 'repo_b'])
-                expected_norm = normalize_output(expected_raw, w['norm'])
-            else:
-                expected_raw = None
-                expected_norm = None
-
-            samples = {'ref': [], 'cand': [], 'blood': []}
-            role_sha = {'ref': None, 'cand': None, 'blood': None}
-            cmds = {'ref': w['ref_cmd'], 'cand': w['cand_cmd'], 'blood': w['blood_cmd']}
-            active_roles = [r for r in ('ref', 'cand', 'blood') if cmds[r] is not None]
-
-            if not active_roles:
-                # Reference-only mode with du-b oracle: validate oracle output non-empty.
-                exp_sha = sha256_bytes(expected_norm)
-                results.append({
-                    'tool': w['tool'],
-                    'name': w['name'],
-                    'norm': w['norm'],
-                    'note': w['note'],
-                    'expected_sha256': exp_sha,
-                    'stdout_sha256': exp_sha,
-                    'ref_median_ms': None,
-                    'cand_median_ms': None,
-                    'speedup_ref_over_cand': None,
-                })
-                print(f"{w['name']:26}  oracle_only  sha={exp_sha[:12]}  ({w['note']})")
+            if w['tool'] not in selected:
                 continue
-
-            for rnd in range(-warmups, rounds):
-                shift = rnd % len(active_roles)
-                order = active_roles[shift:] + active_roles[:shift]
-                for role in order:
-                    proc, ms = time_cmd(cmds[role], cwd, env)
-                    if proc.returncode != 0 or proc.stderr:
-                        raise SystemExit(
-                            f"{w['name']} ({role}): exit={proc.returncode} err={proc.stderr[:240]!r}"
-                        )
-                    normed = normalize_output(proc.stdout, w['norm'])
-                    digest = sha256_bytes(normed)
-                    if role_sha[role] is None:
-                        role_sha[role] = digest
-                    elif role_sha[role] != digest:
-                        raise SystemExit(
-                            f"{w['name']} ({role}): nondeterministic stdout across rounds"
-                        )
-                    if expected_norm is None and role != 'blood':
-                        expected_norm = normed
-                    elif role == 'blood' and expected_norm is None and 'ref' not in active_roles and 'cand' not in active_roles:
-                        expected_norm = normed
-                    elif role != 'blood' and normed != expected_norm:
-                        raise SystemExit(
-                            f"{w['name']} ({role}): output mismatch against baseline\n"
-                            f"expected_len={len(expected_norm)} got_len={len(normed)}"
-                        )
-                    elif role == 'blood' and not w['blood_note'] and expected_norm is not None and normed != expected_norm:
-                        raise SystemExit(
-                            f"{w['name']} (blood): unexpected output mismatch against baseline\n"
-                            f"expected_len={len(expected_norm)} got_len={len(normed)}"
-                        )
-                    if rnd >= 0:
-                        samples[role].append(ms)
+            samples, status, failed, want = measure(w, work / w['cwd'], env, warmups, rounds)
+            role_sha = {r: status.get(r, {}).get('sha256') for r in samples}
 
             def stats(vals):
                 if not vals:
@@ -511,13 +519,11 @@ def run_benchmark(args):
             ref_med, ref_min, ref_max = stats(samples['ref'])
             cand_med, cand_min, cand_max = stats(samples['cand'])
             blood_med, blood_min, blood_max = stats(samples['blood'])
-            exp_sha = sha256_bytes(expected_norm) if expected_norm is not None else None
+            exp_code, exp_sha = want or (None, None)
             ratio_ref = (ref_med / cand_med) if (ref_med and cand_med) else None
             ratio_blood = (blood_med / cand_med) if (blood_med and cand_med) else None
-            eq_ref = (role_sha['cand'] == role_sha['ref']) if (role_sha['cand'] and role_sha['ref']) else None
-            eq_blood = (role_sha['cand'] == role_sha['blood']) if (role_sha['cand'] and role_sha['blood']) else (
-                (role_sha['blood'] == exp_sha) if (role_sha['blood'] and exp_sha) else None
-            )
+            eq_ref = ('ref' not in failed and 'cand' not in failed) if cand_dir else None
+            blood_eq_ref = 'ref' not in failed and 'blood' not in failed
 
             entry = {
                 'tool': w['tool'],
@@ -525,7 +531,10 @@ def run_benchmark(args):
                 'norm': w['norm'],
                 'note': w['note'],
                 'expected_sha256': exp_sha,
-                'stdout_sha256': role_sha['cand'] or exp_sha,
+                'stdout_sha256': role_sha['cand'] if cand_dir else exp_sha,
+                'expected_exit': exp_code,
+                'status': status,
+                'failed': failed,
                 'ref_samples_ms': samples['ref'],
                 'cand_samples_ms': samples['cand'],
                 'ref_median_ms': ref_med,
@@ -547,11 +556,10 @@ def run_benchmark(args):
                     'blood_min_ms': blood_min,
                     'blood_max_ms': blood_max,
                     'blood_stdout_sha256': role_sha['blood'],
-                    'eq_blood': eq_blood,
+                    'blood_eq_ref': blood_eq_ref,
+                    'eq_blood': blood_eq_ref and (eq_ref is not False),
                     'ratio_vs_blood': ratio_blood,
                 })
-                if w['blood_note']:
-                    entry['blood_note'] = w['blood_note']
             results.append(entry)
 
             parts = [f"{w['name']:26}"]
@@ -565,27 +573,30 @@ def run_benchmark(args):
                 parts.append(f"ref/cand={ratio_ref:5.2f}x")
             if ratio_blood is not None:
                 parts.append(f"blood/cand={ratio_blood:5.2f}x")
-            if eq_blood is False:
-                parts.append('eq_blood=False')
-            elif cand_med is not None and ref_med is None and blood_med is None:
+            if failed:
+                parts.extend(f'{role} FAIL {reason}' for role, reason in failed.items())
+            elif w['oracle'] and cand_med is not None and blood_med is None:
                 parts.append('oracle_verified')
-            if ref_med is not None and cand_med is None and blood_med is None:
+            if not failed and cand_med is None and blood_med is None:
                 parts.append(f"sha={exp_sha[:12]}")
             parts.append(f"({w['note']})")
-            print('  '.join(parts))
+            print('  '.join(parts), flush=True)
 
         report = {
             'utc': datetime.now(timezone.utc).isoformat(),
             'os': platform.system() + ' ' + platform.mac_ver()[0] if platform.system() == 'Darwin' else platform.platform(),
             'machine': platform.machine(),
             'threads': args.threads,
-            'seed': args.seed,
+            'seed': None if args.split else args.seed,
+            'split': args.split or 'generated',
             'quick': args.quick,
             'rounds': rounds,
             'warmups': warmups,
             'corpus': meta,
             'references': refs,
             'candidate_dir': str(cand_dir) if cand_dir else None,
+            'candidate_sha256': {t: sha256_file(cand_dir / FIRE_BIN_NAME[t])
+                                 for t in sorted(selected)} if cand_dir else None,
             'blood_dir': str(blood_dir) if blood_dir else None,
             'blood_binaries': blood_meta,
             'results': results,
@@ -594,6 +605,9 @@ def run_benchmark(args):
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
             print(f'Wrote report: {args.out}')
+        failures = sum(bool(r['failed']) for r in results)
+        if failures:
+            raise SystemExit(f'{failures}/{len(results)} workloads failed parity, see diagnostics above')
 
 
 def main():
@@ -601,16 +615,22 @@ def main():
     parser.add_argument('--candidate-dir', type=Path, help='Directory containing fdu, ffd, fgrep, fjq, fawk binaries')
     parser.add_argument('--blood-dir', type=Path, help='Optional directory containing bdu, bfd, bgrep, bjq, bawk binaries')
     parser.add_argument('--reference-only', action='store_true', help='Run reference baselines & oracles only')
+    parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
+    parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
     parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
     parser.add_argument('--threads', type=int, default=1, help='Matched worker concurrency (default: 1 for 1v1 parity)')
     parser.add_argument('--rounds', type=int, help='Measured rounds per workload')
     parser.add_argument('--warmups', type=int, help='Warmup runs per workload')
-    parser.add_argument('--quick', action='store_true', help='Use smaller fixtures and fewer rounds for smoke checks')
-    parser.add_argument('--seed', type=int, default=20261219, help='Deterministic PRNG seed for held-out generation')
+    parser.add_argument('--quick', action='store_true', help='Use fewer rounds and smaller generated fixtures')
+    parser.add_argument('--seed', type=int, default=20261219, help='PRNG seed for generated fixtures')
     parser.add_argument('--out', type=Path, help='Optional JSON output path')
     args = parser.parse_args()
     if not args.candidate_dir and not args.blood_dir and not args.reference_only:
         parser.error('pass --candidate-dir DIR, --blood-dir DIR, or --reference-only')
+    if bool(args.corpus_root) != bool(args.split):
+        parser.error('pass both --corpus-root and --split for public data')
+    if args.reference_only and (args.candidate_dir or args.blood_dir):
+        parser.error('--reference-only cannot be combined with a candidate or Blood')
     run_benchmark(args)
 
 

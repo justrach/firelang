@@ -16,7 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIREC = ROOT / '.fire-build/firec'
 RUNTIME = [ROOT / 'runtime' / f'{n}.c' for n in ('os', 'heap', 'float')]
-HOST = '--linux-arm64' if platform.machine() in ('arm64', 'aarch64') else '--linux-x64'
+SYSTEM = 'macos' if platform.system() == 'Darwin' else 'linux'
+HOST = f'--{SYSTEM}-' + ('arm64' if platform.machine() in ('arm64', 'aarch64') else 'x64')
 
 COUNT = [   # one more word per node, for the counters
     ('alloc(14)', 'alloc(15)', 5),
@@ -141,7 +142,7 @@ def values(firec, work, target):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--arm64', action='store_true', help='on x86-64: run the ARM64 code with qemu-aarch64')
-    target = '--linux-arm64' if ap.parse_args().arm64 else HOST
+    target = f'--{SYSTEM}-arm64' if ap.parse_args().arm64 else HOST
     with tempfile.TemporaryDirectory(prefix='fire-slots-') as d:
         work = Path(d)
         sources = programs()

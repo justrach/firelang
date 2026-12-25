@@ -78,6 +78,7 @@ jobs:
           python -B bench/check_random_loops.py
           python -B bench/check_loop_registers.py
           python -B bench/check_general_code.py
+          python -B bench/check_f32_argmax.py
           python -B bench/check_regloop_bugs.py
           python -B bench/check_frame_slots.py
           python -B bench/check_inline.py
@@ -92,6 +93,8 @@ jobs:
           python -B bench/check_atomics.py
           python -B bench/check_partial_heap.py
           python -B bench/check_parallel_walk.py
+          ./firec run tests/test_sys_codecs_services.fire
+          python -B bench/dropin/check_bench_normalized.py
       - name: Build the five tools
         run: |
           mkdir -p .fire-build/regressions

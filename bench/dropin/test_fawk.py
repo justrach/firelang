@@ -1247,6 +1247,28 @@ def run_suite(candidate, ref_awk):
              '1 0 1 +a\n0 0 0 a\n0 1 1 +b\n0 0 0 b\n'),
             ('a number before the point is reached', ['{ printf "%d|%5d|%+d|%i\\n", $1, $1, $1, $1 }', '-'], b'-0.5\n0.5\n-1.5\n', '0|    0|+0|0\n0|    0|+0|0\n-1|   -1|-1|-1\n'),
         ]
+        # POSIX leaves traversal order open. On macOS compare the bytes of
+        # the local awk, including collisions on both sides of table growth.
+        if sys.platform == 'darwin':
+            cases += [
+                ('array order: mixed keys, repeats, delete and reinsert',
+                 ['{ a[$0]++ } END { delete a["foo"]; a["foo"]++; for (k in a) print k, a[k] }'],
+                 '22\n2\nfoo\nAa\nBB\nAa\n0\n01\n-17\n\né\n東京\n'.encode()),
+                ('array order: empty and split arrays',
+                 ['BEGIN { for (k in a) print k; split("a:b:c:d:e:f", a, ":"); for (k in a) print k, a[k] }'], None),
+                ('array order: nested loops',
+                 ['BEGIN { a["z"]; a["b"]; a["a"]; b["foo"]; b["test"]; for (k in a) for (j in b) print k, j }'], None),
+                ('array order: delete across a growth threshold',
+                 ['BEGIN { for (i=1; i<=102; i++) a[i]++; delete a[1]; delete a[9]; for (k in a) print k }'], None),
+                ('array order: interleaved growth and compaction',
+                 ['BEGIN { for (i=1; i<=2000; i++) { a[i]=i; if (i%3 == 0) delete a[i/3] } for (k in a) print k }'], None),
+                ('array order: split reuses its storage',
+                 ['{ split($0,a); for (k in a) print k, a[k] }', '-'],
+                 b''.join(b'a ' * n + b'b\n' for n in (440, 94, 138, 110, 7))),
+            ]
+            for n in (100, 101, 400, 401, 1601, 6401):
+                cases.append((f'array order: {n} keys',
+                              [f'BEGIN {{ for (i=0; i<{n}; i++) a["key:" i]=i; for (k in a) print k, a[k] }}'], None))
         gnu = run_tool(ref_awk, ['--version'], work, env).stdout.startswith(b'GNU Awk')
 
         def check(label, args, stdin_data, code, out):

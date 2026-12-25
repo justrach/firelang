@@ -76,6 +76,17 @@ if [ "$#" = 1 ]; then
     exit 1
 fi
 
+# shellcheck source=bootstrap/build-cache.sh
+. "$root/bootstrap/build-cache.sh"
+case $target in
+    macos-arm64) c_compiler=/usr/bin/xcrun ;;
+    *) if [ "$host" = "Linux $arch" ]; then c_compiler=${CC:-cc}; else c_compiler=zig; fi ;;
+esac
+if library_find "$c_compiler" "$target" "${FIRE_TOOLS_ZIG_TRIPLE-}" "$@" -- "$root/bootstrap/tools-runtime.sh" "$core"/*.fire "$core/tools_os.c" &&
+    library_restore "$scratch/tools.a"; then exit 0; fi
+
+# Each entry is proved in its own process, all at the same time.
+pids=
 build_lib() {
     domain=$1
     sym=$2
@@ -85,7 +96,8 @@ build_lib() {
         cat "$core/bytes.fire" "$core/$domain.fire"
         printf '\npartial def main%s :=\n  %s\n' "$sig" "$call"
     } > "$work/$sym.fire"
-    "$compiler" ${target_flag:+"$target_flag"} --lib "$sym" < "$work/$sym.fire" > "$work/$sym.o"
+    "$compiler" ${target_flag:+"$target_flag"} --lib "$sym" < "$work/$sym.fire" > "$work/$sym.o" &
+    pids="$pids $!"
 }
 
 if [ "$need_grep" = 1 ]; then
@@ -125,6 +137,10 @@ else
     fi
 fi
 
+failed=0
+for pid in $pids; do wait "$pid" || failed=1; done
+[ "$failed" = 0 ] || exit 1
+
 if [ "$target" = macos-arm64 ]; then
     /usr/bin/xcrun --sdk macosx clang -arch arm64 -std=c11 -O2 -Wall -Wextra -Werror \
         "$@" -c "$core/tools_os.c" -o "$work/tools_os.o"
@@ -139,4 +155,5 @@ else
     zig ar rcs "$work/tools.a" "$work"/*.o
 fi
 
+library_save "$work/tools.a"
 mv -f "$work/tools.a" "$scratch/tools.a"

@@ -1,0 +1,22 @@
+-- A loop that is proved to end with the right answer. It halves [lo, hi) and keeps
+-- lo * lo <= n < hi * hi. `decreases` names a number that gets smaller at every call.
+def root(lo: u64, hi: u64, n: u64) : u64
+  requires lo < hi && hi <= 4294967296
+  requires lo * lo <= n && (hi = 4294967296 || n < hi * hi)
+  ensures lo <= result && result < hi
+  ensures result * result <= n
+  ensures result = 4294967295 || n < (result + 1) * (result + 1)
+  decreases hi - lo
+:= if lo + 1 = hi then lo else
+  let m := lo + (hi - lo) / 2;
+  if m * m <= n then root(m, hi, n) else root(lo, m, n)
+
+def squareRoot(n: u64) : u64
+  ensures result <= 4294967295
+  ensures result * result <= n
+  ensures result = 4294967295 || n < (result + 1) * (result + 1)
+:= root(0, 4294967296, n)
+
+theorem belowItsSquare(n: u64) : squareRoot(n) <= 1 || squareRoot(n) < n := by decide
+
+#eval squareRoot(1000000)

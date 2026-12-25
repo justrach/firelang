@@ -140,13 +140,13 @@ class Frame:
         for key, ty in d.params:
             name = f'arg_{key}'
             params.append(f'{"mpz_srcptr" if ty == "nat" else C_TYPE[ty]} {name}')
-            if d.partial and ty == 'nat':
+            if d.recursive and ty == 'nat':
                 self.env[key] = self.temp(ty)
                 self.assign(self.env[key], name, ty)
             else:
                 self.env[key] = name
         header = f'static {ret} local_{d.name}({", ".join(params) or "void"}) {{'
-        if d.partial:
+        if d.recursive:
             self.write('for (;;) {')
             self.indent += 1
             self.tail(d.body, d, result)

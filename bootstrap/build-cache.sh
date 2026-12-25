@@ -1,7 +1,8 @@
 # shellcheck shell=sh
 # The caller supplies the build paths. Darwin's /bin/sh sets UID and HOSTTYPE.
 # shellcheck disable=SC2154,SC3028
-# Sourced by firec and link.sh on macOS. Keep all cache state beside the
+# Sourced by firec and link.sh on macOS, and by the two scripts that build
+# checked runtimes on macOS and Linux. Keep all cache state beside the
 # trusted compiler, never in an arbitrary project. A read-only kit still works.
 cache_setup() {
     cache=
@@ -30,7 +31,7 @@ cache_setup() {
     # System libraries live in the dyld shared cache. Track the OS build,
     # SDK and actual toolchain, not the nonexistent /usr/lib files.
     set -- "${1:-$root/bootstrap/link.sh}" "$store" "$tools/clang" "$tools/ld" "$sdk_dir/SDKSettings.plist" /System/Library/CoreServices/SystemVersion.plist
-    for solver in "$root/.fire-build/libz3.dylib" /opt/homebrew/opt/z3/lib/libz3.dylib /usr/local/opt/z3/lib/libz3.dylib; do
+    for solver in "$root/.fire-build/libz3.dylib" "$root/lib/libz3.dylib" /opt/homebrew/opt/z3/lib/libz3.dylib /usr/local/opt/z3/lib/libz3.dylib; do
         if [ -f "$solver" ]; then set -- "$@" "$solver"; fi
     done
     stamp=$(exec /usr/bin/stat -Lf '%z:%u:%Lp:%i:%Fm:%Fc' "$@" 2>/dev/null) || return 0
@@ -131,4 +132,56 @@ cache_save() {
     [ ! -f "$work/external" ] || return 1
     cache_receipt "$work/source.fire" "$work/program" "$work/main.o" || return 1
     cache_publish
+}
+
+library_digest() {
+    if [ -x /usr/bin/openssl ]; then /usr/bin/openssl dgst -sha256 -r "$@"; else sha256sum "$@"; fi
+}
+
+# tools-runtime.sh and sys-codec-runtime.sh prove and compile the same sources
+# for every program, so they keep the finished archive. Its name is a digest of
+# everything it depends on: the options (words before --), the files (after it),
+# Fire's compiler and solver, and the C compiler, which is the first word.
+# A release build sets ZERO_AR_DATE and always starts from the sources.
+library_find() {
+    library=
+    [ "${FIRE_CACHE:-1}" = 1 ] && [ -z "${ZERO_AR_DATE-}" ] || return 1
+    c_path=$(command -v "$1") || return 1
+    case $(uname -s) in
+        Darwin)
+            cache_setup
+            [ -n "$cache" ] || return 1
+            # A source build can link a solver outside the default prefixes.
+            solver=$(/usr/bin/otool -L "$compiler" 2>/dev/null | sed -n 's/^[[:space:]]*\(\/.*\/libz3[^/]*\.dylib\) .*/\1/p')
+            stamp="$stamp $(/usr/bin/stat -Lf '%z %Fm %i' "$c_path")" || return 1 ;;
+        Linux)
+            cache=$root/.fire-build/cache
+            [ -d "$cache" ] || (umask 077; mkdir "$cache") 2>/dev/null || return 1
+            [ ! -L "$cache" ] && [ "$(stat -c %u:%a "$cache" 2>/dev/null)" = "$(id -u):700" ] || return 1
+            # An upgrade replaces the compiler, the C library's headers or Z3.
+            solver=$(ldd "$compiler" 2>/dev/null | sed -n 's|.*libz3[^ ]* => \(/.*\) (0x.*|\1|p')
+            stamp=$(stat -Lc '%n %s %Y %i' "$c_path" /usr/include/features.h "$root"/.fire-build/libz3.* /usr/lib/*/libz3.so /usr/local/lib/libz3.so 2>/dev/null) || : ;;
+        *) return 1 ;;
+    esac
+    words=
+    while [ "$1" != -- ]; do words="$words$1 "; shift; done
+    shift
+    if [ -n "$solver" ]; then set -- "$@" "$solver"; fi
+    files=$(library_digest "$compiler" "$root/bootstrap/build-cache.sh" "$@") || return 1
+    library=$(printf '%s\n' "$words" "$files" "$stamp" "${CPATH-}" "${C_INCLUDE_PATH-}" "${LIBRARY_PATH-}" "${COMPILER_PATH-}" "${GCC_EXEC_PREFIX-}" "${MACOSX_DEPLOYMENT_TARGET-}" | library_digest) || return 1
+    library=$cache/${library%% *}-library.a
+}
+
+# Copy first, then check the exact bytes the linker will see.
+library_restore() {
+    [ -n "$library" ] && [ -f "$library" ] && [ -f "$library.sha256" ] && cp "$library" "$1" &&
+        [ "$(library_digest < "$1")" = "$(cat "$library.sha256")" ]
+}
+
+library_save() {
+    [ -n "$library" ] || return 0
+    fresh=$(mktemp -d "$cache/new.XXXXXXXX") || return 0
+    cp "$1" "$fresh/a" && library_digest < "$fresh/a" > "$fresh/sum" &&
+        mv -f "$fresh/a" "$library" && mv -f "$fresh/sum" "$library.sha256" || :
+    rm -rf "$fresh"
 }

@@ -46,7 +46,7 @@ class Rules:
             for kind, clauses in [('requires', d.requires), ('ensures', d.ensures)]:
                 seen = set()
                 for clause in clauses:
-                    key, names = self.visit(clause)
+                    key, names = self.visit(clause, None)
                     used.update(names)
                     if key in seen:
                         self.warn(clause.pos, 'F101', f'duplicate {kind} clause')
@@ -55,6 +55,9 @@ class Rules:
                     elif kind == 'ensures' and 'result' not in names:
                         self.warn(clause.pos, 'F103', "postcondition does not constrain 'result'")
                     seen.add(key)
+
+            if d.decreases:
+                used.update(self.visit(d.decreases, None)[1])
 
         _, body_names = self.visit(d.body, tail=True)
         used.update(body_names)
@@ -69,12 +72,12 @@ class Rules:
                 self.warn(pos, 'F001', f"unused parameter '{name}'; prefix with _ if intentional")
 
     def visit(self, e, tail=False):
-        """Return a position-independent expression ID and its free variables."""
+        """Return a position-independent expression ID and its free variables. tail=None: never runs."""
         children = []
         names = {e.value} if e.op == 'var' else set()
         for index, arg in enumerate(e.args):
             # Match the backend's tail positions: only if arms and let bodies.
-            in_tail = tail and e.op in ('if', 'let') and index != 0
+            in_tail = tail and e.op in ('if', 'let') and index != 0 if tail is not None else None
             key, refs = self.visit(arg, in_tail)
             children.append(key)
             if e.op == 'let' and index == 1:
@@ -90,9 +93,9 @@ class Rules:
                 self.warn(e.pos, 'F202', 'both branches have the same expression')
         elif e.op in ('==', '!=', '<', '<=', '>', '>=') and children[0] == children[1]:
             self.warn(e.pos, 'F203', 'both sides of this comparison are identical')
-        elif e.op == 'call' and e.value != 'printWord' and self.checked.functions[e.value].partial:
-            self.calls_partial = True
-            if isinstance(self.current, Def) and e.value == self.current.name and not tail:
+        elif e.op == 'call' and e.value != 'printWord' and self.checked.functions[e.value].recursive:
+            self.calls_partial |= self.checked.functions[e.value].partial
+            if isinstance(self.current, Def) and e.value == self.current.name and tail is False:
                 self.warn(e.pos, 'F301', 'non-tail recursion can exhaust the stack; consider an accumulator')
 
         # Intern small keys so comparing large branches never rebuilds subtrees.
@@ -113,8 +116,14 @@ def _calls(e):
 
 def mutants(declarations, start=0):
     """Report each specified total function from start whose proofs also pass with a constant or a parameter as its body."""
-    calls = [_calls(d.body).union(*map(_calls, getattr(d, 'requires', []) + getattr(d, 'ensures', [])))
-             for d in declarations]
+    calls = []
+    for d in declarations:
+        refs = _calls(d.body)
+        if isinstance(d, Def):
+            refs.update(*map(_calls, d.requires + d.ensures))
+            if d.decreases:
+                refs.update(_calls(d.decreases))
+        calls.append(refs)
     proved = set().union(*(c for d, c in zip(declarations, calls) if isinstance(d, Theorem)))
     findings, checked = [], Checker()
     for i, d in enumerate(declarations):

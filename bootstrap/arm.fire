@@ -24,7 +24,9 @@ def leFr():=leFS(0)
 def inBy(c,b,a):=if a>b then 0 else let d:=if a<b then byte(c,a)else 0;let e:=if a+1<b then byte(c,a+1)else 0;let f:=if a+2<b then byte(c,a+2)else 0;let g:=if a+3<b then byte(c,a+3)else 0;let h:=emit(d+256*e+65536*f+16777216*g);inBy(c,b,a+4)
 def literal(a,b,c):=let d:=qA(268435520+a,0);let e:=inBy(b,c,0);jHr(d)
 def cSt(b,a):=literal(b,a,length(a))
-def cgIc(a):=if a4()then if a6(a,"rtTarget")then imm(0,ce(5))else if a6(a,"rtRoot")then mRg(0,28)else if a6(a,"rtSetRoot")then mRg(28,0)else if raGe(a)!=0 then emit(cgMO(a,true))else if raSe(a)!=0 then let b:=emit(cgMO(a,false)+1);mRg(0,1)else if e1(a)>4&&maT(pos(a),4,"sys_")then let b:=if b5()&&a6(a,"sys_read")then"_read"else if b5()&&a6(a,"sys_write")then"_write"else toS(a)+4;eXt(b)else aC(pos(a),"unknown runtime function")else aC(pos(a),"intrinsic outside compiler")
+-- sys_P_ marks POSIX calls that Windows never uses but must still link.
+def sysName(t):=if e1(t)>6&&maT(pos(t),6,"sys_P_")then(if b5()then"abort"else toS(t)+6)else if b5()&&a6(t,"sys_read")then"_read"else if b5()&&a6(t,"sys_write")then"_write"else toS(t)+4
+def cgIc(a):=if a4()then if a6(a,"rtTarget")then imm(0,ce(5))else if a6(a,"rtRoot")then mRg(0,28)else if a6(a,"rtSetRoot")then mRg(28,0)else if raGe(a)!=0 then emit(cgMO(a,true))else if raSe(a)!=0 then let b:=emit(cgMO(a,false)+1);mRg(0,1)else if e1(a)>4&&maT(pos(a),4,"sys_")then eXt(sysName(a))else aC(pos(a),"unknown runtime function")else aC(pos(a),"intrinsic outside compiler")
 def aCc(a,b:bool):=if a=15 then 0 else if a=16 then 1 else if a=17 then if b then 11 else 3 else if a=18 then if b then 13 else 9 else if a=19 then if b then 12 else 8 else if b then 10 else 2
 def b3(a):=if a%2=0 then a+1 else a-1
 def arSe(a,b):=emit(2594113504+b3(b)*4096+a)

@@ -9,10 +9,12 @@ import random
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 FIREC = ROOT / '.fire-build/firec'
 MISSING, DENIED, INVALID, FAILURE = 1_000_005, 1_000_006, 1_000_007, 1_000_008
+MIXED = 8  # directories with two kinds of fault
 ERRORS = [('Missing', MISSING), ('Denied', DENIED), ('Invalid', INVALID), ('Failure', FAILURE)]
 
 REJECTED = [
@@ -180,6 +182,16 @@ def write_fixtures(top):
     (seq / 'open').mkdir(parents=True)
     (seq / 'shut').mkdir()
     os.chmod(seq / 'shut', 0)
+    # Two kinds of fault side by side: closed directories fail at once, deep ones
+    # after 64 levels. Names differ, so either kind comes first in some of them.
+    for m in range(MIXED):
+        for k in range(4):
+            d = top / 'mixed' / f'm{m}' / f'{"deep" if k % 2 else "shut"}{m * 7 + k}'
+            d.mkdir(parents=True)
+            if k % 2:
+                d.joinpath(*'d' * 65).mkdir(parents=True)
+            else:
+                d.chmod(0)
     deep = top / 'deep'
     path = deep
     for _ in range(70):
@@ -249,7 +261,6 @@ def check_runtime(work, top):
         ('sumCsv', 'data.csv', 4, sum_column(t / 'data.csv', 4, b',')),
         ('countFiles', 'tree', 'sample.', sum('sample.' in n for n, _ in walk(t / 'tree'))),
         ('countFiles', 'tree', '', sum(1 for _ in walk(t / 'tree'))),
-        ('countFiles', '.', 'cols', DENIED),        # the walk reaches lanes/shut
         ('fileBytes', 'tree', None, sum(s for _, s in walk(t / 'tree'))),
         ('fileBytes', 'tree/d3', None, sum(s for _, s in walk(t / 'tree/d3'))),
         ('fileBytes', 'lanes/ok1', None, 10),
@@ -329,6 +340,30 @@ def check_runtime(work, top):
     if got != [f'c{i}() = {spec[-1]}' for i, spec in enumerate(here)]:
         raise AssertionError(f'working directory: {got}')
     return len(cases) + len(here)
+
+
+def check_first_fault(work, top):
+    """With several faults the threads must report the one a single thread meets
+    first, however they are scheduled. A limit of 32 descriptors gives one thread."""
+    dirs = ['.'] + [f'mixed/m{m}' for m in range(MIXED)]
+    cases = [(op, d, arg) for d in dirs for op, arg in (('countFiles', 'cols'), ('fileBytes', None))]
+    src = ''.join(case(f'c{i}', *spec) for i, spec in enumerate(cases))
+    exe = build(work, 'faults', src + ''.join(f'#eval c{i}()\n' for i in range(len(cases))))
+    one = subprocess.run(['/bin/sh', '-c', 'ulimit -n 32 && exec "$0"', str(exe)], cwd=top, capture_output=True, text=True)
+    want = one.stdout.splitlines()
+    kinds = {line.split(' = ')[1] for line in want}
+    if one.returncode != 0 or len(want) != len(cases) or kinds - {str(DENIED), str(FAILURE)}:
+        raise AssertionError(f'one thread: exit {one.returncode}, {want}, {one.stderr!r}')
+
+    def run(_):
+        return subprocess.run([str(exe)], cwd=top, capture_output=True, text=True).stdout.splitlines()
+
+    with ThreadPoolExecutor(8) as pool:
+        for got in pool.map(run, range(64)):
+            for i, w in enumerate(want):
+                if got[i:i + 1] != [w]:
+                    raise AssertionError(f'{cases[i]}: {got[i:i + 1]} from several threads, {w!r} from one')
+    return len(cases)
 
 
 def check_leaks(work, top):
@@ -463,11 +498,14 @@ def main():
         top = write_fixtures(work / 'top')
         try:
             n = check_runtime(work, top)
+            check_first_fault(work, top)
             check_leaks(work, top)
             check_parallel_files(work, top)
         finally:
             for locked in ('locked.txt', 'lanes/shut', 'seq/shut'):
                 os.chmod(top / locked, 0o700)
+            for shut in top.glob('mixed/*/shut*'):
+                shut.chmod(0o700)
     print(f'PASS: Files.* rejections, {n} answers and errors (including worker lanes and parFor concurrency), no descriptor leaks')
     return 0
 

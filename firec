@@ -136,15 +136,57 @@ locate() {
 }
 # report TEXT STATUS DIAGNOSTICS: also say so if the compiler died without a word.
 report() {
-    if [ "$2" = 0 ]; then locate "$1" "$3"
-    else locate "$1" "${3:-"the compiler ended with status $2 and no message; this is a bug in Fire"}"; fi
+    if [ "$2" = 0 ]; then
+        case $3 in
+            *'firec: not proved, checked while it runs (byte '*) explain_checks "$1" "$3" ;;
+            *) locate "$1" "$3" ;;
+        esac
+    else
+        locate "$1" "${3:-"the compiler ended with status $2 and no message; this is a bug in Fire"}"
+        explain_failure "$1" "$3"
+    fi
+}
+# A runtime check needs a fresh warning even on a repeated build. An explicit
+# check or test can use firetry to show when the assertion would fail.
+explain_checks() {
+    [ "$action" != run ] || return 0
+    printf '%s\n' "$2" >&2
+    [ -z "$work" ] || : > "$work/external"
+    case $action in check|test) ;; *) return 0 ;; esac
+    [ -x "$root/.fire-build/firetry" ] && [ -f "$1" ] || return 0
+    while IFS= read -r line; do
+        case $line in 'firec: not proved, checked while it runs (byte '*)
+            at=${line#*\(byte }
+            "$root/.fire-build/firetry" "${at%%)*}" < "$1" || : ;;
+        esac
+    done <<EOF
+$2
+EOF
+}
+# On a failed proof, look for an input that demonstrates the problem. Neither
+# the search nor its outcome can change the status returned by the compiler.
+explain_failure() {
+    [ -x "$root/.fire-build/firetry" ] && [ -f "$1" ] || return 0
+    # Consider only compiler diagnostics. Source lines and cache reports may
+    # contain the same words, including another byte number.
+    while IFS= read -r line; do
+        case $line in
+            'firec: byte '[0-9]*': cannot prove map requirement '*) return 0 ;;
+            'firec: byte '[0-9]*': cannot prove '*|'firec: byte '[0-9]*': proof solver inconclusive'*|'firec: byte '[0-9]*': unhandled error '*)
+                at=${line#firec: byte }
+                "$root/.fire-build/firetry" "${at%%:*}" < "$1" || :
+                return 0 ;;
+        esac
+    done <<EOF
+$2
+EOF
 }
 # compile TEXT COMMAND [ARG ...]: run the compiler or the proof-cache helper on
 # TEXT. Its stdout stays ours; fd 3 is left for the helper's cache stats.
 compile() {
     compiled=$1; shift
     proved=0
-    { located=$("$@" < "$compiled" 2>&1 >&4); } 4>&1 || proved=$?
+    { located=$("$@" < "$compiled" 2>&1 >&4 4>&-); } 4>&1 || proved=$?
     report "$compiled" "$proved" "$located"
     return "$proved"
 }
@@ -199,6 +241,13 @@ native_program() {
     else
         compile "$1" "$compiler" > "$work/main.o"
     fi
+    # A dev run can consume the checked object directly. If it declines,
+    # leave that very object for the normal linker.
+    # shellcheck disable=SC3028
+    case $action:$optimization:${OSTYPE:-}:${HOSTTYPE:-} in
+        run:dev:darwin*:arm64*)
+            if [ -f "$root/bootstrap/run.c" ]; then run_from_memory; fi ;;
+    esac
     if [ "$use_driver_link" != no ]; then
         if [ -n "$cache" ] && cache_link_hit; then printf 'built %s\n' "$out"; exit; fi
         # Reuse the selected toolchain and cache in a subshell. The linker's
@@ -213,6 +262,33 @@ native_program() {
     else
         FIRE_PROFILE=$optimization /bin/sh "$root/bootstrap/link.sh" "$2" "$work/main.o" "$work/program"
     fi
+}
+
+# Start $work/main.o without linking it. Leaves the object if it needs more
+# than the standard runtimes. The caller then links as usual.
+run_from_memory() {
+    loader=$root/.fire-build/firerun
+    stale=no
+    for source in bootstrap/run.c runtime/heap.c runtime/heap.h runtime/os.c runtime/os.h runtime/float.c runtime/float.h; do
+        if [ ! "$loader" -nt "$root/$source" ]; then stale=yes; fi
+    done
+    if [ "$stale" = yes ]; then
+        # A read-only installation would build the helper for every run.
+        [ -w "$root/.fire-build" ] || return 0
+        # Another run may be starting the old helper, so replace it in one step.
+        # `||` turns off `set -e` in here, so each step names the next.
+        (
+            temp=$(mktemp -d "$root/.fire-build/run.XXXXXXXX") || exit 1
+            trap 'rm -rf "$temp"' EXIT
+            trap 'exit 1' INT TERM HUP
+            /usr/bin/xcrun --sdk macosx clang -arch arm64 -O2 -fstack-protector-strong -Wl,-export_dynamic "$root/bootstrap/run.c" "$root/runtime/heap.c" \
+                "$root/runtime/os.c" "$root/runtime/float.c" -o "$temp/firerun" 2>/dev/null &&
+                mv -f "$temp/firerun" "$loader"
+        ) || return 0
+    fi
+    status=0
+    "$loader" "$work/main.o" "$work/program" || status=$?
+    if [ ! -e "$work/main.o" ]; then exit "$status"; fi
 }
 
 if [ "$#" -eq 0 ]; then
@@ -457,17 +533,20 @@ case $action in
         elif [ -n "$lib_sym" ]; then
             mode_str="--lib $lib_sym"
             proof_str='verified'
-            "$compiler" --check < "$input"
             compile_library
         else
             mode_str='checked'
             proof_str='verified'
-            "$compiler" --check < "$input"
-            "$compiler" < "$input" > "$work/main.o"
+            # A normal build proves the program before emitting the object.
+            # Running --check as well would report each runtime promise twice.
+            compile "$input" "$compiler" > "$work/main.o"
         fi
         if [ "$sys_mode" = yes ]; then
             caps='unproved (--system)'
         else
+            case ${located:-} in *'not proved, checked while it runs'*)
+                proof_str='verified, except promises that are checked while it runs (fire_os_stop)' ;;
+            esac
             caps=$(awk '
                 {
                     gsub(/"([^"\\]|\\.)*"/, " ")
@@ -517,11 +596,11 @@ case $action in
             case $sym in
                 fire_os_*) origin='standard: runtime/os.c' ;;
                 fire_f64_*) origin='standard: runtime/float.c' ;;
-                fire_sys_store_crc32|fire_sys_store_adler32|fire_sys_store_base64|fire_sys_store_fnv1a64|fire_sys_f32_to_f16_bits) origin='standard: runtime/sys_codec.fire+sys_codec_abi.c' ;;
+                fire_sys_store_crc32|fire_sys_store_adler32|fire_sys_store_base64|fire_sys_store_base64_decode|fire_sys_store_fnv1a64|fire_sys_f32_to_f16_bits|fire_sys_f32_to_bf16_bits) origin='standard: runtime/sys_codec.fire+sys_codec_abi.c' ;;
+                fire_sys_decode_image_store|fire_sys_store_decode_image) origin='standard: runtime/sys_image.m' ;;
                 fire_sys_store_*) origin='standard: runtime/sys_store.c' ;;
                 fire_sys_cli_*|fire_sys_clock_*|fire_sys_console_*|fire_sys_mmap_*|fire_sys_read_store|fire_sys_file_*|fire_sys_dir_*) origin='standard: runtime/sys_io.c' ;;
                 fire_sys_f32_*) origin='standard: runtime/sys_math.c' ;;
-                fire_sys_decode_image_store) origin='standard: runtime/sys_image.m' ;;
                 fire_sys_metal_tex_*|fire_sys_metal_set_tex) origin='standard: runtime/sys_metal_tex.m' ;;
                 fire_sys_metal_accel_*|fire_sys_metal_set_accel) origin='standard: runtime/sys_metal_rt.m' ;;
                 fire_sys_metal_dyn_*) origin='standard: runtime/sys_metal_rt_dyn.m' ;;

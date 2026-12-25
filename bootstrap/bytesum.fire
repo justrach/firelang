@@ -1,11 +1,11 @@
 -- Recognize interleaved byte reductions over [p, stop). Each lane adds
 -- its own byte. An optional final accumulator sums the updated lanes at
 -- every step. The incoming values and the exit expression are arbitrary.
-def byOf(e,p,i):bool:=if roR(e,p)then i=0 else ce(e)=10&&((roR(e2(e),p)&&roNu(e3(e),i))||(roR(e3(e),p)&&roNu(e2(e),i)))
-def byUp(e,p,lane,i):bool:=ce(e)=10&& let a:=if roR(e2(e),lane)then e3(e)else if roR(e3(e),lane)then e2(e)else 0;ce(a)=6&&e7(a)=0&&a6(e1(a),"rtByte")&&byOf(e2(a),p,i)
+def bw(e,p,i):bool:=if roR(e,p)then i=0 else ce(e)=10&&((roR(e2(e),p)&&roNu(e3(e),i))||(roR(e3(e),p)&&roNu(e2(e),i)))
+def byUp(e,p,lane,i):bool:=ce(e)=10&& let a:=if roR(e2(e),lane)then e3(e)else if roR(e3(e),lane)then e2(e)else 0;ce(a)=6&&e7(a)=0&&a6(e1(a),"rtByte")&&bw(e2(a),p,i)
 -- Count all leaves (binder 0), then each required binding. This permits
 -- reassociation, but no duplicated, missing or effectful terms.
-def byTe(e,binder,depth):=if ce(e)!=10 then(if binder=0||roR(e,binder)then 1 else 0)else if depth=0 then 100 else byTe(e2(e),binder,depth-1)+byTe(e3(e),binder,depth-1)
-def bySk(arg,n):=if n=0 then arg else bySk(e5(arg),n-1)
-def byLa(body,p,lane,arg,total,i):bool:=if arg=total then ce(body)=6&&(total=0||(byTe(total,0,i)=i+1&&byTe(total,lane,i)=1))else let a:=ce(body)=7;!(a&&!roR(arg,body))&&!(total!=0&&(!a||byTe(total,body,4)!=1))&&byUp(if a then e2(body)else arg,p,lane,i)&&byLa(if a then e3(body)else body,p,e2(lane),e5(arg),total,i+1)
-def byRe(d,e):=if ce(4)!=1||e8(d)<3||e8(d)>7 then 0 else let p:=e2(d);let a:=e2(p);if!roPa(e2(e),15,p,a)then 0 else let b:=e4(e);let c:=neTa(b);if ce(c)!=6||e7(c)!=d then 0 else let f:=e2(c);let h:=e5(f);if!roR(h,a)then 0 else let n:=if byOf(f,p,1)then 1 else if byOf(f,p,2)then 2 else if byOf(f,p,4)then 4 else 0;if n=0||e8(d)<n+2||e8(d)>n+3 then 0 else let g:=e5(h);if byLa(b,p,e2(a),g,bySk(g,n),0)then n else 0
+def bu(e,binder,depth):=if ce(e)!=10 then(if binder=0||roR(e,binder)then 1 else 0)else if depth=0 then 100 else bu(e2(e),binder,depth-1)+bu(e3(e),binder,depth-1)
+def Bd(arg,n):=if n=0 then arg else Bd(e5(arg),n-1)
+def Bc(body,p,lane,arg,total,i):bool:=if arg=total then ce(body)=6&&(total=0||(bu(total,0,i)=i+1&&bu(total,lane,i)=1))else let a:=ce(body)=7;!(a&&!roR(arg,body))&&!(total!=0&&(!a||bu(total,body,4)!=1))&&byUp(if a then e2(body)else arg,p,lane,i)&&Bc(if a then e3(body)else body,p,e2(lane),e5(arg),total,i+1)
+def byRe(d,e):=if ce(4)!=1||e8(d)<3||e8(d)>7 then 0 else let p:=e2(d);let a:=e2(p);if!roPa(e2(e),15,p,a)then 0 else let b:=e4(e);let c:=neTa(b);if ce(c)!=6||e7(c)!=d then 0 else let f:=e2(c);let h:=e5(f);if!roR(h,a)then 0 else let n:=if bw(f,p,1)then 1 else if bw(f,p,2)then 2 else if bw(f,p,4)then 4 else 0;if n=0||e8(d)<n+2||e8(d)>n+3 then 0 else let g:=e5(h);if Bc(b,p,e2(a),g,Bd(g,n),0)then n else 0

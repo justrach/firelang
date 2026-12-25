@@ -94,6 +94,9 @@ uint64_t fire_os_cpus(void) {
 #endif
     long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (uint64_t)n : 1;
 }
+_Noreturn void fire_os_stop(const FireBytes *m) {
+    fflush(NULL); fputs("Fire: check failed in ", stderr); fwrite(m->ptr, 1, (size_t)m->len, stderr); fputc('\n', stderr); fflush(stderr); _Exit(EXIT_FAILURE);
+}
 _Noreturn void fire_os_exit(uint64_t code) { /* the first call ends the process, once the writes of other threads are complete */
     if (__atomic_fetch_add(&g_writes, 1ULL << 32, __ATOMIC_SEQ_CST) >> 32) for (;;) pause();
     while ((uint32_t)__atomic_load_n(&g_writes, __ATOMIC_SEQ_CST)) nanosleep(&(struct timespec){0, 50000}, NULL);

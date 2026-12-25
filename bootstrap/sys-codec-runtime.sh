@@ -46,38 +46,62 @@ $1
     esac
 }
 
-build_codec() {
+want_codec() {
     sym=$1; sig=$2; call=$3
     {
         cat "$src"
         printf '\npartial def main%s :=\n  %s\n' "$sig" "$call"
     } > "$work/$sym.fire"
-    "$compiler" ${target_flag:+"$target_flag"} --lib "$sym" < "$work/$sym.fire" > "$work/$sym.o"
 }
 
 set --
 if need_sym fire_sys_store_crc32; then
     set -- "$@" -DFIRE_SYS_CODEC_CRC32
-    build_codec fire_codec_crc32 '(src: Bytes) : u64' 'codecCrc32(src)'
+    want_codec fire_codec_crc32 '(src: Bytes) : u64' 'codecCrc32(src)'
 fi
 if need_sym fire_sys_store_adler32; then
     set -- "$@" -DFIRE_SYS_CODEC_ADLER32
-    build_codec fire_codec_adler32 '(src: Bytes) : u64' 'codecAdler32(src)'
+    want_codec fire_codec_adler32 '(src: Bytes) : u64' 'codecAdler32(src)'
 fi
 if need_sym fire_sys_store_base64; then
     set -- "$@" -DFIRE_SYS_CODEC_BASE64
-    build_codec fire_codec_base64 '(src: Bytes, dst: MutBytes) : u64' 'codecBase64(src, dst)'
+    want_codec fire_codec_base64 '(src: Bytes, dst: MutBytes) : u64' 'codecBase64(src, dst)'
 fi
 if need_sym fire_sys_store_fnv1a64; then
     set -- "$@" -DFIRE_SYS_CODEC_FNV1A64
-    build_codec fire_codec_fnv1a64 '(src: Bytes) : u64' 'codecFnv1a64(src)'
+    want_codec fire_codec_fnv1a64 '(src: Bytes) : u64' 'codecFnv1a64(src)'
 fi
 if need_sym fire_sys_f32_to_f16_bits; then
     set -- "$@" -DFIRE_SYS_CODEC_F16
-    build_codec fire_codec_f32_to_f16 '(a: u64) : u64' 'codecF32ToF16(a)'
+    want_codec fire_codec_f32_to_f16 '(a: u64) : u64' 'codecF32ToF16(a)'
+fi
+if need_sym fire_sys_f32_to_bf16_bits; then
+    set -- "$@" -DFIRE_SYS_CODEC_BF16
+    want_codec fire_codec_f32_to_bf16 '(a: u64) : u64' 'codecF32ToBf16(a)'
+fi
+if need_sym fire_sys_store_base64_decode; then
+    set -- "$@" -DFIRE_SYS_CODEC_B64DEC
+    want_codec fire_codec_base64_decode '(src: Bytes, dst: MutBytes) : u64' 'codecBase64Decode(src, dst)'
 fi
 
 [ "$#" -gt 0 ] || { echo 'sys-codec-runtime: no matching imports' >&2; exit 1; }
+
+# shellcheck source=bootstrap/build-cache.sh
+. "$root/bootstrap/build-cache.sh"
+case $target in macos-*) c_compiler=/usr/bin/xcrun ;; *) c_compiler=${CC:-cc} ;; esac
+if library_find "$c_compiler" "$target" "$@" -- "$root/bootstrap/sys-codec-runtime.sh" "$src" "$abi" "$root/runtime/sys_services.h" "$root/runtime/heap.h" &&
+    library_restore "$scratch/sys_codec.a"; then exit 0; fi
+
+# Each codec is proved in its own process, all at the same time.
+pids=
+for input in "$work"/*.fire; do
+    sym=${input##*/}; sym=${sym%.fire}
+    "$compiler" ${target_flag:+"$target_flag"} --lib "$sym" < "$input" > "$work/$sym.o" &
+    pids="$pids $!"
+done
+failed=0
+for pid in $pids; do wait "$pid" || failed=1; done
+[ "$failed" = 0 ] || exit 1
 
 case $target in
     macos-*)
@@ -89,4 +113,5 @@ case $target in
             "$@" -c "$abi" -o "$work/sys_codec_abi.o"
         ar rcs "$work/sys_codec.a" "$work"/*.o ;;
 esac
+library_save "$work/sys_codec.a"
 mv -f "$work/sys_codec.a" "$scratch/sys_codec.a"

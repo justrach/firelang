@@ -13,6 +13,7 @@ Usage (from checkout root):
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
@@ -479,28 +480,33 @@ def dropin_ref(tool):
     return None
 
 
-def check_dropin(rep):
-    for tool in PURE_CLIS:
+def check_dropin(rep, jobs):
+    def run(tool):
         script = ROOT / 'bench' / 'dropin' / f'test_{tool}.py'
         cand = ROOT / '.fire-build' / 'tools' / tool
         ref = dropin_ref(tool)
         if not script.is_file():
-            rep.add(f'dropin test_{tool}.py', 'FAIL', 'missing suite')
-            continue
+            return 'FAIL', 'missing suite'
         if not cand.is_file():
-            rep.add(f'dropin test_{tool}.py', 'SKIP', f'no {cand} (build examples/tools first)')
-            continue
+            return 'SKIP', f'no {cand} (build examples/tools first)'
         if not ref:
-            rep.add(f'dropin test_{tool}.py', 'SKIP', f'no host reference for {tool}')
-            continue
-        r = subprocess.run(
-            [sys.executable, '-B', str(script), str(cand)],
-            cwd=ROOT, capture_output=True, text=True, timeout=180)
+            return 'SKIP', f'no host reference for {tool}'
+        # The grep and jq suites run tens of thousands of fresh processes.
+        try:
+            r = subprocess.run(
+                [sys.executable, '-B', str(script), str(cand)],
+                cwd=ROOT, capture_output=True, text=True, timeout=900)
+        except subprocess.TimeoutExpired:
+            return 'FAIL', 'timed out after 900 seconds'
         if r.returncode == 0:
             tail = clip((r.stdout or '').strip().splitlines()[-1] if r.stdout else 'ok', 200)
-            rep.add(f'dropin test_{tool}.py', 'PASS', tail)
-        else:
-            rep.add(f'dropin test_{tool}.py', 'FAIL', clip((r.stderr or '') + '\n' + (r.stdout or '')))
+            return 'PASS', tail
+        return 'FAIL', clip((r.stderr or '') + '\n' + (r.stdout or ''))
+
+    # Each correctness suite uses its own temporary directory. Report in tool order.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for tool, result in zip(PURE_CLIS, pool.map(run, PURE_CLIS)):
+            rep.add(f'dropin test_{tool}.py', *result)
 
 
 def find_lean_bin(name):
@@ -633,6 +639,8 @@ def main():
                         help='Fail instead of SKIP if lean/lake is unavailable.')
     parser.add_argument('--strict-cli-axioms', action='store_true',
                         help='Treat inconclusive ./firec --axioms on examples/tools/pure/*.fire as a failing exit.')
+    parser.add_argument('--dropin-jobs', type=int, choices=range(1, len(PURE_CLIS) + 1), default=1,
+                        help='Independent CLI correctness suites to run concurrently (default 1)')
     args = parser.parse_args()
     os.chdir(ROOT)
     rep = Report()
@@ -660,14 +668,17 @@ def main():
         built = build_hbench(rep)
         for name, exe in built.items():
             check_binary(rep, exe, name)
+        for name in PURE_CLIS:
+            check_binary(rep, ROOT / '.fire-build' / 'tools' / name, name)
         if not args.skip_gates:
             if firec_cmd():
                 run_python_gate(rep, 'bench/check_hbench.py', timeout=900)
-                run_python_gate(rep, 'bench/check_proof_cache.py', timeout=180)
+                # The query cache suite also builds and checks twelve mutants.
+                run_python_gate(rep, 'bench/check_proof_cache.py', timeout=600)
             else:
                 rep.add('bench/check_hbench.py', 'SKIP', 'no ./firec')
                 rep.add('bench/check_proof_cache.py', 'SKIP', 'no ./firec')
-            check_dropin(rep)
+            check_dropin(rep, args.dropin_jobs)
             check_lean(rep, required=args.require_lean)
 
     print()

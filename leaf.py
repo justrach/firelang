@@ -22,7 +22,7 @@ def _literal(e):
 
 def emit_leaf(a, d, checked) -> bool:
     """Emit a complete private function, or leave the emitter untouched."""
-    if d.partial or len(d.params) > 8 or d.ty not in _WORD:
+    if d.recursive or len(d.params) > 8 or d.ty not in _WORD:
         return False
     if any(ty not in _WORD for _, ty in d.params):
         return False

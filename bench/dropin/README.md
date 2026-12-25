@@ -78,13 +78,26 @@ python3 -B bench/dropin/fuzz_fawk.py .fire-build/tools/fawk --seed 7 --case 4711
 
 ## Normalized Benchmark Runner
 
-`bench/dropin/bench_normalized.py` generates **held-out, non-uniform** fixtures on each run (seeded via `--seed`):
+Run `bench/dropin/bench_normalized.py` on the public corpora for comparisons. Set `PATH` so `fd --version` reports the intended reference version (CI uses 10.5.2). The runner and the two `fd` conformance suites use this same executable.
+
+```sh
+python3 -B bench/dropin/check_bench_normalized.py
+python3 -B bench/dropin/bench_corpora.py fetch --root DIR --splits dev,held
+python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split dev --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --out dev.json
+# Freeze the binaries before using the held-out split.
+python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --out held.json
+```
+
+Each workload first runs the reference, Fire and Blood in separate processes. The runner checks stdout and exit status before taking any samples and checks them again on every warmup and timed run. Only parallel `fd` listings allow line sorting. Single-threaded traversals and awk arrays must agree byte for byte. A mismatch discards all timings for that workload. The remaining workloads still run, and the command exits nonzero after writing the JSON report. It records failed participants, exit codes, output sizes and digests, raw timings for passing workloads, and binary hashes. Run `--only fd --threads 4` separately to compare unordered parallel listings. Report the thread count and all mismatches alongside any comparison.
+
+Without `--corpus-root` and `--split`, the runner generates non-uniform fixtures for smoke tests with the seed given by `--seed`.
+
 - **Access logs (`awk`)**: variable-width tab-delimited rows with variable URL lengths, query strings, non-numeric `"-"` sizes, and negative/float latencies.
 - **Multi-MB JSON & NDJSON (`jq`)**: >2.5 MiB pretty-printed mixed-key-order JSON with optional nested objects/escapes/UTF-8 plus streaming NDJSON.
 - **Mixed source corpus (`grep`/`rg`)**: `.fire`/`.rs`/`.py`/`.c`/`.md` files with varying line lengths, short + long literals, and ERE regexes.
 - **Nested tree (`fd` & `du`)**: `.git` + nested `.gitignore` negations, hidden entries, symlinks (file/dir/broken), cross-directory hardlinks, and varied file sizes.
 
-Concurrency defaults to `--threads 1` (single-threaded parity: `rg -j 1`, `fd -j 1`, 1v1 `awk`/`jq`/`du`), and `rg` is always passed `--no-config`.
+Concurrency defaults to `--threads 1`. Fire and Blood receive explicit matching `-j` arguments for grep, fd and du. The three generated single-file grep cases always use one thread. The host's `du` supplies only the reference output in parallel runs because it has no `-j` option. The runner passes `--no-config` to both `rg` and `bgrep`.
 
 With several threads, name the size of the tree: an explicit `-j 4` costs `ffd` more time than `-j 1` between about 35 and 200 directories (x64 container under load, `ffd .`, median of 41 rounds, `-j 1` and `-j 4` in ms: 30 directories 1.01 and 1.12, 60: 1.19 and 2.06, 120: 1.49 and 1.90, 240: 2.28 and 2.20, 480: 2.77 and 2.60; `bfd` 0.1.5 for the same trees: 2.04 and 2.46, 2.23 and 2.57, 2.94 and 2.87, 4.19 and 3.22, 4.70 and 3.30); without `-j`, a tree of up to about 200 directories starts no threads.
 
@@ -96,7 +109,7 @@ python3 -B bench/dropin/bench_normalized.py --reference-only --quick
 python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --threads 1
 
 # Optional 3-way comparison adding Blood drop-in binaries (--blood-dir DIR)
-python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --rounds 6 --warmups 2 --seed 20261231 --out bench/dropin/results_macos_arm64.json
+python3 -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --blood-dir /tmp/blood-bin --threads 1 --rounds 6 --warmups 2 --seed 20261231 --out smoke.json
 ```
 
 Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` (without `-E`, since ERE is default in `bgrep`/`rg`), `bjq`, and `bawk` with rotated 3-way round ordering; omitting `--blood-dir` preserves the original 2-way Fire vs reference mode. In addition to `du-posix-summary-k`, `du-posix-depth-c`, and `du-apparent-bytes`, the suite includes `du-posix-depth-k-c` (`-k -d 2 -c`) for exact 3-way 1K-block parity across `fdu`, `bdu -j 1`, and `/usr/bin/du`.
@@ -116,7 +129,9 @@ python3 -B bench/dropin/bench_corpora.py run --root DIR --split blood --fire-dir
 
 Two differences from Blood's runner: every tool gets the same `-j`, and `rg` and `bgrep` get `--include-zero` in `tree_count`, because `grep -c` names every file it reads. The files are synthetic and uniform, so by `AGENTS.md` Rule 6 they are neither for tuning nor for a headline. Name the split wherever a number from it appears.
 
-## Held-Out 3-Way Results (Linux x86-64, `--threads 1`, `--seed 73914682`, December 2026)
+## Historical 3-Way Results (Linux x86-64, `--threads 1`, `--seed 73914682`, December 2026)
+
+These generated results predate the stricter output checks and explicit worker counts. Use a new public held-out run for current comparisons.
 
 Fire at commit `3ad6fd6`, Blood's tools (bawk 0.2.0, bdu 0.1.3, bfd 0.1.5, bgrep 0.1.9, bjq 0.1.2), and the host's GNU Awk 5.2.1, jq 1.7, ripgrep 14.1.0, fd 10.5.2 and GNU du 9.4, on an Intel Xeon at 2.3 GHz with nothing else running. 6 rounds after 2 warmups in rotated order, one run with a seed that no earlier run had used. Median milliseconds; above 1× Fire is faster. Raw samples and checksums: [`results_linux_x86_64.json`](results_linux_x86_64.json).
 
@@ -148,7 +163,7 @@ All 17 Fire outputs are the same bytes as the reference's. So are Blood's.
 
 ## Held-Out 3-Way Results (Apple Silicon, `--threads 1`, `--seed 20261231`)
 
-> **Historical.** These rows compare the 2026-12-19 tools with Blood releases that have been replaced since (`bgrep 0.1.9`, `bfd 0.1.5`, `bdu 0.1.3`, `bjq 0.1.2` and `bawk 0.1.3` are newer and faster), on generated files so small that much of each time is process start. Do not quote them for the current tools. Results against the current releases come from `bench_corpora.py`, and get published here from one run of its held-out split.
+> **Historical.** These rows compare the 2026-12-19 tools with Blood releases that have been replaced since (`bgrep 0.1.9`, `bfd 0.1.5`, `bdu 0.1.3`, `bjq 0.1.2` and `bawk 0.1.3` are newer and faster), on generated files so small that much of each time is process start. Do not quote them for the current tools. Use `bench_normalized.py --corpus-root DIR --split held` for current comparisons.
 
 Generated **once** from `.fire-build/tools` (built from frozen `d05db42`, `v0.0.3.7` + Wave 3, after `sh bootstrap/build.sh --seed` produced byte-identical stage 2/3 compiler objects) with **zero tuning or re-runs on `--seed 20261231`** (`AGENTS.md` Rule 6). Raw samples, unrounded medians/mins/maxes, Blood binary metadata, and SHA-256 digests live verbatim in [`results_macos_arm64.json`](results_macos_arm64.json).
 

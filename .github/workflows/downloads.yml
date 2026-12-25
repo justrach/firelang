@@ -74,8 +74,10 @@ jobs:
       - run: /bin/sh bootstrap/build.sh --seed
       - run: python -B bench/check_inline.py
       - run: python -B bench/check_general_code.py
+      - run: python -B bench/check_f32_argmax.py
       - run: python -B bench/check_frame_slots.py
       - run: python -B bench/check_loop_registers.py
+      - run: python -B bench/check_loop_promises.py
       - run: python -B bench/check_random_loops.py
       - run: python -B bench/check_byte_masks.py
       - run: python -B bench/check_cpu_level.py
@@ -88,19 +90,28 @@ jobs:
       - run: python -B bench/check_loop_lowering.py
       - run: python -B bench/check_neon_word.py
       - run: python -B bench/check_frame_fold.py
+      - run: python -B bench/check_map_sum.py
+      - run: ./firec run tests/test_sys_codecs_services.fire
+      - run: ./firec run tests/test_store_image.fire
       - run: python -B bench/check_neon_safety.py
       - run: python -B bench/check_checked_slices.py
       - run: python -B bench/check_atomics.py
       - run: python -B bench/check_map_pool.py
       - run: python -B bench/check_files.py
+      - run: python -B bench/check_proved_runtimes.py
       - run: python -B bench/check_bytes_neon.py
       - run: python -B bench/check_pair_cores.py
       - run: python -B bench/check_checked_bytes_atomics.py
       - run: python -B bench/check_os_fire.py
       - run: python -B bench/check_partial_heap.py
       - run: python -B bench/check_parallel_walk.py
+      - run: python -B bench/check_run.py
       - run: python -B bench/check_cross_os_simd.py
       - run: python -B bench/check_regloop_bugs.py --require-regloop --require-r4 --require-r5 --require-r6 --require-r7 --require-r8
+      - run: python -B bench/check_parallel_proofs.py
+      - run: python -B bench/check_proof_cache.py
+      - run: python -B bench/check_failing_inputs.py
+      - run: python -B bench/check_run_time_checks.py
       - run: python -B bench/check_bit_wrap.py
       - run: python -B bench/check_hbench.py
       - run: python -B bench/check_audit_policy.py --skip-gates

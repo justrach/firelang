@@ -88,7 +88,7 @@ def main() : u64 uses [Io] := {
 
 An error of the compiler comes with its place and, for the common ones, with help from [`std/help.txt`](../std/help.txt): what the message means, the names closest to an unknown one, and the type of the function in question. `fire check --json` has the same text in `diagnostic`.
 
-A definition may be used above the place where it is defined; the order in the file does not matter. Functions may call themselves and each other, also from a loop. Such a function is *partial*, like one with a loop and like every function that calls a partial one: Fire does not prove that it ends. So theorems and contracts cannot use it, and its callers know only its `ensures`. What it promises is proved as usual, and a call in the circle may use the promises of the function that it calls. `partial def` says the same to the reader; the compiler does not need it. A function that calls itself as its last step runs as a loop. Every other call uses about 100 bytes of stack, also between the functions of a circle, so 8 MB are enough for some 50,000 calls inside each other. A deeper recursion ends the program with a segmentation fault: use a loop for work on every byte of a file.
+A definition may be used above the place where it is defined; the order in the file does not matter. Functions may call themselves and each other, also from a loop. Unless a self-call has a [proved decreasing measure](#loops-that-end), such a function is *partial*, like one with a loop and like every function that calls a partial one: Fire does not prove that it ends. So theorems and contracts cannot use it, and its callers know only its `ensures`. What it promises is proved as usual, and a call in the circle may use the promises of the function that it calls. `partial def` says the same to the reader; the compiler does not need it. A function that calls itself as its last step runs as a loop. Every other call uses about 100 bytes of stack, also between the functions of a circle, so 8 MB are enough for some 50,000 calls inside each other. A deeper recursion ends the program with a segmentation fault: use a loop for work on every byte of a file.
 
 ## Contracts
 
@@ -122,6 +122,56 @@ def announce(i: Stop) : Stop uses [Console.Write] := printWord(next(i))
 `Stop` is a reusable, total predicate on `u64`, also callable as `Stop(i)`. Declare it before use. A refined parameter adds a requirement; a refined return adds a postcondition. Theorems can quantify over refined inputs. These are structural constraints, not nominal types. `next(8)` and returning `i + 1` without wrapping both fail before code generation. Foreign callers still get runtime guards.
 
 Definitions are pure by default (`uses []`). `Console.Write` permits `printWord(x)` to print a decimal `u64` and return `x`. Checked native programs can also use `Disk.Read`, `Disk.Write`, `Disk.Test` and `Lock` on POSIX, [`Atomic`](#atomic-counters) on every native target, and [`Files.Read`](../examples/tools/README.md#as-checked-functions) on Apple Silicon and Linux (`linux-x64` and `linux-arm64`). List multiple capabilities with commas. Callers must declare every effect too. `#eval` is a service root; proofs, predicates, contracts and `@parallel` bodies are pure. See [the line](../examples/town.fire), [the dispatcher](../examples/dispatch.fire) and [the film](../film/README.md).
+
+### When a proof fails
+
+`fire check` names the place and the obligation that it could not prove. For a failed proof, Fire also tries to find an input that breaks the function. A report might include the following lines.
+
+```
+firec: byte 184: cannot prove call requirement
+broken: sum, line 1
+  i = 0
+  n = 1
+  a = 0
+  sum(i + 1, n, a + i) requires i <= n && a * 2 = i * (i + 1)
+  but it is called with i = 1, n = 1, a = 0
+```
+
+- **broken** means that the input meets every `requires`. The report shows what goes wrong when the interpreter runs the function.
+- **undecided** means that the search found no such input. The function may be right and the proof too hard, or a `requires` or `ensures` may be too weak to prove the next step. It is not a proof, however many inputs were tried.
+- The search only explains a failure. It never makes a check pass. It uses a fixed memory budget and a deterministic sequence of inputs.
+- The interpreter stops a trial when it reaches an unsupported operation. System calls, floating point, `Stat` and atomics are among the operations it cannot run.
+
+The search is a second program, `.fire-build/firetry`, built from [`bootstrap/try`](../bootstrap/try/run.fire) and the parser and type checker of the compiler. `fire build`, `run` and `test` show the same explanation. The native Windows driver does not have it yet.
+
+`firetry` runs in unproved `--system` mode. The helper interprets the source without running its system calls. Its own foreign imports on macOS are `alarm`, `atoi`, `calloc`, `exit`, `memcmp`, `memcpy`, `memset`, `read`, `strcmp`, `strlen` and `write`. To inspect the trust manifest for your build, run these commands from the repository root.
+
+```sh
+awk -f bootstrap/try/shake.awk bootstrap/try/*.fire bootstrap/*.fire > .fire-build/try.fire
+./firec --axioms .fire-build/try.fire --system
+nm -u .fire-build/firetry
+```
+
+### Runtime checks
+
+A `checks` clause tests a condition each time the function returns. In this example the first call returns 3. The second stops the program with exit code 1 and prints `Fire: check failed in half: result * 2 = x` to standard error.
+
+```fire
+def half(x: u64) : u64
+  ensures result <= x
+  checks result * 2 = x
+:= x / 2
+
+#eval half(6)
+#eval half(7)
+```
+
+A caller can rely on the condition after a successful call. Fire still proves that each test can run safely, including its arithmetic, function calls and reads of owned values. The test runs even if its caller discards the result.
+
+- Write `checks` after any `ensures` clauses. Each test runs in declaration order. A recursive function can have its result tested by wrapping the call in another function.
+- The native compiler accepts these tests on nonrecursive `def` and `partial def` functions without `decreases`, `throws`, `@parallel` or `@grid`. Contracts and theorems cannot call a function that depends on a runtime test. Packages and `--lib` entries cannot depend on one either.
+- `fire check`, `fire build` and `fire test` report each unproved condition. On macOS and Linux, `fire check` and `fire test` also look for an input that breaks it. Finding such an input leaves the runtime check in place. `fire run` prints a diagnostic only when the condition fails.
+- `fire axioms` discloses the unproved conditions and `fire_os_stop`, the foreign operation that ends the process. The portable checker behind `fire lint` rejects `checks`.
 
 ## What the compiler knows inside of a loop
 
@@ -162,6 +212,33 @@ partial def find(b: Bytes, i: u64, c: u64) : u64
 - State it for a returned buffer as well, such as `ensures len(result) = n`. It saves the caller a length test.
 - A loop that throws is slower than one that does not (about 2 times in a loop over bytes), because the result travels with an error word. In a hot loop, return the place of the problem and throw outside.
 - A partial definition cannot be called in a contract or theorem, and one with a `MutByteBuf` or `MutStat` parameter cannot have `ensures`. Contracts cannot read the bytes of a `MutBytes`.
+
+### Loops that end
+
+A function can call itself and still be available to theorems. Put a single `decreases` expression after the other clauses. It must be a `u64` or `nat` computed from the parameters. Fire checks that every recursive call satisfies the requirements and strictly reduces this value before using its postconditions.
+
+```fire
+def count(b: Bytes, i: u64, x: u64, n: u64) : u64
+  requires i <= byteLen(b) && n <= i
+  ensures n <= result && result <= byteLen(b)
+  decreases byteLen(b) - i
+:= if i = byteLen(b) then n else count(b, i + 1, x, if byteGet(b, i) = x then n + 1 else n)
+```
+
+Each step increases `i` by one, so the number of remaining bytes decreases. Changing the second argument back to `i` would fail the termination check. In [square_root.fire](../examples/square_root.fire), a binary search decreases the width of an interval instead.
+
+Callers use a loop's explicit postconditions. To describe the value computed by a recursive function, the postcondition itself can refer to a smaller call.
+
+```fire
+def above(b: Bytes, i: u64, limit: u64) : u64
+  requires i <= byteLen(b)
+  ensures result <= byteLen(b) - i
+  ensures result = if i = byteLen(b) then 0 else (if byteGet(b, i) > limit then 1 else 0) + above(b, i + 1, limit)
+  decreases byteLen(b) - i
+:= if i = byteLen(b) then 0 else (if byteGet(b, i) > limit then 1 else 0) + above(b, i + 1, limit)
+```
+
+A measured definition cannot call partial code, take part in mutual recursion, declare `throws`, or serve as a map or parallel callback. A termination proof assumes enough stack for non-tail calls and that any external operation returns. The portable checker lacks some native types and may return inconclusive on nonlinear arithmetic. `fire verify` does not replay measured recursion.
 
 ## Checked errors and scoped cleanup
 

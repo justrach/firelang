@@ -583,3 +583,23 @@ def gated(p: u64, n: u64) : u64 := {
 #eval gated(1, 0) -- = 7
 #eval gated(1, 1) -- = 7
 #eval gated(1, 2) -- = 14
+
+-- A loop may keep a Float in a floating-point register. An `if` that picks it has to read it there.
+partial def halves(i: u64, n: u64, one: u64, s: u64) : u64 :=
+  if i >= n then Float.add(s, one)
+  else halves(i + 1, n, one, Float.add(let j := i + 1; if j = 4 then s else 4602678819172646912, one))
+#eval Float.toI64(Float.mul(halves(0, 3, Float.fromU64(1), Float.fromU64(8)), Float.fromU64(2))) -- = 5
+#eval Float.toI64(Float.mul(halves(0, 4, Float.fromU64(1), Float.fromU64(8)), Float.fromU64(2))) -- = 7
+
+-- The other value may still be in the register that the result goes to.
+def pick(x: u64, y: u64, k: u64) : u64 := if k = 3 then y else x
+partial def mixed(m: MutBytes, n: u64, a: u64, s: u64) : u64 :=
+  if byteLen(m) < 64 then s
+  else if n > 99 then 0
+  else Float.add(pick(byteGet64(m, 32), a, n), s)
+def mix(n: u64) : u64 := {
+  let v := byteBuf(64);
+  Float.toI64(mixed(byteBufMutBytes(v), n, Float.fromU64(1), Float.fromU64(2)))
+}
+#eval mix(16) -- = 2
+#eval mix(3) -- = 3

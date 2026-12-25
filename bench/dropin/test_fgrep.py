@@ -3,6 +3,9 @@
 Known differences from GNU grep 3.11, found by fuzzing. No check here covers them, so a pass does not mean
 that these cases agree:
 
+- GNU grep reuses its enlarged input buffer across files. Its exact read boundaries can depend on where malloc
+  placed it. fgrep models a page-aligned buffer. A line about 96 KiB long after a shorter prefix can therefore
+  change how much text precedes a binary match in a later file.
 - -w with -o and several patterns, one of them with a back-reference: when a match is not a whole word, GNU
   measures the next try from where the search began and can skip a later match. `grep -w -o -E -e '(c) \\1b'
   -e 'a.' -e .` prints C and _ for the line "C.a._"; fgrep prints a, too.
@@ -1870,10 +1873,19 @@ def check_threads(candidate, ref_grep, root, env):
     """Every thread count prints the same bytes, in the same order, and exits alike."""
     build_tree(root)
     files = [f'tree/many/f{i}.txt' for i in range(300)]
+    (root / 'long-unmatched').write_bytes(b'a' * 158291 + b'\n')
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
     # label, arguments
     cases = [
+        # GNU grep 3.11 keeps the larger read buffer after an unterminated block. Check both
+        # operand orders explicitly, since the filesystem may visit either directory first.
+        ('long line before NUL', ['-H', 'needle in text', 'tree/big/oneline.txt', 'tree/binary/late']),
+        ('NUL before long line', ['-H', 'needle in text', 'tree/binary/late', 'tree/big/oneline.txt']),
+        ('no match in one read before NUL', ['-H', 'needle in text', 'long-unmatched', 'tree/binary/late']),
+        ('ordered across worker batches', ['-H', 'needle in text', *files, 'long-unmatched', *files[:64], 'tree/binary/late']),
+        ('skip binary after long line', ['-I', '-l', 'needle', 'tree/big/oneline.txt', 'tree/binary/late']),
+        ('limited lines after long line', ['-m', '1', 'needle in text', 'tree/big/oneline.txt', 'tree/binary/late']),
         ('lines', ['-r', 'needle', 'tree']),
         ('lines of the working directory', ['-r', 'needle']),
         ('fixed string', ['-r', '-F', 'return nil', 'tree']),

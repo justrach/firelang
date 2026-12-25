@@ -250,14 +250,14 @@ class Frame:
         return dest
 
     def function(self, d):
-        if d.partial:
+        if d.recursive:
             self.recursive_name = d.name
             self.staged = [self.alloc(ty) for _, ty in d.params]
             self.loop = object()
         self.enter()
-        if d.partial:
+        if d.recursive:
             self.a.label(self.loop)
-        value = self.expr(d.body, tail=d.partial)
+        value = self.expr(d.body, tail=d.recursive)
         if value is None:
             return  # unconditional tail jump
         if self.out is None:

@@ -476,8 +476,20 @@ partial def fire_tree_linux_batch(buf: Bytes, pat: Bytes, pre: Bytes, out: MutBy
   let s2 := atomicStore(st, 2, 0);
   treeLinuxLoop(buf, pat, pre, out, entries, st, mode, flags)
 
+-- A fault is 16 * job + code. Jobs are claimed in order, so the smallest fault
+-- is the one a single thread meets first. Word 1 holds 2^63 - fault, or 0 if
+-- there is none: atomicMax then keeps the smallest, whichever comes first.
+def treeSetFault(shared: AtomicWords, fault: u64) : u64 uses [Atomic] :=
+  if atomicLen(shared) < 2 || fault >= 9223372036854775808 then 0 else
+  atomicMax(shared, 1, 9223372036854775808 - fault)
+
+def treeGetFault(shared: AtomicWords) : u64 uses [Atomic] :=
+  if atomicLen(shared) < 2 then 0 else
+  let w := atomicLoad(shared, 1);
+  if w = 0 || w > 9223372036854775808 then 0 else 9223372036854775808 - w
+
 -- Entry 6: atomic worker pool coordination.
 def fire_tree_atomic(shared: AtomicWords, op: u64, arg: u64) : u64 uses [Atomic] :=
   if op = 0 then atomicClaim(shared) else
-  if op = 1 then atomicSetFirstErr(shared, arg) else
-  atomicGetErr(shared)
+  if op = 1 then treeSetFault(shared, arg) else
+  treeGetFault(shared)

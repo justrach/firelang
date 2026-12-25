@@ -24,16 +24,15 @@ def resolve_bin(arg):
 
 
 def find_ref_fd():
-    for candidate in ('/Users/rachpradhan/.local/bin/fd', 'fd'):
-        found = shutil.which(candidate)
-        if found:
-            return Path(found).resolve()
-    raise SystemExit('reference fd binary not found')
+    found = shutil.which('fd')
+    if not found:
+        raise SystemExit('reference fd binary not found on PATH')
+    return Path(found).resolve()
 
 
 def make_env(empty_home):
     return {
-        'PATH': '/usr/bin:/bin:/opt/homebrew/bin:/Users/rachpradhan/.local/bin',
+        'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
         'HOME': str(empty_home),
         'XDG_CONFIG_HOME': str(empty_home),
         'LC_ALL': 'C',

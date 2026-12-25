@@ -148,8 +148,8 @@ def emit_wasm(declarations, checked) -> bytes:
     if not functions:
         raise RuntimeError('no functions to export to WebAssembly')
     for d in functions:
-        if d.partial:
-            raise RuntimeError(f"WebAssembly does not support partial definition '{d.name}'")
+        if d.recursive:
+            raise RuntimeError(f"WebAssembly does not support recursive definition '{d.name}'")
         if d.ty not in _VALTYPE or any(ty not in _VALTYPE for _, ty in d.params):
             raise RuntimeError(f"WebAssembly supports only u64 and bool, not nat in '{d.name}'")
 

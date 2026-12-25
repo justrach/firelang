@@ -6,7 +6,7 @@ const builtins = new Map();
 function words(kind, names) {
   for (const name of names.split(' ')) builtins.set(name, { kind });
 }
-words(Kind.Keyword, 'def theorem type partial let if then else where self uses requires ensures result by decide true false for from through do #eval @parallel @grid');
+words(Kind.Keyword, 'def theorem type partial let if then else where self uses requires ensures checks decreases result by decide true false for from through do #eval @parallel @grid');
 words(Kind.Class, 'u64 nat bool Buffer View Atomics bytes');
 words(Kind.Constant, 'Console.Write Atomic Files.Read Files.Missing Files.Denied Files.Invalid Files.Failure');
 for (const [name, help] of Object.entries({

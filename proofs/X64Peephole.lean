@@ -185,6 +185,59 @@ theorem assign_swap_unsound : ∃ (σ : Nat → Word) (l : List (Nat × Nat)),
     (∃ x ∈ l, assign σ l x.1 ≠ σ x.2) :=
   ⟨fun i => if i = 0 then 1#64 else 2#64, [(0, 1), (1, 0)], (1, 0), by simp, by decide⟩
 
+/-- xSwap saves a value in a private temporary exactly when the parameter changes
+and a later argument still reads its old value. This model uses σ a to represent
+the saved word. xClash compares homes, so two uses of the same home alias. -/
+def staged (σ : Nat → Word) : List (Nat × Nat) → Nat → Word
+  | [] => σ
+  | (p, a) :: rest =>
+    if p ≠ a ∧ p ∈ rest.map Prod.snd then set (staged σ rest) p (σ a)
+    else staged (set σ p (σ a)) rest
+
+theorem staged_keeps (l : List (Nat × Nat)) (σ : Nat → Word) (k : Nat)
+    (h : ∀ y ∈ l, y.1 ≠ k) : staged σ l k = σ k := by
+  induction l generalizing σ with
+  | nil => rfl
+  | cons y ys ih =>
+    have hn := Ne.symm (h y List.mem_cons_self)
+    have ht : ∀ z ∈ ys, z.1 ≠ k := fun z hz => h z (List.mem_cons_of_mem _ hz)
+    rw [staged]
+    split
+    · simp only [set, ite_eq_right hn, ih _ ht]
+    · rw [ih _ ht]; simp [set, hn]
+
+/-- Selective staging also handles cycles and repeated sources. -/
+theorem staged_sound (σ : Nat → Word) (l : List (Nat × Nat))
+    (hdst : l.Pairwise fun x y => y.1 ≠ x.1) :
+    ∀ x ∈ l, staged σ l x.1 = σ x.2 := by
+  induction l generalizing σ with
+  | nil => intro x hx; cases hx
+  | cons y ys ih =>
+    rw [List.pairwise_cons] at hdst
+    intro x hx
+    rw [staged]
+    split
+    · rcases List.mem_cons.mp hx with rfl | hx
+      · simp [set]
+      · simp only [set, ite_eq_right (hdst.1 x hx), ih _ hdst.2 x hx]
+    · rename_i clear
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rw [staged_keeps ys _ _ hdst.1]; simp [set]
+      · rw [ih _ hdst.2 x hx]
+        by_cases same : x.2 = y.1
+        · have h : y.1 = y.2 := by
+            apply Classical.byContradiction
+            intro ne
+            exact clear ⟨ne, List.mem_map.mpr ⟨x, hx, same⟩⟩
+          simp [set, same, h]
+        · simp [set, same]
+
+/-- If the homes of two parameters alias, no staging order can give the
+shared home two different results. -/
+theorem staged_alias_unsound : ∃ (σ : Nat → Word) (l : List (Nat × Nat)),
+    (∃ x ∈ l, staged σ l x.1 ≠ σ x.2) :=
+  ⟨fun i => if i = 0 then 1#64 else 2#64, [(0, 1), (0, 0)], (0, 0), by simp, by decide⟩
+
 def auditAll : Lean.Elab.Command.CommandElabM Unit := do
   let mut count : Nat := 0
   for (name, info) in (← Lean.getEnv).constants.map₂.toList do

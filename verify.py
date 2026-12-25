@@ -7,6 +7,7 @@ import subprocess
 
 from check import Checker
 from proof import Inconclusive, Solver
+from syntax import FireError
 
 
 TYPES = {'u64': 'BitVec 64', 'nat': 'Int', 'bool': 'Bool'}
@@ -155,6 +156,9 @@ class Replay(Solver):
 
 
 def verify(declarations, source, prefix, fallback=False):
+    for d in declarations:
+        if getattr(d, 'decreases', None):
+            raise FireError(d.pos, "fire verify does not replay loops with 'decreases' yet; use fire check")
     solver = Replay(source, fallback)
     Checker(solver).check(declarations)
     if not solver.outputs:

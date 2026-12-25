@@ -65,6 +65,8 @@ def g(n: u64) : u64 uses [Atomic]
 ''',
     'call in an arm': ARM.format('result < 10', 'if k > 5 then small(k) else 3', 'n'),
     'calls in nested arms': ARM.format('result < 12', 'if k > 5 then small(k) else (if k > 2 then small(k) + 2 else 1)', 'n'),
+    # If k <= 5, never(k) diverges. Every returning call short-circuits to true.
+    'returns after ||': ARM.format('result = 7', 'k > 5 || never(k) = 0', 'if n then 7 else 3'),
     'unused let': LEN + '''def g(b: ByteBuf) : u64
   requires byteBufLen(b) = 100
   ensures result <= 100
@@ -92,7 +94,7 @@ REJECT = {
     'arm of an inner let': ARM.format('result = 7', 'if k > 5 then (let z := if k > 8 then never(k) else 1; z) else 0', 'n'),
     'negated arm': ARM.format('result = 7', 'if !(k > 5) then 0 else (if k = 9 then never(k) else 2)', 'n'),
     'skipped by &&': ARM.format('result = 7', 'k > 5 && never(k) = 0', 'if n then 7 else 3'),
-    'skipped by ||': ARM.format('result = 7', 'k > 5 || never(k) = 0', 'if n then 7 else 3'),
+    'skipped by ||': ARM.format('result = 7', 'k > 5 || never(k) = 0', 'if n then 3 else 7'),
     'used in a second if': ARM.format('result = 7', 'if k > 5 then never(k) else 0', 'let m := if n > 5 then 1 else n; m'),
     'call in a condition': ARM.format('result = 7', 'if (if k > 5 then never(k) else 0) = 1 then 7 else 8', 'n'),
     'false service promise': READ.replace('<= byteLen', '< byteLen'),

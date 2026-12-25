@@ -37,7 +37,7 @@ STD = '\n#std\n' + (ROOT / 'std/std.fire').read_text()
 ARM = platform.machine() in ('arm64', 'aarch64')
 
 # What the parser reads besides names and numbers.
-WORDS = '''def fn partial theorem type where uses throws requires ensures by decide let mut if then else while for in break
+WORDS = '''def fn partial theorem type where uses throws requires ensures decreases checks by decide let mut if then else while for in break
 continue return throw try catch with lock true false self result _ true'''.split()
 SIGNS = '+ - * / % +% -% *% & | ^ << >> = == != < <= > >= && || ! -> := += -= *= /= %= .. [ ] { } ; : ,'.split()
 TYPES = '''u64 nat bool Bytes ByteBuf MutBytes MutByteBuf Buffer View Words MutWords Atomics AtomicWords Stat MutStat'''.split()
@@ -156,7 +156,13 @@ def rejected(case):
     said = r.stderr.decode(errors='replace')
     if r.returncode != 1:
         return f'{name}: exit status {r.returncode} instead of an error: {message}\n{text}{said[:300]}'
-    m = re.match(r'firec: (?:byte \d+: )?(.*?)(?: \(line (\d+), column (\d+)\).*)?$', said.split('\n')[0])
+    # A runtime check is disclosed when it is parsed, before later errors.
+    # Its exact diagnostic is exercised by check_run_time_checks.py.
+    lines = iter(said.splitlines())
+    first = next((s for s in lines if not s.startswith('firec: not proved, checked while it runs (byte ')), '')
+    m = re.match(r'firec: (?:byte \d+: )?(.*?)(?: \(line (\d+), column (\d+)\).*)?$', first)
+    if not m:
+        return f'{name}: expected {message}, got {said[:300]}'
     got = (f'{m.group(2)}:{m.group(3)}' if m.group(2) else '-', m.group(1).strip())
     return None if got == (place, message) else f'{name}: `### {got[0]} {got[1]}` instead of `### {place} {message}`\n{text}'
 

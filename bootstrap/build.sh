@@ -43,4 +43,10 @@ for stage in 2 3; do
 done
 cmp "$work/2/firec.o" "$work/3/firec.o"
 echo 'fixed point: stage 2 and stage 3 compiler objects are byte-identical'
+# After a failed proof, firetry looks for an input that breaks the function. It is a
+# second program from the same parser and type checker (see bootstrap/try/run.fire).
+awk -f bootstrap/try/shake.awk bootstrap/try/*.fire bootstrap/*.fire > "$work/try.fire"
+"$work/3/firec" --system < "$work/try.fire" > "$work/try.o"
+/bin/sh bootstrap/link.sh compiler "$work/try.o" "$work/firetry"
+mv -f "$work/firetry" .fire-build/firetry
 mv -f "$work/3/firec" .fire-build/firec

@@ -1,8 +1,8 @@
 -- GMP arithmetic for checked Fire. Nat values never become negative.
-def cgDi(p,i,end,n):=if i=end then n else if src(i)=95 then cgDi(p,i+1,end,n)else let a:=sBt(p,n,src(i));cgDi(p,i+1,end,n+1)
+def cu(p,i,end,n):=if i=end then n else if src(i)=95 then cu(p,i+1,end,n)else let a:=sBt(p,n,src(i));cu(p,i+1,end,n+1)
 -- Generated status constants have no decimal source span.
 def cgND(p,n):=let i:=if n<10 then 0 else cgND(p,n/10);let a:=sBt(p,i,48+n%10);i+1
-def cgNT(p,t):=if e1(t)=0 then cgND(p,aA(t))else cgDi(p,pos(t),pos(t)+e1(t),0)
+def cgNT(p,t):=if e1(t)=0 then cgND(p,aA(t))else cu(p,pos(t),pos(t)+e1(t),0)
 def cgNu(t,dst):=if dst>=16384 then imm(dst-16384,aA(t))else if dst<4096 then let v:=imm(9,aA(t));aH(9,dst)else let a:=aE(0,dst);if!b5()&&e1(t)<20 then let b:=imm(1,aA(t));eXt("__gmpz_set_ui")else let c:=neB(e1(t)+21);let n:=cgNT(c,t);let d:=literal(1,c,n);let e:=imm(2,10);eXt("__gmpz_set_str")
 -- A decimal literal shorter than 20 bytes fits unsigned long on LP64 only.
 -- Use GMP's *_ui entry points without allocating a temporary mpz_t.

@@ -67,6 +67,9 @@ FireByteBuf *fire_os_arg_copy(uint64_t i, FireByteBuf *dst) {
     out->len = n; out->error = 0; return out;
 }
 static volatile LONG64 g_writes; /* low half: writes under way in any thread; high half: calls of fire_os_exit */
+_Noreturn void fire_os_stop(const FireBytes *m) {
+    fflush(NULL); fputs("Fire: check failed in ", stderr); fwrite(m->ptr, 1, (size_t)m->len, stderr); fputc('\n', stderr); fflush(stderr); _Exit(EXIT_FAILURE);
+}
 _Noreturn void fire_os_exit(uint64_t code) { /* the first call ends the process, once the writes of other threads are complete */
     if (InterlockedExchangeAdd64(&g_writes, 1LL << 32) >> 32) Sleep(INFINITE);
     while ((uint32_t)InterlockedExchangeAdd64(&g_writes, 0)) Sleep(1);

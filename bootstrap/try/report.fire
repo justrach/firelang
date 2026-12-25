@@ -1,0 +1,119 @@
+-- The report, on standard error like the message of the compiler.
+partial def trLine():u64:=let a:=sBt(rtRoot()+8*40,0,10);sys_write(2,rtRoot()+8*40,1)
+partial def trToken(t:u64):u64:=sys_write(2,source()+pos(t),ce(t+1))
+partial def trRow(i:u64,n:u64,row:u64):u64:=if i>=n then row else trRow(i+1,n,if src(i)=10 then row+1 else row)
+-- The source of an expression, from its first to its last token. Parentheses
+-- are not tokens of the tree: extend the text until they match.
+partial def trFirst(e:u64,a:u64):u64:=if e=0 then a else let t:=ce(e+1);let b:=if ce(t+1)!=0&&pos(t)<a then pos(t)else a;if ce(e)=5 then b else trFirst(ce(e+4),trFirst(ce(e+3),trFirstAll(ce(e+2),b)))
+partial def trFirstAll(e:u64,a:u64):u64:=if e=0 then a else trFirstAll(ce(e+5),trFirst(e,a))
+partial def trLast(e:u64,a:u64):u64:=if e=0 then a else let t:=ce(e+1);let c:=pos(t)+ce(t+1);let b:=if ce(t+1)!=0&&c>a&&c<=size()then c else a;if ce(e)=5 then b else trLast(ce(e+4),trLast(ce(e+3),trLastAll(ce(e+2),b)))
+partial def trLastAll(e:u64,a:u64):u64:=if e=0 then a else trLastAll(ce(e+5),trLast(e,a))
+partial def trBlank(c:u64):bool:=c=32||c>=9&&c<=13
+-- The next position. A string or a comment counts as one step: its parentheses are only text.
+partial def trEndString(i:u64):u64:=let c:=src(i);if c=34||i>=size()then i+1 else trEndString(if c=92 then i+2 else i+1)
+partial def trNext(i:u64):u64:=if src(i)=34 then trEndString(i+1)else if src(i)=45&&src(i+1)=45 then leLE(i)else i+1
+partial def trOpen(i:u64,n:u64,open:u64):u64:=if i>=n then open else trOpen(trNext(i),n,if src(i)=40 then open+1 else if src(i)=41&&open>0 then open-1 else open)
+partial def trMissing(i:u64,n:u64,open:u64,miss:u64):u64:=if i>=n then miss else let c:=src(i);let k:=trNext(i);if c=40 then trMissing(k,n,open+1,miss)else if c!=41 then trMissing(k,n,open,miss)else if open=0 then trMissing(k,n,0,miss+1)else trMissing(k,n,open-1,miss)
+partial def trRight(i:u64,open:u64):u64:=if open=0||i>=size()then i else trRight(trNext(i),if src(i)=40 then open+1 else if src(i)=41 then open-1 else open)
+-- Not past the start of the declaration.
+partial def trLeft(i:u64,miss:u64):u64:=if miss=0||i<=ce(ce(709)+17)then i else trLeft(i-1,if src(i-1)=40 then miss-1 else if src(i-1)=41 then miss+1 else miss)
+partial def trText(i:u64,n:u64,k:u64):u64:=if i>=n then 0 else if k>=160 then say(" ...")else if src(i)=45&&src(i+1)=45 then trText(leLE(i),n,k)else if trBlank(src(i))then(if trBlank(src(i+1))||src(i+1)=45&&src(i+2)=45 then trText(i+1,n,k)else let a:=say(" ");trText(i+1,n,k+1))else let e:=if src(i)=34 then trNext(i)else i+1;let a:=sys_write(2,source()+i,e-i);trText(e,n,k+e-i)
+-- The token of a let is the name after it.
+partial def trLetBefore(i:u64):u64:=let j:=trSpaceBefore(i);if j!=i&&j>3&&maT(j-3,3,"let")then j-3 else i
+partial def trSpaceBefore(i:u64):u64:=if i>0&&trBlank(src(i-1))then trSpaceBefore(i-1)else i
+partial def trShow(e:u64):u64:=let i:=trLetBefore(trFirst(e,size()));let n:=trLast(e,0);let m:=if src(n)=40 then n+1 else n;if i>=m then say("this expression")else let j:=trLeft(i,trMissing(i,m,0,0));trText(j,trRight(m,trOpen(j,m,0)),0)
+partial def trItemsText(l:u64,i:u64,n:u64):u64:=if i>=n then 0 else let a:=if i=0 then 0 else say(", ");let b:=saNu(rtLoad(l+8+i*8));trItemsText(l,i+1,n)
+partial def trPrintable(l:u64,i:u64,n:u64):bool:=i>=n||(let c:=rtLoad(l+8+i*8);c>=32&&c<127&&c!=34&&trPrintable(l,i+1,n))
+partial def trChars(l:u64,i:u64,n:u64):u64:=if i>=n then 0 else let a:=sBt(rtRoot()+8*40,0,rtLoad(l+8+i*8));let b:=sys_write(2,rtRoot()+8*40,1);trChars(l,i+1,n)
+partial def trShowValue(t:u64,v:u64):u64:=if t=2 then say(if v=0 then"false"else"true")else if trScalar(t)then saNu(v)else let n:=rtLoad(v);let a:=say("[")+trItemsText(v,0,if n>40 then 40 else n)+say(if n>40 then", ...]"else"]");let b:=if trBytes(t)&&n>0&&n<=40&&trPrintable(v,0,n)then(let b:=sBt(rtRoot()+8*41,0,34)+say("  (")+sys_write(2,rtRoot()+8*41,1)+trChars(v,0,n)+sys_write(2,rtRoot()+8*41,1);say(")"))else 0;if n>8 then(let c:=say("  length ");saNu(n))else 0
+partial def trShowInput(p:u64,x:u64):u64:=if p=0 then 0 else let a:=say("  ")+trToken(ce(p))+say(" = ")+trShowValue(ce(p+1),rtLoad(x))+trLine();trShowInput(ce(p+2),x+8)
+partial def trPair(a:u64,x:u64,b:u64,y:u64,c:u64):u64:=let i:=say(a)+saNu(x)+say(b);let j:=saNu(y);say(c)
+-- The parameters of a frame that hold plain values.
+partial def trShowFrame(p:u64,g:u64,first:bool):u64:=if p=0 then 0 else if!trScalar(ce(p+1))then trShowFrame(ce(p+2),g,first)else let a:=say(if first then""else", ")+trToken(ce(p))+say(" = ")+trShowValue(ce(p+1),trGet(g,ce(p+4)));trShowFrame(ce(p+2),g,false)
+-- In the test of a promise with "checks" the result has no name in the source. Show the
+-- same expression from the promise.
+partial def trShown(e:u64):u64:=let a:=trAtAll(ce(ce(709)+5),pos(ce(e+1)));if a!=0&&ce(a)=ce(e)then a else e
+-- The result of the function under test. A nat function with throws adds 2^23 to its results.
+partial def trResult(d:u64,v:u64):u64:=trShowValue(ce(d+3),if ce(d+16)!=0&&ce(d+3)=3 then v-8388608 else v)
+-- May "checks" stand in place of the "ensures" of this clause?
+partial def trBefore(i:u64):u64:=if trBlank(src(i-1))||src(i-1)=40 then trBefore(i-1)else i
+partial def trHas(e:u64,op:u64):bool:=e!=0&&(ce(e)=op||trHas(ce(e+2),op)||trHas(ce(e+3),op)||trHas(ce(e+4),op)||trHas(ce(e+5),op))
+partial def trMayCheck(d:u64,c:u64):bool:=c!=0&&ce(d+13)+ce(d+16)+trMeasure(d)=0&&trStopAt(ce(d+6),ce(725))=0&&(let next:=ce(c+5);let u:=put(c+5,0);let all:=trHas(c,42);let v:=put(c+5,next);!all)&&(let i:=trBefore(trFirst(c,size()));i>=7&&maT(i-7,7,"ensures"))
+partial def trWhy():u64:=
+  let k:=ce(703);let e:=trShown(ce(702));let x:=ce(704);let y:=ce(705);let d:=ce(709);
+  let a:=say("  ");
+  if k=17 then(let r:=ce(d+6);let b:=say("promised: ")+trShow(trClauseAt(ce(d+5),pos(ce(e+1))));if trScalar(ce(d+3))then(let c:=trLine()+say("  but the result is ");trResult(d,trGet(ce(706),ce(r+9))))else say("  (this is false)"))else
+  if k=5||k=3 then(let b:=say(if k=5 then"promised: "else"claimed: ")+trShow(e);if k=5&&trScalar(ce(d+3))then(let c:=trLine()+say("  but the result is ");trResult(d,trGet(ce(706),2)))else say("  (this is false)"))
+  else let b:=trShow(e);
+  if k=10 then trPair(" does not fit in u64: ",x," + ",y,"")
+  else if k=11 then trPair(" would be negative: ",x," - ",y,"")
+  else if k=12 then trPair(" does not fit in u64: ",x," * ",y,"")
+  else if k=13 then say(": the divisor is 0")
+  else if k=16 then(let c:=say(" fails with ");say(erNa(x)))
+  else if k=6 then(let c:=say(" requires ")+trShow(x)+trLine()+say("  but it is called with ");trShowFrame(ce(rtLoad(y+8)+2),y,true))
+  else if k=7 then trPair(": the measure must get smaller, but it goes from ",x," to ",y,"")
+  else if k=31||k=94 then trPair(" is not a valid range: ",x," to ",y,"")
+  else if k=33||k=36||k=82||k=88 then trPair(": the index is ",x,", but the length is ",y,"")
+  else if k=132||k=121 then trPair(": the word at ",x," does not fit in length ",y,"")
+  else if k=40 then trPair(": the lengths differ: ",x," and ",y,"")
+  else if k=91 then trPair(": cannot cut to ",x,", the length is ",y,"")
+  else if k=139 then(let c:=say(": shifts by ")+saNu(x);say(", but at most 63 is allowed"))
+  else if k=85 then(let c:=say(": ")+saNu(x);say(" bytes is more than the largest buffer"))
+  else say(": the ranges do not fit")
+partial def trName(d:u64):u64:=let t:=ce(d+1);if ce(d)=4 then say("#eval")else trToken(t)
+partial def trHead(word:u64,d:u64):u64:=let a:=say(word)+trName(d)+say(", line ");saNu(trRow(0,pos(ce(d+1)),1))
+partial def trReport(d:u64):u64:=
+  if ce(726)!=0 then(
+    let x:=ce(723);
+    let a:=trShrink(ce(d+2),x,6);
+    let b:=put(718,1000000);
+    let c:=trRun(x);
+    let e:=trHead("broken: ",d)+trLine()+trShowInput(ce(d+2),x)+trWhy()+trLine();0)
+  else
+    let ran:=ce(713)-ce(714);
+    let a:=trHead("undecided: ",d)+trLine();
+    let b:=if ran>0 then(let b:=say("  No failing input found. ")+saNu(ran);say(" inputs kept every promise."))
+      else if trCount(ce(d+2))>8 then say("  It cannot be tried: it has more than 8 parameters.")
+      else if ce(710)=2 then say("  It cannot be tried: it uses the system.")
+      else if ce(710)=3 then say("  It cannot be tried: it needs numbers above 64 bits.")
+      else if ce(710)=5 then say("  It cannot be tried: it needs more memory than this search may use.")
+      else if ce(710)=4 then say("  It cannot be tried: it uses an operation that this search cannot run.")
+      else if ce(712)=0 then say("  It cannot be tried: a parameter has a type that this search cannot make.")
+      else if ce(713)=0 then say("  Found no input that meets its requirements.")
+      else say("  Every run was too long to finish.");
+    let clause:=trClauseAt(ce(d+5),ce(725));
+    let h:=if ran=0||!trMayCheck(d,clause)then 0 else trLine()+say("  To test it while the program runs instead, write 'checks' for this 'ensures'.");
+    let c:=trLine();3
+
+-- Usage: firetry BYTE < FILE.fire. BYTE is the position that the compiler named.
+-- "all" tries every declaration instead, also those that are proved.
+-- The type checker orders declarations by dependency, not source position.
+-- Choose the last user declaration at or before the reported byte.
+partial def trFind(d:u64,at:u64,best:u64):u64:=if d=0 then best else trFind(ce(d+7),at,if ce(d+17)<=at&&(best=0||ce(d+17)>ce(best+17))&&ce(d+19)!=1 then d else best)
+partial def trReset(d:u64,at:u64):u64:=put(709,d)+put(710,0)+put(711,88172645463325252)+put(712,0)+put(713,0)+put(714,0)+put(718,if at=0 then 3000000 else 8000000)+put(721,0)+put(725,at)+put(726,0)+put(728,0)
+partial def trCount(p:u64):u64:=if p=0 then 0 else 1+trCount(ce(p+2))
+partial def trSearch(d:u64,at:u64):u64:=
+  let a:=trReset(d,at);
+  let n:=trCount(ce(d+2));
+  let z:=sys_memset(ce(722),0,64)+sys_memset(ce(723),0,64)+sys_memset(ce(724),0,64)+trStartHalf(ce(734));
+  if ce(d+13)>1||n>8||!trKnown(ce(d+2))then(let u:=if ce(d+13)>1 then put(710,4)else 0;trReport(d))else
+  let edges:=trNote(0)+trNote(1)+trNote(18446744073709551615)+trNote(18446744073709551614)+trNote(9223372036854775808)+trNote(9223372036854775807)+trNote(4294967296)+trNote(4294967295);
+  let b:=put(707,ce(715))+put(700,0)+trPrepare(d)+trTarget(d,at);
+  let m:=if n<2 then 300 else if n=2 then 40 else if n=3 then 14 else if n=4 then 7 else if n=5 then 5 else if n=6 then 4 else 3;
+  let c:=if n=0 then trTry(ce(722),0)else trSmallRuns(0,3000,m)+trRandomRuns(20000,n);
+  trReport(d)
+partial def trEach(d:u64):u64:=if d=0 then 0 else let a:=if ce(d)=4||ce(d+19)%2=1 then 0 else trSearch(d,0);trEach(ce(d+7))
+partial def main(argc:u64,argv:u64):u64:=
+  let root:=rtSetRoot(neB(67108864));
+  let a:=put(5,rtTarget());
+  let arg:=if argc=2 then rtLoad(argv+8)else sys_exit(2);
+  let max:=inLi();
+  let b:=put(1,1024)+put(4,0)+put(2,neB(max+131072));
+  let c:=put(3,reSo(ce(2),0,max+65536));
+  let d:=typeAll(parseAll());
+  let memory:=(neB(67108864)+15)/16*16;
+  let g:=put(715,memory)+put(708,memory+67100000)+put(720,neB(4096))+put(738,neB(64))+put(739,(neB(1200000)+15)/16*16)+put(722,neB(64))+put(723,neB(64))+put(724,neB(64))+put(729,neB(4096))+put(734,(neB(trHalf()*2+16)+15)/16*16);
+  if qK(arg,"all")=0 then trEach(d)else
+  let at:=sys_atoi(arg);
+  let f:=trFind(d,at,0);
+  if f=0 then 2 else let limit:=sys_alarm(30);sys_exit(trSearch(f,at))

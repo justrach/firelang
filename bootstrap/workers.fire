@@ -1,0 +1,53 @@
+-- Prove declarations on every core. Every process walks all declarations with
+-- the same code; only what answers a query differs (304):
+--   0: the solver. The only process, or no workers.
+--   1: the solver, in a worker, for a group of declarations it has claimed. It
+--      also records each query and its answer.
+--   2: nothing, in a worker, for a group that another worker has. The queries are
+--      assumed to succeed, only to emit the definitions that later ones need.
+--   3: the records, in the main process. It uses an answer only if the solver
+--      context and the text of the prefix, scope and command are the same, byte
+--      for byte. Otherwise it asks the solver itself, as it also does before it
+--      reports an obligation that the solver could not decide.
+-- So a worker can only save time: every verdict, message and rewrite is decided
+-- by the main process, in source order, as with one process.
+-- 301: cursor in the records. 302: private memory: two pipes, a message at 16,
+-- and from 64 where the records of each group start. 303: main process ID.
+-- 306: current group, or the last one claimed. Groups divide the list of declarations in 256 parts.
+-- 305: one more than their number. 309: current declaration. Source positions
+-- need not increase for loops and library code, the declaration number does.
+-- 307: where its records start. 308: shared memory, 16 MiB for each worker: its
+-- proof text (150), whose prefix only grows; at 8388616, how much of the prefix
+-- the main process has compared; then its records.
+-- A record is the answer plus 1 and the query from its scope (s) to the zero byte.
+-- Each record ends with the query kind (including the solver budget) and prefix length.
+-- Leave two trailing zero bytes per group, including groups after the last record that fits.
+def wLog(s,d):=let p:=ce(301);let n:=length(s)+1;if sys_P_kill(ce(303),0)!=0 then sys__exit(1)else if(p-ce(308))%16777216+n+514>16777216 then 0 else let c:=sBt(p,0,d+1)+sys_memcpy(p+1,s,n);put(301,p+1+n)
+-- 0: not recorded. Two zero bytes follow the last record of a group. (check-sat)
+-- on bit-vectors (154) is the last word, so its "unknown" is not taken from a worker.
+def wFind(s,m):=let p:=ce(301);let b:=ce(160);let r:=p-(p-ce(308))%16777216;if p=0||qK(p+1,s)!=0 then Cl(301)else let v:=rtLoad(r+8388616);if v>b||sys_memcmp(ce(150)+v,r+v,b-v)!=0 then Cl(301)else let c:=rtStore(r+8388616,b)+put(301,p+2+length(s));let q:=byte(p,0);if q=1&&m=154 then 0 else q
+def wDone():=let m:=ce(302)+16;let a:=rtStore(m,ce(306))+rtStore(m+8,ce(307))+put(301,ce(301)+2);sys_write(rtWord(m-4),m,16)
+-- wWait
+def wW(g):=let f:=ce(302);let a:=rtLoad(f+64+g*8);if a!=0||sys_read(rtWord(f+8),f+16,16)!=16 then a else let b:=rtStore(f+64+rtLoad(f+16)*8,rtLoad(f+24));wW(g)
+-- Called before each declaration. Workers claim the groups in source order.
+def wNext(g):=let s:=ce(304);let f:=ce(302);let c:=ce(306);if s=0||c=g&&s!=2 then 0 else if s=3 then put(306,g)+put(301,wW(g))else if c>=g then put(304,if c=g then 1 else 2)else let a:=if s=1 then wDone()else 0;if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else let b:=put(306,rtLoad(f+16))+put(307,ce(301))+put(304,2);wNext(g)
+-- wFork
+def wk(a,n):=let c:=if n=0 then 4294967295 else sys_P_fork()%4294967296;if c=0 then(let i:=sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(ce(302)+4));let j:=if ce(8)=0 then 0 else if sys_read(rtWord(ce(302)),ce(302)+16,8)!=8 then sys__exit(0)else Cl(8)+wk(a,n-1);let r:=ce(308)+(n-1)*16777216;let b:=sys_memcpy(r,ce(150),ce(151))+put(150,r)+put(301,r+8388624)+put(304,2)+smDe(a);let e:=if ce(304)=1 then wDone()else 0;sys__exit(0))else if c>2147483647||ce(8)!=0 then 0 else wk(a,n-1)
+-- A pipe holds at least 4096 bytes: 256 claims of 8 bytes, or 256 messages of 16.
+def wCl(f,i):=let a:=rtStore(f+16,i);if i>256 then sys_P_close(rtWord(f+4))else let b:=sys_write(rtWord(f+4),f+16,8);wCl(f,i+1)
+-- Let the workers claim the groups from g on. An incremental check starts only one
+-- process. That waits for a claim, starts the others and becomes a worker. It gets
+-- one when the check has met many new questions (165), or never.
+def wOpen(g):=wCl(ce(302),g)+put(304,3)
+-- CPUs this process may use. Linux counts those of the machine in sysconf, so
+-- ask for the affinity mask there (sched_getaffinity), and count its bits.
+def wu(p,n,i):=if n!=0 then n%2+wu(p,n/2,i)else if i=0 then 0 else wu(p,rtLoad(p+i*8-8),i-1)
+def wCt(a,n):=if a=0 then put(305,n)else wCt(e7(a),n+1)
+def wDe(a):=let h:=rtTarget()%3;let f:=put(302,neB(4096));let e:=sys_getenv("FIRE_JOBS");let j:=if h=2 then 1 else if e!=0 then sys_atoi(e)%4294967296 else if size()<4096||ce(330)!=0&&ce(330)<4101 then 1 else if h=0 then sys_P_sysconf(58)else sys_P_syscall(if rtTarget()=1 then 204 else 123,0,128,f+3072)*0+wu(f+3072,0,16);let n:=if j>16 then 16 else j;let m:=if n<2 then 1 else sys_P_mmap(0,n*16777216,3,if h=0 then 4097 else 33,4294967295,0);if m%4096!=0||sys_P_pipe(f)%4294967296!=0||sys_P_pipe(f+8)%4294967296!=0 then smDe(a)else let k:=wCt(a,1)+put(303,sys_P_getpid())+put(308,m)+wk(a,n)+sys_P_close(rtWord(f+12))+(if ce(8)=0 then wOpen(1)else 0)+smDe(a);Cl(304)
+
+-- 154 asks the bit-vector solver. Other numbers are the integer budget.
+-- Workers skip ordinary obligations outside their groups, but still try every
+-- optional rewrite and every loop guess so they emit the same definitions.
+-- No worker can approve a program, only the main process can.
+def wTag(m):=let b:=ce(151);let c:=smC(59)+smN(m)+smC(32)+smN(ce(160))+smC(0);put(151,b)
+def wAsk(m):=let k:=ce(304);if k=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else let s:=ce(150)+ce(160);let u:=if ce(8)=0 then 0 else proofAsk(s,ce(151)-ce(160),m);let w:=if k=3 then(let g:=wTag(m);wFind(s,m))else 0;let r:=if u!=0 then u else w;let d:=if r!=0 then r-1 else if m=154 then smBv(ce(151))else smIv(m);let a:=if k=1 then wTag(m)+wLog(s,d)else if u!=0||ce(8)=0 then 0 else if r=0 then proofTell(m,d)else proofTell(m,r-1);d

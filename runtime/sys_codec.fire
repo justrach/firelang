@@ -1,5 +1,5 @@
--- Pure checked Fire codecs and IEEE-754 float16 bit conversion (0 --system, 0 C).
--- Compiled lazily via `firec --lib` when a program imports Store.{crc32,adler32,base64,fnv1a64} or Float.f16Bits.
+-- Pure checked Fire codecs and IEEE-754 float16/bfloat16 bit conversion (0 --system, 0 C).
+-- Compiled lazily via `firec --lib` when a program imports Store.{crc32,adler32,base64,base64Decode,fnv1a64} or F32.{f16Bits,bf16Bits}.
 
 partial def crcByte(crc: u64, k: u64) : u64 :=
   if k >= 8 then crc else
@@ -84,3 +84,60 @@ partial def codecF32ToF16(a: u64) : u64 :=
   let roundBits := mant % 8192;
   let roundUp := roundBits > 4096 || (roundBits = 4096 && res % 2 = 1);
   (if roundUp then res + 1 else res) % 65536
+
+partial def codecF32ToBf16(a: u64) : u64 :=
+  let x := a % 4294967296;
+  let exp := (x / 8388608) % 256;
+  let mant := x % 8388608;
+  if exp = 255 && mant != 0 then Bit.or(x / 65536, 64) % 65536
+  else
+  let bias := 32767 + (x / 65536) % 2;
+  ((x + bias) / 65536) % 65536
+
+partial def b64Val(c: u64) : u64 :=
+  if c >= 65 && c <= 90 then c - 65 else
+  if c >= 97 && c <= 122 then c - 71 else
+  if c >= 48 && c <= 57 then c + 4 else
+  if c = 43 then 62 else
+  if c = 47 then 63 else 64
+
+partial def b64DecLoop(src: Bytes, dst: MutBytes, i: u64, j: u64) : u64 :=
+  let n := byteLen(src);
+  let dn := byteLen(dst);
+  if i >= n then j else
+  if n - i < 4 then 18446744073709551615 else
+  let c0 := byteGet(src, i);
+  let c1 := byteGet(src, i + 1);
+  let c2 := byteGet(src, i + 2);
+  let c3 := byteGet(src, i + 3);
+  let v0 := b64Val(c0);
+  let v1 := b64Val(c1);
+  if v0 >= 64 || v1 >= 64 then 18446744073709551615 else
+  if c2 = 61 then (
+    if i + 4 != n || c3 != 61 || v1 % 16 != 0 || j >= dn then 18446744073709551615 else
+    let t := v0 * 262144 + v1 * 4096;
+    let w0 := byteSet(dst, j, (t / 65536) % 256);
+    j + 1
+  ) else (
+    let v2 := b64Val(c2);
+    if v2 >= 64 then 18446744073709551615 else
+    if c3 = 61 then (
+      if i + 4 != n || v2 % 4 != 0 || dn < 2 || j > dn - 2 then 18446744073709551615 else
+      let t := v0 * 262144 + v1 * 4096 + v2 * 64;
+      let w0 := byteSet(dst, j, (t / 65536) % 256);
+      let w1 := byteSet(dst, j + 1, (t / 256) % 256);
+      j + 2
+    ) else (
+      let v3 := b64Val(c3);
+      if v3 >= 64 || dn < 3 || j > dn - 3 then 18446744073709551615 else
+      let t := v0 * 262144 + v1 * 4096 + v2 * 64 + v3;
+      let w0 := byteSet(dst, j, (t / 65536) % 256);
+      let w1 := byteSet(dst, j + 1, (t / 256) % 256);
+      let w2 := byteSet(dst, j + 2, t % 256);
+      b64DecLoop(src, dst, i + 4, j + 3)
+    )
+  )
+
+partial def codecBase64Decode(src: Bytes, dst: MutBytes) : u64 :=
+  let n := byteLen(src);
+  if n % 4 != 0 then 18446744073709551615 else b64DecLoop(src, dst, 0, 0)

@@ -1200,7 +1200,8 @@ partial def dropArray(m: MutBytes, k: u64, a: u64) : u64
   let q2 := release(m, k, entries);
   let q3 := release(m, k, byteGet64(m, Bit.and(a, k)));
   let q4 := release(m, k, byteGet64(m, Bit.and(Bit.add(a, 48), k)));
-  zeroWords(m, k, a, Bit.add(a, 56), 0)
+  let q5 := release(m, k, ld(m, k, Bit.add(a, 56)));
+  zeroWords(m, k, a, Bit.add(a, 64), 0)
 
 -- Frees whatever v owns.
 partial def dropValue(m: MutBytes, k: u64, v: u64) : u64
@@ -1315,8 +1316,8 @@ partial def appendTo(m: MutBytes, k: u64, at: u64, s: u64) : u64
 -- Associative arrays
 -- ---------------------------------------------------------------------------------------------
 
--- An array header is [index][index mask][entries][entry count][entry capacity][live entries][texts],
--- the last being the block split() put the texts of its elements in, or 0.
+-- An array header is [index][index mask][entries][entry count][entry capacity][live entries]
+-- [block of texts from split() or 0][optional growth history for iteration].
 -- Entries are [key][value][hash word] in insertion order; the hash word is the low 32 hash bits
 -- plus intKey() for keys kept as integers, or deadKey(). The index is open-addressed, each word
 -- holding hash << 32 | entry number + 1. Deleted entries keep their index word until a rebuild.
@@ -1602,6 +1603,47 @@ partial def indexPut(m: MutBytes, k: u64, index: u64, mask: u64, at: u64, w: u64
   let p := Bit.and(Bit.add(index, Bit.shl(Bit.and(at, mask), 3)), k);
   if byteGet64(m, p) = 0 then byteSet64(m, p, w) else indexPut(m, k, index, mask, Bit.add(at, 1), w)
 
+-- Array growth reverses chains. After a deletion the current length no longer
+-- tells which keys predate each reversal. Record one boundary per growth:
+-- the entry count before it (high 32 bits) and how many still live (low 32).
+-- There are fewer than 14 growths for any 32-bit entry count.
+partial def markGrowth(m: MutBytes, k: u64, h: u64, at: u64, size: u64, live: u64, dead: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let n := Bit.shl(size, 1);
+  if live <= n || size = 0 then
+    let q := st(m, k, h, size);
+    st(m, k, Bit.add(h, 8), at)
+  else
+    let next := Bit.add(at, 8);
+    let q := st(m, k, next, Bit.or(Bit.shl(Bit.add(n, dead), 32), n));
+    markGrowth(m, k, h, next, Bit.shl(size, 2), live, dead)
+
+-- split() fills a whole array in one go, sometimes reusing its storage.
+partial def growOrder(m: MutBytes, k: u64, a: u64, live: u64, dead: u64, reset: bool) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let old := ld(m, k, Bit.add(a, 56));
+  let h := if old = 0 then alloc(m, k, 128) else old;
+  if old = 0 || reset then
+    let q := st(m, k, Bit.add(a, 56), h);
+    let first := Bit.add(h, 16);
+    let stop := st(m, k, first, 0);
+    markGrowth(m, k, h, first, 50, live, dead)
+  else markGrowth(m, k, h, ld(m, k, Bit.add(h, 8)), ld(m, k, h), live, dead)
+
+-- On deletion subtract the key from each later boundary. On compaction
+-- (i = never()) entry numbers and live counts agree again.
+partial def moveCuts(m: MutBytes, k: u64, at: u64, i: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let mark := ld(m, k, at);
+  if mark = 0 then 0 else
+  let pos := Bit.shr(mark, 32);
+  let n := Bit.and(mark, low32());
+  let q := st(m, k, at, if i = never() then Bit.or(Bit.shl(n, 32), n) else if i < pos then Bit.sub(mark, 1) else mark);
+  moveCuts(m, k, Bit.sub(at, 8), i)
+
 -- Moves live entries to `to` and indexes them; returns their number.
 partial def arrRebuild(m: MutBytes, k: u64, a: u64, i: u64, j: u64) : u64
   requires okMem(byteLen(m), k)
@@ -1658,6 +1700,8 @@ partial def arrGrow(m: MutBytes, k: u64, a: u64) : u64
        let i := moveIndex(m, k, oldIndex, Bit.add(oldIndex, oldSize), index, Bit.sub(Bit.shl(cap, 1), 1), never());
        have)
     else arrRebuild(m, k, a, 0, 0);
+  let order := ld(m, k, Bit.add(a, 56));
+  let moved := if order != 0 && n != have then moveCuts(m, k, ld(m, k, Bit.add(order, 8)), never()) else 0;
   let q7 := byteSet64(m, Bit.and(Bit.add(a, 24), k), n);
   let texts := byteGet64(m, Bit.and(Bit.add(a, 48), k));
   let q9 := if texts != 0 then byteSet64(m, Bit.and(texts, k), never()) else 0; -- no longer as split made it
@@ -1685,7 +1729,10 @@ partial def arrInsert(m: MutBytes, k: u64, a: u64, h: u64) : u64
   let q5 := byteSet64(m, Bit.and(Bit.add(e, 16), k), h);
   let q6 := indexPut(m, k, byteGet64(m, Bit.and(a, k)), byteGet64(m, Bit.and(Bit.add(a, 8), k)), h, Bit.or(Bit.shl(h, 32), Bit.add(n, 1)));
   let q7 := byteSet64(m, Bit.and(Bit.add(a, 24), k), Bit.add(n, 1));
-  let q8 := byteSet64(m, Bit.and(Bit.add(a, 40), k), Bit.add(byteGet64(m, Bit.and(Bit.add(a, 40), k)), 1));
+  let live := byteGet64(m, Bit.and(Bit.add(a, 40), k));
+  let q8 := byteSet64(m, Bit.and(Bit.add(a, 40), k), Bit.add(live, 1));
+  let q9 := if live >= 100 && live % 100 = 0 && byteGet64(m, sBsdOrder()) != 0 then
+    growOrder(m, k, a, Bit.add(live, 1), Bit.sub(n, live), false) else 0;
   Bit.add(e, 8)
 
 -- Value cell of a[v], created if missing; 0 if the arena must grow first.
@@ -1715,13 +1762,15 @@ partial def arrDelete(m: MutBytes, k: u64, a: u64, v: u64) : u64
   let q4 := byteSet64(m, Bit.and(Bit.add(c, 8), k), deadKey());
   let live := Bit.sub(byteGet64(m, Bit.and(Bit.add(a, 40), k)), 1);
   let q5 := byteSet64(m, Bit.and(Bit.add(a, 40), k), live);
+  let order := ld(m, k, Bit.add(a, 56));
+  let q6 := if order = 0 then 0 else moveCuts(m, k, ld(m, k, Bit.add(order, 8)), Bit.sub(Bit.sub(c, 8), ld(m, k, Bit.add(a, 16))) / 24);
   0
 
 partial def newArray(m: MutBytes, k: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  let a := alloc(m, k, 56);
-  let q := zeroWords(m, k, a, Bit.add(a, 56), 0);
+  let a := alloc(m, k, 64);
+  let q := zeroWords(m, k, a, Bit.add(a, 64), 0);
   a
 
 -- Bytes needed to copy the string keys of a.
@@ -1750,6 +1799,77 @@ partial def copyKeys(m: MutBytes, k: u64, a: u64, i: u64, to: u64, text: u64) : 
     let q4 := copyWords(m, k, text, spanOff(key), Bit.add(spanOff(key), spanLen(key)));
     copyKeys(m, k, a, Bit.add(i, 1), Bit.add(to, 16), Bit.add(text, Bit.add(spanLen(key), 8)))
 
+-- The awk on macOS walks its buckets from first to last. It puts new keys at
+-- the front, starting with 50 buckets, and quadruples the table when there
+-- would be more than two keys per bucket. Only the iterator needs this order.
+def sBsdOrder() : u64 := 4472
+
+-- A 32-bit polynomial over signed bytes of the key's text.
+partial def awkHash(m: MutBytes, k: u64, p: u64, end: u64, h: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p >= end then Bit.and(h, low32()) else
+  let c := byteGet(m, Bit.and(p, k));
+  let b := if c < 128 then c else Bit.sub(c, 256);
+  awkHash(m, k, Bit.add(p, 1), end, Bit.add(Bit.mul(h, 31), b))
+
+-- Prepend one run of the copied keys to their final buckets. The snapshot no
+-- longer needs lookup hashes, so store a link and one bit for integer keys.
+partial def linkKeys(m: MutBytes, k: u64, heads: u64, size: u64, p: u64, stop: u64, step: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p = stop || size = 0 then 0 else
+  let key := ld(m, k, p);
+  let num := Bit.shr(ld(m, k, Bit.add(p, 8)), 32);
+  let s := if num = 0 then key else
+    let neg := Bit.shr(key, 63);
+    let start := writeSigned(m, k, sNumBuf(), if neg = 1 then Bit.sub(0, key) else key, neg);
+    span(start, Bit.sub(sNumBuf(), start));
+  let h := awkHash(m, k, spanOff(s), Bit.add(spanOff(s), spanLen(s)), 0);
+  let at := Bit.add(heads, Bit.shl(h % size, 3));
+  let q1 := st(m, k, Bit.add(p, 8), Bit.or(ld(m, k, at), num));
+  let q2 := st(m, k, at, p);
+  linkKeys(m, k, heads, size, Bit.add(p, step), stop, step)
+
+-- Keys in the same final bucket shared a bucket before every growth.
+-- Each growth reversed the old chain before the next run of insertions.
+-- Replay the runs in that order without allocating any intermediate tables.
+partial def linkRuns(m: MutBytes, k: u64, heads: u64, size: u64, start: u64, end: u64, mark: u64, rev: bool) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let cut := if mark = 0 then start else Bit.add(start, Bit.shl(Bit.and(ld(m, k, mark), low32()), 4));
+  if rev then
+    let q := linkKeys(m, k, heads, size, Bit.sub(end, 16), Bit.sub(cut, 16), Bit.sub(0, 16));
+    if cut = start then 0 else linkRuns(m, k, heads, size, start, cut, Bit.sub(mark, 8), false)
+  else
+    let q := if cut = start then 0 else linkRuns(m, k, heads, size, start, cut, Bit.sub(mark, 8), true);
+    linkKeys(m, k, heads, size, cut, end, 16)
+
+-- Join the chains. The first link lives in the iterator header and the
+-- last one points to the ordinary end of the snapshot.
+partial def joinBuckets(m: MutBytes, k: u64, head: u64, limit: u64, prev: u64, end: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let link := ld(m, k, prev);
+  let next := Bit.and(link, 18446744073709551614);
+  if next != 0 then joinBuckets(m, k, head, limit, Bit.add(next, 8), end)
+  else if head >= limit then st(m, k, prev, Bit.or(end, link))
+  else
+    let q := st(m, k, prev, Bit.or(ld(m, k, head), link));
+    joinBuckets(m, k, Bit.add(head, 8), limit, prev, end)
+
+partial def orderKeys(m: MutBytes, k: u64, b: u64, end: u64, size: u64, order: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let heads := alloc(m, k, Bit.shl(size, 3));
+  let limit := Bit.add(heads, Bit.shl(size, 3));
+  let q0 := zeroWords(m, k, heads, limit, 0);
+  let mark := if order = 0 then 0 else ld(m, k, Bit.add(order, 8));
+  let q1 := linkRuns(m, k, heads, size, Bit.add(b, 16), end, mark, false);
+  let q2 := st(m, k, b, 0);
+  let q3 := joinBuckets(m, k, heads, limit, b, end);
+  release(m, k, heads)
+
 -- `for (k in a)` walks a copy of the keys taken when the loop starts, like every other awk:
 -- [position][end][key, hash word]...[text]. Returns 0 if the arena must grow first.
 partial def newIterator(m: MutBytes, k: u64, a: u64) : u64
@@ -1757,12 +1877,15 @@ partial def newIterator(m: MutBytes, k: u64, a: u64) : u64
 :=
   let live := byteGet64(m, Bit.and(Bit.add(a, 40), k));
   let size := Bit.add(Bit.add(keyBytes(m, k, a, 0, 0), Bit.shl(live, 4)), 32);
-  if !room(m, k, Bit.add(Bit.shl(size, 1), 4096)) then 0 else
+  let order := ld(m, k, Bit.add(a, 56));
+  let buckets := if live = 0 || byteGet64(m, sBsdOrder()) = 0 then 0 else if order = 0 then 50 else ld(m, k, order);
+  if !room(m, k, Bit.add(Bit.add(Bit.shl(size, 1), Bit.shl(buckets, 4)), 4096)) then 0 else
   let b := alloc(m, k, size);
   let text := Bit.add(Bit.add(b, 16), Bit.shl(live, 4));
   let q1 := byteSet64(m, Bit.and(b, k), Bit.add(b, 16));
   let q2 := byteSet64(m, Bit.and(Bit.add(b, 8), k), text);
   let q3 := copyKeys(m, k, a, 0, Bit.add(b, 16), text);
+  let q4 := if buckets = 0 then 0 else orderKeys(m, k, b, text, buckets, order);
   b
 
 -- Stores the next key in the variable at `at`; 0 when the walk is over.
@@ -1771,9 +1894,12 @@ partial def iterNext(m: MutBytes, k: u64, b: u64, at: u64) : u64
 :=
   let p := byteGet64(m, Bit.and(b, k));
   if p >= byteGet64(m, Bit.and(Bit.add(b, 8), k)) then 0 else
-  let q1 := byteSet64(m, Bit.and(b, k), Bit.add(p, 16));
-  let key := byteGet64(m, Bit.and(p, k));
-  if byteGet64(m, Bit.and(Bit.add(p, 8), k)) < intKey() then
+  let h := ld(m, k, Bit.add(p, 8));
+  let linked := byteGet64(m, sBsdOrder()) != 0;
+  let next := if linked then Bit.and(h, 18446744073709551614) else Bit.add(p, 16);
+  let q1 := st(m, k, b, next);
+  let key := ld(m, k, p);
+  if (if linked then Bit.and(h, 1) = 0 else h < intKey()) then
     let q2 := storeText(m, k, at, key, 0);
     1
   else
@@ -8024,6 +8150,7 @@ partial def fillSplit(m: MutBytes, k: u64, a: u64, s: u64, n: u64) : u64
   let q7 := st(m, k, Bit.add(a, 40), n);
   let q8 := st(m, k, Bit.add(a, 48), texts);
   let q9 := st(m, k, texts, n);
+  let order := if cap > 100 && byteGet64(m, sBsdOrder()) != 0 then growOrder(m, k, a, n, 0, true) else 0;
   let q10 := spareCells(m, k, entries, Bit.add(n, 1), cap);
   splitCells(m, k, a, 1, n, Bit.sub(to, spanOff(s)))
 
@@ -9032,6 +9159,7 @@ partial def cutParts(m: MutBytes, k: u64, a: u64, sep: u64, to: u64) : u64
     let q6 := byteSet64(m, Bit.and(texts, k), n);
     let q7 := byteSet64(m, Bit.and(Bit.add(a, 24), k), n);
     let q8 := byteSet64(m, Bit.and(Bit.add(a, 40), k), n);
+    let order := if ld(m, k, Bit.add(a, 56)) != 0 then growOrder(m, k, a, n, 0, true) else 0;
     cutParts(m, k, never(), 0, Bit.add(n, 1))
 
 -- Splits into an array that is as the last split left it, apart from other values that own no text: only spans, values
@@ -11828,6 +11956,7 @@ partial def launch(k: u64) : u64 uses [Cli, Io, Proc] :=
   let mem := byteBuf(k + slack());
   if !okMem(byteBufLen(mem), k) then (let gone := discard(mem); noMemory()) else
   let q0 := setup(byteBufMutBytes(mem), k);
+  let order := st(byteBufMutBytes(mem), k, sBsdOrder(), if hasProc() then 0 else 1);
   let text := alloc(byteBufMutBytes(mem), k, maxProgram() + 16);
   let q1 := st(byteBufMutBytes(mem), k, sProg(), span(text, 0));
   let opened := options(readLocale(mem), k, 1, 0, 0);

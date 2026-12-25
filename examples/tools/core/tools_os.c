@@ -36,6 +36,7 @@
 #include <os/lock.h>
 #include <sys/attr.h>
 typedef os_unfair_lock fire_mutex_t;
+#define FIRE_MUTEX_INITIALIZER OS_UNFAIR_LOCK_INIT
 #define fire_mutex_init(m) (*(m) = OS_UNFAIR_LOCK_INIT)
 #define fire_mutex_lock(m) os_unfair_lock_lock(m)
 #define fire_mutex_unlock(m) os_unfair_lock_unlock(m)
@@ -44,6 +45,7 @@ typedef os_unfair_lock fire_mutex_t;
 #include <pthread.h>
 #include <sys/syscall.h>
 typedef pthread_mutex_t fire_mutex_t;
+#define FIRE_MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER
 #define fire_mutex_init(m) pthread_mutex_init((m), NULL)
 #define fire_mutex_lock(m) pthread_mutex_lock(m)
 #define fire_mutex_unlock(m) pthread_mutex_unlock(m)
@@ -233,7 +235,9 @@ static FIRE_MAYBE_UNUSED void fire_parallel_run(size_t count, void *ctx, void (*
 #endif
 }
 
-static FIRE_MAYBE_UNUSED int pinned_open(const char *path, size_t path_len, int want_dir, FireFault *flt) {
+enum { PARALLEL_OPEN_LIMIT = 128 };
+
+static int open_components(const char *path, size_t path_len, int want_dir, FireFault *flt) {
     if (path_len > 1023 || (path_len == 0 && !want_dir)) {
         fire_fail_code(flt, 6);
         return -1;
@@ -298,6 +302,21 @@ static FIRE_MAYBE_UNUSED int pinned_open(const char *path, size_t path_len, int 
         }
     }
     return out_fd;
+}
+
+static FIRE_MAYBE_UNUSED int pinned_open(const char *path, size_t path_len, int want_dir, FireFault *flt) {
+    // Opening a child while its parent stays pinned costs an extra descriptor.
+    // Under a low limit, share that extra slot across concurrent Files calls.
+    static fire_mutex_t pin = FIRE_MUTEX_INITIALIZER;
+    struct rlimit rl;
+    if (flt && flt->lib_mode && memchr(path, '/', path_len) &&
+        getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < PARALLEL_OPEN_LIMIT) {
+        fire_mutex_lock(&pin);
+        int fd = open_components(path, path_len, want_dir, flt);
+        fire_mutex_unlock(&pin);
+        return fd;
+    }
+    return open_components(path, path_len, want_dir, flt);
 }
 
 #ifdef FIRE_TOOLS_RUNTIME
@@ -908,21 +927,28 @@ typedef struct {
     FireFault *flt;     // non-NULL only in lib_mode (serial or protected err latch)
     fire_mutex_t out_mtx;
     int have_mtx;
-    uint64_t shared[4]; // [0]=next job idx, [1]=first err code (5/6/8), [2..3]=reserved
+    uint64_t shared[4]; // [0]=next job idx, [1]=first fault (tree.fire), [2..3]=reserved
 } TreeCfg;
 
-static uint64_t tree_get_err(FireAtomicWords *sh) {
+// Job 0 is the root directory, job i + 1 its subdirectory i. A fault is 16 * job + code (5/6/8).
+static uint64_t tree_first_fault(FireAtomicWords *sh) {
     FireResult r = fire_tree_atomic(sh, 2, 0);
     return r.ok ? r.value : 8;
 }
 
-static void tree_report_err(TreeCfg *cfg, const char *label, const char *msg, uint64_t lib_code, uint64_t *err_state) {
+// Only a fault in this job or an earlier one may stop it: a later one is not the first.
+static int tree_stopped(FireAtomicWords *sh, uint64_t job) {
+    uint64_t fault = tree_first_fault(sh);
+    return fault != 0 && fault / 16 <= job;
+}
+
+static void tree_report_err(TreeCfg *cfg, const char *label, const char *msg, uint64_t lib_code, uint64_t job) {
     FireAtomicWords sh = { cfg->shared, 4 };
+    uint64_t fault = job * 16 + (lib_code ? lib_code : 8);
     if (cfg->flt && cfg->flt->lib_mode) {
-        fire_tree_atomic(&sh, 1, lib_code ? lib_code : 8);
+        fire_tree_atomic(&sh, 1, fault);
         return;
     }
-    if (err_state && *err_state == 0) *err_state = 1;
     if (cfg->have_mtx) fire_mutex_lock(&cfg->out_mtx);
     write_all(2, cfg->prog, strlen(cfg->prog), NULL);
     write_all(2, ": ", 2, NULL);
@@ -931,7 +957,7 @@ static void tree_report_err(TreeCfg *cfg, const char *label, const char *msg, ui
     write_all(2, msg, strlen(msg), NULL);
     write_all(2, "\n", 1, NULL);
     if (cfg->have_mtx) fire_mutex_unlock(&cfg->out_mtx);
-    fire_tree_atomic(&sh, 1, lib_code ? lib_code : 8);
+    fire_tree_atomic(&sh, 1, fault);
 }
 
 static void tree_flush_out(TreeCfg *cfg, uint8_t *out_buf, size_t *out_used) {
@@ -974,41 +1000,41 @@ typedef struct {
 static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_dir_fd, const char *dir_label,
                          const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                          uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                         TreeSubList *root_subs, uint64_t *err_state);
+                         TreeSubList *root_subs, uint64_t job);
 
 static void tree_descend_child(TreeCfg *cfg, TreeScratch *sc, int parent_fd, const char *name, size_t nlen,
                                const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                                uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                               TreeSubList *root_subs, uint64_t *err_state);
+                               TreeSubList *root_subs, uint64_t job);
 
 #ifdef __APPLE__
 static void tree_readdir_fallback(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_dir_fd, const char *dir_label,
                                   const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                                   uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                                  TreeSubList *root_subs, uint64_t *err_state) {
+                                  TreeSubList *root_subs, uint64_t job) {
     int fd_for_dir = close_dir_fd ? dir_fd : dup(dir_fd);
     if (fd_for_dir < 0) {
         int e = errno;
         if (close_dir_fd) close(dir_fd);
-        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
         return;
     }
     DIR *d = fdopendir(fd_for_dir);
     if (!d) {
         int e = errno;
         close(fd_for_dir);
-        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
         return;
     }
     FireAtomicWords sh = { cfg->shared, 4 };
     for (;;) {
-        if (tree_get_err(&sh) != 0) break;
+        if (tree_stopped(&sh, job)) break;
         errno = 0;
         struct dirent *de = readdir(d);
         if (!de) {
             if (errno != 0) {
                 int e = errno;
-                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
             }
             break;
         }
@@ -1042,7 +1068,7 @@ static void tree_readdir_fallback(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int
         if (fstatat(dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
             if (errno != ENOENT) {
                 int e = errno;
-                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
                 break;
             }
             continue;
@@ -1052,19 +1078,19 @@ static void tree_readdir_fallback(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int
                 tree_sublist_push(root_subs, name, nlen);
             } else {
                 tree_descend_child(cfg, sc, dir_fd, name, nlen, pre, pre_len, depth, acc,
-                                   out_buf, out_cap, out_used, NULL, err_state);
+                                   out_buf, out_cap, out_used, NULL, job);
             }
         } else if (S_ISREG(st.st_mode)) {
             if (cfg->is_du) {
                 if (st.st_size < 0) {
                     size_t fl = 0; char *fp = tree_join_prefix(pre, pre_len, name, nlen, 0, &fl);
-                    tree_report_err(cfg, fp, "negative file size", 8, err_state);
+                    tree_report_err(cfg, fp, "negative file size", 8, job);
                     free(fp); break;
                 }
                 uint64_t sz = (uint64_t)st.st_size;
                 if (sz > UINT64_MAX - *acc) {
                     size_t fl = 0; char *fp = tree_join_prefix(pre, pre_len, name, nlen, 0, &fl);
-                    tree_report_err(cfg, fp, "byte count overflow", 8, err_state);
+                    tree_report_err(cfg, fp, "byte count overflow", 8, job);
                     free(fp); break;
                 }
                 *acc += sz;
@@ -1087,7 +1113,7 @@ static void tree_readdir_fallback(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int
     }
     if (closedir(d) != 0) {
         int e = errno;
-        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+        tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
     }
 }
 #endif
@@ -1113,7 +1139,7 @@ static void tree_match_and_emit(TreeCfg *cfg, const char *name, size_t nlen, con
 static void tree_descend_child(TreeCfg *cfg, TreeScratch *sc, int parent_fd, const char *name, size_t nlen,
                                const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                                uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                               TreeSubList *root_subs, uint64_t *err_state) {
+                               TreeSubList *root_subs, uint64_t job) {
     if (root_subs && depth == 0) {
         tree_sublist_push(root_subs, name, nlen);
         return;
@@ -1130,14 +1156,14 @@ static void tree_descend_child(TreeCfg *cfg, TreeScratch *sc, int parent_fd, con
         lbl_stk[sl] = '\0';
     }
     if (depth + 1 > 64) {
-        tree_report_err(cfg, lbl, "directory depth exceeds 64", 8, err_state);
+        tree_report_err(cfg, lbl, "directory depth exceeds 64", 8, job);
         if (heap_paths) free(lbl);
         return;
     }
     int cfd = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (cfd < 0) {
         int e = errno;
-        tree_report_err(cfg, lbl, strerror(e), fire_errno_code(e), err_state);
+        tree_report_err(cfg, lbl, strerror(e), fire_errno_code(e), job);
         if (heap_paths) free(lbl);
         return;
     }
@@ -1148,7 +1174,7 @@ static void tree_descend_child(TreeCfg *cfg, TreeScratch *sc, int parent_fd, con
         sp_stk[sl + 1] = '\0';
     }
     tree_walk_fd(cfg, sc, cfd, 1, lbl, sp, sp_len, depth + 1, acc,
-                 out_buf, out_cap, out_used, NULL, err_state);
+                 out_buf, out_cap, out_used, NULL, job);
     if (heap_paths) {
         free(sp);
         free(lbl);
@@ -1158,12 +1184,12 @@ static void tree_descend_child(TreeCfg *cfg, TreeScratch *sc, int parent_fd, con
 static void tree_handle_fallback_entry(TreeCfg *cfg, int dir_fd, const char *dir_label, const char *name, size_t nlen,
                                        const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                                        uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                                       TreeSubList *local_subs, TreeSubList *root_subs, uint64_t *err_state) {
+                                       TreeSubList *local_subs, TreeSubList *root_subs, uint64_t job) {
     struct stat st;
     if (fstatat(dir_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno != ENOENT) {
             int e = errno;
-            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
         }
         return;
     }
@@ -1174,14 +1200,14 @@ static void tree_handle_fallback_entry(TreeCfg *cfg, int dir_fd, const char *dir
         if (cfg->is_du) {
             if (st.st_size < 0) {
                 size_t fl = 0; char *fp = tree_join_prefix(pre, pre_len, name, nlen, 0, &fl);
-                tree_report_err(cfg, fp, "negative file size", 8, err_state);
+                tree_report_err(cfg, fp, "negative file size", 8, job);
                 free(fp);
                 return;
             }
             uint64_t sz = (uint64_t)st.st_size;
             if (sz > UINT64_MAX - *acc) {
                 size_t fl = 0; char *fp = tree_join_prefix(pre, pre_len, name, nlen, 0, &fl);
-                tree_report_err(cfg, fp, "byte count overflow", 8, err_state);
+                tree_report_err(cfg, fp, "byte count overflow", 8, job);
                 free(fp);
                 return;
             }
@@ -1207,15 +1233,15 @@ _Static_assert(DT_UNKNOWN == 0 && DT_DIR == 4 && DT_REG == 8, "dirent DT_*");
 static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_dir_fd, const char *dir_label,
                          const char *pre, size_t pre_len, uint64_t depth, uint64_t *acc,
                          uint8_t *out_buf, size_t out_cap, size_t *out_used,
-                         TreeSubList *root_subs, uint64_t *err_state) {
+                         TreeSubList *root_subs, uint64_t job) {
     FireAtomicWords sh = { cfg->shared, 4 };
-    if (tree_get_err(&sh) != 0) {
+    if (tree_stopped(&sh, job)) {
         if (close_dir_fd) close(dir_fd);
         return;
     }
     if (depth > 64) {
         if (close_dir_fd) close(dir_fd);
-        tree_report_err(cfg, dir_label, "directory depth exceeds 64", 8, err_state);
+        tree_report_err(cfg, dir_label, "directory depth exceeds 64", 8, job);
         return;
     }
 
@@ -1242,23 +1268,23 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
 
         int first_batch = 1;
         for (;;) {
-            if (tree_get_err(&sh) != 0) break;
+            if (tree_stopped(&sh, job)) break;
             int cnt = getattrlistbulk(dir_fd, &al, bulk_buf, TREE_BULK_CAP, FSOPT_PACK_INVAL_ATTRS);
             if (cnt < 0) {
                 int e = errno;
                 if (e == EINTR) continue;
                 if (first_batch && (e == ENOTSUP || e == EOPNOTSUPP || e == EINVAL || e == EFTYPE)) {
                     tree_readdir_fallback(cfg, sc, dir_fd, close_dir_fd, dir_label, pre, pre_len,
-                                          depth, acc, out_buf, out_cap, out_used, root_subs, err_state);
+                                          depth, acc, out_buf, out_cap, out_used, root_subs, job);
                     return;
                 }
-                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
                 break;
             }
             first_batch = 0;
             if (cnt == 0) break;
             if ((size_t)cnt > TREE_ENT_CAP) {
-                tree_report_err(cfg, dir_label, "bulk record count overflow", 8, err_state);
+                tree_report_err(cfg, dir_label, "bulk record count overflow", 8, job);
                 break;
             }
             FireBytes b = { bulk_buf, TREE_BULK_CAP };
@@ -1270,7 +1296,7 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                                 : (e == 5) ? "byte count overflow"
                                 : "bulk read error";
                 const char *lbl = (e == 4 || e == 5) ? (const char *)(bulk_buf + st_words[8]) : dir_label;
-                tree_report_err(cfg, lbl, msg, 8, err_state);
+                tree_report_err(cfg, lbl, msg, 8, job);
                 break;
             }
             uint64_t nent = st_words[4];
@@ -1285,8 +1311,8 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                 } else {
                     tree_handle_fallback_entry(cfg, dir_fd, dir_label, nm, nlen, pre, pre_len,
                                                depth, &st_words[3], out_buf, out_cap, out_used,
-                                               &local_subs, root_subs, err_state);
-                    if (tree_get_err(&sh) != 0) break;
+                                               &local_subs, root_subs, job);
+                    if (tree_stopped(&sh, job)) break;
                 }
             }
         }
@@ -1296,23 +1322,23 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
         off_t basep = 0;
         int first_batch = 1;
         for (;;) {
-            if (tree_get_err(&sh) != 0) break;
+            if (tree_stopped(&sh, job)) break;
             ssize_t got = __getdirentries64(dir_fd, bulk_buf, TREE_BULK_CAP, &basep);
             if (got < 0) {
                 int e = errno;
                 if (e == EINTR) continue;
                 if (first_batch && (e == ENOTSUP || e == EOPNOTSUPP || e == EINVAL || e == EFTYPE)) {
                     tree_readdir_fallback(cfg, sc, dir_fd, close_dir_fd, dir_label, pre, pre_len,
-                                          depth, acc, out_buf, out_cap, out_used, root_subs, err_state);
+                                          depth, acc, out_buf, out_cap, out_used, root_subs, job);
                     return;
                 }
-                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+                tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
                 break;
             }
             first_batch = 0;
             if (got == 0) break;
             if ((size_t)got > TREE_BULK_CAP) {
-                tree_report_err(cfg, dir_label, "bulk record count overflow", 8, err_state);
+                tree_report_err(cfg, dir_label, "bulk record count overflow", 8, job);
                 break;
             }
             FireBytes b = { bulk_buf, (uint64_t)got };
@@ -1330,7 +1356,7 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                 FireResult fr = fire_tree_darwin_fd(&b, &w, &pat_s, &pre_s, &out_m, &ent_m, &st_a, flags);
                 *out_used = (size_t)st_words[1];
                 if (!fr.ok || fr.value == 3 || st_words[2] != 0) {
-                    tree_report_err(cfg, dir_label, "bulk read error", 8, err_state);
+                    tree_report_err(cfg, dir_label, "bulk read error", 8, job);
                     break;
                 }
                 if (fr.value == 0) break;
@@ -1345,7 +1371,7 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                     tree_emit_direct(cfg, pre, pre_len, nm, nl);
                 }
             }
-            if (tree_get_err(&sh) != 0) break;
+            if (tree_stopped(&sh, job)) break;
             uint64_t nent = st_words[4];
             for (uint64_t k = 0; k < nent; k++) {
                 uint32_t noff = ent_buf[k * 3];
@@ -1358,8 +1384,8 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                 } else {
                     tree_handle_fallback_entry(cfg, dir_fd, dir_label, nm, nlen, pre, pre_len,
                                                depth, &st_words[3], out_buf, out_cap, out_used,
-                                               &local_subs, root_subs, err_state);
-                    if (tree_get_err(&sh) != 0) break;
+                                               &local_subs, root_subs, job);
+                    if (tree_stopped(&sh, job)) break;
                 }
             }
         }
@@ -1367,11 +1393,11 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
     }
 #else
     for (;;) {
-        if (tree_get_err(&sh) != 0) break;
+        if (tree_stopped(&sh, job)) break;
         long n = syscall(SYS_getdents64, dir_fd, bulk_buf, TREE_BULK_CAP);
         if (n < 0) {
             int e = errno;
-            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
             break;
         }
         if (n == 0) break;
@@ -1388,7 +1414,7 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
             FireResult lr = fire_tree_linux_batch(&b, &pat_s, &pre_s, &out_m, &ent_m, &st_a, mode, flags);
             *out_used = (size_t)st_words[1];
             if (!lr.ok || lr.value == 3 || st_words[2] != 0) {
-                tree_report_err(cfg, dir_label, "getdents error", 8, err_state);
+                tree_report_err(cfg, dir_label, "getdents error", 8, job);
                 break;
             }
             if (lr.value == 0) break;
@@ -1403,7 +1429,7 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
                 tree_emit_direct(cfg, pre, pre_len, nm, nl);
             }
         }
-        if (tree_get_err(&sh) != 0) break;
+        if (tree_stopped(&sh, job)) break;
         uint64_t nent = st_words[4];
         for (uint64_t k = 0; k < nent; k++) {
             uint32_t noff = ent_buf[k * 3];
@@ -1416,30 +1442,30 @@ static void tree_walk_fd(TreeCfg *cfg, TreeScratch *sc, int dir_fd, int close_di
             } else {
                 tree_handle_fallback_entry(cfg, dir_fd, dir_label, nm, nlen, pre, pre_len,
                                            depth, &st_words[3], out_buf, out_cap, out_used,
-                                           &local_subs, root_subs, err_state);
-                if (tree_get_err(&sh) != 0) break;
+                                           &local_subs, root_subs, job);
+                if (tree_stopped(&sh, job)) break;
             }
         }
     }
 #endif
 
     if (st_words[3] > UINT64_MAX - *acc) {
-        tree_report_err(cfg, dir_label, "byte count overflow", 8, err_state);
+        tree_report_err(cfg, dir_label, "byte count overflow", 8, job);
     } else {
         *acc += st_words[3];
     }
 
     for (size_t i = 0; i < local_subs.count; i++) {
-        if (tree_get_err(&sh) != 0) break;
+        if (tree_stopped(&sh, job)) break;
         tree_descend_child(cfg, sc, dir_fd, local_subs.items[i].name, local_subs.items[i].len,
-                           pre, pre_len, depth, acc, out_buf, out_cap, out_used, NULL, err_state);
+                           pre, pre_len, depth, acc, out_buf, out_cap, out_used, NULL, job);
     }
     tree_sublist_free(&local_subs);
 
     if (close_dir_fd) {
         if (close(dir_fd) != 0) {
             int e = errno;
-            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), err_state);
+            tree_report_err(cfg, dir_label, strerror(e), fire_errno_code(e), job);
         }
     }
 }
@@ -1477,16 +1503,14 @@ static void tree_par_worker(void *raw, size_t idx) {
 #endif
     size_t out_used = 0;
     uint64_t local_acc = 0;
-    uint64_t dummy_err = 0;
 
     for (;;) {
-        if (tree_get_err(&sh) != 0) break;
         FireResult cr = fire_tree_atomic(&sh, 0, 0);
-        uint64_t job = cr.ok ? cr.value : UINT64_MAX;
-        if (job >= (uint64_t)pc->subs->count) break;
-        TreeSubdir *sd = &pc->subs->items[(size_t)job];
+        uint64_t sub = cr.ok ? cr.value : UINT64_MAX;
+        if (sub >= (uint64_t)pc->subs->count || tree_stopped(&sh, sub + 1)) break;
+        TreeSubdir *sd = &pc->subs->items[(size_t)sub];
         tree_descend_child(cfg, &sc, pc->root_fd, sd->name, sd->len, pc->root_pre, pc->root_pre_len,
-                           0, &local_acc, out_buf, out_cap, &out_used, NULL, &dummy_err);
+                           0, &local_acc, out_buf, out_cap, &out_used, NULL, sub + 1);
     }
 
     if (out_used > 0) tree_flush_out(cfg, out_buf, &out_used);
@@ -1541,13 +1565,12 @@ static int tree_walk_root_fd(int root_fd, const char *root_label, const char *pr
 #endif
     size_t out_used = 0;
     uint64_t total = 0;
-    uint64_t err_state = 0;
 
     tree_walk_fd(&cfg, &root_sc, root_fd, 0, root_label, pre, pre_len, 0, &total,
-                 out_buf, out_cap, &out_used, &root_subs, &err_state);
+                 out_buf, out_cap, &out_used, &root_subs, 0);
 
     FireAtomicWords sh = { cfg.shared, 4 };
-    if (tree_get_err(&sh) == 0 && root_subs.count > 0) {
+    if (tree_first_fault(&sh) == 0 && root_subs.count > 0) {
         size_t nworkers = 1;
 #ifdef __APPLE__
         size_t par_min = 4;
@@ -1556,7 +1579,7 @@ static int tree_walk_root_fd(int root_fd, const char *root_label, const char *pr
 #endif
         if (allow_parallel && root_subs.count >= par_min) {
             struct rlimit rl;
-            if (!flt || (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur >= 128)) {
+            if (!flt || (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur >= PARALLEL_OPEN_LIMIT)) {
 #ifdef __APPLE__
                 uint64_t nw = cfg.is_du ? nproc_bounded(4) : nproc_bounded(6);
 #else
@@ -1568,9 +1591,9 @@ static int tree_walk_root_fd(int root_fd, const char *root_label, const char *pr
         }
         if (nworkers <= 1) {
             for (size_t i = 0; i < root_subs.count; i++) {
-                if (tree_get_err(&sh) != 0) break;
+                if (tree_first_fault(&sh) != 0) break;
                 tree_descend_child(&cfg, &root_sc, root_fd, root_subs.items[i].name, root_subs.items[i].len,
-                                   pre, pre_len, 0, &total, out_buf, out_cap, &out_used, NULL, &err_state);
+                                   pre, pre_len, 0, &total, out_buf, out_cap, &out_used, NULL, i + 1);
             }
         } else {
             if (out_used > 0) tree_flush_out(&cfg, out_buf, &out_used);
@@ -1599,7 +1622,7 @@ static int tree_walk_root_fd(int root_fd, const char *root_label, const char *pr
             fire_parallel_run(nworkers, &pc, tree_par_worker);
             for (size_t i = 0; i < nworkers; i++) {
                 if (pc.accs[i] > UINT64_MAX - total) {
-                    tree_report_err(&cfg, root_label, "byte count overflow", 8, &err_state);
+                    tree_report_err(&cfg, root_label, "byte count overflow", 8, root_subs.count + 1);
                     break;
                 }
                 total += pc.accs[i];
@@ -1620,7 +1643,7 @@ static int tree_walk_root_fd(int root_fd, const char *root_label, const char *pr
     tree_sublist_free(&root_subs);
     fire_mutex_destroy(&cfg.out_mtx);
 
-    uint64_t err_code = tree_get_err(&sh);
+    uint64_t err_code = tree_first_fault(&sh) % 16;
     if (err_code != 0) {
         if (fire_fail_code(flt, err_code)) return -1;
         exit(2);

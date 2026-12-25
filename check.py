@@ -15,6 +15,8 @@ class Checker:
     def __init__(self, solver=None):
         self.solver = Solver() if solver is None else solver
         self.functions = {}
+        self.promising = set()    # Definitions whose callers rely on postconditions
+        self.measure = None, None  # Name and measure of the loop being checked
         self.names = set()
         self.types = {}           # Source offset -> checked expression type
         self.fast_mod = {}        # % offset -> proven reduction (reset or subtract)
@@ -26,6 +28,7 @@ class Checker:
             self.allow_partial = False
             self.effects = frozenset()
             self.solver.facts = []
+            self.solver.promises = []
             self.solver.params = [] if isinstance(d, Eval) else d.params
             self.env = {}
             for key, ty in self.solver.params:
@@ -55,6 +58,8 @@ class Checker:
         return self
 
     def definition(self, d):
+        if d.ty not in SORT:
+            raise FireError(d.pos, f"'{d.ty}' is native-only; use the native fire check command")
         if d.partial and d.ensures:
             raise FireError(d.pos, 'the portable checker does not support postconditions on partial definitions; use the native fire check')
         for i, clause in enumerate(d.requires):
@@ -66,10 +71,20 @@ class Checker:
 
         # Recursion has no defining equation in the logic. Even safety checks in
         # a partial body must work for an arbitrary result of a recursive call.
-        if d.partial:
+        # A measure makes it total: the body may use the postconditions of a call
+        # whose measure is smaller, by induction.
+        if d.recursive:
             self.solver.opaque(f'fn_{d.name}', d.ty)
+        if d.decreases:
+            measure = self.expr(d.decreases)
+            if measure.ty == 'bool':
+                raise FireError(d.decreases.pos, 'decreases needs a u64 or a nat')
+            self.solver.define(f'measure_{d.name}', measure.ty, measure.smt)
+            self.measure = d.name, measure
+        if d.recursive:
             self.functions[d.name] = d
-            self.allow_partial = True
+            self.allow_partial = d.partial
+            self.state_postconditions(d)
         self.effects = d.effects
         body = self.expr(d.body, d.ty)
         self.effects = frozenset()
@@ -78,9 +93,27 @@ class Checker:
             for clause in d.ensures:
                 goal = self.expr(clause, 'bool')
                 self.solver.prove(goal.smt, clause.pos, f"postcondition of '{d.name}'")
-            self.solver.define(f'fn_{d.name}', d.ty, body.smt)
-            self.functions[d.name] = d
+            if not d.recursive:
+                self.solver.define(f'fn_{d.name}', d.ty, body.smt)
+                self.functions[d.name] = d
+            if d.recursive or self.solver.promises:
+                self.promising.add(d.name)
+            if self.solver.promises and not d.recursive:
+                self.state_postconditions(d)
+        self.measure = None, None
         self.report.append(('partial ' if d.partial else 'checked ') + d.name)
+
+    def state_postconditions(self, d):
+        """Define each postcondition as a predicate on a result and arguments."""
+        params, env = self.solver.params, self.env
+        self.solver.params = [('result', d.ty), *params]
+        self.env = {**env, 'result': Term(d.ty, 'arg_result')}
+        for i, clause in enumerate(d.ensures):
+            # The definition proves that this arithmetic fits, so callers may know it too.
+            self.solver.stating = []
+            term = self.expr(clause, 'bool').smt
+            self.solver.define(f'post_{i}_{d.name}', 'bool', f'(and {" ".join([term, *self.solver.stating])})')
+        self.solver.params, self.env, self.solver.stating = params, env, None
 
     def call(self, e):
         if e.value.startswith(('Float.', 'Bit.')):
@@ -93,7 +126,7 @@ class Checker:
                 raise FireError(e.pos, 'printWord expects one u64 argument')
             return self.expr(e.args[0], 'u64')  # The value is independent of I/O success.
         if not d:
-            raise FireError(e.pos, f"unknown function '{e.value}' (recursion needs 'partial def')")
+            raise FireError(e.pos, f"unknown function '{e.value}' (recursion needs 'decreases' or 'partial def')")
         if not d.effects <= self.effects:
             raise FireError(e.pos, f"'{d.name}' requires uses [Console.Write]")
         if d.partial and not self.allow_partial:
@@ -104,9 +137,18 @@ class Checker:
         for i in range(len(d.requires)):
             pre = apply(f'pre_{i}_{d.name}', args)
             self.solver.prove(pre, e.pos, f"requirement {i + 1} of '{d.name}'")
+        if d.name == self.measure[0]:
+            now = self.measure[1]
+            less = 'bvult' if now.ty == 'u64' else '<'
+            self.solver.prove(f'({less} {apply(f"measure_{d.name}", args)} {now.smt})', e.pos, 'that the measure gets smaller')
         term = apply(f'fn_{d.name}', args)
-        if d.partial and d.ty == 'nat':
+        if d.recursive and d.ty == 'nat':
             term = f'(ite (< {term} 0) 0 {term})'
+        # Callers cannot see a recursive body, nor facts used inside another body.
+        if (d.recursive or d.name in self.promising) and self.solver.stating is None:
+            path = f'(and true {" ".join(self.solver.facts)})'
+            for i in range(len(d.ensures)):
+                self.solver.promises.append(f'(=> {path} {apply(f"post_{i}_{d.name}", [term, *args])})')
         return Term(d.ty, term)
 
     def hint(self, e):

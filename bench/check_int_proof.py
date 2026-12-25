@@ -94,8 +94,24 @@ REJECT = {
     # Holds for the empty buffer only. A binder that also ranged over negative
     # indices would turn this requirement into a contradiction.
     'empty buffer': ('type Never := u64 where self > 5 && self < 5\ndef f(b: Buffer) : u64\n  requires all(b, Never)\n  ensures result = 1\n:= 0\n', 'cannot prove postcondition'),
+    # The integer image can have models for a mask or an opaque operation
+    # that no 64-bit inputs satisfy. Check the fallback even within a binder.
+    'impossible mask': ('def f(a: u64) : u64\n  requires Bit.and(a, 2) = 1\n:= a\n',
+                        'no input satisfies these requirements'),
+    'impossible predicate': ('def odd(x: u64) : bool := Bit.xor(x, x) = 1\n'
+                             'def f(b: View) : u64\n  requires len(b) > 0 && all(b, odd)\n  ensures false\n:= 0\n',
+                             'no input satisfies these requirements'),
     'vacuous requirement': (FITS.format('a > 5 && a < 5', 'a'), 'no input satisfies these requirements'),
 }
+
+
+# Symbolic counterexamples from PR #114 exercise wrapping and opaque operations.
+FALSE_LAWS = [
+    'Bit.add(a, b) >= a', 'Bit.sub(a, b) <= a', 'Bit.or(a, b) <= b',
+    'Bit.and(a, b) = 0', 'Bit.xor(a, b) <= a', 'Bit.and(a, 7) < 7',
+    'b < 64 && a > 0 -> Bit.shr(a, b) < a', 'Bit.shl(a, 3) >= a', 'ctz(a) < 64',
+    'a < 9223372036854775808',
+]
 
 
 def main():
@@ -104,8 +120,10 @@ def main():
         accept(name, source)
     for name, (source, message) in REJECT.items():
         reject(name, source, message)
+    for claim in FALSE_LAWS:
+        reject(claim, f'theorem claim(a: u64, b: u64) : {claim} := by decide\n', 'cannot prove theorem')
     print(f'integer-first proofs: {truths} edge values proved, {lies} false ones rejected, '
-          f'{len(ACCEPT)} programs accepted, {len(REJECT)} rejected')
+          f'{len(ACCEPT)} programs accepted, {len(REJECT) + len(FALSE_LAWS)} rejected')
 
 
 if __name__ == '__main__':

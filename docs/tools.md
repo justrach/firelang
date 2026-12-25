@@ -124,7 +124,9 @@ On one M4 Pro run with the four functions above, in-process translation took 0.2
 
 ## What can you write?
 
-- `def` defines a nonrecursive function. `requires` clauses are checked in order at calls; `ensures` clauses must follow from the body. `theorem ... := by decide` asks Z3 to exclude counterexamples. There is no unchecked proof escape hatch.
+The native compiler also supports [runtime checks](language.md#runtime-checks). The build reports which promises the program will test at runtime.
+
+- `def` defines a function. [A decreasing measure](language.md#loops-that-end) lets Fire prove that a recursive definition terminates. `requires` clauses are checked in order at calls; `ensures` clauses must follow from the body. `theorem ... := by decide` asks Z3 to exclude counterexamples. There is no unchecked proof escape hatch.
 - Expressions include `let x := value; body`, `if ... then ... else ...`, calls, `+ - * / %`, comparisons, `!`, `&&`, `||`, `->`. Use `=` or `==` for equality. `≤ ≥ ≠ ∧ ∨ →` are also accepted. `--` starts a comment.
 - `u64` arithmetic must fit, even in optimized builds. `nat` is arbitrary precision; its subtraction stops at zero. Division truncates, and division or remainder by zero must be ruled out for both types. Decimal literals default to `u64` unless given a `nat` context. `bool` is distinct from numbers.
 - `partial def` allows general self-recursion, including nontermination. Only partial functions and `#eval` may call partial code. Tail self-calls reuse the current frame; other recursive calls consume stack.

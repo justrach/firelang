@@ -1,0 +1,14 @@
+-- The measure decreases on each recursive call, including the last step to zero.
+def countdown(n: u64) : u64
+  ensures result = 0
+  decreases n
+:= if n = 0 then n else countdown(n - 1)
+
+-- The result of this call is checked at run time.
+def checkedHalf(n: u64) : u64
+  checks result * 2 = n
+:= n / 2
+
+#eval countdown(0) -- = 0
+#eval countdown(40) -- = 0
+#eval checkedHalf(18) -- = 9

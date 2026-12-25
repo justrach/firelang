@@ -1,0 +1,82 @@
+-- Test macOS in-memory image decoding with a checked 2x2 RGBA PNG.
+def mLitBad1() : u64 uses [Store] := Store.lit("abc")
+
+def mSetBE32(s: u64, off: u64, v: u64) : u64 uses [Store]
+  requires off < 1000000
+:=
+  let b0 := Store.setU8(s, off, (v / 16777216) % 256);
+  let b1 := Store.setU8(s, off + 1, (v / 65536) % 256);
+  let b2 := Store.setU8(s, off + 2, (v / 256) % 256);
+  Store.setU8(s, off + 3, v % 256)
+
+partial def mBuildPng2x2() : u64 uses [Store] :=
+  let p := Store.alloc(86);
+  let s0 := Store.setU8(p, 0, 137);
+  let s1 := Store.setU8(p, 1, 80);
+  let s2 := Store.setU8(p, 2, 78);
+  let s3 := Store.setU8(p, 3, 71);
+  let s4 := Store.setU8(p, 4, 13);
+  let s5 := Store.setU8(p, 5, 10);
+  let s6 := Store.setU8(p, 6, 26);
+  let s7 := Store.setU8(p, 7, 10);
+  -- IHDR chunk (offset 8, len 13, total 25 -> ends 33)
+  let ih0 := mSetBE32(p, 8, 13);
+  let ih1 := Store.setU8(p, 12, 73);
+  let ih2 := Store.setU8(p, 13, 72);
+  let ih3 := Store.setU8(p, 14, 68);
+  let ih4 := Store.setU8(p, 15, 82);
+  let ihw := mSetBE32(p, 16, 2);
+  let ihh := mSetBE32(p, 20, 2);
+  let ihd := Store.setU8(p, 24, 8);
+  let ihc := Store.setU8(p, 25, 6);
+  let ihcrc := mSetBE32(p, 29, Store.crc32(p, 12, 17));
+  -- IDAT chunk (offset 33, zlib len 29, total 41 -> ends 74)
+  let id0 := mSetBE32(p, 33, 29);
+  let id1 := Store.setU8(p, 37, 73);
+  let id2 := Store.setU8(p, 38, 68);
+  let id3 := Store.setU8(p, 39, 65);
+  let id4 := Store.setU8(p, 40, 84);
+  let z0 := Store.setU8(p, 41, 120);
+  let z1 := Store.setU8(p, 42, 1);
+  let z2 := Store.setU8(p, 43, 1);
+  let z3 := Store.setU8(p, 44, 18);
+  let z4 := Store.setU8(p, 45, 0);
+  let z5 := Store.setU8(p, 46, 237);
+  let z6 := Store.setU8(p, 47, 255);
+  -- row 0: filter=0, red, green
+  let r0p0 := mSetBE32(p, 49, 4278190335);
+  let r0p1 := mSetBE32(p, 53, 16711935);
+  -- row 1: filter=0, blue, yellow
+  let r1p0 := mSetBE32(p, 58, 65535);
+  let r1p1 := mSetBE32(p, 62, 4294902015);
+  let zadl := mSetBE32(p, 66, Store.adler32(p, 48, 18));
+  let idcrc := mSetBE32(p, 70, Store.crc32(p, 37, 33));
+  -- IEND chunk (offset 74, len 0, total 12 -> ends 86)
+  let ie1 := Store.setU8(p, 78, 73);
+  let ie2 := Store.setU8(p, 79, 69);
+  let ie3 := Store.setU8(p, 80, 78);
+  let ie4 := Store.setU8(p, 81, 68);
+  let iecrc := mSetBE32(p, 82, Store.crc32(p, 78, 4));
+  p
+
+partial def mTestDecodeImage() : u64 uses [Store] :=
+  let png := mBuildPng2x2();
+  let enc := Store.base64(png, 0, 86);
+  let dec := Store.base64Decode(enc, 0, Store.len(enc));
+  let img := if dec != 0 then Store.decodeImage(dec, 0, Store.len(dec)) else 0;
+  let w := if img != 0 && Store.len(img) = 24 then Store.u32(img, 0) else 0;
+  let h := if img != 0 && Store.len(img) = 24 then Store.u32(img, 4) else 0;
+  let p00 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 8) = 255 && Store.u8(img, 9) = 0 && Store.u8(img, 10) = 0 && Store.u8(img, 11) = 255 else false;
+  let p10 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 12) = 0 && Store.u8(img, 13) = 255 && Store.u8(img, 14) = 0 && Store.u8(img, 15) = 255 else false;
+  let p01 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 16) = 0 && Store.u8(img, 17) = 0 && Store.u8(img, 18) = 255 && Store.u8(img, 19) = 255 else false;
+  let p11 := if img != 0 && Store.len(img) = 24 then Store.u8(img, 20) = 255 && Store.u8(img, 21) = 255 && Store.u8(img, 22) = 0 && Store.u8(img, 23) = 255 else false;
+  let f1 := if img != 0 then Store.free(img) else 0;
+  let f2 := if dec != 0 then Store.free(dec) else 0;
+  let f3 := Store.free(enc);
+  let f4 := Store.free(png);
+  let bad := Store.decodeImage(mLitBad1(), 0, 3);
+  let f5 := if bad != 0 then Store.free(bad) else 0;
+  if w = 2 && h = 2 && p00 && p10 && p01 && p11 && bad = 0 then 1 else 0
+
+partial def main() : u64 uses [Console.Write, Store] :=
+  Console.exit(if mTestDecodeImage() = 1 then 0 else 14)

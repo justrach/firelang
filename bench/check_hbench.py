@@ -42,9 +42,9 @@ GOOD_FSQRT = 0x1E61C000  # fsqrt d0, d0
 # ldr Xt, [Xn, Xm, lsl #3]  (option=LSL, S=1 on 64-bit)
 LDR_X_LSL3 = 0xF8607800
 LDR_X_LSL3_MASK = 0xFFE0FC00
-# fmov dN, #4.0
-FMOV_D_4 = 0x1E621000
-FMOV_D_4_MASK = 0xFFFFFFE0
+# The loop uses caller-saved d7 for the hoisted FP comparison literal.
+FMOV_D7_4 = 0x1E621007  # fmov d7, #4.0
+FCMP_D0_D7 = 0x1E672000  # fcmp d0, d7
 # sub Xd, Xn, Xm, lsl #3  (56 = 64-8)
 SUB_LSL3 = 0xCB000C00
 SUB_LSL3_MASK = 0xFFE0FC00
@@ -59,11 +59,9 @@ CMP_LSR3 = 0xEB400C1F
 CMP_LSR3_MASK = 0xFFE0FC1F
 # cmp Xn, Xm, lsr #4  (i > (len-16)/16 ≡ i >= len>>4)
 CMP_LSR4 = 0xEB40101F
-# fcmp d0, d4  (hoisted f64 compare immediate in caller-saved d4)
-FCMP_D0_D4 = 0x1E642000
-# fcsel Dd, Dn, Dm, eq  (alias-safe RMW home update)
-FCSEL_EQ = 0x1E600C00
-FCSEL_EQ_MASK = 0xFFE0FC00
+# ldr/str Dd, [Xn, #imm] (unsigned offset in units of eight bytes)
+LDR_D_UOFF = 0xFD400000
+STR_D_UOFF = 0xFD000000
 
 
 def fire_cmd():
@@ -307,10 +305,11 @@ def check_formb_invert_fail_expr() -> None:
         print(f'formb_invert: {out}')
 
 
-# RMW homes must stay correct when another store aliases [bp,#k]:
+# Read-modify-write must see the latest store even if the two addresses alias:
 # 1) j restarts at 0 (j==i in-range)
 # 2) then-arm rec(i+1, i+1) (j'==i' every outer step)
 # 3) triangular rec(i+1, i+2) but the initial call is (0, 0)
+# 4) a variable offset aliases the first field only on the first iteration
 LOOP_ALIAS_SRC = r'''
 partial def wr(s: Bytes) : u64 uses [Io] :=
   try Io.write(Io.stdout, s)
@@ -345,6 +344,15 @@ partial def walkTri(m: MutBytes, i: u64, j: u64) : u64
   let s1 := byteSet64(m, j * 56, Float.add(byteGet64(m, j * 56), 4621819117588971520));
   walkTri(m, i, j + 1)
 
+partial def walkOffset(m: MutBytes, i: u64, j: u64) : u64
+  requires byteLen(m) >= 168
+:=
+  if i >= 3 then 0 else
+  if j >= 3 then walkOffset(m, i + 1, 0) else
+  -- With i=0 the first write changes m[0] from 0 to 1. Both later reads must see 1.
+  let s := byteSet64(m, j * 56 + i * 8, Float.add(byteGet64(m, i * 56), 4607182418800017408));
+  walkOffset(m, i, j + 1)
+
 partial def chk3(m: MutBytes, a: u64, b: u64, c: u64) : u64
   requires byteLen(m) >= 168
 :=
@@ -366,8 +374,12 @@ partial def main() : u64 uses [Io] :=
   let e := byteBuf(168);
   let t := byteBuf(168);
   let r := go(byteBufMutBytes(z), byteBufMutBytes(e), byteBufMutBytes(t));
-  let s := if r = 1 then lit("1\n") else lit("0\n");
+  let v := byteBuf(168);
+  let k := walkOffset(byteBufMutBytes(v), 0, 0);
+  let q := chk3(byteBufMutBytes(v), 4607182418800017408, 4611686018427387904, 4611686018427387904);
+  let s := if r = 1 && k = 0 && q = 1 then lit("1\n") else lit("0\n");
   let w := wr(s);
+  let d3 := byteBufDrop(v);
   let d0 := byteBufDrop(z);
   let d1 := byteBufDrop(e);
   let d2 := byteBufDrop(t);
@@ -387,7 +399,27 @@ def check_loop_alias_rmw() -> None:
         if p.returncode != 0 or p.stdout.strip() != '1':
             raise AssertionError(
                 f'loop_alias RMW alias rc={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}')
-    print('loop_alias RMW j==i / i+1,i+1 / triangular(0,0) OK')
+    print('loop_alias RMW j==i / i+1,i+1 / triangular(0,0) / variable offset OK')
+
+
+def check_velocity_reloads(words):
+    # Keeping fields in FP registers and fixing them up with FCSEL missed
+    # stores at variable offsets. Check the replacement in the pair loop:
+    # after sqrt, load and store each velocity, then repeat for the other
+    # body. The second load must follow the first store for each field.
+    expected = [op + (offset // 8 << 10) for offset in (24, 32, 40) * 2
+                for op in (LDR_D_UOFF, STR_D_UOFF)]
+    accesses = None
+    for w in words:
+        if w & 0xFFFFFC00 == GOOD_FSQRT:
+            accesses = []
+        elif w & 0xFC000000 == 0x14000000:  # unconditional branch
+            accesses = None
+        elif accesses is not None and (w & 0xFFFFFC00) in expected:
+            accesses.append(w & 0xFFFFFC00)
+            if accesses == expected:
+                return
+    raise AssertionError('02_nbody missing ordered FP64 loads and stores for the two velocity updates')
 
 
 def main():
@@ -423,8 +455,7 @@ def main():
             raise AssertionError('02_nbody missing FSQRT d0,d0 encoding 0x1E61C000')
         if not any((w & SUB_LSL3_MASK) == SUB_LSL3 for w in words):
             raise AssertionError('02_nbody missing sub xN, xN, xN, lsl #3 for *56')
-        if not any((w & FCSEL_EQ_MASK) == FCSEL_EQ for w in words):
-            raise AssertionError('02_nbody missing fcsel Dd, Dn, Dm, eq for RMW alias')
+        check_velocity_reloads(words)
         qs = fire_exes['05_quicksort'].read_bytes()
         qw = struct.unpack('<%dI' % (len(qs) // 4), qs[:len(qs) // 4 * 4])
         if not any((w & LDR_X_LSL3_MASK) == LDR_X_LSL3 for w in qw):
@@ -437,10 +468,10 @@ def main():
             raise AssertionError('05_quicksort missing cmp xN, xN, lsr #3')
         mandel = fire_exes['04_mandelbrot'].read_bytes()
         mw = struct.unpack('<%dI' % (len(mandel) // 4), mandel[:len(mandel) // 4 * 4])
-        if not any((w & FMOV_D_4_MASK) == FMOV_D_4 for w in mw):
-            raise AssertionError('04_mandelbrot missing fmov dN, #4.0')
-        if FCMP_D0_D4 not in mw:
-            raise AssertionError('04_mandelbrot missing fcmp d0, d4 for hoisted 4.0')
+        if FMOV_D7_4 not in mw:
+            raise AssertionError('04_mandelbrot missing fmov d7, #4.0')
+        if FCMP_D0_D7 not in mw[mw.index(FMOV_D7_4) + 1:]:
+            raise AssertionError('04_mandelbrot missing fcmp d0, d7 after hoisted 4.0')
     check_formb_invert_fail_expr()
     check_floatd_live_reg_soundness()
     print('hbench RESULT= parity OK')
