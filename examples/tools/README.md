@@ -96,13 +96,22 @@ Both build scripts compile the five checked Fire programs in `examples/tools/pur
 
 `examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the five utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds only the five utilities for Linux. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
 
-To measure the current checkout, run these commands from the repository root. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
+Run these commands from the repository root. The first command counts physical lines in each full C shim, including comments and code for other platforms. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
 
 ```sh
 wc -l runtime/os.c runtime/os_win.c runtime/heap.c runtime/float.c
 wc -c examples/tools/pure/*.fire
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c
 sh bootstrap/build.sh --seed
+```
+
+On macOS or Linux, this additional count shows the nonblank lines Clang emits from `runtime/os.c` for its default target. The line markers exclude headers. Preprocessing removes comments, directives and inactive platform branches. Report this target-specific count alongside the physical count when reviewing the [runtime size guidance](../../AGENTS.md).
+
+```sh
+clang -std=c11 -E runtime/os.c | awk '
+  /^# [0-9]+ / { source = ($3 == "\"runtime/os.c\""); next }
+  source && NF { lines++ }
+  END { print lines, "nonblank preprocessed runtime/os.c lines" }'
 ```
 
 | Command | Try it | What it does |

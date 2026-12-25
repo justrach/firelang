@@ -777,6 +777,35 @@ static void test_wave3a_os(const char *root) {
     bm3 = fire_os_buf_grow(bm3, 513);
     CHECK(bm3->error == 0 && bm3->len == 513 && bm3->cap >= 513 && bm3->data[0] == 'M' && bm3->data[511] == 'M' && bm3->data[512] == 0);
     CHECK(fire_os_buf_free(bm3) == 0);
+    /* A mapped prefix has positive length and zero capacity. Appending must
+       promote it before writing, preserving both the prefix and word padding. */
+    char sub[512];
+    join_path(sub, sizeof(sub), root, "sub");
+    FireBytes sub_path = cbytes(sub);
+    uint64_t subfd = expect_ok(fire_os_open(&sub_path, FIRE_O_RDONLY | FIRE_O_DIRECTORY, 0));
+    const char *leaves[] = {"1234567", "12345678", "123456789"};
+    for (size_t i = 0; i < 3; ++i) {
+        FireBytes leaf = cbytes(leaves[i]);
+        CHECK(fire_os_close(expect_ok(fire_os_openat(subfd, &leaf, FIRE_O_CREAT | FIRE_O_WRONLY, 0600))) == 0);
+    }
+    FireByteBuf *names = (FireByteBuf *)(uintptr_t)expect_ok(fire_os_map_file(brfd));
+    CHECK(buf_trunc(names, 8)->cap == 0);
+    CHECK(expect_ok(fire_os_dir_readnames(subfd, names)) == 3);
+    CHECK(names->error == 0 && names->cap >= names->len && names->len == 64);
+    CHECK(memcmp(names->data, big_data, 8) == 0);
+    unsigned seen = 0;
+    for (size_t at = 8; at < names->len;) {
+        uint64_t n = buf_get64(names, at / 8) >> 8;
+        CHECK(n >= 7 && n <= 9);
+        size_t next = at + 8 + ((n + 7) & ~7ULL);
+        CHECK(next <= names->len && !memcmp(names->data + at + 8, leaves[n - 7], n));
+        for (size_t j = at + 8 + n; j < next; ++j) CHECK(names->data[j] == 0);
+        seen |= 1U << (n - 7);
+        at = next;
+    }
+    CHECK(seen == 7 && expect_ok(fire_os_dir_readnames(subfd, names)) == 0 && names->len == 64);
+    for (size_t i = 0; i < 3; ++i) CHECK(unlinkat((int)subfd, leaves[i], 0) == 0);
+    CHECK(fire_os_close(subfd) == 0 && fire_os_buf_free(names) == 0);
     CHECK(fire_os_close(brfd) == 0 && unlink(p_big) == 0);
 
     /* Verify file on disk was untouched by COW write */

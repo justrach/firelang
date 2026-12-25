@@ -1522,8 +1522,8 @@ def shortHash(w: u64, n: u64) : u64 :=
 def sKeyHash() : u64 := 1520
 def sKeyEnd() : u64 := 1528  -- end of its text while findCell reads it
 
--- For 8..16 byte texts in small arrays a guessed entry number often saves the
--- hash. Confirm both its index and its full text before returning the cell.
+-- For texts of at least 8 bytes in small arrays a guessed entry number often
+-- saves the hash. Confirm its index, type and full text before returning the cell.
 def sGuess() : u64 := 4304 -- the place for what is looked for now, or noGuess()
 def textGuesses() : u64 := 1130496
 def fewEntries() : u64 := 128
@@ -1568,7 +1568,7 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
   else if p < byteGet64(m, sKeyEnd()) then
     let d := Bit.sub(byteGet(m, Bit.and(p, k)), 48);
     let n := Bit.add(Bit.mul(acc, 10), d);
-    if d < 10 && (n != 0 || Bit.add(p, 1) = byteGet64(m, sKeyEnd())) && spanLen(byteGet64(m, sKey())) <= 16 then findCell(m, k, a, v, Bit.add(p, 1), n)
+    if d < 10 && (n != 0 || Bit.add(p, 1) = byteGet64(m, sKeyEnd())) then findCell(m, k, a, v, Bit.add(p, 1), n)
     else
       let s := byteGet64(m, sKey());
       if Bit.and(d, 255) = 253 && p = spanOff(s) then findCell(m, k, a, v, Bit.add(p, 1), 0) -- a minus
@@ -1601,9 +1601,9 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
       let h := byteGet64(m, sLastHash());
       let q1 := byteSet64(m, sKey(), last);
       findCell(m, k, a, never(), h, h)
-    else if acc = 0 && Bit.sub(spanLen(s), 8) <= 8 && byteGet64(m, Bit.and(Bit.add(a, 24), k)) <= fewEntries() then
+    else if acc = 0 && spanLen(s) >= 8 && byteGet64(m, Bit.and(Bit.add(a, 24), k)) <= fewEntries() then
       let w := Bit.xor(byteGet64(m, Bit.and(spanOff(s), k)), 0);
-      if Bit.sub(Bit.and(w, 255), 48) < 10 then findCell(m, k, a, v, never(), 1) else
+      if Bit.sub(Bit.and(w, 255), 48) < 10 && spanLen(s) <= 16 then findCell(m, k, a, v, never(), 1) else
       let last := Bit.add(spanOff(s), Bit.sub(spanLen(s), 8));
       let mix := Bit.add(w, Bit.mul(byteGet64(m, Bit.and(last, k)), hashMul()));
       let at := textGuesses() + Bit.shr(Bit.mul(Bit.xor(mix, a), hashMul()), 56) * 8;
@@ -1612,7 +1612,9 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
       let x := Bit.xor(w, byteGet64(m, Bit.and(spanOff(have), k)));
       let y := Bit.xor(byteGet64(m, Bit.and(last, k)), byteGet64(m, Bit.and(Bit.add(spanOff(have), Bit.sub(spanLen(s), 8)), k)));
       let z := Bit.or(Bit.or(x, y), Bit.and(Bit.xor(have, s), 1073741823));
-      if Bit.or(z, Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32)) = 0 && byteGet64(m, at) < byteGet64(m, Bit.and(Bit.add(a, 24), k)) then Bit.add(entry, 8)
+      let same := Bit.or(z, Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32)) = 0 && byteGet64(m, at) < byteGet64(m, Bit.and(Bit.add(a, 24), k));
+      -- Equal ends cover short texts. A longer one can differ anywhere in the middle.
+      if same && (spanLen(s) <= 16 || diffWords(m, k, Bit.add(spanOff(have), 8), Bit.add(spanOff(s), 8), Bit.sub(spanLen(s), 16)) = 0) then Bit.add(entry, 8)
       else
         let q1 := byteSet64(m, sGuess(), at);
         findCell(m, k, a, v, never(), 1)
@@ -1640,7 +1642,7 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
         let q5 := byteSet64(m, sLastKey(), s);
         let q6 := byteSet64(m, sLastHash(), h);
         findCell(m, k, a, never(), h, h)
-    else if spanLen(s) = 0 || spanLen(s) = 17 then -- a minus and 16 digits
+    else if spanLen(s) = 0 || spanLen(s) >= 17 then -- textKey handles the remaining integer case, a minus and 16 digits
       let h := textKey(m, k, s);
       findCell(m, k, a, never(), h, h)
     else
@@ -3506,12 +3508,11 @@ partial def dfaSearch(m: MutBytes, k: u64, re: u64, s: u64, p: u64, e: u64) : u6
     dfaSearch(m, k, re, u, if u > 3 then Bit.add(at, 1) else never(), e)
 
 -- Runs the anchored automaton sDfaRe from p, leaving the end of the longest match in sMatchHi. That of the longest
--- one so far is hi, 0 if there is none.
+-- one so far is hi, 0 if there is none. Returns the position of the terminal transition.
 def sDfaRe() : u64 := 4280
 partial def dfaLongest(m: MutBytes, k: u64, s: u64, p: u64, e: u64, hi: u64) : u64
   requires okMem(byteLen(m), k)
 :=
-  if p = never() then byteSet64(m, sMatchHi(), hi) else
   let c := if p < e then byteGet(m, Bit.and(p, k)) else 256;
   let t := byteGet64(m, Bit.and(Bit.add(s, Bit.shl(c, 3)), k));
   if t > 3 then
@@ -3520,7 +3521,10 @@ partial def dfaLongest(m: MutBytes, k: u64, s: u64, p: u64, e: u64, hi: u64) : u
   else
     let u := if t != 0 then t else dfaStep(m, k, byteGet64(m, sDfaRe()), s, c);
     let w := if p >= e then byteSet64(m, sTouched(), 1) else 0;
-    dfaLongest(m, k, Bit.sub(u, Bit.and(u, 1)), if u > 3 then Bit.add(p, 1) else never(), e, if Bit.and(u, 1) = 1 then p else hi)
+    let end := if Bit.and(u, 1) = 1 then p else hi;
+    if u > 3 then dfaLongest(m, k, Bit.sub(u, Bit.and(u, 1)), Bit.add(p, 1), e, end) else
+    let q := byteSet64(m, sMatchHi(), end);
+    p
 
 -- First occurrence of literal s at or after p, or never(). `pat` repeats its rarest byte, which
 -- sits at offset `off`; candidates come from scanning for that byte.
@@ -3939,6 +3943,37 @@ partial def litMatch(m: MutBytes, k: u64, re: u64, p: u64, e: u64) : u64
   let q2 := byteSet64(m, sMatchHi(), Bit.add(at, spanLen(s)));
   if k = 1 then litMatch(m, k, re, never(), e) else if at = never() then 0 else 1
 
+-- A failed anchored scan reached state s just before p. If a new start here would
+-- take the same transition, without accepting, its entire remaining scan must
+-- fail too. Stop at the first unknown or different transition. This keeps a run
+-- of possible starts (e.g. a repeated class before an unmet assertion) from
+-- inducing a fresh scan of the whole suffix at each byte.
+partial def skipFailed(m: MutBytes, k: u64, re: u64, p: u64, stop: u64, s: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if p >= stop || s <= 3 || Bit.and(s, 1) != 0 then p else
+  let ctx := byteGet64(m, Bit.and(Bit.add(s, dfaContext()), k));
+  let start := byteGet64(m, Bit.and(Bit.add(Bit.add(re, rxAnchor()), Bit.shl(ctx, 3)), k));
+  if start = 0 then p else
+  let off := Bit.shl(byteGet(m, Bit.and(p, k)), 3);
+  let next := byteGet64(m, Bit.and(Bit.add(s, off), k));
+  let fresh := byteGet64(m, Bit.and(Bit.add(start, off), k));
+  if next != fresh || next <= 3 || Bit.and(next, 1) != 0 then p
+  else skipFailed(m, k, re, Bit.add(p, 1), stop, next)
+
+-- For short failures simply try the next byte. Re-read the start state here:
+-- dfaStep may have dropped the entire cache during the failed scan.
+partial def afterMiss(m: MutBytes, k: u64, re: u64, base: u64, from: u64, stop: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let p := Bit.add(from, 1);
+  if Bit.sub(stop, from) < 8 then p else
+  let ctx := contextAt(m, k, re, base, from);
+  let start := ld(m, k, Bit.add(Bit.add(re, rxAnchor()), Bit.shl(ctx, 3)));
+  if start = 0 then p else
+  let t := ld(m, k, Bit.add(start, Bit.shl(byteGet(m, Bit.and(from, k)), 3)));
+  skipFailed(m, k, re, p, stop, t)
+
 -- Leftmost-longest match of re at or after p in a text starting at base. Returns its start,
 -- also left in sMatchLo with the end in sMatchHi, or 0 when there is none.
 partial def rxFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u64
@@ -3963,8 +3998,8 @@ partial def rxFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u6
     let start := byteGet64(m, Bit.and(Bit.add(re, rxAnchor()), k));
     let s0 := if start != 0 && Bit.and(flags, 2) = 0 then start else dfaStart(m, k, re, contextAt(m, k, re, base, from), 0);
     let q0 := byteSet64(m, sDfaRe(), re);
-    let q2 := dfaLongest(m, k, s0, from, e, 0);
-    if byteGet64(m, sMatchHi()) = 0 then rxFind(m, k, re, base, Bit.add(from, 1), e)
+    let stop := dfaLongest(m, k, s0, from, e, 0);
+    if byteGet64(m, sMatchHi()) = 0 then rxFind(m, k, re, base, afterMiss(m, k, re, base, from, stop), e)
     else
       let q3 := byteSet64(m, sMatchLo(), from);
       rxFind(m, k, re, base, never(), e)
@@ -8732,8 +8767,11 @@ partial def matchEnd(m: MutBytes, k: u64, q: u64) : u64
     let q0 := byteSet64(m, sDfaRe(), re);
     let start := byteGet64(m, Bit.and(Bit.add(re, rxAnchor()), k));
     let s0 := if start != 0 && Bit.and(byteGet64(m, Bit.and(re, k)), 2) = 0 then start else dfaStart(m, k, re, contextAt(m, k, re, byteGet64(m, sSubBase()), q), 0);
-    let q1 := if k != 0 then dfaLongest(m, k, s0, q, e, 0) else 0;
-    byteGet64(m, sMatchHi());
+    let stop := if k != 0 then dfaLongest(m, k, s0, q, e, 0) else 0;
+    let end := byteGet64(m, sMatchHi());
+    -- On failure tell the caller where to resume the search.
+    let q1 := if end = 0 then byteSet64(m, sMatchLo(), afterMiss(m, k, re, byteGet64(m, sSubBase()), q, stop)) else 0;
+    end;
   if k = 1 then matchEnd(m, k, never()) else r
 
 -- Replaces a match at q if there is one: copies what precedes it from `from` on to d and puts the
@@ -8794,7 +8832,9 @@ partial def swap(m: MutBytes, k: u64, p: u64, z: u64, from: u64, d: u64) : u64
     if up = 0 then
       let to := swapOne(m, k, q, from, d);
       let end := byteGet64(m, sMatchHi());
-      if end = 0 then swap(m, k, p, Bit.xor(z, low), from, d) else swap(m, k, Bit.sub(end, 64), 0, end, to)
+      if end != 0 then swap(m, k, Bit.sub(end, 64), 0, end, to)
+      else if byteGet64(m, sMatchLo()) > Bit.add(q, 1) then swap(m, k, Bit.sub(byteGet64(m, sMatchLo()), 64), 0, from, d)
+      else swap(m, k, p, Bit.xor(z, low), from, d)
     else
       let at := Bit.add(d, Bit.sub(q, from));
       let q1 := byteSet64(m, Bit.and(d, k), byteGet64(m, Bit.and(from, k)));
@@ -8871,7 +8911,9 @@ partial def swapKeep(m: MutBytes, k: u64, p: u64, z: u64, from: u64, d: u64) : u
     let up := if byteGet64(m, sSwapKind()) = 1 then Bit.add(z, low) else if byteGet64(m, sSwapKind()) = 2 then Bit.shl(low, 1) else 0;
     let q := Bit.add(p, ctz(z));
     let end := if up = 0 then matchEnd(m, k, q) else Bit.add(p, ctz(up));
-    if end = 0 then swapKeep(m, k, p, Bit.xor(z, low), from, d)
+    if end = 0 then
+      if byteGet64(m, sMatchLo()) > Bit.add(q, 1) then swapKeep(m, k, Bit.sub(byteGet64(m, sMatchLo()), 64), 0, from, d)
+      else swapKeep(m, k, p, Bit.xor(z, low), from, d)
     else if from != q then -- first what precedes the match, with the start of the replacement
       let q1 := byteSet64(m, Bit.and(d, k), byteGet64(m, Bit.and(from, k)));
       let q2 := if Bit.sub(q, from) > 8 then copyWords(m, k, d, from, q) else 0;

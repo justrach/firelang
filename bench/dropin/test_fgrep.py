@@ -696,7 +696,7 @@ def messages(stderr):
 
 
 def more_cases():
-    """GNU grep features beyond the portable subset, as (label, args, stdin, sort_for_dir, grep_only)."""
+    """GNU grep features beyond the portable subset, as (label, args, stdin, recursive, grep_only)."""
     one = [
         # Binary input: `FILE: binary file matches` goes to stderr.
         ['needle', 'nul_first.bin'], ['needle', 'nul_last.bin'], ['needle', 'nul_far.bin'],
@@ -968,7 +968,7 @@ def check_denied(ref_grep, candidate, root, env):
             results = []
             for binary in (ref_grep, tool):
                 run = subprocess.run([str(binary), *args], cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, **other)
-                results.append((run.returncode, sorted(run.stdout.splitlines()), sorted(messages(run.stderr))))
+                results.append((run.returncode, run.stdout, messages(run.stderr)))
             if results[0] != results[1]:
                 raise AssertionError(f'{args} without permission: expected {results[0]}, got {results[1]}')
     finally:
@@ -1158,7 +1158,7 @@ def run_suite(candidate, random_cases, seed):
         settle(work)
         env = make_env(home)
 
-        # Tuple: (label, args, stdin_data, sort_for_dir, grep_only)
+        # Tuple: (label, args, stdin_data, recursive, grep_only)
         rng = random.Random(7)
         words = [''.join(rng.choice('abcdef') for _ in range(rng.randint(2, 6))) + rng.choice(['', '', '1']) for _ in range(400)]
         (work / 'words.txt').write_text('\n'.join(' '.join(rng.choice(words) + rng.choice(['', 'Q', '_'])
@@ -1272,13 +1272,15 @@ def run_suite(candidate, random_cases, seed):
 
         passed = 0
         skipped_rg = 0
-        for label, args, stdin_data, sort_for_dir, grep_only in cases:
+        for label, args, stdin_data, recursive, grep_only in cases:
             if rg_mode and grep_only:
                 skipped_rg += 1
                 continue
 
             ref = run_tool(ref_grep, args, work, env, stdin_data)
-            cand = run_tool(candidate, args, work, env, stdin_data)
+            # Optional rg self-check uses one worker like the host grep. Its
+            # default worker pool may emit explicit file operands out of order.
+            cand = run_tool(candidate, ['-j', '1', *args] if rg_mode else args, work, env, stdin_data)
 
             if cand.returncode != ref.returncode:
                 raise AssertionError(
@@ -1293,21 +1295,17 @@ def run_suite(candidate, random_cases, seed):
             elif messages(cand.stderr) != messages(ref.stderr):
                 raise AssertionError(f'{label}: stderr on rc={cand.returncode}: expected {ref.stderr[:200]!r}, got {cand.stderr[:200]!r}')
 
-            # For rg multi-file runs without -j 1, worker scheduling can reorder files.
-            multi_file_rg = rg_mode and any(not a.startswith('-') for a in args[2:])
-            if sort_for_dir or multi_file_rg:
-                c_out = sorted(cand.stdout.splitlines(keepends=True))
-                r_out = sorted(ref.stdout.splitlines(keepends=True))
-            else:
-                c_out = cand.stdout
-                r_out = ref.stdout
-
-            if c_out != r_out:
+            if cand.stdout != ref.stdout:
                 raise AssertionError(
                     f'{label}: stdout mismatch\nargs={args!r}\n'
                     f'expected={ref.stdout[:300]!r}\ngot     ={cand.stdout[:300]!r}'
                 )
             passed += 1
+            if recursive and not candidate.samefile(ref_grep):
+                parallel = run_tool(candidate, ['-j', '4', *args], work, env, stdin_data)
+                if (parallel.returncode, parallel.stdout, parallel.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+                    raise AssertionError(f'{label}: -j 4 differs from default for {args!r}')
+                passed += 1
 
         if gnu and not rg_mode:
             check_random(candidate, ref_grep, work, env, random_cases, seed)
@@ -1624,7 +1622,7 @@ def check_large_files(candidate, ref_grep, root, env):
     for number, (args, names) in enumerate(cases):
         def shape(result):
             code, out, err = result
-            return code, sorted(out.splitlines()) if '-r' in args else out, len(err.splitlines())
+            return code, out, len(err.splitlines())
         want = shape(run_threads(ref_grep, [*args, *names], None, work, env))
         for threads in ('2', '4', '8') if number % 2 else ('1', '3', '4'):
             got = shape(run_threads(candidate, [*args, *names], threads, work, env))
@@ -2628,19 +2626,19 @@ def check_threads(candidate, ref_grep, root, env):
             expect(f'{label}, both streams', threads, run_threads(candidate, args, threads, root, env, typed, merged=True), both)
             passed += 2
 
-    # output into the tree that is being searched
+    # Keep the same inode across runs. The -c listing includes the output
+    # file itself, so deleting and recreating it can change traversal order.
+    target = root / 'tree/many/output.txt'
     for args in (['-r', 'needle', 'tree'], ['-r', '-s', '-n', 'needle', 'tree'], ['-r', '-c', 'needle', 'tree']):
         want = None
         for threads in THREADS:
-            target = root / 'tree/many/output.txt'
             with open(target, 'wb') as out:
                 done = run_threads(candidate, args, threads, root, env, stdout=out)
-            got = (done[0], b''.join(sorted(target.read_bytes().splitlines(True))) if '-c' in args else target.read_bytes(), done[2])
-            target.unlink()
+            got = (done[0], target.read_bytes(), done[2])
             want = want or got
-            if '-c' not in args:
-                expect(f'output inside the tree {args}', threads, got, want)
+            expect(f'output inside the tree {args}', threads, got, want)
             passed += 1
+    target.unlink()
 
     # nobody reads the output, or it cannot be written
     for args in (['-r', 'needle', 'tree'], ['-r', '-l', 'needle', 'tree']):

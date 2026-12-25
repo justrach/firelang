@@ -320,19 +320,29 @@ FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (de) fire_os_buf_append(out, &(FireBytes){(const uint8_t *)de->d_name, strlen(de->d_name)});
     uint64_t tag = de ? 1ULL + de->d_type : 0; pthread_mutex_unlock(&s->lock); return make_pair(tag, err);
 }
-/* The name has at least one byte and is in a buffer that goes on for 7 more, which may be `dst` further on. */
-static void pack_rec(FireByteBuf *dst, const uint64_t hdr[8], const char *name) {
-    uint64_t n = hdr[7], size = 64 + ((n + 7ULL) & ~7ULL), w, k = 0;
-    if (dst->len + size > dst->cap) buf_ensure_cap(dst, dst->len + size);
-    uint8_t *p = dst->data + dst->len; dst->len += size;
-    for (; k + 8 < n; k += 8) { memcpy(&w, name + k, 8); memcpy(p + 64 + k, &w, 8); }
-    memcpy(&w, name + k, 8); w &= ~0ULL >> (64 - 8 * (n - k)); memcpy(p + 64 + k, &w, 8); memcpy(p, hdr, 64);
+/* Both directory formats have a word-aligned header and a zero-padded name.
+   In-place batches reserve all their space before reading. Move the name first
+   because its source can overlap the record we are writing. */
+static int pack_rec(FireByteBuf *dst, const uint64_t *header, size_t head, const char *name, size_t n) {
+    size_t pad = -n & 7, end = dst->len + head + n + pad;
+    if (end > dst->cap) buf_ensure_cap(dst, head == 8 && end < BULK_CAP ? BULK_CAP : end);
+    uint8_t *out = dst->data + dst->len;
+    memmove(out + head, name, n);
+    memset(out + head + n, 0, pad);
+    memcpy(out, header, head);
+    dst->len = end;
+    return 1;
 }
-static int is_dot(const char *n, uint64_t len) { return n[0] == '.' && (len == 1 || (len == 2 && n[1] == '.')); }
+static int pack_name(FireByteBuf *dst, const struct dirent *de, size_t n) {
+    const char *s = de->d_name;
+    if (!n || (s[0] == '.' && (n == 1 || (n == 2 && s[1] == '.')))) return 0;
+    uint64_t tag = n << 8 | de->d_type;
+    return pack_rec(dst, &tag, 8, s, n);
+}
 static int pack_stat_rec(FireByteBuf *dst, uint64_t fd, const char *name, uint64_t n) {
     FireStat f; if (fire_os_fstatat(fd, &(FireBytes){(const uint8_t *)name, n}, &f, FIRE_AT_SYMLINK_NOFOLLOW)) return 0;
     if (f.kind == FIRE_DT_DIR) f.nlink = f.size = 0;
-    pack_rec(dst, (uint64_t[]){f.kind, f.mode, f.nlink, f.dev, f.ino, f.size, f.blocks, n}, name); return 1;
+    return pack_rec(dst, (uint64_t[]){f.kind, f.mode, f.nlink, f.dev, f.ino, f.size, f.blocks, n}, 64, name, n);
 }
 #ifdef __APPLE__
 /* What getattrlistbulk gives for an entry of which it gives all that is asked for, after its size and the bits. */
@@ -341,26 +351,31 @@ typedef struct __attribute__((packed)) {
     union { struct __attribute__((packed)) { uint32_t inside, mount; int64_t alloc; } dir;
             struct __attribute__((packed)) { uint32_t links; int64_t size, alloc; } file; } of;
 } BulkEntry;
-static uint64_t readbulk_apple(int fd, FireByteBuf *dst, uint64_t *err) {
+#endif
+/* The next entries of the open directory fd, each with its stat. */
+FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) {
+    if (!dst || fd > INT_MAX) return invalid();
+    uint64_t count = 0, err = 0; dst->len = 0;
+#ifdef __APPLE__
     const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
                    nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_TOTALSIZE | ATTR_FILE_ALLOCSIZE;
     struct attrlist al = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | nc, 0, nd, nf, 0};
-    /* Read into the second half, but for 8 bytes (see pack_rec). No record gets twice as long, so those made of it never
-       reach what is left. The pool keeps a buffer of this size, so one lasts for a whole walk. */
+    /* A name follows at least 32 bytes of attributes. The packed result is at
+       most twice as long, so it cannot reach unread input in the second half. */
     enum { HALF = BULK_CAP / 2 }; buf_ensure_cap(dst, BULK_CAP);
-    const char *raw = (char *)dst->data + HALF, *end = raw + HALF - 8; int nent; uint64_t count = 0;
-    while (!count && !*err && (nent = getattrlistbulk(fd, &al, dst->data + HALF, HALF - 8, 0)) != 0) {
-        if (nent < 0) { *err = clamp_err(map_errno(errno), 0, 0); break; }
+    const char *raw = (char *)dst->data + HALF, *end = raw + HALF; int nent;
+    while (!count && !err && (nent = getattrlistbulk((int)fd, &al, dst->data + HALF, HALF, 0)) != 0) {
+        if (nent < 0) { err = clamp_err(map_errno(errno), 0, 0); break; }
         const char *cur = raw;
         for (int i = 0; i < nent && end - cur >= 4; ++i) {
             uint32_t elen, bad = 0; memcpy(&elen, cur, 4);
-            if (elen < 36 || elen > (size_t)(end - cur)) { *err = FIRE_OS_ERR_FAILURE; break; }
+            if (elen < 36 || elen > (size_t)(end - cur)) { err = FIRE_OS_ERR_FAILURE; break; }
             const char *entry = cur, *p = cur + 24; cur += elen;
             attribute_set_t r; memcpy(&r, entry + 4, sizeof(r));
             if (r.commonattr & ATTR_CMN_ERROR) { memcpy(&bad, p, 4); p += 4; }
             BulkEntry e; memcpy(&e.name, p, sizeof(e.name));
             int64_t at = p - entry + e.name.attr_dataoffset, n = (int64_t)e.name.attr_length - 1;
-            if (!(r.commonattr & ATTR_CMN_NAME) || at < 0 || n <= 0 || at + n >= elen || entry[at + n]) continue;
+            if (!(r.commonattr & ATTR_CMN_NAME) || at < 32 || n <= 0 || at + n >= elen || entry[at + n]) continue;
             int dir = r.dirattr == nd && !r.fileattr;
             if (!bad && (r.commonattr & nc) == nc && (dir || (r.fileattr == nf && !r.dirattr)) && (size_t)(cur - p) >= sizeof(e)) {
                 memcpy(&e, p, sizeof(e));
@@ -370,20 +385,11 @@ static uint64_t readbulk_apple(int fd, FireByteBuf *dst, uint64_t *err) {
             if (!bad) {
                 uint64_t kind = dir ? FIRE_DT_DIR : e.obj == FIRE_VREG ? FIRE_DT_REG : FIRE_DT_LNK;
                 int64_t size = dir ? (int64_t)e.of.dir.inside + 1 : e.of.file.size, alloc = dir ? e.of.dir.alloc : e.of.file.alloc;
-                pack_rec(dst, (uint64_t[]){kind, kind << 12 | (e.access & 07777U), dir ? 0 : e.of.file.links, (uint64_t)e.dev, e.ino,
-                    size > 0 ? (uint64_t)size : 0, alloc > 0 ? ((uint64_t)alloc + 511) / 512 : 0, (uint64_t)n}, entry + at); ++count;
-            } else count += (uint64_t)pack_stat_rec(dst, (uint64_t)fd, entry + at, (uint64_t)n);
+                count += pack_rec(dst, (uint64_t[]){kind, kind << 12 | (e.access & 07777U), dir ? 0 : e.of.file.links, (uint64_t)e.dev, e.ino,
+                    size > 0 ? (uint64_t)size : 0, alloc > 0 ? ((uint64_t)alloc + 511) / 512 : 0, (uint64_t)n}, 64, entry + at, (size_t)n);
+            } else count += (uint64_t)pack_stat_rec(dst, fd, entry + at, (uint64_t)n);
         }
     }
-    return count;
-}
-#endif
-/* The next entries of the open directory fd, each with its stat. */
-FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) {
-    if (!dst || fd > INT_MAX) return invalid();
-    uint64_t count = 0, err = 0; dst->len = 0;
-#ifdef __APPLE__
-    count = readbulk_apple((int)fd, dst, &err);
 #else
     FireByteBuf *names = fire_os_buf_alloc(0); err = fire_os_dir_readnames(fd, names)->words[1];
     for (uint64_t at = 0, n; at < names->len; at += 8 + ((n + 7ULL) & ~7ULL)) {
@@ -398,32 +404,22 @@ FireBuffer *fire_os_dir_readnames(uint64_t fd, FireByteBuf *dst) {
     if (!dst || fd > INT_MAX || dst->len % 8) return invalid();
     uint64_t count = 0; int err = 0; const struct dirent *de;
 #ifdef __linux__
-    for (long got = 1; got > 0;) { /* packed in place, since no record gets longer; 8 bytes are left to read past the last */
-        buf_ensure_cap(dst, dst->len + (dst->len ? 32768 : BULK_CAP)); uint8_t *in = dst->data + dst->len, *out = in, *end = in;
-        if ((got = syscall(SYS_getdents64, (int)fd, in, 32760)) < 0) err = errno; else end += got;
-        while (in < end) {
-            de = (void *)in; const char *s = de->d_name; uint64_t tag = de->d_type, n = 0, w, z; in += de->d_reclen;
-            if (s[0] == '.' && is_dot(s, strlen(s))) continue;
-            for (;; n += 8) { /* the lowest bit of z is the top bit of the first zero byte of w */
-                memcpy(&w, s + n, 8); z = (w - 0x0101010101010101ULL) & ~w & 0x8080808080808080ULL;
-                if (z) w &= ((z & -z) >> 7) - 1;
-                memcpy(out + 8 + n, &w, 8); if (z) break;
-            }
-            n += (uint64_t)__builtin_ctzll(z) >> 3; tag |= n << 8; memcpy(out, &tag, 8); out += 8 + ((n + 7) & ~7ULL); ++count;
+    for (;;) { /* The 8-byte header is shorter than a dirent, so the output never overtakes the input. */
+        buf_ensure_cap(dst, dst->len + (dst->len ? 32768 : BULK_CAP));
+        uint8_t *in = dst->data + dst->len;
+        long got = syscall(SYS_getdents64, (int)fd, in, 32768);
+        if (got <= 0) { if (got < 0) err = errno; break; }
+        for (long at = 0; at < got;) {
+            de = (void *)(in + at);
+            at += de->d_reclen;
+            count += pack_name(dst, de, strlen(de->d_name));
         }
-        dst->len = (uint64_t)(out - dst->data);
     }
 #else
     /* The stream stays until fire_os_close: it cannot be closed without the descriptor. */
     DirSlot *slot = dir_slot((int)fd, 1); if (!slot) return make_pair(0, FIRE_OS_ERR_FAILURE); else pthread_mutex_lock(&slot->lock);
     DIR *dp = slot->dp ? slot->dp : slot->own ? slot->own : (slot->own = fdopendir((int)fd)); int *e = &errno; /* a call per directory, not per name */
-    while (dp && (*e = 0, de = readdir(dp))) {
-        const uint64_t n = de->d_namlen, tag = n << 8 | de->d_type; const char *s = (const char *)de + offsetof(struct dirent, d_name);
-        if (n == 0 || is_dot(s, n)) continue; else if (dst->cap - dst->len < n + 15) buf_ensure_cap(dst, dst->len + BULK_CAP);
-        uint8_t *out = dst->data + dst->len; uint64_t w; dst->len += 8 + ((n + 7) & ~7ULL); ++count; memcpy(out, &tag, 8);
-        for (uint64_t i = 0; i + 8 < n; i += 8) memcpy(out + 8 + i, s + i, 8); /* then the last 1 to 8 bytes: other fields precede a short name */
-        memcpy(&w, s + n - 8, 8); w >>= 56 - (n - 1) % 8 * 8; memcpy(out + 8 + (n - 1) / 8 * 8, &w, 8);
-    }
+    while (dp && (*e = 0, de = readdir(dp))) count += pack_name(dst, de, de->d_namlen);
     err = errno; pthread_mutex_unlock(&slot->lock);
 #endif
     return err ? make_pair(0, clamp_err(map_errno(err), 0, 0)) : make_pair(count, 0);

@@ -158,13 +158,20 @@ def readOnce(fd: u64, dst: MutBytes) : u64 uses [Io] :=
   catch Io.Invalid then 0
   catch Io.Failure then 0
 
+-- Only the first `used` bytes belong to the file. A short read still
+-- needs an EOF check. Read into the remaining space before growing, so
+-- a small ignore file never needs a second block just to discover EOF.
+partial def readMore(fd: u64, buf: ByteBuf, used: u64) : ByteBuf uses [Io] :=
+  if used > 1073741824 then trunc(buf, used) else
+  let b := if used < byteBufLen(buf) then buf else byteBufGrow(buf, used + 8192);
+  let end := byteBufLen(b);
+  if used >= end then b else
+  let n := readOnce(fd, byteBufMut(b, used, end));
+  if n = 0 then byteBufTrunc(b, used) else readMore(fd, b, Bit.add(used, n))
+
 partial def readAll(fd: u64, buf: ByteBuf) : ByteBuf uses [Io] :=
-  let old := byteBufLen(buf);
-  if old > 1073741824 then buf else
-  let b := byteBufGrow(buf, old + 8192);
-  if byteBufLen(b) < old + 8192 then b else
-  let n := readOnce(fd, byteBufMut(b, old, old + 8192));
-  if n = 0 then byteBufTrunc(b, old) else readAll(fd, trunc(b, Bit.add(old, n)))
+  let start := byteBufLen(buf);
+  readMore(fd, buf, start)
 
 -- 0 or an error id.
 def statAt(dir: u64, path: Bytes, out: MutStat, follow: bool) : u64 uses [Io] :=
@@ -1793,7 +1800,13 @@ def qPrefix() : u64 := 11
 partial def countOf(s: Bytes, i: u64, c: u64, n: u64) : u64 :=
   if i >= byteLen(s) then n else countOf(s, i + 1, c, if byteGet(s, i) = c then Bit.add(n, 1) else n)
 
-partial def zeros(b: ByteBuf, n: u64) : ByteBuf := if n = 0 then b else zeros(pushWord(b, 0), n - 1)
+-- Zero a whole table in one grow, stopping at the same last complete
+-- word as repeated pushWord even if the buffer length isn't aligned.
+def zeros(b: ByteBuf, n: u64) : ByteBuf :=
+  let old := byteBufLen(b);
+  if old >= maxLen() || n = 0 then b else
+  let room := (maxLen() - old) / 8;
+  grow(b, Bit.add(old, Bit.shl(if n < room then n else room, 3)))
 
 -- The offset after the bracket expression whose first item is at `i`, or none().
 partial def bracketEnd(s: Bytes, i: u64, first: bool) : u64 :=
@@ -4810,9 +4823,13 @@ partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic
   let bottom := at(byteBufBytes(a), aBottom());
   let waiting := at(byteBufBytes(a), aWaiting());
   let size := atomicLoad(c, hMail() + 1);
-  let lowest := lowestWaiting(byteBufBytes(a), top, at(byteBufBytes(a), aLow()), 0);
+  -- First skip the records we will keep. The lowest waiting record
+  -- must lie at or below this cut. The box size can only move the cut
+  -- further down, so neither search has to visit the retained half.
+  let cut := if n = 0 then 0 else nthWaiting(byteBufBytes(a), top, Bit.sub(waiting, n), none());
+  let lowest := lowestWaiting(byteBufBytes(a), cut, at(byteBufBytes(a), aLow()), 0);
   let from := at(byteBufBytes(a), Bit.add(lowest, qBase()));
-  let q := if n = 0 || lowest = 0 then 0 else nthWaiting(byteBufBytes(a), top, Bit.sub(waiting, n), Bit.sub(Bit.add(from, size), mStack()));
+  let q := if lowest = 0 then 0 else nthWaiting(byteBufBytes(a), cut, 0, Bit.sub(Bit.add(from, size), mStack()));
   if q = 0 then put(a, aStuck(), 1) else
   -- Rules in between can't be moved. If they are all below, what comes after them can.
   let list := highestList(byteBufBytes(a), q, from, 0);
@@ -5072,16 +5089,20 @@ partial def worker(i: u64, c: Atomics) : u64 uses [Atomic, Io, Dir, Cli] require
   let cfg := loadPart(c, hSettings());
   let dfa := loadPart(c, hDfa());
   let bottom := atomicLoad(c, hBottom());
-  let arena := loadAll(c, atomicLoad(c, hArena()), bottom);
   -- Room for what they come to hold as a rule. To let them grow step by step moves them, and the system
   -- has to give and to take back memory while the other threads need its lock.
-  let ready := put(put(byteBufReserve(byteBuf(4096), 80000), oEnd(), oLines()), oMe(), i);
+  -- Reserve the spare space before loading the common prefix. Only the
+  -- prefix contributes to the stack length until the first gift arrives.
+  let from := atomicLoad(c, hArena());
+  let arena := if bottom < 131072 then
+      loadWords(byteBufReserve(byteBuf(0), bottom * 8 + 66000), c, from, Bit.add(from, bottom))
+    else loadAll(c, from, bottom);
+  let ready := put(put(byteBufGrow(byteBufReserve(byteBuf(0), 80000), 4096), oEnd(), oLines()), oMe(), i);
   let out := if atomicLoad(c, hStreaming()) = 0 then ready else put(grow(ready, blockSize() + oLines() + 16), oStreaming(), 1);
   let bits := at(byteBufBytes(cfg), cBits());
   let quietly := if has(bits, bShowErrors()) then Bit.or(Bit.xor(bits, bShowErrors()), bNotes()) else bits;
-  let have := byteBufLen(arena);
-  let wide := if have < 1048576 then byteBufReserve(arena, have + 66000) else arena;
-  let e := work(c, byteBufBytes(cfg), wide, pushWord(byteBufReserve(byteBuf(nHeader()), 66000), none()), out, dfa, none(), Bit.or(quietly, bShared()));
+  let names := pushWord(byteBufGrow(byteBufReserve(byteBuf(0), 66000), nHeader()), none());
+  let e := work(c, byteBufBytes(cfg), arena, names, out, dfa, none(), Bit.or(quietly, bShared()));
   let d := byteBufDrop(cfg);
   e
 

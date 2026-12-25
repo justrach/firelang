@@ -1191,6 +1191,19 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
              ['{ a[$0]++; b[$0] += NR; print length($0), a[$0], b[$0] } '
               'END { print length(a), a[1], a["01"], b[-1], b["-0"] }', '-'],
              b'\na\nab\nabcdef\nabcdefg\nabcdefgh\nabcdefghi\nabcdefgx\n1\n01\n-1\n-0\n0\n' * 3),
+            ('long keys with equal ends, different middles, and repeated deletion',
+             ['function take(t, k) { print t[k]; delete t[k] } '
+              '{ a[$1]++; b[$1] += NR; print length(a), a[$1], b[$1]; '
+              'if (NR % 7 == 0) { take(a, $1); print ($1 in a) } }', '-'],
+             b''.join(b'prefix--' + middle + b'--suffix\n' for middle in
+                      (b'', b'x', b'y', b'1' * 55 + b'x', b'1' * 55 + b'y', b'1' * 55 + b'xx')) * 5),
+            ('negative sixteen-digit numeric key looked up and deleted by text',
+             ['BEGIN { CONVFMT="%.0f"; a[-1234567890123456]=7 } '
+              '{ print ($0 in a), a[$0], length(a); delete a[$0]; print length(a) }', '-'],
+             b'-1234567890123456\n'),
+            ('decimal text keys across the signed and unsigned integer length limits',
+             ['{ a[$0]++; print length(a), a[$0], ($0 in a) }', '-'],
+             b'1234567890123456\n12345678901234567\n-1234567890123456\n-12345678901234567\n012345678901234567\n' * 3),
             ('delete and reinsert through an alias, then grow the array',
              ['function removeKey(t, k) { print t[k]; delete t[k] } '
               'BEGIN { a["x"] = 2; a["x"]++; removeKey(a,"x"); print ("x" in a); a["x"] += 7; '
@@ -1467,6 +1480,23 @@ NR % 40 == 26 { print "a" getline line line }''', 'file1.txt', 'half.txt', 'file
             ('sub on a record that is put together first, 13', ['{ $1 = ""; print sub(/^ /, ""), $0, NF, $1; $2 = "k k"; print gsub(/k/, "&&"), $0, NF, $3; $9 = "e"; print sub(/ +e$/, ""), $0, NF }', '-'], b'aaaa bbbbbb cccccc dddddddddddddd eeeeeeeeeeeeeeeee\nxaaa ybbbbb zccccc wddddddddddddd veeeeeeeeeeeeeeee\n' * 3),
             ('gsub on the record without input', ['BEGIN { print gsub(/x/, "y"), NF; print gsub(/^/, "x"), $0; $0 = "a a"; print gsub(/a/, "b"), $1, $0 } END { print gsub(/a/, "c"), $0 }', '-'], b'a b a\n'),
             ('gsub with anchors and classes', ['{ gsub(/^[ \\t]+|[ \\t]+$/, ""); print "[" $0 "]" }', '-'], b'  a b \t\n\t\nx\n'),
+
+            ('match and gsub resume at the failed transition, including across word boundaries',
+             ['{ a = b = $0; print match($0, /a+b|c/), RLENGTH; '
+              'print gsub(/a+b|c/, "X", a), a; print gsub(/a+b|c/, "<&>", b), b }', '-'],
+             b'a' * 130 + b'c\n'),
+            ('gsub and sub with internal whitespace runs and trailing matches',
+             ['{ s = $0; n = gsub(/^[ \\t]+|[ \\t]+$/, ""); print n, "[" $0 "]"; '
+              'n = sub(/[ \\t]+$/, "<&>", s); print n, "[" s "]" }', '-'],
+             b'  first' + b' \t' * 640 + b'last\t \nx' + b' ' * 130 + b'y\n' + b'\t' * 95 + b'\n'),
+            ('match and gsub must resume at a different alternative inside a failed run',
+             ['{ print match($0, /a+b|aaX/), RSTART, RLENGTH; '
+              'n = gsub(/a+b|aaX/, "<&>"); print n, $0 }', '-'],
+             b'a' * 135 + b'X' + b'a' * 64 + b'X aab\naaaaaaaX\n'),
+            ('later start can match an alternative even when a longer branch fails',
+             ['{ print match($0, /^[ab]+z|ba+/), RSTART, RLENGTH; '
+              'n = gsub(/^[ab]+z|ba+/, "found"); print n, $0 }', '-'],
+             b'a' * 129 + b'baabaaaaX\n' + b'a' * 67 + b'baaz\n'),
 
             # Regular expressions
             ('dynamic regex from a string', ['{ r = "^" $1 "$"; print ("abc" ~ r), $1 ~ "b" }', '-'], b'a.c\nb\nabcd\n'),

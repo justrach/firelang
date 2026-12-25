@@ -468,6 +468,20 @@ def check_rule_roots(candidate, ref_fd, base):
     # without a queue of its own. It should wake on donation or completion.
     compare(['-j16', '--max-buffer-time', '100000', '-e', 'txt', 'match|ok'])
 
+    # The last exception has no newline. It can finish just before a read
+    # boundary, at it or on the next read. Reuse the arena across siblings
+    # with empty and nonempty rule blocks and uneven work to share.
+    tail = b'*.tmp\n!keep.tmp'
+    for idx, size in enumerate((0, 17, 8191, 8192, 8193, 16384, 16387)):
+        directory = buckets / 'blocks' / str(size)
+        data = b'#' + b'x' * (size - len(tail) - 2) + b'\n' + tail if size else b''
+        write(directory / '.ignore', data)
+        for j in range(1 + idx * idx):
+            for name in ('keep.tmp', 'drop.tmp', 'plain'):
+                write(directory / str(j) / name)
+    for workers in ('-j1', '-j4'):
+        compare([workers, '--max-buffer-time', '100000', '-t', 'f', '.', 'blocks'])
+
     # Mix relative roots with and without ./, each entering a repository
     # under a directory with its own rules. Global patterns are relative
     # to the working directory in both argument orders.
