@@ -250,14 +250,26 @@ def launcher():
     return None if pack.returncode and 'packages allow only pure total definitions' in pack.stderr else f'package: {pack}'
 
 
-def run(text):
+def run(compiler, text):
     with tempfile.TemporaryDirectory(prefix='fire-checks-') as tmp:
         path = Path(tmp) / 'p.fire'
-        path.write_text(text)
-        built = subprocess.run([str(ROOT / 'firec'), 'build', str(path), '-o', str(path.with_suffix(''))], capture_output=True, text=True, timeout=120)
+        exe = path.with_suffix('')
+        if compiler.resolve() == (ROOT / '.fire-build/firec').resolve():
+            path.write_text(text)
+            command = [str(ROOT / 'firec'), 'build', str(path), '-o', str(exe)]
+        else:
+            # The launcher always uses its installed compiler. A candidate
+            # supplied with --compiler must emit the object we execute.
+            status, obj, notes = compile_fire(compiler, text)
+            if status:
+                return None, f'compiler exited {status}: {notes}'
+            path = path.with_suffix('.o')
+            path.write_bytes(obj)
+            command = ['sh', str(ROOT / 'bootstrap/link.sh'), 'program', str(path), str(exe)]
+        built = subprocess.run(command, capture_output=True, text=True, timeout=120)
         if built.returncode:
             return None, built.stderr[-300:]
-        r = subprocess.run([str(path.with_suffix(''))], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
 
@@ -274,7 +286,7 @@ def right(compiler, program):
         return f'notes: {notes}'
     if code is None:
         return None
-    got, output = run(text)
+    got, output = run(compiler, text)
     if got is None and 'gmp' in output:
         return None
     if got != code or any(line not in output for line in lines):
@@ -363,11 +375,21 @@ def program(r):
     return text, 'def g(x: u64, y: u64) : u64\n  requires x <= 1000 && y <= 1000\n', f':= {shape.format(arg)}\n', g
 
 
+def proof_succeeds(compiler, source):
+    """Only a proof rejection counts as an ordinary negative result."""
+    status, _, notes = compile_fire(compiler, source, '--check')
+    if status == 0:
+        return True
+    if status == 1 and re.search(r'(?m)^firec: byte \d+: cannot prove ', notes):
+        return False
+    raise SystemExit(f'unexpected compiler status {status}: {notes}\n{source}')
+
+
 def judge(job):
     compiler, seed, compiled = job
     r = random.Random(f'checks{seed}')
     text, head, body, g = program(r)
-    if compile_fire(compiler, text + head + body, '--check')[0]:
+    if not proof_succeeds(compiler, text + head + body):
         return 'rejected', '', ''
     values = [0, 1, 2, 3, 5, 8, 9, 10, 77, 999, 1000]
     inputs = [(x, y) for x in values for y in values] + [(r.randrange(1001), r.randrange(1001)) for _ in range(400)]
@@ -381,14 +403,14 @@ def judge(job):
     for _ in range(12):
         want, c = claim(r, ['result', 'x', 'y'])
         source = text + head + f'  ensures {want}\n' + body
-        if compile_fire(compiler, source, '--check')[0] == 0:
+        if proof_succeeds(compiler, source):
             proved += 1
             for (x, y), v in results.items():
                 if v is not None and not c({'x': x, 'y': y, 'result': v}):
                     return 'WRONG', source, f'proved, but g({x}, {y}) = {v}'
     if compiled:
         for x, y in r.sample(inputs, 3):
-            code, output = run(text + head + body + f'#eval g({x}, {y})\n')
+            code, output = run(compiler, text + head + body + f'#eval g({x}, {y})\n')
             v = results[x, y]
             if (code, v is None) not in ((0, False), (1, True)) or (f') = {v}\n' if v is not None else 'Fire: check failed in f: ') not in output:
                 return 'WRONG', text + head + body, f'g({x}, {y}): expected {v}, got {code} {output!r}'
@@ -411,7 +433,7 @@ def main():
                 failed.append(f'{name}: {problem}\n{p[0]}')
         print(f'{len(cases)} runtime examples tested', flush=True)
         for (name, (text, want)), (code, _, error) in zip(WRONG.items(), pool.map(lambda p: compile_fire(opts.compiler, p[0], '--check'), WRONG.values())):
-            if code == 0 or want not in error:
+            if code != 1 or want not in error:
                 failed.append(f'{name}: expected {want!r}, got {code} {error!r}\n{text}')
         print(f'{len(WRONG)} expected rejections tested', flush=True)
         problem = launcher()

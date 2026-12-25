@@ -529,6 +529,34 @@ partial def go(b: Bytes, j: u64, n: u64, c: u64) : u64 :=
   u64 c = 0, j = p;
   for (; j <= n * 9; j++) c += j / 8 < b->n && !(b->p[j / 8] >> j % 8 & 1);
   return c * 1000 ^ j;'''),
+    # A second update needs all the original iterations, even when the count itself is a popcount.
+    'bit_scan_xor': (f'''
+partial def go(b: Bytes, j: u64, n: u64, c: u64, x: u64) : u64 :=
+  if j > n then Bit.xor(Bit.mul(c, 1000), x) else
+  let k := Bit.shr(j, 3);
+  let t := if k >= byteLen(b) then 1 else Bit.and(Bit.shr(byteGet(b, k), Bit.and(j, 7)), 1);
+  if t = 0 then go(b, Bit.add(j, 1), n, Bit.add(c, 1), Bit.xor(x, Bit.add(Bit.shl(j, 1), 1)))
+  else go(b, Bit.add(j, 1), n, c, x)
+{MAIN}go(b, 0, Bit.mul(n, 9), 0, q)''', '''
+  u64 c = 0, x = q;
+  for (u64 j = 0; j <= n * 9; j++) {
+    if (j / 8 < b->n && !(b->p[j / 8] >> j % 8 & 1)) { ++c; x ^= 2 * j + 1; }
+  }
+  return c * 1000 ^ x;'''),
+    # An increment can extend the interval or wrap the bound. Start near wrap
+    # only when the first two bits are zero, so the ordinary loop ends at j = 2.
+    'bit_scan_moving': (f'''
+partial def go(b: Bytes, j: u64, c: u64) : u64 :=
+  if j > c then Bit.xor(Bit.mul(c, 1000), j) else
+  let k := Bit.shr(j, 3);
+  let t := if k >= byteLen(b) then 1 else Bit.and(Bit.shr(byteGet(b, k), Bit.and(j, 7)), 1);
+  if t = 0 then go(b, Bit.add(j, 1), Bit.add(c, 1)) else go(b, Bit.add(j, 1), c)
+{MAIN}
+  let start := if byteLen(b) > 0 && Bit.and(byteGet(b, 0), 3) = 0 then Bit.sub(0, 2) else n;
+  go(b, 0, start)''', '''
+  u64 c = b->n && !(b->p[0] & 3) ? ~(u64)1 : n, j = 0;
+  for (; j <= c; j++) c += j / 8 < b->n && !(b->p[j / 8] >> j % 8 & 1);
+  return c * 1000 ^ j;'''),
     # The guard before the scan is tested in every round.
     'bit_scan_guard': (f'''
 partial def go(b: Bytes, j: u64, n: u64, c: u64) : u64 :=
@@ -2395,6 +2423,10 @@ MUTATIONS = [
     ('xloop.fire', ';let Q:=xD(o);let B:', ';let Q:=ce(259);let B:', 'native', 'buffer_value_if'),
     ('loop.fire', 'e2(e);if e!=e6(d)||ce(c)!', 'e2(e);if r>=16||ce(c)!', 'linux-arm64', 'bit_scan_guard'),
     ('loop.fire', 'c)!=20||e2(lUf(e2(c)))!=j||(ce(l)!=', 'c)!=20||(ce(l)!=', 'linux-arm64', 'bit_scan_bound'),
+    ('loop.fire', 'Le(tu,p)&&Le(su,p)then lBa', 'Le(su,p)then lBa', 'arm64', 'bit_scan_xor'),
+    ('loop.fire', 'if cR>=8||cR=v then', 'if cR>=8 then', 'arm64', 'bit_scan_moving'),
+    ('xloop.fire', 'if ce(c)=5&&e7(c)=p then XA', 'if ce(c)=138||ce(c)=5&&e7(c)=p then XA', 'linux-x64-v3', 'bit_scan_xor'),
+    ('xloop.fire', 'v<16&&v!=p&&xlBt', 'v<16&&xlBt', 'linux-x64-v3', 'bit_scan_moving'),
     ('loop.fire', 'then(if lInc(ya,p)&&lInc(na,p)then lBa', 'then(if true then lBa', 'linux-arm64', 'bit_scan_step'),
     ('xloop.fire', '=5 then e7(e)!=r', '=5 then k=1||e7(e)!=r', 'native', 'bit_byte'),
     ('xloop.fire', 'loSP(j,f)&&loSP(xlS3(e5(e2(g))),f)then j else', 'loSP(j,f)then j else', 'native', 'bit_set_from'),

@@ -39,9 +39,15 @@ The Linux job uses Zig to cross-build the checked Fire runtime cases and the two
 
 ARM64 and x64 round each binary64 multiplication before adding. Contracting those steps into one fused instruction could change the last digit. See [the float implementation](native-cli-runtime.md) and [the rounding model](../proofs/FloatRound.lean).
 
-The older names `loopBtGet` and `xlBitWord` refer to the packed-bit scan code now in `loBG`, `lBw` and `xlBW` in [loop.fire](../bootstrap/loop.fire) and [xloop.fire](../bootstrap/xloop.fire). The shared guard checks a byte index, the corresponding bit offset and the bound of the same buffer. The scan also recognizes a count and an optional XOR of odd indices. This last shape is unusually specific. Keep changes to these recognizers subject to the generality rule in [AGENTS.md](../AGENTS.md). A differential test alone cannot establish generality.
+The older names `loopBtGet` and `xlBitWord` refer to the packed-bit scan code now in `loBG`, `lBw` and `xlBW` in [loop.fire](../bootstrap/loop.fire) and [xloop.fire](../bootstrap/xloop.fire). The shared guard checks a byte index, the corresponding bit offset and the bound of the same buffer. Both branches advance by one bit. The only other update allowed is an increment of one counter on a zero bit, and that counter cannot be the loop bound. The masked popcount therefore counts exactly the selected zero bits. Loops with a second update, including an XOR of odd indices, use ordinary loop lowering. [Differential and mutation tests](../bench/check_loop_registers.py) check these restrictions on both backends.
 
 The interval optimization formerly called `wordIntervals` uses `thFu`, `tB` and `tC` in [threshold.fire](../bootstrap/threshold.fire). It accepts ordered comparisons of one unsigned parameter with constant leaves. It checks each leading-zero bucket for at most one split, and the result must increase by one at a split. The cuts come from the program's comparisons. They are independent of any one data set, literal table or CLI.
+
+## Runtime checks and language proposals
+
+[`bench/check_run_time_checks.py`](../bench/check_run_time_checks.py) tests the shipping `checks` clause. To check a candidate, pass `--compiler` and the path to a native Fire compiler. The suite links and runs objects from that compiler. A crash or an inconclusive proof during random testing stops the run. Only a proof rejection counts as an ordinary negative result.
+
+[Automatic runtime checks](https://github.com/justrach/firelang/issues/168) and [changes to language defaults](https://github.com/justrach/firelang/issues/186) remain separate proposals. A prototype test must first pass with the unmodified compiler, using the same input and target as the planted fault. The ordering test illustrates why the target matters. In the prototype at `0eb0b7d`, removing the ordering step caused an empty-input crash with macOS x86-64 code under Rosetta. The same test still passed on native ARM64. The ARM64 result gives no evidence that the test detects this fault on that target.
 
 ## Utility and release coverage
 
