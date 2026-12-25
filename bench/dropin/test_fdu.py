@@ -744,6 +744,38 @@ def compare_outputs(cand_out, ref_out, sort_mode, label):
     raise ValueError(f'unknown sort_mode: {sort_mode}')
 
 
+def run_bsd_denied_cases(candidate, ref_du, root, env):
+    """macOS du diagnoses an unreadable directory but emits no line for it."""
+    user = 65534 if os.geteuid() == 0 else None
+    stock = is_bsd_stock_du(candidate)
+    if user is not None:
+        root.chmod(0o755)
+        candidate = Path(shutil.copy(candidate, root / 'bsd-candidate'))
+        candidate.chmod(0o755)
+    tree = root / 'bsd-tree'
+    denied = tree / 'denied'
+    denied.mkdir(parents=True)
+    tree.chmod(0o755)
+    (tree / 'visible').write_bytes(b'visible')
+    (denied / 'hidden').write_bytes(b'hidden')
+    denied.chmod(0)
+    passed = 0
+    try:
+        for args in (['-k', 'bsd-tree/denied'], ['-k', 'bsd-tree'], ['-s', '-k', 'bsd-tree']):
+            ref = run_tool(ref_du, args, root, env, user=user)
+            if not ref.returncode or not ref.stderr:
+                raise AssertionError(f'{args}: permission fixture unexpectedly readable')
+            for prefix in ([[]] if stock else [['-j', '1'], ['-j', '4']]):
+                got = run_tool(candidate, [*prefix, *args], root, env, user=user)
+                if got.returncode != ref.returncode or not got.stderr:
+                    raise AssertionError(f'{args} {prefix}: expected exit {ref.returncode} and a diagnostic, got {got!r}')
+                compare_outputs(got.stdout, ref.stdout, 'exact', f'{args} {prefix}')
+                passed += 1
+    finally:
+        denied.chmod(0o755)
+    return passed
+
+
 def run_suite(candidate):
     global LIMIT
     if is_emulated(candidate):
@@ -792,6 +824,8 @@ def run_suite(candidate):
             posix_cases = [(label, args, cwd, 'exact') for label, args, cwd, _ in posix_cases]
 
         passed = 0
+        if sys.platform == 'darwin':
+            passed += run_bsd_denied_cases(candidate, ref_du, root, env)
         for label, args, cwd, sort_mode in posix_cases:
             ref = run_tool(ref_du, args, cwd, env)
             if ref.returncode != 0 or ref.stderr:

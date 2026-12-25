@@ -2287,6 +2287,10 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
         -- It could not be opened. Now that its record is complete, start over with it.
         let c := if d < noDir() then closeFd(d) else 0;
         walkLoop(cfg, path, r, ahead, out, s, f, rec)
+      else if isMac() && d = noDir() + 10 then
+        -- BSD du diagnoses a directory it cannot open and omits it from the listing.
+        let e := report(lit("cannot read directory"), byteBufBytes(path), 10);
+        walkLoop(cfg, trunc(path, keep), failed(r, e), ahead, out, s, f, 0)
       else if many then
         -- Only now its size is known. Give it back, for several threads to scan.
         let c := closeFd(d);
