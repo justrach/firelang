@@ -1,6 +1,11 @@
 name: Apple Silicon measurements
 on:
   workflow_dispatch:
+    inputs:
+      single_worker_only:
+        description: Run only the single-worker tool comparison after a skipped preflight
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,14 +51,16 @@ jobs:
             shasum -a 256 .fire-build/firec
           } | tee evidence/host.txt
       - name: Compare five tools with pinned Blood and host references
-        run: python -uB bench/measure_macos.py tools 2>&1 | tee evidence/tools.log
+        env:
+          TOOL_SUITE: ${{ inputs.single_worker_only && 'tools-single' || 'tools' }}
+        run: python -uB bench/measure_macos.py "$TOOL_SUITE" 2>&1 | tee evidence/tools.log
       # A parity exclusion, changed download or busy host fails its step.
       # Keep independent evidence without retrying a measured command.
       - name: Compare 20 hbench kernels with C
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.single_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py hbench 2>&1 | tee evidence/hbench.log
       - name: Run standalone 1brc on 2023 and 2024 NOAA observations
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.single_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py weather 2>&1 | tee evidence/weather.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -64,7 +71,7 @@ jobs:
 
   historical-x64:
     name: Compare unchanged kernels with the pre-merge compiler on x86-64
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.single_worker_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

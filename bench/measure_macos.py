@@ -59,14 +59,16 @@ def session(name, command):
     home = Path(os.environ['RUNNER_TEMP']) / name
     home.mkdir()
     env = dict(PATH=os.environ['PATH'], HOME=str(home), TMPDIR=str(home) + '/')
-    # Allow up to five minutes for load from setup and compilation to settle.
+    # The first session follows corpus extraction, which can keep a hosted
+    # Mac busy for over ten minutes. Later sessions wait up to five minutes.
     # There is still only one launch and one postflight window per session.
+    attempts = 40 if name == 'held-1' else 10
     return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
-                           '--min-idle', '90', '--median-idle', '95', '--attempts', '10',
+                           '--min-idle', '90', '--median-idle', '95', '--attempts', str(attempts),
                            '--', *PYTHON, *command], env=env).returncode
 
 
-def tools(tmp):
+def tools(tmp, single_only=False):
     fire = Path('.fire-build/tools')
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:
@@ -89,6 +91,8 @@ def tools(tmp):
     for label, n, options in (('held-1', 1, []), ('held-4', 4, ['--parallel-only']),
                               ('everyday-awk', 1, ['--everyday-awk']),
                               ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])):
+        if single_only and label != 'held-1':
+            continue
         rc = session(label, ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
                              '--candidate-dir', fire, '--blood-dir', blood, '--locale', 'C',
                              '--warmups', '2', '--rounds', '6', '--threads', str(n),
@@ -176,7 +180,7 @@ def sample(suite, tmp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('suite', choices=['tools', 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
+    parser.add_argument('suite', choices=['tools', 'tools-single', 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
     parser.add_argument('tmp', nargs='?', type=Path)
     args = parser.parse_args()
     if args.suite.startswith('sample-'):
@@ -185,8 +189,8 @@ if __name__ == '__main__':
         work = Path(os.environ['RUNNER_TEMP']) / ('prepare-' + args.suite)
         work.mkdir()
         inputs = json.loads(INPUTS.read_text())
-        if args.suite == 'tools':
-            sys.exit(tools(work))
+        if args.suite in ('tools', 'tools-single'):
+            sys.exit(tools(work, single_only=args.suite == 'tools-single'))
         if args.suite == 'hbench':
             sys.exit(kernels(work))
         sys.exit(weather(work, inputs['weather']))

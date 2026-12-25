@@ -153,7 +153,9 @@ The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) r
 
 The same workflow runs [six everyday awk programs](#optional-everyday-awk-workloads) and [source lookups](#optional-recursive-source-lookups) separately and independently checks all 20 kernels against C and a weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change.
 
-Each of the six sessions has its own idle log. The workflow waits up to ten 30-second windows for the Mac to settle. The minimum idle percentage must reach 90% and the median 95%. Once a session starts it runs just once. Its single postflight window must also pass. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
+Each of the six sessions has its own idle log. After corpus extraction the workflow allows up to 40 consecutive 30-second windows for the Mac to settle. Later sessions allow ten windows. The minimum idle percentage must reach 90% and the median 95%. Once a session starts it runs just once. Its single postflight window must also pass. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
+
+If the first session was skipped before launch, select `single_worker_only` to collect that missing comparison separately. This rebuilds both suites, checks all five Fire tools and fetches a fresh split. Keep the new manifest and timings separate from the original run.
 
 ### Optional recursive source lookups
 
