@@ -45,9 +45,9 @@ Upstream builds C++ with `-march=native -Ofast` and Zig for the CPU it runs on. 
 
 ## The clock
 
-`Clock.ns()` is the only clock of Fire that counts nanoseconds. It is in `runtime/sys_io.c`, **outside** the three files of `AGENTS.md` rule 2 (`runtime/os.c`, `runtime/heap.c`, `runtime/float.c`): those have seconds only, and upstream's rules need a clock inside the process. It adds one imported symbol, `fire_sys_clock_ns`, and about 11 KB of code to the three timed programs. It is called twice per timed call and never inside one. `hello-world` does not link it.
+The three timed programs call `Clock.ns()` before and after each measured function. The clock now imports `fire_os_clock_ns` from `runtime/os.c`. The older revision named in the results below used `fire_sys_clock_ns` from `runtime/sys_io.c`. The `hello-world` program makes no clock calls.
 
-`run.py` prints `./firec --axioms` for each program and names every symbol from outside the three files. `check_languages.py` fails if there is any but this one.
+`run.py` prints `./firec --axioms` for each program. `check_languages.py` requires all Fire imports to come from the OS, heap or floating-point runtime.
 
 `fibonacci` is a `partial def`: Fire proves its bounds and effects but not that it ends, and its additions wrap (`Bit.add`), because a `partial def` cannot promise how large its result is.
 

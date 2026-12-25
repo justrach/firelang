@@ -801,6 +801,9 @@ NEGATIVE_CASES = [
     ('Io.getcwd missing cap',
      'def main() : u64 := let b := byteBuf(0); try Io.getcwd(mutBuf(b)) catch Io.Invalid then 0 catch Io.Failure then 0',
      'requires uses [Io]'),
+    ('Clock.ns with Io alone', 'def main() : u64 uses [Io] := Clock.ns()', 'requires uses [Clock]'),
+    ('Clock.ns reads are independent',
+     'def twice() : bool uses [Clock] ensures result := Clock.ns() = Clock.ns()', 'cannot prove postcondition'),
     ('Io.now missing cap', 'def main() : u64 := Io.now()', 'requires uses [Io]'),
     ('Io.faccessat missing cap',
      'def main() : u64 := try Io.faccessat(0, lit("x"), 1) catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1',
@@ -867,6 +870,26 @@ def test_target_constant():
             src = f'def id() : u64 := Io.target\ntheorem t() : id() = {claim} := by decide\n#eval id()\n'
             res = subprocess.run([str(FIREC), f'--{target}'], input=src.encode(), capture_output=True)
             assert (res.returncode == 0) == (claim == want), f'Io.target on {target}, claim {claim}: {res.stderr!r}'
+
+
+def test_clock(work):
+    """Clock stays a distinct capability while its only import comes from the OS shim."""
+    src = (ROOT / 'tests/language/programs/clock.fire').read_text()
+
+    def check(exe, prefix):
+        r = subprocess.run([*prefix, str(exe)], capture_output=True, timeout=30)
+        assert (r.returncode, r.stdout, r.stderr) == (0, b'forward\n', b''), r
+
+    run_target_variants(work, 'clock', src, check)
+    millis = b'def main() : u64 uses [Clock] := Clock.ns() / 1000000\n'
+    for target in ('macos-arm64', 'macos-x64', 'linux-arm64', 'linux-x64', 'windows-arm64', 'windows-x64'):
+        obj = subprocess.run([str(FIREC), f'--{target}'], input=millis, capture_output=True, check=True)
+        assert b'fire_os_clock_ns' in obj.stdout and b'fire_sys_' not in obj.stdout, target
+    if os.name == 'posix':
+        ax = run_firec(['--axioms', str(work / 'clock-host.fire')])
+        assert ax.returncode == 0, ax.stderr
+        assert 'fire_os_clock_ns [standard: runtime/os.c]' in ax.stdout, ax.stdout
+        assert 'fire_sys_' not in ax.stdout, ax.stdout
 
 
 def test_axioms(work):
@@ -2575,7 +2598,7 @@ def main():
     (ROOT / '.fire-build').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-os-test-') as td:
         work = Path(td)
-        parts = [test_cli_entrypoints, test_io_dir_stat, test_bytebuf_lit_float,
+        parts = [test_clock, test_cli_entrypoints, test_io_dir_stat, test_bytebuf_lit_float,
                  lambda work: test_bytebuf_pool(work, require_r5=args.require_r5, require_r7=args.require_r7)]
         if args.require_r5:
             parts.append(test_r5_bytebuf)

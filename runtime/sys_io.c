@@ -18,7 +18,6 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 enum { FIRE_MAX_MMAPS = 256, FIRE_MAX_WFILES = 16 };
@@ -35,11 +34,8 @@ uint64_t fire_sys_cli_arg_store(uint64_t idx) {
     return fire_sys_store_register_owned(copy, (uint64_t)len);
 }
 
-uint64_t fire_sys_clock_ns(void) {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
+/* Compatibility with objects built before Clock.ns moved to the OS shim. */
+uint64_t fire_sys_clock_ns(void) { return fire_os_clock_ns(); }
 
 // ---- Console ----
 

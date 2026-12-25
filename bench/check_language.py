@@ -32,7 +32,7 @@ TESTS = ROOT / 'tests/language'
 FIREC = ROOT / '.fire-build/firec'
 RUNTIME = [ROOT / 'runtime' / f'{n}.c' for n in ('os', 'heap', 'float')]
 # What bootstrap/link.sh adds for programs with these services.
-MORE = {b'fire_sys_clock_': ('sys_io', 'sys_store'), b'fire_sys_console_': ('sys_io', 'sys_store'), b'fire_disk_': ('disk',)}
+MORE = {b'fire_sys_console_': ('sys_io', 'sys_store'), b'fire_disk_': ('disk',)}
 STD = '\n#std\n' + (ROOT / 'std/std.fire').read_text()
 ARM = platform.machine() in ('arm64', 'aarch64')
 

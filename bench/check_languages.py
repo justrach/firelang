@@ -17,7 +17,7 @@ from check_audit_policy import ALLOWED_NEEDED, fire_symbols, parse_needed
 
 ROOT = Path(__file__).resolve().parents[1]
 SHIMS = ('fire_os_', 'fire_heap_', 'fire_f64_')
-CLOCK = 'fire_sys_clock_ns'
+CLOCK = 'fire_os_clock_ns'
 
 
 def fibonacci(n):
@@ -59,7 +59,7 @@ def row(exe, run_ms, warmup_ms, value, before=None):
 
 def main():
     if os.name == 'nt':
-        print('SKIP: Clock.ns has no Windows runtime')
+        print('SKIP: these tests use POSIX resource limits and binary tools')
         return 0
     rng = random.Random(20250123)
     with tempfile.TemporaryDirectory(prefix='fire-languages-') as tmp:
@@ -71,7 +71,8 @@ def main():
             used = set(re.findall(r'^  (\S+) \[', text, re.M))
             outside = {s for s in used if not s.startswith(SHIMS)}
             assert 'mode: checked\nproof: verified' in text and 'non_standard_symbols: none' in text, text
-            assert outside == (set() if name == 'hello-world' else {CLOCK}), (name, outside)
+            assert not outside, (name, outside)
+            assert (CLOCK in used) == (name != 'hello-world'), (name, used)
             exe[name] = tmp / name
             firec('build', source, '-o', str(exe[name]))
             libs, problem = parse_needed(exe[name])
@@ -123,8 +124,7 @@ def main():
             r = subprocess.run([str(exe[name]), *bad], capture_output=True, text=True)
             assert r.returncode == 2 and r.stdout.startswith('usage: '), (name, bad, r)
         assert subprocess.run([str(exe['levenshtein']), '1', '0', str(tmp / 'none')]).returncode == 1
-    print(f'languages: 4 programs right on {platform.system()} {platform.machine()}; the only symbol outside '
-          f'runtime/os.c, heap.c and float.c is {CLOCK} (runtime/sys_io.c)')
+    print(f'languages: 4 programs right on {platform.system()} {platform.machine()} with imports limited to os.c, heap.c and float.c')
     return 0
 
 

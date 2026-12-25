@@ -357,6 +357,14 @@ uint64_t fire_os_faccessat(uint64_t d, const FireBytes *p, uint64_t access) { /*
 uint64_t fire_os_lstat(const FireBytes *p, FireStat *out) { return fire_os_fstatat(FIRE_OS_AT_FDCWD, p, out, FIRE_AT_SYMLINK_NOFOLLOW); }
 uint64_t fire_os_cpus(void) { DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS); return n ? n : 1; }
 uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_clock_ns(void) {
+    LARGE_INTEGER ticks, rate;
+    if (!QueryPerformanceFrequency(&rate) || rate.QuadPart <= 0 ||
+        !QueryPerformanceCounter(&ticks) || ticks.QuadPart < 0) return 0;
+    const uint64_t hz = (uint64_t)rate.QuadPart, t = (uint64_t)ticks.QuadPart;
+    /* Convert the remainder separately so a long uptime doesn't overflow. */
+    return (t / hz) * 1000000000 + (t % hz) * 1000000000 / hz;
+}
 uint64_t fire_os_isatty(uint64_t fd) {
     HANDLE h = borrow(fd); DWORD mode;
     if (h == INVALID_HANDLE_VALUE) return 0;

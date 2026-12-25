@@ -191,6 +191,11 @@ uint64_t fire_os_environ(FireByteBuf *dst) {
 
 /* Io */
 uint64_t fire_os_now(void) { return (uint64_t)time(NULL); }
+uint64_t fire_os_clock_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
 static int translate_flags(uint64_t flags, int *oflags) {
     uint64_t acc = flags & FIRE_O_ACCMODE;
     if (flags > 1023 || acc == 3) return -1;

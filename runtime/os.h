@@ -141,6 +141,8 @@ uint64_t fire_os_faccessat(uint64_t dirfd, const FireBytes *path, uint64_t acces
 uint64_t fire_os_isatty(uint64_t fd);
 uint64_t fire_os_cpus(void);
 uint64_t fire_os_now(void);
+/* Clock.ns, monotonic nanoseconds with an arbitrary epoch. Zero on failure. */
+uint64_t fire_os_clock_ns(void);
 
 /* Dir */
 FireBuffer *fire_os_opendir(const FireBytes *path);

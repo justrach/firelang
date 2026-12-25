@@ -33,6 +33,7 @@ Capabilities in `D[15]` (`uses [...]`):
 | `128` | `Cli` | `Cli.argc`, `Cli.arg`, `Cli.argCopy`, `Cli.environ`, `Cli.exit` |
 | `256` | `Io` | `Io.open`, `Io.openat`, `Io.close`, `Io.read`, `Io.pread`, `Io.write`, `Io.mapFile`, `Io.getcwd`, `Io.fstat`, `Io.lstat`, `Io.fstatat`, `Io.faccessat`, `Io.isatty`, `Io.cpus`, `Io.now` |
 | `512` | `Dir` | `Dir.opendir`, `Dir.fdopendir`, `Dir.dirfd`, `Dir.readdir`, `Dir.readbulk`, `Dir.readnames`, `Dir.closedir` |
+| `1024` | `Clock` | `Clock.ns` |
 | `16384` | `Proc` | `Proc.popen`, `Proc.pclose`, `Proc.write`, `Proc.system` |
 
 The ambient `#eval` mask in `bootstrap/types.fire` is `16383` (covering `Console.Write` through `Dir` plus PR #28 services, not `Proc`: an `#eval` starts no command), and the proof query buffer is `8 MiB` (`bootstrap/proof.fire`). Pure `Io.*` constants, `ByteBuf` ops, `Stat` ops, `lit(...)`, `Bit.*`/`bit*`/`ctz`, and `Float.*` require no capability.
@@ -68,11 +69,12 @@ Folded at type-checking time to literal `u64` (`op = 1`) nodes (usable in pure f
 - `Io.AT_SYMLINK_NOFOLLOW` = `1`
 - `Io.target` = the target this program is compiled for: `0` macos-arm64, `1` linux-x64, `2` windows-x64, `3` macos-x64, `4` linux-arm64, `5` windows-arm64. `linux-x64-v3` is `1` too. For defaults that differ per OS (`fdu`'s block size: 512 bytes on macOS, 1024 with GNU du), decided at build time instead of with a runtime `uname`.
 
-### 4.2 `Cli`, `Io`, `Dir`, and `Proc` Service Ops (`100..119`, `128..129`, `148..161`)
+### 4.2 `Cli`, `Io`, `Dir`, `Clock`, and `Proc` Service Ops (`100..119`, `128..129`, `148..161`, `229`)
 
 | Op ID | Exact Fire Spelling & Signature | Cap | Throws (`try ... catch ...`) | `errPayload` | C Symbol (`runtime/os.h`) |
 |---:|---|---|---|---|---|
 | `149` | `Cli.environ(dst: MutByteBuf) : u64` (appends the environment, each `NAME=value` followed by a NUL, and returns how many there are) | `Cli` | — | — | `fire_os_environ` |
+| `229` | `Clock.ns() : u64` (monotonic nanoseconds from an unspecified origin, zero on failure) | `Clock` | — | — | `fire_os_clock_ns` |
 | `153` | `Io.now() : u64` (seconds since the epoch) | `Io` | — | — | `fire_os_now` |
 | `100` | `Cli.argc() : u64` | `Cli` | — | — | `fire_os_argc` |
 | `101` | `Cli.arg(i: u64) : ByteBuf` (req `i < Cli.argc()`) | `Cli` | — | — | `fire_os_arg_copy(i, NULL)` |

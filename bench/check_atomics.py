@@ -94,8 +94,12 @@ REJECTED = [
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Cli] := Cli.exit(i)\n'
      'def h(n: u64) : Buffer uses [Atomic] := parFor(buffer(2), n, w)',
      'operation requires uses [Cli]'),
-    ('worker that reads the clock',
+    ('worker that declares the clock',
      'def w(i: u64, c: Atomics) : u64 uses [Atomic, Clock] := i\n'
+     'def h(n: u64) : Buffer uses [Atomic, Clock] := parFor(buffer(1), n, w)',
+     'a parallel worker takes (u64, Atomics) for parFor'),
+    ('worker that reads the clock',
+     'def w(i: u64, c: Atomics) : u64 uses [Atomic, Clock] := Clock.ns()\n'
      'def h(n: u64) : Buffer uses [Atomic, Clock] := parFor(buffer(1), n, w)',
      'a parallel worker takes (u64, Atomics) for parFor'),
     ('worker that ignores an Io error',
