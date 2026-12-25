@@ -1,13 +1,13 @@
--- A 512 KiB parameter arena holds 2,048 dispatches. The next dispatch
+-- A 2 MiB parameter arena holds 8,192 dispatches. The next dispatch
 -- implicitly opens a new encoder, which must honor the previous barrier.
 -- Compare lane 1 against the same uint32 recurrence in checked Fire.
 def step(x: u64, n: u64) : u64
-  requires x < 4294967296 && n <= 2049
+  requires x < 4294967296 && n <= 8193
   ensures result < 4294967296
 := (3 * x + 1 + n) % 4294967296
 
 partial def chain(ctx: u64, pso: u64, buf: u64, n: u64, x: u64) : u64 uses [Metal]
-  requires x < 4294967296 && n <= 2049
+  requires x < 4294967296 && n <= 8193
 :=
   if n = 0 then
     if Metal.sync(ctx) = 0 then 1 else
@@ -28,7 +28,7 @@ partial def rollover() : u64 uses [Store, Files.Read, Metal] :=
   let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
   let buf := Metal.alloc(ctx, 1024);
   let r := if pso = 0 || buf = 0 || Metal.setBuf(ctx, 0, buf, 0) = 0 then 101 else
-    chain(ctx, pso, buf, 2049, 0);
+    chain(ctx, pso, buf, 8193, 0);
   let closed := Metal.close(ctx);
   r
 

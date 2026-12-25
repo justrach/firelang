@@ -64,8 +64,10 @@ static int reported_fault(FireMetalCtx *c, int clear) API_AVAILABLE(macos(26.0))
 int fire_metal_failed(FireMetalCtx *c, int clear) API_AVAILABLE(macos(26.0)) {
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), batch = c->unchecked_ns ? now - c->unchecked_ns : 0;
     if (batch > FIRE_METAL_SHORT_NS) {
-        uint64_t end = now + MIN(batch / 32, FIRE_METAL_REPORT_NS);
-        while (dispatch_group_wait(c->reports, DISPATCH_TIME_NOW) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end) {}
+        // Sleep until the feedback handlers finish or the existing budget
+        // expires. A timeout must still check for faults already delivered.
+        uint64_t budget = MIN(batch / 32, FIRE_METAL_REPORT_NS);
+        dispatch_group_wait(c->reports, dispatch_time(DISPATCH_TIME_NOW, (int64_t)budget));
     }
     c->unchecked_ns = 0;
     return reported_fault(c, clear);

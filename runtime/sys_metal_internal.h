@@ -23,7 +23,7 @@ enum {
     FIRE_METAL_PARAM_SLOT = 11,
     FIRE_METAL_PARAM_U32S = 64,
     FIRE_METAL_PARAM_STRIDE = 256,
-    FIRE_METAL_PARAM_BYTES = 512u * 1024u,
+    FIRE_METAL_PARAM_BYTES = 2u * 1024u * 1024u,
     // Scratch for all builds in one command buffer. This also bounds the work
     // in it.
     FIRE_METAL_SCRATCH_BYTES = 32u * 1024u * 1024u,

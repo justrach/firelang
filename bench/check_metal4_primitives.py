@@ -151,16 +151,18 @@ def main() -> int:
             print(f"FAIL: m4_prims exited {run.returncode}\n{run.stdout}{run.stderr}", file=sys.stderr)
             return 1
         print("PASS: Metal 4 primitives (allocPrivate, GPU zero/copyBuf, setParams 128B, dispatchIndirect, safety guards)")
-        batch = td_path / "batch"
-        subprocess.run(
-            [str(firec), "build", str(ROOT / "tests/metal_batch.fire"), "-o", str(batch)],
-            check=True, stdout=subprocess.DEVNULL, env=env, cwd=ROOT,
-        )
-        run = subprocess.run([str(batch)], capture_output=True, text=True, cwd=ROOT, timeout=60)
-        if run.stdout.strip() != "batch() = 42":
-            print(f"FAIL: tests/metal_batch.fire: {run.stdout.strip()} {run.stderr.strip()}", file=sys.stderr)
-            return 1
-        print("PASS: tests/metal_batch.fire")
+        for name, expected in (("batch", "batch() = 42"), ("rollover", "rollover() = 42")):
+            source = ROOT / "tests" / f"metal_{name}.fire"
+            program = td_path / name
+            subprocess.run(
+                [str(firec), "build", str(source), "-o", str(program)],
+                check=True, stdout=subprocess.DEVNULL, env=env, cwd=ROOT,
+            )
+            run = subprocess.run([str(program)], capture_output=True, text=True, cwd=ROOT, timeout=60)
+            if run.returncode or run.stdout.strip() != expected:
+                print(f"FAIL: {source.name}: exit {run.returncode}, {run.stdout.strip()} {run.stderr.strip()}", file=sys.stderr)
+                return 1
+            print(f"PASS: {source.name}")
     return 0
 
 

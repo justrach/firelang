@@ -40,6 +40,16 @@ int main(void) {
         for (int i = 0; i < 3; ++i) ok &= fire_sys_metal_zero(ctx, buf, 0, 4096) && fire_sys_metal_sync(ctx);
         ok &= expect("command buffers without a report", dispatch_group_wait(c->reports, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)), 0);
 
+        // Simulate feedback still pending at the end of a batch. The
+        // deadline must expire even if no other thread can finish the report.
+        dispatch_group_enter(c->reports);
+        c->unchecked_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - 32 * NSEC_PER_MSEC;
+        ok &= expect("pending feedback", fire_sys_metal_sync(ctx), 1);
+        @synchronized (c->faults) { [c->faults addObject:@"late report"]; }
+        dispatch_group_leave(c->reports);
+        ok &= expect("late feedback", fire_sys_metal_sync(ctx), 0) && error_has("late report");
+        ok &= expect("late feedback cleared once", fire_sys_metal_sync(ctx), 1);
+
         // The driver reports that a command buffer failed.
         @synchronized (c->faults) { [c->faults addObject:@"simulated"]; }
         ok &= expect("sync after a failure", fire_sys_metal_sync(ctx), 0) && error_has("simulated");

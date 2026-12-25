@@ -24,17 +24,21 @@ def parameters() : u64 := 65536
 def operation() : u64 := 131072 -- times 0 dispatch, 1 copy, 2 fill, 3 submit or 4 timestamp
 def alone() : u64 := 1048576    -- no automatic barrier after a copy or fill
 
+-- Each slot holds 2 MiB of 256-byte parameters. Continue for 12 commands
+-- after the implicit commit so both command buffers contribute to the result.
+def chainLength() : u64 := 8192 + 12
+
 partial def word(tape: u64, i: u64, at: u64, value: u64) : u64 uses [Store]
-  requires i < 4096 && at < 64
+  requires i < chainLength() && at < 64
 := Store.setU32(tape, i * 256 + at * 4, value)
 
 partial def offset(tape: u64, i: u64, slot: u64, bytes: u64) : u64 uses [Store]
-  requires i < 4096 && slot < 11
+  requires i < chainLength() && slot < 11
 := Store.setU64(tape, i * 256 + 80 + slot * 8, bytes)
 
 -- A row of threadgroups, one buffer and one parameter.
 partial def dispatch(tape: u64, i: u64, flags: u64, pso: u64, groups: u64, threads: u64, buf: u64, p: u64) : u64 uses [Store]
-  requires i < 4096 && flags < 2097152
+  requires i < chainLength() && flags < 2097152
 := let w0 := word(tape, i, 0, pso);
    let w1 := word(tape, i, 1, flags + 8 + parameters());
    let w2 := word(tape, i, 2, groups);
@@ -75,7 +79,7 @@ partial def timestamp(tape: u64, i: u64, flags: u64, index: u64) : u64 uses [Sto
 
 -- What batch_step does to word i.
 def step(x: u64, p: u64, i: u64) : u64
-  requires x < 4294967296 && p < 4096 && i < 256
+  requires x < 4294967296 && p < chainLength() && i < 256
   ensures result < 4294967296
 := (3 * x + 1 + p + i) % 4294967296
 
@@ -206,7 +210,7 @@ partial def operations(ctx: u64, tape: u64, one: u64, groups: u64) : u64 uses [M
 -- Every command changes what the one before it wrote, and every other one has
 -- both barriers.
 partial def writeChain(tape: u64, one: u64, x: u64, n: u64, count: u64) : u64 uses [Store]
-  requires count <= 4096
+  requires count <= chainLength()
 := if n >= count then 1 else
    let d := dispatch(tape, n, if n % 2 = 0 then before() + after() else 0, one, 1, 8, x, n);
    writeChain(tape, one, x, n + 1, count)
@@ -221,14 +225,14 @@ partial def writeSubmits(tape: u64, one: u64, x: u64, n: u64, count: u64) : u64 
    writeSubmits(tape, one, x, n + 1, count)
 
 partial def chained(x: u64, n: u64, count: u64, w: u64) : u64
-  requires x < 4294967296 && count <= 4096 && w < 256
+  requires x < 4294967296 && count <= chainLength() && w < 256
 := if n >= count then x else chained(step(x, n, w), n + 1, count, w)
 
 partial def allChained(ctx: u64, x: u64, count: u64, w: u64) : bool uses [Metal]
-  requires count <= 4096 && w <= 8
+  requires count <= chainLength() && w <= 8
 := w = 8 || Metal.readU32(ctx, x, w * 4) = chained(0, 0, count, w) && allChained(ctx, x, count, w + 1)
 
--- A command buffer has room for the parameters of 2,048 commands. The tape is
+-- A command buffer has room for the parameters of 8,192 commands. The tape is
 -- replayed in two parts.
 partial def order(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
   let x := Metal.alloc(ctx, 1024);
@@ -236,14 +240,14 @@ partial def order(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
   if x = 0 || y = 0 || Metal.sync(ctx) = 0 then 31 else
   let commits := Metal.stat(ctx, 3);
   let barriers := Metal.stat(ctx, 2);
-  let a := writeChain(tape, one, x, 0, 2060);
-  if Metal.execBatch(ctx, tape, 0, 1000) = 0 || Metal.execBatch(ctx, tape, 256000, 1060) = 0 || Metal.sync(ctx) = 0 then 32 else
-  if !allChained(ctx, x, 2060, 0) then 33 else
-  if since(ctx, 2, barriers) != 2060 || since(ctx, 3, commits) != 2 then 34 else
+  let a := writeChain(tape, one, x, 0, chainLength());
+  if Metal.execBatch(ctx, tape, 0, 1000) = 0 || Metal.execBatch(ctx, tape, 256000, chainLength() - 1000) = 0 || Metal.sync(ctx) = 0 then 32 else
+  if !allChained(ctx, x, chainLength(), 0) then 33 else
+  if since(ctx, 2, barriers) != chainLength() || since(ctx, 3, commits) != 2 then 34 else
   let b := writeSubmits(tape, one, y, 0, 40);
   if Metal.execBatch(ctx, tape, 0, 80) = 0 || Metal.sync(ctx) = 0 then 35 else
   if !allChained(ctx, y, 40, 0) then 36 else
-  if since(ctx, 2, barriers) != 2060 || since(ctx, 3, commits) != 42 then 37 else 42
+  if since(ctx, 2, barriers) != chainLength() || since(ctx, 3, commits) != 42 then 37 else 42
 
 -- Whether command 0 is refused with exactly this text.
 partial def refused(ctx: u64, tape: u64, text: u64) : bool uses [Metal, Store] :=
@@ -330,7 +334,7 @@ partial def cases(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
   let one := kernelNamed(ctx, lib, Store.lit("batch_step"));
   let groups := kernelNamed(ctx, lib, Store.lit("batch_groups"));
   let all := kernelNamed(ctx, lib, Store.lit("batch_inputs"));
-  let tape := Store.alloc(2060 * 256);
+  let tape := Store.alloc(chainLength() * 256);
   if one = 0 || groups = 0 || all = 0 then 2 else
   let a := inputs(ctx, tape, all);
   if a != 42 then a else
