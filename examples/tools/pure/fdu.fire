@@ -923,7 +923,7 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, de
 -- at most a third longer in the 32 KB that it is read to.
 partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Dir] :=
   let len := byteBufLen(bulk);
-  let simple := Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
+  let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
   let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, if Bit.and(bits, bOneFs()) != 0 then dev else none()) else start;
   let sum := if simple then word(byteBufBytes(arena), aSum() * 8) else before;
@@ -946,7 +946,9 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
     let size := entrySize(Bit.and(bits, 3), kind, byteBufGet64(bulk, off + 5), byteBufGet64(bulk, off + 6));
     scanBulk(arena, bulk, d, next, Bit.add(sum, size), bits, dev, cfg)
   else
-    let a := appendRange(arena, byteBufBytes(bulk), off * 8, Bit.sub(Bit.shl(next, 3), off * 8));
+    -- Keep the padded record in one copy, without first clearing its space.
+    let stop := Bit.shl(next, 3);
+    let a := if stop < end || stop > len then arena else append(arena, byteBufSlice(bulk, off * 8, stop));
     scanBulk(a, bulk, d, next, sum, bits, dev, cfg)
 
 -- The word after the record at word `rec` of the arena.
@@ -1132,13 +1134,6 @@ partial def rootPath(path: ByteBuf, cfg: Bytes, off: u64) : ByteBuf :=
   let end := nulFrom(cfg, off);
   let from := Bit.add(off, 1);
   trimSlashes(appendRange(trunc(path, 0), cfg, from, if end >= from then end - from else 0))
-
--- `path/name`, with the name of the record at word `rec`. The name of a root is its path.
-def pushName(path: ByteBuf, arena: Bytes, rec: u64) : ByteBuf :=
-  if rec > 2199023255551 || rec * 8 + 64 > byteLen(arena) then path else
-  let n := byteBufLen(path);
-  let slashed := if n = 0 || byteBufGet(path, n - 1) = 47 then path else push(path, 47);
-  appendRange(slashed, arena, rec * 8 + 64, byteGet64(arena, rec * 8 + 56))
 
 -- Whether a followed link leads back to a directory that is still open.
 partial def isOpen(arena: Bytes, f: u64, dev: u64, ino: u64) : bool :=
@@ -1636,9 +1631,11 @@ partial def scanEntry(c: Atomics, stack: ByteBuf, top: Bytes, cfg: Bytes, entry:
     let n2 := byteBufDrop(arena);
     parts
   else
-  let listed := scanShared(c, arena, names, d, top, cfg, entry, bits);
-  let known := if bulk then withCount(bits, loadAt(c, Bit.add(rec, rSize()))) else 0;
-  let a := if bulk then scanBulk(listed, byteBuf(0), d, 0, 0, known, loadAt(c, Bit.add(rec, rDev())), cfg) else listed;
+  -- A bulk read supplies both names and metadata. Use the empty names buffer for it directly.
+  let a := if bulk then
+    let known := withCount(bits, loadAt(c, Bit.add(rec, rSize())));
+    scanBulk(arena, names, d, 0, 0, known, loadAt(c, Bit.add(rec, rDev())), cfg)
+  else scanShared(c, arena, names, d, top, cfg, entry, bits);
   let ok := byteBufLen(a) >= 96 && byteBufGet64(a, aScanErr()) = 0;
   let block := if ok then publish(c, byteBufBytes(a), entry, own, bits, false, me) else 0;
   let more := pushBlock(c, stack, byteBufBytes(a), block);
@@ -1892,20 +1889,20 @@ partial def noteOpened(arena: ByteBuf, path: Bytes, f: u64, rec: u64, late: bool
   let r := if late then lateStat(arena, rec, f, path, d, bits) else arena;
   if byteBufLen(r) < 96 then r else byteBufSet64(r, aOpened(), d)
 
--- Append a frame for a directory whose path has `n` bytes, without its records.
-partial def pushFrame(arena: ByteBuf, prev: u64, n: u64, own: u64, dev: u64, ino: u64) : ByteBuf :=
-  let len := byteBufLen(arena);
-  if len < 216 || len > 17592180000000 || prev > len / 8 - 15 then arena else
-  let f := len / 8;
-  let depth := Bit.add(byteBufGet64(arena, prev + fDepth()), 1);
-  let fd := byteBufGet64(arena, prev + fFd());
-  let from := byteBufGet64(arena, prev + fFdPath());
-  let used := byteBufGet64(arena, aUsed());
-  let a1 := byteBufPush64(byteBufPush64(byteBufPush64(arena, prev), n), depth);
-  let a2 := byteBufPush64(byteBufPush64(byteBufPush64(a1, own), 0), dev);
-  let a3 := byteBufPush64(byteBufPush64(byteBufPush64(a2, ino), f + frameWords()), 0);
-  let a4 := byteBufPush64(byteBufPush64(byteBufPush64(a3, none()), fd), from);
-  byteBufPush64(byteBufPush64(byteBufPush64(a4, 0), used), 0)
+-- Initialize a zeroed frame at word f. Its records can already follow it.
+def initFrame(a0: ByteBuf, f: u64, prev: u64, n: u64, own: u64, dev: u64, ino: u64) : ByteBuf :=
+  let len := byteBufLen(a0);
+  if len < 216 || prev > len / 8 - 15 || f > len / 8 - 15 then a0 else
+  let depth := Bit.add(byteBufGet64(a0, prev + fDepth()), 1);
+  let fd := byteBufGet64(a0, prev + fFd());
+  let from := byteBufGet64(a0, prev + fFdPath());
+  let used := byteBufGet64(a0, aUsed());
+  let a1 := byteBufSet64(byteBufSet64(a0, f + fPrev(), prev), f + fPathLen(), n);
+  let a2 := byteBufSet64(byteBufSet64(a1, f + fDepth(), depth), f + fOwn(), own);
+  let a3 := byteBufSet64(byteBufSet64(a2, f + fDev(), dev), f + fIno(), ino);
+  let a4 := byteBufSet64(byteBufSet64(a3, f + fNext(), f + frameWords()), f + fDir(), none());
+  let a5 := byteBufSet64(byteBufSet64(a4, f + fFd(), fd), f + fFdPath(), from);
+  byteBufSet64(a5, f + fKeep(), used)
 
 -- A frame for the directory `path` of record `rec`, which openDir opened as `d`. It stays open so
 -- that its subdirectories can be opened relative to it. That is cheaper than a long path. To keep
@@ -1923,15 +1920,28 @@ partial def openFrame(before: ByteBuf, path: Bytes, prev: u64, rec: u64, bits: u
   let own := entrySize(Bit.and(bits, 3), 4, byteBufGet64(arena, rec + rSize()), byteBufGet64(arena, rec + rBlocks()));
   let dev := byteBufGet64(arena, rec + rDev());
   let ino := byteBufGet64(arena, rec + rIno());
-  let a1 := pushFrame(arena, prev, n, own, dev, ino);
-  if byteBufLen(a1) < len + 120 then a1 else
   let opened := d < noDir();
+  let bulk := opened && inBulk(bits);
+  let more := if bulk then withCount(bits, byteBufGet64(arena, rec + rSize())) else bits;
+  -- A bulk read never consults the frame. Reserve its zeroed words before the
+  -- records, but only fill them once there is something for the walk to do.
+  let room := byteBufGrow(arena, len + 120);
+  let listed := if bulk then scanDir(room, f, d, more, dev, cfg, path) else room;
+  if byteBufLen(listed) < len + 120 then listed else
+  if bulk && byteBufGet64(listed, aSerial()) != 0 && byteBufLen(listed) = len + 120 && byteBufGet64(listed, aScanErr()) = 0 then
+    let c := closeFd(d);
+    let all := Bit.add(own, byteBufGet64(listed, aSum()));
+    -- aOpened = none() tells the caller to use aSum and stay in the parent.
+    let done := byteBufSet64(byteBufSet64(listed, aOpened(), none()), aSum(), all);
+    trunc(done, len)
+  else
+  let a1 := initFrame(listed, f, prev, n, own, dev, ino);
+  if byteBufLen(a1) < len + 120 then a1 else
   let depth := byteBufGet64(a1, f + fDepth());
   let stays := opened && (n < 3000 || (depth < 20000 && Bit.sub(n, byteBufGet64(a1, f + fFdPath())) > 1000));
   let from := if byteGet(path, n - 1) = 47 then n else n + 1;
   let a2 := if stays then byteBufSet64(byteBufSet64(byteBufSet64(a1, f + fDir(), d), f + fFd(), d), f + fFdPath(), from) else a1;
-  let more := if inBulk(bits) then withCount(bits, byteBufGet64(a2, rec + rSize())) else bits;
-  let a3 := if opened then scanDir(a2, f, d, more, dev, cfg, path) else scanned(a2, 0, Bit.sub(d, noDir()));
+  let a3 := if bulk then a2 else if opened then scanDir(a2, f, d, bits, dev, cfg, path) else scanned(a2, 0, Bit.sub(d, noDir()));
   let c := if opened && !stays then closeFd(d) else 0;
   let end := byteBufLen(a3) / 8;
   if end < f + frameWords() then a3 else
@@ -1953,8 +1963,9 @@ partial def aheadFrame(arena: ByteBuf, ahead: View, path: u64, prev: u64, block:
   let sub := if whole then Bit.sub(get(ahead, block + bTotal()), own) else 0;
   let from := block + blockWords();
   let end := if whole then from else Bit.add(from, get(ahead, block + bWords()));
-  let a1 := pushFrame(arena, prev, path, own, dev, ino);
-  if len > 17592180000000 || byteBufLen(a1) < len + 120 then a1 else
+  if len < 216 || len > 17592180000000 || prev > len / 8 - 15 then arena else
+  let a1 := initFrame(byteBufGrow(arena, len + 120), f, prev, path, own, dev, ino);
+  if byteBufLen(a1) < len + 120 then a1 else
   let a2 := byteBufSet64(byteBufSet64(byteBufSet64(a1, f + fSub(), sub), f + fNext(), from), f + fMore(), get(ahead, block + bNext()));
   scanned(byteBufSet64(byteBufSet64(a2, f + fEnd(), end), f + fAhead(), 1), 0, 0)
 
@@ -2220,7 +2231,11 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
       let p := if kind = kindDir() || needsPath(byteBufBytes(a), f, f + frameWords(), bits) then takeName(path, borrow(ahead), next) else path;
       walkLoop(cfg, p, a, ahead, out, seen, f, f + frameWords())
     else if more && next <= words - 8 then
-      let p := if kind = kindDir() || needsPath(byteBufBytes(arena), f, next, bits) then pushName(path, byteBufBytes(arena), next) else path;
+      let p := if kind = kindDir() || needsPath(byteBufBytes(arena), f, next, bits) then
+        let start := next * 8 + 64;
+        let n := byteBufGet64(arena, next + rNameLen());
+        if start > len || n > len - start then path else append(appendSlash(path), byteBufSlice(arena, start, start + n))
+      else path;
       walkLoop(cfg, p, takeLocal(arena, f, next), ahead, out, seen, f, next)
     else if byteBufGet64(arena, f + fMore()) != 0 then walkLoop(cfg, path, nextPart(arena, borrow(ahead), f), ahead, out, seen, f, 0)
     else if f = aBase() then
@@ -2297,6 +2312,11 @@ partial def walkLoop(cfg: Bytes, path: ByteBuf, arena: ByteBuf, ahead: Buffer, o
         walkLoop(cfg, trunc(path, keep), giveBack(r, f, rec), ahead, out, s, f, 0)
       else
       let a := openFrame(r, byteBufBytes(path), f, rec, bits, d, cfg);
+      if byteBufLen(a) = len && byteBufGet64(a, aOpened()) = none() then
+        let size := byteBufGet64(a, aSum());
+        let o := if isShown(cfg, depth, size) then emitLine(out, cfg, size, byteBufBytes(path)) else out;
+        walkLoop(cfg, trunc(path, keep), credit(a, f, fSub(), size), ahead, o, s, f, 0)
+      else
       let e := if byteBufLen(a) < 96 then 12 else byteBufGet64(a, aScanErr());
       let bad := if e = 0 then 0 else report(lit("cannot read directory"), byteBufBytes(path), e);
       let p := if Bit.and(bits, bFollow()) != 0 then framePath(path, byteBufBytes(a), words) else path;

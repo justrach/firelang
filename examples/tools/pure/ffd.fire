@@ -3688,13 +3688,25 @@ partial def countLines(names: Bytes, i: u64, n: u64) : u64 :=
   let w := byteGet64(names, i);
   if w >= decided() then n else countLines(names, Bit.sub(i, Bit.shr(w, 32)), if Bit.and(w, noLine()) != 0 then n else Bit.add(n, 1))
 
+-- A worker pushes every child before reading another directory. Count the
+-- lines on the same backward pass, including entries that are not directories.
+-- qNext is the cursor of a one-thread walk and is free once the walk forks.
+partial def pushAndCount(a: ByteBuf, q: u64, names: Bytes, i: u64, n: u64) : ByteBuf :=
+  if byteLen(names) < 8 || i > byteLen(names) - 8 then put(a, Bit.add(q, qNext()), n) else
+  let w := byteGet64(names, i);
+  if w >= decided() || w = 0 then put(a, Bit.add(q, qNext()), n) else
+  let next := Bit.sub(i, Bit.shr(w, 32));
+  let count := if Bit.and(w, noLine()) != 0 then n else Bit.add(n, 1);
+  if Bit.and(w, leaf() + 255) != 4 then pushAndCount(a, q, names, next, count) else
+  pushAndCount(pushChild(a, q, names, nameAt(i), nameLength(w)), q, names, next, count)
+
 -- Set oLeft() to how many of these lines are to be written. The number of results is only of
 -- interest as long as they may have to be sorted, and when there is a limit.
-partial def claimLines(c: Atomics, cfg: Bytes, names: Bytes, i: u64, out: ByteBuf, bits: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
+partial def claimLines(c: Atomics, cfg: Bytes, names: Bytes, i: u64, known: u64, out: ByteBuf, bits: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
   let most := at(cfg, cMaxResults());
   let few := at(byteBufBytes(out), oCount()) <= 1000;
   if !few && most = none() then put(out, oLeft(), most) else
-  let n := countLines(names, i, 0);
+  let n := if known = none() then countLines(names, i, 0) else known;
   if n = 0 then put(out, oLeft(), 0) else
   let before := atomicAdd(c, hResults(), n);
   let all := Bit.add(before, n);
@@ -3949,11 +3961,13 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     else
     let a1 := hold(arena, q, dirs, bits);
     let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
-    let o1 := claimLines(c, cfg, byteBufBytes(n1), last, out, bits);
+    let a2 := if dirs = 0 then a1 else pushAndCount(a1, q, byteBufBytes(n1), last, 0);
+    let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
+    if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
+    let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
     let n2 := if at(byteBufBytes(o1), oLeft()) = 0 then n1 else padded(n1);
-    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a1), q, byteBufBytes(n2), last, o1, bits);
-    let a2 := if dirs = 0 then leave(a1, q) else pushDirs(a1, q, byteBufBytes(n2), last);
-    work(c, cfg, a2, n2, o2, dfa, none(), bits)
+    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n2), last, o1, bits);
+    work(c, cfg, if dirs = 0 then leave(a2, q) else a2, n2, o2, dfa, none(), bits)
   else if i = lacking() then
     let s := atomicStore(c, hShallow(), 1);
     let a1 := release(again(arena, q), q);
