@@ -285,6 +285,7 @@ GNU_ERRORS = [
     ['-s', '-d', '-1', 'tree'], ['-d', '- 1', 'tree'], ['-d', '-', 'tree'], ['-d', '-1 ', 'tree'], ['-d', '08', 'tree'], ['-d', '9223372036854775808', 'tree'], ['-d', '-9223372036854775809', 'tree'],
     ['-t', '-0', 'tree'], ['-t', 'x', 'tree'], ['-t', '1Y', 'tree'], ['-B', 'foo', 'tree'], ['-B0', 'tree'],
     ['-B', '99999999Y', 'tree'], ['--s', 'tree'], ['--total=3', 'tree'], ['-q', 'tree'], ['--exclude'],
+    ['-B1Y', 'tree'], ['-B', '1X', 'tree'], ['-B2147483648Y', 'tree'], ['--block-size=1Y', 'tree'],
     ['-X', 'no_such_file', 'tree'], ['--files0-from=list0', 'tree'], ['--files0-from=no_such_file'], ['-X', 'tree', 'tree'], ['--files0-from=tree'],
     ['-kD', 'tree/broken_sym'], ['-kL', 'tree/broken_sym', 'hl_a'], ['-kaL', 'tree'], ['-k', '', 'hl_a'],
     ['-k', 'tree/small.txt/', 'tree/small.txt/x', 'hl_a'], ['-k', 'n' * 300, 'hl_a'], ['-kD', 'links/round', 'hl_a'], ['-kL', 'links/round'],
@@ -350,6 +351,19 @@ def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
             passed += check([*flags, *roots])
     for args in GNU_ERRORS:
         passed += check(args)
+    # On Darwin GNU du can consume the inner ] as the end of the set,
+    # leaving a literal ] (or x]) to match. Exercise both outcomes with
+    # filenames that actually contain these suffixes. glibc parses the
+    # collating symbols and equivalence classes as nested items.
+    # Use two roots so the pattern never excludes both before looking at the files.
+    for root_name in ('q', 'x'):
+        brackets = work.parent / root_name
+        brackets.mkdir()
+        for name in ('s', 's]', 'sx]', 'm', 'm]', 'a', 'x', 'x]', '[]', '.]', '=]', '9]'):
+            (brackets / name).write_bytes(b'x')
+    for pattern in ('[[.s.]]*', '[[=s=]x]*', '[![.x.]]*', '[a-[.m.]]*', '[[.a.]-[.m.]]*',
+                    '[s[.su.]]*', '[[:digit:]]*', '[s[=x=]]*'):
+        passed += check(['-ka', '--exclude=' + pattern, 'q', 'x'], cwd=work.parent)
     passed += check(['-k', '--files0-from=list0'])
     passed += check(['-k', '-s', '--files0-from=-'], stdin=b'hl_a\0tree\0hl_a')
     passed += check(['-k', '-a', '-X', '-', 'tree'], stdin=b'*.dat\nsmall*')
@@ -844,7 +858,7 @@ def run_bsd_denied_cases(candidate, ref_du, root, env):
     return passed
 
 
-def run_time_cases(candidate, gnu_du, root, env):
+def run_time_cases(candidate, gnu_du, root, env, mac_du=None):
     """Compare complete rows, including NULs, embedded newlines and subsecond timestamps."""
     base = root / 'clock'
     sub = base / 'nested'
@@ -866,6 +880,10 @@ def run_time_cases(candidate, gnu_du, root, env):
         (['--time', '--time-style=long-iso', '-a0', 'clock'], {}),
         (['--time', '-d', '-1', '--time-style=+%s.%N', 'clock'], {}),
         (['-d', '-1', 'clock'], {}),
+        (['-d', '-1', '--time', 'clock'], {}),
+        (['--time', '-d', '-0', 'clock'], {}),
+        (['--max-depth=-2', '-d1', 'clock'], {}),
+        (['--time', '-d', '-0x1', 'clock'], {}),
         (['-k', '--max-depth=-1', 'clock'], {}),
         (['--time', '-d0', '--time-style=+%F/%R:%S.%6N', 'clock'], {}),
         (['--time', '--exclude=nested', '--time-style=+%s.%N', '-c', 'clock'], {}),
@@ -919,7 +937,10 @@ def run_time_cases(candidate, gnu_du, root, env):
     stock = os.path.samefile(candidate, gnu_du)
     for args, more in cases:
         e = {**env, 'TZ': 'UTC', **more}
-        ref = run_tool(gnu_du, args, root, e)
+        # Plain short options use the system du on macOS. The long options
+        # here (--time, --time-style, --max-depth) are GNU-only.
+        native = mac_du and not any(arg.startswith('--') for arg in args)
+        ref = run_tool(mac_du if native else gnu_du, args, root, e)
         for prefix in ([[]] if stock else [[], ['-j', '1'], ['-j', '4']]):
             got = run_tool(candidate, [*prefix, *args], root, e)
             if (got.returncode, got.stdout, bool(got.stderr)) != (ref.returncode, ref.stdout, bool(ref.stderr)):
@@ -1050,7 +1071,7 @@ def run_suite(candidate, bulk=False, mac_du=None):
                 passed += 1
 
         if gnu_du is not None and not bsd_stock:
-            passed += run_time_cases(candidate, gnu_du, root, env)
+            passed += run_time_cases(candidate, gnu_du, root, env, mac_du)
 
         if (gnu_du is not None or mac_du) and not bsd_stock:
             try:

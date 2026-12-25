@@ -116,7 +116,7 @@ sh bootstrap/build.sh --seed
 The [differential tests](../../bench/dropin/) show what is covered on each platform. Some host-specific behavior varies by utility version and locale.
 - `fnav ACTION PATH QUERY` (native `build.sh` only, `--system`) indexes a directory or one visible, single-link `.fire` file, up to 256 KiB per source and 8 MiB total. Try `fnav around examples/ring.fire next`. The index contains declarations and same-line calls, ignoring strings and `--` comments. `around` shows matching declarations and callers, one location per caller (32 results). `callpath` finds a shortest path between unambiguous names. `context` ranks up to eight matching declarations and their callers by identifier fragment. `status` accepts an empty query. This is lexical navigation, not type resolution. Duplicate names are left out of the graph, so choose a narrower directory when needed.
 
-On macOS `fdu` does what the `du` there does with every command line that one takes, and what GNU `du` does with all others. `-B` is the option of GNU `du` there too, and without an option sizes are in 512-byte blocks or those of `BLOCKSIZE`.
+On macOS, `fdu` follows the system `du` for native options. It shows sizes in 512-byte blocks by default and respects `BLOCKSIZE`. Use `-B`, `--max-depth` or `--time` for GNU behavior. Negative depths are version dependent. For example, on macOS `-d -1` exits 64 and `--max-depth=-1` exits 1, as in GNU coreutils 9.12. The Linux build follows Ubuntu 24.04’s coreutils 9.4, where a negative depth means unlimited traversal.
 
 See [Fire Code](../../README.md#fire-code--a-terminal-coding-agent-in-fire) for the ranking experiment and approval rules.
 

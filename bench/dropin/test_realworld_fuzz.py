@@ -454,7 +454,7 @@ def test_fawk(tools_dir, rng, env, work, quick):
             continue
         for prog in [
             ['{ n++; w += NF; b += length($0) } END { print n, w, b }'],
-            ['/^\|/ && NF >= 3 { c++ } END { print c + 0 }'],
+            [r'/^\|/ && NF >= 3 { c++ } END { print c + 0 }'],
             ['{ s = substr($0, 1, 12); if (s ~ /def|if|return/) print NR, length($0) }'],
         ]:
             assert_eq(
