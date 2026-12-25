@@ -97,8 +97,41 @@ on Apple Silicon. Both compilers matched C on 01, 02, 03 and 05. On
 1,594,956 points. The release used separate multiply and add instructions
 and counted 1,594,960, matching C with the required `-ffp-contract=off`.
 The old result also reproduced with its own linker and runtime. Exclude
-that kernel from this ARM64 timing comparison. The other targets still
-need independent execution and result checks on native hardware.
+that kernel from this ARM64 timing comparison.
+
+### Native compiler comparisons at ceef58d0
+
+Both the [Apple Silicon run](evidence/blood-dev-1c9f7c9e/paired-macos-arm64.json)
+and the [native Linux x86-64 run](evidence/blood-dev-1c9f7c9e/paired-linux-x64.json)
+used the same Fire sources for both compilers. We required the exact C
+result before timing and checked it again for each process. The table
+gives median wall time in milliseconds for five processes after one warmup.
+Each pair is **915e978 → ceef58d0**. The Mac was shared. The x86-64 runner
+had four virtual CPUs. These times compare complete compilers and cannot
+attribute a change to an individual optimization.
+
+| Kernel | Apple M3 Ultra | Linux x86-64 |
+|---|---:|---:|
+| Sieve | 112.50 → 149.91 | 201.55 → 203.54 |
+| N-body | 1768.77 → 1634.87 | 920.56 → 920.60 |
+| Matrix multiplication | 23.83 → 24.11 | 83.51 → 39.95 |
+| Mandelbrot | Historical result differs | 1080.48 → 1099.70 |
+| Quicksort | 124.65 → 126.04 | 178.88 → 186.04 |
+
+In a [separate compilation check](evidence/blood-dev-1c9f7c9e/compiler-coverage.json)
+we tried all 25 programs at `ceef58d0` with `915e978` on all four targets.
+Only the first five kernels compiled. The newer compiler accepted the older
+sources of all five utilities on each target. On macOS the historical
+programs still failed current checks, including malformed field separators
+in awk, permission errors in du, overlapping ignore rules in fd and jq
+filter behavior. No five-tool timing comparison qualifies.
+
+The paired kernel harness uses a shared runtime. The measured kernels
+do not import file metadata calls. Do not apply this setup to historical
+CLI binaries. The older compiler allocated eight words for `Stat` and the
+current runtime writes fourteen. With the mixed setup, simple grep and
+jq probes failed. Both passed with the historical launcher and runtime. The two
+layouts need compatible runtimes before a CLI comparison can be meaningful.
 
 ## Running Locally
 
