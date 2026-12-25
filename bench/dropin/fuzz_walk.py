@@ -118,14 +118,17 @@ def build(tree, top):
         at = base + path
         try:
             if kind == 'dir': os.mkdir(at)
-            elif kind == 'file': Path(os.fsdecode(at)).write_bytes(b'x' * more)
-            elif kind == 'text': Path(os.fsdecode(at)).write_bytes(more.encode())
             elif kind == 'link': os.symlink(more, at)
             elif kind == 'hard': os.link(base + more, at)
             elif kind == 'fifo': os.mkfifo(at)
             else:
-                with open(at, 'wb') as f: f.truncate(more)
-        except OSError: pass  # its directory or the other name of a hard link was left out
+                # Distinct names can alias on a case-insensitive volume. Opening
+                # an existing FIFO to write a file would wait for a reader.
+                with open(at, 'xb') as f:
+                    if kind == 'file': f.write(b'x' * more)
+                    elif kind == 'text': f.write(more.encode())
+                    else: f.truncate(more)
+        except OSError: pass  # a name collided or a directory or hard link target was left out
     if os.geteuid() == 0: subprocess.run(['chown', '-R', '-h', f'{NOBODY}:{NOBODY}', str(top)], check=True)
     for kind, path, more in reversed(tree):
         if kind == 'dir' and more != 0o755 and os.path.isdir(base + path): os.chmod(base + path, more)
@@ -136,13 +139,15 @@ def script(tree):
     out = []
     q = lambda b: "$'" + ''.join(chr(c) if 32 <= c < 127 and c not in b"'\\" else f'\\x{c:02x}' for c in b) + "'"
     for kind, path, more in tree:
+        # Match exclusive creation in build(), including dangling symlinks.
+        create = f'test -e {q(path)} || test -L {q(path)} || '
         if kind == 'dir': out.append(f'mkdir {q(path)}')
-        elif kind == 'file': out.append(f'head -c {more} /dev/zero > {q(path)}')
-        elif kind == 'text': out.append(f'printf %s {q(more.encode())} > {q(path)}')
+        elif kind == 'file': out.append(create + f'head -c {more} /dev/zero > {q(path)}')
+        elif kind == 'text': out.append(create + f'printf %s {q(more.encode())} > {q(path)}')
         elif kind == 'link': out.append(f'ln -s -- {q(more)} {q(path)}')
         elif kind == 'hard': out.append(f'ln -- {q(more)} {q(path)}')
         elif kind == 'fifo': out.append(f'mkfifo {q(path)}')
-        else: out.append(f'truncate -s {more} {q(path)}')
+        else: out.append(create + f'truncate -s {more} {q(path)}')
     return out + [f'chmod {more:o} {q(path)}' for kind, path, more in reversed(tree) if kind == 'dir' and more != 0o755]
 
 
