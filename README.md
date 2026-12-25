@@ -101,6 +101,10 @@ export PATH="$PWD/.fire-build/tools:$PATH"
 
 Each tool has its own [compatibility tests](bench/dropin/) against host utilities. Behavior can vary by platform, locale and reference version. See the [tool guide](examples/tools/README.md) for supported options and the [benchmark protocol](bench/dropin/README.md#normalized-benchmark-runner) for how we compare performance.
 
+### How fast are the tools?
+
+On an M3 Ultra, all five tools led their primary comparisons with Blood on the public file collections. The closest was `ffd` at four workers. Its combined lead was about **1%**, with each tool winning 28 of 56 searches. Results vary by workload. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
+
 <a id="fire-code--a-terminal-coding-agent-in-fire"></a>
 
 ## Fire Code
@@ -133,7 +137,7 @@ An agent can try different implementations of the same function. A contract rule
 | Use Fire in a browser | [TypeScript and WebAssembly](docs/native.md#webassembly-for-checked-functions) |
 | Work on the compiler | [Design](bootstrap/DESIGN.md) · [Lean models](docs/formal-compiler-proofs.md) · [CI checks](docs/ci.md) |
 
-For the agent programming experiments, read [round 3](bench/crucible/results/2026-12-round-3/README.md) and [round 4](bench/crucible/results/2026-12-round-4/README.md). Round 4 evaluated a prototype. These trials measure generated programs and agent behavior separately from native CLI performance.
+In the agent programming experiments, Fire programs passed on the first attempt in 32 of 48 cases in [round 3](bench/crucible/results/2026-12-round-3/README.md) and 42 of 48 with an experimental compiler in [round 4](bench/crucible/results/2026-12-round-4/README.md). These trials measure generated programs and agent behavior separately from native CLI performance.
 
 ## Contribute a better test
 

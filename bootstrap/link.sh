@@ -54,7 +54,7 @@ linux_objects() {
             "$cc_path" $level $flags -c "$root/runtime/$name.c" -o "$fresh/$key-$name.o" 2>/dev/null &
             pids="$pids $!"
         done
-        for pid in $pids; do wait "$pid" || exit 1; done
+        for compile_pid in $pids; do wait "$compile_pid" || exit 1; done
         # Each move replaces a file in one step. The list of digests comes last.
         mv -f "$fresh"/*.o "$store" && objects > "$fresh/ok" && mv -f "$fresh/ok" "$store/$key.ok"
     )

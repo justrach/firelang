@@ -2,6 +2,10 @@
 
 Strict differential conformance test suites and a held-out, non-uniform, matched-concurrency benchmark runner for the pure-Fire CLI drop-in replacements (`fdu`, `ffd`, `fgrep`, `fjq`, `fawk`).
 
+## Fire 0.0.3.13 measurements
+
+[See the macOS and Linux results](../../docs/measurements-0.0.3.13.md) for compiler `2f97e575`, including the four-worker search comparison, cases that ran slower, and cases that failed the byte comparison. The older tables below describe earlier commits and workloads.
+
 ## Conformance Suites
 
 Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]` and compares **stdout**, **stderr presence on errors**, and **exit code** byte-for-byte against the host reference tool with **zero custom flags** and **zero output-rewriting normalizers**. Line sorting is applied **only** where directory traversal order is inherently unspecified (`fd`, `du` multi-level/`-a`/`-d`, `grep -r`).
@@ -107,6 +111,28 @@ python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --can
 ```
 
 Each workload first runs the reference, Fire and Blood in separate processes. The runner checks stdout and exit status before taking any samples and checks them again on every warmup and timed run. Only parallel `fd` listings allow line sorting. Single-threaded traversals and awk arrays must agree byte for byte. A mismatch discards all timings for that workload. The remaining workloads still run, and the command exits nonzero after writing the JSON report. It records failed participants, exit codes, output sizes and digests, raw timings for passing workloads, and binary hashes. Run `--only fd --threads 4` separately to compare unordered parallel listings. Report the thread count and all mismatches alongside any comparison.
+
+### Optional flat package selection
+
+`--flat-jq` runs four single-worker comparisons in place of the default suite. A numeric threshold selects whole package records, then the same selection prints just one field. Each question runs once per encoding, on `packages.ndjson` and on the same records in the `packages.json` array. The array filter adds `.[] |`. All three programs receive identical arguments including `-c`.
+
+Use `--split dev` for development. Keep `flat_jq_held.py` closed while tuning. Freeze the binaries before using `--split held`. Set `FIRE` and `BLOOD` to verified executable directories. Set `ORIGINAL` and `REPLICA` to two prepared corpus roots, each containing a `held` directory and its manifest.
+
+```sh
+set -e
+python3 -B bench/dropin/test_fjq.py "$FIRE/fjq"
+flat_packages() {
+    python3 -B bench/dropin/bench_normalized.py --flat-jq --corpus-root "$1" --split held \
+        --candidate-dir "$FIRE" --blood-dir "$BLOOD" --threads 1 --locale C \
+        --warmups 2 --rounds 6 --out "$2"
+}
+flat_packages "$ORIGINAL" flat-original.json
+flat_packages "$REPLICA" flat-replica.json
+```
+
+Report all four workloads separately for each root, including any failures. Check that the reference output hashes match within each encoding pair. Compare both package file hashes in the manifests across roots. Identical files give repeated measurements of one input. Keep these results separate from the default suite.
+
+### Generated smoke tests
 
 Without `--corpus-root` and `--split`, the runner generates non-uniform fixtures for smoke tests with the seed given by `--seed`.
 

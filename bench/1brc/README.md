@@ -12,6 +12,10 @@ The C, Rust and Blood programs that `run.py` compares with, and the generator of
 
 ## Results
 
+[See the Fire 0.0.3.13 run on Apple Silicon](../../docs/measurements-0.0.3.13.md#weather-aggregation). It uses 3,746,704 daily temperature readings and checks every station against an integer reference. The input and hardware differ from the earlier comparison.
+
+### Earlier Linux comparison
+
 100 million rows (1.4 GB in memory, a tenth of the challenge) on an Intel Xeon at 2.3 GHz with 4 processors, median of 5 runs, December 2026. Fire at commit `b50267b`, gcc 13.3.0 `-O3`, rustc 1.100.1, Blood 0.0.19.
 
 | | 4 processors | 1 processor | 1 processor, relative to Blood |

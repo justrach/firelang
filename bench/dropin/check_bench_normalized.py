@@ -1,15 +1,18 @@
 """Exercise the comparison gate without reading any held-out queries."""
+import io
 from pathlib import Path
 import subprocess
+import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import bench_normalized as bench
 
 
-def cases(jobs=1, split=None):
+def cases(jobs=1, split=None, *, flat_jq=False):
     refs = {t: t for t in ('awk', 'jq', 'rg', 'fd', 'du')}
-    rows = bench.build_workloads(refs, Path('fire'), Path('blood'), jobs, ['file'], split)
+    rows = bench.build_workloads(refs, Path('fire'), Path('blood'), jobs, ['file'], split, flat_jq=flat_jq)
     return {r['name']: r for r in rows}
 
 
@@ -18,6 +21,37 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(bench.make_env(Path('home'))['LC_ALL'], 'C')
         env = bench.make_env(Path('home'), 'en_US.UTF-8')
         self.assertEqual((env['LANG'], env['LC_ALL']), ('en_US.UTF-8', 'en_US.UTF-8'))
+
+    def test_flat_package_pairs(self):
+        self.assertFalse(any(k.startswith('jq-flat-') for k in cases(split='dev')))
+        stub = SimpleNamespace(condition='.size >= 7', projection='.section')
+        with patch.dict(sys.modules, {'flat_jq_held': stub, 'held_out': None}):
+            dev = cases(split='dev', flat_jq=True)
+            held = cases(split='held', flat_jq=True)
+        self.assertNotEqual(dev['jq-flat-select-ndjson']['ref_cmd'], held['jq-flat-select-ndjson']['ref_cmd'])
+        for rows in (dev, held):
+            self.assertEqual(len(rows), 4)
+            select = rows['jq-flat-select-ndjson']['ref_cmd'][2]
+            self.assertTrue(rows['jq-flat-project-ndjson']['ref_cmd'][2].startswith(select + ' | .'))
+            for query in ('select', 'project'):
+                expr = rows[f'jq-flat-{query}-ndjson']['ref_cmd'][2]
+                for form, prefix, path in [('ndjson', '', 'packages.ndjson'), ('array', '.[] | ', 'packages.json')]:
+                    w = rows[f'jq-flat-{query}-{form}']
+                    self.assertEqual((w['tool'], w['norm'], w['time_ref']), ('jq', 'bytes', True))
+                    for role in ('ref', 'cand', 'blood'):
+                        self.assertEqual(w[role + '_cmd'][1:], ['-c', prefix + expr, path])
+
+    def test_flat_package_options(self):
+        base = ['bench', '--flat-jq', '--candidate-dir', 'fire', '--blood-dir', 'blood']
+        public = ['--corpus-root', 'data', '--split', 'dev']
+        with patch.object(bench, 'run_benchmark') as run:
+            for extra in ([], public + ['--threads', '4'], public + ['--only', 'awk'], public + ['--parallel-only']):
+                with patch.object(sys, 'argv', base + extra), patch.object(sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit):
+                    bench.main()
+            run.assert_not_called()
+            with patch.object(sys, 'argv', base + public):
+                bench.main()
+            self.assertEqual(run.call_args.args[0].only, ['jq'])
 
     def test_parallel_only(self):
         rows = cases(4, 'dev')

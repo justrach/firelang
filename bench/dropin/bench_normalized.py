@@ -271,7 +271,7 @@ def normalize_output(data, mode):
     raise ValueError(f'unknown mode: {mode}')
 
 
-def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None):
+def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *, flat_jq=False):
     cases = []
 
     def add(tool, name, ref_cmd, cand_cmd, blood_cmd, cwd, note='', oracle=None):
@@ -288,6 +288,20 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
             'note': note,
             'oracle': oracle,
         })
+
+    if flat_jq:
+        # Both encodings come from the same package table. Do not load the default questions.
+        if split == 'held':
+            from flat_jq_held import condition, projection
+        else:
+            condition, projection = '.installed >= 4096', '.package'
+        select = f'select({condition})'
+        for query, expr in [('select', select), ('project', f'{select} | {projection}')]:
+            for form, prefix, path in [('ndjson', '', 'packages.ndjson'), ('array', '.[] | ', 'packages.json')]:
+                args = ['-c', prefix + expr, path]
+                add('jq', f'jq-flat-{query}-{form}', [refs['jq'], *args], ['fjq', *args], ['bjq', *args],
+                    '.', note=f'public package records ({split})')
+        return cases
 
     if split:
         import bench_corpora
@@ -524,7 +538,7 @@ def run_benchmark(args):
             work = root / 'work'
             work.mkdir()
             meta, corpus_files = generate_corpora(work, args.seed, args.quick)
-        workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split)
+        workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split, flat_jq=args.flat_jq)
         results = []
         for w in workloads:
             if w['tool'] not in selected or (args.parallel_only and not parallel_workload(w)):
@@ -624,6 +638,8 @@ def run_benchmark(args):
             'blood_binaries': blood_meta,
             'results': results,
         }
+        if args.flat_jq:
+            report['supplement'] = 'flat-jq'
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -641,6 +657,7 @@ def main():
     parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
     parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
+    parser.add_argument('--flat-jq', action='store_true', help='Only the single-worker package selection supplement on a public split')
     parser.add_argument('--parallel-only', action='store_true', help='Run just public fd, du and recursive grep at matched worker counts')
     parser.add_argument('--locale', default='C', help='Installed locale for all three executables, e.g. en_US.UTF-8')
     parser.add_argument('--threads', type=int, default=1, help='Matched worker concurrency (default: 1 for 1v1 parity)')
@@ -656,6 +673,10 @@ def main():
         parser.error('pass both --corpus-root and --split for public data')
     if args.reference_only and (args.candidate_dir or args.blood_dir):
         parser.error('--reference-only cannot be combined with a candidate or Blood')
+    if args.flat_jq:
+        if not args.split or args.threads != 1 or args.parallel_only or any(TOOL_ALIASES[t] != 'jq' for t in args.only or []):
+            parser.error('--flat-jq needs a public split, --threads 1 and only jq')
+        args.only = ['jq']
     run_benchmark(args)
 
 

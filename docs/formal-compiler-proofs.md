@@ -71,6 +71,24 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
 
 All of these modules in `proofs/` compile with `set_option autoImplicit false` and `set_option warningAsError true`, contain zero `sorry`, zero `admit`, and zero custom `axiom` declarations, and audit every proved theorem via `Lean.collectAxioms` to allow only `{propext, Classical.choice, Quot.sound}`.
 
+## Code generators reviewed in [#182](https://github.com/justrach/firelang/issues/182)
+
+At `2f97e575`, all eight models have active compiler counterparts. On ARM64,
+`LoopCall` covers register saves around calls, `SlotReg` covers forwarding frame loads,
+`GeneralPath` covers register evaluation outside loops, `MaskBlock` covers
+sharing loads across byte masks, `LoopConst` covers hoisted constants and
+bounds, `ArmFuse` covers instruction fusion, and `BranchCse` covers reuse of
+loaded values across branches. On x86-64, `StackForward` covers forwarding
+a stored value from its register. The table identifies the current functions.
+These proofs establish model properties. They do not measure speedups.
+
+We rebuilt `915e978` from its seed and tried the current programs without
+changing their source. On both macOS targets (`--macos-arm64` and
+`--macos-x64`), that compiler accepted hbench 01–05. It rejected kernels
+06–20 and all five pure Fire tools. For example, it could not check a
+postcondition on a partial definition in kernel 06. A direct comparison
+of all 25 programs against that compiler would require backporting them.
+
 ## Running Locally
 
 ```sh

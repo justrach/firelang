@@ -21,6 +21,10 @@ python3 -B bench/hbench/run.py --upstream PATH/TO/hbench --langs fire,c,rs,zig,g
 
 ## Results
 
+[See the Fire 0.0.3.13 measurements on Apple Silicon](../../docs/measurements-0.0.3.13.md#compiler-kernels-on-the-same-mac) for all 20 programs, their C baselines and the build details.
+
+### Earlier Linux comparison
+
 Linux x86-64, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 CPUs. 1 warmup and 5 timed runs, median wall time in ms; CPU time in brackets for the threaded kernels. Fire at commit `b50267b`, gcc 13.3.0, rustc 1.100.1, Zig 0.17.1, Go 1.27.5, [Blood](https://github.com/anomalyco/blood) 0.0.19, December 2026.
 
 | kernel | Fire | C | Rust | Zig | Go | Blood | Fire / C | Fire / fastest | Rattle / Rust |
@@ -52,7 +56,7 @@ Fire takes 1.28× as long as C in the median and 1.35× as long as the fastest l
 - The Blood programs in [`blood/`](blood) are our ports too; the suite has none. The Rust, Zig and Go programs are those of the suite.
 - Zig's allocator spends its time on locks in that kernel. The number was the same in a second run.
 - [Rattle](https://github.com/anthropics/rattle) compiles the Rust programs. It ran on another machine (Xeon at 2.1 GHz, rustc 1.97.0, Rattle at commit `3237c149`, `-O3 --unproved`), so only its ratio to `rustc` there is given.
-- `bench/check_hbench.py` checks the results of Fire and C on Linux x86-64 and, in CI, on a real ARM64 machine. There are no ARM64 times here.
+- `bench/check_hbench.py` checks the results of Fire and C on Linux x86-64 and, in CI, on a real ARM64 machine. The historical table above covers x86-64.
 
 ## Earlier results, kernels 01 to 05
 
