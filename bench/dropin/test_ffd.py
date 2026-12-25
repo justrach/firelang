@@ -560,7 +560,7 @@ def run_option_suite(candidate, ref_fd, base):
             raise AssertionError(f'messages of {args!r}: expected {ref!r}, got {cand!r}')
         passed += 1
 
-    # Up to 1000 results come out sorted, in the same order, however long the search takes.
+    # With a long deadline, up to 1000 results come out in the same sorted order.
     for args in ([], ['-u', '-E', 'm*', '-E', 'case*'], ['-a', '-E', 'm*', '-E', 'case*'], ['-u', '.', 'order', 'sizes'], ['-0', '-u', '.', 'order'], ['-u', '-d', '3', '-E', 'm*', '-E', 'case*', '--', '.', '..', './odd', '-dd', ',dir', '.-dir', '..dir', '../work/odd'],
                  ['-u', '.', './././order', 'order/../sizes/.', './/..//work/./odd/', 'dirs/./', '././none', './stars//.'], ['-u', '.', '/etc/../bin/./', './order', '//bin/.//', '-d1', '-E', 'm*']):
         wait = ['--max-buffer-time', '100000', *args]
@@ -728,6 +728,41 @@ def thread_suite(candidate, ref_fd, base):
             got = run(candidate, args, place)
             if want[0] or not 1 < len(want[1]) <= 1001 or got != want:
                 raise AssertionError(f'wide directory search {args!r}: expected {len(want[1])-1} lines, rc={want[0]}, got {len(got[1])-1}, rc={got[0]}')
+            passed += 1
+
+    # A zero deadline streams even a handful of results in walk order. The
+    # same sparse search with a long deadline must instead return sorted
+    # paths. A 1 ms deadline expires during this wide tree on both tools.
+    for delay in ('0', '1', '100000'):
+        for flags in (['-e', 'log'], ['-0', '-u', '^kept$'], ['--path-separator', '::', '-e', 'log']):
+            args = ['-j1', '--max-buffer-time', delay, *flags]
+            ref, cand = (run_tool(x, args, place, env) for x in (ref_fd, candidate))
+            if ref.returncode or not ref.stdout or (cand.returncode, cand.stdout) != (ref.returncode, ref.stdout):
+                raise AssertionError(f'buffering {args!r}: expected {ref.stdout[:180]!r}, got {cand.stdout[:180]!r}')
+            passed += 1
+
+    # Expiry before the fork applies to the prefix and every worker.
+    # Both walks are unordered. Keep the final delimiter, duplicates,
+    # embedded newlines in -0 mode and the complete exit status.
+    (place / 'early.log').touch()
+    (wide / 'directory0' / 'sub\nname.log').touch()
+    for delay in ('0', '1'):
+        for flags in (['-e', 'log'], ['-0', '-u'], ['--path-separator', '::', '-0', '-e', 'log']):
+            args = ['-j4', '--max-buffer-time', delay, *flags]
+            ref, cand = (run_tool(x, args, place, env) for x in (ref_fd, candidate))
+            sep = b'\0' if '-0' in flags else b'\n'
+            if (ref.returncode or not ref.stdout.endswith(sep) or not cand.stdout.endswith(sep)
+                    or cand.returncode != ref.returncode or sorted(cand.stdout.split(sep)) != sorted(ref.stdout.split(sep))):
+                raise AssertionError(f'parallel buffering {args!r}: expected {len(ref.stdout)} bytes, got {len(cand.stdout)}')
+            passed += 1
+    if os.path.exists('/dev/full'):
+        for count in ('-j1', '-j4'):
+            args = [count, '--max-buffer-time', '0', '-u']
+            with open('/dev/full', 'wb') as full:
+                ref, cand = (subprocess.run([str(x), *args], cwd=place, env=env, stdin=subprocess.DEVNULL,
+                                            stdout=full, stderr=subprocess.PIPE, timeout=60) for x in (ref_fd, candidate))
+            if ref.returncode != 1 or (cand.returncode, cand.stderr) != (ref.returncode, ref.stderr):
+                raise AssertionError(f'buffered output failure {args!r}: expected {ref.stderr!r}, got {cand.stderr!r}')
             passed += 1
 
     # No thread does most of the work when all the directories are in one.

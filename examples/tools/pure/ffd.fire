@@ -223,6 +223,8 @@ def cBlanks() : u64 := 25      -- and the one that begins \s
 def cThreads() : u64 := 7      -- -j, or 0 to choose
 def cTailBits() : u64 := 26    -- which bits of the last eight bytes a pattern asks for, or 0,
 def cTailText() : u64 := 27    -- and what they have to be: see `tails`
+def cBufferMs() : u64 := 28   -- --max-buffer-time, in milliseconds
+def cStarted() : u64 := 29    -- monotonic nanoseconds when the walk began
 def cStrings() : u64 := 256    -- byte offset of the tagged strings from the command line
 
 -- cBits.
@@ -1728,9 +1730,23 @@ partial def smallSet(a: Bytes, block: u64, t: u64) : bool :=
   let w := Bit.add(block, Bit.sub(t, tokSet()));
   t >= tokSet() && at(a, Bit.add(w, 2)) = 0 && at(a, Bit.add(w, 3)) = 0 && Bit.add(bitsIn(at(a, w), 0), bitsIn(at(a, Bit.add(w, 1)), 0)) <= 8
 
-partial def link(a: ByteBuf, head: u64, u: u64) : ByteBuf :=
+-- Cache the first and last literal bytes of the final segment, if
+-- present. Zero means unrestricted. One through 256 encode a byte.
+def edgeByte(t: u64) : u64 := if t < 256 then t + 1 else 0
+def edgeFlags(flags: u64, p: u64, y: u64) : u64 :=
+  Bit.or(flags, Bit.or(Bit.shl(edgeByte(p), 8), Bit.shl(edgeByte(y), 24)))
+
+theorem edgeFlagsFit(flags: u64, p: u64, y: u64) :
+  flags < 256 ->
+    Bit.and(edgeFlags(flags, p, y), 255) = flags &&
+    Bit.and(Bit.shr(edgeFlags(flags, p, y), 8), 511) = edgeByte(p) &&
+    Bit.shr(edgeFlags(flags, p, y), 24) = edgeByte(y) := by decide
+
+partial def link(a: ByteBuf, head: u64, u: u64, p: u64, y: u64) : ByteBuf :=
   let next := at(byteBufBytes(a), head);
-  put(put(a, Bit.add(u, uNext()), next), head, u)
+  let atFlags := Bit.add(u, uFlags());
+  let flags := edgeFlags(at(byteBufBytes(a), atFlags), p, y);
+  put(put(put(a, atFlags, flags), Bit.add(u, uNext()), next), head, u)
 
 -- Put rule `u` in the list it belongs to. When only a small set such as the one in `*.py[cod]`
 -- keeps it out of a table, one copy per member goes there instead, from byte `c` on.
@@ -1738,16 +1754,16 @@ partial def place(a: ByteBuf, block: u64, u: u64, c: u64) : ByteBuf :=
   let first := Bit.add(u, Bit.add(uTokens(), at(byteBufBytes(a), Bit.add(u, uDir()))));
   let n := Bit.sub(at(byteBufBytes(a), Bit.add(u, uAll())), at(byteBufBytes(a), Bit.add(u, uDir())));
   let last := Bit.add(first, Bit.sub(n, 1));
-  let y := at(byteBufBytes(a), last);
+  let y := if n = 0 then tokStar() else at(byteBufBytes(a), last);
   let x := if n < 2 then tokStar() else at(byteBufBytes(a), Bit.sub(last, 1));
-  let p := at(byteBufBytes(a), first);
+  let p := if n = 0 then tokStar() else at(byteBufBytes(a), first);
   let q := if n < 2 then tokStar() else at(byteBufBytes(a), Bit.add(first, 1));
-  if x < 256 && y < 256 then link(a, Bit.add(block, Bit.add(tEnds(), slot(x, y))), u)
-  else if p < 256 && q < 256 then link(a, Bit.add(block, Bit.add(tStarts(), slot(p, q))), u)
+  if x < 256 && y < 256 then link(a, Bit.add(block, Bit.add(tEnds(), slot(x, y))), u, p, y)
+  else if p < 256 && q < 256 then link(a, Bit.add(block, Bit.add(tStarts(), slot(p, q))), u, p, y)
   else
   let split := if n < 2 then 0 else if smallSet(byteBufBytes(a), block, y) then last
                else if y < 256 && smallSet(byteBufBytes(a), block, x) then Bit.sub(last, 1) else 0;
-  if split = 0 then link(a, Bit.add(block, tGeneral()), u)
+  if split = 0 then link(a, Bit.add(block, tGeneral()), u, p, y)
   else if c > 127 then a
   else
     let set := Bit.add(block, Bit.sub(at(byteBufBytes(a), split), tokSet()));
@@ -1985,16 +2001,20 @@ partial def dirsFit(a: Bytes, e: u64, q: u64, t: u64, end: u64, i: u64, star: u6
 -- `best`, which holds twice the best rule so far plus one if the entry is a directory.
 partial def lastRule(a: Bytes, e: u64, q: u64, u: u64, s: Bytes, from: u64, stop: u64, best: u64) : u64 :=
   if u <= Bit.shr(best, 1) then best else
-  let block := at(a, Bit.add(e, eBlock()));
+  -- The two-byte indexes can collide. Test cached literals before
+  -- loading the token sequence or following a star.
   let flags := at(a, Bit.add(u, uFlags()));
+  let x := Bit.and(Bit.shr(flags, 8), 511);
+  let y := Bit.shr(flags, 24);
+  if (x != 0 && (stop <= from || byteAt(s, from) + 1 != x)) || (y != 0 && (stop <= from || byteAt(s, stop - 1) + 1 != y)) then
+    lastRule(a, e, q, at(a, Bit.add(u, uNext())), s, from, stop, best)
+  else
+  let block := at(a, Bit.add(e, eBlock()));
   let first := Bit.add(u, uTokens());
   let name := Bit.add(first, at(a, Bit.add(u, uDir())));
   let end := Bit.add(first, at(a, Bit.add(u, uAll())));
   let kind := Bit.and(best, 1);
-  -- The two-byte index can collide, and a one-byte suffix has no
-  -- bucket. Reject an impossible literal ending before trying stars.
-  let tail := if end > name then at(a, end - 1) else tokStar();
-  if (Bit.and(flags, uDirOnly()) = 0 || kind = 1) && (tail >= 256 || (stop > from && byteAt(s, stop - 1) = tail)) &&
+  if (Bit.and(flags, uDirOnly()) = 0 || kind = 1) &&
      nameFits(a, block, name, end, s, from, stop, 0) &&
      (Bit.and(flags, uAnywhere()) != 0 || dirsFit(a, e, q, first, name, 0, 0, 0)) then Bit.or(Bit.shl(u, 1), kind)
   else lastRule(a, e, q, at(a, Bit.add(u, uNext())), s, from, stop, best)
@@ -2521,8 +2541,8 @@ partial def sameDevice(a: Bytes, q: u64, names: Bytes, i: u64, bits: u64) : bool
   e = 0 && statDev(st) = at(a, Bit.add(q, qDevice()))
 
 -- Output. `out` begins with the words below, then come lines. fd sorts its output when there are
--- at most 1000 results. Up to then lines end in NUL, which no path contains, so they can still be
--- told apart.
+-- at most 1000 results and the search finishes within the buffering deadline.
+-- Until then lines end in NUL, which no path contains, so they can still be told apart.
 
 def oCount() : u64 := 0        -- how many results there are so far
 def oLeft() : u64 := 1         -- how many more there may be
@@ -2534,6 +2554,7 @@ def oFailed() : u64 := 6       -- 1: the lines could not be written
 def oWritten() : u64 := 7      -- how many bytes were written
 def oMe() : u64 := 8           -- the number of the worker
 def oBusy() : u64 := 9         -- 1: hBusy counts it
+def oStreaming() : u64 := 10   -- we no longer sort, even for a small result
 def oLines() : u64 := 128
 
 -- How much to collect before it is written, once lines are not sorted any more.
@@ -2932,7 +2953,7 @@ partial def fill(out: ByteBuf, cfg: Bytes, a: Bytes, q: u64, names: Bytes, last:
   let count := byteBufGet64(out, oCount());
   let most := byteBufGet64(out, oLeft());
   let start := byteBufGet64(out, oEnd());
-  let few := count <= 1000;
+  let few := count <= 1000 && at(byteBufBytes(out), oStreaming()) = 0;
   let left := if !few then most else if most > Bit.sub(1001, count) then Bit.sub(1001, count) else most;
   let n := byteGet64(a, q * 8 + qLength() * 8);
   let need := Bit.add(Bit.add(start, n), Bit.add(nameLen(names, i), 32));
@@ -2981,8 +3002,30 @@ partial def arranged(out: ByteBuf, n: u64, eol: u64, dots: bool) : ByteBuf :=
   let d := byteBufDrop(out);
   put(endLines(lines, oLines(), end, eol), oEnd(), end)
 
+-- Subtract before converting to milliseconds so even a very large delay
+-- need not fit in nanoseconds. A failed clock read cannot move time forward.
+def expired(start: u64, now: u64, ms: u64) : bool :=
+  ms = 0 || (start > 0 && now >= start && (now - start) / 1000000 >= ms)
+
+theorem bufferDeadline(start: u64) :
+  start > 0 && start <= 18446744073609551615 ->
+  !expired(start, start + 99999999, 100) && expired(start, start + 100000000, 100) := by decide
+
+def timeUp(cfg: Bytes) : bool uses [Clock] :=
+  expired(at(cfg, cStarted()), Clock.ns(), at(cfg, cBufferMs()))
+
+-- At the deadline switch to walk order and send the first batch now.
+-- Keep the result count and --max-results budget. Test before forking
+-- even with no hits so workers know to send their first batches too.
+partial def streamIfDue(cfg: Bytes, out: ByteBuf, bits: u64, starting: bool) : ByteBuf uses [Io, Clock] :=
+  let n := at(byteBufBytes(out), oCount());
+  if (n = 0 && !starting) || n > 1000 || at(byteBufBytes(out), oStreaming()) != 0 || !timeUp(cfg) then out
+  else
+  let ready := put(unsorted(out, bits), oStreaming(), 1);
+  if n = 0 then ready else flush(cfg, ready)
+
 -- Write what is left. Returns the exit code.
-partial def finish(cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses [Io] :=
+partial def finish(cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses [Io, Clock] :=
   let n := at(byteBufBytes(out), oCount());
   let failed := at(byteBufBytes(out), oFailed()) != 0;
   if has(bits, bQuiet()) then
@@ -2992,7 +3035,12 @@ partial def finish(cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses [Io] :=
     let d := byteBufDrop(out);
     1
   else
-  let o1 := flush(cfg, if n > 0 && n <= 1000 then arranged(out, n, eolOf(bits), !has(bits, bStrip())) else out);
+  let buffered := n > 0 && n <= 1000 && at(byteBufBytes(out), oStreaming()) = 0;
+  let end := at(byteBufBytes(out), oEnd());
+  let ready := if !buffered then out
+    else if timeUp(cfg) then endLines(out, oLines(), end, eolOf(bits))
+    else arranged(out, n, eolOf(bits), !has(bits, bStrip()));
+  let o1 := flush(cfg, ready);
   let code := at(byteBufBytes(o1), oFailed());
   let d := byteBufDrop(o1);
   code
@@ -3593,6 +3641,12 @@ partial def openRecord(a: ByteBuf, cfg: Bytes, q: u64, bits: u64) : ByteBuf uses
   let follow := Bit.and(bits, bFollow()) != 0 || byteBufGet64(a, q + qDepth()) = 1;
   if n > 0 && tooLong(Bit.sub(n, 1), bits) then opened(a, cfg, q, noFd() + 13, bits)
   else if dir = Io.cwd || Bit.and(bits, bShallow()) != 0 || from >= end || end > byteBufLen(a) then
+    -- A donated directory has lost its parent's descriptor. If the
+    -- prefix already is the whole path, borrow it including its slash.
+    if n > 0 && n <= byteBufLen(a) - start && (at(cfg, cWhere()) = 0 || byteBufGet(a, start) = 47) then
+      let fd := openDir(Io.cwd, byteBufSlice(a, start, start + n), follow);
+      opened(a, cfg, q, fd, bits)
+    else
     let prefix := prefixOf(byteBufBytes(a), q);
     let path := pathTo(cfg, byteBufBytes(prefix), lit(""));
     opened(a, cfg, q, openDir(Io.cwd, byteBufBytes(path), follow), bits)
@@ -3642,16 +3696,15 @@ def hBottom() : u64 := 148      -- where the stack begins in it
 def hDfa() : u64 := 149         -- where the DFA is, and how many words
 def hMail() : u64 := 151        -- where the first box is, and the size of each
 def hWorkers() : u64 := 153
-def hLines() : u64 := 154       -- where the lines are that the walk had found alone, and how many words
+def hStreaming() : u64 := 154   -- deadline already passed at fork
 def hWho() : u64 := 160         -- a bit for each idle worker
-def hLeft() : u64 := 176        -- how many workers have not ended
 def hOpen() : u64 := 192        -- four locks for opening directories on Darwin
 def hEnd() : u64 := 256
 
 def openLock(workerId: u64) : u64 := hOpen() + (workerId % 4) * 16
 
 theorem openLocksFit(k: u64) :
-  openLock(k) >= hLeft() + 16 && openLock(k) + 16 <= hEnd() := by decide
+  openLock(k) >= hWho() + 32 && openLock(k) + 16 <= hEnd() := by decide
 
 -- The first cache line of a box holds the worker's call word: 0 before a call, 1 when there
 -- may be a gift, 2 when all is done, 3 while it sleeps. Its own gift is in the same box: 0 if there
@@ -3781,12 +3834,14 @@ partial def claimLines(c: Atomics, cfg: Bytes, names: Bytes, i: u64, known: u64,
   let all := Bit.add(before, n);
   let left := if before >= most then 0 else if n > most - before then most - before else n;
   let s := if all >= most then atomicStore(c, hStop(), 1) else 0;
-  let o1 := if few && all > 1000 && most > 1000 then put(unsorted(out, bits), oCount(), 1001) else out;
+  let o1 := if few && all > 1000 && most > 1000 && at(byteBufBytes(out), oStreaming()) = 0 then put(unsorted(out, bits), oCount(), 1001) else out;
   put(o1, oLeft(), left)
 
 partial def reportShared(c: Atomics, cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, out: ByteBuf, bits: u64) : ByteBuf uses [Atomic, Io] requires len(c) >= 2097152 :=
   let o1 := fill(out, cfg, a, q, names, i, bits);
-  if at(byteBufBytes(o1), oFull()) = 0 then o1 else
+  if at(byteBufBytes(o1), oFull()) = 0 then
+    if at(byteBufBytes(o1), oStreaming()) != 0 && at(byteBufBytes(o1), oWritten()) = 0 then flushShared(c, cfg, o1) else o1
+  else
   let next := at(byteBufBytes(o1), oNext());
   let o2 := flushShared(c, cfg, o1);
   if at(byteBufBytes(o2), oFailed()) != 0 then o2 else reportShared(c, cfg, a, q, names, next, o2, bits)
@@ -3796,6 +3851,7 @@ partial def endWork(c: Atomics, cfg: Bytes, out: ByteBuf, bits: u64) : u64 uses 
   let all := atomicLoad(c, hResults());
   let few := at(byteBufBytes(out), oCount()) <= 1000;
   if has(bits, bQuiet()) then byteBufDrop(out)
+  else if at(byteBufBytes(out), oStreaming()) != 0 then byteBufDrop(flushShared(c, cfg, out))
   else if all > 1000 && at(cfg, cMaxResults()) > 1000 then
     let o1 := flushShared(c, cfg, if few then unsorted(out, bits) else out);
     byteBufDrop(o1)
@@ -4111,27 +4167,31 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then work(c, cfg, a2, n1, out, dfa, start, bits)
   else work(c, cfg, a2, n1, out, dfa, lacking(), bits)
 
--- Add the lines that the workers left.
-partial def gather(out: ByteBuf, c: Atomics, i: u64, end: u64) : ByteBuf uses [Atomic] :=
+-- After the join the coordinator owns the output again. Only the
+-- coordinator can read the clock. A worker leaves a byte count followed
+-- by its packed, NUL-terminated lines when the result still fits.
+partial def gather(out: ByteBuf, c: View, i: u64, end: u64, left: u64) : ByteBuf :=
   let size := byteBufLen(out);
-  if i >= end then put(out, oEnd(), size) else
-  let n := loadAt(c, i);
-  let next := Bit.add(Bit.add(i, 1), Bit.shr(Bit.add(n, 7), 3));
-  gather(trunc(loadWords(out, c, i + 1, next), Bit.add(size, n)), c, next, end)
+  if i >= end || i >= len(c) then put(out, oEnd(), size) else
+  let w := get(c, i);
+  if left = 0 then gather(out, c, i + 1, end, w)
+  else
+    let rest := if left < 8 then 0 else left - 8;
+    let o1 := pushWord(out, w);
+    gather(if left < 8 then trunc(o1, Bit.add(size, left)) else o1, c, i + 1, end, rest)
 
--- All workers have ended: write what is left. Returns the exit code.
-partial def ending(c: Atomics, cfg: Bytes, bits: u64) : u64 uses [Atomic, Io] requires len(c) >= 2097152 :=
-  let out := loadPart(c, hLines());
+partial def ending(c: View, cfg: Bytes, out: ByteBuf, from: u64, bits: u64) : u64 uses [Io, Clock] requires len(c) >= 2097152 :=
   let most := at(cfg, cMaxResults());
-  let all := atomicLoad(c, hResults());
+  let all := get(c, hResults());
   let count := if all > most then most else all;
   let few := at(byteBufBytes(out), oCount()) <= 1000;
   let end := at(byteBufBytes(out), oEnd());
-  let from := Bit.add(atomicLoad(c, hLines()), atomicLoad(c, hLines() + 1));
-  let o1 := if few && count > 1000 then unsorted(out, bits) else if count > 1000 then out else gather(trunc(out, end), c, from, atomicLoad(c, hKept()));
-  let failed := atomicLoad(c, hFailed());
+  let o1 := if get(c, hStreaming()) != 0 then out
+            else if count > 1000 then (if few then unsorted(out, bits) else out)
+            else gather(trunc(out, end), c, from, get(c, hKept()), 0);
+  let failed := get(c, hFailed());
   -- What is left from before there were threads will not be written after a failure, but it counts.
-  let written := Bit.add(atomicLoad(c, hWritten()), if failed = 0 then 0 else Bit.sub(end, oLines()));
+  let written := Bit.add(get(c, hWritten()), if failed = 0 then 0 else Bit.sub(end, oLines()));
   let o2 := put(put(put(o1, oCount(), count), oFailed(), failed), oWritten(), written);
   let m := sayLost(byteBufBytes(o2));
   finish(cfg, o2, bits)
@@ -4143,14 +4203,15 @@ partial def worker(i: u64, c: Atomics) : u64 uses [Atomic, Io, Dir, Cli] require
   let arena := loadAll(c, atomicLoad(c, hArena()), bottom);
   -- Room for what they come to hold as a rule. To let them grow step by step moves them, and the system
   -- has to give and to take back memory while the other threads need its lock.
-  let out := put(put(byteBufReserve(byteBuf(4096), 80000), oEnd(), oLines()), oMe(), i);
+  let ready := put(put(byteBufReserve(byteBuf(4096), 80000), oEnd(), oLines()), oMe(), i);
+  let out := if atomicLoad(c, hStreaming()) = 0 then ready else put(grow(ready, blockSize() + oLines() + 16), oStreaming(), 1);
   let bits := at(byteBufBytes(cfg), cBits());
   let quietly := if has(bits, bShowErrors()) then Bit.or(Bit.xor(bits, bShowErrors()), bNotes()) else bits;
   let have := byteBufLen(arena);
   let wide := if have < 1048576 then byteBufReserve(arena, have + 66000) else arena;
   let e := work(c, byteBufBytes(cfg), wide, pushWord(byteBufReserve(byteBuf(nHeader()), 66000), none()), out, dfa, none(), Bit.or(quietly, bShared()));
-  -- The last one ends the program. Nobody has to wait until all threads have given back their memory.
-  if atomicSub(c, hLeft(), 1) != 1 then e else Cli.exit(ending(c, byteBufBytes(cfg), bits))
+  let d := byteBufDrop(cfg);
+  e
 
 -- Starting them.
 
@@ -4164,14 +4225,14 @@ partial def putWords(b: Buffer, s: Bytes, i: u64, end: u64, to: u64) : Buffer :=
 -- 100 to 200 directories. What waits is known to be left, and has more below it as a rule, so it
 -- counts for more than what was read already, which only says that the tree is not small. Without
 -- -j a tree of up to about 200 directories is left to one thread, or of a quarter of that where
--- every file takes a stat. Who asks for threads gets them after the first few directories: all that
--- is read before is read by one, which a large tree feels more than one of 40 to 80 directories
--- feels threads for nothing.
+-- every file takes a stat. For an explicit worker count, start as soon as
+-- there is a waiting directory for every worker. On a narrow tree we
+-- also start after the first few directories if work can be split.
 def enough(cfg: Bytes, a: Bytes) : bool :=
   let waiting := at(a, aWaiting());
   let read := at(a, aDone());
   if waiting < 2 then false
-  else if at(cfg, cThreads()) != 0 then Bit.add(Bit.shl(waiting, 2), read) >= 48
+  else if at(cfg, cThreads()) != 0 then waiting >= at(cfg, cThreads()) || Bit.add(Bit.shl(waiting, 2), read) >= 48
   else Bit.add(Bit.shl(waiting, 1), read) >= (if Bit.and(at(cfg, cBits()), bStats()) != 0 then 64 else 256)
 
 -- With -j N it is that many. Otherwise one for each processor, but not more than are of use: above
@@ -4240,8 +4301,9 @@ partial def seedGifts(b: Buffer, a: Bytes, source: u64, p: u64, stride: u64, end
   seedGifts(b3, a, source, Bit.add(p, stride), stride, from, Bit.sub(waiting, n), boxes - 1)
 
 -- Leave the rest of the walk to several threads. `q` is on top of the stack and was not read yet.
-partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, threads: u64, q: u64, bits: u64) : u64 uses [Atomic, Io, Dir, Cli] :=
-  let o1 := reportRest(out, cfg, byteBufBytes(arena), q, byteBufBytes(names), Bit.or(bits, bShared()));
+partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, threads: u64, q: u64, bits: u64) : u64 uses [Atomic, Io, Dir, Cli, Clock] :=
+  let ready := if has(bits, bQuiet()) then out else streamIfDue(cfg, out, bits, true);
+  let o1 := reportRest(ready, cfg, byteBufBytes(arena), q, byteBufBytes(names), Bit.or(bits, bShared()));
   let under := below(byteBufBytes(arena), q);
   let a1 := put(put(release(arena, q), Bit.add(q, qBase()), q), aStuck(), 0);
   -- The record on top is the first one of the new stack.
@@ -4251,14 +4313,11 @@ partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
   let n1 := wordCount(byteBufBytes(settings));
   let n2 := wordCount(byteBufBytes(a2));
   let n3 := at(byteBufBytes(dfa), dEnd());
-  let lines := Bit.add(Bit.add(hEnd(), n1), Bit.add(n2, n3));
+  let kept := Bit.add(Bit.add(hEnd(), n1), Bit.add(n2, n3));
   let end := at(byteBufBytes(o1), oEnd());
   let stop := at(byteBufBytes(o1), oLeft()) = 0 || at(byteBufBytes(o1), oFailed()) != 0;
   let count := at(byteBufBytes(o1), oCount());
   let before := at(byteBufBytes(o1), oWritten());
-  let o2 := align(trunc(o1, end));
-  let n4 := wordCount(byteBufBytes(o2));
-  let kept := Bit.add(lines, n4);
   let mail := Bit.and(Bit.add(kept, keptWords() + 15), 18446744073709551600);
   let least := Bit.add(mail, Bit.mul(threads, 65536));
   let size := if least < 2097152 then 2097152 else least;
@@ -4267,7 +4326,7 @@ partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
     let d2 := byteBufDrop(a2);
     let d3 := byteBufDrop(dfa);
     let d4 := byteBufDrop(settings);
-    finish(cfg, trunc(o2, end), bits)
+    finish(cfg, trunc(o1, end), bits)
   else
   let b0 := putWords(putWords(buffer(size), byteBufBytes(settings), 0, n1, hEnd()), byteBufBytes(a2), 0, n2, Bit.add(hEnd(), n1));
   let b1 := putWords(b0, byteBufBytes(dfa), 0, n3, Bit.add(Bit.add(hEnd(), n1), n2));
@@ -4281,15 +4340,15 @@ partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
   let boxes := if waiting < threads then waiting else threads;
   let b6 := seedGifts(putShared(b5, hBusy(), boxes), byteBufBytes(a2), Bit.add(hEnd(), n1), mail, stride, n2, waiting, boxes);
   let b7 := putShared(putShared(b6, hResults(), count), hWritten(), before);
-  let b8 := putShared(putShared(putShared(b7, hLines(), lines), hLines() + 1, n4), hLeft(), threads);
-  let b9 := putWords(b8, byteBufBytes(o2), 0, n4, lines);
   let d2 := byteBufDrop(a2);
   let d3 := byteBufDrop(dfa);
   let d4 := byteBufDrop(settings);
-  let d5 := byteBufDrop(o2);
-  -- The last worker does not return.
-  let d6 := drop(runAll(b9, threads));
-  1
+  let done := runAll(putShared(b7, hStreaming(), at(byteBufBytes(o1), oStreaming())), threads);
+  let code := if len(done) >= 2097152 then ending(borrow(done), cfg, o1, kept, bits) else
+    let d := byteBufDrop(o1);
+    1;
+  let d5 := drop(done);
+  code
 
 -- Go on with record `q`: visit its directory if it was not read yet, else deal with what is left.
 def goOn(a: Bytes, q: u64) : u64 :=
@@ -4299,7 +4358,7 @@ def goOn(a: Bytes, q: u64) : u64 :=
 -- One step for directory `q`, the one on top of the stack. With `i` none() it is read; with
 -- decided() and more its lines are written from names[i-decided()..] back to the first directory to
 -- go into; otherwise it is decided about its entries from names[i..] on.
-partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, q: u64, bits: u64) : u64 uses [Io, Dir, Atomic, Cli] :=
+partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, q: u64, bits: u64) : u64 uses [Io, Dir, Atomic, Cli, Clock] :=
   if q = 0 then
     let d1 := byteBufDrop(names);
     let d2 := byteBufDrop(dfa);
@@ -4344,7 +4403,8 @@ partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
     let start := at(byteBufBytes(arena), Bit.add(q, qNames()));
     walk(cfg, release(again(arena, q), q), trunc(names, Bit.sub(start, 8)), out, dfa, none(), q, Bit.or(bits, bShallow() + bFinal() + bAlone()))
   else
-  let o1 := fill(out, cfg, byteBufBytes(arena), q, byteBufBytes(names), i - decided(), bits);
+  let filled := fill(out, cfg, byteBufBytes(arena), q, byteBufBytes(names), i - decided(), bits);
+  let o1 := if has(bits, bQuiet()) then filled else streamIfDue(cfg, filled, bits, false);
   if byteBufLen(o1) < 64 || q > 2199023255551 || q * 8 + 88 > byteBufLen(arena) then walk(cfg, arena, names, o1, dfa, i, 0, bits)
   else if byteBufGet64(o1, oFull()) != 0 then
     let next := byteBufGet64(o1, oNext());
@@ -4839,7 +4899,7 @@ partial def applyValue(cfg: ByteBuf, c: u64, v: Bytes) : ByteBuf uses [Cli, Io] 
   else if c = 122 then
     if n = none() then wrongValue(cfg, v, lit("' for '--max-results <count>'"))
     else put(seen(cfg, sResults()), cMaxResults(), if n = 0 then none() else n)
-  else if c = 118 then (if n = none() then wrongValue(cfg, v, lit("' for '--max-buffer-time <ms>'")) else cfg)
+  else if c = 118 then (if n = none() then wrongValue(cfg, v, lit("' for '--max-buffer-time <ms>'")) else put(cfg, cBufferMs(), n))
   else if c = 116 then
     let t := typeNamed(v);
     if t = 0 then wrongValue(cfg, v, lit("' for '--type <filetype>'")) else setTo(cfg, cTypes(), t, true)
@@ -5422,15 +5482,15 @@ partial def settle(cfg: ByteBuf) : ByteBuf uses [Cli, Io, Dir] :=
   let kinds := Bit.shl(if all = 0 then 65535 else Bit.and(all, 65535), typeShift());
   align(put(put(c5, cTypes(), all), cBits(), Bit.or(Bit.or(bits, more), kinds)))
 
-partial def main() : u64 uses [Cli, Io, Dir, Atomic] :=
+partial def main() : u64 uses [Cli, Io, Dir, Atomic, Clock] :=
   let c0 := put(put(byteBuf(256), cMaxDepth(), none()), cMaxResults(), none());
-  let c1 := settle(parseArgs(c0, 1, true));
+  let c1 := settle(parseArgs(put(c0, cBufferMs(), 100), 1, true));
   let given := rootAt(byteBufBytes(c1), 0) != 0;
   let roots := if given then rootPrefixes(byteBuf(0), byteBufBytes(c1), 0) else push(rootPrefix(byteBufBytes(c1), lit("")), 0);
   let here := given || at(byteBufBytes(c1), cWhere()) != 0 || !deleted(lit(""));
   let e0 := if here then 0 else fail(lit("Could not retrieve current directory (has it been deleted?)."), lit(""), lit(""));
   let e := if byteBufLen(roots) = 0 then fail(lit("No valid search paths given."), lit(""), lit("")) else 0;
-  let cfg := addPatterns(c1);
+  let cfg := put(addPatterns(c1), cStarted(), Clock.ns());
   let a0 := put(sharedRules(byteBuf(aSize() * 8), byteBufBytes(cfg)), aMayHold(), mostHeld());
   let bottom := wordCount(byteBufBytes(a0));
   let a1 := put(a0, aBottom(), bottom);
