@@ -72,7 +72,8 @@ def bPlain() : u64 := 65536    -- lines start with a number without a suffix, an
 def bWhole() : u64 := 131072   -- there are patterns that need the whole path
 def bApple() : u64 := 262144   -- do as the du of macOS does
 def bTime() : u64 := 1572864   -- two bits starting at bit 19, as in cTime
-def bLatin() : u64 := 2097152  -- macOS du in the C locale prints one byte per character
+def bLatin() : u64 := 2097152  -- macOS 27 du in the C locale prints one byte per character
+def bDirThreshold() : u64 := 4194304  -- before macOS 27, -t filters directories only
 def timed(bits: u64) : bool := Bit.and(bits, bTime()) != 0
 
 -- arena: words. First the state of the walk, then one frame per open directory, each followed
@@ -350,7 +351,7 @@ partial def startLine(b: ByteBuf, cfg: Bytes, n: u64) : ByteBuf
     if units < 10000000 then appendCount(b, units, 9, 1) else push(appendU64(b, units), 9)
   else push(appendSize(b, cfg, n), 9)
 
--- macOS du decodes filesystem names as UTF-8. Its C locale represents a scalar
+-- Starting with macOS 27, du decodes names as UTF-8. Its C locale represents a scalar
 -- below 256 by one byte and all other scalars by a question mark. This applies to
 -- display only. Walks, excludes and links always use the original bytes.
 partial def appleName(b: ByteBuf, s: Bytes, start: u64, i: u64) : ByteBuf :=
@@ -2845,7 +2846,8 @@ partial def walkLoop(cfg: Bytes, clock: ByteBuf, path: ByteBuf, arena: ByteBuf, 
     else
       let size := recordSize(byteBufBytes(arena), rec, bits);
       let mount := byteBufGet64(arena, rec + rKind()) = kindMount();
-      let print := (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && isShown(cfg, depth, size);
+      let show := if Bit.and(bits, bDirThreshold()) != 0 then depth <= cfgGet(cfg, cMaxDepth()) else isShown(cfg, depth, size);
+      let print := (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && show;
       let sec := if timed(bits) then byteBufGet64(arena, rec + rMode()) else 0;
       let ns := if timed(bits) then recNano(byteBufBytes(arena), rec, bits) else 0;
       let o := if !print then out else if !timed(bits) then emitLine(out, cfg, size, byteBufBytes(path))
@@ -3384,6 +3386,41 @@ partial def newClock(cfg: Bytes) : ByteBuf uses [Cli, Io] :=
   if len > 17592180000000 then clock else byteBufGrow(clock, (len + 7) / 8 * 8)
 
 
+-- Accept a complete dotted version. A missing key, short read or unrecognized
+-- plist should leave the original filesystem bytes intact.
+partial def versionEnd(xml: Bytes, i: u64) : bool :=
+  if byteAt(xml, i) != 46 then equalAt(xml, i, lit("</string>"), 0) else
+  let start := Bit.add(i, 1);
+  let end := decimalEnd(xml, start);
+  end > start && versionEnd(xml, end)
+
+partial def productMajor(xml: Bytes, i: u64) : u64 :=
+  let key := byteFind(xml, i, byteLen(xml), 60);
+  if key >= byteLen(xml) then 0 else
+  let field := lit("<key>ProductVersion</key>");
+  if !equalAt(xml, key, field, 0) then productMajor(xml, key + 1) else
+  let tag := blanksEnd(xml, Bit.add(key, byteLen(field)));
+  let opening := lit("<string>");
+  if !equalAt(xml, tag, opening, 0) then 0 else
+  let start := Bit.add(tag, byteLen(opening));
+  let end := decimalEnd(xml, start);
+  if end <= start || !versionEnd(xml, end) then 0 else digitsValue(xml, start, end, 10, 0)
+
+def modernDu(major: u64) : bool := major >= 27 && major < tooLarge()
+
+theorem duVersionBoundary() :
+  !modernDu(0) && !modernDu(26) && modernDu(27) && !modernDu(tooLarge()) := by decide
+
+-- macOS 27 changed both C locale display and which entries -t filters.
+-- Read it once before the walk and close the descriptor before opening roots.
+partial def modernSystemDu() : bool uses [Io] :=
+  let fd := openRead(lit("/System/Library/CoreServices/SystemVersion.plist"));
+  if fd = none() then false else
+  let data := byteBuf(4096);
+  let n := readOnce(fd, byteBufMutBytes(data));
+  let closed := closeFd(fd);
+  if n = 0 || n > byteBufLen(data) then false else modernDu(productMajor(byteBufSlice(data, 0, n), 0))
+
 partial def singleByteLocale() : bool uses [Cli] :=
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
@@ -3399,7 +3436,11 @@ partial def main() : u64 uses [Cli, Atomic, Io, Dir] :=
   let clock := newClock(byteBufBytes(args));
   let parsed := patternsFirst(args);
   let flags := optionBits(byteBufBytes(parsed));
-  let bits := if asApple(flags) && singleByteLocale() then Bit.or(flags, bLatin()) else flags;
+  let latin := asApple(flags) && singleByteLocale();
+  let threshold := asApple(flags) && setting(byteBufBytes(parsed), cThreshold()) != 0;
+  let modern := (latin || threshold) && modernSystemDu();
+  let bits := if modern && latin then Bit.or(flags, bLatin())
+              else if !modern && threshold then Bit.or(flags, bDirThreshold()) else flags;
   let set := cfgSet(parsed, cBits(), bits);
   let cfg := if byteBufLen(set) < 256 then byteBufGrow(set, 256) else set;
   -- Nothing would keep the workers from following links in circles without bHashAll.

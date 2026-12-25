@@ -118,6 +118,8 @@ The [differential tests](../../bench/dropin/) show what is covered on each platf
 
 On macOS, `fdu` follows the system `du` for native options. It shows sizes in 512-byte blocks by default and respects `BLOCKSIZE`. Use `-B`, `--max-depth` or `--time` for GNU behavior. Negative depths are version dependent. For example, on macOS `-d -1` exits 64 and `--max-depth=-1` exits 1, as in GNU coreutils 9.12. The Linux build follows Ubuntu 24.04’s coreutils 9.4, where a negative depth means unlimited traversal.
 
+On macOS 15 and 26, the native `du` preserves UTF-8 filenames and applies `-t` only to directories. Starting with macOS 27, it converts names in the C locale and applies the threshold to files too. For these options, `fdu` reads the major version from `SystemVersion.plist` once before traversal. If unavailable, it uses the earlier behavior. File operations always use the original name.
+
 See [Fire Code](../../README.md#fire-code--a-terminal-coding-agent-in-fire) for the ranking experiment and approval rules.
 
 ## Call the tools in a Fire program

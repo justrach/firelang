@@ -826,6 +826,26 @@ def compare_outputs(cand_out, ref_out, label):
         raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
 
 
+def run_bsd_unicode_cases(candidate, ref_du, root, env):
+    """Check native du display and threshold handling on named and walked files."""
+    directory = root / 'unicode'
+    directory.mkdir()
+    names = ['unicode/café', 'unicode/東京']
+    for name in names:
+        (root / name).write_bytes(b'x')
+    passed = 0
+    for locale in ('C', 'en_US.UTF-8'):
+        settings = {**env, 'LC_ALL': locale, 'LANG': locale}
+        for args in (['-ka', 'unicode'], ['-k', *names], ['-ka', '-t', '1M', 'unicode'], ['-k', '-t', '1M', *names]):
+            ref = run_tool(ref_du, args, root, settings)
+            got = run_tool(candidate, args, root, settings)
+            if ref.returncode or ref.stderr or got.returncode != ref.returncode or got.stderr:
+                raise AssertionError(f'{locale} {args}: expected {ref!r}, got {got!r}')
+            compare_outputs(got.stdout, ref.stdout, f'{locale} {args}')
+            passed += 1
+    return passed
+
+
 def run_bsd_denied_cases(candidate, ref_du, root, env):
     """macOS du diagnoses an unreadable directory but emits no line for it."""
     user = 65534 if os.geteuid() == 0 else None
@@ -999,6 +1019,7 @@ def run_suite(candidate, bulk=False, mac_du=None):
         passed = 0
         if sys.platform == 'darwin':
             passed += run_bsd_denied_cases(candidate, ref_du, root, env)
+            passed += run_bsd_unicode_cases(candidate, ref_du, root, env)
         for label, args, cwd in posix_cases:
             ref = run_tool(ref_du, args, cwd, env)
             if ref.returncode != 0 or ref.stderr:

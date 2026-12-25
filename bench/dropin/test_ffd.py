@@ -758,14 +758,28 @@ def thread_suite(candidate, ref_fd, base):
                 raise AssertionError(f'wide directory search {args!r}: expected {len(want[1])-1} lines, rc={want[0]}, got {len(got[1])-1}, rc={got[0]}')
             passed += 1
 
-    # A zero deadline streams even a handful of results in walk order. The
-    # same sparse search with a long deadline must instead return sorted
-    # paths. A 1 ms deadline expires during this wide tree on both tools.
-    for delay in ('0', '1', '100000'):
-        for flags in (['-e', 'log'], ['-0', '-u', '^kept$'], ['--path-separator', '::', '-e', 'log']):
+    # fd 10.5.2 has a separate receiver even at -j1. If the walk has
+    # already disconnected when the receiver starts, fd can sort sparse
+    # matches even with a zero deadline. Establish the buffered bytes first.
+    # Require the reference to exercise streaming before testing ffd once.
+    for flags in (['-e', 'log'], ['-0', '-u', '^kept$'], ['--path-separator', '::', '-e', 'log']):
+        buffered = None
+        for delay in ('100000', '0', '1'):
             args = ['-j1', '--max-buffer-time', delay, *flags]
-            ref, cand = (run_tool(x, args, place, env) for x in (ref_fd, candidate))
-            if ref.returncode or not ref.stdout or (cand.returncode, cand.stdout) != (ref.returncode, ref.stdout):
+            for attempt in range(10):
+                ref = run_tool(ref_fd, args, place, env)
+                if ref.returncode or not ref.stdout:
+                    raise AssertionError(f'fd buffering {args!r}: {ref!r}')
+                if ref.stdout != buffered:
+                    break
+            else:
+                raise AssertionError(f'fd did not exercise streaming in 10 runs with {args!r}')
+            if attempt:
+                print(f'fd returned the buffered order {attempt} times before streaming with {args!r}')
+            if delay == '100000':
+                buffered = ref.stdout
+            cand = run_tool(candidate, args, place, env)
+            if (cand.returncode, cand.stdout) != (ref.returncode, ref.stdout):
                 raise AssertionError(f'buffering {args!r}: expected {ref.stdout[:180]!r}, got {cand.stdout[:180]!r}')
             passed += 1
 
