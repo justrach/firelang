@@ -12,7 +12,6 @@ import shutil
 import stat
 from statistics import median
 import subprocess
-import sys
 import tempfile
 from time import perf_counter_ns
 
@@ -271,7 +270,8 @@ def normalize_output(data, mode):
     raise ValueError(f'unknown mode: {mode}')
 
 
-def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *, flat_jq=False, everyday_awk=False):
+def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *,
+                    flat_jq=False, everyday_awk=False, grep_definitions=False):
     cases = []
 
     def add(tool, name, ref_cmd, cand_cmd, blood_cmd, cwd, note='', oracle=None):
@@ -288,6 +288,23 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
             'note': note,
             'oracle': oracle,
         })
+
+    if grep_definitions:
+        # Search the entire tree, including hidden and ignored files. The
+        # reference and Blood both use rg's spelling for recursive search.
+        if split == 'held':
+            from grep_definitions_held import TERMS
+        else:
+            TERMS = [('scheduler', 'func gopark('), ('goroutine', 'func newproc1(')]
+        for label, term in TERMS:
+            for mode, flag in [('list', '-l'), ('lines', '-n')]:
+                args = [flag, '-F', term, 'tree']
+                rg = ['--no-config', '-j', str(threads), '-uu', *args]
+                add('grep', f'grep-definition-{label}-{mode}', [refs['rg'], *rg],
+                    ['fgrep', '-j', str(threads), '-r', '-I', *args], ['bgrep', *rg],
+                    '.', note=f'public source lookup ({split})')
+                cases[-1]['require_match'] = True
+        return cases
 
     if everyday_awk:
         if split == 'held':
@@ -466,6 +483,8 @@ def measure(w, cwd, env, warmups, rounds):
         # grep and rg also have a successful no-match outcome.
         if proc.stderr or (proc.returncode != 0 and not (w['tool'] == 'grep' and proc.returncode == 1)):
             failed[role] = f'{phase}: exit={proc.returncode}, stderr={proc.stderr[:120]!r}'
+        elif w.get('require_match') and (proc.returncode or not proc.stdout):
+            failed[role] = f'{phase}: no definition found'
         elif want is not None and got != want:
             failed[role] = f'{phase}: exit or stdout differs from reference'
         elif phase == 'timed':
@@ -572,7 +591,8 @@ def run_benchmark(args):
             work.mkdir()
             meta, corpus_files = generate_corpora(work, args.seed, args.quick)
         workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split,
-                                    flat_jq=args.flat_jq, everyday_awk=args.everyday_awk)
+                                    flat_jq=args.flat_jq, everyday_awk=args.everyday_awk,
+                                    grep_definitions=args.grep_definitions)
         results = []
         rejected_grep = []
         for w in workloads:
@@ -687,6 +707,8 @@ def run_benchmark(args):
             report['supplement'] = 'flat-jq'
         if args.everyday_awk:
             report['supplement'] = 'everyday-awk'
+        if args.grep_definitions:
+            report['supplement'] = 'grep-definitions'
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -705,6 +727,7 @@ def main():
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
     parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
     supplement = parser.add_mutually_exclusive_group()
+    supplement.add_argument('--grep-definitions', action='store_true', help='Only recursive source lookups with nonempty output')
     supplement.add_argument('--everyday-awk', action='store_true', help='Only six single-worker awk questions on a public split')
     supplement.add_argument('--flat-jq', action='store_true', help='Only the single-worker package selection supplement on a public split')
     parser.add_argument('--parallel-only', action='store_true', help='Run just public fd, du and recursive grep at matched worker counts')
@@ -730,6 +753,10 @@ def main():
         if not args.split or args.threads != 1 or args.parallel_only or any(TOOL_ALIASES[t] != 'awk' for t in args.only or []):
             parser.error('--everyday-awk needs a public split, --threads 1 and only awk')
         args.only = ['awk']
+    if args.grep_definitions:
+        if not args.split or any(TOOL_ALIASES[t] != 'grep' for t in args.only or []):
+            parser.error('--grep-definitions needs a public split and only grep')
+        args.only = ['grep']
     run_benchmark(args)
 
 

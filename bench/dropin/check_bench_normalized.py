@@ -72,10 +72,10 @@ class BloodReleaseTest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
 
 
-def cases(jobs=1, split=None, *, flat_jq=False, everyday_awk=False):
+def cases(jobs=1, split=None, *, flat_jq=False, everyday_awk=False, grep_definitions=False):
     refs = {t: t for t in ('awk', 'jq', 'rg', 'fd', 'du')}
     rows = bench.build_workloads(refs, Path('fire'), Path('blood'), jobs, ['file'], split,
-                                 flat_jq=flat_jq, everyday_awk=everyday_awk)
+                                 flat_jq=flat_jq, everyday_awk=everyday_awk, grep_definitions=grep_definitions)
     return {r['name']: r for r in rows}
 
 
@@ -146,6 +146,35 @@ class ComparisonTest(unittest.TestCase):
             with patch.object(sys, 'argv', base + public):
                 bench.main()
             self.assertEqual(run.call_args.args[0].only, ['awk'])
+
+    def test_recursive_definitions(self):
+        with patch.dict(sys.modules, {'held_out': None, 'grep_definitions_held': None}):
+            rows = cases(4, 'dev', grep_definitions=True)
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(rows.keys().isdisjoint(cases(4, 'dev')))
+        for name, row in rows.items():
+            self.assertTrue(bench.parallel_workload(row))
+            self.assertEqual(row['norm'], 'bytes')
+            for role in ('ref', 'cand', 'blood'):
+                cmd = row[role + '_cmd']
+                self.assertEqual(cmd[cmd.index('-j') + 1], '4')
+                self.assertEqual(cmd[-4:], row['ref_cmd'][-4:])
+                self.assertEqual(cmd[-4], '-l' if name.endswith('-list') else '-n')
+                self.assertEqual(cmd[-1], 'tree')
+        stub = SimpleNamespace(TERMS=[('example', 'def example(')])
+        with patch.dict(sys.modules, {'held_out': None, 'grep_definitions_held': stub}):
+            held = cases(4, 'held', grep_definitions=True)
+        self.assertEqual(set(held), {'grep-definition-example-list', 'grep-definition-example-lines'})
+
+    def test_definition_requires_output(self):
+        row = next(iter(cases(4, 'dev', grep_definitions=True).values()))
+        for code in (0, 1):
+            result = subprocess.CompletedProcess([], code, b'', b'')
+            with patch.object(bench, 'time_cmd', return_value=(result, 0.1)) as invoke:
+                samples, _, failures, _ = bench.measure(row, '.', {}, 2, 6)
+            self.assertEqual(invoke.call_count, 3)
+            self.assertEqual(set(failures), {'ref', 'cand', 'blood'})
+            self.assertFalse(any(samples.values()))
 
     def test_parallel_only(self):
         rows = cases(4, 'dev')

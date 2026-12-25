@@ -1,6 +1,6 @@
 """Manual macos-26 workflow. Prepare each suite before opening its idle window.
 
-A session qualifies only if both windows pass. The four sessions retain their
+A session qualifies only if both windows pass. The six sessions retain their
 own idle logs even on failure. Never select individual rounds for low load.
 """
 import argparse
@@ -18,7 +18,7 @@ import check_audit_policy as audit
 from check_1brc import exact
 from hbench import run as hbench
 
-BLOOD = '2db3254393de0df409b36ac396cd2fce1dbc3446'
+BLOOD = '1c9f7c9e9c0fb58f33ff773e462a81bbc2b7d254'
 INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
@@ -59,8 +59,10 @@ def session(name, command):
     home = Path(os.environ['RUNNER_TEMP']) / name
     home.mkdir()
     env = dict(PATH=os.environ['PATH'], HOME=str(home), TMPDIR=str(home) + '/')
+    # Allow up to five minutes for load from setup and compilation to settle.
+    # There is still only one launch and one postflight window per session.
     return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
-                           '--min-idle', '90', '--median-idle', '95', '--attempts', '3',
+                           '--min-idle', '90', '--median-idle', '95', '--attempts', '10',
                            '--', *PYTHON, *command], env=env).returncode
 
 
@@ -84,12 +86,13 @@ def tools(tmp):
     # bench_normalized writes the complete report (including recursive grep
     # order diagnostics) before returning a failure for any excluded workload.
     failed = False
-    for n in (1, 4):
-        label = f'held-{n}'
+    for label, n, options in (('held-1', 1, []), ('held-4', 4, ['--parallel-only']),
+                              ('everyday-awk', 1, ['--everyday-awk']),
+                              ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])):
         rc = session(label, ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
                              '--candidate-dir', fire, '--blood-dir', blood, '--locale', 'C',
                              '--warmups', '2', '--rounds', '6', '--threads', str(n),
-                             '--out', OUT / f'{label}.json', *(['--parallel-only'] if n == 4 else [])])
+                             '--out', OUT / f'{label}.json', *options])
         failed |= rc != 0
     return int(failed)
 

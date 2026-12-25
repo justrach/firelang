@@ -151,7 +151,22 @@ Use new paths for each session. Keep the entire JSONL log with the report, inclu
 
 The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) runs on `main`. It builds the checked tools, runs the differential suites, and compares against a pinned Blood source build. Both worker counts share one newly downloaded public split. Compare the archived input hashes before comparing sessions. Changing registry indexes can give different results.
 
-The same workflow independently checks all 20 kernels against C and a separate weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change. Each of the four sessions has its own idle log. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
+The same workflow runs [six everyday awk programs](#optional-everyday-awk-workloads) and [source lookups](#optional-recursive-source-lookups) separately and independently checks all 20 kernels against C and a weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change.
+
+Each of the six sessions has its own idle log. The workflow waits up to ten 30-second windows for the Mac to settle. The minimum idle percentage must reach 90% and the median 95%. Once a session starts it runs just once. Its single postflight window must also pass. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
+
+### Optional recursive source lookups
+
+To check [four-worker recursive grep](https://github.com/justrach/firelang/issues/149) on nonempty results, search the full source tree for two function definitions. Each query runs once in filename mode and once in numbered-line mode. The development tree uses Go and the held tree uses LLVM and Clang. The queries are fixed in advance. Keep all four results, including misses and mismatches.
+
+```sh
+python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held \
+    --candidate-dir .fire-build/tools --blood-dir .fire-build/blood \
+    --grep-definitions --threads 4 --parallel-only --locale C \
+    --warmups 2 --rounds 6 --out definitions.json
+```
+
+Fire uses grep syntax (`-r -I`). Both other commands use ripgrep syntax (`-uu`) to include hidden and ignored files. All three receive the same worker count, `-F`, literal, search root and output option (`-l` or `-n`). The runner rejects an empty result even if all three agree. It still checks raw output and exit status every time. Keep these selective lookups separate from the default searches that return matches across many files.
 
 ### Optional flat package selection
 
