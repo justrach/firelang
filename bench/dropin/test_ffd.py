@@ -718,6 +718,18 @@ def thread_suite(candidate, ref_fd, base):
     for args in ([], ['-u'], ['-L', '-e', 'log', '--no-require-git']):
         check(args, place)
 
+    # More workers than open locks, both evenly and unevenly distributed.
+    # Each search traverses the wide tree but has few enough matches that
+    # both programs sort them. Check the exact order and every duplicate.
+    for workers in (5, 8, 16, 17):
+        for flags in (['-e', 'log'], ['-u', '^kept$']):
+            args = [f'-j{workers}', '--max-buffer-time', '100000', '--show-errors', *flags]
+            want = run(ref_fd, args, place)
+            got = run(candidate, args, place)
+            if want[0] or not 1 < len(want[1]) <= 1001 or got != want:
+                raise AssertionError(f'wide directory search {args!r}: expected {len(want[1])-1} lines, rc={want[0]}, got {len(got[1])-1}, rc={got[0]}')
+            passed += 1
+
     # No thread does most of the work when all the directories are in one.
     place = base / 'flat'
     place.mkdir()

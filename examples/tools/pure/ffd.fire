@@ -3645,7 +3645,13 @@ def hWorkers() : u64 := 153
 def hLines() : u64 := 154       -- where the lines are that the walk had found alone, and how many words
 def hWho() : u64 := 160         -- a bit for each idle worker
 def hLeft() : u64 := 176        -- how many workers have not ended
-def hEnd() : u64 := 192
+def hOpen() : u64 := 192        -- four locks for opening directories on Darwin
+def hEnd() : u64 := 256
+
+def openLock(workerId: u64) : u64 := hOpen() + (workerId % 4) * 16
+
+theorem openLocksFit(k: u64) :
+  openLock(k) >= hLeft() + 16 && openLock(k) + 16 <= hEnd() := by decide
 
 -- The first cache line of a box holds the worker's call word: 0 before a call, 1 when there
 -- may be a gift, 2 when all is done, 3 while it sleeps. Its own gift is in the same box: 0 if there
@@ -4001,8 +4007,15 @@ partial def sayWhy(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, bits: u64
   let same := if Bit.and(w, elsewhere()) != 0 then sameDevice(a, q, names, i, bits) else true;
   sayWhy(cfg, a, q, names, Bit.sub(i, Bit.shr(w, 32)), bits)
 
-partial def openShared(c: Atomics, a: ByteBuf, cfg: Bytes, q: u64, bits: u64) : ByteBuf uses [Atomic, Io] requires len(c) >= 2097152 :=
+-- On Darwin, concurrent openat calls in the same process can stall each
+-- other. Pair each worker with a lock when there are more than four.
+-- Drop it before reading entries, handling errors or taking the print lock.
+partial def openShared(c: Atomics, a: ByteBuf, cfg: Bytes, q: u64, bits: u64, me: u64) : ByteBuf uses [Atomic, Io] requires len(c) >= 2097152 :=
+  let share := isMac() && atomicLoad(c, hWorkers()) > 4 && !has(bits, bShallow());
+  let slot := openLock(me);
+  let guard := if share then lock(c, slot) else 0;
   let a1 := openRecord(a, cfg, q, bits);
+  let done := if share then unlock(c, slot) else 0;
   if !has(bits, bNotes()) || at(byteBufBytes(a1), q) != 1 then a1 else
   let l := lock(c, hPrint());
   let a2 := openRecord(put(a1, q, 0), cfg, q, Bit.or(bits, bShowErrors()));
@@ -4083,7 +4096,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   -- local while everybody is occupied, then split with the first idle peer.
   let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
-  let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits);
+  let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
   let state := at(byteBufBytes(a1), q);
   let start := nHeader() + 8;
   -- The sentinel before the first name is immutable. Keep it in place
