@@ -832,6 +832,24 @@ def run_suite(candidate, ref_awk):
               'for (k in cnt) { kcount++; vsum += val[k]; klen += length(k) } '
               'print kcount, vsum, klen, ("srv-1" in cnt), ("missing" in cnt) }',
               'mixed.csv'], None),
+            ('short keys, prefixes, and long keys in independent arrays',
+             ['{ a[$0]++; b[$0] += NR; print length($0), a[$0], b[$0] } '
+              'END { print length(a), a[1], a["01"], b[-1], b["-0"] }', '-'],
+             b'\na\nab\nabcdef\nabcdefg\nabcdefgh\nabcdefghi\nabcdefgx\n1\n01\n-1\n-0\n0\n' * 3),
+            ('delete and reinsert through an alias, then grow the array',
+             ['function removeKey(t, k) { print t[k]; delete t[k] } '
+              'BEGIN { a["x"] = 2; a["x"]++; removeKey(a,"x"); print ("x" in a); a["x"] += 7; '
+              'for (i = 1; i <= 400; i++) { a[i] = i; a["x"]++ } print a["x"], length(a); '
+              'delete a; print ("x" in a); a["x"]++; print a["x"] }'], None),
+            ('split reuses and shrinks an array with cached string subscripts',
+             ['function parts(t, s) { return split(s, t, ":") } '
+              'BEGIN { parts(a,"x:y:z"); print a["3"], a["3"]; parts(a,"x:y"); print ("3" in a); '
+              'parts(a,"a:b:c:d"); print a["3"], a[3]; a["key"] = 1; print a["key"]; '
+              'parts(a,"q"); print ("key" in a), ("3" in a), a["1"] }'], None),
+            ('composite subscripts with changing SUBSEP and a deleted component pair',
+             ['BEGIN { SUBSEP = "."; a["a","b"] = 5; a["a","b"]++; print a["a.b"]; '
+              'SUBSEP = ":"; print (("a","b") in a); a["a","b"] += 2; print a["a:b"], a["a.b"]; '
+              'delete a["a","b"]; print ("a:b" in a), ("a.b" in a) }'], None),
             ('delete associative array key',
              ['BEGIN { a["x"] = 10; a["y"] = 25; delete a["x"]; '
               'n = 0; s = 0; for (k in a) { n++; s += a[k] } print n, s, ("x" in a), ("y" in a) }'], None),

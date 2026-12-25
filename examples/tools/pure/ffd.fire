@@ -3171,9 +3171,14 @@ partial def rarely(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, t: u64, f
 -- noLine(), and the size of the entry before it.
 def entryWord(t: u64, n: u64, flags: u64, back: u64) : u64 := Bit.or(Bit.or(t, Bit.shl(n, 8)), Bit.or(flags, Bit.shl(back, 32)))
 
+-- Prove the two flag combinations separately so neither query has to
+-- expand both encodings at once.
 theorem entryWordsKeepTheirParts(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →
-    Bit.and(entryWord(t, n, leaf(), back), 255) = t && nameLength(entryWord(t, n, leaf(), back)) = n &&
+    Bit.and(entryWord(t, n, leaf(), back), 255) = t && nameLength(entryWord(t, n, leaf(), back)) = n := by decide
+
+theorem hiddenEntriesKeepTheirParts(t: u64, n: u64, back: u64) :
+  t < 256 && n < 65536 && back < 65536 →
     Bit.shr(entryWord(t, n, noLine(), back), 32) = back && Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
 
 theorem flagsLeaveTheRestAlone(t: u64, n: u64, back: u64) :
@@ -3935,10 +3940,17 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     let l := if some then lock(c, hPrint()) else 0;
     let m := if some then sayWhy(cfg, byteBufBytes(arena), q, byteBufBytes(n1), last, Bit.or(bits, bShowErrors())) else 0;
     let v := if some then unlock(c, hPrint()) else 0;
+    -- A worker has just one directory in names. When the answer is its
+    -- sentinel, it has no results to claim and no child to put on the stack.
+    if last = nHeader() && dirs = 0 then
+      let a1 := leave(arena, q);
+      let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
+      work(c, cfg, a1, n1, out, dfa, none(), bits)
+    else
     let a1 := hold(arena, q, dirs, bits);
     let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
-    let n2 := padded(n1);
-    let o1 := claimLines(c, cfg, byteBufBytes(n2), last, out, bits);
+    let o1 := claimLines(c, cfg, byteBufBytes(n1), last, out, bits);
+    let n2 := if at(byteBufBytes(o1), oLeft()) = 0 then n1 else padded(n1);
     let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a1), q, byteBufBytes(n2), last, o1, bits);
     let a2 := if dirs = 0 then leave(a1, q) else pushDirs(a1, q, byteBufBytes(n2), last);
     work(c, cfg, a2, n2, o2, dfa, none(), bits)
@@ -3969,12 +3981,16 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   else
   let waiting := at(byteBufBytes(arena), aWaiting());
   let me := at(byteBufBytes(out), oMe());
-  let a0 := if waiting < 2 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else give(c, arena, me, waiting / 2);
+  -- A spare stack is useful only to a worker that needs one. Keep everything
+  -- local while everybody is occupied, then split with the first idle peer.
+  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else give(c, arena, me, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
   let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits);
   let state := at(byteBufBytes(a1), q);
   let start := nHeader() + 8;
-  let n1 := put(pushWord(trunc(names, nHeader()), none()), nBack(), 8);
+  -- The sentinel before the first name is immutable. Keep it in place
+  -- between directories instead of removing and appending it every time.
+  let n1 := put(trunc(names, start), nBack(), 8);
   let n := if state >= 2 then readNames(state - 2, mutBuf(n1)) else 0;
   let some := has(bits, bNotes()) && n = none();
   let k := if some then lock(c, hPrint()) else 0;
@@ -4022,7 +4038,7 @@ partial def worker(i: u64, c: Atomics) : u64 uses [Atomic, Io, Dir, Cli] require
   let quietly := if has(bits, bShowErrors()) then Bit.or(Bit.xor(bits, bShowErrors()), bNotes()) else bits;
   let have := byteBufLen(arena);
   let wide := if have < 1048576 then byteBufReserve(arena, have + 66000) else arena;
-  let e := work(c, byteBufBytes(cfg), wide, byteBufReserve(byteBuf(nHeader()), 66000), out, dfa, none(), Bit.or(quietly, bShared()));
+  let e := work(c, byteBufBytes(cfg), wide, pushWord(byteBufReserve(byteBuf(nHeader()), 66000), none()), out, dfa, none(), Bit.or(quietly, bShared()));
   -- The last one ends the program. Nobody has to wait until all threads have given back their memory.
   if atomicSub(c, hLeft(), 1) != 1 then e else Cli.exit(ending(c, byteBufBytes(cfg), bits))
 
@@ -4176,7 +4192,16 @@ partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
     let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits);
     let answer := at(byteBufBytes(n1), nAnswer());
     if answer >= decided() then
-      let a1 := hold(arena, q, at(byteBufBytes(n1), nDirs()), bits);
+      let dirs := at(byteBufBytes(n1), nDirs());
+      let start := at(byteBufBytes(arena), Bit.add(q, qNames()));
+      -- The word before the first entry denotes an empty result. Return
+      -- straight to the parent without padding names or filling the output.
+      if dirs = 0 && answer - decided() = Bit.sub(start, 8) then
+        let a0 := leave(arena, q);
+        let top := topRecord(byteBufBytes(a0));
+        walk(cfg, a0, trunc(n1, Bit.sub(start, 8)), out, dfa, goOn(byteBufBytes(a0), top), top, bits)
+      else
+      let a1 := hold(arena, q, dirs, bits);
       let n2 := if has(bits, bFollow()) then lostFirst(n1, at(byteBufBytes(a1), Bit.add(q, qNames())), answer - decided()) else n1;
       let last := at(byteBufBytes(n2), nAnswer());
       walk(cfg, a1, padded(n2), out, dfa, if last < decided() then answer else last, q, bits)

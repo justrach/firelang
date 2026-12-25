@@ -26,7 +26,8 @@ def slack() : u64 := 145 -- bytes the arena has beyond k
 -- Slots are 8-byte cells from address 0; the first 512 hold interpreter state, not awk values.
 def codeBase() : u64 := 524288
 def longText() : u64 := 1048576 -- two 8 KiB areas for number text too long for the short ones
-def heapBase() : u64 := 1077248
+def shortCells() : u64 := 1064960 -- 2048 entries: [text and length][array][generation][cell]
+def heapBase() : u64 := 1134592
 
 def sPc() : u64 := 8        -- where the interpreter resumes
 def sWhy() : u64 := 16      -- why it returned to drive (exit* below)
@@ -1190,12 +1191,25 @@ partial def dropEntries(m: MutBytes, k: u64, e: u64, end: u64) : u64
   let q2 := if h < 4294967296 then dropKey(m, k, e) else 0;
   dropEntries(m, k, Bit.add(e, 24), end)
 
+-- Short string keys are cached by their exact bytes and array identity. Value writes
+-- preserve cell addresses. Invalidate before freeing, moving or removing entries,
+-- including a reused split() array that shrinks. On wrap, clear every cache line.
+def sCellGen() : u64 := 4480
+
+partial def forgetCells(m: MutBytes, k: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let gen := Bit.add(byteGet64(m, sCellGen()), 1);
+  let q := if gen = 0 then zeroWords(m, k, shortCells(), textGuesses(), 0) else 0;
+  byteSet64(m, sCellGen(), gen)
+
 -- Empties array a and frees what it owns.
 partial def dropArray(m: MutBytes, k: u64, a: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let entries := byteGet64(m, Bit.and(Bit.add(a, 16), k));
   if entries = 0 then 0 else
+  let flush := forgetCells(m, k);
   let q1 := dropEntries(m, k, entries, Bit.add(entries, Bit.mul(byteGet64(m, Bit.and(Bit.add(a, 24), k)), 24)));
   let q2 := release(m, k, entries);
   let q3 := release(m, k, byteGet64(m, Bit.and(a, k)));
@@ -1441,23 +1455,18 @@ def shortHash(w: u64, n: u64) : u64 :=
 def sKeyHash() : u64 := 1520
 def sKeyEnd() : u64 := 1528  -- end of its text while findCell reads it
 
--- Where findCell found keys lately, so that keys which come again need neither their number nor their hash word: a place
--- for the entry's number in its array, picked by the text and the array. What it says is a guess only: the entry must be in
--- the array and hold the key. In arrays of many entries the guess would often be wrong, in no order that a processor could
--- foresee, so it is made for few of them only. Texts that start with a digit have places of 32 bytes: the text, up to
--- 7 bytes, above its length; its number, or unknownKey(); the entry. The other texts, of 1 to 16 bytes, have just the entry.
+-- For 8..16 byte texts in small arrays a guessed entry number often saves the
+-- hash. Confirm both its index and its full text before returning the cell.
 def sGuess() : u64 := 4304 -- the place for what is looked for now, or noGuess()
-def numGuesses() : u64 := 1064960
-def unknownKey() : u64 := 9223372036854775808 -- no number is stored as a key like this; never() is -1
-def textGuesses() : u64 := 1073152
+def textGuesses() : u64 := 1130496
 def fewEntries() : u64 := 128
-def noGuess() : u64 := 1075200
+def noGuess() : u64 := 1132544
 
 -- Address of the value cell of a[v], or 0. Leaves the normalized key in sKey and its hash word in
 -- sKeyHash. Reads short whole numbers in place, and only the usual form of a number counts, so "05",
 -- "-0" and "-" are text. Starts with p = never(). While the key is read, p is the next byte of its text and
 -- acc the value of its digits so far. Then v is never(), acc the hash word and p the place in the
--- index to look at. Before all that acc is 0; 1 or 2 once a guess has failed, 2 for one with a number.
+-- index to look at. Before all that acc is 0, or 1 once a guess has failed.
 partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -1525,46 +1534,21 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
       let h := byteGet64(m, sLastHash());
       let q1 := byteSet64(m, sKey(), last);
       findCell(m, k, a, never(), h, h)
-    else if acc = 0 && Bit.sub(spanLen(s), 1) < 16 && byteGet64(m, Bit.and(Bit.add(a, 24), k)) <= fewEntries() then
+    else if acc = 0 && Bit.sub(spanLen(s), 8) <= 8 && byteGet64(m, Bit.and(Bit.add(a, 24), k)) <= fewEntries() then
       let w := Bit.xor(byteGet64(m, Bit.and(spanOff(s), k)), 0);
-      if Bit.sub(Bit.and(w, 255), 48) >= 10 then
-        if spanLen(s) < 8 then
-          let left := Bit.and(Bit.sub(64, Bit.shl(spanLen(s), 3)), 63);
-          let at := textGuesses() + Bit.shr(Bit.mul(Bit.xor(Bit.shl(w, left), a), hashMul()), 56) * 8;
-          let entry := Bit.add(byteGet64(m, Bit.and(Bit.add(a, 16), k)), Bit.mul(byteGet64(m, at), 24));
-          let have := byteGet64(m, Bit.and(entry, k));
-          let x := Bit.shl(Bit.xor(w, byteGet64(m, Bit.and(spanOff(have), k))), left);
-          let y := Bit.or(x, Bit.and(Bit.xor(have, s), 1073741823));
-          if Bit.or(y, Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32)) = 0 && byteGet64(m, at) < byteGet64(m, Bit.and(Bit.add(a, 24), k)) then Bit.add(entry, 8)
-          else
-            let q1 := byteSet64(m, sGuess(), at);
-            findCell(m, k, a, v, never(), 1)
-        else
-          let last := Bit.add(spanOff(s), Bit.sub(spanLen(s), 8));
-          let mix := Bit.add(w, Bit.mul(byteGet64(m, Bit.and(last, k)), hashMul()));
-          let at := textGuesses() + Bit.shr(Bit.mul(Bit.xor(mix, a), hashMul()), 56) * 8;
-          let entry := Bit.add(byteGet64(m, Bit.and(Bit.add(a, 16), k)), Bit.mul(byteGet64(m, at), 24));
-          let have := byteGet64(m, Bit.and(entry, k));
-          let x := Bit.xor(w, byteGet64(m, Bit.and(spanOff(have), k)));
-          let y := Bit.xor(byteGet64(m, Bit.and(last, k)), byteGet64(m, Bit.and(Bit.add(spanOff(have), Bit.sub(spanLen(s), 8)), k)));
-          let z := Bit.or(Bit.or(x, y), Bit.and(Bit.xor(have, s), 1073741823));
-          if Bit.or(z, Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32)) = 0 && byteGet64(m, at) < byteGet64(m, Bit.and(Bit.add(a, 24), k)) then Bit.add(entry, 8)
-          else
-            let q1 := byteSet64(m, sGuess(), at);
-            findCell(m, k, a, v, never(), 1)
-      else if spanLen(s) < 8 && byteGet64(m, Bit.and(Bit.add(a, 24), k)) <= 16 then
-        let text := Bit.or(Bit.shl(w, Bit.and(Bit.sub(64, Bit.shl(spanLen(s), 3)), 63)), spanLen(s));
-        let at := numGuesses() + Bit.shr(Bit.mul(Bit.xor(text, a), hashMul()), 56) * 32;
-        let i := byteGet64(m, at + 16);
-        let entry := Bit.add(byteGet64(m, Bit.and(Bit.add(a, 16), k)), Bit.mul(i, 24));
-        let x := Bit.or(Bit.xor(byteGet64(m, at), text), Bit.xor(byteGet64(m, at + 8), byteGet64(m, Bit.and(entry, k))));
-        if Bit.or(x, Bit.xor(Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32), 1)) = 0 && i < byteGet64(m, Bit.and(Bit.add(a, 24), k)) then Bit.add(entry, 8)
-        else
-          let q1 := byteSet64(m, at, text);
-          let q2 := byteSet64(m, at + 8, unknownKey());
-          let q3 := byteSet64(m, sGuess(), at + 16);
-          findCell(m, k, a, v, never(), 2)
-      else findCell(m, k, a, v, never(), 1)
+      if Bit.sub(Bit.and(w, 255), 48) < 10 then findCell(m, k, a, v, never(), 1) else
+      let last := Bit.add(spanOff(s), Bit.sub(spanLen(s), 8));
+      let mix := Bit.add(w, Bit.mul(byteGet64(m, Bit.and(last, k)), hashMul()));
+      let at := textGuesses() + Bit.shr(Bit.mul(Bit.xor(mix, a), hashMul()), 56) * 8;
+      let entry := Bit.add(byteGet64(m, Bit.and(Bit.add(a, 16), k)), Bit.mul(byteGet64(m, at), 24));
+      let have := byteGet64(m, Bit.and(entry, k));
+      let x := Bit.xor(w, byteGet64(m, Bit.and(spanOff(have), k)));
+      let y := Bit.xor(byteGet64(m, Bit.and(last, k)), byteGet64(m, Bit.and(Bit.add(spanOff(have), Bit.sub(spanLen(s), 8)), k)));
+      let z := Bit.or(Bit.or(x, y), Bit.and(Bit.xor(have, s), 1073741823));
+      if Bit.or(z, Bit.shr(byteGet64(m, Bit.and(Bit.add(entry, 16), k)), 32)) = 0 && byteGet64(m, at) < byteGet64(m, Bit.and(Bit.add(a, 24), k)) then Bit.add(entry, 8)
+      else
+        let q1 := byteSet64(m, sGuess(), at);
+        findCell(m, k, a, v, never(), 1)
     else if Bit.sub(spanLen(s), 1) < 8 then
       let w := Bit.xor(byteGet64(m, Bit.and(spanOff(s), k)), 0);
       let neg := minusIn(w);
@@ -1581,7 +1565,6 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
         let q4 := byteSet64(m, sLastText(), kept);
         let q5 := byteSet64(m, sLastKey(), n);
         let q6 := byteSet64(m, sLastHash(), h);
-        let q7 := if acc = 2 then byteSet64(m, Bit.and(Bit.sub(byteGet64(m, sGuess()), 8), k), n) else 0;
         findCell(m, k, a, never(), h, h)
       else
         let h := shortHash(w, spanLen(s));
@@ -1596,6 +1579,31 @@ partial def findCell(m: MutBytes, k: u64, a: u64, v: u64, p: u64, acc: u64) : u6
     else
       let q4 := byteSet64(m, sKeyEnd(), Bit.add(spanOff(s), spanLen(s)));
       findCell(m, k, a, v, spanOff(s), 0)
+
+-- Use the original text here even when findCell normalizes it to an integer.
+-- All lengths through 7 fit with a length byte in a single word. Cache hits
+-- bypass normalization, but misses still use findCell to prepare insertion.
+partial def lookupCell(m: MutBytes, k: u64, a: u64, v: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if v = never() then 0 else
+  let s := if v >= tagStr() then byteGet64(m, Bit.and(v, k)) else never();
+  let r := if spanLen(s) >= 8 then findCell(m, k, a, v, never(), 0) else
+    let w := byteGet64(m, Bit.and(spanOff(s), k));
+    let text := if spanLen(s) = 0 then 0 else Bit.or(Bit.shl(w, Bit.and(Bit.sub(64, Bit.shl(spanLen(s), 3)), 63)), spanLen(s));
+    let mix := Bit.xor(Bit.xor(text, Bit.shr(text, 32)), a);
+    let at := shortCells() + Bit.shr(Bit.mul(mix, hashMul()), 53) * 32;
+    let diff := Bit.or(Bit.xor(text, byteGet64(m, at)), Bit.xor(a, byteGet64(m, at + 8)));
+    if Bit.or(diff, Bit.xor(byteGet64(m, sCellGen()), byteGet64(m, at + 16))) = 0 then byteGet64(m, at + 24)
+    else
+      let cell := findCell(m, k, a, v, never(), 0);
+      if cell = 0 then 0 else
+      let q1 := byteSet64(m, at, text);
+      let q2 := byteSet64(m, at + 8, a);
+      let q3 := byteSet64(m, at + 16, byteGet64(m, sCellGen()));
+      let q4 := byteSet64(m, at + 24, cell);
+      cell;
+  if k = 1 then lookupCell(m, k, a, never()) else r
 
 partial def indexPut(m: MutBytes, k: u64, index: u64, mask: u64, at: u64, w: u64) : u64
   requires okMem(byteLen(m), k)
@@ -1682,6 +1690,7 @@ def arrNextCap(cap: u64, live: u64) : u64 :=
 partial def arrGrow(m: MutBytes, k: u64, a: u64) : u64
   requires okMem(byteLen(m), k)
 :=
+  let flush := forgetCells(m, k);
   let cap := arrNextCap(byteGet64(m, Bit.and(Bit.add(a, 32), k)), byteGet64(m, Bit.and(Bit.add(a, 40), k)));
   let oldIndex := byteGet64(m, Bit.and(a, k));
   let oldEntries := byteGet64(m, Bit.and(Bit.add(a, 16), k));
@@ -1741,7 +1750,7 @@ partial def arrCell(m: MutBytes, k: u64, a: u64, v: u64) : u64
 :=
   if v = never() then 0 else
   let r := if k != 0 then
-      let c := findCell(m, k, a, v, never(), 0);
+      let c := lookupCell(m, k, a, v);
       if c != 0 then c
       else
         let h := Bit.xor(byteGet64(m, sKeyHash()), 0); -- the xor makes the compiler load it here
@@ -1756,6 +1765,7 @@ partial def arrDelete(m: MutBytes, k: u64, a: u64, v: u64) : u64
   let h := makeKey(m, k, v);
   let c := arrFind(m, k, a, h, h);
   if c = 0 then 0 else
+  let flush := forgetCells(m, k);
   let q1 := dropValue(m, k, byteGet64(m, Bit.and(c, k)));
   let q2 := if h >= intKey() then 0 else release(m, k, spanOff(byteGet64(m, Bit.and(Bit.sub(c, 8), k))));
   let q3 := byteSet64(m, Bit.and(c, k), tagUninit());
@@ -9156,6 +9166,7 @@ partial def cutParts(m: MutBytes, k: u64, a: u64, sep: u64, to: u64) : u64
   let ok := if end = 0 then 0 else if n = had then 1 else splitCount(m, k, a, had, n);
   if ok = 0 then cutParts(m, k, never(), 0, 0)
   else
+    let flush := if n < had then forgetCells(m, k) else 0;
     let q6 := byteSet64(m, Bit.and(texts, k), n);
     let q7 := byteSet64(m, Bit.and(Bit.add(a, 24), k), n);
     let q8 := byteSet64(m, Bit.and(Bit.add(a, 40), k), n);
@@ -10250,7 +10261,7 @@ partial def inOp(m: MutBytes, k: u64, pc: u64, w: u64) : u64
 :=
   if pc = never() then 0 else
   let r := if k != 0 then
-      let cell := findCell(m, k, Bit.and(byteGet64(m, slotB(w)), k), byteGet64(m, slotC(w)), never(), 0);
+      let cell := lookupCell(m, k, Bit.and(byteGet64(m, slotB(w)), k), byteGet64(m, slotC(w)));
       let q := byteSet64(m, slotA(w), if cell = 0 then 0 else 4607182418800017408);
       Bit.add(pc, 8)
     else 0;
@@ -10673,7 +10684,7 @@ partial def run(m: MutBytes, k: u64, pc: u64) : u64
         run(m, k, p)
     else if op = 16 then
       if extra(w) = 1 then
-        let cell := findCell(m, k, Bit.and(byteGet64(m, slotA(w)), k), byteGet64(m, slotB(w)), never(), 0);
+        let cell := lookupCell(m, k, Bit.and(byteGet64(m, slotA(w)), k), byteGet64(m, slotB(w)));
         let v := byteGet64(m, slotC(w));
         if cell != 0 && v < 18444773748872577024 && byteGet64(m, Bit.and(cell, k)) < 18444773748872577024 then
           let q := byteSet64(m, Bit.and(cell, k), Float.add(byteGet64(m, Bit.and(cell, k)), v));
