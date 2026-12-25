@@ -21,6 +21,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,10 +67,15 @@ static uint64_t expect_ok(FireBuffer *pair) {
     return v;
 }
 
-static void expect_err(FireBuffer *pair, uint64_t want_err) {
+#define expect_err(pair, want) check_err((pair), (want), #pair, __LINE__)
+static void check_err(FireBuffer *pair, uint64_t want_err, const char *what, int line) {
     uint64_t err = 0;
     uint64_t v = unwrap_pair(pair, &err);
-    CHECK(v == 0 && err == want_err);
+    if (v != 0 || err != want_err) {
+        fprintf(stderr, "%s:%d: %s returned %llu, error %llu (expected 0, error %llu), errno %d\n",
+                __FILE__, line, what, (unsigned long long)v, (unsigned long long)err, (unsigned long long)want_err, errno);
+        exit(EXIT_FAILURE);
+    }
 }
 
 static void expect_fatal_fn(void (*fn)(void)) {
@@ -250,6 +256,10 @@ static void test_io_and_stat(const char *root) {
     /* Read + pread without advancing cursor */
     fd = expect_ok(fire_os_open(&fb_file, FIRE_O_RDONLY, 0));
     CHECK(fire_os_isatty(fd) == 0);
+    /* A regular file cannot be used as the starting directory. */
+    FireBytes leaf = cbytes("child");
+    expect_err(fire_os_openat(fd, &leaf, FIRE_O_RDONLY, 0), FIRE_OS_ERR_INVALID);
+    CHECK(fire_os_errno() == ENOTDIR);
     FireByteBuf *rb = fire_os_buf_alloc(64);
     FireMutBytes mslice = {rb->data, 4};
     CHECK(expect_ok(fire_os_read(fd, &mslice)) == 4);
@@ -972,13 +982,25 @@ static void test_run(const char *root) {
     CHECK(expect_ok(RUN("sh\0-c\0i=0; while [ $i -lt 9 ]; do head -c 100000 /dev/zero; head -c 90000 /dev/zero >&2; i=$((i+1)); done", 1)) == 0 && out->len == 900000 && err->len == 810000);
     /* What still has the other end counts, not only the program. */
     out->len = err->len = 0; CHECK(expect_ok(RUN("sh\0-c\0(sleep 0.3; echo late) & exit 0", 1)) == 0 && out->len == 5);
+    /* Proc.run preserves the error from posix_spawnp. macOS 15 reports
+       ENOENT for this path, while newer systems return ENOTDIR. */
+    char path[] = "/dev/null/x";
+    char *args[] = {path, NULL}, *env[] = {NULL};
+    pid_t pid;
+    int path_error = posix_spawnp(&pid, path, NULL, NULL, args, env);
+#ifdef __APPLE__
+    CHECK(path_error == ENOTDIR || path_error == ENOENT);
+#else
+    CHECK(path_error == ENOTDIR);
+#endif
     /* It cannot be started. */
     out->len = err->len = 0;
     for (uint64_t c = 0; c < 2; ++c) {
         expect_err(RUN("no-such-program-anywhere", c), FIRE_OS_ERR_MISSING); CHECK(fire_os_errno() == ENOENT);
         expect_err(RUN("", c), FIRE_OS_ERR_MISSING); CHECK(fire_os_errno() == ENOENT);
         expect_err(RUN("/", c), FIRE_OS_ERR_DENIED); CHECK(fire_os_errno() == EACCES);
-        expect_err(RUN("/dev/null/x", c), INVALID); CHECK(fire_os_errno() == ENOTDIR);
+        expect_err(RUN("/dev/null/x", c), path_error == ENOTDIR ? INVALID : FIRE_OS_ERR_MISSING);
+        CHECK(fire_os_errno() == (uint64_t)path_error);
     }
     CHECK(out->len == 0 && err->len == 0);
     expect_err(fire_os_run(NULL, 0, out, err), INVALID); expect_err(fire_os_run(&(FireBytes){(const uint8_t *)"ls", 2}, 0, out, err), INVALID); expect_err(RUN("true", 2), INVALID);
