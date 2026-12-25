@@ -1,8 +1,50 @@
 # Fire 0.0.3.13 measurements
 
+## Release builds on Apple Silicon
+
+We built the tools twice on an M3 Ultra using the same Fire compiler. The local build targets macOS 27. The utilities archive uses Zig 0.15.2 to target macOS 13 and later.
+
+**A ratio above 1 favors Fire.** For each query we divided median Blood time by median Fire time. The table shows the geometric mean across comparable queries. We used the C locale with two warmups and six fresh timed processes per program. The range shows what happens when we drop one round at a time. Each build matched the reference output and exit status on all 136 primary queries. Two `bdu` results differed from the host on each build, leaving 134 comparable queries.
+
+| Tool | Workers | Archive wins | Archive ratio | Archive omitting one round | Local ratio |
+|---|---:|---:|---:|---:|---:|
+| fawk | 1 | 20/22 | 1.5312× | 1.5176–1.5410× | 1.5284× |
+| fjq | 1 | 21/22 | 2.0743× | 2.0659–2.0864× | 2.0579× |
+| fgrep | 1 | 23/24 | 1.3410× | 1.3350–1.3448× | 1.3001× |
+| fdu | 1 | 10/10 | 1.0540× | 1.0494–1.0658× | 1.0531× |
+| ffd | 4 | 31/56 | 1.0090× | 1.0005–1.0180× | 1.0102× |
+
+The four-worker file search was close. The packaged `ffd` led `bfd` by about 0.9% overall and won 31 of 56 searches. Omitting a single timing round can reverse the first pass. On the separate UTF-8 run over one tree, `bfd` led at four workers. It also led on the comparable single-worker searches in the C locale.
+
+We measured the archive built from [`398bc475`](https://github.com/justrach/firelang/commit/398bc47521a09ab5343a15ce3f8251cac6bf5ca9), then fixed `fdu` for negative depths, bracket patterns, invalid block sizes, file thresholds and filename display on macOS through [`525dcc17`](https://github.com/justrach/firelang/commit/525dcc17bb54f51ae3c0d784004de1fa8a8604e1). We verified that the compiler and the four other executables in each build still had the same hashes. We repeated all `fdu` comparisons for both builds. The table uses these new results. Before those fixes the archive scored 1.0439× for `fdu` and the local build scored 1.0255×. The intermediate local and archive builds scored 1.0473× and 1.1003× respectively. Load varied, so the change in timings cannot be attributed to the fixes.
+
+[Release samples](evidence/0.0.3.13/macos-release.tsv) include the whole first archive run (`package-before-fdu`) and the intermediate builds (suffix `9513c711`) before the filename display fix, plus both final repeats (`native-fdu`, `package-fdu`). The [release disclosures](evidence/0.0.3.13/macos-release-symbols.txt) list the hashes, proof status, imported functions, symbols and libraries. The original local run below has its own [samples](evidence/0.0.3.13/timings.tsv). Median CPU idle time was 71% during the archive run, 69% during the local repeat and 70% during the archive repeat.
+
+### Additional archive results
+
+| Tool | Workers | Fire matched | Blood matched | Fire wins | Ratio | Omit one round |
+|---|---:|---:|---:|---:|---:|---:|
+| ffd forward | 4 | 28/28 | 28/28 | 14/28 | 1.0008× | 0.9930–1.0085× |
+| ffd reverse | 4 | 28/28 | 28/28 | 17/28 | 1.0172× | 1.0058–1.0289× |
+| ffd supplemental | 1 | 28/28 | 11/28 | 2/11 | 0.9619× | 0.9588–0.9642× |
+| fgrep supplemental | 4 | 1/4 | 1/4 | 1/1 | 1.0127× | 0.9967–1.0289× |
+| fawk UTF-8 | 1 | 10/11 | 10/11 | 10/10 | 1.3612× | 1.3550–1.3639× |
+| fjq UTF-8 | 1 | 11/11 | 11/11 | 10/11 | 2.3809× | 2.3697–2.3868× |
+| fgrep UTF-8 | 1 | 12/12 | 12/12 | 11/12 | 1.2935× | 1.2901–1.2968× |
+| fgrep UTF-8 | 4 | 0/2 | 0/2 | 0/0 | — | — |
+| ffd UTF-8 | 1 | 7/7 | 0/7 | 0/0 | — | — |
+| ffd UTF-8 | 4 | 7/7 | 7/7 | 3/7 | 0.9820× | 0.9636–1.0016× |
+| fdu supplemental | 4 | 12/12 | 10/12 | 7/10 | 1.0383× | 1.0163–1.0632× |
+| fdu UTF-8 | 1 | 3/3 | 3/3 | 3/3 | 1.0482× | 1.0284–1.0702× |
+| fdu UTF-8 | 4 | 3/3 | 3/3 | 2/3 | 1.0417× | 0.9927–1.0956× |
+
+The two `ffd` passes contribute to the primary four-worker result. For the final local `fdu` build, the supplemental four-worker ratio was 1.0292× in C. In UTF-8 it was 1.0148× at both one and four workers. All other rows above are separate. A dash indicates that no timings qualified. The reference and exclusion rules are the same as in the original run.
+
+## Original local build
+
 We built [`2f97e575`](https://github.com/justrach/firelang/commit/2f97e5752db18bb208bb24d042ab3fe1520c53f4) from its C seed on an Apple M3 Ultra. The second and third compiler stages produced identical objects. After the packaging script change we rebuilt from the seed and verified identical SHA-256 digests for the compiler and all five tools. Lean checked 50 proof files. The audit located all 109 cited functions in the compiler. [These proofs](formal-compiler-proofs.md) cover models of specific transformations. The five checked Fire tools led their primary macOS comparisons on aggregate and matched all 136 reference outputs and exit codes. Smaller differences, particularly for `ffd`, call for caution on other machines.
 
-## Five tools on macOS
+### Five tools on macOS
 
 **Blood time divided by Fire time, higher favors Fire.** The first five rows are the primary comparisons. The next two break down the two passes for `ffd`. The remaining rows give separate results for other worker counts and the US English UTF-8 locale.
 
