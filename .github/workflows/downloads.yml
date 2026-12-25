@@ -177,6 +177,7 @@ jobs:
               subprocess.run([root / 'fire', 'lint', '--strict', 'examples/ring.fire'], check=True)
               subprocess.run([root / 'firelang', 'check', 'examples/ring.fire'], check=True)
               subprocess.run([root / 'firecode', '--demo-tools'], check=True)
+              subprocess.run([sys.executable, '-I', 'tools/smoke_code.py', root], check=True)
       - uses: ./.github/actions/fire-setup
         if: matrix.differential
         with:

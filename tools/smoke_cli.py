@@ -31,7 +31,10 @@ def smoke(dist, work):
     assert 'lint' in run('help', 'lint')
     assert json.loads(run('doctor', '--json'))['ok']
     assert 'F001' in run('rules', 'F001')
-    assert len(json.loads(run('rules', '--json'))) == 10
+    rules = json.loads(run('rules', '--json'))
+    expected = ['F001', 'F002', 'F101', 'F102', 'F103', 'F201', 'F202', 'F203', 'F301', 'F302', 'F401']
+    assert sorted(rule['code'] for rule in rules) == expected, rules
+    assert all(rule['description'].strip() for rule in rules), rules
     (work / 'low.zig').write_text('pub fn low(x: u64) u64 { return @min(x, 50); }\n')
     (work / 'high.rs').write_text('pub fn high(x: u64) -> u64 { x.saturating_add(1) }\n')
     module = run('transpile', 'low.zig', 'high.rs')

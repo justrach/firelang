@@ -28,8 +28,11 @@ goroot=$(go env GOROOT)
 if [ ! -f "$goroot/LICENSE" ]; then goroot=$goroot/..; fi
 cp "$goroot/LICENSE" "$work/lib/go-LICENSE"
 cp firec VERSION LICENSE README.md SECURITY.md "$work/"
-mkdir "$work/docs"
-cp docs/fire-code.md "$work/docs/"
+mkdir "$work/docs" "$work/docs/assets"
+cp docs/assets/fire.png docs/assets/ring.svg docs/assets/shell.svg "$work/docs/assets/"
+cp docs/fire-code.md docs/language.md docs/native.md docs/tools.md "$work/docs/"
+mkdir "$work/examples/codemode"
+cp examples/codemode/errors.firecode "$work/examples/codemode/"
 # Optional portable driver and preview lab; not on the native agent path.
 mkdir "$work/proofs"
 for name in Replay Extract Frame JumpThread BranchCse X64Probe CodegenSafety LoopLowering SimdBytes LoopReg LoopInline LoopBranchBuf LoopCoalesce SliceBufLoop; do
@@ -46,7 +49,7 @@ for name in agent answer anthropic base codegraff codemode codetext context demo
     cp "harness/$name.fire" "$work/harness/"
 done
 for name in archive.py fixtures.py lab.py policy.py worker.js worker.sb; do cp "harness/lab/$name" "$work/harness/lab/"; done
-for name in arm array atomics bytebuf bytesum canonical climb console core errors fold frame generate grid gridarm grideval gridmetal heap heap_proof heapcode leaf loop mapcode matrix nat neon neon_bytes object operand ownership parallel parse proof proofcache rootarm scalar services slice threshold tool_eval types wave while x64 xbytes xbytesum xfunction xgenerate xgrid xinterval xloop xobject xscalar; do
+for name in arm array atomics bytebuf bytesum canonical climb console core errors fold frame generate give grid gridarm grideval gridmetal heap heap_proof heapcode leaf loop mapcode matrix nat neon neon_bytes object ownership parallel parse proof proofcache proofint rootarm scalar services slice stmt threshold tool_eval types wave while workers x64 xbytes xbytesum xfunction xgenerate xgrid xinterval xloop xobject xscalar; do
     cp "bootstrap/$name.fire" "$work/bootstrap/"
 done
 mkdir "$work/runtime/tools"
@@ -58,11 +61,11 @@ cp bench/eval_providers.py bench/eval_responses.py bench/eval_interactions.py be
 cp bench/climb_codemode.py bench/climb_swarm.py bench/climb_swarm_edit.py bench/code_walkthrough.py "$work/bench/"
 cp bench/diagonal.fire bench/levenshtein.fire bench/metal.fire bench/pairs.fire bench/levenshtein.m "$work/bench/"
 cp examples/broken.fire examples/queens.fire examples/ring.fire "$work/examples/"
-cp examples/tools/sample.csv examples/tools/sample.json examples/tools/README.md "$work/examples/tools/"
+cp examples/tools/sample.csv examples/tools/sample.json examples/tools/README.md examples/tools/LICENSE-UNICODE "$work/examples/tools/"
 for name in bytes grep awk jq tree; do cp "examples/tools/core/$name.fire" "$work/examples/tools/core/"; done
 cp examples/tools/core/tools_os.c "$work/examples/tools/core/"
 for name in fdu ffd fgrep fjq fawk; do cp "examples/tools/pure/$name.fire" "$work/examples/tools/pure/"; done
-for name in fnav fault tree use million; do cp "examples/tools/$name.fire" "$work/examples/tools/"; done
+for name in fnav fault tree library use million; do cp "examples/tools/$name.fire" "$work/examples/tools/"; done
 for name in index query rank proof climb; do cp "examples/tools/nav/$name.fire" "$work/examples/tools/nav/"; done
 cp "$(pkg-config --variable=libdir libcjson)/../LICENSE" "$work/lib/cjson-LICENSE"
 # Only the compiler needs the solver. Relocate the linked dylib and re-sign

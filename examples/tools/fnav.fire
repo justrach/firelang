@@ -1,10 +1,10 @@
--- fnav ACTION DIR QUERY [POLICY]. A run builds a fresh, bounded in-memory
+-- fnav ACTION PATH QUERY [POLICY]. A run builds a fresh, bounded in-memory
 -- index; only the trusted CLI can start an experiment on the shipped corpus.
 partial def main(argc: u64, argv: u64) : u64 :=
   let root := rtSetRoot(sys_calloc(1, 256));
   if root = 0 then sys_exit(2) else
   if argc = 3 && eq(ptr(argv, 1), "--climb") then sys_exit(navClimb(ptr(argv, 2))) else
-  if argc != 4 && argc != 5 then die("usage: fnav context|around|callpath|status DIR QUERY [POLICY]") else
+  if argc != 4 && argc != 5 then die("usage: fnav context|around|callpath|status PATH QUERY [POLICY]") else
   let digits := if argc = 5 then ptr(argv, 4) else num(navDefaultPolicy());
   let policy := sys_strtoul(digits, 0, 10);
   if len(digits) = 0 || len(digits) > 4 || sys_strspn(digits, "0123456789") != len(digits) || policy > 4095 then die("invalid rank policy") else

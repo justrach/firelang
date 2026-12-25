@@ -92,8 +92,16 @@ partial def treeEnd(path: u64, n: u64) : u64 :=
 partial def treeOpen(parent: u64, name: u64, path: u64, initial: u64) : u64 :=
   let slash := sys_strchr(name, 47);
   let stop := if slash = 0 then 0 else rtSetByte(slash, 0);
-  if len(name) = 0 || !treeAllowed(name) then die("expected a relative, visible workspace directory") else
-  if slash = 0 then treeWalk(parent, name, path, 0, initial) else
+  if len(name) = 0 || !treeAllowed(name) then die("expected a relative, visible workspace path") else
+  -- An explicit source gets the same no-follow open, link and size checks
+  -- as an entry from the directory walk. Keep its parent pinned until then.
+  if slash = 0 then (
+    if osStatAt(parent, name, rtRoot()) != 0 then treeFailure(path, initial) else
+    if ptr(rtRoot(), 2) = 4 then treeWalk(parent, name, path, 0, initial) else
+    let n := len(name);
+    if ptr(rtRoot(), 2) != 8 || ptr(rtRoot(), 3) != 1 || n < 6 || !eq(name + n - 5, ".fire") then
+      die("expected a visible workspace directory or single-link .fire file") else
+    treeFile(path, name, ptr(rtRoot(), 4), initial, parent)) else
   let fd := osOpenDirAt(parent, name);
   if fd >= 2147483648 then treeFailure(path, initial) else
   let total := treeOpen(fd, slash + 1, path, initial);

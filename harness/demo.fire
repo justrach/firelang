@@ -20,8 +20,8 @@ partial def demoTool(round: u64) : u64 :=
 
 partial def demoArgs(round: u64) : u64 :=
   let args := apiNeed(sys_cJSON_CreateObject());
-  let path := apiString(args, "path", if round = 1 || round = 6 then "examples" else
-    if round = 2 then "examples/ring.fire" else if round = 3 then "examples/tools" else
+  let path := apiString(args, "path", if round = 1 then "examples" else
+    if round = 2 || round = 6 then "examples/ring.fire" else if round = 3 then "examples/tools" else
     if round = 4 then "examples/tools/sample.json" else "examples/tools/sample.csv");
   let keys := if round = 1 then apiString(args, "pattern", "ring.fire") else
     if round = 2 then apiString(args, "pattern", "requires") else

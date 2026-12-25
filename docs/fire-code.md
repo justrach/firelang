@@ -12,7 +12,7 @@
 
 The offline demo checks an intentionally broken proof, replaces the earlier exchange with a short summary, then runs [N-queens](../examples/queens.fire). The solver packs occupied columns into a natural number, proves that popping reverses a push, and searches the board by backtracking. Eight queens have 92 solutions, four have 2.
 
-`--demo-tools` uses six fixed **named operations**. `ffd` finds `ring.fire`, `fgrep` locates its requirement, `fdu` measures logical bytes, `fjq` selects `ring`, `fawk` sums a column to 42 and `fnav` locates `next` and its callers. See [examples/tools](../examples/tools/README.md) for standalone usage and limits.
+`--demo-tools` uses six fixed **named operations**. `ffd` finds `ring.fire`, `fgrep` locates its requirement, `fdu` measures logical bytes, `fjq` selects `ring`, `fawk` sums a column to 42 and `fnav` locates `next` and its callers in `examples/ring.fire`. See [examples/tools](../examples/tools/README.md) for standalone usage and limits.
 
 ## Sign in with CodeGraff
 
@@ -58,7 +58,7 @@ Set `NO_COLOR=1` to keep the compact layout without styling. Redirection, `TERM=
 END
 ```
 
-`fnav` indexes Fire declarations and references locally per query, without a daemon, external index or repository cache. Normal and standalone `fnav` start with **policy 1365**, with no training at startup. `context` finds substrings regardless of case. When the old scores tie, it now favors case-insensitive prefixes and suffixes. For example, `codeword` ranks `codeWord` ahead of `codeWordSize`. `/policy` shows the active setting, `/policy baseline` selects the original 65, and `/policy reset` restores 1365. `./firec code climb` replays the experiment from the previous winner, 85. `/policy climb` applies a validated winner to the current session only.
+`fnav` indexes Fire declarations and references locally per query. Give it a directory or a single visible `.fire` file. To avoid indexing unrelated files, try `./firec code tool fnav '{"path":"examples/ring.fire","action":"around","query":"next"}'`. Each source must fit in 256 KiB and the whole index input must fit in 8 MiB. Normal and standalone `fnav` start with **policy 1365**, with no training at startup. `context` finds substrings regardless of case. When the old scores tie, it now favors case-insensitive prefixes and suffixes. For example, `codeword` ranks `codeWord` ahead of `codeWordSize`. `/policy` shows the active setting, `/policy baseline` selects the original 65, and `/policy reset` restores 1365. `./firec code climb` replays the experiment from the previous winner, 85. `/policy climb` applies a validated winner to the current session only.
 
 The [Fire hill climber](../examples/tools/nav/climb.fire) scores first place in `context` for each uniquely named declaration. The original queries are its name and, for names longer than five bytes, its first and last five bytes. Ambiguous fragments count. A second suite lowercases those queries, counting only spellings that change.
 
