@@ -73,7 +73,7 @@ def bWhole() : u64 := 131072   -- there are patterns that need the whole path
 def bApple() : u64 := 262144   -- do as the du of macOS does
 def bTime() : u64 := 1572864   -- two bits starting at bit 19, as in cTime
 def bLatin() : u64 := 2097152  -- macOS 27 du in the C locale prints one byte per character
-def bDirThreshold() : u64 := 4194304  -- before macOS 27, -t filters directories only
+def bLegacyDu() : u64 := 4194304  -- before macOS 27, -t filters only directories and child paths keep an extra slash
 def timed(bits: u64) : bool := Bit.and(bits, bTime()) != 0
 
 -- arena: words. First the state of the walk, then one frame per open directory, each followed
@@ -811,9 +811,16 @@ def scanned(arena: ByteBuf, sum: u64, err: u64) : ByteBuf :=
   if byteBufLen(arena) < 64 then arena else
   byteBufSet64(byteBufSet64(arena, aSum(), sum), aScanErr(), err)
 
-def appendSlash(path: ByteBuf) : ByteBuf :=
+-- The older macOS du adds its own child separator even after a trailing
+-- slash, except for "/" itself. The root line still uses the operand as given.
+def reuseSlash(n: u64, bits: u64) : bool := n = 1 || Bit.and(bits, bLegacyDu()) = 0
+
+theorem duSlashBoundary() :
+  reuseSlash(1, bLegacyDu()) && !reuseSlash(2, bLegacyDu()) && reuseSlash(2, 0) := by decide
+
+def appendSlash(path: ByteBuf, bits: u64) : ByteBuf :=
   let n := byteBufLen(path);
-  if n = 0 || byteBufGet(path, n - 1) = 47 then path else push(path, 47)
+  if n = 0 || (byteBufGet(path, n - 1) = 47 && reuseSlash(n, bits)) then path else push(path, 47)
 
 -- A name in a list ends at byte `end`. This is the word after it.
 def wordAfter(end: u64) : u64 := Bit.shr(Bit.add(end, 7), 3)
@@ -880,7 +887,7 @@ partial def keepOthers(kept: ByteBuf, names: ByteBuf, at: u64, path: ByteBuf, n:
 partial def filterNames(names: ByteBuf, path: Bytes, cfg: Bytes, bits: u64) : ByteBuf :=
   let some := keepUnnamed(byteBuf(0), names, 0, cfg, 0);
   if Bit.and(bits, bWhole()) = 0 then some else
-  let dir := appendSlash(append(byteBuf(0), path));
+  let dir := appendSlash(append(byteBuf(0), path), bits);
   let n := byteBufLen(dir);
   let start := firstStart(cfg, byteBufBytes(dir), 0, n);
   keepOthers(byteBuf(0), some, 0, dir, n, start, cfg, 0)
@@ -1022,7 +1029,7 @@ partial def scanLines(arena: ByteBuf, names: ByteBuf, at: u64, fd: u64, dir: Byt
 partial def scanList(arena: ByteBuf, names: ByteBuf, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io] :=
   let kept := if Bit.and(bits, bPatterns()) != 0 && byteBufLen(names) != 0 then filterNames(names, path, cfg, bits) else names;
   if Bit.and(bits, bText()) = 0 || byteLen(cfg) < 256 then scanNames(arena, kept, 0, fd, 0, bits, dev, 0) else
-  let dir := appendSlash(append(byteBuf(0), path));
+  let dir := appendSlash(append(byteBuf(0), path), bits);
   let a := scanLines(arena, kept, 0, fd, byteBufBytes(dir), cfg, 0, 0);
   let d := byteBufDrop(dir);
   a
@@ -1415,12 +1422,12 @@ partial def appendShared(b: ByteBuf, c: Atomics, at: u64, n: u64) : ByteBuf uses
   trunc(loadWords(b, c, at, Bit.add(at, Bit.shr(Bit.add(n, 7), 3))), end)
 
 -- Append the path of an entry's directory. `top` is the path of the directory the walk is in.
-partial def entryPath(path: ByteBuf, c: Atomics, top: Bytes, entry: u64) : ByteBuf uses [Atomic] :=
+partial def entryPath(path: ByteBuf, c: Atomics, top: Bytes, entry: u64, bits: u64) : ByteBuf uses [Atomic] :=
   let block := Bit.shr(entry, 32);
   let rec := Bit.and(entry, 4294967295);
   let above := loadAt(c, block);
-  let dir := if above = 0 then appendRange(path, top, 0, loadAt(c, Bit.add(block, bSum()))) else entryPath(path, c, top, above);
-  appendShared(appendSlash(dir), c, Bit.add(rec, 8), loadAt(c, Bit.add(rec, rNameLen())))
+  let dir := if above = 0 then appendRange(path, top, 0, loadAt(c, Bit.add(block, bSum()))) else entryPath(path, c, top, above, bits);
+  appendShared(appendSlash(dir, bits), c, Bit.add(rec, 8), loadAt(c, Bit.add(rec, rNameLen())))
 
 partial def storeWords(c: Atomics, arena: Bytes, i: u64, end: u64, shift: u64) : u64 uses [Atomic] :=
   if i >= end || i > 2199023255551 || i * 8 + 8 > byteLen(arena) then 0 else
@@ -1534,7 +1541,7 @@ partial def openEntry(c: Atomics, top: Bytes, cfg: Bytes, entry: u64, bits: u64)
   let follow := Bit.and(bits, if root then bFollow() + bFollowRoots() else bFollow()) != 0;
   let match := Bit.and(bits, if root then bPatterns() else if hasBulk() then bWhole() else 0) != 0;
   let n := loadAt(c, Bit.add(rec, rNameLen()));
-  let path := if dir = none() || match then entryPath(byteBuf(0), c, top, entry)
+  let path := if dir = none() || match then entryPath(byteBuf(0), c, top, entry, bits)
               else appendShared(byteBuf(0), c, Bit.add(rec, 8), n);
   let hash := seenHash(loadAt(c, Bit.add(rec, rIno())), loadAt(c, Bit.add(rec, rDev())));
   let skip := atomicLoad(c, hFull()) != none() || (match && isExcluded(cfg, cBase(), byteBufBytes(path), 0))
@@ -1711,7 +1718,7 @@ partial def sortParts(arena: ByteBuf, c: Atomics, blocks: u64, part: u64, parts:
 partial def scanShared(c: Atomics, arena: ByteBuf, names: ByteBuf, fd: u64, top: Bytes, cfg: Bytes, entry: u64, bits: u64) : ByteBuf uses [Atomic, Io] :=
   let dev := loadAt(c, Bit.add(Bit.and(entry, 4294967295), rDev()));
   if Bit.and(bits, bText() + bWhole()) = 0 || byteBufLen(names) = 0 then scanList(arena, names, fd, bits, dev, cfg, lit("")) else
-  let path := entryPath(byteBuf(0), c, top, entry);
+  let path := entryPath(byteBuf(0), c, top, entry, bits);
   let a := scanList(arena, names, fd, bits, dev, cfg, byteBufBytes(path));
   let d := byteBufDrop(path);
   a
@@ -2088,7 +2095,9 @@ partial def openFrame(before: ByteBuf, path: Bytes, prev: u64, rec: u64, bits: u
   if byteBufLen(a1) < len + 120 then a1 else
   let depth := byteBufGet64(a1, f + fDepth());
   let stays := opened && (n < 3000 || (depth < 20000 && Bit.sub(n, byteBufGet64(a1, f + fFdPath())) > 1000));
-  let from := if byteGet(path, n - 1) = 47 then n else n + 1;
+  -- Skip the separator that appendSlash adds. A leading slash in the
+  -- remaining name would make openat ignore the directory descriptor.
+  let from := if byteGet(path, n - 1) = 47 && reuseSlash(n, bits) then n else n + 1;
   let a2 := if stays then byteBufSet64(byteBufSet64(byteBufSet64(a1, f + fDir(), d), f + fFd(), d), f + fFdPath(), from) else a1;
   let a3 := if bulk then a2 else if opened then scanDir(a2, f, d, bits, dev, cfg, path) else scanned(a2, 0, Bit.sub(d, noDir()));
   let c := if opened && !stays then closeFd(d) else 0;
@@ -2164,9 +2173,9 @@ partial def takeWords(b: ByteBuf, ahead: View, i: u64, end: u64) : ByteBuf :=
   else takeWords(byteBufPush64(b, get(ahead, i)), ahead, i + 1, end)
 
 -- Append the name of that record to a path.
-partial def takeName(path: ByteBuf, ahead: View, at: u64) : ByteBuf :=
+partial def takeName(path: ByteBuf, ahead: View, at: u64, bits: u64) : ByteBuf :=
   let n := wordOf(ahead, Bit.add(at, rNameLen()));
-  let slashed := appendSlash(path);
+  let slashed := appendSlash(path, bits);
   let end := Bit.add(byteBufLen(slashed), n);
   let from := Bit.add(at, 8);
   trunc(takeWords(slashed, ahead, from, Bit.add(from, Bit.shr(Bit.add(n, 7), 3))), end)
@@ -2727,18 +2736,18 @@ partial def walkLoop(cfg: Bytes, clock: ByteBuf, path: ByteBuf, arena: ByteBuf, 
         let keep := byteBufGet64(arena, f + fPathLen());
         let a := pastShared(credit(arena, f, fSub(), all), borrow(ahead), f, next, 0);
         if !isShown(cfg, below, shown) then walkLoop(cfg, clock, path, a, ahead, out, seen, f, 0) else
-        let p := takeName(path, borrow(ahead), next);
+        let p := takeName(path, borrow(ahead), next, bits);
         let o := emitLine(out, cfg, shown, byteBufBytes(p));
         walkLoop(cfg, clock, trunc(p, keep), a, ahead, o, seen, f, 0)
       else
       let a := takeAhead(arena, borrow(ahead), f, next);
-      let p := if kind = kindDir() || needsPath(byteBufBytes(a), f, f + frameWords(), bits) then takeName(path, borrow(ahead), next) else path;
+      let p := if kind = kindDir() || needsPath(byteBufBytes(a), f, f + frameWords(), bits) then takeName(path, borrow(ahead), next, bits) else path;
       walkLoop(cfg, clock, p, a, ahead, out, seen, f, f + frameWords())
     else if more && next <= words - 8 then
       let p := if kind = kindDir() || needsPath(byteBufBytes(arena), f, next, bits) then
         let start := next * 8 + 64;
         let n := byteBufGet64(arena, next + rNameLen());
-        if start > len || n > len - start then path else append(appendSlash(path), byteBufSlice(arena, start, start + n))
+        if start > len || n > len - start then path else append(appendSlash(path, bits), byteBufSlice(arena, start, start + n))
       else path;
       walkLoop(cfg, clock, p, takeLocal(arena, f, next), ahead, out, seen, f, next)
     else if byteBufGet64(arena, f + fMore()) != 0 then walkLoop(cfg, clock, path, nextPart(arena, borrow(ahead), f), ahead, out, seen, f, 0)
@@ -2846,7 +2855,7 @@ partial def walkLoop(cfg: Bytes, clock: ByteBuf, path: ByteBuf, arena: ByteBuf, 
     else
       let size := recordSize(byteBufBytes(arena), rec, bits);
       let mount := byteBufGet64(arena, rec + rKind()) = kindMount();
-      let show := if Bit.and(bits, bDirThreshold()) != 0 then depth <= cfgGet(cfg, cMaxDepth()) else isShown(cfg, depth, size);
+      let show := if Bit.and(bits, bLegacyDu()) != 0 then depth <= cfgGet(cfg, cMaxDepth()) else isShown(cfg, depth, size);
       let print := (mount || f = aBase() || Bit.and(bits, bAll()) != 0) && show;
       let sec := if timed(bits) then byteBufGet64(arena, rec + rMode()) else 0;
       let ns := if timed(bits) then recNano(byteBufBytes(arena), rec, bits) else 0;
@@ -3411,7 +3420,7 @@ def modernDu(major: u64) : bool := major >= 27 && major < tooLarge()
 theorem duVersionBoundary() :
   !modernDu(0) && !modernDu(26) && modernDu(27) && !modernDu(tooLarge()) := by decide
 
--- macOS 27 changed both C locale display and which entries -t filters.
+-- macOS 27 changed C locale display, trailing slashes and which entries -t filters.
 -- Read it once before the walk and close the descriptor before opening roots.
 partial def modernSystemDu() : bool uses [Io] :=
   let fd := openRead(lit("/System/Library/CoreServices/SystemVersion.plist"));
@@ -3436,11 +3445,9 @@ partial def main() : u64 uses [Cli, Atomic, Io, Dir] :=
   let clock := newClock(byteBufBytes(args));
   let parsed := patternsFirst(args);
   let flags := optionBits(byteBufBytes(parsed));
-  let latin := asApple(flags) && singleByteLocale();
-  let threshold := asApple(flags) && setting(byteBufBytes(parsed), cThreshold()) != 0;
-  let modern := (latin || threshold) && modernSystemDu();
-  let bits := if modern && latin then Bit.or(flags, bLatin())
-              else if !modern && threshold then Bit.or(flags, bDirThreshold()) else flags;
+  let bits := if !asApple(flags) then flags
+              else if !modernSystemDu() then Bit.or(flags, bLegacyDu())
+              else if singleByteLocale() then Bit.or(flags, bLatin()) else flags;
   let set := cfgSet(parsed, cBits(), bits);
   let cfg := if byteBufLen(set) < 256 then byteBufGrow(set, 256) else set;
   -- Nothing would keep the workers from following links in circles without bHashAll.

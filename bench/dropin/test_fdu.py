@@ -408,6 +408,7 @@ def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
     # Above 10,000 entries GNU du goes by inode, unless the filesystem is tmpfs or a network one.
     large = work.parent / 'large'
     large.mkdir()
+    last = None  # The first entry is a regular file. Links reuse the latest one.
     for i in range(10100):
         name = large / f'{i * 7919 % 10007:05d}{i}'
         if i % 101 == 5:
@@ -484,6 +485,7 @@ THREAD_CASES = [
     ['-k', '-l', 'many', 'many'], ['-k', 'nope', 'many/d2', 'pairs', 'many/d2/nope', 'many'],
     ['-k', 'pairs'], ['-s', '-k', 'pairs'], ['-k', 'pairs/a', 'pairs', 'pairs/b'],
     ['-k', 'flat'], ['-s', '-k', 'flat'], ['-k', '-a', 'flat'], ['-k', '-d', '1', 'flat'], ['-k', '-a', '-L', 'flat'],
+    ['-k', '-d', '1', 'flat//'],
     ['-k', '-a', '-x', 'many'], ['-k', '-a', '-t', '9K', 'many'], ['-k', '-a', '-t', '-9K', 'flat'], ['-h', '-a', '-0', 'many'],
     ['-k', '-a', '-l', 'many'], ['-k', '-a', 'many/d1', 'many', 'pairs'], ['-k', '-a', '--exclude=f?', 'flat', 'many'],
     ['-k', '-x', '--exclude=many/*/*/*/d*', 'many'], ['-k', '-a', '-d', '1', 'flat', 'flat'],
@@ -547,6 +549,7 @@ def build_thread_fixtures(root):
 
     crowd = root / 'crowd'
     crowd.mkdir()
+    last = None
     for i in range(10400):
         name = crowd / f'{i * 7919 % 10007:05d}{"" if i < 10007 else i}'
         if i % 40 == 5:
@@ -830,13 +833,18 @@ def run_bsd_unicode_cases(candidate, ref_du, root, env):
     """Check native du display and threshold handling on named and walked files."""
     directory = root / 'unicode'
     directory.mkdir()
+    # A child directory needs a descriptor-relative open even when the
+    # native du inserts another slash after a slash-terminated operand.
+    (directory / 'nested').mkdir()
+    (directory / 'nested/child').write_bytes(b'child')
     names = ['unicode/café', 'unicode/東京']
     for name in names:
         (root / name).write_bytes(b'x')
     passed = 0
     for locale in ('C', 'en_US.UTF-8'):
         settings = {**env, 'LC_ALL': locale, 'LANG': locale}
-        for args in (['-ka', 'unicode'], ['-k', *names], ['-ka', '-t', '1M', 'unicode'], ['-k', '-t', '1M', *names]):
+        for args in (['-ka', 'unicode'], ['-ka', 'unicode/'], ['-ka', 'unicode//'],
+                     ['-k', *names], ['-ka', '-t', '1M', 'unicode'], ['-k', '-t', '1M', *names]):
             ref = run_tool(ref_du, args, root, settings)
             got = run_tool(candidate, args, root, settings)
             if ref.returncode or ref.stderr or got.returncode != ref.returncode or got.stderr:

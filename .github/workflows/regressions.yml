@@ -158,6 +158,8 @@ jobs:
         run: python -B bench/metal_ci.py
       - name: Build the native command line tools before the symbol and CLI checks
         run: sh examples/tools/build.sh
+      - name: Check directory traversal and output against this macOS version
+        run: python -B bench/dropin/test_fdu.py .fire-build/tools/fdu
       - name: Check the compiled tools
         run: python -B bench/check_compiled_security.py --tools-dir .fire-build/tools
       - name: Run the macOS release checks
