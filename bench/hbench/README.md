@@ -19,6 +19,44 @@ python3 -B bench/hbench/run.py --upstream PATH/TO/hbench --langs fire,c,rs,zig,g
 
 `run.py` starts each program once to warm up and then five times, always as a new process, and takes the median. The languages take turns. If two results differ it stops. C is built with `gcc -O3 -ffp-contract=off` (`clang` on macOS, `zig cc` on Windows), Rust with `rustc -C opt-level=3`, Zig with `-O ReleaseFast` and Go with `go build`, as the suite does. On Windows only kernels 01 to 15 have a C program that compiles, because the rest use POSIX threads.
 
+### Compare two compiler revisions
+
+On native macOS or Linux, build both compilers from their seeds. For
+[#182](../../docs/formal-compiler-proofs.md#code-generators-reviewed-in-182)
+the baseline is `915e978`. Both builds use its shell launcher because
+newer launchers append a `#std` directive the old compiler cannot parse.
+The harness stages the two native compilers separately and uses the current
+linker and runtime for both, with the build cache disabled.
+
+```sh
+git worktree add --detach ../fire-915e978 915e978
+(cd ../fire-915e978 && sh bootstrap/build.sh --seed)
+python3 -B bench/hbench/run.py --baseline-tree ../fire-915e978 --check-only \
+    --json .fire-build/paired-check.json
+```
+
+Only kernels with identical Fire and C sources in both trees qualify.
+The runner lists exclusions and fails on an explicitly requested kernel
+with missing or different sources. Before measuring anything it checks
+every selected kernel for an exact one-line `RESULT=` match between both
+checked Fire builds and the C reference. A mismatch stops the run.
+The JSON records the compiler and input hashes, proof manifests, symbols
+and linked libraries. Keep that disclosure with any results.
+
+The old compiler fails the Mandelbrot check on Apple Silicon. To compare
+the four kernels that passed there, select them explicitly. Use a native
+x86-64 host for x86-64 results and check parity there independently.
+
+```sh
+python3 -B bench/hbench/run.py --baseline-tree ../fire-915e978 \
+    --only 01_sieve --only 02_nbody --only 03_matmul --only 05_quicksort \
+    --json .fire-build/paired.json
+```
+
+This runs one warmup and five timed processes per program. The Fire /
+baseline column compares the two median wall times. Results cover all
+changes between the compilers and cannot isolate a single optimization.
+
 ## Results
 
 [See the Fire 0.0.3.13 measurements on Apple Silicon](../../docs/measurements-0.0.3.13.md#compiler-kernels-on-the-same-mac) for all 20 programs, their C baselines and the build details.

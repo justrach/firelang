@@ -89,6 +89,17 @@ changing their source. On both macOS targets (`--macos-arm64` and
 postcondition on a partial definition in kernel 06. A direct comparison
 of all 25 programs against that compiler would require backporting them.
 
+We also compared `915e978` and `v0.0.3.13` on the five unchanged kernels.
+Both compilers produced checked objects for ARM64 and x86-64 on macOS and
+Linux targets. We executed the [paired check](../bench/hbench/README.md#compare-two-compiler-revisions)
+on Apple Silicon. Both compilers matched C on 01, 02, 03 and 05. On
+04 (Mandelbrot), the old ARM64 code used a fused multiply-add and counted
+1,594,956 points. The release used separate multiply and add instructions
+and counted 1,594,960, matching C with the required `-ffp-contract=off`.
+The old result also reproduced with its own linker and runtime. Exclude
+that kernel from this ARM64 timing comparison. The other targets still
+need independent execution and result checks on native hardware.
+
 ## Running Locally
 
 ```sh

@@ -96,25 +96,29 @@ def cpu_ms() -> float:
     return (t.children_user + t.children_system) * 1000
 
 
-def once(exe: Path, timeout: float) -> tuple[float, float, str]:
+def once(exe: Path, timeout: float, expected: bytes | None = None) -> tuple[float, float, str]:
     c0, t0 = cpu_ms(), time.perf_counter()
     try:
-        p = subprocess.run([str(exe)], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([str(exe)], capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise SystemExit(f'{exe.name}: stopped after {timeout:.0f} s')
     wall, cpu = (time.perf_counter() - t0) * 1000, cpu_ms() - c0
-    line = next((x.strip() for x in p.stdout.splitlines() if x.startswith('RESULT=')), '')
+    if expected is not None and p.stdout != expected:
+        raise SystemExit(f'{exe.name}: changed output {p.stdout[:200]!r}, expected {expected!r}')
+    line = next((x.strip() for x in p.stdout.decode().splitlines() if x.startswith('RESULT=')), '')
     if p.returncode or not line:
         raise SystemExit(f'{exe.name}: exit status {p.returncode}, no RESULT= line\n{p.stderr}\n{p.stdout[:500]}')
     return wall, cpu, line
 
 
-def peak_kb(exe: Path, timeout: float) -> int | None:
+def peak_kb(exe: Path, timeout: float, expected: bytes | None = None) -> int | None:
     """Peak memory of one more run, with GNU time. A child of Python itself starts with Python's peak."""
     gnu = '/usr/bin/time'
     if platform.system() != 'Linux' or not Path(gnu).exists():
         return None
-    p = subprocess.run([gnu, '-f', '%M', str(exe)], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([gnu, '-f', '%M', str(exe)], capture_output=True, timeout=timeout)
+    if expected is not None and (p.returncode or p.stdout != expected):
+        raise SystemExit(f'{exe.name}: peak memory run failed or output changed')
     return int(p.stderr.split()[-1])
 
 
@@ -137,6 +141,8 @@ def main() -> int:
     ap.add_argument('--timed', type=int, default=5)
     ap.add_argument('--timeout', type=float, default=TIMEOUT_S, help='seconds per run')
     ap.add_argument('--json', type=Path)
+    ap.add_argument('--baseline-tree', type=Path, help='compare two seeded Fire checkouts on unchanged kernels')
+    ap.add_argument('--check-only', action='store_true', help='with --baseline-tree, check proofs and results without timing')
     a = ap.parse_args()
     if a.warmup < 0 or a.timed < 1:
         ap.error('need --timed 1 or more and --warmup 0 or more')
@@ -145,21 +151,50 @@ def main() -> int:
         ap.error(f'languages: {",".join(LANGS)}; kernels: {" ".join(BENCHES)}')
     if set(langs) - {'fire', 'c', 'blood'} and not a.upstream:
         ap.error('Rust, Zig and Go need --upstream')
-    BUILD.mkdir(parents=True, exist_ok=True)
+    names, labels, metadata = a.only or BENCHES, dict(LANGS), {}
+    if a.baseline_tree:
+        if platform.system() not in ('Darwin', 'Linux') or a.langs or a.upstream or not a.json:
+            ap.error('--baseline-tree requires a native macOS or Linux host and --json, without --langs or --upstream')
+        if (a.warmup, a.timed) != (1, 5):
+            ap.error('paired compiler runs require one warmup and five timed processes')
+        import compiler_pair as pair
+        a.baseline_tree = a.baseline_tree.resolve()
+        names = pair.common(ROOT, a.baseline_tree, names, bool(a.only))
+        labels['baseline'] = 'Baseline Fire'
+        langs = ['fire', 'baseline', 'c']
+    elif a.check_only:
+        ap.error('--check-only requires --baseline-tree')
+    else:
+        BUILD.mkdir(parents=True, exist_ok=True)
 
-    print(f'{platform.system()} {platform.machine()}, {cpu_label()}, {os.cpu_count()} CPUs. '
-          f'{a.warmup} warmup and {a.timed} timed runs, median wall time in ms; CPU time in brackets for the threaded kernels.\n')
-    print('| kernel |', ' | '.join(LANGS[x] for x in langs), '| Fire / C | Fire / fastest |\n|---|' + '---:|' * (len(langs) + 2))
+    if not a.check_only:
+        print(f'{platform.system()} {platform.machine()}, {cpu_label()}, {os.cpu_count()} CPUs. '
+              f'{a.warmup} warmup and {a.timed} timed runs, median wall time in ms; CPU time in brackets for the threaded kernels.\n')
+        other = 'baseline' if a.baseline_tree else 'fastest'
+        print('| kernel |', ' | '.join(labels[x] for x in langs), f'| Fire / C | Fire / {other} |\n|---|' + '---:|' * (len(langs) + 2))
     report = []
     with tempfile.TemporaryDirectory(prefix='hbench-') as cache:
-        for name in a.only or BENCHES:
-            exes = {x: build(x, name, a.upstream, cache) for x in langs}
+        if a.baseline_tree:
+            drivers, metadata['paired_sha256'] = pair.stage(ROOT, a.baseline_tree, Path(cache))
+            # Check the entire requested set before measuring even the first kernel.
+            checked = {name: pair.prepare(HERE, Path(cache), drivers, name, c_command, a.timeout)
+                       for name in names}
+        for name in names:
+            expected, trust = None, {}
+            if a.baseline_tree:
+                exes, expected, trust = checked[name]
+                if a.check_only:
+                    print(f'{name}: both checked builds match C')
+                    report.append({'kernel': name, 'result': expected.decode().rstrip('\n'), 'trust': trust})
+                    continue
+            else:
+                exes = {x: build(x, name, a.upstream, cache) for x in langs}
             wall, cpu, results = {x: [] for x in langs}, {x: [] for x in langs}, {}
             for i in range(a.warmup + a.timed):
                 for x in langs:
-                    w, c, line = once(exes[x], a.timeout)
+                    w, c, line = once(exes[x], a.timeout, expected)
                     if results.setdefault(x, line) != line:
-                        raise SystemExit(f'{name}: {LANGS[x]} printed {results[x]} and then {line}')
+                        raise SystemExit(f'{name}: {labels[x]} printed {results[x]} and then {line}')
                     if i >= a.warmup:
                         wall[x].append(w)
                         cpu[x].append(c)
@@ -169,15 +204,19 @@ def main() -> int:
             c = {x: statistics.median(v) for x, v in cpu.items()}
             threads = '_mt_' in name
             cells = [f'{w[x]:.0f}' + (f' ({c[x]:.0f})' if threads else '') for x in langs]
-            rest = [w[x] for x in langs if x != 'fire']
+            rest = [w['baseline']] if a.baseline_tree else [w[x] for x in langs if x != 'fire']
             cells += [f"{w['fire'] / w['c']:.2f}×" if {'fire', 'c'} <= set(langs) else '',
                       f"{w['fire'] / min(rest):.2f}×" if 'fire' in langs and rest else '']
             print(f'| `{name}` |', ' | '.join(cells), '|', flush=True)
             report.append({'kernel': name, 'result': results[langs[0]], 'wall_ms': wall, 'cpu_ms': cpu,
-                           'peak_kb': {x: peak_kb(exes[x], a.timeout) for x in langs}})
+                           'peak_kb': {x: peak_kb(exes[x], a.timeout, expected) for x in langs}})
+            if trust:
+                report[-1]['trust'] = trust
     if a.json:
         host = {'system': platform.system(), 'machine': platform.machine(), 'cpu': cpu_label(), 'cpus': os.cpu_count()}
-        a.json.write_text(json.dumps({'host': host, 'warmup': a.warmup, 'timed': a.timed, 'kernels': report}, indent=1) + '\n')
+        data = {'host': host, 'warmup': 0 if a.check_only else a.warmup, 'timed': 0 if a.check_only else a.timed,
+                'kernels': report, **metadata}
+        a.json.write_text(json.dumps(data, indent=1) + '\n')
     return 0
 
 
