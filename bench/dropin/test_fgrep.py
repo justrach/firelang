@@ -3,9 +3,9 @@
 Known differences from GNU grep 3.11, found by fuzzing. No check here covers them, so a pass does not mean
 that these cases agree:
 
-- GNU grep reuses its enlarged input buffer across files. Its exact read boundaries can depend on where malloc
-  placed it. fgrep models a page-aligned buffer. A line about 96 KiB long after a shorter prefix can therefore
-  change how much text precedes a binary match in a later file.
+- GNU grep reuses its enlarged input buffer across files. On Linux fgrep models GNU grep 3.11's default
+  C-locale page offset on glibc 2.39. A different allocator or pattern can change that offset. Near a page
+  boundary this can change how much text precedes a binary match in a later file.
 - -w with -o and several patterns, one of them with a back-reference: when a match is not a whole word, GNU
   measures the next try from where the search began and can skip a later match. `grep -w -o -E -e '(c) \\1b'
   -e 'a.' -e .` prints C and _ for the line "C.a._"; fgrep prints a, too.
@@ -1874,12 +1874,19 @@ def check_threads(candidate, ref_grep, root, env):
     build_tree(root)
     files = [f'tree/many/f{i}.txt' for i in range(300)]
     (root / 'long-unmatched').write_bytes(b'a' * 158291 + b'\n')
+    # The saved tail covers different numbers of pages with these two starts of a long line.
+    for offset in (1024, 3584):
+        prefix = b'a\n' * (21 * 2048) + b'b' * (offset - 1) + b'\n'
+        (root / f'prefix-{offset}').write_bytes(prefix + b'a' * (96 * 1024) + b'\n')
+    (root / 'binary-on-next-page').write_bytes(b'x\n' + b'a\n' * 50000 + b'\0x\n')
     (root / 'patterns').write_bytes(b''.join(b'word%d\n' % i for i in range(400)) + b'needles\n')
     (root / 'many_patterns').write_bytes(b''.join(b'%dneed\nword%d\n' % (i, i) for i in range(3000)) + b'needle\nzz\n')
     # label, arguments
     cases = [
         # GNU grep 3.11 keeps the larger read buffer after an unterminated block. Check both
         # operand orders explicitly, since the filesystem may visit either directory first.
+        *((f'partial first page {offset}, {flags}', [*flags, 'x', f'prefix-{offset}', 'binary-on-next-page'])
+          for offset in (1024, 3584) for flags in (['-n'], ['-I', '-m', '1'], ['-B', '1'])),
         ('long line before NUL', ['-H', 'needle in text', 'tree/big/oneline.txt', 'tree/binary/late']),
         ('NUL before long line', ['-H', 'needle in text', 'tree/binary/late', 'tree/big/oneline.txt']),
         ('no match in one read before NUL', ['-H', 'needle in text', 'long-unmatched', 'tree/binary/late']),

@@ -8166,6 +8166,28 @@ def growInput(room: u64, save: u64, left: u64) : u64 :=
   let more := least(Bit.add(room, Bit.add(room, 4104) / 2), Bit.add(save, left));
   if more > need then more else need
 
+-- GNU grep aligns the start of a read after the saved bytes and rounds its end down to a page.
+-- Both boundaries are relative to the same allocation. On Linux we model the default GNU grep
+-- 3.11 C-locale layout on glibc 2.39. With a plain search the second read loses one page when
+-- the first read ends with 1616 bytes of an unfinished line. Model that same margin for all
+-- patterns. The initial allocation occupies whole pages plus two words, so its heap successor
+-- starts two words later within a page. A fresh mapping just has the two-word header.
+def inputOffset(room: u64) : u64
+  ensures result < 4096
+:=
+  if !isLinux() then 0 else
+  if room >= 131072 - 4104 then 16 else
+  let first := 4096 - 1616;
+  if room <= BLOCK() then first else first + 16
+
+def inputSpan(room: u64, save: u64) : u64
+  ensures result % 4096 = 0 && (room > BIG() || room < 4096 || save > room - 4096 || result >= 4096)
+:=
+  let offset := inputOffset(room);
+  let end := Bit.add(room, offset) / 4096;
+  let used := Bit.add(save, offset) / 4096;
+  if used >= end then 0 else (end - used) * 4096
+
 -- Until the first NUL, take a whole logical read at a time. An incomplete one stays with the
 -- unfinished line when makeRoom moves it. Only the worker whose turn it is updates SH_CAP.
 partial def inputBlocks(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64, room: u64, ask: u64, last: bool) : ByteBuf uses [Atomic, Io]
@@ -8190,14 +8212,14 @@ partial def inputBlocks(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64
   let left := Bit.sub(byteGet64(a, F_SIZE()), Bit.add(byteGet64(a, F_BASE()), hi));
   let next := growInput(room, save, left);
   let u := if next > room then st(c, SH_CAP(), next) else 0;
-  let size := Bit.mul(Bit.sub(next / 4096, save / 4096), 4096);
+  let size := inputSpan(next, save);
   inputBlocks(a, i2, c, hi, stop, next, size, last)
 
--- A line ending within the last page of each block leaves the ordinary read size unchanged.
+-- The fixed-size path is valid while the partial last line fits before the first page boundary.
 partial def shortEnds(b: Bytes, lo: u64, hi: u64) : bool :=
   if hi <= lo || hi - lo < BLOCK() then true else
   let end := Bit.add(lo, BLOCK());
-  byteFind(b, Bit.sub(end, 4096), end, 10) < end && shortEnds(b, end, hi)
+  byteFind(b, Bit.sub(end, 4096 - inputOffset(BLOCK())), end, 10) < end && shortEnds(b, end, hi)
 
 partial def inputChunk(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, lo: u64, stop: u64) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
@@ -8222,7 +8244,7 @@ partial def inputChunk(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, lo: u64, s
   let v := byteSet64(a, W_SHARE(), 0);
   -- readStart may have skipped nonmatching lines beyond the first logical block.
   let w := if Bit.add(byteGet64(a, F_BASE()), lo) = 0 then moveTo(a, lo, lo) else 0;
-  inputBlocks(a, i2, c, lo, stop, room, room / 4096 * 4096, false)
+  inputBlocks(a, i2, c, lo, stop, room, inputSpan(room, 0), false)
 
 -- Is the byte before `fill` a NUL byte that makes the file binary, which is not known yet?
 def endsInNul(a: MutBytes, b: Bytes, fill: u64) : bool
