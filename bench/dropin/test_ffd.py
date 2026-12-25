@@ -464,6 +464,15 @@ def check_rule_roots(candidate, ref_fd, base):
     for paths in (['./alpha', 'beta'], ['beta', './alpha']):
         for workers in ('-j1', '-j4'):
             compare([workers, '-t', 'f', 'show|hide', *paths, *roots])
+
+    # Backtracking after a star must still try overlapping starts.
+    # A pending end assertion or a word boundary cannot be skipped.
+    for name in ('aaab', 'aaabz', 'baaab', 'abaaba', 'bar', 'barrel', 'zoo', 'log~', 'a~b'):
+        write(buckets / 'patterns' / name)
+    for options in (['-E', '*aab'], ['-E', '*aba*ba'], ['-E', '*~'], ['-E', '*a[ab]?']):
+        compare(['-j1', *options, '.', 'patterns'])
+    for pattern in (r'(aab|bar)$', r'^(bar|zoo)\b', r'(a+|b)z', r'b|aba', r'^a?$|^z'):
+        compare(['-j4', pattern, 'patterns'])
     return passed
 
 

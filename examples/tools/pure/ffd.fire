@@ -1421,6 +1421,16 @@ def setBit(d: ByteBuf, base: u64, i: u64) : ByteBuf :=
 def hasBit(d: Bytes, base: u64, i: u64) : bool :=
   Bit.and(Bit.shr(at(d, Bit.add(base, Bit.shr(i, 6))), Bit.and(i, 63)), 1) != 0
 
+-- A byte that reaches a match through unconditional forward jumps
+-- already settles the search. The following byte or end marker cannot
+-- change that answer. Leave assertions, loops and splits to follow.
+partial def acceptsNow(cfg: Bytes, base: u64, pc: u64, end: u64) : bool :=
+  if pc >= end then false else
+  let code := at(cfg, Bit.add(base, pc));
+  if code = opMatch() then true else if Bit.and(code, 255) != opJump() then false else
+  let to := target(pc, Bit.shr(code, 8));
+  if to <= pc then false else acceptsNow(cfg, base, to, end)
+
 -- Follow the instructions on the stack d[low..sp) to the ones that take a byte, and collect in
 -- the bit set `next` where byte `c` leads from those. `seen` is the bit set of those followed.
 -- `look` is the kind of the byte before, with `c` above it.
@@ -1446,6 +1456,7 @@ partial def follow(d: ByteBuf, cfg: Bytes, base: u64, low: u64, sp: u64, seen: u
     let mark := (isMarkAfter(c) || (isMarkBefore(c) && op < opStart())) && has(at(cfg, cBits()), bMarks());
     let stays := if op = opChar() then charWaits(arg, c) else mark;
     let goes := if op = opChar() then charGoes(arg, c) else accepts(cfg, base, op, arg, c);
+    if goes && !stays && acceptsNow(cfg, base, on, at(cfg, Bit.add(base, rSize()))) then put(d1, dAnswer(), 1) else
     let d2 := if stays then setBit(d1, next, pc) else if goes then setBit(d1, next, on) else d1;
     follow(d2, cfg, base, low, top, seen, next, look)
 
@@ -1930,6 +1941,11 @@ partial def nameFits(a: Bytes, block: u64, t: u64, end: u64, s: Bytes, i: u64, s
     if t + 1 >= end then true else nameFits(a, block, t + 1, end, s, i, stop, Bit.or(Bit.shl(t + 1, 32), i))
   else if t >= end && i >= stop then true
   else if t < end && i < stop && tokenFits(a, block, k, byteAt(s, i)) then nameFits(a, block, t + 1, end, s, i + 1, stop, star)
+  else if k < 256 && i < stop && star != 0 && t = Bit.shr(star, 32) then
+    -- A literal immediately after a star must occur at the next
+    -- alignment. Skip directly to its next occurrence in the name.
+    let here := find(s, i + 1, stop, k);
+    if here >= stop then false else nameFits(a, block, t + 1, end, s, here + 1, stop, Bit.or(Bit.shl(t, 32), here))
   else
     let again := Bit.add(star, 1);
     if star = 0 || Bit.and(again, 4294967295) > stop then false
@@ -1975,7 +1991,11 @@ partial def lastRule(a: Bytes, e: u64, q: u64, u: u64, s: Bytes, from: u64, stop
   let name := Bit.add(first, at(a, Bit.add(u, uDir())));
   let end := Bit.add(first, at(a, Bit.add(u, uAll())));
   let kind := Bit.and(best, 1);
-  if (Bit.and(flags, uDirOnly()) = 0 || kind = 1) && nameFits(a, block, name, end, s, from, stop, 0) &&
+  -- The two-byte index can collide, and a one-byte suffix has no
+  -- bucket. Reject an impossible literal ending before trying stars.
+  let tail := if end > name then at(a, end - 1) else tokStar();
+  if (Bit.and(flags, uDirOnly()) = 0 || kind = 1) && (tail >= 256 || (stop > from && byteAt(s, stop - 1) = tail)) &&
+     nameFits(a, block, name, end, s, from, stop, 0) &&
      (Bit.and(flags, uAnywhere()) != 0 || dirsFit(a, e, q, first, name, 0, 0, 0)) then Bit.or(Bit.shl(u, 1), kind)
   else lastRule(a, e, q, at(a, Bit.add(u, uNext())), s, from, stop, best)
 
@@ -3374,10 +3394,14 @@ partial def matchNames(names: MutBytes, i: u64, k: u64, end: u64, s: u64, d: Byt
   if byteLen(names) < 24 || i > byteLen(names) - 16 then i else
   let w := byteGet64(names, i);
   let n := Bit.and(Bit.shr(w, 8), 65535);
-  if s = 0 && Bit.and(w, noLine()) = 0 then
-    if i + 8 + n > byteLen(names) || start <= 2 then i else matchNames(names, i, i + 8, i + 8 + n, start, d, start)
-  else
-  let f := if s = 2 then byteSet64(names, i, Bit.or(w, noLine())) else 0;
+  -- Try the first byte while the entry is in hand. An accepting
+  -- transition needs neither another byte nor a return to this entry.
+  if i + 8 + n > byteLen(names) || start <= 2 || start > byteLen(d) - 2056 then i else
+  let test := s = 0 && Bit.and(w, noLine()) = 0;
+  let to := if !test then s else if n = 0 then start else byteGet64(d, start + byteGet(names, i + 8) * 8);
+  if test && to = 0 then i else
+  if to > 2 then matchNames(names, i, i + 8 + (if n = 0 then 0 else 1), i + 8 + n, to, d, start) else
+  let f := if to = 2 then byteSet64(names, i, Bit.or(w, noLine())) else 0;
   matchNames(names, Bit.add(i, Bit.and(Bit.add(n, 15), 131064)), 0, 0, 0, d, start)
 
 -- The answer is where the entry is that needs a transition the DFA has yet to learn, plus 1.
@@ -3623,7 +3647,7 @@ def hWho() : u64 := 160         -- a bit for each idle worker
 def hLeft() : u64 := 176        -- how many workers have not ended
 def hEnd() : u64 := 192
 
--- The box of a worker begins with a word for the others to call it: 0 before a call, 1 when there
+-- The first cache line of a box holds the worker's call word: 0 before a call, 1 when there
 -- may be a gift, 2 when all is done, 3 while it sleeps. Its own gift is in the same box: 0 if there
 -- is none, 1 if anyone may take it, 2 while someone does. Then how many words there are and how many
 -- directories wait among them. From word mFirst() of the arena on they were mMoved() words further up.
@@ -3830,7 +3854,19 @@ partial def pickIdle(c: Atomics, k: u64) : u64 uses [Atomic] requires len(c) >= 
 def boxOf(c: Atomics, k: u64) : u64 uses [Atomic] requires len(c) >= 2097152 :=
   Bit.add(atomicLoad(c, hMail()), Bit.mul(k, atomicLoad(c, hMail() + 1)))
 
--- Call the worker with box `p`, and wake it if it sleeps.
+-- The runtime shares wait queues between indices equal modulo 64.
+-- Every box begins at a multiple of 16. Stagger the call words within
+-- their first line so neighbouring workers don't wake one another or
+-- wait on the same queue as the locks at multiples of 16.
+def callOffset(k: u64) : u64 := 1 + k % 15
+
+theorem callsStayBeforeGifts(k: u64) :
+  callOffset(k) > 0 && callOffset(k) < mGift() := by decide
+
+def callWord(c: Atomics, k: u64) : u64 uses [Atomic] requires len(c) >= 2097152 :=
+  Bit.add(boxOf(c, k), callOffset(k))
+
+-- Wake the worker with call word `p` if it sleeps.
 def call(c: Atomics, p: u64, what: u64) : u64 uses [Atomic] :=
   if p >= len(c) then 0 else if atomicSwap(c, p, what) = 3 then atomicWake(c, p) else 0
 
@@ -3872,7 +3908,7 @@ partial def offer(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomi
   let who := pickIdle(c, 0);
   if who = none() then a else
   let a1 := give(c, a, me, n);
-  let w := call(c, boxOf(c, who), 1);
+  let w := call(c, callWord(c, who), 1);
   a1
 
 -- Wait for a call. Most waits are for the first gift and for the end, and take longer than any number of
@@ -3889,7 +3925,7 @@ partial def called(c: Atomics, p: u64, tries: u64) : u64 uses [Atomic] requires 
 
 partial def endAll(c: Atomics, k: u64) : u64 uses [Atomic] requires len(c) >= 2097152 :=
   if k >= atomicLoad(c, hWorkers()) then 0 else
-  let s := call(c, boxOf(c, k), 2);
+  let s := call(c, callWord(c, k), 2);
   endAll(c, k + 1)
 
 -- This worker keeps no directories open any more.
@@ -3915,7 +3951,7 @@ partial def anyGift(c: Atomics, k: u64) : bool uses [Atomic] requires len(c) >= 
 -- counts in hBusy, and so does a worker with something to do. If it finds none, it says that it is
 -- idle and looks once more: a gift that comes later than that comes with a call.
 partial def nextStack(c: Atomics, a: ByteBuf, me: u64, busy: bool, bits: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
-  let own := boxOf(c, me);
+  let own := callWord(c, me);
   if own >= len(c) || me >= 1024 then a else
   let p := findGift(c, me, atomicLoad(c, hWorkers()));
   if p != none() then
