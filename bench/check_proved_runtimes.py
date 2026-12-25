@@ -62,8 +62,21 @@ class Tree:
         build.mkdir()
         self.cache = build / 'cache'
         self.compiler = build / 'firec'
-        self.compiler.write_text(f'#!/bin/sh\nlast=\nfor word do [ "$last" != --lib ] || echo "$word" >> "{self.log}"; last=$word; done\n'
-                                 f'exec "{ROOT}/.fire-build/firec" "$@"\n')
+        self.compiler.write_text(f"""#!/bin/sh
+last=
+for word do
+    if [ "$last" = --lib ]; then
+        echo "$word" >> "{self.log}"
+        if [ "$word" = fire_codec_fnv1a64 ] && [ "${{FIRE_TEST_CODEC_LATE_FAILURE:-}}" = 1 ]; then
+            "{ROOT}/.fire-build/firec" "$@" || exit 1
+            echo 'test codec failed after writing its object' >&2
+            exit 1
+        fi
+    fi
+    last=$word
+done
+exec "{ROOT}/.fire-build/firec" "$@"
+""")
         self.compiler.chmod(0o755)
         (self.top / 'rows.txt').write_text('a ring\nno\nring ring\n')
         for name, (text, _) in PROGRAMS.items():
@@ -115,6 +128,15 @@ def check(tree, programs):
         expect(f'{path.name} edited, second build', tree.build(name)[2:], (out, []))
 
     names, out = proved['codec']
+    # A real proof failure can leave an empty object. Some archivers then
+    # refuse it, hiding a missing wait-status check. Simulate a late failure
+    # with a complete object as well, so the archiver cannot mask the bug.
+    code, error, _, again = tree.build('codec', FIRE_CACHE='0', FIRE_TEST_CODEC_LATE_FAILURE='1')
+    if again != names or 'test codec failed after writing its object' not in error:
+        raise RuntimeError(f'late codec failure did not run: {again}, {error[-300:]}')
+    if code == 0:
+        raise AssertionError('linked a codec despite a failed compiler exit')
+
     good = tree.codec.read_text()
     tree.codec.write_text(good.replace('14695981039346656037', '14695981039346656038'))
     if tree.build('codec')[2] == out:
@@ -123,8 +145,8 @@ def check(tree, programs):
     tree.codec.write_text(good.replace('if i >= byteLen(src) then h', 'if i > byteLen(src) then h'))
     for _ in range(2):
         code, error, _, again = tree.build('codec')
-        if code == 0 or not again:
-            raise AssertionError(f'code that fails its proof is linked: exit {code}, proved {again}')
+        if code == 0 or again != names or 'cannot prove byte slice index < length' not in error:
+            raise AssertionError(f'expected a failed bounds proof: exit {code}, proved {again}, {error[-300:]}')
     expect('archives after a failed proof', len(tree.kept()), count)
     tree.codec.write_text(good)
     expect('the good codec is still kept', tree.build('codec')[2:], (out, []))
@@ -169,6 +191,8 @@ def main():
             try:
                 check(Tree(base, f'fault{k}', fault), ['codec', 'other'])
             except AssertionError as error:
+                if name == 'ignore a failed proof' and 'failed compiler exit' not in str(error):
+                    raise
                 return f'  caught "{name}": {str(error)[:140]}'
             raise SystemExit(f'FAIL: planted fault survived: {name}')
 
