@@ -10,11 +10,22 @@ import mac_idle
 
 class IdleTest(unittest.TestCase):
     def test_sample(self):
-        output = ('disk0 cpu load average\nKB/t tps MB/s us sy id 1m 5m 15m\n'
-                  '0 0 0 0 0 100 0 0 0\n0 0 0 4 3 93 0 0 0\n')
-        with patch.object(mac_idle.sys, 'platform', 'darwin'), \
-                patch.object(mac_idle.subprocess, 'check_output', return_value=output):
-            self.assertEqual(mac_idle.sample(5), 93)
+        header = 'cpu load average\nus sy id 1m 5m 15m\n'
+        for repeat in ('', header):
+            output = header + '0 0 100 4.60 6.77 2.53\n' + repeat + '4 3 93 5.22 3.81 2.64\n'
+            with patch.object(mac_idle.sys, 'platform', 'darwin'), \
+                    patch.object(mac_idle.subprocess, 'check_output', return_value=output) as call:
+                self.assertEqual(mac_idle.sample(5), 93)
+                self.assertEqual(call.call_args.args[0], ['/usr/sbin/iostat', '-C', '-n', '0', '-c', '2', '-w', '5'])
+
+    def test_invalid_mac_interval(self):
+        header = 'cpu load average\nus sy id 1m 5m 15m\n'
+        first = header + '0 0 100 0 0 0\n'
+        for invalid in ('', header, '0 0 101 0 0 0', '4 3 93 0 0', '4 3 93 0 0 0\n4 3 93 0 0 0'):
+            with patch.object(mac_idle.sys, 'platform', 'darwin'), \
+                    patch.object(mac_idle.subprocess, 'check_output', return_value=first + invalid), \
+                    self.assertRaises(ValueError):
+                mac_idle.sample(5)
 
     def test_linux_idle_excludes_wait_and_steal(self):
         rows = [StringIO('cpu 10 10 10 10 10 10 10 10 10 10\n'),

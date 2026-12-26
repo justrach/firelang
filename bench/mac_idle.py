@@ -28,15 +28,21 @@ def sample(interval):
         if min(delta) < 0 or sum(delta) == 0:
             raise ValueError('invalid Linux CPU interval')
         return 100 * delta[3] / sum(delta)
-    # iostat's first observation is since boot. The final four columns are
-    # idle percent and three load averages, independent of the disk count.
+    # Request CPU and load columns only. A change in the mounted disks can
+    # otherwise change the column layout while iostat is running.
     output = subprocess.check_output(
-        ['/usr/sbin/iostat', '-c', '2', '-w', str(interval)],
+        ['/usr/sbin/iostat', '-C', '-n', '0', '-c', '2', '-w', str(interval)],
         text=True, env={**os.environ, 'LC_ALL': 'C'}, timeout=interval + 10)
-    lines = output.strip().splitlines()
-    if len(lines) < 4 or len(lines[-1].split()) < 4 or lines[-3].split()[-4:] != ['id', '1m', '5m', '15m']:
-        raise ValueError('unrecognized macOS iostat columns')
-    value = int(lines[-1].split()[-4])
+    # A terminal resize may repeat the header between readings. Require
+    # exactly two readings. The first covers time since boot.
+    lines = [line.split() for line in output.splitlines() if line.strip()]
+    header = [['cpu', 'load', 'average'], ['us', 'sy', 'id', '1m', '5m', '15m']]
+    if len(lines) == 6 and lines[3:5] == header:
+        del lines[3:5]
+    if (len(lines) != 4 or lines[:2] != header or
+            any(len(row) != 6 or not all(x.isdigit() for x in row[:3]) for row in lines[2:])):
+        raise ValueError(f'unrecognized macOS iostat columns: {output!r}')
+    value = int(lines[3][2])
     if not 0 <= value <= 100:
         raise ValueError('invalid idle percentage')
     return value
