@@ -193,7 +193,9 @@ python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held --can
 
 Each workload first runs the reference, Fire and Blood in separate processes. The runner checks stdout and exit status before taking any samples and checks them again on every warmup and timed run. Only parallel `fd` listings allow line sorting. Single-threaded traversals and awk arrays must agree byte for byte. A mismatch discards all timings for that workload. The remaining workloads still run, and the command exits nonzero after writing the JSON report. It records failed participants, exit codes, output sizes and digests, raw timings for passing workloads, and binary hashes. Run `--only fd --threads 4` separately to compare unordered parallel listings. Report the thread count and all mismatches alongside any comparison.
 
-If a parallel recursive grep row fails on stdout alone, the runner follows up after the last workload. Each entry in `grep_output_checks` records an untimed repeat with the original arguments and another with only the worker count changed to one. Compare `repeat` with the original `status` for each program to see if its raw output changed. Equal serial hashes can help explain a scheduling difference. They cannot establish that order was the only difference in the parallel run. The row stays rejected.
+If a parallel recursive grep row fails on stdout alone, the runner follows up after the last workload. Each entry in `grep_output_checks` records an untimed repeat with the original arguments and another with only the worker count changed to one. Compare `repeat` with the original `status` for each program to see if its raw output changed. Equal serial hashes alone cannot establish that the parallel output differed only in order.
+
+On rejected rows, `lf_vs_preflight_ref` compares the stdout in each `status`, `repeat` and `serial` result with the original parallel reference. `identical` means exact bytes. `order-only` means the bytes differ but every LF-terminated line appears the same number of times and any unterminated suffix is identical. `different` means the line content, counts or suffix differ. This check runs after all workloads and retains no raw stdout in the report. Even an order-only difference rejects the row and discards all timings.
 
 ### Recording CPU activity on macOS
 
@@ -210,7 +212,16 @@ Use new paths for each session. Keep the entire JSONL log with the report, inclu
 
 The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) runs on `main`. It builds the checked tools, runs the differential suites, and compares against a pinned Blood source build by default. Select `blood_dev` to fetch the tip of Blood’s `dev` branch once for all five tools. The artifact’s `blood.json` records the resolved commit, compiler seed and binary hashes. Both worker counts share one newly downloaded public split. Compare the archived input hashes before comparing sessions. Changing registry indexes can give different results.
 
-The same workflow runs [six everyday awk programs](#optional-everyday-awk-workloads) and [source lookups](#optional-recursive-source-lookups) separately and independently checks all 20 kernels against C and a weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change.
+Select `primary_only` for a single comparison of the five tools on one hosted Mac. This option always builds Blood from `dev`. Once the Mac is quiet, it checks the five binary hashes and the live commit again. A stale build stops the comparison before any timing. The two reports share `primary.idle.jsonl` and the same held-out inputs.
+
+| Report | Tools | Workers per tool |
+| --- | --- | ---: |
+| `primary-4.json` | `ffd` and `bfd` | 4 |
+| `primary-1.json` | `fdu`, `fgrep`, `fjq`, `fawk` and their Blood counterparts | 1 |
+
+Both commands run once even if the first reports a mismatch. Any failed comparison fails the job. Review all file workloads and list exclusions when reporting per-tool results. Keep the fileless `awk-loop` control separate. A green run confirms the checks and CPU conditions. Use the recorded times to determine which tools won.
+
+The full workflow also runs [six everyday awk programs](#optional-everyday-awk-workloads) and [source lookups](#optional-recursive-source-lookups) separately and independently checks all 20 kernels against C and a weather program against an exact integer reference. The weather run uses 3,746,704 NOAA observations from 2023 and 2024 and stops if the inputs change.
 
 Each of the six sessions has its own idle log. After corpus extraction the workflow allows up to 40 consecutive 30-second windows for the Mac to settle. Later sessions allow ten windows. The minimum idle percentage must reach 90% and the median 95%. Once a session starts it runs just once. Its single postflight window must also pass. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
 

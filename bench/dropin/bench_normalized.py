@@ -1,5 +1,6 @@
 """Compare pure Fire CLIs on generated fixtures or disjoint public development and held-out corpora."""
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import locale
@@ -452,7 +453,7 @@ def time_cmd(cmd, cwd, env):
     return proc, elapsed_ms
 
 
-def measure(w, cwd, env, warmups, rounds):
+def measure(w, cwd, env, warmups, rounds, *, grep_outputs=None):
     """Establish parity before rotating the launch order; recheck every sample."""
     cmds = {r: w[f'{r}_cmd'] for r in ('ref', 'cand', 'blood') if w[f'{r}_cmd']}
     samples = {r: [] for r in ('ref', 'cand', 'blood')}
@@ -479,6 +480,12 @@ def measure(w, cwd, env, warmups, rounds):
                             stderr=proc.stderr[:240].decode('utf-8', 'replace'))
         if w['norm'] != 'bytes':
             status[role]['raw_sha256'] = sha256_bytes(proc.stdout)
+        if grep_outputs is not None:
+            # Retain the reference used by the gate even if a later reference
+            # invocation overwrites its status. Never serialize these bytes.
+            if role == 'ref' and phase == 'preflight':
+                grep_outputs['expected'] = proc.stdout
+            grep_outputs[role] = proc.stdout
         got = (proc.returncode, status[role]['sha256'])
         # grep and rg also have a successful no-match outcome.
         if proc.stderr or (proc.returncode != 0 and not (w['tool'] == 'grep' and proc.returncode == 1)):
@@ -512,7 +519,22 @@ def measure(w, cwd, env, warmups, rounds):
     return samples, status, failed, want
 
 
-def grep_output_checks(w, cwd, env):
+def grep_lf_relation(expected, actual):
+    """Describe a rejected row without changing any bytes or the parity decision."""
+    if expected == actual:
+        return 'identical'
+
+    def records(data):
+        lines = data.split(b'\n')
+        tail = lines.pop()  # Any unterminated suffix must stay last and match exactly.
+        return tail, Counter(lines)
+
+    if len(expected) == len(actual) and records(expected) == records(actual):
+        return 'order-only'
+    return 'different'
+
+
+def grep_output_checks(w, cwd, env, expected):
     """Untimed raw stdout evidence only. Never retry the comparison gate."""
     def check(cmd):
         try:
@@ -523,7 +545,8 @@ def grep_output_checks(w, cwd, env):
         except OSError as error:
             return {'error': str(error)}
         return dict(exit=proc.returncode, bytes=len(proc.stdout), sha256=sha256_bytes(proc.stdout),
-                    stderr_bytes=len(proc.stderr))
+                    stderr_bytes=len(proc.stderr),
+                    lf_vs_preflight_ref=grep_lf_relation(expected, proc.stdout))
 
     checks = {}
     for role in ('ref', 'cand', 'blood'):
@@ -598,7 +621,11 @@ def run_benchmark(args):
         for w in workloads:
             if w['tool'] not in selected or (args.parallel_only and not parallel_workload(w)):
                 continue
-            samples, status, failed, want = measure(w, work / w['cwd'], env, warmups, rounds)
+            probe = (args.threads > 1 and w['tool'] == 'grep' and w['cand_cmd']
+                     and parallel_workload(w) and w['norm'] == 'bytes')
+            grep_outputs = {} if probe else None
+            samples, status, failed, want = measure(w, work / w['cwd'], env, warmups, rounds,
+                                                    grep_outputs=grep_outputs)
             role_sha = {r: status.get(r, {}).get('sha256') for r in samples}
 
             def stats(vals):
@@ -651,11 +678,10 @@ def run_benchmark(args):
                     'ratio_vs_blood': ratio_blood,
                 })
             results.append(entry)
-            if (failed and args.threads > 1 and w['tool'] == 'grep' and w['cand_cmd']
-                    and parallel_workload(w) and w['norm'] == 'bytes' and exp_code == 0
+            if (failed and probe and exp_code == 0
                     and all(status.get(r, {}).get('exit') == 0 and not status[r]['stderr']
                             for r in samples if w[f'{r}_cmd'])):
-                rejected_grep.append((w, entry))
+                rejected_grep.append((w, entry, grep_outputs))
 
             parts = [f"{w['name']:26}"]
             if cand_med is not None:
@@ -679,8 +705,11 @@ def run_benchmark(args):
 
         # Extra reads must not affect launch order, warm the next measured
         # workload, or change any failure or timing decision.
-        for w, entry in rejected_grep:
-            entry['grep_output_checks'] = grep_output_checks(w, work / w['cwd'], env)
+        for w, entry, outputs in rejected_grep:
+            expected = outputs['expected']
+            for role, status in entry['status'].items():
+                status['lf_vs_preflight_ref'] = grep_lf_relation(expected, outputs[role])
+            entry['grep_output_checks'] = grep_output_checks(w, work / w['cwd'], env, expected)
 
         report = {
             'utc': datetime.now(timezone.utc).isoformat(),

@@ -230,6 +230,34 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(set(failed), {'cand'})
         self.assertFalse(any(samples.values()))
 
+    def test_grep_lf_relation(self):
+        relation = bench.grep_lf_relation
+        self.assertEqual(relation(b'', b''), 'identical')
+        self.assertEqual(relation(b'a\na\nb\n', b'b\na\na\n'), 'order-only')
+        self.assertEqual(relation(b'a\na\nb\n', b'b\nb\na\n'), 'different')
+        self.assertEqual(relation(b'a\nb\n', b'a\nb'), 'different')
+        self.assertEqual(relation(b'a\nb', b'b\na'), 'different')
+        self.assertEqual(relation(b'a\nb\nc', b'b\na\nc'), 'order-only')
+        self.assertEqual(relation(b'a\rb\nc\n', b'b\ra\nc\n'), 'different')
+        self.assertEqual(relation(b'\xff\n\nb\n', b'b\n\n\xff\n'), 'order-only')
+
+    def test_parallel_reference_changes_after_preflight(self):
+        row = cases(4, 'dev')['grep-tree-list']
+        first, changed = b'a\nb\n', b'a\na\n'
+        replies = iter([first, first, first, changed])
+
+        def invoke(cmd, cwd, env):
+            return subprocess.CompletedProcess(cmd, 0, next(replies), b''), 1.0
+
+        outputs = {}
+        with patch.object(bench, 'time_cmd', invoke):
+            samples, status, failed, want = bench.measure(row, '.', {}, 0, 1, grep_outputs=outputs)
+        self.assertEqual(set(failed), {'ref'})
+        self.assertFalse(any(samples.values()))
+        self.assertEqual(want, (0, bench.sha256_bytes(first)))
+        self.assertEqual(status['ref']['sha256'], bench.sha256_bytes(changed))
+        self.assertEqual(bench.grep_lf_relation(outputs['expected'], outputs['ref']), 'different')
+
     def test_recursive_grep_rejection(self):
         # Reverse two paths on the first parallel reference invocation.
         # Later serial agreement cannot recover the row or authorize a sort.
@@ -267,6 +295,10 @@ class ComparisonTest(unittest.TestCase):
                 bench.main()
             failed, passed = json.loads(report.read_text())['results']
         self.assertNotIn('grep_output_checks', passed)
+        for status in passed['status'].values():
+            self.assertNotIn('lf_vs_preflight_ref', status)
+        for role, status in failed['status'].items():
+            self.assertEqual(status['lf_vs_preflight_ref'], 'identical' if role == 'ref' else 'order-only')
         self.assertEqual(set(failed['failed']), {'cand', 'blood'})
         self.assertEqual(failed['expected_sha256'], bench.sha256_bytes(other))
         self.assertIsNone(failed['ratio_vs_blood'])
@@ -280,7 +312,8 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(probes.call_args_list[2*i].args[0], parallel)
             self.assertEqual(probes.call_args_list[2*i+1].args[0], serial)
             for check in failed['grep_output_checks'][role].values():
-                self.assertEqual(check, dict(exit=0, bytes=len(good), sha256=bench.sha256_bytes(good), stderr_bytes=0))
+                self.assertEqual(check, dict(exit=0, bytes=len(good), sha256=bench.sha256_bytes(good),
+                                             stderr_bytes=0, lf_vs_preflight_ref='order-only'))
 
     def test_parallel_unordered_paths(self):
         good = (0, b'a\nb\n')

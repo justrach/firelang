@@ -1,6 +1,7 @@
 """Exercise the session monitor with mock macOS and Linux counters and a mock child."""
 from io import StringIO
 import json
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -72,14 +73,52 @@ class IdleTest(unittest.TestCase):
 
 
 class ToolSessionTest(unittest.TestCase):
-    def commands(self, suite):
-        with patch.dict(measure.os.environ, RUNNER_TEMP='/tmp'), \
+    def prepare(self, suite):
+        with patch.dict(measure.os.environ, RUNNER_TEMP='/tmp', FIRE_MEASURE_BLOOD_REF=measure.BLOOD), \
                 patch.object(measure.Path, 'mkdir'), patch.object(measure.shutil, 'copyfile'), \
                 patch.object(measure, 'disclose') as disclose, patch.object(measure.subprocess, 'run') as run:
             run.return_value.returncode = 75
-            self.assertEqual(measure.tools(measure.Path('tmp'), measure.TOOL_SUITES[suite]), 1)
+            rc = measure.tools(measure.Path('tmp'), measure.TOOL_SUITES[suite])
+            self.assertEqual(rc, 75 if suite == 'tools-primary' else 1)
         self.assertEqual(disclose.call_count, 5)
-        return [c.args[0] for c in run.call_args_list if 'bench/mac_idle.py' in c.args[0]]
+        return run.call_args_list
+
+    def commands(self, suite):
+        return [c.args[0] for c in self.prepare(suite) if 'bench/mac_idle.py' in c.args[0]]
+
+    def test_primary_preparation(self):
+        calls = self.prepare('tools-primary')
+        self.assertEqual(len(calls), 13)  # five builds, five parity tests, fetch, build, one window
+        fetch, build, idle = calls[-3:]
+        self.assertIn('bench/dropin/bench_corpora.py', fetch.args[0])
+        self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
+                                         measure.Path('tmp/blood'), '--ref', 'dev'])
+        self.assertEqual(set(idle.kwargs['env']), {'PATH', 'HOME', 'TMPDIR'})
+        self.assertEqual(idle.args[0], [*measure.PYTHON, 'bench/mac_idle.py', '--log',
+                                         measure.OUT / 'primary.idle.jsonl', '--min-idle', '90',
+                                         '--median-idle', '95', '--attempts', '40', '--', *measure.PYTHON,
+                                         measure.__file__, 'sample-primary', measure.Path('tmp')])
+
+    def test_stale_primary_never_launches(self):
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'verify')) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                measure.sample_primary(measure.Path('tmp'))
+        run.assert_called_once_with([*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
+                                     measure.Path('tmp/blood'), '--verify-dev'], check=True)
+
+    def test_primary_runs_both_once(self):
+        for first, second in [(0, 0), (1, 0), (0, 1), (1, 1)]:
+            with patch.object(subprocess, 'run', side_effect=[SimpleNamespace(returncode=rc)
+                                                              for rc in (0, first, second)]) as run:
+                self.assertEqual(measure.sample_primary(measure.Path('tmp')), first or second)
+            verify, fd, rest = [c.args[0] for c in run.call_args_list]
+            self.assertEqual(verify[-1], '--verify-dev')
+            base = [*measure.PYTHON, 'bench/dropin/bench_normalized.py', '--corpus-root', measure.Path('tmp'),
+                    '--split', 'held', '--candidate-dir', measure.FIRE_TOOLS, '--blood-dir', measure.Path('tmp/blood'),
+                    '--locale', 'C', '--warmups', '2', '--rounds', '6', '--threads']
+            self.assertEqual(fd, [*base, '4', '--out', measure.OUT / 'primary-4.json', '--parallel-only', '--only', 'fd'])
+            self.assertEqual(rest, [*base, '1', '--out', measure.OUT / 'primary-1.json',
+                                    '--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])
 
     def test_isolate_unlaunched_session(self):
         full = self.commands('tools')

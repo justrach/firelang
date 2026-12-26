@@ -1,7 +1,7 @@
 """Manual macos-26 workflow. Prepare each suite before opening its idle window.
 
-A session qualifies only if both windows pass. The six sessions retain their
-own idle logs even on failure. Never select individual rounds for low load.
+A session qualifies only if both windows pass. Each session keeps its idle
+log even on failure. Never select individual rounds for low load.
 """
 import argparse
 import gzip
@@ -22,7 +22,8 @@ BLOOD = '889a66e2328fad7e34522456217e9d1ddb73f9c4'
 INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
-TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4'}
+TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4', 'tools-primary': 'primary'}
+FIRE_TOOLS = Path('.fire-build/tools')
 
 
 def digest(path):
@@ -69,8 +70,39 @@ def session(name, command, *, first=False):
                            '--', *PYTHON, *command], env=env).returncode
 
 
+def fetch_held(tmp):
+    # Registry indexes change. Freeze the same manifest for both runs.
+    subprocess.run([*PYTHON, 'bench/dropin/bench_corpora.py', 'fetch', '--root', tmp,
+                    '--splits', 'held'], check=True)
+    shutil.copyfile(tmp / 'held/manifest.json', OUT / 'manifest.json')
+
+
+def build_blood(tmp, ref):
+    blood = tmp / 'blood'
+    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', ref], check=True)
+    shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
+
+
+def normalized(tmp, label, n, options):
+    return ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
+            '--candidate-dir', FIRE_TOOLS, '--blood-dir', tmp / 'blood', '--locale', 'C',
+            '--warmups', '2', '--rounds', '6', '--threads', str(n),
+            '--out', OUT / f'{label}.json', *options]
+
+
+def sample_primary(tmp):
+    # Inside one idle window, fail closed on a stale build. Once launched,
+    # collect both reports exactly once, even if the first fails parity.
+    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', tmp / 'blood', '--verify-dev'], check=True)
+    fd = normalized(tmp, 'primary-4', 4, ['--parallel-only', '--only', 'fd'])
+    rest = normalized(tmp, 'primary-1', 1, ['--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])
+    first = subprocess.run([*PYTHON, *fd]).returncode
+    second = subprocess.run([*PYTHON, *rest]).returncode
+    return first or second
+
+
 def tools(tmp, only=None):
-    fire = Path('.fire-build/tools')
+    fire = FIRE_TOOLS
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:
         source = Path(f'examples/tools/pure/{tool}.fire')
@@ -78,15 +110,14 @@ def tools(tmp, only=None):
         disclose(source, fire / tool)
         subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
 
-    blood = tmp / 'blood'
+    if only == 'primary':
+        fetch_held(tmp)
+        build_blood(tmp, 'dev')
+        return session('primary', [__file__, 'sample-primary', tmp], first=True)
+
     # Resolve once, then use the same five binaries for every session.
-    ref = os.environ.get('FIRE_MEASURE_BLOOD_REF') or BLOOD
-    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', ref], check=True)
-    shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
-    # Registry indexes change. Fetch once and freeze the manifest for both runs.
-    subprocess.run([*PYTHON, 'bench/dropin/bench_corpora.py', 'fetch', '--root', tmp,
-                    '--splits', 'held'], check=True)
-    shutil.copyfile(tmp / 'held/manifest.json', OUT / 'manifest.json')
+    build_blood(tmp, os.environ.get('FIRE_MEASURE_BLOOD_REF') or BLOOD)
+    fetch_held(tmp)
 
     # bench_normalized writes the complete report (including recursive grep
     # order diagnostics) before returning a failure for any excluded workload.
@@ -96,10 +127,7 @@ def tools(tmp, only=None):
                               ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])):
         if only is not None and label != only:
             continue
-        rc = session(label, ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
-                             '--candidate-dir', fire, '--blood-dir', blood, '--locale', 'C',
-                             '--warmups', '2', '--rounds', '6', '--threads', str(n),
-                             '--out', OUT / f'{label}.json', *options],
+        rc = session(label, normalized(tmp, label, n, options),
                      first=label == 'held-1' or only is not None)
         failed |= rc != 0
     return int(failed)
@@ -184,9 +212,12 @@ def sample(suite, tmp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('suite', choices=[*TOOL_SUITES, 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
+    parser.add_argument('suite', choices=[*TOOL_SUITES, 'hbench', 'weather', 'sample-hbench', 'sample-weather',
+                                          'sample-primary'])
     parser.add_argument('tmp', nargs='?', type=Path)
     args = parser.parse_args()
+    if args.suite == 'sample-primary':
+        sys.exit(sample_primary(args.tmp))
     if args.suite.startswith('sample-'):
         sample(args.suite.removeprefix('sample-'), args.tmp)
     else:
