@@ -8,6 +8,9 @@ case $(uname -sm) in
     'Darwin arm64'|'Darwin x86_64'|'Linux x86_64'|'Linux aarch64') ;;
     *) echo 'bootstrap requires ARM64 or x64 macOS or Linux (Windows: bootstrap/build.ps1)' >&2; exit 1 ;;
 esac
+# The proof helper needs a trusted compiler directory. Keep new files and
+# directories free of group/other writes and respect stricter umasks.
+umask go-w
 mkdir -p .fire-build
 work=$(mktemp -d "$PWD/.fire-build/bootstrap.XXXXXX")
 trap 'rm -rf "$work"' EXIT

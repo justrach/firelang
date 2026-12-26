@@ -10,7 +10,7 @@ done
 root=${launcher%/*}
 compiler=$root/.fire-build/firec
 use_driver_link=no
-previous=
+cache=
 
 help() {
     profiles='profiles: --release (-r), --fast, --small, or --profile dev|release|fast|small'
@@ -46,7 +46,7 @@ help() {
 $profiles
 $targets"
             if [ -f "$root/bootstrap/proofcache.c" ]; then
-                echo '  --incremental  reuse eligible proofs on checked builds'
+                echo '  --incremental  reuse proofs and eligible native functions on checked builds'
             fi ;;
         run) echo "usage: fire run [FILE] [PROFILE]
 $profiles" ;;
@@ -81,6 +81,7 @@ Run fire help <command> for details."
             if [ ! -f "$root/THIRD_PARTY_NOTICES.txt" ]; then echo "
 Source tools: tune evolve climb verify wasm emit-c zig-lib
   check, test and build accept --incremental to reuse eligible proofs
+  build also reuses native functions (FIRE_CACHE_STATS=1 shows counts)
   verify FILE [-o PREFIX]     check scalar Fire with Z3 and Lean
   verify FILE.lean --trust-lean   run trusted Lean code (not dual verification)
   climb step [--from PR]      test one generation or continue a GitHub proposal
@@ -100,6 +101,8 @@ locate() {
     [ -n "$2" ] || return 0
     printf '%s\n' "$2" >&2
     [ -z "$pkgwork" ] || return 0
+    # A successful incremental check reports counts without a source location.
+    case $2 in *'firec: byte '*) ;; *) return 0 ;; esac
     # The name travels in the environment: awk -v would expand its backslashes.
     # shellcheck disable=SC2016 # $0 below is the awk record.
     printf '%s\n' "$2" | LC_ALL=C name="$original_input" second="${second-}" first="${first-}" command -p awk '
@@ -208,7 +211,9 @@ stdwork=
 # The compiler leaves out what the program does not use.
 add_std() {
     [ -f "$root/std/std.fire" ] || fail "this copy of Fire is incomplete: $root/std/std.fire is missing"
-    { cat "$1"; printf '\n#std\n'; cat "$root/std/std.fire"; } > "$2"
+    # Keep one byte beyond the compiler's entire input buffer (1 MiB plus
+    # 64 KiB for the library) so an oversized input always reaches its error.
+    { command -p head -c 1114113 < "$1"; printf '\n#std\n'; cat "$root/std/std.fire"; } > "$2"
 }
 clean_work() {
     for dir in "$work" "$pkgwork" "$stdwork"; do [ -z "$dir" ] || rm -rf "$dir"; done
@@ -257,7 +262,9 @@ native_program() {
             if [ -f "$root/bootstrap/run.c" ]; then run_from_memory; fi ;;
     esac
     if [ "$use_driver_link" != no ]; then
-        if [ -n "$cache" ] && cache_link_hit; then printf 'built %s\n' "$out"; exit; fi
+        if [ -n "$cache" ] && [ ! -f "$work/external" ] && cache_hit "$work/main.o"; then
+            printf 'built %s\n' "$out"; exit
+        fi
         # Reuse the selected toolchain and cache in a subshell. The linker's
         # exec, positional arguments and cleanup traps stay local to it.
         (
@@ -513,11 +520,20 @@ if [ "$incremental" = yes ]; then
     # An unresolved dynamic dependency disables persistence for this run.
     # shellcheck source=bootstrap/build-cache.sh
     . "$root/bootstrap/build-cache.sh"
+    # Discover the solver once for both caches. An incremental build always
+    # invokes the helper, even on its first build without an existing output.
+    # shellcheck disable=SC3028
+    case ${lib_sym:+lib}:$action:$target:${OSTYPE:-} in
+        :build::darwin*)
+            cache_setup "$input"
+            use_driver_link=yes ;;
+    esac
     FIRE_INTERNAL_SOLVER=$(cache_solver_digest "$compiler") || FIRE_INTERNAL_SOLVER=unknown
     export FIRE_INTERNAL_SOLVER
     proof_helper=$root/.fire-build/fireproof
     if [ ! -x "$proof_helper" ] || [ "$root/bootstrap/proofcache.c" -nt "$proof_helper" ]; then
         (
+            umask go-w
             temp=$(mktemp -d "$root/.fire-build/proof.XXXXXXXX")
             trap 'rm -rf "$temp"' EXIT
             set -- -lsqlite3
@@ -658,10 +674,8 @@ case $action in
         dir=${out%/*} ;;
     *) usage ;;
 esac
-cache=
 # shellcheck disable=SC3028
-# Explicit proof-cache requests always go through the helper, even with an
-# existing native executable. The independent runtime cache remains available.
+# Only ordinary builds may return before compilation.
 case ${lib_sym:+lib}:$action:$target:$incremental:${OSTYPE:-} in
     :build::no:darwin*)
         if [ -f "$input" ] && [ -r "$root/bootstrap/build-cache.sh" ]; then
@@ -675,14 +689,9 @@ case ${lib_sym:+lib}:$action:$target:$incremental:${OSTYPE:-} in
             fi
         fi ;;
 esac
+# For checked builds add_std already made a private snapshot. Use those
+# same bytes for checking and both receipt hashes, even during a source edit.
 new_work "$dir"
-if [ "$use_driver_link" != no ]; then
-    # Hash exactly what was proved, even if the source changes mid-build.
-    # One byte past the source limit and the 64 KiB for the library behind it
-    # lets the compiler reject oversized files.
-    /usr/bin/head -c 1114113 < "$input" > "$work/source.fire"
-    input=$work/source.fire
-fi
 if [ -n "$lib_sym" ]; then
     [ -n "$out" ] || fail '--lib requires -o OUT.o'
     if [ "$sys_mode" = yes ]; then echo 'warning: --system skips verification' >&2; fi

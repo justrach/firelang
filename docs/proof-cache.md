@@ -1,4 +1,4 @@
-# Incremental proofs for native checks, tests and builds
+# Incremental proofs and native function caching
 
 On macOS and Linux, opt in per invocation. The first run builds a helper with
 `cc` and SQLite. It uses CommonCrypto on macOS. On Linux, install the SQLite and
@@ -34,20 +34,74 @@ check each combination of the program and an individual test file. Unchanged
 questions about the program use the answers from the first pass, while new or
 changed questions still go to Z3. Tests execute the examples on every run.
 
-An incremental build uses one compiler process for verification and object
-generation. It also supports checked `--lib` builds and `--target`. On macOS
-it skips the shortcut for an existing executable so the helper always runs.
-The runtime caches work independently. A failed proof or an incomplete helper
-exchange leaves the previous output in place.
+An incremental build runs the proof helper and emits a fresh checked object
+every time, including for checked `--lib` builds and `--target`. On macOS a
+native executable can skip linking if that object, the existing executable
+and all other link inputs match the previous incremental build. A comment
+edit often qualifies. Ordinary builds keep separate records. `FIRE_CACHE=0`
+turns off link and runtime reuse while leaving explicit proof and function
+reuse enabled.
+A failed proof or an incomplete helper exchange leaves the previous output in place.
 
 Without `--incremental`, no command reads this proof store. Runs, package
 admission, the editor, `--system` builds and `explain` never use it.
 
+## Which functions get rebuilt
+
+Use `FIRE_CACHE_STATS=1` to see the number of native functions reused,
+recompiled after a lookup, and skipped by the cache.
+
+```sh
+FIRE_CACHE_STATS=1 ./fire build --incremental example.fire -o example
+```
+
+For example, if `score` calls `steady` and `changed`, editing the body of
+`changed` rebuilds `changed` and `score`. The compiler can reuse `steady`.
+This holds even if `changed` gets inlined into `score`. Changes to a helper
+used in a precondition can also change the code selected by the prover.
+
+The compiler still parses and type-checks the program, constructs all proof
+questions and runs the folding pass. Before folding it records the exact
+declaration span, parameter and return types, typed tree including proof
+rewrites, and resolved calls from requirements, postconditions, measures
+and the body. Each callee contributes its own key, recursively. A self-call
+is local to its declaration. The target, ISA, library mode, compiler and
+helper identities, solver identity and ARM outgoing frame size also matter.
+
+The compiler requests eligible fragments in one batch. It copies unpatched
+instructions into the new layout and restores relative call sites. The usual
+backend resolves those calls against the current entry points. The entry
+wrapper, evaluations, symbol table and final object are built afresh.
+
+This covers ordinary scalar definitions, self-recursion, bit operations and
+selected reads on borrowed `Words` and `Bytes`. Generated loops, effectful
+code, maps, unsupported nodes and callers with an unresolved dependency use
+fresh code generation. Fragments with external relocations or position-sensitive
+tables are never stored. A lookup that needs fresh code counts as a miss even
+if the emitter later finds that it cannot save the fragment. Skipped definitions
+also compile normally. Proof reuse is independent of all three counts.
+
+The [Lean model](../proofs/FunctionCache.lean) proves reuse for a deterministic
+backend with complete inputs and models rebasing of call sites. It assumes
+faithful key collection and storage. The [differential tests](../bench/check_function_cache.py)
+exercise those implementation details on ARM64 and x86-64.
+
+## Measuring an edit
+
+Run `python3 -B bench/build_edits.py examples/tools/pure/fgrep.fire` after
+bootstrapping. The script warms private caches on the oldest of six source
+revisions and times five edits in fresh processes, alternating build order.
+It compares the complete executable bytes before reporting each sample.
+Use `--at COMMIT` to pin the history or `--baseline PATH` to include another
+bootstrapped checkout's incremental driver. The times include checking,
+object generation and any linking. They exclude Git, source writes and
+program execution. A first build has to populate the proof cache and can
+take longer than an ordinary build.
+
 ## What is remembered
 
-The compiler still parses, type-checks and lowers the whole input and builds
-every question. Before it asks Z3, it checks whether the helper already knows
-the answer. For a bit-vector query it keeps proofs and counterexamples. It
+Before asking Z3 about a proof obligation, the compiler checks whether the
+helper already knows the answer. For a bit-vector query it keeps proofs and counterexamples. It
 tries an inconclusive bit-vector query again on the next check.
 
 For an integer approximation it remembers whether the claim was proved. A
@@ -92,20 +146,31 @@ known ones by 64.
 ## Storage and trust
 
 The trusted compiler checkout owns `.fire-build/proof-cache/checks.sqlite3`,
-even with `-C`. The store holds digests, answers and matching checksums. Source,
-solver scripts and executable code stay out of the store. Treat this directory
-like the compiler. Checksums detect damage. Anyone with write access to the store
-can supply false answers.
+even with `-C`. The store holds proof receipts and, after successful builds,
+unpatched native instructions with relative call records. It does not store
+source files or solver scripts. Treat the store like the compiler. Checksums
+detect accidental damage. Anyone with write access can supply false proof
+answers or machine code. The compiler's `.fire-build` directory must belong
+to the current user and disallow group and other writes. Bootstrap sets this
+on creation and leaves existing permissions alone.
 
 Do not import a cache from another user or a project. An unsafe directory or
 symlink, a locked database or an SQLite error produces a warning and disables
-further reuse. A broken compiler/helper exchange fails the check. Concurrent
-checks take a write lock only at their end, to add their new answers in one
-transaction. Each answer stands on its own, so those of a check that fails are
-added too.
+further reuse. A broken compiler/helper exchange fails the check. The helper
+looks up new answers from this run by their full digest in memory. It shares
+one SQLite read transaction across up to 128 consecutive hits and releases it
+before requesting a solver answer. Concurrent checks take a write lock only at
+their end to add new answers in one transaction. Each answer stands on its own,
+so those of a check that fails are added too. Native fragments are published
+only after a complete object exchange and successful compiler exit.
 
 To clear the cache, stop active checks and remove `.fire-build/proof-cache`
 from the compiler checkout. A store of more than 128 MiB starts over at the next
 check. To exercise the protocol and invalidation tests after building the
-compiler, run
-`python3 -B bench/check_proof_cache.py`. It uses an isolated temporary store.
+compiler, run the following checks. Each uses an isolated temporary store.
+
+```sh
+python3 -B bench/check_proof_cache.py
+python3 -B bench/check_function_cache.py
+python3 -B bench/check_function_windows.py
+```

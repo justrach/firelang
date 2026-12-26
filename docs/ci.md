@@ -2,6 +2,15 @@
 
 [Regression tests](../.github/workflows/regressions.yml) runs on relevant pull requests and pushes to `main` and `dropin-hillclimb`. The path filters include `bootstrap/`, `runtime/` and `firec`. A manual dispatch can check another branch. New commits cancel obsolete runs on the same pull request.
 
+## Incremental builds
+
+[Function cache](../.github/workflows/function-cache.yml) tests the POSIX cache
+helper on Linux x64. It compares edited objects with clean builds for all six
+targets and Linux x64-v3, checks the proof cache, and passes an edited Windows
+x64 COFF object to the Windows runner. Windows builds the compiler from its
+seed, compares a clean native object with the one from Linux, then links
+and runs the cached object. The helper itself requires a POSIX host.
+
 ## Linux
 
 The x64 job installs LLVM, QEMU, the ARM64 cross compiler and its libc development headers. The [code generation jobs](../.github/workflows/codegen.yml) on x64 and ARM64 use `llvm-objdump` for the six-target SIMD test. GNU objdump on Linux may lack Mach-O support.

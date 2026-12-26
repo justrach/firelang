@@ -33,4 +33,6 @@ def zV(g,f,e):=let a:=if e=0 then 1 else zr(g,f,1,"ltmp0",270,0);let b:=obOf(ce(
 def zM(f,p,e):=if f=0 then 0 else let a:=e2(f);let b:=if a=0 then e else e2(a);let c:=aK(p,e1(f))+aK(p+4,754974720+b);zM(ce(f),p+8,e)
 def obWr(p,n):=if n=0 then 0 else let a:=sys_write(1,p,n);if a=0||a>n then aC(0,"cannot write object")else obWr(p+a,n-a)
 def zx(n):=(n+7)/8*8
-def writeObject():=if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else let a:=if ce(252)=1 then 0 else 1;let b:=a+1+ce(254);let c:=if ce(258)=0 then 6 else lE(ce(258))+1;let d:=zx(1+6*a+c+ce(255));let e:=obOf(pc());let m:=312+zx(e);let n:=m+8*ce(257);let o:=n+16*b;if o+d>4294967295 then aC(0,"object file too large")else let f:=ce(251)-312;let g:=neB(o+d-m);let h:=zY(f,e,m)+zZ(f,n,b,o,d,a)+zV(g+n-m,g+o-m,a)+zM(ce(256),g,a)+obWr(f,m);obWr(g,o+d-m)
+-- Branch selection can leave speculative words past pc. Clear final
+-- Mach-O alignment bytes from the permanent zero cell before writing.
+def writeObject():=if ce(252)=0||ce(252)>pc()then aC(0,"invalid main entry")else let a:=if ce(252)=1 then 0 else 1;let b:=a+1+ce(254);let c:=if ce(258)=0 then 6 else lE(ce(258))+1;let d:=zx(1+6*a+c+ce(255));let e:=obOf(pc());let m:=312+zx(e);let n:=m+8*ce(257);let o:=n+16*b;if o+d>4294967295 then aC(0,"object file too large")else let f:=ce(251)-312;let g:=neB(o+d-m);let h:=zY(f,e,m)+zZ(f,n,b,o,d,a)+zV(g+n-m,g+o-m,a)+zM(ce(256),g,a)+sys_memcpy(ce(251)+e,rtRoot(),zx(e)-e)+obWr(f,m);obWr(g,o+d-m)

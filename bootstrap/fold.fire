@@ -80,5 +80,5 @@ def swA(a,p):bool:=a=0||((ce(a)<4||(ce(a)=5&&e7(a)=p))&&swA(e5(a),e2(p)))
 def swM(e,d):bool:=ce(e)=6&&swA(e2(e),e2(d))
 def swI(c,w:bool):bool:=let o:=ce(c);let i:=if o=21||o=22 then swI(e2(c),w)&&swI(e3(c),w)else o>14&&o<21;let p:=if w then put(c,(if o>20 then 43 else if o<17 then 31 else 37)-o)else 0;i
 def swL(e,d):=let o:=ce(e);let c:=e2(e);let a:=e3(e);let b:=e4(e);if o=7 then swL(a,d)else if o!=8 then 0 else let s:=if qS(a,d)&&qS(b,d)&&(swG(c)||(swM(a,d)&&!swM(b,d)&&(ce(c)!=15||ce(e3(c))!=1||ce(e2(c))!=5)))&&swI(c,false)&&swI(c,true)then put(e+3,b)+put(e+4,a)else 0;swL(a,d)+swL(b,d)
-def foCA(d):=if d=0 then 0 else let a:=e6(d);let b:=ce(d)<=2&&eD(d)=0;let r:=put(299,Z4(a,0));let c:=if b then Zb(a)else 0;let e:=shLo(d);let t:=if b&&ce(d)=2 then swL(a,d)else 0;foCA(e7(d))
+def foCA(d):=if d=0 then 0 else let h:=if ce(8)=0 then 0 else fDk(d);let a:=e6(d);let b:=ce(d)<=2&&eD(d)=0;let r:=put(299,Z4(a,0));let c:=if b then Zb(a)else 0;let e:=shLo(d);let t:=if b&&ce(d)=2 then swL(a,d)else 0;foCA(e7(d))
 def Z4(e,n):=if e=0||n>=340 then n else let b:=Z4(e2(e),n+1);let c:=Z4(e3(e),b);Z4(e5(e),if ce(e)=8 then xMx(c,Z4(e4(e),b))else c)
