@@ -255,6 +255,13 @@ def biggest(s: Bytes, i: u64, m: u64) : u64
 := if i = len(s) then m else biggest(s, i + 1, if s[i] > m then s[i] else m)
 ```
 
+The bound `result < 256` also holds for a function that always returns zero.
+[maximum_byte.fire](../examples/maximum_byte.fire) adds the stronger promise
+`ensures result = greater(m, maxFrom(s, i))`. The function `maxFrom` describes
+the largest remaining byte, with zero for an empty suffix. Changing `s[i] > m`
+to `s[i] < m` still preserves the range, but Fire rejects the changed loop
+because it can no longer prove the equation.
+
 Callers use a loop's explicit postconditions. To describe the value computed by a recursive function, the postcondition itself can refer to a smaller call.
 
 ```fire

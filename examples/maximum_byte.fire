@@ -1,0 +1,25 @@
+def greater(a: u64, b: u64) : u64 := if a > b then a else b
+
+-- The largest byte of an empty suffix is defined to be zero.
+def maxFrom(s: Bytes, i: u64) : u64
+  requires i <= len(s)
+  ensures result < 256
+  ensures result = (if i = len(s) then 0 else greater(s[i], maxFrom(s, i + 1)))
+  decreases len(s) - i
+:= if i = len(s) then 0 else greater(s[i], maxFrom(s, i + 1))
+
+-- Each step takes the larger of the running maximum and the next byte.
+-- The second postcondition relates this tail recursion to maxFrom.
+-- The third supplies the stopping case directly to callers.
+def biggest(s: Bytes, i: u64, m: u64) : u64
+  requires i <= len(s) && m < 256
+  ensures result < 256
+  ensures result = greater(m, maxFrom(s, i))
+  ensures i != len(s) || result = m
+  decreases len(s) - i
+:= if i = len(s) then m else biggest(s, i + 1, if s[i] > m then s[i] else m)
+
+theorem upperBoundReached(s: Bytes) : biggest(s, 0, 255) = 255 := by decide
+theorem noBytesLeft(s: Bytes, m: u64) : m < 256 -> biggest(s, len(s), m) = m := by decide
+
+#eval biggest(lit("abzcd"), 0, 0)

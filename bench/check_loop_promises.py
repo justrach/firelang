@@ -65,6 +65,8 @@ WIDTH = '''def width(x: u64) : u64
 := let b := byteBuf(0); let r := Float.format(Float.fromU64(x), lit("%.0f"), mutBuf(b)); let n := byteBufLen(b); if n > 100 then 100 else n
 '''
 SUM = ' + '.join(f'low(x + {i})' for i in range(40))
+# Use the published example so the theorem and the mutant stay in sync.
+MAXIMUM = (ROOT / 'examples/maximum_byte.fire').read_text()
 # The meaning of a count, one step at a time, and a loop that computes it.
 STEP = 'if i = byteLen(b) then 0 else (if byteGet(b, i) > m then 1 else 0) + above(b, i + 1, m)'
 ABOVE = ('def above(b: Bytes, i: u64, m: u64) : u64\n  requires i <= byteLen(b)\n  ensures result <= byteLen(b) - i\n'
@@ -109,6 +111,7 @@ RIGHT = {
     'the word is not reserved': ('def decreases(decreases: u64) : u64\n  ensures result = decreases\n:= decreases\n#eval decreases(4)\n', '4'),
     'mentions itself': (loop('requires n <= 10\n  ensures result = n && (n = 0 || f(n - 1) = n - 1)\n  decreases n', 'if n = 0 then 0 else f(n - 1) + 1')
                         + 'def g() : u64\n  ensures result = 1\n:= f(4) - f(3)\n#eval g()\n', '1'),
+    'largest byte before the end': (MAXIMUM, '122'),
     'says exactly what it computes': (ABOVE + '#eval count(lit("a!b?c"), 0, 64, 0)\n', '3'),
     'many results': (LOW + f'def g(x: u64) : u64\n  requires x <= 1000\n  ensures result <= 360\n:= {SUM}\n#eval g(990)\n', '120'),
     'buffer that changes in a branch': (LOW + TOUCH + '''def g(n: u64) : u64
@@ -154,6 +157,9 @@ WRONG = {
                                   'def g(b: MutBytes) : u64\n  ensures false\n:= let a := f(b, 0); f(b, 1)\n', POST),
     'bit operations in all': ('def odd(x: u64) : bool := Bit.xor(x, x) = 1\ndef g(b: View) : u64\n  requires len(b) > 0 && all(b, odd)\n  ensures false\n:= 0\n',
                               'no input satisfies these requirements'),
+    # Both errors preserve the byte range. The equation for the maximum must catch them.
+    'updates on a smaller byte': (MAXIMUM.replace('if s[i] > m', 'if s[i] < m'), POST),
+    'drops the final maximum': (MAXIMUM.replace('then m else biggest', 'then 0 else biggest'), POST),
     'computes something else': (ABOVE.replace('byteGet(b, i) > m then n + 1', 'byteGet(b, i) >= m then n + 1'), POST),
     'promise before the call is checked': (loop('ensures n < n\n  decreases n', 'f(n)'), MEASURE),
     'mentions itself, not smaller': (loop('ensures result <= f(n)\n  decreases n', 'if n = 0 then 5 else f(n - 1)'), MEASURE),
