@@ -12,7 +12,12 @@ enum {
     FIRE_BATCH_FLAG_BARRIER_POST = 1u << 1,
     FIRE_BATCH_FLAG_INDIRECT = 1u << 2,
     FIRE_BATCH_FLAG_PARAMS = 1u << 16,
-    FIRE_BATCH_FLAG_SUPPRESS_BLIT_BARRIER = 1u << 20
+    FIRE_BATCH_FLAG_SUPPRESS_BLIT_BARRIER = 1u << 20,
+    FIRE_BATCH_EVENT_RECORD = 0u,
+    FIRE_BATCH_EVENT_WAIT = 1u,
+    FIRE_BATCH_EVENT_HOST_WAIT = 2u,
+    FIRE_BATCH_EVENT_WAIT_ANE = 3u,
+    FIRE_BATCH_GUARD_MAX = 5u
 };
 
 uint64_t fire_sys_metal_alloc_fast(uint64_t ctx, uint64_t bytes) {
@@ -158,6 +163,130 @@ static int exec_blit_cmd(FireMetalCtx *c, uint64_t ctx, uint32_t op, const uint3
     return 1;
 }
 
+static int exec_event_cmd(FireMetalCtx *c, const uint32_t w[20], const uint8_t *desc) API_AVAILABLE(macos(26.0)) {
+    uint32_t subop = w[0], flags = w[1], slot = w[2];
+    uint32_t extra = flags & ~(7u << 17);
+    if (c->lost) {
+        fire_metal_set_err("The GPU stopped responding, this Metal context is lost");
+        return 0;
+    }
+    if (subop == FIRE_BATCH_EVENT_RECORD) {
+        if ((extra & ~FIRE_BATCH_FLAG_BARRIER_POST) != 0) {
+            fire_metal_set_err("execBatch invalid event flags");
+            return 0;
+        }
+        if (slot >= FIRE_METAL_EVENTS) {
+            fire_metal_set_err("execBatch event slot out of range");
+            return 0;
+        }
+        if (!fire_metal_commit(c)) return 0;
+        if (extra & FIRE_BATCH_FLAG_BARRIER_POST) c->ordered = 1;
+        c->event_tokens[slot] = c->seq;
+        c->event_valid[slot] = 1;
+        return 1;
+    }
+    if (subop == FIRE_BATCH_EVENT_WAIT) {
+        if ((extra & ~FIRE_BATCH_FLAG_BARRIER_POST) != 0) {
+            fire_metal_set_err("execBatch invalid event flags");
+            return 0;
+        }
+        if (slot >= FIRE_METAL_EVENTS) {
+            fire_metal_set_err("execBatch event slot out of range");
+            return 0;
+        }
+        if (!c->event_valid[slot]) {
+            fire_metal_set_err("execBatch event slot not recorded");
+            return 0;
+        }
+        if (c->active_slot >= 0 && !fire_metal_commit(c)) return 0;
+        if (extra & FIRE_BATCH_FLAG_BARRIER_POST) c->ordered = 1;
+        uint64_t tok = c->event_tokens[slot];
+        if (tok > c->pending_wait_seq) c->pending_wait_seq = tok;
+        return 1;
+    }
+    if (subop == FIRE_BATCH_EVENT_HOST_WAIT) {
+        if (extra != 0) {
+            fire_metal_set_err("execBatch invalid event flags");
+            return 0;
+        }
+        if (slot >= FIRE_METAL_EVENTS) {
+            fire_metal_set_err("execBatch event slot out of range");
+            return 0;
+        }
+        if (!c->event_valid[slot]) {
+            fire_metal_set_err("execBatch event slot not recorded");
+            return 0;
+        }
+        uint64_t tok = c->event_tokens[slot];
+        if (tok > 0 && !fire_metal_wait(c, tok)) return 0;
+        return 1;
+    }
+    if (subop == FIRE_BATCH_EVENT_WAIT_ANE) {
+        if ((extra & ~FIRE_BATCH_FLAG_BARRIER_POST) != 0) {
+            fire_metal_set_err("execBatch invalid event flags");
+            return 0;
+        }
+        if (!c->ane_wait_gpu) {
+            fire_metal_set_err("execBatch aneWait requires initialized ANE");
+            return 0;
+        }
+        uint64_t job_h = 0;
+        memcpy(&job_h, desc + FIRE_BATCH_OFFS_BYTE, sizeof(job_h));
+        return c->ane_wait_gpu(c, job_h, (extra & FIRE_BATCH_FLAG_BARRIER_POST) != 0);
+    }
+    fire_metal_set_err("execBatch invalid event subop");
+    return 0;
+}
+
+static int exec_slice_guard_cmd(FireMetalCtx *c, uint64_t ctx, const uint32_t w[20], const uint8_t *desc) API_AVAILABLE(macos(26.0)) {
+    uint32_t count = w[0], flags = w[1], write_mask = w[2];
+    if (c->lost) {
+        fire_metal_set_err("The GPU stopped responding, this Metal context is lost");
+        return 0;
+    }
+    if ((flags & ~(7u << 17)) != 0) {
+        fire_metal_set_err("execBatch sliceGuard invalid flags");
+        return 0;
+    }
+    if (count == 0 || count > FIRE_BATCH_GUARD_MAX) {
+        fire_metal_set_err("execBatch sliceGuard invalid count");
+        return 0;
+    }
+    if ((write_mask & ~((1u << count) - 1u)) != 0) {
+        fire_metal_set_err("execBatch sliceGuard invalid write mask");
+        return 0;
+    }
+    uint64_t offs[FIRE_METAL_BUF_SLOTS];
+    memcpy(offs, desc + FIRE_BATCH_OFFS_BYTE, sizeof(offs));
+    for (uint32_t k = 0; k < count; ++k) {
+        if (!fire_metal_get_buf_ctx(ctx, w[8 + k], offs[k], offs[FIRE_BATCH_GUARD_MAX + k])) {
+            fire_metal_set_err("execBatch sliceGuard buffer or range out of bounds");
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t li = offs[FIRE_BATCH_GUARD_MAX + i];
+        if (li == 0) continue;
+        uint64_t bi = offs[i];
+        uint64_t ei = bi + li;
+        uint32_t wi = (write_mask >> i) & 1u;
+        for (uint32_t j = i + 1; j < count; ++j) {
+            if (w[8 + i] != w[8 + j]) continue;
+            uint32_t wj = (write_mask >> j) & 1u;
+            if (!(wi | wj)) continue;
+            uint64_t lj = offs[FIRE_BATCH_GUARD_MAX + j];
+            if (lj == 0) continue;
+            uint64_t bj = offs[j];
+            uint64_t ej = bj + lj;
+            if (bi < ej && bj < ei) {
+                fire_metal_set_err("execBatch sliceGuard overlapping write slice");
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 uint64_t fire_sys_metal_exec_batch(uint64_t ctx, uint64_t store_h, uint64_t byte_off, uint64_t cmd_count) {
     if (@available(macOS 26.0, *)) {
         FireMetalCtx *c = fire_metal_get_ctx(ctx);
@@ -196,6 +325,10 @@ uint64_t fire_sys_metal_exec_batch(uint64_t ctx, uint64_t store_h, uint64_t byte
                 if ((flags & FIRE_BATCH_FLAG_BARRIER_PRE) && has_program_work(c)) emit_barrier(c, 0);
                 if (!fire_metal_mark_timestamp(c, (unsigned)w[2])) return 0;
                 if (flags & FIRE_BATCH_FLAG_BARRIER_POST) emit_barrier(c, 0);
+            } else if (op == 5) {
+                if (!exec_event_cmd(c, w, desc)) return 0;
+            } else if (op == 6) {
+                if (!exec_slice_guard_cmd(c, ctx, w, desc)) return 0;
             } else {
                 fire_metal_set_errf("execBatch unknown op %u", op);
                 return 0;

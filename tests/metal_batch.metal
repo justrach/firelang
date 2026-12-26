@@ -33,3 +33,11 @@ kernel void batch_inputs(device const uint *b0 [[buffer(0)]], device const uint 
     else if (i < 77) out[i] = groups[i - 74];
     else if (i < 80) out[i] = size[i - 77];
 }
+
+// Combines two independent 256-word DAG branches into a third slice.
+kernel void batch_combine(device const uint *a [[buffer(0)]],
+                          device const uint *b [[buffer(1)]],
+                          device uint *out [[buffer(2)]],
+                          uint i [[thread_position_in_grid]]) {
+    if (i < 256) out[i] = a[i] ^ (b[i] * 3u + 7u);
+}

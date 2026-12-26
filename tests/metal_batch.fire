@@ -14,6 +14,12 @@
 --   byte 192     the first 16 parameters. The others are 0.
 -- A copy goes from slot 1 to slot 0 and has its length in place of the offset of
 -- slot 2. A fill goes to slot 0 and has its length in place of that of slot 1.
+-- An event (op 5) has subop in word 0 (0 record, 1 wait, 2 hostWait, 3 waitAne),
+-- slot in word 2 (subops 0-2) or 64-bit ANE job handle in offset 0 (subop 3),
+-- and allows only BARRIER_POST (subops 0, 1, 3) or 0 (subop 2) in flags.
+-- A sliceGuard (op 6) has count (1-5) in word 0, write_mask in word 2, buffer
+-- handles in words 8..8+count-1, byte offsets in offsets 0..count-1, byte
+-- lengths in offsets 5..5+count-1, and requires zero extra flags.
 
 -- Flags. A dispatch also has 8 << k for each slot k that it binds.
 def before() : u64 := 1         -- a barrier before the command
@@ -21,7 +27,7 @@ def after() : u64 := 2          -- a barrier after it. After a submit, the next
                                 -- command buffer waits for the submitted one.
 def indirect() : u64 := 4
 def parameters() : u64 := 65536
-def operation() : u64 := 131072 -- times 0 dispatch, 1 copy, 2 fill, 3 submit or 4 timestamp
+def operation() : u64 := 131072 -- times 0 dispatch, 1 copy, 2 fill, 3 submit, 4 timestamp, 5 event or 6 sliceGuard
 def alone() : u64 := 1048576    -- no automatic barrier after a copy or fill
 
 -- Each slot holds 2 MiB of 256-byte parameters. Continue for 12 commands
@@ -76,6 +82,62 @@ partial def timestamp(tape: u64, i: u64, flags: u64, index: u64) : u64 uses [Sto
   requires i < 4096 && flags < 4
 := let w1 := word(tape, i, 1, flags + 4 * operation());
    word(tape, i, 2, index)
+
+partial def eventCmd(tape: u64, i: u64, flags: u64, subop: u64, slot: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= let w0 := word(tape, i, 0, subop);
+   let w1 := word(tape, i, 1, flags + 5 * operation());
+   word(tape, i, 2, slot)
+
+partial def eventWaitAne(tape: u64, i: u64, flags: u64, jobH: u64) : u64 uses [Store]
+  requires i < 4096 && flags < 4
+:= let w0 := word(tape, i, 0, 3);
+   let w1 := word(tape, i, 1, flags + 5 * operation());
+   offset(tape, i, 0, jobH)
+
+partial def sliceGuardHeader(tape: u64, i: u64, count: u64, writeMask: u64) : u64 uses [Store]
+  requires i < 4096
+:= let w0 := word(tape, i, 0, count);
+   let w1 := word(tape, i, 1, 6 * operation());
+   word(tape, i, 2, writeMask)
+
+partial def sliceGuardSlot(tape: u64, i: u64, k: u64, buf: u64, off: u64, bytes: u64) : u64 uses [Store]
+  requires i < 4096 && k < 5
+:= let w := word(tape, i, 8 + k, buf);
+   let o := offset(tape, i, k, off);
+   offset(tape, i, 5 + k, bytes)
+
+partial def dispatchCombine(tape: u64, i: u64, pso: u64, buf: u64, offA: u64, offB: u64, offOut: u64) : u64 uses [Store]
+  requires i < 4096
+:= let w0 := word(tape, i, 0, pso);
+   let w1 := word(tape, i, 1, 56); -- slots 0, 1, 2
+   let w2 := word(tape, i, 2, 32);
+   let w3 := word(tape, i, 3, 1);
+   let w4 := word(tape, i, 4, 1);
+   let w5 := word(tape, i, 5, 8);
+   let w6 := word(tape, i, 6, 1);
+   let w7 := word(tape, i, 7, 1);
+   let w8 := word(tape, i, 8, buf);
+   let w9 := word(tape, i, 9, buf);
+   let wa := word(tape, i, 10, buf);
+   let o0 := offset(tape, i, 0, offA);
+   let o1 := offset(tape, i, 1, offB);
+   offset(tape, i, 2, offOut)
+
+def combined(w: u64) : u64
+  requires w < 256
+:= let init := step(0, 11, w);
+   let a := step(init, 20, w);
+   let b := step(init, 30, w);
+   Bit.xor(a, (b * 3 + 7) % 4294967296)
+
+partial def allCombined(ctx: u64, arena: u64, w: u64) : bool uses [Metal]
+  requires w <= 256
+:= w = 256 || Metal.readU32(ctx, arena, 2048 + w * 4) = combined(w) && allCombined(ctx, arena, w + 1)
+
+partial def allTail(ctx: u64, tail: u64, w: u64) : bool uses [Metal]
+  requires w <= 256
+:= w = 256 || Metal.readU32(ctx, tail, w * 4) = step(step(0, 99, w), 5, w) && allTail(ctx, tail, w + 1)
 
 -- What batch_step does to word i.
 def step(x: u64, p: u64, i: u64) : u64
@@ -302,8 +364,157 @@ partial def refusesOthers(ctx: u64, tape: u64, buf: u64, gone: u64) : u64 uses [
   if !refused(ctx, tape, noFill) then 65 else
   let c0 := timestamp(tape, 0, 0, 64);
   if !refused(ctx, tape, Store.lit("execBatch writeTimestamp slot out of range")) then 66 else
-  let d0 := word(tape, 0, 1, 5 * operation());
-  if !refused(ctx, tape, Store.lit("execBatch unknown op 5")) then 67 else 42
+  let d0 := word(tape, 0, 1, 7 * operation());
+  if !refused(ctx, tape, Store.lit("execBatch unknown op 7")) then 67 else 42
+
+partial def refusesEventsAndSlices(ctx: u64, tape: u64, buf: u64, gone: u64) : u64 uses [Metal, Store] :=
+  let badSub := Store.lit("execBatch invalid event subop");
+  let e0 := eventCmd(tape, 0, 0, 4, 0);
+  if !refused(ctx, tape, badSub) then 71 else
+  let badEvFlags := Store.lit("execBatch invalid event flags");
+  let ef0 := eventCmd(tape, 0, before(), 0, 0);
+  if !refused(ctx, tape, badEvFlags) then 68 else
+  let ef1 := eventCmd(tape, 0, before(), 1, 0);
+  if !refused(ctx, tape, badEvFlags) then 101 else
+  let ef2 := eventCmd(tape, 0, after(), 2, 0);
+  if !refused(ctx, tape, badEvFlags) then 69 else
+  let ef3 := eventWaitAne(tape, 0, before(), 1);
+  if !refused(ctx, tape, badEvFlags) then 70 else
+  let ef4 := word(tape, 0, 0, 0);
+  let ef4f := word(tape, 0, 1, alone() + 5 * operation());
+  if !refused(ctx, tape, badEvFlags) then 102 else
+  let badSlot := Store.lit("execBatch event slot out of range");
+  let e1 := eventCmd(tape, 0, 0, 0, 64);
+  if !refused(ctx, tape, badSlot) then 72 else
+  let e2 := eventCmd(tape, 0, 0, 1, 64);
+  if !refused(ctx, tape, badSlot) then 73 else
+  let e3 := eventCmd(tape, 0, 0, 2, 64);
+  if !refused(ctx, tape, badSlot) then 74 else
+  let noRec := Store.lit("execBatch event slot not recorded");
+  let e4 := eventCmd(tape, 0, 0, 1, 63);
+  if !refused(ctx, tape, noRec) then 75 else
+  let e5 := eventCmd(tape, 0, 0, 2, 63);
+  if !refused(ctx, tape, noRec) then 76 else
+  let noAne := Store.lit("execBatch aneWait requires initialized ANE");
+  let e6 := eventWaitAne(tape, 0, 0, 1);
+  if !refused(ctx, tape, noAne) then 77 else
+  let badSgFlags := Store.lit("execBatch sliceGuard invalid flags");
+  let sf0 := sliceGuardHeader(tape, 0, 1, 0);
+  let sf1 := word(tape, 0, 1, after() + 6 * operation());
+  if !refused(ctx, tape, badSgFlags) then 86 else
+  let badCnt := Store.lit("execBatch sliceGuard invalid count");
+  let s0 := sliceGuardHeader(tape, 0, 0, 0);
+  if !refused(ctx, tape, badCnt) then 78 else
+  let s1 := sliceGuardHeader(tape, 0, 6, 0);
+  if !refused(ctx, tape, badCnt) then 79 else
+  let badMask := Store.lit("execBatch sliceGuard invalid write mask");
+  let s2 := sliceGuardHeader(tape, 0, 2, 8);
+  if !refused(ctx, tape, badMask) then 80 else
+  let badRng := Store.lit("execBatch sliceGuard buffer or range out of bounds");
+  let s3 := sliceGuardHeader(tape, 0, 1, 1);
+  let s3a := sliceGuardSlot(tape, 0, 0, buf, 32, 33);
+  if !refused(ctx, tape, badRng) then 81 else
+  let s4 := sliceGuardSlot(tape, 0, 0, buf, 16, Bit.sub(0, 8));
+  if !refused(ctx, tape, badRng) then 82 else
+  let s5 := sliceGuardSlot(tape, 0, 0, gone, 0, 0);
+  if !refused(ctx, tape, badRng) then 83 else
+  let s5z := sliceGuardSlot(tape, 0, 0, 0, 0, 0);
+  if !refused(ctx, tape, badRng) then 87 else
+  let overlap := Store.lit("execBatch sliceGuard overlapping write slice");
+  let s6 := sliceGuardHeader(tape, 0, 2, 3);
+  let s6a := sliceGuardSlot(tape, 0, 0, buf, 0, 32);
+  let s6b := sliceGuardSlot(tape, 0, 1, buf, 16, 32);
+  if !refused(ctx, tape, overlap) then 84 else
+  let s7 := sliceGuardHeader(tape, 0, 2, 2);
+  let s7a := sliceGuardSlot(tape, 0, 0, buf, 0, 32);
+  let s7b := sliceGuardSlot(tape, 0, 1, buf, 31, 16);
+  if !refused(ctx, tape, overlap) then 85 else
+  let s8 := sliceGuardHeader(tape, 0, 2, 1);
+  let s8a := sliceGuardSlot(tape, 0, 0, buf, 0, 32);
+  let s8b := sliceGuardSlot(tape, 0, 1, buf, 31, 16);
+  if !refused(ctx, tape, overlap) then 88 else 42
+
+-- True seq == 0 test on a brand-new context before any command buffer has ever been committed.
+partial def freshZeroEvents(tape: u64) : u64 uses [Metal, Store] :=
+  let ctx0 := Metal.open();
+  if ctx0 = 0 then 89 else
+  let g0 := eventCmd(tape, 0, 0, 0, 10);
+  let g1 := eventCmd(tape, 1, 0, 1, 10);
+  let g2 := eventCmd(tape, 2, 0, 2, 10);
+  let ok := Metal.execBatch(ctx0, tape, 0, 3);
+  let b := Metal.stat(ctx0, 2);
+  let c := Metal.stat(ctx0, 3);
+  let cl := Metal.close(ctx0);
+  if ok = 0 || b != 0 || c != 0 then 90 else 42
+
+-- Fork-join DAG via op=5 event tokens (CB1 -> {CB2, CB3} -> CB4; CB5 trailing)
+-- plus open-CB WAIT_TOKEN / HOST_WAIT_TOKEN, BARRIER_POST, and op=6 sliceGuard.
+partial def eventsAndSlices(ctx: u64, tape: u64, one: u64, combine: u64) : u64 uses [Metal, Store] :=
+  let z0 := freshZeroEvents(tape);
+  if z0 != 42 then z0 else
+  let x := Metal.alloc(ctx, 1024);
+  let arena := Metal.alloc(ctx, 3072);
+  let tail := Metal.alloc(ctx, 1024);
+  let priv := Metal.allocPrivate(ctx, 256);
+  if x = 0 || arena = 0 || tail = 0 || priv = 0 || Metal.sync(ctx) = 0 then 91 else
+  let barriers := Metal.stat(ctx, 2);
+  let commits := Metal.stat(ctx, 3);
+  -- Valid sliceGuard edge cases (0 GPU barriers/commits): read-read, adjacent writes, zero-len, 5-slice + private.
+  let g0 := sliceGuardHeader(tape, 0, 2, 0);
+  let g0a := sliceGuardSlot(tape, 0, 0, arena, 0, 1024);
+  let g0b := sliceGuardSlot(tape, 0, 1, arena, 512, 1024);
+  -- Adjacent half-open write slices [0, 1024) and [1024, 2048).
+  let g1 := sliceGuardHeader(tape, 1, 2, 3);
+  let g1a := sliceGuardSlot(tape, 1, 0, arena, 0, 1024);
+  let g1b := sliceGuardSlot(tape, 1, 1, arena, 1024, 1024);
+  -- Zero-length write slice inside a full write slice.
+  let g2 := sliceGuardHeader(tape, 2, 2, 3);
+  let g2a := sliceGuardSlot(tape, 2, 0, arena, 0, 3072);
+  let g2b := sliceGuardSlot(tape, 2, 1, arena, 512, 0);
+  -- 5 disjoint slices (max count = 5), including a private buffer.
+  let g3 := sliceGuardHeader(tape, 3, 5, 31);
+  let g3a := sliceGuardSlot(tape, 3, 0, arena, 0, 512);
+  let g3b := sliceGuardSlot(tape, 3, 1, arena, 512, 512);
+  let g3c := sliceGuardSlot(tape, 3, 2, arena, 1024, 512);
+  let g3d := sliceGuardSlot(tape, 3, 3, arena, 1536, 512);
+  let g3e := sliceGuardSlot(tape, 3, 4, priv, 0, 256);
+  if Metal.execBatch(ctx, tape, 0, 4) = 0 then 92 else
+  if since(ctx, 2, barriers) != 0 || since(ctx, 3, commits) != 0 then 93 else
+  -- Diamond DAG: CB1 writes x -> CB2 & CB3 both wait on CB1 (parallel!) -> CB4 joins CB3 & CB2 (descending!) -> HOST_WAIT(3) while CB5 is STILL OPEN!
+  let c0 := dispatch(tape, 0, 0, one, 32, 8, x, 11);
+  let c1 := eventCmd(tape, 1, 0, 0, 0);
+  let c2 := eventCmd(tape, 2, 0, 1, 0);
+  let c3 := copy(tape, 3, after(), arena, 0, x, 0, 1024);
+  let c4 := dispatch(tape, 4, 0, one, 32, 8, arena, 20);
+  let c5 := eventCmd(tape, 5, 0, 0, 1);
+  let c6 := eventCmd(tape, 6, 0, 1, 0);
+  let c7 := copy(tape, 7, after(), arena, 1024, x, 0, 1024);
+  let c8 := dispatch(tape, 8, 0, one, 32, 8, arena, 30);
+  let c8o := offset(tape, 8, 0, 1024);
+  let c9 := eventCmd(tape, 9, 0, 0, 2);
+  let c10 := eventCmd(tape, 10, 0, 1, 2);
+  let c11 := eventCmd(tape, 11, 0, 1, 1);
+  let c12 := sliceGuardHeader(tape, 12, 3, 4);
+  let c12a := sliceGuardSlot(tape, 12, 0, arena, 0, 1024);
+  let c12b := sliceGuardSlot(tape, 12, 1, arena, 1024, 1024);
+  let c12c := sliceGuardSlot(tape, 12, 2, arena, 2048, 1024);
+  let c13 := dispatchCombine(tape, 13, combine, arena, 0, 1024, 2048);
+  let c14 := eventCmd(tape, 14, 0, 0, 3);
+  -- CB5 is left OPEN (not committed) when HOST_WAIT_TOKEN(3) runs; splitting here proves HOST_WAIT does not force-commit CB5.
+  let c15 := dispatch(tape, 15, 0, one, 32, 8, tail, 99);
+  let c16 := eventCmd(tape, 16, 0, 2, 3);
+  -- Open-CB WAIT_TOKEN with BARRIER_POST commits CB5 and orders CB6 after both CB5 and token 3.
+  let c17 := eventCmd(tape, 17, after(), 1, 3);
+  let c18 := dispatch(tape, 18, 0, one, 32, 8, tail, 5);
+  let c19 := eventCmd(tape, 19, after(), 0, 4);
+  if Metal.execBatch(ctx, tape, 0, 17) = 0 then 94 else
+  -- Read CB4's output BEFORE calling Metal.sync: HOST_WAIT_TOKEN(3) already waited for CB4, while CB5 stayed uncommitted (commits == 4).
+  if !allCombined(ctx, arena, 0) then 95 else
+  if since(ctx, 2, barriers) != 2 || since(ctx, 3, commits) != 4 then 96 else
+  if Metal.execBatch(ctx, tape, 17 * 256, 3) = 0 then 103 else
+  if since(ctx, 2, barriers) != 2 || since(ctx, 3, commits) != 6 then 104 else
+  if Metal.sync(ctx) = 0 then 97 else
+  if !allTail(ctx, tail, 0) then 98 else 42
 
 -- Nothing here may reach the GPU, so a sync at the end finds nothing to submit.
 partial def refusals(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
@@ -321,6 +532,8 @@ partial def refusals(ctx: u64, tape: u64, one: u64) : u64 uses [Metal, Store] :=
   if r != 42 then r else
   let q := refusesOthers(ctx, tape, buf, gone);
   if q != 42 then q else
+  let s := refusesEventsAndSlices(ctx, tape, buf, gone);
+  if s != 42 then s else
   -- Two batches that have nothing to do: no commands, and a barrier without a
   -- command before it.
   let b := dispatch(tape, 0, before() + after(), 0, 0, 0, 0, 0);
@@ -334,14 +547,17 @@ partial def cases(ctx: u64, lib: u64) : u64 uses [Metal, Store] :=
   let one := kernelNamed(ctx, lib, Store.lit("batch_step"));
   let groups := kernelNamed(ctx, lib, Store.lit("batch_groups"));
   let all := kernelNamed(ctx, lib, Store.lit("batch_inputs"));
+  let combine := kernelNamed(ctx, lib, Store.lit("batch_combine"));
   let tape := Store.alloc(chainLength() * 256);
-  if one = 0 || groups = 0 || all = 0 then 2 else
+  if one = 0 || groups = 0 || all = 0 || combine = 0 then 2 else
   let a := inputs(ctx, tape, all);
   if a != 42 then a else
   let b := operations(ctx, tape, one, groups);
   if b != 42 then b else
   let c := order(ctx, tape, one);
   if c != 42 then c else
+  let d := eventsAndSlices(ctx, tape, one, combine);
+  if d != 42 then d else
   refusals(ctx, tape, one)
 
 partial def batch() : u64 uses [Metal, Files.Read, Store] :=
