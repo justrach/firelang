@@ -2,6 +2,10 @@ name: Apple Silicon measurements
 on:
   workflow_dispatch:
     inputs:
+      blood_dev:
+        description: Build all five Blood tools from the dev tip and record its commit
+        type: boolean
+        default: false
       single_worker_only:
         description: Run only the single-worker tool comparison after a skipped preflight
         type: boolean
@@ -52,6 +56,7 @@ jobs:
           } | tee evidence/host.txt
       - name: Compare five tools with pinned Blood and host references
         env:
+          FIRE_MEASURE_BLOOD_REF: ${{ inputs.blood_dev && 'dev' || '' }}
           TOOL_SUITE: ${{ inputs.single_worker_only && 'tools-single' || 'tools' }}
         run: python -uB bench/measure_macos.py "$TOOL_SUITE" 2>&1 | tee evidence/tools.log
       # A parity exclusion, changed download or busy host fails its step.

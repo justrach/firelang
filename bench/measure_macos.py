@@ -78,7 +78,9 @@ def tools(tmp, single_only=False):
         subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
 
     blood = tmp / 'blood'
-    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', BLOOD], check=True)
+    # Resolve once, then use the same five binaries for every session.
+    ref = os.environ.get('FIRE_MEASURE_BLOOD_REF') or BLOOD
+    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', ref], check=True)
     shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
     # Registry indexes change. Fetch once and freeze the manifest for both runs.
     subprocess.run([*PYTHON, 'bench/dropin/bench_corpora.py', 'fetch', '--root', tmp,
