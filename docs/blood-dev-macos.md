@@ -33,11 +33,43 @@ The [normalized benchmark](../bench/dropin/bench_normalized.py) ran two warmups 
 
 [Samples](evidence/blood-dev-6410e5ec/samples.tsv) · [Scores and exclusions](evidence/blood-dev-6410e5ec/summary.json) · [Builds](evidence/blood-dev-6410e5ec/builds.json) · [CPU activity](evidence/blood-dev-6410e5ec/activity.tsv) · [Inputs](evidence/blood-dev-6410e5ec/inputs.json) · [Proof and linked symbols](evidence/blood-dev-6410e5ec/symbols.txt) · [Checksums](evidence/blood-dev-6410e5ec/SHA256SUMS)
 
+### How the file searches differ
+
+Blood’s [parallel search](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/apps/bfd/par_walk.blood) and [shared scheduler](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/pkg/walk/par_walk.blood) were byte-identical at [Blood compiler tag `v0.0.23`](https://github.com/anomalyco/blood/tree/v0.0.23) and the measured `dev` commit. Other code changed. The timings do not isolate how much each technique contributes to the gap.
+
+| Technique | How Blood uses it | What Fire does |
+|---|---|---|
+| Relative directory opens | [Queue siblings before opening the next child](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/pkg/walk/par_walk.blood#L364-L430) and keep a bounded number of parent handles. | [Workers](https://github.com/justrach/firelang/blob/56e0a802fcebec5cb4015c3aa2182f1703995dcf/examples/tools/pure/ffd.fire#L5115-L5220) keep a parent open until the last local sibling opens. A worker taking over a directory uses the full path. |
+| Work sharing | Start with a [short breadth-first walk](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/apps/bfd/par_walk.blood#L1819-L1878) and distribute shallow jobs early. | Fire divides pending work at startup. Busy workers then offer half their queued directories to idle peers. Earlier sharing and brief pauses before overlapping opens both gave mixed development results. |
+| Directory reads | [Stream entries](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/apps/bfd/par_walk.blood#L964-L1028) when ignore rules are disabled. On macOS its [raw cursor](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/std/os/fd.blood#L43) calls `__getdirentries64` directly. | Fire uses the [public directory functions](https://github.com/justrach/firelang/blob/56e0a802fcebec5cb4015c3aa2182f1703995dcf/runtime/os.c#L403-L426) and reuses the names buffer. The [runtime rules](../AGENTS.md) exclude direct calls to the private Darwin interface. |
+
+### Follow-up to the measured build
+
+Blood [builds regex transition tables in advance](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/pkg/regex/README.md#L63). Fire now [prepares the first lookup](../examples/tools/pure/ffd.fire) before distributing work. For example, a case-insensitive search for `abc` can restart immediately on 254 possible first bytes. Only `a` and `A` could begin a match. When a pattern offers several alternatives, a failed first choice still leaves the others available.
+
+The change passed 20 additional one- and four-worker comparisons with `fd` and 720 randomized walks. Back-to-back development checks favored the new version on both trees overall. Individual cases split evenly, and separate runs on the larger tree gave mixed results. The timings above predate this change. A [four-byte loop](https://github.com/anomalyco/blood/commit/2348e64e) we also tried gave inconsistent results and remains out of the build.
+
 ### Hosted Mac with Blood d6808653
 
 The [independent hosted run](https://github.com/justrach/firelang/actions/runs/51977289459) used a virtual M1 with three CPUs, macOS 26.7.3 and [Blood dev at d6808653](https://github.com/anomalyco/blood/commit/d6808653dbe0ad9357189426bfdd7f770506b85d). Fire matched all 45 single-worker reference cases, including a fileless awk control. Three Blood awk results and all seven single-worker file searches failed parity. Each `bfd` search returned the same status and byte count as `fd` but a different output digest. The records cannot establish whether ordering alone explains the differences.
 
 The single-worker session missed the closing idle threshold. The four-worker comparison never started because all ten opening windows missed the threshold. These results are separate from the M3 Ultra measurements.
+
+### Hosted four-worker comparison with Blood 9a3e9a33
+
+**Provisional.** In the [separate four-worker session](https://github.com/justrach/firelang/actions/runs/51989422932), `ffd` took 3.1% less time overall and won five of seven searches. Both tools matched `fd` on all seven. Omitting one round could reverse the lead. The opening CPU idle window passed at 91% minimum and 96% median. The closing window missed both thresholds at 61% and 91.5%.
+
+The runner was a virtual M1 with three CPUs on macOS 26.7.3. Both sides requested four workers. [Fire 96f76671](https://github.com/justrach/firelang/commit/96f7667132a1829ab5f244584131afbfddc4bfea) reproduced the five hosted Fire binaries from `56e0a802` byte for byte. This run rebuilt all five Blood tools from [dev at 9a3e9a33](https://github.com/anomalyco/blood/commit/9a3e9a332fc6c3751ffc822dba5e6b77d7c20d67). It used a fresh input manifest. The results stand alone.
+
+| Tools | Workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 7/7 | 5/7 | 1.0319× | 0.9749–1.0803× |
+| fdu / bdu | 4 | 3/3 | 0/3 | 0.9330× | 0.8862–0.9774× |
+| fgrep / bgrep | 4 | 0/2 | — | — | — |
+
+Both recursive grep comparisons failed the raw output check. All three tools agreed at one worker. At four workers Fire reproduced those bytes twice. The reference and Blood each produced different hashes on repeat. The harness retained the mismatches and excluded both timings.
+
+[Samples, host, inputs, builds and idle logs](evidence/blood-dev-9a3e9a33/hosted-four.json) · [Proof and linked symbols](evidence/blood-dev-9a3e9a33/symbols.txt) · [Checksums](evidence/blood-dev-9a3e9a33/SHA256SUMS)
 
 ## Fire c8ec1a52 and Blood dev at 889a66e2
 
