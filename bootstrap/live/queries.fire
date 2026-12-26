@@ -4,21 +4,7 @@
 def prCS():=let c:=put(163,neB(24));let d:=sys_Z3_get_version(c,c+4,c+8,c+12);let a:=obWr(c,16);sys_fire_live_begin()
 -- The live lookup sees the exact growing SMT context and current question.
 -- A miss still goes through wAsk and the ordinary proofTell protocol.
-def proofAsk(s,n,m):=let d:=sys_fire_live_ask(ce(150),ce(160),s,n,m,0);let e:=if ce(304)=3 then liveRecords(d)else liveSchedule(d,m);d
+def proofAsk(s,n,m):=let d:=sys_fire_live_ask(ce(150),ce(160),s,n,m,0);let e:=put(165,if d=0 then ce(165)+1 else if ce(165)=0 then 0 else ce(165)-1);d
 -- Workers may consult the snapshot but can never update it. The usual
 -- prefix and scope checks in wFind still apply to every worker result.
 def wHot(s,m):=sys_fire_live_ask(ce(150),ce(160),s,ce(151)-ce(160),m,1)
-
--- smDe opens the pool at 64. Count two for each ordinary miss that
--- workers can divide up and subtract one per hit, down to zero. Sparse
--- misses would otherwise start a whole pool to replay a long prefix.
-def liveSchedule(d,m):=if ce(308)=0 then 0 else if d!=0 then(if ce(165)=0 then 0 else put(165,ce(165)-1))else if ce(357)=0&&(m=300000||m=154)then put(165,ce(165)+2)else 0
--- wNext calls wW in the parent on each new group. Leave its record cursor
--- null until a cache miss actually needs the worker. Cell 503 counts the
--- preceding hits in this group plus one while a wait is pending.
-def wW(g):=let a:=On(503);0
-def liveWait(g):=let f:=ce(302);let a:=rtLoad(f+64+g*8);if a!=0||sys_read(rtWord(f+8),f+16,16)!=16 then a else let b:=rtStore(f+64+rtLoad(f+16)*8,rtLoad(f+24));liveWait(g)
--- An ordinal is only a hint. Never cross the zero terminator. wFind must
--- still match the unvalidated prefix, scope, query, mode and budget.
-def liveSkip(p,n):=if p=0||byte(p,0)=0 then 0 else if n=0 then p else liveSkip(p+2+lE(p+1),n-1)
-def liveRecords(d):=let n:=ce(503);if n=0 then 0 else if d!=0 then put(503,n+1)else let a:=Cl(503);put(301,liveSkip(liveWait(ce(306)),n-1))
