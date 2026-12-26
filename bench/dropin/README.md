@@ -108,15 +108,15 @@ Each stable download must resolve to its pinned release URL and match the archiv
 
 Use the same command without `--require-stable` to reproduce a pinned run after Blood releases a newer version. Stable CLI releases and development builds can differ. The historical tables below describe older binaries.
 
-### Build Blood from source on Apple Silicon
+### Build Blood from source on Apple Silicon or Linux x64
 
-Use a clean Mac with Xcode Command Line Tools and `jq`. This runs upstream build scripts, so choose a machine without credentials. The output directory must be new.
+Use a clean host with `jq` and either Xcode Command Line Tools on Apple Silicon or the [Linux release dependencies](../../.github/workflows/measure-awk-x64.yml) on x86-64. This runs upstream build scripts, so choose a machine without credentials. The output directory must be new.
 
 ```sh
 python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev
 ```
 
-The script fetches `anomalyco/blood` at the tip of `dev` once. It verifies the seed compiler pinned by that commit, then runs Blood’s macOS release build for each app. The five tools share one revision. The compiler stays in a temporary directory. Check `provenance.json` for the commit, seed, versions and SHA-256 hashes. To repeat a run, pass `--ref` followed by the recorded 40-character commit ID and choose another new directory.
+The script fetches `anomalyco/blood` at the tip of `dev` once. It verifies the seed compiler pinned by that commit, then runs Blood’s release build for each app. The five tools share one revision. Pass `--only bawk` to build just awk. The compiler stays in a temporary directory. Check `provenance.json` for the commit, seed, versions and SHA-256 hashes. To repeat a run, pass `--ref` followed by the recorded 40-character commit ID and choose another new directory.
 
 After the differential suites pass, use `--blood-dir .fire-build/blood-dev` in the commands below. Compare the executable hashes in the result JSON with those in `provenance.json`. A matching version number alone cannot identify a build.
 
@@ -206,7 +206,8 @@ the default score or establish how the original calls perform.
 | `state` | Pair each package name with its installed size at or above a threshold. | Count consecutive rows in the same section and print long runs. |
 
 The difference row compares package names across two files and emits whole records in input order.
-The match key is a package name. Exact whole-line subtraction remains untested. Each process reads each named file once.
+Each process reads each named file once. A separate untimed `test_fawk.py` case subtracts whole lines using
+`NR == FNR { seen[$0] = 1; next } !($0 in seen)`, including repeated, whitespace-sensitive and nearly identical records.
 The two package formats derive from the same upstream index. The fetcher skips the first line of the index,
 so the first record can have a placeholder name. No generated access logs are used.
 [Development arguments](everyday_awk_dev.py) and [publication arguments](everyday_awk_held.py) give the
@@ -232,6 +233,21 @@ run_everyday_awk held
 Keep the manifest and binary hashes with all six results, including failures. All participants receive
 identical arguments. The usual byte and exit checks and 60-second per-process timeout apply.
 The JSON field `supplement` is `everyday-awk`. Development times are for local use only.
+
+#### Independent Linux x64 run
+
+Dispatch [Everyday awk on native Linux x64](../../.github/workflows/measure-awk-x64.yml) on `main`.
+Each dispatch starts a fresh Ubuntu runner and builds Blood's [pinned dev revision](https://github.com/anomalyco/blood/commit/2be760954146114f702f28cea1e1ec0c43021d4c).
+The upstream release checks use QEMU for other targets. The comparison runs the native `linux-x64` archive,
+checked release `fawk` and GNU awk directly at one worker in the C locale, with two warmups and six measured rounds.
+
+The idle observer samples aggregate `/proc/stat` CPU counters every five seconds. I/O wait and steal count as busy.
+Each six-sample window must have at least 90% idle throughout and a median of at least 95%.
+Up to 40 windows may precede the single launch. A failed postflight disqualifies the entire session.
+Overlapping samples include the work itself and cannot certify isolation on a hosted VM.
+Retain each artifact, including unsuccessful windows, proof and symbol disclosures, tool hashes and corpus manifest.
+For independent repeats, dispatch again at the same Fire revision and compare the file hashes in both manifests.
+Public indexes can change between runs.
 
 ### Generated smoke tests
 

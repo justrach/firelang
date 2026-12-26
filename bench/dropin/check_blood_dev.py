@@ -24,26 +24,35 @@ class BloodDevTest(unittest.TestCase):
         self.git('init', '-q', '-b', 'dev')
         (self.release / 'lib.sh').write_text('version_of() { echo 1.2.3; }\n')
         self.script('seed.sh', """
-test "$1" = macos-arm64
+case "$1" in
+  linux-x86_64) test "$BLOOD_CALLS/$BLOOD_STD_STORE" = off/0 ;;
+  macos-arm64) ;;
+  *) exit 1 ;;
+esac
 test -z "${GH_TOKEN-}${GITHUB_TOKEN-}${BLOOD_RELEASE_REPO-}"
 test "$GITHUB_PATH" = /dev/null
 mkdir "$BLOOD_SEED_DIR"
 cd "$BLOOD_SEED_DIR"
-printf archive > blood-1.0.0-macos-arm64.tar.gz
+printf archive > "blood-1.0.0-$1.tar.gz"
 printf '#!/bin/sh\\necho blood 1.0.0\\n' > blood
 chmod +x blood
 """)
         self.script('build.sh', """
-test "$1 $5" = "macos dev"
+test "$5" = dev
+case "$1" in
+  linux) target=linux-x64 ;;
+  macos) target=macos-arm64 ;;
+  *) exit 1 ;;
+esac
 test "$(command -v blood)" = "$BLOOD_SEED_DIR/blood"
 test "$RUNNER_TEMP" = "$TMPDIR$2"
 mkdir -p "$4" "$RUNNER_TEMP"
 cd "$RUNNER_TEMP"
 printf '#!/bin/sh\\necho %s %s\\n' "$2" "$3" > "$2"
-tar czf "$4/$2-$3-macos-arm64.tar.gz" "$2"
+tar czf "$4/$2-$3-$target.tar.gz" "$2"
 """)
         self.hash = hashlib.sha256(b'archive').hexdigest()
-        pin = {'tag': 'v1.0.0', 'sha256': {'macos-arm64': self.hash}}
+        pin = {'tag': 'v1.0.0', 'sha256': {'macos-arm64': self.hash, 'linux-x86_64': self.hash}}
         (self.release / 'seed.json').write_text(json.dumps(pin))
         self.sha = self.snapshot()
 
@@ -61,13 +70,22 @@ tar czf "$4/$2-$3-macos-arm64.tar.gz" "$2"
         path.write_text('#!/bin/sh\nset -eu\n' + body)
         path.chmod(0o755)
 
-    def build(self, ref='dev'):
-        with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value='Darwin'), \
-                patch.object(dev.platform, 'machine', return_value='arm64'), \
+    def build(self, ref='dev', host=('Darwin', 'arm64'), only=None):
+        with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value=host[0]), \
+                patch.object(dev.platform, 'machine', return_value=host[1]), \
                 patch.dict(os.environ, GH_TOKEN='dummy', GITHUB_TOKEN='dummy', BLOOD_RELEASE_REPO='wrong'):
             before = os.environ['PATH']
-            dev.build(self.out, ref)
+            dev.build(self.out, ref, only)
             self.assertEqual(os.environ['PATH'], before)
+
+    def test_linux_x64_bawk_only(self):
+        self.build(self.sha, ('Linux', 'x86_64'), 'bawk')
+        info = json.loads((self.out / 'provenance.json').read_text())
+        self.assertEqual(info['platform'], 'linux-x64')
+        self.assertEqual(info['seed']['platform'], 'linux-x86_64')
+        self.assertEqual(set(info['tools']), {'bawk'})
+        self.assertEqual(set(p.name for p in self.out.iterdir()), {'bawk', 'provenance.json'})
+        self.assertEqual(info['tools']['bawk']['sha256'], hashlib.sha256((self.out / 'bawk').read_bytes()).hexdigest())
 
     def test_current_then_pinned(self):
         (self.release / 'lib.sh').write_text('version_of() { echo 1.2.4; }\n')

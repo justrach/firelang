@@ -1,4 +1,4 @@
-"""Observe macOS CPU idle percentages around a command. Never retry the command."""
+"""Observe macOS or Linux CPU idle percentages around a command. Never retry the command."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -7,9 +7,27 @@ from pathlib import Path
 from statistics import median
 import subprocess
 import sys
+import time
+
+
+def linux_ticks():
+    # Aggregate CPU time through steal. The last two guest columns already
+    # contribute to user and nice. Neither I/O wait nor steal counts as idle.
+    with Path('/proc/stat').open() as f:
+        row = f.readline().split()
+    if len(row) < 9 or row[0] != 'cpu':
+        raise ValueError('unrecognized Linux CPU counters')
+    return [int(n) for n in row[1:9]]
 
 
 def sample(interval):
+    if sys.platform == 'linux':
+        before = linux_ticks()
+        time.sleep(interval)
+        delta = [b - a for a, b in zip(before, linux_ticks())]
+        if min(delta) < 0 or sum(delta) == 0:
+            raise ValueError('invalid Linux CPU interval')
+        return 100 * delta[3] / sum(delta)
     # iostat's first observation is since boot. The final four columns are
     # idle percent and three load averages, independent of the disk count.
     output = subprocess.check_output(
@@ -41,7 +59,8 @@ def monitor(args, log):
         print(f'{phase} idle percentages {values}, passed={ok}', file=sys.stderr)
         return ok
 
-    record('policy', interval=args.interval, samples=args.samples, attempts=args.attempts,
+    record('policy', source='/proc/stat' if sys.platform == 'linux' else 'iostat',
+           interval=args.interval, samples=args.samples, attempts=args.attempts,
            min_idle=args.min_idle, median_idle=args.median_idle, command=args.command)
     for _ in range(args.attempts):
         if window('before'):
@@ -80,8 +99,8 @@ def main():
         parser.error('give a command and positive counts')
     if not 0 <= args.min_idle <= args.median_idle <= 100:
         parser.error('require 0 <= min-idle <= median-idle <= 100')
-    if sys.platform != 'darwin':
-        parser.error('this observer requires macOS')
+    if sys.platform not in ('darwin', 'linux'):
+        parser.error('this observer requires macOS or Linux')
     with args.log.open('x', encoding='utf-8') as log:
         return monitor(args, log)
 

@@ -1,0 +1,114 @@
+name: Everyday awk on native Linux x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-awk-x64-${{ github.ref }}
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      BLOOD_REF: 2be760954146114f702f28cea1e1ec0c43021d4c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: linux-x64
+          scope: native
+      - name: Record native host and install Blood release checks
+        run: |
+          mkdir evidence
+          test "$(uname -m)" = x86_64
+          test /usr/bin/awk -ef /usr/bin/gawk
+          # Blood gates three archives including arm64. Only linux-x64 is measured.
+          sudo apt-get install -y --no-install-recommends clang binutils binutils-aarch64-linux-gnu \
+            gcc-aarch64-linux-gnu libc6-arm64-cross libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-user file
+          {
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            nproc
+            python --version
+            /usr/bin/clang --version
+            z3 --version
+            /usr/bin/awk --version
+            sha256sum .fire-build/firec /usr/bin/awk examples/tools/pure/fawk.fire
+          } | tee evidence/host.txt
+
+      - name: Require checked Fire, native symbols and differential parity
+        run: |
+          mkdir -p .fire-build/tools
+          src=examples/tools/pure/fawk.fire
+          exe=.fire-build/tools/fawk
+          ./firec --axioms "$src" | tee evidence/fawk.axioms
+          for line in 'mode: checked' 'proof: verified' 'non_standard_symbols: none'; do
+            grep -Fxq "$line" evidence/fawk.axioms
+          done
+          if grep -q fire_tools_ evidence/fawk.axioms; then exit 1; fi
+          ./firec build --release "$src" -o "$exe"
+          # Retain a second symbol table because release executables are stripped.
+          ./firec build --profile dev "$src" -o .fire-build/fawk-unstripped
+          nm -D "$exe" > evidence/fawk.dynamic.nm
+          nm .fire-build/fawk-unstripped > evidence/fawk.nm
+          readelf -hd "$exe" > evidence/fawk.readelf
+          python -B - <<'PY' | tee evidence/audit.log
+          from pathlib import Path
+          from bench.check_audit_policy import Report, check_binary
+          report = Report()
+          for binary in ('.fire-build/tools/fawk', '.fire-build/fawk-unstripped'):
+              check_binary(report, Path(binary), binary)
+          if any(status != 'PASS' for _, status, _ in report.rows):
+              raise SystemExit('binary audit failed')
+          PY
+          python -B bench/dropin/test_fawk.py "$exe" 2>&1 | tee evidence/parity.log
+
+      - name: Build bawk from pinned dev sources and fetch fresh public inputs
+        run: |
+          python -uB bench/dropin/build_blood_dev.py "$RUNNER_TEMP/blood" --ref "$BLOOD_REF" --only bawk \
+            2>&1 | tee evidence/blood-build.log
+          cp "$RUNNER_TEMP/blood/provenance.json" evidence/blood.json
+          readelf -hd "$RUNNER_TEMP/blood/bawk" > evidence/bawk.readelf
+          for binary in evidence/{fawk,bawk}.readelf; do
+            grep -Eq 'Machine:.*X86-64' "$binary"
+          done
+          sha256sum .fire-build/tools/fawk "$RUNNER_TEMP/blood/bawk" > evidence/SHA256SUMS
+          python -uB bench/dropin/bench_corpora.py fetch --root "$RUNNER_TEMP/corpus" --splits held \
+            2>&1 | tee evidence/fetch.log
+          cp "$RUNNER_TEMP/corpus/held/manifest.json" evidence/
+
+      - name: Require quiet windows around a single six-program comparison
+        run: |
+          home=$(mktemp -d)
+          env -i PATH="$PATH" HOME="$home" TMPDIR="$home/" python -uB bench/mac_idle.py \
+            --log evidence/everyday-awk.idle.jsonl --min-idle 90 --median-idle 95 --attempts 40 -- \
+            python -uB bench/dropin/bench_normalized.py --everyday-awk --split held \
+            --corpus-root "$RUNNER_TEMP/corpus" --candidate-dir .fire-build/tools --blood-dir "$RUNNER_TEMP/blood" \
+            --locale C --threads 1 --warmups 2 --rounds 6 --out evidence/everyday-awk.json \
+            2>&1 | tee evidence/session.log
+          sha256sum --check evidence/SHA256SUMS
+          jq -e --slurpfile build evidence/blood.json '
+            .blood_binaries.bawk.sha256 == $build[0].tools.bawk.sha256 and
+            (.results | length == 6) and
+            all(.results[]; .norm == "bytes" and .eq_ref and .blood_eq_ref)
+          ' evidence/everyday-awk.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: everyday-awk-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error

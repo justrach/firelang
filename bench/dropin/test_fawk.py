@@ -1181,6 +1181,10 @@ def run_suite(candidate, ref_awk, large=False, as_bsd=sys.platform == 'darwin'):
              ['{ s += $2 + 0; t += $3 + 0 } END { printf "%.2f %.2f\\n", s, t }', 'file1.txt', 'file2.txt'], None),
 
             # Associative arrays + for (k in a) + delete + membership
+            ('subtract whole lines, preserving whitespace and repeated misses',
+             ['NR == FNR { seen[$0] = 1; next } !($0 in seen)', 'file1.txt', '-'],
+             b'alpha 10 2.5\nalpha  10 2.5\ngamma nonnum -1.25\ngamma noXnum -1.25\n'
+             b'gamma noXnum -1.25\n\nbeta -3.5 4\nbeta\t-3.5 4\n'),
             ('associative array + for (k in a) aggregation',
              ['-F', '[,:]',
               '{ cnt[$1]++; val[$1] += $2 + 0 } END { kcount = 0; vsum = 0; '

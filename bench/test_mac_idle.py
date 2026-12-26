@@ -1,4 +1,4 @@
-"""Run the macOS session monitor against synthetic iostat data and a mock child."""
+"""Exercise the session monitor with mock macOS and Linux counters and a mock child."""
 from io import StringIO
 import json
 from types import SimpleNamespace
@@ -12,8 +12,22 @@ class IdleTest(unittest.TestCase):
     def test_sample(self):
         output = ('disk0 cpu load average\nKB/t tps MB/s us sy id 1m 5m 15m\n'
                   '0 0 0 0 0 100 0 0 0\n0 0 0 4 3 93 0 0 0\n')
-        with patch.object(mac_idle.subprocess, 'check_output', return_value=output):
+        with patch.object(mac_idle.sys, 'platform', 'darwin'), \
+                patch.object(mac_idle.subprocess, 'check_output', return_value=output):
             self.assertEqual(mac_idle.sample(5), 93)
+
+    def test_linux_idle_excludes_wait_and_steal(self):
+        rows = [StringIO('cpu 10 10 10 10 10 10 10 10 10 10\n'),
+                StringIO('cpu 12 10 11 103 12 10 10 12 12 10\n')]
+        with patch.object(mac_idle.sys, 'platform', 'linux'), patch.object(mac_idle.Path, 'open', side_effect=rows), \
+                patch.object(mac_idle.time, 'sleep') as sleep:
+            self.assertEqual(mac_idle.sample(5), 93)
+            sleep.assert_called_once_with(5)
+
+    def test_invalid_linux_interval(self):
+        with patch.object(mac_idle.sys, 'platform', 'linux'), patch.object(mac_idle.time, 'sleep'), \
+                patch.object(mac_idle, 'linux_ticks', return_value=[1] * 8), self.assertRaises(ValueError):
+            mac_idle.sample(5)
 
     def run_session(self, values, code=0):
         args = SimpleNamespace(interval=5, samples=3, attempts=2, min_idle=90,
