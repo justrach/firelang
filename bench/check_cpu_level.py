@@ -21,6 +21,10 @@ has no CPU whose system does not save the AVX registers; there XGETBV is
 replaced in the program by code that says so. With Zig on PATH the program that
 `firec build` links is checked as well: static, no loader, the same answers.
 
+--activation-only runs just the eight compiler checks for issue #182. Each
+checks that choosing the fallback changes the code of a checked program
+on both macOS and Linux targets. Neither target needs an emulator.
+
 --mutations also builds compilers with one part of the test broken, or with an
 instruction of a wrong level or a wrong rounding, and requires that this check
 fails on them.
@@ -40,7 +44,7 @@ import tempfile
 
 import check_loop_registers as shapes
 import check_random_loops as loops
-from check_byte_masks import ROOT, DEFAULT_FIREC, mutant, variants
+from check_byte_masks import ROOT, DEFAULT_FIREC, compile_obj as compile_case, mutant, variants
 
 # The answer needs all arguments and two kinds of 32-byte scans.
 PROGRAM = '''
@@ -304,6 +308,41 @@ def code_of(obj, arm):
     return bytes(code)
 
 
+# Choose the fallback for one optimization at a time. A compiler that silently
+# stops using it can still pass every runtime comparison with the C oracle.
+ACTIVATION = [
+    ('LoopCall', 'call_saves_live', 'loop.fire', '!lCx(a,r,0)then 32', 'true then 32'),
+    ('StackForward', 'general_many', 'x64.fire', 'xLast(a)&&xTemp(e)then', 'false then'),
+    ('SlotReg', 'general_many', 'arm.fire', 'if p<ce(209)||p=0||k=0 then 32', 'if true then 32'),
+    ('GeneralPath', 'general_merge', 'generate.fire', 'cgOK(e)&&cgInst(e,n)then 0', 'false then 0'),
+    ('MaskBlock', 'block_shared', 'loop.fire', 'e1(n)=v&&lMk(pc()-1,e2(n),n)', 'false'),
+    ('LoopConst', 'const_registers', 'loop.fire', 'if o then lKy(h)else h', 'h'),
+    ('ArmFuse', 'fuse_fields', 'loop.fire', 'let u:=s<64&&g>0&&g<64;', 'let u:=false;'),
+    ('BranchCse', 'branch_kept', 'loop.fire', 'if lGe(s,185,3)then 0 else Cl(185)', 'Cl(185)'),
+]
+
+
+def check_activation(firec, work, sources):
+    """Use the real proof checker for the witnesses, including the fallback builds."""
+    for model, name, file, old, new in ACTIVATION:
+        assert (ROOT / 'proofs' / f'{model}.lean').is_file(), f'missing model {model}'
+        other = mutant(firec, work, sources, file, old, new)
+        arch = 'x64' if model == 'StackForward' else 'arm64'
+        for system in ('linux', 'macos'):
+            target = f'{system}-{arch}'
+
+            def emit(compiler, source):
+                obj = compile_case(compiler, work, name, source, ['--' + target, '--lib', 'k'])
+                return code_of(obj.read_bytes(), arch == 'arm64')
+
+            # Control for the wrapper with exactly the same parameter and result types.
+            plain = shapes.MAIN + 'n'
+            assert emit(firec, plain) == emit(other, plain), f'{target} {model}: changed the control'
+            case = shapes.PROGRAMS[name][0]
+            assert emit(firec, case) != emit(other, case), f'{target} {model}: inactive in {name}'
+        print(f'PASS {model}: active in {name} on Linux and macOS {arch}', flush=True)
+
+
 def check_levels(quick, work, targets=LEVELS, pool=None):
     """Every instruction of every program is in the list of its target. quick is a compiler that proves nothing."""
     files = [*sorted((ROOT / 'examples/tools/pure').glob('*.fire')), *sorted((ROOT / 'bench/hbench').glob('*.fire')), *sorted((ROOT / 'bench/languages').glob('*.fire'))]
@@ -369,11 +408,24 @@ def check_floats(firec, work, qemu, old=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--firec', type=Path, default=DEFAULT_FIREC)
-    parser.add_argument('--mutations', action='store_true', help='also check that broken tests of the CPU and wrong code are caught')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--activation-only', action='store_true', help='check only the code generators reviewed in #182')
+    scope.add_argument('--mutations', action='store_true', help='also check that broken tests of the CPU and wrong code are caught')
     parser.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())
     args = parser.parse_args()
+    if platform.system() not in ('Darwin', 'Linux'):
+        if args.activation_only:
+            parser.error('activation checks need a native macOS or Linux compiler')
+        print('SKIP needs macOS or Linux')
+        return 0
+    (ROOT / '.fire-build').mkdir(exist_ok=True)
+    sources = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}
+    with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-activation-') as td:
+        check_activation(args.firec.resolve(), Path(td), sources)
+    if args.activation_only:
+        return 0
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
-        print('SKIP needs an x86-64 Linux host')
+        print('SKIP CPU instruction checks require an x86-64 Linux host')
         return 0
     flags = set(re.search(r'^flags\s*:(.*)', Path('/proc/cpuinfo').read_text(), re.M)[1].split())
     native = {'avx2', 'bmi1', 'bmi2', 'popcnt', 'abm', 'movbe'} <= flags
@@ -382,11 +434,9 @@ def main():
         print('SKIP runs on this CPU, which is below x86-64-v3')
     if not qemu:
         print('SKIP other CPUs (needs qemu-x86_64)')
-    (ROOT / '.fire-build').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='fire-cpu-level-') as td:
         work, firec = Path(td), args.firec.resolve()
         check(firec, work, qemu, native)
-        sources = {p.name: p.read_text() for p in sorted((ROOT / 'bootstrap').glob('*.fire'))}
         assert sources['core.fire'].count(loops.PROOFS[0]) == 1
         # check_levels and check_floats compile programs that other checks prove
         quick = sources | {'core.fire': sources['core.fire'].replace(*loops.PROOFS)}

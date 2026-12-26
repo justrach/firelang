@@ -901,6 +901,22 @@ partial def go(b: Bytes, n: u64, x: u64, y: u64, z: u64, w: u64, acc: u64, s: u6
   u64 z = f, w = g, acc = 1, s = 0;
   for (; n && b->n >= 288; n--) { u64 u = load(b, 280) > z ? 3 : 5; if (s) { w += u; acc = acc * 31 + u; s = 0; } else { z++; acc = acc * 5 + u; s = 1; } }
   return b->n < 288 ? acc : acc + w;'''),
+    # Both arms leave the loaded word alone. The second access can reuse it after the join.
+    'branch_kept': (f'''
+partial def go(m: MutBytes, n: u64, x: u64, acc: u64, s: u64) : u64 :=
+  if n = 0 || byteLen(m) < 32 then Bit.add(acc, x) else
+  let u := byteGet64(m, 16);
+  let t := if x < n then Bit.add(acc, 7) else Bit.xor(acc, 8);
+  let v := byteGet64(m, 16);
+  if s = 0 then go(m, n - 1, Bit.add(x, u), Bit.add(Bit.mul(t, 31), v), 1)
+  else go(m, n - 1, Bit.xor(x, v), Bit.add(Bit.mul(t, 7), u), 0)
+{MAIN}go(m, n, p, q, 0)''', '''
+  u64 x = p, acc = q, s = 0;
+  for (; n && m->n >= 32; n--, s ^= 1) {
+    u64 u = load(m, 16), t = x < n ? acc + 7 : acc ^ 8;
+    if (s) { x ^= u; acc = t * 7 + u; } else { x += u; acc = t * 31 + u; }
+  }
+  return acc + x;'''),
     # The loop remembers u as the word at 16; the store has to end that.
     'store_after_load': (f'''
 partial def go(m: MutBytes, n: u64, x: u64, acc: u64, s: u64) : u64 :=

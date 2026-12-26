@@ -73,14 +73,27 @@ All of these modules in `proofs/` compile with `set_option autoImplicit false` a
 
 ## Code generators reviewed in [#182](https://github.com/justrach/firelang/issues/182)
 
-At `2f97e575`, all eight models have active compiler counterparts. On ARM64,
-`LoopCall` covers register saves around calls, `SlotReg` covers forwarding frame loads,
-`GeneralPath` covers register evaluation outside loops, `MaskBlock` covers
-sharing loads across byte masks, `LoopConst` covers hoisted constants and
-bounds, `ArmFuse` covers instruction fusion, and `BranchCse` covers reuse of
-loaded values across branches. On x86-64, `StackForward` covers forwarding
-a stored value from its register. The table identifies the current functions.
-These proofs establish model properties. They do not measure speedups.
+The eight optimizations have active compiler counterparts. The CPU check
+builds temporary compilers, each with one optimization disabled. For each
+program below, the machine code must change on both the Linux and macOS
+targets. A control with the same parameters that simply returns `n` must
+produce identical code. Run these checks separately with
+`python3 -B bench/check_cpu_level.py --activation-only`.
+
+| Model | Program in [check_loop_registers.py](../bench/check_loop_registers.py) | Optimization under test |
+|---|---|---|
+| `LoopCall` | `call_saves_live` | ARM64 register saves around calls in a loop |
+| `StackForward` | `general_many` | x86-64 forwarding of the most recent store |
+| `SlotReg` | `general_many` | ARM64 forwarding of frame loads |
+| `GeneralPath` | `general_merge` | ARM64 register evaluation of an expression outside a register loop |
+| `MaskBlock` | `block_shared` | ARM64 vector loads shared by multiple masks of the same block |
+| `LoopConst` | `const_registers` | ARM64 loop constants held in registers |
+| `ArmFuse` | `fuse_fields` | ARM64 shift and mask fused into a bit-field extract |
+| `BranchCse` | `branch_kept` | ARM64 reuse of a loaded word after either arm of an `if` |
+
+This checks whether each optimization affects the emitted code. The
+register tests compare results with C, the Lean theorems establish model
+properties, and the measurements below compare complete compilers.
 
 We rebuilt `915e978` from its seed and tried the current programs without
 changing their source. On both macOS targets (`--macos-arm64` and
@@ -139,6 +152,15 @@ builds of the historical `fdu` passed the binary audit but failed the
 current reference suite. Both printed a size and path for a directory
 that macOS `du` reported as unreadable without printing a row. Matching
 the runtimes alone does not restore CLI parity.
+
+Searching the history through `b4296a52` found 39 distinct versions of
+`examples/tools/pure/fdu.fire`. Only four contain the filename conversion
+required by the macOS 27 `du` tests in the C locale. All four use
+`Io.errno()`, which `915e978` rejects on both macOS ARM64 and Linux x86-64.
+Selecting an earlier revision therefore cannot supply a five-tool
+comparison on that Mac. In a separate trial with the denied-directory
+fix backported, both builds still emitted UTF-8 names where `du` printed
+a single byte per character.
 
 ## Running Locally
 
