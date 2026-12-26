@@ -97,7 +97,7 @@ jobs:
       - name: Full audit including hbench, proof cache, the five differential suites and Lean
         run: |
           python -B bench/check_fdu_limits.py
-          python -B bench/check_audit_policy.py --require-lean
+          python -B bench/check_audit_policy.py --require-lean --os-targets linux
       - name: The five tools on random input
         run: |
           python -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd .fire-build/tools/fdu

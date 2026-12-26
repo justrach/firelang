@@ -48,6 +48,9 @@ HBENCH = (
 )
 PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
 BOOTSTRAP_LIMIT = 524288
+# Track the entire file separately while reducing it toward the ~400-line goal.
+OS_PHYSICAL_CEILING = 477
+OS_TARGET_LIMIT = 400
 ASM_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:__asm__|__asm|asm)\s*\(')
 ASM_ALLOW = {Path('bench/mojo/driver.c')}
 BANNED_IN_KERNELS = (
@@ -203,6 +206,57 @@ def check_bootstrap_size(rep):
         rep.add('bootstrap size', 'FAIL', f'{n} B >= {BOOTSTRAP_LIMIT} B')
     else:
         rep.add('bootstrap size', 'PASS', f'{n} B < {BOOTSTRAP_LIMIT} B')
+
+
+def os_target_lines(output, source):
+    """Count nonblank lines emitted from os.c, following Clang's file changes across includes."""
+    marker = re.compile(r'^#\s+\d+\s+"([^"]+)"')
+    names = {source, ROOT / source}
+    active = False
+    count = 0
+    for line in output.splitlines():
+        match = marker.match(line)
+        if match:
+            active = Path(match[1]) in names
+        elif active and line.strip():
+            count += 1
+    return count
+
+
+def check_os_size(rep, targets):
+    source = Path('runtime/os.c')
+    try:
+        with (ROOT / source).open(encoding='utf-8') as f:
+            physical = sum(1 for _ in f)
+    except OSError as exc:
+        rep.add('runtime/os.c physical growth', 'FAIL', str(exc))
+        return
+    rep.add('runtime/os.c physical growth', 'PASS' if 0 < physical <= OS_PHYSICAL_CEILING else 'FAIL',
+            f'{physical} physical lines, ceiling {OS_PHYSICAL_CEILING}, goal ~400')
+    if not targets:
+        return
+    if targets == 'macos':
+        compilers = {f'macos-{arch}': ['xcrun', 'clang', '-arch', arch] for arch in ('arm64', 'x86_64')}
+    else:
+        triples = ('x86_64-linux-gnu', 'x86_64-linux-musl', 'aarch64-linux-gnu', 'aarch64-linux-musl')
+        compilers = {triple: ['zig', 'cc', '-target', triple] for triple in triples}
+    for target, compiler in compilers.items():
+        name = f'runtime/os.c {target}'
+        try:
+            result = subprocess.run([*compiler, '-std=c11', '-E', str(source)], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            rep.add(name, 'FAIL', str(exc))
+            return
+        if result.returncode:
+            rep.add(name, 'FAIL', clip(result.stderr or result.stdout))
+            continue
+        count = os_target_lines(result.stdout, source)
+        if not count:
+            rep.add(name, 'FAIL', 'preprocessor did not identify any runtime/os.c lines')
+        else:
+            rep.add(name, 'PASS' if count <= OS_TARGET_LIMIT else 'FAIL',
+                    f'{count} nonblank preprocessed lines, limit {OS_TARGET_LIMIT}')
 
 
 def check_asm_files(rep):
@@ -631,6 +685,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-only', action='store_true',
                         help='Only filesystem/policy checks (no firec, nm, or gates).')
+    parser.add_argument('--os-targets', choices=('linux', 'macos'),
+                        help='Also enforce the os.c budget on both architectures using Zig (Linux) or Xcode (macOS).')
     parser.add_argument('--skip-gates', action='store_true',
                         help='Skip check_hbench, check_proof_cache, dropin tests, and Lean.')
     parser.add_argument('--lean-only', action='store_true',
@@ -642,6 +698,8 @@ def main():
     parser.add_argument('--dropin-jobs', type=int, choices=range(1, len(PURE_CLIS) + 1), default=1,
                         help='Independent CLI correctness suites to run concurrently (default 1)')
     args = parser.parse_args()
+    if args.lean_only and args.os_targets:
+        parser.error('--os-targets requires the source checks, which --lean-only skips')
     os.chdir(ROOT)
     rep = Report()
 
@@ -652,6 +710,7 @@ def main():
     else:
         check_agents_md(rep)
         check_bootstrap_size(rep)
+        check_os_size(rep, args.os_targets)
         check_asm_files(rep)
         check_inline_asm(rep)
         check_kernel_bans(rep)

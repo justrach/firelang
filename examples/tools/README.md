@@ -105,13 +105,11 @@ LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c
 sh bootstrap/build.sh --seed
 ```
 
-On macOS or Linux, this additional count shows the nonblank lines Clang emits from `runtime/os.c` for its default target. The line markers exclude headers. Preprocessing removes comments, directives and inactive platform branches. Report this target-specific count alongside the physical count when reviewing the [runtime size guidance](../../AGENTS.md).
+The [runtime audit](../../bench/check_audit_policy.py) checks the full physical count and shows how much of `runtime/os.c` each target compiles. The 477-line ceiling prevents further growth while we work toward the physical target of about 400 lines. Preprocessing counts nonblank lines from this file alone, with a limit of 400 on each target. Run the macOS check with Xcode and the Linux check with Zig for both glibc and musl. Both checks cover ARM64 and x64.
 
 ```sh
-clang -std=c11 -E runtime/os.c | awk '
-  /^# [0-9]+ / { source = ($3 == "\"runtime/os.c\""); next }
-  source && NF { lines++ }
-  END { print lines, "nonblank preprocessed runtime/os.c lines" }'
+python3 -B bench/check_audit_policy.py --source-only --os-targets macos
+python3 -B bench/check_audit_policy.py --source-only --os-targets linux
 ```
 
 | Command | Try it | What it does |

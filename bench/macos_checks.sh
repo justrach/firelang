@@ -44,4 +44,4 @@ python3 -B bench/check_failing_inputs.py
 python3 -B bench/check_run_time_checks.py
 python3 -B bench/check_bit_wrap.py
 python3 -B bench/check_hbench.py
-python3 -B bench/check_audit_policy.py --skip-gates
+python3 -B bench/check_audit_policy.py --skip-gates --os-targets macos
