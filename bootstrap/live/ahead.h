@@ -84,6 +84,6 @@ uint64_t fire_ahead_start(uint64_t *arena) {
 
 uint64_t fire_ahead_finish(void) {
     close(1);
-    (void)write(preview.pipe[1], "P", 1);
-    _exit(0);
+    // A closed pipe means the controller no longer needs the guess.
+    _exit(send_all(preview.pipe[1], (const unsigned char *)"P", 1) ? 0 : 1);
 }

@@ -135,9 +135,13 @@ declaration threshold. An edit without early reuse keeps that threshold. A reque
 satisfied entirely by caches still skips worker creation. On the warm path,
 each worker counts integer questions absent from the inherited table.
 The first 32 groups take one question apiece. The width doubles every 32
-groups. Group 256 takes question 8,033 and the rest. This bound
-keeps all claims and replies within the existing pipe capacities. A
-bit-vector fallback stays with its group. The main process solves a
+groups. Group 256 takes question 8,033 and the rest. Each group
+takes one claim byte, numbered from zero. A waiting process consumes
+the optional first byte before dispatch. Even with that wakeup, all
+257 bytes fit in an empty 512-byte pipe. This lets the parent finish
+dispatch and drain replies even when the reply pipe is full. Workers
+still send 16-byte records and the parent checks each actual proof.
+A bit-vector fallback stays with its group. The main process solves a
 bit-vector miss before group one locally. Set `FIRE_LIVE_BATCH_STATS=1`
 to see whether the path ran, how many groups the main compiler reached,
 and how many missing answers it obtained from workers.

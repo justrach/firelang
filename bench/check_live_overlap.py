@@ -91,6 +91,10 @@ def inject(tree):
     # injected failure. Neither SQLite publication may have started.
     cache = tree / 'bootstrap/proofcache.c'
     code = cache.read_text()
+    # Lose the optional notification after an otherwise successful build.
+    ready = '        if (complete && ok && emit && !send_all(live_notify,'
+    assert code.count(ready) == 1
+    code = code.replace(ready, '        if (!unlink("drop-notice")) close(live_notify);\n' + ready)
     marker = '        close(live_notify);\n    }\n#endif\n    publish();'
     assert code.count(marker) == 1
     cache.write_text(code.replace(marker, '''        close(live_notify);
@@ -138,6 +142,14 @@ def raw(tree):
             with closing(sqlite3.connect(build / 'proof-cache/checks.sqlite3')) as db:
                 for table in ('answers', 'functions'):
                     assert db.execute(f'SELECT count(*) FROM {table}').fetchone() == (0,)
+
+        # EOF without a ready byte falls back to one ordinary frame.
+        # The following edit in the same process must still be staged.
+        (build / 'drop-notice').touch()
+        run = subprocess.run(emit, input=request(first) + request(changed),
+                             capture_output=True, timeout=30, check=True)
+        assert run.stdout == frame(0, before) + frame(2, after) + b'\0', (target, run.stderr)
+        assert run.stderr.count(b'resident link: readiness notice unavailable') == 1, run.stderr
 
         # Mix both protocols on a single connection. The rejected edit must
         # have no object or trailing receipt. The next request must succeed.

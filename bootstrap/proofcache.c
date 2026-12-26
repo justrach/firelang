@@ -832,7 +832,13 @@ int main(int argc, char **argv) {
     // finish consumed EOF, including all object bytes. No writer remains
     // after the successful compiler exit. Cache writes are independent.
     if (live_notify >= 0) {
-        if (complete && ok && emit) (void)write(live_notify, "R", 1);
+        // This is only a readiness hint. EOF without the byte selects
+        // the ordinary single-frame response after the helper exits.
+        if (complete && ok && emit && !send_all(live_notify, (const unsigned char *)"R", 1)) {
+            const char *trace = getenv("FIRE_LIVE_OVERLAP_STATS");
+            if (trace && !strcmp(trace, "1"))
+                fputs("resident link: readiness notice unavailable\n", stderr);
+        }
         close(live_notify);
     }
 #endif

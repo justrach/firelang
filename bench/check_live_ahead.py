@@ -162,6 +162,7 @@ def inject(tree):
     assert text.count(finish) == 1
     header.write_text(text.replace(finish, finish + '''
     if (!unlink("drop-preview")) _exit(1);
+    if (!unlink("closed-preview")) close(preview.pipe[1]);
     if (!access("empty-preview", F_OK) && !ftruncate(1, 0)) unlink("empty-preview");
     if (!access("huge-preview", F_OK) && !ftruncate(1, OBJECT_LIMIT + 1)) unlink("huge-preview");'''))
 
@@ -205,7 +206,7 @@ def native(fire):
         assert MATCHED in edit(EDIT, b'two')
 
         # A missing or unusable guess must not interrupt the checked build.
-        for fault in ('drop-preview', 'empty-preview', 'huge-preview'):
+        for fault in ('drop-preview', 'closed-preview', 'empty-preview', 'huge-preview'):
             marker = build / fault
             marker.touch()
             ordinary = edit(FIRST, b'one')

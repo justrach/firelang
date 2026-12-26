@@ -19,6 +19,7 @@ on:
       - 'bench/test_resident_profile.py'
       - 'bench/test_map_elites.py'
       - 'bench/test_proof_text.py'
+      - 'bench/test_worker_claims.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   pull_request:
@@ -39,6 +40,7 @@ on:
       - 'bench/test_resident_profile.py'
       - 'bench/test_map_elites.py'
       - 'bench/test_proof_text.py'
+      - 'bench/test_worker_claims.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   workflow_dispatch:
@@ -79,8 +81,9 @@ jobs:
           echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: sh bootstrap/build.sh --seed
       - run: python3 -B bench/test_tune_gate.py
-      - run: python3 -B bench/test_map_elites.py
+      - run: python3 -B bench/test_map_elites.py Archive
       - run: python3 -B bench/test_proof_text.py
+      - run: python3 -B bench/test_worker_claims.py
       - run: python3 -B bench/test_resident_profile.py
       - run: python3 -B bench/check_function_cache.py
       - run: python3 -B bench/check_front_cache.py
@@ -128,6 +131,20 @@ jobs:
             python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" \
               --at c8ec1a52 --resident-baseline "$RUNNER_TEMP/prior"
           done
+
+  masks:
+    name: Linux x64 feature masks ${{ matrix.prefix }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: ['00', '01', '10', '11']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B bench/test_map_elites.py Masks --prefix '${{ matrix.prefix }}'
 
   search:
     name: Linux x64 compiler search

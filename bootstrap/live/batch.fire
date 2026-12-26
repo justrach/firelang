@@ -17,11 +17,10 @@ if s=0||c=g&&s!=2 then 0 else
 if s=3 then put(306,g)+put(301,wW(g))else
 if c>=g then put(304,if c=g then 1 else 2)else
 let a:=if s=1 then wDone()else 0;
-if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else
-let b:=put(306,rtLoad(f+16))+put(307,ce(301))+put(304,2);
+let b:=put(306,wIn(f))+put(307,ce(301))+put(304,2);
 liveClaim(g)
 
--- The first claim word wakes the waiting process. The next 256 words
+-- The first claim byte wakes the waiting process. The next 256 bytes
 -- name the real groups. Coalesce a long tail rather than overflowing the
 -- response pipe or the group index. A bit-vector fallback stays with
 -- its integer query even if other workers have skipped that obligation.

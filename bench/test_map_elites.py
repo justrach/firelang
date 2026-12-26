@@ -1,10 +1,12 @@
 """Exercise archive diversity and control selection without timing a compiler."""
+import argparse
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from itertools import product
 import os
 from pathlib import Path
 from random import Random
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -32,15 +34,23 @@ def round_trip_masks(prefix):
     return checked
 
 
+class Masks(unittest.TestCase):
+    prefix = ()
+
+    def test_round_trip(self):
+        jobs = min(16, len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1)
+        remaining = len(FEATURES) - len(self.prefix)
+        bits = min(6, len(FEATURES)) - len(self.prefix)
+        prefixes = (self.prefix + p for p in product((False, True), repeat=bits))
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            self.assertEqual(sum(pool.map(round_trip_masks, prefixes)), 2 ** remaining)
+
+
 class Archive(unittest.TestCase):
     def test_names(self):
-        # Check every bit mask, and independently every numeric suffix.
+        # Check every numeric suffix independently of the feature masks.
         # Neither the parser nor the launcher should materialize the grid.
         self.assertEqual(len(SETTINGS), 2 ** len(FEATURES) * 17 * (1 + len(THRESHOLDS)))
-        jobs = min(16, len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1)
-        prefixes = product((False, True), repeat=min(6, len(FEATURES)))
-        with ProcessPoolExecutor(max_workers=jobs) as pool:
-            self.assertEqual(sum(pool.map(round_trip_masks, prefixes)), 2 ** len(FEATURES))
         for jobs, threshold in product(range(17), (0, *THRESHOLDS)):
             for bit in (False, True):
                 name = setting_name((bit,) * len(FEATURES), jobs, threshold)
@@ -175,4 +185,10 @@ class Archive(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    # CI splits the masks by two high bits. With no prefix, check all masks.
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--prefix', choices=('00', '01', '10', '11'))
+    args, tests = parser.parse_known_args()
+    if args.prefix:
+        Masks.prefix = tuple(bit == '1' for bit in args.prefix)
+    unittest.main(argv=[sys.argv[0], *tests])

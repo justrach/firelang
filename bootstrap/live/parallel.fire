@@ -38,15 +38,15 @@ if p!=0 then
   if ce(529)=0||p>2147483647 then 0 else
   let ready:=On(530)+On(511)+put(304,3)+wCl(f,0);0
 else
-  let stop:=Cl(8)+sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(f+4));
-  if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else
+  let stop:=Cl(8)+sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(f+4))+sys_P_close(rtWord(f+8));
+  let wake:=wIn(f);
   let mode:=if ce(529)!=0 then On(530)else 0;
   let r:=ce(308)+liveFork(n)*16777216;
   let b:=sys_memcpy(r,ce(150),ce(151))+put(150,r)+put(301,r+8388624)+put(304,2);
   1
 
 -- The usual smDe threshold calls wOpen(current group - 1). The waiting child
--- consumes the first word as a wakeup. Let the parent construct and solve
+-- consumes the first byte as a wakeup. Let the parent construct and solve
 -- the current group while workers prepare later ones. No later result can be
 -- consumed until wNext has selected it and wFind has checked its full prefix,
 -- scope, command, budget and mode. The snapshot is never a trusted cursor.
