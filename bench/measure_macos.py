@@ -22,6 +22,7 @@ BLOOD = '889a66e2328fad7e34522456217e9d1ddb73f9c4'
 INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
+TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4'}
 
 
 def digest(path):
@@ -54,7 +55,7 @@ def disclose(source, binary):
     print(source, digest(source), binary, digest(binary))
 
 
-def session(name, command):
+def session(name, command, *, first=False):
     # Even the version probes of the external binaries get no Actions environment.
     home = Path(os.environ['RUNNER_TEMP']) / name
     home.mkdir()
@@ -62,13 +63,13 @@ def session(name, command):
     # The first session follows corpus extraction, which can keep a hosted
     # Mac busy for over ten minutes. Later sessions wait up to five minutes.
     # There is still only one launch and one postflight window per session.
-    attempts = 40 if name == 'held-1' else 10
+    attempts = 40 if first else 10
     return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
                            '--min-idle', '90', '--median-idle', '95', '--attempts', str(attempts),
                            '--', *PYTHON, *command], env=env).returncode
 
 
-def tools(tmp, single_only=False):
+def tools(tmp, only=None):
     fire = Path('.fire-build/tools')
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:
@@ -93,12 +94,13 @@ def tools(tmp, single_only=False):
     for label, n, options in (('held-1', 1, []), ('held-4', 4, ['--parallel-only']),
                               ('everyday-awk', 1, ['--everyday-awk']),
                               ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])):
-        if single_only and label != 'held-1':
+        if only is not None and label != only:
             continue
         rc = session(label, ['bench/dropin/bench_normalized.py', '--corpus-root', tmp, '--split', 'held',
                              '--candidate-dir', fire, '--blood-dir', blood, '--locale', 'C',
                              '--warmups', '2', '--rounds', '6', '--threads', str(n),
-                             '--out', OUT / f'{label}.json', *options])
+                             '--out', OUT / f'{label}.json', *options],
+                     first=label == 'held-1' or only is not None)
         failed |= rc != 0
     return int(failed)
 
@@ -182,7 +184,7 @@ def sample(suite, tmp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('suite', choices=['tools', 'tools-single', 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
+    parser.add_argument('suite', choices=[*TOOL_SUITES, 'hbench', 'weather', 'sample-hbench', 'sample-weather'])
     parser.add_argument('tmp', nargs='?', type=Path)
     args = parser.parse_args()
     if args.suite.startswith('sample-'):
@@ -191,8 +193,8 @@ if __name__ == '__main__':
         work = Path(os.environ['RUNNER_TEMP']) / ('prepare-' + args.suite)
         work.mkdir()
         inputs = json.loads(INPUTS.read_text())
-        if args.suite in ('tools', 'tools-single'):
-            sys.exit(tools(work, single_only=args.suite == 'tools-single'))
+        if args.suite in TOOL_SUITES:
+            sys.exit(tools(work, only=TOOL_SUITES[args.suite]))
         if args.suite == 'hbench':
             sys.exit(kernels(work))
         sys.exit(weather(work, inputs['weather']))

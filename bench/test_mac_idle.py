@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import mac_idle
+import measure_macos as measure
 
 
 class IdleTest(unittest.TestCase):
@@ -68,6 +69,32 @@ class IdleTest(unittest.TestCase):
         for child, expected in [(0, 75), (2, 2)]:
             status, launches, end = self.run_session([99, 99, 99, 40, 80, 99, 99], child)
             self.assertEqual((status, launches, end['quiet_before_and_after']), (expected, 1, False))
+
+
+class ToolSessionTest(unittest.TestCase):
+    def commands(self, suite):
+        with patch.dict(measure.os.environ, RUNNER_TEMP='/tmp'), \
+                patch.object(measure.Path, 'mkdir'), patch.object(measure.shutil, 'copyfile'), \
+                patch.object(measure, 'disclose') as disclose, patch.object(measure.subprocess, 'run') as run:
+            run.return_value.returncode = 75
+            self.assertEqual(measure.tools(measure.Path('tmp'), measure.TOOL_SUITES[suite]), 1)
+        self.assertEqual(disclose.call_count, 5)
+        return [c.args[0] for c in run.call_args_list if 'bench/mac_idle.py' in c.args[0]]
+
+    def test_isolate_unlaunched_session(self):
+        full = self.commands('tools')
+        self.assertEqual([cmd[cmd.index('--out') + 1].stem for cmd in full],
+                         ['held-1', 'held-4', 'everyday-awk', 'grep-definitions'])
+        self.assertEqual([cmd[cmd.index('--attempts') + 1] for cmd in full], ['40', '10', '10', '10'])
+        self.assertEqual(self.commands('tools-single'), [full[0]])
+        four, = self.commands('tools-four')
+        self.assertIn('--parallel-only', four)
+        for flag, value in (('--threads', '4'), ('--min-idle', '90'), ('--median-idle', '95'),
+                            ('--warmups', '2'), ('--rounds', '6')):
+            self.assertEqual(four[four.index(flag) + 1], value)
+        expected = full[1].copy()
+        expected[expected.index('--attempts') + 1] = '40'
+        self.assertEqual(four, expected)
 
 
 if __name__ == '__main__':

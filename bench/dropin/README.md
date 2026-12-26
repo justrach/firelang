@@ -206,7 +206,7 @@ The same workflow runs [six everyday awk programs](#optional-everyday-awk-worklo
 
 Each of the six sessions has its own idle log. After corpus extraction the workflow allows up to 40 consecutive 30-second windows for the Mac to settle. Later sessions allow ten windows. The minimum idle percentage must reach 90% and the median 95%. Once a session starts it runs just once. Its single postflight window must also pass. A busy host or a parity failure can turn the job red. Download the evidence artifact to distinguish failed controls from valid individual comparisons. A separate Linux job runs the [historical compiler comparison](../hbench/README.md#compare-two-compiler-revisions) on native x86-64.
 
-If the first session was skipped before launch, select `single_worker_only` to collect that missing comparison separately. This rebuilds both suites, checks all five Fire tools and fetches a fresh split. Keep the new manifest and timings separate from the original run.
+If a primary comparison was skipped **before launch**, select either `single_worker_only` for `held-1` or `four_worker_only` for `held-4`. The workflow rebuilds both suites, checks all five Fire tools, fetches a fresh split and gives that session the full 40 preflight windows. It skips all other timings. Keep the new build identities, manifest and timings separate from the original run. Never repeat a launched session to replace a slow result, parity failure or busy postflight.
 
 ### Optional recursive source lookups
 

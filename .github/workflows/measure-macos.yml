@@ -10,6 +10,10 @@ on:
         description: Run only the single-worker tool comparison after a skipped preflight
         type: boolean
         default: false
+      four_worker_only:
+        description: Run only the four-worker tool comparison after a skipped preflight
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Reject conflicting session selections
+        if: inputs.single_worker_only && inputs.four_worker_only
+        run: |
+          echo 'Select at most one missing session.' >&2
+          exit 1
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -57,15 +66,15 @@ jobs:
       - name: Compare five tools with pinned Blood and host references
         env:
           FIRE_MEASURE_BLOOD_REF: ${{ inputs.blood_dev && 'dev' || '' }}
-          TOOL_SUITE: ${{ inputs.single_worker_only && 'tools-single' || 'tools' }}
+          TOOL_SUITE: ${{ inputs.single_worker_only && 'tools-single' || inputs.four_worker_only && 'tools-four' || 'tools' }}
         run: python -uB bench/measure_macos.py "$TOOL_SUITE" 2>&1 | tee evidence/tools.log
       # A parity exclusion, changed download or busy host fails its step.
       # Keep independent evidence without retrying a measured command.
       - name: Compare 20 hbench kernels with C
-        if: ${{ !cancelled() && !inputs.single_worker_only && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py hbench 2>&1 | tee evidence/hbench.log
       - name: Run standalone 1brc on 2023 and 2024 NOAA observations
-        if: ${{ !cancelled() && !inputs.single_worker_only && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py weather 2>&1 | tee evidence/weather.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -76,7 +85,7 @@ jobs:
 
   historical-x64:
     name: Compare unchanged kernels with the pre-merge compiler on x86-64
-    if: github.ref == 'refs/heads/main' && !inputs.single_worker_only
+    if: github.ref == 'refs/heads/main' && !inputs.single_worker_only && !inputs.four_worker_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
