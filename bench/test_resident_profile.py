@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from build_edits import ROOT, driver
-from resident_profile import PROFILE, THRESHOLDS, install, load, overlay, signature
+from resident_profile import LIVE_FEATURES, PROFILE, THRESHOLDS, install, load, overlay, signature
 
 
 class Profile(unittest.TestCase):
@@ -20,11 +20,12 @@ class Profile(unittest.TestCase):
         shutil.copy2(ROOT / 'bench/resident_profile.py', self.root / 'bench')
         shutil.copytree(ROOT / 'bench/resident_variants', self.root / 'bench/resident_variants')
         self.path = self.root / PROFILE
-        self.setting = 'emit-scan-j8-m16'
+        self.setting = 'emit-scan-names-span-solver-proofs-link-keys-slice-share-terms-reparse-quick-fastlink-batch-bind-overlap-owner-sites-ahead-queue-witness-edges-tokens-front-arena-j8-m16'
 
     def test_names_and_thresholds(self):
         dest = self.path.parent
-        for name in ['emit-j0', 'scan-j17', 'j8-emit', 'm0', 'j08', '../scan', 'scan;echo', 'emit\n']:
+        for name in ['emit-j0', 'scan-j17', 'j8-emit', 'm0', 'j08', '../scan', 'scan;echo', 'emit\n',
+                     'names-names', 'span-names', 'span-j0']:
             with self.assertRaises(ValueError):
                 overlay(name, dest, self.root)
         for threshold in THRESHOLDS:
@@ -32,6 +33,15 @@ class Profile(unittest.TestCase):
             data = (dest / 'tune_m.fire').read_text()
             self.assertEqual(data.count('def '), 1)
             self.assertIn(f'ce(165)<{threshold}||', data)
+
+    def test_token_overlay(self):
+        dest = self.path.parent
+        overlay('tokens', dest, self.root)
+        for f in ['00front.fire', 'tune_tokens.fire', 'tune_arena.fire']:
+            self.assertTrue((dest / f).is_file())
+        original = signature(self.root)
+        (self.root / 'bench/resident_variants/tokens.fire').unlink()
+        self.assertNotEqual(original, signature(self.root))
 
     def test_receipt_and_cas(self):
         sig = signature(self.root)
@@ -67,11 +77,15 @@ class Profile(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_activation(self):
-        # Observe the worker limit at the boundary between firec and its
+        # Observe the settings at the boundary between firec and its
         # resident driver. This edit belongs only to the private checkout.
+        switches = tuple('FIRE_LIVE_' + key.upper() for key in LIVE_FEATURES)
+        keys = ('FIRE_JOBS', *switches)
         script = self.root / 'bootstrap/live/driver.py'
         source = script.read_text().replace('    inputs = (source, STD)',
-            '    (BUILD / "jobs").write_text(os.environ.get("FIRE_JOBS", "auto"))\n    inputs = (source, STD)')
+            f'    keys = {keys!r}\n'
+            '    (BUILD / "jobs").write_text(" ".join(os.environ.get(k, "auto") for k in keys))\n'
+            '    inputs = (source, STD)')
         script.write_text(source)
         jobs = self.path.parent / 'jobs'
         receipt = self.path.parent / 'firelive.sha256'
@@ -93,19 +107,20 @@ class Profile(unittest.TestCase):
         install(self.setting, 'default', sig, self.root)
         build()
         self.assertIn('setting ' + self.setting, receipt.read_text())
-        self.assertEqual(jobs.read_text(), '8')
+        self.assertEqual(jobs.read_text(), ' '.join(['8', *['1'] * len(switches)]))
         binary = output.read_bytes()
-        message = build(good.replace('x + 1', 'x + 2'), b'failed\n', FIRE_JOBS='1')
+        message = build(good.replace('x + 1', 'x + 2'), b'failed\n', FIRE_JOBS='1',
+                        **dict.fromkeys(switches, '0'))
         self.assertIn(b'cannot prove postcondition', message)
         self.assertEqual(output.read_bytes(), binary)
-        self.assertEqual(jobs.read_text(), '1')
+        self.assertEqual(jobs.read_text(), ' '.join(['1', *['0'] * len(switches)]))
         # A changed variant invalidates selection before shaking. Even
         # syntactically invalid trial code cannot affect the standard build.
         (self.root / 'bench/resident_variants/emit.fire').write_text('def smN(n):=(')
         self.assertEqual(load(self.root), 'default')
         build()
         self.assertNotIn('setting ', receipt.read_text())
-        self.assertEqual(jobs.read_text(), 'auto')
+        self.assertEqual(jobs.read_text(), ' '.join(['auto'] * len(keys)))
         self.assertEqual(output.read_bytes(), binary)
 
 

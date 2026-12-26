@@ -9,6 +9,7 @@ on:
       - 'bench/check_front_cache.py'
       - 'bench/check_language.py'
       - 'bench/check_resident.py'
+      - 'bench/check_live_*.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
@@ -28,6 +29,7 @@ on:
       - 'bench/check_front_cache.py'
       - 'bench/check_language.py'
       - 'bench/check_resident.py'
+      - 'bench/check_live_*.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
@@ -86,6 +88,29 @@ jobs:
       - run: python3 -B bench/check_runtime_cache.py
       - run: python3 -B bench/check_proof_cache.py
       - run: python3 -B bench/check_resident.py
+      - run: python3 -B bench/check_live_solver.py
+      - run: python3 -B bench/check_live_parallel.py
+      - run: python3 -B bench/check_live_link.py
+      - run: python3 -B bench/check_live_emit.py
+      - run: python3 -B bench/check_live_keys.py
+      - run: python3 -B bench/check_live_lexer.py
+      - run: python3 -B bench/check_live_lookup.py
+      - run: python3 -B bench/check_live_slice.py
+      - run: python3 -B bench/check_live_share.py
+      - run: python3 -B bench/check_live_terms.py
+      - run: python3 -B bench/check_live_scan.py
+      - run: python3 -B bench/check_live_quick.py
+      - run: python3 -B bench/check_live_fastlink.py
+      - run: python3 -B bench/check_live_batch.py
+      - run: python3 -B bench/check_live_bind.py
+      - run: python3 -B bench/check_live_overlap.py
+      - run: python3 -B bench/check_live_ahead.py
+      - run: python3 -B bench/check_live_queue.py
+      - run: python3 -B bench/check_live_witness.py
+      - run: python3 -B bench/check_live_edges.py
+      - run: python3 -B bench/check_live_owner.py
+      - run: python3 -B bench/check_live_sites.py
+      - run: python3 -B bench/check_live_tokens.py
       - name: Cross-compile a Windows x64 object after a function edit
         run: python3 -B bench/check_function_windows.py --emit edited.obj
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,45 @@
+-- Preserve Be and leN diagnostics on the slow path.
+def Be():=let t:=ce(50);if e2(t)=0 then aC(po(t),"unexpected end of input")else let a:=put(51,po(t)+e1(t));let k:=sys_fire_parse_lex(rtRoot(),a);let b:=put(50,if k=0 then leN(a)else k);t
+-- Cell 501 holds the next source offset at which to checkpoint stFinds.
+def stFinds(off):=let scan:=if off=0 then sys_fire_scan_init(rtRoot())else 0;let mark:=if off<ce(501)then off else sys_fire_parse_scan(rtRoot(),off);let i:=sys_fire_parse_skip(rtRoot(),mark);if i>=ce(501)then stFinds(i)else let m:=ce(1);let a:=leN(i);let z:=e2(a)=0;let d:=if z then 0 else if a6(a,"def")||a6(a,"fn")then stFo(sf(a))else sf(a);let e:=stWe(m,ce(1))+put(1,m);if z then 0 else stFinds(d)
+-- Match only same-length reserved words. Synthetic names still go through
+-- a6, and system-mode identifiers keep their narrower reservation rules.
+def stWo(t):bool:=
+let n:=e1(t);
+if n=3 then a6(t,"for")else
+if n=5 then a6(t,"while")||a6(t,"break")else
+if n=6 then a6(t,"return")else n=8&&a6(t,"continue")
+def pKe(t):bool:=
+let n:=e1(t);
+if n=2 then a6(t,"by")||a6(t,"if")else
+if n=3 then a6(t,"def")||a6(t,"u64")||a6(t,"nat")||a6(t,"let")||!a4()&&a6(t,"for")else
+if n=4 then a6(t,"bool")||a6(t,"true")||a6(t,"then")||a6(t,"else")else
+if n=5 then a6(t,"false")||a6(t,"while")||!a4()&&a6(t,"break")else
+if n=6 then a6(t,"decide")||!a4()&&a6(t,"return")else
+if n=7 then a6(t,"partial")||a6(t,"theorem")||a6(t,"ensures")else
+n=8&&(a6(t,"requires")||!a4()&&a6(t,"continue"))
+def Se(t):bool:=
+e2(t)=0||(let n:=e1(t);
+if n=1 then a6(t,")")||a6(t,",")||a6(t,"]")else
+if n=3 then a6(t,"def")else
+if n=4 then a6(t,"else")||a6(t,"type")||a6(t,"#std")else
+if n=5 then a6(t,"#eval")else
+if n=7 then a6(t,"partial")||a6(t,"theorem")else
+n=10&&a6(t,"1000000000"))
+
+-- Use the current source and scope for each comparison. The host returns
+-- a one-based slot for a literal match, and the ordinary lookup still
+-- compares the actual names in each declaration bucket, including #std.
+def a6(a,b):bool:=let k:=sys_fire_type_literal(rtRoot(),a,b);if k=2 then maT(po(a),e1(a),b)else k!=0
+def sK(a,b,c,d,e,f,g,h):=let k:=sys_fire_type_literals(rtRoot(),a,c,d,e,f,g,h);if k=7 then aC(0,"invalid arena read")else if k=0 then 0 else b+k-1
+def svP(a,b,c,d,e,f,g,h):=let k:=sys_fire_type_literals(rtRoot(),a,c,d,e,f,g,h);if k=7 then aC(0,"invalid arena read")else if k=0 then 0 else if k=1 then b else if k=2 then b*2 else if k=3 then b*4 else if k=4 then b*8 else if k=5 then b*16 else b*32
+def tG(i,a,h):=ce(100)+sys_fire_type_hash(sC(),i,a,h)
+
+-- Consult the innermost binding first. The exceptional return value is
+-- outside the arena, and calls the original checked read one link at a time.
+def tyL(t,a):=let k:=sys_fire_type_scope(rtRoot(),t,a,0,0);if k!=8388608 then k else if a=0 then 0 else let b:=ce(a)=7;if sN(t,if b then e1(a)else ce(a))then a else tyL(t,ce(a+(if b then 11 else 5)))
+def stK(t,l,z):bool:=let k:=sys_fire_type_scope(rtRoot(),t,l,z,1);if k!=8388608 then k!=0 else l!=0&&l!=z&&(sN(t,ce(l))||stK(t,e1(l),z))
+
+-- Cell 550 records arena allocation widths while the checked parser runs.
+def aL(b):=let a:=ce(1);if b>8380000-a then aC(0,"compiler arena exhausted")else let mark:=if ce(550)=0||a>=4194304 then 0 else sB(ce(550),a,if b<256 then b else 0);let c:=put(1,a+b);a
+def AH(link):=let a:=sys_fire_parse_step(rtRoot(),link);if e2(ce(50))=0 then 0 else if!a4()&&ce(330)=0&&pe("#std")then(let b:=put(330,ce(51));AH(a))else let hit:=if ce(550)!=0 then sys_fire_scan_replay(rtRoot(),a)else 0;if hit!=0 then AH(hit)else let d:=put(a,pDecl());AH(pL(d)+7)

@@ -17,6 +17,11 @@ typedef struct {
 } ParseQuery;
 
 typedef struct {
+    size_t offset, token, words, literals, queries, high, depth, mode;
+} ScanStart;
+
+typedef struct {
+    ScanStart start;
     size_t words, link, read_to, literals, queries;
     uint64_t parser[73 - 50], statements[366 - 329];
 } ParsePoint;
@@ -26,6 +31,7 @@ typedef struct {
     ScanPoint scan[SCAN_STEPS];
     ParseQuery query[PARSE_QUERIES];
     ParsePoint points[PARSE_STEPS];
+    unsigned char kind[PARSE_WORDS];
     uint64_t arena[PARSE_WORDS], names[PARSE_END - PARSE_ST];
     unsigned char source[PARSE_SLAB], literals[INPUT_LIMIT];
 } ParseSnapshot;
@@ -137,6 +143,8 @@ static size_t parse_matching_queries(const uint64_t *r, const unsigned char *sou
     return n;
 }
 
+#include "reparse.h"
+
 static size_t parse_resume(uint64_t *r, unsigned char *source, size_t link) {
     ParseSnapshot *s = parse_last;
     if (!s->count || !parse_common) return link;
@@ -165,6 +173,7 @@ static size_t parse_resume(uint64_t *r, unsigned char *source, size_t link) {
             memcpy(parse_bytes, s->literals, p->literals);
             parse_used = p->literals;
             memcpy(parse_next->points, s->points, n * sizeof *p);
+            if (r[550]) memcpy(parse_next->kind + 1024, s->kind + 1024, p->words - 1024);
             memcpy(parse_next->query, s->query, p->queries * sizeof *s->query);
             parse_next->queries = p->queries;
             parse_next->count = front->parsed = n;
@@ -193,6 +202,7 @@ uint64_t fire_parse_step(uint64_t *r, size_t link) {
         // custom error list in cell 110, mutating earlier arena records.
         // checks emits a warning and keeps heap-backed text.
         ParsePoint *p = &s->points[s->count++];
+        if (!r[550] || !scan_plain(r)) p->start.words = 0;
         p->words = r[1];
         p->link = link;
         p->read_to = r[500];
@@ -203,6 +213,12 @@ uint64_t fire_parse_step(uint64_t *r, size_t link) {
     }
     parse_link = link;
     if (r[r[50] + 2] == 0) {
+        if (r[550]) {
+            const char *stats = getenv("FIRE_LIVE_REPARSE_STATS");
+            if (stats && !strcmp(stats, "1"))
+                fprintf(stderr, "resident reparse: hits=%u shifted=%u\n", scan_hits, scan_shifted);
+            r[550] = 0;
+        }
         r[500] = 0;
         if (s->count) {
             const ParsePoint *last = &s->points[s->count - 1];
@@ -216,4 +232,105 @@ uint64_t fire_parse_step(uint64_t *r, size_t link) {
         }
     }
     return link;
+}
+// Fast path for ordinary ASCII tokens in the resident compiler. Return zero
+// on any ambiguity or possible diagnostic. The Fire lexer retries from the
+// original offset. In particular, retain its comment, string, escape, number
+// separator, operator alias and interpolation rules. A success must match
+// both the token and the *last byte read*, even past the end of the token.
+typedef struct {
+    size_t begin, end;
+    unsigned kind, op;
+} ParseToken;
+
+static int parse_letter(unsigned c) {
+    return c == '_' || (c | 32u) - 'a' <= 'z' - 'a';
+}
+
+static int parse_ascii(uint64_t *r, size_t i, ParseToken *t) {
+    const unsigned char *s = (const unsigned char *)(uintptr_t)r[2];
+    size_t n = r[3];
+    while (i < n && ((unsigned)s[i] - 9 <= 4 || (unsigned)s[i] - 28 <= 4)) ++i;
+    if (i >= n) return 0;
+    unsigned c = s[i];
+    size_t j = i + 1, last = j;
+    unsigned kind = 4, op = 0;
+    if (parse_letter(c)) {
+        kind = 1;
+        while (j < n && (parse_letter(s[j]) || (unsigned)s[j] - '0' <= 9)) ++j;
+        last = j;
+    } else if (c - '0' <= 9) {
+        kind = 2;
+        while (j < n && (unsigned)s[j] - '0' <= 9) ++j;
+        if (j < n && parse_letter(s[j])) return 0;
+        last = j;
+    } else {
+        unsigned d = j < n ? s[j] : 0;
+        switch (c) {
+        case '(': case ')': case ',': case ';': case '@': case '.':
+        case '[': case ']': case '{': case '}': break;
+        case ':': j += d == '='; break;
+        case '!': if (d == '=') { ++j; op = 16; } break;
+        case '=': j += d == '='; op = 15; break;
+        case '<': case '>':
+            if (d == c) { ++j; op = c == '<' ? 34 : 35; }
+            else { j += d == '='; op = (c == '<' ? 17 : 19) + (d == '='); }
+            break;
+        case '&': case '|':
+            j += d == c;
+            op = (d == c ? 21 : 31) + (c == '|');
+            break;
+        case '^': op = 33; break;
+        case '+': case '-': case '*': case '/': case '%':
+            if ((c == '-' || c == '/') && c == d) return 0;
+            if (d == '=') ++j;
+            else if (d == '>' && c == '-') { ++j; op = 23; }
+            else if (d == '%' && (c == '+' || c == '-' || c == '*')) return 0;
+            else op = c == '+' ? 10 : c == '-' ? 11 : c == '*' ? 12 : c == '/' ? 13 : 14;
+            break;
+        default: return 0;
+        }
+    }
+    *t = (ParseToken){i,j,kind,op};
+    if (r[500] && last >= r[500]) r[500] = last + 1;
+    return 1;
+}
+
+// A checked token writes exactly the same three arena cells as leTo.
+// In system mode comparisons accept extra spellings, so defer to leN.
+uint64_t fire_parse_lex(uint64_t *r, size_t offset) {
+    ParseToken t;
+    size_t m = r[1];
+    if (r[4] == 1 || r[4] == 3 || m > PARSE_ST - 3 || !parse_ascii(r,offset,&t)) return 0;
+    r[m] = t.begin;
+    r[m+1] = t.end - t.begin;
+    r[m+2] = t.kind;
+    r[52] = t.op;
+    if (r[550] && m < PARSE_WORDS) ((unsigned char *)(uintptr_t)r[550])[m] = 3;
+    r[1] = m + 3;
+    return m;
+}
+
+// stFinds discards a token's arena words immediately. Skip runs of tokens
+// that cannot start a signature or interpolation. Stop before the scan's
+// normal checkpoint, preserving the speculative high-water mark.
+uint64_t fire_parse_skip(uint64_t *r, size_t offset) {
+    const unsigned char *s = (const unsigned char *)(uintptr_t)r[2];
+    size_t i = offset, m = r[1];
+    if (m > PARSE_ST - 3) return i;
+    unsigned op = 0;
+    ParseToken t;
+    while (i < r[501] && parse_ascii(r,i,&t)) {
+        size_t n = t.end - t.begin;
+        const unsigned char *p = s + t.begin;
+        if ((n == 1 && *p == 'f') || (n == 2 && !memcmp(p,"fn",2)) ||
+            (n == 3 && !memcmp(p,"def",3))) break;
+        op = t.op;
+        i = t.end;
+    }
+    if (i != offset) {
+        r[52] = op;
+        r[m] = r[m+1] = r[m+2] = 0;
+    }
+    return i;
 }

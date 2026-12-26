@@ -1,0 +1,116 @@
+-- Opt-in resident proof scheduling. The ordinary path forks a waiting process
+-- before walking any declarations. On a warm edit wait until the first real
+-- cache miss, then fork *before* the first local solver call. This preserves
+-- the caller's exact stack, checked arena and accumulated text. No SQLite or
+-- Z3 context may cross the fork. A fully cached request needs no worker.
+--
+-- 509 pending worker count, cleared before any solver call. 510 snapshot
+-- declaration. 511 first claimed group. 512 worker answers used by the parent.
+-- All of these cells are private to one compiler child, outside parse snapshots.
+def liveFlag(name):bool:=let e:=sys_getenv(name);e!=0&&qK(e,"1")=0
+
+-- Allocate IPC only on demand. On a resident cache hit the declaration
+-- counter runs with a nonzero sentinel in 308, never dereferenced by wNext
+-- while 304 = 0. A failed allocation disarms both the counter and dispatch.
+def livePipes(n,h,f):=
+let m:=sys_P_mmap(0,n*16777216,3,if h=0 then 4097 else 33,4294967295,0);
+if m%4096!=0||sys_P_pipe(f)%4294967296!=0||sys_P_pipe(f+8)%4294967296!=0 then Cl(308)else
+let pid:=put(303,sys_P_getpid());put(308,m)
+
+-- The waiting process and all its children resume the same non-owning
+-- declaration. Fork before resuming any proof code in any of these children.
+-- Only the original branch of this recursion continues spawning.
+def liveFork(n):=if n<=1 then 0 else let p:=sys_P_fork()%4294967296;if p=0 then n-1 else if p>2147483647 then 0 else liveFork(n-1)
+def liveSnapshot(n):=
+let f:=ce(302);let clear:=Cl(509);
+if ce(140)!=0||ce(154)!=0||ce(502)!=0 then Cl(308)else
+if ce(529)!=0&&n>=3&&liveFlag("FIRE_LIVE_QUEUE")&&(!liveFlag("FIRE_LIVE_QUICK"))&&sys_fire_batch_ready()!=0 then
+(let role:=sys_fire_pool_begin(rtRoot(),n);
+if role=0 then Cl(308)else
+let prep:=put(304,role)+On(530)+On(511)+put(510,ce(309));
+if role=4 then 0 else if role=5 then 1 else liveConsume())else
+if livePipes(n,rtTarget()%3,f)=0 then 0 else
+let freeze:=if ce(529)!=0&&sys_fire_batch_ready()=0 then Cl(529)else 0;
+let p:=sys_P_fork()%4294967296;
+if p!=0 then
+  let close:=sys_P_close(rtWord(f+12));
+  let state:=if p>2147483647 then Cl(308)+sys_P_close(rtWord(f+4))else put(510,ce(309));
+  if ce(529)=0||p>2147483647 then 0 else
+  let ready:=On(530)+On(511)+put(304,3)+wCl(f,0);0
+else
+  let stop:=Cl(8)+sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(f+4));
+  if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else
+  let mode:=if ce(529)!=0 then On(530)else 0;
+  let r:=ce(308)+liveFork(n)*16777216;
+  let b:=sys_memcpy(r,ce(150),ce(151))+put(150,r)+put(301,r+8388624)+put(304,2);
+  1
+
+-- The usual smDe threshold calls wOpen(current group - 1). The waiting child
+-- consumes the first word as a wakeup. Let the parent construct and solve
+-- the current group while workers prepare later ones. No later result can be
+-- consumed until wNext has selected it and wFind has checked its full prefix,
+-- scope, command, budget and mode. The snapshot is never a trusted cursor.
+def wOpen(g):=
+if ce(509)!=0 then 0 else
+if ce(510)=0 then wCl(ce(302),g)+put(304,3)else
+if g>=255 then Cl(308)+sys_P_close(rtWord(ce(302)+4))else
+let prior:=put(306,g+1)+Cl(301)+put(511,g+2);
+wCl(ce(302),g+1)+put(304,3)
+
+-- Both paths use the original solver, budgets and reply interpretation.
+-- Reset and resume with the full prefix if projection is unavailable.
+def liveSolve(m):=
+let mark:=sys_fire_mark_witness(m,ce(533));
+let sliced:=sys_fire_slice_begin(rtRoot(),m);
+let verdict:=if m=154 then smBv(ce(151))else smIv(m);
+let restore:=if sliced!=0 then sys_fire_slice_end(rtRoot(),m)else 0;
+sys_fire_share_result(m,verdict,ce(8))
+
+-- A snapshot child retries the current query with worker semantics and its
+-- own text buffer. Clearing 8 suppresses all publications to the live caches.
+-- The parent alone completes the outstanding proofAsk/proofTell exchange.
+def wAsk(m):=
+if ce(530)=0&&ce(304)=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else
+let s:=ce(150)+ce(160);
+let u:=if ce(8)=0 then wHot(s,m)else proofAsk(s,ce(151)-ce(160),m);
+if u=0&&ce(509)!=0&&liveSnapshot(ce(509))!=0 then wAsk(m)else
+if ce(304)>=4 then liveQueueAsk(m,u)else
+if ce(530)!=0&&sys_fire_batch_hit()!=0&&u!=0 then u-1 else
+let step:=if ce(530)=0||m=154 then 0 else liveBatchStep();
+let k:=ce(304);
+-- In batch mode a bit-vector miss may follow an inherited integer
+-- failure, even before group 1. Solve it normally. Requirements and
+-- postconditions expect opposite answers to a bit-vector question.
+if k=2&&ce(357)=0&&m=300000 then 1 else
+-- Non-owners can decline a speculative rewrite. No predicted value can
+-- enter wLog, the worker exchange or proofTell. Any later divergence
+-- loses reuse unless wFind verifies the complete current query.
+if ce(530)!=0&&k=2&&ce(357)=0&&u=0&&m=20000&&ce(533)!=0 then 0 else
+let w:=if k=3 then(let g:=wTag(m);wFind(s,m))else 0;
+let count:=if w!=0&&u=0&&ce(510)!=0 then put(512,ce(512)+1)else 0;
+let r:=if u!=0 then u else w;
+let d:=if r!=0 then r-1 else liveSolve(m);
+let a:=if k=1 then wTag(m)+wLog(s,d)else if u!=0||ce(8)=0 then 0 else if r=0 then proofTell(m,d)else proofTell(m,r-1);d
+
+def liveProofStats():=
+if !liveFlag("FIRE_LIVE_PROOF_STATS")then 0 else
+let a:=say("parallel proofs: snapshot=")+Ct(ce(510))+say(" first_group=")+Ct(ce(511))+say(" reused=")+Ct(ce(512));pNL()
+
+-- Retain the ordinary CPU and host limits, pipes and record layout of wDe.
+-- A worker returning through the original stack must exit before native
+-- lowering or object publication. If the threshold was never reached, close
+-- the wakeup pipe now so an idle child can exit before linking starts.
+def wDe(a):=
+let h:=rtTarget()%3;let f:=put(302,neB(4096));let e:=sys_getenv("FIRE_JOBS");
+let j:=if h=2 then 1 else if e!=0 then sys_atoi(e)%4294967296 else if size()<4096||ce(330)!=0&&ce(330)<4101 then 1 else if h=0 then sys_P_sysconf(58)else sys_P_syscall(if rtTarget()=1 then 204 else 123,0,128,f+3072)*0+wu(f+3072,0,16);
+let n:=if j>16 then 16 else j;
+if n<2 then smDe(a)else
+if ce(8)=0||!liveFlag("FIRE_LIVE_PROOFS")then
+  (if livePipes(n,h,f)=0 then smDe(a)else
+   let k:=wCt(a,1)+wk(a,n)+sys_P_close(rtWord(f+12))+(if ce(8)=0 then wOpen(1)else 0)+smDe(a);Cl(304))
+else
+let mode:=if liveFlag("FIRE_LIVE_BATCH") then On(529)else 0;
+let start:=wCt(a,1)+On(308)+put(509,n)+smDe(a);
+if ce(8)=0 then(let done:=if ce(304)=1 then wDone()else 0;sys__exit(0))else
+let cleanup:=if ce(510)=0||ce(308)=0||ce(304)!=0 then 0 else sys_P_close(rtWord(f+4));
+let endq:=if ce(304)=4 then sys_fire_pool_finish()else 0;let report:=liveProofStats();Cl(304)+Cl(308)+Cl(509)

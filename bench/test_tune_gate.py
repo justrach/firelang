@@ -1,9 +1,15 @@
 """Unit tests for the promotion decision. No compiler timings are collected."""
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from hashlib import sha256
+from io import StringIO
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from tune_gate import assess
-from tune_resident import same_work
+from tune_resident import PROBE, Variant, replay, same_work
 
 
 def trial(a=90, b=90):
@@ -20,6 +26,76 @@ class Search(unittest.TestCase):
                 same_work('edit', {'default': base, 'scan': altered})
         with self.assertRaises(SystemExit):
             same_work('edit', {'default': 'proofs 1 hits, 2 misses'})
+
+
+class Rejection(unittest.TestCase):
+    def run_replay(self, report, counts=False, binary=False):
+        errors = ('function cache: hits=2 misses=1 skipped=3\n'
+                  'proof cache: hits=4 misses=1\n'
+                  'resident proofs: hits=2\n'
+                  'front cache: parsed=2 typed=1 proved=3\n')
+        cases = {'ffd': [('start', b'initial'), ('revision', b'edit')]}
+
+        def request(target):
+            data = (target.parent / 'program.fire').read_bytes()
+            if data == PROBE.replace(b'x + 1', b'x + 2'):
+                return 'failed\n', 1, 'cannot prove postcondition'
+            changed = target.name == 'scan' and data == b'edit'
+            target.write_bytes(b'other' if changed and binary else b'good')
+            log = errors.replace('typed=1', 'typed=0') if changed and counts else errors
+            return 'built\n', 1, log
+
+        with (redirect_stdout(StringIO()),
+              patch.object(Variant, 'setup', return_value=('fire', {})),
+              patch('tune_resident.resident_session', side_effect=lambda cmd, *_: nullcontext(cmd[-1])),
+              patch('tune_resident.clean_build', return_value=(b'good', 2)),
+              patch('tune_resident.request', side_effect=request)):
+            replay(report, cases, ['ffd'], [Variant(), Variant(scan=True)], generation=4, trial=2)
+
+    def test_rejected_edit_records_both_comparisons(self):
+        for counts, binary in [(True, False), (False, True), (True, True)]:
+            with self.subTest(counts=counts, binary=binary), tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp)
+                gate = 'cache counts differ for scan' if counts else 'scan differs from the fresh build'
+                with self.assertRaisesRegex(SystemExit, gate) as error:
+                    self.run_replay(report, counts, binary)
+                row = json.loads((report / 'rejection.json').read_text())
+                self.assertEqual(row['error'], str(error.exception))
+                self.assertEqual((row['tool'], row['revision'], row['generation'], row['trial']),
+                                 ('ffd', 'revision', 4, 2))
+                self.assertFalse(row['warmup'])
+                self.assertEqual(row['source'], sha256(b'edit').hexdigest())
+                self.assertEqual(row['order'], ['default', 'scan', 'clean'])
+                self.assertEqual(set(row['counters']), {'default', 'scan'})
+                self.assertIn('typed=1', row['counters']['default'])
+                self.assertIn('typed=0' if counts else 'typed=1', row['counters']['scan'])
+                good = sha256(b'good').hexdigest()
+                self.assertEqual(row['executables'], {'clean': good, 'default': good,
+                                                       'scan': sha256(b'other').hexdigest() if binary else good})
+                self.assertEqual(row['counter_mismatches'], ['scan'] if counts else [])
+                self.assertEqual(row['executable_mismatches'], ['scan'] if binary else [])
+                self.assertNotIn('ms', row)
+                self.assertEqual(json.loads((report / 'samples.jsonl').read_text())['revision'], 'start')
+
+    def test_report_write_failure_preserves_gate(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(StringIO()) as errors:
+            report = Path(tmp)
+            (report / 'rejection.json').mkdir()
+            with self.assertRaisesRegex(SystemExit, 'cache counts differ'):
+                self.run_replay(report, counts=True, binary=True)
+            self.assertIn('Could not record rejected revision', errors.getvalue())
+
+    def test_valid_replay_keeps_sample_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp)
+            self.run_replay(report)
+            self.assertFalse((report / 'rejection.json').exists())
+            start, edit, probe = map(json.loads, (report / 'samples.jsonl').read_text().splitlines())
+            self.assertTrue(start['warmup'])
+            self.assertEqual(set(edit), {'revision', 'warmup', 'order', 'ms', 'counters',
+                                          'source', 'executable', 'generation', 'trial', 'tool'})
+            self.assertEqual(edit['executable'], sha256(b'good').hexdigest())
+            self.assertEqual(probe['mutation_passed'], ['default', 'scan'])
 
 
 class Promotion(unittest.TestCase):

@@ -1,0 +1,41 @@
+-- An ordinary request selects groups at declaration boundaries. A warm
+-- batch request selects them at uncached integer questions instead. Both
+-- paths use the same single-consumer claim pipe, worker log and wFind.
+-- Skip a group's remaining claims on worker failure. No claim or ordinal
+-- is evidence of a proof. The parent still checks all worker records.
+-- Cells 529..532 hold request flag, dispatch flag, group and local count.
+-- Cell 533 labels an optional strength reduction only for the duration
+-- of bD. In particular, the earlier divisor check carries no such label.
+def liveRemainder(a,e):=
+let mark:=On(533);let answer:=bD(a,e,0);let clear:=Cl(533);answer
+
+def wNext(g):=if ce(530)!=0 then 0 else liveClaim(g)
+
+def liveClaim(g):=
+let s:=ce(304);let f:=ce(302);let c:=ce(306);
+if s=0||c=g&&s!=2 then 0 else
+if s=3 then put(306,g)+put(301,wW(g))else
+if c>=g then put(304,if c=g then 1 else 2)else
+let a:=if s=1 then wDone()else 0;
+if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else
+let b:=put(306,rtLoad(f+16))+put(307,ce(301))+put(304,2);
+liveClaim(g)
+
+-- The first claim word wakes the waiting process. The next 256 words
+-- name the real groups. Coalesce a long tail rather than overflowing the
+-- response pipe or the group index. A bit-vector fallback stays with
+-- its integer query even if other workers have skipped that obligation.
+-- The first 32 groups each claim one question. Double the width every
+-- 32 groups so that large edits keep distributing work until question
+-- 8033. The exponent is at most seven. The final group absorbs the rest.
+def liveDouble(x):=if x=0 then 1 else 2*liveDouble(x-1)
+def liveBatchStep():=
+let g:=ce(531);
+if g=256 then 0 else
+let i:=ce(532);
+if g!=0&&i<liveDouble((g-1)/32)then put(532,i+1)else
+let reset:=On(532);liveClaim(put(531,g+1))
+
+def liveBatchStats():=
+if !liveFlag("FIRE_LIVE_BATCH_STATS")then 0 else
+let a:=say("resident batch: active=")+Ct(ce(530))+say(" groups=")+Ct(ce(531))+say(" reused=")+Ct(if ce(530)!=0 then ce(512)else 0);pNL()

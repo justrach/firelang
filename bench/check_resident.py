@@ -151,12 +151,14 @@ def builds(fire):
         edit(library)
         edit(library.replace(':= 1', ':= 2'))
 
-    # Replace the input after compiler success, before publication. Inject
-    # this only in our private tree to avoid timing a race with the linker.
-    link = fire.parent / 'bootstrap/link.sh'
-    header, body = link.read_bytes().split(b'\n', 1)
-    hook = b'if [ "$1" = program ] && [ -f next.fire ]; then mv next.fire "source file.fire"; fi\n'
-    link.write_bytes(header + b'\n' + hook + body)
+    # Mutate the private checkout's input between linking and publication.
+    # This hook runs for both the shell and direct ld paths, even on reuse.
+    script = fire.parent / 'bootstrap/live/driver.py'
+    original = script.read_text()
+    point = '    def verify(snapshot):\n'
+    assert original.count(point) == 1
+    script.write_text(original.replace(point, point +
+                      '        if Path("next.fire").exists(): Path("next.fire").replace(source)\n'))
     with session(fire, 'build', 1, CHAIN) as edit:
         edit(CHAIN, first)
         edit(EDIT, during_link=PROGRAM)

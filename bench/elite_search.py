@@ -1,17 +1,18 @@
-"""Quality-diversity search over Fire's existing proof worker and text policies."""
+"""Quality-diversity search over Fire's resident build policies."""
 from dataclasses import asdict, dataclass, replace
 from math import prod
 import os
 import re
+import sys
 
 from build_edits import ROOT, driver
-from resident_profile import SETTINGS, THRESHOLDS, cpu_count, overlay
+from resident_profile import FEATURES, LIVE_FEATURES, SETTINGS, THRESHOLDS, cpu_count, overlay, setting_name
 
 
 CPU = ('1–4', '5–8', '9–16')
 BEHAVIOR = ('Light edits', 'Balanced', 'Heavy edits')
 LEVELS = sorted((*THRESHOLDS, 64))
-NAMES = {values: name for name, values in SETTINGS.items()}
+ACTIVE_FEATURES = tuple(f for f in FEATURES[4:] if f not in ('link', 'fastlink', 'bind', 'overlap', 'ahead') or sys.platform == 'darwin')
 
 
 @dataclass(frozen=True)
@@ -20,23 +21,51 @@ class Variant:
     scan: bool = False
     jobs: int = 0
     threshold: int = 64
+    names: bool = False
+    span: bool = False
+    solver: bool = False
+    proofs: bool = False
+    link: bool = False
+    keys: bool = False
+    slice: bool = False
+    share: bool = False
+    terms: bool = False
+    reparse: bool = False
+    quick: bool = False
+    fastlink: bool = False
+    batch: bool = False
+    bind: bool = False
+    overlap: bool = False
+    owner: bool = False
+    sites: bool = False
+    ahead: bool = False
+    queue: bool = False
+    witness: bool = False
+    edges: bool = False
+    tokens: bool = False
+    front: bool = False
+    arena: bool = False
 
     @property
     def name(self):
-        return NAMES[self.emit, self.scan, self.jobs, 0 if self.threshold == 64 else self.threshold]
+        return setting_name((getattr(self, f) for f in FEATURES), self.jobs,
+                            0 if self.threshold == 64 else self.threshold)
 
     @classmethod
     def parse(cls, name):
         if name not in SETTINGS:
             raise ValueError('unknown policy')
-        emit, scan, jobs, threshold = SETTINGS[name]
-        return cls(emit, scan, jobs, threshold or 64)
+        emit, scan, jobs, threshold, *others = SETTINGS[name]
+        return cls(emit, scan, jobs, threshold or 64, *others)
 
-    def setup(self, dest):
-        fire = driver(ROOT, dest)
-        overlay(self.name, dest / 'bootstrap/live')
+    def setup(self, dest, root=ROOT):
+        fire = driver(root, dest)
+        overlay(self.name, dest / 'bootstrap/live', root)
         env = {key: value for key, value in os.environ.items() if not key.startswith('FIRE_')}
         env['FIRE_CACHE'] = env['FIRE_CACHE_STATS'] = '1'
+        for feature in LIVE_FEATURES:
+            if getattr(self, feature):
+                env['FIRE_LIVE_' + feature.upper()] = '1'
         if self.jobs:
             env['FIRE_JOBS'] = str(self.jobs)
         return fire, env
@@ -90,7 +119,9 @@ def archive(rows):
 def seed(control):
     # Span worker limits and startup thresholds independently at first.
     initial = [control, Variant(), Variant(jobs=4), Variant(jobs=8), Variant(scan=True),
-               Variant(emit=True), Variant(threshold=4), Variant(threshold=16), Variant(threshold=128)]
+               Variant(emit=True), Variant(threshold=4), Variant(threshold=16), Variant(threshold=128),
+               Variant(names=True), Variant(span=True),
+               *(replace(control, **{f: not getattr(control, f)}) for f in ACTIVE_FEATURES)]
     return dict.fromkeys(initial)
 
 
@@ -98,6 +129,10 @@ def neighbors(v):
     # One knob per mutation makes the direction of each step inspectable.
     yield replace(v, emit=not v.emit)
     yield replace(v, scan=not v.scan)
+    yield replace(v, names=not v.names)
+    yield replace(v, span=not v.span)
+    for feature in ACTIVE_FEATURES:
+        yield replace(v, **{feature: not getattr(v, feature)})
     for j in (0, 2, 4, 6, 8, 12, 16):
         if j != v.jobs:
             yield replace(v, jobs=j)

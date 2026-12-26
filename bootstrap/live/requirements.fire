@@ -1,0 +1,11 @@
+-- SD emits a definition's requirements before checking that the combined
+-- predicate is satisfiable. A speculative batch worker visiting a group it
+-- does not own needs the predicate, never the diagnostic. The group owner
+-- still checks it, and only the parent can accept a verified worker record
+-- or report the diagnostic. A non-owner writes no record and no answer.
+def SD(c,l):=
+if c=0 then 0 else let a:=sZ(c)+smAt(c,0);
+if e5(c)!=0 then SD(e5(c),l)else
+if l=1||ce(530)!=0&&ce(304)=2&&ce(8)=0&&ce(357)=0&&liveFlag("FIRE_LIVE_OWNER")then 0 else
+let d:=smQuery(ce(151));
+if d=2 then 0 else aC(eP(c),if d=1 then"no input satisfies these requirements"else"could not establish that these requirements are satisfiable")

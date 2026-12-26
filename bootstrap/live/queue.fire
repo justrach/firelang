@@ -1,0 +1,28 @@
+-- Each solver has its own context and advances it only with the immutable
+-- prefix of a later query. It cannot publish speculative outcomes.
+def liveConsume():=
+let m:=sys_fire_pool_take(rtRoot());
+let h:=wHot(ce(150)+ce(160),m);
+let v:=if h!=0 then h-1 else liveSolve(m);
+-- A required integer check may fall through to the bit-vector query.
+-- Both calls use exactly the same unmodified scope and prefix.
+let bv:=if m=300000&&v=0 then
+(let c:=wHot(ce(150)+ce(160),154);if c!=0 then c-1 else liveSolve(154))else 0;
+let done:=sys_fire_pool_reply(rtRoot(),m,v,bv);liveConsume()
+
+-- Iterate ahead without granting permissions. Path-sensitive guesses
+-- use the producer's own real solver. A speculative choice is private
+-- to this traversal and never goes to the parent or either cache.
+def liveProduce(m):=
+if ce(357)!=0||m=154||m=20001||m=20000&&ce(533)=0 then
+(let post:=sys_fire_pool_send(rtRoot(),m,1);sys_fire_pool_reply(rtRoot(),m,liveSolve(m),0))else
+let post:=sys_fire_pool_send(rtRoot(),m,0);
+if m=300000 then 1 else 0
+
+def liveQueueAsk(m,u):=
+if u!=0 then sys_fire_pool_hit()+u-1 else
+if ce(304)=5 then liveProduce(m)else
+let w:=sys_fire_pool_find(rtRoot(),m);
+let hit:=if w!=0 then put(512,ce(512)+1)else 0;
+let d:=if w!=0 then w-1 else liveSolve(m);
+let tell:=proofTell(m,d);d

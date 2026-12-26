@@ -119,7 +119,16 @@ button:focus-visible,summary:focus-visible { outline:3px solid #2466ba; outline-
 resident host and linking the first program. Worker counts are configured caps. Auto lets the
 compiler decide. Lower thresholds start proof workers sooner when cache misses accumulate.
 Batch digits writes decimal numerals together. Scan spans skips runs of irrelevant characters
-when processing proof text.</p>
+when processing proof text. Name cache reuses built-in lookups within a single build.
+Integer spans copies runs of unchanged proof text when constructing integer queries.
+The key cache reuses shared query prefixes. The solver can defer unused definitions and retain
+a witness for each equivalent group of unobserved values. The front end can batch token scans
+and check names in the current scope. Arena access inlines checked compiler operations.
+Solver reuse keeps a separate solver process alive. Parallel proofs lets workers start with a checked prefix.
+Link reuse checks prior link inputs before doing additional work on macOS.
+Compact SDK links use a verified list of imports. Workers can share completed proof results and
+use a different integer solver. The parser can replay moved declarations. Proof text can
+be written in batches and reused within an edit.</p>
 </main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
@@ -179,7 +188,13 @@ el('coverage').textContent = elites.length + ' of ' + cpu_bands.length * behavio
 el('legend').textContent = rows.length + ' settings compared with the matching ' + incumbent +
   ' run in each batch. Select a column to sort. Select a name to compare it with its parent.';
 const metrics = {quality:'Overall', light:'Light', heavy:'Heavy', cold:'Cold start', worst:'Worst edit'};
-const labeled = {jobs:'Workers', threshold:'Threshold', emit:'Batch digits', scan:'Scan spans'};
+const labeled = {jobs:'Workers', threshold:'Threshold', emit:'Batch digits', scan:'Scan spans',
+                 names:'Name cache', span:'Integer spans', solver:'Solver reuse',
+                 proofs:'Parallel proofs', link:'Link reuse', keys:'Proof keys',
+                 slice:'Solver dependencies', share:'Worker reuse', terms:'Proof text',
+                 reparse:'Moved declarations', quick:'Worker arithmetic', fastlink:'Compact SDK', batch:'Proof batches',
+                 bind:'Runtime bindings', overlap:'Concurrent linking', owner:'Requirement checks', sites:'Moved proof sites', tokens:'Token groups',
+                 front:'Lexer and lookups', arena:'Arena access'};
 function setting(row, key) {
   if (key === 'jobs') return row.jobs || (row.limit ? 'auto (' + row.limit + ')' : 'auto');
   if (typeof row[key] === 'boolean') return row[key] ? 'on' : 'off';

@@ -189,3 +189,110 @@ uint64_t fire_type_save(const uint64_t *r, uint64_t result) {
     type_publish(patch);
     return result;
 }
+
+// Scan the current compiler arena directly for the same primitive spelling
+// operations as the Fire checker. This is request-local, including in workers.
+// Do not retain a binding or a spelling across a scope or source change.
+enum { LIVE_ARENA_END = 8388608 };
+
+static int type_same(const uint64_t *r, uint64_t t, const char *s) {
+    const unsigned char *base = (const unsigned char *)(uintptr_t)r[2];
+    uint64_t off = r[t], n = r[t+1];
+    // For names stored in the source, a first-byte mismatch can reject
+    // before strlen. Synthetic names can live outside the original input.
+    if (n && off < r[3] && base[off] != (unsigned char)*s) return 0;
+    return n == strlen(s) && (!n || !memcmp(base + off, s, n));
+}
+
+uint64_t fire_type_literal(const uint64_t *r, uint64_t t, const char *s) {
+    if (t >= LIVE_ARENA_END - 1) return 2;
+    return type_same(r, t, s);
+}
+
+// sK and svP may have holes, even before a populated slot.
+uint64_t fire_type_literals(const uint64_t *r, uint64_t t, const char *a,
+                            const char *b, const char *c, const char *d,
+                            const char *e, const char *f) {
+    if (t >= LIVE_ARENA_END - 1) return a || b || c || d || e || f ? 7 : 0;
+    if (a && type_same(r, t, a)) return 1;
+    if (b && type_same(r, t, b)) return 2;
+    if (c && type_same(r, t, c)) return 3;
+    if (d && type_same(r, t, d)) return 4;
+    if (e && type_same(r, t, e)) return 5;
+    if (f && type_same(r, t, f)) return 6;
+    return 0;
+}
+
+// Exact tG recurrence. The caller adds the active declaration table base.
+uint64_t fire_type_hash(const unsigned char *p, size_t i, size_t end, uint64_t h) {
+    for (; i < end; ++i) h = (h * 31 + p[i]) % 509;
+    return h;
+}
+
+// tyL walks lets and parameters. stK walks (token,next) pairs up to an
+// exclusive sentinel. Both compare by sN: synthetic zero-length tokens
+// match only themselves. Fall back to Fire on malformed arena references.
+uint64_t fire_type_scope(const uint64_t *r, uint64_t token, uint64_t at,
+                         uint64_t stop, uint64_t pairs) {
+    if (token >= LIVE_ARENA_END - 1) return LIVE_ARENA_END;
+    const unsigned char *src = (const unsigned char *)(uintptr_t)r[2];
+    while (at && at != stop) {
+        if (at >= LIVE_ARENA_END) return LIVE_ARENA_END;
+        int binding = !pairs && r[at] == 7;
+        unsigned next = pairs ? 1 : binding ? 11 : 5;
+        if (at >= LIVE_ARENA_END - next) return LIVE_ARENA_END;
+        uint64_t name = r[at+binding];
+        if (token == name) return at;
+        if (name >= LIVE_ARENA_END - 1) return LIVE_ARENA_END;
+        if (r[token+1] && r[token+1] == r[name+1] &&
+            !memcmp(src + r[token], src + r[name], r[token+1])) return at;
+        at = r[at+next];
+    }
+    return 0;
+}
+
+// Resolve directly in the current table. Follow the first exact hit in
+// the same order as tF and tySt. Recompute on every invocation since
+// declaration visibility (including the #std split) can change mid-check.
+static uint64_t type_decl_chain(const uint64_t *r, const unsigned char *s,
+                                uint64_t off, uint64_t n, unsigned prefix) {
+    uint64_t slot = r[100] + fire_type_hash(s, off, off + n, prefix ? 492 : 0);
+    if (slot >= LIVE_ARENA_END) return LIVE_ARENA_END;
+    for (uint64_t d = r[slot]; d; d = r[d+12]) {
+        if (d >= LIVE_ARENA_END - 12 || r[d+1] >= LIVE_ARENA_END - 1)
+            return LIVE_ARENA_END;
+        uint64_t a = r[d+1], p = r[a];
+        if (r[a+1] != n + prefix) continue;
+        if (p > PARSE_SLAB || n + prefix > PARSE_SLAB - p) return LIVE_ARENA_END;
+        if ((!prefix || !memcmp(s + p, "std.", 4)) && !memcmp(s + p + prefix, s + off, n)) return d;
+    }
+    return 0;
+}
+
+uint64_t fire_type_decl(const uint64_t *r, uint64_t t) {
+    if (t >= LIVE_ARENA_END - 1) return LIVE_ARENA_END;
+    const unsigned char *src = (const unsigned char *)(uintptr_t)r[2];
+    uint64_t off = r[t], n = r[t+1];
+    if (off > PARSE_SLAB || n > PARSE_SLAB - off) return LIVE_ARENA_END;
+    uint64_t d = type_decl_chain(r, src, off, n, 0);
+    if (d == LIVE_ARENA_END || r[4] == 1 || r[4] == 3) return d;
+    if (d && (!r[330] || off < r[330] || r[r[d+1]] > r[330])) return d;
+    return type_decl_chain(r, src, off, n, 4);
+}
+
+// Packed groups of nonempty compiler literal keys. The mask is a
+// rejection test only. A hit requires length and exact byte equality.
+uint64_t fire_type_set(const uint64_t *r, uint64_t t, uint64_t mask,
+                       const unsigned char *table) {
+    if (t >= LIVE_ARENA_END - 1) return LIVE_ARENA_END;
+    uint64_t n = r[t+1];
+    if (!n || n > 25) return 0;
+    if (r[t] > PARSE_SLAB - n) return LIVE_ARENA_END;
+    const unsigned char *s = (const unsigned char *)(uintptr_t)r[2] + r[t];
+    if (!(mask & (UINT64_C(1) << ((s[0] + 17 * n) % 64)))) return 0;
+    for (const unsigned char *p = table; *p; p += (*p-'A') + 3) {
+        if (n == (unsigned)(*p-'A') && s[0] == p[3] && !memcmp(p+3, s, n))
+            return (p[1]-'A') * 26 + p[2]-'A';
+    }
+    return 0;
+}

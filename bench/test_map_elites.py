@@ -1,5 +1,8 @@
 """Exercise archive diversity and control selection without timing a compiler."""
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
+from itertools import product
+import os
 from pathlib import Path
 from random import Random
 import tempfile
@@ -8,8 +11,8 @@ from unittest.mock import patch
 
 from elite_report import write_report
 from elite_search import CPU, BEHAVIOR, Variant, archive, describe, neighbors, offspring, seed
-from resident_profile import SETTINGS
-from tune_resident import compare, retain, select_elite
+from resident_profile import FEATURES, LIVE_FEATURES, SETTINGS, THRESHOLDS, setting_name
+from tune_resident import compare, prior_signature, retain, select_elite
 
 
 def sample(stock, candidate, misses, name='j4'):
@@ -17,13 +20,65 @@ def sample(stock, candidate, misses, name='j4'):
                 counters={'default': f'proofs 25 hits, {misses} misses'})
 
 
+def round_trip_masks(prefix):
+    # Partition on the high bits only. Each mask still goes through the
+    # complete settings parser and back through the canonical formatter.
+    checked = 0
+    for suffix in product((False, True), repeat=len(FEATURES) - len(prefix)):
+        name = setting_name(prefix + suffix, 8, 4)
+        if Variant.parse(name).name != name:
+            raise AssertionError(name)
+        checked += 1
+    return checked
+
+
 class Archive(unittest.TestCase):
     def test_names(self):
-        for name in SETTINGS:
-            self.assertEqual(Variant.parse(name).name, name)
+        # Check every bit mask, and independently every numeric suffix.
+        # Neither the parser nor the launcher should materialize the grid.
+        self.assertEqual(len(SETTINGS), 2 ** len(FEATURES) * 17 * (1 + len(THRESHOLDS)))
+        jobs = min(16, len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1)
+        prefixes = product((False, True), repeat=min(6, len(FEATURES)))
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            self.assertEqual(sum(pool.map(round_trip_masks, prefixes)), 2 ** len(FEATURES))
+        for jobs, threshold in product(range(17), (0, *THRESHOLDS)):
+            for bit in (False, True):
+                name = setting_name((bit,) * len(FEATURES), jobs, threshold)
+                self.assertEqual(Variant.parse(name).name, name)
         with self.assertRaises(ValueError):
             Variant.parse('m0')
         self.assertIn(Variant.parse('j8-m16'), seed(Variant.parse('j8-m16')))
+        combined = Variant.parse('names-span')
+        for option in (Variant(names=True), Variant(span=True)):
+            self.assertIn(option, seed(Variant()))
+            self.assertIn(combined, neighbors(option))
+
+    @patch('elite_search.driver')
+    @patch('elite_search.overlay')
+    @patch('elite_search.ACTIVE_FEATURES', LIVE_FEATURES)
+    @patch.dict(os.environ, FIRE_LIVE_LINK='1', FIRE_LIVE_SOLVER_STATS='1')
+    def test_live_switches(self, overlay, driver):
+        control = Variant(names=True)
+        for name in LIVE_FEATURES:
+            variant = Variant.parse('names-' + name)
+            self.assertIn(variant, seed(control))
+            self.assertIn(control, neighbors(variant))
+            _, env = variant.setup(Path('checkout'))
+            self.assertEqual({k: v for k, v in env.items() if k.startswith('FIRE_LIVE_')},
+                             {'FIRE_LIVE_' + name.upper(): '1'})
+        combined = Variant.parse('names-solver-proofs-link')
+        self.assertIn(Variant.parse('names-solver-link'), neighbors(combined))
+        self.assertIn(control, seed(Variant.parse('names-link')))
+        with patch('elite_search.ACTIVE_FEATURES', ('solver', 'proofs')):
+            self.assertFalse(any(v.link for v in (*seed(control), *neighbors(control))))
+
+    def test_extended_settings(self):
+        for key in ('keys', 'slice', 'front', 'arena'):
+            v = Variant.parse('names-' + key)
+            self.assertIn(v, seed(Variant(names=True)))
+            self.assertIn(Variant(names=True), neighbors(v))
+        for invalid in ('keys-keys', 'arena-front', 'front-j2-keys', 'slice-m64', 'j7-m04'):
+            self.assertNotIn(invalid, SETTINGS)
 
     def test_weight_and_behavior(self):
         # Order deliberately opposes the order by number of proof misses.
@@ -56,6 +111,27 @@ class Archive(unittest.TestCase):
             self.assertIn(child, neighbors(parent))
             self.assertEqual(sum(v != asdict(parent)[k] for k,v in asdict(child).items()), 1)
         self.assertIsNone(select_elite([rows[1]], Variant(jobs=4)))
+
+    @patch('resident_profile.signature', return_value='old')
+    @patch('resident_profile.load', return_value='names')
+    def test_baseline(self, load, signature):
+        from build_edits import ROOT
+        v = Variant(names=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compiler = root / '.fire-build/firec'
+            compiler.parent.mkdir()
+            compiler.write_bytes(b'different')
+            with self.assertRaises(SystemExit):
+                prior_signature(root, v)
+            compiler.write_bytes((ROOT / '.fire-build/firec').read_bytes())
+            self.assertEqual(prior_signature(root, v), 'old')
+            with self.assertRaises(SystemExit):
+                prior_signature(root, Variant())
+            with patch('elite_search.driver') as driver, patch('elite_search.overlay') as overlay:
+                v.setup(root / 'scratch', root)
+                driver.assert_called_once_with(root, root / 'scratch')
+                overlay.assert_called_once_with('names', root / 'scratch/bootstrap/live', root)
 
     def test_previously_kept_setting_is_the_control(self):
         times = {'ffd': {'j8': [11], 'default': [12], 'clean': [50]}}

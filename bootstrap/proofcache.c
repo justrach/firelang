@@ -43,6 +43,12 @@ extern uint64_t fire_compile(uint64_t, char **);
 static void live_record(const Digest key, unsigned char answer);
 static size_t live_hits(void);
 static Digest live_binary;
+// Private readiness signal from the helper to the resident controller.
+// The compiler itself and all proof workers must drop the write end.
+static int live_notify = -1;
+#endif
+#ifdef FIRE_LIVE_SITE_KEYS
+static void live_sites_pin(const unsigned char *p, size_t n);
 #endif
 // GAVE_UP on the integer image is never permission: fall back to bit-vectors
 // for an obligation and skip an optional rewrite. Do not cache unknown on BV.
@@ -231,6 +237,9 @@ static void pin_name(uint32_t i) {
 }
 
 static void pin(size_t from, size_t to) {
+#ifdef FIRE_LIVE_SITE_KEYS
+    live_sites_pin(context.at + from, to - from);
+#endif
     Bytes plain = { 0 };
     for (size_t at = from; at < to; ++at) {
         if (context.at[at] != 1) { put(&plain, context.at + at, 1); continue; }
@@ -339,16 +348,32 @@ static void number(const unsigned char *p, size_t n) {
     }
 }
 
-static int make_key(const Digest prefix, uint64_t mode, const unsigned char *p, size_t n, Digest key) {
-    static Bytes text;
-    text.n = 0;
-    if (!usable || !compile(&text, p, n)) return 0;
+static void start_question(const Digest prefix, uint64_t mode) {
     ++question;
     queue_count = stream.n = 0;
     put(&stream, prefix, sizeof(Digest));
     put(&stream, always, sizeof always);
     put(&stream, &mode, sizeof mode);
-    number(text.at, text.n);
+}
+
+#ifdef FIRE_LIVE
+#include "live/proof_prefix.h"
+#endif
+
+static int make_key(const Digest prefix, uint64_t mode, const unsigned char *p, size_t n, Digest key) {
+    static Bytes text;
+    text.n = 0;
+    if (!usable) return 0;
+#ifdef FIRE_LIVE
+    if (use_prefix(n)) {
+        if (!prefix_query(&text, prefix, mode, p, n)) return 0;
+    } else
+#endif
+    {
+        if (!compile(&text, p, n)) return 0;
+        start_question(prefix, mode);
+        number(text.at, text.n);
+    }
     for (size_t q = 0; q < queue_count; ++q) {
         const Name *name = &names[queue[q]];
         put(&stream, "\3", 1);
@@ -785,6 +810,7 @@ int main(int argc, char **argv) {
         if (stats && !strcmp(stats, "3")) close(3);
         close(4);
 #ifdef FIRE_LIVE
+        if (live_notify >= 0) close(live_notify);
         fire_compile((uint64_t)n, args);
 #else
         execv("./firec", args);
@@ -802,6 +828,14 @@ int main(int argc, char **argv) {
     int status;
     while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 1;
     int ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#ifdef FIRE_LIVE
+    // finish consumed EOF, including all object bytes. No writer remains
+    // after the successful compiler exit. Cache writes are independent.
+    if (live_notify >= 0) {
+        if (complete && ok && emit) (void)write(live_notify, "R", 1);
+        close(live_notify);
+    }
+#endif
     publish();
     if (complete && ok) publish_functions();
     const char *detail = getenv("FIRE_CACHE_STATS");
