@@ -135,8 +135,10 @@ on a backreference even in a separate uninterrupted run. These results
 apply to historical source code. The timing gate rejected all five pairs.
 
 The [native x86-64 follow-up](../../docs/evidence/blood-dev-889a66e2/paired-linux-x64.json)
-ran the same first five hbench kernels through each compiler with its own
-runtime and required exact C output. With one warmup and five timed
+used the [paired kernel harness](../hbench/README.md#compare-two-compiler-revisions)
+for the first five hbench kernels. Both compilers used the baseline launcher
+and shared the same linker and runtime. Each kernel had to match the C
+output exactly. With one warmup and five timed
 processes per program, the median matrix multiplication went from
 121.75 ms to 39.19 ms, while sieve went from 147.45 ms to 190.55 ms.
 The three other medians were higher by less than 7%. These are

@@ -34,10 +34,12 @@ For the full audit, install the Lean toolchain in `lean-toolchain`, Z3 4.15.4, t
 ```sh
 sh bootstrap/build.sh --seed
 FIRE_TOOLS_V3=0 sh examples/tools/build.sh
-python3 -B bench/check_audit_policy.py --require-lean
+python3 -B bench/check_audit_policy.py --require-lean --os-targets linux
 ```
 
 The full audit runs the five differential suites, proof cache, hbench, Lean and trust checks. Building the tools first makes their binary and differential checks available. Review any reported skips or inconclusive proofs. The separate proof workflow checks Lean and source policy without building the tools.
+
+The [OS shim checks](../examples/tools/README.md) report both the physical line count of `runtime/os.c` and the nonblank lines the preprocessor emits for each architecture. Linux checks ARM64 and x64 with glibc and musl. The macOS script checks both architectures with Xcode. The file still exceeds the approximate 400-line physical goal. CI blocks growth above 477 physical lines and limits each target to 400 preprocessed lines.
 
 ## Apple Silicon
 
