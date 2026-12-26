@@ -6,12 +6,18 @@ on:
       - 'bootstrap/**'
       - 'firec'
       - 'bench/check_function*.py'
+      - 'bench/check_resident.py'
+      - 'bench/check_proof_cache.py'
+      - 'bench/build_edits.py'
       - '.github/workflows/function-cache.yml'
   pull_request:
     paths:
       - 'bootstrap/**'
       - 'firec'
       - 'bench/check_function*.py'
+      - 'bench/check_resident.py'
+      - 'bench/check_proof_cache.py'
+      - 'bench/build_edits.py'
       - '.github/workflows/function-cache.yml'
   workflow_dispatch:
 
@@ -31,6 +37,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          # The opt-in replay needs the pre-edit revisions on merged branches.
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')) && '0' || '1' }}
       - name: Install build dependencies and Z3
         run: |
           sudo apt-get update -q
@@ -50,6 +58,7 @@ jobs:
       - run: python3 -B bench/check_function_cache.py
       - run: python3 -B bench/check_runtime_cache.py
       - run: python3 -B bench/check_proof_cache.py
+      - run: python3 -B bench/check_resident.py
       - name: Cross-compile a Windows x64 object after a function edit
         run: python3 -B bench/check_function_windows.py --emit edited.obj
       - uses: actions/upload-artifact@v4
@@ -58,6 +67,12 @@ jobs:
           path: edited.obj
           if-no-files-found: error
           retention-days: 1
+      - name: Time checked builds across historical source edits
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')
+        run: |
+          for tool in fgrep fawk; do
+            python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" --resident
+          done
 
   windows:
     name: Windows x64 clean build and cached object execution

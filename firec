@@ -12,6 +12,16 @@ compiler=$root/.fire-build/firec
 use_driver_link=no
 cache=
 
+live_help() {
+    if [ -f "$root/bootstrap/live/driver.py" ]; then
+        echo '  --watch        run now, then on file changes
+  --resident     run once per "build" line on stdin until EOF
+  Both keep an incremental compiler open for one explicit FILE.
+  Use --lib for cross-target objects. Executable builds are native.
+  Results on stdout are built, checked or failed. Diagnostics go to stderr.'
+    fi
+}
+
 help() {
     profiles='profiles: --release (-r), --fast, --small, or --profile dev|release|fast|small'
     targets='targets: linux-x64 linux-x64-v3 linux-arm64 windows-x64 windows-arm64 macos-x64 macos-arm64
@@ -25,7 +35,8 @@ help() {
         check|test) echo "usage: fire $1 [FILE] [--json]"
             if [ -f "$root/bootstrap/proofcache.c" ]; then
                 echo '  --incremental  reuse eligible proofs (native SQLite helper)'
-            fi ;;
+            fi
+            if [ "$1" = check ]; then live_help; fi ;;
         axioms) echo 'usage: fire axioms [FILE] [--lib SYMBOL] [--system]' ;;
         port|transpile) echo "usage: fire $1 [--from zig|rust] FILE ... [-o OUT.fire]
   Translate scalar .zig and .rs files to checked Fire, dependencies first.
@@ -47,7 +58,8 @@ $profiles
 $targets"
             if [ -f "$root/bootstrap/proofcache.c" ]; then
                 echo '  --incremental  reuse proofs and eligible native functions on checked builds'
-            fi ;;
+            fi
+            live_help ;;
         run) echo "usage: fire run [FILE] [PROFILE]
 $profiles" ;;
         tune|evolve) echo "usage: fire $1 FILE [--map NAME:COUNT ...] [-o PATH]"
@@ -82,6 +94,7 @@ Run fire help <command> for details."
 Source tools: tune evolve climb verify wasm emit-c zig-lib
   check, test and build accept --incremental to reuse eligible proofs
   build also reuses native functions (FIRE_CACHE_STATS=1 shows counts)
+  check and build accept --watch or --resident for a single source file
   verify FILE [-o PREFIX]     check scalar Fire with Z3 and Lean
   verify FILE.lean --trust-lean   run trusted Lean code (not dual verification)
   climb step [--from PR]      test one generation or continue a GitHub proposal
@@ -234,6 +247,16 @@ new_work() {
     trap clean_work EXIT
     trap 'exit 1' INT TERM HUP
 }
+output_path() {
+    if [ -n "$lib_sym" ] && [ -z "$out" ]; then fail '--lib requires -o OUT.o'; fi
+    if [ -z "$lib_sym" ] && [ -n "$suffix" ]; then
+        out=${out:-a.exe}
+        case $out in *.[Ee][Xx][Ee]) ;; *) out=$out.exe ;; esac
+    else out=${out:-a.out}; fi
+    case "$out" in /*) ;; *) out=$PWD/$out ;; esac
+    [ ! -d "$out" ] && [ ! -L "$out" ] && [ ! "$out" -ef "$original_input" ] && [ ! "$out" -ef fire.lock ] && [ ! "$out" -ef "$root/.fire-build/firepkg" ] && [ ! "$out" -ef "$compiler" ] || fail 'invalid output path'
+    dir=${out%/*}
+}
 native_program() {
     if [ "$2" = evolve ]; then
         cat < "$1" > "$work/source.fire"
@@ -368,11 +391,12 @@ case $action in
         ensure_packages
         exec "$helper" "$action" "$@" ;;
     check|test|doctor)
-        json=no; incremental=no
+        json=no; incremental=no; live=
         for arg do
-            case $arg in --json) json=yes ;; --incremental) incremental=yes ;; esac
+            case $arg in --json) json=yes ;; --incremental) incremental=yes ;; --watch|--resident) live=$arg ;; esac
         done
         if [ "$json" = yes ]; then
+            [ -z "$live" ] || fail "$live does not support --json"
             load_project
             if [ "$incremental" = no ] || [ "$action" = doctor ]; then json_report "$@"; fi
             # json_report captures both normal streams, including any errors
@@ -419,7 +443,7 @@ case "$action:${1:-}" in
         "$root/firec" "$action" "$stage/maps.fire" -o "$out"
         exit ;;
 esac
-target=; triple=; out=; suffix=; profile=; input=; fmt_check=no; lib_sym=; incremental=no; sys_mode=no
+target=; triple=; out=; suffix=; profile=; input=; fmt_check=no; lib_sym=; incremental=no; sys_mode=no; live=
 while [ $# -gt 0 ]; do
     case $1 in
         -h|--help) help "$action"; exit ;;
@@ -433,6 +457,8 @@ while [ $# -gt 0 ]; do
             case $action:$incremental in check:no|test:no|build:no) ;; *) usage ;; esac
             [ -f "$root/bootstrap/proofcache.c" ] || fail '--incremental requires a Fire source checkout'
             incremental=yes ;;
+        --resident|--watch)
+            case $action:$live in check:|build:) live=$1 ;; *) usage ;; esac ;;
         --lib|--lib=*)
             case $action in build|axioms) ;; *) usage ;; esac
             [ -z "$lib_sym" ] || usage
@@ -488,6 +514,27 @@ compile_library() {
 }
 profile=${profile:-dev}
 optimization=$profile
+if [ -n "$live" ]; then
+    [ -n "$input" ] || fail "$live requires an explicit source file"
+    [ "$action" != axioms ] && [ "$sys_mode" = no ] || fail "$live requires a checked build or check"
+    [ -z "$target" ] || [ -n "$lib_sym" ] || fail "$live with --target requires --lib"
+    [ -f "$root/bootstrap/live/driver.py" ] || fail "$live requires a Fire source checkout"
+    original_input=$input
+    if [ "$action" = build ]; then output_path; fi
+    ensure_compiler
+    /bin/sh "$root/bootstrap/build-live.sh" >&2
+    # Resolve the library used by the resident compiler once. The driver
+    # watches that file for replacement alongside the compiler and helper.
+    # shellcheck source=bootstrap/build-cache.sh
+    . "$root/bootstrap/build-cache.sh"
+    solver=
+    FIRE_INTERNAL_SOLVER=unknown
+    if solver=$(cache_solver "$(uname -s)" "$root/.fire-build/firelive") && [ -n "$solver" ]; then
+        FIRE_INTERNAL_SOLVER=$(library_digest "$solver") || FIRE_INTERNAL_SOLVER=unknown
+    fi
+    export FIRE_INTERNAL_SOLVER
+    FIRE_PROFILE=$optimization exec python3 -I -B "$root/bootstrap/live/driver.py" "$live" "$action" "$input" "$out" "$lib_sym" "$solver" "$target"
+fi
 # Keep explicit-file builds independent of the manifest and project tools.
 case $action in
     doctor) [ -z "$input" ] || usage; load_project; doctor; exit ;;
@@ -663,15 +710,7 @@ case $action in
         exit ;;
     test|fmt) project_files; exit ;;
     run) dir=${TMPDIR:-/tmp} ;;
-    build|tune|evolve)
-        if [ -n "$lib_sym" ] && [ -z "$out" ]; then fail '--lib requires -o OUT.o'; fi
-        if [ -z "$lib_sym" ] && [ -n "$suffix" ]; then
-            out=${out:-a.exe}
-            case $out in *.[Ee][Xx][Ee]) ;; *) out=$out.exe ;; esac
-        else out=${out:-a.out}; fi
-        case "$out" in /*) ;; *) out=$PWD/$out ;; esac
-        [ ! -d "$out" ] && [ ! -L "$out" ] && [ ! "$out" -ef "$original_input" ] && [ ! "$out" -ef fire.lock ] && [ ! "$out" -ef "$root/.fire-build/firepkg" ] && [ ! "$out" -ef "$compiler" ] || fail 'invalid output path'
-        dir=${out%/*} ;;
+    build|tune|evolve) output_path ;;
     *) usage ;;
 esac
 # shellcheck disable=SC3028

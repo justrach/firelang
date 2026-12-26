@@ -6,10 +6,14 @@
 
 [Function cache](../.github/workflows/function-cache.yml) tests the POSIX cache
 helper on Linux x64. It compares edited objects with clean builds for all six
-targets and Linux x64-v3, checks the proof cache, and passes an edited Windows
-x64 COFF object to the Windows runner. Windows builds the compiler from its
+targets and Linux x64-v3, checks proof reuse and invalidation in one-shot
+and resident builds, tests watch recovery, and passes the edited Windows
+x64 COFF object from a resident session to the Windows runner. Windows builds the compiler from its
 seed, compares a clean native object with the one from Linux, then links
 and runs the cached object. The helper itself requires a POSIX host.
+Manual dispatches and pushes to the function cache test branch also replay
+five historical edits each to fgrep and fawk on Linux x64. The script
+checks full executable equality and reports wall time without a speed gate.
 
 ## Linux
 

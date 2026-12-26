@@ -4,6 +4,8 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -12,6 +14,7 @@ TARGET = '--windows-x64'
 SOURCE = b'''def steady(x: u64) : u64 := Bit.mul(x, 4)
 def changed(x: u64) : u64 := Bit.add(x, 1)
 def score(x: u64) : u64 := changed(steady(x))
+theorem stable() : steady(10) = 40 := by decide
 #eval score(10)
 #eval steady(10)
 '''
@@ -46,8 +49,26 @@ def cross(folder, output):
     warm, hits, misses = compare('warm', EDIT)
     if not hits or misses or warm != edited:
         raise SystemExit('warm build did not reuse the edited functions')
+    # Use a separate helper identity and one session for all three edits.
+    # Hand its second object to the Windows runner for native verification.
+    subprocess.run(['sh', BUILD.parent / 'bootstrap/build-live.sh'], check=True, timeout=60)
+    shutil.copy2(BUILD / 'firelive', store / 'firelive')
+    sources = (SOURCE, EDIT, EDIT)
+    requests = b''.join(struct.pack('<Q', len(src)) + src for src in sources)
+    live = subprocess.run([store / 'firelive', store, '--emit', TARGET], input=requests,
+                          capture_output=True, timeout=60, env={**os.environ, 'FIRE_CACHE_STATS': '1'})
+    print(live.stderr.decode(errors='replace'), flush=True)
+    live.check_returncode()
+    replies = b''.join(struct.pack('<QQ', 0, len(obj)) + obj for obj in (cold, edited, warm))
+    if live.stdout != replies:
+        raise SystemExit('resident Windows object differs from a clean cross-build')
+    memory = re.findall(rb'resident proofs: hits=(\d+)', live.stderr)
+    counts = re.findall(rb'function cache: hits=(\d+) misses=(\d+)', live.stderr)
+    if len(memory) != 3 or not int(memory[1]) or len(counts) != 3 or not all(map(int, counts[1])):
+        raise SystemExit('resident edit did not reuse proofs and rebuild affected functions')
     if output:
-        output.write_bytes(edited)
+        offset = 16 + len(cold) + 16
+        output.write_bytes(live.stdout[offset:offset + len(edited)])
 
 
 def windows(folder, obj):

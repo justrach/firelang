@@ -57,9 +57,43 @@ theorem omit_related_fact_unsound :
     (∃ x : Nat, x = 0) ∧ ¬ ∃ x : Nat, x = 0 ∧ x = 1 := by
   exact ⟨⟨0, rfl⟩, by rintro ⟨x, rfl, h⟩; contradiction⟩
 
+-- A probe scans a bounded sequence of occupied slots from a read-only
+-- snapshot. A slot stores only a key and an answer. The source query in
+-- this model witnesses the origin of that answer. We assume the ordinary
+-- proof key captures every input required for transferring a valid answer.
+def probe {K A : Type} [DecidableEq K] (key : Query → K) (q : Query) :
+    List (Query × A) → Option A
+  | [] => none
+  | (old, answer) :: rest =>
+    if key old = key q then some answer else probe key q rest
+
+theorem probe_sound {K A : Type} [DecidableEq K] (key : Query → K)
+    (valid : Query → A → Prop)
+    (transfer : ∀ a b r, key a = key b → valid a r → valid b r)
+    (slots : List (Query × A)) (q : Query) (r : A)
+    (saved : ∀ entry ∈ slots, valid entry.1 entry.2)
+    (hit : probe key q slots = some r) : valid q r := by
+  induction slots with
+  | nil => contradiction
+  | cons pair rest ih =>
+    obtain ⟨old, answer⟩ := pair
+    rw [probe] at hit
+    split at hit
+    · rename_i same
+      cases Option.some.inj hit
+      exact transfer old q r same (saved (old, r) (by simp))
+    · exact ih (fun entry member => saved entry (List.mem_cons_of_mem _ member)) hit
+
+-- Looking up by the starting slot alone can reuse an answer across modes.
+theorem slot_only_unsound :
+    ∃ old q : Query, old.mode ≠ q.mode ∧
+      probe (fun x => x.mode % 65536) q [(old, true)] = some true ∧
+      probe Query.mode q [(old, true)] = none :=
+  ⟨⟨[], [], 154⟩, ⟨[], [], 65690⟩, by decide⟩
+
 run_cmd do
   for name in [``replay_sound, ``unchecked_delta_unsound, ``omit_independent_fact,
-               ``omit_related_fact_unsound] do
+               ``omit_related_fact_unsound, ``probe_sound, ``slot_only_unsound] do
     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
     for ax in ← Lean.collectAxioms name do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

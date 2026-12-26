@@ -43,8 +43,51 @@ turns off link and runtime reuse while leaving explicit proof and function
 reuse enabled.
 A failed proof or an incomplete helper exchange leaves the previous output in place.
 
-Without `--incremental`, no command reads this proof store. Runs, package
-admission, the editor, `--system` builds and `explain` never use it.
+Only `--incremental`, `--watch` and `--resident` read this proof store. Runs,
+package admission, the editor, `--system` builds and `explain` never use it.
+
+## Keeping the compiler open
+
+In a macOS or Linux source checkout with Python 3, use `--watch` to build
+immediately and whenever you save the file. Stop it with Ctrl-C.
+
+```sh
+FIRE_CACHE_STATS=1 ./fire build --watch example.fire -o example
+./fire check --watch example.fire
+```
+
+Both modes imply incremental checking for one explicit source file plus
+`std/std.fire`. Native builds support profiles and `--lib NAME -o OUT.o`.
+For a cross-target object, combine `--target` with `--lib`. Use a separate
+invocation for a project, cross-linked executable or JSON report.
+The watcher polls every 50 ms. A failed edit leaves the last successful
+binary in place. A second live session in the same checkout cannot take
+over that destination.
+
+An editor can use `--resident` instead. Send one line containing `build`
+for each saved revision. A check session also accepts `check`. Wait for
+`built`, `checked` or `failed` on stdout before sending another request.
+Read diagnostics and counts on stderr. The status line reports each
+request's result. EOF ends the session, even after a failed request.
+Restart after changing the compiler, helper or solver.
+
+```sh
+printf 'check\ncheck\n' | FIRE_CACHE_STATS=1 ./fire check --resident example.fire
+```
+
+The foreground process retains the linked compiler and a bounded table
+of 65,536 proof answers. Each edit forks fresh compiler state. A hit in
+memory avoids a database lookup and a round trip to the helper. The
+`resident proofs` count is included in `proof cache` hits. Entries enter
+memory only after a completed successful request. The ordinary SQLite
+rules still apply, including reuse after a restart. The two helper binaries
+have distinct fingerprints, so the first resident build can be cold even
+after an ordinary incremental build.
+
+Every request re-parses and type-checks the current snapshot, constructs
+its proof questions and emits an object for builds. Executable builds
+link again. A session retains neither a live Z3 context nor an unchecked
+source tree between edits.
 
 ## Which functions get rebuilt
 
@@ -90,7 +133,11 @@ exercise those implementation details on ARM64 and x86-64.
 
 Run `python3 -B bench/build_edits.py examples/tools/pure/fgrep.fire` after
 bootstrapping. The script warms private caches on the oldest of six source
-revisions and times five edits in fresh processes, alternating build order.
+revisions and times five edits, rotating build order. Plain and incremental
+builds start fresh processes. Add `--resident` to include a long-lived compiler
+with a separate private store. Its first build includes session startup.
+Subsequent timings run from sending a command through receiving its reply,
+including atomic publication. They exclude the file watcher's polling delay.
 It compares the complete executable bytes before reporting each sample.
 Use `--at COMMIT` to pin the history or `--baseline PATH` to include another
 bootstrapped checkout's incremental driver. The times include checking,
@@ -173,4 +220,5 @@ compiler, run the following checks. Each uses an isolated temporary store.
 python3 -B bench/check_proof_cache.py
 python3 -B bench/check_function_cache.py
 python3 -B bench/check_function_windows.py
+python3 -B bench/check_resident.py
 ```

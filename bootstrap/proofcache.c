@@ -37,6 +37,13 @@
 #define STORE_LIMIT (128 * 1024 * 1024)
 
 typedef unsigned char Digest[32];
+#ifdef FIRE_LIVE
+// Only the resident host embeds a compiler and accepts precomputed keys.
+extern uint64_t fire_compile(uint64_t, char **);
+static void live_record(const Digest key, unsigned char answer);
+static size_t live_hits(void);
+static Digest live_binary;
+#endif
 // GAVE_UP on the integer image is never permission: fall back to bit-vectors
 // for an obligation and skip an optional rewrite. Do not cache unknown on BV.
 enum { GAVE_UP = 1, PROVED = 2, REFUTED = 3 };
@@ -657,6 +664,10 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
     memcpy(origin.helper, helper, sizeof(Digest));
     if (!exact(fd, origin.solver, sizeof origin.solver) || !fingerprint("firec", active) ||
         memcmp(compiler, active, sizeof active) || !SHA256((const unsigned char *)&origin, sizeof origin, prefix)) return 0;
+#ifdef FIRE_LIVE
+    unsigned char enabled = db != NULL;
+    if (!send_all(fd, prefix, sizeof prefix) || !send_all(fd, &enabled, 1)) return 0;
+#endif
     unsigned consecutive = 0;
     for (;;) {
         uint64_t header[3];
@@ -681,9 +692,17 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
         if (added > TEXT_LIMIT || !length || length > TEXT_LIMIT) return 0;
         text = more(text, added + length, &room, 1);
         if (!exact(fd, text, added + length)) return 0;
-        usable = usable && commands(text, added);
         unsigned char answer = 0;
+#ifdef FIRE_LIVE
+        // Only the linked Fire compiler can reach this private socket.
+        // It normalized the question with this request's prefix in-process.
+        if (added || length != sizeof key || header[2] > 1) return 0;
+        int keyed = (int)header[2];
+        memcpy(key, text, sizeof key);
+#else
+        usable = usable && commands(text, added);
         int keyed = make_key(prefix, header[2], text + added, length, key);
+#endif
         if (keyed) answer = (unsigned char)known(key);
         // Share a read transaction across hits, including any intervening
         // in-memory hits. Release it before a miss lets the compiler call Z3.
@@ -692,10 +711,15 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
             consecutive = 0;
         }
         if (write(fd, &answer, 1) != 1) return 0;
-        if (answer) { ++hits; continue; }
-        ++misses;
-        if (!exact(fd, &answer, 1) || answer > REFUTED) return 0;
-        if (keyed && answer) remember(key, answer);
+        if (answer) ++hits;
+        else {
+            ++misses;
+            if (!exact(fd, &answer, 1) || answer > REFUTED) return 0;
+            if (keyed && answer) remember(key, answer);
+        }
+#ifdef FIRE_LIVE
+        if (keyed && answer) live_record(key, answer);
+#endif
     }
 }
 
@@ -715,7 +739,13 @@ static int finish(int fd, int emit) {
     }
 }
 
+#ifdef FIRE_LIVE
+static int compile_once(int argc, char **argv) {
+    const char *helper_name = "firelive";
+#else
 int main(int argc, char **argv) {
+    const char *helper_name = "fireproof";
+#endif
     // fireproof DIR [--emit [--TARGET] [--lib NAME]]
     int emit = argc > 2;
     if (argc < 2 || (emit && strcmp(argv[2], "--emit"))) return 2;
@@ -732,11 +762,17 @@ int main(int argc, char **argv) {
     int trusted = safe(argv[1], 1, 022);
     int pair[2];
     Digest compiler, helper;
-    if (chdir(argv[1]) || !fingerprint("firec", compiler) || !fingerprint("fireproof", helper) ||
+    if (chdir(argv[1]) || !fingerprint("firec", compiler) || !fingerprint(helper_name, helper) ||
         socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
         fputs("fire: cannot initialize incremental checker\n", stderr);
         return 1;
     }
+#ifdef FIRE_LIVE
+    if (memcmp(helper, live_binary, sizeof helper)) {
+        fputs("fire: resident compiler changed, restart the session\n", stderr);
+        return 1;
+    }
+#endif
     const char *stats = getenv("FIRE_INTERNAL_CHECK_STATS");
     pid_t child = fork();
     if (child < 0) { perror("fire: fork"); return 1; }
@@ -748,8 +784,12 @@ int main(int argc, char **argv) {
         // outlives the compiler must not keep either report pipe open.
         if (stats && !strcmp(stats, "3")) close(3);
         close(4);
+#ifdef FIRE_LIVE
+        fire_compile((uint64_t)n, args);
+#else
         execv("./firec", args);
         perror("fire: launch compiler");
+#endif
         _exit(1);
     }
     close(pair[1]);
@@ -765,6 +805,10 @@ int main(int argc, char **argv) {
     publish();
     if (complete && ok) publish_functions();
     const char *detail = getenv("FIRE_CACHE_STATS");
+#ifdef FIRE_LIVE
+    hits += live_hits();
+    if (detail && !strcmp(detail, "1")) fprintf(stderr, "resident proofs: hits=%zu\n", live_hits());
+#endif
     if (emit && detail && !strcmp(detail, "1"))
         fprintf(stderr, "function cache: hits=%zu misses=%zu skipped=%zu\n", function_hits, function_misses, function_skips);
     if (!WIFEXITED(status) || (ok && !complete)) fputs("fire: incomplete proof cache protocol\n", stderr);

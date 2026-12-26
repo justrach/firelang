@@ -1,0 +1,10 @@
+-- Resident-only transport overrides, selected by the same source shaker
+-- as firetry. Keep wAsk, proofTell, all solver code and native code intact.
+-- The helper returns the fingerprint of the actual compiler/solver pair.
+def prCS():=let c:=put(163,neB(24));let d:=sys_Z3_get_version(c,c+4,c+8,c+12);let a:=obWr(c,16);sys_fire_live_begin()
+-- The live lookup sees the exact growing SMT context and current question.
+-- A miss still goes through wAsk and the ordinary proofTell protocol.
+def proofAsk(s,n,m):=let d:=sys_fire_live_ask(ce(150),ce(160),s,n,m,0);let e:=put(165,if d=0 then ce(165)+1 else if ce(165)=0 then 0 else ce(165)-1);d
+-- Workers may consult the snapshot but can never update it. The usual
+-- prefix and scope checks in wFind still apply to every worker result.
+def wHot(s,m):=sys_fire_live_ask(ce(150),ce(160),s,ce(151)-ce(160),m,1)
