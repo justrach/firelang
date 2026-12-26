@@ -254,6 +254,85 @@ partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Met
   if Metal.freeBuf(ctx, aneY1) = 0 then 149 else
   0
 
+partial def setBatchWaitAne(tape: u64, off: u64, flags: u64, jobH: u64) : u64 uses [Store]
+  requires off <= 1280 && flags < 4
+:=
+  let w0 := Store.setU32(tape, off + 0, 3);               -- subop 3 = WAIT_ANE
+  let w1 := Store.setU32(tape, off + 4, flags + 655360);  -- op 5 = event (5 << 17)
+  let o0 := Store.setU64(tape, off + 80, jobH);
+  0
+
+partial def setBatchEvent(tape: u64, off: u64, subop: u64, slot: u64) : u64 uses [Store]
+  requires off <= 1280
+:=
+  let w0 := Store.setU32(tape, off + 0, subop);
+  let w1 := Store.setU32(tape, off + 4, 655360);          -- op 5 = event (5 << 17), flags = 0
+  let w2 := Store.setU32(tape, off + 8, slot);
+  0
+
+partial def aneErrEq(want: u64) : bool uses [Metal, Store] :=
+  let e := Metal.errorStore();
+  let n := Store.len(e);
+  let r := n = Store.len(want) && Store.cmp(e, 0, want, 0, n) = 0;
+  let f := Store.free(e);
+  r
+
+partial def testBatchWaitAne(ctx: u64, aneH: u64, binds: u64, args: u64) : u64 uses [Store, Metal] :=
+  let pPrep := Store.word(args, 0);
+  let pGpu := Store.word(args, 1);
+  let pComb := Store.word(args, 2);
+  let aneX := Store.word(args, 3);
+  let aneY := Store.word(args, 4);
+  let gpuBuf := Store.word(args, 5);
+  let outBuf := Store.word(args, 6);
+  let outS := Store.word(args, 7);
+  let act := Store.word(args, 8);
+  -- Zero all three outputs first so this test cannot pass on stale data from testPipeline2.
+  if Metal.zero(ctx, aneY, 0, 262144) = 0 || Metal.zero(ctx, gpuBuf, 0, 524288) = 0 ||
+     Metal.zero(ctx, outBuf, 0, 524288) = 0 || Metal.sync(ctx) = 0 then 160 else
+  let tape := Store.alloc(1536);
+  let t0 := setBatch1(tape, 0, pPrep, aneX, 0);
+  let t1 := setBatch1(tape, 256, pGpu, gpuBuf, 64);
+  let t2 := setBatchEvent(tape, 512, 0, 0);               -- RECORD_TOKEN(0) after gpuWork
+  let t4 := setBatchEvent(tape, 1024, 1, 0);              -- WAIT_TOKEN(0) before combine
+  let t5 := setBatch3(tape, 1280, pComb, aneY, gpuBuf, outBuf, 1);
+  -- Invalid job handle 0 and out-of-range job handle must be refused with exact error text.
+  let badErr := Store.lit("aneWait invalid job handle");
+  let bBad0 := setBatchWaitAne(tape, 768, 0, 0);
+  if Metal.execBatch(ctx, tape, 768, 1) != 0 || !aneErrEq(badErr) then 150 else
+  let bBad1 := setBatchWaitAne(tape, 768, 0, 999999);
+  if Metal.execBatch(ctx, tape, 768, 1) != 0 || !aneErrEq(badErr) then 151 else
+  -- Case A: RECORD(0) + WAIT_ANE(job, BARRIER_POST=0) + WAIT(0) + combine in one execBatch.
+  if Metal.execBatch(ctx, tape, 0, 1) = 0 then 152 else
+  let job := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
+  if job = 0 then 153 else
+  let bWait := setBatchWaitAne(tape, 768, 0, job);
+  if Metal.execBatch(ctx, tape, 256, 5) = 0 then 154 else
+  if Metal.sync(ctx) = 0 then 155 else
+  if Metal.aneWait(ctx, job, 0) = 0 then 156 else
+  if Metal.download(ctx, outS, 0, outBuf, 0, 524288) = 0 then 157 else
+  let sig := checkTokens(outS, act, 1, 0, 0);
+  if sig >= 999999 then 158 else
+  if sig = 0 then 159 else
+  -- Case B: open-CB WAIT_ANE with BARRIER_POST=2 directly after gpuWork (re-zeroing outputs first).
+  if Metal.zero(ctx, aneY, 0, 262144) = 0 || Metal.zero(ctx, gpuBuf, 0, 524288) = 0 ||
+     Metal.zero(ctx, outBuf, 0, 524288) = 0 || Metal.sync(ctx) = 0 then 161 else
+  let tapeB := Store.alloc(1024);
+  let u0 := setBatch1(tapeB, 0, pPrep, aneX, 0);
+  let u1 := setBatch1(tapeB, 256, pGpu, gpuBuf, 64);
+  let u3 := setBatch3(tapeB, 768, pComb, aneY, gpuBuf, outBuf, 1);
+  if Metal.execBatch(ctx, tapeB, 0, 1) = 0 then 162 else
+  let job2 := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
+  if job2 = 0 then 163 else
+  let u2 := setBatchWaitAne(tapeB, 512, 2, job2);         -- BARRIER_POST = 2 orders open gpuWork CB before combine
+  if Metal.execBatch(ctx, tapeB, 256, 3) = 0 then 164 else
+  if Metal.sync(ctx) = 0 then 165 else
+  if Metal.aneWait(ctx, job2, 0) = 0 then 166 else
+  if Metal.download(ctx, outS, 0, outBuf, 0, 524288) = 0 then 167 else
+  let sig2 := checkTokens(outS, act, 1, 0, 0);
+  if sig2 >= 999999 then 168 else
+  if sig2 = 0 then 169 else 0
+
 partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   let ctx := Metal.open();
   if ctx = 0 then 100 else
@@ -367,6 +446,10 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   let pa8 := Store.setWord(pArgs, 8, act);
   let p2Rc := testPipeline2(ctx, aneH, pArgs);
   if p2Rc != 0 then p2Rc else
+
+  -- 7. In-tape execBatch op=5 subop=3 (WAIT_ANE) with BARRIER_POST=0/2 and invalid handle refusals
+  let bAneRc := testBatchWaitAne(ctx, aneH, binds, pArgs);
+  if bAneRc != 0 then bAneRc else
 
   if Metal.aneFree(ctx, aneH) = 0 then 124 else
   if Metal.freeBuf(ctx, aneX) = 0 then 125 else

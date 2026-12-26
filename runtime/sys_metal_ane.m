@@ -61,7 +61,7 @@ typedef struct {
 typedef struct {
     uint64_t seq, ane_h;
     dispatch_semaphore_t sem;
-    _Atomic int state; // 0 = idle, 1 = pending, 2 = done
+    _Atomic uint64_t done_seq; // written only on ane_queue upon completion
     int waited, ok;
     char err[512];
 } FireAneJob;
@@ -158,6 +158,24 @@ static void ane_cleanup_cb(void *raw, uint64_t buf_h) {
     }}
 }
 
+static int ane_wait_gpu_cb(void *ctx_ptr, uint64_t job_h, int ordered) {
+    if (@available(macOS 26.0, *)) {
+        FireMetalCtx *c = (FireMetalCtx *)ctx_ptr;
+        FireAneState *st = c ? (FireAneState *)c->ane_state : NULL;
+        if (!st || !job_h || job_h > st->job_seq) { fire_metal_set_err("aneWait invalid job handle"); return 0; }
+        if (c->lost) { fire_metal_set_err("The GPU stopped responding, this Metal context is lost"); return 0; }
+        FireAneJob *job = &st->jobs[(job_h - 1) % FIRE_ANE_MAX_JOBS];
+        if (job->seq == job_h && atomic_load_explicit(&job->done_seq, memory_order_acquire) == job_h && !job->ok) {
+            fire_metal_set_err(job->err[0] ? job->err : "ANE prediction failed"); return 0;
+        }
+        if (c->active_slot >= 0 && !fire_metal_commit(c)) return 0;
+        if (ordered) c->ordered = 1;
+        if (st->done_event.signaledValue < job_h) [c->queue waitForEvent:st->done_event value:job_h];
+        return 1;
+    }
+    return 0;
+}
+
 static FireAneState *ane_ensure_state(FireMetalCtx *c) API_AVAILABLE(macos(26.0)) {
     if (c->ane_state) return (FireAneState *)c->ane_state;
     FireAneState *st = (FireAneState *)calloc(1, sizeof(FireAneState));
@@ -169,7 +187,7 @@ static FireAneState *ane_ensure_state(FireMetalCtx *c) API_AVAILABLE(macos(26.0)
     if (!st->ane_queue || !st->ev_listener || !st->done_event) {
         ane_cleanup_cb(st, 0); fire_metal_set_err("Failed initializing ANE event/queue state"); return NULL;
     }
-    c->ane_state = st; c->ane_cleanup = ane_cleanup_cb;
+    c->ane_state = st; c->ane_cleanup = ane_cleanup_cb; c->ane_wait_gpu = ane_wait_gpu_cb;
     return st;
 }
 
@@ -600,7 +618,6 @@ uint64_t fire_sys_metal_ane_submit(uint64_t ctx, uint64_t ane_h, uint64_t bind_s
         st->job_seq = jseq;
         if (!job->sem) job->sem = dispatch_semaphore_create(0);
         job->seq = jseq; job->ane_h = ane_h; job->waited = 0; job->ok = 0; job->err[0] = '\0';
-        atomic_store_explicit(&job->state, 1, memory_order_release);
 
         MLModel *model = m->model;
         void (^runJob)(void) = ^{ @autoreleasepool {
@@ -611,11 +628,11 @@ uint64_t fire_sys_metal_ane_submit(uint64_t ctx, uint64_t ane_h, uint64_t bind_s
                 job->ok = 0;
                 snprintf(job->err, sizeof(job->err), "%s", perr.localizedDescription.UTF8String ?: "CoreML prediction failed");
             }
-            atomic_store_explicit(&job->state, 2, memory_order_release);
+            atomic_store_explicit(&job->done_seq, jseq, memory_order_release);
             while (1) {
                 uint64_t next = st->contiguous_done + 1;
                 FireAneJob *nj = &st->jobs[(next - 1) % FIRE_ANE_MAX_JOBS];
-                if (atomic_load_explicit(&nj->state, memory_order_acquire) != 2 || nj->seq != next) break;
+                if (atomic_load_explicit(&nj->done_seq, memory_order_acquire) != next) break;
                 st->contiguous_done = next;
             }
             st->done_event.signaledValue = st->contiguous_done;
@@ -644,14 +661,8 @@ uint64_t fire_sys_metal_ane_wait(uint64_t ctx, uint64_t job_h, uint64_t mode) {
             return 1;
         }
         if (mode == 1) {
-            if (job->seq == job_h && atomic_load_explicit(&job->state, memory_order_acquire) == 2 && !job->ok) {
-                fire_metal_set_err(job->err[0] ? job->err : "ANE prediction failed"); return 0;
-            }
             int had_open = (c->active_slot >= 0);
-            if (had_open && !fire_metal_commit(c)) return 0;
-            if (had_open) c->ordered = 1;
-            if (st->done_event.signaledValue < job_h) [c->queue waitForEvent:st->done_event value:job_h];
-            return 1;
+            return (uint64_t)ane_wait_gpu_cb(c, job_h, had_open);
         }
         fire_metal_set_err("aneWait mode must be 0 (CPU) or 1 (GPU)"); return 0;
     }
