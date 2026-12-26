@@ -6365,22 +6365,39 @@ partial def configDir(env: Bytes) : ByteBuf :=
 
 partial def joined(a: Bytes, b: Bytes) : ByteBuf := append(append(byteBuf(0), a), b)
 
--- The value of excludesfile in a git configuration file, with ~ replaced, or nothing.
+-- fd accepts a single nonblank token, even inside quotes. A closing
+-- quote is optional and cannot consume the token's only byte. In
+-- particular, = "" names a single quote byte and stops the search.
+partial def configWord(s: Bytes, i: u64, end: u64) : bool :=
+  if i >= end then true else if isBlank(byteAt(s, i)) then false else configWord(s, i + 1, end)
+
+partial def configWordEnd(s: Bytes, i: u64) : u64 :=
+  let last := trimBlanks(s, i, find(s, i, byteLen(s), 10));
+  let end := if last > i && last - i > 1 && byteAt(s, last - 1) = 34 then trimBlanks(s, i, last - 1) else last;
+  if configWord(s, i, end) then end else i
+
+-- fd substitutes HOME for each tilde in the captured token, including
+-- those within a relative path. Never rescan the inserted home directory.
+partial def configPath(path: ByteBuf, s: Bytes, i: u64, end: u64, home: Bytes) : ByteBuf :=
+  let mark := find(s, i, end, 126);
+  let more := appendRange(path, s, i, Bit.sub(mark, i));
+  if mark >= end then more else configPath(append(more, home), s, mark + 1, end, home)
+
+-- The first matching excludesFile assignment. Blanks around the equals
+-- sign can include newlines. A bare assignment at EOF has no token.
 partial def excludesFile(s: Bytes, i: u64, home: Bytes) : ByteBuf :=
-  if i >= byteLen(s) then byteBuf(0) else
-  let end := find(s, i, byteLen(s), 10);
   let name := blanksEnd(s, i);
-  let eq := blanksEnd(s, lettersEnd(s, name));
-  if !(equalFold(s, name, lit("excludesfile"), 0, 12) && byteAt(s, eq) = 61) || eq >= end then excludesFile(s, Bit.add(end, 1), home) else
-  let v0 := blanksEnd(s, Bit.add(eq, 1));
-  let v1 := if byteAt(s, v0) = 34 then blanksEnd(s, Bit.add(v0, 1)) else v0;
-  let e1 := trimBlanks(s, v1, end);
-  let e2 := if e1 > v1 && byteAt(s, Bit.sub(e1, 1)) = 34 then trimBlanks(s, v1, Bit.sub(e1, 1)) else e1;
-  if e2 <= v1 then excludesFile(s, Bit.add(end, 1), home)
-  else if byteAt(s, v1) = 126 then
-    let b := append(byteBuf(0), home);
-    appendRange(b, s, Bit.add(v1, 1), Bit.sub(e2, Bit.add(v1, 1)))
-  else appendRange(byteBuf(0), s, v1, Bit.sub(e2, v1))
+  if name >= byteLen(s) then byteBuf(0) else
+  let next := Bit.add(find(s, name, byteLen(s), 10), 1);
+  let eq := blanksEnd(s, Bit.add(name, 12));
+  if !equalFold(s, name, lit("excludesfile"), 0, 12) || byteAt(s, eq) != 61 then excludesFile(s, next, home) else
+  let raw := blanksEnd(s, Bit.add(eq, 1));
+  let word := if byteAt(s, raw) = 34 then blanksEnd(s, Bit.add(raw, 1)) else raw;
+  let stop := configWordEnd(s, word);
+  let from := if stop > word then word else raw;
+  let end := if from = word then stop else configWordEnd(s, from);
+  if end <= from then excludesFile(s, next, home)
+  else configPath(byteBuf(0), s, from, end, home)
 
 partial def excludesFileOf(path: Bytes, home: Bytes) : ByteBuf uses [Io] :=
   let fd := if byteLen(path) = 0 then noFd() else openRead(Io.cwd, path);

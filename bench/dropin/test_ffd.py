@@ -628,6 +628,58 @@ def check_extension_lists(candidate, ref_fd, base, env):
     return count
 
 
+def check_git_excludes(candidate, ref_fd, base):
+    """Match fd's config token and fallback rules with an isolated HOME."""
+    home, xdg, repo = (base / ('git-excludes-' + name) for name in ('home', 'xdg', 'repo'))
+    (repo / '.git').mkdir(parents=True)
+    for name in ('default', 'custom', 'visible'):
+        write(repo / name)
+    write(home / 'custom', 'custom\n')
+    write(home / 'with spaces', 'custom\n')
+    passed = 0
+
+    def compare(text):
+        nonlocal passed
+        write(home / '.gitconfig', text)
+        for workers in ('-j1', '-j4'):
+            args = [workers, '--max-buffer-time', '100000']
+            ref, got = (run_tool(t, args, repo, env) for t in (ref_fd, candidate))
+            if (ref.returncode or ref.stderr or b'visible\n' not in ref.stdout or
+                    (got.returncode, got.stdout, got.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+                raise AssertionError(f'git excludes {text!r}, {args!r}: {ref!r}, {got!r}')
+            passed += 1
+
+    for config in (xdg, home / '.config'):
+        env = make_env(home)
+        env['GIT_CONFIG_SYSTEM'] = str(home / 'unused')
+        if config == xdg:
+            env['XDG_CONFIG_HOME'] = str(xdg)
+        else:
+            del env['XDG_CONFIG_HOME']
+        write(config / 'git/ignore', 'default\n')
+        for text in ('[user]\nname = Test\n', '[core]\nexcludesFile =\n',
+                     '[core]\nexcludesFile = ""\n', '\ufeff[core]\nexcludesFile = ""',
+                     '[core]\nexcludesFile = "" ""\n', '[core]\nexcludesFile = " " ',
+                     '[core]\nexcludesFileBackup = ~/custom\n',
+                     '[core]\nexcludesFile = "~/with spaces"\n',
+                     '[core]\nexcludesFile = ~/custom # comment\n',
+                     '\ufeff[core]\r\n EXCLUDESFILE = " ~/custom "  \r\n',
+                     '[core]\nexcludesFile =\nexcludesFile=~/custom\n',
+                     '[core]\nexcludesFile =\n  ~/custom\n'):
+            compare(text)
+        write(config / 'git/config', '[core]\nexcludesFile = ~/custom\n')
+        compare('[core]\nexcludesFile = ""\n')
+        compare('[core]\nexcludesFile =\n')
+    if os.name != 'nt':
+        # fd expands embedded tildes too. A literal path must not win.
+        write(repo / 'x~y~z', 'default\n')
+        write(repo / f'x{home}y{home}z', 'custom\n')
+        compare('[core]\nexcludesFile = x~y~z\n')
+        write(repo / '"', 'custom\n')
+        compare('[core]\nexcludesFile = ""\n')
+    return passed
+
+
 def check_rule_roots(candidate, ref_fd, base):
     """Check raw output on small result sets, including threaded searches."""
     home = base / 'rule-home'
@@ -638,6 +690,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_worker_lines(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_rule_transitions(candidate, ref_fd, base, env)
+    passed += check_git_excludes(candidate, ref_fd, base)
 
     def compare(args):
         nonlocal passed
