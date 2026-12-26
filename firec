@@ -526,6 +526,26 @@ if [ -n "$live" ]; then
     if [ -f "$root/.fire-build/resident-profile" ] && [ -f "$root/bench/resident_profile.py" ]; then
         choice=$(python3 -I -B "$root/bench/resident_profile.py")
         live_setting=${choice%:*}
+        # Explicit environment overrides (including zero) take priority.
+        case -$live_setting- in *-solver-*) export FIRE_LIVE_SOLVER=${FIRE_LIVE_SOLVER-1} ;; esac
+        case -$live_setting- in *-proofs-*) export FIRE_LIVE_PROOFS=${FIRE_LIVE_PROOFS-1} ;; esac
+        case -$live_setting- in *-link-*) export FIRE_LIVE_LINK=${FIRE_LIVE_LINK-1} ;; esac
+        case -$live_setting- in *-keys-*) export FIRE_LIVE_KEYS=${FIRE_LIVE_KEYS-1} ;; esac
+        case -$live_setting- in *-slice-*) export FIRE_LIVE_SLICE=${FIRE_LIVE_SLICE-1} ;; esac
+        case -$live_setting- in *-share-*) export FIRE_LIVE_SHARE=${FIRE_LIVE_SHARE-1} ;; esac
+        case -$live_setting- in *-terms-*) export FIRE_LIVE_TERMS=${FIRE_LIVE_TERMS-1} ;; esac
+        case -$live_setting- in *-reparse-*) export FIRE_LIVE_REPARSE=${FIRE_LIVE_REPARSE-1} ;; esac
+        case -$live_setting- in *-quick-*) export FIRE_LIVE_QUICK=${FIRE_LIVE_QUICK-1} ;; esac
+        case -$live_setting- in *-fastlink-*) export FIRE_LIVE_FASTLINK=${FIRE_LIVE_FASTLINK-1} ;; esac
+        case -$live_setting- in *-batch-*) export FIRE_LIVE_BATCH=${FIRE_LIVE_BATCH-1} ;; esac
+        case -$live_setting- in *-bind-*) export FIRE_LIVE_BIND=${FIRE_LIVE_BIND-1} ;; esac
+        case -$live_setting- in *-overlap-*) export FIRE_LIVE_OVERLAP=${FIRE_LIVE_OVERLAP-1} ;; esac
+        case -$live_setting- in *-owner-*) export FIRE_LIVE_OWNER=${FIRE_LIVE_OWNER-1} ;; esac
+        case -$live_setting- in *-sites-*) export FIRE_LIVE_SITES=${FIRE_LIVE_SITES-1} ;; esac
+        case -$live_setting- in *-ahead-*) export FIRE_LIVE_AHEAD=${FIRE_LIVE_AHEAD-1} ;; esac
+        case -$live_setting- in *-queue-*) export FIRE_LIVE_QUEUE=${FIRE_LIVE_QUEUE-1} ;; esac
+        case -$live_setting- in *-witness-*) export FIRE_LIVE_WITNESS=${FIRE_LIVE_WITNESS-1} ;; esac
+        case -$live_setting- in *-edges-*) export FIRE_LIVE_EDGES=${FIRE_LIVE_EDGES-1} ;; esac
         if [ -z "${FIRE_JOBS+x}" ] && [ "${choice#*:}" != 0 ]; then
             FIRE_JOBS=${choice#*:}
             export FIRE_JOBS

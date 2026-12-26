@@ -1,0 +1,12 @@
+-- 140 and 154 are the ordinary integer and bit-vector solver cells.
+-- A worker has cell 8 cleared before its first solver call.
+def neSo(d):=put(d,sys_fire_solver_context(d,ce(8)))
+
+-- Keep the worker record format. Zero is a cache miss to wFind. The
+-- ordinary main solver then retries the query with its original budget.
+def wLog(s,d):=
+let p:=ce(301);let n:=lE(s)+1;
+if sys_P_kill(ce(303),0)!=0 then sys__exit(1)else
+if(p-ce(308))%16777216+n+514>16777216 then 0 else
+let answer:=if d=0&&sys_fire_solver_retry()!=0 then 0 else d+1;
+let c:=sB(p,0,answer)+sys_memcpy(p+1,s,n);put(301,p+1+n)

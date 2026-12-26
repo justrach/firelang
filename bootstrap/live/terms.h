@@ -5,10 +5,11 @@
 // Never cache a call, a stateful term, or a reference to the SMT context.
 enum { TERM_SLOTS = 16384, TERM_TEXT = 4096, TERM_KEY = 2048, TERM_IDS = 128 };
 typedef struct {
-    uint32_t used, slot[TERM_SLOTS];
+    uint32_t used, slot[TERM_SLOTS], local_hits;
     unsigned char pool[8 * 1024 * 1024];
 } TermTable;
 static TermTable *term_last, *term_next;
+static int term_fast, term_stats;
 static struct {
     size_t cursor, size, names, index;
     unsigned char key[TERM_KEY];
@@ -16,15 +17,22 @@ static struct {
 } term;
 
 static void terms_init(void) {
+    const char *enable = getenv("FIRE_LIVE_TERMS");
+    const char *stats = getenv("FIRE_LIVE_TERM_STATS");
+    term_fast = enable && !strcmp(enable, "1");
+    term_stats = stats && !strcmp(stats, "1");
     TermTable *pair = live_shared(2 * sizeof *pair);
     if (pair) { term_last = pair; term_next = pair + 1; }
 }
 static void terms_reset(void) {
     if (!term_next) return;
     term_next->used = 1;
+    term_next->local_hits = 0;
     memset(term_next->slot, 0, sizeof term_next->slot);
 }
 static void terms_accept(void) {
+    if (term_stats && term_fast && term_next)
+        fprintf(stderr, "resident terms: local=%u\n", term_next->local_hits);
     TermTable *old = term_last;
     term_last = term_next;
     term_next = old;
@@ -107,9 +115,27 @@ static void term_record(const unsigned char *body, uint32_t n) {
     term_next->used += size;
 }
 
+// The published bank always takes priority. Only the main compiler may
+// look in the unpublished bank. Its slots contain complete validated
+// templates from earlier terms in this request, never a current scratch
+// record, unverified query, solver answer or entry written by a worker.
+static const unsigned char *term_match(const TermTable *table, uint32_t *n) {
+    uint32_t off = table->slot[term.index];
+    if (!off) return NULL;
+    const unsigned char *p = table->pool + off;
+    uint32_t key_size;
+    memcpy(&key_size, p, 4);
+    if (key_size != term.size || memcmp(p+8, term.key, term.size)) return NULL;
+    memcpy(n, p+4, 4);
+    return p + 8 + term.size;
+}
+
 // Only compound terms ending in a2(")") enter here. All speculative text
 // is written to scratch, with the original smRe limit checked before copy.
 uint64_t fire_term_get(uint64_t *r, size_t e) {
+    // Enable the batched emitter after the first compound term. This cell
+    // is private to the current child and inherited only by its workers.
+    if (term_fast) r[522] = 1;
     if (!term_last || r[e] > 23) return 0;
     term.size = term.names = 0;
     if (!term_tree(r, e, 0)) return 0;
@@ -117,14 +143,11 @@ uint64_t fire_term_get(uint64_t *r, size_t e) {
     for (size_t i = 0; i < term.size; ++i) hash = (hash ^ term.key[i]) * 16777619u;
     term.index = hash % TERM_SLOTS;
     term.cursor = r[151];
-    uint32_t off = term_last->slot[term.index];
-    if (!off) return 2;
-    const unsigned char *p = term_last->pool + off;
-    uint32_t key_size, n;
-    memcpy(&key_size, p, 4);
-    memcpy(&n, p+4, 4);
-    if (key_size != term.size || memcmp(p+8, term.key, term.size)) return 2;
-    p += 8 + term.size;
+    uint32_t n;
+    const unsigned char *p = term_match(term_last, &n);
+    int local = !p;
+    if (!p && term_fast) p = term_match(term_next, &n);
+    if (!p) return 2;
     unsigned char out[TERM_TEXT + TERM_IDS * 20];
     size_t used = 0, name = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -135,8 +158,15 @@ uint64_t fire_term_get(uint64_t *r, size_t e) {
     if (name != term.names || r[151] > 8388608 - used) return 0;
     memcpy((unsigned char *)(uintptr_t)r[150] + r[151], out, used);
     r[151] += used;
-    ++front->proved;
-    if (!term_next->slot[term.index]) term_record(p, n);
+    if (local) {
+        // Match ordinary save order and pool accounting even on a hit.
+        // The source template ends before the next free byte in this bank.
+        ++term_next->local_hits;
+        term_record(p, n);
+    } else {
+        ++front->proved;
+        if (!term_next->slot[term.index]) term_record(p, n);
+    }
     return 1;
 }
 
@@ -161,4 +191,37 @@ uint64_t fire_term_save(const uint64_t *r) {
     }
     if (name == term.names && p[n-1] == ')') term_record(body, (uint32_t)used);
     return 0;
+}
+
+// Batch proof-buffer writes. The same 8 MiB limit applies in workers.
+// A zero return asks Fire to issue the regular source-position diagnostic.
+// a2 returns the first byte of the last segment, including the empty
+// segment after a trailing tilde. smN and aV return the last ASCII digit.
+uint64_t fire_term_text(uint64_t *r, const unsigned char *s) {
+    static const unsigned char word[] = "(_ BitVec 64)";
+    unsigned char *buf = (unsigned char *)(uintptr_t)r[150];
+    size_t pos = r[151], segment = pos;
+    for (; *s; ++s) {
+        if (*s == '~') {
+            if (pos > 8388608 - (sizeof word - 1)) return 0;
+            memcpy(buf + pos, word, sizeof word - 1);
+            pos += sizeof word - 1;
+            segment = pos;
+        } else {
+            if (pos >= 8388608) return 0;
+            buf[pos++] = *s;
+        }
+    }
+    r[151] = pos;
+    return (uintptr_t)(buf + segment);
+}
+
+uint64_t fire_term_number(uint64_t *r, const unsigned char *prefix, uint64_t n) {
+    if (prefix && !fire_term_text(r, prefix)) return 0;
+    unsigned char digits[20];
+    size_t size = term_decimal(digits, n);
+    if (r[151] > 8388608 - size) return 0;
+    memcpy((unsigned char *)(uintptr_t)r[150] + r[151], digits, size);
+    r[151] += size;
+    return digits[size-1];
 }

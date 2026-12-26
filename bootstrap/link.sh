@@ -178,13 +178,46 @@ fi
 # The resident macOS driver starts discovery while the compiler works.
 # EOF means the compiler failed. Do not read or link a partial object.
 # A program with no imports can still use the stub without an SDK.
-sdk=; version=
-if [ "$prepared" = --await-object ]; then
+sdk=; version=; live_plan=; selected=
+if [ "$prepared" = --await-object ] || [ "$prepared" = --await-plan ]; then
     sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=
     version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version 2>/dev/null) || version=
+    if [ "$prepared" = --await-plan ]; then
+        # The private pipe carries the canonical toolchain and arguments
+        # to the controller. Disable capture for untracked search paths.
+        exec 3>&1 1>&2
+        if [ -n "$cache" ] && [ -n "$sdk" ] && [ -n "$version" ] &&
+           [ "${CPATH:-/usr/local/include}" = /usr/local/include ] &&
+           [ "${LIBRARY_PATH:-/usr/local/lib}" = /usr/local/lib ]; then
+            live_plan=yes
+            printf '%s\0' "$developer" "$sdk_dir" "$sdk" "$link_tools" "$solver" >&3
+        else
+            printf '\0' >&3
+        fi
+    fi
     IFS= read -r ready && [ "$ready" = ready ] || exit 1
 fi
+# Record exactly the native linker invocation, with unambiguous boundaries
+# even for whitespace and newlines in a path. No string is shell-evaluated.
+link_record() {
+    if [ -n "$live_plan" ]; then
+        printf '%s\0' "$selected" "$imports" "$@" >&3
+    fi
+}
 if [ "$kind" != compiler ]; then imports=$("$link_tools/nm" -uj "$obj"); fi
+if [ -n "$live_plan" ]; then
+    # Only ordinary runtime components are eligible. Package libraries,
+    # frameworks and tool drivers always use the original path.
+    while IFS= read -r sym; do
+        case "$sym" in
+            ''|_fire_heap_*|_fire_disk_*|_fire_os_*|_fire_f64_*|_printf|_putchar|_exit|_malloc|_free|_memcpy|_memset) ;;
+            *) live_plan=; break ;;
+        esac
+    done <<EOF
+$imports
+EOF
+    if [ -n "$live_plan" ]; then set -- "$@" -dependency_info "$obj.deps"; fi
+fi
 if [ "$kind" = program ]; then
     case $profile in
         fast|release) set -- "$@" -dead_strip -no_exported_symbols ;;
@@ -194,7 +227,9 @@ if [ "$kind" = program ]; then
     # Leave all symbol binding (including stdio) to the selected SDK.
     stub=$root/bootstrap/console.tbd
     if [ -z "$imports" ] && [ -f "$stub" ]; then
-        exec "$link_tools/ld" "$@" -platform_version macos "$minimum" "$os" "$stub" -x
+        set -- "$@" -platform_version macos "$minimum" "$os" "$stub" -x
+        link_record "$@"
+        exec "$link_tools/ld" "$@"
     fi
 fi
 [ -n "$sdk" ] || sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
@@ -247,17 +282,25 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
     case $imports in *_fire_parallel*|*_fire_distances*) maps=yes ;; esac
     if [ "$maps" = no ]; then
         if [ "$kind" != program ]; then echo "firec $kind requires a checked map" >&2; exit 1; fi
-        if [ "$heap" = no ] && [ "$disk" = no ] && [ "$os" = no ] && [ "$flt" = no ] && [ "$sys_store" = no ] && [ "$sys_io" = no ] && [ "$sys_math" = no ] && [ "$sys_codec" = no ] && [ "$sys_img" = no ] && [ "$sys_metal" = no ]; then exec "$link_tools/ld" "$@"; fi
+        if [ "$heap" = no ] && [ "$disk" = no ] && [ "$os" = no ] && [ "$flt" = no ] && [ "$sys_store" = no ] && [ "$sys_io" = no ] && [ "$sys_math" = no ] && [ "$sys_codec" = no ] && [ "$sys_img" = no ] && [ "$sys_metal" = no ]; then link_record "$@"; exec "$link_tools/ld" "$@"; fi
     fi
+    pids=; fresh=
     if [ -n "$cache" ]; then
         hashes=$(cache_hashes) && runtime_key=$(cache_key "$arch" "$hashes") || cache=
     fi
-    bridge=$(mktemp -d "${TMPDIR:-/tmp}/fire-map.XXXXXX")
-    pids=; fresh=
-    trap 'for pid in $pids; do kill "$pid" 2>/dev/null || :; done; wait; rm -rf "$bridge"' EXIT
+    if [ -n "$live_plan" ]; then
+        bridge=$obj.runtime
+        trap 'for pid in $pids; do kill "$pid" 2>/dev/null || :; done; wait' EXIT
+    else
+        bridge=$(mktemp -d "${TMPDIR:-/tmp}/fire-map.XXXXXX")
+        trap 'for pid in $pids; do kill "$pid" 2>/dev/null || :; done; wait; rm -rf "$bridge"' EXIT
+    fi
     trap 'exit 1' INT TERM HUP
     runtime_object() {
         part=$1; shift
+        if [ -n "$live_plan" ]; then
+            selected="$selected $part"
+        fi
         if [ -n "$cache" ] && cache_restore_object "$part"; then return; fi
         /usr/bin/xcrun clang -arch "$arch" "$@" -o "$bridge/$part.o" &
         pids="$pids $!"
@@ -356,6 +399,7 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
     if [ -n "$cache" ]; then
         for part in $fresh; do cache_save_object "$part" || :; done
     fi
+    link_record "$@"
     if [ "$maps" = no ] || [ "$arch" = x86_64 ]; then "$link_tools/ld" "$@"; exit 0; fi
     "$link_tools/ld" "$@" "$bridge/resources.o"
     if [ "$kind" != program ]; then

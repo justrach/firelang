@@ -9,6 +9,7 @@ on:
       - 'bench/check_front_cache.py'
       - 'bench/check_language.py'
       - 'bench/check_resident.py'
+      - 'bench/check_live_*.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
@@ -18,6 +19,7 @@ on:
       - 'bench/test_resident_profile.py'
       - 'bench/test_map_elites.py'
       - 'bench/test_proof_text.py'
+      - 'bench/test_worker_claims.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   pull_request:
@@ -28,6 +30,7 @@ on:
       - 'bench/check_front_cache.py'
       - 'bench/check_language.py'
       - 'bench/check_resident.py'
+      - 'bench/check_live_*.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
@@ -37,6 +40,7 @@ on:
       - 'bench/test_resident_profile.py'
       - 'bench/test_map_elites.py'
       - 'bench/test_proof_text.py'
+      - 'bench/test_worker_claims.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   workflow_dispatch:
@@ -77,8 +81,9 @@ jobs:
           echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: sh bootstrap/build.sh --seed
       - run: python3 -B bench/test_tune_gate.py
-      - run: python3 -B bench/test_map_elites.py
+      - run: python3 -B bench/test_map_elites.py Archive
       - run: python3 -B bench/test_proof_text.py
+      - run: python3 -B bench/test_worker_claims.py
       - run: python3 -B bench/test_resident_profile.py
       - run: python3 -B bench/check_function_cache.py
       - run: python3 -B bench/check_front_cache.py
@@ -86,6 +91,29 @@ jobs:
       - run: python3 -B bench/check_runtime_cache.py
       - run: python3 -B bench/check_proof_cache.py
       - run: python3 -B bench/check_resident.py
+      - run: python3 -B bench/check_live_solver.py
+      - run: python3 -B bench/check_live_parallel.py
+      - run: python3 -B bench/check_live_link.py
+      - run: python3 -B bench/check_live_emit.py
+      - run: python3 -B bench/check_live_keys.py
+      - run: python3 -B bench/check_live_lexer.py
+      - run: python3 -B bench/check_live_lookup.py
+      - run: python3 -B bench/check_live_slice.py
+      - run: python3 -B bench/check_live_share.py
+      - run: python3 -B bench/check_live_terms.py
+      - run: python3 -B bench/check_live_scan.py
+      - run: python3 -B bench/check_live_quick.py
+      - run: python3 -B bench/check_live_fastlink.py
+      - run: python3 -B bench/check_live_batch.py
+      - run: python3 -B bench/check_live_bind.py
+      - run: python3 -B bench/check_live_overlap.py
+      - run: python3 -B bench/check_live_ahead.py
+      - run: python3 -B bench/check_live_queue.py
+      - run: python3 -B bench/check_live_witness.py
+      - run: python3 -B bench/check_live_edges.py
+      - run: python3 -B bench/check_live_owner.py
+      - run: python3 -B bench/check_live_sites.py
+      - run: python3 -B bench/check_live_tokens.py
       - name: Cross-compile a Windows x64 object after a function edit
         run: python3 -B bench/check_function_windows.py --emit edited.obj
       - uses: actions/upload-artifact@v4
@@ -103,6 +131,20 @@ jobs:
             python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" \
               --at c8ec1a52 --resident-baseline "$RUNNER_TEMP/prior"
           done
+
+  masks:
+    name: Linux x64 feature masks ${{ matrix.prefix }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: ['00', '01', '10', '11']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B bench/test_map_elites.py Masks --prefix '${{ matrix.prefix }}'
 
   search:
     name: Linux x64 compiler search

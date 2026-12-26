@@ -1,0 +1,6 @@
+-- Shake after tune_emit.fire so the explicit emit variant still owns a2
+-- and smN when selected. A zero result denotes the smRe size failure.
+def liveTermResult(value):=if value=0 then aC(ce(153),"proof query too large")else value
+def a2(s):=if ce(522)!=0 then liveTermResult(sys_fire_term_text(rtRoot(),s))else let n:=smPa(s,0);let a:=sys_memcpy(smRe(n),s,n);if byte(s,n)=0 then a else let b:=a2("(_ BitVec 64)");a2(s+n+1)
+def smN(n):=if ce(522)!=0 then liveTermResult(sys_fire_term_number(rtRoot(),0,n))else let a:=if n>=10 then smN(n/10)else 0;sM(48+n%10)
+def aV(a,b):=if ce(522)!=0 then liveTermResult(sys_fire_term_number(rtRoot(),a,b))else let c:=a2(a);smN(b)

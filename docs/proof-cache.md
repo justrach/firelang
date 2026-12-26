@@ -124,15 +124,58 @@ counts for the current request, including standard library code.
 The controller publishes front-end state only after a successful compiler
 request. A failed check leaves the last accepted snapshots intact. Tables
 are bounded, private to one session, and optional. A miss uses the regular
-compiler. Every build still emits an object and executable builds link
-again. On macOS the driver looks up the toolchain and SDK during compilation
-and releases the linker only once the entire object has been written.
-No live Z3 context crosses an edit boundary.
+compiler. Every build still emits an object. By default, executable builds
+link again and each compiler child creates its own solver contexts. On macOS
+the driver can look up the toolchain and SDK during compilation.
 
-The standard worker policy applies to the resident compiler. Workers
+By default the standard worker policy applies to the resident compiler. Workers
 consult the inherited proof-answer table. They cannot publish front-end
 entries or approve a build. Only the main compiler consumes the results,
 checking the current query, solver mode and context.
+
+The [optional resident settings](resident-tuning.md) support a private Z3
+process with a mandatory reset per logic and edit, a worker snapshot on
+the first proof miss, and a validated native link plan on macOS. Other
+options speed up lexing, scope lookups and compiler arena operations.
+
+On a warm edit the optional `batch` policy can divide a single declaration
+among several workers. The claim pipe decides which worker may record an
+answer. A worker traversing a different group may skip a mandatory integer
+check or assume that an optional remainder rewrite did not apply. This
+affects only its private walk. Predictions never enter the result log or
+either cache. The owner resolves the question before recording a result.
+A cached integer failure can require a separate bit-vector check even
+before the first group. Workers solve that check normally.
+
+Group numbers and traversal order can disagree across processes. The
+main compiler uses a worker record only if the complete growing prefix,
+scope, command, solver mode and budget match. Missing records, different
+queries or failed workers fall back to the ordinary solver. The main
+compiler decides every rewrite and verifies mandatory checks in source
+order before publishing the new object.
+
+With `owner`, a worker walking someone else's proof group still emits
+the complete requirement predicate. It skips the separate satisfiability
+question only during that speculative walk. It cannot publish a result
+for that question. The owner and the parent keep their normal checks.
+
+The optional worker table lets another worker reuse a completed answer to
+an optional integer check or loop guess during a warm edit. A worker reads
+only published entries matching the entire proof digest. An unfinished
+entry, collision or abandoned write leaves a miss. The table dies with
+the edit. The main process still checks the original worker records.
+A separate option can select simplex arithmetic for private integer workers.
+If that worker cannot give a conclusive reply, the main process retries
+with its usual solver. This option gets a distinct proof cache identity.
+
+A query can share canonical text with its predecessor in the same
+context. This optimization still computes the full dependency digest.
+Separately, solver projection can defer unrelated definitions and
+equivalent groups of unobserved constants. The full query and every
+fact reachable from it remain in scope. A newly referenced name gets its
+own declaration before use. The projected solver has a separate answer
+cache identity and uses the usual proof budgets. See the assumptions and
+counterexamples in the [model-level proof table](formal-compiler-proofs.md).
 
 [FrontCache.lean](../proofs/FrontCache.lean) models the prefix and replay
 invariants. It assumes the implementation tracks every input and restores
@@ -243,6 +286,26 @@ Each question is independent of the declaration that generated it. On large
 inputs, the compiler starts the usual workers when new questions outnumber
 known ones by 64.
 
+### Reuse when syntax nodes move
+
+The resident `sites` option keeps a second, session-local index for two
+uninterpreted functions. The first arguments of `stnew` and `bbcat` are
+opaque node identities. An edit can shift those numbers everywhere without
+changing the question. The index numbers them in first-use order, separately
+for each function. Repeated uses must still agree across the full query and
+all reachable definitions. Every ordinary numeral, the logic, solver budget
+and other exact key inputs retain their original values. A nonliteral site,
+unrecognized declaration, pinned use or unsupported format prevents reuse.
+
+The ordinary cache lookup runs first. On a miss, the compiler may use a
+conclusive answer from an earlier successful edit if both the canonical
+digest and the earlier exact key match. An unknown answer, a lost entry or
+a missing index falls back to the normal solver path. Only the controller
+accepts new index entries. The disk cache retains its usual exact keys.
+
+Run `python3 -B bench/check_live_sites.py` to exercise shifts, changed
+constants, distinct labels, pinned uses, unknowns and contract mutations.
+
 ## Storage and trust
 
 The trusted compiler checkout owns `.fire-build/proof-cache/checks.sqlite3`,
@@ -275,4 +338,5 @@ python3 -B bench/check_function_cache.py
 python3 -B bench/check_function_windows.py
 python3 -B bench/check_resident.py
 python3 -B bench/check_front_cache.py
+python3 -B bench/check_live_batch.py
 ```

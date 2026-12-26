@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search proof-emission variants and worker counts on historical Fire edits.
+"""Search name lookup, proof, worker and linking settings on historical Fire edits.
 
 Run after sh bootstrap/build.sh --seed in a full checkout. Each run uses
 private compiler copies. Only one challenger sees the validation edits.
@@ -9,12 +9,14 @@ import argparse
 from contextlib import ExitStack
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import platform
 import random
 import select
 from statistics import median
 import subprocess
+import sys
 import tempfile
 from time import perf_counter_ns
 
@@ -64,11 +66,26 @@ def same_work(revision, counts):
             raise SystemExit(f'{revision} cache counts differ for {name}.\n{control}\n{summary}')
 
 
-def measure(work, versions, variants, offset, journal):
+def prior_signature(root, incumbent):
+    """Tie the control to a frozen checkout using the same native compiler."""
+    from resident_profile import load, signature
+    if load(root) != incumbent.name:
+        raise SystemExit('Original checkout has a different resident setting.')
+    compiler = '.fire-build/firec'
+    if (root / compiler).read_bytes() != (ROOT / compiler).read_bytes():
+        raise SystemExit('Original checkout uses a different native compiler.')
+    return signature(root)
+
+
+def measure(work, versions, variants, offset, journal, prior=None, reject=None):
     source = work / 'program.fire'
     reference = work / 'clean'
     clean = Variant().setup(work / 'compiler-clean')
-    config = {v.name: v.setup(work / ('compiler-' + v.name)) for v in variants}
+    # Compare against the previous implementation even if a change slows
+    # the new tree while its experimental options are switched off.
+    config = {v.name: v.setup(work / ('compiler-' + v.name),
+                               prior[1] if prior and v == prior[0] else ROOT)
+              for v in variants}
     order = ['clean', *config]
     times = {name: [] for name in order}
     sessions = {}
@@ -85,7 +102,9 @@ def measure(work, versions, variants, offset, journal):
                 if name == 'clean':
                     binaries[name], wall[name] = clean_build(*clean, source, target)
                     continue
-                target.unlink(missing_ok=True)
+                # Keep each session's last good output in place, like an
+                # editor. Every revision must still match the freshly linked
+                # executable and produce fresh proof diagnostics.
                 if not i:
                     started = perf_counter_ns()
                     fire, env = config[name]
@@ -98,12 +117,24 @@ def measure(work, versions, variants, offset, journal):
                     raise SystemExit(f'{revision} {name} failed.\n{status}{errors}')
                 counts[name] = cache_counts(revision, 'resident', errors)
                 binaries[name] = target.read_bytes()
-            same_work(revision, counts)
-            for name, binary in binaries.items():
-                if not binary or binary != binaries['clean']:
-                    raise SystemExit(f'{revision} {name} differs from the fresh build')
-                if i:
-                    times[name].append(wall[name])
+            try:
+                same_work(revision, counts)
+                for name, binary in binaries.items():
+                    if not binary or binary != binaries['clean']:
+                        raise SystemExit(f'{revision} {name} differs from the fresh build')
+                    if i:
+                        times[name].append(wall[name])
+            except SystemExit as error:
+                # Preserve the first failing gate. Inspect both comparisons on
+                # the same bytes, without rerunning or recording a timing sample.
+                if reject is not None:
+                    reject(dict(revision=revision, warmup=i == 0, order=run_order, error=str(error),
+                                source=sha256(data).hexdigest(), counters=counts,
+                                executables={k: sha256(v).hexdigest() for k, v in binaries.items()},
+                                counter_mismatches=[k for k, v in counts.items() if v != counts['default']],
+                                executable_mismatches=[k for k, v in binaries.items()
+                                                       if not v or v != binaries['clean']]))
+                raise
             journal(dict(revision=revision, warmup=i == 0, order=run_order, ms=wall, counters=counts,
                          source=sha256(data).hexdigest(), executable=sha256(binaries['clean']).hexdigest()))
             print(revision, 'warmup' if not i else 'edit', 'matched', len(binaries), 'executables', flush=True)
@@ -161,7 +192,7 @@ def series(args):
     return cases
 
 
-def replay(report, cases, tools, variants, generation, trial=0):
+def replay(report, cases, tools, variants, generation, trial=0, prior=None):
     totals, logs = {}, {}
     for n, tool in enumerate(tools):
         print(f'validation {trial}' if trial else f'generation {generation}', tool, flush=True)
@@ -171,7 +202,15 @@ def replay(report, cases, tools, variants, generation, trial=0):
                 print(json.dumps(dict(row, generation=generation, trial=trial, tool=tool)), file=log, flush=True)
                 if 'revision' in row:
                     logs[tool].append(row)
-            totals[tool] = measure(Path(tmp), cases[tool], variants, trial + n + generation, record)
+
+            def reject(row):
+                data = dict(row, generation=generation, trial=trial, tool=tool)
+                try:
+                    (report / 'rejection.json').write_text(json.dumps(data, indent=2) + '\n')
+                except OSError as error:
+                    print(f'Could not record rejected revision: {error}', file=sys.stderr)
+
+            totals[tool] = measure(Path(tmp), cases[tool], variants, trial + n + generation, record, prior, reject)
     return totals, logs
 
 
@@ -189,12 +228,16 @@ def validated_edits(cases, trials):
 def check_winner(winner, fingerprint):
     """Exercise the actual activation path before saving anything in the checkout."""
     import shutil
+    from unittest.mock import patch
     from build_edits import driver
     from check_front_cache import SERIES, dependencies, reuse, session, workers
+    from check_resident import CHAIN, EDIT
     from resident_profile import install
     if not __debug__:
         raise RuntimeError('pre-publication checks need Python assertions enabled')
-    with tempfile.TemporaryDirectory(prefix='fire-promotion-') as tmp:
+    env = {k: v for k, v in os.environ.items() if not k.startswith('FIRE_')}
+    env['FIRE_CACHE_VERIFY'] = '1'
+    with patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory(prefix='fire-promotion-') as tmp:
         root = Path(tmp) / 'tree'
         fire = driver(ROOT, root)
         shutil.copy2(ROOT / 'bench/resident_profile.py', root / 'bench')
@@ -207,6 +250,23 @@ def check_winner(winner, fingerprint):
                 dependencies(edit)
         with session(fire, 'check', winner.jobs or limit(winner), SERIES) as edit:
             workers(edit)
+
+        def link_smoke():
+            with session(fire, 'build', winner.jobs or limit(winner), CHAIN) as edit:
+                edit(CHAIN, b'outer(22) = 6\n')
+                edit(CHAIN + '-- same object\n', b'outer(22) = 6\n')
+                edit(CHAIN.replace(':= 41', ':= 141'), error=b'cannot prove theorem')
+                log = edit(EDIT, b'outer(22) = 11\n')
+                if os.getenv('FIRE_LIVE_OVERLAP_STATS') and b'resident link: confirmed' not in log:
+                    raise RuntimeError('overlap validation did not confirm a provisional object')
+
+        link_smoke()
+        # The diagnostic compiler deliberately serializes linking. Also
+        # exercise the actual provisional protocol before saving a winner.
+        if winner.overlap and sys.platform == 'darwin' and (winner.link or winner.fastlink):
+            with patch.dict(os.environ, FIRE_CACHE_VERIFY='0', FIRE_LIVE_OVERLAP_STATS='1'):
+                link_smoke()
+
         text = (root / '.fire-build/firelive.sha256').read_text()
         selected = next((line[8:] for line in text.splitlines() if line.startswith('setting ')), 'default')
         if selected != winner.name:
@@ -232,11 +292,16 @@ def run(args):
     cases = series(args)
     fingerprint = signature()
     control = Variant.parse(load())
+    prior = (control, args.baseline.resolve()) if args.baseline else None
+    original = prior_signature(prior[1], control) if prior else None
+    initial = (dict.fromkeys([control, *args.candidate]) if args.candidate else seed(control))
     report.mkdir(parents=True, exist_ok=False)
     config = dict(host=platform.platform(), cpus=cpu_count(), at=args.at, rounds=args.rounds,
+                  train_edits=args.train_edits, edits=args.edits,
                   skip=args.skip, seed=args.seed, generations=args.generations, children=args.children,
                   commit=subprocess.check_output(['git', '-C', ROOT, 'rev-parse', 'HEAD'], text=True).strip(),
-                  incumbent=control.name, signature=fingerprint, keep=args.keep,
+                  incumbent=control.name, baseline_signature=original, initial=[v.name for v in initial], signature=fingerprint, keep=args.keep,
+                  retain_output=True,
                   compiler=sha256((ROOT / '.fire-build/firec').read_bytes()).hexdigest(),
                   variants={p.name: sha256(p.read_bytes()).hexdigest() for p in VARIANTS.glob('*.fire')})
     (report / 'config.json').write_text(json.dumps(config, indent=2) + '\n')
@@ -246,7 +311,7 @@ def run(args):
                 challenger=None, kept=control.name, cpu_bands=CPU, behavior_bands=BEHAVIOR,
                 rounds=args.rounds)
     for generation in range(args.generations):
-        batch = seed(control) if generation == 0 else offspring(rows, rng, args.children)
+        batch = initial if generation == 0 else offspring(rows, rng, args.children)
         if not batch:
             break
         # Re-run each parent in the child's batch. A parent may have won a
@@ -255,7 +320,7 @@ def run(args):
         variants = list(dict.fromkeys([Variant(), control, *batch, *parents]))
         rng.shuffle(variants)
         print('Policies', *(v.name for v in variants), flush=True)
-        times, logs = replay(report, cases, TRAIN, variants, generation)
+        times, logs = replay(report, cases, TRAIN, variants, generation, prior=prior)
         for v, parent in batch.items():
             row = describe(v, control, logs, parent, generation)
             if parent:
@@ -276,12 +341,14 @@ def run(args):
         trials = []
         for trial in range(1, args.rounds + 1):
             variants = list(dict.fromkeys([Variant(), control, winner]))
-            times, _ = replay(report, cases, HOLDOUT, variants, 0, trial)
+            times, _ = replay(report, cases, HOLDOUT, variants, 0, trial, prior)
             trials.append(compare(times, control, winner))
         result = assess(paired[winner], trials, 'challenger')
         data['validation'] = validated_edits(cases, trials)
         result.update(challenger=winner.name, recommendation=winner.name if result['accepted'] else control.name,
                       default_clean_speedup=result['clean_ms'] / result['default_ms'])
+        if prior and prior_signature(prior[1], control) != original:
+            raise SystemExit('Original checkout changed during the search. Discarding result.')
         data['kept'] = retain(result, winner, control, fingerprint, args.keep)
         data['decision'] = result
         print(json.dumps(result, indent=2))
@@ -300,11 +367,18 @@ def main():
     parser.add_argument('--skip', type=int, default=6, help='reserve the latest revisions for other comparisons')
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--generations', type=int, default=3, help='including the initial population')
+    parser.add_argument('--candidate', action='append', type=Variant.parse, metavar='SETTING',
+                        help='seed with this setting and the incumbent. Repeat to compare several. '
+                             'Use --generations 1 to omit mutations.')
     parser.add_argument('--children', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--baseline', type=Path,
+                        help='measure the incumbent in a frozen checkout with the same profile and compiler')
     parser.add_argument('--keep', action='store_true', help='automatically keep a validated winner on this machine')
     parser.add_argument('--output', type=Path, required=True, help='new report directory')
     args = parser.parse_args()
+    if platform.system() != 'Darwin' and any(v.link for v in args.candidate or ()):
+        parser.error('link tuning requires a macOS host')
     if args.train_edits < 2 or args.edits < 3 or args.rounds < 3 or args.skip < 0:
         parser.error('need two development edits, three validation edits and three rounds at minimum')
     if not 1 <= args.generations <= 20 or not 1 <= args.children <= 12:

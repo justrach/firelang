@@ -1,0 +1,48 @@
+def liveEdgeScan(d,l):=if l=0 then 0 else let a:=if ce(l)=d then smFirst(e1(l))else 0;liveEdgeScan(d,e2(l))
+-- orNa records triples (owner, callee, next) in cell 359. The list is
+-- frozen after typeAll. smFirst may change a callee's proof status, so
+-- retain every edge, including duplicates, and always call smFirst anew.
+-- Cell 545 is private to the compilation: zero uninitialized, one disabled,
+-- otherwise a calloc block owned by this request and inherited at fork.
+-- Scratch uses no arena cells beyond the handle and never shifts node IDs.
+
+-- Bound scratch space. Oversize lists and invalid link spans take the
+-- original checked walk, preserving its input order and diagnostics.
+def liveEdgeCount(l,n):=
+if l=0 then n else if n>=262144||l<1024||l>=8388606 then 0 else
+liveEdgeCount(e2(l),n+1)
+
+-- Each bucket is (head,tail). Its zero-terminated records hold (link,next).
+-- Append in list order. Bucket collisions cost a comparison at lookup.
+def liveEdgeAppend(table,l,p):=
+if l=0 then 0 else
+let bucket:=table+(ce(l)%4093)*16;
+let tail:=rtLoad(bucket+8);
+let prev:=if tail=0 then bucket else tail+8;
+let a:=rtStore(p,l);
+let b:=rtStore(prev,p);
+let c:=rtStore(bucket+8,p);
+liveEdgeAppend(table,e2(l),p+16)
+
+def liveEdgeIndex(l):=
+let n:=liveEdgeCount(l,0);
+if n=0 then 1 else
+let tab:=sys_calloc(1,8+(4093+n)*16);
+if tab=0 then 1 else
+let header:=rtStore(tab,l);
+let fill:=liveEdgeAppend(tab+8,l,tab+8+4093*16);
+tab
+
+-- Filtering this one bucket by exact owner yields exactly the same
+-- ordered subsequence as filtering the complete list by that owner.
+def liveEdgeVisit(d,p):=
+if p=0 then 0 else
+let l:=rtLoad(p);
+let a:=if ce(l)=d then smFirst(e1(l))else 0;
+liveEdgeVisit(d,rtLoad(p+8))
+
+def smCalls(d,l):=
+if l=0 then 0 else if l!=ce(359)then liveEdgeScan(d,l)else
+let tab:=if ce(545)=0 then put(545,if liveFlag("FIRE_LIVE_EDGES")then liveEdgeIndex(l)else 1)else ce(545);
+if tab=1 then liveEdgeScan(d,l)else if rtLoad(tab)!=l then liveEdgeScan(d,l)else
+liveEdgeVisit(d,rtLoad(tab+8+(d%4093)*16))

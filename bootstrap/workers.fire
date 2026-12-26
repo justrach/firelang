@@ -29,12 +29,18 @@ def wFind(s,m):=let p:=ce(301);let b:=ce(160);let r:=p-(p-ce(308))%16777216;if p
 def wDone():=let m:=ce(302)+16;let a:=rtStore(m,ce(306))+rtStore(m+8,ce(307))+put(301,ce(301)+2);sys_write(rtWord(m-4),m,16)
 -- wWait
 def wW(g):=let f:=ce(302);let a:=rtLoad(f+64+g*8);if a!=0||sys_read(rtWord(f+8),f+16,16)!=16 then a else let b:=rtStore(f+64+rtLoad(f+16)*8,rtLoad(f+24));wW(g)
+-- One byte per claim, stored as group minus one. Only the initial
+-- handoff to a waiting process is discarded, before it forks workers.
+def wIn(f):=if sys_read(rtWord(f),f+16,1)!=1 then sys__exit(0)else byte(f,16)+1
 -- Called before each declaration. Workers claim the groups in source order.
-def wNext(g):=let s:=ce(304);let f:=ce(302);let c:=ce(306);if s=0||c=g&&s!=2 then 0 else if s=3 then put(306,g)+put(301,wW(g))else if c>=g then put(304,if c=g then 1 else 2)else let a:=if s=1 then wDone()else 0;if sys_read(rtWord(f),f+16,8)!=8 then sys__exit(0)else let b:=put(306,rtLoad(f+16))+put(307,ce(301))+put(304,2);wNext(g)
+def wNext(g):=let s:=ce(304);let f:=ce(302);let c:=ce(306);if s=0||c=g&&s!=2 then 0 else if s=3 then put(306,g)+put(301,wW(g))else if c>=g then put(304,if c=g then 1 else 2)else let a:=if s=1 then wDone()else 0;let b:=put(306,wIn(f))+put(307,ce(301))+put(304,2);wNext(g)
 -- wFork
-def wk(a,n):=let c:=if n=0 then 4294967295 else sys_P_fork()%4294967296;if c=0 then(let i:=sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(ce(302)+4));let j:=if ce(8)=0 then 0 else if sys_read(rtWord(ce(302)),ce(302)+16,8)!=8 then sys__exit(0)else Cl(8)+wk(a,n-1);let r:=ce(308)+(n-1)*16777216;let b:=sys_memcpy(r,ce(150),ce(151))+put(150,r)+put(301,r+8388624)+put(304,2)+smDe(a);let e:=if ce(304)=1 then wDone()else 0;sys__exit(0))else if c>2147483647||ce(8)!=0 then 0 else wk(a,n-1)
--- A pipe holds at least 4096 bytes: 256 claims of 8 bytes, or 256 messages of 16.
-def wCl(f,i):=let a:=rtStore(f+16,i);if i>256 then sys_P_close(rtWord(f+4))else let b:=sys_write(rtWord(f+4),f+16,8);wCl(f,i+1)
+def wk(a,n):=let c:=if n=0 then 4294967295 else sys_P_fork()%4294967296;if c=0 then(let i:=sys_P_close(0)+sys_P_close(1)+sys_P_close(2)+sys_P_close(rtWord(ce(302)+4))+sys_P_close(rtWord(ce(302)+8));let j:=if ce(8)=0 then 0 else (let w:=wIn(ce(302));Cl(8)+wk(a,n-1));let r:=ce(308)+(n-1)*16777216;let b:=sys_memcpy(r,ce(150),ce(151))+put(150,r)+put(301,r+8388624)+put(304,2)+smDe(a);let e:=if ce(304)=1 then wDone()else 0;sys__exit(0))else if c>2147483647||ce(8)!=0 then 0 else wk(a,n-1)
+-- The entire dispatch fits even in a 512-byte pipe. The parent can
+-- start draining 16-byte replies even if workers stop reading claims.
+-- Group 256 maps to byte 255. Batch dispatch starts at zero and drops
+-- its first byte as a wakeup, so at most 257 bytes are written.
+def wCl(f,i):=let a:=sB(f,16,i-1);if i>256 then sys_P_close(rtWord(f+4))else let b:=sys_write(rtWord(f+4),f+16,1);wCl(f,i+1)
 -- Let the workers claim the groups from g on. An incremental check starts only one
 -- process. That waits for a claim, starts the others and becomes a worker. It gets
 -- one when the check has met many new questions (165), or never.

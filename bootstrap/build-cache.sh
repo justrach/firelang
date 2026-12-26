@@ -77,6 +77,9 @@ cache_setup() {
     # System libraries live in the dyld shared cache. Track the OS build,
     # SDK and actual toolchain, not the nonexistent /usr/lib files.
     set -- "${1:-$root/bootstrap/link.sh}" "$store" "$tools/clang" "$tools/ld" "$sdk_dir/SDKSettings.plist" /System/Library/CoreServices/SystemVersion.plist
+    if [ "${prepared-}" = --await-plan ]; then
+        set -- "$@" "$tools/nm" /usr/bin/xcrun /usr/bin/xcode-select
+    fi
     solver=$(cache_solver Darwin "$root/.fire-build/firec" "$tools") || return 0
     if [ -n "$solver" ]; then set -- "$@" "$solver"; fi
     stamp=$(exec /usr/bin/stat -Lf '%z:%u:%Lp:%i:%Fm:%Fc' "$@" 2>/dev/null) || return 0
