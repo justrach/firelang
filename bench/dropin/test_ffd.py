@@ -445,12 +445,50 @@ def version_of(ref_fd):
     return tuple(int(x) for x in re.findall(r'\d+', text)[:3])
 
 
+def check_sibling_rules(candidate, ref_fd, base, env):
+    """Check full paths, inherited exceptions and root-specific rules after work sharing."""
+    place = base / 'sibling-rules'
+    roots = [f'root-{i}' for i in range(5)]
+    for i, root in enumerate(roots):
+        write(place / root / '.ignore', f'private-{i}\n*.tmp\n')
+        for j in range(len(roots)):
+            write(place / root / f'private-{j}')
+
+    # One busy root gives the others work after their seed stacks empty.
+    # The chain crosses the descriptor limit before the fan-out. Most
+    # names are longer than the initial space reserved for each child.
+    branch = place / roots[-1] / Path(*(['d'] * 17))
+    write(branch / '.ignore', 'lc*\n!lc-visible\n')
+    widths = (7, 8, 9, 15, 16, 17, 31, 32, 33, *range(224, 255))
+    for i, width in enumerate(widths):
+        child = branch / (f'{i:02}' + 'n' * (width - 2))
+        if i % 3 == 0:
+            write(child / '.fdignore', '!keep.tmp\n!.keep/\n')
+        for name in ('plain', 'lc-visible', 'lc-hide', 'keep.tmp', 'drop.tmp', '.keep/item'):
+            write(child / name)
+
+    def few_files():
+        resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16))
+
+    for workers, order, limit in (('-j1', roots, few_files), ('-j4', roots, few_files),
+                                  ('-j4', roots[::-1], None)):
+        args = [workers, '--max-buffer-time', '100000', '--show-errors', '-0', '-t', 'f', '.', *order]
+        ref, cand = (subprocess.run([str(tool), *args], cwd=place, env=env, stdin=subprocess.DEVNULL,
+                                    preexec_fn=limit, capture_output=True, timeout=30) for tool in (ref_fd, candidate))
+        if (ref.returncode or ref.stderr or ref.stdout.count(b'/plain\0') != len(widths)
+                or (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+            raise AssertionError(f'sibling rules {args!r}: expected rc={ref.returncode}, {len(ref.stdout)} bytes, '
+                                 f'err={ref.stderr[:160]!r}; got rc={cand.returncode}, {len(cand.stdout)} bytes, '
+                                 f'err={cand.stderr[:160]!r}')
+    return 3
+
+
 def check_rule_roots(candidate, ref_fd, base):
     """Check raw output on small result sets, including threaded searches."""
     home = base / 'rule-home'
     home.mkdir()
     env = make_env(home)
-    passed = 0
+    passed = check_sibling_rules(candidate, ref_fd, base, env)
 
     def compare(args):
         nonlocal passed
@@ -512,6 +550,20 @@ def check_rule_roots(candidate, ref_fd, base):
     for paths in (['./alpha', 'beta'], ['beta', './alpha']):
         for workers in ('-j1', '-j4'):
             compare([workers, '-t', 'f', 'show|hide', *paths, *roots])
+
+    # An inherited prefix, a local suffix and an exception in a third
+    # block. 'kh' and 'lc' collide at slot 63. A one-byte rule has no
+    # prefix or suffix key and must still be considered in its subtree.
+    inner = buckets / 'masks' / 'inner'
+    write(buckets / 'masks/.ignore', '*.zz\ncache/\n')
+    write(inner / '.fdignore', '!keep.zz\n!.keep/\n')
+    write(inner / 'general/.ignore', '?\n!z\n')
+    for name in ('lc-skip', 'kh-show', 'keep.zz', 'skip.zz', 'x', 'general/x', 'general/z',
+                 'cache/item', 'general/skip.zz', '.keep/hit', '.skip/not-visible'):
+        write(inner / name)
+    for workers in ('-j1', '-j4'):
+        for options in ([], ['-H'], ['-E', '*kh*'], ['-t', 'f', '-e', 'zz']):
+            compare([workers, '--max-buffer-time', '100000', *options, '.', 'masks'])
 
     # Backtracking after a star must still try overlapping starts.
     # A pending end assertion or a word boundary cannot be skipped.
