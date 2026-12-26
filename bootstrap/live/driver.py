@@ -76,7 +76,8 @@ def run(mode, action, source, output, library, solver, target):
     inputs = (source, STD)
     tools = [HOST, BUILD / "firelive.sha256", BUILD / "firec", ROOT / "firec", BOOT / "live/driver.py",
              BOOT / "proofcache.c", BOOT / "build-live.sh", BOOT / "try/shake.awk", BOOT / "link.sh",
-             BOOT / "build-cache.sh"]
+             BOOT / "build-cache.sh", BUILD / "resident-profile", ROOT / "bench/resident_profile.py",
+             ROOT / "bench/resident_variants/emit.fire", ROOT / "bench/resident_variants/scan.fire"]
     if solver:
         tools.append(solver)
 

@@ -13,6 +13,11 @@ on:
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
       - 'bench/test_tune_gate.py'
+      - 'bench/elite_*.py'
+      - 'bench/resident_profile.py'
+      - 'bench/test_resident_profile.py'
+      - 'bench/test_map_elites.py'
+      - 'bench/test_proof_text.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   pull_request:
@@ -27,6 +32,11 @@ on:
       - 'bench/build_edits.py'
       - 'bench/tune_*.py'
       - 'bench/test_tune_gate.py'
+      - 'bench/elite_*.py'
+      - 'bench/resident_profile.py'
+      - 'bench/test_resident_profile.py'
+      - 'bench/test_map_elites.py'
+      - 'bench/test_proof_text.py'
       - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   workflow_dispatch:
@@ -67,6 +77,9 @@ jobs:
           echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: sh bootstrap/build.sh --seed
       - run: python3 -B bench/test_tune_gate.py
+      - run: python3 -B bench/test_map_elites.py
+      - run: python3 -B bench/test_proof_text.py
+      - run: python3 -B bench/test_resident_profile.py
       - run: python3 -B bench/check_function_cache.py
       - run: python3 -B bench/check_front_cache.py
       - run: python3 -B bench/check_language.py --only options.txt
@@ -103,9 +116,8 @@ jobs:
           fetch-depth: 0
       - *linux-dependencies
       - run: sh bootstrap/build.sh --seed
-      - run: python3 -B bench/test_tune_gate.py
       - run: python3 -Bu bench/tune_self.py --output timings/self.json
-      - run: python3 -Bu bench/tune_resident.py --output timings/resident
+      - run: python3 -Bu bench/tune_resident.py --skip 12 --output timings/resident
       - uses: actions/upload-artifact@v4
         if: always()
         with:

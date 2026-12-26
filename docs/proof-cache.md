@@ -84,6 +84,14 @@ rules still apply, including reuse after a restart. The two helper binaries
 have distinct fingerprints, so the first resident build can be cold even
 after an ordinary incremental build.
 
+### Choosing settings locally
+
+The optional [resident settings search](resident-tuning.md) compares
+worker limits, worker startup and two ways to produce the same proof text.
+Only a verified improvement can replace the local setting. The profile
+applies to future resident and watch sessions in this checkout.
+An explicit `FIRE_JOBS` takes precedence over the saved worker count.
+
 ### Auditing a resident session
 
 Set `FIRE_CACHE_VERIFY=1` with `--resident` or `--watch` to run the same

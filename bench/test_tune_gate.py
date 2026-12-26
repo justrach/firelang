@@ -3,7 +3,7 @@ import json
 import unittest
 
 from tune_gate import assess
-from tune_resident import same_work, shortlist, Variant
+from tune_resident import same_work
 
 
 def trial(a=90, b=90):
@@ -12,12 +12,6 @@ def trial(a=90, b=90):
 
 
 class Search(unittest.TestCase):
-    def test_shortlist_weights_projects_equally(self):
-        modes = [Variant(), Variant(scan=True), Variant(emit=True)]
-        totals = {'fdu': {'default': [100], 'scan': [80], 'emit': [99]},
-                  'ffd': {'default': [1000], 'scan': [985], 'emit': [900]}}
-        self.assertEqual(shortlist(totals, modes), Variant(scan=True))
-
     def test_counters(self):
         base = 'proofs 8 hits, 1 misses, 7 hits in memory, functions 1 hits, 0 misses, 0 skipped, front parsed=2 typed=1 proved=7'
         same_work('edit', {'default': base, 'scan': base})

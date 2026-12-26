@@ -6,10 +6,15 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 umask 077
 live=.fire-build/firelive
+setting=${1:-default}
 . ./bootstrap/build-cache.sh
 # Include the expanded list of inputs as well as file contents. A checkout
 # can remove a compiler source or restore a file with an older timestamp.
 live_inputs() {
+    if [ "$setting" != default ]; then
+        printf 'setting %s\n' "$setting"
+        library_digest bench/resident_profile.py bench/resident_variants/emit.fire bench/resident_variants/scan.fire || return 1
+    fi
     library_digest .fire-build/firec bootstrap/build-live.sh bootstrap/build-cache.sh \
         bootstrap/proofcache.c bootstrap/try/shake.awk bootstrap/live/*.c bootstrap/live/*.h \
         bootstrap/live/*.fire bootstrap/*.fire
@@ -25,7 +30,16 @@ if live_current; then exit 0; fi
 work=$(mktemp -d "$PWD/.fire-build/live.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM HUP
-awk -f bootstrap/try/shake.awk bootstrap/live/*.fire bootstrap/*.fire > "$work/live.fire"
+sources=bootstrap/live
+if [ "$setting" != default ]; then
+    # Use the exact override order tested by the search. The local profile
+    # contains just a setting name and receipt. All code is from this tree.
+    sources=$work/sources
+    mkdir "$sources"
+    cp bootstrap/live/*.fire "$sources/"
+    python3 -I -B bench/resident_profile.py "$setting" "$sources"
+fi
+awk -f bootstrap/try/shake.awk "$sources"/*.fire bootstrap/*.fire > "$work/live.fire"
 .fire-build/firec --system fire_compile < "$work/live.fire" > "$work/compiler.o"
 set -- -lsqlite3
 system=$(uname -s)

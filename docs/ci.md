@@ -17,6 +17,14 @@ builds, one-shot incremental builds, and two resident sessions, one using
 the compiler at `ade05c09` and one using the proposed changes. The script
 checks full executable equality and reports wall time without a speed gate.
 
+A separate Linux job runs the [compiler settings search](resident-tuning.md)
+in an isolated checkout. It uses `--skip 12` to reserve a separate set of
+validation edits. The `linux-compiler-search` artifact contains an
+offline HTML comparison, the decisions, raw samples and a self-build
+experiment. An inconclusive speed result is a normal outcome. Failed builds,
+changed executables, altered proof counts and missed contract violations
+fail the job. No runner settings are published to other machines.
+
 ## Linux
 
 The x64 job installs LLVM, QEMU, the ARM64 cross compiler and its libc development headers. The [code generation jobs](../.github/workflows/codegen.yml) on x64 and ARM64 use `llvm-objdump` for the six-target SIMD test. GNU objdump on Linux may lack Mach-O support.

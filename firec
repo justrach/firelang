@@ -522,7 +522,16 @@ if [ -n "$live" ]; then
     original_input=$input
     if [ "$action" = build ]; then output_path; fi
     ensure_compiler
-    /bin/sh "$root/bootstrap/build-live.sh" >&2
+    live_setting=default
+    if [ -f "$root/.fire-build/resident-profile" ] && [ -f "$root/bench/resident_profile.py" ]; then
+        choice=$(python3 -I -B "$root/bench/resident_profile.py")
+        live_setting=${choice%:*}
+        if [ -z "${FIRE_JOBS+x}" ] && [ "${choice#*:}" != 0 ]; then
+            FIRE_JOBS=${choice#*:}
+            export FIRE_JOBS
+        fi
+    fi
+    /bin/sh "$root/bootstrap/build-live.sh" "$live_setting" >&2
     # Resolve the library used by the resident compiler once. The driver
     # watches that file for replacement alongside the compiler and helper.
     # shellcheck source=bootstrap/build-cache.sh
