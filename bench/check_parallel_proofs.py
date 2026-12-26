@@ -206,10 +206,17 @@ def main():
             failed.append('too few useful random files')
 
         taker = build((opts.compiler, source, tmp, 'no solver', *NO_SOLVER))
+        answered = 0
         for t in TOOLS:
-            if run(taker, tools[t], 3) != run(opts.compiler, tools[t], 1):
-                failed.append(f'the workers do not answer every query of {t}')
-        print('the workers answer every query of the tools', flush=True)
+            got = run(taker, tools[t], 3)
+            want = run(opts.compiler, tools[t], 1)
+            if got != want:
+                failed.append(f'worker-only proof mismatch for {t}, objects equal={got[1] == want[1]}, '
+                              f'workers exited {got[0]} with {got[2][:500]!r}, '
+                              f'serial exited {want[0]} with {want[2][:500]!r}')
+            else:
+                answered += 1
+        print(f'workers answered all queries for {answered}/{len(TOOLS)} tools', flush=True)
 
         def planted(job):
             i, (name, worker, guard, text, right) = job

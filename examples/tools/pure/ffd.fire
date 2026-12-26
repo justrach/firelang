@@ -3828,10 +3828,10 @@ partial def rarely(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, t: u64, f
 -- noLine(), and the size of the entry before it.
 def entryWord(t: u64, n: u64, flags: u64, back: u64) : u64 := Bit.or(Bit.or(t, Bit.shl(n, 8)), Bit.or(flags, Bit.shl(back, 32)))
 
--- Prove the two flag combinations separately so neither query has to
--- expand both encodings at once.
+-- The upper field cannot affect either lower field, even when a
+-- larger offset is passed in and only its low 32 bits are retained.
 theorem entryWordsKeepTheirParts(t: u64, n: u64, back: u64) :
-  t < 256 && n < 65536 && back < 65536 →
+  t < 256 && n < 65536 →
     Bit.and(entryWord(t, n, leaf(), back), 255) = t && nameLength(entryWord(t, n, leaf(), back)) = n := by decide
 
 theorem hiddenEntriesKeepTheirParts(t: u64, n: u64, back: u64) :
