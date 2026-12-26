@@ -18,7 +18,7 @@ import check_audit_policy as audit
 from check_1brc import exact
 from hbench import run as hbench
 
-BLOOD = '1c9f7c9e9c0fb58f33ff773e462a81bbc2b7d254'
+BLOOD = '889a66e2328fad7e34522456217e9d1ddb73f9c4'
 INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
