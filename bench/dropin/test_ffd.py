@@ -693,6 +693,37 @@ def check_git_excludes(candidate, ref_fd, base):
     return passed
 
 
+def check_nested_rules(candidate, ref_fd, base, env):
+    """Sibling directories have the same rule names but different contents."""
+    cwd = base / 'nested-rules'
+    # Four waiting roots let -j4 start all workers before loading any of their rules.
+    sides = ('left', 'right', 'north', 'south')
+    for side, other in zip(sides, sides[1:] + sides[:1]):
+        repo = cwd / 'tree' / side / 'repo'
+        for rule, kind in (('.git/info/exclude', 'exclude'), ('.gitignore', 'git'),
+                           ('.fdignore', 'fd'), ('.ignore', 'plain')):
+            write(repo / rule, f'{side}-{kind}.txt\n')
+            for prefix in (side, other):
+                write(repo / 'deep' / f'{prefix}-{kind}.txt')
+        write(repo / 'more-rules', 'via-link.txt\n')
+        (repo / 'deep/.ignore').symlink_to('../more-rules')
+        write(repo / 'deep/via-link.txt')
+    (cwd / 'alias').symlink_to('tree/left', target_is_directory=True)
+
+    passed = 0
+    for j in ('-j1', '-j4'):
+        for paths in (['.', 'tree'], ['.', *(f'tree/{s}' for s in sides)],
+                      ['--base-directory', 'tree', '.', *sides],
+                      ['-L', '.', 'alias'], ['--no-require-git', '.', 'tree'], ['-I', '.', 'tree']):
+            args = [j, '--max-buffer-time', '100000', '--show-errors', '-0', '-e', 'txt', *paths]
+            ref, cand = (run_tool(tool, args, cwd, env) for tool in (ref_fd, candidate))
+            if (ref.returncode or ref.stderr or not ref.stdout or
+                    (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr)):
+                raise AssertionError(f'nested rules {args!r}: expected {ref!r}, got {cand!r}')
+            passed += 1
+    return passed
+
+
 def check_rule_roots(candidate, ref_fd, base):
     """Check raw output on small result sets, including threaded searches."""
     home = base / 'rule-home'
@@ -704,6 +735,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_rule_transitions(candidate, ref_fd, base, env)
     passed += check_git_excludes(candidate, ref_fd, base)
+    passed += check_nested_rules(candidate, ref_fd, base, env)
 
     def compare(args):
         nonlocal passed
@@ -801,9 +833,32 @@ def check_rule_roots(candidate, ref_fd, base):
     (probe / 'link').mkdir()
     (probe / 'link/dangling').symlink_to('missing')
     (probe / 'alias').symlink_to('empty', target_is_directory=True)
+    # An empty directory remains a result. Nonempty and name-filtered
+    # parents must still be searched, even through a followed link.
+    for name in ('parent/leaf', 'parent/.hidden/leaf', 'parent/ignored.skip/leaf', 'other/inner/leaf'):
+        (probe / name).mkdir(parents=True)
+    write(probe / 'parent/zero', b'')
+    (probe / 'via-parent').symlink_to('parent', target_is_directory=True)
     for workers in ('-j1', '-j4'):
         for options in ([], ['-H', '-I'], ['-L'], ['-d', '1']):
             compare([workers, '--max-buffer-time', '100000', '-0', '-t', 'e', '-t', 'd', *options, '.', 'empty-probe'])
+        common = [workers, '--max-buffer-time', '100000', '-0']
+        for options in (['-t', 'e'], ['-t', 'e', '-t', 'f'], ['-t', 'd', '-t', 'f', '-t', 'e'],
+                        ['-t', 'd', '-t', 'f', '--one-file-system'], ['-t', 'e', '-L', '--one-file-system']):
+            compare([*common, *options, '.', 'empty-probe'])
+        compare([*common, '-H', '-I', '-L', '-t', 'e', '-t', 'd', '^leaf$', 'empty-probe'])
+        compare([*common, '--one-file-system', '-t', 'e', '.', 'empty-probe/via-parent', 'empty-probe/other'])
+
+        # Validating a supplied root is independent of recording its device.
+        # Include both all-invalid and mixed lists, with one diagnostic per bad root.
+        for flags in ([], ['--one-file-system']):
+            for paths in (['missing-root'], ['empty-probe/parent/zero', 'empty-probe/other']):
+                args = [*common, *flags, '--show-errors', '.', *paths]
+                ref, cand = (run_tool(tool, args, buckets, env) for tool in (ref_fd, candidate))
+                if (not ref.stderr or (cand.returncode, cand.stdout, cand.stderr) !=
+                        (ref.returncode, ref.stdout, ref.stderr)):
+                    raise AssertionError(f'root validation {args!r}: expected {ref!r}, got {cand!r}')
+                passed += 1
 
     # Backtracking after a star must still try overlapping starts.
     # A pending end assertion or a word boundary cannot be skipped.

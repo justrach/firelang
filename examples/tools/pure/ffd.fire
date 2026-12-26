@@ -2355,9 +2355,12 @@ partial def exists(cfg: Bytes, prefix: Bytes, name: Bytes) : bool uses [Io] :=
   let e := statAt(Io.cwd, byteBufBytes(p), mutStat(st), true);
   e = 0
 
-partial def loadNamed(a: ByteBuf, cfg: Bytes, prefix: Bytes, name: Bytes, class: u64) : ByteBuf uses [Io] :=
-  let p := pathTo(cfg, prefix, name);
-  let a1 := loadFile(a, byteBufBytes(p));
+-- The walk already has the containing directory open. Ancestor rules and
+-- linked worktree paths still start at the working directory.
+partial def loadNamed(a: ByteBuf, cfg: Bytes, prefix: Bytes, dir: u64, name: Bytes, class: u64) : ByteBuf uses [Io] :=
+  let a1 := if dir != Io.cwd then loadOpened(a, openRead(dir, name)) else
+    let p := pathTo(cfg, prefix, name);
+    loadFile(a, byteBufBytes(p));
   let block := at(byteBufBytes(a1), aBlock());
   put(a1, Bit.add(aOwn(), class), block)
 
@@ -2384,17 +2387,17 @@ partial def loadLinkedExclude(a: ByteBuf, cfg: Bytes, prefix: Bytes) : ByteBuf u
   else if byteAt(byteBufBytes(dir), 0) = 0 || byteAt(byteBufBytes(common), 0) = 0 then put(a, aStarved(), 1) else
   let base := if byteAt(byteBufBytes(common), 0) = 46 then append(byteBuf(0), byteBufBytes(dir)) else byteBuf(0);
   let repository := append(base, byteBufBytes(common));
-  loadNamed(a, cfg, byteBufBytes(repository), lit("/info/exclude"), kGitExclude())
+  loadNamed(a, cfg, byteBufBytes(repository), Io.cwd, lit("/info/exclude"), kGitExclude())
 
 -- Compile the ignore files of the directory `prefix` into aOwn.
-partial def loadOwn(a: ByteBuf, cfg: Bytes, prefix: Bytes, found: u64, git: bool) : ByteBuf uses [Io] :=
+partial def loadOwn(a: ByteBuf, cfg: Bytes, prefix: Bytes, dir: u64, found: u64, git: bool) : ByteBuf uses [Io] :=
   let a0 := clearWords(a, Bit.add(aOwn(), kFdignore()), Bit.add(aOwn(), kGitGlobal()));
-  let a1 := if has(found, foundFdignore()) then loadNamed(a0, cfg, prefix, lit(".fdignore"), kFdignore()) else a0;
-  let a2 := if has(found, foundIgnore()) then loadNamed(a1, cfg, prefix, lit(".ignore"), kIgnore()) else a1;
-  let a3 := if git && has(found, foundGitignore()) then loadNamed(a2, cfg, prefix, lit(".gitignore"), kGitignore()) else a2;
+  let a1 := if has(found, foundFdignore()) then loadNamed(a0, cfg, prefix, dir, lit(".fdignore"), kFdignore()) else a0;
+  let a2 := if has(found, foundIgnore()) then loadNamed(a1, cfg, prefix, dir, lit(".ignore"), kIgnore()) else a1;
+  let a3 := if git && has(found, foundGitignore()) then loadNamed(a2, cfg, prefix, dir, lit(".gitignore"), kGitignore()) else a2;
   if !git || !has(found, foundGit()) then a3
   else if has(found, foundGitFile()) then loadLinkedExclude(a3, cfg, prefix)
-  else loadNamed(a3, cfg, prefix, lit(".git/info/exclude"), kGitExclude())
+  else loadNamed(a3, cfg, prefix, dir, lit(".git/info/exclude"), kGitExclude())
 
 def pushElement(els: ByteBuf, class: u64, block: u64, skip: u64, text: u64, len: u64) : ByteBuf :=
   if block = 0 then els else
@@ -2506,7 +2509,13 @@ partial def enter(a: ByteBuf, cfg: Bytes, names: Bytes, i: u64, q: u64, bits: u6
   let border := vcs && !has(bits, bNoRequireGit()) && Bit.and(found, 3) != 0;
   let before := at(byteBufBytes(a), Bit.add(list, lGit())) != 0;
   let git := vcs && (before || border);
-  let a1 := loadOwn(a, cfg, byteBufBytes(prefix), found, git);
+  -- Windows resolves relative handles back to paths. Keep the path lookup
+  -- there, with --base-directory and near the system path limit.
+  let state := at(byteBufBytes(a), q);
+  let longest := lit(".git/info/exclude");
+  let byPath := Io.target = 2 || Io.target = 5 || at(cfg, cWhere()) != 0;
+  let dir := if state < 2 || byPath || tooLong(Bit.add(n, byteLen(longest)), bits) then Io.cwd else state - 2;
+  let a1 := loadOwn(a, cfg, byteBufBytes(prefix), dir, found, git);
   -- fd takes "./" from the front of a path twice, but once from that of a directory with rules. If both
   -- are there, it no longer sees that the path is below the directory.
   let skip := if startsWith(byteBufBytes(prefix), lit("././")) then 4 else n;
@@ -3846,6 +3855,16 @@ partial def teach(d: ByteBuf, cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64
   let j := Bit.shr(r, 32);
   learn(d, cfg, state, if j < byteBufLen(p) then byteAt(byteBufBytes(p), j) else 256)
 
+-- With -t e, statFits can accept a directory only after reading it to EOF
+-- without seeing any children. A rejected name may still have matching children.
+def knownEmpty(types: u64, fits: u64) : bool :=
+  fits = 1 && has(types, typeEmpty())
+
+theorem emptyProbeNeedsSuccess(types: u64) :
+  !knownEmpty(types, 0) && !knownEmpty(types, 2) &&
+    !knownEmpty(typeDir() + typeFile(), 1) &&
+    knownEmpty(Bit.or(types, typeEmpty()), 1) := by decide
+
 -- What the rarer options add for the entry at names[i..], of type `t`, which so far is to be shown
 -- or not, as `fits` says like statFits: leaf() or noLine() or both. starved() if there were no
 -- descriptors to find out.
@@ -3855,7 +3874,7 @@ partial def rarely(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, t: u64, f
   let show := fits = 1 && !inside;
   let early := at(a, Bit.add(q, qDepth())) < at(cfg, cMinDepth());
   let here := t = 4 && (!has(bits, bOneSystem()) || sameDevice(a, q, names, i, bits));
-  let enter := here && !inside && !(show && !early && has(bits, bPrune()));
+  let enter := here && !inside && !knownEmpty(at(cfg, cTypes()), fits) && !(show && !early && has(bits, bPrune()));
   Bit.or(if show then 0 else noLine(), if enter then 0 else if t = 4 && !here then leaf() + elsewhere() else leaf())
 
 -- An entry that was decided about: its type, the length of its name, the flags leaf() and
@@ -6556,7 +6575,7 @@ partial def aboveRules(a: ByteBuf, els: ByteBuf, cfg: Bytes, real: Bytes, end: u
   let marker := joined(byteBufBytes(dir), lit(".git"));
   let kind := if here then kindAt(byteBufBytes(marker)) else 0;
   let found := foundIgnore() + foundFdignore() + foundGitignore() + (if kind = 8 then foundGit() + foundGitFile() else if kind != 0 then foundGit() else 0);
-  let a1 := loadOwn(a, cfg, byteBufBytes(dir), found, here);
+  let a1 := loadOwn(a, cfg, byteBufBytes(dir), Io.cwd, found, here);
   let e1 := ownElements(els, byteBufBytes(a1), kFdignore(), skip, Bit.add(text, end), Bit.sub(byteLen(real), end));
   aboveRules(a1, e1, cfg, real, afterLast(real, 0, end - 1, 47), repo, text, skip)
 
@@ -6592,8 +6611,11 @@ partial def pushRoot(a: ByteBuf, cfg: Bytes, prefix: Bytes) : ByteBuf uses [Io, 
   let bits := at(cfg, cBits());
   if has(bits, bContains()) && contains(cfg, prefix, cStrings()) then a else
   let path := pathTo(cfg, prefix, lit(""));
-  let st := statNew();
-  let e := statAt(Io.cwd, byteBufBytes(path), mutStat(st), true);
+  -- rootPrefixes already checked the supplied paths. Only --one-file-system
+  -- needs the device of each accepted root.
+  let device := if !has(bits, bOneSystem()) then 0 else
+    let st := statNew();
+    if statAt(Io.cwd, byteBufBytes(path), mutStat(st), true) = 0 then statDev(st) else 0;
   let ignoring := !has(bits, bNoIgnore());
   let real := if ignoring then realPath(byteBufBytes(path)) else byteBuf(0);
   let up := if byteBufLen(real) < 2 then 0 else afterLast(byteBufBytes(real), 0, byteBufLen(real) - 1, 47);
@@ -6608,7 +6630,7 @@ partial def pushRoot(a: ByteBuf, cfg: Bytes, prefix: Bytes) : ByteBuf uses [Io, 
   let list := at(byteBufBytes(a2), aBlock());
   let q := wordCount(byteBufBytes(a2));
   let a3 := put(put(patch(pushRecord(a2, n, base), Bit.shl(Bit.add(q, qPrefix()), 3), prefix, 0, n), Bit.add(q, qList()), list), Bit.add(q, qDepth()), 1);
-  put(put(add(a3, aWaiting(), 1), Bit.add(q, qDevice()), if e = 0 then statDev(st) else 0), Bit.add(q, qFd()), Io.cwd)
+  put(put(add(a3, aWaiting(), 1), Bit.add(q, qDevice()), device), Bit.add(q, qFd()), Io.cwd)
 
 -- Push the roots, the last one first. all[0..end) are their prefixes, each with a NUL after it.
 partial def pushRoots(a: ByteBuf, cfg: Bytes, all: Bytes, end: u64) : ByteBuf uses [Io, Dir] :=
