@@ -94,6 +94,36 @@ What does not fit is told, not cut: a width, a precision or a text of 1 GiB or m
 
 For supported GNU extensions, diagnostic messages and differences on macOS, see [GNU awk features in fawk](../../docs/gnu-awk.md).
 
+### Comparing two native Fire compilers
+
+For [#182](../../docs/formal-compiler-proofs.md#code-generators-reviewed-in-182),
+repeat the following on each native ARM64 or x86-64 host. Start in a seeded
+checkout with the reference tools installed. Use a new output directory.
+
+```sh
+git worktree add --detach ../fire-915e978 915e978
+(cd ../fire-915e978 && sh bootstrap/build.sh --seed)
+python3 -B bench/dropin/check_compiler_pair.py --baseline-tree ../fire-915e978 \
+    --out .fire-build/paired-tools
+```
+
+The script copies the historical Fire sources once and builds them with
+each compiler's own launcher, linker and runtime. The layout of `Stat`
+changed, so a shared runtime is unsafe. Both release binaries must pass
+the current `test_*.py` suite for their tool. The untimed report records
+source and compiler hashes, runtime inputs, `--axioms`, dev and release
+symbols and libraries, and the test logs. A failure rejects the selection
+and keeps both sets of binaries out of the output directory.
+
+Use `--only fgrep` to check just one tool. To test a backport, supply the
+same directory of checked programs to both with `--source-dir DIR`. Label
+that comparison with the source hashes and report it separately. Only
+after the selected suites pass, use each of `paired-tools/current` and
+`paired-tools/baseline` as `--candidate-dir` with the same selections,
+public split and worker count in the runner below. Require exact reference
+parity on every workload and keep both reports with the build disclosures.
+Results include runtime changes as well as compiler changes.
+
 ## Normalized Benchmark Runner
 
 Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.

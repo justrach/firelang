@@ -133,6 +133,13 @@ current runtime writes fourteen. With the mixed setup, simple grep and
 jq probes failed. Both passed with the historical launcher and runtime. The two
 layouts need compatible runtimes before a CLI comparison can be meaningful.
 
+The [untimed CLI check](../bench/dropin/README.md#comparing-two-native-fire-compilers)
+keeps each runtime with its own compiler. On Apple Silicon, both checked
+builds of the historical `fdu` passed the binary audit but failed the
+current reference suite. Both printed a size and path for a directory
+that macOS `du` reported as unreadable without printing a row. Matching
+the runtimes alone does not restore CLI parity.
+
 ## Running Locally
 
 ```sh

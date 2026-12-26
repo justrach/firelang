@@ -54,8 +54,8 @@ def stage(root, baseline, tmp):
                      'shared': {path: digest(root / path) for path in inputs}}
 
 
-def output(*cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env={**os.environ, 'FIRE_CACHE': '0'})
+def output(*cmd, timeout=180):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env={**os.environ, 'FIRE_CACHE': '0'})
     if r.returncode:
         raise SystemExit(f'{cmd}: exit {r.returncode}\n{r.stderr}\n{r.stdout}')
     return r.stdout
@@ -81,17 +81,17 @@ def disclose(binary, unstripped=False):
     return {'sha256': digest(binary), 'nm': symbols, 'undefined': undefined, 'dependencies': deps}
 
 
-def build(driver, src):
-    manifest = output(driver, '--axioms', src)
+def build(driver, src, *, dest=None, timeout=180):
+    manifest = output(driver, '--axioms', src, timeout=timeout)
     allowed = {'runtime/os.c', 'runtime/heap.c', 'runtime/float.c', 'libc/stdio'}
     if (not {'mode: checked', 'proof: verified', 'non_standard_symbols: none'} <= set(manifest.splitlines())
             or set(re.findall(r'\[standard: ([^]]+)\]', manifest)) - allowed):
         raise SystemExit(f'{src}: unverified source or non-standard imports\n{manifest}')
-    path = driver.parent / src.stem
+    path = (dest or driver.parent) / src.stem
     # Linux release linking strips symbols. Also disclose the unstripped build.
     dev = path.with_suffix('.dev')
-    output(driver, 'build', '--profile', 'dev', src, '-o', dev)
-    output(driver, 'build', '--release', src, '-o', path)
+    output(driver, 'build', '--profile', 'dev', src, '-o', dev, timeout=timeout)
+    output(driver, 'build', '--release', src, '-o', path, timeout=timeout)
     return path, {'axioms': manifest, 'dev': disclose(dev, True), 'release': disclose(path)}
 
 
