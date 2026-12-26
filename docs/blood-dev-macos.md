@@ -2,6 +2,40 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-889a66e2) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire e8213372 and Blood dev at f09c97e2
+
+**Busy Mac diagnostic. This run does not qualify for release.** With four workers each, `ffd` took 4.2% longer than `bfd` across 56 file searches. Fire won 18 of those searches. Blood stayed ahead when we omitted each timing round in turn. Fire led on comparable cases for `fdu`, `fgrep`, `fjq` and `fawk`.
+
+We rebuilt [Fire e8213372](https://github.com/justrach/firelang/commit/e82133720f432aba1ea6c6b9aacaf3f82d51ec6d) and reproduced all five native tool binaries byte for byte. We built all five Blood tools from [dev at f09c97e2](https://github.com/anomalyco/blood/commit/f09c97e2fff0fcd2a1f247bb21fff1be05556c06) using the upstream seed. We verified that commit against the live branch immediately before timing on December 26, 2026 at 19:19 UTC. The branch had advanced to `c6419465` when timing ended. [Rebuilding that revision](evidence/blood-dev-f09c97e2/follow-up.json) changed all five executable hashes. The timings apply only to `f09c97e2`.
+
+CPU idle time had a minimum of 23% and a median of 57.5% before timing. Afterward the minimum was 30% and the median was 35%. Release measurements require at least 90% minimum and 95% median in both windows. The two release preflights failed before timing began. The separate diagnostic includes all measured rounds. Verification and Git activity overlapped the diagnostic’s opening idle samples.
+
+### What changed in file search
+
+Blood’s [regex engine](https://github.com/anomalyco/blood/blob/f09c97e2fff0fcd2a1f247bb21fff1be05556c06/pkg/regex/README.md#L63) prepares lookup tables in advance. [Fire now prepares the first lookup](https://github.com/justrach/firelang/commit/b4f1c79e) before sharing the search with workers. For a case-insensitive search for `abc`, 254 first bytes can restart the search immediately. Only `a` and `A` can start a match. If one alternative fails, the others still get a chance.
+
+Blood’s [parallel file search](https://github.com/anomalyco/blood/blob/f09c97e2fff0fcd2a1f247bb21fff1be05556c06/apps/bfd/par_walk.blood) and [scheduler](https://github.com/anomalyco/blood/blob/f09c97e2fff0fcd2a1f247bb21fff1be05556c06/pkg/walk/par_walk.blood) were unchanged since the previous local comparison. Its [filename matcher](https://github.com/anomalyco/blood/blob/f09c97e2fff0fcd2a1f247bb21fff1be05556c06/apps/bfd/pattern.blood#L1006-L1034) can check whether a filename matches without finding the position of the match. Recent [Unicode boundary changes](https://github.com/anomalyco/blood/commit/e253517c) affect specific regexes. These timings cannot isolate the effect of any one change.
+
+The five macOS suites passed 132,754 applicable checks, including 20 new `fd` comparisons. Eight jq comparisons were skipped due to host limitations. The audit passed 114 checks including 77 Lean files. The [freshness check](../bench/dropin/README.md#build-blood-from-source-on-apple-silicon-or-linux-x64) also rejected an earlier build at `1da1b07c`. We never timed that build.
+
+### Primary results at f09c97e2
+
+Fire matched all 136 reference outputs and exit codes. Blood matched 128. Two `bdu` and six `bawk` results differed from the reference. We excluded those cases from everyone’s timings. Two fileless awk controls are listed separately. Only unordered parallel file listings were sorted.
+
+The [normalized benchmark](../bench/dropin/bench_normalized.py) used two warmups and six fresh timed processes per tool and case, rotating the order. Each ratio is the geometric mean of per-case median Blood time divided by median Fire time. Above 1 favors Fire. The last column shows the range after dropping each round in turn. Forward and reverse split the same 56 searches by tree order.
+
+| Tools | Workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 56/56 | 18/56 | 0.9599× | 0.9400–0.9794× |
+| ffd forward | 4 | 28/28 | 9/28 | 0.9535× | 0.9238–0.9771× |
+| ffd reverse | 4 | 28/28 | 9/28 | 0.9662× | 0.9547–0.9876× |
+| fdu / bdu | 1 | 10/12 | 7/10 | 1.0213× | 1.0134–1.0309× |
+| fgrep / bgrep | 1 | 24/24 | 20/24 | 1.1551× | 1.1463–1.1627× |
+| fjq / bjq | 1 | 22/22 | 20/22 | 1.8074× | 1.7958–1.8205× |
+| fawk / bawk | 1 | 16/22 | 10/16 | 1.1807× | 1.1635–1.2005× |
+
+[Samples](evidence/blood-dev-f09c97e2/samples.tsv) · [Scores and exclusions](evidence/blood-dev-f09c97e2/summary.json) · [Builds](evidence/blood-dev-f09c97e2/builds.json) · [CPU activity](evidence/blood-dev-f09c97e2/activity.tsv) · [Inputs](evidence/blood-dev-f09c97e2/inputs.json) · [Proof and linked symbols](evidence/blood-dev-f09c97e2/symbols.txt) · [Checksums](evidence/blood-dev-f09c97e2/SHA256SUMS)
+
 ## Fire 56e0a802 and Blood dev at 6410e5ec
 
 **Busy Mac diagnostic. This run does not qualify for release.** CPU idle time had a minimum of 0% and a median of 36% before timing. Afterward the minimum was 46% and the median was 57.5%. Both windows missed the 90% minimum and 95% median requirements. The load makes small differences hard to interpret.
@@ -47,7 +81,7 @@ Blood’s [parallel search](https://github.com/anomalyco/blood/blob/6410e5eca62f
 
 Blood [builds regex transition tables in advance](https://github.com/anomalyco/blood/blob/6410e5eca62f27277903b08a8b7cc32903106a10/pkg/regex/README.md#L63). Fire now [prepares the first lookup](../examples/tools/pure/ffd.fire) before distributing work. For example, a case-insensitive search for `abc` can restart immediately on 254 possible first bytes. Only `a` and `A` could begin a match. When a pattern offers several alternatives, a failed first choice still leaves the others available.
 
-The change passed 20 additional one- and four-worker comparisons with `fd` and 720 randomized walks. Back-to-back development checks favored the new version on both trees overall. Individual cases split evenly, and separate runs on the larger tree gave mixed results. The timings above predate this change. A [four-byte loop](https://github.com/anomalyco/blood/commit/2348e64e) we also tried gave inconsistent results and remains out of the build.
+The change passed 20 additional one- and four-worker comparisons with `fd` and 720 randomized walks. Back-to-back development checks favored the new version on both trees overall. Individual cases split evenly, and separate runs on the larger tree gave mixed results. The timings for `56e0a802` predate this change. A [four-byte loop](https://github.com/anomalyco/blood/commit/2348e64e) we also tried gave inconsistent results and remains out of the build.
 
 ### Hosted Mac with Blood d6808653
 
