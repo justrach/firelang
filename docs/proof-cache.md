@@ -122,9 +122,11 @@ and releases the linker only once the entire object has been written.
 No live Z3 context crosses an edit boundary.
 
 When parallel proving is enabled, the session starts the worker pool
-after 32 uncached obligations that workers can split between them. It
-waits for a group's results only when it needs an answer. The worker's
-query, solver mode and context must still match.
+after a cluster of uncached obligations. A miss that can be shared across
+workers adds two to a counter. Each hit subtracts one, down to zero.
+The pool opens at 64 to avoid replaying the entire proof prefix for a
+few isolated misses. The compiler waits for a group's results only when
+it needs an answer. The worker's query, solver mode and context must match.
 
 [FrontCache.lean](../proofs/FrontCache.lean) models the prefix and replay
 invariants. It assumes the implementation tracks every input and restores
