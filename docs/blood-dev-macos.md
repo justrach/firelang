@@ -2,6 +2,43 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-889a66e2) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 56e0a802 and Blood dev at 6410e5ec
+
+**Busy Mac diagnostic. This run does not qualify for release.** CPU idle time had a minimum of 0% and a median of 36% before timing. Afterward the minimum was 46% and the median was 57.5%. Both windows missed the 90% minimum and 95% median requirements. The load makes small differences hard to interpret.
+
+We rebuilt [Fire 56e0a802](https://github.com/justrach/firelang/commit/56e0a802fcebec5cb4015c3aa2182f1703995dcf) from the seed and reproduced all five release binaries byte for byte. We built all five Blood tools from [6410e5ec](https://github.com/anomalyco/blood/commit/6410e5eca62f27277903b08a8b7cc32903106a10). That commit matched the live `dev` branch at launch on December 26, 2026 at 17:12 UTC. The branch had advanced to `237b1c30` when timing ended.
+
+### What changed
+
+- File search can [decide some patterns from the first byte](https://github.com/justrach/firelang/commit/70d125e8), [close a parent directory after the last sibling opens](https://github.com/justrach/firelang/commit/c0c88a72) and [honor Git’s exclude-file selection](https://github.com/justrach/firelang/commit/6f14f30a).
+- The compiler can send all 256 proof groups and a wake-up in 257 bytes. A [16-worker build](https://github.com/justrach/firelang/commit/e588e822) exercises the last group and compares the whole object with a serial build.
+- The [reference tests](https://github.com/justrach/firelang/commit/56e0a802) can drain a child's output while supplying stdin. All five suites completed on macOS with 132,734 checks. The audit passed 116 checks including 77 Lean files.
+- Development trials of earlier work sharing, shorter directory record copies and speculative searches in `fgrep` produced mixed results. The measured build excludes those experiments.
+
+### Primary results at 6410e5ec
+
+At four workers, `ffd` took 3.6% longer than `bfd` across 56 searches. Both programs matched `fd` in every case. Across the five tools Fire matched 136 of 136 reference results. Blood matched 128. Six awk and two disk usage mismatches are excluded for every participant.
+
+The [normalized benchmark](../bench/dropin/bench_normalized.py) ran two warmups and six timed processes per case in rotating order. Only parallel file listings were sorted. The ratio is the geometric mean of Blood median time divided by Fire median time for each comparable case. Above 1 favors Fire. The last column drops each round in turn. The forward and reverse rows split the same 56 searches by tree order.
+
+| Tools | Workers each | Comparable | Fire wins | Ratio | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 56/56 | 22/56 | 0.9650× | 0.9582–0.9731× |
+| ffd forward | 4 | 28/28 | 11/28 | 0.9917× | 0.9799–0.9993× |
+| ffd reverse | 4 | 28/28 | 11/28 | 0.9391× | 0.9187–0.9582× |
+| fdu / bdu | 1 | 10/12 | 8/10 | 1.0439× | 1.0303–1.0595× |
+| fgrep / bgrep | 1 | 24/24 | 20/24 | 1.1482× | 1.1399–1.1555× |
+| fjq / bjq | 1 | 22/22 | 21/22 | 1.8092× | 1.7337–1.9006× |
+| fawk / bawk | 1 | 16/22 | 11/16 | 1.2352× | 1.2274–1.2474× |
+
+[Samples](evidence/blood-dev-6410e5ec/samples.tsv) · [Scores and exclusions](evidence/blood-dev-6410e5ec/summary.json) · [Builds](evidence/blood-dev-6410e5ec/builds.json) · [CPU activity](evidence/blood-dev-6410e5ec/activity.tsv) · [Inputs](evidence/blood-dev-6410e5ec/inputs.json) · [Proof and linked symbols](evidence/blood-dev-6410e5ec/symbols.txt) · [Checksums](evidence/blood-dev-6410e5ec/SHA256SUMS)
+
+### Hosted Mac with Blood d6808653
+
+The [independent hosted run](https://github.com/justrach/firelang/actions/runs/51977289459) used a virtual M1 with three CPUs, macOS 26.7.3 and [Blood dev at d6808653](https://github.com/anomalyco/blood/commit/d6808653dbe0ad9357189426bfdd7f770506b85d). Fire matched all 45 single-worker reference cases, including a fileless awk control. Three Blood awk results and all seven single-worker file searches failed parity. Each `bfd` search returned the same status and byte count as `fd` but a different output digest. The records cannot establish whether ordering alone explains the differences.
+
+The single-worker session missed the closing idle threshold. The four-worker comparison never started because all ten opening windows missed the threshold. These results are separate from the M3 Ultra measurements.
+
 ## Fire c8ec1a52 and Blood dev at 889a66e2
 
 **Fire led in four of five tool comparisons on the shared M3 Ultra.** Both `ffd` and `bfd` matched the reference in every four-worker file search. Across two passes, `ffd` won 18 of 56 searches and took 2.2% longer overall. Blood led in both full passes. Removing any single round from the combined result still left Blood ahead.
