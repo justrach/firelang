@@ -576,6 +576,33 @@ def check_worker_lines(candidate, ref_fd, base, env):
     return passed
 
 
+def check_initial_transitions(candidate, ref_fd, base, env):
+    """A first byte can settle one name while another needs more input."""
+    place = base / 'first-step'
+    roots = ['ash', 'pine', 'cedar', 'oak', 'birch']
+    # Repeated prefixes warm the transition table. A directory rejected by
+    # the pattern must still be visited for matching children.
+    for root in roots:
+        for folder in ['under', 'x', 'broad', 'again', 'warm']:
+            for name in ['x', 'x.csv', 'x.md', 'be', 'bell.md', 'bad.md',
+                         'a', 'bc', 'bcd', 'Ω', 'z', '.x', '\n', '\nx.md']:
+                write(place / root / folder / name)
+        write(place / root / '.ignore', 'bad.md\n!.x\n')
+    passed = 0
+    for workers in ('-j1', '-j4'):
+        for flags in (['^(x|bell)'], ['-e', 'md', '^(x|bell)'], ['-t', 'd', '^(x|broad)$'],
+                      ['-H', '.'], ['-I', '(?s).'], ['^x$'], ['^(a|bc$)'], ['-F', 'be'], ['-g', 'b*'],
+                      ['-p', 'x'], ['--and', 'md$', '^(x|bell)'], ['-H', r'\b(x|bell)\b']):
+            args = [workers, '-0', '--max-buffer-time', '100000', *flags, *roots]
+            ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+            if ref.returncode or ref.stderr or not ref.stdout:
+                raise AssertionError(f'invalid reference for {args!r} {ref.stderr!r}')
+            if (cand.stdout, cand.stderr, cand.returncode) != (ref.stdout, ref.stderr, ref.returncode):
+                raise AssertionError(f'initial transition mismatch for {args!r}')
+            passed += 1
+    return passed
+
+
 def check_extension_lists(candidate, ref_fd, base, env):
     """A final byte can rule out an extension, but can never establish a match."""
     tree = base / 'extension-lists'
@@ -609,6 +636,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed = check_sibling_rules(candidate, ref_fd, base, env)
     passed += check_extension_lists(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
+    passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_rule_transitions(candidate, ref_fd, base, env)
 
     def compare(args):
