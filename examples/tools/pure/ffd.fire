@@ -1658,14 +1658,48 @@ partial def learn(d: ByteBuf, cfg: Bytes, s: u64, c: u64) : ByteBuf :=
   let to := findState(byteBufBytes(d5), firstState(cfg), new);
   put(if to = new then put(d5, dEnd(), Bit.add(new, Bit.add(sSet(), count))) else d5, Bit.add(s, c), Bit.shl(to, 3))
 
+-- A split always explores its fallthrough arm. A match on that arm
+-- suffices for the whole state. Failure leaves the other arms undecided.
+-- Only a direct first byte test can restart the unanchored search on a
+-- miss. No assertion in that state can inspect the preceding character.
+def startEdge(s: u64, takes: bool, terminal: bool, direct: bool) : u64 :=
+  if takes then (if terminal then toMatch() else 0)
+  else if direct then Bit.shl(s, 3) else 0
+
+theorem startEdgeAnswers(s: u64, takes: bool, terminal: bool, direct: bool) :
+  s > 0 && s < 536870912 →
+    (startEdge(s, takes, terminal, direct) = 0) = (if takes then !terminal else !direct) &&
+    (startEdge(s, takes, terminal, direct) = toMatch()) = (takes && terminal) &&
+    (startEdge(s, takes, terminal, direct) > toFailure()) = (!takes && direct) := by decide
+
+partial def fillStart(d: ByteBuf, cfg: Bytes, base: u64, s: u64, code: u64, terminal: bool, direct: bool, c: u64) : ByteBuf :=
+  if c >= 256 || s > 536870911 || s * 8 + 2048 > byteBufLen(d) then d else
+  let takes := accepts(cfg, base, Bit.and(code, 255), Bit.shr(code, 8), c);
+  let edge := startEdge(s, takes, terminal, direct);
+  fillStart(byteBufSet64(d, s + c, edge), cfg, base, s, code, terminal, direct, c + 1)
+
+partial def primeStart(d: ByteBuf, cfg: Bytes, base: u64, s: u64, pc: u64) : ByteBuf :=
+  if pc >= at(cfg, Bit.add(base, rSize())) || has(at(cfg, cBits()), bMarks()) then d else
+  let code := at(cfg, Bit.add(base, pc));
+  let op := Bit.and(code, 255);
+  if op = opSplit() then primeStart(d, cfg, base, s, pc + 1)
+  else if op < opRange() || op > opSet() then d else
+  let direct := pc = rCode();
+  let terminal := acceptsNow(cfg, base, pc + 1, at(cfg, Bit.add(base, rSize())));
+  if !direct && !terminal then d else
+  let d1 := if direct then put(d, Bit.add(s, sKind()), 3) else d;
+  fillStart(d1, cfg, base, s, code, terminal, direct, 0)
+
 -- Forget every state but the start states, which come right after the header.
 partial def startStates(d: ByteBuf, cfg: Bytes, k: u64) : ByteBuf :=
   if k >= at(cfg, cPatterns()) then d else
   let s := at(byteBufBytes(d), dEnd());
   let end := Bit.add(s, Bit.add(sSet(), 1));
   let d1 := grow(trunc(d, Bit.shl(s, 3)), Bit.shl(end, 3));
-  let d2 := put(put(d1, Bit.add(s, sPattern()), at(cfg, Bit.add(at(cfg, cPatternAt()), k))), Bit.add(s, sCount()), 1);
-  startStates(put(put(put(d2, Bit.add(s, sSet()), rCode()), Bit.add(dStarts(), k), Bit.shl(s, 3)), dEnd(), end), cfg, k + 1)
+  let base := at(cfg, Bit.add(at(cfg, cPatternAt()), k));
+  let d2 := put(put(d1, Bit.add(s, sPattern()), base), Bit.add(s, sCount()), 1);
+  let d3 := primeStart(d2, cfg, base, s, rCode());
+  startStates(put(put(put(d3, Bit.add(s, sSet()), rCode()), Bit.add(dStarts(), k), Bit.shl(s, 3)), dEnd(), end), cfg, k + 1)
 
 partial def newDfa(d: ByteBuf, cfg: Bytes) : ByteBuf :=
   startStates(put(grow(trunc(d, 0), Bit.shl(firstState(cfg), 3)), dEnd(), firstState(cfg)), cfg, 0)

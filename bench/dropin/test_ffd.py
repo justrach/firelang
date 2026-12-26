@@ -600,7 +600,12 @@ def check_initial_transitions(candidate, ref_fd, base, env):
     for workers in ('-j1', '-j4'):
         for flags in (['^(x|bell)'], ['-e', 'md', '^(x|bell)'], ['-t', 'd', '^(x|broad)$'],
                       ['-H', '.'], ['-I', '(?s).'], ['^x$'], ['^(a|bc$)'], ['-F', 'be'], ['-g', 'b*'],
-                      ['-p', 'x'], ['--and', 'md$', '^(x|bell)'], ['-H', r'\b(x|bell)\b']):
+                      ['-p', 'x'], ['--and', 'md$', '^(x|bell)'], ['-H', r'\b(x|bell)\b'],
+                      # A miss on the first arm must still try the next one.
+                      # A hit can still require a suffix or an end assertion.
+                      ['-I', 'z|bell'], ['-I', 'x|be$'], ['-I', 'a|Ω'], ['-H', '[a-c]'],
+                      ['-s', '[ab]c'], ['-I', '[^x]e'], ['-H', '-I', '(?-s).x'], ['-I', '(?m)^x'],
+                      ['-i', 'bEL'], ['-I', '--and', 'x|b', 'md$']):
             args = [workers, '-0', '--max-buffer-time', '100000', *flags, *roots]
             ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
             if ref.returncode or ref.stderr or not ref.stdout:
