@@ -2,6 +2,40 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 7601ff2c and Blood dev at 464feb4c
+
+**Four tools led on comparable cases. Four-worker file search took 1.4% longer than Blood.** The M3 Ultra missed both idle windows, so this diagnostic run cannot qualify a release.
+
+We rebuilt all five [Fire tools](https://github.com/justrach/firelang/commit/7601ff2cac783242c6d716f82d6397f99e17a950) byte for byte from the seed-built compiler. We built all five [Blood tools](https://github.com/anomalyco/blood/commit/464feb4ccb34a53b3353eb465fb23b36795a60d9) from source and checked the live `dev` tip just before launch on December 26, 2026 at 21:33 UTC. Blood advanced to [f3d6d511](https://github.com/anomalyco/blood/commit/f3d6d5113b270b51d1b0cb17090821fa078e739d) by the time the comparison ended. The results describe the build at launch.
+
+### What changed in ffd
+
+- Following [Blood’s directory walker](https://github.com/anomalyco/blood/blob/464feb4ccb34a53b3353eb465fb23b36795a60d9/pkg/walk/raw_walk.blood#L611-L644), Fire opens nested ignore files through the directory the worker already has open. It keeps path lookups for ancestors, linked Git excludes, `--base-directory`, Windows and paths near the length limit.
+- [The new walker](https://github.com/justrach/firelang/commit/4ef7b3b7) avoids a second metadata lookup at ordinary roots. It still checks devices with `--one-file-system`. An empty-directory search no longer reopens a directory after successfully reading it to the end and finding no children.
+- Limiting concurrent opens failed to help consistently on development trees. All four workers remain free to open directories. We kept the public directory APIs on macOS.
+
+The revised tool passed 5,961 comparisons with `fd` and 720 randomized checks across one, four and eight workers. All 114 audit checks passed. The Fire proofs cover checked code. Native OS and allocator calls remain foreign assumptions.
+
+### Primary results at 464feb4c
+
+Fire matched all 136 reference outputs and exit codes. Blood matched 128. Six awk and two du mismatches excluded those rows from both sides’ timings. The two fileless awk controls are separate. Only unordered parallel file listings allow sorting.
+
+For each held-out case, the [benchmark](../bench/dropin/bench_normalized.py) rotated process order across two warmups and six timed rounds. Each ratio is the geometric mean of median Blood time divided by median Fire time. Above 1 favors Fire. The last column shows the range after leaving out each round in turn. The 56 file searches comprise seven queries on four trees in each of two orders. The forward and reverse rows show the same results by order.
+
+| Tools | Workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 56/56 | 23/56 | 0.9860× | 0.9725–0.9924× |
+| ffd forward | 4 | 28/28 | 11/28 | 0.9704× | 0.9494–0.9903× |
+| ffd reverse | 4 | 28/28 | 12/28 | 1.0018× | 0.9681–1.0373× |
+| fdu / bdu | 1 | 10/12 | 8/10 | 1.0175× | 1.0069–1.0341× |
+| fgrep / bgrep | 1 | 24/24 | 23/24 | 1.1619× | 1.1589–1.1654× |
+| fjq / bjq | 1 | 22/22 | 20/22 | 1.7813× | 1.7726–1.7959× |
+| fawk / bawk | 1 | 16/22 | 10/16 | 1.1966× | 1.1907–1.2031× |
+
+[Samples](evidence/blood-dev-464feb4c/samples.tsv) · [Scores and exclusions](evidence/blood-dev-464feb4c/summary.json) · [Builds](evidence/blood-dev-464feb4c/builds.json) · [CPU activity](evidence/blood-dev-464feb4c/activity.tsv) · [Inputs](evidence/blood-dev-464feb4c/inputs.json) · [Proof and linked symbols](evidence/blood-dev-464feb4c/symbols.txt) · [Checksums](evidence/blood-dev-464feb4c/SHA256SUMS)
+
+A [separate hosted attempt](https://github.com/justrach/firelang/actions/runs/52010896147) stopped before timing. The runner built Blood at `43601ca5`, then saw `e53b5cd2` at launch. The [manual comparison](../bench/dropin/README.md#recording-cpu-activity-on-macos) now keeps the receipts for such attempts and allows up to two fresh builds before the first measurement.
+
 ## Fire e8213372 and Blood dev at f09c97e2
 
 **Busy Mac diagnostic. This run does not qualify for release.** With four workers each, `ffd` took 4.2% longer than `bfd` across 56 file searches. Fire won 18 of those searches. Blood stayed ahead when we omitted each timing round in turn. Fire led on comparable cases for `fdu`, `fgrep`, `fjq` and `fawk`.

@@ -105,7 +105,7 @@ Each tool has its own [compatibility tests](bench/dropin/) against host utilitie
 
 On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 
-We also built [Blood from its `dev` branch](docs/blood-dev-macos.md). On the M3 Ultra, Fire matched all 136 reference cases and Blood matched 128. Fire led on comparable cases for `fdu`, `fgrep`, `fjq` and `fawk`. With four workers, `ffd` took 4.2% longer than `bfd` across 56 searches. The Mac was busy, so those results are provisional.
+In the [M3 Ultra comparison with Blood dev at 464feb4c](docs/blood-dev-macos.md#fire-7601ff2c-and-blood-dev-at-464feb4c), Fire matched all 136 reference cases and Blood matched 128. Fire led on comparable cases for `fdu`, `fgrep`, `fjq` and `fawk`. With four workers, `ffd` took **1.4% longer** than `bfd`. The Mac was busy, so these results are provisional.
 
 On a [hosted M1](docs/blood-dev-macos.md#hosted-mac-with-blood-dev-at-632b1b66), `ffd` won all seven four-worker searches and took 6.9% less time overall. The hosted run used a different Blood commit and a smaller dataset. Both idle checks passed for that session. Two recursive grep cases failed output checks, so the full comparison remains open.
 
