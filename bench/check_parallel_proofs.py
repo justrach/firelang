@@ -206,6 +206,12 @@ def main():
             failed.append('too few useful random files')
 
         taker = build((opts.compiler, source, tmp, 'no solver', *NO_SOLVER))
+        # test_worker_claims checks the wire format. Exercise the final
+        # group through real pipes with the parent solver disabled too.
+        full = 'def main() : u64 := 0\n' + ''.join(renamed(TRUE, i) for i in range(256))
+        serial = run(opts.compiler, full, 1)
+        if serial[0] or not serial[1] or run(taker, full, 16) != serial:
+            failed.append('16 workers failed to match a serial build through group 256')
         answered = 0
         for t in TOOLS:
             got = run(taker, tools[t], 3)

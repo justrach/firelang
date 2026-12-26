@@ -218,7 +218,7 @@ Keep the four tool implementations and their trust boundaries distinct:
    | CLI | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
    |---|---|---|---|---|
    | `fdu` | `checked` / `verified` | `Io, Cli, Dir, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
-   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 34 (29 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 37 (32 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
    | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |

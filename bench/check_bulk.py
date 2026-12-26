@@ -27,9 +27,9 @@ MUTATIONS = [
     ('the size is that of the blocks', 'size > 0 ? (uint64_t)size : 0', 'alloc > 0 ? (uint64_t)alloc : 0'),
     ('one entry fewer inside than there are', '(int64_t)e.of.dir.inside + 1', '(int64_t)e.of.dir.inside'),
     ('the name starts too early', 'p - entry + e.name.attr_dataoffset', 'p - entry + e.name.attr_dataoffset - 4'),
-    ('what fstatat had to say is lost', 'count += (uint64_t)pack_stat_rec(dst, (uint64_t)fd, entry + at, (uint64_t)n)', 'count += 0'),
+    ('what fstatat had to say is lost', 'count += (uint64_t)pack_stat_rec(dst, fd, entry + at, (uint64_t)n)', 'count += 0'),
     ('only the first record of a call', 'i < nent && end - cur >= 4', 'i < 1 && nent && end - cur >= 4'),
-    ('an error is the end', '{ *err = clamp_err(map_errno(errno), 0, 0); break; }', 'break;'),
+    ('an error is the end', 'if (nent < 0) { err = clamp_err(map_errno(errno), 0, 0); break; }', 'if (nent < 0) break;'),
 ]
 
 
@@ -99,11 +99,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--keep', type=Path, help='only build that fdu, into this file')
     args = parser.parse_args()
+    # Catch stale or ambiguous mutations even on hosts that cannot run the
+    # simulator. Each mutant must alter exactly the intended expression.
+    runtime = (ROOT / 'runtime/os.c').read_text()
+    for what, old, new in MUTATIONS:
+        hits = runtime.count(old)
+        if hits != 1 or old == new:
+            raise SystemExit(f'FAIL: {what}: expected one change in os.c, found {hits} sites for {old!r}')
     if not sys.platform.startswith('linux') or platform.machine() not in ('x86_64', 'aarch64'):
         return print('SKIP: check_bulk.py stands in for macOS on Linux; on macOS test_fdu.py has the real thing')
     du = shutil.which('du')
     if b'GNU coreutils' not in subprocess.run([du, '--version'], capture_output=True).stdout: return print('SKIP: check_bulk.py needs GNU du')
-    runtime = (ROOT / 'runtime/os.c').read_text()
     with tempfile.TemporaryDirectory(prefix='fire-bulk-') as td:
         work = Path(td)
         os.chmod(work, 0o755)
@@ -115,7 +121,6 @@ def main():
         wrong = differs(exe, du, top)
         if wrong: raise SystemExit(f'FAIL: {wrong}')
         for what, old, new in MUTATIONS:
-            if old not in runtime: raise SystemExit(f'FAIL: os.c has no {old!r}')
             link(work, runtime.replace(old, new), work / 'mutant', '-w')
             if not differs(work / 'mutant', du, top): raise SystemExit(f'FAIL: not noticed: {what}')
         # Darwin returns bulk entries in directory order. GNU du reorders large
