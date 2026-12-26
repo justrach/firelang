@@ -5109,6 +5109,31 @@ partial def allClosed(c: Atomics) : u64 uses [Atomic] requires len(c) >= 2097152
   let w := atomicWait(c, hLoose(), n);
   allClosed(c)
 
+-- A finished frame can only release its descriptor and pop the stack.
+-- Do both locally until there is another unread job. The next iteration
+-- still observes stop and descriptor pressure before opening that job.
+partial def popFinished(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
+  let rest := leave(a, q);
+  let top := topRecord(byteBufBytes(rest));
+  if top = 0 || top >= q || at(byteBufBytes(rest), top) = 0 then rest else popFinished(rest, top)
+
+-- Siblings are consecutive on the worker stack. Once the directory
+-- immediately below the newly opened child is its open parent, no
+-- pending sibling can still need that descriptor. Gifts use whole paths.
+-- Keep the prefix and rules. Inherit the parent's cleanup link so
+-- release can still reach older open directories. A descriptor retry
+-- runs release first, clearing all relative paths before reopening.
+partial def retireParent(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
+  if q > 2199023255551 || q * 8 + 88 > byteBufLen(a) then a else
+  let fd := byteBufGet64(a, q + qFd());
+  if fd = Io.cwd || byteBufGet64(a, q) < 2 then a else
+  let p := below(byteBufBytes(a), q);
+  if p = 0 || p >= q || p + 11 > q || byteBufGet64(a, p) != Bit.add(fd, 2) then a else
+  let dir := byteBufGet64(a, p + qFd());
+  let from := byteBufGet64(a, p + qFrom());
+  let a1 := byteBufSet64(byteBufSet64(a, q + qFd(), dir), q + qFrom(), from);
+  shut(a1, p)
+
 -- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
 -- and take turns, so that they get along with as many as one thread does.
 partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, bits: u64) : u64 uses [Atomic, Io, Dir]
@@ -5132,7 +5157,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     -- A worker has just one directory in names. When the answer is its
     -- sentinel, it has no results to claim and no child to put on the stack.
     if last = nHeader() && dirs = 0 then
-      let a1 := leave(arena, q);
+      let a1 := popFinished(arena, q);
       let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
       work(c, cfg, a1, n1, out, dfa, none(), bits)
     else
@@ -5144,7 +5169,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
     let n2 := if at(byteBufBytes(o1), oLeft()) = 0 then n1 else padded(n1);
     let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n2), last, o1, bits);
-    work(c, cfg, if dirs = 0 then leave(a2, q) else a2, n2, o2, dfa, none(), bits)
+    work(c, cfg, if dirs = 0 then popFinished(a2, q) else a2, n2, o2, dfa, none(), bits)
   else if i = lacking() then
     let s := atomicStore(c, hShallow(), 1);
     let a1 := release(again(arena, q), q);
@@ -5164,7 +5189,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     let a1 := release(arena, q);
     let bottom := at(byteBufBytes(a1), aBottom());
     work(c, cfg, trunc(a1, Bit.shl(bottom, 3)), names, out, dfa, i, bits)
-  else if at(byteBufBytes(arena), q) != 0 then work(c, cfg, leave(arena, q), names, out, dfa, i, bits)
+  else if at(byteBufBytes(arena), q) != 0 then work(c, cfg, popFinished(arena, q), names, out, dfa, i, bits)
   else if Bit.and(bits, bShallow()) = 0 && atomicLoad(c, hShallow()) != 0 then
     let a1 := release(arena, q);
     let l := notLoose(c);
@@ -5176,7 +5201,8 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   -- local while everybody is occupied, then split with the first idle peer.
   let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
-  let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
+  let opened := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
+  let a1 := if Bit.and(bits, bFollow() + bShallow()) = 0 then retireParent(opened, q) else opened;
   let state := at(byteBufBytes(a1), q);
   let start := nHeader() + 8;
   -- The sentinel before the first name is immutable. Keep it in place

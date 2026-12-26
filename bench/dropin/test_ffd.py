@@ -466,6 +466,13 @@ def check_sibling_rules(candidate, ref_fd, base, env):
             write(child / '.fdignore', '!keep.tmp\n!.keep/\n')
         for name in ('plain', 'lc-visible', 'lc-hide', 'keep.tmp', 'drop.tmp', '.keep/item'):
             write(child / name)
+        # A worker can finish a whole chain before moving to the next
+        # sibling. Each level inherits the rules above its closed parent.
+        if i % 4 == 0:
+            end = child / Path(*(['level'] * (18 + i % 9)))
+            write(end / 'kept')
+            write(end / 'filtered.tmp')
+            write(end / 'lc-hidden')
 
     def few_files():
         resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16))
@@ -476,6 +483,7 @@ def check_sibling_rules(candidate, ref_fd, base, env):
         ref, cand = (subprocess.run([str(tool), *args], cwd=place, env=env, stdin=subprocess.DEVNULL,
                                     preexec_fn=limit, capture_output=True, timeout=30) for tool in (ref_fd, candidate))
         if (ref.returncode or ref.stderr or ref.stdout.count(b'/plain\0') != len(widths)
+                or ref.stdout.count(b'/kept\0') != len(widths[::4])
                 or (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
             raise AssertionError(f'sibling rules {args!r}: expected rc={ref.returncode}, {len(ref.stdout)} bytes, '
                                  f'err={ref.stderr[:160]!r}; got rc={cand.returncode}, {len(cand.stdout)} bytes, '
