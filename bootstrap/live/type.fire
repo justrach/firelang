@@ -1,0 +1,5 @@
+-- Keep the compiler's own declaration lookup, including #std and shadowing.
+-- A changed callee with the same pure signature can be rebound at its new
+-- location. Its body and contracts are still checked independently.
+def liveTypeDeps(e):=if e=0 then 0 else let d:=if b7(e)!=0 then 0 else tyD(e1(e));liveTypeDeps(sys_fire_type_dep(rtRoot(),d))
+def tBody(d,e):=let a:=liveTypeDeps(sys_fire_type_start(rtRoot(),d,e));let t:=sys_fire_type_lookup(rtRoot());if t!=0 then t else sys_fire_type_save(rtRoot(),tE(e6(d),e,e3(d)))

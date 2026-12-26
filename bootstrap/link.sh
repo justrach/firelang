@@ -175,6 +175,15 @@ if [ "$prepared" != --prepared ]; then
         cache_setup
     fi
 fi
+# The resident macOS driver starts discovery while the compiler works.
+# EOF means the compiler failed. Do not read or link a partial object.
+# A program with no imports can still use the stub without an SDK.
+sdk=; version=
+if [ "$prepared" = --await-object ]; then
+    sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null) || sdk=
+    version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version 2>/dev/null) || version=
+    IFS= read -r ready && [ "$ready" = ready ] || exit 1
+fi
 if [ "$kind" != compiler ]; then imports=$("$link_tools/nm" -uj "$obj"); fi
 if [ "$kind" = program ]; then
     case $profile in
@@ -188,8 +197,8 @@ if [ "$kind" = program ]; then
         exec "$link_tools/ld" "$@" -platform_version macos "$minimum" "$os" "$stub" -x
     fi
 fi
-sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
-version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
+[ -n "$sdk" ] || sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+[ -n "$version" ] || version=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 set -- "$@" -platform_version macos "$minimum" "$version" -syslibroot "$sdk" -lSystem -dead_strip_dylibs
 if [ "$kind" = compiler ]; then
     set -- "$@" "-L$(pkg-config --variable=libdir z3)" -lz3

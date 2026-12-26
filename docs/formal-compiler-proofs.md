@@ -18,6 +18,7 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
 
 | Module | `bootstrap/*.fire` Target | Soundness Theorems | Negative Counterexamples | Axiom Audit |
 |---|---|---|---|---|
+| [`proofs/FrontCache.lean`](../proofs/FrontCache.lean) | Resident parser checkpoints, typed arena writes and SMT term construction. Assumes exact stage inputs, complete read dependencies and faithful effect replay. The current suffix still runs. | `prefix_sound`, `replay_sound`, `resume_sound` | `lookahead_counterexample`, `typed_write_counterexample`, `term_counterexample`, `suffix_counterexample` | `Lean.collectAxioms` (7 theorems) |
 | [`proofs/FunctionCache.lean`](../proofs/FunctionCache.lean) | `cgFun`, `xFun` reuse deterministic position-independent fragments with the same configuration, declaration metadata and transitive callee inputs. Call sites use the current layout. | `reuse_sound`, `rebase_sound` | `callee_counterexample`, `layout_counterexample` | `Lean.collectAxioms` (4 theorems) |
 | [`proofs/Extract.lean`](../proofs/Extract.lean) | ARM64 `UBFX` bit-field extraction | `divModPow2_extract` | — | stock Lean 4 |
 | [`proofs/Frame.lean`](../proofs/Frame.lean) | ARM64 64-bit `LDP`/`STP` frame pairs | `pairFields`, `pairStore`, `pairRead` | — | stock Lean 4 |

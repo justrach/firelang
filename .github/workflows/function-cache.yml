@@ -6,6 +6,8 @@ on:
       - 'bootstrap/**'
       - 'firec'
       - 'bench/check_function*.py'
+      - 'bench/check_front_cache.py'
+      - 'bench/check_language.py'
       - 'bench/check_resident.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
@@ -15,6 +17,8 @@ on:
       - 'bootstrap/**'
       - 'firec'
       - 'bench/check_function*.py'
+      - 'bench/check_front_cache.py'
+      - 'bench/check_language.py'
       - 'bench/check_resident.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
@@ -32,7 +36,7 @@ jobs:
   linux:
     name: Linux x64 incremental builds
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,6 +60,8 @@ jobs:
           echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: sh bootstrap/build.sh --seed
       - run: python3 -B bench/check_function_cache.py
+      - run: python3 -B bench/check_front_cache.py
+      - run: python3 -B bench/check_language.py --only options.txt
       - run: python3 -B bench/check_runtime_cache.py
       - run: python3 -B bench/check_proof_cache.py
       - run: python3 -B bench/check_resident.py
@@ -67,11 +73,14 @@ jobs:
           path: edited.obj
           if-no-files-found: error
           retention-days: 1
-      - name: Time checked builds across historical source edits
+      - name: Compare current and prior resident builds across historical source edits
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')
         run: |
+          git worktree add --detach "$RUNNER_TEMP/prior" ade05c09273c91d8d914d0bc8ce9dc17b7100d3c
+          (cd "$RUNNER_TEMP/prior" && sh bootstrap/build.sh --seed && sh bootstrap/build-live.sh)
           for tool in fgrep fawk; do
-            python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" --resident
+            python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" \
+              --at c8ec1a52 --resident-baseline "$RUNNER_TEMP/prior"
           done
 
   windows:

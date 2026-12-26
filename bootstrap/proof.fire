@@ -26,7 +26,9 @@ def smCT(d,a):=if ce(d)!=2||e3(d)!=3 then smAp(d,a)else let b:=a2("(nsub ")+smAp
 -- An opaque partial nat result is arbitrary but cannot be negative.
 -- Emit a pure term separately from checking it. SMT let avoids exponential
 -- substitution, and no safety fact from an unselected branch is asserted.
-def aD(e):=let a:=ce(e);let b:=e2(e);let c:=e3(e);if a=1 then smLi(e)else if a=2 then a2("true")else if a=3 then a2("false")else if a=5 then aV("v",if eD(e)!=0 then eD(e)else Zz(e7(e)))else if a=6&&seOa(e)then seTe(e)else if a=6&&e7(e)=0 then aD(b)else if a=6 then smCT(e7(e),b)else if a>=34&&a<=42 then smHT(e)else if Bq(a)then smST(e)else if bI(a)then smTe(e)else if bbI(a)then smBT(e)else if atIA(a)then atTe(e)else if a=32 then smLe(e7(e))else if a=33 then smGe(e)else if a=7&&arLo(b)then smAL(b,c)else if a=7 then(let d:=a2("(let ((")+aV("v",e)+sD(b)+a2(")) ")+aD(c);a2(")"))else let i:=a2("(")+a2(smOp(e,a,e6(b)))+sD(b)+(if a=9 then 0 else sD(c))+(if a=8 then sD(e4(e))else 0);a2(")")
+-- Resident builds can reuse the text of a single term. Every obligation still goes through wAsk.
+def aD(e):=ad0(e)
+def ad0(e):=let a:=ce(e);let b:=e2(e);let c:=e3(e);if a=1 then smLi(e)else if a=2 then a2("true")else if a=3 then a2("false")else if a=5 then aV("v",if eD(e)!=0 then eD(e)else Zz(e7(e)))else if a=6&&seOa(e)then seTe(e)else if a=6&&e7(e)=0 then aD(b)else if a=6 then smCT(e7(e),b)else if a>=34&&a<=42 then smHT(e)else if Bq(a)then smST(e)else if bI(a)then smTe(e)else if bbI(a)then smBT(e)else if atIA(a)then atTe(e)else if a=32 then smLe(e7(e))else if a=33 then smGe(e)else if a=7&&arLo(b)then smAL(b,c)else if a=7 then(let d:=a2("(let ((")+aV("v",e)+sD(b)+a2(")) ")+aD(c);a2(")"))else let i:=a2("(")+a2(smOp(e,a,e6(b)))+sD(b)+(if a=9 then 0 else sD(c))+(if a=8 then sD(e4(e))else 0);a2(")")
 -- printWord returns its input
 -- Only completed definitions persist between queries. Replay all parameters,
 -- guards, let bindings and the goal inside one temporary scope per attempt.

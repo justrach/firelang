@@ -1,4 +1,5 @@
 """One private compiler per session. Only complete, current builds replace -o."""
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import os
@@ -74,14 +75,14 @@ def compile_request(worker, snapshot, emit):
 def run(mode, action, source, output, library, solver, target):
     inputs = (source, STD)
     tools = [HOST, BUILD / "firelive.sha256", BUILD / "firec", ROOT / "firec", BOOT / "live/driver.py",
-             BOOT / "live/queries.fire", BOOT / "live/host.c", BOOT / "proofcache.c",
-             BOOT / "build-live.sh", BOOT / "try/shake.awk", BOOT / "link.sh",
+             BOOT / "proofcache.c", BOOT / "build-live.sh", BOOT / "try/shake.awk", BOOT / "link.sh",
              BOOT / "build-cache.sh"]
     if solver:
         tools.append(solver)
 
     def toolchain():
-        return {path: stamp(path) for path in (*tools, *BOOT.glob("*.fire"))}
+        live = (p for p in (BOOT / "live").iterdir() if p.suffix in {".c", ".h", ".fire"})
+        return {path: stamp(path) for path in (*tools, *BOOT.glob("*.fire"), *live)}
 
     initial = toolchain()
     protected = {s[:2] for s in initial.values() if s}
@@ -108,26 +109,53 @@ def run(mode, action, source, output, library, solver, target):
         if current() != snapshot:
             raise OSError("input changed during compilation")
 
+    # Audit the whole path through parsing, proofs and native code. Use
+    # the same source bytes (including #std), target, export and worker
+    # settings, but a fresh compiler with no incremental protocol.
+    def compile_snapshot(text):
+        data = compile_request(worker, text, bool(output))
+        if os.getenv("FIRE_CACHE_VERIFY") == "1":
+            fresh = subprocess.run([BUILD / "firec", *flags], input=text, capture_output=True)
+            if fresh.returncode != int(data is None):
+                sys.stderr.buffer.write(fresh.stderr)
+                raise Restart("cache verification failed, compiler verdicts differ")
+            if data is not None and output and data != fresh.stdout:
+                at = next((i for i, (a, b) in enumerate(zip(data, fresh.stdout)) if a != b),
+                          min(len(data), len(fresh.stdout)))
+                raise Restart(f"cache verification failed, object differs at byte {at}")
+        return data
+
     def process(snapshot):
         if output:
             validate_output()
         text = (read_source(source) + b"\n#std\n" + read_source(STD))[:LIMIT]
-        data = compile_request(worker, text, bool(output))
-        if data is None:
-            return "failed"
         if not output:
+            if compile_snapshot(text) is None:
+                return "failed"
             verify(snapshot)
             return "checked"
         # Keep linking on the destination volume so replacement is atomic.
-        with tempfile.TemporaryDirectory(dir=os.path.dirname(output), prefix="firec.") as tmp:
+        with ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(dir=os.path.dirname(output), prefix="firec."))
             obj = Path(tmp) / "main.o"
+            result = obj if library else Path(tmp) / "program"
+            link = ["/bin/sh", BOOT / "link.sh", "program", obj, result]
+            pending = None
+            if not library and sys.platform == "darwin":
+                # Only discover the SDK and toolchain before the object is
+                # ready. Closing stdin on error cancels the link and reaps it.
+                pending = stack.enter_context(subprocess.Popen(
+                    [*link, "--await-object"], stdin=subprocess.PIPE, stdout=sys.stderr))
+            data = compile_snapshot(text)
+            if data is None:
+                return "failed"
             obj.write_bytes(data)
-            result = obj
-            if not library:
-                result = Path(tmp) / "program"
-                link = ["/bin/sh", BOOT / "link.sh", "program", obj, result]
-                if subprocess.run(link, stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode:
+            if pending:
+                pending.communicate(b"ready\n")
+                if pending.returncode:
                     return "failed"
+            elif not library and subprocess.run(link, stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode:
+                return "failed"
             verify(snapshot)
             validate_output()
             os.replace(result, output)
@@ -142,13 +170,13 @@ def run(mode, action, source, output, library, solver, target):
         print(result, flush=True)
 
     args = [HOST, BUILD]
+    flags = ["--check"]
     if output:
         validate_output()
-        args.append("--emit")
-        if target:
-            args.append("--" + target)
+        flags = ["--" + target] if target else []
         if library:
-            args.extend(["--lib", library])
+            flags.extend(["--lib", library])
+        args.extend(["--emit", *flags])
     lock = reserve(output) if output else None
     try:
         worker = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

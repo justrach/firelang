@@ -3,6 +3,7 @@
 
     python3 -B bench/build_edits.py examples/tools/pure/fgrep.fire --edits 5
     python3 -B bench/build_edits.py examples/tools/pure/fawk.fire --resident --baseline ../before
+    python3 -B bench/build_edits.py examples/tools/pure/fawk.fire --resident-baseline ../before
 
 Run after bootstrapping each checkout on macOS or Linux. Use matching compiler and
 helper revisions in each checkout. The oldest revision warms a fresh private
@@ -24,6 +25,7 @@ import tempfile
 from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[1]
+RESIDENTS = {'resident', 'prior_live'}
 
 
 def history(source, revision, edits):
@@ -74,27 +76,39 @@ def resident_session(command, env, log):
 
 
 def cache_counts(revision, name, errors):
-    memory = re.search(r'^resident proofs: hits=(\d+)\n', errors, re.MULTILINE) if name == 'resident' else None
-    messages = errors[:memory.start()] + errors[memory.end():] if memory else errors
+    messages = errors
+    memory = front = None
+    if name in RESIDENTS:
+        memory = re.search(r'^resident proofs: hits=(\d+)\n', messages, re.MULTILINE)
+        if memory:
+            messages = messages[:memory.start()] + messages[memory.end():]
+        front = re.search(r'^front cache: (parsed=\d+ typed=\d+ proved=\d+)\n', messages, re.MULTILINE)
+        if front:
+            messages = messages[:front.start()] + messages[front.end():]
     stats = re.fullmatch(r'(?:function cache: hits=(\d+) misses=(\d+) skipped=(\d+)\n)?'
                          r'proof cache: hits=(\d+) misses=(\d+)\n', messages)
-    if not stats or (name == 'resident' and not memory):
+    if not stats or (name in RESIDENTS and not memory):
         raise SystemExit(f'{revision} {name} warned or omitted cache counts:\n{errors}')
     summary = f'proofs {stats[4]} hits, {stats[5]} misses'
     if memory:
         summary += f', {memory[1]} hits in memory'
     if stats[1] is not None:
         summary += f', functions {stats[1]} hits, {stats[2]} misses, {stats[3]} skipped'
+    if front:
+        summary += f', front {front[1]}'
     return summary
 
 
-def replay(work, versions, baseline, resident=False):
+def replay(work, versions, baseline, resident=False, resident_baseline=None):
     current = driver(ROOT, work / 'current')
     commands = {'plain': [current, 'build'], 'incremental': [current, 'build', '--incremental']}
     if baseline:
         old = driver(baseline.resolve(), work / 'baseline')
         commands['previous'] = [old, 'build', '--incremental']
-    if resident:
+    if resident_baseline:
+        prior = driver(resident_baseline.resolve(), work / 'prior')
+        commands['prior_live'] = [prior, 'build', '--resident']
+    if resident or resident_baseline:
         live = driver(ROOT, work / 'live')
         commands['resident'] = [live, 'build', '--resident']
     with ExitStack() as stack:
@@ -103,6 +117,7 @@ def replay(work, versions, baseline, resident=False):
 
 def measure(work, versions, commands, stack):
     samples = {name: [] for name in commands}
+    sessions = {}
     source = work / 'program.fire'
     order = list(commands)
     env = {**os.environ, 'FIRE_CACHE_STATS': '1'}
@@ -113,21 +128,22 @@ def measure(work, versions, commands, stack):
             output = work / name
             command = [*commands[name], source, '-o', output]
             start = perf_counter_ns()
-            if name == 'resident':
+            if name in RESIDENTS:
                 if i == 0:
-                    proc, reader = stack.enter_context(resident_session(command, env, work / 'resident.log'))
+                    sessions[name] = stack.enter_context(resident_session(command, env, work / f'{name}.log'))
+                proc, reader = sessions[name]
                 try:
                     proc.stdin.write('build\n')
                     proc.stdin.flush()
                 except BrokenPipeError:
-                    raise SystemExit(f'{revision} resident driver exited:\n{reader.read()}')
+                    raise SystemExit(f'{revision} {name} driver exited:\n{reader.read()}')
                 if not select.select([proc.stdout], [], [], 600)[0]:
-                    raise SystemExit(f'{revision} resident build timed out:\n{reader.read()}')
+                    raise SystemExit(f'{revision} {name} build timed out:\n{reader.read()}')
                 status = proc.stdout.readline()
                 times[name] = (perf_counter_ns() - start) / 1e6
                 errors = reader.read()
                 if status != 'built\n':
-                    raise SystemExit(f'{revision} resident build failed:\n{errors}{status}')
+                    raise SystemExit(f'{revision} {name} build failed:\n{errors}{status}')
             else:
                 run = subprocess.run(command, capture_output=True, text=True, env=env)
                 times[name] = (perf_counter_ns() - start) / 1e6
@@ -158,6 +174,8 @@ def main():
     parser.add_argument('--edits', type=int, default=5)
     parser.add_argument('--baseline', type=Path, help='also time this checkout with --incremental')
     parser.add_argument('--resident', action='store_true', help='also reuse one compiler across all revisions')
+    parser.add_argument('--resident-baseline', type=Path,
+                        help='also time a separate resident session from this checkout as prior_live (implies --resident)')
     args = parser.parse_args()
     if args.edits < 1:
         parser.error('--edits must be positive')
@@ -165,7 +183,7 @@ def main():
     print(platform.system(), platform.machine(), args.source, 'FIRE_JOBS=' + os.getenv('FIRE_JOBS', 'auto'))
     print('Native build wall time in ms. Each row passed executable byte comparison.')
     with tempfile.TemporaryDirectory(prefix='fire-edits-') as folder:
-        replay(Path(folder), versions, args.baseline, args.resident)
+        replay(Path(folder), versions, args.baseline, args.resident, args.resident_baseline)
 
 
 if __name__ == '__main__':

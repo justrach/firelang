@@ -84,10 +84,53 @@ rules still apply, including reuse after a restart. The two helper binaries
 have distinct fingerprints, so the first resident build can be cold even
 after an ordinary incremental build.
 
-Every request re-parses and type-checks the current snapshot, constructs
-its proof questions and emits an object for builds. Executable builds
-link again. A session retains neither a live Z3 context nor an unchecked
-source tree between edits.
+### Auditing a resident session
+
+Set `FIRE_CACHE_VERIFY=1` with `--resident` or `--watch` to run the same
+snapshot through the clean compiler as well. The driver compares acceptance
+and, for successful builds, every object byte before linking or publishing.
+A mismatch stops the session and preserves the previous output. This
+diagnostic mode adds a clean compilation to every request. Leave it off
+when measuring speed. The idea follows [FTLC's code cache verification](https://github.com/rysana-os/ftlc/blob/7e83658721a3a8f8b9e15603f3093cfc84bf8e0a/src/arch/x64/codegen.cpp#L8512-L8536).
+
+### What the front end reuses
+
+With `FIRE_CACHE_STATS=1`, the `front cache` line reports three separate
+counts for the current request, including standard library code.
+
+* `parsed` counts declarations restored from the unchanged prefix. The
+  parser checks the bytes it looked ahead at, including an observed end
+  of file. A changed forward declaration of a ByteBuf function can
+  invalidate an earlier statement. Parsing resumes at a safe boundary.
+* `typed` counts reused scalar bodies. The cache compares source bytes,
+  expression trees, parameter bindings and freshly resolved callee
+  signatures. A hit rebinds references to the current arena. Signatures,
+  recursion, ownership and contracts still go through their normal checks.
+  Bodies with loops, effects, or unsupported types take the ordinary path.
+* `proved` counts reused SMT term constructions. A template records the
+  syntax of a pure expression and substitutes the current variable names
+  when it is emitted again. The compiler still constructs each obligation
+  in its current context. See `proof cache` for the number of solver
+  answers reused. One question can contain many cached terms.
+
+The controller publishes front-end state only after a successful compiler
+request. A failed check leaves the last accepted snapshots intact. Tables
+are bounded, private to one session, and optional. A miss uses the regular
+compiler. Every build still emits an object and executable builds link
+again. On macOS the driver looks up the toolchain and SDK during compilation
+and releases the linker only once the entire object has been written.
+No live Z3 context crosses an edit boundary.
+
+When parallel proving is enabled, the session starts the worker pool
+after 32 uncached obligations that workers can split between them. It
+waits for a group's results only when it needs an answer. The worker's
+query, solver mode and context must still match.
+
+[FrontCache.lean](../proofs/FrontCache.lean) models the prefix and replay
+invariants. It assumes the implementation tracks every input and restores
+the relevant state. [The differential test](../bench/check_front_cache.py)
+compares complete object bytes and diagnostics, including deliberately
+broken contracts and changes to shadowed bindings.
 
 ## Which functions get rebuilt
 
@@ -140,7 +183,9 @@ Subsequent timings run from sending a command through receiving its reply,
 including atomic publication. They exclude the file watcher's polling delay.
 It compares the complete executable bytes before reporting each sample.
 Use `--at COMMIT` to pin the history or `--baseline PATH` to include another
-bootstrapped checkout's incremental driver. The times include checking,
+bootstrapped checkout's incremental driver. To measure a change to the
+resident compiler, use `--resident-baseline PATH` to include both the older
+resident checkout and the current one in independent sessions. The times include checking,
 object generation and any linking. They exclude Git, source writes and
 program execution. A first build has to populate the proof cache and can
 take longer than an ordinary build.
@@ -221,4 +266,5 @@ python3 -B bench/check_proof_cache.py
 python3 -B bench/check_function_cache.py
 python3 -B bench/check_function_windows.py
 python3 -B bench/check_resident.py
+python3 -B bench/check_front_cache.py
 ```

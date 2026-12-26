@@ -11,8 +11,8 @@ live=.fire-build/firelive
 # can remove a compiler source or restore a file with an older timestamp.
 live_inputs() {
     library_digest .fire-build/firec bootstrap/build-live.sh bootstrap/build-cache.sh \
-        bootstrap/proofcache.c bootstrap/try/shake.awk bootstrap/live/host.c \
-        bootstrap/live/queries.fire bootstrap/*.fire
+        bootstrap/proofcache.c bootstrap/try/shake.awk bootstrap/live/*.c bootstrap/live/*.h \
+        bootstrap/live/*.fire bootstrap/*.fire
 }
 live_current() {
     [ -x "$live" ] && [ -f "$live.sha256" ] &&
@@ -25,7 +25,7 @@ if live_current; then exit 0; fi
 work=$(mktemp -d "$PWD/.fire-build/live.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM HUP
-awk -f bootstrap/try/shake.awk bootstrap/live/queries.fire bootstrap/*.fire > "$work/live.fire"
+awk -f bootstrap/try/shake.awk bootstrap/live/*.fire bootstrap/*.fire > "$work/live.fire"
 .fire-build/firec --system fire_compile < "$work/live.fire" > "$work/compiler.o"
 set -- -lsqlite3
 system=$(uname -s)

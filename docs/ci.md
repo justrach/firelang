@@ -12,7 +12,9 @@ x64 COFF object from a resident session to the Windows runner. Windows builds th
 seed, compares a clean native object with the one from Linux, then links
 and runs the cached object. The helper itself requires a POSIX host.
 Manual dispatches and pushes to the function cache test branch also replay
-five historical edits each to fgrep and fawk on Linux x64. The script
+five historical edits each to fgrep and fawk on Linux x64. They compare fresh
+builds, one-shot incremental builds, and two resident sessions, one using
+the compiler at `ade05c09` and one using the proposed changes. The script
 checks full executable equality and reports wall time without a speed gate.
 
 ## Linux

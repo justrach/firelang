@@ -21,6 +21,8 @@ import ast
 import os
 import platform
 import re
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -55,7 +57,7 @@ def messages():
     """The parts of messages in the source of the compiler: {text: file}."""
     out = {}
     for path in sorted((ROOT / 'bootstrap').glob('*.fire')):
-        text = ''.join(l for l in path.read_text().splitlines(True) if not l.startswith('--'))
+        text = ''.join(line for line in path.read_text().splitlines(True) if not line.startswith('--'))
         stack, i = [], 0
         while i < len(text):
             c = text[i]
@@ -113,7 +115,7 @@ def accepted(path, work, arm64):
                 continue
             return f'{path.name}, {way}: {wrong}'
         r = subprocess.run(run, capture_output=True, text=True, timeout=120, cwd=work)
-        got = [l.rsplit(' = ', 1)[-1] for l in r.stdout.splitlines()]
+        got = [line.rsplit(' = ', 1)[-1] for line in r.stdout.splitlines()]
         for (expr, value), g in zip(want, got):
             if value.strip() != g:
                 return f'{path.name}, {way}: {expr} is {g} instead of {value}'
@@ -167,11 +169,34 @@ def rejected(case):
     return None if got == (place, message) else f'{name}: `### {got[0]} {got[1]}` instead of `### {place} {message}`\n{text}'
 
 
-def coverage(quiet=False):
+def cache_rejections():
+    """Act as a broken helper for the --incremental cases in the options suite."""
+    # Use a single declaration without proof queries or the standard library.
+    # A write-only pipe gives the compiler no reply when it asks for the batch.
+    cmd = [FIREC, '--incremental']
+    text = b'def main() : u64 := 1\n'
+    short = subprocess.run(cmd, input=text, capture_output=True, timeout=10)
+    yield 'bad function cache reply', short
+    # After the solver version, the first description identifies the function.
+    # Echo its actual ID so the compiler validates the fragment for this build.
+    decl, = struct.unpack_from('<Q', short.stdout, 16)
+    for message, reply in (
+        ('bad batch', struct.pack('<Q', 32 * 1024 * 1024 + 1)),
+        ('bad fragment', struct.pack('<4Q', 24, decl, 8, 0)),  # claims 8 text bytes but sends none
+    ):
+        compiler, helper = socket.socketpair()
+        with compiler, helper:
+            helper.sendall(reply)
+            helper.shutdown(socket.SHUT_WR)
+            yield message, subprocess.run(cmd, input=text, stdout=compiler, stderr=subprocess.PIPE, timeout=10)
+
+
+def coverage(quiet=False, cache_messages=()):
     good = [p.read_text() for p in [*TESTS.glob('*.fire'), *TESTS.glob('programs/*.fire')]]
     used = {re.sub(r'^std\.', '', t) for text in good for t in tokens(text)}
     used |= {part for text in good for t in tokens(text) for part in re.findall(r'\w+', t)}
     bad = '\n'.join(message for p in TESTS.glob('rejected/*.txt') for *_, message, _ in cases(p))
+    bad += '\n' + '\n'.join(cache_messages)
     library = {n for n in re.findall(r'^(?:partial )?def std\.(\w+)\(', STD, re.M) if not n.endswith('_')}
     builtins = [x for x in re.findall(r'^([\w.]+)\(', (ROOT / 'std/builtins.txt').read_text(), re.M)]
     groups = {
@@ -180,16 +205,16 @@ def coverage(quiet=False):
         'built-in functions': {b: b in used for b in builtins}, 'library': {n: n in used for n in sorted(library)},
         'messages': {m: m.strip() in bad for m in messages()},
     }
-    listed = [l for l in (TESTS / 'untested.txt').read_text().splitlines() if l and not l.startswith('#')] if (TESTS / 'untested.txt').exists() else []
+    listed = [line for line in (TESTS / 'untested.txt').read_text().splitlines() if line and not line.startswith('#')] if (TESTS / 'untested.txt').exists() else []
     wrong = []
     for group, all_ in groups.items():
         without = [x for x, done in all_.items() if not done]
-        excused = [x for x in without if x.strip() in (l.strip() for l in listed)]
+        excused = [x for x in without if x.strip() in (line.strip() for line in listed)]
         wrong += [f'{group}: no test for `{x}`' + (f' ({messages()[x]})' if group == 'messages' else '') for x in without if x not in excused]
         if not quiet:
             print(f'  {group}: {len(all_) - len(without)} of {len(all_)} tested' + (f', {len(excused)} listed in untested.txt' if excused else ''))
     known = {x.strip(): done for g in groups.values() for x, done in g.items()}
-    wrong += [f'untested.txt: `{l}` ' + ('has a test' if known.get(l.strip()) else 'does not exist') for l in listed if known.get(l.strip()) is not False]
+    wrong += [f'untested.txt: `{line}` ' + ('has a test' if known.get(line.strip()) else 'does not exist') for line in listed if known.get(line.strip()) is not False]
     return wrong
 
 
@@ -206,10 +231,17 @@ def main():
         bad = [] if a.arm64 else [c for p in pick('rejected/*.txt') for c in cases(p)]
         wrong = [x for x in [*pool.map(lambda p: accepted(p, work, a.arm64), files), *pool.map(lambda p: program(p, work, a.arm64), programs),
                              *pool.map(rejected, bad)] if x]
+    cache_messages = []
+    if not a.arm64 and a.only in (None, 'options.txt'):
+        for message, r in cache_rejections():
+            expected = f'firec: byte 0: {message} (line 1, column 1): def main() : u64 := 1\n'
+            if r.returncode != 1 or r.stderr != expected.encode():
+                wrong.append(f'options.txt: expected {message}, got status {r.returncode} and {r.stderr!r}')
+            cache_messages.append(message)
     print(f'{sum(len(re.findall("^#eval", p.read_text(), re.M)) for p in files)} values in {len(files)} files, {len(programs)} programs, '
-          f'{len(bad)} rejected programs: {len(wrong)} wrong')
+          f'{len(bad) + len(cache_messages)} rejected programs: {len(wrong)} wrong')
     if not a.only and not a.arm64:
-        wrong += coverage()
+        wrong += coverage(cache_messages=cache_messages)
     for x in wrong:
         print(x)
     sys.exit(1 if wrong else 0)

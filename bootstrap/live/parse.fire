@@ -1,0 +1,15 @@
+-- Cell 500 tracks lookahead during each pass, including stSf's speculative
+-- statement scan. leN tests EOF without calling src, so record it at leTo.
+def src(a):=sys_fire_parse_src(rtRoot(),a)
+def leTo(a,b,c,d):=let mark:=if c=0 then src(a)else 0;let t:=aL(3);let e:=put(t,a)+put(t+1,b-a)+put(t+2,c)+put(52,d);t
+-- Cell 501 holds the next source offset at which to checkpoint stFinds.
+def stFinds(off):=let i:=if off<ce(501)then off else sys_fire_parse_scan(rtRoot(),off);let m:=ce(1);let a:=leN(i);let z:=e2(a)=0;let d:=if z then 0 else if a6(a,"def")||a6(a,"fn")then stFo(sf(a))else sf(a);let e:=stWe(m,ce(1))+put(1,m);if z then 0 else stFinds(d)
+-- stCh is the only parser consumer of stFinds. Record both hits and misses.
+def parseBufName(t):bool:=let hit:=stK(t,ce(343),0);let note:=sys_fire_parse_name(rtRoot(),t,if hit then 1 else 0);hit
+def stCh(e):=let m:=ce(e+10)=9;let x:=ce((if m then fq(e)else e)+2);if ce(e)!=6||x=0||!(m||a6(e1(e),"set")||parseBufName(e1(e))||(let o:=bbMO(e1(e));o>87&&o!=130&&bbRe(o)=12))then 0 else if ce(x)!=5 then stCh(x)else if stK(e1(x),ce(65),ce(334))then e1(x)else 0
+-- pLi is the sole allocation of literal bytes during a reusable parse. All
+-- addresses into the literal pool are identical in the controller's children.
+def pLi(a):=let c:=e1(a)-2;let p:=sys_fire_parse_literal(c+1);let d:=if p=0 then neB(c+1)else p;let n:=pit(po(a)+1,po(a)+1+c,d,0);let e:=sT(126,a);let f:=put(e+8,n)+put(e+11,d);e
+-- Pause between declarations, before grDe can replace the source buffer.
+-- The returned slot can be farther along the list after prefix restoration.
+def AH(link):=let a:=sys_fire_parse_step(rtRoot(),link);if e2(ce(50))=0 then 0 else if!a4()&&ce(330)=0&&pe("#std")then(let b:=put(330,ce(51));AH(a))else let d:=put(a,pDecl());AH(pL(d)+7)

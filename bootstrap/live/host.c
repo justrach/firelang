@@ -9,6 +9,19 @@
 #include <sys/mman.h>
 
 enum { SLOTS = 65536, PROBES = 8, INPUT_LIMIT = 1114113, OBJECT_LIMIT = 128 * 1024 * 1024 };
+// Successful requests exchange immutable front-end snapshots with the next
+// compiler child. Server and compiler have the same address space layout,
+// but no checkpoint relies on an allocation made in a previous child.
+static struct Front { uint64_t parsed, typed, proved; } *front;
+static void *live_shared(size_t bytes) {
+    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+
+#include "parse.h"
+#include "type.h"
+#include "terms.h"
+
 static Answer cache[SLOTS];
 static int populated;
 static struct Batch {
@@ -98,6 +111,10 @@ static int request(int argc, char **argv, const unsigned char *source, size_t n)
     FILE *input = tmpfile(), *output = tmpfile();
     if (!input || !output || fwrite(source, 1, n, input) != n || fseek(input, 0, SEEK_SET)) return 0;
     updates->count = updates->hits = 0;
+    memset(front, 0, sizeof *front);
+    parse_reset();
+    type_reset();
+    terms_reset();
     pid_t pid = fork();
     if (pid < 0) return 0;
     if (!pid) {
@@ -113,7 +130,17 @@ static int request(int argc, char **argv, const unsigned char *source, size_t n)
     struct stat st;
     if (fstat(fileno(output), &st) || st.st_size < 0 || st.st_size > OBJECT_LIMIT ||
         lseek(fileno(output), 0, SEEK_SET) != 0) return 0;
-    if (ok) accept_batch();
+    if (ok) {
+        accept_batch();
+        parse_accept();
+        type_accept();
+        terms_accept();
+    }
+    const char *detail = getenv("FIRE_CACHE_STATS");
+    if (detail && !strcmp(detail, "1"))
+        fprintf(stderr, "front cache: parsed=%llu typed=%llu proved=%llu\n",
+                (unsigned long long)front->parsed, (unsigned long long)front->typed,
+                (unsigned long long)front->proved);
     uint64_t header[] = {!ok, ok ? (uint64_t)st.st_size : 0};
     int sent = send_all(1, (unsigned char *)header, sizeof header);
     unsigned char buf[65536];
@@ -146,8 +173,12 @@ static int arguments(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (!arguments(argc, argv)) return 2;
     if (!fingerprint(argv[0], live_binary)) return 1;
-    updates = mmap(NULL, sizeof *updates, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
-    if (updates == MAP_FAILED) return 1;
+    updates = live_shared(sizeof *updates);
+    front = live_shared(sizeof *front);
+    if (!updates || !front) return 1;
+    parse_init();
+    type_init();
+    terms_init();
     unsigned char *source = malloc(INPUT_LIMIT);
     if (!source) return 1;
     for (;;) {
