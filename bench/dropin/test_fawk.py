@@ -15,7 +15,12 @@ import subprocess
 import sys
 import tempfile
 
-from test_fgrep import is_emulated
+if __package__:
+    from .pipe_run import run_with_input
+    from .test_fgrep import is_emulated
+else:
+    from pipe_run import run_with_input
+    from test_fgrep import is_emulated
 
 LIMIT = 30  # seconds for one run; an emulator on a busy machine can need more
 
@@ -71,7 +76,7 @@ def is_zero(text):
 
 
 def run_tool(binary, args, cwd, env, stdin_data=None):
-    return subprocess.run(
+    return run_with_input(
         [str(binary), *args],
         cwd=cwd,
         env=env,

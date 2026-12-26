@@ -66,6 +66,11 @@ import termios
 import time
 import unicodedata
 
+if __package__:
+    from .pipe_run import run_with_input
+else:
+    from pipe_run import run_with_input
+
 
 def resolve_bin(arg):
     path = Path(arg)
@@ -111,7 +116,7 @@ def make_env(empty_home):
 
 
 def run_tool(binary, args, cwd, env, stdin_data=None):
-    return subprocess.run(
+    return run_with_input(
         [str(binary), *args],
         cwd=cwd,
         env=env,
@@ -1422,7 +1427,7 @@ def build_tree(root):
 
 def run_threads(candidate, args, threads, cwd, env, stdin_data=b'', stdout=None, merged=False):
     argv = [str(candidate), *([] if threads is None else ['-j', threads]), *args]
-    done = subprocess.run(argv, cwd=cwd, env=env, input=stdin_data, timeout=60,
+    done = run_with_input(argv, cwd=cwd, env=env, input=stdin_data, timeout=60,
                           stdout=subprocess.PIPE if stdout is None else stdout,
                           stderr=subprocess.STDOUT if merged else subprocess.PIPE)
     return done.returncode, done.stdout or b'', done.stderr or b''

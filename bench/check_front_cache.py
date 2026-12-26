@@ -14,6 +14,7 @@ import tempfile
 
 from build_edits import ROOT, driver
 from check_resident import counts, session
+from dropin.pipe_run import run_with_input
 
 FRONT = re.compile(rb'^front cache: parsed=(\d+) typed=(\d+) proved=(\d+)\n', re.MULTILINE)
 
@@ -162,7 +163,7 @@ def standalone(fire):
         assert fresh.returncode == int(text.endswith('/')), fresh
         requests.extend(struct.pack('<Q', len(source)) + source)
         replies.extend(struct.pack('<QQ', fresh.returncode, len(fresh.stdout)) + fresh.stdout)
-    live = subprocess.run([store / 'firelive', store, '--emit'], input=requests, capture_output=True,
+    live = run_with_input([store / 'firelive', store, '--emit'], input=requests, capture_output=True,
                           env={**os.environ, 'FIRE_JOBS': '1', 'FIRE_CACHE_STATS': '1'}, timeout=30)
     assert live.returncode == 0 and live.stdout == replies, live.stderr
     stats = [tuple(map(int, row)) for row in FRONT.findall(live.stderr)]

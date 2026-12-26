@@ -1668,21 +1668,33 @@ def look_suite(candidate, ref_fd, base):
 
     def on_terminal(tool, args, where, env):
         ours, theirs = pty.openpty()
-        # Compare bytes written to a terminal, without PTY line processing.
-        tty.setraw(theirs)
-        p = subprocess.Popen([tool, *args], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.PIPE)
-        out = b''
-        while True:  # Our own descriptor of the other side keeps the system from throwing away what was not read yet.
-            ended = p.poll() is not None
-            if select.select([ours], [], [], 0 if ended else 0.01)[0]:
-                out += os.read(ours, 65536)
-            elif ended:
-                break
-        os.close(theirs)
-        os.close(ours)
-        err = p.stderr.read()
-        p.stderr.close()
-        return p.wait(timeout=60), out, err
+        try:
+            # Keep the slave open until all buffered terminal output is read.
+            tty.setraw(theirs)
+            with subprocess.Popen([tool, *args], cwd=where, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=theirs, stderr=subprocess.PIPE) as p:
+                # ls can fill stderr before it finishes writing to the PTY.
+                streams = {ours: bytearray(), p.stderr.fileno(): bytearray()}
+                readers = list(streams)
+                deadline = time.monotonic() + 60
+                while readers:
+                    ended = p.poll() is not None
+                    if not ended and time.monotonic() >= deadline:
+                        p.kill()
+                        raise subprocess.TimeoutExpired(p.args, 60)
+                    ready = select.select(readers, [], [], 0 if ended else 0.01)[0]
+                    if ended and not ready:
+                        break
+                    for fd in ready:
+                        data = os.read(fd, 65536)
+                        if data:
+                            streams[fd].extend(data)
+                        else:
+                            readers.remove(fd)
+                return p.wait(timeout=60), bytes(streams[ours]), bytes(streams[p.stderr.fileno()])
+        finally:
+            os.close(theirs)
+            os.close(ours)
 
     def agree(args, where=place, env=plain, runner=run, unordered=False):
         nonlocal passed

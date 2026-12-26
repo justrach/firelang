@@ -61,7 +61,13 @@ def check(tree, role, src, work, out):
 
 
 def compare(trees, sources, names, out):
+    # fdu and fawk import test_fgrep. The stdin helper is shared too.
+    def suite_inputs():
+        files = ['pipe_run.py', *(f'test_{t}.py' for t in TOOLS)]
+        return {file: pair.digest(HERE / file) for file in files}
+
     report = {'qualified': False, 'system': platform.system(), 'machine': platform.machine(),
+              'suite_inputs': suite_inputs(),
               'inputs': {role: inputs(tree) for role, tree in trees.items()}, 'tools': {}}
     if len({files['.fire-build/firec'] for files in report['inputs'].values()}) != 2:
         raise SystemExit('same compiler binary on both sides')
@@ -88,6 +94,8 @@ def compare(trees, sources, names, out):
                     if row[role]['exit']:
                         print(f'{role} {name}: failed, see {out / row[role]["log"]}', file=sys.stderr)
                 save()
+                if suite_inputs() != report['suite_inputs']:
+                    raise SystemExit('reference suite or shared helper changed during checks')
                 if pair.digest(src) != row['source_sha256']:
                     raise SystemExit(f'{name} changed during checks')
         if any(row[role].get('exit') != 0 for row in report['tools'].values() for role in trees):

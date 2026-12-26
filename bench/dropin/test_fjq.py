@@ -14,6 +14,11 @@ import tempfile
 import termios
 import time
 
+if __package__:
+    from .pipe_run import run_with_input
+else:
+    from pipe_run import run_with_input
+
 
 FOUND, LIMIT = [], [20]
 SKIPPED = []
@@ -68,7 +73,7 @@ def make_env(empty_home):
 
 
 def run_tool(binary, args, cwd, env, stdin_data=None):
-    return subprocess.run(
+    return run_with_input(
         [str(binary), *args],
         cwd=cwd,
         env=env,
