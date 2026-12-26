@@ -123,6 +123,17 @@ python3 -B bench/check_audit_policy.py --source-only --os-targets linux
 The [differential tests](../../bench/dropin/) show what is covered on each platform. Some host-specific behavior varies by utility version and locale.
 - `fnav ACTION PATH QUERY` (native `build.sh` only, `--system`) indexes a directory or one visible, single-link `.fire` file, up to 256 KiB per source and 8 MiB total. Try `fnav around examples/ring.fire next`. The index contains declarations and same-line calls, ignoring strings and `--` comments. `around` shows matching declarations and callers, one location per caller (32 results). `callpath` finds a shortest path between unambiguous names. `context` ranks up to eight matching declarations and their callers by identifier fragment. `status` accepts an empty query. This is lexical navigation, not type resolution. Duplicate names are left out of the graph, so choose a narrower directory when needed.
 
+Try `ffd -j 4 -e fire -e lean -t f .` to find both Fire and Lean sources. With several
+extensions, `ffd` uses the last byte of each name to rule out impossible matches.
+A possible match still goes through the full extension check, including Unicode case folding.
+
+Use `ffd -t d -t e .` for empty directories. Even a hidden file, an ignored path or a
+dangling symlink makes a directory nonempty. The probe can stop at the first real entry.
+
+These checks adapt the ideas behind Blood’s [extension filter](https://github.com/anomalyco/blood/blob/652909f082c77bcf3859f00bf0e8a61b37a5a82a/apps/bfd/walk.blood#L888-L940)
+and [empty directory probe](https://github.com/anomalyco/blood/blob/652909f082c77bcf3859f00bf0e8a61b37a5a82a/apps/bfd/par_walk.blood#L487-L507) in checked Fire.
+The macOS build uses the existing public directory APIs.
+
 On macOS, `fdu` follows the system `du` for native options. It shows sizes in 512-byte blocks by default and respects `BLOCKSIZE`. Use `-B`, `--max-depth` or `--time` for GNU behavior. Negative depths are version dependent. For example, on macOS `-d -1` exits 64 and `--max-depth=-1` exits 1, as in GNU coreutils 9.12. The Linux build follows Ubuntu 24.04’s coreutils 9.4, where a negative depth means unlimited traversal.
 
 On macOS 15 and 26, the native `du` preserves UTF-8 filenames and applies `-t` only to directories. Starting with macOS 27, it converts names in the C locale and applies the threshold to files too. With `tree/` as the operand, macOS 26 prints `tree//child` and macOS 27 prints `tree/child`. Both retain `tree/` on the directory's own line. In native mode, `fdu` reads the major version from `SystemVersion.plist` once before traversal. If unavailable, it uses the earlier behavior. File operations always use the original name.

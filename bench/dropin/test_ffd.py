@@ -483,12 +483,133 @@ def check_sibling_rules(candidate, ref_fd, base, env):
     return 3
 
 
+def check_rule_transitions(candidate, ref_fd, base, env):
+    """Local rules after ordinary names and similarly sized dotfiles. All outputs fit the sort buffer."""
+    place = base / 'local-rules'
+    roots = ['left', 'right', 'deep', 'wide', 'end']
+    for root in roots:
+        child = place / root / 'child'
+        for name in ('alpha', 'bravo', 'd.name', '.abc', '.gitignore2', '.aa', '.abcdefghij', '.fdignorex', 'zebra'):
+            write(child / name)
+        write(child / 'sub' / 'thing')
+        write(child / '.nested' / 'more')
+        write(child / 'sub' / 'old')
+        write(child / 'sub' / 'new')
+        write(child / 'sub' / '.ignore', 'old\n')
+        if root == 'left':
+            write(child / '.ignore', 'alpha\n')
+        elif root == 'right':
+            write(child / '.fdignore', 'bravo\n')
+        elif root == 'deep':
+            (child / '.git').mkdir()
+            write(child / '.gitignore', 'zebra\n')
+        elif root == 'wide':
+            write(child / '.gitignore', 'sub\n')
+    count = 0
+    for flags in ([], ['-H'], ['--no-require-git'], ['--no-ignore'], ['-E', 'alpha'], ['-L']):
+        for jobs in ('1', '4'):
+            args = ['-j', jobs, '--max-buffer-time', '100000', '--show-errors', '-0', *flags, '.', *roots]
+            ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+            sep = bytes(1)
+            if (ref.returncode or ref.stderr or not ref.stdout or
+                    (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+                raise AssertionError(f'local rules {args!r}: {cand.stderr[:160]!r}, {ref.stderr[:160]!r}, '
+                                     f'missing {set(ref.stdout.split(sep)) - set(cand.stdout.split(sep))}, '
+                                     f'extra {set(cand.stdout.split(sep)) - set(ref.stdout.split(sep))}')
+            count += 1
+    return count
+
+
+def check_worker_lines(candidate, ref_fd, base, env):
+    """Exercise the aggregate and per-worker sorting thresholds with the same flags."""
+    place = base / 'worker-lines'
+    roots = ['oak', 'maple', 'lime', 'birch', 'pine']
+    passed = 0
+
+    def compare(count, pattern, *options, delay='100000', status=0):
+        nonlocal passed
+        args = ['-j4', '--max-buffer-time', delay, '--show-errors', *options, pattern, *roots]
+        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+        sep = b'\0' if '-0' in options else b'\n'
+        for result in (ref, cand):
+            if (result.returncode != status or result.stderr or result.stdout.count(sep) != count
+                    or (result.stdout and not result.stdout.endswith(sep))):
+                raise AssertionError(f'{result.args!r} expected {count} records and rc={status}, '
+                                     f'got {result.stdout.count(sep)}, rc={result.returncode}, err={result.stderr[:160]!r}')
+        # Above 1000 both four-worker walks stream in arbitrary order.
+        # Split on the actual terminator so embedded newlines survive -0.
+        if (ref.stdout != cand.stdout and
+                (count <= 1000 or sorted(ref.stdout.split(sep)) != sorted(cand.stdout.split(sep)))):
+            raise AssertionError(f'different output for {args!r} with {count} results')
+        passed += 1
+
+    # Different prefixes, lengths and alternatives require the local DFA
+    # to learn transitions after each worker has opened its first directory.
+    pattern = r'^(R|alpha|Ω|Z[0-9]+)-[0-9]+(-[a-z]+)?\.work$'
+    for root in roots:
+        write(place / root / '.ignore', 'R-9999.work\n')
+        write(place / root / 'excluded/R-9999.work')
+    for i in range(1001):
+        prefix = ('R', 'alpha', 'Ω', f'Z{i % 37}')[i % 4]
+        tail = '-' + 'w' * (i % 25) if i % 25 else ''
+        leaf = place / roots[i % len(roots)] / f'part-{i % 13}'
+        write(leaf / f'{prefix}-{i}{tail}.work')
+        if i >= 998:
+            compare(i + 1, pattern, '-t', 'f')
+            compare(i + 1, pattern, '-0', '-t', 'f')
+            compare(i + 1, pattern, '-t', 'f', '--max-results', str(i + 1))
+
+    # A single leaf crosses 1000 locally. Its paths fill multiple output
+    # buffers and include a newline that must remain inside the NUL record.
+    large = place / roots[0] / 'many\npaths'
+    for i in range(1207):
+        write(large / f'entry-{i}-{"x" * (72 + i % 87)}.data')
+    for delay in ('0', '100000'):
+        compare(1207, r'^entry-[0-9]+-x+\.data$', '-0', '-t', 'f', delay=delay)
+
+    # A matching directory must be reached before its matching child,
+    # so a real early stop has a unique answer even with four workers.
+    write(place / roots[1] / 'gate/gate/file')
+    compare(1, '^gate$', '-0', '-t', 'd', '--max-results', '1')
+    compare(0, pattern, '--quiet')
+    compare(0, '^absent$', '--quiet', status=1)
+    return passed
+
+
+def check_extension_lists(candidate, ref_fd, base, env):
+    """A final byte can rule out an extension, but can never establish a match."""
+    tree = base / 'extension-lists'
+    for name in ('src/file.C', 'lib/file.h', 'lib/wrong.hhc', 'file.', 'file.c.more',
+                 'other.TAR.GZ', 'file.longextension', 'file.ongextension', '.hidden.c',
+                 'tiny.k', 'kelvin.K', 'ascii.S', 'long.ſ', 'both.Z', 'stray.:',
+                 'dir.c/nested.h', 'ignored.c', 'file.0', 'file.p', 'file.?', 'file._'):
+        write(tree / name)
+    write(tree / '.ignore', 'ignored.c\n')
+    write_odd(tree / os.fsdecode(b'odd.\xff'))
+    count = 0
+    for suffixes in (('C', 'h'), ('tar.gz', 'longextension'), ('k', 'S'),
+                     ('K', 'ſ'), ('Z', '0', '?'), ('.', 'c', 'c')):
+        flags = [part for suffix in suffixes for part in ('-e', suffix)]
+        for options in ([], ['-H', '-L', '-t', 'f']):
+            for jobs in ('1', '4'):
+                args = ['-j', jobs, '--max-buffer-time', '100000', '-0', *options, *flags]
+                ref, cand = (run_tool(tool, args, tree, env) for tool in (ref_fd, candidate))
+                if (ref.returncode or not ref.stdout or
+                        (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+                    raise AssertionError(f'extensions {args!r}: expected {ref!r}, got {cand!r}')
+                count += 1
+    return count
+
+
 def check_rule_roots(candidate, ref_fd, base):
     """Check raw output on small result sets, including threaded searches."""
     home = base / 'rule-home'
     home.mkdir()
     env = make_env(home)
     passed = check_sibling_rules(candidate, ref_fd, base, env)
+    passed += check_extension_lists(candidate, ref_fd, base, env)
+    passed += check_worker_lines(candidate, ref_fd, base, env)
+    passed += check_rule_transitions(candidate, ref_fd, base, env)
 
     def compare(args):
         nonlocal passed
@@ -523,6 +644,17 @@ def check_rule_roots(candidate, ref_fd, base):
     # Reading one parent first lets the walker start an extra worker
     # without a queue of its own. It should wake on donation or completion.
     compare(['-j16', '--max-buffer-time', '100000', '-e', 'txt', 'match|ok'])
+
+    # An extension match can still be hidden or of the wrong type. A
+    # directory without eligible lines can still have matching descendants.
+    # Four child directories also exercise the shared path for -j4.
+    for name in ('left/empty.bin', 'right/other.bin', '.first.txt', 'dir.txt/other', 'dir.bin/sub/unseen', 'a.bin', 'tail.TXT',
+                 'dir.bin/sub/élève.txt', 'dir.bin/sub/file.longextension', 'dir.bin/sub/a.Å'):
+        write(buckets / 'ends' / name)
+    for workers in ('-j1', '-j4'):
+        for options in (['-e', 'txt', ''], ['-e', 'txt', '-t', 'd', ''],
+                        ['-e', 'txt', '-t', 'f', 'tail|élève'], ['-e', 'longextension', '-e', 'å', 'file|a']):
+            compare([workers, '--max-buffer-time', '100000', *options, 'ends'])
 
     # The last exception has no newline. It can finish just before a read
     # boundary, at it or on the next read. Reuse the arena across siblings
@@ -564,6 +696,20 @@ def check_rule_roots(candidate, ref_fd, base):
     for workers in ('-j1', '-j4'):
         for options in ([], ['-H'], ['-E', '*kh*'], ['-t', 'f', '-e', 'zz']):
             compare([workers, '--max-buffer-time', '100000', *options, '.', 'masks'])
+
+    # A directory containing only a hidden, ignored or dangling entry
+    # is nonempty. Only the exact names "." and ".." are special.
+    probe = buckets / 'empty-probe'
+    write(probe / '.ignore', '*.skip\n')
+    (probe / 'empty').mkdir()
+    for name in ('dot/.a', 'dots/...', 'hidden/..more', 'ignored/only.skip', 'regular/é'):
+        write(probe / name)
+    (probe / 'link').mkdir()
+    (probe / 'link/dangling').symlink_to('missing')
+    (probe / 'alias').symlink_to('empty', target_is_directory=True)
+    for workers in ('-j1', '-j4'):
+        for options in ([], ['-H', '-I'], ['-L'], ['-d', '1']):
+            compare([workers, '--max-buffer-time', '100000', '-0', '-t', 'e', '-t', 'd', *options, '.', 'empty-probe'])
 
     # Backtracking after a star must still try overlapping starts.
     # A pending end assertion or a word boundary cannot be skipped.

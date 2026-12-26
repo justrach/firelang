@@ -254,6 +254,7 @@ def ownerGroup() : u64 := 4
 def ownerNotGroup() : u64 := 8
 def cUser() : u64 := 40
 def cGroup() : u64 := 41
+def cEndMask() : u64 := 44     -- possible final bytes for repeated -e options
 def cStrings() : u64 := 512    -- byte offset of the tagged strings from the command line
 
 def actEach() : u64 := 1       -- run a command for each
@@ -2556,7 +2557,7 @@ partial def endFits(cfg: Bytes, k: u64, n: u64, s: Bytes, i: u64, end: u64) : bo
 -- are of each: how many characters it has, above bit 32, and how many bytes; its last bytes with
 -- the dot, as many as fit in a word, in lower case; the bits that differ between the cases of
 -- these; and the cases of each character. A letter outside ASCII may have cases of other lengths.
-partial def extensionFits(cfg: Bytes, k: u64, count: u64, s: Bytes, i: u64, end: u64) : bool :=
+partial def matchesExtensionList(cfg: Bytes, k: u64, count: u64, s: Bytes, i: u64, end: u64) : bool :=
   if count = 0 || k > 2199023255551 || k * 8 + 24 > byteLen(cfg) || end < 8 || end > byteLen(s) then false else
   let w := byteGet64(cfg, k * 8);
   let n := Bit.and(w, 4294967295);
@@ -2567,7 +2568,21 @@ partial def extensionFits(cfg: Bytes, k: u64, count: u64, s: Bytes, i: u64, end:
   let chars := Bit.shr(w, 32);
   if alike && n < 8 && Bit.sub(end, i) >= Bit.add(n, 2) && charEnds(s, Bit.sub(Bit.sub(end, n), 1)) then true
   else if (!ascii || (n >= 8 && alike)) && endFits(cfg, cases, chars, s, i, end) then true
-  else extensionFits(cfg, Bit.add(cases, Bit.shl(chars, 2)), count - 1, s, i, end)
+  else matchesExtensionList(cfg, Bit.add(cases, Bit.shl(chars, 2)), count - 1, s, i, end)
+
+-- Reject impossible endings before walking a list of extensions. Collisions
+-- only cause another comparison. Either side may have a non-ASCII case of
+-- an ASCII letter, so a non-ASCII final byte always permits the full check.
+def endBucket(c: u64) : u64 :=
+  if c >= 128 then none() else Bit.shl(1, Bit.and(lower(c), 63))
+
+theorem matchingEndIsKept(mask: u64, ext: u64, leaf: u64) :
+  ext >= 128 || leaf >= 128 || lower(ext) = lower(leaf) →
+    has(Bit.or(mask, endBucket(ext)), endBucket(leaf)) := by decide
+
+partial def extensionFits(cfg: Bytes, k: u64, count: u64, s: Bytes, i: u64, end: u64) : bool :=
+  (count <= 1 || has(at(cfg, cEndMask()), endBucket(byteAt(s, Bit.sub(end, 1))))) &&
+    matchesExtensionList(cfg, k, count, s, i, end)
 
 partial def sizeFits(cfg: Bytes, i: u64, end: u64, size: u64) : bool :=
   if i >= end then true else
@@ -2576,14 +2591,30 @@ partial def sizeFits(cfg: Bytes, i: u64, end: u64, size: u64) : bool :=
   if (kind = 0 && size < limit) || (kind = 1 && size > limit) || (kind = 2 && size != limit) then false
   else sizeFits(cfg, Bit.add(i, 2), end, size)
 
+-- Only EOF proves emptiness. Hidden and ignored children count, and
+-- a read error or the first name other than . or .. ends the probe.
+partial def emptyStream(dir: u64, name: ByteBuf) : u64 uses [Dir] :=
+  let tag := try Dir.readdir(dir, mutBuf(name)) catch Io.Invalid then none() catch Io.Failure then none();
+  if tag = 0 then 1 else if tag = none() then 0
+  else if same(byteBufBytes(name), lit(".")) || same(byteBufBytes(name), lit("..")) then emptyStream(dir, name)
+  else 0
+
 -- Whether a directory is empty, as 0 or 1, or 2 if there was no descriptor to find out with.
 partial def emptyDir(at: u64, path: Bytes) : u64 uses [Io, Dir] :=
   let fd := openDir(at, path, true);
   if fd >= noFd() then (if fd = noFd() + 12 then 2 else 0) else
-  let names := byteBuf(0);
-  let n := readNames(fd, mutBuf(names));
-  let c := closeFd(fd);
-  if n = 0 then 1 else 0
+  let dir := try Dir.fdopendir(fd) catch Io.Invalid then 0 catch Io.Failure then 0;
+  -- A failed adoption leaves fd with us. Keep the batch fallback for systems
+  -- that can read a descriptor even when no stream slot is available.
+  if dir = 0 then
+    let names := byteBuf(0);
+    let n := readNames(fd, mutBuf(names));
+    let c := closeFd(fd);
+    if n = 0 then 1 else 0
+  else
+  let empty := emptyStream(dir, byteBuf(0));
+  let c := try Dir.closedir(dir) catch Io.Invalid then 0 catch Io.Failure then 0;
+  empty
 
 -- 0 if this user may run the file, or search the directory. Only the system knows, since that can
 -- depend on more than the mode.
@@ -5528,7 +5559,9 @@ partial def addExtensions(cfg: ByteBuf, k: u64) : ByteBuf :=
   let cases := endWord(byteBufBytes(text), first, 0, true);
   let chars := countChars(byteBufBytes(cfg), from, end, 0);
   let c1 := pushWord(pushWord(pushWord(cfg, Bit.or(Bit.shl(chars, 32), n)), last), cases);
-  addExtensions(pushText(c1, from, end), Bit.add(k, 1))
+  -- text includes the dot, which is itself the ending for an empty extension.
+  let mask := Bit.or(at(byteBufBytes(c1), cEndMask()), endBucket(byteAt(byteBufBytes(text), n)));
+  addExtensions(pushText(put(c1, cEndMask(), mask), from, end), Bit.add(k, 1))
 
 -- Dates and durations: --changed-within and --changed-before.
 
