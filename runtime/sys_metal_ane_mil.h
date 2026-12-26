@@ -23,6 +23,11 @@
 //                                          2-block F split for F >= 4096 to avoid
 //                                          ANE 32 MB SRAM cliff; when UNSCALED=0,
 //                                          outputs y/8 directly for free GPU *8 join)
+//                              bit 6 (64): VERIFY_ANE (inspect public CoreML
+//                                          MLComputePlan on load; fail loudly if
+//                                          any runtime op falls back off ANE or
+//                                          if no conv op runs on ANE; does not
+//                                          alter the .mlmodelc cache key)
 //  12       4   H              hidden channels (input/output [1, H, 1, S] fp16)
 //  16       4   F              FFN intermediate channels (F_ane)
 //  20       4   S              sequence/chunk spatial width
@@ -60,6 +65,7 @@ enum {
     FIRE_FANE_FLAG_FORCE_RECOMPILE = 1u << 3,
     FIRE_FANE_FLAG_PRELOAD_BATCH = 1u << 4,
     FIRE_FANE_FLAG_COMPACT_SILU = 1u << 5,
+    FIRE_FANE_FLAG_VERIFY_ANE = 1u << 6,
     FIRE_ANE_BIND_BYTES = 16u
 };
 
