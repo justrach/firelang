@@ -391,6 +391,15 @@ def build_fixtures(root):
     (sub / 'deep.txt').write_bytes(b'miss\nrec_hit deep\n')
     (sub / 'other.txt').write_bytes(b'no match here\n')
 
+    # A full first read, a confirmed EOF, and a last line without its newline.
+    small = root / 'small'
+    small.mkdir()
+    for size in (512, 65535, 65536, 65537, 98303, 98304):
+        tail = b'\nseen here\nmiss\nseen again\n'
+        (small / str(size)).write_bytes(b'x' * (size - len(tail)) + tail)
+    (small / 'tail').write_bytes(b'miss\nseen at EOF')
+    (small / 'miss').write_bytes(b'no hit\n')
+
     # Binary input: NUL bytes before, after and far from the matches.
     (root / 'nul_first.bin').write_bytes(b'\0\0head\nneedle one\nneedle two\n')
     (root / 'nul_last.bin').write_bytes(b'needle one\nplain\nneedle two\n' + b'x\0y needle\n')
@@ -704,6 +713,8 @@ def more_cases():
         ['-c', 'far', 'nul_far.bin'], ['-c', '^far', 'nul_far.bin'], ['-c', 'needle$', 'nul_far.bin'],
         ['-c', '-v', 'needle', 'nul_far.bin'], ['-v', 'needle', 'nul_last.bin'], ['-o', 'needle', 'nul_last.bin'],
         ['-c', 'one.two', 'nul_only.bin'], ['-l', 'three', 'nul_only.bin'], ['-q', 'three', 'nul_only.bin'],
+        ['-l', 'one.two', 'nul_only.bin'], ['-l', '-E', 'one.two|four', 'nul_only.bin'],
+        ['-n', 'one.two', 'nul_only.bin'], ['-I', '-l', 'needle', 'nul_last.bin'],
         ['-a', 'needle', 'nul_far.bin'], ['--text', '-n', 'e', 'nul_only.bin'], ['-a', '-o', 'e.t', 'nul_only.bin'],
         ['-I', 'needle', 'nul_first.bin', 'multi_a.txt'], ['-I', '-c', 'needle', 'nul_last.bin'],
         ['--binary-files=without-match', 'foo', 'nul_first.bin', 'multi_a.txt'],
@@ -1223,6 +1234,8 @@ def run_suite(candidate, random_cases, seed):
             # Recursive -r
             ('-r recursive fixed', ['-r', '-F', 'rec_hit', 'tree'], None, True, True),
             ('-r -n recursive regex', ['-r', '-n', r'rec_hit (top|deep)', 'tree'], None, True, True),
+            ('-r -l first read', ['-r', '-l', '-F', 'seen', 'small'], None, True, True),
+            ('-r -n first read', ['-r', '-n', 'see[n]', 'small'], None, True, True),
 
             # Multiple -e and --
             ('-e multiple patterns', ['-F', '-e', 'bar 2', '-e', 'baz 4', 'multi_a.txt', 'multi_b.txt'], None, False, False),

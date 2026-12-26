@@ -309,7 +309,7 @@ def W_STEP() : u64 := 67384  -- parts in the next run, unless the end of the fil
 def W_AGAIN() : u64 := 67344  -- the current entry could not be opened once, for want of descriptors
 def W_PART() : u64 := 67328  -- searching a part of a file ahead of its turn: nothing found is certain yet
 def F_SEEK() : u64 := 67320  -- read the current file by position: other threads use its descriptor, too
-def F_WHOLE() : u64 := 67280  -- 1 a short read of the current file reaches its end, see lastRead; 2 one did
+def F_WHOLE() : u64 := 67280  -- 1 a short disk read can establish EOF, see lastRead; 2 EOF is known
 def F_ASK() : u64 := 67456  -- length of the next logical read, 0 for ordinary fixed blocks
 def F_SAVED() : u64 := 67464  -- bytes of that read already in the buffer
 def P_WARN() : u64 := 67272  -- another thread tells what is wrong with the patterns
@@ -10955,6 +10955,14 @@ partial def searchFile(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, fill: u64,
   let u := newFile(a, fill, pos);
   let first := firstSize(firstOnly(a));
   let v := filled(a, fill, fill > IO_LO() && fill - IO_LO() < first, byteBufLen(io));
+  -- In a complete file shorter than a block, readStart has found the first match. When every line
+  -- is complete, digest's seek would find that same line again. Keep its checks for binary data:
+  -- a NUL may split the match, or with -I discard the entire file.
+  if fill > IO_LO() && fill - IO_LO() < BLOCK() && byteGet64(a, F_WHOLE()) = 2 && byteGet64(a, F_FROM()) = 0
+     && at(byteBufBytes(io), fill - 1) = byteGet64(a, O_EOL()) && digestKind(a) = 2 then (
+    let i2 := if firstOnly(a) then lineCounts(a, io, IO_LO(), fill) else digestNuls(a, io, c, IO_LO(), IO_LO(), fill);
+    restOfFile(a, i2, c, fd)
+  ) else
   let i2 := if fill > IO_LO() then seeHole(a, io, fd, IO_LO()) else io;
   restOfFile(a, if fill > IO_LO() && byteGet64(a, F_STOP()) = 0 then inputChunk(a, i2, c, fd, IO_LO(), fill) else i2, c, fd)
 
@@ -11009,6 +11017,8 @@ partial def readStart(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
   let end0 := if last && n != 0 then endLine(a, byteBufMutBytes(io), stop) else 0;
   -- A file with no match may still change the capacity for the next one.
   let done := last && (n = 0 || ((n < BLOCK() || shortEnds(byteBufBytes(io), IO_LO(), stop)) && misses(a, byteBufBytes(io), end0)));
+  -- The probe may have established EOF even when lastRead could not. No need to read it again.
+  let v := if last && !done && byteGet64(a, F_FROM()) = 0 then byteSet64(a, F_WHOLE(), 2) else 0;
   let u := byteSet64(a, F_FILL(), if done then 0 else Bit.add(stop, m));
   io
 
