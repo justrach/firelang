@@ -1,0 +1,10 @@
+-- Optional resident override for proof text emission. Reserve the same
+-- bytes through smRe, but do so once per unsigned decimal. smN still
+-- returns the byte written for the least significant digit.
+def liveDigits(n):=if n<100 then(if n<10 then 1 else 2)else if n<10000 then(if n<1000 then 3 else 4)else if n<1000000 then(if n<100000 then 5 else 6)else 6+liveDigits(n/1000000)
+def liveDigitsAt(p,n):=let a:=sB(p,0,48+n%10);if n<10 then a else liveDigitsAt(p-1,n/10)
+def smN(n):=if n<10 then sM(48+n)else let k:=liveDigits(n);let p:=smRe(k)+k-1;let a:=liveDigitsAt(p-1,n/10);sB(p,0,48+n%10)
+
+-- Return the destination pointer even for a single byte. A tilde still
+-- expands to the word sort, including when it ends a string.
+def a2(s):=let c:=byte(s,0);if c=0 then smRe(0)else if c!=126&&byte(s,1)=0 then(let p:=smRe(1);let b:=sB(p,0,c);p)else let n:=if c=126 then 0 else smPa(s,1);let a:=sys_memcpy(smRe(n),s,n);if byte(s,n)=0 then a else let b:=a2("(_ BitVec 64)");a2(s+n+1)

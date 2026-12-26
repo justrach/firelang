@@ -11,6 +11,9 @@ on:
       - 'bench/check_resident.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
+      - 'bench/tune_*.py'
+      - 'bench/test_tune_gate.py'
+      - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   pull_request:
     paths:
@@ -22,6 +25,9 @@ on:
       - 'bench/check_resident.py'
       - 'bench/check_proof_cache.py'
       - 'bench/build_edits.py'
+      - 'bench/tune_*.py'
+      - 'bench/test_tune_gate.py'
+      - 'bench/resident_variants/**'
       - '.github/workflows/function-cache.yml'
   workflow_dispatch:
 
@@ -43,7 +49,8 @@ jobs:
           persist-credentials: false
           # The opt-in replay needs the pre-edit revisions on merged branches.
           fetch-depth: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')) && '0' || '1' }}
-      - name: Install build dependencies and Z3
+      - &linux-dependencies
+        name: Install build dependencies and Z3
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends libgmp-dev libsqlite3-dev libssl-dev pkg-config
@@ -59,6 +66,7 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: sh bootstrap/build.sh --seed
+      - run: python3 -B bench/test_tune_gate.py
       - run: python3 -B bench/check_function_cache.py
       - run: python3 -B bench/check_front_cache.py
       - run: python3 -B bench/check_language.py --only options.txt
@@ -82,6 +90,29 @@ jobs:
             python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" \
               --at c8ec1a52 --resident-baseline "$RUNNER_TEMP/prior"
           done
+
+  search:
+    name: Linux x64 compiler search
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - *linux-dependencies
+      - run: sh bootstrap/build.sh --seed
+      - run: python3 -B bench/test_tune_gate.py
+      - run: python3 -Bu bench/tune_self.py --output timings/self.json
+      - run: python3 -Bu bench/tune_resident.py --output timings/resident
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-compiler-search
+          path: timings
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     name: Windows x64 clean build and cached object execution

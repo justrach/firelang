@@ -1,0 +1,10 @@
+-- Optional resident override for the integer solver's unused definitions.
+-- A candidate needs a full name and a following byte. Keep the original
+-- decimal boundary check so a longer identifier cannot match by prefix.
+def ivUs(p,e,s,n):bool:=if p+n>=e then false else let i:=sys_memchr(p,118,e-p-n);i!=0&&(sys_strncmp(i,s,n)=0&&(byte(i,n)<48||byte(i,n)>57)||ivUs(i+1,e,s,n))
+def ivBl(i,e):=if i>=e then 0 else let a:=sys_memset(i,32,e-i);0
+
+-- Skip to the next opening parenthesis, consume one balanced form with
+-- ie, and process the suffix first. Only inspect a name after matching
+-- the definition prefix. No changes to guards or solver commands.
+def iu(i,e):=if i>=e then 0 else let p:=sys_memchr(i,40,e-i);if p=0 then 0 else let j:=ie(p,0);let a:=iu(j,e);if sys_strncmp(p,"(define-fun v",13)!=0 then 0 else let n:=ie(p+12,0)-p-12;if byte(p,n+14)!=41||ivUs(j,e,p+12,n)then 0 else ivBl(p,j)
