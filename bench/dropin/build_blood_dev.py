@@ -32,15 +32,56 @@ def digest(path):
     return h.hexdigest()
 
 
+def targets():
+    host = platform.system(), platform.machine()
+    if host not in TARGETS:
+        raise SystemExit('requires macOS on arm64 or Linux on x86_64')
+    return TARGETS[host]
+
+
+def verify_dev(out, only=None):
+    """Check a local build against its receipt and query dev last, without running any binary."""
+    target, _ = targets()
+    try:
+        info = json.loads((out / 'provenance.json').read_text())
+    except (OSError, ValueError) as e:
+        raise SystemExit(f'unreadable Blood provenance: {e}') from e
+    if (not isinstance(info, dict) or info.get('repository') != REPO or info.get('platform') != target
+            or not isinstance(info.get('tools'), dict)):
+        raise SystemExit(f'expected a Blood source build for {target}')
+    commit = info.get('commit')
+    if not isinstance(commit, str) or not re.fullmatch('[0-9a-f]{40}', commit):
+        raise SystemExit('invalid Blood commit in provenance.json')
+    names = (only,) if only else TOOLS
+    for tool in names:
+        path = out / tool
+        record = info['tools'].get(tool)
+        if (not isinstance(record, dict) or path.is_symlink() or not path.is_file()
+                or not os.access(path, os.X_OK) or digest(path) != record.get('sha256')):
+            raise SystemExit(f'{tool}: missing executable or SHA-256 mismatch against provenance.json')
+    ref = 'refs/heads/dev'
+    with TemporaryDirectory() as home:
+        env = dict(PATH='/usr/bin:/bin', HOME=home, GIT_CONFIG_NOSYSTEM='1',
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
+        try:
+            output = subprocess.check_output(['git', 'ls-remote', '--exit-code', REPO, ref],
+                                             cwd=home, env=env, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise SystemExit(f'could not resolve Blood dev: {e}') from e
+    match = re.fullmatch(r'([0-9a-f]{40})\trefs/heads/dev\n?', output)
+    if not match:
+        raise SystemExit('unexpected response for Blood dev')
+    if commit != match[1]:
+        raise SystemExit(f'Blood dev moved: built {commit}, live {match[1]}')
+    print(f'{datetime.now(timezone.utc).isoformat()} Blood dev {commit} verified: {", ".join(names)}')
+
+
 def build(out, ref='dev', only=None):
     if ref != 'dev' and not re.fullmatch('[0-9a-f]{40}', ref):
         raise SystemExit('expected dev or a full lowercase Git commit SHA')
     if os.path.lexists(out):
         raise SystemExit(f'refusing to replace existing output: {out}')
-    host = platform.system(), platform.machine()
-    if host not in TARGETS:
-        raise SystemExit('requires macOS on arm64 or Linux on x86_64')
-    target, seed_target = TARGETS[host]
+    target, seed_target = targets()
     os_name = target.split('-')[0]
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -110,8 +151,13 @@ def build(out, ref='dev', only=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path, help='new directory for binaries and provenance.json')
-    parser.add_argument('--only', choices=TOOLS, help='build only the named CLI')
-    parser.add_argument('--ref', default='dev', help='dev (default) or a full Git commit SHA')
+    parser.add_argument('directory', type=Path, help='directory for binaries and provenance.json')
+    parser.add_argument('--only', choices=TOOLS, help='build or check only the named CLI')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--ref', default='dev', help='dev (default) or a full Git commit SHA')
+    mode.add_argument('--verify-dev', action='store_true', help='verify an existing build against the live dev tip')
     args = parser.parse_args()
-    build(args.directory, args.ref, args.only)
+    if args.verify_dev:
+        verify_dev(args.directory, args.only)
+    else:
+        build(args.directory, args.ref, args.only)

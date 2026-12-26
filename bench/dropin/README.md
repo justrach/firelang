@@ -169,7 +169,15 @@ python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev
 
 The script fetches `anomalyco/blood` at the tip of `dev` once. It verifies the seed compiler pinned by that commit, then runs Blood’s release build for each app. The five tools share one revision. Pass `--only bawk` to build just awk. The compiler stays in a temporary directory. Check `provenance.json` for the commit, seed, versions and SHA-256 hashes. To repeat a run, pass `--ref` followed by the recorded 40-character commit ID and choose another new directory.
 
-After the differential suites pass, use `--blood-dir .fire-build/blood-dev` in the commands below. Compare the executable hashes in the result JSON with those in `provenance.json`. A matching version number alone cannot identify a build.
+After the differential suites pass, check freshness immediately before comparing with the latest `dev` build.
+
+```sh
+python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev --verify-dev
+```
+
+This reads the local build record, checks all five executable hashes and looks up the live branch tip. It prints the check time in UTC and the matching commit. It leaves the files untouched and never runs the binaries. Use `--only bawk` to check a single tool. A changed branch, missing tool, hash mismatch or failed lookup stops the check. If the branch moved, build in a fresh directory before timing.
+
+Use `--blood-dir .fire-build/blood-dev` in the commands below. Save the check output and compare the executable hashes in the result JSON with those in `provenance.json`. A matching version number alone cannot identify a build. If the branch advances during timing, keep the results under the commit that ran.
 
 ### Run the comparison
 

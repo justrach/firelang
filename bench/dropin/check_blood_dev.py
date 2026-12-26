@@ -78,8 +78,53 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
             dev.build(self.out, ref, only)
             self.assertEqual(os.environ['PATH'], before)
 
+    def verify(self, only=None, host=('Darwin', 'arm64')):
+        with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value=host[0]), \
+                patch.object(dev.platform, 'machine', return_value=host[1]):
+            dev.verify_dev(self.out, only)
+
+    def test_dev_moved_without_version_change(self):
+        self.build()
+        before = {p: p.read_bytes() for p in self.out.iterdir()}
+        self.verify()
+        (self.release / 'lib.sh').write_text('version_of() { echo 1.2.3; }\n# new sources\n')
+        new = self.snapshot()
+        with self.assertRaisesRegex(SystemExit, f'built {self.sha}, live {new}'):
+            self.verify()
+        self.assertEqual({p: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_verify_every_binary_before_network(self):
+        self.build()
+        with patch.object(dev.subprocess, 'check_output') as remote:
+            for tool in dev.TOOLS:
+                binary = self.out / tool
+                old = binary.read_bytes()
+                binary.write_bytes(old + b'changed')
+                with self.assertRaisesRegex(SystemExit, f'{tool}: .*SHA-256 mismatch'):
+                    self.verify()
+                binary.write_bytes(old)
+            remote.assert_not_called()
+
+    def test_verify_bad_receipt_or_remote(self):
+        self.build(self.sha)
+        self.verify()
+        with self.assertRaisesRegex(SystemExit, 'expected a Blood source build'):
+            self.verify(host=('Linux', 'x86_64'))
+        with patch.object(dev.subprocess, 'check_output', return_value=self.sha + '\trefs/heads/main\n'):
+            with self.assertRaisesRegex(SystemExit, 'unexpected response'):
+                self.verify()
+        self.git('branch', '-m', 'another')
+        with self.assertRaisesRegex(SystemExit, 'could not resolve'):
+            self.verify()
+        (self.out / 'provenance.json').write_text('{')
+        with self.assertRaisesRegex(SystemExit, 'unreadable Blood provenance'):
+            self.verify()
+
     def test_linux_x64_bawk_only(self):
         self.build(self.sha, ('Linux', 'x86_64'), 'bawk')
+        self.verify('bawk', ('Linux', 'x86_64'))
+        with self.assertRaisesRegex(SystemExit, 'bfd: missing'):
+            self.verify(host=('Linux', 'x86_64'))
         info = json.loads((self.out / 'provenance.json').read_text())
         self.assertEqual(info['platform'], 'linux-x64')
         self.assertEqual(info['seed']['platform'], 'linux-x86_64')
