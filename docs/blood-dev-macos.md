@@ -1,6 +1,125 @@
 # Fire and Blood built from source on Apple Silicon
 
-The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#virtual-m1-on-macos-26) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
+The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-889a66e2) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
+
+## Fire c8ec1a52 and Blood dev at 889a66e2
+
+**Fire led in four of five tool comparisons on the shared M3 Ultra.** Both `ffd` and `bfd` matched the reference in every four-worker file search. Across two passes, `ffd` won 18 of 56 searches and took 2.2% longer overall. Blood led in both full passes. Removing any single round from the combined result still left Blood ahead.
+
+We fetched [Blood dev at 889a66e2](https://github.com/anomalyco/blood/commit/889a66e2328fad7e34522456217e9d1ddb73f9c4) at 02:32 UTC on December 26. We built the five tools from source using Blood’s release scripts and verified the pinned 0.0.23 seed. Four of the five executables changed since the earlier build at `2be76095`. Only `bdu` retained its hash.
+
+The [Fire build](https://github.com/justrach/firelang/commit/c8ec1a522a04b4bfadd94d469c8f1411ac83c553) reached a byte-identical compiler fixed point. The five utilities passed 132,584 applicable reference checks on this Mac, including three new cases for transferring work between search threads. We reused reference checks when the rebuilt executable and test suite were unchanged. The [hosted run](https://github.com/justrach/firelang/actions/runs/51884695489) builds and checks each utility independently.
+
+**These timings are provisional.** Before the run, CPU idle time had a minimum of 74% and a median of 76.5%. Afterward it was 38% and 51.5%. The final window missed the shared-machine thresholds. We kept all six measured rounds of every qualifying query. The OS may cache data between processes.
+
+### What changed since the previous measurement
+
+- `ffd` reserves space for sibling paths together. Workers rebase the directory records they receive in place and never adopt a descriptor belonging to another worker. Two bitmaps let the ignore filter skip empty lookup buckets. It still checks possible collisions, hidden exceptions and general patterns.
+- `fgrep` keeps a known first match in a complete small file and avoids reading a second time to confirm the end. It still checks binary content.
+- The awk comparison now covers six public programs on [native Linux x64](../bench/dropin/README.md#independent-linux-x64-run) under a separate Blood pin. The original 120 commands for issue #156 were unavailable.
+
+### Primary results at 889a66e2
+
+Fire matched **136 of 136** host answers. Blood matched **128**. The six awk and two disk-usage differences are excluded from timings. Each case uses two warmups and six timed fresh processes. We divide Blood's median by Fire's median and take the geometric mean across eligible queries. **Above 1 favors Fire.** The last two rows break down the file search total by the order of the four trees.
+
+| Tool | Workers | Fire matched | Blood matched | Fire wins | Ratio | Omit one round |
+|---|---:|---:|---:|---:|---:|---:|
+| fawk | 1 | 22/22 | 16/22 | 14/16 | 1.3688× | 1.3568–1.3844× |
+| fjq | 1 | 22/22 | 22/22 | 20/22 | 1.8157× | 1.8091–1.8244× |
+| fgrep | 1 | 24/24 | 24/24 | 22/24 | 1.1581× | 1.1507–1.1633× |
+| fdu | 1 | 12/12 | 10/12 | 7/10 | 1.0317× | 1.0227–1.0466× |
+| ffd | 4 | 56/56 | 56/56 | 18/56 | 0.9784× | 0.9674–0.9943× |
+| ffd forward | 4 | 28/28 | 28/28 | 8/28 | 0.9675× | 0.9497–1.0017× |
+| ffd reverse | 4 | 28/28 | 28/28 | 10/28 | 0.9895× | 0.9785–0.9968× |
+
+[Samples and exclusions](evidence/blood-dev-889a66e2/samples.tsv) · [Builds](evidence/blood-dev-889a66e2/builds.json) · [CPU activity](evidence/blood-dev-889a66e2/activity.json) · [Recursive output checks](evidence/blood-dev-889a66e2/grep-checks.json) · [Proof status and linked symbols](evidence/blood-dev-889a66e2/symbols.txt)
+
+### Additional comparisons at 889a66e2
+
+| Tool | Workers | Fire matched | Blood matched | Fire wins | Ratio | Omit one round |
+|---|---:|---:|---:|---:|---:|---:|
+| ffd supplemental | 1 | 28/28 | 11/28 | 2/11 | 0.9311× | 0.9184–0.9473× |
+| fdu supplemental | 4 | 12/12 | 10/12 | 6/10 | 1.0480× | 1.0232–1.0707× |
+| fgrep supplemental | 4 | 1/4 | 1/4 | 0/1 | 0.9743× | 0.9631–0.9857× |
+| fawk UTF-8 | 1 | 10/11 | 7/11 | 6/7 | 1.4708× | 1.4316–1.4933× |
+| fjq UTF-8 | 1 | 11/11 | 11/11 | 10/11 | 1.9749× | 1.9525–1.9911× |
+| fgrep UTF-8 | 1 | 12/12 | 12/12 | 9/12 | 1.1142× | 1.1050–1.1254× |
+| fgrep UTF-8 | 4 | 0/2 | 0/2 | 0/0 | — | — |
+| fdu UTF-8 | 1 | 3/3 | 3/3 | 2/3 | 0.9473× | 0.9232–0.9730× |
+| fdu UTF-8 | 4 | 3/3 | 3/3 | 3/3 | 1.0910× | 1.0226–1.1730× |
+| ffd UTF-8 | 1 | 7/7 | 0/7 | 0/0 | — | — |
+
+The only qualifying four-worker recursive grep case had no matches. The other five cases across both locales failed the byte comparison. In each case all three programs agreed at one worker. Fire repeated its serial bytes at four workers, while ripgrep and Blood each produced different bytes from one parallel invocation to the next. We kept those hashes and excluded those timings.
+
+Apple awk 20200816 measures the length of UTF-8 substrings in bytes. [Fire counts characters](../bench/dropin/README.md) and disagreed with the host in one UTF-8 test, as did Blood. That difference has no effect on the primary C-locale table.
+
+### Nonempty searches and everyday awk programs
+
+Fire and Blood matched ripgrep on four recursive fixed-string lookups that returned a matching file. Each tool had four workers. The geometric mean ratio was **0.918×**, so Fire took about 9.0% longer. The second source tree lacks both definitions. All three tools returned no match there and we excluded those four cases.
+
+| Definition | Output | Fire median (ms) | Blood median (ms) | Blood / Fire |
+|---|---|---:|---:|---:|
+| LLVM context | Filename | 2,320.7 | 2,110.3 | 0.909× |
+| LLVM context | Numbered line | 2,410.8 | 2,171.9 | 0.901× |
+| Clang AST | Filename | 2,413.1 | 2,263.6 | 0.938× |
+| Clang AST | Numbered line | 2,457.9 | 2,268.7 | 0.923× |
+
+Both awk implementations matched the host for all six everyday programs on each of two datasets. Fire was faster in all twelve comparisons, by a geometric mean of 1.535× on the first dataset and 1.501× on the second.
+
+These [separate measurements](evidence/blood-dev-889a66e2/supplement.json) used the same executables. The CPU idle medians were 79% before and 76% after this session, with minima of 78% and 71%. They are shared-machine results.
+
+### Four-worker search experiment
+
+We tested a separate `ffd` build that handled a directory's open, read and filtering steps together and avoided recounting the results in some leaf directories. It passed 5,779 applicable checks against fd 10.5.2. **We kept this experiment off main.** It missed the speed target on both sets of trees.
+
+The earlier set covers LLVM, a second tree with Git and OpenJDK, Rust, and NetBeans. We added four projects chosen independently of the timing results. Each new tree preserves the source archive, with a small link fixture and an empty Git repository. Zephyr drops its eight tracked ignore files during export, so we restored those files by Git blob ID from the same release before any timing. The projects are distinct, though they may share vendored files.
+
+We interleaved the two sets, then reversed the entire order. The same seven queries ran on every tree in each direction. Both tools matched all 112 host results. The overall gap was 1.7%. The new set alone was close enough to change winners when one round was omitted. The idle windows had minima of 75% and 49% and medians of 75% and 73.5%. The second window failed the threshold. The numbers remain provisional.
+
+| Trees | Fire matched | Blood matched | Fire wins | Ratio | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| New | 56/56 | 56/56 | 23/56 | 0.9965× | 0.9836–1.0028× |
+| New forward | 28/28 | 28/28 | 9/28 | 0.9933× | 0.9811–1.0061× |
+| New reverse | 28/28 | 28/28 | 14/28 | 0.9997× | 0.9835–1.0109× |
+| Earlier | 56/56 | 56/56 | 23/56 | 0.9699× | 0.9635–0.9812× |
+| Earlier forward | 28/28 | 28/28 | 16/28 | 0.9986× | 0.9838–1.0232× |
+| Earlier reverse | 28/28 | 28/28 | 7/28 | 0.9421× | 0.9407–0.9450× |
+| Combined | 112/112 | 112/112 | 46/112 | 0.9831× | 0.9743–0.9909× |
+| Combined forward | 56/56 | 56/56 | 25/56 | 0.9959× | 0.9862–1.0126× |
+| Combined reverse | 56/56 | 56/56 | 21/56 | 0.9705× | 0.9625–0.9763× |
+| spark | 14/14 | 14/14 | 4/14 | 0.9555× | 0.9519–0.9638× |
+| original | 14/14 | 14/14 | 4/14 | 0.9565× | 0.9244–0.9803× |
+| runtime | 14/14 | 14/14 | 7/14 | 1.0085× | 0.9774–1.0239× |
+| replica | 14/14 | 14/14 | 6/14 | 0.9703× | 0.9464–0.9933× |
+| godot | 14/14 | 14/14 | 8/14 | 1.0021× | 0.9949–1.0076× |
+| rust | 14/14 | 14/14 | 6/14 | 0.9732× | 0.9578–0.9967× |
+| zephyr | 14/14 | 14/14 | 4/14 | 1.0210× | 1.0091–1.0301× |
+| netbeans | 14/14 | 14/14 | 7/14 | 0.9798× | 0.9619–0.9936× |
+
+[All 112 comparisons](evidence/blood-dev-889a66e2/fd-experiment/samples.tsv) · [Inputs, hashes and activity](evidence/blood-dev-889a66e2/fd-experiment/session.json) · [Proof status and linked symbols](evidence/blood-dev-889a66e2/fd-experiment/symbols.txt) · [Rebuild the four new trees](evidence/blood-dev-889a66e2/fd-experiment/prepare.py)
+
+The [experimental patch](evidence/blood-dev-889a66e2/fd-experiment/candidate.patch) contains the source and tests used for this run. Apply it with `git apply` in a separate checkout of `c8ec1a52`. To reproduce the four additional trees, copy `prepare.py`, `sources.json` and `archives.lock.json` into an empty directory outside the checkout. With Python 3.12 or newer, run `python3 -B prepare.py fetch`, then `python3 -B prepare.py build` and `python3 -B prepare.py verify`. The script writes the trees beside itself.
+
+### Hosted Mac with Blood 889a66e2
+
+The [macOS 26.7.3 run](https://github.com/justrach/firelang/actions/runs/51884695489) used a virtual Apple M1 with three CPUs. Four workers therefore exceeded the available CPUs. All five Fire utilities passed their applicable reference suites, including 5,757 checks for `ffd`. The separate measurement job failed because of output mismatches and busy windows. The [regression suite](https://github.com/justrach/firelang/actions/runs/51884696501) passed on macOS, Linux and Windows.
+
+Every session waited for six samples at least 90% idle with a median of at least 95%. Only the kernel suite also met those thresholds after the run. The table shows the minimum and median idle percentages in each final window. The two host match columns count eligible file-based questions before excluding mismatches. The separate loop in awk has no input file.
+
+| Session | Fire matched | Blood matched | Before (%) | After (%) | Timing qualified |
+|---|---:|---:|---:|---:|---|
+| One worker | 44/44 | 34/44 | 90 / 95 | 62 / 95 | No |
+| Four workers | 10/12 | 10/12 | 91 / 97.5 | 55 / 94.5 | No |
+| Everyday awk | 6/6 | 6/6 | 91 / 96.5 | 69 / 91 | No |
+| Grep definitions | 4/4 | 4/4 | 91 / 95.5 | 65 / 90.5 | No |
+| hbench against C | 20/20 | — | 90 / 95 | 91 / 95.5 | Yes |
+| Weather against integer reference | 6/6 | — | 92 / 95 | 53 / 95 | No |
+
+At one worker, Blood differed on three awk queries and seven file searches. At four workers, both tools matched all seven file searches. Two recursive grep queries failed the byte comparison. All three programs agreed in the serial diagnostic, and the parallel reference varied between runs.
+
+All 20 hbench programs matched C on one warmup and five timed fresh processes per implementation. The geometric mean of C time divided by Fire time was **0.685×**. Fire led on the single-threaded and multithreaded binary trees kernels. C led on the other 18. The weather program processed 3,746,704 temperature readings, with the expected output on all six runs.
+
+[CPU windows, samples, exclusions and builds](evidence/blood-dev-889a66e2/hosted.json) · [Checked imports, symbols and linked libraries](evidence/blood-dev-889a66e2/hosted-symbols.txt)
 
 ## Fire abc27082 and Blood dev at 1c9f7c9e
 
@@ -226,6 +345,6 @@ The single-worker search results qualified on just 11 of 28 queries. Blood won a
 
 The [public inputs](evidence/0.0.3.13/inputs.json) match the earlier release study. We used both full datasets for awk, jq and grep. We used four source trees for du and fd, repeating file search with four workers in both tree orders. The primary locale was C. Separate UTF-8 checks used the first dataset. The fileless awk loop remains in the raw data only.
 
-The [normalized harness](../bench/dropin/bench_normalized.py) launches a fresh process for every observation, rotates launch order and uses two warmups and six timed rounds. The operating system may cache file pages. The host utilities included fd 10.5.2, ripgrep 15.1.0, Apple jq 1.7.1, Apple awk and macOS du. The latter provides reference output only in the four-worker comparison. The harness checks stdout and exit status against the reference before and during timing. Only unordered parallel fd output is sorted. A failed comparison contributes no timing and no win to either side.
+The [normalized harness](../bench/dropin/bench_normalized.py) launches a fresh process for every observation, rotates launch order and uses two warmups and six timed rounds. The operating system may cache file pages. The M3 Ultra used fd 10.5.2, ripgrep 15.1.0, Apple jq 1.7.1, Apple awk and macOS du. The hosted Mac at Blood `889a66e2` used ripgrep 16.0.0. At four workers macOS du provides reference output only. The harness checks stdout and exit status against the reference before and during timing. Only unordered parallel fd output is sorted. A failed comparison contributes no timing and no win to either side.
 
 To repeat the source build, follow the [Apple Silicon instructions](../bench/dropin/README.md#build-blood-from-source-on-apple-silicon-or-linux-x64) with the full commit ID. Check each executable against the recorded hashes. Fire’s axioms describe the foreign code each checked program trusts. The C shims themselves are outside the proof.

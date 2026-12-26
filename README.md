@@ -105,7 +105,7 @@ Each tool has its own [compatibility tests](bench/dropin/) against host utilitie
 
 On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 
-We also [compared source builds of Fire and Blood’s development branch](docs/blood-dev-macos.md). Against Blood `1c9f7c9e`, Fire matched all 136 primary reference results and Blood matched 128. Fire led in four groups on comparable queries. With four workers, `bfd` led by 1.2% across 56 searches on the shared M3 Ultra. [On a virtual M1](docs/blood-dev-macos.md#virtual-m1-on-macos-26), `ffd` led by 5.0% across seven searches. The smaller run covered just one tree.
+We also [compared source builds of Fire and Blood’s development branch](docs/blood-dev-macos.md). Against Blood `889a66e2`, Fire matched all 136 primary reference results and Blood matched 128. Fire led on matching queries for `fawk`, `fjq`, `fgrep` and `fdu`. With four workers, `ffd` took 2.2% longer than `bfd` across 56 searches. These results are provisional because the M3 Ultra was busy after the run.
 
 In [separate compiler tests](docs/blood-dev-macos.md#compiler-and-weather-checks), all 20 hbench programs matched C on both Macs. Fire was faster on the two binary tree kernels. C was faster on the other 18. The weather example matched the reference on 3,746,704 real temperature readings.
 

@@ -124,6 +124,25 @@ public split and worker count in the runner below. Require exact reference
 parity on every workload and keep both reports with the build disclosures.
 Results include runtime changes as well as compiler changes.
 
+On Apple Silicon, we tested four experimental fixes to the sources from
+`915e978` against both that compiler and the one in `c8ec1a52`. Both compilers built checked
+programs with audited dependencies. The programs still differed from the macOS references on
+filename encoding in `du`, ignore rules across multiple roots in `fd`,
+`getline` and array iteration in `awk`, and malformed streams in `jq`.
+The historical grep source passed 34,425 applicable checks with its own
+compiler. With the current compiler it exceeded the 60-second deadline
+on a backreference even in a separate uninterrupted run. These results
+apply to historical source code. The timing gate rejected all five pairs.
+
+The [native x86-64 follow-up](../../docs/evidence/blood-dev-889a66e2/paired-linux-x64.json)
+ran the same first five hbench kernels through each compiler with its own
+runtime and required exact C output. With one warmup and five timed
+processes per program, the median matrix multiplication went from
+121.75 ms to 39.19 ms, while sieve went from 147.45 ms to 190.55 ms.
+The three other medians were higher by less than 7%. These are
+whole-program comparisons on a hosted Linux VM without an idle gate.
+They cannot isolate the cost of a specific optimization.
+
 ## Normalized Benchmark Runner
 
 Use `--locale C` for the default run and repeat with an installed UTF-8 locale, such as `--locale en_US.UTF-8` on macOS. With a public split and `--threads 4`, add `--parallel-only` to run file search, disk usage and recursive grep. Single-file grep, awk and jq belong in the single-worker run. The JSON report records the requested locale and worker count.

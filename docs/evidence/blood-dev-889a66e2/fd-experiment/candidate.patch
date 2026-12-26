@@ -1,0 +1,356 @@
+--- a/examples/tools/pure/ffd.fire
++++ b/examples/tools/pure/ffd.fire
+@@ -292,6 +292,7 @@
+ def bAlone() : u64 := 134217728    -- never start any
+ def bNotes() : u64 := 268435456    -- instead of bShowErrors(): messages have to wait for a lock
+ def bAround() : u64 := 1073741824  -- one root is around the first, from which patterns given with -E count
++def bOpenLimit() : u64 := 2147483648 -- lock openat calls in a large group of workers
+
+ -- Targets.
+ def isMac() : bool := Io.target = 0 || Io.target = 3
+@@ -2259,7 +2260,7 @@
+ def nAnswer() : u64 := 0       -- what decideNames says
+ def nBack() : u64 := 1         -- its `back` where it stopped
+ def nDirs() : u64 := 2         -- how many directories there are to go into
+-def nLines() : u64 := 3        -- has noLine() if decideTypes left an entry that gets a line
++def nLines() : u64 := 3        -- decideTypes marks any line, fitEnds then records the first one
+ def nDir() : u64 := 4          -- which entry `peek` came to,
+ def nFd() : u64 := 5           -- the directory it left open,
+ def nRead() : u64 := 6         -- and none() if that could not be read to its end
+@@ -3912,12 +3913,19 @@
+ -- types with decideTypes, then the extensions with fitEnds and then the patterns with fitNames,
+ -- each of which puts noLine() on those that do not fit.
+
++-- The extension pass records the first surviving line in nLines(). Start with the end of
++-- the buffer. A type or visibility exclusion wins even if the suffix fits.
++def startsLines(first: u64, i: u64, w: u64) : bool := i < first && Bit.and(w, noLine()) = 0
++
++theorem excludedCannotStart(first: u64, i: u64, w: u64) :
++  !startsLines(first, i, Bit.or(w, noLine())) := by decide
++
+ -- Do that for the entries from names[i..] on whose last bytes are not `text`, once the bits in
+ -- `cases` are set. `bytes` of them count, which are left when a word is shifted by `shift`. Returns
+ -- where the first one is that takes a closer look. The registers of a machine have to do for this
+ -- loop.
+ partial def dropOthers(names: MutBytes, i: u64, text: u64, cases: u64, shift: u64, bytes: u64) : u64 :=
+-  if byteLen(names) < 24 || i > byteLen(names) - 16 || shift > 56 then i else
++  if byteLen(names) < 32 || i > byteLen(names) - 16 || shift > 56 then i else
+   let w := byteGet64(names, i);
+   let n := Bit.and(Bit.shr(w, 8), 65535);
+   if i + n > byteLen(names) - 8 then i else
+@@ -3928,7 +3936,9 @@
+     dropOthers(names, Bit.add(i, size), text, cases, shift, bytes)
+   else if Bit.or(last, cases) = text then
+     -- There has to be a character before the dot.
+-    if Bit.sub(byteGet(names, i + n + 7 - bytes), 32) > 94 then i else dropOthers(names, Bit.add(i, size), text, cases, shift, bytes)
++    if Bit.sub(byteGet(names, i + n + 7 - bytes), 32) > 94 then i else
++    let mark := if startsLines(byteGet64(names, nLines() * 8), i, w) then byteSet64(names, nLines() * 8, i) else 0;
++    dropOthers(names, Bit.add(i, size), text, cases, shift, bytes)
+   else if Bit.and(last, highBits()) != 0 then i
+   else
+   let s := byteSet64(names, i, Bit.or(w, noLine()));
+@@ -3945,7 +3955,9 @@
+   let w := byteBufGet64(names, k);
+   let from := nameAt(next);
+   let fits := Bit.and(w, noLine()) != 0 || extensionFits(cfg, first, count, byteBufBytes(names), from, Bit.add(from, nameLength(w)));
+-  fitEnds(if fits then names else byteBufSet64(names, k, Bit.or(w, noLine())), cfg, nameNext(next, nameLength(w)))
++  let n1 := if !fits then byteBufSet64(names, k, Bit.or(w, noLine()))
++            else if startsLines(at(byteBufBytes(names), nLines()), next, w) then put(names, nLines(), next) else names;
++  fitEnds(n1, cfg, nameNext(next, nameLength(w)))
+
+ -- Skip entries that get no line.
+ partial def skipOthers(names: Bytes, i: u64) : u64 :=
+@@ -4052,11 +4064,15 @@
+   if leafy && !lines then byteBufSet64(byteBufSet64(names, nDirs(), 0), nAnswer(), answer) else
+   let e := noteDecided(byteBufMutBytes(names), end, Bit.and(last, 65535), Bit.shr(last, 32));
+   if !lines || Bit.and(bits, bExtensions() + bMatch()) = 0 then names else
+-  let n1 := if Bit.and(bits, bExtensions()) = 0 || i != first then names else fitEnds(names, cfg, i);
+-  let from := if Bit.and(bits, bMatch()) = 0 then first else skipOthers(byteBufBytes(n1), first);
++  -- Only the initial pass filters by extension. A DFA resume must restart at its own entry.
++  let extensions := Bit.and(bits, bExtensions()) != 0 && i = first;
++  let n1 := if extensions then fitEnds(byteBufSet64(names, nLines(), end), cfg, i) else names;
++  let from := if extensions then at(byteBufBytes(n1), nLines()) else skipOthers(byteBufBytes(n1), first);
++  if from >= end then (if leafy then put(n1, nAnswer(), answer) else n1) else
++  if Bit.and(bits, bMatch()) = 0 then n1 else
+   -- Most often all names are ASCII, and there is nothing to mark in them.
+   let plain := Bit.and(bits, bFullPath() + bMarks()) = bMarks() && skipAscii(byteBufBytes(n1), from, end) >= end;
+-  let n2 := if from >= end || Bit.and(bits, bMatch()) = 0 then n1 else fitNames(n1, cfg, a, q, d, from, if plain then Bit.sub(bits, bMarks()) else bits);
++  let n2 := fitNames(n1, cfg, a, q, d, from, if plain then Bit.sub(bits, bMarks()) else bits);
+   if leafy && at(byteBufBytes(n2), nAnswer()) >= decided() && skipOthers(byteBufBytes(n2), from) >= end then put(n2, nAnswer(), answer) else n2
+
+ -- Skip names whose two buckets are both empty. Leave hidden names for
+@@ -5049,8 +5065,8 @@
+ -- other. Pair each worker with a lock when there are more than four.
+ -- Drop it before reading entries, handling errors or taking the print lock.
+ partial def openShared(c: Atomics, a: ByteBuf, cfg: Bytes, q: u64, bits: u64, me: u64) : ByteBuf uses [Atomic, Io] requires len(c) >= 2097152 :=
+-  let share := isMac() && atomicLoad(c, hWorkers()) > 4 && !has(bits, bShallow());
+-  let slot := openLock(me);
++  let share := Bit.and(bits, bOpenLimit() + bShallow()) = bOpenLimit();
++  let slot := if share then openLock(me) else 0;
+   let guard := if share then lock(c, slot) else 0;
+   let a1 := openRecord(a, cfg, q, bits);
+   let done := if share then unlock(c, slot) else 0;
+@@ -5067,48 +5083,35 @@
+   let w := atomicWait(c, hLoose(), n);
+   allClosed(c)
+
+--- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
+--- and take turns, so that they get along with as many as one thread does.
++-- A run of finished ancestors or donated siblings has no work left.
++-- Release their descriptors together before asking for the next task.
++partial def popFinished(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
++  let next := leave(a, q);
++  let top := topRecord(byteBufBytes(next));
++  if top = 0 || at(byteBufBytes(next), top) = 0 then next else popFinished(next, top)
++
++-- Without a result limit a leaf needs no reservation. Publish the count
++-- already computed by fill instead of traversing the names to count them.
++-- Each worker publishes before giving up its place in hBusy, so endWork
++-- sees the final total. Above 1000 results only the threshold matters.
++partial def publishLines(c: Atomics, out: ByteBuf, before: u64, bits: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
++  let after := at(byteBufBytes(out), oCount());
++  if after <= before then out else
++  let n := after - before;
++  let total := Bit.add(atomicAdd(c, hResults(), n), n);
++  -- A worker crossing the threshold itself already changed its delimiters.
++  if total > 1000 && after <= 1000 && at(byteBufBytes(out), oStreaming()) = 0 then put(unsorted(out, bits), oCount(), 1001)
++  else out
++
++-- A fresh worker step opens, reads and classifies one directory. Only a
++-- missing DFA transition resumes in the middle, keeping the open record,
++-- the buffered names and (in shallow mode) the same descriptor lock.
+ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, bits: u64) : u64 uses [Atomic, Io, Dir]
+   requires len(c) >= 2097152
+ :=
+   let q := topRecord(byteBufBytes(arena));
+-  if i < lacking() then
+-    let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits);
+-    let answer := at(byteBufBytes(n1), nAnswer());
+-    if answer = lacking() then work(c, cfg, arena, n1, out, dfa, answer, bits)
+-    else if answer < decided() then
+-      let d1 := teach(dfa, cfg, byteBufBytes(arena), q, byteBufBytes(n1), Bit.and(answer, 18446744073709551614), bits);
+-      work(c, cfg, arena, n1, out, d1, answer, bits)
+-    else
+-    let last := answer - decided();
+-    let dirs := at(byteBufBytes(n1), nDirs());
+-    let some := has(bits, bNotes()) && suspicious(byteBufBytes(n1), last, bits);
+-    let l := if some then lock(c, hPrint()) else 0;
+-    let m := if some then sayWhy(cfg, byteBufBytes(arena), q, byteBufBytes(n1), last, Bit.or(bits, bShowErrors())) else 0;
+-    let v := if some then unlock(c, hPrint()) else 0;
+-    -- A worker has just one directory in names. When the answer is its
+-    -- sentinel, it has no results to claim and no child to put on the stack.
+-    if last = nHeader() && dirs = 0 then
+-      let a1 := leave(arena, q);
+-      let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
+-      work(c, cfg, a1, n1, out, dfa, none(), bits)
+-    else
+-    let a1 := hold(arena, q, dirs, bits);
+-    let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
+-    let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(n1), last, dirs);
+-    let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
+-    if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
+-    let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
+-    let n2 := if at(byteBufBytes(o1), oLeft()) = 0 then n1 else padded(n1);
+-    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n2), last, o1, bits);
+-    work(c, cfg, if dirs = 0 then leave(a2, q) else a2, n2, o2, dfa, none(), bits)
+-  else if i = lacking() then
+-    let s := atomicStore(c, hShallow(), 1);
+-    let a1 := release(again(arena, q), q);
+-    let l := notLoose(c);
+-    work(c, cfg, a1, names, out, dfa, none(), Bit.or(bits, bShallow() + bFinal()))
+-  else if q = 0 then
++  let fresh := i = none();
++  if fresh && q = 0 then
+     let me := at(byteBufBytes(out), oMe());
+     let busy := at(byteBufBytes(out), oBusy()) != 0;
+     let a1 := nextStack(c, arena, me, busy, bits);
+@@ -5118,36 +5121,68 @@
+     let d2 := byteBufDrop(dfa);
+     let d3 := byteBufDrop(a1);
+     e
+-  else if atomicLoad(c, hStop()) != 0 then
++  else if fresh && atomicLoad(c, hStop()) != 0 then
+     let a1 := release(arena, q);
+     let bottom := at(byteBufBytes(a1), aBottom());
+     work(c, cfg, trunc(a1, Bit.shl(bottom, 3)), names, out, dfa, i, bits)
+-  else if at(byteBufBytes(arena), q) != 0 then work(c, cfg, leave(arena, q), names, out, dfa, i, bits)
+-  else if Bit.and(bits, bShallow()) = 0 && atomicLoad(c, hShallow()) != 0 then
++  else if fresh && at(byteBufBytes(arena), q) != 0 then work(c, cfg, popFinished(arena, q), names, out, dfa, i, bits)
++  else if fresh && Bit.and(bits, bShallow()) = 0 && atomicLoad(c, hShallow()) != 0 then
+     let a1 := release(arena, q);
+     let l := notLoose(c);
+     work(c, cfg, a1, names, out, dfa, i, Bit.or(bits, bShallow() + bFinal()))
+   else
+-  let waiting := at(byteBufBytes(arena), aWaiting());
+-  let me := at(byteBufBytes(out), oMe());
+-  -- A spare stack is useful only to a worker that needs one. Keep everything
+-  -- local while everybody is occupied, then split with the first idle peer.
+-  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
+-  let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
+-  let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
+-  let state := at(byteBufBytes(a1), q);
++  let opened := if !fresh then arena else
++    let waiting := at(byteBufBytes(arena), aWaiting());
++    let me := at(byteBufBytes(out), oMe());
++    -- A split always leaves the current top record with this worker.
++    let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
++    let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
++    openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
+   let start := nHeader() + 8;
+-  -- The sentinel before the first name is immutable. Keep it in place
+-  -- between directories instead of removing and appending it every time.
+-  let n1 := put(trunc(names, start), nBack(), 8);
+-  let n := if state >= 2 then readNames(state - 2, mutBuf(n1)) else 0;
+-  let some := has(bits, bNotes()) && n = none();
+-  let k := if some then lock(c, hPrint()) else 0;
+-  let m := if some then sayUnread(byteBufBytes(a1), q, Bit.or(bits, bShowErrors())) else 0;
+-  let u := if some then unlock(c, hPrint()) else 0;
+-  let a2 := enter(a1, cfg, byteBufBytes(n1), start, q, bits);
+-  if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then work(c, cfg, a2, n1, out, dfa, start, bits)
+-  else work(c, cfg, a2, n1, out, dfa, lacking(), bits)
++  let entries := if fresh then put(trunc(names, start), nBack(), 8) else names;
++  let state := if fresh then at(byteBufBytes(opened), q) else 0;
++  let read := if state >= 2 then readNames(state - 2, mutBuf(entries)) else 0;
++  let note := has(bits, bNotes()) && read = none();
++  let k := if note then lock(c, hPrint()) else 0;
++  let message := if note then sayUnread(byteBufBytes(opened), q, Bit.or(bits, bShowErrors())) else 0;
++  let done := if note then unlock(c, hPrint()) else 0;
++  let a := if fresh then enter(opened, cfg, byteBufBytes(entries), start, q, bits) else opened;
++  let short := fresh && at(byteBufBytes(a), aStarved()) != 0 && !has(bits, bFinal());
++  let n1 := if short then entries else decideNames(entries, cfg, byteBufBytes(a), q, byteBufBytes(dfa), if fresh then start else i, bits);
++  let answer := if short then lacking() else at(byteBufBytes(n1), nAnswer());
++  if answer = lacking() then
++    let s := atomicStore(c, hShallow(), 1);
++    let a1 := release(again(a, q), q);
++    let l := notLoose(c);
++    work(c, cfg, a1, n1, out, dfa, none(), Bit.or(bits, bShallow() + bFinal()))
++  else if answer < decided() then
++    let d1 := teach(dfa, cfg, byteBufBytes(a), q, byteBufBytes(n1), Bit.and(answer, 18446744073709551614), bits);
++    work(c, cfg, a, n1, out, d1, answer, bits)
++  else
++  let last := answer - decided();
++  let dirs := at(byteBufBytes(n1), nDirs());
++  let some := has(bits, bNotes()) && suspicious(byteBufBytes(n1), last, bits);
++  let l := if some then lock(c, hPrint()) else 0;
++  let m := if some then sayWhy(cfg, byteBufBytes(a), q, byteBufBytes(n1), last, Bit.or(bits, bShowErrors())) else 0;
++  let v := if some then unlock(c, hPrint()) else 0;
++  if last = nHeader() && dirs = 0 then
++    let a1 := leave(a, q);
++    let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
++    work(c, cfg, a1, n1, out, dfa, none(), bits)
++  else
++  let a1 := hold(a, q, dirs, bits);
++  let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
++  let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(n1), last, dirs);
++  let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
++  if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
++  let unlimited := dirs = 0 && at(cfg, cMaxResults()) = none();
++  let before := if unlimited then at(byteBufBytes(out), oCount()) else none();
++  let o1 := if unlimited then put(out, oLeft(), none()) else claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
++  let write := unlimited || at(byteBufBytes(o1), oLeft()) != 0;
++  let n2 := if write then padded(n1) else n1;
++  let o2 := if write then reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n2), last, o1, bits) else o1;
++  let o3 := if before <= 1000 then publishLines(c, o2, before, bits) else o2;
++  work(c, cfg, if dirs = 0 then leave(a2, q) else a2, n2, o3, dfa, none(), bits)
+
+ -- After the join the coordinator owns the output again. Only the
+ -- coordinator can read the clock. A worker leaves a byte count followed
+@@ -5196,7 +5231,8 @@
+   let bits := at(byteBufBytes(cfg), cBits());
+   let quietly := if has(bits, bShowErrors()) then Bit.or(Bit.xor(bits, bShowErrors()), bNotes()) else bits;
+   let names := pushWord(byteBufGrow(byteBufReserve(byteBuf(0), 66000), nHeader()), none());
+-  let e := work(c, byteBufBytes(cfg), arena, names, out, dfa, none(), Bit.or(quietly, bShared()));
++  let group := if isMac() && atomicLoad(c, hWorkers()) > 4 then bShared() + bOpenLimit() else bShared();
++  let e := work(c, byteBufBytes(cfg), arena, names, out, dfa, none(), Bit.or(quietly, group));
+   let d := byteBufDrop(cfg);
+   e
+
+--- a/bench/dropin/test_ffd.py
++++ b/bench/dropin/test_ffd.py
+@@ -483,12 +483,69 @@
+     return 3
+
+
++def check_worker_lines(candidate, ref_fd, base, env):
++    """Exercise the aggregate and per-worker sorting thresholds with the same flags."""
++    place = base / 'worker-lines'
++    roots = ['oak', 'maple', 'lime', 'birch', 'pine']
++    passed = 0
++
++    def compare(count, pattern, *options, delay='100000', status=0):
++        nonlocal passed
++        args = ['-j4', '--max-buffer-time', delay, '--show-errors', *options, pattern, *roots]
++        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
++        sep = b'\0' if '-0' in options else b'\n'
++        for result in (ref, cand):
++            if (result.returncode != status or result.stderr or result.stdout.count(sep) != count
++                    or (result.stdout and not result.stdout.endswith(sep))):
++                raise AssertionError(f'{result.args!r} expected {count} records and rc={status}, '
++                                     f'got {result.stdout.count(sep)}, rc={result.returncode}, err={result.stderr[:160]!r}')
++        # Above 1000 both four-worker walks stream in arbitrary order.
++        # Split on the actual terminator so embedded newlines survive -0.
++        if (ref.stdout != cand.stdout and
++                (count <= 1000 or sorted(ref.stdout.split(sep)) != sorted(cand.stdout.split(sep)))):
++            raise AssertionError(f'different output for {args!r} with {count} results')
++        passed += 1
++
++    # Different prefixes, lengths and alternatives require the local DFA
++    # to learn transitions after each worker has opened its first directory.
++    pattern = r'^(R|alpha|Ω|Z[0-9]+)-[0-9]+(-[a-z]+)?\.work$'
++    for root in roots:
++        write(place / root / '.ignore', 'R-9999.work\n')
++        write(place / root / 'excluded/R-9999.work')
++    for i in range(1001):
++        prefix = ('R', 'alpha', 'Ω', f'Z{i % 37}')[i % 4]
++        tail = '-' + 'w' * (i % 25) if i % 25 else ''
++        leaf = place / roots[i % len(roots)] / f'part-{i % 13}'
++        write(leaf / f'{prefix}-{i}{tail}.work')
++        if i >= 998:
++            compare(i + 1, pattern, '-t', 'f')
++            compare(i + 1, pattern, '-0', '-t', 'f')
++            compare(i + 1, pattern, '-t', 'f', '--max-results', str(i + 1))
++
++    # A single leaf crosses 1000 locally. Its paths fill multiple 64 KiB
++    # buffers and include a newline that must remain inside the NUL record.
++    large = place / roots[0] / 'many\npaths'
++    for i in range(1207):
++        write(large / f'entry-{i}-{"x" * (72 + i % 87)}.data')
++    for delay in ('0', '100000'):
++        compare(1207, r'^entry-[0-9]+-x+\.data$', '-0', '-t', 'f', delay=delay)
++
++    # A matching directory must be reached before its matching child,
++    # so a real early stop has a unique answer even with four workers.
++    write(place / roots[1] / 'gate/gate/file')
++    compare(1, '^gate$', '-0', '-t', 'd', '--max-results', '1')
++    compare(0, pattern, '--quiet')
++    compare(0, '^absent$', '--quiet', status=1)
++    return passed
++
++
+ def check_rule_roots(candidate, ref_fd, base):
+     """Check raw output on small result sets, including threaded searches."""
+     home = base / 'rule-home'
+     home.mkdir()
+     env = make_env(home)
+     passed = check_sibling_rules(candidate, ref_fd, base, env)
++    passed += check_worker_lines(candidate, ref_fd, base, env)
+
+     def compare(args):
+         nonlocal passed
+@@ -523,6 +580,16 @@
+     # Reading one parent first lets the walker start an extra worker
+     # without a queue of its own. It should wake on donation or completion.
+     compare(['-j16', '--max-buffer-time', '100000', '-e', 'txt', 'match|ok'])
++
++    # An extension match can still be hidden or of the wrong type. A
++    # directory without eligible lines can still have matching descendants.
++    for name in ('.first.txt', 'dir.txt/other', 'dir.bin/sub/unseen', 'a.bin', 'tail.TXT',
++                 'dir.bin/sub/élève.txt', 'dir.bin/sub/file.longextension', 'dir.bin/sub/a.Å'):
++        write(buckets / 'ends' / name)
++    for workers in ('-j1', '-j4'):
++        for options in (['-e', 'txt', ''], ['-e', 'txt', '-t', 'd', ''],
++                        ['-e', 'txt', '-t', 'f', 'tail|élève'], ['-e', 'longextension', '-e', 'å', 'file|a']):
++            compare([workers, '--max-buffer-time', '100000', *options, 'ends'])
+
+     # The last exception has no newline. It can finish just before a read
+     # boundary, at it or on the next read. Reuse the arena across siblings
