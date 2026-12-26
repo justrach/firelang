@@ -2,6 +2,7 @@
 from io import StringIO
 import json
 import subprocess
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -100,19 +101,57 @@ class ToolSessionTest(unittest.TestCase):
                                          measure.__file__, 'sample-primary', measure.Path('tmp')])
 
     def test_stale_primary_never_launches(self):
-        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'verify')) as run:
-            with self.assertRaises(subprocess.CalledProcessError):
+        dev = measure.build_blood_dev
+        with patch.object(subprocess, 'run') as run, patch.object(dev, 'verify_dev') as verify:
+            verify.side_effect = dev.DevMoved('moved during setup')
+            self.assertEqual(measure.sample_primary(measure.Path('tmp')), measure.STALE_BEFORE_LAUNCH)
+            verify.assert_called_once_with(measure.Path('tmp/blood'))
+            verify.side_effect = SystemExit('malformed receipt')
+            with self.assertRaisesRegex(SystemExit, 'malformed receipt'):
                 measure.sample_primary(measure.Path('tmp'))
-        run.assert_called_once_with([*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
-                                     measure.Path('tmp/blood'), '--verify-dev'], check=True)
+            run.assert_not_called()
+
+    def test_primary_rebuilds_only_on_stale_before_launch(self):
+        stale = measure.STALE_BEFORE_LAUNCH
+        for codes in ([stale, 0], [stale, 1], [stale, 75], [stale, stale, stale], [1], [75], [0]):
+            with self.subTest(codes=codes), TemporaryDirectory() as folder:
+                tmp = measure.Path(folder)
+                out = tmp / 'evidence'
+                out.mkdir()
+                attempts = []
+
+                def build(work, ref):
+                    self.assertEqual(ref, 'dev')
+                    (work / 'blood').mkdir()
+                    (out / 'blood.json').write_text(str(len(attempts) + 1))
+
+                def launch(name, cmd, *, first, attempt):
+                    self.assertTrue(first)
+                    self.assertEqual(cmd[-1], tmp)
+                    attempts.append(attempt)
+                    self.assertEqual(attempt, len(attempts))
+                    with (out / f'{name}.idle.jsonl').open('x') as f:
+                        f.write(str(attempt))
+                    return codes[attempt - 1]
+
+                with patch.object(measure, 'OUT', out), patch.object(measure, 'fetch_held') as fetch, \
+                        patch.object(measure, 'build_blood', build), patch.object(measure, 'session', launch):
+                    self.assertEqual(measure.primary(tmp), codes[-1])
+                    fetch.assert_called_once_with(tmp)
+                self.assertEqual(len(attempts), len(codes))
+                for i in attempts:
+                    receipt = out if i == len(codes) else out / f'stale-{i}'
+                    for filename in ('blood.json', 'primary.idle.jsonl'):
+                        self.assertEqual((receipt / filename).read_text(), str(i))
 
     def test_primary_runs_both_once(self):
-        for first, second in [(0, 0), (1, 0), (0, 1), (1, 1)]:
-            with patch.object(subprocess, 'run', side_effect=[SimpleNamespace(returncode=rc)
-                                                              for rc in (0, first, second)]) as run:
-                self.assertEqual(measure.sample_primary(measure.Path('tmp')), first or second)
-            verify, fd, rest = [c.args[0] for c in run.call_args_list]
-            self.assertEqual(verify[-1], '--verify-dev')
+        for first, second in [(0, 0), (1, 0), (0, 1), (1, 1), (76, 0), (0, 76)]:
+            results = [SimpleNamespace(returncode=rc) for rc in (first, second)]
+            with patch.object(measure.build_blood_dev, 'verify_dev') as verify, \
+                    patch.object(subprocess, 'run', side_effect=results) as run:
+                self.assertEqual(measure.sample_primary(measure.Path('tmp')), int(bool(first or second)))
+                verify.assert_called_once_with(measure.Path('tmp/blood'))
+            fd, rest = [c.args[0] for c in run.call_args_list]
             base = [*measure.PYTHON, 'bench/dropin/bench_normalized.py', '--corpus-root', measure.Path('tmp'),
                     '--split', 'held', '--candidate-dir', measure.FIRE_TOOLS, '--blood-dir', measure.Path('tmp/blood'),
                     '--locale', 'C', '--warmups', '2', '--rounds', '6', '--threads']

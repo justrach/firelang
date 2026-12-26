@@ -89,7 +89,7 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
         self.verify()
         (self.release / 'lib.sh').write_text('version_of() { echo 1.2.3; }\n# new sources\n')
         new = self.snapshot()
-        with self.assertRaisesRegex(SystemExit, f'built {self.sha}, live {new}'):
+        with self.assertRaisesRegex(dev.DevMoved, f'built {self.sha}, live {new}'):
             self.verify()
         self.assertEqual({p: p.read_bytes() for p in self.out.iterdir()}, before)
 

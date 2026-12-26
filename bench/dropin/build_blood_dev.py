@@ -39,6 +39,10 @@ def targets():
     return TARGETS[host]
 
 
+class DevMoved(SystemExit):
+    """The local build is intact, but dev has advanced since it was built."""
+
+
 def verify_dev(out, only=None):
     """Check a local build against its receipt and query dev last, without running any binary."""
     target, _ = targets()
@@ -72,7 +76,7 @@ def verify_dev(out, only=None):
     if not match:
         raise SystemExit('unexpected response for Blood dev')
     if commit != match[1]:
-        raise SystemExit(f'Blood dev moved: built {commit}, live {match[1]}')
+        raise DevMoved(f'Blood dev moved: built {commit}, live {match[1]}')
     print(f'{datetime.now(timezone.utc).isoformat()} Blood dev {commit} verified: {", ".join(names)}')
 
 

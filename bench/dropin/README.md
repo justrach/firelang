@@ -212,7 +212,9 @@ Use new paths for each session. Keep the entire JSONL log with the report, inclu
 
 The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) runs on `main`. It builds the checked tools, runs the differential suites, and compares against a pinned Blood source build by default. Select `blood_dev` to fetch the tip of Blood’s `dev` branch once for all five tools. The artifact’s `blood.json` records the resolved commit, compiler seed and binary hashes. Both worker counts share one newly downloaded public split. Compare the archived input hashes before comparing sessions. Changing registry indexes can give different results.
 
-Select `primary_only` for a single comparison of the five tools on one hosted Mac. This option always builds Blood from `dev`. Once the Mac is quiet, it checks the five binary hashes and the live commit again. A stale build stops the comparison before any timing. The two reports share `primary.idle.jsonl` and the same held-out inputs.
+Select `primary_only` for a single comparison of the five tools on one hosted Mac. This option always builds Blood from `dev`. Once the Mac is quiet, it checks the five binary hashes and the live commit again. The two reports share `primary.idle.jsonl` and the same held-out inputs.
+
+If the five binaries are intact but the branch moved before launch, the runner archives the receipt and idle log in `stale-1/` or `stale-2/`. It rebuilds from the new tip and waits for another quiet window. The third stale build ends the job. A broken build, a failed freshness query or an unsuccessful idle check also stops the job. Once timing starts, there is no retry.
 
 | Report | Tools | Workers per tool |
 | --- | --- | ---: |

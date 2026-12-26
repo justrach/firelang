@@ -16,6 +16,7 @@ import sys
 
 import check_audit_policy as audit
 from check_1brc import exact
+from dropin import build_blood_dev
 from hbench import run as hbench
 
 BLOOD = '889a66e2328fad7e34522456217e9d1ddb73f9c4'
@@ -24,6 +25,7 @@ OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
 TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4', 'tools-primary': 'primary'}
 FIRE_TOOLS = Path('.fire-build/tools')
+STALE_BEFORE_LAUNCH = 76
 
 
 def digest(path):
@@ -56,9 +58,9 @@ def disclose(source, binary):
     print(source, digest(source), binary, digest(binary))
 
 
-def session(name, command, *, first=False):
+def session(name, command, *, first=False, attempt=1):
     # Even the version probes of the external binaries get no Actions environment.
-    home = Path(os.environ['RUNNER_TEMP']) / name
+    home = Path(os.environ['RUNNER_TEMP']) / (name if attempt == 1 else f'{name}-{attempt}')
     home.mkdir()
     env = dict(PATH=os.environ['PATH'], HOME=str(home), TMPDIR=str(home) + '/')
     # The first session follows corpus extraction, which can keep a hosted
@@ -93,12 +95,33 @@ def normalized(tmp, label, n, options):
 def sample_primary(tmp):
     # Inside one idle window, fail closed on a stale build. Once launched,
     # collect both reports exactly once, even if the first fails parity.
-    subprocess.run([*PYTHON, 'bench/dropin/build_blood_dev.py', tmp / 'blood', '--verify-dev'], check=True)
+    try:
+        build_blood_dev.verify_dev(tmp / 'blood')
+    except build_blood_dev.DevMoved as moved:
+        print(moved, file=sys.stderr)
+        return STALE_BEFORE_LAUNCH
     fd = normalized(tmp, 'primary-4', 4, ['--parallel-only', '--only', 'fd'])
     rest = normalized(tmp, 'primary-1', 1, ['--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])
     first = subprocess.run([*PYTHON, *fd]).returncode
     second = subprocess.run([*PYTHON, *rest]).returncode
-    return first or second
+    # No benchmark exit code, even 76, can request another launch.
+    return int(first != 0 or second != 0)
+
+
+def primary(tmp):
+    fetch_held(tmp)
+    for attempt in (1, 2, 3):
+        build_blood(tmp, 'dev')
+        rc = session('primary', [__file__, 'sample-primary', tmp], first=True, attempt=attempt)
+        if rc != STALE_BEFORE_LAUNCH or attempt == 3:
+            return rc
+        # A slow build or the wait for a quiet host can outlast a dev tip.
+        # Keep all receipts. Reuse the same inputs and require a new idle window.
+        archive = OUT / f'stale-{attempt}'
+        archive.mkdir()
+        for name in ('blood.json', 'primary.idle.jsonl'):
+            (OUT / name).rename(archive / name)
+        (tmp / 'blood').rename(tmp / f'stale-{attempt}')
 
 
 def tools(tmp, only=None):
@@ -111,9 +134,7 @@ def tools(tmp, only=None):
         subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
 
     if only == 'primary':
-        fetch_held(tmp)
-        build_blood(tmp, 'dev')
-        return session('primary', [__file__, 'sample-primary', tmp], first=True)
+        return primary(tmp)
 
     # Resolve once, then use the same five binaries for every session.
     build_blood(tmp, os.environ.get('FIRE_MEASURE_BLOOD_REF') or BLOOD)
