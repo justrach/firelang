@@ -50,4 +50,7 @@ def wDe(a):=let h:=rtTarget()%3;let f:=put(302,neB(4096));let e:=sys_getenv("FIR
 -- optional rewrite and every loop guess so they emit the same definitions.
 -- No worker can approve a program, only the main process can.
 def wTag(m):=let b:=ce(151);let c:=sM(59)+smN(m)+sM(32)+smN(ce(160))+sM(0);put(151,b)
-def wAsk(m):=let k:=ce(304);if k=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else let s:=ce(150)+ce(160);let u:=if ce(8)=0 then 0 else proofAsk(s,ce(151)-ce(160),m);let w:=if k=3 then(let g:=wTag(m);wFind(s,m))else 0;let r:=if u!=0 then u else w;let d:=if r!=0 then r-1 else if m=154 then smBv(ce(151))else smIv(m);let a:=if k=1 then wTag(m)+wLog(s,d)else if u!=0||ce(8)=0 then 0 else if r=0 then proofTell(m,d)else proofTell(m,r-1);d
+-- A worker has no helper socket. Only the resident compiler has a
+-- read-only snapshot of earlier answers available in those processes.
+def wHot(s,m):=0
+def wAsk(m):=let k:=ce(304);if k=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else let s:=ce(150)+ce(160);let u:=if ce(8)=0 then wHot(s,m)else proofAsk(s,ce(151)-ce(160),m);let w:=if k=3 then(let g:=wTag(m);wFind(s,m))else 0;let r:=if u!=0 then u else w;let d:=if r!=0 then r-1 else if m=154 then smBv(ce(151))else smIv(m);let a:=if k=1 then wTag(m)+wLog(s,d)else if u!=0||ce(8)=0 then 0 else if r=0 then proofTell(m,d)else proofTell(m,r-1);d

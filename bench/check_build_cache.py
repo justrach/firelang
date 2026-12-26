@@ -1,4 +1,4 @@
-"""Build programs twice on macOS. The second build must reuse the first, and a change to any input must not.
+"""Check macOS build reuse, including checked object reuse after incremental proofs.
 
 The driver runs in private copies of the checkout, so that the check can change every file. Their compiler is a
 script that notes each call and starts the real one. The programs are built but never run.
@@ -55,8 +55,8 @@ class Copy:
         self.folder, self.root = folder, folder / 'checkout'
         for name in ('bootstrap', 'runtime', 'std', 'examples/tools/core'):
             shutil.copytree(ROOT / name, self.root / name)
-        for name in ('bench', '.fire-build'):
-            (self.root / name).mkdir()
+        (self.root / 'bench').mkdir()
+        (self.root / '.fire-build').mkdir(mode=0o700)
         for name in ('firec', 'VERSION', 'bench/levenshtein.m'):
             shutil.copy(ROOT / name, self.root / name)
         compiler = self.root / '.fire-build/firec'
@@ -85,6 +85,52 @@ class Copy:
         result = ('built' if replaced else 'checked') if calls.read_text() else 'replaced' if replaced else 'reused'
         if result != wanted:
             raise SystemExit(f'FAIL: {name}: {result}, not {wanted}')
+        return run.stderr
+
+
+def incremental_builds(copy):
+    """The helper runs on every request, even when the verified object needs no new link."""
+    source, program = copy.folder / 'leaf.fire', copy.folder / 'leaf'
+    args = ('build', source, '-o', program)
+    original = 'def leaf() : u64 := 1\ntheorem small() : leaf() < 4 := by decide\n#eval leaf()\n'
+    source.write_text(original)
+
+    def build(name, wanted, **options):
+        diagnostics = copy.build(name, wanted, program, *args, '--incremental', **options)
+        stats = re.findall(r'proof cache: hits=(\d+) misses=(\d+)', diagnostics)
+        if len(stats) != 1 or program.with_suffix('.calls').read_text().splitlines() != ['--incremental']:
+            raise SystemExit(f'FAIL: {name}: expected one incremental compilation, got {diagnostics}')
+        return tuple(map(int, stats[0]))
+
+    build('first incremental build', 'built')
+    hits, misses = build('unchanged incremental build', 'checked')
+    if not hits or misses:
+        raise SystemExit(f'FAIL: warm incremental build had {hits} hits and {misses} misses')
+    # The first plain build must prove the program independently. A subsequent
+    # incremental edit with identical code must leave that plain receipt intact.
+    copy.build('plain after incremental', 'built', program, *args)
+    source.write_text(original + '-- A comment.\n')
+    build('incremental comment', 'checked')
+    source.write_text(original)
+    copy.build('plain receipt survived the edit', 'reused', program, *args)
+
+    changed = original.replace(':= 1', ':= 2')
+    source.write_text(changed)
+    build('new incremental value', 'built')
+    good = program.read_bytes()
+    source.write_text(changed.replace('< 4', '< 2'))
+    build('false incremental theorem', 'checked', error='cannot prove theorem')
+    if program.read_bytes() != good:
+        raise SystemExit('FAIL: failed proof changed the program')
+    source.write_text(changed)
+    build('last valid incremental source', 'checked')
+    with program.open('ab') as file:
+        file.write(b'changed')
+    build('tampered incremental output', 'built')
+    if program.read_bytes() != good:
+        raise SystemExit('FAIL: incremental rebuild did not restore the program')
+    build('incremental link cache disabled', 'built', FIRE_CACHE='0')
+    build('changed incremental link target', 'built', MACOSX_DEPLOYMENT_TARGET='14.0')
 
 
 def reuse(copy):
@@ -249,9 +295,10 @@ def main():
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         raise SystemExit('check_build_cache requires Apple Silicon')
     with tempfile.TemporaryDirectory(prefix='build-cache-') as temp, ThreadPoolExecutor(2) as pool:
-        for job in [pool.submit(test, Copy(Path(temp).resolve() / test.__name__)) for test in (reuse, changes)]:
+        for job in [pool.submit(test, Copy(Path(temp).resolve() / test.__name__))
+                    for test in (reuse, changes, incremental_builds)]:
             job.result()
-    print('PASS: unchanged programs are reused, whatever they link, and a change to any input builds them again')
+    print('PASS: macOS build reuse and invalidation, including relinking after incremental proofs')
 
 
 if __name__ == '__main__':

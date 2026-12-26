@@ -487,10 +487,17 @@ def read(n):
     return b
 os.write(1, struct.pack('<QQ', *VERSION))
 got = []
-for added, question, logic, answer in json.load(sys.stdin):
+for added, question, logic, answer, *probe in json.load(sys.stdin):
     added, question = added.encode('latin-1'), question.encode('latin-1')
     os.write(1, struct.pack('<QQQ', len(added), len(question), logic) + added + question)
     got.append(read(1)[0])
+    if probe:
+        # At a batch boundary or before solving a miss, let a writer in.
+        import sqlite3
+        db = sqlite3.connect('proof-cache/checks.sqlite3', timeout=0)
+        db.execute('BEGIN EXCLUSIVE')
+        db.commit()
+        db.close()
     if not got[-1]: os.write(1, bytes([answer]))
 os.write(1, bytes(24))
 sys.stderr.write(json.dumps(got) + '\\n')
@@ -499,7 +506,22 @@ sys.stderr.write(json.dumps(got) + '\\n')
 
 def ask(store, items):
     r = subprocess.run([str(store / 'fireproof'), str(store)], input=json.dumps(items), text=True, capture_output=True, timeout=60)
+    assert r.returncode == 0, r.stderr
     return json.loads(r.stderr.split('\n')[0])
+
+
+def batches(folder):
+    """Exercise collisions and resizing, then mix database hits and new questions."""
+    store = helper(folder, STAND_IN.replace('VERSION', '(4, 0)'))
+    items = [('', f'(assert (= v1 {i}))', 154, 2 + i % 2) for i in range(2051)]
+    answers = [item[-1] for item in items]
+    assert ask(store, items + items[::-1]) == [0] * len(items) + answers[::-1]
+    assert ask(store, items) == answers
+    new = ('', '(assert (= v1 5000))', 154, 3)
+    # Release a batch at 128 hits, as well as at a miss in a shorter batch.
+    mixed = items[:127] + [(*items[127], 'probe')] + items[:3] + [(*new, 'probe'), new]
+    assert ask(store, mixed) == answers[:128] + answers[:3] + [0, 3]
+    assert ask(store, [new]) == [3]
 
 
 NAME = re.compile(r'(?<![\w~!@$%^&*+=<>.?/-])(v|f|io|lit)(0|[1-9]\d{0,8})(?![\w~!@$%^&*+=<>.?/-])')
@@ -678,7 +700,7 @@ HELPER_FAULTS = [
     ('lets two lengths contradict', ('if (k == 0 && names[i].sized++) break;', ''), 'protocol'),
     ('ignores the logic', ('put(&stream, &mode, sizeof mode);', '(void)mode;'), 'protocol'),
     ('accepts text that it does not understand', ('usable = usable && commands(text, added);', 'commands(text, added);'), 'protocol'),
-    ('confuses proved and refuted', ('fresh[fresh_count++].answer = answer;', 'fresh[fresh_count++].answer = PROVED;'), 'both'),
+    ('confuses proved and refuted', ('remember(key, answer);', 'remember(key, PROVED);'), 'both'),
 ]
 # Each with the test that must notice it.
 COMPILER_FAULTS = [
@@ -709,6 +731,7 @@ def main():
         if not failed and (not checks // 5 < accepted < checks * 4 // 5 or hits < asked // 2):
             failed.append('too few useful random programs')
         failed += filter(None, [bounded(tmp / 'bounded', compiler)])
+        batches(tmp / 'batches')
         long = max(8, opts.count // 10)
         failed += filter(None, [workers(tmp / 'workers', compiler, compiler, long, opts.seed)])
         print(f'{long} long programs: the answers of other processes are kept and right', flush=True)

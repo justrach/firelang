@@ -9,9 +9,21 @@
 # prefix. The release kit uses paths relative to the executable. Decline
 # reuse for a dynamic search path we cannot resolve unambiguously.
 cache_dylib() {
-    links=$(/usr/bin/otool -L "$1" 2>/dev/null) || return 1
-    path=$(printf '%s\n' "$links" |
-        sed -n "s|^[[:space:]]*\\(.*lib$2[^/]*\\.dylib\\) (compatibility .*|\\1|p") || return 1
+    otool=${3:-/usr/bin}/otool
+    [ -x "$otool" ] || otool=/usr/bin/otool
+    links=$(exec "$otool" -L "$1" 2>/dev/null) || return 1
+    path=
+    while IFS= read -r line; do
+        case $line in
+            [[:space:]]*".dylib (compatibility "*)
+                name=${line% "("*}
+                case ${name##*/} in *lib"$2"*.dylib) ;; *) continue ;; esac
+                [ -z "$path" ] || return 1
+                path=${name#"${name%%[![:space:]]*}"} ;;
+        esac
+    done <<EOF
+$links
+EOF
     case $path in
         @loader_path/*|@executable_path/*) path=${1%/*}/${path#*/} ;;
         /*|'') ;;
@@ -24,7 +36,7 @@ cache_solver() {
     case $1 in
         Darwin)
             [ -z "${DYLD_LIBRARY_PATH-}${DYLD_INSERT_LIBRARIES-}" ] || return 1
-            cache_dylib "$2" z3 ;;
+            cache_dylib "$2" z3 "${3-}" ;;
         Linux)
             ldd "$2" 2>/dev/null | sed -n 's|.*libz3[^ ]* => \(/.*\) (0x.*|\1|p' ;;
         *) return 1 ;;
@@ -34,7 +46,8 @@ cache_solver() {
 # Once per driver invocation, including a project with many test files.
 # The compiler itself also reports the version of its loaded solver.
 cache_solver_digest() {
-    solver=$(cache_solver "$(uname -s)" "$1") || return 1
+    # A prepared native build already resolved the compiler's install name.
+    if [ -z "$cache" ]; then solver=$(cache_solver "$(uname -s)" "$1") || return 1; fi
     if [ -n "$solver" ]; then library_digest "$solver"; fi
 }
 
@@ -64,7 +77,7 @@ cache_setup() {
     # System libraries live in the dyld shared cache. Track the OS build,
     # SDK and actual toolchain, not the nonexistent /usr/lib files.
     set -- "${1:-$root/bootstrap/link.sh}" "$store" "$tools/clang" "$tools/ld" "$sdk_dir/SDKSettings.plist" /System/Library/CoreServices/SystemVersion.plist
-    solver=$(cache_solver Darwin "$root/.fire-build/firec") || return 0
+    solver=$(cache_solver Darwin "$root/.fire-build/firec" "$tools") || return 0
     if [ -n "$solver" ]; then set -- "$@" "$solver"; fi
     stamp=$(exec /usr/bin/stat -Lf '%z:%u:%Lp:%i:%Fm:%Fc' "$@" 2>/dev/null) || return 0
     # The largest source, with 64 KiB for the library behind it.
@@ -136,7 +149,9 @@ EOF
     object_hash=${hashes%%"$nl"*}
     hashes=${hashes#*"$nl"}
     case $digest in ''|*[!0-9a-f]*) return 1 ;; esac
-    receipt=$cache/$digest-$profile-$optimization.ok
+    # A plain build may skip the checker. Never let an incremental proof
+    # populate that slot, even for the same output, input and profile.
+    receipt=$cache/$digest-$profile-$optimization-$incremental.ok
     actual="$hashes
 $stamp
 ${HOSTTYPE-}:${MACOSX_DEPLOYMENT_TARGET-}"
@@ -155,7 +170,7 @@ cache_extras() {
             if [ -f "$candidate" ]; then set -- "$@" "$candidate"; fi
         done
         [ "$#" -gt 0 ] || return 1
-        linked=$(cache_dylib "$binary" gmp) || return 1
+        linked=$(cache_dylib "$binary" gmp "$link_tools") || return 1
         if [ -n "$linked" ]; then set -- "$@" "$linked"
         elif [ ! -f "$libdir/libgmp.a" ]; then return 1; fi ;;
     esac
@@ -174,38 +189,31 @@ cache_extras() {
     fi
 }
 
+# With no object only an exact source match permits a shortcut. After
+# checking, require the new object to match and allow only the source to differ.
 cache_hit() {
-    [ -f "$out" ] && [ -x "$out" ] || return 1
-    cache_receipt "$input" "$out" || return 1
+    [ -f "$out" ] && [ -x "$out" ] && [ ! -L "$out" ] || return 1
+    cache_receipt "$input" "$out" "${1-}" || return 1
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || return 1
     # Darwin's sh reads a file directly, without spawning cat.
     # shellcheck disable=SC3034
     expected=$(< "$receipt")
+    if [ "$#" -gt 0 ] && [ "$object_hash" != "${expected%%"$nl"*}" ]; then return 1; fi
     rest=${expected#*"$nl"}
     needs=${rest%%"$nl"*}
     cache_extras "$out" || return 1
     previous=${rest#*"$nl"}
-    [ "$actual" = "$previous" ]
+    if [ "$actual" = "$previous" ]; then return 0; fi
+    [ "$#" -gt 0 ] && [ "${actual#*"$nl"}" = "${previous#*"$nl"}" ] && cache_publish
 }
 
 cache_publish() {
     printf '%s\n' "$object_hash" "$needs" "$actual" > "$work/receipt" && mv -f "$work/receipt" "$receipt"
 }
 
-# An edit always runs the checker. If only the source hash changed, keep
-# the linked executable, but only after matching the new object as well.
-cache_link_hit() {
-    [ ! -f "$work/external" ] || return 1
-    [ -n "${previous-}" ] && [ -f "$out" ] && [ -x "$out" ] && [ ! -L "$out" ] || return 1
-    cache_receipt "$work/source.fire" "$out" "$work/main.o" || return 1
-    cache_extras "$out" || return 1
-    [ "$object_hash" = "${expected%%"$nl"*}" ] && [ "${actual#*"$nl"}" = "${previous#*"$nl"}" ] || return 1
-    cache_publish
-}
-
 cache_save() {
     [ ! -f "$work/external" ] || return 1
-    cache_receipt "$work/source.fire" "$work/program" "$work/main.o" || return 1
+    cache_receipt "$input" "$work/program" "$work/main.o" || return 1
     needs=-
     if [ -f "$work/gmp" ]; then needs=${needs}g; fi
     if [ -f "$work/tools" ]; then needs=${needs}t; fi

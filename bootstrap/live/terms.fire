@@ -1,0 +1,4 @@
+-- Memoize emitted term syntax, never an obligation, solver decision or
+-- proof-guided rewrite. 502 prevents nested recordings. Workers (8 = 0)
+-- do not publish anything to the session. ad0 is the ordinary term emitter.
+def aD(e):=if ce(502)!=0||ce(8)=0||ce(e)<7 then ad0(e)else let a:=sys_fire_term_get(rtRoot(),e);if a=0 then ad0(e)else if a=1 then ce(150)+ce(151)-1 else let b:=On(502);let c:=ad0(e);let d:=Cl(502)+sys_fire_term_save(rtRoot());c

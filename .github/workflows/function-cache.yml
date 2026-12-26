@@ -1,0 +1,156 @@
+name: Function cache
+on:
+  push:
+    branches: ['codex/function-cache*', main]
+    paths:
+      - 'bootstrap/**'
+      - 'firec'
+      - 'bench/check_function*.py'
+      - 'bench/check_front_cache.py'
+      - 'bench/check_language.py'
+      - 'bench/check_resident.py'
+      - 'bench/check_proof_cache.py'
+      - 'bench/build_edits.py'
+      - 'bench/tune_*.py'
+      - 'bench/test_tune_gate.py'
+      - 'bench/elite_*.py'
+      - 'bench/resident_profile.py'
+      - 'bench/test_resident_profile.py'
+      - 'bench/test_map_elites.py'
+      - 'bench/test_proof_text.py'
+      - 'bench/resident_variants/**'
+      - '.github/workflows/function-cache.yml'
+  pull_request:
+    paths:
+      - 'bootstrap/**'
+      - 'firec'
+      - 'bench/check_function*.py'
+      - 'bench/check_front_cache.py'
+      - 'bench/check_language.py'
+      - 'bench/check_resident.py'
+      - 'bench/check_proof_cache.py'
+      - 'bench/build_edits.py'
+      - 'bench/tune_*.py'
+      - 'bench/test_tune_gate.py'
+      - 'bench/elite_*.py'
+      - 'bench/resident_profile.py'
+      - 'bench/test_resident_profile.py'
+      - 'bench/test_map_elites.py'
+      - 'bench/test_proof_text.py'
+      - 'bench/resident_variants/**'
+      - '.github/workflows/function-cache.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: function-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux x64 incremental builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          # The opt-in replay needs the pre-edit revisions on merged branches.
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')) && '0' || '1' }}
+      - &linux-dependencies
+        name: Install build dependencies and Z3
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libgmp-dev libsqlite3-dev libssl-dev pkg-config
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install --only-binary=:all: z3-solver==4.15.4.0
+          z3=$(echo "$RUNNER_TEMP"/z3/lib/python3*/site-packages/z3)
+          mkdir -p "$RUNNER_TEMP/pc"
+          printf 'Name: z3\nDescription: Z3\nVersion: 4.15.4\nLibs: -L%s/lib -lz3\nCflags: -I%s/include\n' "$z3" "$z3" > "$RUNNER_TEMP/pc/z3.pc"
+          {
+            echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pc"
+            echo "LIBRARY_PATH=$z3/lib"
+            echo "LD_LIBRARY_PATH=$z3/lib"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+      - run: sh bootstrap/build.sh --seed
+      - run: python3 -B bench/test_tune_gate.py
+      - run: python3 -B bench/test_map_elites.py
+      - run: python3 -B bench/test_proof_text.py
+      - run: python3 -B bench/test_resident_profile.py
+      - run: python3 -B bench/check_function_cache.py
+      - run: python3 -B bench/check_front_cache.py
+      - run: python3 -B bench/check_language.py --only options.txt
+      - run: python3 -B bench/check_runtime_cache.py
+      - run: python3 -B bench/check_proof_cache.py
+      - run: python3 -B bench/check_resident.py
+      - name: Cross-compile a Windows x64 object after a function edit
+        run: python3 -B bench/check_function_windows.py --emit edited.obj
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-edited
+          path: edited.obj
+          if-no-files-found: error
+          retention-days: 1
+      - name: Compare current and prior resident builds across historical source edits
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/prior" ade05c09273c91d8d914d0bc8ce9dc17b7100d3c
+          (cd "$RUNNER_TEMP/prior" && sh bootstrap/build.sh --seed && sh bootstrap/build-live.sh)
+          for tool in fgrep fawk; do
+            python3 -Bu bench/build_edits.py "examples/tools/pure/$tool.fire" \
+              --at c8ec1a52 --resident-baseline "$RUNNER_TEMP/prior"
+          done
+
+  search:
+    name: Linux x64 compiler search
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/function-cache')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - *linux-dependencies
+      - run: sh bootstrap/build.sh --seed
+      - run: python3 -Bu bench/tune_self.py --output timings/self.json
+      - run: python3 -Bu bench/tune_resident.py --skip 12 --output timings/resident
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-compiler-search
+          path: timings
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64 clean build and cached object execution
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-edited
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Zig and Z3
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          tools = Path(os.environ['RUNNER_TEMP']) / 'fire-tools'
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '--only-binary=:all:',
+                          '--target', str(tools), 'ziglang==0.15.2', 'z3-solver==4.15.4.0'], check=True)
+          with open(os.environ['GITHUB_PATH'], 'a', encoding='utf8') as paths:
+              for name in ('zig.exe', 'libz3.dll'):
+                  print(next(p.parent for p in tools.rglob(name) if p.is_file()), file=paths)
+      - run: ./bootstrap/build.ps1 -Seed
+      - run: python -B bench/check_function_windows.py --run edited.obj

@@ -1,12 +1,12 @@
 -- Private --incremental prefix. Stdin is ordinary Fire, stdout is a duplex
--- socket until the end of the proof phase. Little-endian words on all
+-- socket until the final zero frame. Little-endian words on all
 -- supported hosts. Send the version of the *loaded* solver, not a CLI probe.
--- A zero frame ends the exchange. Reset the scratch slots before loop
--- lowering. For a build the regular object follows on the same stream.
+-- Reset the proof scratch slots before loop lowering. For a build the
+-- regular object follows on the same stream.
 -- 163: three words for a message. 164: how much of the context (150) was sent.
 -- 165: how many more questions were new than known, lately.
 def prCS():=let c:=put(163,neB(24));let d:=sys_Z3_get_version(c,c+4,c+8,c+12);obWr(c,16)
-def prCE():=obWr(neB(24),24)+Cl(8)+Cl(163)+Cl(164)+Cl(165)
+def prCE():=obWr(neB(24),24)+Cl(8)
 -- Ask before Z3 does any work. The question is the n bytes at s, in the scope
 -- that follows the context (160), for logic m. The reply is 0 for a question that
 -- the helper cannot answer, else the answer of solve plus 1.
@@ -14,3 +14,31 @@ def proofAsk(s,n,m):=let h:=ce(163);let a:=ce(150)+ce(164);let b:=s-a;let c:=rtS
 -- An integer non-proof only triggers the fallback, or leaves a rewrite
 -- disabled. Never keep an inconclusive reply from the final solver.
 def proofTell(m,d):=let h:=sB(ce(163),0,if d=0&&m=154 then 0 else d+1);obWr(ce(163),1)
+
+-- Checked builds reuse the proof text buffer (150) after proveAll. Send the
+-- exact declaration span plus typed nodes and resolved edges BEFORE folding.
+-- The helper replaces call IDs with transitive keys. Unknown nodes, generated
+-- loops and effects have no key, so callers also fall back to fresh emission.
+-- 400..402 frame header, 403 bytes in buffer, 404..407 pending fragment.
+def fH(d,n,m):=let a:=jC(400,d,n,m);obWr(rtRoot()+3200,24)
+def fW(v):=let n:=ce(403);if n>=8388608 then put(403,8388609)else let a:=rtStore(ce(150)+n,v);put(403,n+8)
+def fP(p):=if p=0 then fW(0)else let a:=fW(e1(p));fP(e2(p))
+-- Zero marks an absent child. Include the values and binding sites left
+-- by clSc, even when the callee that justified the choice is no longer
+-- visible in this body. Cell 408 is the start of the source declaration.
+def fB(t):=if t=0 then 0 else po(if ce(t)=7 then e1(t)else ce(t))-ce(408)+1
+def fK(e):=if e=0 then fW(0)else let o:=ce(e);let t:=e6(e);if o>23&&!bI(o)&&o!=43&&o!=44&&o!=81&&o!=82&&o!=132&&o!=134||t>2&&t!=6&&t!=9||o=6&&e7(e)=0 then put(403,8388609)else let a:=fW(o+t*256)+fW(e8(e))+fW(if o=1 then eN(e)else if o=5 then fB(e7(e))else ce(e+10))+fW(ce(e+12))+fW(if ce(e+11)=0 then 0 else 1)+fW(if o=6 then e7(e)else 0)+fK(e2(e))+fK(e3(e))+fK(e4(e));fK(e5(e))
+def fDk(d):=let h:=if ce(d)>2 then 0 else put(410,ce(410)+1);let p:=ce(d+17);let n:=ce(d+9)-p;if p>size()||ce(d)>2||e3(d)>2||eD(d)!=0||eF(d)!=0||ce(d+16)!=0||ce(d+19)!=0||n=0||n>size()||ce(d+9)>size()then 0 else let a:=Cl(403)+put(408,p)+fW(ce(5)+ce(9)*8+(if ce(258)=0 then 0 else 16))+fW(ce(d)+e3(d)*8)+fP(e2(d))+fK(e4(d))+fK(e5(d))+fK(ce(d+22))+fK(e6(d));if ce(403)>8388608 then 0 else fH(d,n,10000000+ce(403))+obWr(sC()+p,n)+obWr(ce(150),ce(403))
+-- Save unpatched code only. Record internal calls in relative pc units.
+-- External relocations and position-dependent tables use fresh emission.
+def fL(c):=if c=ce(405)then 0 else let a:=fW(ce(c)-ce(404))+fW(e1(c))+fW(if aO()then 0 else e3(c));fL(e2(c))
+def fS(d):=if ce(407)=0||ce(256)!=ce(406)||ce(d+10)!=ce(404)then Cl(407)else let a:=Cl(407)+Cl(403)+fL(ce(204));let b:=obOf(ce(404));let n:=obOf(pc())-b;if ce(403)>8388608 then 0 else fH(d,n,20000000+ce(403))+obWr(ce(251)+b,n)+obWr(ce(150),ce(403))
+def fR(p,n):=if n=0 then 0 else let a:=sys_read(1,p,n);if a=0||a>n then aC(0,"bad function cache reply")else fR(p+a,n-a)
+-- Request one ordered batch for the module. 409 is the cursor, 410 the
+-- number of actual definitions, 411 the end. An empty record requests
+-- fresh text. Missing IDs have no key and use normal code generation.
+def fT():=let h:=ce(150);let a:=fH(ce(410),ce(206),30000000)+fR(h,8);let n:=rtLoad(h);if n>33554432 then aC(0,"bad batch")else let p:=neB(n+24);let b:=fR(p,n)+put(411,p+n);put(409,p)
+def fJ(p,n,b):=if n=0 then 0 else let c:=aL(4);let q:=p+n-24;let a:=jD(c,b+rtLoad(q),rtLoad(q+8),ce(204),rtLoad(q+16))+put(204,c);fJ(p,n-24,b)
+-- Reserve the new entry, restore relative sites and let cgFC/xFix do the
+-- ordinary final patching in the new layout. ARM pc counts words.
+def fG(d):bool:=ce(8)!=0&&ce(d)<3&&let p:=if ce(409)=0 then fT()else ce(409);rtLoad(p)=d&&let n:=rtLoad(p+8);let k:=rtLoad(p+16);let b:=pc();let q:=p+24+n;if n>8388608-obOf(b)||n%obOf(1)!=0||k>8388608||k%24!=0||put(409,q+k)>ce(411)then let c:=aC(0,"bad fragment");false else if n=0 then(let c:=jD(404,b,ce(204),ce(256),1);false)else let c:=if b=0 then obTe()else ce(251);let e:=put(d+10,b)+put(250,b+n/obOf(1))+sys_memcpy(c+obOf(b),p+24,n)+fJ(q,k,b);true
