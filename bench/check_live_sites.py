@@ -58,6 +58,7 @@ int main(void) {
     assert(!setenv("FIRE_LIVE_SITES","1",1));
     (void)compile_once;
     sites_init();
+    assert(site_hits == 0);
     Digest a,b,c;
     assert(!ask(TERM(1234,1235),154,a));
     see(STAT BBUF);

@@ -33,6 +33,13 @@ def version(offset, *, impossible=False, broken=False):
 def exercise(fire, target, *, worker_exit=False):
     if worker_exit:
         (fire.parent / 'bootstrap/live/fault.fire').write_text('def wDone():=sys__exit(1)\n')
+    elif target == 'linux-x64':
+        # The parent can finish before a non-owner finishes its last
+        # speculative solve. In the two count probes only, drain replies
+        # before sampling. Batch owners publish groups 1..256, so waiting
+        # for group zero reads through EOF when all writers have exited.
+        (fire.parent / 'bootstrap/live/count.fire').write_text(
+            'def liveProofStats():=if ce(530)!=0&&ce(304)=3 then wW(0)else 0\n')
     with session(fire, 'build', 4, COLD, '--target', target, library=True) as edit:
         edit(COLD)
         log = edit(version(100))
@@ -55,7 +62,7 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix='fire-owner-') as tmp, patch.dict(
             os.environ, FIRE_LIVE_BATCH='1', FIRE_LIVE_BATCH_STATS='1', FIRE_LIVE_PROOFS='1',
-            FIRE_LIVE_OWNER='1', FIRE_LIVE_SHARE='1', FIRE_LIVE_SHARE_STATS='1',
+            FIRE_LIVE_OWNER='1', FIRE_LIVE_QUEUE='0', FIRE_LIVE_SHARE='1', FIRE_LIVE_SHARE_STATS='1',
             FIRE_LIVE_KEYS='1', FIRE_LIVE_SLICE='1', FIRE_CACHE_VERIFY='0'):
         def fresh(name):
             return driver(ROOT, Path(tmp) / name / 'tree')
@@ -67,8 +74,10 @@ def main():
                     baseline, all_calls = exercise(fresh('baseline'), target)
                 # The 40 uncached requirements each have one owner. The
                 # three other workers previously solved them as well.
-                assert checks == baseline and worker_calls == checks[1]
-                assert all_calls == worker_calls + 3 * COUNT
+                observed = checks, baseline, worker_calls, all_calls
+                assert checks == baseline and worker_calls == checks[1], observed
+                assert all_calls == worker_calls + 3 * COUNT, observed
+                print(f'Worker solves with ownership {worker_calls}, without {all_calls}.')
         exercise(fresh('exit'), 'linux-x64', worker_exit=True)
     print('Resident requirement checks, owner-only evaluation, mutations and worker fallback passed.')
 
