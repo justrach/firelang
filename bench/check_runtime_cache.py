@@ -67,8 +67,7 @@ def main():
 
         sources = {}
         for name in PROGRAMS:
-            for profile in ('--release', '--fast', '--small', '--profile=dev'):
-                profile = profile if profile != '--profile=dev' else '-r'
+            for profile in ('--release', '--fast', '--small', '--profile=dev', '-r'):
                 (plain, all_sources) = compiled(name, profile, use=False)
                 if plain[0]:
                     failed.append(f'{name} does not build: {plain[1]}')

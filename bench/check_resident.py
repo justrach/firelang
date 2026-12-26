@@ -106,6 +106,9 @@ def reused(log):
 
 def builds(fire):
     first, second = b'outer(22) = 6\n', b'outer(22) = 11\n'
+    # The unstripped x64 Linux program uses printf. GNU ld records the
+    # runtime object's basename in .strtab, so this also checks that two
+    # independent links of the same program have identical local symbols.
     with session(fire, 'build', 1, CHAIN) as edit:
         cold = edit(CHAIN, first)
         assert counts(FUNCTIONS, cold) == (0, 4, 0) and counts(PROOFS, cold)[1] > 0, cold

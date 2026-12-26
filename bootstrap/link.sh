@@ -84,8 +84,11 @@ $(printf '%s\n' "$imports" | awk '{print $NF}')
 EOF
             fi
             if [ "$static_ok" = yes ]; then
-                rt=$(mktemp "$(dirname "$obj")/fire-linux-rt.XXXXXXXXXX")
-                trap 'rm -f "$rt"' EXIT
+                # GNU ld records a local FILE symbol for runtime labels.
+                # Keep the object basename stable across unstripped links.
+                rt_dir=$(mktemp -d "$(dirname "$obj")/fire-linux-rt.XXXXXXXXXX")
+                rt=$rt_dir/runtime.o
+                trap 'rm -f "$rt"; rmdir "$rt_dir"' EXIT
                 python3 -I -B "$root/bootstrap/linux_rt.py" "$rt"
                 set -- -nostdlib -static -e _start -z noexecstack -z separate-code --gc-sections --build-id=none
                 case $profile in
