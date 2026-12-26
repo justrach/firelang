@@ -1,0 +1,711 @@
+{
+  "run": "https://github.com/justrach/firelang/actions/runs/51883311864",
+  "host": [
+    "034ce5d2462a9882fafe033bb8a59f85acf4bb3d",
+    "CPU(s):                                  4",
+    "Model name:                              AMD EPYC 9V45 96-Core Processor",
+    "Python 3.13.18",
+    "Ubuntu clang version 18.1.3 (1ubuntu1)",
+    "Z3 version 4.15.4 - 64 bit",
+    "GNU Awk 5.2.1, API 3.2, PMA Avon 8-g1, (GNU MPFR 4.2.1, GNU MP 6.3.0)",
+    "da1cfe9732807ff1f9d3d7b52cd065ff7a854f5fce508152e88b0e87b45b685b  .fire-build/firec",
+    "9150b42e78b22231bd83131e1db2530a7a7fa0677e189ac7c5cc1520c42c9e88  /usr/bin/awk",
+    "8fc4a781ebd247831c7f523ce23732bfd33afc2ebe248dc4f279d6e7c3dc9c94  examples/tools/pure/fawk.fire"
+  ],
+  "audit": "[PASS] nm .fire-build/tools/fawk  allowlisted Fire symbols: (none)\n[PASS] readelf -d .fire-build/tools/fawk  NEEDED libm.so.6, libc.so.6\n[PASS] nm .fire-build/fawk-unstripped  allowlisted Fire symbols: ['fire_f64_add', 'fire_f64_cmp', 'fire_f64_div', 'fire_f64_floor', 'fire_f64_format', 'fire_f64_from_i64', 'fire_f64_from_u64', 'fire_f64_mod', 'fire_f64_mul', 'fire_f64_neg', 'fire_f64_parse', 'fire_f64_pow', 'fire_f64_sqrt', 'fire_f64_sub', 'fire_f64_to_i64', 'fire_os_arg_copy', 'fire_os_argc', 'fire_os_argv_raw', 'fire_os_buf_alloc', 'fire_os_buf_append', 'fire_os_buf_copy', 'fire_os_buf_fill', 'fire_os_buf_free', 'fire_os_buf_grow', 'fire_os_buf_push', 'fire_os_buf_push64', 'fire_os_buf_reserve', 'fire_os_chdir', 'fire_os_clock_ns', 'fire_os_close', 'fire_os_closedir', 'fire_os_cpus', 'fire_os_dir_readbulk', 'fire_os_dir_readnames', 'fire_os_dirfd', 'fire_os_environ', 'fire_os_errno', 'fire_os_exit', 'fire_os_faccessat', 'fire_os_fdopendir', 'fire_os_fstat', 'fire_os_fstatat', 'fire_os_getcwd', 'fire_os_ignore_sigpipe', 'fire_os_init_args', 'fire_os_isatty', 'fire_os_lstat', 'fire_os_map_file', 'fire_os_now', 'fire_os_now_us', 'fire_os_open', 'fire_os_openat', 'fire_os_opendir', 'fire_os_pclose', 'fire_os_pipe_write', 'fire_os_popen', 'fire_os_pread', 'fire_os_read', 'fire_os_readdir', 'fire_os_realpath', 'fire_os_run', 'fire_os_seek', 'fire_os_stop', 'fire_os_system', 'fire_os_write']\n[PASS] readelf -d .fire-build/fawk-unstripped  NEEDED libm.so.6, libc.so.6\n",
+  "checks": "test_fawk: what fawk does without /proc is NOT checked, which needs unshare -rm\ntest_fawk: building fawk as for macOS, which takes a minute\ntest_fawk: 1819/1819 checks passed for .fire-build/tools/fawk\n",
+  "activity": [
+    {
+      "utc": "2026-12-26T02:26:22.091940+00:00",
+      "event": "policy",
+      "source": "/proc/stat",
+      "interval": 5,
+      "samples": 6,
+      "attempts": 40,
+      "min_idle": 90,
+      "median_idle": 95
+    },
+    {
+      "utc": "2026-12-26T02:26:27.092389+00:00",
+      "event": "before",
+      "idle_pct": 99.3993993993994
+    },
+    {
+      "utc": "2026-12-26T02:26:32.092788+00:00",
+      "event": "before",
+      "idle_pct": 99.89984977466199
+    },
+    {
+      "utc": "2026-12-26T02:26:37.093233+00:00",
+      "event": "before",
+      "idle_pct": 99.7002997002997
+    },
+    {
+      "utc": "2026-12-26T02:26:42.093639+00:00",
+      "event": "before",
+      "idle_pct": 95.88559959859508
+    },
+    {
+      "utc": "2026-12-26T02:26:47.094027+00:00",
+      "event": "before",
+      "idle_pct": 97.75224775224775
+    },
+    {
+      "utc": "2026-12-26T02:26:52.094456+00:00",
+      "event": "before",
+      "idle_pct": 94.2914371557336
+    },
+    {
+      "utc": "2026-12-26T02:26:52.094544+00:00",
+      "event": "window",
+      "phase": "before",
+      "minimum": 94.2914371557336,
+      "median": 98.57582357582358,
+      "passed": true
+    },
+    {
+      "utc": "2026-12-26T02:26:52.094588+00:00",
+      "event": "start"
+    },
+    {
+      "utc": "2026-12-26T02:26:57.095468+00:00",
+      "event": "overlap",
+      "idle_pct": 72.56681795259708
+    },
+    {
+      "utc": "2026-12-26T02:27:02.095873+00:00",
+      "event": "overlap",
+      "idle_pct": 73.97191574724172
+    },
+    {
+      "utc": "2026-12-26T02:27:07.096307+00:00",
+      "event": "overlap",
+      "idle_pct": 96.59489233850776
+    },
+    {
+      "utc": "2026-12-26T02:27:07.096418+00:00",
+      "event": "end",
+      "exit": 0
+    },
+    {
+      "utc": "2026-12-26T02:27:12.096810+00:00",
+      "event": "after",
+      "idle_pct": 99.79989994997499
+    },
+    {
+      "utc": "2026-12-26T02:27:17.097255+00:00",
+      "event": "after",
+      "idle_pct": 99.7997997997998
+    },
+    {
+      "utc": "2026-12-26T02:27:22.097647+00:00",
+      "event": "after",
+      "idle_pct": 99.49949949949949
+    },
+    {
+      "utc": "2026-12-26T02:27:27.098084+00:00",
+      "event": "after",
+      "idle_pct": 99.84984984984985
+    },
+    {
+      "utc": "2026-12-26T02:27:32.098493+00:00",
+      "event": "after",
+      "idle_pct": 99.79989994997499
+    },
+    {
+      "utc": "2026-12-26T02:27:37.098916+00:00",
+      "event": "after",
+      "idle_pct": 99.84984984984985
+    },
+    {
+      "utc": "2026-12-26T02:27:37.098992+00:00",
+      "event": "window",
+      "phase": "after",
+      "minimum": 99.49949949949949,
+      "median": 99.79989994997499,
+      "passed": true
+    },
+    {
+      "utc": "2026-12-26T02:27:37.099024+00:00",
+      "event": "summary",
+      "exit": 0,
+      "quiet_before_and_after": true
+    }
+  ],
+  "blood": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "2be760954146114f702f28cea1e1ec0c43021d4c",
+    "commit": "2be760954146114f702f28cea1e1ec0c43021d4c",
+    "platform": "linux-x64",
+    "resolved_at": "2026-12-26T02:24:15.117013+00:00",
+    "tools": {
+      "bawk": {
+        "version": "0.2.0",
+        "sha256": "79b067e99d900dba4b6e90fc723961b058cda77c3cd35a5ebd99cb33d126aacd",
+        "archive_sha256": "03f637a468efc2a9e92251775372fe84d4661a350eab3678d9acf924b18cc10a"
+      }
+    },
+    "seed": {
+      "tag": "v0.0.23",
+      "platform": "linux-x86_64",
+      "archive_sha256": "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a",
+      "sha256": "94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654",
+      "version": "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)"
+    }
+  },
+  "report": {
+    "utc": "2026-12-26T02:27:02.680224+00:00",
+    "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "threads": 1,
+    "locale": "C",
+    "parallel_only": false,
+    "seed": null,
+    "split": "held",
+    "quick": false,
+    "rounds": 6,
+    "warmups": 2,
+    "corpus": {
+      "contents.gz": {
+        "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/Contents-amd64.gz",
+        "sha256": "2d6523aa1bd132fbe6436a3fb117eecaaa5de441c7da740e94d748aedb9bcd1d"
+      },
+      "packages.gz": {
+        "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/universe/binary-amd64/Packages.gz",
+        "sha256": "9939f6554c5cbea6607e3886634d7e393d8b0364ae0a43c2549d7191840c66c1"
+      },
+      "npm-typescript.json": {
+        "url": "https://registry.npmjs.org/typescript",
+        "sha256": "cb11eef4a4f6339e77dc6c271f40a74b3aa577f2d0b3bc88ed2bab20d0cc084e"
+      },
+      "npm-vite.json": {
+        "url": "https://registry.npmjs.org/vite",
+        "sha256": "d82d70437efee19ae2aa319c5cbd377451225cefb347816e715272a8a4fc1abb"
+      },
+      "crate-serde.ndjson": {
+        "url": "https://index.crates.io/se/rd/serde",
+        "sha256": "0d491ce5ac38df82be386af8abe00c8ae6a60664ad086eb62ede019ee5a109af"
+      },
+      "crate-windows-sys.ndjson": {
+        "url": "https://index.crates.io/wi/nd/windows-sys",
+        "sha256": "d7e11a7c2df6ee4722a2793c7b2b65ad4296b7dd18c0a3b1162ac3be07092164"
+      },
+      "flights.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/a1/6a/ce6fe2de399a54e1fc4c4b60c61987854974b936bab6d0f6444bc76939db/nycflights13-0.0.3.tar.gz",
+        "sha256": "d9ef2f5cf1bebca7e30b4daf69dcd7a8fd71f25b7196f5dc489879ad7e3e8a37"
+      },
+      "tree.tar.xz": {
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/llvm-toolchain-18/llvm-toolchain-18_18.1.8.orig.tar.xz",
+        "sha256": "260836e9aefe43fa0f3065c5cc5d502a52e1c4cf03396c1982ddc886f912cbc7"
+      },
+      "files": {
+        "access.tsv": {
+          "bytes": 54507613,
+          "sha256": "30cf068ae7eddb9faad3b17ab8f2d4a46459cebcc26c0bf39d6e4a434bd5ed3c"
+        },
+        "compact.json": {
+          "bytes": 16080931,
+          "sha256": "cb11eef4a4f6339e77dc6c271f40a74b3aa577f2d0b3bc88ed2bab20d0cc084e"
+        },
+        "contents.txt": {
+          "bytes": 100668482,
+          "sha256": "f678d7b6409fa92e48d557f9b5508529674171b9042d071ef8da4174a2223d18"
+        },
+        "crates.ndjson": {
+          "bytes": 668633,
+          "sha256": "994341ccfc4db0b5ac4b20abf7ed07e32f9b61c463774bbf5af71d15ae3e848e"
+        },
+        "packages.json": {
+          "bytes": 10412298,
+          "sha256": "e8c18368db8372c2f767a6a2838c523498d18dbb62efaef7ec127572c953a759"
+        },
+        "packages.ndjson": {
+          "bytes": 10412296,
+          "sha256": "1749cc95c32483fed09df0bd46b9e939ab5459ba76edbb0978206eecc94323ea"
+        },
+        "packages.tsv": {
+          "bytes": 6109272,
+          "sha256": "3abe320d10d9749b6f4be0205b28206aeb143839fad96a218175e949cddd9883"
+        },
+        "packages.txt": {
+          "bytes": 64332401,
+          "sha256": "7f080538ecae7c9959cc57c417fc9ddbc5b359e29ede6793e95054efd693d54c"
+        },
+        "pretty.json": {
+          "bytes": 22034355,
+          "sha256": "3c7ef660bacc7eadf6e586f3b79a0bd97a66061042e12c5dcf6d795cf25d6b04"
+        },
+        "source.txt": {
+          "bytes": 60002897,
+          "sha256": "5c88c65e46dd5835eda4b28cea9a28e7927f8fdf31ea6df7a851558c041949bb"
+        },
+        "table.csv": {
+          "bytes": 31053850,
+          "sha256": "563db8f117faf6ffd76aa868099df37dfa78dc17b5ac6d3d9ea6476e051a0bc4"
+        },
+        "versions.ndjson": {
+          "bytes": 39050133,
+          "sha256": "043cafd734a9cdef97d252aad1b80b531cb496c1b4f206f543db5d9f967838f0"
+        }
+      },
+      "tree_files": 138893
+    },
+    "references": {
+      "du": "/usr/bin/du",
+      "fd": "runner-temp/fd/bin/fd",
+      "rg": "/usr/bin/rg",
+      "grep": "/usr/bin/grep",
+      "jq": "/usr/bin/jq",
+      "awk": "/usr/bin/gawk",
+      "gdu": "/usr/bin/du"
+    },
+    "candidate_dir": ".fire-build/tools",
+    "candidate_sha256": {
+      "awk": "f7b5c35664d53b28b09c6f4b2523c07f6f1cf44f499d762b5e79941003d374cb"
+    },
+    "blood_dir": "runner-temp/blood",
+    "blood_binaries": {
+      "bawk": {
+        "path": "runner-temp/blood/bawk",
+        "version": "bawk 0.2.0",
+        "size_bytes": 3008784,
+        "sha256": "79b067e99d900dba4b6e90fc723961b058cda77c3cd35a5ebd99cb33d126aacd"
+      }
+    },
+    "results": [
+      {
+        "tool": "awk",
+        "name": "awk-everyday-trim",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+        "stdout_sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+            "bytes": 17216073,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+            "bytes": 17216073,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+            "bytes": 17216073,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          204.901873,
+          200.823141,
+          197.638058,
+          218.985985,
+          208.971664,
+          215.726849
+        ],
+        "cand_samples_ms": [
+          67.904417,
+          69.677359,
+          67.414382,
+          72.01652,
+          67.437246,
+          67.209442
+        ],
+        "ref_median_ms": 206.9367685,
+        "cand_median_ms": 67.67083149999999,
+        "speedup_ref_over_cand": 3.0579906277640467,
+        "median_ms": 67.67083149999999,
+        "min_ms": 67.209442,
+        "max_ms": 72.01652,
+        "ref_min_ms": 197.638058,
+        "ref_max_ms": 218.985985,
+        "ref_stdout_sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+        "eq_ref": true,
+        "ratio_vs_ref": 3.0579906277640467,
+        "blood_samples_ms": [
+          355.964846,
+          381.010894,
+          360.761161,
+          354.446215,
+          355.860876,
+          354.334748
+        ],
+        "blood_median_ms": 355.912861,
+        "blood_min_ms": 354.334748,
+        "blood_max_ms": 381.010894,
+        "blood_stdout_sha256": "1abe2eaf65dca067584f788ee35ea53426b98b0cde571ae4bd9cee4a33f8822f",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 5.259472258738243
+      },
+      {
+        "tool": "awk",
+        "name": "awk-everyday-difference",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+        "stdout_sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+            "bytes": 421285,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+            "bytes": 421285,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+            "bytes": 421285,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          203.912942,
+          200.135622,
+          209.58753,
+          204.943525,
+          203.215831,
+          203.002871
+        ],
+        "cand_samples_ms": [
+          54.99376,
+          54.215357,
+          86.812346,
+          55.022183,
+          54.602441,
+          54.00402
+        ],
+        "ref_median_ms": 203.5643865,
+        "cand_median_ms": 54.798100500000004,
+        "speedup_ref_over_cand": 3.714807349937248,
+        "median_ms": 54.798100500000004,
+        "min_ms": 54.00402,
+        "max_ms": 86.812346,
+        "ref_min_ms": 200.135622,
+        "ref_max_ms": 209.58753,
+        "ref_stdout_sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+        "eq_ref": true,
+        "ratio_vs_ref": 3.714807349937248,
+        "blood_samples_ms": [
+          85.413478,
+          85.443214,
+          85.834753,
+          86.134595,
+          84.283496,
+          84.221382
+        ],
+        "blood_median_ms": 85.428346,
+        "blood_min_ms": 84.221382,
+        "blood_max_ms": 86.134595,
+        "blood_stdout_sha256": "a6908b2c74a48868c9bb5e2cef342ae2042a95e4ae0a7a834801b61cf4691319",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 1.5589654608557098
+      },
+      {
+        "tool": "awk",
+        "name": "awk-everyday-unique",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+        "stdout_sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+            "bytes": 5549626,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+            "bytes": 5549626,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+            "bytes": 5549626,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          32.333491,
+          32.437001,
+          32.620434,
+          32.958934,
+          32.271424,
+          32.131637
+        ],
+        "cand_samples_ms": [
+          10.70682,
+          10.502773,
+          10.60039,
+          10.739309,
+          10.800031,
+          10.575042
+        ],
+        "ref_median_ms": 32.385246,
+        "cand_median_ms": 10.653605,
+        "speedup_ref_over_cand": 3.0398391905838444,
+        "median_ms": 10.653605,
+        "min_ms": 10.502773,
+        "max_ms": 10.800031,
+        "ref_min_ms": 32.131637,
+        "ref_max_ms": 32.958934,
+        "ref_stdout_sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+        "eq_ref": true,
+        "ratio_vs_ref": 3.0398391905838444,
+        "blood_samples_ms": [
+          13.384544,
+          13.111884,
+          13.083831,
+          14.007183,
+          13.414579,
+          13.113976
+        ],
+        "blood_median_ms": 13.24926,
+        "blood_min_ms": 13.083831,
+        "blood_max_ms": 14.007183,
+        "blood_stdout_sha256": "4568dcbd43a57c15e74b2c7fa1757194021eccc4929db137ef8c4fc9795cdc6e",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 1.2436410022710622
+      },
+      {
+        "tool": "awk",
+        "name": "awk-everyday-first",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+        "stdout_sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+            "bytes": 421,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+            "bytes": 421,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+            "bytes": 421,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          36.896786,
+          36.047297,
+          36.243352,
+          36.100036,
+          36.257703,
+          37.882591
+        ],
+        "cand_samples_ms": [
+          7.728413,
+          7.660611,
+          7.665438,
+          7.773711,
+          7.610385,
+          7.743746
+        ],
+        "ref_median_ms": 36.250527500000004,
+        "cand_median_ms": 7.6969255,
+        "speedup_ref_over_cand": 4.709741246683498,
+        "median_ms": 7.6969255,
+        "min_ms": 7.610385,
+        "max_ms": 7.773711,
+        "ref_min_ms": 36.047297,
+        "ref_max_ms": 37.882591,
+        "ref_stdout_sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+        "eq_ref": true,
+        "ratio_vs_ref": 4.709741246683498,
+        "blood_samples_ms": [
+          9.907286,
+          9.840295,
+          9.973465,
+          9.888427,
+          9.762237,
+          9.878812
+        ],
+        "blood_median_ms": 9.8836195,
+        "blood_min_ms": 9.762237,
+        "blood_max_ms": 9.973465,
+        "blood_stdout_sha256": "39380ed91457a8ab7ad76ad118c5dc75110471280dafe4d64a8aeb234e571842",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 1.28409967070618
+      },
+      {
+        "tool": "awk",
+        "name": "awk-everyday-regex",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+        "stdout_sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+            "bytes": 312206,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+            "bytes": 312206,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+            "bytes": 312206,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          10.316492,
+          10.680561,
+          10.578627,
+          10.517635,
+          10.340789,
+          9.915328
+        ],
+        "cand_samples_ms": [
+          3.465681,
+          3.364428,
+          3.31209,
+          3.254283,
+          3.248814,
+          3.252841
+        ],
+        "ref_median_ms": 10.429212,
+        "cand_median_ms": 3.2831865000000002,
+        "speedup_ref_over_cand": 3.176551804169516,
+        "median_ms": 3.2831865000000002,
+        "min_ms": 3.248814,
+        "max_ms": 3.465681,
+        "ref_min_ms": 9.915328,
+        "ref_max_ms": 10.680561,
+        "ref_stdout_sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+        "eq_ref": true,
+        "ratio_vs_ref": 3.176551804169516,
+        "blood_samples_ms": [
+          4.497816,
+          4.27479,
+          4.433589,
+          4.262602,
+          4.293669,
+          4.391566
+        ],
+        "blood_median_ms": 4.3426175,
+        "blood_min_ms": 4.262602,
+        "blood_max_ms": 4.497816,
+        "blood_stdout_sha256": "e388a6217812ebb28b9f835b3979c40fa70549710bd406f7af4db1f0ed4236d4",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 1.3226837707818304
+      },
+      {
+        "tool": "awk",
+        "name": "awk-everyday-state",
+        "norm": "bytes",
+        "note": "public everyday awk (held)",
+        "expected_sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+        "stdout_sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+        "expected_exit": 0,
+        "status": {
+          "ref": {
+            "exit": 0,
+            "sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+            "bytes": 34834,
+            "stderr": ""
+          },
+          "cand": {
+            "exit": 0,
+            "sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+            "bytes": 34834,
+            "stderr": ""
+          },
+          "blood": {
+            "exit": 0,
+            "sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+            "bytes": 34834,
+            "stderr": ""
+          }
+        },
+        "failed": {},
+        "ref_samples_ms": [
+          12.244066,
+          11.978386,
+          12.20033,
+          12.247101,
+          11.781589,
+          11.801479
+        ],
+        "cand_samples_ms": [
+          4.545978,
+          4.523725,
+          4.580942,
+          4.489914,
+          4.432618,
+          4.426919
+        ],
+        "ref_median_ms": 12.089358,
+        "cand_median_ms": 4.5068195,
+        "speedup_ref_over_cand": 2.6824588825889304,
+        "median_ms": 4.5068195,
+        "min_ms": 4.426919,
+        "max_ms": 4.580942,
+        "ref_min_ms": 11.781589,
+        "ref_max_ms": 12.247101,
+        "ref_stdout_sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+        "eq_ref": true,
+        "ratio_vs_ref": 2.6824588825889304,
+        "blood_samples_ms": [
+          5.829041,
+          5.775711,
+          5.827038,
+          5.764634,
+          5.737894,
+          5.727559
+        ],
+        "blood_median_ms": 5.7701725,
+        "blood_min_ms": 5.727559,
+        "blood_max_ms": 5.829041,
+        "blood_stdout_sha256": "1abb60e698d885d2bea28d95fa1001e4a2068f33060d0e5e695aa7e712b47b8a",
+        "blood_eq_ref": true,
+        "eq_blood": true,
+        "ratio_vs_blood": 1.2803203012678899
+      }
+    ],
+    "supplement": "everyday-awk"
+  }
+}

@@ -1,0 +1,435 @@
+### fawk.axioms
+
+axioms: examples/tools/pure/fawk.fire
+mode: checked
+proof: verified
+capabilities: Io, Proc, Cli
+external_symbols (26):
+  fire_f64_format [standard: runtime/float.c]
+  fire_f64_mod [standard: runtime/float.c]
+  fire_f64_parse [standard: runtime/float.c]
+  fire_f64_pow [standard: runtime/float.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_append [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_faccessat [standard: runtime/os.c]
+  fire_os_fstat [standard: runtime/os.c]
+  fire_os_fstatat [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_isatty [standard: runtime/os.c]
+  fire_os_now [standard: runtime/os.c]
+  fire_os_open [standard: runtime/os.c]
+  fire_os_pclose [standard: runtime/os.c]
+  fire_os_pipe_write [standard: runtime/os.c]
+  fire_os_popen [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_system [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+### fawk.nm
+
+0000000000072b40 d _DYNAMIC
+                 U _Exit@GLIBC_2.2.5
+0000000000072d40 d _GLOBAL_OFFSET_TABLE_
+0000000000070000 R _IO_stdin_used
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+0000000000071248 r __FRAME_END__
+0000000000070230 r __GNU_EH_FRAME_HDR
+0000000000073010 D __TMC_END__
+00000000000003b4 r __abi_tag
+0000000000073020 B __bss_start
+                 w __cxa_finalize@GLIBC_2.2.5
+0000000000073000 D __data_start
+00000000000025e0 t __do_global_dtors_aux
+0000000000072b38 d __do_global_dtors_aux_fini_array_entry
+0000000000073008 D __dso_handle
+0000000000073020 B __environ@GLIBC_2.2.5
+                 U __errno_location@GLIBC_2.2.5
+                 U __fprintf_chk@GLIBC_2.3.4
+0000000000072b30 d __frame_dummy_init_array_entry
+                 w __gmon_start__
+                 U __libc_start_main@GLIBC_2.34
+                 U __memcpy_chk@GLIBC_2.3.4
+                 U __sched_cpucount@GLIBC_2.6
+                 U __snprintf_chk@GLIBC_2.3.4
+                 U __stack_chk_fail@GLIBC_2.4
+0000000000073010 D _edata
+00000000000750b0 B _end
+000000000006f0f8 T _fini
+0000000000002000 T _init
+0000000000002540 T _start
+000000000006bd50 t acquire
+000000000006e6d0 t append_chars
+000000000006b970 t buf_ensure_cap
+                 U calloc@GLIBC_2.2.5
+                 U chdir@GLIBC_2.2.5
+                 U clock_gettime@GLIBC_2.17
+                 U close@GLIBC_2.2.5
+                 U closedir@GLIBC_2.2.5
+0000000000073048 b completed.0
+000000000006c7d0 t copy_path
+0000000000073000 W data_start
+0000000000002570 t deregister_tm_clones
+000000000006bfa0 t dir_adopt
+000000000006bc70 t dir_slot
+000000000006bdc0 t do_io
+0000000000073020 V environ@GLIBC_2.2.5
+                 U exit@GLIBC_2.2.5
+                 U faccessat@GLIBC_2.4
+                 U fcntl@GLIBC_2.2.5
+                 U fdopendir@GLIBC_2.4
+                 U fflush@GLIBC_2.2.5
+                 U fileno@GLIBC_2.2.5
+000000000006c0b0 t finish
+000000000006e8e0 T fire_f64_add
+000000000006ea90 T fire_f64_cmp
+000000000006e940 T fire_f64_div
+000000000006ea30 T fire_f64_floor
+000000000006ed60 T fire_f64_format
+000000000006e830 T fire_f64_from_i64
+000000000006e850 T fire_f64_from_u64
+000000000006e960 T fire_f64_mod
+000000000006e920 T fire_f64_mul
+000000000006e9f0 T fire_f64_neg
+000000000006ead0 T fire_f64_parse
+000000000006e9c0 T fire_f64_pow
+000000000006ea00 T fire_f64_sqrt
+000000000006e900 T fire_f64_sub
+000000000006e890 T fire_f64_to_i64
+000000000006c720 T fire_os_arg_copy
+000000000006c190 T fire_os_argc
+000000000006c1a0 T fire_os_argv_raw
+000000000006c500 T fire_os_buf_alloc
+000000000006c690 T fire_os_buf_append
+000000000006c620 T fire_os_buf_copy
+000000000006c340 T fire_os_buf_fill
+000000000006c590 T fire_os_buf_free
+000000000006c510 T fire_os_buf_grow
+000000000006c870 T fire_os_buf_push
+000000000006c8d0 T fire_os_buf_push64
+000000000006c560 T fire_os_buf_reserve
+000000000006cb60 T fire_os_chdir
+000000000006ca40 T fire_os_clock_ns
+000000000006cdb0 T fire_os_close
+000000000006dcd0 T fire_os_closedir
+000000000006c1c0 T fire_os_cpus
+000000000006dae0 T fire_os_dir_readbulk
+000000000006d8f0 T fire_os_dir_readnames
+000000000006d780 T fire_os_dirfd
+000000000006c930 T fire_os_environ
+000000000006cb20 T fire_os_errno
+000000000006c2c0 T fire_os_exit
+000000000006d5a0 T fire_os_faccessat
+000000000006d740 T fire_os_fdopendir
+000000000006d250 T fire_os_fstat
+000000000006d3b0 T fire_os_fstatat
+000000000006d180 T fire_os_getcwd
+000000000006cb40 T fire_os_ignore_sigpipe
+000000000006c150 T fire_os_init_args
+000000000006d6b0 T fire_os_isatty
+000000000006d690 T fire_os_lstat
+000000000006d000 T fire_os_map_file
+000000000006caa0 T fire_os_now
+000000000006c9d0 T fire_os_now_us
+000000000006cd90 T fire_os_open
+000000000006cc00 T fire_os_openat
+000000000006d6e0 T fire_os_opendir
+000000000006de60 T fire_os_pclose
+000000000006ded0 T fire_os_pipe_write
+000000000006dd10 T fire_os_popen
+000000000006cf10 T fire_os_pread
+000000000006cec0 T fire_os_read
+000000000006d7e0 T fire_os_readdir
+000000000006d1c0 T fire_os_realpath
+000000000006e050 T fire_os_run
+000000000006cf60 T fire_os_seek
+000000000006c250 T fire_os_stop
+000000000006e540 T fire_os_system
+000000000006cfb0 T fire_os_write
+                 U fmod@GLIBC_2.38
+000000000006e5f0 t fmt_run
+                 U fputc@GLIBC_2.2.5
+0000000000002620 t frame_dummy
+                 U free@GLIBC_2.2.5
+                 U fstat@GLIBC_2.33
+                 U fstatat@GLIBC_2.33
+                 U fwrite@GLIBC_2.2.5
+00000000000750a8 b g_argc
+00000000000750a0 b g_argv
+00000000000730a0 b g_dir_chunks
+0000000000000020 b g_pool
+0000000000073060 b g_pools
+0000000000073098 b g_writes
+                 U getcwd@GLIBC_2.2.5
+                 U isatty@GLIBC_2.2.5
+                 U lseek@GLIBC_2.2.5
+                 U madvise@GLIBC_2.2.5
+000000000006b78b T main
+                 U malloc@GLIBC_2.2.5
+000000000006b7a0 t map_errno
+                 U memchr@GLIBC_2.2.5
+                 U memcpy@GLIBC_2.14
+                 U memmove@GLIBC_2.2.5
+                 U memset@GLIBC_2.2.5
+                 U mmap@GLIBC_2.2.5
+                 U mremap@GLIBC_2.2.5
+                 U munmap@GLIBC_2.2.5
+                 U nanosleep@GLIBC_2.2.5
+                 U openat@GLIBC_2.4
+000000000006b7f0 t os_fatal
+000000000006bad0 t pack_rec
+0000000000000000 d pair.0
+000000000006bbd0 t path_to_cstr
+                 U pause@GLIBC_2.2.5
+                 U pclose@GLIBC_2.2.5
+                 U pipe2@GLIBC_2.9
+                 U poll@GLIBC_2.2.5
+000000000006b920 t pool_end
+000000000006b820 t pool_open
+                 U popen@GLIBC_2.2.5
+                 U posix_spawn_file_actions_adddup2@GLIBC_2.2.5
+                 U posix_spawn_file_actions_addopen@GLIBC_2.2.5
+                 U posix_spawn_file_actions_destroy@GLIBC_2.2.5
+                 U posix_spawn_file_actions_init@GLIBC_2.2.5
+                 U posix_spawnattr_destroy@GLIBC_2.2.5
+                 U posix_spawnattr_init@GLIBC_2.2.5
+                 U posix_spawnattr_setflags@GLIBC_2.2.5
+                 U posix_spawnattr_setsigdefault@GLIBC_2.2.5
+                 U posix_spawnattr_setsigmask@GLIBC_2.2.5
+                 U posix_spawnp@GLIBC_2.15
+0000000000070180 r pow10.0
+                 U pow@GLIBC_2.29
+                 U pread@GLIBC_2.2.5
+                 U pthread_key_create@GLIBC_2.34
+                 U pthread_mutex_init@GLIBC_2.2.5
+                 U pthread_mutex_lock@GLIBC_2.2.5
+                 U pthread_mutex_unlock@GLIBC_2.2.5
+                 U pthread_setspecific@GLIBC_2.34
+                 U pthread_sigmask@GLIBC_2.32
+                 U read@GLIBC_2.2.5
+                 U readdir@GLIBC_2.2.5
+                 U realloc@GLIBC_2.2.5
+                 U realpath@GLIBC_2.3
+00000000000025a0 t register_tm_clones
+                 U sched_getaffinity@GLIBC_2.3.4
+                 U sigaddset@GLIBC_2.2.5
+                 U sigemptyset@GLIBC_2.2.5
+                 U sigismember@GLIBC_2.2.5
+                 U signal@GLIBC_2.2.5
+                 U sigpending@GLIBC_2.2.5
+                 U sigwait@GLIBC_2.2.5
+                 U sqrt@GLIBC_2.2.5
+0000000000073040 B stderr@GLIBC_2.2.5
+                 U strlen@GLIBC_2.2.5
+                 U strtod@GLIBC_2.2.5
+                 U syscall@GLIBC_2.2.5
+                 U sysconf@GLIBC_2.2.5
+                 U system@GLIBC_2.2.5
+                 U waitpid@GLIBC_2.2.5
+                 U write@GLIBC_2.2.5
+
+### fawk.dynamic.nm
+
+U _Exit@GLIBC_2.2.5
+                 w _ITM_deregisterTMCloneTable
+                 w _ITM_registerTMCloneTable
+                 w __cxa_finalize@GLIBC_2.2.5
+0000000000073020 B __environ@GLIBC_2.2.5
+                 U __errno_location@GLIBC_2.2.5
+                 U __fprintf_chk@GLIBC_2.3.4
+                 w __gmon_start__
+                 U __libc_start_main@GLIBC_2.34
+                 U __memcpy_chk@GLIBC_2.3.4
+                 U __sched_cpucount@GLIBC_2.6
+                 U __snprintf_chk@GLIBC_2.3.4
+                 U __stack_chk_fail@GLIBC_2.4
+                 U calloc@GLIBC_2.2.5
+                 U chdir@GLIBC_2.2.5
+                 U clock_gettime@GLIBC_2.17
+                 U close@GLIBC_2.2.5
+                 U closedir@GLIBC_2.2.5
+0000000000073020 V environ@GLIBC_2.2.5
+                 U exit@GLIBC_2.2.5
+                 U faccessat@GLIBC_2.4
+                 U fcntl@GLIBC_2.2.5
+                 U fdopendir@GLIBC_2.4
+                 U fflush@GLIBC_2.2.5
+                 U fileno@GLIBC_2.2.5
+                 U fmod@GLIBC_2.38
+                 U fputc@GLIBC_2.2.5
+                 U free@GLIBC_2.2.5
+                 U fstat@GLIBC_2.33
+                 U fstatat@GLIBC_2.33
+                 U fwrite@GLIBC_2.2.5
+                 U getcwd@GLIBC_2.2.5
+                 U isatty@GLIBC_2.2.5
+                 U lseek@GLIBC_2.2.5
+                 U madvise@GLIBC_2.2.5
+                 U malloc@GLIBC_2.2.5
+                 U memchr@GLIBC_2.2.5
+                 U memcpy@GLIBC_2.14
+                 U memmove@GLIBC_2.2.5
+                 U memset@GLIBC_2.2.5
+                 U mmap@GLIBC_2.2.5
+                 U mremap@GLIBC_2.2.5
+                 U munmap@GLIBC_2.2.5
+                 U nanosleep@GLIBC_2.2.5
+                 U openat@GLIBC_2.4
+                 U pause@GLIBC_2.2.5
+                 U pclose@GLIBC_2.2.5
+                 U pipe2@GLIBC_2.9
+                 U poll@GLIBC_2.2.5
+                 U popen@GLIBC_2.2.5
+                 U posix_spawn_file_actions_adddup2@GLIBC_2.2.5
+                 U posix_spawn_file_actions_addopen@GLIBC_2.2.5
+                 U posix_spawn_file_actions_destroy@GLIBC_2.2.5
+                 U posix_spawn_file_actions_init@GLIBC_2.2.5
+                 U posix_spawnattr_destroy@GLIBC_2.2.5
+                 U posix_spawnattr_init@GLIBC_2.2.5
+                 U posix_spawnattr_setflags@GLIBC_2.2.5
+                 U posix_spawnattr_setsigdefault@GLIBC_2.2.5
+                 U posix_spawnattr_setsigmask@GLIBC_2.2.5
+                 U posix_spawnp@GLIBC_2.15
+                 U pow@GLIBC_2.29
+                 U pread@GLIBC_2.2.5
+                 U pthread_key_create@GLIBC_2.34
+                 U pthread_mutex_init@GLIBC_2.2.5
+                 U pthread_mutex_lock@GLIBC_2.2.5
+                 U pthread_mutex_unlock@GLIBC_2.2.5
+                 U pthread_setspecific@GLIBC_2.34
+                 U pthread_sigmask@GLIBC_2.32
+                 U read@GLIBC_2.2.5
+                 U readdir@GLIBC_2.2.5
+                 U realloc@GLIBC_2.2.5
+                 U realpath@GLIBC_2.3
+                 U sched_getaffinity@GLIBC_2.3.4
+                 U sigaddset@GLIBC_2.2.5
+                 U sigemptyset@GLIBC_2.2.5
+                 U sigismember@GLIBC_2.2.5
+                 U signal@GLIBC_2.2.5
+                 U sigpending@GLIBC_2.2.5
+                 U sigwait@GLIBC_2.2.5
+                 U sqrt@GLIBC_2.2.5
+0000000000073040 B stderr@GLIBC_2.2.5
+                 U strlen@GLIBC_2.2.5
+                 U strtod@GLIBC_2.2.5
+                 U syscall@GLIBC_2.2.5
+                 U sysconf@GLIBC_2.2.5
+                 U system@GLIBC_2.2.5
+                 U waitpid@GLIBC_2.2.5
+                 U write@GLIBC_2.2.5
+
+### fawk.readelf
+
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x2540
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          467280 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         14
+  Size of section headers:           64 (bytes)
+  Number of section headers:         30
+  Section header string table index: 29
+
+Dynamic section at offset 0x71b40 contains 28 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000c (INIT)               0x2000
+ 0x000000000000000d (FINI)               0x6f0f8
+ 0x0000000000000019 (INIT_ARRAY)         0x72b30
+ 0x000000000000001b (INIT_ARRAYSZ)       8 (bytes)
+ 0x000000000000001a (FINI_ARRAY)         0x72b38
+ 0x000000000000001c (FINI_ARRAYSZ)       8 (bytes)
+ 0x000000006ffffef5 (GNU_HASH)           0x3d8
+ 0x0000000000000005 (STRTAB)             0xc68
+ 0x0000000000000006 (SYMTAB)             0x410
+ 0x000000000000000a (STRSZ)              1185 (bytes)
+ 0x000000000000000b (SYMENT)             24 (bytes)
+ 0x0000000000000015 (DEBUG)              0x0
+ 0x0000000000000003 (PLTGOT)             0x72d40
+ 0x0000000000000002 (PLTRELSZ)           1920 (bytes)
+ 0x0000000000000014 (PLTREL)             RELA
+ 0x0000000000000017 (JMPREL)             0x13c0
+ 0x0000000000000007 (RELA)               0x12d0
+ 0x0000000000000008 (RELASZ)             240 (bytes)
+ 0x0000000000000009 (RELAENT)            24 (bytes)
+ 0x000000000000001e (FLAGS)              BIND_NOW
+ 0x000000006ffffffb (FLAGS_1)            Flags: NOW PIE
+ 0x000000006ffffffe (VERNEED)            0x11c0
+ 0x000000006fffffff (VERNEEDNUM)         2
+ 0x000000006ffffff0 (VERSYM)             0x110a
+ 0x000000006ffffff9 (RELACOUNT)          3
+ 0x0000000000000000 (NULL)               0x0
+
+### bawk.readelf
+
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x2be80
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          3006800 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         14
+  Size of section headers:           64 (bytes)
+  Number of section headers:         31
+  Section header string table index: 30
+
+Dynamic section at offset 0x2ddb00 contains 27 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000c (INIT)               0x9000
+ 0x000000000000000d (FINI)               0x240fb0
+ 0x0000000000000019 (INIT_ARRAY)         0x2d6710
+ 0x000000000000001b (INIT_ARRAYSZ)       16 (bytes)
+ 0x000000000000001a (FINI_ARRAY)         0x2d6720
+ 0x000000000000001c (FINI_ARRAYSZ)       8 (bytes)
+ 0x000000006ffffef5 (GNU_HASH)           0x3b0
+ 0x0000000000000005 (STRTAB)             0xcd8
+ 0x0000000000000006 (SYMTAB)             0x3d8
+ 0x000000000000000a (STRSZ)              1312 (bytes)
+ 0x000000000000000b (SYMENT)             24 (bytes)
+ 0x0000000000000015 (DEBUG)              0x0
+ 0x0000000000000003 (PLTGOT)             0x2ddcf0
+ 0x0000000000000002 (PLTRELSZ)           144 (bytes)
+ 0x0000000000000014 (PLTREL)             RELA
+ 0x0000000000000017 (JMPREL)             0x8c28
+ 0x0000000000000007 (RELA)               0x1398
+ 0x0000000000000008 (RELASZ)             30864 (bytes)
+ 0x0000000000000009 (RELAENT)            24 (bytes)
+ 0x000000000000001e (FLAGS)              BIND_NOW
+ 0x000000006ffffffb (FLAGS_1)            Flags: NOW PIE
+ 0x000000006ffffffe (VERNEED)            0x12b8
+ 0x000000006fffffff (VERNEEDNUM)         1
+ 0x000000006ffffff0 (VERSYM)             0x11f8
+ 0x000000006ffffff9 (RELACOUNT)          1198
+ 0x0000000000000000 (NULL)               0x0

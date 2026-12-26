@@ -266,6 +266,29 @@ The JSON field `supplement` is `everyday-awk`. Development times are for local u
 
 #### Independent Linux x64 run
 
+In the [December 26 run](https://github.com/justrach/firelang/actions/runs/51883311864), Fire
+`034ce5d2` and Blood `2be76095` matched GNU awk 5.2.1 on all six public programs.
+Fire passed 1,819 differential checks. The AMD EPYC runner had four virtual CPUs.
+Before the run, CPU idle time had a minimum of 94.3% and a median of 98.6%.
+After the run those figures were 99.5% and 99.8%.
+
+| Program | Fire median (ms) | Blood median (ms) | Blood / Fire |
+|---|---:|---:|---:|
+| Trim spaces | 67.671 | 355.913 | 5.259× |
+| Compare package names across files | 54.798 | 85.428 | 1.559× |
+| Keep the first occurrence of each field | 10.654 | 13.249 | 1.244× |
+| Print the first line of each file | 7.697 | 9.884 | 1.284× |
+| Match a regular expression | 3.283 | 4.343 | 1.323× |
+| Carry state across lines | 4.507 | 5.770 | 1.280× |
+
+The geometric mean of the six ratios was **1.676×**. The [earlier changes to fawk](https://github.com/justrach/firelang/commit/6c0cdbc4e0f06b994ece1058ddcc9a8945d5f0b6)
+avoid hashing some long keys in small arrays and repeating failed regex scans.
+We measured the complete programs. The original 120 calls in [#156](https://github.com/justrach/firelang/issues/156)
+were unavailable, so these numbers cover only the public programs described above.
+
+[Samples, CPU activity and builds](../../docs/evidence/blood-dev-2be76095/everyday-linux-x64.json) ·
+[Checked imports, symbols and libraries](../../docs/evidence/blood-dev-2be76095/everyday-linux-x64-symbols.txt)
+
 Dispatch [Everyday awk on native Linux x64](../../.github/workflows/measure-awk-x64.yml) on `main`.
 Each dispatch starts a fresh Ubuntu runner and builds Blood's [pinned dev revision](https://github.com/anomalyco/blood/commit/2be760954146114f702f28cea1e1ec0c43021d4c).
 The upstream release checks use QEMU for other targets. The comparison runs the native `linux-x64` archive,
