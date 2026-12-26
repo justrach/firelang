@@ -1,6 +1,6 @@
 # Fire and Blood built from source on Apple Silicon
 
-The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-889a66e2) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
+The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
 ## Fire e8213372 and Blood dev at f09c97e2
 
@@ -35,6 +35,26 @@ The [normalized benchmark](../bench/dropin/bench_normalized.py) used two warmups
 | fawk / bawk | 1 | 16/22 | 10/16 | 1.1807× | 1.1635–1.2005× |
 
 [Samples](evidence/blood-dev-f09c97e2/samples.tsv) · [Scores and exclusions](evidence/blood-dev-f09c97e2/summary.json) · [Builds](evidence/blood-dev-f09c97e2/builds.json) · [CPU activity](evidence/blood-dev-f09c97e2/activity.tsv) · [Inputs](evidence/blood-dev-f09c97e2/inputs.json) · [Proof and linked symbols](evidence/blood-dev-f09c97e2/symbols.txt) · [Checksums](evidence/blood-dev-f09c97e2/SHA256SUMS)
+
+### Hosted Mac with Blood dev at 632b1b66
+
+**At four workers, `ffd` won all seven searches and took 6.9% less time overall.** Both programs matched `fd` every time. Removing any one of the six measured rounds left Fire ahead. The smaller [hosted comparison](https://github.com/justrach/firelang/actions/runs/51995676757) used one source tree on a virtual M1 with three CPUs and macOS 26.7.3. Its seven file searches stand apart from the 56 on the M3 Ultra.
+
+The runner rebuilt [Fire e8213372](https://github.com/justrach/firelang/commit/e82133720f432aba1ea6c6b9aacaf3f82d51ec6d) and the five Blood tools from [dev at 632b1b66](https://github.com/anomalyco/blood/commit/632b1b6655b4f23bfeaa0e809eb2fce5ee592ab8). The Fire suites passed 132,700 applicable checks. The four-worker session passed both idle checks. Minimum and median idle were 90% and 95.5% before timing, then 91% and 97% afterward.
+
+| Four workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|
+| ffd / bfd | 7/7 | 7/7 | 1.0736× | 1.0228–1.0920× |
+| fdu / bdu | 3/3 | 3/3 | 1.0270× | 1.0039–1.0587× |
+| fgrep / bgrep | 0/2 | — | — | — |
+
+**The full workflow failed.** Both recursive grep cases differed from ripgrep at four workers. All three programs agreed at one worker. Fire repeated those bytes at four workers, while ripgrep and Blood each produced different output hashes on repeat. The cause is unconfirmed. Both comparisons keep their failed checks and have no timings.
+
+At one worker, Fire matched all 45 reference results including one fileless awk control. Three Blood awk cases and all seven Blood file searches failed the byte comparison. The file searches returned the same exit codes and byte counts as `fd`. The session’s closing CPU idle minimum was 12% and its median was 16%. We cannot combine those timings with the four-worker results to claim a five-tool win.
+
+The separate everyday awk session passed both idle checks and Fire led on all six cases. The four searches for source definitions split two apiece and missed the closing idle check. All 20 compiler kernels matched C and all six weather runs matched the reference. Both of those sessions also missed the closing idle check.
+
+[Four workers](evidence/blood-dev-632b1b66/held-4.json) · [One worker](evidence/blood-dev-632b1b66/held-1.json) · [Everyday awk](evidence/blood-dev-632b1b66/everyday-awk.json) · [Source definitions](evidence/blood-dev-632b1b66/grep-definitions.json) · [Builds, scores and idle logs](evidence/blood-dev-632b1b66/summary.json) · [Proof and linked symbols](evidence/blood-dev-632b1b66/symbols.txt) · [Checksums](evidence/blood-dev-632b1b66/SHA256SUMS)
 
 ## Fire 56e0a802 and Blood dev at 6410e5ec
 
