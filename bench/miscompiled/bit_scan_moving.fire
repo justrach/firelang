@@ -1,0 +1,21 @@
+-- wrong in 0.0.3.13 on: ARM64 and Linux x64-v3
+-- expect: 2
+-- #192. Two zero bits increment c from 2^64 - 2 to zero. The next j is 2,
+-- so the moving bound ends the loop before the third bit.
+partial def go(b: Bytes, j: u64, c: u64) : u64 :=
+  if j > c then Bit.xor(Bit.mul(c, 1000), j) else
+  let k := Bit.shr(j, 3);
+  let t := if k >= byteLen(b) then 1 else Bit.and(Bit.shr(byteGet(b, k), Bit.and(j, 7)), 1);
+  if t = 0 then go(b, Bit.add(j, 1), Bit.add(c, 1)) else go(b, Bit.add(j, 1), c)
+partial def start(b: Bytes, n: u64) : u64 :=
+  let s := if byteLen(b) > 0 && Bit.and(byteGet(b, 0), 3) = 0 then Bit.sub(0, 2) else n;
+  go(b, 0, s)
+partial def main() : u64 :=
+  let b := byteBuf(4);
+  let b1 := if byteBufLen(b) < 17592186044416 then byteBufPush(b, 0) else b;
+  let b2 := if byteBufLen(b1) < 17592186044416 then byteBufPush(b1, 0) else b1;
+  let b3 := if byteBufLen(b2) < 17592186044416 then byteBufPush(b2, 7) else b2;
+  let r := start(byteBufBytes(b3), 5);
+  let d := byteBufDrop(b3);
+  r
+#eval main()

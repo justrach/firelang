@@ -7,6 +7,9 @@ python3 -B bench/check_general_code.py
 python3 -B bench/check_f32_argmax.py
 python3 -B bench/check_frame_slots.py
 python3 -B bench/check_loop_registers.py
+if [ "$(uname -m)" = arm64 ]; then
+    python3 -B bench/check_miscompiled.py
+fi
 python3 -B bench/check_loop_promises.py
 python3 -B bench/check_random_loops.py
 python3 -B bench/check_byte_masks.py

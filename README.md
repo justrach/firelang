@@ -39,6 +39,9 @@ Try removing `% n`. Fire can no longer prove the promise. With eight slots, `nex
 
 [Get the latest release](https://github.com/justrach/firelang/releases/latest) for macOS, Linux or Windows.
 
+> [!WARNING]
+> Fire 0.0.3.13 can silently miscount zero bits on ARM64 and Linux x64-v3 if the count also controls when the loop stops. If your program uses this pattern, [build from the current checkout](#build-from-a-checkout) and recompile it with the [fix on main](https://github.com/justrach/firelang/commit/153575cb). [See the example and affected targets](https://github.com/justrach/firelang/issues/192).
+
 - **To write Fire programs**, choose the native kit for your OS and CPU. It includes the compiler and Z3. Keep the hidden `.fire-build` directory when extracting it. You’ll also need a system linker, or Zig on Windows.
 - **To use the five utilities**, choose a tools archive. On Linux x64, choose the baseline build unless your CPU supports x86-64-v3.
 - **To try the coding agent on Apple Silicon**, choose the executables archive with `firecode`.
