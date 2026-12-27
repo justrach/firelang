@@ -349,7 +349,7 @@ static int pack_stat_rec(FireByteBuf *dst, uint64_t fd, const char *name, uint64
 typedef struct __attribute__((packed)) {
     attrreference_t name; dev_t dev; uint32_t obj, access, flags; uint64_t ino;
     union { struct __attribute__((packed)) { uint32_t inside, mount; int64_t alloc; } dir;
-            struct __attribute__((packed)) { uint32_t links; int64_t size, alloc; } file; } of;
+            struct __attribute__((packed)) { uint32_t links; int64_t alloc, size; } file; } of;
 } BulkEntry;
 #endif
 /* The next entries of the open directory fd, each with its stat. */
@@ -358,7 +358,7 @@ FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) {
     uint64_t count = 0, err = 0; dst->len = 0;
 #ifdef __APPLE__
     const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
-                   nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_TOTALSIZE | ATTR_FILE_ALLOCSIZE;
+                   nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH;
     struct attrlist al = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | nc, 0, nd, nf, 0};
     /* A name follows at least 32 bytes of attributes. The packed result is at
        most twice as long, so it cannot reach unread input in the second half. */

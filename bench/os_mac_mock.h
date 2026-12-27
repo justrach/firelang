@@ -24,8 +24,8 @@ struct attrlist { uint16_t bitmapcount, reserved; uint32_t commonattr, volattr, 
 #define ATTR_DIR_MOUNTSTATUS 4U
 #define ATTR_DIR_ALLOCSIZE 8U
 #define ATTR_FILE_LINKCOUNT 1U
-#define ATTR_FILE_TOTALSIZE 2U
 #define ATTR_FILE_ALLOCSIZE 4U
+#define ATTR_FILE_DATALENGTH 0x200U
 #define SF_FIRMLINK 0x800000U
 #define POSIX_SPAWN_CLOEXEC_DEFAULT 0
 #define F_SETNOSIGPIPE F_GETFD /* Linux has nothing like it, and fdu starts no programs */
@@ -56,9 +56,10 @@ static size_t mock_record(char *p, int fd, const char *name, const struct stat *
             if (inside >= 0) at = mock_put(at, (uint64_t)(wrong ? 0 : inside), 4);
             at = mock_put(mock_put(at, covered, 4), wrong ? 1 << 20 : (uint64_t)s->st_blocks * 512, 8);
         } else {
-            got.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_TOTALSIZE | (strange == 3 ? 0 : ATTR_FILE_ALLOCSIZE);
-            at = mock_put(mock_put(at, s->st_nlink, 4), (uint64_t)s->st_size, 8);
+            got.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_DATALENGTH | (strange == 3 ? 0 : ATTR_FILE_ALLOCSIZE);
+            at = mock_put(at, s->st_nlink, 4);
             if (strange != 3) at = mock_put(at, (uint64_t)s->st_blocks * 512, 8);
+            at = mock_put(at, (uint64_t)s->st_size, 8);
         }
     }
     const size_t n = strlen(name) + 1, whole = ((size_t)(at - p) + n + 7) & ~(size_t)7;
@@ -69,7 +70,7 @@ static size_t mock_record(char *p, int fd, const char *name, const struct stat *
 static int getattrlistbulk(int fd, void *list, void *buf, size_t size, uint64_t options) {
     const struct attrlist *al = list; struct stat top, s; int count = 0; char *out = buf, *const end = out + size;
     const uint32_t all = ATTR_CMN_NAME | ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID;
-    if (al->bitmapcount != 5 || al->commonattr != all || al->volattr || al->forkattr || al->dirattr != 14 || al->fileattr != 7 || options) {
+    if (al->bitmapcount != 5 || al->commonattr != all || al->volattr || al->forkattr || al->dirattr != 14 || al->fileattr != 0x205 || options) {
         fprintf(stderr, "getattrlistbulk: not in the stand-in\n"); _Exit(99);
     }
     /* Single-directory probes can deny the first call or the next one after a batch. */

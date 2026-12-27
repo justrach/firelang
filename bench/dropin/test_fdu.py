@@ -833,6 +833,22 @@ def compare_outputs(cand_out, ref_out, label):
         raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
 
 
+def resource_fork_fixture(root):
+    """A resource fork adds disk blocks without changing the data length."""
+    tree = root / 'forks'
+    tree.mkdir()
+    item = tree / 'item'
+    item.write_bytes(b'hi')
+    try:
+        (item / '..namedfork' / 'rsrc').write_bytes(b'x' * 9216)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTSUP, errno.ENOTDIR):
+            raise
+        print('NOTE: test volume does not support resource forks')
+        return False
+    return True
+
+
 def run_apple_apparent_cases(candidate, ref_du, root, env):
     """Apple -A rounds objects before summing them, including directory st_size."""
     tree = root / 'apparent'
@@ -1096,6 +1112,12 @@ def run_suite(candidate, bulk=False, mac_du=None):
         ]
 
         passed = 0
+        forks = sys.platform == 'darwin' and resource_fork_fixture(work)
+        if forks:
+            posix_cases += [
+                ('allocated blocks with resource fork', ['-ak', 'forks'], work),
+                ('Apple apparent size with resource fork', ['-Aak', 'forks'], work),
+            ]
         if sys.platform == 'darwin':
             passed += run_bsd_ignore_cases(candidate, ref_du, root, env)
             passed += run_bsd_denied_cases(candidate, ref_du, root, env)
@@ -1141,6 +1163,12 @@ def run_suite(candidate, bulk=False, mac_du=None):
             ('-b -d 1 tree', ['-b', '-d', '1', 'tree'], work),
             ('-b -s -c multi', ['-b', '-s', '-c', 'hl_a', 'hl_b', 'tree/sym_dir'], work),
         ]
+        if forks:
+            b_cases += [
+                ('-b direct stat with resource fork', ['-b', 'forks/item'], work),
+                ('-b bulk stat with resource fork', ['-b', '-a', 'forks'], work),
+                ('-b subtotal with resource fork', ['-b', '-s', 'forks'], work),
+            ]
 
         # Validate Python apparent-bytes oracle against exact invariants even when skipped for BSD du.
         oracle_ab = apparent_du_oracle(work, ['-b', '-s', 'hl_a', 'hl_b'])
