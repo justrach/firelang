@@ -2,6 +2,34 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire d59cf64f and Blood dev at abc646a5
+
+**Fire led four of the five averages on comparable cases.** Four-worker `ffd` took 0.71% less time overall than `bfd`. It took 3.30% less time on the first pass and 1.94% more in reverse order. Single-worker `fdu` took 0.73% more time than `bdu`. Omitting one round could change the winner for disk usage.
+
+This was a diagnostic on a busy M3 Ultra. Median CPU idle was 63.5% before timing and 63% after. A release measurement requires a minimum of 90% and a median of 95% in both windows.
+
+[Fire d59cf64f](https://github.com/justrach/firelang/commit/d59cf64fee341edd637531f79cbe7eb61c074e33) reuses inherited ignore rules, avoids copying paths for relative ignore-file lookups and defers storing a directory frame when `fdu` only needs a subtotal. The five checked tools rebuilt byte for byte with the seed-built compiler. The table covers those CPU binaries, before the subsequent resource fork and partial-read fixes.
+
+We built the five Blood tools from source and verified [dev at abc646a5](https://github.com/anomalyco/blood/commit/abc646a5586e17b351ea8ee61893ea0fba33ce21) at launch on December 27, 2026 at 11:33 UTC. By the end, the branch had reached [b740cd40](https://github.com/anomalyco/blood/commit/b740cd40715ab9dc243ee09f9498b0a2e1408b6a).
+
+Fire matched the host reference on all 136 file cases. Blood matched 128. The eight exclusions were three `bawk` cases on each input set and two `bdu` cases on the replica. The two fileless controls are separate. Timing requires matching output and exit status. Only unordered parallel paths are sorted.
+
+Each comparison rotates fresh processes through two warmups and six measured rounds. Ratios above 1 favor Fire. Each ratio is the geometric mean across cases of the median Blood time divided by the median Fire time. The last column shows the range when omitting each round in turn. The order rows break down the same 56 searches.
+
+| Tools | Workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 56/56 | 29/56 | 1.0072× | 1.0017–1.0083× |
+| ffd forward | 4 | 28/28 | 16/28 | 1.0341× | 1.0224–1.0402× |
+| ffd reverse | 4 | 28/28 | 13/28 | 0.9810× | 0.9684–0.9876× |
+| fdu / bdu | 1 | 10/12 | 5/10 | 0.9927× | 0.9790–1.0094× |
+| fgrep / bgrep | 1 | 24/24 | 19/24 | 1.1402× | 1.1380–1.1423× |
+| fjq / bjq | 1 | 22/22 | 20/22 | 1.8636× | 1.7806–1.9061× |
+| fawk / bawk | 1 | 16/22 | 10/16 | 1.1936× | 1.1843–1.2019× |
+
+[Samples](evidence/blood-dev-abc646a5/samples.tsv) · [Scores and exclusions](evidence/blood-dev-abc646a5/summary.json) · [Builds](evidence/blood-dev-abc646a5/builds.json) · [Inputs](evidence/blood-dev-abc646a5/inputs.json) · [Idle checks](evidence/blood-dev-abc646a5/activity.tsv) · [Proofs and symbols](evidence/blood-dev-abc646a5/symbols.txt) · [Checksums](evidence/blood-dev-abc646a5/SHA256SUMS)
+
+The [hosted Mac](https://github.com/justrach/firelang/actions/runs/52102159863) passed the Fire reference tests. Blood dev moved during each of the three builds, so timing never started. [Hosted build records](evidence/blood-dev-abc646a5/hosted/summary.json) · [Proofs and symbols](evidence/blood-dev-abc646a5/hosted/symbols.txt)
+
 ## Fire 68e5cd52 and Blood dev at ff339b8e
 
 **Four-worker file search was too close to call.** On the M3 Ultra, `ffd` took 0.28% less time than `bfd` overall. It took 1.84% more time in the first pass and 2.36% less time with the tree order reversed. Omitting one timing round could also reverse the lead. The other four Fire tools stayed ahead in every such calculation.

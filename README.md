@@ -110,7 +110,7 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 
-On the [M3 Ultra with Blood dev at ff339b8e](docs/blood-dev-macos.md#fire-68e5cd52-and-blood-dev-at-ff339b8e), Fire matched all 136 reference cases and Blood matched 128. Fire led all five averages on comparable cases. **Four-worker file search was effectively tied.** `ffd` took 0.28% less time overall, but the lead changed with tree order. The Mac missed both idle checks, so this run cannot qualify a release.
+On the [M3 Ultra with Blood dev at abc646a5](docs/blood-dev-macos.md#fire-d59cf64f-and-blood-dev-at-abc646a5), Fire matched all 136 reference cases and Blood matched 128. Fire led four of five averages on comparable cases. **Four-worker file search was effectively tied.** `ffd` took 0.71% less time overall, but the lead changed with tree order. `fdu` took 0.73% more time than `bdu`. The Mac missed both idle checks, so this run cannot qualify a release.
 
 On a [hosted M1](docs/blood-dev-macos.md#hosted-mac-with-blood-dev-at-632b1b66), `ffd` won all seven four-worker searches and took 6.9% less time overall. The hosted run used a different Blood commit and a smaller dataset. Both idle checks passed for that session. Two recursive grep cases failed output checks, so the full comparison remains open.
 
