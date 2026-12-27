@@ -23,6 +23,7 @@ REPO = 'https://github.com/anomalyco/blood.git'
 TARGETS = {('Darwin', 'arm64'): ('macos-arm64', 'macos-arm64'),
            ('Linux', 'x86_64'): ('linux-x64', 'linux-x86_64')}
 TOOLS = ('bfd', 'bdu', 'bgrep', 'bjq', 'bawk')
+STALE_BEFORE_LAUNCH = 76
 
 
 def digest(path):
@@ -44,7 +45,7 @@ class DevMoved(SystemExit):
     """The local build is intact, but dev has advanced since it was built."""
 
 
-def verify_dev(out, only=None):
+def verify_dev(out, only=None, *, announce=True):
     """Check a local build against its receipt and query dev last, without running any binary."""
     target, _ = targets()
     try:
@@ -78,7 +79,9 @@ def verify_dev(out, only=None):
         raise SystemExit('unexpected response for Blood dev')
     if commit != match[1]:
         raise DevMoved(f'Blood dev moved: built {commit}, live {match[1]}')
-    print(f'{datetime.now(timezone.utc).isoformat()} Blood dev {commit} verified: {", ".join(names)}')
+    if announce:
+        print(f'{datetime.now(timezone.utc).isoformat()} Blood dev {commit} verified: {", ".join(names)}')
+    return commit
 
 
 def build(out, ref='dev', only=None, jobs=1):

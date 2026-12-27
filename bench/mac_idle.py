@@ -68,9 +68,21 @@ def monitor(args, log):
     record('policy', source='/proc/stat' if sys.platform == 'linux' else 'iostat',
            interval=args.interval, samples=args.samples, attempts=args.attempts,
            min_idle=args.min_idle, median_idle=args.median_idle, command=args.command)
-    for _ in range(args.attempts):
+    for attempt in range(1, args.attempts + 1):
         if window('before'):
             break
+        # The hosted Mac can spend twenty minutes waiting for a quiet window.
+        # Check only between failed windows. A final idle failure stays final.
+        if args.verify_blood_dev and attempt % 4 == 0 and attempt < args.attempts:
+            from dropin import build_blood_dev
+            try:
+                commit = build_blood_dev.verify_dev(args.verify_blood_dev, announce=False)
+            except build_blood_dev.DevMoved as moved:
+                code = build_blood_dev.STALE_BEFORE_LAUNCH
+                record('stale', window=attempt, reason=str(moved), exit=code)
+                print(moved, file=sys.stderr)
+                return code
+            record('verified', window=attempt, commit=commit)
     else:
         record('skipped', reason='preflight idle threshold')
         return 75
@@ -97,6 +109,7 @@ def main():
     parser.add_argument('--interval', type=int, default=5, help='Seconds per observation')
     parser.add_argument('--samples', type=int, default=6, help='Observations per idle window')
     parser.add_argument('--attempts', type=int, default=1, help='Maximum preflight windows')
+    parser.add_argument('--verify-blood-dev', type=Path, help='Recheck this Blood build every four failed preflight windows')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.command[:1] == ['--']:

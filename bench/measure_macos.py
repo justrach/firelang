@@ -25,7 +25,8 @@ OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
 TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4', 'tools-primary': 'primary'}
 FIRE_TOOLS = Path('.fire-build/tools')
-STALE_BEFORE_LAUNCH = 76
+STALE_BEFORE_LAUNCH = build_blood_dev.STALE_BEFORE_LAUNCH
+MAX_PRIMARY_BUILDS = 4
 
 
 def digest(path):
@@ -58,7 +59,7 @@ def disclose(source, binary):
     print(source, digest(source), binary, digest(binary))
 
 
-def session(name, command, *, first=False, attempt=1):
+def session(name, command, *, first=False, attempt=1, verify_blood_dev=None):
     # Even the version probes of the external binaries get no Actions environment.
     home = Path(os.environ['RUNNER_TEMP']) / (name if attempt == 1 else f'{name}-{attempt}')
     home.mkdir()
@@ -67,9 +68,10 @@ def session(name, command, *, first=False, attempt=1):
     # Mac busy for over ten minutes. Later sessions wait up to five minutes.
     # There is still only one launch and one postflight window per session.
     attempts = 40 if first else 10
+    watch = ['--verify-blood-dev', verify_blood_dev] if verify_blood_dev else []
     return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
                            '--min-idle', '90', '--median-idle', '95', '--attempts', str(attempts),
-                           '--', *PYTHON, *command], env=env).returncode
+                           *watch, '--', *PYTHON, *command], env=env).returncode
 
 
 def fetch_held(tmp):
@@ -112,7 +114,7 @@ def sample_primary(tmp):
 
 
 def primary(tmp):
-    for attempt in (1, 2, 3):
+    for attempt in range(1, MAX_PRIMARY_BUILDS + 1):
         # Shorten the interval from checkout to freshness check. Every build
         # has finished before we start checking CPU activity.
         build_blood(tmp, 'dev', jobs=2)
@@ -128,8 +130,9 @@ def primary(tmp):
             rc = STALE_BEFORE_LAUNCH
         else:
             record = 'primary.idle.jsonl'
-            rc = session('primary', [__file__, 'sample-primary', tmp], first=True, attempt=attempt)
-        if rc != STALE_BEFORE_LAUNCH or attempt == 3:
+            rc = session('primary', [__file__, 'sample-primary', tmp], first=True, attempt=attempt,
+                         verify_blood_dev=tmp / 'blood')
+        if rc != STALE_BEFORE_LAUNCH or attempt == MAX_PRIMARY_BUILDS:
             return rc
         # A slow build or the wait for a quiet host can outlast a dev tip.
         # Keep all receipts. Reuse the same inputs and require a new idle window.

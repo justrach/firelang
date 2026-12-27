@@ -43,9 +43,9 @@ class IdleTest(unittest.TestCase):
                 patch.object(mac_idle, 'linux_ticks', return_value=[1] * 8), self.assertRaises(ValueError):
             mac_idle.sample(5)
 
-    def run_session(self, values, code=0):
-        args = SimpleNamespace(interval=5, samples=3, attempts=2, min_idle=90,
-                               median_idle=95, command=['session'])
+    def run_session(self, values, code=0, *, attempts=2, watch=None):
+        args = SimpleNamespace(interval=5, samples=3, attempts=attempts, min_idle=90,
+                               median_idle=95, command=['session'], verify_blood_dev=watch)
         log = StringIO()
         with patch.object(mac_idle, 'sample', side_effect=values), \
                 patch.object(mac_idle.sys, 'stderr', StringIO()), \
@@ -55,6 +55,7 @@ class IdleTest(unittest.TestCase):
             child.wait.return_value = child.returncode = code
             status = mac_idle.monitor(args, log)
         events = [json.loads(line) for line in log.getvalue().splitlines()]
+        self.events = events
         self.assertEqual([e['idle_pct'] for e in events if 'idle_pct' in e], values)
         return status, start.call_count, events[-1]
 
@@ -71,6 +72,38 @@ class IdleTest(unittest.TestCase):
         for child, expected in [(0, 75), (2, 2)]:
             status, launches, end = self.run_session([99, 99, 99, 40, 80, 99, 99], child)
             self.assertEqual((status, launches, end['quiet_before_and_after']), (expected, 1, False))
+
+    def test_moved_while_busy_stops_before_launch(self):
+        dev = measure.build_blood_dev
+        folder = measure.Path('tmp/blood')
+        with patch.object(dev, 'verify_dev', side_effect=dev.DevMoved('built A, live B')) as check:
+            status, launches, end = self.run_session([10] * 12, attempts=40, watch=folder)
+        check.assert_called_once_with(folder, announce=False)
+        self.assertEqual((status, launches, end['event'], end['exit'], end['window'], end['reason']),
+                         (76, 0, 'stale', 76, 4, 'built A, live B'))
+        self.assertNotIn('start', [e['event'] for e in self.events])
+
+    def test_busy_check_cannot_retry_a_launch(self):
+        folder = measure.Path('tmp/blood')
+        with patch.object(measure.build_blood_dev, 'verify_dev', return_value='a' * 40) as check:
+            status, launches, end = self.run_session([20] * 12 + [98] * 3 + [5] + [70] * 3,
+                                                     attempts=40, watch=folder)
+        check.assert_called_once_with(folder, announce=False)
+        self.assertEqual((status, launches, end['quiet_before_and_after']), (75, 1, False))
+        self.assertEqual([(e['window'], e['commit']) for e in self.events if e['event'] == 'verified'],
+                         [(4, 'a' * 40)])
+
+    def test_busy_check_errors_are_fatal(self):
+        with patch.object(measure.build_blood_dev, 'verify_dev', side_effect=SystemExit('lookup failed')), \
+                self.assertRaisesRegex(SystemExit, 'lookup failed'):
+            self.run_session([20] * 12, attempts=40, watch=measure.Path('tmp/blood'))
+
+    def test_no_check_after_last_window_or_without_watch(self):
+        with patch.object(measure.build_blood_dev, 'verify_dev') as check:
+            for n, watch in ((4, measure.Path('tmp/blood')), (8, None)):
+                status, launches, end = self.run_session([20] * (3 * n), attempts=n, watch=watch)
+                self.assertEqual((status, launches, end['event']), (75, 0, 'skipped'))
+            check.assert_not_called()
 
 
 class ToolSessionTest(unittest.TestCase):
@@ -106,7 +139,8 @@ class ToolSessionTest(unittest.TestCase):
         self.assertEqual(set(idle.kwargs['env']), {'PATH', 'HOME', 'TMPDIR'})
         self.assertEqual(idle.args[0], [*measure.PYTHON, 'bench/mac_idle.py', '--log',
                                          measure.OUT / 'primary.idle.jsonl', '--min-idle', '90',
-                                         '--median-idle', '95', '--attempts', '40', '--', *measure.PYTHON,
+                                         '--median-idle', '95', '--attempts', '40', '--verify-blood-dev',
+                                         measure.Path('tmp/blood'), '--', *measure.PYTHON,
                                          measure.__file__, 'sample-primary', measure.Path('tmp')])
 
     def test_stale_primary_never_launches(self):
@@ -123,8 +157,8 @@ class ToolSessionTest(unittest.TestCase):
     def test_primary_rebuilds_only_on_stale_before_launch(self):
         stale = measure.STALE_BEFORE_LAUNCH
         # None means the build is already stale before any idle observations.
-        for codes in ([stale, 0], [stale, 1], [stale, 75], [stale, stale, stale], [1], [75], [0],
-                      [None, 0], [None, stale, 0], [stale, None, 75], [None, None, None]):
+        for codes in ([stale, 0], [stale, 1], [stale, 75], [stale] * 4, [1], [75], [0],
+                      [None, 0], [None, stale, 0], [stale, None, 75], [None] * 4, [None, None, stale, 0]):
             with self.subTest(codes=codes), TemporaryDirectory() as folder:
                 tmp = measure.Path(folder)
                 out = tmp / 'evidence'
@@ -144,8 +178,9 @@ class ToolSessionTest(unittest.TestCase):
                     if codes[builds - 1] is None:
                         raise measure.build_blood_dev.DevMoved(f'moved during build {builds}')
 
-                def launch(name, cmd, *, first, attempt):
+                def launch(name, cmd, *, first, attempt, verify_blood_dev):
                     self.assertTrue(first)
+                    self.assertEqual(verify_blood_dev, tmp / 'blood')
                     self.assertEqual(cmd[-1], tmp)
                     self.assertEqual(attempt, builds)
                     self.assertEqual(checked.call_count, builds)
