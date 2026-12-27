@@ -1062,7 +1062,9 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, de
 -- that is not known; Dir.readbulk gives it as the size of a directory. It saves the last call, which
 -- gives nothing, when it is reached exactly at the end of a batch that had room for more: a record is
 -- at most a third longer in the 32 KB that it is read to.
-partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes) : ByteBuf uses [Io, Dir] :=
+-- For the walk, frameEnd is the byte after the frame, reserved only on the first kept
+-- record. A worker has no frame to reserve and passes 0.
+partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes, frameEnd: u64) : ByteBuf uses [Io, Dir] :=
   let len := byteBufLen(bulk);
   let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
@@ -1073,7 +1075,7 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
     let left := Bit.shr(bits, 32);
     let n := if left = 1 && off != 0 && len < 16384 then 0 else readBatch(d, mutBuf(bulk));
     let e := if n = none() then lastError(12) else 0;
-    if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg) else
+    if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg, frameEnd) else
     let b := byteBufDrop(bulk);
     scanned(arena, sum, e)
   else
@@ -1084,16 +1086,17 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   let next := Bit.shr(end + 7, 3);
   if (within != none() && byteBufGet64(bulk, off + 3) != dev)
      || (Bit.and(bits, bPatterns()) != 0 && isNamed(cfg, cBase(), byteBufSlice(bulk, from, end))) then
-    scanBulk(arena, bulk, d, next, sum, bits, dev, cfg)
+    scanBulk(arena, bulk, d, next, sum, bits, dev, cfg, frameEnd)
   else if Bit.and(bits, bRecords()) = 0 && kind != 4 && byteBufGet64(bulk, off + 2) <= 1 then
     let size := entrySize(Bit.and(bits, 3), kind, byteBufGet64(bulk, off + 5), byteBufGet64(bulk, off + 6));
-    scanBulk(arena, bulk, d, next, Bit.add(sum, size), bits, dev, cfg)
+    scanBulk(arena, bulk, d, next, Bit.add(sum, size), bits, dev, cfg, frameEnd)
   else
     -- Keep the padded record in one copy, without first clearing its space.
     let stop := Bit.shl(next, 3);
-    let at := byteBufLen(arena) / 8;
-    let a := if stop < end || stop > len then arena else markMount(append(arena, byteBufSlice(bulk, off * 8, stop)), at, dev, bits);
-    scanBulk(a, bulk, d, next, sum, bits, dev, cfg)
+    let room := if byteBufLen(arena) < frameEnd && frameEnd <= 17592186044416 then byteBufGrow(arena, frameEnd) else arena;
+    let at := byteBufLen(room) / 8;
+    let a := if stop < end || stop > len then room else markMount(append(room, byteBufSlice(bulk, off * 8, stop)), at, dev, bits);
+    scanBulk(a, bulk, d, next, sum, bits, dev, cfg, frameEnd)
 
 -- The word after the record at word `rec` of the arena.
 def recordEnd(arena: Bytes, rec: u64) : u64
@@ -1259,12 +1262,13 @@ partial def scanByName(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg
 partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: Bytes, path: Bytes) : ByteBuf uses [Io, Dir] :=
   if !inBulk(bits) then scanByName(arena, f, fd, bits, dev, cfg, path) else
   let len := byteBufLen(arena);
-  let a := scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg);
+  if len > 17592180000000 then scanned(arena, 0, 12) else
+  let a := scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg, len + 120);
   let e := wordAt(byteBufBytes(a), aScanErr());
   -- Without the permission to look at the entries, macOS gives nothing with their metadata. The names
   -- can be had, and then each is an error of its own.
   if e = 0 || (Bit.shr(e, 4) != 13 && Bit.shr(e, 4) != 1) || byteBufLen(a) != len then a else
-  scanByName(a, f, fd, Bit.and(bits, 4294967295), dev, cfg, path)
+  scanByName(byteBufGrow(a, len + 120), f, fd, Bit.and(bits, 4294967295), dev, cfg, path)
 
 -- The traversal.
 
@@ -1790,7 +1794,7 @@ partial def scanEntry(c: Atomics, stack: ByteBuf, top: Bytes, cfg: Bytes, entry:
   -- A bulk read supplies both names and metadata. Use the empty names buffer for it directly.
   let a := if bulk then
     let known := withCount(bits, loadAt(c, Bit.add(rec, rSize())));
-    scanBulk(arena, names, d, 0, 0, known, loadAt(c, Bit.add(rec, rDev())), cfg)
+    scanBulk(arena, names, d, 0, 0, known, loadAt(c, Bit.add(rec, rDev())), cfg, 0)
   else scanShared(c, arena, names, d, top, cfg, entry, bits);
   let ok := byteBufLen(a) >= 96 && byteBufGet64(a, aScanErr()) = 0;
   let block := if ok then publish(c, byteBufBytes(a), entry, own, bits, false, me) else 0;
@@ -2079,19 +2083,18 @@ partial def openFrame(before: ByteBuf, path: Bytes, prev: u64, rec: u64, bits: u
   let opened := d < noDir();
   let bulk := opened && inBulk(bits);
   let more := if bulk then withCount(bits, byteBufGet64(arena, rec + rSize())) else bits;
-  -- A bulk read never consults the frame. Reserve its zeroed words before the
-  -- records, but only fill them once there is something for the walk to do.
-  let room := byteBufGrow(arena, len + 120);
-  let listed := if bulk then scanDir(room, f, d, more, dev, cfg, path) else room;
-  if byteBufLen(listed) < len + 120 then listed else
-  if bulk && byteBufGet64(listed, aSerial()) != 0 && byteBufLen(listed) = len + 120 && byteBufGet64(listed, aScanErr()) = 0 then
+  -- Most leaf scans have only a sum. In a serial walk they never need frame storage.
+  let listed := if bulk then scanDir(arena, f, d, more, dev, cfg, path) else arena;
+  if byteBufLen(listed) < len then listed else
+  if bulk && byteBufLen(listed) = len && byteBufGet64(listed, aSerial()) != 0 && byteBufGet64(listed, aScanErr()) = 0 then
     let c := closeFd(d);
     let all := Bit.add(own, byteBufGet64(listed, aSum()));
     -- aOpened = none() tells the caller to use aSum and stay in the parent.
-    let done := byteBufSet64(byteBufSet64(listed, aOpened(), none()), aSum(), all);
-    trunc(done, len)
+    byteBufSet64(byteBufSet64(listed, aOpened(), none()), aSum(), all)
   else
-  let a1 := initFrame(listed, f, prev, n, own, dev, ino);
+  -- Scans by name, errors and empty parallel frames still need their zeroed words.
+  let room := if byteBufLen(listed) < len + 120 then byteBufGrow(listed, len + 120) else listed;
+  let a1 := initFrame(room, f, prev, n, own, dev, ino);
   if byteBufLen(a1) < len + 120 then a1 else
   let depth := byteBufGet64(a1, f + fDepth());
   let stays := opened && (n < 3000 || (depth < 20000 && Bit.sub(n, byteBufGet64(a1, f + fFdPath())) > 1000));
