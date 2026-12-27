@@ -56,6 +56,16 @@ def check(folder):
     assert rejected.returncode == plain.returncode == 1
     assert json.loads(plain.stdout)['diagnostic'] == json.loads(rejected.stdout)['diagnostic']
 
+    # A genuine helper reports each runtime warning once, including on a hit.
+    warning = 'firec: not proved, checked while it runs'
+    checks = 'def f(x: u64) : u64\n  checks result > 10\n    && result < 20\n:= x\n'
+    source.write_text(checks)
+    for _ in range(2):
+        checked = run('check', '--json')
+        data = json.loads(checked.stdout)
+        assert checked.returncode == 0 and data['output'].count(warning) == 1 and 'cache' in data, checked
+    source.write_text(BAD)
+
     # The planted helper fault remembers an incorrect answer. A new question
     # still goes to the solver first, so the first ordinary check must fail.
     fault = ('remember(key, answer);', 'remember(key, PROVED);')
@@ -91,6 +101,21 @@ def check(folder):
         verified = run('check')
         assert verified.returncode == 1 and expected in verified.stderr and 'stray' not in verified.stdout, verified
         assert status == 0 or VERDICT in verified.stderr, verified
+    # A helper that loses stderr still returns the right check result.
+    source.write_text(checks)
+    proof.write_text('#!/bin/sh\nexec "${0%/*}/clean" "$@" 2>/dev/null\n')
+    checked = run('check')
+    assert checked.returncode == 0 and checked.stderr.count(warning) == 1 and '&& result < 20' in checked.stderr, checked
+
+    # Abnormal termination cannot agree with an ordinary rejection.
+    source.write_text(BAD)
+    proof.write_text('#!/bin/sh\ncat >/dev/null\nexit 2\n')
+    checked = run('check')
+    assert checked.returncode == 1 and 'unexpected status (cached 2, fresh 1)' in checked.stderr, checked
+    proof.write_text('#!/bin/sh\ncat >/dev/null\nexit 1\n')
+    (build / 'firec').write_text('#!/bin/sh\ncat >/dev/null\nkill -TERM "$$"\n')
+    checked = run('check')
+    assert checked.returncode == 1 and 'unexpected status (cached 1, fresh ' in checked.stderr, checked
     print('PASS: check, build and test verify verdicts, and an object mismatch preserves the old output')
 
 

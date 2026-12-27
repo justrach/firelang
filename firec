@@ -226,16 +226,19 @@ EOF
 verify_incremental() {
     proved=0 fresh=0
     if [ "${1-}" = --check ]; then
-        located=$("$proof_helper" "$root/.fire-build" < "$compiled" 2>&1 > "$work/cache.o") || proved=1
+        located=$("$proof_helper" "$root/.fire-build" < "$compiled" 2>&1 > "$work/cache.o") || proved=$?
     else
-        located=$("$proof_helper" "$root/.fire-build" --emit "$@" < "$compiled" 2>&1 > "$work/cache.o") || proved=1
+        located=$("$proof_helper" "$root/.fire-build" --emit "$@" < "$compiled" 2>&1 > "$work/cache.o") || proved=$?
     fi
-    "$compiler" "$@" < "$compiled" > "$work/fresh.o" 2> "$work/fresh.diagnostics" 3>&- || fresh=1
-    if [ "$proved" != "$fresh" ]; then
-        # One of the two is empty, unless a compiler was stopped.
+    "$compiler" "$@" < "$compiled" > "$work/fresh.o" 2> "$work/fresh.diagnostics" 3>&- || fresh=$?
+    if [ "$proved" != "$fresh" ] || [ "$fresh" -gt 1 ]; then
         [ -z "$located" ] || printf '%s\n' "$located" >&2
         cat "$work/fresh.diagnostics" >&2
-        echo 'fire: cache verification failed, compiler verdicts differ' >&2
+        if [ "$proved" -gt 1 ] || [ "$fresh" -gt 1 ]; then
+            printf 'fire: cache verification failed, unexpected status (cached %s, fresh %s)\n' "$proved" "$fresh" >&2
+        else
+            echo 'fire: cache verification failed, compiler verdicts differ' >&2
+        fi
         return 1
     fi
     if [ "$proved" = 0 ]; then
@@ -249,8 +252,19 @@ verify_incremental() {
                 if [ "$short" -gt "$long" ]; then short=$long; fi
                 byte=$((short))
             fi
+            cat "$work/fresh.diagnostics" >&2
             printf 'fire: cache verification failed, object differs at byte %s\n' "$byte" >&2
             return 1
+        fi
+        # Keep the helper's cache counts, but never lose a fresh runtime
+        # warning even when the helper produced the right object silently.
+        if [ -s "$work/fresh.diagnostics" ]; then
+            notes=$(cat "$work/fresh.diagnostics")
+            case $located in
+                *"$notes"*) ;;
+                *) located="$notes${located:+
+$located}" ;;
+            esac
         fi
         cat "$work/cache.o"
     fi
