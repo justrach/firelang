@@ -37,6 +37,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require-apple10', action='store_true',
                         help='fail unless the Apple10 FP4 test executes on MSL 4.1')
+    parser.add_argument('--require-ane', action='store_true',
+                        help='require the Core ML plan and GPU/ANE job rollover tests on a physical Mac')
     args = parser.parse_args()
     if sys.platform != 'darwin' or platform.machine() != 'arm64':
         raise SystemExit('Metal CI requires Apple Silicon')
@@ -47,18 +49,30 @@ def main():
     # This builds all Metal services with and without the cache, even on a VM without a GPU.
     run(sys.executable, '-B', 'bench/check_build_cache.py')
     run(sys.executable, '-B', 'bench/check_metal_includes.py')
+    run(sys.executable, '-B', 'bench/check_metal_ane_stamp.py')
     with tempfile.TemporaryDirectory(prefix='fire-metal-ci-') as tmp:
         device, program = Path(tmp) / 'device', Path(tmp) / 'fp4'
         run('xcrun', 'clang', '-x', 'objective-c', '-fobjc-arc', '-mmacosx-version-min=26.0',
             '-framework', 'Metal', '-framework', 'Foundation', '-', '-o', device, input=PROBE)
         features = run(device, stdout=subprocess.PIPE).stdout.splitlines()
         run('./firec', 'build', 'tests/metal_msl41_fp4.fire', '-o', program)
+        search, ane = Path(tmp) / 'count', Path(tmp) / 'ane'
+        run('./firec', 'build', '--release', 'examples/metal-search/count.fire', '-o', search)
+        run('./firec', 'build', '--release', 'tests/metal_ane.fire', '-o', ane)
         if features == ['unavailable']:
+            if args.require_ane:
+                raise SystemExit('ANE test requires a Metal 4 queue')
             if args.require_apple10:
                 raise SystemExit('Apple10 required but no Metal 4 device found')
             print('SKIP: no Metal 4 queue. Device tests and FP4 execution require GPU access.')
             return
         run(sys.executable, '-B', 'bench/check_metal4_primitives.py')
+        run(sys.executable, '-B', 'examples/metal-search/check.py', search)
+        if args.require_ane:
+            result = run(ane, Path(tmp) / 'cache', stdout=subprocess.PIPE, timeout=180)
+            if result.stdout.strip() != 'testAne() = 42':
+                raise SystemExit(f'ANE execution failed: {result.stdout!r}')
+            print('PASS: ANE plan, job rollover and GPU waits')
         if 'raytracing' in features:
             for name in ('accel', 'residency'):
                 run(sys.executable, '-B', f'bench/check_metal_{name}.py')

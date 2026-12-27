@@ -104,6 +104,8 @@ export PATH="$PWD/.fire-build/tools:$PATH"
 
 Each tool has its own [compatibility tests](bench/dropin/) against host utilities. Behavior can vary by platform, locale and reference version. See the [tool guide](examples/tools/README.md) for supported options and the [benchmark protocol](bench/dropin/README.md#normalized-benchmark-runner) for how we compare performance.
 
+On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal](examples/metal-search/README.md). This separate example runs several literal searches over one file. The performance figures below use the five standalone tools on the CPU.
+
 ### How fast are the tools?
 
 On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).

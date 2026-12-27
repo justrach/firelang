@@ -1,0 +1,102 @@
+-- Experimental Metal 4 literal line counts. Run from the repository root.
+def errorCount() : u64 := 4294967296
+
+def emit(n: u64) : u64 uses [Io] := {
+  print(f"{n}\n")
+}
+
+partial def valid(s: Bytes, i: u64) : bool :=
+  if i >= byteLen(s) then true else byteGet(s, i) != 10 && valid(s, i + 1)
+
+partial def patterns(i: u64) : bool uses [Cli] :=
+  if i >= Cli.argc() then true else
+  let s := Cli.arg(i);
+  byteLen(s) > 0 && byteLen(s) <= 256 && valid(s, 0) && patterns(i + 1)
+
+partial def zeros(i: u64, end: u64) : u64 uses [Io] :=
+  if i >= end then 0 else if emit(0) != 0 then 1 else zeros(i + 1, end)
+
+-- A line can span arbitrarily many tiles. Carry its match flag even across
+-- tiles containing neither a match nor a newline. Deduct a shared line once.
+partial def merge(out: u64, groups: u64, i: u64, total: u64, tail: bool) : u64 uses [Store]
+  requires i <= groups && groups <= 4194304
+:=
+  if total >= 4294967296 then errorCount() else
+  if i = groups then total else
+  let word := Store.u32(out, i * 4);
+  let here := Bit.shr(word, 3);
+  let shared := tail && Bit.and(word, 1) != 0;
+  let after := Bit.and(word, 2) != 0 || (tail && Bit.and(word, 4) = 0);
+  if here > 1024 || (shared && here = 0) then errorCount() else
+  let extra := if shared then here - 1 else here;
+  merge(out, groups, i + 1, total + extra, after)
+
+partial def queries(ctx: u64, pso: u64, needle: u64, gpu: u64, out: u64, groups: u64, i: u64, end: u64) : u64 uses [Cli, Io, Store, Metal]
+  requires groups <= 4194304
+:=
+  if i >= end then 0 else
+  let s := Cli.argStore(i);
+  let m := Store.len(s);
+  let ok := Metal.upload(ctx, needle, 0, s, 0, m);
+  let free := Store.free(s);
+  if ok = 0 || Metal.setParam(ctx, 1, m) = 0 then 1 else
+  if Metal.dispatch(ctx, pso, groups, 1, 1, 32, 1, 1) = 0 || Metal.sync(ctx) = 0 then 1 else
+  if Metal.download(ctx, out, 0, gpu, 0, groups * 4) = 0 then 1 else
+  let n := merge(out, groups, 0, 0, false);
+  if n = errorCount() || emit(n) != 0 then 1 else
+  queries(ctx, pso, needle, gpu, out, groups, i + 1, end)
+
+def search(ctx: u64, mm: u64, size: u64, end: u64) : u64 uses [Cli, Io, Store, Files.Read, Metal]
+  requires size < 4294967296
+:=
+  let path := Store.lit("examples/metal-search/count.metal");
+  let fn := Store.lit("count_lines");
+  let lib := Metal.loadLib(ctx, path, 0, Store.len(path), 4);
+  if lib = 0 then 1 else
+  let pso := Metal.pipeline(ctx, lib, fn, 0, Store.len(fn));
+  let groups := (size + 1023) / 1024;
+  let input := Metal.mmapBuf(ctx, mm);
+  let needle := Metal.alloc(ctx, 256);
+  let gpu := Metal.alloc(ctx, groups * 4);
+  if pso = 0 || input = 0 || needle = 0 || gpu = 0 then 1 else
+  if Metal.setBuf(ctx, 0, input, 0) = 0 || Metal.setBuf(ctx, 1, needle, 0) = 0 then 1 else
+  if Metal.setBuf(ctx, 2, gpu, 0) = 0 || Metal.setParam(ctx, 0, size) = 0 then 1 else
+  let out := Store.alloc(groups * 4);
+  let rc := queries(ctx, pso, needle, gpu, out, groups, 2, end);
+  let released := Store.free(out);
+  -- Require an actual Metal 4 dispatch for every nonempty file query.
+  if end < 2 || Metal.stat(ctx, 1) != end - 2 then 1 else rc
+
+partial def run(mm: u64, end: u64) : u64 uses [Cli, Io, Store, Files.Read, Metal] :=
+  let size := Files.mmapLen(mm);
+  if size = 0 || size >= 4294967296 then 1 else
+  let ctx := Metal.open();
+  if ctx = 0 then 1 else
+  let rc := search(ctx, mm, size, end);
+  let closed := Metal.close(ctx);
+  rc
+
+partial def main() : u64 uses [Cli, Io, Store, Files.Read, Metal] := {
+  let end := Cli.argc();
+  if Cli.argc() < 3 || !patterns(2) {
+    return eprint("usage: count FILE PATTERN ... (1-256 bytes each, no LF)\n");
+  }
+  let st := statNew();
+  let rc := try Io.fstatat(Io.cwd, Cli.arg(1), mutStat(st), 0) catch _ then return eprint("cannot stat input\n");
+  if statKind(st) != 8 || statSize(st) >= 4294967296 {
+    return eprint("expected a regular file smaller than 4 GiB\n");
+  }
+  if statSize(st) = 0 {
+    let access := try Io.faccessat(Io.cwd, Cli.arg(1), 4) catch _ then return eprint("cannot read input\n");
+    return zeros(2, end);
+  }
+  let path := Cli.argStore(1);
+  let mm := Files.mmapOpen(path, 0, Store.len(path));
+  let freed := Store.free(path);
+  if mm = 0 { return eprint("cannot map input\n"); }
+  let status := run(mm, end);
+  -- On a lost GPU the driver may still be using the mapping until exit.
+  if status != 0 { return eprint("Metal search failed (run from the checkout root)\n"); }
+  let closed := Files.mmapClose(mm);
+  0
+}
