@@ -221,12 +221,48 @@ explain_failure() {
 $2
 EOF
 }
+# Keep both objects private until both compilers give the same result.
+verify_incremental() {
+    proved=0 fresh=0
+    if [ "${1-}" = --check ]; then
+        located=$("$proof_helper" "$root/.fire-build" < "$compiled" 2>&1 > "$work/cache.o") || proved=1
+    else
+        located=$("$proof_helper" "$root/.fire-build" --emit "$@" < "$compiled" 2>&1 > "$work/cache.o") || proved=1
+    fi
+    "$compiler" "$@" < "$compiled" > "$work/fresh.o" 2> "$work/fresh.diagnostics" 3>&- || fresh=1
+    if [ "$proved" != "$fresh" ]; then
+        # One of the two is empty, unless a compiler was stopped.
+        [ -z "$located" ] || printf '%s\n' "$located" >&2
+        cat "$work/fresh.diagnostics" >&2
+        echo 'fire: cache verification failed, compiler verdicts differ' >&2
+        return 1
+    fi
+    if [ "$proved" = 0 ]; then
+        if ! cmp -s "$work/cache.o" "$work/fresh.o"; then
+            # shellcheck disable=SC2016 # $1 is the byte number from cmp.
+            byte=$(LC_ALL=C cmp -l "$work/cache.o" "$work/fresh.o" 2>/dev/null |
+                command -p awk 'NR == 1 { print $1 - 1; exit }')
+            if [ -z "$byte" ]; then
+                # One object is a prefix of the other.
+                short=$(wc -c < "$work/cache.o") long=$(wc -c < "$work/fresh.o")
+                if [ "$short" -gt "$long" ]; then short=$long; fi
+                byte=$((short))
+            fi
+            printf 'fire: cache verification failed, object differs at byte %s\n' "$byte" >&2
+            return 1
+        fi
+        cat "$work/cache.o"
+    fi
+    report "$compiled" "$proved" "$located"
+    return "$proved"
+}
 # compile TEXT COMMAND [ARG ...]: run the compiler or the proof-cache helper on
 # TEXT. Its stdout stays ours; fd 3 is left for the helper's cache stats.
 compile() {
     compiled=$1; shift
     if [ "$incremental" = yes ]; then
         shift # replace the compiler with its helper
+        if [ "${FIRE_CACHE_VERIFY-}" = 1 ]; then verify_incremental "$@"; return; fi
         if [ "${1-}" = --check ]; then set -- "$proof_helper" "$root/.fire-build"
         else set -- "$proof_helper" "$root/.fire-build" --emit "$@"; fi
     fi
