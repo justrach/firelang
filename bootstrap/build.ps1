@@ -17,14 +17,8 @@ $z3 = (Get-Item -LiteralPath "$libDir/libz3.dll").FullName
 $work = [IO.Directory]::CreateDirectory("$build/bootstrap.$([guid]::NewGuid())").FullName
 try {
     $source = "$work/compiler.fire"
-    $files = [IO.Directory]::GetFiles($PSScriptRoot, '*.fire')
-    [Array]::Sort($files, [StringComparer]::Ordinal)
-    # Keep the combined bootstrap input under its 512 KiB budget without stripping inline text.
-    $lines = foreach ($file in $files) {
-        [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8) | Where-Object { $_ -notmatch '^[ \t]*--' }
-    }
-    $text = ($lines -join "`n") + "`n"
-    [IO.File]::WriteAllText($source, $text, [Text.UTF8Encoding]::new($false))
+    $begun = [DateTime]::UtcNow
+    [IO.File]::WriteAllText($source, (Get-FireCompilerSource $PSScriptRoot), [Text.UTF8Encoding]::new($false))
     $previous = "$work/1.exe"
     if ($Seed -or ![IO.File]::Exists($installed)) {
         & zig cc -target $triple -std=c11 "$PSScriptRoot/seed.c" -o "$work/seed.exe"
@@ -45,6 +39,10 @@ try {
     if ((Get-FileHash -LiteralPath "$work/2.o").Hash -ne (Get-FileHash -LiteralPath "$work/3.o").Hash) {
         throw 'Compiler objects differ between stages 2 and 3'
     }
+    $fingerprint = (Get-FileHash -LiteralPath $source).Hash + (Get-FileHash -LiteralPath $previous).Hash
+    [IO.File]::WriteAllText("$work/firec.sources", $fingerprint)
+    [IO.File]::SetLastWriteTimeUtc("$work/firec.sources", $begun)
+    Move-Item -LiteralPath "$work/firec.sources" -Destination "$installed.sources" -Force
     Move-Item -LiteralPath $previous -Destination $installed -Force
     Write-Output 'fixed point: stage 2 and stage 3 compiler objects match'
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }

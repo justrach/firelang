@@ -15,6 +15,16 @@ function Get-FireHostTarget {
     }
 }
 
+function Get-FireCompilerSource([string]$Bootstrap) {
+    $files = [IO.Directory]::GetFiles($Bootstrap, '*.fire')
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    # Keep the combined bootstrap input under its 512 KiB budget without stripping inline text.
+    $lines = foreach ($file in $files) {
+        [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8) | Where-Object { $_ -notmatch '^[ \t]*--' }
+    }
+    return ($lines -join "`n") + "`n"
+}
+
 # PowerShell 5.1 redirects native stdout as text. Keep object bytes intact.
 function Invoke-FireCompiler {
     param([string]$Compiler, [string]$Source, [string]$Object,

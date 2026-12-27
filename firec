@@ -106,7 +106,29 @@ Source tools: tune evolve climb verify wasm emit-c zig-lib
 }
 usage() { help "$action" >&2; exit 2; }
 fail() { printf 'fire: %s\n' "$1" >&2; exit 2; }
-ensure_compiler() { [ -x "$compiler" ] || /bin/sh "$root/bootstrap/build.sh" --seed >&2; }
+ensure_compiler() {
+    if [ ! -x "$compiler" ]; then /bin/sh "$root/bootstrap/build.sh" --seed >&2; return; fi
+    # Leave captured diagnostics alone. A release kit has nothing to build.
+    [ "${compiler_checked:-no}" = no ] && [ -t 2 ] && [ -z "${CI-}" ] && [ -f "$root/bootstrap/build.sh" ] || return 0
+    compiler_checked=yes
+    # The folder shows that a file is gone.
+    built=$compiler.sources
+    if [ -f "$built" ]; then set -- "$root/bootstrap"; else built=$compiler; set --; fi
+    for part in "$@" "$root"/bootstrap/*.fire; do
+        # Some shells and disks know only whole seconds, so look at equal times too.
+        [ ! "$built" -nt "$part" ] || continue
+        # A newer time can have the old text again, after a switch of branches and back.
+        # shellcheck source=bootstrap/build-cache.sh
+        . "$root/bootstrap/build-cache.sh"
+        # shellcheck disable=SC2016 # $1 belongs to the inner shell. Only a new one sorts the names as the build did.
+        current=$(LC_ALL=C /bin/sh -c 'cd "$1" && cat .fire-build/firec && sed "/^[[:blank:]]*--/d" bootstrap/*.fire' sh "$root" 2>/dev/null | library_digest) || return 0
+        recorded=
+        if [ "$built" != "$compiler" ]; then IFS= read -r recorded < "$built" || :; fi
+        [ "$current" = "$recorded" ] ||
+            printf '%s\n' 'fire: the compiler may be out of date; run sh bootstrap/build.sh --seed' >&2
+        return 0
+    done
+}
 # locate TEXT DIAGNOSTICS: repeat the compiler's diagnostics, then report its
 # first byte offset into TEXT as the portable CLI does: FILE:LINE:COLUMN, the
 # source line and a caret. Package declarations precede the project source.

@@ -15,6 +15,7 @@ mkdir -p .fire-build
 work=$(mktemp -d "$PWD/.fire-build/bootstrap.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM HUP
+: > "$work/begun"
 # Keep the combined bootstrap input under its 512 KiB budget without stripping inline text.
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire > "$work/compiler.fire"
 case ${1:-auto} in
@@ -52,4 +53,12 @@ awk -f bootstrap/try/shake.awk bootstrap/try/*.fire bootstrap/*.fire > "$work/tr
 "$work/3/firec" --system < "$work/try.fire" > "$work/try.o"
 /bin/sh bootstrap/link.sh compiler "$work/try.o" "$work/firetry"
 mv -f "$work/firetry" .fire-build/firetry
+# For the driver's warning: which sources made this binary, and when they were read.
+. ./bootstrap/build-cache.sh
+if cat "$work/3/firec" "$work/compiler.fire" | library_digest > "$work/firec.sources" 2>/dev/null; then
+    touch -r "$work/begun" "$work/firec.sources"
+    mv -f "$work/firec.sources" .fire-build/firec.sources
+else
+    rm -f .fire-build/firec.sources
+fi
 mv -f "$work/3/firec" .fire-build/firec

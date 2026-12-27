@@ -2,6 +2,33 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/windows.ps1"
 $root = Split-Path $PSScriptRoot
+function Initialize-FireCompiler {
+    $binary = "$root/.fire-build/firec.exe"
+    if (![IO.File]::Exists($binary)) { & "$PSScriptRoot/build.ps1" -Seed | Out-Null; return }
+    # Leave captured diagnostics alone. A release kit has nothing to build.
+    if ([Console]::IsErrorRedirected -or $env:CI -or ![IO.File]::Exists("$PSScriptRoot/build.ps1")) { return }
+    try {
+        # The folder shows that a file is gone.
+        $record = "$binary.sources"
+        $parts = @([IO.Directory]::GetFiles($PSScriptRoot, '*.fire'))
+        if ([IO.File]::Exists($record)) { $parts += $PSScriptRoot } else { $record = $binary }
+        $built = [IO.File]::GetLastWriteTimeUtc($record)
+        if (!($parts | Where-Object { [IO.File]::GetLastWriteTimeUtc($_) -ge $built })) { return }
+        # A newer time can have the old text again, after a switch of branches and back.
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $source = [Text.Encoding]::UTF8.GetBytes((Get-FireCompilerSource $PSScriptRoot))
+            $hash = [BitConverter]::ToString($sha.ComputeHash($source)).Replace('-', '')
+        } finally { $sha.Dispose() }
+        $current = $hash + (Get-FileHash -LiteralPath $binary).Hash
+        if (![IO.File]::Exists("$binary.sources") -or $current -cne [IO.File]::ReadAllText("$binary.sources")) {
+            [Console]::Error.WriteLine('fire: the compiler may be out of date; run .\bootstrap\build.ps1 -Seed')
+        }
+    } catch {
+        # A source or compiler can be replaced while we look. A warning is advisory.
+    }
+}
+
 if ($args[0] -ceq '-C') {
     if ($args.Count -lt 3 -or !$args[1]) { throw 'usage: fire -C DIR <command> [options]' }
     Set-Location -LiteralPath $args[1]
@@ -16,7 +43,7 @@ if ($action -cin 'lint','rules','port','transpile') {
         foreach ($arg in $args) {
             if ($arg -ceq '--') { break }
             if ($arg -cmatch '^--(native-check$|map(=|$))') {
-                if (![IO.File]::Exists("$root/.fire-build/firec.exe")) { & "$PSScriptRoot/build.ps1" -Seed | Out-Null }
+                Initialize-FireCompiler
                 if ($arg -cne '--native-check') { $args = @($action, '--native-check') + $args[1..($args.Count - 1)] }
                 break
             }
@@ -105,7 +132,7 @@ function Invoke-FireCommand {
     if ($action -cnotin $commands.Keys) { throw 'usage: fire <command> [options] (see fire --help)' }
     if ($args -ccontains '-h' -or $args -ccontains '--help') { Show-FireHelp $action; return }
     if ($action -cin 'pkg','add','search','pack','publish') {
-        if (![IO.File]::Exists("$root/.fire-build/firec.exe")) { & "$PSScriptRoot/build.ps1" -Seed | Out-Null }
+        Initialize-FireCompiler
         & (Get-FirePackageTool) @args
         exit $LASTEXITCODE
     }
@@ -178,7 +205,7 @@ function Invoke-FireCommand {
         if ($action -ceq 'fmt') { Format-FireSource (@($source) + $tests) $fmtCheck; return }
     }
     $compiler = [IO.Path]::GetFullPath("$root/.fire-build/firec.exe")
-    if (![IO.File]::Exists($compiler)) { & "$PSScriptRoot/build.ps1" -Seed | Out-Null }
+    Initialize-FireCompiler
     $originalSource = $source
     $prefixLines = 0
     if ($project -and (Test-Path -LiteralPath (Get-FirePath 'fire.lock'))) {
