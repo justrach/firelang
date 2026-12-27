@@ -1,6 +1,50 @@
 # Fire and Blood built from source on Apple Silicon
 
-The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. A [second Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
+The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
+
+## Fire 68e5cd52 and Blood dev at ff339b8e
+
+**Four-worker file search was too close to call.** On the M3 Ultra, `ffd` took 0.28% less time than `bfd` overall. It took 1.84% more time in the first pass and 2.36% less time with the tree order reversed. Omitting one timing round could also reverse the lead. The other four Fire tools stayed ahead in every such calculation.
+
+This was a **busy Mac diagnostic**. Median CPU idle was 61% before the run and 3.5% afterward. A release measurement needs at least 95% median and 90% minimum in both windows.
+
+### What changed in file search
+
+[Blood’s matcher](https://github.com/anomalyco/blood/blob/ff339b8e178ddfeeb4eb6c7eb326864352110203/apps/bfd/pattern.blood#L340-L416) checks how much of a full-path pattern a directory already satisfies. [Fire’s implementation](https://github.com/justrach/firelang/commit/68e5cd52) runs the regular expression through the directory’s final slash once and reuses that state for each filename. A missing transition sends the search back to the full text. The search also keeps the existing handling for multiple patterns and Unicode boundaries.
+
+Eight new tests compare full paths against `fd`, including negated ignore rules for hidden files. All 5,983 host checks and 720 randomized walks passed. The seven standard queries use basenames, so this table cannot attribute a speed change to prefix reuse. We also tried limiting simultaneous directory reads. That slowed both development trees, so all four workers remain free to open and read directories together.
+
+### M3 Ultra results at ff339b8e
+
+All five Fire tools rebuilt byte for byte with the seed-built compiler. Stage 2 and stage 3 compiler objects matched. The five suites passed 132,810 checks in total and the audit passed 114 checks. Checked Fire code relies on foreign runtime calls listed in the evidence.
+
+We compiled the five Blood tools from source and verified [the live dev revision](https://github.com/anomalyco/blood/commit/ff339b8e178ddfeeb4eb6c7eb326864352110203) immediately before launch at 03:22 UTC on December 27, 2026. At the end, the branch had reached [99dfdd42](https://github.com/anomalyco/blood/commit/99dfdd42a882639b320b6701467838599d4f6e4b). We rebuilt and verified that revision separately. Only `bjq` had the same executable hash. The table describes the launch revision.
+
+Fire matched all 136 file cases. Blood matched 128. On both input sets, `bawk` differed on `awk-csv-group`, `awk-count-key` and `awk-log-stats`. On the replica, `bdu` differed on `du-directories` and `du-depth`. Those eight comparisons have no timings. The two fileless awk controls are separate. Only unordered parallel file listings allow sorting.
+
+Each case used two warmups and six timed processes per tool in rotating order. The ratio is the geometric mean of the median Blood time divided by the median Fire time. Above one favors Fire. The last column omits each round in turn. The two order rows break down the same 56 searches.
+
+| Tools | Workers each | Comparable | Fire wins | Blood time ÷ Fire time | Omit one round |
+|---|---:|---:|---:|---:|---:|
+| ffd / bfd | 4 | 56/56 | 25/56 | 1.0029× | 0.9790–1.0166× |
+| ffd forward | 4 | 28/28 | 9/28 | 0.9820× | 0.9682–0.9913× |
+| ffd reverse | 4 | 28/28 | 16/28 | 1.0242× | 0.9830–1.0479× |
+| fdu / bdu | 1 | 10/12 | 9/10 | 1.0755× | 1.0474–1.0930× |
+| fgrep / bgrep | 1 | 24/24 | 21/24 | 1.1494× | 1.1465–1.1589× |
+| fjq / bjq | 1 | 22/22 | 20/22 | 1.7122× | 1.6873–1.7339× |
+| fawk / bawk | 1 | 16/22 | 11/16 | 1.2506× | 1.2220–1.2756× |
+
+[Samples](evidence/blood-dev-ff339b8e/samples.tsv) · [Scores and exclusions](evidence/blood-dev-ff339b8e/summary.json) · [Builds](evidence/blood-dev-ff339b8e/builds.json) · [Later build](evidence/blood-dev-ff339b8e/follow-up.json) · [CPU activity](evidence/blood-dev-ff339b8e/activity.tsv) · [Inputs](evidence/blood-dev-ff339b8e/inputs.json) · [Proof and linked symbols](evidence/blood-dev-ff339b8e/symbols.txt) · [Checksums](evidence/blood-dev-ff339b8e/SHA256SUMS)
+
+### Hosted checks for Fire 68e5cd52
+
+The [first hosted Mac](https://github.com/justrach/firelang/actions/runs/52049719952) recorded no timings. A [new check](https://github.com/justrach/firelang/commit/abed3d82) caught two stale builds immediately after compilation. Blood moved from `8825ee0f` to `563100c1` during the first build and to `72509333` during the second. The third matched the live revision, but none of 40 CPU idle windows passed. [Build records and CPU samples](evidence/blood-dev-ff339b8e/hosted-initial/summary.json) · [Proof and linked symbols](evidence/blood-dev-ff339b8e/hosted-initial/symbols.txt)
+
+The [second Mac](https://github.com/justrach/firelang/actions/runs/52055494303) reached a 90% minimum and 95% median idle level. By then Blood had moved from `bed352ab` to `7b44a599`. The next two builds, `376ab923` and `43b6d55e`, were stale when compilation finished. The launch check prevented any timing of a stale build. [Build records and CPU samples](evidence/blood-dev-ff339b8e/hosted/summary.json) · [Proof and linked symbols](evidence/blood-dev-ff339b8e/hosted/symbols.txt)
+
+Both hosted Macs passed the five Fire reference suites. The [regression tests](https://github.com/justrach/firelang/actions/runs/52049721037) passed on macOS, Linux and Windows. The quiet five-tool comparison against current Blood dev remains open.
+
+At 05:06 UTC we checked [another build](evidence/blood-dev-ff339b8e/follow-up.json) against [Blood dev at 40b335ff](https://github.com/anomalyco/blood/commit/40b335fff774e1c40185a25e6a8cdb05bfe32bdc). All five executable hashes differed from the timed build, even though the sources in `apps/bfd` and `pkg/walk` were unchanged. We recorded no timings for this build.
 
 ## Fire 4322d3c3 and Blood dev at b062f7f6
 
