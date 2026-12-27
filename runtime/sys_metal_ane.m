@@ -313,6 +313,17 @@ static int capture_artifact_stamp_dir(NSString *dir, FireAneArtifactStamp *out) 
         memset(out, 0, sizeof(*out));
         return 0;
     }
+    // The metadata-only path must reject a missing FANE blob too. An
+    // inline model or a model with a different weights name is still valid.
+    if (!out->has_weights || out->weights.size == 0) {
+        static const char ref[] = "\"@model_path/weights/weight.bin\"";
+        NSData *mil = [NSData dataWithContentsOfFile:milPath options:NSDataReadingMappedIfSafe error:nil];
+        if (!mil || (off_t)mil.length != mst.st_size ||
+            memmem(mil.bytes, mil.length, ref, sizeof(ref) - 1) != NULL) {
+            memset(out, 0, sizeof(*out));
+            return 0;
+        }
+    }
     out->has_digest = 0;
     out->valid = 1;
     return 1;
@@ -755,7 +766,7 @@ static int verify_ane_compute_plan_dir(NSString *dir,
             }
             if (!pre_stamp.valid) {
                 if (err_buf && err_cap > 0)
-                    snprintf(err_buf, err_cap, "ANE verify failed: could not stat model artifact");
+                    snprintf(err_buf, err_cap, "ANE verify failed: missing, empty or unreadable model artifact");
                 return 0;
             }
 

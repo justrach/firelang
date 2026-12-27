@@ -297,6 +297,15 @@ partial def testVerifyAne(ctx: u64, cdir: u64, cdirLen: u64) : u64 uses [Store, 
   if Metal.aneFree(ctx, aneClV1) = 0 || Metal.aneFree(ctx, aneClV2) = 0 then 161 else
   0
 
+-- Reuse one IOSurface pair only after each prediction finishes. Leave the
+-- last slot and the first reused slot for the two independent predictions.
+partial def fillAneJobRing(ctx: u64, aneH: u64, binds: u64, next: u64) : u64 uses [Store, Metal] :=
+  if next >= 4096 then 0 else
+  let job := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 0);
+  if job != next then 170 else
+  if Metal.aneWait(ctx, job, 0) = 0 then 171 else
+  fillAneJobRing(ctx, aneH, binds, next + 1)
+
 partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Metal] :=
   let pPrep := Store.word(args, 0);
   let pGpu := Store.word(args, 1);
@@ -311,6 +320,8 @@ partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Met
   let aneX1 := Metal.aneAllocBuf(ctx, 512, 256, 0);
   let aneY1 := Metal.aneAllocBuf(ctx, 512, 256, 0);
   if aneX1 = 0 || aneY1 = 0 then 132 else
+  -- The final combine must read fresh output from the reused job slot.
+  if Metal.zero(ctx, aneY1, 0, 262144) = 0 || Metal.sync(ctx) = 0 then 172 else
   let binds := Store.alloc(64);
   let bi0 := Store.setU32(binds, 0, aneX);
   let bi1 := Store.setU32(binds, 4, 0);
@@ -332,11 +343,14 @@ partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Met
   let t5 := setBatch3(tape, 1280, pComb, aneY1, gpuBuf, outBuf, 1);
   if Metal.execBatch(ctx, tape, 0, 1) = 0 then 133 else
   let jobA := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
-  if jobA = 0 then 134 else
+  if jobA != 4096 then 134 else
   if Metal.execBatch(ctx, tape, 1024, 1) = 0 then 135 else
   if Metal.execBatch(ctx, tape, 256, 1) = 0 then 136 else
   let jobB := Metal.aneSubmit(ctx, aneH, binds, 32, 2, 1);
-  if jobB = 0 then 137 else
+  if jobB != 4097 then 137 else
+  -- Job 1 completed via a GPU wait. Its old handle must still be complete
+  -- after slot 0 is reassigned, without consuming job B's completion.
+  if Metal.aneWait(ctx, 1, 0) = 0 then 173 else
   if Metal.aneWait(ctx, jobA, 1) = 0 then 138 else
   if Metal.execBatch(ctx, tape, 512, 1) = 0 then 139 else
   if Metal.aneWait(ctx, jobB, 1) = 0 then 140 else
@@ -431,7 +445,7 @@ partial def testBatchWaitAne(ctx: u64, aneH: u64, binds: u64, args: u64) : u64 u
   if sig2 >= 999999 then 168 else
   if sig2 = 0 then 169 else 0
 
-partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
+partial def testAne() : u64 uses [Cli, Store, Files.Read, Metal] :=
   let ctx := Metal.open();
   if ctx = 0 then 100 else
   let mpath := Store.lit("tests/metal_ane.metal");
@@ -450,7 +464,7 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   if aneX = 0 || aneY = 0 || gpuBuf = 0 || outBuf = 0 then 103 else
 
   -- Build FANE v1 descriptor with inline weights
-  let cdir := Store.lit("/tmp/fire_metal_ane_test_cache");
+  let cdir := if Cli.argc() > 1 then Cli.argStore(1) else Store.lit("/tmp/fire_metal_ane_test_cache");
   let cdirLen := Store.len(cdir);
   if cdirLen > 128 then 199 else
   let specLen := 256 + 65536 + 512 + 65536 + 512 + 65536 + 512;
@@ -479,7 +493,12 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   if Metal.aneFree(ctx, aneWarm) = 0 then 107 else
 
   -- 3b. General UTF-8 .mlmodelc path load (non-FANE)
-  let rawPath := Store.lit("/tmp/fire_metal_ane_test_cache/fane_0000000000000001.mlmodelc");
+  let suffix := Store.lit("/fane_0000000000000001.mlmodelc");
+  let suffixLen := Store.len(suffix);
+  if suffixLen > 128 then 199 else
+  let rawPath := Store.alloc(cdirLen + suffixLen);
+  let prefixCopy := Store.copy(rawPath, 0, cdir, 0, cdirLen);
+  let suffixCopy := Store.copy(rawPath, cdirLen, suffix, 0, suffixLen);
   let aneRaw := Metal.aneLoad(ctx, rawPath, 0, Store.len(rawPath));
   if aneRaw = 0 then 127 else
   if Metal.aneFree(ctx, aneRaw) = 0 then 128 else
@@ -511,7 +530,7 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   -- 4. GPU prep -> aneSubmit(waitGpu=1) -> concurrent GPU work -> aneWait(mode=1) -> GPU combine -> sync
   if Metal.execBatch(ctx, tape, 0, 1) = 0 then 108 else
   let job1 := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 1);
-  if job1 = 0 then 109 else
+  if job1 != 1 then 109 else
   if Metal.execBatch(ctx, tape, 256, 1) = 0 then 110 else
   if Metal.aneWait(ctx, job1, 1) = 0 then 111 else
   if Metal.execBatch(ctx, tape, 512, 1) = 0 then 112 else
@@ -526,7 +545,7 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
 
   -- 5. Also verify aneSubmit(waitGpu=0) + aneWait(mode=0) CPU wait
   let job2 := Metal.aneSubmit(ctx, aneH, binds, 0, 2, 0);
-  if job2 = 0 then 117 else
+  if job2 != 2 then 117 else
   if Metal.aneWait(ctx, job2, 0) = 0 then 118 else
   if Metal.execBatch(ctx, tape, 768, 1) = 0 then 119 else
   if Metal.sync(ctx) = 0 then 120 else
@@ -535,7 +554,9 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   if sig2 >= 999999 then 122 else
   if sig2 = 0 then 123 else
 
-  -- 6. 2-in-flight double-buffered ANE job pipelining
+  -- 6. Two in-flight predictions across the 4096-slot ANE job ring boundary.
+  let fillRc := fillAneJobRing(ctx, aneH, binds, 3);
+  if fillRc != 0 then fillRc else
   let pArgs := Store.alloc(72);
   let pa0 := Store.setWord(pArgs, 0, pPrep);
   let pa1 := Store.setWord(pArgs, 1, pGpu);
