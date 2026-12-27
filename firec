@@ -117,15 +117,16 @@ ensure_compiler() {
     for part in "$@" "$root"/bootstrap/*.fire; do
         # Some shells and disks know only whole seconds, so look at equal times too.
         [ ! "$built" -nt "$part" ] || continue
-        # A newer time can have the old text again, after a switch of branches and back.
-        # shellcheck source=bootstrap/build-cache.sh
-        . "$root/bootstrap/build-cache.sh"
-        # shellcheck disable=SC2016 # $1 belongs to the inner shell. Only a new one sorts the names as the build did.
-        current=$(LC_ALL=C /bin/sh -c 'cd "$1" && cat .fire-build/firec && sed "/^[[:blank:]]*--/d" bootstrap/*.fire' sh "$root" 2>/dev/null | library_digest) || return 0
-        recorded=
-        if [ "$built" != "$compiler" ]; then IFS= read -r recorded < "$built" || :; fi
-        [ "$current" = "$recorded" ] ||
-            printf '%s\n' 'fire: the compiler may be out of date; run sh bootstrap/build.sh --seed' >&2
+        if [ "$built" != "$compiler" ]; then
+            # A newer time can have the old text again, after a switch of branches and back.
+            # shellcheck source=bootstrap/build-cache.sh
+            . "$root/bootstrap/build-cache.sh"
+            # shellcheck disable=SC2016 # $1 belongs to the inner shell. Only a new one sorts the names as the build did.
+            current=$(LC_ALL=C /bin/sh -c 'cd "$1" && cat .fire-build/firec && sed "/^[[:blank:]]*--/d" bootstrap/*.fire' sh "$root" 2>/dev/null | library_digest 2>/dev/null) || return 0
+            IFS= read -r recorded 2>/dev/null < "$built" || return 0
+            [ "$current" != "$recorded" ] || return 0
+        fi
+        printf '%s\n' 'fire: the compiler may be out of date; run sh bootstrap/build.sh --seed' >&2
         return 0
     done
 }

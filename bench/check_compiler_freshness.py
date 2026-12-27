@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Check the source checkout's advisory on interactive stderr."""
+from contextlib import suppress
 import errno
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WARNING = 'fire: the compiler may be out of date; run sh bootstrap/build.sh --seed'
+TIMEOUT = 20
 
 
 def check(kit, source, *, terminal=True, ci=False):
@@ -18,27 +23,40 @@ def check(kit, source, *, terminal=True, ci=False):
         env['CI'] = 'true'
     args = [kit / 'fire', 'check', source]
     if not terminal:
-        result = subprocess.run(args, text=True, capture_output=True, env=env, timeout=20)
+        result = subprocess.run(args, text=True, capture_output=True, env=env, timeout=TIMEOUT)
         assert result.returncode == 0, result
         return result.stderr.splitlines()
     import pty
 
     master, slave = pty.openpty()
-    try:
-        process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=slave, env=env)
-        # Read before the process ends: macOS drops what nobody has read when the terminal closes.
-        os.close(slave)
+    with os.fdopen(master, 'rb', buffering=0) as reader, os.fdopen(slave, 'wb') as writer:
+        process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=writer, env=env, start_new_session=True)
+        writer.close()
+        deadline = time.monotonic() + TIMEOUT
         chunks = []
         try:
-            while data := os.read(master, 4096):
+            # Drain the terminal while the process runs. A stalled compiler may hold it open.
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([reader], [], [], remaining)[0]:
+                    raise subprocess.TimeoutExpired(args, TIMEOUT)
+                try:
+                    data = reader.read(4096)
+                except OSError as error:
+                    if error.errno == errno.EIO:  # Linux signals terminal EOF this way.
+                        break
+                    raise
+                if not data:
+                    break
                 chunks.append(data)
-        except OSError as error:
-            if error.errno != errno.EIO:
-                raise
-        assert process.wait(timeout=20) == 0
+            status = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
+        assert status == 0, status
         return b''.join(chunks).decode().splitlines()
-    finally:
-        os.close(master)
 
 
 def main():
@@ -100,6 +118,9 @@ def main():
         edited.unlink()
         times(0, 9, -9)
         assert check(kit, source) == [WARNING]
+        # A missing digest tool must not leak its own error into diagnostics.
+        (kit / 'bootstrap/build-cache.sh').write_text('library_digest() { echo unavailable >&2; return 127; }\n')
+        assert check(kit, source) == []
         # A compiler from before the record: the times of the sources decide.
         edited.write_bytes(original)
         record.unlink()
