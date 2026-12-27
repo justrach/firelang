@@ -1331,7 +1331,7 @@ def check_patterns(ref_jq, candidate, work, env):
     def ask(binary, args, items):
         text = '\n'.join(json.dumps(item, ensure_ascii=False) for item in items).encode()
         # a minute and a half at most, but under an emulator on a busy machine it takes much longer
-        done = subprocess.run([str(binary), '-c', *args], cwd=work, env=env, input=text, capture_output=True, timeout=3600)
+        done = run_with_input([str(binary), '-c', *args], cwd=work, env=env, input=text, capture_output=True, timeout=3600)
         if done.returncode or done.stderr:
             raise AssertionError(f'{binary} {args!r}: {done.returncode} {done.stderr!r}')
         return done.stdout.splitlines(keepends=True)
@@ -1436,7 +1436,7 @@ def check_system(ref_jq, candidate, work, env):
         for args, more, text in cases:
             here = {**env, **more}
             # through the same shell for both, which may add variables of its own
-            ref, cand = (subprocess.run([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+            ref, cand = (run_with_input([*way, str(tool), *args], cwd=work, env=here, input=text or b'', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
             if not died(ref, cand, args) and (ref.returncode, ref.stdout) != (cand.returncode, cand.stdout):
                 text = f'system{label}: args={args!r} more={str(more)[:200]}\njq  ={ref!r:.2000}\nhere={cand!r:.2000}'
                 differ(text)
@@ -1444,7 +1444,7 @@ def check_system(ref_jq, candidate, work, env):
         # the time is right, and `now` looks at the clock each time
         for program, text in (('now', b'1'), ('now, ([range(300000)] | length | empty), now', b'1')):
             early = int(time.time())
-            done = subprocess.run([*way, str(candidate), program], cwd=work, env=env, input=text, capture_output=True, timeout=30)
+            done = run_with_input([*way, str(candidate), program], cwd=work, env=env, input=text, capture_output=True, timeout=30)
             times = [float(line) for line in done.stdout.split()]
             if done.returncode or not times or not early <= times[0] <= times[-1] <= time.time():
                 differ(f'now{label}: {done!r}')
@@ -1508,7 +1508,7 @@ def check_stream(ref_jq, candidate, work, env):
 
     def agree(args, text):
         nonlocal passed
-        ref, cand = (subprocess.run([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        ref, cand = (run_with_input([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
         if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
             differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
         passed += 1
@@ -1603,7 +1603,7 @@ def check_modules(ref_jq, candidate, work, env):
               ['-L', 'lib', '-c', 'import "args" as d; [., d::ac]'], ['-L', 'lib', '-nc', 'import "around" as d; d::h, d::i'], ['-L', 'lib', '-nc', 'import "zone" as d; d::z'], ['-L', 'lib', '-nc', 'import "args" as d; d::ac, d::ad'], ['-L', 'lib', '-nc', 'import "args" as d; [d::ac]'], ['-L', '~/../lib', '-nc', 'include "b"; g']]
     passed = 0
     for args in calls:
-        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
+        ref, cand = (run_with_input([str(tool), *args], cwd=top, env=here, input=b'1 2', capture_output=True, timeout=30) for tool in (ref_jq, candidate))
         if 'import "cy1" as d; d::u' in args and (cand.returncode != 3 or cand.stdout or b'circular import' not in cand.stderr):
             differ(f'circular import must fail cleanly: {cand!r}')
         # a message without a place in a program is the same as well
@@ -1687,7 +1687,7 @@ def check_module_facts(ref_jq, candidate, work, env):
     if truncates:
         print('note: host jq truncates module names at NUL. Checking rejection separately for two inputs.')
     for args, data in calls:
-        ref, cand = (subprocess.run([str(tool), *args], cwd=top, env={**env, 'HOME': str(top / 'none')}, input=data, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
+        ref, cand = (run_with_input([str(tool), *args], cwd=top, env={**env, 'HOME': str(top / 'none')}, input=data, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
         if truncates and b'\\u0000' in data:
             if args[-1] == 'modulemeta':
                 expected = (0, b'{"deps":[],"defs":["b/0"]}\n', b'jq: error (at <stdin>:1): Module path contains a NUL byte\n')
