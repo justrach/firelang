@@ -76,6 +76,15 @@ func prove(src string, args ...string) error {
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
+	// Only programs get the standard library. Each library still has to
+	// pass --package on its own, before it can be part of a program.
+	if args[0] == "--check" {
+		std, err := os.ReadFile(filepath.Join(filepath.Dir(self), "..", "std", "std.fire"))
+		if err != nil {
+			return fmt.Errorf("this copy of Fire is incomplete: %w", err)
+		}
+		src += "\n#std\n" + string(std)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(self), exe), args...)

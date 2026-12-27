@@ -180,3 +180,16 @@ test('restricted mode only indexes local source', async t => {
   assert.equal(await request('hover', uri, text, text.indexOf('+')), null);
   assert.match((await request('hover', uri, text, text.lastIndexOf('next'))).contents.value, /requires i < n/);
 });
+
+test('an initialized project can use the standard library', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-lsp-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'fire.toml'), 'name = "demo"\n');
+  const main = URI.file(path.join(root, 'src/main.fire')).toString();
+  const starter = fs.readFileSync(path.join(repo, 'std/new/main.fire'), 'utf8');
+  const { open } = await start(t);
+  assert.deepEqual(await open(main, starter), []);
+  const [unfinished] = await open('untitled:unfinished.fire', 'def f() : u64 := 1 +');
+  assert.equal(unfinished.message, 'expected an expression, at the end of the file');
+});

@@ -111,15 +111,21 @@ async function check(state, configured, documents) {
   if (base + bytes.length > limit || bytes.includes(0) || prefix.includes('\0')) {
     throw new Error('Fire expects at most 1 MiB of source, including dependencies, with no NUL bytes.');
   }
+  const std = await fs.promises.readFile(path.resolve(path.dirname(binary), '../std/std.fire'), { encoding: 'utf8', signal });
   signal.throwIfAborted();
-  const { failed, stderr, stdout } = await run(binary, '--editor', prefix + state.text, path.dirname(binary), signal);
+  // Like the launcher, keep the standard library after the user's source.
+  const { failed, stderr, stdout } = await run(binary, '--editor', prefix + state.text + '\n#std\n' + std,
+    path.dirname(binary), signal);
   if (failed) {
     const error = /^firec: byte (\d+): ([^\r\n]+)/m.exec(stderr);
     if (!error) throw new Error(stderr.replace(/^fire-proof .*$/gm, '').trim() || 'Fire check failed.');
     if (error[2].startsWith('expected --check,')) throw new Error('Update firec: this version lacks --editor support.');
     const at = Number(error[1]);
     if (at < base) throw new Error(`${at < lockBytes ? 'fire.lock' : 'src/main.fire'}: ${error[2]}`);
-    return { prefix, error: { offset: bytes.toString('utf8', 0, at - base).length, message: error[2] } };
+    // Behind the buffer the compiler quotes the mark of the library. Say what the launcher says.
+    const message = at < base + bytes.length ? error[2]
+      : error[2].replace(/ \(line \d+, column \d+\): .*/, '') + ', at the end of the file';
+    return { prefix, error: { offset: bytes.toString('utf8', 0, at - base).length, message } };
   }
   if (stdout) throw new Error('Unexpected compiler output. Check fire.compilerPath.');
   return { prefix, notes: proofNotes(stderr, bytes, base) };
