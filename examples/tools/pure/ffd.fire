@@ -2496,40 +2496,52 @@ partial def excludeHere(a: ByteBuf, q: u64) : ByteBuf :=
   let a2 := if split then add(a1, Bit.add(new, lCount()), lSplit()) else a1;
   pushWord(put(put(a2, Bit.add(q, qList()), new), Bit.add(q, qOuter()), if outer = 0 then list else outer), q)
 
+-- Load the directory's own rules. Keep the inherited list as is unless
+-- a repository boundary or a new block changes it. An unsuccessful read
+-- can still set aStarved, so keep the arena returned by loadOwn.
+partial def enterRules(a: ByteBuf, cfg: Bytes, q: u64, bits: u64, dir: u64, found: u64, skip: u64, prefix: Bytes) : ByteBuf uses [Io] :=
+  let list := at(byteBufBytes(a), Bit.add(q, qList()));
+  let vcs := !has(bits, bNoVcs());
+  let border := vcs && !has(bits, bNoRequireGit()) && Bit.and(found, 3) != 0;
+  let before := at(byteBufBytes(a), Bit.add(list, lGit())) != 0;
+  let git := vcs && (before || border);
+  let a1 := loadOwn(a, cfg, prefix, dir, found, git);
+  let e1 := ownElements(byteBuf(0), byteBufBytes(a1), kFdignore(), skip, 0, 0);
+  let a2 := if !border && byteBufLen(e1) = 0 then a1 else
+    let first := Bit.add(list, lFirst());
+    let last := Bit.add(first, Bit.mul(lNumber(at(byteBufBytes(a1), Bit.add(list, lCount()))), eSize()));
+    let e2 := inherit(e1, byteBufBytes(a1), first, last, border);
+    let cwd := at(byteBufBytes(a1), Bit.add(list, lCwd()));
+    let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), cwd, 0, 0) else e2;
+    let new := wordCount(byteBufBytes(a1));
+    put(put(newList(a1, byteBufBytes(e3), git, cwd), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list);
+  let a3 := pushWord(a2, q);
+  if has(bits, bAround()) then excludeHere(a3, q) else a3
+
 -- Give record `q`, which is on top, the list for the entries of its directory, names[i..].
 partial def enter(a: ByteBuf, cfg: Bytes, names: Bytes, i: u64, q: u64, bits: u64) : ByteBuf uses [Io] :=
   if Bit.and(bits, bRules() + bNoIgnore()) != bRules() then (if has(bits, bAround()) then excludeHere(a, q) else a) else
   let there := special(names, i, 0);
   if there = 0 then (if has(bits, bAround()) then excludeHere(a, q) else a) else
   let n := at(byteBufBytes(a), Bit.add(q, qLength()));
-  let prefix := appendRange(byteBuf(0), byteBufBytes(a), Bit.shl(Bit.add(q, qPrefix()), 3), n);
-  let found := followed(cfg, byteBufBytes(prefix), there);
-  let list := at(byteBufBytes(a), Bit.add(q, qList()));
-  let vcs := !has(bits, bNoVcs());
-  let border := vcs && !has(bits, bNoRequireGit()) && Bit.and(found, 3) != 0;
-  let before := at(byteBufBytes(a), Bit.add(list, lGit())) != 0;
-  let git := vcs && (before || border);
   -- Windows resolves relative handles back to paths. Keep the path lookup
   -- there, with --base-directory and near the system path limit.
   let state := at(byteBufBytes(a), q);
   let longest := lit(".git/info/exclude");
   let byPath := Io.target = 2 || Io.target = 5 || at(cfg, cWhere()) != 0;
   let dir := if state < 2 || byPath || tooLong(Bit.add(n, byteLen(longest)), bits) then Io.cwd else state - 2;
-  let a1 := loadOwn(a, cfg, byteBufBytes(prefix), dir, found, git);
   -- fd takes "./" from the front of a path twice, but once from that of a directory with rules. If both
   -- are there, it no longer sees that the path is below the directory.
-  let skip := if startsWith(byteBufBytes(prefix), lit("././")) then 4 else n;
-  let e1 := ownElements(byteBuf(0), byteBufBytes(a1), kFdignore(), skip, 0, 0);
-  let changed := border || byteBufLen(e1) > 0;
-  let first := Bit.add(list, lFirst());
-  let last := Bit.add(first, Bit.mul(lNumber(at(byteBufBytes(a1), Bit.add(list, lCount()))), eSize()));
-  let e2 := inherit(e1, byteBufBytes(a1), first, last, border);
-  let cwd := at(byteBufBytes(a1), Bit.add(list, lCwd()));
-  let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), cwd, 0, 0) else e2;
-  let new := wordCount(byteBufBytes(a1));
-  let a2 := if changed then put(put(newList(a1, byteBufBytes(e3), git, cwd), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list) else a1;
-  let a3 := pushWord(a2, q);
-  if has(bits, bAround()) then excludeHere(a3, q) else a3
+  let start := Bit.shl(Bit.add(q, qPrefix()), 3);
+  let skip := if n >= 4 && equalAt(byteBufBytes(a), start, lit("././"), 0) then 4 else n;
+  -- Descriptor-relative opens only need the entry name. Links, unknown
+  -- marker types and linked worktrees still need a copy of the path.
+  if dir != Io.cwd && Bit.and(there, foundGitFile() + foundGitLink() + foundJjLink()) = 0 then
+    enterRules(a, cfg, q, bits, dir, there, skip, lit(""))
+  else
+  let prefix := appendRange(byteBuf(0), byteBufBytes(a), start, n);
+  let found := followed(cfg, byteBufBytes(prefix), there);
+  enterRules(a, cfg, q, bits, dir, found, skip, byteBufBytes(prefix))
 
 -- Entry filters.
 

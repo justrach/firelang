@@ -754,10 +754,32 @@ def check_nested_rules(candidate, ref_fd, base, env):
         write(repo / 'deep/via-link.txt')
     (cwd / 'alias').symlink_to('tree/left', target_is_directory=True)
 
+    # Empty rule files keep both inherited lists. A nested repository
+    # drops outer Git rules even if its own exclude file is missing.
+    admin = cwd / 'admin'
+    write(admin / 'worktrees/wt/commondir', '../..\n')
+    write(admin / 'info/exclude', 'linked.txt\n')
+    # With a ././ prefix, fd no longer applies the anchored /sub/local.txt rule.
+    roots = [f'repos/{side}' for side in sides]
+    for root in roots:
+        outer = cwd / root
+        (outer / '.git').mkdir(parents=True)
+        write(outer / '.gitignore', 'outer.txt\n')
+        write(outer / '.ignore', '/sub/local.txt\nplain.txt\n')
+        inner = outer / 'sub'
+        write(inner / '.fdignore', '')
+        write(inner / '.ignore', '# no rules\n')
+        for name in ('outer.txt', 'plain.txt', 'local.txt', 'linked.txt', 'visible.txt'):
+            write(inner / name)
+    (cwd / 'repos/right/sub/.git').mkdir()
+    write(cwd / 'repos/north/sub/.git', f'gitdir: {admin}/worktrees/wt\n')
+    (cwd / 'repos/south/sub/.git').symlink_to('../../north/sub/.git')
+
     passed = 0
     for j in ('-j1', '-j4'):
         for paths in (['.', 'tree'], ['.', *(f'tree/{s}' for s in sides)],
                       ['--base-directory', 'tree', '.', *sides],
+                      ['.', *roots], ['.', *(f'././{root}' for root in roots)],
                       ['-L', '.', 'alias'], ['--no-require-git', '.', 'tree'], ['-I', '.', 'tree']):
             args = [j, '--max-buffer-time', '100000', '--show-errors', '-0', '-e', 'txt', *paths]
             ref, cand = (run_tool(tool, args, cwd, env) for tool in (ref_fd, candidate))
@@ -967,6 +989,22 @@ def check_rule_roots(candidate, ref_fd, base):
         compare(['-j1', *options, '.', 'patterns'])
     for pattern in (r'(aab|bar)$', r'^(bar|zoo)\b', r'(a+|b)z', r'b|aba', r'^a?$|^z'):
         compare(['-j4', pattern, 'patterns'])
+
+    # One root warms both patterns and loads two levels of rules before
+    # nine differently sized directory records split into four batches.
+    # Workers reuse alpha transitions and learn gamma in private.
+    root = buckets / 'seeds'
+    write(root / '.ignore', 'drop-1.rs\n')
+    write(root / 'alpha-37.rs')
+    write(root / 'branch/.ignore', 'drop-2.rs\n')
+    write(root / 'branch/beta-42.rs')
+    for i in range(9):
+        child = root / 'branch' / ('node' + 'x' * (8 * i))
+        for name in ('alpha-37.rs', f'gamma-{i}.rs', 'drop-1.rs', 'drop-2.rs', 'gamma-99.rs', 'gamma-x.rs'):
+            write(child / name)
+    for workers in ('-j1', '-j4'):
+        compare([workers, '--max-buffer-time', '100000', '-0', '-t', 'f', '-E', 'gamma-99.rs',
+                 '--and', r'\b[0-9]{1,2}\.rs$', '^(alpha|beta|gamma|drop)-', 'seeds'])
     return passed
 
 
