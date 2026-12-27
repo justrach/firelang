@@ -1,10 +1,16 @@
 // Public CoreML + IOSurface + Metal 4 ANE offload runtime (100% public Apple APIs).
 #import <CoreML/CoreML.h>
+#import <CoreML/MLComputePlan.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "sys_metal_ane_mil.h"
@@ -36,18 +42,42 @@ typedef struct {
 } FireAneModel;
 
 typedef struct {
+    dev_t dev;
+    ino_t ino;
+    struct timespec mtime;
+    off_t size;
+} FireAneFileStamp;
+
+typedef struct {
+    int valid;
+    int has_weights;
+    int has_digest;
+    FireAneFileStamp dir;
+    FireAneFileStamp cd;
+    FireAneFileStamp mil;
+    FireAneFileStamp weights;
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+} FireAneArtifactStamp;
+
+typedef struct {
     uint64_t key;
     NSString *path;
     FireAneModel model;
+    int verified;
+    int verify_failed;
+    char err[512];
 } FireAnePreloadEntry;
 
 typedef struct {
     uint64_t key;
     NSString *path;
+    NSString *resolved_dir;
     NSURL *url;
     FireAneModel model;
+    FireAneArtifactStamp stamp;
     int ok;
-    char err[256];
+    int verified;
+    char err[512];
 } FireAnePreloadSlot;
 
 typedef struct {
@@ -128,12 +158,36 @@ static void release_model_slot(FireAneModel *m) {
 }
 
 static void clear_preloads(FireAneState *st) API_AVAILABLE(macos(26.0)) {
-    for (int i = 0; i < st->preload_cnt; ++i) {
+    int cnt = st->preload_cnt;
+    if (cnt > FIRE_ANE_MAX_MODELS) cnt = FIRE_ANE_MAX_MODELS;
+    for (int i = 0; i < cnt; ++i) {
         release_model_slot(&st->preloads[i].model);
         st->preloads[i].path = nil;
         st->preloads[i].key = 0;
+        st->preloads[i].verified = 0;
+        st->preloads[i].verify_failed = 0;
+        st->preloads[i].err[0] = '\0';
     }
     st->preload_cnt = 0;
+}
+
+static void invalidate_preloads_for_key(FireAneState *st, uint64_t key, NSString *cPath) API_AVAILABLE(macos(26.0)) {
+    if (!st || st->preload_cnt <= 0) return;
+    int cnt = st->preload_cnt;
+    if (cnt > FIRE_ANE_MAX_MODELS) cnt = FIRE_ANE_MAX_MODELS;
+    for (int i = 0; i < cnt; ++i) {
+        if (!st->preloads[i].model.model && !st->preloads[i].verify_failed) continue;
+        int key_match = (st->preloads[i].key == key);
+        int path_match = (cPath && st->preloads[i].path && [st->preloads[i].path isEqualToString:cPath]);
+        if (key_match || path_match) {
+            release_model_slot(&st->preloads[i].model);
+            st->preloads[i].path = nil;
+            st->preloads[i].key = 0;
+            st->preloads[i].verified = 0;
+            st->preloads[i].verify_failed = 0;
+            st->preloads[i].err[0] = '\0';
+        }
+    }
 }
 
 static void ane_cleanup_cb(void *raw, uint64_t buf_h) {
@@ -171,6 +225,639 @@ static FireAneState *ane_ensure_state(FireMetalCtx *c) API_AVAILABLE(macos(26.0)
     }
     c->ane_state = st; c->ane_cleanup = ane_cleanup_cb;
     return st;
+}
+
+static pthread_mutex_t g_ane_plan_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_ane_plan_cv = PTHREAD_COND_INITIALIZER;
+static int g_ane_plan_inflight = 0;
+
+enum { FIRE_ANE_VERIFIED_DIGEST_CAP = 64 };
+static uint8_t g_verified_mil_digests[FIRE_ANE_VERIFIED_DIGEST_CAP][CC_SHA256_DIGEST_LENGTH];
+static size_t g_verified_mil_cnt = 0;
+static size_t g_verified_mil_next = 0;
+static _Atomic uint64_t g_plan_clone_seq = 0;
+
+static void sha256_update_u64_le(CC_SHA256_CTX *ctx, uint64_t v) {
+    uint8_t le[8];
+    for (int i = 0; i < 8; ++i) le[i] = (uint8_t)((v >> (i * 8)) & 0xFFu);
+    CC_SHA256_Update(ctx, le, 8);
+}
+
+static NSString *resolve_mlmodelc_dir(NSURL *url) {
+    if (!url) return nil;
+    NSString *dir = [url URLByResolvingSymlinksInPath].path;
+    if (!dir || dir.length == 0) dir = url.path;
+    if (!dir || dir.length == 0) return nil;
+    return dir;
+}
+
+static int capture_artifact_stamp_dir(NSString *dir, FireAneArtifactStamp *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (!dir || dir.length == 0 || !dir.UTF8String || !out) return 0;
+
+    struct stat dst;
+    if (stat(dir.UTF8String, &dst) != 0 || !S_ISDIR(dst.st_mode)) {
+        return 0;
+    }
+
+    NSString *coremlPath = [dir stringByAppendingPathComponent:@"coremldata.bin"];
+    NSString *milPath = [dir stringByAppendingPathComponent:@"model.mil"];
+    if (!coremlPath.UTF8String || !milPath.UTF8String) return 0;
+
+    struct stat cst, mst;
+    if (stat(coremlPath.UTF8String, &cst) != 0 || !S_ISREG(cst.st_mode) || cst.st_size <= 0) {
+        return 0;
+    }
+    if (stat(milPath.UTF8String, &mst) != 0 || !S_ISREG(mst.st_mode) || mst.st_size <= 0) {
+        return 0;
+    }
+
+    out->dir = (FireAneFileStamp){ dst.st_dev, dst.st_ino, dst.st_mtimespec, dst.st_size };
+    out->cd = (FireAneFileStamp){ cst.st_dev, cst.st_ino, cst.st_mtimespec, cst.st_size };
+    out->mil = (FireAneFileStamp){ mst.st_dev, mst.st_ino, mst.st_mtimespec, mst.st_size };
+
+    NSString *weightPath = [dir stringByAppendingPathComponent:@"weights/weight.bin"];
+    if (!weightPath.UTF8String) {
+        memset(out, 0, sizeof(*out));
+        return 0;
+    }
+    struct stat wst;
+    if (stat(weightPath.UTF8String, &wst) == 0) {
+        if (!S_ISREG(wst.st_mode)) {
+            memset(out, 0, sizeof(*out));
+            return 0;
+        }
+        out->has_weights = 1;
+        out->weights = (FireAneFileStamp){ wst.st_dev, wst.st_ino, wst.st_mtimespec, wst.st_size };
+    } else if (errno == ENOENT || errno == ENOTDIR) {
+        out->has_weights = 0;
+    } else {
+        memset(out, 0, sizeof(*out));
+        return 0;
+    }
+    out->has_digest = 0;
+    out->valid = 1;
+    return 1;
+}
+
+static int file_stamps_equal(const FireAneFileStamp *a, const FireAneFileStamp *b) {
+    return a->dev == b->dev &&
+           a->ino == b->ino &&
+           a->mtime.tv_sec == b->mtime.tv_sec &&
+           a->mtime.tv_nsec == b->mtime.tv_nsec &&
+           a->size == b->size;
+}
+
+static int artifact_stamps_equal(const FireAneArtifactStamp *a, const FireAneArtifactStamp *b) {
+    if (!a || !b || !a->valid || !b->valid) return 0;
+    if (a->has_weights != b->has_weights) return 0;
+    if (a->has_digest != b->has_digest) return 0;
+    if (!file_stamps_equal(&a->dir, &b->dir)) return 0;
+    if (!file_stamps_equal(&a->cd, &b->cd)) return 0;
+    if (!file_stamps_equal(&a->mil, &b->mil)) return 0;
+    if (a->has_weights && !file_stamps_equal(&a->weights, &b->weights)) return 0;
+    if (a->has_digest && memcmp(a->digest, b->digest, CC_SHA256_DIGEST_LENGTH) != 0) return 0;
+    return 1;
+}
+
+static int compute_mlmodelc_mil_digest_dir(NSString *dir,
+                                           uint8_t out_digest[CC_SHA256_DIGEST_LENGTH],
+                                           FireAneArtifactStamp *out_stamp) {
+    if (out_stamp) memset(out_stamp, 0, sizeof(*out_stamp));
+    if (!dir || dir.length == 0 || !out_digest) return 0;
+
+    const NSUInteger kMaxFileBytes = 16u * 1024u * 1024u;
+    FireAneArtifactStamp stamp_before;
+    if (!capture_artifact_stamp_dir(dir, &stamp_before) || !stamp_before.valid) return 0;
+    if (stamp_before.cd.size <= 0 || stamp_before.cd.size > (off_t)kMaxFileBytes) return 0;
+    if (stamp_before.mil.size <= 0 || stamp_before.mil.size > (off_t)kMaxFileBytes) return 0;
+
+    NSString *coremlPath = [dir stringByAppendingPathComponent:@"coremldata.bin"];
+    NSString *milPath = [dir stringByAppendingPathComponent:@"model.mil"];
+    NSData *coreml = [NSData dataWithContentsOfFile:coremlPath options:0 error:nil];
+    NSData *mil = [NSData dataWithContentsOfFile:milPath options:0 error:nil];
+    if (!coreml || (off_t)coreml.length != stamp_before.cd.size) return 0;
+    if (!mil || (off_t)mil.length != stamp_before.mil.size) return 0;
+
+    if (!stamp_before.has_weights &&
+        memmem(mil.bytes, mil.length, "@model_path/weights/", 20) != NULL) {
+        return 0;
+    }
+
+    FireAneArtifactStamp stamp_after;
+    if (!capture_artifact_stamp_dir(dir, &stamp_after) ||
+        !artifact_stamps_equal(&stamp_before, &stamp_after)) {
+        return 0;
+    }
+
+    uint8_t has_weights = stamp_after.has_weights ? 1 : 0;
+    uint64_t weight_bytes = has_weights ? (uint64_t)stamp_after.weights.size : 0;
+
+    static const char kDomain[] = "FANE_MIL_PLAN_V1";
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+    CC_SHA256_Update(&sha, kDomain, (CC_LONG)sizeof(kDomain));
+    sha256_update_u64_le(&sha, (uint64_t)coreml.length);
+    CC_SHA256_Update(&sha, coreml.bytes, (CC_LONG)coreml.length);
+    sha256_update_u64_le(&sha, (uint64_t)mil.length);
+    CC_SHA256_Update(&sha, mil.bytes, (CC_LONG)mil.length);
+    CC_SHA256_Update(&sha, &has_weights, 1);
+    sha256_update_u64_le(&sha, weight_bytes);
+    CC_SHA256_Final(out_digest, &sha);
+
+    if (out_stamp) {
+        stamp_after.has_digest = 1;
+        memcpy(stamp_after.digest, out_digest, CC_SHA256_DIGEST_LENGTH);
+        *out_stamp = stamp_after;
+    }
+    return 1;
+}
+
+static int lookup_verified_mil_digest(const uint8_t digest[CC_SHA256_DIGEST_LENGTH]) {
+    pthread_mutex_lock(&g_ane_plan_mu);
+    int found = 0;
+    for (size_t i = 0; i < g_verified_mil_cnt; ++i) {
+        if (memcmp(g_verified_mil_digests[i], digest, CC_SHA256_DIGEST_LENGTH) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_ane_plan_mu);
+    return found;
+}
+
+static void record_verified_mil_digest(const uint8_t digest[CC_SHA256_DIGEST_LENGTH]) {
+    pthread_mutex_lock(&g_ane_plan_mu);
+    for (size_t i = 0; i < g_verified_mil_cnt; ++i) {
+        if (memcmp(g_verified_mil_digests[i], digest, CC_SHA256_DIGEST_LENGTH) == 0) {
+            pthread_mutex_unlock(&g_ane_plan_mu);
+            return;
+        }
+    }
+    memcpy(g_verified_mil_digests[g_verified_mil_next], digest, CC_SHA256_DIGEST_LENGTH);
+    g_verified_mil_next = (g_verified_mil_next + 1) % FIRE_ANE_VERIFIED_DIGEST_CAP;
+    if (g_verified_mil_cnt < FIRE_ANE_VERIFIED_DIGEST_CAP) g_verified_mil_cnt++;
+    pthread_mutex_unlock(&g_ane_plan_mu);
+}
+
+static int verify_src_dir_matches_stamp(NSString *srcDir, const FireAneArtifactStamp *expected_stamp) {
+    if (!expected_stamp || !expected_stamp->valid) return 0;
+    FireAneArtifactStamp chk_stamp;
+    memset(&chk_stamp, 0, sizeof(chk_stamp));
+    int ok = 0;
+    if (expected_stamp->has_digest) {
+        uint8_t chk_d[CC_SHA256_DIGEST_LENGTH];
+        ok = compute_mlmodelc_mil_digest_dir(srcDir, chk_d, &chk_stamp);
+    } else {
+        ok = capture_artifact_stamp_dir(srcDir, &chk_stamp);
+    }
+    return ok && artifact_stamps_equal(expected_stamp, &chk_stamp);
+}
+
+static NSURL *create_fresh_plan_clone_url_dir(NSString *srcDir,
+                                              const FireAneArtifactStamp *expected_stamp,
+                                              uint64_t nonce,
+                                              NSString **out_parent_dir) {
+    if (out_parent_dir) *out_parent_dir = nil;
+    if (!srcDir || srcDir.length == 0) return nil;
+    if (!expected_stamp || !expected_stamp->valid) return nil;
+    if (!verify_src_dir_matches_stamp(srcDir, expected_stamp)) {
+        return nil;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:srcDir error:nil];
+    if (!entries || entries.count == 0) return nil;
+
+    NSString *tmplStr = [NSTemporaryDirectory() stringByAppendingPathComponent:@".fane_plan_XXXXXX"];
+    const char *tmplFs = tmplStr.fileSystemRepresentation;
+    if (!tmplFs) return nil;
+    size_t tmplLen = strlen(tmplFs);
+    char *tmplBuf = (char *)malloc(tmplLen + 1);
+    if (!tmplBuf) return nil;
+    memcpy(tmplBuf, tmplFs, tmplLen + 1);
+    char *created = mkdtemp(tmplBuf);
+    if (!created) {
+        free(tmplBuf);
+        return nil;
+    }
+    NSString *parentDir = [fm stringWithFileSystemRepresentation:created length:strlen(created)];
+    free(tmplBuf);
+    if (!parentDir) return nil;
+
+    NSString *tmpDir = [parentDir stringByAppendingPathComponent:@"model.mlmodelc"];
+    NSError *err = nil;
+    if (![fm createDirectoryAtPath:tmpDir withIntermediateDirectories:NO attributes:nil error:&err]) {
+        [fm removeItemAtPath:parentDir error:nil];
+        return nil;
+    }
+
+    int saw_mil = 0;
+    for (NSString *entry in entries) {
+        NSString *src = [srcDir stringByAppendingPathComponent:entry];
+        NSString *dst = [tmpDir stringByAppendingPathComponent:entry];
+        if ([entry isEqualToString:@"model.mil"]) {
+            NSData *milData = [NSData dataWithContentsOfFile:src options:0 error:nil];
+            if (!milData || milData.length == 0) {
+                [fm removeItemAtPath:parentDir error:nil];
+                return nil;
+            }
+            NSMutableData *mod = [NSMutableData dataWithCapacity:milData.length + 65];
+            [mod appendData:milData];
+            uint8_t pad[65];
+            for (int b = 0; b < 64; ++b) {
+                pad[b] = ((nonce >> b) & 1ULL) ? (uint8_t)'\t' : (uint8_t)' ';
+            }
+            pad[64] = (uint8_t)'\n';
+            [mod appendBytes:pad length:sizeof(pad)];
+            NSError *werr = nil;
+            if (![mod writeToFile:dst options:0 error:&werr]) {
+                [fm removeItemAtPath:parentDir error:nil];
+                return nil;
+            }
+            saw_mil = 1;
+        } else if ([entry isEqualToString:@"weights"]) {
+            NSError *lerr = nil;
+            if (![fm createSymbolicLinkAtPath:dst withDestinationPath:src error:&lerr]) {
+                NSError *cerr = nil;
+                if (![fm copyItemAtPath:src toPath:dst error:&cerr]) {
+                    [fm removeItemAtPath:parentDir error:nil];
+                    return nil;
+                }
+            }
+        } else {
+            NSError *cerr = nil;
+            if (![fm copyItemAtPath:src toPath:dst error:&cerr]) {
+                [fm removeItemAtPath:parentDir error:nil];
+                return nil;
+            }
+        }
+    }
+
+    if (!saw_mil) {
+        [fm removeItemAtPath:parentDir error:nil];
+        return nil;
+    }
+    if (!verify_src_dir_matches_stamp(srcDir, expected_stamp)) {
+        [fm removeItemAtPath:parentDir error:nil];
+        return nil;
+    }
+    if (out_parent_dir) *out_parent_dir = parentDir;
+    return [NSURL fileURLWithPath:tmpDir isDirectory:YES];
+}
+
+API_AVAILABLE(macos(14.4))
+@interface FireAnePlanBox : NSObject
+@property (nonatomic, assign) int done;
+@property (nonatomic, assign) int timedOut;
+@property (nonatomic, copy, nullable) NSString *cleanupDir;
+@property (nonatomic, copy, nullable) NSString *extraCleanupDir;
+@property (nonatomic, strong, nullable) MLComputePlan *plan;
+@property (nonatomic, strong, nullable) NSError *planErr;
+@end
+
+@implementation FireAnePlanBox
+@end
+
+typedef struct {
+    int conv_total;
+    int conv_ane;
+    int non_ane;
+    int nil_usage;
+    char first_offender[256];
+    char first_nil_op[128];
+} FireAnePlanStats;
+
+static int is_constexpr_op_name(NSString *name) {
+    if (!name) return 0;
+    return [name isEqualToString:@"const"] ||
+           [name hasSuffix:@".const"] ||
+           [name containsString:@"constexpr"];
+}
+
+static int is_conv_op_name(NSString *name) {
+    if (!name) return 0;
+    return [name isEqualToString:@"conv"] ||
+           [name hasSuffix:@".conv"];
+}
+
+static NSString *ane_device_name(id<MLComputeDeviceProtocol> dev) API_AVAILABLE(macos(14.4)) {
+    if (!dev) return @"none";
+    if ([dev isKindOfClass:[MLNeuralEngineComputeDevice class]]) return @"ANE";
+    if ([dev isKindOfClass:[MLGPUComputeDevice class]]) return @"GPU";
+    if ([dev isKindOfClass:[MLCPUComputeDevice class]]) return @"CPU";
+    return NSStringFromClass([dev class]) ?: @"unknown";
+}
+
+static void walk_program_block(MLComputePlan *plan, MLModelStructureProgramBlock *block,
+                               FireAnePlanStats *stats) API_AVAILABLE(macos(14.4)) {
+    if (!block) return;
+    for (MLModelStructureProgramOperation *op in block.operations) {
+        NSString *name = op.operatorName ?: @"<unknown>";
+        if (!is_constexpr_op_name(name)) {
+            int is_conv = is_conv_op_name(name);
+            if (is_conv) stats->conv_total++;
+            MLComputePlanDeviceUsage *usage = [plan computeDeviceUsageForMLProgramOperation:op];
+            if (!usage) {
+                stats->nil_usage++;
+                if (!stats->first_nil_op[0]) {
+                    snprintf(stats->first_nil_op, sizeof(stats->first_nil_op),
+                             "%s", name.UTF8String ?: "<unknown>");
+                }
+            } else {
+                id<MLComputeDeviceProtocol> pref = usage.preferredComputeDevice;
+                if (pref && [pref isKindOfClass:[MLNeuralEngineComputeDevice class]]) {
+                    if (is_conv) stats->conv_ane++;
+                } else {
+                    stats->non_ane++;
+                    if (!stats->first_offender[0]) {
+                        NSMutableArray<NSString *> *sups = [NSMutableArray array];
+                        for (id<MLComputeDeviceProtocol> sd in usage.supportedComputeDevices) {
+                            [sups addObject:ane_device_name(sd)];
+                        }
+                        NSString *supStr = sups.count ? [sups componentsJoinedByString:@"+"] : @"none";
+                        snprintf(stats->first_offender, sizeof(stats->first_offender),
+                                 "%s on %s (supported: %s)",
+                                 name.UTF8String ?: "<unknown>",
+                                 ane_device_name(pref).UTF8String ?: "none",
+                                 supStr.UTF8String ?: "none");
+                    }
+                }
+            }
+        }
+        for (MLModelStructureProgramBlock *sub in op.blocks) {
+            walk_program_block(plan, sub, stats);
+        }
+    }
+}
+
+static int64_t timespec_rem_ns(const struct timespec *deadline) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    int64_t ds = (int64_t)deadline->tv_sec - (int64_t)now.tv_sec;
+    int64_t dn = (int64_t)deadline->tv_nsec - (int64_t)now.tv_nsec;
+    if (ds < 0 || (ds == 0 && dn <= 0)) return 0;
+    if (ds > 3600) ds = 3600;
+    return ds * 1000000000LL + dn;
+}
+
+static int ane_load_compute_plan_once(NSURL *url, const struct timespec *deadline,
+                                      NSString * _Nullable cleanup_dir,
+                                      int * _Nullable out_cleanup_deferred,
+                                      NSString * _Nullable extra_cleanup_dir,
+                                      int * _Nullable out_extra_deferred,
+                                      MLComputePlan * _Nullable *out_plan,
+                                      char *err_buf, size_t err_cap,
+                                      int *out_stalled) API_AVAILABLE(macos(14.4)) {
+    if (out_plan) *out_plan = nil;
+    if (out_stalled) *out_stalled = 0;
+    if (out_cleanup_deferred) *out_cleanup_deferred = 0;
+    if (out_extra_deferred) *out_extra_deferred = 0;
+
+    pthread_mutex_lock(&g_ane_plan_mu);
+    while (g_ane_plan_inflight) {
+        int rc = pthread_cond_timedwait(&g_ane_plan_cv, &g_ane_plan_mu, deadline);
+        if (rc == ETIMEDOUT) break;
+    }
+    if (g_ane_plan_inflight) {
+        pthread_mutex_unlock(&g_ane_plan_mu);
+        if (out_stalled) *out_stalled = 1;
+        if (err_buf && err_cap > 0)
+            snprintf(err_buf, err_cap, "ANE verify failed: previous MLComputePlan load still in flight");
+        return 0;
+    }
+    if (timespec_rem_ns(deadline) <= 0) {
+        pthread_mutex_unlock(&g_ane_plan_mu);
+        if (out_stalled) *out_stalled = 0;
+        if (err_buf && err_cap > 0)
+            snprintf(err_buf, err_cap, "ANE verify failed: MLComputePlan deadline expired before start");
+        return 0;
+    }
+    g_ane_plan_inflight = 1;
+    pthread_mutex_unlock(&g_ane_plan_mu);
+
+    FireAnePlanBox *box = [[FireAnePlanBox alloc] init];
+    box.cleanupDir = cleanup_dir;
+    box.extraCleanupDir = extra_cleanup_dir;
+    MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
+    cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+
+    [MLComputePlan loadContentsOfURL:url
+                       configuration:cfg
+                   completionHandler:^(MLComputePlan * _Nullable cp, NSError * _Nullable err) {
+        pthread_mutex_lock(&g_ane_plan_mu);
+        box.plan = cp;
+        box.planErr = err;
+        box.done = 1;
+        int was_timed_out = box.timedOut;
+        NSString *cd = was_timed_out ? box.cleanupDir : nil;
+        NSString *ecd = was_timed_out ? box.extraCleanupDir : nil;
+        box.cleanupDir = nil;
+        box.extraCleanupDir = nil;
+        g_ane_plan_inflight = 0;
+        pthread_cond_broadcast(&g_ane_plan_cv);
+        pthread_mutex_unlock(&g_ane_plan_mu);
+        if (cd || ecd) {
+            @autoreleasepool {
+                NSFileManager *fm = [NSFileManager defaultManager];
+                if (cd) [fm removeItemAtPath:cd error:nil];
+                if (ecd) [fm removeItemAtPath:ecd error:nil];
+            }
+        }
+    }];
+
+    pthread_mutex_lock(&g_ane_plan_mu);
+    while (!box.done) {
+        int rc = pthread_cond_timedwait(&g_ane_plan_cv, &g_ane_plan_mu, deadline);
+        if (rc == ETIMEDOUT) break;
+    }
+    int finished = box.done;
+    if (!finished) {
+        box.timedOut = 1;
+        if (out_cleanup_deferred) *out_cleanup_deferred = (cleanup_dir != nil) ? 1 : 0;
+        if (out_extra_deferred) *out_extra_deferred = (extra_cleanup_dir != nil) ? 1 : 0;
+    } else {
+        box.cleanupDir = nil;
+        box.extraCleanupDir = nil;
+    }
+    MLComputePlan *plan = finished ? box.plan : nil;
+    NSError *planErr = finished ? box.planErr : nil;
+    pthread_mutex_unlock(&g_ane_plan_mu);
+
+    if (!finished) {
+        if (out_stalled) *out_stalled = 1;
+        if (err_buf && err_cap > 0)
+            snprintf(err_buf, err_cap, "ANE verify failed: MLComputePlan load timed out (>30s)");
+        return 0;
+    }
+    if (!plan) {
+        if (err_buf && err_cap > 0)
+            snprintf(err_buf, err_cap, "ANE verify failed: MLComputePlan load error: %s",
+                     planErr.localizedDescription.UTF8String ?: "unknown");
+        return 0;
+    }
+    if (out_plan) *out_plan = plan;
+    return 1;
+}
+
+// Thread-safe public CoreML MLComputePlan ANE residency verifier.
+// Uses an in-process content-addressed MIL digest cache (passing plans only),
+// serializes MLComputePlan loading behind g_ane_plan_mu + g_ane_plan_cv with
+// a single bounded 30s CLOCK_REALTIME deadline and ARC-owned FireAnePlanBox,
+// revalidates artifact metadata + digest stamps against TOCTOU mutation on a
+// single resolved directory path, and falls back to a zero-copy perturbed temp
+// .mlmodelc clone when macOS 27.0 E5BundleCache returns zombie nil device usage.
+static int verify_ane_compute_plan_dir(NSString *dir,
+                                       NSString * _Nullable extra_cleanup_dir,
+                                       int * _Nullable out_extra_deferred,
+                                       char *err_buf, size_t err_cap,
+                                       int *out_stalled,
+                                       FireAneArtifactStamp *out_stamp) {
+    if (out_stalled) *out_stalled = 0;
+    if (out_stamp) memset(out_stamp, 0, sizeof(*out_stamp));
+    if (out_extra_deferred) *out_extra_deferred = 0;
+    if (!dir || dir.length == 0) {
+        if (err_buf && err_cap > 0) snprintf(err_buf, err_cap, "ANE verify failed: invalid model dir");
+        return 0;
+    }
+    if (@available(macOS 14.4, *)) {
+        @autoreleasepool {
+            NSURL *resolved_url = [NSURL fileURLWithPath:dir isDirectory:YES];
+
+            FireAneArtifactStamp pre_stamp;
+            memset(&pre_stamp, 0, sizeof(pre_stamp));
+            uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+            int has_digest = compute_mlmodelc_mil_digest_dir(dir, digest, &pre_stamp);
+            if (has_digest && pre_stamp.valid && lookup_verified_mil_digest(digest)) {
+                if (out_stamp) *out_stamp = pre_stamp;
+                return 1;
+            }
+            if (!pre_stamp.valid) {
+                capture_artifact_stamp_dir(dir, &pre_stamp);
+            }
+            if (!pre_stamp.valid) {
+                if (err_buf && err_cap > 0)
+                    snprintf(err_buf, err_cap, "ANE verify failed: could not stat model artifact");
+                return 0;
+            }
+
+            struct timespec deadline;
+            clock_gettime(CLOCK_REALTIME, &deadline);
+            deadline.tv_sec += 30;
+
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                NSURL *target_url = resolved_url;
+                NSURL *clone_url = nil;
+                NSString *clone_parent_dir = nil;
+                if (attempt >= 1) {
+                    uint64_t seq = atomic_fetch_add_explicit(&g_plan_clone_seq, 1, memory_order_relaxed);
+                    uint64_t nonce = clock_gettime_nsec_np(CLOCK_MONOTONIC) ^ ((uint64_t)getpid() << 32) ^ seq;
+                    clone_url = create_fresh_plan_clone_url_dir(dir, &pre_stamp, nonce, &clone_parent_dir);
+                    if (!clone_url) {
+                        if (err_buf && err_cap > 0) {
+                            snprintf(err_buf, err_cap,
+                                     "ANE verify failed: could not create fresh .mlmodelc clone after nil device usage");
+                        }
+                        return 0;
+                    }
+                    target_url = clone_url;
+                }
+
+                MLComputePlan *plan = nil;
+                int cleanup_deferred = 0;
+                int extra_deferred = 0;
+                int ok = ane_load_compute_plan_once(target_url, &deadline,
+                                                    clone_parent_dir, &cleanup_deferred,
+                                                    extra_cleanup_dir, &extra_deferred,
+                                                    &plan, err_buf, err_cap, out_stalled);
+                if (cleanup_deferred) clone_parent_dir = nil;
+                if (extra_deferred && out_extra_deferred) *out_extra_deferred = 1;
+                if (!ok) {
+                    if (clone_parent_dir) {
+                        [[NSFileManager defaultManager] removeItemAtPath:clone_parent_dir error:nil];
+                        clone_parent_dir = nil;
+                    }
+                    return 0;
+                }
+
+                MLModelStructureProgram *prog = plan.modelStructure.program;
+                int has_prog = (prog != nil);
+                FireAnePlanStats stats;
+                memset(&stats, 0, sizeof(stats));
+                if (has_prog) {
+                    NSArray<NSString *> *fnNames = [prog.functions.allKeys sortedArrayUsingSelector:@selector(compare:)];
+                    for (NSString *fnName in fnNames) {
+                        MLModelStructureProgramFunction *fn = prog.functions[fnName];
+                        walk_program_block(plan, fn.block, &stats);
+                    }
+                }
+                prog = nil;
+                plan = nil;
+                if (clone_parent_dir) {
+                    [[NSFileManager defaultManager] removeItemAtPath:clone_parent_dir error:nil];
+                    clone_parent_dir = nil;
+                }
+                clone_url = nil;
+
+                if (!has_prog) {
+                    if (err_buf && err_cap > 0)
+                        snprintf(err_buf, err_cap, "ANE verify failed: model has no MLProgram structure");
+                    return 0;
+                }
+                // Never retry genuine non-ANE (CPU/GPU) placements.
+                if (stats.non_ane > 0) {
+                    if (err_buf && err_cap > 0) {
+                        snprintf(err_buf, err_cap,
+                                 "ANE verify failed: %d non-ANE op(s) (first: %s; conv=%d/%d on ANE)",
+                                 stats.non_ane, stats.first_offender, stats.conv_ane, stats.conv_total);
+                    }
+                    return 0;
+                }
+                // Retry macOS 27.0 E5BundleCache zombie nil device-usage reports via a fresh clone within deadline.
+                if (stats.nil_usage > 0) {
+                    if (attempt < 2 && timespec_rem_ns(&deadline) > 0) {
+                        continue;
+                    }
+                    if (err_buf && err_cap > 0) {
+                        snprintf(err_buf, err_cap,
+                                 "ANE verify failed: %d op(s) missing device usage (nil) (first: %s; conv=%d/%d on ANE)",
+                                 stats.nil_usage, stats.first_nil_op[0] ? stats.first_nil_op : "<unknown>",
+                                 stats.conv_ane, stats.conv_total);
+                    }
+                    return 0;
+                }
+                if (stats.conv_total <= 0 || stats.conv_ane != stats.conv_total) {
+                    if (err_buf && err_cap > 0) {
+                        snprintf(err_buf, err_cap,
+                                 "ANE verify failed: expected conv ops on ANE (conv=%d/%d)",
+                                 stats.conv_ane, stats.conv_total);
+                    }
+                    return 0;
+                }
+                FireAneArtifactStamp post_stamp;
+                memset(&post_stamp, 0, sizeof(post_stamp));
+                uint8_t post_digest[CC_SHA256_DIGEST_LENGTH];
+                int post_ok = has_digest
+                    ? compute_mlmodelc_mil_digest_dir(dir, post_digest, &post_stamp)
+                    : capture_artifact_stamp_dir(dir, &post_stamp);
+                if (!pre_stamp.valid || !post_ok || !post_stamp.valid ||
+                    !artifact_stamps_equal(&pre_stamp, &post_stamp)) {
+                    if (err_buf && err_cap > 0) {
+                        snprintf(err_buf, err_cap, "ANE verify failed: model artifact mutated during verification");
+                    }
+                    return 0;
+                }
+                if (has_digest) record_verified_mil_digest(post_digest);
+                if (out_stamp) *out_stamp = post_stamp;
+                return 1;
+            }
+            return 0;
+        }
+    } else {
+        if (err_buf && err_cap > 0)
+            snprintf(err_buf, err_cap, "ANE verify failed: MLComputePlan requires macOS 14.4+");
+        return 0;
+    }
 }
 
 // Thread-safe CoreML model load helper: NEVER calls fire_sys_store_*,
@@ -213,37 +900,139 @@ static uint64_t register_loaded_model(FireAneState *st, FireAneModel *m) API_AVA
     return (uint64_t)slot;
 }
 
-static uint64_t register_mlmodel(FireAneState *st, NSURL *url, NSString *temp_path) API_AVAILABLE(macos(26.0)) {
+static uint64_t register_mlmodel(FireAneState *st, NSURL *url, NSString *temp_path,
+                                 int verify_ane) API_AVAILABLE(macos(26.0)) {
     int slot = 0;
     for (int i = 1; i < FIRE_ANE_MAX_MODELS; ++i) if (!st->models[i].model) { slot = i; break; }
     if (!slot) {
         if (temp_path) [[NSFileManager defaultManager] removeItemAtPath:temp_path error:nil];
         fire_metal_set_err("ANE model table full"); return 0;
     }
+    NSString *dir = resolve_mlmodelc_dir(url);
+    if (!dir || dir.length == 0) {
+        if (temp_path) [[NSFileManager defaultManager] removeItemAtPath:temp_path error:nil];
+        fire_metal_set_err("CoreML load failed: invalid model URL");
+        return 0;
+    }
+    NSURL *resolved_url = [NSURL fileURLWithPath:dir isDirectory:YES];
+    char err_buf[512] = {0};
+    FireAneArtifactStamp verified_stamp;
+    memset(&verified_stamp, 0, sizeof(verified_stamp));
+    int temp_deferred = 0;
+    if (verify_ane && !verify_ane_compute_plan_dir(dir, temp_path, &temp_deferred,
+                                                   err_buf, sizeof(err_buf),
+                                                   NULL, &verified_stamp)) {
+        if (temp_path && !temp_deferred) {
+            [[NSFileManager defaultManager] removeItemAtPath:temp_path error:nil];
+        }
+        fire_metal_set_err(err_buf[0] ? err_buf : "ANE compute plan verification failed");
+        return 0;
+    }
     FireAneModel m = {0};
-    char err_buf[256] = {0};
-    if (!build_ane_model_from_url(url, temp_path, &m, err_buf, sizeof(err_buf))) {
+    if (!build_ane_model_from_url(resolved_url, temp_path, &m, err_buf, sizeof(err_buf))) {
         if (temp_path) [[NSFileManager defaultManager] removeItemAtPath:temp_path error:nil];
         fire_metal_set_err(err_buf[0] ? err_buf : "CoreML load failed");
         return 0;
+    }
+    if (verify_ane) {
+        FireAneArtifactStamp loaded_stamp;
+        memset(&loaded_stamp, 0, sizeof(loaded_stamp));
+        int ok = 0;
+        if (verified_stamp.has_digest) {
+            uint8_t loaded_digest[CC_SHA256_DIGEST_LENGTH];
+            ok = compute_mlmodelc_mil_digest_dir(dir, loaded_digest, &loaded_stamp);
+        } else {
+            ok = capture_artifact_stamp_dir(dir, &loaded_stamp);
+        }
+        if (!ok || !artifact_stamps_equal(&verified_stamp, &loaded_stamp)) {
+            release_model_slot(&m);
+            fire_metal_set_err("ANE verify failed: model artifact mutated before load");
+            return 0;
+        }
     }
     st->models[slot] = m;
     return (uint64_t)slot;
 }
 
-static uint64_t claim_preloaded_model(FireAneState *st, uint64_t key, NSString *cPath) API_AVAILABLE(macos(26.0)) {
+static uint64_t claim_preloaded_model(FireAneState *st, uint64_t key, NSString *cPath,
+                                      int verify_ane, int *out_verify_failed) API_AVAILABLE(macos(26.0)) {
+    if (out_verify_failed) *out_verify_failed = 0;
     if (!cPath || st->preload_cnt <= 0) return 0;
-    for (int i = 0; i < st->preload_cnt; ++i) {
-        if (st->preloads[i].key == key && st->preloads[i].model.model &&
-            st->preloads[i].path && [st->preloads[i].path isEqualToString:cPath]) {
-            FireAneModel m = st->preloads[i].model;
-            st->preloads[i].model = (FireAneModel){0};
+    int cnt = st->preload_cnt;
+    if (cnt > FIRE_ANE_MAX_MODELS) cnt = FIRE_ANE_MAX_MODELS;
+    for (int i = 0; i < cnt; ++i) {
+        if (st->preloads[i].key != key || !st->preloads[i].path ||
+            ![st->preloads[i].path isEqualToString:cPath]) {
+            continue;
+        }
+        if (st->preloads[i].verify_failed) {
+            char err_copy[512];
+            memcpy(err_copy, st->preloads[i].err, sizeof(err_copy));
+            err_copy[sizeof(err_copy) - 1] = '\0';
             st->preloads[i].path = nil;
             st->preloads[i].key = 0;
-            return register_loaded_model(st, &m);
+            st->preloads[i].verified = 0;
+            st->preloads[i].verify_failed = 0;
+            st->preloads[i].err[0] = '\0';
+            if (verify_ane) {
+                fire_metal_set_err(err_copy[0] ? err_copy : "ANE compute plan verification failed");
+                if (out_verify_failed) *out_verify_failed = 1;
+            }
+            return 0;
         }
+        if (!st->preloads[i].model.model) continue;
+        if (verify_ane && !st->preloads[i].verified) {
+            // Discard unverified preload so caller verifies and loads the exact same
+            // current on-disk .mlmodelc via register_mlmodel(..., verify_ane=1).
+            release_model_slot(&st->preloads[i].model);
+            st->preloads[i].path = nil;
+            st->preloads[i].key = 0;
+            st->preloads[i].verified = 0;
+            st->preloads[i].verify_failed = 0;
+            st->preloads[i].err[0] = '\0';
+            return 0;
+        }
+        FireAneModel m = st->preloads[i].model;
+        st->preloads[i].model = (FireAneModel){0};
+        st->preloads[i].path = nil;
+        st->preloads[i].key = 0;
+        st->preloads[i].verified = 0;
+        st->preloads[i].verify_failed = 0;
+        st->preloads[i].err[0] = '\0';
+        return register_loaded_model(st, &m);
     }
     return 0;
+}
+
+static void load_preload_slot(FireAnePreloadSlot *slot, int verify_ane) API_AVAILABLE(macos(26.0)) {
+    NSString *dir = slot->resolved_dir;
+    NSURL *resolved_url = slot->url;
+    if (!dir || dir.length == 0 || !resolved_url) {
+        snprintf(slot->err, sizeof(slot->err), "CoreML load failed: invalid model URL");
+        return;
+    }
+    if (!build_ane_model_from_url(resolved_url, nil, &slot->model, slot->err, sizeof(slot->err))) {
+        return;
+    }
+    if (verify_ane) {
+        FireAneArtifactStamp loaded_stamp;
+        memset(&loaded_stamp, 0, sizeof(loaded_stamp));
+        int ok = 0;
+        if (slot->stamp.has_digest) {
+            uint8_t loaded_digest[CC_SHA256_DIGEST_LENGTH];
+            ok = compute_mlmodelc_mil_digest_dir(dir, loaded_digest, &loaded_stamp);
+        } else {
+            ok = capture_artifact_stamp_dir(dir, &loaded_stamp);
+        }
+        if (!ok || !artifact_stamps_equal(&slot->stamp, &loaded_stamp)) {
+            release_model_slot(&slot->model);
+            slot->ok = 0;
+            snprintf(slot->err, sizeof(slot->err),
+                     "ANE verify failed: model artifact mutated before load");
+            return;
+        }
+    }
+    slot->ok = 1;
 }
 
 static uint64_t preload_fane_batch(FireAneState *st, const FireFaneHeader *h,
@@ -267,7 +1056,7 @@ static uint64_t preload_fane_batch(FireAneState *st, const FireFaneHeader *h,
     FireAnePreloadSlot *slots = (FireAnePreloadSlot *)calloc(n_keys, sizeof(FireAnePreloadSlot));
     if (!slots) { fire_metal_set_err("OOM FANE preload slots"); return 0; }
 
-    // Phase 1 (caller thread only): resolve cached paths before spawning workers.
+    // Phase 1 (caller thread only): resolve cached paths once before verification/workers.
     NSFileManager *fm = [NSFileManager defaultManager];
     const uint8_t *keys_ptr = spec + keys_off;
     size_t n_valid = 0;
@@ -278,10 +1067,14 @@ static uint64_t preload_fane_batch(FireAneState *st, const FireFaneHeader *h,
             [NSString stringWithFormat:@"fane_%016llx.mlmodelc", (unsigned long long)k]];
         BOOL isDir = NO;
         if ([fm fileExistsAtPath:cPath isDirectory:&isDir] && isDir) {
-            slots[i].key = k;
-            slots[i].path = cPath;
-            slots[i].url = [NSURL fileURLWithPath:cPath];
-            n_valid++;
+            NSString *rdir = resolve_mlmodelc_dir([NSURL fileURLWithPath:cPath isDirectory:YES]);
+            if (rdir && rdir.length > 0) {
+                slots[i].key = k;
+                slots[i].path = cPath;
+                slots[i].resolved_dir = rdir;
+                slots[i].url = [NSURL fileURLWithPath:rdir isDirectory:YES];
+                n_valid++;
+            }
         }
     }
 
@@ -290,56 +1083,106 @@ static uint64_t preload_fane_batch(FireAneState *st, const FireFaneHeader *h,
         return 0;
     }
 
-    // Phase 2 (workers): strictly thread-safe CoreML loads into disjoint slots[idx].
-    size_t n_workers = (n_valid < (size_t)FIRE_ANE_PRELOAD_WORKERS) ? n_valid : (size_t)FIRE_ANE_PRELOAD_WORKERS;
-    if (n_workers <= 1) {
+    // Phase 2A (caller thread, when VERIFY_ANE): serialized MLComputePlan verification
+    // BEFORE any MLModel loads to avoid concurrent MLModel/MLComputePlan contention.
+    int verify_ane = (h->flags & FIRE_FANE_FLAG_VERIFY_ANE) != 0;
+    size_t n_to_load = n_valid;
+    int stalled = 0;
+    if (verify_ane) {
+        n_to_load = 0;
         for (uint32_t i = 0; i < n_keys; ++i) {
-            if (!slots[i].url) continue;
-            @autoreleasepool {
-                if (build_ane_model_from_url(slots[i].url, nil, &slots[i].model, slots[i].err, sizeof(slots[i].err)))
-                    slots[i].ok = 1;
+            if (!slots[i].resolved_dir) continue;
+            if (stalled) {
+                snprintf(slots[i].err, sizeof(slots[i].err),
+                         "ANE verify failed: previous MLComputePlan load stalled");
+                continue;
             }
-        }
-    } else {
-        _Atomic size_t next_idx = 0;
-        _Atomic size_t *next_ptr = &next_idx;
-        dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
-        dispatch_apply(n_workers, q, ^(size_t worker_id) {
-            (void)worker_id;
-            while (1) {
-                size_t idx = atomic_fetch_add_explicit(next_ptr, 1, memory_order_relaxed);
-                if (idx >= (size_t)n_keys) break;
-                if (!slots[idx].url) continue;
-                @autoreleasepool {
-                    if (build_ane_model_from_url(slots[idx].url, nil, &slots[idx].model,
-                                                 slots[idx].err, sizeof(slots[idx].err))) {
-                        slots[idx].ok = 1;
-                    }
+            @autoreleasepool {
+                int slot_stalled = 0;
+                if (verify_ane_compute_plan_dir(slots[i].resolved_dir, nil, NULL,
+                                                slots[i].err, sizeof(slots[i].err),
+                                                &slot_stalled, &slots[i].stamp)) {
+                    slots[i].verified = 1;
+                    n_to_load++;
+                } else if (slot_stalled) {
+                    stalled = 1;
                 }
             }
-        });
+        }
     }
 
-    // Phase 3 (caller thread only): commit loaded models to st->preloads[] and clean up.
+    // Phase 2B (workers): strictly thread-safe parallel CoreML MLModel loads
+    // into disjoint slots[idx] (verified slots only when VERIFY_ANE is enabled;
+    // skipped completely if Phase 2A observed an MLComputePlan stall).
+    if (n_to_load > 0 && !stalled) {
+        size_t n_workers = (n_to_load < (size_t)FIRE_ANE_PRELOAD_WORKERS) ? n_to_load : (size_t)FIRE_ANE_PRELOAD_WORKERS;
+        if (n_workers <= 1) {
+            for (uint32_t i = 0; i < n_keys; ++i) {
+                if (!slots[i].url || (verify_ane && !slots[i].verified)) continue;
+                @autoreleasepool {
+                    load_preload_slot(&slots[i], verify_ane);
+                }
+            }
+        } else {
+            _Atomic size_t next_idx = 0;
+            _Atomic size_t *next_ptr = &next_idx;
+            dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+            dispatch_apply(n_workers, q, ^(size_t worker_id) {
+                (void)worker_id;
+                while (1) {
+                    size_t idx = atomic_fetch_add_explicit(next_ptr, 1, memory_order_relaxed);
+                    if (idx >= (size_t)n_keys) break;
+                    if (!slots[idx].url || (verify_ane && !slots[idx].verified)) continue;
+                    @autoreleasepool {
+                        load_preload_slot(&slots[idx], verify_ane);
+                    }
+                }
+            });
+        }
+    }
+
+    // Phase 3 (caller thread only): commit loaded models and terminal verification failures
+    // to st->preloads[] and clean up. Return ONLY the count of successfully loaded MLModels.
     int out_cnt = 0;
-    char first_err[256] = {0};
+    int loaded_cnt = 0;
+    char first_err[512] = {0};
     for (uint32_t i = 0; i < n_keys; ++i) {
-        if (slots[i].ok) {
+        if (slots[i].ok && out_cnt < FIRE_ANE_MAX_MODELS) {
             st->preloads[out_cnt].key = slots[i].key;
             st->preloads[out_cnt].path = slots[i].path;
             st->preloads[out_cnt].model = slots[i].model;
+            st->preloads[out_cnt].verified = slots[i].verified;
+            st->preloads[out_cnt].verify_failed = 0;
+            st->preloads[out_cnt].err[0] = '\0';
             out_cnt++;
-        } else if (slots[i].err[0] && !first_err[0]) {
-            memcpy(first_err, slots[i].err, sizeof(first_err));
+            loaded_cnt++;
+        } else {
+            if (slots[i].ok) {
+                release_model_slot(&slots[i].model);
+            }
+            if (slots[i].err[0] && !first_err[0]) {
+                memcpy(first_err, slots[i].err, sizeof(first_err));
+            }
+            if (verify_ane && !slots[i].ok && slots[i].err[0] && out_cnt < FIRE_ANE_MAX_MODELS) {
+                st->preloads[out_cnt].key = slots[i].key;
+                st->preloads[out_cnt].path = slots[i].path;
+                st->preloads[out_cnt].model = (FireAneModel){0};
+                st->preloads[out_cnt].verified = 0;
+                st->preloads[out_cnt].verify_failed = 1;
+                memcpy(st->preloads[out_cnt].err, slots[i].err, sizeof(st->preloads[out_cnt].err));
+                st->preloads[out_cnt].err[sizeof(st->preloads[out_cnt].err) - 1] = '\0';
+                out_cnt++;
+            }
         }
         slots[i].model = (FireAneModel){0};
         slots[i].path = nil;
+        slots[i].resolved_dir = nil;
         slots[i].url = nil;
     }
     free(slots);
     st->preload_cnt = out_cnt;
-    if (out_cnt == 0 && first_err[0]) fire_metal_set_err(first_err);
-    return (uint64_t)out_cnt;
+    if (loaded_cnt == 0 && first_err[0]) fire_metal_set_err(first_err);
+    return (uint64_t)loaded_cnt;
 }
 
 static const void *resolve_weight(FireMetalCtx *c, uint64_t ctx, const uint8_t *spec, uint64_t spec_len,
@@ -365,6 +1208,7 @@ static uint64_t load_fane_spec(FireMetalCtx *c, FireAneState *st, uint64_t ctx,
         fire_metal_set_err("FANE cache_dir_len out of bounds"); return 0;
     }
     if (h.flags & FIRE_FANE_FLAG_PRELOAD_BATCH) return preload_fane_batch(st, &h, spec, spec_len);
+    int verify_ane = (h.flags & FIRE_FANE_FLAG_VERIFY_ANE) != 0;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *cDir = nil, *cPath = nil;
     if (h.cache_dir_len > 0) {
@@ -372,13 +1216,18 @@ static uint64_t load_fane_spec(FireMetalCtx *c, FireAneState *st, uint64_t ctx,
         if (!cDir) { fire_metal_set_err("FANE invalid UTF-8 cache_dir"); return 0; }
         cPath = [cDir stringByAppendingPathComponent:[NSString stringWithFormat:@"fane_%016llx.mlmodelc", (unsigned long long)h.cache_key]];
     }
+    if (h.flags & FIRE_FANE_FLAG_FORCE_RECOMPILE) {
+        invalidate_preloads_for_key(st, h.cache_key, cPath);
+    }
     if (cPath && !(h.flags & FIRE_FANE_FLAG_FORCE_RECOMPILE)) {
-        uint64_t pre = claim_preloaded_model(st, h.cache_key, cPath);
+        int verify_failed = 0;
+        uint64_t pre = claim_preloaded_model(st, h.cache_key, cPath, verify_ane, &verify_failed);
         if (pre) return pre;
+        if (verify_failed) return 0;
     }
     BOOL isDir = NO, cached = (cPath && [fm fileExistsAtPath:cPath isDirectory:&isDir] && isDir);
-    if (h.flags & FIRE_FANE_FLAG_CACHE_ONLY) return cached ? register_mlmodel(st, [NSURL fileURLWithPath:cPath], nil) : 0;
-    if (cached && !(h.flags & FIRE_FANE_FLAG_FORCE_RECOMPILE)) return register_mlmodel(st, [NSURL fileURLWithPath:cPath], nil);
+    if (h.flags & FIRE_FANE_FLAG_CACHE_ONLY) return cached ? register_mlmodel(st, [NSURL fileURLWithPath:cPath], nil, verify_ane) : 0;
+    if (cached && !(h.flags & FIRE_FANE_FLAG_FORCE_RECOMPILE)) return register_mlmodel(st, [NSURL fileURLWithPath:cPath], nil, verify_ane);
 
     uint64_t fh = (uint64_t)h.F * (uint64_t)h.H, sf = (uint64_t)h.F * 2ull, sh = (uint64_t)h.H * 2ull;
     if ((h.wg_buf_h | h.sg_buf_h | h.wu_buf_h | h.su_buf_h | h.wd_buf_h | h.sd_buf_h) && !fire_sys_metal_sync(ctx)) return 0;
@@ -413,9 +1262,9 @@ static uint64_t load_fane_spec(FireMetalCtx *c, FireAneState *st, uint64_t ctx,
                 fire_metal_set_errf("FANE cache move failed: %s", err.localizedDescription.UTF8String ?: "error"); return 0;
             }
         }
-        return register_mlmodel(st, dst, nil);
+        return register_mlmodel(st, dst, nil, verify_ane);
     }
-    return register_mlmodel(st, comp, comp.path);
+    return register_mlmodel(st, comp, comp.path, verify_ane);
 }
 
 uint64_t fire_sys_metal_ane_load(uint64_t ctx, uint64_t spec_h, uint64_t spec_off, uint64_t spec_len) {
@@ -444,7 +1293,7 @@ uint64_t fire_sys_metal_ane_load(uint64_t ctx, uint64_t spec_h, uint64_t spec_of
             if (!comp) { fire_metal_set_errf("CoreML compile failed (%s): %s", path, err.localizedDescription.UTF8String ?: "error"); return 0; }
             url = comp; tempPath = comp.path;
         }
-        return register_mlmodel(st, url, tempPath);
+        return register_mlmodel(st, url, tempPath, 0);
     }}
     return 0;
 }

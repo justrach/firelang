@@ -181,6 +181,46 @@ partial def checkTokens(outS: u64, act: u64, addGpu: u64, ti: u64, sigCount: u64
   if r >= 999999 then r else
   if r > 48 then 48 else checkTokens(outS, act, addGpu, ti + 1, r)
 
+partial def fillFaneHeader512(st: u64, flags: u64, key: u64, cdir: u64, cdirLen: u64) : u64 uses [Store]
+  requires cdirLen <= 128
+:=
+  let wgOff := 256;
+  let sgOff := wgOff + 262144;
+  let wuOff := sgOff + 1024;
+  let suOff := wuOff + 262144;
+  let wdOff := suOff + 1024;
+  let sdOff := wdOff + 262144;
+  let a0 := Store.setU32(st, 0, 1162756422); -- "FANE" (0x454E4146)
+  let a1 := Store.setU32(st, 4, 1);          -- version 1 (Probe B2 Static W8 SwiGLU)
+  let a2 := Store.setU32(st, 8, flags);
+  let a3 := Store.setU32(st, 12, 512);       -- H
+  let a4 := Store.setU32(st, 16, 512);       -- F
+  let a5 := Store.setU32(st, 20, 512);       -- S
+  let a6 := Store.setU32(st, 24, cdirLen);
+  let a7 := Store.setU32(st, 28, 0);
+  let a8 := Store.setU64(st, 32, key);
+  let b0 := Store.setU32(st, 40, 0);
+  let b1 := Store.setU32(st, 44, 0);
+  let b2 := Store.setU32(st, 48, 0);
+  let b3 := Store.setU32(st, 52, 0);
+  let b4 := Store.setU32(st, 56, 0);
+  let b5 := Store.setU32(st, 60, 0);
+  let c0 := Store.setU64(st, 64, wgOff);
+  let c1 := Store.setU64(st, 72, sgOff);
+  let c2 := Store.setU64(st, 80, wuOff);
+  let c3 := Store.setU64(st, 88, suOff);
+  let c4 := Store.setU64(st, 96, wdOff);
+  let c5 := Store.setU64(st, 104, sdOff);
+  let d0 := Store.copy(st, 128, cdir, 0, cdirLen);
+  0
+
+partial def fillScales512(st: u64, base: u64, i: u64) : u64 uses [Store]
+  requires base < 1000000 && i <= 512
+:=
+  if i >= 512 then 0 else
+  let w := Store.setU16(st, base + i * 2, 11264);
+  fillScales512(st, base, i + 1)
+
 partial def testPreloadBatch(ctx: u64, spec: u64, cdir: u64, cdirLen: u64) : u64 uses [Store, Metal]
   requires cdirLen <= 128
 :=
@@ -197,6 +237,64 @@ partial def testPreloadBatch(ctx: u64, spec: u64, cdir: u64, cdirLen: u64) : u64
   let anePre2 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
   if anePre1 = 0 || anePre2 = 0 then 130 else
   if Metal.aneFree(ctx, anePre1) = 0 || Metal.aneFree(ctx, anePre2) = 0 then 131 else
+  0
+
+partial def testVerifyAne(ctx: u64, cdir: u64, cdirLen: u64) : u64 uses [Store, Metal]
+  requires cdirLen <= 128
+:=
+  -- Tests the Apple Silicon ANE placement path at H=F=S=512 (W8 SwiGLU compiles to
+  -- conv=3/3 on ANE, non_ane=0; actual placement is hardware/OS-dependent).
+  let specLen := 256 + 262144 + 1024 + 262144 + 1024 + 262144 + 1024;
+  let spec := Store.alloc(specLen);
+  let s1 := fillScales512(spec, 256 + 262144, 0);
+  let s2 := fillScales512(spec, 256 + 524288 + 1024, 0);
+  let s3 := fillScales512(spec, 256 + 786432 + 2048, 0);
+
+  -- (c) Fresh cold compile with FORCE_RECOMPILE | VERIFY_ANE (flags=72 = 8 | 64) on key 3
+  let hCold := fillFaneHeader512(spec, 72, 3, cdir, cdirLen);
+  let aneCold := Metal.aneLoad(ctx, spec, 0, specLen);
+  if aneCold = 0 then 150 else
+  if Metal.aneFree(ctx, aneCold) = 0 then 151 else
+
+  -- (b) Warm CACHE_ONLY (flags=1) and CACHE_ONLY|VERIFY_ANE (flags=65) share key 3's .mlmodelc
+  let hWarmU := fillFaneHeader512(spec, 1, 3, cdir, cdirLen);
+  let aneWarmU := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if aneWarmU = 0 then 152 else
+  if Metal.aneFree(ctx, aneWarmU) = 0 then 153 else
+
+  let hWarmV := fillFaneHeader512(spec, 65, 3, cdir, cdirLen);
+  let aneWarmV := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if aneWarmV = 0 then 154 else
+  if Metal.aneFree(ctx, aneWarmV) = 0 then 155 else
+
+  -- (a) Unverified PRELOAD_BATCH (flags=17) followed by VERIFY_ANE claim (flags=65):
+  --     the unverified preload is discarded and reloaded verified from on-disk .mlmodelc (returning a valid handle).
+  let hPb := fillFaneHeader512(spec, 17, 0, cdir, cdirLen);
+  let pbN := Store.setU32(spec, 28, 2);
+  let pbK0 := Store.setU64(spec, 128 + cdirLen, 3);
+  let pbK1 := Store.setU64(spec, 128 + cdirLen + 8, 3);
+  let preCnt := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen + 16);
+  if preCnt != 2 then 156 else
+  let hClV := fillFaneHeader512(spec, 65, 3, cdir, cdirLen);
+  let aneCl1 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  let hClU := fillFaneHeader512(spec, 1, 3, cdir, cdirLen);
+  let aneCl2 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if aneCl1 = 0 || aneCl2 = 0 then 157 else
+  if Metal.aneFree(ctx, aneCl1) = 0 || Metal.aneFree(ctx, aneCl2) = 0 then 158 else
+
+  -- PRELOAD_BATCH | VERIFY_ANE (flags=81 = 1|16|64) with 2 ANE hits (key 3) + 1 miss (key 2)
+  let hPbV := fillFaneHeader512(spec, 81, 0, cdir, cdirLen);
+  let pbNV := Store.setU32(spec, 28, 3);
+  let pbVK0 := Store.setU64(spec, 128 + cdirLen, 3);
+  let pbVK1 := Store.setU64(spec, 128 + cdirLen + 8, 3);
+  let pbVK2 := Store.setU64(spec, 128 + cdirLen + 16, 2);
+  let preCntV := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen + 24);
+  if preCntV != 2 then 159 else
+  let hClV2 := fillFaneHeader512(spec, 65, 3, cdir, cdirLen);
+  let aneClV1 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  let aneClV2 := Metal.aneLoad(ctx, spec, 0, 128 + cdirLen);
+  if aneClV1 = 0 || aneClV2 = 0 then 160 else
+  if Metal.aneFree(ctx, aneClV1) = 0 || Metal.aneFree(ctx, aneClV2) = 0 then 161 else
   0
 
 partial def testPipeline2(ctx: u64, aneH: u64, args: u64) : u64 uses [Store, Metal] :=
@@ -310,6 +408,10 @@ partial def testAne() : u64 uses [Store, Files.Read, Metal] :=
   -- 3c. Parallel PRELOAD_BATCH
   let preRc := testPreloadBatch(ctx, spec, cdir, cdirLen);
   if preRc != 0 then preRc else
+
+  -- 3d. VERIFY_ANE (flags=64) across cold compile, warm cached, preload claim, and PRELOAD_BATCH
+  let verRc := testVerifyAne(ctx, cdir, cdirLen);
+  if verRc != 0 then verRc else
 
   -- Build 2x16B ANE binding table: input 0 ("x") = aneX, output 0 ("y") = aneY
   let binds := Store.alloc(32);
