@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 from build_edits import ROOT
+from dropin.pipe_run import run_with_input
 
 PROBE = r'''
 #ifdef LIVE_TEST
@@ -118,7 +119,7 @@ def main():
         def probe(name, *options):
             exe = folder / name
             subprocess.run([*cc, *options, '-o', exe], check=True)
-            return subprocess.run([exe], input=data, capture_output=True, timeout=60,
+            return run_with_input([exe], input=data, capture_output=True, timeout=60,
                                   env={**os.environ, 'FIRE_LIVE_KEYS': '1'})
 
         plain = probe('plain')

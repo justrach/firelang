@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from dropin.pipe_run import run_with_input
+
 ROOT = Path(__file__).resolve().parents[1]
 FIREC = ROOT / '.fire-build/firec'
 
@@ -75,7 +77,8 @@ def main():
                                       '"' + '%lx ' * len(names) + '\\n", ' + ', '.join(f'(unsigned long){n}(a, b, c, {times})' for n, times in names)))
             exe = work / 'driver'
             subprocess.run([*cc, '-O1', '-w', str(driver), *map(str, objects), '-o', str(exe)], check=True)
-            out = subprocess.run([*prefix, str(exe)], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
+            result = run_with_input([*prefix, str(exe)], input=text.encode('ascii'), capture_output=True, check=True)
+            out = result.stdout.decode('ascii').splitlines()
             assert len(out) == len(data)
             both = 0
             for row, line in zip(data, out):

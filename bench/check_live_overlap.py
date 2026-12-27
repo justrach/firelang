@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from build_edits import ROOT, driver
 from check_resident import session
+from dropin.pipe_run import run_with_input
 
 EARLY = 1 << 63
 CONFIRMED = b'resident link: confirmed'
@@ -136,7 +137,7 @@ def raw(tree):
         # Real staged bytes followed by a *negative* receipt. The first
         # failure starts with a fresh store and cannot leave any receipts.
         (build / 'fail-publication').touch()
-        run = subprocess.run(emit, input=request(first), capture_output=True, timeout=30, check=True)
+        run = run_with_input(emit, input=request(first), capture_output=True, timeout=30, check=True)
         assert run.stdout == frame(2, before) + b'\1', (target, run.stderr)
         if target == 'linux-x64':
             with closing(sqlite3.connect(build / 'proof-cache/checks.sqlite3')) as db:
@@ -146,7 +147,7 @@ def raw(tree):
         # EOF without a ready byte falls back to one ordinary frame.
         # The following edit in the same process must still be staged.
         (build / 'drop-notice').touch()
-        run = subprocess.run(emit, input=request(first) + request(changed),
+        run = run_with_input(emit, input=request(first) + request(changed),
                              capture_output=True, timeout=30, check=True)
         assert run.stdout == frame(0, before) + frame(2, after) + b'\0', (target, run.stderr)
         assert run.stderr.count(b'resident link: readiness notice unavailable') == 1, run.stderr
@@ -157,17 +158,17 @@ def raw(tree):
                 request(large) + request(changed, False) + request(first))
         expected = (frame(0, before) + frame(2, after) + b'\0' + frame(1) +
                     frame(2, big) + b'\0' + frame(0, after) + frame(2, before) + b'\0')
-        run = subprocess.run(emit, input=data, capture_output=True, timeout=60, check=True)
+        run = run_with_input(emit, input=data, capture_output=True, timeout=60, check=True)
         assert run.stdout == expected and b'cannot prove postcondition' in run.stderr, (target, run.stderr)
 
     for args, payload in ((host, request(first)), (emit, request(b'')),
                           (emit, request(first)[:-1]), (emit, struct.pack('<Q', EARLY | 1114114))):
-        run = subprocess.run(args, input=payload, capture_output=True, timeout=30)
+        run = run_with_input(args, input=payload, capture_output=True, timeout=30)
         assert run.returncode == 1 and not run.stdout, run.stderr
     with patch.dict(os.environ, FIRE_LIVE_OVERLAP='0'):
-        run = subprocess.run(emit, input=request(first), capture_output=True, timeout=30)
+        run = run_with_input(emit, input=request(first), capture_output=True, timeout=30)
         assert run.returncode == 1 and not run.stdout, run.stderr
-        run = subprocess.run(emit, input=request(first, False), capture_output=True, timeout=30, check=True)
+        run = run_with_input(emit, input=request(first, False), capture_output=True, timeout=30, check=True)
         assert run.stdout == frame(0, before), run.stderr
 
 

@@ -15,6 +15,7 @@ from build_edits import ROOT, driver, resident_session
 from check_live_bind import load
 from check_live_overlap import CONFIRMED, EARLY, frame
 from check_resident import session
+from dropin.pipe_run import run_with_input
 
 PREDICT = 1 << 62
 LINKED = b'resident prediction: linked'
@@ -117,7 +118,7 @@ def wire_protocol(tree):
     requests = ((first, 0), (changed, EARLY | PREDICT), (broken, EARLY | PREDICT),
                 (first, EARLY | PREDICT), (changed, EARLY), (first, 0))
     payload = b''.join(struct.pack('<Q', flags | len(data)) + data for data, flags in requests)
-    run = subprocess.run(host, input=payload, capture_output=True, check=True, timeout=60)
+    run = run_with_input(host, input=payload, capture_output=True, check=True, timeout=60)
     stream = io.BytesIO(run.stdout)
     clean = {data: subprocess.check_output([build / 'firec'], input=data, timeout=30)
              for data in (first, changed)}
@@ -141,7 +142,7 @@ def wire_protocol(tree):
     for command, flags in ((host, PREDICT), ([*host, '--linux-x64'], EARLY | PREDICT),
                            (host[:-1], EARLY | PREDICT)):
         invalid = struct.pack('<Q', flags | len(first)) + first
-        result = subprocess.run(command, input=invalid, capture_output=True, timeout=30)
+        result = run_with_input(command, input=invalid, capture_output=True, timeout=30)
         assert result.returncode == 1 and not result.stdout, result.stderr
 
 
