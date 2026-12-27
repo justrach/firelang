@@ -399,6 +399,10 @@ def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
     if not exact or mac_du:
         return finish(passed)
 
+    # The Darwin short form is still an invalid option to GNU du.
+    for args in (['-A', 'tree'], ['-kAs', 'tree'], ['-A', '--apparent-size', 'tree'],
+                 ['-I', 'build', 'tree'], ['-aI*.o', 'tree']):
+        passed += check(args)
     for extra in UNIT_ENVIRONMENTS:
         for args in (['tree'], ['-a', 'tree'], ['-k', 'tree'], ['--apparent-size', '-a', 'tree'], ['--inodes', 'tree']):
             passed += check(args, more_env=extra)
@@ -829,6 +833,36 @@ def compare_outputs(cand_out, ref_out, label):
         raise AssertionError(f'{label}: stdout mismatch\nexpected={ref_out!r}\ngot     ={cand_out!r}')
 
 
+def run_apple_apparent_cases(candidate, ref_du, root, env):
+    """Apple -A rounds objects before summing them, including directory st_size."""
+    tree = root / 'apparent'
+    tree.mkdir()
+    (tree / 'empty').mkdir()
+    for size in (0, 1, 511, 512, 513, 1025, 32769):
+        with (tree / str(size)).open('wb') as f:
+            f.truncate(size)
+    (tree / 'sym').symlink_to('511')
+    os.link(tree / '513', tree / 'hard')
+    # Include more than a block of directory metadata and enough subdirectories
+    # for worker scans. Keep the paths of hard links in their original order.
+    for i in range(40):
+        (tree / f'd{i}').mkdir()
+    passed = 0
+    for flags in (['-A'], ['-AA'], ['-Aac'], ['-aAk'], ['-sA'], ['-Ask'], ['-Aah'],
+                  ['-Aal'], ['-ALa'], ['-Ad1'], ['-xA'], ['-A', '--si'], ['-A', '-t', '512'],
+                  ['-A', '--apparent-size'], ['-bA'], ['-Ab'], ['-Asd0'], ['-Aas']):
+        args = [*flags, 'apparent']
+        ref = run_tool(ref_du, args, root, env)
+        for workers in ([], ['-j', '1'], ['-j', '4']):
+            if workers and is_bsd_stock_du(candidate):
+                continue
+            got = run_tool(candidate, [*workers, *args], root, env)
+            if (got.returncode, got.stdout) != (ref.returncode, ref.stdout) or bool(got.stderr) != bool(ref.stderr):
+                raise AssertionError(f'{workers} {args}: expected {ref!r}, got {got!r}')
+            passed += 1
+    return passed
+
+
 def run_bsd_unicode_cases(candidate, ref_du, root, env):
     """Check native du display and threshold handling on named and walked files."""
     directory = root / 'unicode'
@@ -850,6 +884,43 @@ def run_bsd_unicode_cases(candidate, ref_du, root, env):
             if ref.returncode or ref.stderr or got.returncode != ref.returncode or got.stderr:
                 raise AssertionError(f'{locale} {args}: expected {ref!r}, got {got!r}')
             compare_outputs(got.stdout, ref.stdout, f'{locale} {args}')
+            passed += 1
+    return passed
+
+
+def run_bsd_ignore_cases(candidate, ref_du, root, env):
+    """Native -I matches the entry name, including the last component of each operand."""
+    tree = root / 'ignore'
+    for name in ('sub/a', 'sub/skip/nested', 'sub/.x', 'other/skip/data', 'file.txt',
+                 'file4.txt', 'filea.txt', 'a*b', 'a.b', 'other/é', 'other/ë', 'other/α', 'other/β',
+                 'other/文', 'other/日', 'other/A', 'other/😀', '.hidden', 'sub/file.txt'):
+        path = tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x')
+    args_list = [
+        ['-a', '-I', 'skip', 'ignore'], ['-kaIskip', 'ignore'],
+        ['-a', '-I', 'skip', '-I', '*.txt', 'ignore'], ['-a', '-I', 'sub/a', 'ignore'],
+        ['-a', '-I', '*/a', 'ignore'], ['-a', '-I', '.*', 'ignore'],
+        ['-a', '-I', 'file[[:digit:]].txt', 'ignore'], ['-a', '-I', 'file[!0-9].txt', 'ignore'],
+        ['-a', '-I', r'a\*b', 'ignore'], ['-a', '-I', r'a\.b', 'ignore'],
+        ['-a', '-I', '?', 'ignore'], ['-a', '-I', '??', 'ignore'],
+        ['-a', '-I', 'sub', 'ignore/sub', 'ignore/other'], ['-a', '-I', 'sub', 'ignore/sub/'],
+        ['-a', '-I', '', 'ignore/sub/'], ['-s', '-I', '*', 'ignore'],
+        ['-c', '-I', 'ignore', 'ignore'], ['--si', '-I', 'skip', 'ignore'],
+        ['-I', '*', 'absent'], ['-I'], ['-I', 'skip', '-b', 'ignore'],
+        ['--exclude=skip', '-I', 'a', 'ignore'], ['-I', 'skip', '-sd0', 'ignore'],
+        ['-A', '-s', '-I', 'skip', 'ignore'], ['-AkI*.txt', 'ignore'],
+        *(['-Aa', '-I', pattern, 'ignore'] for pattern in
+          ('[α]', '[!é]', '[é-ë]', '[文]', '[😀]', '[a-z]', '[[:alpha:]]', '[[:print:]]')),
+    ]
+    passed = 0
+    for locale in ('C', 'en_US.UTF-8'):
+        settings = {**env, 'LC_ALL': locale, 'LANG': locale}
+        for args in args_list:
+            ref = run_tool(ref_du, args, root, settings)
+            got = run_tool(candidate, args, root, settings)
+            if (got.returncode, got.stdout, bool(got.stderr)) != (ref.returncode, ref.stdout, bool(ref.stderr)):
+                raise AssertionError(f'{locale} {args}: expected {ref!r}, got {got!r}')
             passed += 1
     return passed
 
@@ -1026,8 +1097,10 @@ def run_suite(candidate, bulk=False, mac_du=None):
 
         passed = 0
         if sys.platform == 'darwin':
+            passed += run_bsd_ignore_cases(candidate, ref_du, root, env)
             passed += run_bsd_denied_cases(candidate, ref_du, root, env)
             passed += run_bsd_unicode_cases(candidate, ref_du, root, env)
+            passed += run_apple_apparent_cases(candidate, ref_du, root, env)
         for label, args, cwd in posix_cases:
             ref = run_tool(ref_du, args, cwd, env)
             if ref.returncode != 0 or ref.stderr:

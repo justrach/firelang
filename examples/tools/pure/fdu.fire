@@ -26,7 +26,7 @@ def cThreshold() : u64 := 4
 def cThreshNeg() : u64 := 5    -- 1: print entries of at most the threshold instead
 def cAll() : u64 := 6
 def cTotal() : u64 := 7
-def cApparent() : u64 := 8
+def cApparent() : u64 := 8     -- 1: GNU bytes, 2: macOS -A
 def cSeparate() : u64 := 9
 def cOneFs() : u64 := 10
 def cCountLinks() : u64 := 11
@@ -53,7 +53,7 @@ def cTime() : u64 := 31        -- low two bits: 1 modification, 2 access, 3 chan
 def cBase() : u64 := 256
 
 -- The settings the walk looks at for every directory or entry, as one word of bits. The two
--- lowest say what is counted: 0 disk blocks, 1 apparent bytes, 2 inodes.
+-- lowest say what is counted: 0 disk blocks, 1 GNU bytes, 2 inodes, 3 macOS apparent size.
 def bAll() : u64 := 4
 def bPatterns() : u64 := 8
 def bHashAll() : u64 := 16
@@ -73,6 +73,8 @@ def bWhole() : u64 := 131072   -- there are patterns that need the whole path
 def bApple() : u64 := 262144   -- do as the du of macOS does
 def bTime() : u64 := 1572864   -- two bits starting at bit 19, as in cTime
 def bLatin() : u64 := 2097152  -- macOS 27 du in the C locale prints one byte per character
+def bEnglish() : u64 := 16777216  -- US English range ordering in -I
+def bIgnoreBytes() : u64 := 8388608 -- native -I uses one byte per wildcard in a single-byte locale
 def bLegacyDu() : u64 := 4194304  -- before macOS 27, -t filters only directories and child paths keep an extra slash
 def timed(bits: u64) : bool := Bit.and(bits, bTime()) != 0
 
@@ -517,9 +519,85 @@ partial def symbolEnd(p: Bytes, i: u64, end: u64, mark: u64) : u64 :=
   else if mark = 58 && (byteGet(p, i) < 97 || byteGet(p, i) >= 122) then 0
   else symbolEnd(p, i + 1, end, mark)
 
+-- In native UTF-8 patterns compare whole scalars. An invalid byte has
+-- its own value outside Unicode, consumes one byte and never aliases a
+-- valid scalar. GNU and single-byte patterns always consume one byte.
+def ignoreScalar(s: Bytes, i: u64, utf: bool) : u64 :=
+  if i >= byteLen(s) then 0 else
+  let b := byteGet(s, i);
+  if !utf || b < 128 then b else
+  let bad := Bit.add(1114112, b);
+  if b < 194 || b > 244 || byteLen(s) - i < 2 then bad else
+  let x := Bit.sub(byteGet(s, i + 1), 128);
+  if x >= 64 then bad
+  else if b < 224 then Bit.or(Bit.shl(Bit.and(b, 31), 6), x)
+  else if byteLen(s) - i < 3 then bad else
+  let y := Bit.sub(byteGet(s, i + 2), 128);
+  let v := Bit.or(Bit.shl(Bit.and(b, 15), 12), Bit.or(Bit.shl(x, 6), y));
+  if y >= 64 then bad
+  else if b < 240 then (if v < 2048 || (v >= 55296 && v <= 57343) then bad else v)
+  else if byteLen(s) - i < 4 then bad else
+  let z := Bit.sub(byteGet(s, i + 3), 128);
+  let wide := Bit.or(Bit.shl(v, 6), z);
+  if z >= 64 || wide < 65536 || wide > 1114111 then bad else wide
+
+def ignoreAdvance(i: u64, c: u64, utf: bool) : u64 :=
+  Bit.add(i, if !utf || c < 128 || c > 1114111 then 1 else if c < 2048 then 2 else if c < 65536 then 3 else 4)
+
+-- Same compressed general categories as fjq. Read a pair (kind, length
+-- minus one) at a time only for non-ASCII named classes in native -I.
+partial def classNumber(t: Bytes, i: u64, acc: u64) : u64 :=
+  if i >= byteLen(t) then Bit.or(Bit.shl(acc, 16), i) else
+  let b := byteGet(t, i);
+  let d := if b >= 93 then b - 35 else if b >= 35 then b - 34 else 0;
+  if d >= 45 then classNumber(t, i + 1, Bit.mul(Bit.add(acc, d - 45), 45))
+  else Bit.or(Bit.shl(Bit.add(acc, d), 16), i + 1)
+
+partial def classKind(t: Bytes, i: u64, c: u64) : u64 :=
+  if i >= byteLen(t) then 42 else
+  let kind := classNumber(t, i, 0);
+  let count := classNumber(t, Bit.and(kind, 65535), 0);
+  let k := Bit.shr(kind, 16);
+  let n := Bit.shl(Bit.add(Bit.shr(count, 16), 1), if k = 0 then 1 else 0);
+  if c >= n then classKind(t, Bit.and(count, 65535), c - n)
+  else if k = 0 then 1 + c % 2 else k
+
+partial def nativeClass(c: u64, name: u64) : bool :=
+  if c < 128 then inClass(c, name) else if c > 1114111 then false else
+  -- Unicode 15.1.0: kinds
+  let k := classKind(lit("F*G!H%F3C!<$>!<$8!9!<!=!<!7!<#0+<#=$<##;8!<!9!?!6!?!$;8!=!9!=!F'H!F;C!<!>%@!<!?!@!)!:!=!I!@!?!@!=!5#?!$!<#?!5!)!;!5$<!#8=!#($9=!$)!<#!$#!(#!$#!8##$!!!#!$$##$!!!##$!#$$##%$!##$!#$$$##$!##$!!###$!#!$#!!##$!#$$!!!##$#(!#!$$(%#!%!$!#!%!$!#!%!$!!(#!$#!)#!$##!%!$!!!#$$!!=#!$(##$!##$#!!#%$!!$#!$P9(!$<'*&('#?%&-?/'&?(&!?!&!?2*P9,!*K!#&!?!!!L#'!$$<!#!L%?##!<!#$L!#!L!##$!#2L!#*$D#!$##$$$!,#!$&!!=!!!##$##P'$P$!2@!*&/#!<##$!!&#!$#!P$L!#GL#&!<'$J<!7!L#@#>!L!*@+/7!+!<!+#<!+#<!+!L)(<L%(%<#L,I'=$<#>!<#@#+,<!I!<$(A&!(++.*!+(0+<%(#+!(Q*<!(!+(I!@!*#+%&#+#@!*$+!(#0+($@#(!</L!I!(!+!(?+1*,L#(PM+,(!L/0+(B**&#@!<$&!L#*!>#(7+#*#&!+*&!+$&!+%*!L#<0L!(:*$L#<!L!(,L&(9?!('L!I#L'*)(J&!*++-*#I!+(*'+4.!(P*+!.!*!(!.$+).%*!.#(!*%+$(++#<#0+<!&!(0+!.#L!()L#(#L#(7L!((L!(!L$(%L#*!(!.$+%L#.#L#.#*!(!L).!L%(#L!($+#L#0+(#>#4'@!>!(!<!*!L#+#.!L!('L%(#L#(7L!((L!(#L!(#L!(#L#*!L!.$+#L%+#L#+#*!L$+!L((%L!(!L(0++#($+!<!L++#.!L!(*L!($L!(7L!((L!(#L!(&L#*!(!.$+&L!+#.!L!.#*!L#(!L0(#+#L#0+<!>!L((!+$*$L!+!.#L!()L#(#L#(7L!((L!(#L!(&L#*!(!.!+!.!+%L#.#L#.#*!L(*!+!.!L%(#L!($+#L#0+@!(!4'L++!(!L!('L$($L!(%L$(#L!(!L!(#L$(#L$($L$(-L%.#+!.#L$.$L!.$*!L#(!L'.!L/0+4$@'>!@!L&+!.$+!()L!($L!(8L!(1L#*!(!+$.%L!+$L!+$*!L(+#L!($L#(!L#(#+#L#0+L(<!4(@!(!+!.#<!()L!($L!(8L!(+L!(&L#*!(!.!+!.&L!+!.#L!.#+!*!L(.#L'(#L!(#+#L#0+L!(#.!L-+#.#(*L!($L!(J*#(!.$+%L!.$L!.$*!(!@!L%($.!4(($+#L#0+4*@!('L!+!.#L!(3L$(9L!(*L!(!L#((L$*!L%.$+$L!+!L!.)L'0+L#.#<!L-(P$+!(#+(L%>!('&!*'+!*!<!0+<#LF(#L!(!L!(&L!(9L!(!L!(++!(#+'*!+#(!L#(&L!&!L!*&+!*!L!0+L#(%LA(!@$<0@!<!@$*#@'0+4+@!*!@!*!@!*!8!9!8!9!-#()L!(EL%+/.!+%*!<!*#(&+,L!+EL!@)*!@'L!@#<&@%<#LF(L.#+%.!+&*!.!*#.#+#(!0+<'('.#+#(%+$(!.$(#.(($+%(.+!.#+#.'+!(!.!0+.$+!@##GL!#!L&#!L#$L<!'!$$(V/L!(%L#((L!(!L!(%L#(JL!(%L#(BL!(%L#((L!(!L!(%L#(0L!(P-L!(%L#(P7L#*$<*45L$(1@+L'#PJL#$'L#7!(]D@!<!(2C!(;8!9!L$(P?<$1$()L((3+#*!-!L*(4+#-!<#L*(3+#L-(.L!($L!+#L-(P(*#.!+(.)+!.#*,<$&!<$>!(!*!L#0+L'4+L'<'7!<%*$I!*!0+L'(D&!(P)L((&+#(C+!(!L&(P:L+(@L!+$.%+#.$L%.#+!.'*$L%@!L$<#0+(?L#(&L,(ML%(;L'0+4!L$@C(8+#.#+!L#<#(P).!+!.!+(L!*!.!+!.#+).'+#*)L#*!0+L'0+L'<(&!<'L#*//!+#*,+$LP%+%.!(P#*!.!+&.!+!.&+!.!-!()L$0+<(@+**@*<#L!+#.!(?.!+%.#+#-!*!+#(#0+(M*!.!+#.$+!.!+$-#L)<%(E.)+).#+!*!L$<&0+L$($0+(?&'<#$*L(#LL##$<)L)*$<!*.-!*((%*!('*!(#-!*#(!L&$M'P3$.'!$C'F*H+/*,!P>#!$*!P$#!$*#)$'L##'L#$)#)$)#)$'L##'L#$)L!#!L!#!L!#!L!#!$)#)$/L#$)%)$)%)$)%)$&L!$##%%!?!$!?$$$L!$##%%!?$$%L#$##%L!?$$)#&?$L#$$L!$##%%!?#L!C,I&7'<#:!;!8!:#;!8!:!<)D!E!I&C!<*:!;!<%6#<$=!8!9!<,=!<!6!<+C!I&L!I+4!'!L#4'=$8!9!'!4+=$8!9!L!'.L$>BL0*./%*!/$*-L0@##!@%#!@#$!#$$##$$!@!#!@#=!#&@'#!@!#!@!#!@!#%@!$!#%$!(%$!@#$###=&#!$%@!=!@#$!@!4121311$!!1%4!@#L%=&@&=#@%=!@#=!@#=!@(=!@@=#@#=!@!=!@@=TL@)8!9!8!9!@5=#@(8!9!@PE=!@?=:@I='@P9L:@,L64P0@;A;B;47@S$=!@*=!@P*=)@Q6=!@T88!9!8!9!8!9!8!9!8!9!8!9!8!9!4?@M=&8!9!=@8!9!8!9!8!9!8!9!8!9!=1@T@=QJ8!9!8!9!8!9!8!9!8!9!8!9!8!9!8!9!8!9!8!9!8!9!=P38!9!8!9!=A8!9!=TB@P$=6@#='@HL#@AL!@Q0#P$$P$!!#$$#!$#%$!#!$##!$''##$$!!P$#!$#@'!#*$!!L&<%4!<#$GL!$!L&$!L#(P,L(&!<!L/*!(8L*((L!((L!((L!((L!((L!((L!((L!((L!+A<#:!;!:!;!<$:!;!<!:!;!<*7!<#7!<!:!;!<#:!;!8!9!8!9!8!9!8!9!<&&!<+7#<%7!<!8!<.@#<$8!9!8!9!8!9!8!9!7!LC@;L!@PML-@SCL;@1C!<$@!&!(!1!8!9!8!9!8!9!8!9!8!9!@#8!9!8!9!8!9!8!9!7!8!9#@!1**%-#7!&&@#1$&!(!<!@#L!(PJL#*#?#&#(!7!(PN<!&$(!L&(LL!(Q%L!@#4%@+(A@EL,@!(1@@L!4+@?4)@!40@A4+@H40@V&(RZ7@P4(Y`L&!(i3L$@P+L*(I&'<#(TL&!<$(10+(#L5!8(!*!/$<!+)*#<!&!!/'#+#(P:1+*#<'L)?8&*?#!'#!$$!@'!$)!###$!!%&!?#!#(!!!#!$$!+#&$!#&$!!(#%$!!!L&!!L!$!L!$!!#L9'$!!(!'#$!((+!($*!(%+!(8.#+#.!@%*!L$4'@#>!@!L'(P(<%L).#(P&.1*!+!L)<#0+L'*3('<$(!<!(#+!0+(=+&*$<#(8+,.!-!L,<!(>L$+$.!(P#*!.#+%.#+#.#-!<.L!&!0+L%<#(&+!&!(*0+(&L!(J+'.#+#.#+#L*($+!()+!.!L#0+L#<%(1&!('@$(!.!+!.!(P&+!(!+$(#+#(&+!*!(!*!(!L9(#&!<#(,.!+#.#<#(!&#.!*!L+('L#('L#('L*((L!((L!$L?!'%$*'!?#L%$PD(D.#+!.#+!.#<!-!*!L#0+L'(Tg-L-(8L%(P%L%JPO8KRV+(W'L#(Q1LG$(L-$&L&(!+!(+=!(.L!(&L!(!L!(#L!(#L!(Q3?2L1(W$9!8!@1(P4L#(P*L(@!LA(->!@$*1<(8!9!<!L'*1<!7#6#8!9!8!9!8!9!8!9!8!9!8!9!8!9!8!9!<#8!9!<%6$<$L!<%7!8!9!8!9!8!9!<$=!7!=$L!<!>!<#L%(&L!(QNL#I!L!<$>!<$8!9!<!=!<!7!<#0+<#=$<##;8!<!9!?!6!?!$;8!=!9!=!8!9!<!8!9!<#(+&!(N&#(@L$('L#('L#('L#($L$>#=!?!@!>#L!@!=%@#L+I$@#L#(-L!(;L!(4L!(#L!(0L#(/LC(QBL&<$L%4NL$@*1P)4%@24#@$L!@.L$@!LP#@N*!LQI(>L$(P%L0*!4<L%(A4%L*(51!()1!L&(G+&L&(?L!<!(EL%()<!1&LK#I$I(PBL#0+L'#EL%$EL%(IL)(P(L,<!#,L!#0L!#(L!##L!$,L!$0L!$(L!$#LP7(UJL*(7L+()L9'!&#'$L!'KL!'*LP9('L#(!L!(ML!(#L$(!L#(8L!<!4)(8@#4((@L)4*LP$(4L!(#L&4&(74'L$<!(;L&<!LP4(P,L%4#(#41L#4P!(!+$L!+#L&+%(%L!($L!(>L#*$L%*!4*L(<*L((>4#<!(>4$LA()@!(=*#L%4&<(L*(P*L$<((7L#4)(4L&4)(3L(<%L-4(LPD(P=LP+#P'L.$P'L(4'(E+%L)0+LU94@L!(KL!+#7!L#(#LP?*$(>4+(!L)(7*,4%<&L7(3*%<%LG(64(L5(8L*.!+!.!(P)+/*!<(L%450+*!(#+#(!L**!+#.!(N.$+%.#*#<#I!<%+!L+I!L#(:L(0+L'+$(E+&.!+'*#L!0+<%(!.#(!L)(D*!<#(!L*+#.!(P$.$+*.!-!(%<%*%<!.!+!0+(!<!(!<$L!45L,(3L!(:.$+$.#+!-!*!+!<'+!(#+!LP2((L!(!L!(%L!(0L!(+<!L'(P#+!.$+'*#L&0+L'+#.#L!()L#(#L#(7L!((L!(#L!(&L!*#(!.#+!.%L#.#L#.#-!L#(!L'.!L&(&.#L#*(L$*&LR%(P).$+).#*!+#.!*!(%<&0+<#L!<!*!($L?(P$.$+'.!+!.%+#.!*#(#<!(!L)0+LR@(P#.$+%L#.%+#.!*#<8(%+#LC(P$.$+).#+!.!*!+!<$(!L,0+L'<.L4(L+!.!+!.#+'-!*!(!<!L'0+LP*(<L#+$.#+%.!+%*!L%0+4#<$@!((LS&(M.$+*.!*#<!LQ+#A$A0+4*L-()L#(!L#()L!(#L!(9.'L!.#L#+#-!*!(!.!(!.!*!<$L*0+LP:()L#(H.$+%L#+#.%*!(!<!(!.!L<(!++(I*#+%.!(!+%<)*!L)(!+'.#+$(P!+..!*#<$(!<&L.(P=L(<+LT6(*L!(F.!+(L!+'.!*!(!<&L+0+44L$<#(?L#+7L!.!+(.!+#.!+#LP=((L!(#L!(G+'L$+!L!+#L!+$*!+!*#(!+!L)0+L'('L!(#L!(A.&L!+#L!.#+!.!*!(!L(0+LUI(4+#.#<#L(+#(!.!(.L!(C.#+&L$.#+!-!*!<.0+LPJ(!L046@)>%@2L.<!(d7LQ-1Q6L!<&L,(S1LP];(Q(<#L.(gFI1*!('*0LP|&([LLSZG([>L((@L!0+L%<#(PCL!0+L'(?L#*&<!L+(P$*(<&@%&%<!@!L+0+L!4(L!(6L&(4L_.#A$A48<%LQ,(P?L%+!(!.P+L(+%&.LP4&#<!&!*!L,.#L/(RP1L)(k8LK(*LSb:&%L!&(L!&#L!(U6L0(!L>($L#(!L/(%L)(WELPU.(Q2L&(.L$(*L((+L#@!*!+!<!I%LQ^5*P!L#*8L*@Q;LP0@T6L+@HL#@P0-#*$@$-'I)*)@#*(@?*%@P1L6@P6*$@!LQA45L-45L-@PKL*4:LQN#;$;#;$(L!$3#;$;#!L!##L##!L###L##%L!#)$%L!$!L!$(L!$,#;$;##L!#%L##)L!#(L!$;##L!#%L!#&L!#!L$#(L!$;#;$;#;$;#;$;#;$;#;$;#;$=L##:=!$:=!$'#:=!$:=!$'#:=!$:=!$'#:=!$:=!$'#:=!$:=!$'!!L#0P&@Z2*P+@%*P&@)*!@/*!@#<&L0*&L!*0Lh9$+(!$5L'$'LSB+(L!+2L#+(L!+#L!+&L&'P2LB+!LQ7(NL$*(&(L#0+L%(!@!LV&(?*!L2(M*%0+L&>!LY/(<&!*%0+L`7((L!(%L!(#L!(0L!(S2L#4**(LJ#C$C*$+!*$&!L%0+L%<#La54P/@!4$>!4%LP@4N@!40LS/(%L!(<L!(#L!(!L#(!L!(+L!(%L!(!L!(!L'(!L%(!L!(!L!(!L!($L!(#L!(!L#(!L!(!L!(!L!(!L!(!L!(#L!(!L#(%L!((L!(%L!(%L!(!L!(+L!(2L&($L!(&L!(2LP(=#LTN@ML%@Q+L-@0L#@0L!@0L!@FL+4.@DA;@'A;@'A;@ELP,@>L.@ML%@*L(@#L/@'LR4@T;?&@`)L%@2L$@.L$@Q>L%@Q&L'@-L%@!L0@-L%@P,L)@+L'@IL)@?L#@#LPB@V:L-@/L#@.L$@*L(@P!L!@(L)@/L%@*L(@*L(@R-L!@P+LF0+LfI(eS0LA(QQ/L'(SKL#(Qv#L/(Ro$L0(]FLPXE([#Lq6(QcCL&(QR(LVteJI!L?IQ'LQG*T0LpT0Kp`/L#Kp`/L#"), 0, c);
+  -- Indices in unicode_tables.py KINDS. Alphabetic includes some marks
+  -- and letter numbers. Separators, controls and unassigned code points
+  -- lie above the last symbol class.
+  let alpha := k <= 7 || k = 9 || k = 10 || k = 12 || (k >= 15 && k <= 17) || k = 31 || k = 32;
+  let graph := k < 33 || k = 41;
+  if name = 1 then alpha
+  else if name = 2 then k = 14
+  else if name = 3 then alpha || k = 14
+  else if name = 4 then k = 1 || k = 16 || k = 31
+  else if name = 5 then k = 2 || k = 5 || k = 7 || k = 10 || k = 17 || k = 32
+  else if name = 6 then k = 33 || k = 34 || k = 35 || k = 38
+  else if name = 7 then k = 33
+  else if name = 8 then graph && !alpha && k != 14
+  else if name = 9 then graph || k = 33
+  else if name = 10 then graph
+  else name = 11 && k >= 34 && k <= 38
+
+-- Sort weights for single Latin-1 characters in the US English locale.
+-- Rank U+0001 through U+00FF by strcoll on macOS, using three decimal
+-- digits for each rank and reserving 000 for NUL.
+partial def englishRank(c: u64) : u64 :=
+  if c > 255 then c else
+  let ranks := lit("000065066067068069070071072092093094095096073074075076077078079080081082083084085086087088089090097103107119129120118106108109115123100099105116130131132133134135136137138139102101124125126104114142158160164168178180182184194196198200202207221223225227230232242244246248253110117111122098121140157159163167177179181183193195197199201205220222224226229231241243245247252112127113128091001002003004005006007008009010011012013014015016017018019020021022023024025026027028029030031032033034035036037038039040041042141043044045046047048049050051052053054055056057206058059060061062146144148154152150156162172170174176188186190192166204211209213217215063219236234238240250255228145143147153151149155161171169173175187185189191165203210208212216214064218235233237239249254251");
+  number(ranks, c * 3, c * 3 + 3, 0)
+
+partial def classRange(p: Bytes, c: u64, lo: u64, hi: u64) : bool :=
+  if !isMac() || Bit.and(setting(p, cBits()), bEnglish()) = 0 || lo > 255 || hi > 255 then c >= lo && c <= hi
+  else englishRank(c) >= englishRank(lo) && englishRank(c) <= englishRank(hi)
+
 -- Match `c` against the bracket items from `i`. Returns 0 when there is no closing `]`, 1 when the
 -- pattern matches nothing, because it has a name that does not exist, and otherwise twice the offset
--- after the `]`, plus one if the byte is in the set.
+-- after the `]`, plus one if the character is in the set.
 partial def bracketItems(p: Bytes, i: u64, end: u64, c: u64, hit: bool, first: bool) : u64 :=
   if i >= end || end > byteLen(p) || end > maxLen() then 0 else
   let b := byteGet(p, i);
@@ -528,10 +606,11 @@ partial def bracketItems(p: Bytes, i: u64, end: u64, c: u64, hit: bool, first: b
   -- until the first closing bracket. A named class still has its usual
   -- meaning. After an earlier hit both matchers skip a whole nested item.
   let tag := if b = 91 && i + 1 < end then byteGet(p, i + 1) else 0;
-  let mark := if isDarwin() && !hit && (tag = 46 || tag = 61) then 0 else tag;
+  let mark := if isDarwin() && !hit && (tag = 46 || tag = 61) && !asApple(setting(p, cBits())) then 0 else tag;
+  let utf := isMac() && Bit.and(setting(p, cBits()), bApple() + bIgnoreBytes()) = bApple();
   let class := if mark = 58 then classId(p, i) else 0;
   if class != 0 then
-    bracketItems(p, i + (if class = 12 then 10 else 9), end, c, hit || inClass(c, class), false)
+    bracketItems(p, i + (if class = 12 then 10 else 9), end, c, hit || (if utf then nativeClass(c, class) else inClass(c, class)), false)
   else if mark = 61 && isSymbol(p, i, end, 61) then
     bracketItems(p, i + 5, end, c, hit || c = byteGet(p, i + 2), false)
   else
@@ -542,13 +621,15 @@ partial def bracketItems(p: Bytes, i: u64, end: u64, c: u64, hit: bool, first: b
   else
   let named := mark = 46;
   let loAt := if named then i + 2 else if b = 92 && i + 1 < end then i + 1 else i;
-  let lo := byteGet(p, loAt);
-  let next := if named then i + 5 else loAt + 1;
+  let lo := ignoreScalar(p, loAt, utf);
+  let next := if named then i + 5 else ignoreAdvance(loAt, lo, utf);
+  if next >= end then 0 else
   if !hit && next + 1 < end && byteGet(p, next) = 45 && byteGet(p, next + 1) != 93 then
     let to := !isDarwin() && isSymbol(p, next + 1, end, 46);
     if !isDarwin() && !to && next + 2 < end && byteGet(p, next + 1) = 91 && byteGet(p, next + 2) = 46 then 1 else
     let hiAt := if to then next + 3 else if byteGet(p, next + 1) = 92 && next + 2 < end then next + 2 else next + 1;
-    bracketItems(p, if to then next + 6 else hiAt + 1, end, c, c >= lo && c <= byteGet(p, hiAt), false)
+    let hi := ignoreScalar(p, hiAt, utf);
+    bracketItems(p, if to then next + 6 else ignoreAdvance(hiAt, hi, utf), end, c, classRange(p, c, lo, hi), false)
   else
   -- glibc has it that [.x.] before a last `-` stands for nothing.
   let lost := named && next + 1 < end && byteGet(p, next) = 45;
@@ -642,8 +723,45 @@ partial def hasNoSlash(p: Bytes, i: u64, end: u64) : bool :=
   let r := bracketItems(p, if neg then i + 2 else i + 1, end, 47, false, true);
   if r = 1 then false else if r = 0 then hasNoSlash(p, i + 1, end) else (r % 2 = 1) = neg && hasNoSlash(p, r / 2, end)
 
+theorem ignoreWidths(c: u64) :
+  ignoreAdvance(0, c, false) = 1 && ignoreAdvance(0, c, true) >= 1 && ignoreAdvance(0, c, true) <= 4 := by decide
+
+-- Native du tests -I against one entry at a time, even at the roots.
+partial def ignoreMatch(p: Bytes, i: u64, end: u64, s: Bytes, at: u64, star: u64, from: u64, utf: bool) : bool :=
+  let b := if i < end && i < byteLen(p) then byteGet(p, i) else 0;
+  if b = 42 then ignoreMatch(p, Bit.add(i, 1), end, s, at, Bit.add(i, 1), at, utf)
+  else if b = 92 && Bit.add(i, 1) = end then true
+  else if at >= byteLen(s) then i >= end
+  else
+  let c := ignoreScalar(s, at, utf);
+  let neg := b = 91 && Bit.add(i, 1) < end && Bit.add(i, 1) < byteLen(p) &&
+             (byteGet(p, Bit.add(i, 1)) = 33 || byteGet(p, Bit.add(i, 1)) = 94);
+  let set := if b = 91 then bracketItems(p, Bit.add(i, if neg then 2 else 1), end, c, false, true) else 0;
+  -- The system du skips a name when fnmatch reports a malformed bracket.
+  if b = 91 && set < 2 then true else
+  let literal := if b = 92 then Bit.add(i, 1) else i;
+  let next := if b = 91 then (if (set % 2 = 1) != neg then set / 2 else 0)
+              else if b = 63 then Bit.add(i, 1)
+              else if literal < end && ignoreScalar(p, literal, utf) = c then ignoreAdvance(literal, c, utf) else 0;
+  if next != 0 then ignoreMatch(p, next, end, s, ignoreAdvance(at, c, utf), star, from, utf)
+  else if star != 0 && from < byteLen(s) then
+    let to := ignoreAdvance(from, ignoreScalar(s, from, utf), utf);
+    ignoreMatch(p, star, end, s, to, star, to, utf)
+  else false
+
+partial def ignoredName(cfg: Bytes, off: u64, name: Bytes, at: u64, utf: bool) : bool :=
+  if off >= byteLen(cfg) || byteGet(cfg, off) != 110 then false else
+  let end := nulFrom(cfg, off);
+  ignoreMatch(cfg, off + 1, end, name, at, 0, at, utf) ||
+    (end < byteLen(cfg) && ignoredName(cfg, end + 1, name, at, utf))
+
+partial def rootNameStart(path: Bytes, end: u64) : u64 :=
+  if end = 0 || end > byteLen(path) || byteGet(path, end - 1) = 47 then end else rootNameStart(path, end - 1)
+
 -- Whether a pattern with the tag `n` leaves out what has this name.
 partial def isNamed(cfg: Bytes, off: u64, name: Bytes) : bool :=
+  let bits := setting(cfg, cBits());
+  if asApple(bits) then ignoredName(cfg, off, name, 0, Bit.and(bits, bIgnoreBytes()) = 0) else
   if off >= byteLen(cfg) || byteGet(cfg, off) != 110 then false else
   let end := nulFrom(cfg, off);
   let quick := endMatch(cfg, off + 1, end, name, byteLen(name));
@@ -654,6 +772,8 @@ partial def isNamed(cfg: Bytes, off: u64, name: Bytes) : bool :=
 -- Whether --exclude leaves out `path`, by the patterns from byte `off` on. No match starts before
 -- `start`, which is 0 or after a slash.
 partial def isExcluded(cfg: Bytes, off: u64, path: Bytes, start: u64) : bool :=
+  let bits := setting(cfg, cBits());
+  if asApple(bits) then ignoredName(cfg, off, path, rootNameStart(path, byteLen(path)), Bit.and(bits, bIgnoreBytes()) = 0) else
   if off >= byteLen(cfg) || (byteGet(cfg, off) != 112 && byteGet(cfg, off) != 110) then false else
   let end := nulFrom(cfg, off);
   let quick := endMatch(cfg, off + 1, end, path, byteLen(path));
@@ -765,7 +885,13 @@ def readBatch(d: u64, dst: MutByteBuf) : u64 uses [Dir] :=
 def entrySize(what: u64, kind: u64, size: u64, blocks: u64) : u64 :=
   if what = 0 then Bit.mul(blocks, 512)
   else if what = 2 then 1
+  -- Apple du rounds each object separately, including the directories.
+  else if what = 3 then Bit.shl(ceilDiv(size, 512), 9)
   else if kind = kindFile() || kind = kindLink() then size else 0
+
+theorem appleApparentSizes() :
+  entrySize(3, 4, 64, 0) = 512 && entrySize(3, 8, 0, 8) = 0 &&
+  entrySize(3, 8, 512, 0) = 512 && entrySize(3, 10, 513, 1) = 1024 := by decide
 
 theorem blocksAre512Bytes(kind: u64, size: u64, blocks: u64) :
   blocks < 36028797018963968 → entrySize(0, kind, size, blocks) = blocks * 512 := by decide
@@ -917,7 +1043,10 @@ theorem preEpochSortsFirst(t: u64) : t < timeBias() → timeKey(Bit.sub(0, 1)) <
 def timedRecord(arena: ByteBuf, name: Bytes, st: Stat, err: u64, bits: u64) : ByteBuf :=
   let at := byteBufLen(arena) / 8;
   let a := addRecord(arena, name, st, err);
-  if !timed(bits) || err != 0 || at > 2199023255551 || at * 8 + 64 > byteBufLen(a) then a else
+  if err != 0 || at > 2199023255551 || at * 8 + 64 > byteBufLen(a) then a else
+  -- -A uses the directory stat size in place of the bulk record count hint.
+  if Bit.and(bits, 3) = 3 && statKind(st) = kindDir() then byteBufSet64(a, at + rSize(), statSize(st)) else
+  if !timed(bits) then a else
   let what := Bit.shr(Bit.and(bits, bTime()), 19);
   let t := if what = 2 then statAtime(st) else if what = 3 then statCtime(st) else statMtime(st);
   let ns := if what = 2 then statAtimeNsec(st) else if what = 3 then statCtimeNsec(st) else statMtimeNsec(st);
@@ -1036,7 +1165,8 @@ partial def scanList(arena: ByteBuf, names: ByteBuf, fd: u64, bits: u64, dev: u6
 
 -- Whether to read directories with Dir.readbulk, which on macOS gets the metadata of many entries in
 -- one call. It does not follow links.
-def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow() + bTime()) = 0
+-- -A needs a directory stat size, whereas Dir.readbulk returns an entry count.
+def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow() + bTime()) = 0 && Bit.and(bits, 3) != 3
 
 def withCount(bits: u64, count: u64) : u64 := Bit.add(Bit.and(bits, 4294967295), Bit.shl(count, 32))
 
@@ -1641,7 +1771,7 @@ partial def pushEntries(stack: ByteBuf, arena: Bytes, i: u64, shift: u64, block:
 -- What the open directory `d` of record `rec` adds itself, or none() on an error.
 partial def ownSize(c: Atomics, rec: u64, d: u64, what: u64) : u64 uses [Atomic, Io, Dir] :=
   if loadAt(c, Bit.add(rec, rMode())) != lateMode() then
-    entrySize(what, kindDir(), 0, loadAt(c, Bit.add(rec, rBlocks())))
+    entrySize(what, kindDir(), if what = 3 then loadAt(c, Bit.add(rec, rSize())) else 0, loadAt(c, Bit.add(rec, rBlocks())))
   else
   let st := statNew();
   let e := if what = 0 then statFd(d, mutStat(st)) else 0;
@@ -2782,7 +2912,9 @@ partial def walkLoop(cfg: Bytes, clock: ByteBuf, path: ByteBuf, arena: ByteBuf, 
       walkLoop(cfg, rest, trunc(path, keep), a, ahead, o, seen, prev, 0)
   else
     let keep := byteBufGet64(arena, f + fPathLen());
-    let excluded := isUnfiltered(f, bits) && isExcluded(cfg, cBase(), byteBufBytes(path), 0);
+    -- A missing operand is diagnosed even if its basename matches -I.
+    let excluded := isUnfiltered(f, bits) && (!asApple(bits) || byteBufGet64(arena, rec + rMode()) != 0)
+                    && isExcluded(cfg, cBase(), byteBufBytes(path), 0);
     if excluded then walkLoop(cfg, clock, trunc(path, keep), arena, ahead, out, seen, f, 0) else
     let ino := byteBufGet64(arena, rec + rIno());
     if byteBufGet64(arena, rec + rMode()) = 0 then
@@ -2946,7 +3078,7 @@ partial def setBlockSize(cfg: ByteBuf, s: Bytes) : ByteBuf :=
 -- The short options that the du of macOS has as well. Its -B is another one: it says how much a file takes at
 -- least.
 def isApple(c: u64) : bool :=
-  c = 72 || c = 76 || c = 80 || c = 97 || c = 99 || c = 100 || c = 104 || c = 106 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
+  c = 72 || c = 73 || c = 76 || c = 80 || c = 97 || c = 99 || c = 100 || c = 104 || c = 106 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
 
 def noteOption(cfg: ByteBuf, apple: bool) : ByteBuf := if apple || !isMac() then cfg else cfgSet(cfg, cGnu(), 1)
 
@@ -3069,6 +3201,7 @@ partial def applyFlag(cfg: ByteBuf, c: u64) : ByteBuf uses [Cli, Io] :=
   else if c = 115 then cfgSet(cfg, cSummarize(), 1)                            -- s
   else if c = 107 then setUnit(cfg, 1024, 0)                                   -- k
   else if c = 109 then setUnit(cfg, 1048576, 0)                                -- m
+  else if (c = 98 || c = 65) && setting(byteBufBytes(cfg), cApparent()) = 2 then cfg
   else if c = 98 then cfgSet(setUnit(cfg, 1, 0), cApparent(), 1)               -- b
   else if c = 65 then cfgSet(cfg, cApparent(), 1)                              -- --apparent-size
   else if c = 104 then setUnit(cfg, 1, 1024)                                   -- h
@@ -3118,6 +3251,11 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes, short: bool) : ByteBuf us
              else if isDarwin() && short && appleBlockPrefix(s) then fail(lit("invalid -B argument '"), s, lit("'"))
              else refuse(lit("invalid --block-size argument '"), s, lit("'"));
     set
+  else if short && c = 73 then
+    -- Only -I sets bPatterns during argument parsing. Keep that distinction
+    -- until resolve has ruled out GNU-only options such as --exclude.
+    let bits := Bit.or(setting(byteBufBytes(cfg), cBits()), bPatterns());
+    push(append(push(bump(cfgSet(cfg, cBits(), bits), cPatterns()), 110), s), 0)
   else if c = 101 then addPattern(cfg, s, 0, byteLen(s))
   else if c = 88 then
     let data := readFile(s, true);
@@ -3130,7 +3268,7 @@ partial def applyValue(cfg: ByteBuf, c: u64, s: Bytes, short: bool) : ByteBuf us
 
 def isShort(c: u64) : bool :=
   c = 106 || c = 48 || c = 97 || c = 98 || c = 99 || c = 100 || c = 104 || c = 107 || c = 108 || c = 109 || c = 115 || c = 116 || c = 120
-  || c = 66 || c = 68 || c = 72 || c = 76 || c = 80 || c = 83 || c = 88
+  || c = 66 || c = 68 || c = 72 || c = 76 || c = 80 || c = 83 || c = 88 || (isMac() && c = 73)
 
 
 -- Whether the du of macOS takes the arguments. fdu then does what that one does, and otherwise what GNU du
@@ -3165,10 +3303,12 @@ partial def applyShorts(cfg: ByteBuf, i: u64, pos: u64) : ByteBuf uses [Cli, Io]
   let len := byteBufLen(arg);
   if pos >= len then cfg else
   let c := byteBufGet(arg, pos);
-  if !isShort(c) then cfgSet(cfg, refuse(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
+  if c = 65 && isMac() then applyShorts(cfgSet(cfg, cApparent(), 2), i, pos + 1)
+  else if !isShort(c) then cfgSet(cfg, refuse(lit("invalid option -- '"), byteBufSlice(arg, pos, pos + 1), lit("'")), 0)
   else
   let set := noteOption(cfg, isApple(c));
-  if takesValue(c) then
+  -- The short letter I takes a pattern. In the long option table it denotes --si.
+  if c = 73 || takesValue(c) then
     if pos + 1 < len then applyValue(set, c, byteBufSlice(arg, pos + 1, len), true)
     else if i < 4294967296 && i + 1 < Cli.argc() then
       let v := Cli.arg(i + 1);
@@ -3300,6 +3440,10 @@ partial def resolveApple(cfg: ByteBuf) : ByteBuf :=
 
 -- Settings that depend on more than one option.
 partial def resolve(given: ByteBuf) : ByteBuf uses [Cli, Io] :=
+  let nativeSize := setting(byteBufBytes(given), cApparent()) = 2;
+  let nativeIgnore := Bit.and(setting(byteBufBytes(given), cBits()), bPatterns()) != 0;
+  let incompatible := if (nativeSize || nativeIgnore) && !fitsApple(byteBufBytes(given)) then
+    refuse(lit("invalid option combination with "), if nativeSize then lit("-A") else lit("-I"), lit("")) else 0;
   let depthState := setting(byteBufBytes(given), cDepthSet());
   let rejected := if depthState >= 2 && setting(byteBufBytes(given), cGnu()) != 0 then fail(lit("invalid maximum depth"), lit(""), lit(""))
     else if depthState = 2 then refuse(lit("invalid maximum depth"), lit(""), lit("")) else 0;
@@ -3343,7 +3487,8 @@ partial def patternsFirst(cfg: ByteBuf) : ByteBuf :=
 def bitIf(cfg: Bytes, i: u64, bit: u64) : u64 := if setting(cfg, i) != 0 then bit else 0
 
 def optionBits(cfg: Bytes) : u64 :=
-  let what := if setting(cfg, cInodes()) != 0 then 2 else if setting(cfg, cApparent()) != 0 then 1 else 0;
+  let apparent := setting(cfg, cApparent());
+  let what := if setting(cfg, cInodes()) != 0 then 2 else if apparent = 2 then 3 else apparent;
   let whole := setting(cfg, cWholeAt()) != setting(cfg, cRootsAt());
   let b0 := Bit.or(bitIf(cfg, cPatterns(), bPatterns()), if whole then bWhole() else 0);
   let b1 := Bit.or(what, Bit.or(bitIf(cfg, cAll(), bAll()), b0));
@@ -3357,7 +3502,7 @@ def optionBits(cfg: Bytes) : u64 :=
   -- A total alone loses its timestamp. Replay every record, even when only the root is shown.
   let when := Bit.and(setting(cfg, cTime()), 3);
   if when != 0 then Bit.or(Bit.or(b4, bRecords()), Bit.shl(when, 19)) else
-  let b5 := if Bit.and(b4, bOneFs() + bFollow() + bHashAll()) = 0 then Bit.or(b4, bLate()) else b4;
+  let b5 := if what != 3 && Bit.and(b4, bOneFs() + bFollow() + bHashAll()) = 0 then Bit.or(b4, bLate()) else b4;
   let all := setting(cfg, cAll()) != 0;
   let b6 := if twice || all || (hasBulk() && whole) then Bit.or(b5, bRecords()) else b5;
   let b7 := if !all then (if setting(cfg, cCountLinks()) != 0 || apple then b6 else Bit.or(b6, bPairs()))
@@ -3433,6 +3578,15 @@ partial def modernSystemDu() : bool uses [Io] :=
   let closed := closeFd(fd);
   if n = 0 || n > byteBufLen(data) then false else modernDu(productMajor(byteBufSlice(data, 0, n), 0))
 
+partial def englishCollation() : bool uses [Cli] :=
+  let env := byteBuf(0);
+  let n := Cli.environ(mutBuf(env));
+  let all := envValue(byteBufBytes(env), 0, lit("LC_ALL="));
+  let collate := if byteAt(byteBufBytes(env), all) = 0 then envValue(byteBufBytes(env), 0, lit("LC_COLLATE=")) else all;
+  let i := if byteAt(byteBufBytes(env), collate) = 0 then envValue(byteBufBytes(env), 0, lit("LANG=")) else collate;
+  i != none() && equalAt(byteBufBytes(env), i, lit("en_US"), 0) &&
+    (byteAt(byteBufBytes(env), Bit.add(i, 5)) = 0 || byteAt(byteBufBytes(env), Bit.add(i, 5)) = 46)
+
 partial def singleByteLocale() : bool uses [Cli] :=
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
@@ -3448,10 +3602,12 @@ partial def main() : u64 uses [Cli, Atomic, Io, Dir] :=
   let clock := newClock(byteBufBytes(args));
   let parsed := patternsFirst(args);
   let flags := optionBits(byteBufBytes(parsed));
-  let bits := if !asApple(flags) then flags
-              else if !modernSystemDu() then Bit.or(flags, bLegacyDu())
-              else if singleByteLocale() then Bit.or(flags, bLatin()) else flags;
-  let set := cfgSet(parsed, cBits(), bits);
+  let version := if asApple(flags) && !modernSystemDu() then Bit.or(flags, bLegacyDu()) else flags;
+  let bits := if !asApple(flags) || !singleByteLocale() then version
+              else if Bit.and(version, bLegacyDu()) != 0 then Bit.or(version, bIgnoreBytes())
+              else Bit.or(version, bIgnoreBytes() + bLatin());
+  let english := asApple(bits) && Bit.and(bits, bPatterns()) != 0 && englishCollation();
+  let set := cfgSet(parsed, cBits(), if english then Bit.or(bits, bEnglish()) else bits);
   let cfg := if byteBufLen(set) < 256 then byteBufGrow(set, 256) else set;
   -- Nothing would keep the workers from following links in circles without bHashAll.
   let serial := setting(byteBufBytes(cfg), cThreads()) = 1 || Bit.and(bits, bFollow() + bHashAll()) = bFollow();

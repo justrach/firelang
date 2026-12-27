@@ -136,6 +136,8 @@ The macOS build uses the existing public directory APIs.
 
 On macOS, `fdu` follows the system `du` for native options. It shows sizes in 512-byte blocks by default and respects `BLOCKSIZE`. Use `-B`, `--max-depth` or `--time` for GNU behavior. Negative depths are version dependent. For example, on macOS `-d -1` exits 64 and `--max-depth=-1` exits 1, as in GNU coreutils 9.12. The Linux build follows Ubuntu 24.04’s coreutils 9.4, where a negative depth means unlimited traversal.
 
+For macOS apparent disk usage, run `fdu -Ask examples`. Like Apple’s `du -A`, it rounds each file and directory to a 512-byte block before adding them. GNU `--apparent-size` counts raw bytes. To skip matching names at any depth, use `fdu -sk -I node_modules -I '*.tmp' examples`. Each `-I` matches a single name, so matching directories and their contents are skipped. Use GNU `--exclude` for path patterns. Keep `-A` and `-I` with native options. US English bracket ranges follow macOS Latin-1 ordering. Other UTF-8 ranges use code-point order, which can differ from local sorting rules.
+
 On macOS 15 and 26, the native `du` preserves UTF-8 filenames and applies `-t` only to directories. Starting with macOS 27, it converts names in the C locale and applies the threshold to files too. With `tree/` as the operand, macOS 26 prints `tree//child` and macOS 27 prints `tree/child`. Both retain `tree/` on the directory's own line. In native mode, `fdu` reads the major version from `SystemVersion.plist` once before traversal. If unavailable, it uses the earlier behavior. File operations always use the original name.
 
 See [Fire Code](../../README.md#fire-code--a-terminal-coding-agent-in-fire) for the ranking experiment and approval rules.
