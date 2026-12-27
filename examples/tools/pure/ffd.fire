@@ -3903,11 +3903,12 @@ theorem hiddenEntriesKeepTheirParts(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →
     Bit.shr(entryWord(t, n, noLine(), back), 32) = back && Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
 
--- Retrying a directory can discard every provisional flag and back link.
--- The low 24 bits remain exactly the raw type and length, even for hidden entries.
+-- Project any entry onto its low 24 bits. With an 8-bit type, a
+-- 16-bit length and flags above bit 23 this is exactly the raw header,
+-- so a retry can discard the provisional flags and the back link.
 theorem probeKeepsRawHeader(t: u64, n: u64, back: u64, flags: u64) :
-  t < 256 && n < 65536 && Bit.and(flags, 16777215) = 0 →
-    Bit.and(entryWord(t, n, flags, back), 16777215) = entryWord(t, n, 0, 0) := by decide
+  Bit.and(entryWord(t, n, flags, back), 16777215) =
+    Bit.or(entryWord(Bit.and(t, 16777215), Bit.and(n, 65535), 0, 0), Bit.and(flags, 16777215)) := by decide
 
 theorem flagsLeaveTheRestAlone(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →

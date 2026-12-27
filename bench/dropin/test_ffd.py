@@ -1568,8 +1568,6 @@ def around_suite(candidate, ref_fd, base):
             agree(['-HI', '-E', glob, '.', 'x/y', 'x'], place)
             agree(['-a', '-E', glob, '.', 'x/y/', '.'], place)
             agree(['-a', '-E', glob, '.', f'{place}/x/y/', 'x'], place)
-        # Compare the same overlapping roots in forced walk order, too.
-        agree(['-E', '/x/y/g', '.', 'x/z/y', 'x', '.'], place, delay='0')
         everywhere = sorted(set(dirs))
         for _ in range(60):
             globs = [rng.choice(('', '/', '/', '!')) + '/'.join(rng.choice((*names, '*', '?', 'y*', '**', '[xy]', '{x,y2}')) for _ in range(rng.choice((1, 1, 2, 3))))
@@ -1578,6 +1576,12 @@ def around_suite(candidate, ref_fd, base):
             roots = [first, first.rpartition('/')[0] or '.', *(rng.choice(everywhere) for _ in range(rng.choice((0, 0, 1, 2))))]
             roots = [rng.choice(('', '', '', './', '././')) + x + rng.choice(('', '', '/', '/.')) for x in roots]
             agree([*rng.choice(([], [], ['-I'], ['-H'], ['-u'], ['-a'], ['-td'], ['-p'])), *(x for glob in globs for x in ('-E', glob)), '--', rng.choice(('', 'y', 'g')), *roots], place)
+        # Give fd's receiver time to start even on the small fixture. The
+        # extra directories are only under the last root. Keep the result
+        # below fd's 1,000-entry buffer so the two orders remain testable.
+        for i in range(160):
+            (place / f'sibling-{i}').mkdir()
+        agree(['-E', '/x/y/g', '.', 'x/z/y', 'x', '.'], place, delay='0')
     return passed
 
 
