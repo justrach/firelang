@@ -348,6 +348,60 @@ def verdict(command, text, jobs):
     return (r.returncode, re.sub(r'proof cache: .*\n', '', r.stderr)), counts and (int(counts[1]), int(counts[2]))
 
 
+def concurrent_store(folder, compiler):
+    """A first writer can hold the store longer than the old busy timeout."""
+    store = helper(folder, compiler)
+    db_path = store / 'proof-cache/checks.sqlite3'
+    db_path.parent.mkdir(mode=0o700)
+    db_path.touch(mode=0o600)
+    command = [store / 'fireproof', store]
+    db = sqlite3.connect(db_path)
+    try:
+        db.execute('BEGIN EXCLUSIVE')
+        with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as process:
+            try:
+                out, error = process.communicate(PROGRAM, timeout=.6)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                raise AssertionError((process.returncode, out, error))
+            finally:
+                db.commit()
+            out, error = process.communicate(timeout=10)
+            assert process.returncode == 0 and re.search(r'hits=0 misses=[1-9]', error), (out, error)
+            assert 'disabled' not in error, error
+
+        db.execute('BEGIN EXCLUSIVE')
+        try:
+            result, counts = verdict(command, PROGRAM, 1)
+            assert result == (0, 'fire: proof cache disabled for this run: SQLite store is busy or locked\n'), result
+            assert counts and counts[0] == 0, counts
+        finally:
+            db.commit()
+        result, counts = verdict(command, PROGRAM, 1)
+        assert result == (0, '') and counts and counts[0] > 0 and counts[1] == 0, (result, counts)
+        # A check that only reads its answers does not wait for one that writes.
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            result, counts = verdict(command, PROGRAM, 1)
+            assert result == (0, '') and counts and counts[0] > 0 and counts[1] == 0, (result, counts)
+        finally:
+            db.commit()
+    finally:
+        db.close()
+
+    # Start with no store at all. Every helper should get the same verdict
+    # and leave a usable cache even when several try to create it together.
+    shutil.rmtree(db_path.parent)
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: verdict(command, PROGRAM, 1), range(8)))
+    assert all(result == (0, '') and counts for result, counts in results), results
+    result, counts = verdict(command, PROGRAM, 1)
+    assert result == (0, '') and counts and counts[0] > 0 and counts[1] == 0, (result, counts)
+    print('PASS: a busy cache waits, reports an expired lock accurately, and is usable after parallel creation', flush=True)
+
+
 SMALL = [1, 2, 3, 4, 7, 8]
 
 
@@ -722,6 +776,7 @@ def main():
     failed = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='check-proof-') as tmp, ThreadPoolExecutor(opts.jobs) as pool:
         tmp = Path(tmp)
+        concurrent_store(tmp / 'concurrent', compiler)
         first = pool.submit(edits, tmp / 'edits')
         share = -(-opts.count // opts.jobs)
         parts = list(pool.map(lambda i: differential(tmp / f'random{i}', compiler, compiler, share, f'{opts.seed}-{i}'), range(opts.jobs)))

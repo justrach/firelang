@@ -133,7 +133,11 @@ static int safe(const char *name, int directory, mode_t forbidden) {
 }
 
 static void disable(void) {
-    fprintf(stderr, "fire: proof cache disabled: unsafe store or SQLite unavailable\n");
+    int code = db ? sqlite3_errcode(db) & 255 : SQLITE_OK;
+    if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
+        fputs("fire: proof cache disabled for this run: SQLite store is busy or locked\n", stderr);
+    else
+        fputs("fire: proof cache disabled: unsafe store or SQLite unavailable\n", stderr);
     sqlite3_finalize(lookup);
     lookup = NULL;
     sqlite3_close_v2(db);
@@ -386,16 +390,45 @@ static int make_key(const Digest prefix, uint64_t mode, const unsigned char *p, 
     return SHA256(stream.at, stream.n, key) != NULL;
 }
 
-static void open_store(int trusted) {
+// 1 if both tables are there and the old one is not, -1 if nobody can tell. Takes no write lock.
+static int has_tables(void) {
+    sqlite3_stmt *tables = NULL;
+    int found = -1;
+    if (sqlite3_prepare_v2(db, "SELECT sum(name IN ('answers','functions'))=2 AND sum(name='proofs')=0 FROM sqlite_master",
+                           -1, &tables, NULL) == SQLITE_OK && sqlite3_step(tables) == SQLITE_ROW)
+        found = sqlite3_column_int(tables, 0);
+    // The reason of a failure has to stay in the connection for disable().
+    if (sqlite3_finalize(tables) != SQLITE_OK) found = -1;
+    return found;
+}
+
+static int too_large(void) {
     struct stat st;
+    return !stat(DB, &st) && st.st_size > STORE_LIMIT;
+}
+
+// Checks can start together. One makes or resets the tables, the others wait for it.
+static int make_tables(void) {
+    if (!sql("BEGIN IMMEDIATE")) return 0;
+    // Nothing marks an answer as out of date. Start over when there are too many.
+    int reset = too_large();
+    return (!reset || sql("DROP TABLE IF EXISTS answers; DROP TABLE IF EXISTS functions")) &&
+        sql("DROP TABLE IF EXISTS proofs; CREATE TABLE IF NOT EXISTS answers "
+            "(digest BLOB PRIMARY KEY, receipt BLOB NOT NULL) WITHOUT ROWID;"
+            "CREATE TABLE IF NOT EXISTS functions (digest BLOB PRIMARY KEY, receipt BLOB NOT NULL) WITHOUT ROWID;"
+            "COMMIT") && (!reset || sql("VACUUM"));
+}
+
+static void open_store(int trusted) {
     umask(077);
     if (!trusted || (mkdir(STORE, 0700) && errno != EEXIST) || !safe(STORE, 1, 077) || !safe(DB, 0, 077) ||
-        sqlite3_open(DB, &db) != SQLITE_OK || sqlite3_busy_timeout(db, 100) != SQLITE_OK ||
-        // Nothing marks an answer as out of date. Start over when there are too many.
-        (!stat(DB, &st) && st.st_size > STORE_LIMIT && !sql("DROP TABLE IF EXISTS answers; DROP TABLE IF EXISTS functions; VACUUM")) ||
-        !sql("PRAGMA trusted_schema=OFF; DROP TABLE IF EXISTS proofs; CREATE TABLE IF NOT EXISTS answers "
-             "(digest BLOB PRIMARY KEY, receipt BLOB NOT NULL) WITHOUT ROWID;"
-             "CREATE TABLE IF NOT EXISTS functions (digest BLOB PRIMARY KEY, receipt BLOB NOT NULL) WITHOUT ROWID") ||
+        sqlite3_open(DB, &db) != SQLITE_OK || sqlite3_busy_timeout(db, 3000) != SQLITE_OK ||
+        !sql("PRAGMA trusted_schema=OFF")) {
+        disable();
+        return;
+    }
+    int ready = has_tables();
+    if (ready < 0 || ((!ready || too_large()) && !make_tables()) ||
         sqlite3_prepare_v2(db, "SELECT receipt FROM answers WHERE digest=?", -1, &lookup, NULL) != SQLITE_OK)
         disable();
 }
