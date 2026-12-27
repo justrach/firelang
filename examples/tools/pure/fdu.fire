@@ -1207,7 +1207,11 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
     let e := if n = none() then lastError(12) else 0;
     if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg, frameEnd) else
     let b := byteBufDrop(bulk);
-    scanned(arena, sum, e)
+    -- len is from before readBatch. Once a batch has advanced the directory,
+    -- even a batch with no kept records, scanDir must not restart it by name.
+    -- Reserve the error frame now so the subtotal and error reach openFrame.
+    let onError := if e != 0 && len != 0 && byteBufLen(arena) < frameEnd && frameEnd <= 17592186044416 then byteBufGrow(arena, frameEnd) else arena;
+    scanned(onError, sum, e)
   else
   let kind := byteBufGet64(bulk, off);
   let from := off * 8 + 64;
@@ -1396,7 +1400,7 @@ partial def scanDir(arena: ByteBuf, f: u64, fd: u64, bits: u64, dev: u64, cfg: B
   let a := scanBulk(arena, byteBuf(0), fd, 0, 0, bits, dev, cfg, len + 120);
   let e := wordAt(byteBufBytes(a), aScanErr());
   -- Without the permission to look at the entries, macOS gives nothing with their metadata. The names
-  -- can be had, and then each is an error of its own.
+  -- can be had, and then each is an error of its own. Retry only the first batch.
   if e = 0 || (Bit.shr(e, 4) != 13 && Bit.shr(e, 4) != 1) || byteBufLen(a) != len then a else
   scanByName(byteBufGrow(a, len + 120), f, fd, Bit.and(bits, 4294967295), dev, cfg, path)
 

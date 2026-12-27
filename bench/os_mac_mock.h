@@ -72,6 +72,10 @@ static int getattrlistbulk(int fd, void *list, void *buf, size_t size, uint64_t 
     if (al->bitmapcount != 5 || al->commonattr != all || al->volattr || al->forkattr || al->dirattr != 14 || al->fileattr != 7 || options) {
         fprintf(stderr, "getattrlistbulk: not in the stand-in\n"); _Exit(99);
     }
+    /* Single-directory probes can deny the first call or the next one after a batch. */
+    static _Thread_local unsigned calls;
+    const char *deny = getenv("FIRE_MOCK_BULK_DENY_CALL");
+    if (deny && ++calls == strtoul(deny, NULL, 10)) { errno = EACCES; return -1; }
     if (fstatat(fd, ".", &top, 0)) return -1; /* it wants the permission to search, too */
     while (!count) {
         uint64_t in[512]; off_t at = lseek(fd, 0, SEEK_CUR); long got = syscall(SYS_getdents64, fd, in, sizeof(in));

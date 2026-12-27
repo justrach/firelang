@@ -95,6 +95,28 @@ def differs(exe, du, top):
     return None
 
 
+def check_bulk_denial(exe, du, work):
+    """Before iteration, fall back to names. After a batch, preserve its sum and report the error."""
+    tree = work / 'batch'
+    tree.mkdir()
+    (tree / 'item').write_bytes(b'x')
+    env = {'LC_ALL': 'C'}
+    # The root has no entry-count hint, so the second call would read EOF. Its one
+    # entry was either summed or filtered. Neither case left a record in the arena.
+    for args in (['--inodes', 'batch'], ['--inodes', '--exclude=item', 'batch']):
+        ref = subprocess.run([du, *args], cwd=work, env=env, capture_output=True, check=True, timeout=30)
+        for call in ('1', '2'):
+            # GNU du supplies the complete listing only. The injected fault is specific
+            # to the simulated bulk reader, so its expected status and diagnostic are explicit.
+            want = (0, ref.stdout, b'') if call == '1' else (
+                1, ref.stdout, b"fdu: cannot read directory 'batch': Permission denied\n")
+            for j in ('1', '4'):
+                got = subprocess.run([exe, '-j', j, *args], cwd=work, capture_output=True, timeout=30,
+                                     env={**env, 'FIRE_MOCK_BULK_DENY_CALL': call})
+                if (got.returncode, got.stdout, got.stderr) != want:
+                    raise SystemExit(f'FAIL: bulk denial on call {call}, expected {want!r}, got {got!r}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--keep', type=Path, help='only build that fdu, into this file')
@@ -117,6 +139,7 @@ def main():
         if args.keep: return link(work, runtime, args.keep)
         exe, top = work / 'fdu', work / 'tree'
         link(work, runtime, exe, '-Wall', '-Wextra', '-Werror')
+        check_bulk_denial(exe, du, work)
         make_tree(top)
         wrong = differs(exe, du, top)
         if wrong: raise SystemExit(f'FAIL: {wrong}')
