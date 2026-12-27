@@ -102,6 +102,7 @@ int fire_metal_wait(FireMetalCtx *c, uint64_t seq) API_AVAILABLE(macos(26.0)) {
 // Wait for everything recorded so far and publish its timestamps.
 int fire_metal_settle(FireMetalCtx *c) API_AVAILABLE(macos(26.0)) {
     if (!fire_metal_wait(c, fire_metal_newest(c))) return 0;
+    c->pending_wait_seq = 0;
     if (c->pending_timestamps) {
         c->completed_timestamps = c->pending_timestamps;
         c->pending_timestamps = 0;
@@ -159,7 +160,9 @@ int fire_metal_commit(FireMetalCtx *c) API_AVAILABLE(macos(26.0)) {
         FireRingSlot *s = &c->slots[c->active_slot];
         [s->cb endCommandBuffer];
         id<MTL4CommandBuffer> cb = s->cb;
-        if ((c->ordered || c->runtime_work) && c->event.signaledValue < c->seq) [c->queue waitForEvent:c->event value:c->seq];
+        uint64_t wait_val = c->pending_wait_seq;
+        if ((c->ordered || c->runtime_work) && c->seq > wait_val) wait_val = c->seq;
+        if (wait_val > 0 && c->event.signaledValue < wait_val) [c->queue waitForEvent:c->event value:wait_val];
         if (!c->unchecked_ns) c->unchecked_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         dispatch_group_enter(c->reports);
         // Never reused: only the first commit with an options object got a report.
@@ -170,6 +173,7 @@ int fire_metal_commit(FireMetalCtx *c) API_AVAILABLE(macos(26.0)) {
         s->pending_sig = c->seq;
         c->active_slot = -1;
         c->ordered = c->runtime_work;
+        c->pending_wait_seq = 0;
         c->runtime_work = c->program_open = c->runtime_open = 0;
         c->last_pso = nil; c->arg_table_bound = 0; c->has_blit = 0;
         c->commits++;

@@ -18,6 +18,7 @@ enum {
     FIRE_METAL_MAX_ACCELS = 512,
     FIRE_METAL_RING_SLOTS = 16,
     FIRE_METAL_TIMESTAMPS = 64,
+    FIRE_METAL_EVENTS = 64,
     FIRE_METAL_BUF_SLOTS = 11,
     FIRE_METAL_TEX_SLOTS = 8,
     FIRE_METAL_PARAM_SLOT = 11,
@@ -99,6 +100,9 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     uint8_t program_open, runtime_open; // commands in this encoder since its last full barrier
     uint8_t runtime_work;               // this command buffer has runtime commands
     uint8_t ordered;                    // this command buffer must start after all earlier ones
+    uint64_t pending_wait_seq;          // explicit GPU event wait for the next committed CB (op=5)
+    uint64_t event_tokens[FIRE_METAL_EVENTS];
+    uint8_t event_valid[FIRE_METAL_EVENTS];
     uint64_t program_seq;               // newest command buffer with commands of the program
 
     id<MTLLibrary> libs[FIRE_METAL_MAX_LIBS];
@@ -152,6 +156,7 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     // Lazily allocated public CoreML/IOSurface ANE state (owned by sys_metal_ane.m).
     void *ane_state;
     void (*ane_cleanup)(void *ane_state, uint64_t buf_h);
+    int (*ane_wait_gpu)(void *ctx_ptr, uint64_t job_h, int ordered);
 } FireMetalCtx;
 
 void fire_metal_set_err(const char *msg);
