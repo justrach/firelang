@@ -716,7 +716,9 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--jobs', type=int, default=min(4, os.cpu_count() or 1))
     opts = parser.parse_args()
-    compiler = ROOT / '.fire-build/firec'
+    # Join the path before sharing it. Concurrent first use of a multipart
+    # Path on free-threaded Python 3.14.0 can yield "." instead of firec.
+    compiler = Path(os.fspath(ROOT / '.fire-build/firec'))
     failed = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.fire-build', prefix='check-proof-') as tmp, ThreadPoolExecutor(opts.jobs) as pool:
         tmp = Path(tmp)
