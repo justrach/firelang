@@ -2440,11 +2440,14 @@ partial def listMask(a: Bytes, els: Bytes, e: u64, table: u64, mask: u64) : u64 
   if at(a, Bit.add(block, tGeneral())) != 0 then none() else
   listMask(a, els, Bit.add(e, eSize()), table, occupied(a, Bit.add(block, table), 0, mask))
 
+partial def maskedList(a: ByteBuf, els: Bytes, git: bool, cwd: u64, ends: u64, starts: u64) : ByteBuf :=
+  let header := pushWord(pushWord(a, if git then 1 else 0), wordCount(els) / eSize());
+  writeList(pushWord(pushWord(pushWord(header, cwd), ends), starts), els, 0)
+
 partial def newList(a: ByteBuf, els: Bytes, git: bool, cwd: u64) : ByteBuf :=
   let ends := listMask(byteBufBytes(a), els, 0, tEnds(), 0);
   let starts := listMask(byteBufBytes(a), els, 0, tStarts(), 0);
-  let header := pushWord(pushWord(a, if git then 1 else 0), wordCount(els) / eSize());
-  writeList(pushWord(pushWord(pushWord(header, cwd), ends), starts), els, 0)
+  maskedList(a, els, git, cwd, ends, starts)
 
 -- The elements of the parent's list that hold below a directory; `border` says that it is a
 -- repository of its own, where the rules git has for the one around it end.
@@ -2509,12 +2512,20 @@ partial def enterRules(a: ByteBuf, cfg: Bytes, q: u64, bits: u64, dir: u64, foun
   let e1 := ownElements(byteBuf(0), byteBufBytes(a1), kFdignore(), skip, 0, 0);
   let a2 := if !border && byteBufLen(e1) = 0 then a1 else
     let first := Bit.add(list, lFirst());
-    let last := Bit.add(first, Bit.mul(lNumber(at(byteBufBytes(a1), Bit.add(list, lCount()))), eSize()));
+    let count := at(byteBufBytes(a1), Bit.add(list, lCount()));
+    let last := Bit.add(first, Bit.mul(lNumber(count), eSize()));
+    -- Away from a border every inherited block stays and no global block
+    -- is added. Union only the new buckets into the parent's masks before
+    -- inherit consumes e1. A general rule still saturates both masks.
+    let reuse := !border && count > 0 && count < lSplit();
+    let ends := if reuse then listMask(byteBufBytes(a1), byteBufBytes(e1), 0, tEnds(), at(byteBufBytes(a1), Bit.add(list, lEnds()))) else 0;
+    let starts := if reuse then listMask(byteBufBytes(a1), byteBufBytes(e1), 0, tStarts(), at(byteBufBytes(a1), Bit.add(list, lStarts()))) else 0;
     let e2 := inherit(e1, byteBufBytes(a1), first, last, border);
     let cwd := at(byteBufBytes(a1), Bit.add(list, lCwd()));
     let e3 := if git && !before then pushElement(e2, kGitGlobal(), at(byteBufBytes(a1), aGlobal()), cwd, 0, 0) else e2;
     let new := wordCount(byteBufBytes(a1));
-    put(put(newList(a1, byteBufBytes(e3), git, cwd), Bit.add(q, qList()), new), Bit.add(q, qOuter()), list);
+    let built := if reuse then maskedList(a1, byteBufBytes(e3), git, cwd, ends, starts) else newList(a1, byteBufBytes(e3), git, cwd);
+    put(put(built, Bit.add(q, qList()), new), Bit.add(q, qOuter()), list);
   let a3 := pushWord(a2, q);
   if has(bits, bAround()) then excludeHere(a3, q) else a3
 

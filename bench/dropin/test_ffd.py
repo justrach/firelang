@@ -790,6 +790,51 @@ def check_nested_rules(candidate, ref_fd, base, env):
     return passed
 
 
+def check_inherited_masks(candidate, ref_fd, base, env):
+    """Add rules twice below a repository, with and without a change of repository."""
+    cwd = base / 'inherited-masks'
+    admin = cwd / 'admin'
+    write(admin / 'worktrees/wt/commondir', '../..\n')
+    write(admin / 'info/exclude', '*.wt\n')
+    roots = ['ordinary', 'general', 'nested', 'linked']
+    for root in roots:
+        outer = cwd / root
+        # 'lc' occupies bucket 63 in both tables. Only the Git rule
+        # should disappear on crossing into another repository.
+        write(outer / '.ignore', 'lc*\n/mid/leaf/pinned.key\n')
+        write(outer / '.gitignore', '*.lc\n')
+        write(outer / '.git/info/exclude', '*.gx\n')
+        mid = outer / 'mid'
+        write(mid / '.ignore', 'zz*\n!lc-keep\n' + ('*m?d*\n' if root == 'general' else ''))
+        write(mid / '.gitignore', '*.rd\n')
+        if root == 'nested':
+            write(mid / '.git/info/exclude', '*.ns\n')
+        elif root == 'linked':
+            write(mid / '.git', f'gitdir: {admin}/worktrees/wt\n')
+        write(mid / 'leaftail')
+        leaf = mid / 'leaf'
+        write(leaf / '.fdignore', '*.du\n!save*\n')
+        for name in ('lc-hide', 'lc-keep', 'zz-hide', 'report.lc', 'outer.gx', 'nested.ns', 'linked.wt',
+                     'drop.rd', 'save.rd', 'local.du', 'middle', 'pinned.key', 'below/pinned.key', 'visible'):
+            write(leaf / name)
+
+    passed = 0
+    for jobs in ('-j1', '-j4'):
+        # In the enclosing root -E sees just 'tail' in 'leaftail'. Test
+        # both the common suffix and a prefix different from 'le'.
+        # The split list is inherited by leaf, which adds its own block.
+        for paths in (['.', *roots], ['--no-ignore-vcs', '.', *roots],
+                      ['-E', '/tail', '.', 'ordinary/mid/leaf', *roots],
+                      ['-E', '/ta*', '.', 'ordinary/mid/leaf', *roots]):
+            args = [jobs, '--max-buffer-time', '100000', '--show-errors', '-0', *paths]
+            ref, cand = (run_tool(tool, args, cwd, env) for tool in (ref_fd, candidate))
+            if (ref.returncode or ref.stderr or not ref.stdout or
+                    (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+                raise AssertionError(f'inherited masks {args!r}: expected {ref!r}, got {cand!r}')
+            passed += 1
+    return passed
+
+
 def check_child_path_limit(candidate, ref_fd, base, env):
     """The walker may add a slash for display, but the lookup must still fit."""
     cwd = base / 'child-path-limit'
@@ -856,6 +901,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_rule_transitions(candidate, ref_fd, base, env)
     passed += check_git_excludes(candidate, ref_fd, base)
     passed += check_nested_rules(candidate, ref_fd, base, env)
+    passed += check_inherited_masks(candidate, ref_fd, base, env)
     passed += check_child_path_limit(candidate, ref_fd, base, env)
 
     def compare(args):
