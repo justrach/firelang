@@ -3903,6 +3903,12 @@ theorem hiddenEntriesKeepTheirParts(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →
     Bit.shr(entryWord(t, n, noLine(), back), 32) = back && Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
 
+-- Retrying a directory can discard every provisional flag and back link.
+-- The low 24 bits remain exactly the raw type and length, even for hidden entries.
+theorem probeKeepsRawHeader(t: u64, n: u64, back: u64, flags: u64) :
+  t < 256 && n < 65536 && Bit.and(flags, 16777215) = 0 →
+    Bit.and(entryWord(t, n, flags, back), 16777215) = entryWord(t, n, 0, 0) := by decide
+
 theorem flagsLeaveTheRestAlone(t: u64, n: u64, back: u64) :
   t < 256 && n < 65536 && back < 65536 →
     Bit.and(entryWord(t, n, leaf() + elsewhere(), back), leaf() + 255) = leaf() + t &&
@@ -3927,7 +3933,11 @@ def noteDecided(names: MutBytes, i: u64, size: u64, dirs: u64) : u64 :=
 -- first transition while testing the same byte for a leading dot.
 -- Only a terminal transition decides a name. Any missing transition or
 -- live state leaves bit 0 set for the ordinary matching pass.
-partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u64, flags: u64, lines: u64, d: Bytes, start: u64) : u64
+-- In a probe the directory's own rules are not known yet. Stop at the
+-- first dot name, even under -H. Up to that point only the high bits of
+-- entry headers have changed. The type, length and name still suffice for
+-- special and a fresh pass. No nBack or nLines is published on a stop.
+partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u64, flags: u64, lines: u64, d: Bytes, start: u64, probe: bool) : u64
   requires byteLen(names) >= 48
 :=
   if i > byteLen(names) - 16 then
@@ -3937,9 +3947,9 @@ partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u
   else
   let w := byteGet64(names, i);
   let t := Bit.and(w, 255);
-  if t = 0 then i else
-  let size := Bit.and(Bit.add(Bit.and(Bit.shr(w, 8), 65535), 15), 131064);
   let first := byteGet(names, i + 8);
+  if t = 0 || (probe && first = 46) then i else
+  let size := Bit.and(Bit.add(Bit.and(Bit.shr(w, 8), 65535), 15), 131064);
   let hidden := if Bit.and(first, mask) = 46 then Bit.or(flags, leaf() + noLine()) else flags;
   let to := if start > 2 && byteLen(d) >= 2056 && start <= byteLen(d) - 2056 && first != 0
             then byteGet64(d, start + first * 8) else 0;
@@ -3947,7 +3957,7 @@ partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u
   let pending := if to = toMatch() || Bit.and(f, noLine()) != 0 then lines else Bit.or(lines, 1);
   let on := Bit.add(Bit.shl(Bit.add(Bit.shr(back, 32), if Bit.or(t, Bit.and(f, leaf())) = 4 then 1 else 0), 32), size);
   let s := byteSet64(names, i, Bit.or(Bit.or(Bit.and(w, 16777215), Bit.shl(back, 32)), f));
-  decideTypes(names, Bit.add(i, size), on, others, mask, flags, Bit.or(pending, Bit.xor(f, noLine())), d, start)
+  decideTypes(names, Bit.add(i, size), on, others, mask, flags, Bit.or(pending, Bit.xor(f, noLine())), d, start, probe)
 
 theorem othersGetNoLine(kinds: u64, t: u64) :
   t < 16 → Bit.shl(Bit.and(Bit.shr(Bit.xor(kinds, none()), t), 1), 25) = (if Bit.and(Bit.shr(kinds, t), 1) = 0 then noLine() else 0) := by decide
@@ -4141,7 +4151,7 @@ def forAll(cfg: Bytes, a: Bytes, q: u64, bits: u64, down: u64) : u64 :=
 -- Decide about the entries from names[i..] on, of which `all` says what goes for all of them.
 -- With ignore rules, let their verdict decide about dotfiles. With i odd, all that is left here is
 -- to match the names from names[i-1..] on. The answer is 0 if there is an entry of unknown type.
-partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64, all: u64) : ByteBuf :=
+partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64, all: u64, probe: bool) : ByteBuf :=
   if byteBufLen(names) < 48 then names else
   let back := byteBufGet64(names, nBack());
   -- Siblings share the same prefix state for a single raw pattern.
@@ -4155,7 +4165,7 @@ partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, 
   let hide := if Bit.and(all, bHidden() + bListed()) != 0 then 0 else 255;
   let next := if Bit.and(i, 1) != 0 then byteBufLen(names)
               else decideTypes(byteBufMutBytes(names), i, back, Bit.xor(Bit.shr(bits, typeShift()), none()),
-                               hide, if start = toFailure() then Bit.or(flags, noLine()) else flags, 0, d, start);
+                               hide, if start = toFailure() then Bit.or(flags, noLine()) else flags, 0, d, start, probe);
   if next < byteBufLen(names) then byteBufSet64(names, nAnswer(), 0) else
   let last := byteBufGet64(names, nBack());
   let end := byteBufLen(names);
@@ -4217,14 +4227,14 @@ partial def filterListed(names: ByteBuf, a: Bytes, q: u64, cursor: u64, bits: u6
   filterListed(n1, a, q, on, bits, if down && dirs > 0 then dirs - 1 else dirs, ends, starts)
 
 -- Decide about the entries of directory `q` from names[i..] on, in the simplest way that will do.
-partial def decideNames(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64) : ByteBuf uses [Io, Dir] :=
+partial def decideNames(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i: u64, bits: u64, probe: bool) : ByteBuf uses [Io, Dir] :=
   let all := Bit.or(bits, forAll(cfg, a, q, bits, 0));
   let back := at(byteBufBytes(names), nBack());
   -- A resume at an even offset past the first entry belongs to decideAll.
   if Bit.and(all, bRare() + bFollow()) != 0 || (Bit.and(i, 1) = 0 && back != 8) then decideAll(names, cfg, a, q, d, i, back, all) else
-  let n1 := decidePlain(names, cfg, a, q, d, i, bits, all);
+  let n1 := decidePlain(names, cfg, a, q, d, i, bits, all, probe);
   let answer := at(byteBufBytes(n1), nAnswer());
-  if answer = 0 then decideAll(n1, cfg, a, q, d, i, back, all)
+  if answer = 0 then (if probe then n1 else decideAll(n1, cfg, a, q, d, i, back, all))
   else if answer < decided() || !has(all, bListed()) then n1
   else
   let list := at(a, Bit.add(q, qList()));
@@ -4248,8 +4258,8 @@ partial def peekOn(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, dir: 
   if fd >= noFd() then n0 else
   let n1 := put(pushWord(n0, none()), nBack(), 8);
   let r := readNames(fd, mutBuf(n1));
-  let own := Bit.and(bits, bRules() + bNoIgnore()) = bRules() && special(byteBufBytes(n1), start, 0) != 0;
-  let n2 := if r = none() || own then put(n1, nRead(), r) else decidePlain(put(n1, nRead(), r), cfg, a, q, d, start, bits, all);
+  let probe := Bit.and(bits, bRules() + bNoIgnore()) = bRules();
+  let n2 := if r = none() then put(n1, nRead(), r) else decidePlain(put(n1, nRead(), r), cfg, a, q, d, start, bits, all, probe);
   let answer := at(byteBufBytes(n2), nAnswer());
   if answer = 0 then put(n2, nAnswer(), start) else if answer != Bit.add(decided(), old) then n2 else
   let c := closeFd(fd);
@@ -5223,9 +5233,16 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
 :=
   let q := topRecord(byteBufBytes(arena));
   if i < lacking() then
-    let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits);
+    -- Offset zero is outside the entries. It asks for a first pass
+    -- that can also rule out local ignore files.
+    let start := nHeader() + 8;
+    let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), if i = 0 then start else i, bits, i = 0);
     let answer := at(byteBufBytes(n1), nAnswer());
-    if answer = lacking() then work(c, cfg, arena, n1, out, dfa, answer, bits)
+    if i = 0 && answer = 0 then
+      let a1 := enter(arena, cfg, byteBufBytes(n1), start, q, bits);
+      let on := if at(byteBufBytes(a1), aStarved()) = 0 || has(bits, bFinal()) then start else lacking();
+      work(c, cfg, a1, n1, out, dfa, on, bits)
+    else if answer = lacking() then work(c, cfg, arena, n1, out, dfa, answer, bits)
     else if answer < decided() then
       let d1 := teach(dfa, cfg, byteBufBytes(arena), q, byteBufBytes(n1), Bit.and(answer, 18446744073709551614), bits);
       work(c, cfg, arena, n1, out, d1, answer, bits)
@@ -5295,6 +5312,12 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let k := if some then lock(c, hPrint()) else 0;
   let m := if some then sayUnread(byteBufBytes(a1), q, Bit.or(bits, bShowErrors())) else 0;
   let u := if some then unlock(c, hPrint()) else 0;
+  -- Only ordinary listings can defer enter. Overlapping roots can
+  -- change exclusion rules even when no new ignore files are present.
+  -- A failed open also gives n = 0. Keep the descriptor retry below.
+  if n > 0 && n != none() && Bit.and(bits, bRules() + bNoIgnore() + bRare() + bFollow() + bAround()) = bRules() then
+    work(c, cfg, a1, n1, out, dfa, 0, bits)
+  else
   let a2 := enter(a1, cfg, byteBufBytes(n1), start, q, bits);
   if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then work(c, cfg, a2, n1, out, dfa, start, bits)
   else work(c, cfg, a2, n1, out, dfa, lacking(), bits)
@@ -5518,7 +5541,7 @@ partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
     if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then walk(cfg, a2, n1, out, dfa, start, q, bits)
     else walk(cfg, a2, n1, out, dfa, lacking(), q, bits)
   else if i < lacking() then
-    let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits);
+    let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits, false);
     let answer := at(byteBufBytes(n1), nAnswer());
     if answer >= decided() then
       let dirs := at(byteBufBytes(n1), nDirs());

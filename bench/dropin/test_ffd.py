@@ -499,24 +499,33 @@ def check_rule_transitions(candidate, ref_fd, base, env):
         child = place / root / 'child'
         for name in ('alpha', 'bravo', 'd.name', '.abc', '.gitignore2', '.aa', '.abcdefghij', '.fdignorex', 'zebra'):
             write(child / name)
+        # The probe can finish in plain, which has no dotfiles. Its name
+        # misses the suffix but descent must still reach the matching files.
+        for name in ('alpha17.rs', 'bravo2.ts', '.x8.rs', 'plain/x7.rs', 'plain/y36.ts',
+                     'plain/x7.rsx', 'plain/y36.js', 'plain/a.rs', '.nested/z9.ts'):
+            write(child / name)
         write(child / 'sub' / 'thing')
         write(child / '.nested' / 'more')
         write(child / 'sub' / 'old')
         write(child / 'sub' / 'new')
         write(child / 'sub' / '.ignore', 'old\n')
         if root == 'left':
-            write(child / '.ignore', 'alpha\n')
+            write(child / '.ignore', 'alpha\nalpha17.rs\n!.x8.rs\n')
         elif root == 'right':
-            write(child / '.fdignore', 'bravo\n')
+            write(child / '.fdignore', 'bravo\nbravo2.ts\n')
         elif root == 'deep':
             (child / '.git').mkdir()
             write(child / '.gitignore', 'zebra\n')
         elif root == 'wide':
             write(child / '.gitignore', 'sub\n')
     count = 0
-    for flags in ([], ['-H'], ['--no-require-git'], ['--no-ignore'], ['-E', 'alpha'], ['-L']):
+    # A partial DFA match may resume among names already rejected by the suffix or -e.
+    suffix = r'^\.?[a-z]+[0-9]+\.[rt]s$'
+    for flags in (['.'], ['-H', '.'], ['--no-require-git', '.'], ['--no-ignore', '.'],
+                  ['-E', 'alpha', '.'], ['-L', '.'], [suffix], ['-H', suffix],
+                  ['-e', 'rs', suffix], ['-H', '-e', 'ts', '-E', 'bravo2.ts', suffix]):
         for jobs in ('1', '4'):
-            args = ['-j', jobs, '--max-buffer-time', '100000', '--show-errors', '-0', *flags, '.', *roots]
+            args = ['-j', jobs, '--max-buffer-time', '100000', '--show-errors', '-0', *flags, *roots]
             ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
             sep = bytes(1)
             if (ref.returncode or ref.stderr or not ref.stdout or
