@@ -135,7 +135,7 @@ function Get-FireHelp([string]$Program, [int]$At, [string]$Said) {
 
 # The message of the compiler for the unit, with the place in the file and the help. Lines behind the first ones
 # belong to another file, a test.
-function Get-FireReport([string]$Message, [string]$Unit, [string]$Name, [int]$First, [string]$Second) {
+function Get-FireReport([string]$Message, [string]$Unit, [string]$Name, [int]$First, [string]$Second, [int]$PrefixLines) {
     if ($Message -cnotmatch 'firec: byte ([0-9]+): ([^\r\n]*)') { return $Message }
     $at = [int]$Matches[1]
     $said = $Matches[2] -creplace ' \(line [0-9]+, column [0-9]+\): .*', ''
@@ -149,7 +149,9 @@ function Get-FireReport([string]$Message, [string]$Unit, [string]$Name, [int]$Fi
     $line = ($program.Substring(0, $start) -creplace '[^\n]', '').Length + 1
     $before = [Text.Encoding]::UTF8.GetString($bytes.GetBytes($program.Substring($start, $at - $start)))
     $shown = [Text.Encoding]::UTF8.GetString($bytes.GetBytes($program.Substring($start, $end - $start))).TrimEnd("`r")
+    if ($line -le $PrefixLines) { return "$Message`nfire.lock: $said" }
     if ($First -and $line -gt $First) { $Name = $Second; $line -= $First }
+    else { $line -= $PrefixLines }
     if ($shown -ceq '#std') { $lines = @("${Name}: $said, at the end of the file") }
     else {
         $lines = @("${Name}:${line}:$($before.Length + 1): $said", "  $($shown.Replace("`t", '    '))",
@@ -162,11 +164,11 @@ function Get-FireReport([string]$Message, [string]$Unit, [string]$Name, [int]$Fi
 
 function Invoke-FireChecked {
     param([string]$Compiler, [string]$Unit, [string]$Object, [string]$Mode = '', [string]$Target = '',
-          [string]$Name = '', [int]$First = 0, [string]$Second = '')
+          [string]$Name = '', [int]$First = 0, [string]$Second = '', [int]$PrefixLines = 0)
     try { Invoke-FireCompiler $Compiler $Unit $Object -Mode $Mode -Target $Target }
     catch {
         if (!$Name) { throw }
-        throw (Get-FireReport $_.Exception.Message $Unit $Name $First $Second)
+        throw (Get-FireReport $_.Exception.Message $Unit $Name $First $Second $PrefixLines)
     }
 }
 

@@ -153,7 +153,7 @@ test_file() {
         { cat "$input"; printf '\n'; cat "$1"; } > "$work/both.fire"
         add_std "$work/both.fire" "$source"
     fi
-    printf 'testing %s\n' "$1"
+    printf 'testing %s\n' "${second:-$original_input}"
     # Ordinary compilation proves the program too. Only run the main examples
     # again if the additional test file contributes an example of its own.
     examples=$(awk '{ gsub(/\r/, "\n"); gsub(/"[^"\n]*"/, ""); gsub(/--[^\n]*/, "")

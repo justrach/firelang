@@ -118,10 +118,11 @@ function Format-FireSource([string[]]$Files, [bool]$Check) {
     if ($dirty.Count) { throw "Needs formatting: $($dirty -join ', ')" }
 }
 
-function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, [string]$Work, [string]$Name) {
+function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, [string]$Work, [string]$Name, [int]$PrefixLines) {
     $main = $FireUtf8.GetString([IO.File]::ReadAllBytes($Source))
     foreach ($file in @($Source) + $Tests) {
-        Write-Output "testing $file"
+        $shown = if ($file -eq $Source) { $Name } else { $file }
+        Write-Output "testing $shown"
         $both = $Source
         $body = $main
         $first = 0
@@ -133,7 +134,7 @@ function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, 
         }
         $unit = "$Work/test.fire"
         Add-FireStd $both $unit
-        $place = @{ Name = $Name; First = $first; Second = "tests/$([IO.Path]::GetFileName($file))" }
+        $place = @{ Name = $Name; PrefixLines = $PrefixLines; First = $first; Second = "tests/$([IO.Path]::GetFileName($file))" }
         # Code generation also proves the unit. Link only if this file adds
         # examples; a theorem-only test should not run main's examples again.
         try {
@@ -145,7 +146,7 @@ function Invoke-FireTests([string]$Compiler, [string]$Source, [string[]]$Tests, 
             } else {
                 Invoke-FireChecked $Compiler $unit -Mode '--check' @place
             }
-        } catch { throw "${file}: $($_.Exception.Message)" }
+        } catch { throw "${shown}: $($_.Exception.Message)" }
     }
     Write-Output 'tests passed'
 }

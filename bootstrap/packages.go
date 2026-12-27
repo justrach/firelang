@@ -90,6 +90,9 @@ func prove(src string, args ...string) error {
 	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(self), exe), args...)
 	cmd.Stdin = strings.NewReader(src)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("proof check timed out after 30 seconds")
+		}
 		return fmt.Errorf("proof failed (%w): %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -198,25 +201,25 @@ func libraryPrefix(l lock) (string, error) {
 	}
 	return b.String(), nil
 }
-func compose(l lock) (string, error) {
+func compose(l lock) (string, int, error) {
 	if _, err := local("fire.toml", 65536); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	src, err := local("src/main.fire", unitLimit)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	prefix, err := libraryPrefix(l)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if len(prefix)+len(src) > unitLimit {
-		return "", errors.New("libraries and main exceed 1 MiB")
+		return "", 0, errors.New("libraries and main exceed 1 MiB")
 	}
-	return prefix + string(src), nil
+	return prefix + string(src), strings.Count(prefix, "\n"), nil
 }
 func verify(l lock) error {
-	src, err := compose(l)
+	src, _, err := compose(l)
 	if err != nil {
 		return err
 	}
@@ -560,7 +563,7 @@ func dispatch(a []string, token string) error {
 		if err != nil {
 			return err
 		}
-		src, err := compose(l)
+		src, prefixLines, err := compose(l)
 		if err != nil {
 			return err
 		}
@@ -573,7 +576,12 @@ func dispatch(a []string, token string) error {
 		if err != nil {
 			return err
 		}
-		return closeErr
+		if closeErr != nil {
+			return closeErr
+		}
+		// The driver maps locations in this exact snapshot back to main.
+		_, err = fmt.Fprintln(os.Stdout, prefixLines)
+		return err
 	}
 	return errors.New("invalid package command; see fire help pkg")
 }

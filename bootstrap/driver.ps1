@@ -180,26 +180,26 @@ function Invoke-FireCommand {
     $compiler = [IO.Path]::GetFullPath("$root/.fire-build/firec.exe")
     if (![IO.File]::Exists($compiler)) { & "$PSScriptRoot/build.ps1" -Seed | Out-Null }
     $originalSource = $source
+    $prefixLines = 0
     if ($project -and (Test-Path -LiteralPath (Get-FirePath 'fire.lock'))) {
         $script:merged = Join-Path ([IO.Path]::GetTempPath()) "fire-$([guid]::NewGuid()).fire"
         # Keep the helper's diagnostic inside the driver's single JSON response,
         # even on runners that merge the process's stdout and stderr.
-        $failure = & (Get-FirePackageTool) compose $script:merged --json
+        $composed = & (Get-FirePackageTool) compose $script:merged --json
         if ($LASTEXITCODE) {
-            if ($failure) { throw ($failure | ConvertFrom-Json).diagnostic }
+            if ($composed) { throw ($composed | ConvertFrom-Json).diagnostic }
             throw 'Cannot verify fire.lock'
         }
+        $prefixLines = [int]$composed
         $source = $script:merged
     }
-    # A package file has other line numbers than the program, so there the message stays as it is.
-    $shownName = if ($script:merged) { '' } else { $file }
     if ($action -cin 'check','explain','build','run') {
         $script:unit = Join-Path ([IO.Path]::GetTempPath()) "fire-$([guid]::NewGuid()).fire"
         Add-FireStd $source $script:unit
         $source = $script:unit
     }
     if ($action -cin 'check','explain') {
-        Invoke-FireChecked $compiler $source -Mode "--$action" -Name $shownName
+        Invoke-FireChecked $compiler $source -Mode "--$action" -Name $file -PrefixLines $prefixLines
         Write-Output "checked $file"
         return
     }
@@ -236,10 +236,10 @@ function Invoke-FireCommand {
             Write-Output 'proof check: ok'
         }
         if ($action -ceq 'test') {
-            Invoke-FireTests $compiler $source $tests $work $file
+            Invoke-FireTests $compiler $source $tests $work $file $prefixLines
             return
         }
-        Invoke-FireChecked $compiler $source "$work/main.o" -Target $target -Name $shownName
+        Invoke-FireChecked $compiler $source "$work/main.o" -Target $target -Name $file -PrefixLines $prefixLines
         Invoke-FireLink "$work/main.o" $program -Target $target -Optimize $optimize
         if ($action -ceq 'run') { & $program; exit $LASTEXITCODE }
         if ($action -ceq 'doctor') {

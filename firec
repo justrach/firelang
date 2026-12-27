@@ -109,16 +109,15 @@ fail() { printf 'fire: %s\n' "$1" >&2; exit 2; }
 ensure_compiler() { [ -x "$compiler" ] || /bin/sh "$root/bootstrap/build.sh" --seed >&2; }
 # locate TEXT DIAGNOSTICS: repeat the compiler's diagnostics, then report its
 # first byte offset into TEXT as the portable CLI does: FILE:LINE:COLUMN, the
-# source line and a caret. A composed package build has no single file to name.
+# source line and a caret. Package declarations precede the project source.
 locate() {
     [ -n "$2" ] || return 0
     printf '%s\n' "$2" >&2
-    [ -z "$pkgwork" ] || return 0
     # A successful incremental check reports counts without a source location.
     case $2 in *'firec: byte '*) ;; *) return 0 ;; esac
     # The name travels in the environment: awk -v would expand its backslashes.
     # shellcheck disable=SC2016 # $0 below is the awk record.
-    printf '%s\n' "$2" | LC_ALL=C name="$original_input" second="${second-}" first="${first-}" command -p awk '
+    printf '%s\n' "$2" | LC_ALL=C name="$original_input" second="${second-}" first="${first-}" prefix="$prefix_lines" command -p awk '
         FNR == NR {
             if (!said && sub(/^firec: byte /, "")) {
                 at = $0 + 0
@@ -138,9 +137,9 @@ locate() {
             gsub(/\t/, "    ", before)
             gsub(/\t/, "    ")
             sub(/\r$/, "")
-            # Behind the program stands the library.
-            name = ENVIRON["name"]; line = FNR
-            if (ENVIRON["first"] != "" && line > ENVIRON["first"] + 0) { name = ENVIRON["second"]; line -= ENVIRON["first"] }
+            name = ENVIRON["name"]; line = FNR - ENVIRON["prefix"]
+            if (line < 1) { printf "fire.lock: %s\n", said; exit }
+            if (ENVIRON["first"] != "" && FNR > ENVIRON["first"] + 0) { name = ENVIRON["second"]; line = FNR - ENVIRON["first"] }
             if ($0 == "#std") printf "%s: %s, at the end of the file\n", name, said
             else printf "%s:%d:%d: %s\n  %s\n  %" (length(before) + 1) "s\n", name, line, column, said, $0, "^"
             exit
@@ -219,6 +218,7 @@ load_project() {
     . "$root/bootstrap/project.sh"
 }
 pkgwork=
+prefix_lines=0
 stdwork=
 # add_std TEXT OUT: the program with the standard library behind the mark #std.
 # The compiler leaves out what the program does not use.
@@ -580,7 +580,7 @@ if [ "${project:-no}" = yes ] && [ "$action" != fmt ] && { [ -e fire.lock ] || [
     new_work "${TMPDIR:-/tmp}"
     pkgwork=$work
     input=$pkgwork/main.fire
-    "$helper" compose "$input"
+    prefix_lines=$("$helper" compose "$input")
 fi
 program=$input
 case $action:$sys_mode in
