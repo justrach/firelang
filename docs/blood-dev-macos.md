@@ -2,6 +2,41 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Post-merge coverage
+
+The [post-merge measurements requested in #171](https://github.com/justrach/firelang/issues/171) use sessions that passed both idle checks on virtual M1 hosts. The runs used different source revisions, so their results stay separate.
+
+| Workload | Fire revision | Where to find the results |
+|---|---|---|
+| Five utilities, one worker | `180f2ecc` | [44 file queries and exclusions](#single-worker-results-on-the-merged-compiler) |
+| Parallel tools, four workers | `abc27082` | [File search, disk usage and recursive grep](#virtual-m1-on-macos-26) |
+| 20 hbench kernels and 1BRC | `abc27082` | [240 kernel calls and six runs on 3,746,704 NOAA observations](#virtual-m1-on-macos-26) |
+
+The [programming experiments](measurements-0.0.3.13.md#programming-experiments) report first-attempt results separately. Fire passed 32 of 48 cases in round 3. An experimental compiler passed 42 of 48 in round 4.
+
+## Single-worker results on the merged compiler
+
+**Fire won 29 of 34 comparable file queries with one worker.** On December 28, the [hosted Mac run](https://github.com/justrach/firelang/actions/runs/52253961590) built [Fire 180f2ecc](https://github.com/justrach/firelang/commit/180f2ecc5a56b2ba54a56c7c56d4fa56b442d56d) from its seed and [Blood 889a66e2](https://github.com/anomalyco/blood/commit/889a66e2328fad7e34522456217e9d1ddb73f9c4) from the comparison workflow's pinned revision. The machine was a virtual Apple M1 with three logical CPUs on macOS 26.7.3. The five Fire tools passed 132,909 host checks. The runner skipped eight additional comparisons because of limitations in the installed jq.
+
+The [held-out suite](../bench/dropin/bench_normalized.py) ran two warmups and six timed processes per implementation. Each ratio divides median Blood time by median Fire time for one query. The last column gives the geometric mean across eligible queries. Values above 1 favor Fire. The idle samples had a minimum of 90% and median of 96.5% before the suite and a minimum of 90% and median of 95% afterward.
+
+| One worker | Fire matched host | Blood matched host | Fire wins on matched queries | Blood / Fire |
+|---|---:|---:|---:|---:|
+| `fawk` | 11/11 | 8/11 | 8/8 | 1.584× |
+| `fdu` | 3/3 | 3/3 | 3/3 | 1.049× |
+| `ffd` | 7/7 | 0/7 | — | — |
+| `fgrep` | 12/12 | 12/12 | 7/12 | 1.100× |
+| `fjq` | 11/11 | 11/11 | 11/11 | 2.138× |
+
+The job reported a failure. Blood's output differed on three awk queries and all seven one-worker file searches. We excluded those ten cases and the fileless awk control. The one-worker suite gives no speed comparison for `ffd`.
+
+### Other sessions on this host
+
+- At four workers, both tools matched the reference on all seven file searches and all three disk-usage queries. Both broad recursive grep cases differed from the reference in line order. The closing idle window fell to 59% minimum and 94% median. No four-worker timings qualified. The separate definition lookups never launched.
+- The six everyday awk programs agreed with the reference. All 240 hbench calls matched the expected C results, and all six weather runs matched the integer reference. Each session missed its closing idle threshold. The [earlier quiet run](#virtual-m1-on-macos-26) reports the four-worker, hbench and weather timings at its own Fire and Blood revisions.
+
+[Inputs, activity, eligibility and samples](evidence/macos-180f2ecc/results.json) · [Fire trust manifests, symbols and linked libraries](evidence/macos-180f2ecc/disclosures.txt). The report keeps the original output hashes and exit codes. It omits timing fields for rejected sessions, mismatches and the fileless control.
+
 ## Fire d59cf64f and Blood dev at abc646a5
 
 **Fire led four of the five averages on comparable cases.** Four-worker `ffd` took 0.71% less time overall than `bfd`. It took 3.30% less time on the first pass and 1.94% more in reverse order. Single-worker `fdu` took 0.73% more time than `bdu`. Omitting one round could change the winner for disk usage.

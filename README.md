@@ -108,13 +108,15 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 ### How fast are the tools?
 
+On a [hosted Apple M1 with one worker](docs/blood-dev-macos.md#single-worker-results-on-the-merged-compiler), Fire matched all 44 file queries and pinned Blood `889a66e2` matched 34. Fire was faster on **29 of those 34**. Blood’s output differed from the host on all seven file searches, so this run gives no speed comparison for `ffd`.
+
 On an M3 Ultra, all five utilities packaged with Fire 0.0.3.13 led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 
 On the [M3 Ultra with Blood dev at abc646a5](docs/blood-dev-macos.md#fire-d59cf64f-and-blood-dev-at-abc646a5), Fire matched all 136 reference cases and Blood matched 128. Fire led four of five averages on comparable cases. **Four-worker file search was effectively tied.** `ffd` took 0.71% less time overall, but the lead changed with tree order. `fdu` took 0.73% more time than `bdu`. The Mac missed both idle checks, so this run cannot qualify a release.
 
 On a [hosted M1](docs/blood-dev-macos.md#hosted-mac-with-blood-dev-at-632b1b66), `ffd` won all seven four-worker searches and took 6.9% less time overall. The hosted run used a different Blood commit and a smaller dataset. Both idle checks passed for that session. Two recursive grep cases failed output checks, so the full comparison remains open.
 
-In [separate compiler tests](docs/blood-dev-macos.md#compiler-and-weather-checks), all 20 hbench programs matched C on both Macs. Fire was faster on the two binary tree kernels. C was faster on the other 18. The weather example matched the reference on 3,746,704 real temperature readings.
+In [separate compiler tests](docs/blood-dev-macos.md#compiler-and-weather-checks), all 20 hbench programs matched C on both Macs. Fire was faster on the two binary tree kernels. C was faster on the other 18. The weather example matched the reference on 3,746,704 real temperature readings. [See the measured compiler revisions and idle checks](docs/blood-dev-macos.md#post-merge-coverage).
 
 <a id="fire-code--a-terminal-coding-agent-in-fire"></a>
 
