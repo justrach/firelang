@@ -1,0 +1,1793 @@
+diff --git a/bench/check_live_beta.py b/bench/check_live_beta.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..12edf04c51340aa95589dacb1494c3083eec0a5f
+--- /dev/null
++++ b/bench/check_live_beta.py
+@@ -0,0 +1,127 @@
++#!/usr/bin/env python3
++"""Exercise exact command decoding, lexical scope and the ordinary fallback."""
++import json,os,sys,tempfile,subprocess,platform,shutil
++from pathlib import Path
++from check_live_chain_solve import PROBE, PREFIX, query
++root=Path(__file__).resolve().parents[1]
++base=PROBE[:PROBE.index('int main(')]
++main=r"""
++static size_t trailing(FiToken name,char *dest,size_t cap) {
++    static const char bad[]="((v1 (_ BitVec 64))(v2 (_ BitVec 64))) Bool true) garbage";
++    if (cap<sizeof bad) return 0;
++    memcpy(dest,bad,sizeof bad-1);
++    return sizeof bad-1;
++}
++int main(int argc,char **argv) {
++    if (argc!=4 || !commands((unsigned char*)argv[1],strlen(argv[1]))) return 11;
++    const char *q=argv[2];
++    int index=0;
++    bound_policy.mode=3;
++    REQUIRE(!fire_interval_try(q,strlen(q),300000));
++    use_beta=1;
++    accel.enabled=1;
++    REQUIRE(!fire_interval_try(q,strlen(q),20000));
++    REQUIRE(fire_interval_try(q,strlen(q),300000)==(unsigned)atoi(argv[3]));
++    REQUIRE(!fire_interval_try(q,strlen(q),154));
++    const char malformed[]="(push 1) (assert (not (f8 1 2))) (set-option :rlimit 300000)(check-sat)(set-option :rlimit 0)(pop 1)(get-info :assertion-stack-levels)";
++    REQUIRE(!fi_solve(malformed,malformed+strlen(malformed),NULL,0,NULL,trailing));
++    return 0;
++}
++"""
++W="(_ BitVec 64)"
++def lit(n):return f"(_ bv{n} 64)"
++def define(body,decl=None,ret='Bool'):
++    return f"(define-fun f8 ({decl if decl!=None else f'(v1 {W})(v2 {W})'}) {ret} {body})"
++def cases():
++    for a,b in [(2,3),(0,0),(4,1),(2**64-1,1),(3,2),(0,2**64-1)]:
++        for op in ['bvule','bvult','bvuge','bvugt']:
++            pred={'bvule':a<=b,'bvult':a<b,'bvuge':a>=b,'bvugt':a>b}[op]
++            yield define(f'({op} v1 v2)'),f'(f8 {a} {b})',f'(f8 {lit(a)} {lit(b)})',pred
++        for k in [0,1]:
++            diff=(a+b+k)%(1<<64)
++            yield define(f'(= (bvadd v1 v2) {lit(diff)})'),f'(f8 {a} {b})',f'(f8 {lit(a)} {lit(b)})',not k
++    for body,positive in [('(let ((v1 v2)) (= v1 v2))',True),
++                          ('(let ((v2 v1)) (bvult v1 v2))',False),
++                          ('(let ((v1 v2)) (let ((v2 (_ bv1 64))) (bvult v2 v1)))',True),
++                          ('(let ((v2 v1)) (let ((v1 v2)) (= v1 (_ bv3 64))))',False),
++                          ('(let ((old v1)) (let ((old v2)) (bvult old v1)))',False)]:
++        yield define(body),'(f8 2 3)',f'(f8 {lit(2)} {lit(3)})',positive
++    yield define('v2',ret=W),'(= (f8 7 8) 8)',f'(= (f8 {lit(7)} {lit(8)}) {lit(8)})',True
++    yield define('v1',ret=W),'(= (f8 7 8) 8)',f'(= (f8 {lit(7)} {lit(8)}) {lit(8)})',False
++    for limit in [16,17]:
++        decl=define(f'(bvuge (bblen v1) {lit(limit)})','(v1 ByteBuf)')
++        yield decl,'(f8 (bb 16 4))',f'(f8 (bb {lit(16)} {lit(4)}))',limit==16
++    defn=define('(bvult v1 v2)')
++    yield defn,'(let ((v1 9)) (let ((v2 3)) (and (f8 v2 v1) (= v1 9))))',f'(let ((v1 {lit(9)})) (let ((v2 {lit(3)})) (and (f8 v2 v1) (= v1 {lit(9)}))))',True
++    yield defn,'(let ((v1 9)) (and (f8 1 2) (= v1 1)))',f'(let ((v1 {lit(9)})) (and (f8 {lit(1)} {lit(2)}) (= v1 {lit(1)})))',False
++    yield defn,'(let ((v1 9)) (and (f8 1 2) (= v1 9)))',f'(let ((v1 {lit(9)})) (and (f8 {lit(1)} {lit(2)}) (= v1 {lit(9)})))',True
++
++def negatives():
++    q='(f8 2 3)'
++    yield define('true',f'(v1 {W})'),q
++    yield define('true',f'(v1 {W})(v1 {W})'),q
++    yield define('true',f'(v1 {W})(v2 (_ BitVec 32))'),q
++    yield define('(bvult v1 (_ bv3 32))'),q
++    yield define('(ivult v1 v2)'),q
++    yield define('(bvult v1 v2)'),'(f9 2 3)'
++    yield define('(bvult v1 v2)'),'(f8 1 3 4)'
++    yield define('(bvult v1 v2)'),'(f8 1)'
++    yield define('(bvult v1 v3)'),'(let ((v3 4)) (f8 2 3))'
++    yield define('(bvult old v2)'),'(let ((old 1)) (f8 2 3))'
++    yield define('(bvult v1 v2) (bvult v2 v1)'),q
++    yield define('(f8 v1 v2)'),q
++    yield define('(bvult v1 (_ bv18446744073709551616 64))'),q
++    yield define(' '*4100+'true'),q
++    yield define('true'),'(and '+' '.join([q]*17)+')'
++    yield '(declare-fun f8 ('+W+' '+W+') Bool)',q
++def run():
++    assert __debug__
++    examples=list(cases())
++    z3=''.join(f'(reset)(set-logic ALL)'+PREFIX.split('(set-logic ALL)')[1]+decl+f'(assert (not {q}))(check-sat)\n' for decl,_,q,_ in examples)
++    proc=subprocess.run(['z3','-in'],input=z3,text=True,capture_output=True,timeout=20)
++    assert proc.returncode==0 and proc.stdout.split()==['unsat' if ok else 'sat' for *_,ok in examples],(proc.stdout,proc.stderr)
++    # The ordinary interval transfer widens wrapping addition to a whole
++    # word, even for a valid equality. Check that this result explicitly
++    # declines and that Z3 proves the exact query above.
++    def expected(decl,q,ok):
++        wrap= '(bvadd ' in decl and q==f'(f8 {(1<<64)-1} 1)'
++        return str(int(ok and not wrap))
++    assert sum(ok and expected(d,q,ok)=='0' for d,q,_,ok in examples)==1
++    tests=[(decl,query('',q),expected(decl,q,ok)) for decl,q,_,ok in examples]+[(decl,query('',q),'0') for decl,q in negatives()]
++    mutations=[('beta_body.h','(uint16_t)args[i]','(uint16_t)args[argc-1-i]'),
++               ('beta_body.h','memcpy(s->local,frame,sizeof frame);',''),
++               ('beta_body.h','memset(s->local,0,sizeof frame);',''),
++               ('beta_body.h','v->name || !args[i]','!args[i]'),
++               ('beta_body.h','s->expansions>=16','s->expansions>=17'),
++               ('beta_body.h','fi_expect(s,"64")','fi_expect(s,"32")'),
++               ('beta_body.h','s->p==s->end && !s->bad','!s->bad'),
++               ('interval.h',"translated[0]='i';","translated[0]='b';"),
++               ('beta_load.h','if (names[index].id!=id) continue;','if (names[index].id==id) continue;')]
++    with tempfile.TemporaryDirectory(prefix='fire-beta-') as tmp:
++        d=Path(tmp)
++        live=d/'bootstrap/live'
++        shutil.copytree(root/'bootstrap/live',live)
++        shutil.copyfile(root/'bootstrap/proofcache.c',d/'bootstrap/proofcache.c')
++        src=d/'test.c';src.write_text(base+main)
++        exe=d/'probe'
++        archs=[platform.machine()]
++        if '--rosetta' in sys.argv and sys.platform=='darwin' and 'x86_64' not in archs:archs.append('x86_64')
++        for arch in archs:
++            def compile_probe():
++                flags=['-arch',arch] if sys.platform=='darwin' else []
++                subprocess.run([os.getenv('CC','cc'),*flags,'-std=c11','-Wall','-Wextra','-Werror',
++                    '-Wno-unused-parameter','-Wno-missing-field-initializers','-Wno-sign-compare','-O1',src,'-o',exe,'-lsqlite3',*(['-lcrypto'] if not flags else [])],check=True)
++            def check():
++                for i,(decl,q,v) in enumerate(tests):
++                    r=subprocess.run([exe,PREFIX+decl,q,v],capture_output=True,timeout=5)
++                    if r.returncode:return (i,r.returncode,r.stderr)
++            compile_probe()
++            problem=check()
++            assert problem is None,(problem,tests[problem[0]])
++            for path,before,after in mutations:
++                f=live/path;orig=f.read_text();assert orig.count(before)==1,before
++                f.write_text(orig.replace(before,after));compile_probe()
++                problem=check();f.write_text(orig)
++                assert problem and problem[1]==80,(before,problem)
++            print('PASS',arch,len(examples),'Z3 comparisons,',len(tests)-len(examples),'declines,',len(mutations),'mutations rejected')
++if __name__=='__main__':run()
+diff --git a/bench/check_live_chain_solve.py b/bench/check_live_chain_solve.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d103b43d22d624183662d0df85db0f0268856cdf
+--- /dev/null
++++ b/bench/check_live_chain_solve.py
+@@ -0,0 +1,167 @@
++#!/usr/bin/env python3
++"""Direct integer proof regression probes. Synthetic obligations are correctness tests only."""
++import json
++import os
++from pathlib import Path
++import platform
++import shutil
++import subprocess
++import sys
++import tempfile
++
++BOOT=Path(__file__).resolve().parents[1]/'bootstrap'
++PREFIX='''(reset)(set-logic ALL)
++(declare-sort Words 0)
++(declare-fun wlen (Words) (_ BitVec 64))
++(declare-fun wget (Words (_ BitVec 64)) (_ BitVec 64))
++(declare-fun wget32 (Words (_ BitVec 64)) (_ BitVec 64))
++(declare-fun wget64 (Words (_ BitVec 64)) (_ BitVec 64))
++(declare-datatypes () ((ByteBuf (bb (bblen (_ BitVec 64)) (bbseq (_ BitVec 64))))))
++(declare-fun bbget (ByteBuf (_ BitVec 64)) (_ BitVec 64))
++(declare-fun bbget64 (ByteBuf (_ BitVec 64)) (_ BitVec 64))
++(declare-const io42 (_ BitVec 64))
++(declare-const io43 ByteBuf)
++(declare-const io44 ByteBuf)
++(assert (bvule (bblen io44) (_ bv17592186044416 64)))
++'''
++TAIL='(set-option :rlimit 300000)(check-sat)(set-option :rlimit 0)(pop 1)(get-info :assertion-stack-levels)'
++def query(lhs,goal):
++    return '(push 1) '+lhs+' (assert (not '+goal+')) '+TAIL
++B='(declare-const v1 ByteBuf)'
++W='(declare-const v1 Words)'
++D='(declare-const v2 Bool)'
++N='(declare-const v1 Int)(assert(rng v1))(assert (ivule v1 5000))'
++P='(bblen (ite v2 io44 (bb 15 42)))'
++C='(ivmul (ivudiv v1 7) 7)'
++POS=[
++    query(B,'(ivule (ivand (bblen v1) 7) 7)'),
++    query(B,'(ivule (ivand (bblen v1) 16) 16)'),
++    query(W,'(rng (wlen v1))'),
++    query('','(rng io42)'),
++    query('','(ivule (bblen io44) 17592186044416)'),
++    query(D,'(ivule '+P+' 17592186044416)'),
++    query('','(= (bblen (bb 89 12)) 89)'),
++    query('','(= (bblen (let ((old (bb 3 4))) (bb (bblen old) 5))) 3)'),
++    query(N,'(ivule '+C+' v1)'),
++    query(N,'(ivule (ivmul '+C+' 3) (ivmul v1 3))'),
++    query(N+'(declare-const v2 Int)(assert(ivule v1 v2))','(ivule '+C+' v2)'),
++    *[query(W,'(rng ('+name+' v1 0))') for name in ('wget','wget32','wget64')],
++    *[query(B,'(rng ('+name+' v1 0))') for name in ('bbget','bbget64')]
++]
++NEG=[
++    query(B,'(ivule (ivand (bblen v1) 7) 6)'),
++    query(B,'(rng (bblen v1))'),
++    query(B,'(rng (ivand 17 (bblen v1)))'),
++    query('','(ivule (bblen io43) 17592186044416)'),
++    query('','(ivule (bblen io44) 17592186044415)'),
++    query('','(ivult io42 18446744073709551615)'),
++    query(D,'(ivule (bblen (ite v2 io44 (bb 17592186044417 0))) 17592186044416)'),
++    query(D,'(ivule (bblen (ite v2 (bb 15 42) io43)) 17592186044416)'),
++    query('','(= (bblen (bb 89 12)) 12)'),
++    query('','(= (bblen (let ((old (bb 3 4))) (let ((old (bb 4 3))) old))) 3)'),
++    query(N,'(ivule (ivmul (ivudiv v1 7) 8) v1)'),
++    query(N,'(ivule v1 '+C+')'),
++    query(N,'(ivule (ivudiv v1 0) v1)'),
++    query(N,'(ivult '+C+' v1)'),
++    query(N,'(ivule (ivmul (ivudiv v1 7) 7) (ivsub v1 1))'),
++    query(N,'(ivule (ivmul (ivudiv v1 7) 7) (ivmul v1 18446744073709551615))'),
++    query(N,'(ivule (ivmul (ivudiv v1 7) 7) v1)')+'(check-sat)',
++    query(W,'(ivult (wlen v1) 18446744073709551615)'),
++    query(B,'(rng (bbget64 v1))'),
++    query(B,'(= (bblen (bb 18446744073709551616 0)) 0)'),
++    query(B,'(rng io042)'),
++    query(B,'(rng io999)'),
++]
++PROBE=r'''
++#define main unused_host_main
++#include "bootstrap/live/host.c"
++#undef main
++uint64_t fire_compile(uint64_t n, char **args) { abort(); }
++void *Z3_mk_config(void) { abort(); }
++void Z3_del_config(void *x) { abort(); }
++void *Z3_mk_context(void *x) { abort(); }
++void Z3_set_error_handler(void *x, void (*f)(void *,int)) { abort(); }
++const char *Z3_eval_smtlib2_string(void *x,const char *y) { abort(); }
++_Bool Z3_global_param_get(const char *k,const char **v) { abort(); }
++void Z3_global_param_set(const char *k,const char *v) { abort(); }
++
++#define REQUIRE(ok) do {if(!(ok)){fprintf(stderr,"probe %d at line %d\n",index,__LINE__);return 80;}} while(0)
++int main(int argc,char **argv) {
++    static const char *const pos[]={POSITIVES},*const neg[]={NEGATIVES};
++    int index=-1;
++    const char *prefix=argv[1];
++    REQUIRE(commands((const unsigned char *)prefix,strlen(prefix)));
++    accel.enabled=1;
++    bound_policy.mode=3;
++    if (argc==4) {
++        const char *q=pos[atoi(argv[3])];
++        REQUIRE(fire_interval_try(q,strlen(q),300000)==0);
++        return 0;
++    }
++    for (index=0;index<sizeof pos/sizeof *pos;index++) {
++        const char *q=pos[index];
++        REQUIRE(!interval_prove(q,q+strlen(q),bound_literal));
++        REQUIRE(fire_interval_try(q,strlen(q),300000)==1);
++        accel.log=argv[2];
++        REQUIRE(fire_interval_try(q,strlen(q),300000)==2);
++        REQUIRE(fire_interval_confirm(1)==1 && !accel.pending);
++        accel.log=NULL;
++    }
++    for (index=0;index<sizeof neg/sizeof *neg;index++) {
++        const char *q=neg[index];
++        REQUIRE(!fire_interval_try(q,strlen(q),300000));
++    }
++    accel.log=argv[2];
++    REQUIRE(fire_interval_try(pos[0],strlen(pos[0]),300000)==2);
++    fire_interval_confirm(0);
++    return 81;
++}
++'''
++MUTANTS=[
++    ('interval.h','s.node[v->b].r.hi,FI_BOTH','s.node[v->b].r.hi-1,FI_BOTH'),
++    ('interval.h','lower.w[i]>=0','lower.w[i]<=0'),
++    ('interval.h',' || (uint64_t)-lower.w[i]%d.lo',''),
++    ('interval.h','return fi_node(s,FI_ITE,a->a,x,y,fi_none);','return x;'),
++    ('interval.h','if (a->op==FI_BUF) return a->a;','if (a->op==FI_BUF) return a->b;'),
++    ('accel.h','return 2;','return 0;'),
++    ('direct.h','if (exact!=1)','if (exact>1)'),
++]
++def check(boot=BOOT):
++    assert __debug__
++    with tempfile.TemporaryDirectory() as tmp:
++        root=Path(tmp)
++        shutil.copytree(boot/'live',root/'bootstrap/live')
++        shutil.copy2(boot/'proofcache.c',root/'bootstrap')
++        src=root/'probe.c'
++        src.write_text(PROBE.replace('POSITIVES',','.join(map(json.dumps,POS))).replace('NEGATIVES',','.join(map(json.dumps,NEG))))
++        trace=root/'trace'
++        exe=root/'probe'
++        arches=[platform.machine()]
++        if '--rosetta' in sys.argv and sys.platform=='darwin' and 'x86_64' not in arches:arches.append('x86_64')
++        for arch in arches:
++            flags=['-arch',arch] if sys.platform=='darwin' else []
++            libs=['-lsqlite3']+([] if sys.platform=='darwin' else ['-lcrypto'])
++            def build():
++                subprocess.run([os.getenv('CC','cc'),*flags,'-std=c11','-Wall','-Wextra','-Werror',
++                    '-Wno-unused-parameter','-Wno-missing-field-initializers','-Wno-sign-compare','-O0',src,'-o',exe,*libs],check=True)
++            def run(prefix=PREFIX,*args):
++                trace.write_bytes(b'')
++                return subprocess.run([exe,prefix,trace,*args],capture_output=True,timeout=10)
++            build()
++            out=run()
++            assert out.returncode==1 and not out.stderr and trace.read_bytes()==b'solve 1\n'*len(POS),out
++            for old,new,q in [('wlen (Words)','wlen (ByteBuf)',2),('io42 (_ BitVec 64)','io42 (_ BitVec 32)',3),('io44) (_ bv','io43) (_ bv',4),('(bbseq (_ BitVec 64))','(bbseq (_ BitVec 32))',6),('wget (Words','wget (Heap',11)]:
++                assert PREFIX.count(old)==1
++                out=run(PREFIX.replace(old,new),str(q))
++                assert not out.returncode and not out.stderr and not trace.read_bytes(),out
++            for header,old,new in MUTANTS:
++                path=root/'bootstrap/live'/header
++                original=path.read_text()
++                assert original.count(old)==1,old
++                path.write_text(original.replace(old,new))
++                build()
++                out=run()
++                path.write_text(original)
++                assert out.returncode in (80,81),(old,out)
++            print('PASS',arch,'integer extension',len(POS),'new proofs,',len(NEG),'declines, 5 prefix changes, wrong confirmation stopped and',len(MUTANTS),'rejected mutations')
++if __name__=='__main__':check()
+diff --git a/bench/check_live_div_lower.py b/bench/check_live_div_lower.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8125b5e365fefdfaae33e217cd421dea67efaf3
+--- /dev/null
++++ b/bench/check_live_div_lower.py
+@@ -0,0 +1,160 @@
++#!/usr/bin/env python3
++"""Check integer inverse division against Z3, including boundary mutations."""
++import argparse
++import os
++from pathlib import Path
++import platform
++import shutil
++import subprocess
++import sys
++import tempfile
++
++BOOT = Path(__file__).resolve().parents[1] / 'bootstrap'
++TOP = (1 << 64) - 1
++PRELUDE = f"""(set-logic ALL)
++(define-fun ivudiv ((x Int) (d Int)) Int (ite (= d 0) {TOP} (div x d)))
++(define-fun ivule ((a Int) (b Int)) Bool (and (<= 0 a) (<= a b)))
++(declare-const v1 Int)
++"""
++TAIL = '(set-option :rlimit 300000)(check-sat)(set-option :rlimit 0)(pop 1)(get-info :assertion-stack-levels)'
++
++
++def cases():
++    for d in (1, 2, 3, 8, 15, 127, 4093, 65537, (1 << 32) - 1,
++              1 << 32, (1 << 63) - 1, 1 << 63, TOP):
++        for low in sorted({0, 1, TOP // d, (TOP // d) // 2}):
++            product = low * d
++            yield d, low, product, True
++            if product < TOP:
++                yield d, low, product + 1, False
++    # ivudiv by zero returns TOP even on negative x, so it gives no bound.
++    yield 0, 17, 0, False
++
++
++def differential():
++    scripts = []
++    expected = []
++    inputs = []
++    for d, low, limit, valid in cases():
++        commands = (f'(assert (ivule {low} (ivudiv v1 {d})))'
++                    f'(assert (not (ivule {limit} v1)))')
++        scripts.append('(push 1)' + commands + '(check-sat)(pop 1)')
++        expected.append('unsat' if valid else 'sat')
++        inputs.append(str(int(valid)) + '(push 1)(declare-const v1 Int)' + commands + TAIL)
++    p = subprocess.run(['z3', '-in', '-smt2'], text=True, check=True, timeout=20,
++                       input=PRELUDE + '\n'.join(scripts) + '\n', capture_output=True)
++    assert p.stdout.splitlines() == expected and not p.stderr, (p.stdout, p.stderr)
++    return inputs
++
++
++PROBE = r'''
++#define main unused_host_main
++#include "bootstrap/live/host.c"
++#undef main
++uint64_t fire_compile(uint64_t n,char **v) { abort(); }
++void *Z3_mk_config(void) { abort(); }
++void Z3_del_config(void *cfg) { abort(); }
++void *Z3_mk_context(void *cfg) { abort(); }
++void Z3_set_error_handler(void *x,void (*f)(void *,int)) { abort(); }
++const char *Z3_eval_smtlib2_string(void *x,const char *s) { abort(); }
++_Bool Z3_global_param_get(const char *k,const char **v) { abort(); }
++void Z3_global_param_set(const char *k,const char *v) { abort(); }
++
++#define REQUIRE(ok) do { if (!(ok)) { fprintf(stderr,"check failed at line %d\n",__LINE__); return 80; } } while(0)
++
++static int check_node(unsigned enabled,unsigned bv,unsigned op,FiRange divisor,
++                      FiRange quotient,FiRange before,FiRange expected) {
++    FiScope s={0};
++    s.bv=bv;
++    s.wrapped=enabled ? accel_wrapped : NULL;
++    s.node[1].r=before;
++    s.node[2].r=divisor;
++    s.node[3]=(FiNode){op,1,2,0,quotient};
++    fi_div_lower(&s,s.node+3);
++    FiRange after=s.node[1].r;
++    return !s.bad && after.flags==expected.flags && after.lo==expected.lo && after.hi==expected.hi;
++}
++int main(void) {
++    FiRange d=fi_const(7), q={3,0,FI_LO}, added={21,0,FI_LO};
++    REQUIRE(check_node(1,0,FI_DIV,d,q,fi_none,added));
++    REQUIRE(check_node(1,0,FI_DIV,d,q,(FiRange){0,24,FI_HI},(FiRange){21,24,FI_BOTH}));
++    REQUIRE(check_node(1,0,FI_DIV,d,q,fi_const(23),fi_const(23)));
++    REQUIRE(check_node(0,0,FI_DIV,d,q,fi_none,fi_none));
++    REQUIRE(check_node(1,1,FI_DIV,d,q,fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_REM,d,q,fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_DIV,d,(FiRange){0,3,FI_HI},fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_DIV,(FiRange){2,7,FI_BOTH},q,fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_DIV,fi_const(0),q,fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_DIV,fi_const(2),fi_const(UINT64_MAX/2+1),fi_none,fi_none));
++    REQUIRE(check_node(1,0,FI_DIV,fi_const(UINT64_MAX),fi_const(1),fi_none,
++                       (FiRange){UINT64_MAX,0,FI_LO}));
++    bound_policy.mode=3;
++    accel.enabled=1;
++    char input[1024];
++    while (fgets(input,sizeof input,stdin)) {
++        const char *s=input+1;
++        size_t n=strcspn(s,"\n");
++        REQUIRE(s[n]=='\n');
++        REQUIRE(!interval_prove(s,s+n,bound_literal));
++        REQUIRE(fire_interval_try(s,n,300000)==(uint64_t)(input[0]-'0'));
++    }
++    REQUIRE(feof(stdin));
++    return 0;
++}
++'''
++
++MUTANTS = [
++    ('!s->wrapped || s->bv || v->op!=FI_DIV', 's->bv || v->op!=FI_DIV'),
++    ('!s->wrapped || s->bv || v->op!=FI_DIV', '!s->wrapped || v->op!=FI_DIV'),
++    ('v->op!=FI_DIV || !(v->r.flags&FI_LO)', '!(v->r.flags&FI_LO)'),
++    ('v->op!=FI_DIV || !(v->r.flags&FI_LO)', 'v->op!=FI_DIV'),
++    ('!fi_point(d) || !d.lo || v->r.lo>UINT64_MAX/d.lo', '!d.lo || v->r.lo>UINT64_MAX/d.lo'),
++    ('!d.lo || v->r.lo>UINT64_MAX/d.lo', '(d.lo && v->r.lo>UINT64_MAX/d.lo)'),
++    ('!d.lo || v->r.lo>UINT64_MAX/d.lo', '!d.lo'),
++    ('v->r.lo*d.lo,0,FI_LO', 'v->r.lo*d.lo+1,0,FI_LO'),
++]
++
++
++def check(boot, rosetta):
++    if not __debug__:
++        raise AssertionError('Run the checks without -O')
++    cases = differential()
++    with tempfile.TemporaryDirectory() as temp:
++        root = Path(temp)
++        shutil.copytree(boot / 'live', root / 'bootstrap/live')
++        shutil.copyfile(boot / 'proofcache.c', root / 'bootstrap/proofcache.c')
++        src = root / 'probe.c'
++        src.write_text(PROBE)
++        header = root / 'bootstrap/live/interval.h'
++        original = header.read_text()
++        exe = root / 'probe'
++        arches = [platform.machine()]
++        if rosetta and sys.platform == 'darwin' and 'x86_64' not in arches:
++            arches.append('x86_64')
++        for arch in arches:
++            flags = ['-arch', arch] if sys.platform == 'darwin' else []
++            libs = ['-lsqlite3'] + ([] if sys.platform == 'darwin' else ['-lcrypto'])
++            for old, new in [(None, None), *MUTANTS]:
++                if old:
++                    assert original.count(old) == 1, old
++                header.write_text(original.replace(old, new) if old else original)
++                subprocess.run([os.getenv('CC', 'cc'), *flags, '-std=c11', '-Wall', '-Wextra',
++                                '-Werror', '-Wno-unused-parameter', '-Wno-missing-field-initializers',
++                                '-Wno-sign-compare', '-O0', src, '-o', exe, *libs], check=True)
++                run = subprocess.run([exe], input='\n'.join(cases) + '\n', text=True,
++                                     capture_output=True, timeout=10)
++                assert run.returncode == (80 if old else 0), (old, run)
++                if old:
++                    assert 'check failed at line' in run.stderr
++                else:
++                    assert not run.stdout and not run.stderr
++            print(f'PASS inverse division {arch}, {len(cases)} Z3 comparisons, '
++                  f'11 endpoint checks, {len(MUTANTS)} rejected mutations')
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser()
++    parser.add_argument('--bootstrap', type=Path, default=BOOT)
++    parser.add_argument('--rosetta', action='store_true')
++    args = parser.parse_args()
++    check(args.bootstrap, args.rosetta)
+diff --git a/bootstrap/live/accel.h b/bootstrap/live/accel.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ebf36ac426fccfcd977c96f8a7727529d5afc68
+--- /dev/null
++++ b/bootstrap/live/accel.h
+@@ -0,0 +1,86 @@
++// Extra integer facts. A compiled text is read only while the current
++// complete prefix is keyed and usable (fire_interval_ready). Only exact
++// declarations transformed by Az into rv or rng may add word bounds.
++// A selector bound must come from an explicit assertion.
++static struct {
++    int enabled, pending;
++    const char *log;
++} accel;
++static void accel_confirm(void) {
++    static const char record[]="solve 1\n";
++    int fd=open(accel.log,O_WRONLY|O_APPEND|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
++    struct stat st;
++    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode)) _exit(1);
++    ssize_t n;
++    do n=write(fd,record,sizeof record-1); while(n<0 && errno==EINTR);
++    if (close(fd) || n!=(ssize_t)(sizeof record-1)) _exit(1);
++    accel.pending=0;
++}
++
++static int accel_io(FiToken token) {
++    static const char pre[]="(declare-const ", post[]=" (_ BitVec 64))";
++    uint64_t id;
++    if (!table_room || token.n<3 || memcmp(token.p,"io",2) ||
++        !generated((const unsigned char *)token.p,token.n,&id)) return 0;
++    size_t slot=(id * 0x9e3779b97f4a7c15u >> 20) & (table_room - 1);
++    for (size_t k=0;k<table_room && table[slot];++k,slot=(slot+1)&(table_room-1)) {
++        uint32_t i=table[slot]-1;
++        if (i>=name_count) return 0;
++        if (names[i].id!=id) continue;
++        if (!names[i].constant || !names[i].def || names[i].def>text_count) return 0;
++        Text t=texts[names[i].def-1];
++        if (t.to>context.n || t.from>=t.to || t.to-t.from<sizeof pre-1+5) return 0;
++        const unsigned char *p=context.at+t.from;
++        if (memcmp(p,pre,sizeof pre-1) || p[sizeof pre-1]!=1 ||
++            memcmp(p+sizeof pre,&i,sizeof i)) return 0;
++        size_t n=t.to-t.from-(sizeof pre-1+5);
++        p+=sizeof pre-1+5;
++        if (n==sizeof post-1 && !memcmp(p,post,n)) return 1;
++        // An unconstrained ByteBuf can have negative length in the
++        // integer image. Demand the matching, retained unary fact.
++        static const char buf[]=" ByteBuf)";
++        if (n!=sizeof buf-1 || memcmp(p,buf,n)) return 0;
++        static const char head[]="(assert (bvule (bblen ";
++        static const char tail[]=") (_ bv17592186044416 64)))";
++        size_t f=names[i].facts;
++        for (unsigned j=0;f && j<16;++j) {
++            if (f>text_count) return 0;
++            t=texts[f-1];
++            if (t.from>=t.to || t.to>context.n) return 0;
++            p=context.at+t.from;
++            if (t.to-t.from==sizeof head-1+5+sizeof tail-1 &&
++                !memcmp(p,head,sizeof head-1) && p[sizeof head-1]==1 &&
++                !memcmp(p+sizeof head,&i,sizeof i) && !memcmp(p+sizeof head+4,tail,sizeof tail-1))
++                return 2;
++            f=t.next;
++        }
++        return 0;
++    }
++    return 0;
++}
++
++// The prelude precedes the first generated declaration. A bounded search
++// can miss a longer prelude, in which case no new range is inferred.
++// Compiler-generated names cannot shadow these prelude symbols.
++static int accel_wrapped(FiToken t,unsigned arity) {
++    if (!arity) return accel_io(t);
++    const char *cmd=NULL;
++#define A_MATCH(name,argc,form) \
++    if (arity==(argc) && t.n==sizeof(name)-1 && !memcmp(t.p,name,sizeof(name)-1)) cmd=form
++    A_MATCH("wlen",1,"(declare-fun wlen (Words) (_ BitVec 64))");
++    A_MATCH("wget",2,"(declare-fun wget (Words (_ BitVec 64)) (_ BitVec 64))");
++    A_MATCH("wget32",2,"(declare-fun wget32 (Words (_ BitVec 64)) (_ BitVec 64))");
++    A_MATCH("wget64",2,"(declare-fun wget64 (Words (_ BitVec 64)) (_ BitVec 64))");
++    A_MATCH("bbget",2,"(declare-fun bbget (ByteBuf (_ BitVec 64)) (_ BitVec 64))");
++    A_MATCH("bbget64",2,"(declare-fun bbget64 (ByteBuf (_ BitVec 64)) (_ BitVec 64))");
++    A_MATCH("bb",2,"(declare-datatypes () ((ByteBuf (bb (bblen (_ BitVec 64)) (bbseq (_ BitVec 64))))))");
++#undef A_MATCH
++    if (!cmd) return 0;
++    const size_t len=strlen(cmd);
++    for (size_t j=0;j<text_count && j<96;++j) {
++        Text u=texts[j];
++        if (u.from>=u.to || u.to>context.n) return 0;
++        if (u.to-u.from==len && !memcmp(context.at+u.from,cmd,len)) return 1;
++    }
++    return 0;
++}
+diff --git a/bootstrap/live/beta_body.h b/bootstrap/live/beta_body.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..67cf790e5cdbd4d613aa8328a1c0851fdc58130b
+--- /dev/null
++++ b/bootstrap/live/beta_body.h
+@@ -0,0 +1,47 @@
++// Every actual is already a node in the caller. The callee has no ambient
++// local bindings. Further calls inside a definition remain opaque.
++static int beta_sort(FiScope *s) {
++    if (fi_char(s,'('))
++        return fi_expect(s,"_") && fi_expect(s,"BitVec") && fi_expect(s,"64") && fi_char(s,')');
++    FiToken k=fi_token(s);
++    return FI_IS(k,"Bool") || FI_IS(k,"ByteBuf") || FI_IS(k,"Words") ||
++           FI_IS(k,"Heap") || FI_IS(k,"Stat");
++}
++static unsigned beta_call(FiScope *s,FiToken t,unsigned argc,const unsigned *args,unsigned depth) {
++    char text[4096];
++    if (s->expansions>=16 || depth>32 || s->work>=65536) return 0;
++    size_t n=s->definition(t,text,sizeof text);
++    if (!n || n>sizeof text || n>65536-s->work) return 0;
++    s->work+=(unsigned)n;
++    ++s->expansions;
++    const char *p=s->p,*end=s->end;
++    FiLocal frame[FI_LOCAL];
++    memcpy(frame,s->local,sizeof frame);
++    memset(s->local,0,sizeof frame);
++    s->p=text;
++    s->end=text+n;
++    s->in_body=1;
++    int ok=fi_char(s,'(');
++    for (unsigned i=0;ok && i<argc;++i) {
++        uint32_t name;
++        ok=fi_char(s,'(') && fi_named(fi_token(s),"v",&name) &&
++           beta_sort(s) && fi_char(s,')');
++        if (ok) {
++            FiLocal *v=fi_local(s,name);
++            if (!v || v->name || !args[i] || args[i]>s->used) ok=0;
++            else *v=(FiLocal){name,(uint16_t)args[i]};
++        }
++    }
++    unsigned out=0;
++    if (ok && fi_char(s,')') && beta_sort(s)) {
++        unsigned value=fi_term(s,depth+1,0);
++        if (value && fi_char(s,')') && s->p==s->end && !s->bad) out=value;
++    }
++    s->p=p;
++    s->end=end;
++    s->in_body=0;
++    memcpy(s->local,frame,sizeof frame);
++    // Failed parsing may have appended nodes. Never use a partial graph.
++    if (!out) return fi_fail(s);
++    return out;
++}
+diff --git a/bootstrap/live/beta_load.h b/bootstrap/live/beta_load.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..34dbb63b06b8e9941c57c458c94d2072ccc9c3a7
+--- /dev/null
++++ b/bootstrap/live/beta_load.h
+@@ -0,0 +1,46 @@
++// Unpack the exact current nonrecursive declaration without interning any
++// new names. Prefix offsets and every marker are validated before use.
++// quote-free compile() permits byte 1 only as a name marker.
++static size_t beta_read(FiToken token, char *dest, size_t cap) {
++    uint64_t id;
++    if (!table_room || !token.n || *token.p!='f' || !usable ||
++        !generated((const unsigned char *)token.p,token.n,&id)) return 0;
++    size_t h=(id*0x9e3779b97f4a7c15u >> 20)&(table_room-1);
++    for (size_t k=0;k<table_room && table[h];++k,h=(h+1)&(table_room-1)) {
++        uint32_t index=table[h]-1;
++        if (index>=name_count) return 0;
++        if (names[index].id!=id) continue;
++        size_t def=names[index].def;
++        if (!def || def>text_count) return 0;
++        Text t=texts[def-1];
++        if (t.from>=t.to || t.to>context.n || t.to-t.from>=cap) return 0;
++        const unsigned char *p=context.at+t.from,*end=context.at+t.to;
++        static const char tag[]="(define-fun ";
++        if ((size_t)(end-p)<sizeof tag+5 || memcmp(p,tag,sizeof tag-1) ||
++            p[sizeof tag-1]!=1 || memcmp(p+sizeof tag,&index,sizeof index) ||
++            p[sizeof tag+4]!=' ') return 0;
++        p+=sizeof tag+5;
++        size_t used=0;
++        while (p<end) {
++            if (used==cap) return 0;
++            if (*p==1) {
++                uint32_t key;
++                if (end-p<5) return 0;
++                memcpy(&key,p+1,sizeof key);
++                if (key>=name_count || key==index) return 0;
++                uint64_t value=names[key].id;
++                static const char *const family[]={"v","f","io","lit"};
++                if ((value>>2)>999999999u) return 0;
++                int n=snprintf(dest+used,cap-used,"%s%u",family[value&3],(unsigned)(value>>2));
++                if (n<=0 || (size_t)n>=cap-used) return 0;
++                used+=(unsigned)n;
++                p+=5;
++            } else {
++                if (*p<32 || *p>126) return 0;
++                dest[used++]=(char)*p++;
++            }
++        }
++        return used;
++    }
++    return 0;
++}
+diff --git a/bootstrap/live/direct.h b/bootstrap/live/direct.h
+index 693668e550b07082bcf5e30d197c25084e4c0576..a88895fa5b5f1dd53acedc532c524ee8460e6260 100644
+--- a/bootstrap/live/direct.h
++++ b/bootstrap/live/direct.h
+@@ -1,6 +1,7 @@
+ // The trusted host can derive an integer bound before sending a solver job.
+-// The checker has no access to caches or solver state. Its only global inputs
+-// are literal word definitions in the exact current proof-key context.
++// The checker has no access to cached answers or solver state. It reads
++// literal word definitions and, with acceleration, exact declarations
++// and unary facts from the current proof-key context.
+ #include "interval.h"
+ static struct {
+     unsigned mode, audit;
+@@ -45,6 +46,9 @@ static const char *bound_literal(const char *name,size_t len,size_t *width) {
+ }
+
+ #include "rangebv.h"
++#include "accel.h"
++#include "beta_load.h"
++static int use_beta;
+
+ uint64_t fire_interval_ready(const uint64_t *r,uint64_t m,uint64_t early) {
+     if (m == 154) return rangebv_ready(r, early);
+@@ -66,7 +70,19 @@ static void bound_log(char tag) {
+ uint64_t fire_interval_try(const char *s,uint64_t n,uint64_t m) {
+     if (m == 154) return rangebv_try(s, n);
+     if (!s || n>65536 || (m!=300000 && m!=20000)) return 0;
+-    int proof=interval_prove(s,s+n,bound_policy.mode>=2?bound_literal:NULL);
++    FiLookup lookup=bound_policy.mode>=2?bound_literal:NULL;
++    // The extensions only prove mandatory integer checks. On a miss,
++    // try the unmodified interval algorithm from an empty local scope.
++    int proof=0;
++    if (m==300000 && (use_beta || accel.enabled))
++        proof=fi_solve(s,s+n,lookup,0,accel.enabled?accel_wrapped:NULL,
++                       use_beta?beta_read:NULL);
++    if (!proof) proof=interval_prove(s,s+n,lookup);
++    accel.pending=0;
++    if (accel.log && proof && !interval_prove(s,s+n,lookup)) {
++        accel.pending=1;
++        return 2;
++    }
+     if (!bound_policy.audit) return proof?1:0;
+     if (!proof) bound_log('R');
+     return proof?2:0;
+@@ -74,6 +90,7 @@ uint64_t fire_interval_try(const char *s,uint64_t n,uint64_t m) {
+
+ uint64_t fire_interval_confirm(uint64_t exact) {
+     if (exact!=1) {bound_log('X');_exit(1);}
++    if (accel.pending) accel_confirm();
+     bound_log('P');
+     return exact;
+ }
+diff --git a/bootstrap/live/host.c b/bootstrap/live/host.c
+index 07c11ce7f624b857c0249ecc4425c12065d14d5f..6ca6df1877883452023c54524a158ecba3ec304f 100644
+--- a/bootstrap/live/host.c
++++ b/bootstrap/live/host.c
+@@ -195,7 +195,15 @@ uint64_t fire_live_begin(uint64_t *r) {
+         const char *audit=getenv("FIRE_LIVE_INTERVAL_AUDIT");
+         bound_policy.audit=audit && !strcmp(audit,"1");
+         bound_policy.log=getenv("FIRE_LIVE_INTERVAL_LOG");
+-        unsigned char tag[sizeof identity+4]={'I',2,bound_policy.mode,bound_policy.audit};
++        const char *extra=getenv("FIRE_LIVE_ACCEL");
++        accel.enabled=extra && !strcmp(extra,"1");
++        const char *expand=getenv("FIRE_LIVE_BETA");
++        use_beta=expand && !strcmp(expand,"1");
++        if (accel.enabled || use_beta) {
++            const char *trace=getenv("FIRE_LIVE_CHAIN_LOG");
++            if (trace && *trace) accel.log=trace;
++        }
++        unsigned char tag[sizeof identity+4]={'I',(unsigned char)(2+4*accel.enabled+8*use_beta),bound_policy.mode,bound_policy.audit};
+         memcpy(tag+4,identity,sizeof identity);
+         if (!SHA256(tag,sizeof tag,identity)) bad_reply();
+     }
+diff --git a/bootstrap/live/interval.h b/bootstrap/live/interval.h
+index e12cb2dba14848b61e37681a098dfebe3bf4523e..0bbd9b4cef7158ae038c8be8f6aa5ef6f3d87831 100644
+--- a/bootstrap/live/interval.h
++++ b/bootstrap/live/interval.h
+@@ -18,7 +18,7 @@ enum fi_op {
+     FI_FREE, FI_TRUE, FI_FALSE, FI_AND, FI_OR, FI_NOT, FI_IMPLIES,
+     FI_EQ, FI_NE, FI_LE, FI_LT, FI_GE, FI_GT, FI_RNG, FI_ITE,
+     FI_ADD, FI_SUB, FI_MUL, FI_DIV, FI_REM, FI_SHR, FI_SHL,
+-    FI_MASK, FI_XOR, FI_BITOR, FI_RV, FI_MULOK, FI_BBLEN, FI_WLEN, FI_HLEN
++    FI_MASK, FI_XOR, FI_BITOR, FI_RV, FI_MULOK, FI_BBLEN, FI_WLEN, FI_HLEN, FI_BUF
+ };
+ typedef struct { uint64_t lo, hi; unsigned flags; } FiRange;
+ typedef struct { const char *p; size_t n; } FiToken;
+@@ -29,6 +29,9 @@ typedef const char *(*FiLookup)(const char *,size_t,size_t *);
+ typedef struct {
+     const char *p, *end;
+     FiLookup lookup;
++    int (*wrapped)(FiToken,unsigned);
++    size_t (*definition)(FiToken,char *,size_t);
++    unsigned in_body, expansions;
+     unsigned used, count, work, orders;
+     FiOrder order[FI_PREMISES];
+     int bad, changed, bv;
+@@ -128,13 +131,58 @@ static unsigned fi_atom(FiScope *s,FiToken t,unsigned old) {
+             }
+         }
+     } else if (!fi_named(t,"lit",&name) && !fi_named(t,"io",&name) && !FI_IS(t,"fire_argc")) return fi_fail(s);
++    if (s->wrapped) {
++        int form=s->wrapped(t,0);
++        if (form==1) return fi_node(s,FI_FREE,0,0,0,fi_word);
++        if (form==2) {
++            FiRange r={0,17592186044416ULL,FI_BOTH};
++            unsigned len=fi_node(s,FI_FREE,0,0,0,r);
++            return fi_node(s,FI_BUF,len,0,0,fi_none);
++        }
++    }
+     return fi_node(s,FI_FREE,0,0,0,fi_none);
+ }
+
++// Project the length field through a conditional by taking the same
++// conditional over the two lengths. No condition is assumed true.
++static unsigned fi_length(FiScope *s,unsigned id,unsigned depth) {
++    if (s->bad || !id || depth>32 || ++s->work>65536) return fi_fail(s);
++    FiNode *a=s->node+id;
++    if (a->op==FI_BUF) return a->a;
++    if (a->op==FI_ITE) {
++        unsigned x=fi_length(s,a->b,depth+1);
++        unsigned y=fi_length(s,a->c,depth+1);
++        if (!x || !y) return fi_fail(s);
++        if (x==y) return x;
++        return fi_node(s,FI_ITE,a->a,x,y,fi_none);
++    }
++    return fi_node(s,FI_BBLEN,id,0,0,fi_none);
++}
++static unsigned beta_call(FiScope *,FiToken,unsigned,const unsigned *,unsigned);
+ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+     if (s->bad || depth>64 || ++s->work>65536) return fi_fail(s);
+     if (!fi_char(s,'(')) return fi_atom(s,fi_token(s),old);
+     FiToken t=fi_token(s);
++    // Decode supported operations as in the pinned Az translation.
++    // Reject foreign bit widths and private translated names in a body.
++    char translated[8];
++    if (s->in_body && FI_IS(t,"_")) {
++        FiToken lit=fi_token(s);
++        uint64_t num;
++        if (lit.n<3 || memcmp(lit.p,"bv",2) ||
++            !fi_decimal(lit.p+2,lit.n-2,&num) || !fi_expect(s,"64") ||
++            !fi_char(s,')')) return fi_fail(s);
++        return fi_node(s,FI_FREE,0,0,0,fi_const(num));
++    }
++    if (s->in_body && t.n>=2) {
++        if (!memcmp(t.p,"iv",2) || FI_IS(t,"rng") || FI_IS(t,"rv")) return fi_fail(s);
++        if (!memcmp(t.p,"bv",2)) {
++            if (t.n>sizeof translated) return fi_fail(s);
++            memcpy(translated,t.p,t.n);
++            translated[0]='i';
++            t.p=translated;
++        }
++    }
+     unsigned op=FI_FREE, arity=2;
+     uint32_t id;
+     if (FI_IS(t,"let")) {
+@@ -174,6 +222,7 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+     else if (FI_IS(t,"not")) {op=FI_NOT;arity=1;}
+     else if (FI_IS(t,"rng")) {op=FI_RNG;arity=1;}
+     else if (FI_IS(t,"ite")) {op=FI_ITE;arity=3;}
++    else if (s->wrapped && FI_IS(t,"bb") && s->wrapped(t,2)) op=FI_BUF;
+     else if (FI_IS(t,"bblen")) {op=FI_BBLEN;arity=1;}
+     else if (FI_IS(t,"wlen")) {op=FI_WLEN;arity=1;}
+     else if (FI_IS(t,"hlen")) {op=FI_HLEN;arity=1;}
+@@ -186,6 +235,10 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+         // A fresh identity prevents any transfer between two arguments.
+         return fi_node(s,FI_FREE,0,0,0,(FiRange){0,64,FI_BOTH});
+     }
++    else if (s->definition && FI_IS(t,"fire_ctz")) {
++        if (!fi_term(s,depth+1,old) || !fi_char(s,')')) return fi_fail(s);
++        return fi_node(s,FI_FREE,0,0,0,fi_none);
++    }
+     else if (FI_IS(t,"ivand")) op=FI_MASK;
+     else if (FI_IS(t,"ivor")) op=FI_BITOR;
+     else if (FI_IS(t,"ivxor")) op=FI_XOR;
+@@ -197,11 +250,19 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+              FI_IS(t,"bb") || FI_IS(t,"bbmut") || FI_IS(t,"hdata") ||
+              FI_IS(t,"heap") || FI_IS(t,"select") || FI_IS(t,"bbcat")) {
+         /* Opaque application, no information about result or arguments. */
+-        unsigned count=0;
++        unsigned count=0,args[40];
+         while (!fi_char(s,')')) {
+-            if (++count>40 || !fi_term(s,depth+1,old)) return fi_fail(s);
++            if (count>=40) return fi_fail(s);
++            unsigned arg=fi_term(s,depth+1,old);
++            if (!arg) return fi_fail(s);
++            args[count++]=arg;
+         }
+         if (!count) return fi_fail(s);
++        if (s->definition && !s->in_body && fi_named(t,"f",&id)) {
++            unsigned node=beta_call(s,t,count,args,depth);
++            if (node || s->bad) return node;
++        }
++        if (s->wrapped && s->wrapped(t,count)==1) return fi_node(s,FI_FREE,0,0,0,fi_word);
+         return fi_node(s,FI_FREE,0,0,0,fi_none);
+     } else return fi_fail(s);
+     unsigned a=fi_term(s,depth+1,old);
+@@ -219,9 +280,15 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+         return head;
+     }
+     if (!a || (arity>1 && !b) || (arity>2 && !c) || !fi_char(s,')')) return fi_fail(s);
++    // The length of an explicit byte-buffer constructor is its first
++    // argument. This does not constrain the length of an opaque buffer.
++    if (op==FI_BBLEN && s->wrapped) return fi_length(s,a,0);
++    if (op==FI_WLEN && s->wrapped && s->wrapped(t,1))
++        return fi_node(s,op,a,b,c,fi_word);
+     if (op==FI_GE || op==FI_GT) return fi_node(s,op==FI_GE?FI_LE:FI_LT,b,a,0,fi_none);
+     return fi_node(s,op,a,b,c,fi_none);
+ }
++#include "beta_body.h"
+ static unsigned fi_parse(FiScope *s) {
+     if (!fi_char(s,'(') || !fi_expect(s,"push") || !fi_expect(s,"1") || !fi_char(s,')')) return 0;
+     for (unsigned i=0;i<FI_LOCAL;++i) {
+@@ -411,7 +478,7 @@ static int fi_line(FiScope *s,FiLine *l,unsigned x,unsigned y,unsigned gap) {
+     *l=(FiLine){.constant=-(int64_t)gap};
+     return fi_expand(s,l,x,1,0) && fi_expand(s,l,y,-1,0);
+ }
+-static int fi_nonnegative(const FiScope *s,const FiLine *l) {
++static int fi_test_endpoints(const FiScope *s,const FiLine *l) {
+     int64_t total=l->constant;
+     for (unsigned i=0;i<l->n;++i) {
+         int64_t w=l->w[i],term;
+@@ -422,6 +489,27 @@ static int fi_nonnegative(const FiScope *s,const FiLine *l) {
+     }
+     return total>=0;
+ }
++// For a nonnegative dividend x and positive point divisor d,
++// d * floor(x/d) <= x. Only weaken a lower-bound goal, never
++// a premise. The same rule is valid on the final residual line.
++static int fi_nonnegative(const FiScope *s,const FiLine *l) {
++    if (fi_test_endpoints(s,l)) return 1;
++    if (!s->wrapped) return 0;
++    FiLine lower=*l;
++    int changed=0;
++    for (unsigned i=0;i<l->n;++i) {
++        const FiNode *v=s->node+lower.id[i];
++        if (v->op!=FI_DIV || lower.w[i]>=0 ||
++            !(s->node[v->a].r.flags&FI_LO)) continue;
++        const FiRange d=s->node[v->b].r;
++        if (!fi_point(d) || !d.lo || (uint64_t)-lower.w[i]%d.lo) continue;
++        int64_t w=-(int64_t)((uint64_t)-lower.w[i]/d.lo);
++        lower.w[i]=0;
++        if (!fi_part(&lower,v->a,w)) return 0;
++        changed=1;
++    }
++    return changed && fi_test_endpoints(s,&lower);
++}
+ static int fi_difference(const FiScope *s,const FiLine *goal,const FiLine *known,uint64_t k) {
+     /* known >= 0 and k>0: goal - k*known >= 0 implies goal >= 0. */
+     FiLine rest=*goal;
+@@ -493,13 +581,26 @@ static int fi_goal(FiScope *s,unsigned id,unsigned depth) {
+     if (s->bv&2) return fi_each_arm(s,y,x,k==FI_LT,0);
+     return fi_affine(s,y,x,k==FI_LT);
+ }
+-static int fi_check_scope(const char *scope,const char *end,
+-                          FiLookup lookup, int bv) {
++// Only the integer translation with a known positive divisor has
++// q = floor(x / d). Given L <= q we have L*d <= q*d <= x, even
++// if x has no known endpoint. No wrapped product enters the bounds.
++static void fi_div_lower(FiScope *s,const FiNode *v) {
++    if (!s->wrapped || s->bv || v->op!=FI_DIV || !(v->r.flags&FI_LO)) return;
++    const FiRange d=s->node[v->b].r;
++    if (!fi_point(d) || !d.lo || v->r.lo>UINT64_MAX/d.lo) return;
++    fi_bound(s,v->a,(FiRange){v->r.lo*d.lo,0,FI_LO});
++}
++
++static int fi_solve(const char *scope,const char *end, FiLookup lookup,
++                    int bv, int (*wrapped)(FiToken,unsigned),
++                    size_t (*definition)(FiToken,char *,size_t)) {
+     if (!scope || !end || end<=scope || (size_t)(end-scope)>65536) return 0;
+     FiScope s;
+     memset(&s,0,offsetof(FiScope,node)+sizeof s.node[0]);
+     s.p=scope;s.end=end;s.lookup=lookup;
+     s.bv = bv;
++    s.wrapped = bv ? NULL : wrapped;
++    s.definition = bv ? NULL : definition;
+     unsigned goal=fi_parse(&s);
+     if (!goal || s.bad) return 0;
+     if (bv) {
+@@ -519,15 +620,23 @@ static int fi_check_scope(const char *scope,const char *end,
+         for (unsigned i=0;i<s.count && !s.bad;++i) fi_assume(&s,s.premise[i],1,0);
+         for (unsigned i=1;i<=s.used && !s.bad;++i) {
+             FiNode *v=s.node+i;
++            // Every special modulus and the guarded and_ result is
++            // between zero and a word-valued mask, even for negative x.
++            if (s.wrapped && v->op==FI_MASK && s.node[v->b].r.flags==FI_BOTH)
++                fi_bound(&s,i,(FiRange){0,s.node[v->b].r.hi,FI_BOTH});
+             if (v->op==FI_ITE) fi_bound(&s,i,fi_calc(FI_ITE,s.node[v->b].r,s.node[v->c].r));
+             else if (v->op>=FI_ADD && v->op<=FI_RV)
+                 fi_bound(&s,i,fi_calc(v->op,s.node[v->a].r,s.node[v->b].r));
++            fi_div_lower(&s,v);
+         }
+         if (s.bad) return 0;
+         if (!s.changed) break;
+     }
+     return fi_goal(&s,goal,0) && !s.bad;
+ }
++static int fi_check_scope(const char *scope,const char *end,FiLookup lookup,int bv) {
++    return fi_solve(scope,end,lookup,bv,NULL,NULL);
++}
+ static int interval_prove(const char *scope, const char *end, FiLookup lookup) {
+     return fi_check_scope(scope, end, lookup, 0);
+ }
+diff --git a/docs/formal-compiler-proofs.md b/docs/formal-compiler-proofs.md
+index 1dd74228b7e41ae2d6dfea753f155f7f4534e460..1d2426da55df8dacf294ff0968c4a8a930a7274d 100644
+--- a/docs/formal-compiler-proofs.md
++++ b/docs/formal-compiler-proofs.md
+@@ -39,6 +39,9 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
+ | [`proofs/LiveOverlap.lean`](../proofs/LiveOverlap.lean) | Linking a completed object can overlap cache publication. Assumes faithful IPC, private deterministic linking, complete checks and atomic replacement after confirmation. | `provisional_requires_ready`, `receipt_mode`, `read_exactly_when_staged`, `unrequested_rejected`, `unconfirmed_discard`, `link_failure_discard`, `overlap_sound`, `strict_publication_order`, `failed_revalidation_discard` | `eager_counterexample` | `Lean.collectAxioms` (10 theorems) |
+ | [`proofs/LiveAhead.lean`](../proofs/LiveAhead.lean) | Arbitrary private object predictions preserve checked publication and cache effects. Assumes isolated processes, faithful IPC and snapshots, equivalence of successful calibrated and ordinary links on supported inputs, and atomic replacement. | `calibrated_only`, `rejected_prediction`, `promotion_sound`, `selection_sound`, `ahead_sound`, `prediction_isolated`, `failed_build_preserves`, `published_checked` | `missing_object_check_counterexample`, `missing_image_check_counterexample`, `stale_plan_counterexample`, `missing_confirmation_counterexample` | `Lean.collectAxioms` (12 theorems) |
+ | [`proofs/WorkerClaims.lean`](../proofs/WorkerClaims.lean) | One-byte group claims decode in order and fit in an initially empty 512-byte pipe even with an optional discarded wakeup. Assumes FIFO delivery, a single writer and one consumer per byte. The model covers capacity and decoding. It does not establish OS progress or proof validity. | `roundtrip`, `unique`, `ordered`, `claim_at`, `fits`, `no_capacity_cycle` | `old_width_counterexample`, `wakeup_counterexample`, `wrap_counterexample` | `Lean.collectAxioms` (9 theorems) |
++| [`proofs/LiveBeta.lean`](../proofs/LiveBeta.lean) | `liveBound`, `Az`, `fi_term` | Bind evaluated arguments in fresh scope only for a matching current definition. Bounded failure leaves the original solver available. Model assumes typed compiler output, a faithful command decoder and correct interval arithmetic. |
++| [`proofs/LiveChainSolve.lean`](../proofs/LiveChainSolve.lean) | `liveBound`, `ivPrelude`, `fi_length` | Word wrappers, explicit constructors and scaled division in affine lower bounds under the original integer translation. |
++| [`proofs/LiveDivLower.lean`](../proofs/LiveDivLower.lean) | `liveBound`, `ivPrelude`, `fi_solve` | A positive constant divisor permits a checked backward lower bound in the integer approximation. |
+ | [`proofs/LiveQueue.lean`](../proofs/LiveQueue.lean) | Worker answers require identical proof context, scope, budget and logic. A bit-vector result can accompany the corresponding failed integer check. Assumes genuine answers, append-only contexts, immutable rows and faithful IPC. | `wire_roundtrip`, `prediction_private`, `scheduled_genuine`, `issued_genuine`, `initially_verified`, `worker_restore`, `append_verified`, `suffix_complete`, `primary_exact`, `advance_verified`, `companion_exact`, `follow_once`, `answer_bound`, `replay_sound`, `bv_or_retry`, `companion_used` | `mutation_counterexample`, `budget_counterexample`, `logic_counterexample`, `boundary_counterexample`, `scope_counterexample`, `inconclusive_counterexample`, `prediction_counterexample` | `Lean.collectAxioms` (23 theorems) |
+ | [`proofs/LiveRangeBV.lean`](../proofs/LiveRangeBV.lean) | Use unsigned selector ranges only for the original word obligation, after validating the exact selector prelude, scope and widths. | `exact_sort`, `word_image`, `single_use`, `iv_unrestricted`, `transfer_countermodel`, `bv_only`, `decline`, `direct_result`, `answer_sound`, `audit_disagreement` | `iv_counterexample`, `width_counterexample`, `wrong_call_counterexample`, `invalid_scope_counterexample`, `sort_counterexample`, `audit_counterexample` | `Lean.collectAxioms` (16 theorems) |
+ | [`proofs/LiveWordBounds.lean`](../proofs/LiveWordBounds.lean) | Bound the exact smBP trailing-zero expression in a 64-bit obligation. An inequality over a choice must hold independently in both arms. Assumes faithful parsing and existing interval rules. | `ctzb_choice`, `ctzb_bound`, `or_bound`, `six_bound`, `zero_value`, `nonzero_bound`, `ctz_range`, `ite_le`, `ite_lt`, `le_ite`, `lt_ite`, `ctz_image`, `lift_countermodel`, `range_unsat`, `each_arm_sound`, `conditional_goal`, `conditional_word`, `retain_integer`, `fallback`, `reject_disagreement`, `direct_sound` | `zero_counterexample`, `alias_counterexample`, `weight_counterexample`, `missing_arm_counterexample`, `wrong_gap_counterexample`, `relaxed_sat_counterexample`, `unrestricted_integer_counterexample`, `prelude_counterexample`, `wrong_mode_counterexample` | `Lean.collectAxioms` (30 theorems) |
+diff --git a/proofs/LiveBeta.lean b/proofs/LiveBeta.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..01b9a9f3ad72c1ba215f9117e74eaedab14f4170
+--- /dev/null
++++ b/proofs/LiveBeta.lean
+@@ -0,0 +1,352 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveBeta
++
++/- The source is a decoded, nonrecursive define-fun in the current integer
++image. A model gives each literal, free constant and pure operation its
++meaning. Values can be a disjoint union of sorts. Operators of higher arity
++can use tuples. Previously defined functions can be interpreted as operations.
++
++The native decoder, well-sortedness, the exact binding of a declaration to
++its prefix, and the original interval checker remain trusted. Cost is a
++model of a bounded attempt. The proof needs no lower bound on the budget. -/
++
++inductive Expr
++  | atom (id : Nat)
++  | localVar (name : Nat)
++  | app (op : Nat) (left right : Expr)
++  | bind (name : Nat) (value body : Expr)
++  deriving DecidableEq
++
++def Expr.cost : Expr → Nat
++  | .atom _ | .localVar _ => 1
++  | .app _ x y | .bind _ x y => 1 + x.cost + y.cost
++
++structure Algebra (α : Type) where
++  atom : Nat → α
++  app : Nat → α → α → α
++
++abbrev Env (α : Type) := Nat → Option α
++
++def assign {α : Type} (ρ : Env α) (k : Nat) (x : α) : Env α :=
++  fun j => if j = k then some x else ρ j
++
++-- The RHS of a local let is evaluated outside the new binding.
++def eval {α : Type} (A : Algebra α) (ρ : Env α) : Expr → Option α
++  | .atom k => some (A.atom k)
++  | .localVar k => ρ k
++  | .app op x y => do
++      let u ← eval A ρ x
++      let v ← eval A ρ y
++      return A.app op u v
++  | .bind k value body => do
++      let u ← eval A ρ value
++      eval A (assign ρ k u) body
++
++-- An actual is an existing caller node, not a free variable name in the
++-- callee. No symbolic substitution traverses an actual's internal syntax.
++inductive Node
++  | actual (id : Nat)
++  | atom (id : Nat)
++  | app (op : Nat) (left right : Node)
++  deriving DecidableEq
++
++def build : Algebra Node := ⟨Node.atom, Node.app⟩
++
++structure Model (α : Type) where
++  alg : Algebra α
++  caller : Nat → α
++
++variable {α : Type}
++
++def denote (m : Model α) : Node → α
++  | .actual k => m.caller k
++  | .atom k => m.alg.atom k
++  | .app op x y => m.alg.app op (denote m x) (denote m y)
++
++def project (m : Model α) (ρ : Env Node) : Env α :=
++  fun j => (ρ j).map (denote m)
++
++theorem project_assign (m : Model α) (ρ : Env Node) (k : Nat) (x : Node) :
++    project m (assign ρ k x) = assign (project m ρ) k (denote m x) := by
++  funext j
++  by_cases h : j = k <;> simp [assign, project, h]
++
++theorem eval_commutes (m : Model α) (e : Expr) (ρ : Env Node) :
++    eval m.alg (project m ρ) e = (eval build ρ e).map (denote m) := by
++  induction e generalizing ρ with
++  | atom k => rfl
++  | localVar k => rfl
++  | app op x y hx hy =>
++    rw [eval, eval, hx, hy]
++    cases eval build ρ x <;> cases eval build ρ y <;> rfl
++  | bind k value body hv hb =>
++    rw [eval, eval, hv]
++    cases he : eval build ρ value with
++    | none => rfl
++    | some t =>
++      change eval m.alg (assign (project m ρ) k (denote m t)) body =
++        (eval build (assign ρ k t) body).map (denote m)
++      rw [← project_assign, hb]
++
++theorem let_shadow_restore (A : Algebra α) (ρ : Env α) (k op : Nat) (x : α)
++    (h : ρ k = some x) :
++    eval A ρ (.app op (.bind k (.app op (.localVar k) (.localVar k)) (.localVar k))
++                         (.localVar k)) = some (A.app op (A.app op x x) x) := by
++  simp [eval, h, assign]
++
++-- Empty base environment, independent of the caller's local bindings.
++def frame {β : Type} (get : Nat → β) : List Nat → List Nat → Env β
++  | p :: ps, a :: args => assign (frame get ps args) p (get a)
++  | _, _ => fun _ => none
++
++theorem frame_lookup {β : Type} (get : Nat → β) (ps args : List Nat)
++    (distinct : ps.Nodup) {p a : Nat} (pair : (p,a) ∈ ps.zip args) :
++    frame get ps args p = some (get a) := by
++  induction ps generalizing args with
++  | nil => simp at pair
++  | cons x xs ih =>
++    cases args with
++    | nil => simp at pair
++    | cons y ys =>
++      simp only [List.zip_cons_cons, List.mem_cons] at pair
++      rcases pair with eq | tail
++      · cases eq
++        simp [frame, assign]
++      · have hn : p ≠ x := by
++          intro he
++          subst p
++          exact (List.nodup_cons.mp distinct).1 (List.of_mem_zip tail).1
++        simp [frame, assign, hn, ih ys (List.nodup_cons.mp distinct).2 tail]
++
++theorem frame_closed {β : Type} (get : Nat → β) (ps args : List Nat)
++    (k : Nat) (h : k ∉ ps) : frame get ps args k = none := by
++  induction ps generalizing args with
++  | nil => rfl
++  | cons p ps ih =>
++    simp only [List.mem_cons, not_or] at h
++    cases args with
++    | nil => rfl
++    | cons a args => simp [frame, assign, h.1, ih args h.2]
++
++theorem frame_project (m : Model α) (ps args : List Nat) :
++    frame m.caller ps args = project m (frame Node.actual ps args) := by
++  induction ps generalizing args with
++  | nil => rfl
++  | cons p ps ih =>
++    cases args with
++    | nil => rfl
++    | cons a args =>
++      rw [frame, frame, project_assign, ih]
++      rfl
++
++abbrev Bytes := List UInt8
++abbrev Signature := List Nat × Nat
++
++structure Definition where
++  formals : List (Nat × Nat)  -- binder and sort
++  result : Nat
++  body : Expr
++  deriving DecidableEq
++
++def Definition.params (d : Definition) := d.formals.map Prod.fst
++def Definition.sig (d : Definition) : Signature := (d.formals.map Prod.snd, d.result)
++
++-- Lookup is partial. An opaque declaration has no expandable definition.
++abbrev Lookup := Bytes → Nat → Option Definition
++
++structure Call where
++  ctx : Bytes
++  name : Nat
++  sig : Signature
++  args : List Nat
++
++def accepts (q : Call) (d : Definition) (budget : Nat) : Bool :=
++  decide (d.sig = q.sig ∧ d.params.length = q.args.length ∧ d.params.Nodup ∧
++          d.body.cost ≤ budget)
++
++def expand (lookup : Lookup) (q : Call) (budget : Nat) : Option Node :=
++  match lookup q.ctx q.name with
++  | none => none
++  | some d => if accepts q d budget then
++      eval build (frame Node.actual d.params q.args) d.body else none
++
++theorem expansion_origin {lookup : Lookup} {q : Call} {budget : Nat} {t : Node}
++    (h : expand lookup q budget = some t) :
++    ∃ d, lookup q.ctx q.name = some d ∧ d.sig = q.sig ∧
++      d.params.length = q.args.length ∧ d.params.Nodup ∧ d.body.cost ≤ budget ∧
++      eval build (frame Node.actual d.params q.args) d.body = some t := by
++  unfold expand at h
++  cases he : lookup q.ctx q.name with
++  | none => simp [he] at h
++  | some d =>
++    rw [he] at h
++    by_cases ok : accepts q d budget = true
++    · simp [ok] at h
++      simp [accepts] at ok
++      exact ⟨d, rfl, ok.1, ok.2.1, ok.2.2.1, ok.2.2.2, h⟩
++    · simp [ok] at h
++
++theorem unique_body {lookup : Lookup} {q r : Call} {d e : Definition}
++    (ctx : q.ctx = r.ctx) (sym : q.name = r.name)
++    (u : lookup q.ctx q.name = some d) (v : lookup r.ctx r.name = some e) :
++    d.body = e.body ∧ d.sig = e.sig := by
++  rw [ctx, sym, v] at u
++  cases Option.some.inj u
++  exact ⟨rfl,rfl⟩
++
++-- Semantic equation of a nonrecursive SMT definition in an arbitrary
++-- interpretation satisfying the prefix. Only this one declaration is read.
++def meaning (m : Model α) (lookup : Lookup) (q : Call) : Option α :=
++  (lookup q.ctx q.name).bind fun d => eval m.alg (frame m.caller d.params q.args) d.body
++
++theorem instantiated {lookup : Lookup} {q : Call} {budget : Nat} {t : Node}
++    (h : expand lookup q budget = some t) (m : Model α) :
++    meaning m lookup q = some (denote m t) := by
++  obtain ⟨d, hd, _, _, _, _, evalOk⟩ := expansion_origin h
++  unfold meaning
++  rw [hd]
++  change eval m.alg (frame m.caller d.params q.args) d.body = _
++  rw [frame_project, eval_commutes, evalOk]
++  rfl
++
++-- A pure expansion leaves every other observation unchanged.
++theorem preserve_commands {lookup : Lookup} {q : Call} {budget : Nat} {t : Node}
++    (h : expand lookup q budget = some t) (m : Model α)
++    (before after : List (Option α)) :
++    before ++ [meaning m lookup q] ++ after =
++    before ++ [some (denote m t)] ++ after := by
++  rw [instantiated h]
++
++-- C includes the full remaining context, premises and negated goal. A
++-- certificate must exclude countermodels of the transformed obligation.
++abbrev Context (α : Type) := Model α → α → Prop
++
++def counter (C : Context α) (lookup : Lookup) (q : Call) : Prop :=
++  ∃ m x, (meaning m lookup q = none ∨ meaning m lookup q = some x) ∧ C m x
++
++def attempt (lookup : Lookup) (q : Call) (budget : Nat)
++    (interval : Node → Bool) : Bool :=
++  match expand lookup q budget with
++  | some t => interval t
++  | none => false
++
++theorem attempt_sound {C : Context α} {lookup : Lookup} {q : Call}
++    {budget : Nat} {interval : Node → Bool}
++    (sound : ∀ t, interval t = true → ∀ m, ¬C m (denote m t))
++    (proof : attempt lookup q budget interval = true) :
++    ¬counter C lookup q := by
++  unfold attempt at proof
++  cases he : expand lookup q budget with
++  | none => simp [he] at proof
++  | some t =>
++    simp [he] at proof
++    rintro ⟨m,x,hx,bad⟩
++    rw [instantiated he] at hx
++    rcases hx with impossible|hx
++    · contradiction
++    · cases Option.some.inj hx
++      exact sound t proof m bad
++
++-- A fresh unconstrained result for an opaque call relaxes the obligation.
++-- With arbitrary other terms in C, the actual value is still an allowed
++-- witness. A satisfiable relaxation cannot establish the converse.
++theorem unknown_relaxes {C : Context α} (actual : Model α → α)
++    (bad : ∃ m, C m (actual m)) : ∃ m x, C m x := by
++  obtain ⟨m,h⟩ := bad
++  exact ⟨m,actual m,h⟩
++
++def solve (lookup : Lookup) (q : Call) (budget : Nat)
++    (interval : Node → Bool) (ordinary : Call → Bool) : Bool :=
++  if attempt lookup q budget interval then true else ordinary q
++
++theorem fallback {lookup : Lookup} {q : Call} {budget : Nat}
++    (interval : Node → Bool) (ordinary : Call → Bool)
++    (miss : lookup q.ctx q.name = none ∨
++            (∃ d, lookup q.ctx q.name = some d ∧ accepts q d budget = false) ∨
++            expand lookup q budget = none ∨
++            (∃ t, expand lookup q budget = some t ∧ interval t = false)) :
++    solve lookup q budget interval ordinary = ordinary q := by
++  rcases miss with h|⟨d,h,r⟩|h|⟨t,h,r⟩
++  · simp [solve, attempt, expand, h]
++  · simp [solve, attempt, expand, h, r]
++  · simp [solve, attempt, h]
++  · simp [solve, attempt, h, r]
++
++theorem solve_sound {C : Context α} {lookup : Lookup} {q : Call}
++    {budget : Nat} {interval : Node → Bool} {ordinary : Call → Bool}
++    (sound : ∀ t, interval t = true → ∀ m, ¬C m (denote m t))
++    (original : ordinary q = true → ¬counter C lookup q)
++    (proof : solve lookup q budget interval ordinary = true) :
++    ¬counter C lookup q := by
++  unfold solve at proof
++  split at proof
++  · exact attempt_sound sound (by assumption)
++  · exact original proof
++
++theorem exhausted {lookup : Lookup} {q : Call} {d : Definition} {budget : Nat}
++    (hd : lookup q.ctx q.name = some d) (short : budget < d.body.cost)
++    (interval : Node → Bool) (ordinary : Call → Bool) :
++    solve lookup q budget interval ordinary = ordinary q := by
++  apply fallback
++  exact Or.inr (Or.inl ⟨d, hd, by simp [accepts, Nat.not_le.mpr short]⟩)
++
++private def pairDef : Definition :=
++  ⟨[(1,0),(2,0)], 0, .app 0 (.localVar 1) (.localVar 2)⟩
++private def query : Call := ⟨[1], 4, ([0,0],0), [2,1]⟩
++private def numbers : Model Int := ⟨⟨Int.ofNat, fun _ x y => x-y⟩, Int.ofNat⟩
++private def entries : Lookup := fun ctx name =>
++  if name ≠ 4 then none else
++  if ctx = [1] then some pairDef else some {pairDef with body := .atom 0}
++
++theorem stale_body_counterexample :
++    meaning numbers entries query = some 1 ∧
++    meaning numbers entries {query with ctx := [2]} = some 0 ∧
++    expand entries {query with ctx := [2]} 10 ≠ expand entries query 10 := by decide
++
++theorem order_counterexample :
++    meaning numbers entries query = some 1 ∧
++    meaning numbers entries {query with args := [1,2]} = some (-1) := by decide
++
++theorem accidental_capture_counterexample :
++    let callee := {pairDef with body := Expr.localVar 3}
++    expand (fun _ _ => some callee) query 10 = none ∧
++    eval build (assign (frame Node.actual callee.params query.args) 3 (.actual 7))
++      callee.body = some (.actual 7) := by decide
++
++theorem shadow_counterexample :
++    let ρ := frame numbers.caller [1] [2]
++    let body := Expr.app 0 (.bind 1 (.atom 9) (.localVar 1)) (.localVar 1)
++    eval numbers.alg ρ body = some 7 ∧
++    eval numbers.alg (assign ρ 1 9) body = some 0 := by decide
++
++theorem fresh_counterexample :
++    (∃ x y : Nat, x ≠ y) ∧ ¬(∃ shared : Nat, shared ≠ shared) := by
++  exact ⟨⟨0,1,by decide⟩, fun ⟨_,h⟩ => h rfl⟩
++
++theorem malformed_or_missing :
++    expand entries {query with sig := ([0,0],1)} 10 = none ∧
++    expand entries {query with args := [2]} 10 = none ∧
++    expand entries {query with name := 5} 10 = none ∧
++    expand (fun _ _ => some {pairDef with formals := [(1,0),(1,0)]}) query 10 = none ∧
++    expand entries query 2 = none ∧
++    expand entries query 3 = some (.app 0 (.actual 2) (.actual 1)) := by decide
++
++run_cmd do
++  for name in [``project_assign, ``eval_commutes, ``let_shadow_restore,
++      ``frame_lookup, ``frame_closed, ``frame_project, ``expansion_origin,
++      ``unique_body, ``instantiated, ``preserve_commands, ``attempt_sound,
++      ``unknown_relaxes, ``fallback, ``solve_sound, ``exhausted,
++      ``stale_body_counterexample, ``order_counterexample, ``accidental_capture_counterexample,
++      ``shadow_counterexample, ``fresh_counterexample, ``malformed_or_missing] do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} contains forbidden dependency {ax}"
++
++end Fire.LiveBeta
+diff --git a/proofs/LiveChainSolve.lean b/proofs/LiveChainSolve.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..e059914e2356c17aff7e29e9d69c2741f827f9e9
+--- /dev/null
++++ b/proofs/LiveChainSolve.lean
+@@ -0,0 +1,354 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveChainSolve
++
++-- Supplement to LiveInterval and LiveAffine for the integer image in
++-- proofint.fire. Assume well-sorted generated queries, faithful parsing
++-- and binding in the current context, and checked machine arithmetic.
++-- All rules apply separately in every model of that context.
++abbrev M : Int := 18446744073709551616
++abbrev Word (x : Int) := 0 ≤ x ∧ x < M
++abbrev Bound (x lo hi : Int) := 0 ≤ lo ∧ lo ≤ x ∧ x ≤ hi ∧ hi < M
++
++variable {b x y p q k w weight : Int}
++
++def rv (x : Int) := x % M
++
++theorem rv_range (x : Int) : Bound (rv x) 0 (M-1) := by
++  have nn := Int.emod_nonneg x (show M ≠ 0 by decide)
++  have lt := Int.emod_lt_of_pos x (show 0 < M by decide)
++  unfold rv
++  omega
++
++-- For an actual wrapper, the underlying function can have any value.
++-- A bare result, even one with an identical name, does not suffice.
++theorem wrapped_result {Args : Type} (f g : Args → Int) (args : Args)
++    (definition : ∀ v, f v = rv (g v)) : Bound (f args) 0 (M-1) := by
++  rw [definition]
++  exact rv_range _
++
++theorem unwrapped_counterexample :
++    Word (rv (-1)) ∧ ¬ Word (-1) ∧ rv (-1) ≠ -1 := by decide
++
++theorem different_call_counterexample :
++    (∀ i : Int, Word (rv i)) ∧ rv 0 ≠ rv 1 := by
++  constructor
++  · intro i
++    have h := rv_range i
++    omega
++  · decide
++
++-- The integer datatype fields need not be words. bblen is a selector,
++-- so bblen (bb l s) denotes exactly l, even through an old binding.
++structure Buffer where
++  len : Int
++  seq : Int
++
++def bb (l s : Int) : Buffer := ⟨l, s⟩
++
++theorem constructor_length (l s : Int) : (bb l s).len = l := rfl
++
++theorem projected_bounds (s : Int) (known : Bound x p q) :
++    Bound (bb x s).len p q := known
++
++theorem selector_counterexample : ¬ Word (bb (-1) 0).len ∧ (bb 0 1).len ≠ 1 := by decide
++
++-- Third argument is the uninterpreted and_ result. For the four
++-- special masks the prelude instead takes a Euclidean remainder.
++def mask (a b r : Int) :=
++  if b = 1 ∨ b = 7 ∨ b = 255 ∨ b = 4294967295 then a % (b+1)
++  else if 0 ≤ r ∧ r ≤ a ∧ r ≤ b then r else 0
++
++theorem mask_right (a r : Int) (h : Bound b p q) :
++    Bound (mask a b r) 0 q := by
++  have nn := Int.emod_nonneg a (show b + 1 ≠ 0 by omega)
++  have lt := Int.emod_lt_of_pos a (show 0 < b + 1 by omega)
++  unfold mask
++  split
++  · omega
++  · split <;> omega
++
++theorem mask_left_counterexample :
++    mask (-1) 7 0 = 7 ∧ ¬ (mask (-1) 7 0 ≤ -1) := by decide
++
++theorem mask_sign_counterexample : mask 0 (-1) 0 > -1 := by decide
++
++-- A negative coefficient exactly divisible by a positive divisor
++-- permits a lower bound on the residual. This is a one-way relation.
++def udiv (x k : Int) := if k = 0 then M-1 else x / k
++
++theorem scaled_quotient (pos : 0 < k) (x : Int) (nonneg : 0 ≤ w) :
++    (w * k) * udiv x k ≤ w * x := by
++  rw [udiv, ite_eq_right (by omega), Int.mul_assoc, Int.mul_comm k]
++  exact Int.mul_le_mul_of_nonneg_left (Int.ediv_mul_le x (by omega)) nonneg
++
++theorem negative_quotient (pos : 0 < k) (negative : weight < 0)
++    (exactScale : -weight = w*k) (x : Int) : (-w)*x ≤ weight * udiv x k := by
++  have nn : 0 ≤ w := by
++    apply Int.le_of_not_gt
++    intro h
++    have n := Int.mul_nonpos_of_nonpos_of_nonneg (Int.le_of_lt h) (Int.le_of_lt pos)
++    omega
++  have order := scaled_quotient pos x nn
++  rw [← exactScale, Int.neg_mul] at order
++  rw [Int.neg_mul]
++  omega
++
++theorem exact_scale (divides : (-weight) % k = 0) :
++    -weight = ((-weight) / k) * k := by
++  rw [Int.mul_comm]
++  have eq := Int.emod_add_mul_ediv (-weight) k
++  omega
++
++theorem scale_fits (neg : weight < 0) (safe : -9223372036854775807 ≤ weight)
++    (pos : 0 < k) :
++    -9223372036854775807 ≤ -((-weight) / k) ∧ -((-weight) / k) ≤ 0 := by
++  have hi := Int.ediv_le_self k (show 0 ≤ -weight by omega)
++  have lo := Int.ediv_nonneg (show 0 ≤ -weight by omega) (Int.le_of_lt pos)
++  omega
++
++-- Rest includes the constant, strictness adjustment and every other
++-- summand. The prior affine rules ensure summing equal IDs is exact.
++inductive Lower : Int → Int → Prop where
++  | exactLine (total : Int) : Lower total total
++  | step {total rest weight x k : Int}
++      (prior : Lower total (rest + weight * udiv x k))
++      (sign : weight < 0) (input : 0 ≤ x) (positive : 0 < k)
++      (divides : (-weight) % k = 0) :
++      Lower total (rest + (-((-weight) / k)) * x)
++
++theorem residual_bound {total bound : Int} (steps : Lower total bound) : bound ≤ total := by
++  induction steps with
++  | exactLine => exact Int.le_refl _
++  | @step rest weight x k prior sign input positive divides ih =>
++    have reduced := negative_quotient positive sign (exact_scale divides) x
++    exact Int.le_trans (Int.add_le_add_left reduced _) ih
++
++abbrev ordered (x y gap : Int) := 0 ≤ x ∧ x + gap ≤ y
++
++theorem affine_result {gap factor known low : Int}
++    (left : 0 ≤ x) (scale : 0 ≤ factor) (premise : 0 ≤ known)
++    (steps : Lower ((y-x-gap) - factor*known) low)
++    (endpoints : 0 ≤ low) : ordered x y gap := by
++  have reduced := residual_bound steps
++  have valid := Int.mul_nonneg scale premise
++  unfold ordered
++  omega
++
++theorem sign_counterexample : 0 ≤ (1 : Int) - 1 ∧ ¬ (0 ≤ 2 * udiv 1 2 - 1) := by decide
++
++theorem divides_counterexample :
++    0 ≤ (1 : Int) - (1 / 2) * 4 ∧ ¬ (0 ≤ 1 - 1 * udiv 4 2) := by decide
++
++theorem zero_divisor_counterexample :
++    0 ≤ (0 : Int) - 0 ∧ ¬ (0 ≤ 0 - udiv 0 0) := by decide
++
++theorem antecedent_counterexample :
++    0 ≤ (0 : Int) - 2 * udiv 1 2 ∧ ¬ (0 ≤ (0 : Int) - 1) := by decide
++
++theorem missing_guard_counterexample : (-1 : Int) + 1 ≤ 0 ∧ ¬ ordered (-1) 0 1 := by decide
++
++-- For an exact 64-bit io declaration Az emits (assert (rng ioN)).
++-- This covers constants only. Equality is on the generated name, sort
++-- and the declaration from the current immutable prefix.
++inductive Kind where
++  | word64
++  | other
++  deriving DecidableEq
++
++abbrev Declarations := List (Nat × Kind)
++def conforms (ctx : Declarations) (env : Nat → Int) :=
++  ∀ i, (i, Kind.word64) ∈ ctx → Word (env i)
++
++theorem io_range {ctx : Declarations} {env : Nat → Int} {i : Nat}
++    (current : conforms ctx env) (exactDecl : (i, Kind.word64) ∈ ctx) :
++    Bound (env i) 0 (M-1) := by
++  have fact := current i exactDecl
++  omega
++
++theorem wrong_sort_counterexample :
++    conforms [(1, Kind.other)] (fun _ => -1) ∧ ¬ Word (-1) := by
++  constructor
++  · intro i h
++    simp at h
++  · decide
++
++theorem stale_index_counterexample :
++    (1, Kind.word64) ∈ [(1, Kind.word64)] ∧
++    conforms [(2, Kind.word64)] (fun i => if i = 2 then 0 else -1) ∧
++    ¬ Word (if (1 : Nat) = 2 then 0 else -1) := by
++  refine ⟨by simp, ?_, by decide⟩
++  intro i h
++  simp at h
++  subst i
++  decide
++
++-- bblen distributes through a conditional independently of both arms.
++-- A prefix fact ivule (bblen ioN) 2^44 includes the required lower bound.
++theorem length_ite (c : Bool) (t u : Buffer) :
++    (if c then t else u).len = (if c then t.len else u.len) := by
++  cases c <;> rfl
++
++theorem prefix_length (v : Buffer) (present : ordered v.len 17592186044416 0) :
++    Bound v.len 0 17592186044416 := by
++  unfold Bound M
++  omega
++
++theorem missing_prefix_counterexample :
++    ¬ Bound (bb 17592186044417 0).len 0 17592186044416 := by decide
++
++-- Projecting a field may collapse equal arms. Equality of the lengths
++-- never implies equality of the underlying buffers.
++inductive BufExpr where
++  | opaqueBuf (v : Buffer)
++  | ctor (len seq : Int)
++  | choice (cond : Bool) (t u : BufExpr)
++
++def evaluate : BufExpr → Buffer
++  | .opaqueBuf v => v
++  | .ctor len seq => bb len seq
++  | .choice c t u => if c then evaluate t else evaluate u
++
++def project : BufExpr → Int
++  | .opaqueBuf v => v.len
++  | .ctor len _ => len
++  | .choice c t u =>
++      if project t = project u then project t else if c then project t else project u
++
++theorem length_project (e : BufExpr) : project e = (evaluate e).len := by
++  induction e with
++  | opaqueBuf => rfl
++  | ctor => rfl
++  | choice c t u iht ihu =>
++    rw [project, evaluate, length_ite, iht, ihu]
++    split
++    · rename_i same
++      simp [same]
++    · rfl
++
++theorem identity_counterexample :
++    project (.ctor 7 3) = project (.ctor 7 4) ∧
++    (evaluate (.ctor 7 3)).seq ≠ (evaluate (.ctor 7 4)).seq := by decide
++
++theorem branch_counterexample :
++    project (.choice false (.ctor 7 3) (.ctor 9 3)) ≠ project (.ctor 7 3) := by decide
++
++-- A successful leaf of fi_goal must hold in every integer model.
++-- All ordinary endpoint rules retain their previous proof obligations.
++-- New quotient steps are confined to checking a residual, after
++-- multiplication of a known nonnegative difference by its coefficient.
++inductive Evidence : Prop → Prop where
++  | leaf {p : Prop} (fact : p) : Evidence p
++  | bounds {x p q : Int} (range : Bound x p q) : Evidence (Word x)
++  | affine {x y gap factor known low : Int}
++      (left : 0 ≤ x) (scale : 0 ≤ factor) (premise : 0 ≤ known)
++      (steps : Lower ((y-x-gap) - factor*known) low)
++      (endpoints : 0 ≤ low) : Evidence (ordered x y gap)
++  | both {p q : Prop} (a : Evidence p) (b : Evidence q) : Evidence (p ∧ q)
++  | first {p q : Prop} (a : Evidence p) : Evidence (p ∨ q)
++  | second {p q : Prop} (b : Evidence q) : Evidence (p ∨ q)
++
++theorem goal_valid {goal : Prop} (proof : Evidence goal) : goal := by
++  induction proof with
++  | leaf fact => exact fact
++  | bounds range => omega
++  | affine left scale premise steps endpoints => exact affine_result left scale premise steps endpoints
++  | both _ _ a b => exact ⟨a, b⟩
++  | first _ a => exact Or.inl a
++  | second _ b => exact Or.inr b
++
++variable {Model : Type}
++
++structure Query (V : Type) where
++  current : V → Prop
++  localFacts : V → Prop
++  goal : V → Prop
++
++def satisfiable (q : Query Model) := ∃ m, q.current m ∧ q.localFacts m ∧ ¬ q.goal m
++
++def checked (q : Query Model) := ∀ m, q.current m → q.localFacts m → Evidence (q.goal m)
++
++theorem integer_unsat {q : Query Model} (ok : checked q) : ¬ satisfiable q := by
++  rintro ⟨m, ctx, facts, denied⟩
++  exact denied (goal_valid (ok m ctx facts))
++
++-- Uses the existing translation contract in only its justified direction.
++theorem word_unsat {q : Query Model} {raw : Prop}
++    (transfer : raw → satisfiable q) (ok : checked q) : ¬ raw :=
++  fun sat => integer_unsat ok (transfer sat)
++
++-- Audit compares accelerated-only successes with the original solver.
++-- A miss leaves the original query to the ordinary continuation.
++inductive Route (V : Type) where
++  | retry (q : Query V)
++  | fast
++  | stop
++
++def route (q : Query Model) (hit audit confirmed : Bool) : Route Model :=
++  if hit then (if audit && !confirmed then .stop else .fast) else .retry q
++
++theorem full_retry (q : Query Model) (audit confirmed : Bool) :
++    route q false audit confirmed = .retry q := rfl
++
++theorem audit_disagreement (q : Query Model) : route q true true false = .stop := rfl
++
++theorem fast_sound {q : Query Model} {hit audit confirmed : Bool}
++    (evidence : hit = true → checked q) (accepted : route q hit audit confirmed = .fast) :
++    ¬ satisfiable q ∧ (audit = true → confirmed = true) := by
++  cases hit
++  · contradiction
++  · refine ⟨integer_unsat (evidence rfl), ?_⟩
++    intro h
++    cases confirmed <;> simp_all [route]
++
++run_cmd do
++  let thms := [
++    ``rv_range,
++    ``wrapped_result,
++    ``unwrapped_counterexample,
++    ``different_call_counterexample,
++    ``constructor_length,
++    ``projected_bounds,
++    ``selector_counterexample,
++    ``mask_right,
++    ``mask_left_counterexample,
++    ``mask_sign_counterexample,
++    ``scaled_quotient,
++    ``negative_quotient,
++    ``exact_scale,
++    ``scale_fits,
++    ``residual_bound,
++    ``affine_result,
++    ``sign_counterexample,
++    ``divides_counterexample,
++    ``zero_divisor_counterexample,
++    ``antecedent_counterexample,
++    ``missing_guard_counterexample,
++    ``io_range,
++    ``wrong_sort_counterexample,
++    ``stale_index_counterexample,
++    ``length_ite,
++    ``prefix_length,
++    ``missing_prefix_counterexample,
++    ``length_project,
++    ``identity_counterexample,
++    ``branch_counterexample,
++    ``goal_valid,
++    ``integer_unsat,
++    ``word_unsat,
++    ``full_retry,
++    ``audit_disagreement,
++    ``fast_sound]
++  for name in thms do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++  Lean.logInfo m!"Fire.LiveChainSolve: audited {thms.length} theorems"
++
++end Fire.LiveChainSolve
+diff --git a/proofs/LiveDivLower.lean b/proofs/LiveDivLower.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..cec36f583abb1d22a7b68fabac8e19db1f09f075
+--- /dev/null
++++ b/proofs/LiveDivLower.lean
+@@ -0,0 +1,83 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveDivLower
++
++-- Relates fi_div_lower to ivudiv in the compiler's integer image.
++-- Assume the checked parser has identified the correct dividend and
++-- divisor, and all input intervals hold in each model of the premises.
++-- An unknown lower endpoint does not imply nonnegativity.
++abbrev modulus : Int := 18446744073709551616
++abbrev top : Int := modulus - 1
++
++def quotient (x d : Int) : Int := if d = 0 then top else x / d
++
++def infer (q d : Int) : Option Int :=
++  if 0 < d ∧ 0 ≤ q ∧ q ≤ top / d then some ((q * d) % modulus) else none
++
++variable {x d q b : Int}
++
++theorem lower_bound (positive : 0 < d) (known : q ≤ quotient x d) :
++    q * d ≤ x := by
++  rw [quotient, ite_eq_right (show d ≠ 0 by omega)] at known
++  exact (Int.le_ediv_iff_mul_le positive).mp known
++
++theorem exact_product (positive : 0 < d) (low : 0 ≤ q) (fits : q ≤ top / d) :
++    (q * d) % modulus = q * d := by
++  have h := (Int.le_ediv_iff_mul_le positive).mp fits
++  exact Int.emod_eq_of_lt (Int.mul_nonneg low (Int.le_of_lt positive)) (by unfold top at h; omega)
++
++theorem inferred_endpoint (known : q ≤ quotient x d) (selected : infer q d = some b) :
++    0 ≤ b ∧ b ≤ x ∧ b ≤ top := by
++  unfold infer at selected
++  split at selected
++  · rename_i valid
++    obtain ⟨positive, low, fits⟩ := valid
++    rw [exact_product positive low fits] at selected
++    cases selected
++    exact ⟨Int.mul_nonneg low (Int.le_of_lt positive), lower_bound positive known,
++           (Int.le_ediv_iff_mul_le positive).mp fits⟩
++  · contradiction
++
++-- fi_bound intersects the new lower endpoint with every earlier bound.
++theorem intersect {lo : Int} (previous : lo ≤ x)
++    (known : q ≤ quotient x d) (selected : infer q d = some b) :
++    max lo b ≤ x := by
++  have h := (inferred_endpoint known selected).2.1
++  omega
++
++theorem no_countermodel (known : q ≤ quotient x d) (selected : infer q d = some b)
++    (violation : ¬ (0 ≤ b ∧ b ≤ x)) : False := by
++  have h := inferred_endpoint known selected
++  exact violation ⟨h.1, h.2.1⟩
++
++-- At d = 0, ivudiv returns the largest word regardless of the dividend.
++theorem zero_divisor_counterexample :
++    1 ≤ quotient (-1) 0 ∧ ¬ (1 * (0 : Int) ≤ -1) ∧ infer 1 0 = none := by decide
++
++theorem wrong_divisor_counterexample :
++    3 ≤ quotient 6 2 ∧ ¬ (3 * (3 : Int) ≤ 6) := by decide
++
++theorem missing_lower_counterexample :
++    quotient (-1) 2 ≤ 1 ∧ ¬ ((0 : Int) * 2 ≤ -1) := by decide
++
++theorem overflow_guard :
++    infer 9223372036854775808 2 = none ∧ infer top 1 = some top := by decide
++
++run_cmd do
++  let audited := [``lower_bound, ``exact_product, ``inferred_endpoint, ``intersect,
++                  ``no_countermodel, ``zero_divisor_counterexample,
++                  ``wrong_divisor_counterexample, ``missing_lower_counterexample,
++                  ``overflow_guard]
++  for name in audited do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++  Lean.logInfo m!"Fire.LiveDivLower audited {audited.length} theorems"
++
++end Fire.LiveDivLower

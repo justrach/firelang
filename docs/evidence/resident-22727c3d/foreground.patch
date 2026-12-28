@@ -1,0 +1,774 @@
+diff --git a/bench/check_live_dual.py b/bench/check_live_dual.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..705662b6fa1efa0cc5d172669ce9b44a6d1990c3
+--- /dev/null
++++ b/bench/check_live_dual.py
+@@ -0,0 +1,97 @@
++"""Test that word facts and the integer-only callbacks stay isolated."""
++from pathlib import Path
++import platform
++import shutil
++import subprocess
++import sys
++import tempfile
++from check_live_chain_solve import PROBE
++from check_live_rangebv import BOOT, PRE, word_prelude, translate
++
++DRIVER = PROBE.split('int main(')[0] + r'''
++static int forbidden_wrapper(FiToken t, unsigned n) { _exit(99); }
++static size_t forbidden_definition(FiToken t, char *body, size_t cap) { _exit(99); }
++int main(int argc, char **argv) {
++    int index = -1;
++    REQUIRE(argc==7);
++    size_t p=strlen(argv[1]), q=strlen(argv[2]);
++    char *raw=malloc(p+q);
++    REQUIRE(raw);
++    memcpy(raw,argv[1],p);
++    memcpy(raw+p,argv[2],q);
++    REQUIRE(commands((const unsigned char *)raw,p));
++    const char *word=argv[3],*iv=argv[4];
++    unsigned bv_yes=atoi(argv[5]), iv_yes=atoi(argv[6]);
++    uint64_t r[560]={0};
++    r[150]=(uintptr_t)raw;r[160]=p;r[151]=p+q;
++    r[142]=(uintptr_t)word;r[143]=strlen(word);r[304]=6;
++    rangebv.enabled=rangebv.words=rangebv.prioritize=1;
++    context_sent=p;slice.keyed=1;
++    accel.enabled=use_beta=1;bound_policy.mode=3;
++    const char *partial="ffire_ctz";
++    REQUIRE(word_candidate(partial,9));
++    for(size_t j=0;j<9;++j) REQUIRE(!word_candidate(partial,j));
++    for (index=0;index<2;++index) {
++        int ready=fire_interval_ready(r,154,3);
++        REQUIRE(ready==(strstr(argv[2],"fire_ctz")!=NULL));
++        // Late checks still run without a scheduling hint. The integer
++        // callbacks must be inaccessible to every bit-vector attempt.
++        if (!ready) REQUIRE(fire_interval_ready(r,154,2));
++        REQUIRE(fire_interval_try(word,strlen(word),154)==bv_yes);
++        REQUIRE(!fire_interval_try(word,strlen(word),154));
++        REQUIRE(fire_interval_ready(r,300000,0));
++        REQUIRE(fire_interval_try(iv,strlen(iv),300000)==iv_yes);
++        REQUIRE(!accel.pending);
++    }
++    for(int bv=3;bv<=11;bv+=4)
++        REQUIRE(fi_solve(word,word+strlen(word),bound_literal,bv,forbidden_wrapper,
++                         forbidden_definition)==fi_check_scope(word,word+strlen(word),bound_literal,bv));
++    free(raw);
++    return 0;
++}
++'''
++
++def main():
++    assert __debug__
++    pre = PRE + word_prelude() + '(define-fun f8 ((v1 (_ BitVec 64))) Bool (bvule v1 (_ bv7 64))) '
++    pre += '(declare-fun wget (Words (_ BitVec 64)) (_ BitVec 64)) '
++    def entry(decl, goal, bv, iv):
++        raw = f'(push 1) {decl} (assert (not {goal})) '
++        word = translate(raw)
++        return [pre, raw, word, word.replace('12000000', '300000'), str(bv), str(iv)]
++    cases = [
++        entry('(declare-const v1 (_ BitVec 64))','(bvule (fire_ctz v1) (_ bv64 64))',1,0),
++        entry('(declare-const v1 (_ BitVec 64))','(bvule (fire_ctz v1) (_ bv63 64))',0,0),
++        entry('','(f8 (_ bv7 64))',0,1),
++        entry('','(f8 (_ bv8 64))',0,0),
++        # Integer wrapper gives a range only to the integer checker.
++        entry('(declare-const v1 Words)','(bvule (wget v1 (_ bv0 64)) (_ bv18446744073709551615 64))',0,1),
++    ]
++    with tempfile.TemporaryDirectory() as td:
++        d = Path(td)
++        shutil.copytree(BOOT/'live',d/'bootstrap/live')
++        shutil.copy2(BOOT/'proofcache.c',d/'bootstrap')
++        (d/'driver.c').write_text(DRIVER)
++        path = d/'bootstrap/live/interval.h'
++        actual = path.read_text()
++        arches = [platform.machine()]
++        if '--rosetta' in sys.argv and sys.platform=='darwin' and 'x86_64' not in arches:
++            arches.append('x86_64')
++        for arch in arches:
++            flags = ['-arch',arch] if sys.platform=='darwin' else ['-lcrypto']
++            for field in ('','wrapped','definition'):
++                if field:
++                    at = f's.{field} = bv ? NULL : {field};'
++                    assert actual.count(at)==1
++                    path.write_text(actual.replace(at,f's.{field} = {field};'))
++                else:
++                    path.write_text(actual)
++                subprocess.run(['clang','-std=c11','-O0','driver.c','-lsqlite3',*flags,'-o','probe'],
++                               check=True,cwd=d,timeout=30)
++                runs = [subprocess.run([d/'probe',*args],capture_output=True,timeout=10) for args in cases]
++                codes = [r.returncode for r in runs]
++                assert set(codes)<={0,99} and bool(field)==(99 in codes), (field,codes,[r.stderr for r in runs])
++            print(f'PASS {arch}, {len(cases)} paired word and integer checks, 2 rejected callback leaks')
++
++if __name__=='__main__':
++    main()
+diff --git a/bench/check_live_wordorder.py b/bench/check_live_wordorder.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55aa21e97e8a469b17ade357852a85748fe4a196
+--- /dev/null
++++ b/bench/check_live_wordorder.py
+@@ -0,0 +1,105 @@
++"""Order changes must preserve exact word validation and reject a weaker conclusion."""
++import argparse,platform,shutil,struct,subprocess,tempfile
++from pathlib import Path
++from check_live_rangebv import BOOT,PRE,word_prelude,translate
++driver=r'''
++static struct { int keyed; } slice;
++static size_t context_sent;
++#include "live/direct.h"
++#include <assert.h>
++int main(int argc, char **argv) {
++    assert(argc==2);
++    uint32_t n[3];
++    assert(fread(n,sizeof n,1,stdin)==1);
++    size_t total=n[0]+n[1];
++    char *raw=malloc(total),*s=malloc(n[2]);
++    assert(raw && s && fread(raw,1,total,stdin)==total && fread(s,1,n[2],stdin)==n[2]);
++    assert(commands((unsigned char *)raw,n[0]));
++    uint64_t r[560]={0};
++    const char *flag=argv[1];
++    r[150]=(uintptr_t)raw;r[160]=n[0];r[151]=total;
++    r[142]=(uintptr_t)s;r[143]=n[2];r[304]=6;
++    rangebv.enabled=1;
++    rangebv.words=strcmp(flag,"disabled")!=0;
++    rangebv.prioritize=strcmp(flag,"late")!=0;
++    slice.keyed=strcmp(flag,"unkeyed")!=0;
++    context_sent=n[0]-(!strcmp(flag,"stale"));
++    if (!strcmp(flag,"writer")) r[304]=5;
++    if (!strcmp(flag,"parent")) r[8]=1;
++    if (!strcmp(flag,"speculative")) r[357]=1;
++    if (!strcmp(flag,"badlength")) --r[143];
++    int ready=fire_interval_ready(r,154,!strcmp(flag,"normal")?2:3);
++    int ok=ready && fire_interval_try(s,n[2],154)==1;
++    assert(!fire_interval_try(s,n[2],154));
++    printf("%d\n",ok);
++    free(s);free(raw);
++}
++'''
++def checks():
++    base=PRE+word_prelude()
++    head='(push 1) (declare-const v1 (_ BitVec 64)) '
++    term='(fire_ctz v1)'
++    def limit(x,n=64):return f'(assert (not (bvule {x} (_ bv{n} 64)))) '
++    raw=head+limit(term)
++    yield (raw,True)
++    yield (raw,True,'normal')
++    for flag in ('disabled','late','unkeyed','stale','writer','parent','speculative','badlength'):
++        yield (raw,False,flag)
++    yield (head+limit(term,63),False)
++    yield (head+limit(term,2**64-1),False)
++    yield (head+limit(term,2**64-1),True,'normal')
++    q=head+'(define-fun v2 () (_ BitVec 64) (fire_ctz v1)) '
++    alias=q+'(define-fun v3 () (_ BitVec 64) (bvadd v2 (_ bv1 64))) '
++    yield (alias+limit('v3',65),True)
++    guard='(assert (not (= v3 (_ bv5 64)))) '
++    yield (alias+guard+limit('v3',65),False)
++    yield (alias+guard+limit('v3',65),True,'normal')
++    yield (alias+'(assert (= v1 (_ bv3 64))) '+limit('v3',65),True)
++    yield (raw,False,'on',base.replace('(_ bv64 64)','(_ bv65 64)',1))
++    yield (raw,False,'on',base,translate(raw).replace('12000000','300000'))
++    yield (raw.replace('(_ BitVec 64)','(_ BitVec 32)'),False,'on',base,translate(raw))
++mutations=[
++ ('rangebv.h','!rangebv.prioritize || ',''),
++ ('rangebv.h',' || r[8] || r[304] != 6',' || r[304] != 6'),
++ ('rangebv.h',' || r[357] ||',' ||'),
++ ('rangebv.h',' || !slice.keyed ||',' ||'),
++ ('rangebv.h','context_sent != r[160] ||',''),
++ ('rangebv.h',' || n != r[143]',''),
++ ('rangebv.h','fi_check_scope(s,s+n,bound_literal,7)','0'),
++ ('interval.h',' && fi_constrained(&s)',' && 0'),
++ ('interval.h','(FiRange){0,64,FI_BOTH}','(FiRange){0,63,FI_BOTH}')]
++def verify(arch):
++    packets=[]
++    def add(raw,want,mode='on',pre=None,iv=None):
++        fields=[v.encode() for v in (pre or PRE+word_prelude(),raw,iv or translate(raw))]
++        packets.append((mode,struct.pack('3I',*map(len,fields))+b''.join(fields),want))
++    for case in checks():add(*case)
++    src='#define _DARWIN_C_SOURCE 1\n'+(BOOT/'proofcache.c').read_text().split('static void open_store(')[0]+driver
++    with tempfile.TemporaryDirectory(prefix='fire-word-test-') as tmp:
++        d=Path(tmp)
++        (d/'driver.c').write_text(src)
++        shutil.copytree(BOOT/'live',d/'live')
++        flags=['-arch',arch,'-Wl,-dead_strip'] if platform.system()=='Darwin' else ['-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-lcrypto']
++        for mutation in [None]+mutations:
++            if mutation:
++                name,k,v=mutation
++                p=d/'live'/name
++                original=p.read_text()
++                assert original.count(k)==1,(name,k)
++                p.write_text(original.replace(k,v))
++            subprocess.run(['clang','-std=c11','-O1','-fsanitize=undefined','-fno-sanitize-recover=all','driver.c','-lsqlite3',*flags,'-o','run'],cwd=d,check=True,timeout=50)
++            wrong=[]
++            for i,(mode,packet,expected) in enumerate(packets):
++                got=subprocess.run([d/'run',mode],input=packet,capture_output=True,timeout=15,check=True)
++                assert not got.stderr and got.stdout in (b'0\n',b'1\n'),got
++                if int(got.stdout)!=expected:wrong.append(i)
++            if mutation:p.write_text(original)
++            assert bool(wrong)==bool(mutation),(mutation,wrong)
++        print(f'PASS word order {arch}, {len(packets)} native checks, {len(mutations)} rejected mutations',flush=True)
++if __name__=='__main__':
++    parser=argparse.ArgumentParser()
++    parser.add_argument('--rosetta',action='store_true')
++    opts=parser.parse_args()
++    assert __debug__
++    verify(platform.machine())
++    if opts.rosetta:verify('x86_64')
+diff --git a/bootstrap/live/direct.h b/bootstrap/live/direct.h
+index a88895fa5b5f1dd53acedc532c524ee8460e6260..6505499330dfbe684b0e304e709e699613b8a1a1 100644
+--- a/bootstrap/live/direct.h
++++ b/bootstrap/live/direct.h
+@@ -71,15 +71,15 @@ uint64_t fire_interval_try(const char *s,uint64_t n,uint64_t m) {
+     if (m == 154) return rangebv_try(s, n);
+     if (!s || n>65536 || (m!=300000 && m!=20000)) return 0;
+     FiLookup lookup=bound_policy.mode>=2?bound_literal:NULL;
+-    // The extensions only prove mandatory integer checks. On a miss,
+-    // try the unmodified interval algorithm from an empty local scope.
+-    int proof=0;
+-    if (m==300000 && (use_beta || accel.enabled))
++    // Expanding a definition cannot save a solver call that the plain
++    // checker already removes. Start a fresh graph only on a mandatory miss.
++    int ordinary=interval_prove(s,s+n,lookup);
++    int proof=ordinary;
++    if (!ordinary && m==300000 && (use_beta || accel.enabled))
+         proof=fi_solve(s,s+n,lookup,0,accel.enabled?accel_wrapped:NULL,
+                        use_beta?beta_read:NULL);
+-    if (!proof) proof=interval_prove(s,s+n,lookup);
+     accel.pending=0;
+-    if (accel.log && proof && !interval_prove(s,s+n,lookup)) {
++    if (accel.log && proof && !ordinary) {
+         accel.pending=1;
+         return 2;
+     }
+diff --git a/bootstrap/live/host.c b/bootstrap/live/host.c
+index 6ca6df1877883452023c54524a158ecba3ec304f..78a9ec356c8c41933af48431dc346f9268ed66cc 100644
+--- a/bootstrap/live/host.c
++++ b/bootstrap/live/host.c
+@@ -215,6 +215,15 @@ uint64_t fire_live_begin(uint64_t *r) {
+         const char *words = getenv("FIRE_LIVE_WORD_BOUNDS");
+         rangebv.words = words && !strcmp(words,"1");
+         rangebv.audit = audit && !strcmp(audit, "1");
++        const char *first=getenv("FIRE_LIVE_WORD_FIRST");
++        rangebv.prioritize=rangebv.words && first && !strcmp(first,"1");
++        if (rangebv.prioritize) {
++            // The integer approximation may be omitted only for a validated
++            // exact proof. Keep receipts isolated by solver policy.
++            unsigned char payload[sizeof identity+4]={'W','O',1,0};
++            memcpy(payload+4,identity,sizeof identity);
++            if (!SHA256(payload,sizeof payload,identity)) bad_reply();
++        }
+         rangebv.log = getenv("FIRE_LIVE_RANGE_BV_LOG");
+         if (rangebv.audit && (!rangebv.log || !*rangebv.log)) bad_reply();
+         unsigned char tag[sizeof identity+4] = {'R','B',(unsigned char)(rangebv.words ? 2 : 1),(unsigned char)rangebv.audit};
+diff --git a/bootstrap/live/independent.h b/bootstrap/live/independent.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c02233d2996eca2a8ec4c2bc7c35a04d268235a9
+--- /dev/null
++++ b/bootstrap/live/independent.h
+@@ -0,0 +1,19 @@
++// Scheduling only. If an assumption mentions a result whose interval
++// is known only under word semantics, it may already constrain that
++// result in the integer approximation. Prefer ordinary checking then.
++// fi_node numbers operands before their users, including local aliases.
++// Dropped operands of opaque calls carry no bound in this approximation.
++static int fi_constrained(const FiScope *s) {
++    unsigned char depends[FI_NODES];
++    depends[0]=0;
++    for (unsigned i=1;i<=s->used;i++) {
++        const FiNode *v=s->node+i;
++        if (v->a>=i || v->b>=i || v->c>=i) return 1;
++        depends[i]=(v->op==FI_FREE && v->r.flags==FI_BOTH && v->r.lo!=v->r.hi)
++            || depends[v->a] || depends[v->b] || depends[v->c];
++    }
++    if (!s->used) return 1;
++    for (unsigned i=0;i<s->count;i++)
++        if (s->premise[i]>s->used || depends[s->premise[i]]) return 1;
++    return 0;
++}
+diff --git a/bootstrap/live/interval.h b/bootstrap/live/interval.h
+index 0bbd9b4cef7158ae038c8be8f6aa5ef6f3d87831..8bd12eeeac59692aba05d32d2ff046a44f916dc9 100644
+--- a/bootstrap/live/interval.h
++++ b/bootstrap/live/interval.h
+@@ -233,7 +233,9 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+     else if ((s->bv&2) && FI_IS(t,"fire_ctz")) {
+         if (!fi_term(s,depth+1,old) || !fi_char(s,')')) return fi_fail(s);
+         // A fresh identity prevents any transfer between two arguments.
+-        return fi_node(s,FI_FREE,0,0,0,(FiRange){0,64,FI_BOTH});
++        // Flag 4 is a second, deliberately weaker scheduling probe.
++        // This probe can only veto an already established BV proof.
++        return fi_node(s,FI_FREE,0,0,0,(s->bv&4) ? fi_word : (FiRange){0,64,FI_BOTH});
+     }
+     else if (s->definition && FI_IS(t,"fire_ctz")) {
+         if (!fi_term(s,depth+1,old) || !fi_char(s,')')) return fi_fail(s);
+@@ -581,6 +583,7 @@ static int fi_goal(FiScope *s,unsigned id,unsigned depth) {
+     if (s->bv&2) return fi_each_arm(s,y,x,k==FI_LT,0);
+     return fi_affine(s,y,x,k==FI_LT);
+ }
++#include "independent.h"
+ // Only the integer translation with a known positive divisor has
+ // q = floor(x / d). Given L <= q we have L*d <= q*d <= x, even
+ // if x has no known endpoint. No wrapped product enters the bounds.
+@@ -602,7 +605,7 @@ static int fi_solve(const char *scope,const char *end, FiLookup lookup,
+     s.wrapped = bv ? NULL : wrapped;
+     s.definition = bv ? NULL : definition;
+     unsigned goal=fi_parse(&s);
+-    if (!goal || s.bad) return 0;
++    if (!goal || s.bad || ((bv&8) && fi_constrained(&s))) return 0;
+     if (bv) {
+         unsigned count = 0;
+         for (unsigned i = 1; i <= s.used; ++i) {
+diff --git a/bootstrap/live/queue.fire b/bootstrap/live/queue.fire
+index cb037ece26481d7d57f04a172030cc1196961bb0..b581c0f207650113291ab89621fc4f7b06bd2511 100644
+--- a/bootstrap/live/queue.fire
++++ b/bootstrap/live/queue.fire
+@@ -3,11 +3,16 @@
+ def liveConsume():=
+ let m:=sys_fire_pool_take(rtRoot());
+ let h:=wHot(ce(150)+ce(160),m);
+-let v:=if h!=0 then h-1 else liveSolve(m);
++-- Mode 300000 is only a sufficient integer approximation. A validated
++-- direct word proof can take the existing fallback path immediately.
++-- Zero records no integer proof. It cannot satisfy the exact obligation.
++-- Audit mode (2) keeps the original integer check and full BV fallback.
++let early:=if m=300000&&h=0 then liveBound(154,3)else 0;
++let v:=if h!=0 then h-1 else if early=1 then 0 else liveSolve(m);
+ -- A required integer check may fall through to the bit-vector query.
+ -- Both calls use exactly the same unmodified scope and prefix.
+ let bv:=if m=300000&&v=0 then
+-(let c:=wHot(ce(150)+ce(160),154);if c!=0 then c-1 else liveRangeBv())else 0;
++(let c:=wHot(ce(150)+ce(160),154);if c!=0 then c-1 else if early=1 then 1 else liveRangeBv())else 0;
+ let done:=sys_fire_pool_reply(rtRoot(),m,v,bv);liveConsume()
+
+ -- Iterate ahead without granting permissions. Path-sensitive guesses
+diff --git a/bootstrap/live/rangebv.h b/bootstrap/live/rangebv.h
+index b5fbd8905004dd12bcb6ab436b81f2da694064a2..f70d03524ac85753889d7b23fe7df03906d60642 100644
+--- a/bootstrap/live/rangebv.h
++++ b/bootstrap/live/rangebv.h
+@@ -3,7 +3,7 @@
+ // A current BV countermodel, however, maps every occurrence of these three
+ // selectors to the unsigned image of a word by their exact declaration.
+ static struct {
+-    int enabled, audit, words, exact;
++    int enabled, audit, words, exact, prioritize, early;
+     const char *log;
+     const uint64_t *request;
+ } rangebv;
+@@ -104,12 +104,32 @@ static int rangebv_frame(const char *p, size_t n) {
+     return !depth && last;
+ }
+
++// The early test compares two complete checked interval proofs. They
++// differ only in the maximum of fire_ctz. Avoid even preparing the word
++// translation if the generated local frame lacks that operation. This
++// filter may suppress a scheduling attempt but cannot accept any proof.
++static int word_candidate(const char *p, size_t n) {
++    static const char op[] = "fire_ctz";
++    const size_t width=sizeof op-1;
++    const char *end=p+n;
++    while ((size_t)(end-p)>=width) {
++        p=memchr(p,'f',(size_t)(end-p)-width+1);
++        if (!p) return 0;
++        if (!memcmp(p,op,width)) return 1;
++        ++p;
++    }
++    return 0;
++}
+ static int rangebv_ready(const uint64_t *r, uint64_t role) {
+     rangebv.request = NULL;
+     if (!rangebv.enabled) return 0;
+-    if (role != 2 || r[8] || r[304] != 6 || r[357] || !slice.keyed || !usable ||
++    rangebv.early = role == 3;
++    if (rangebv.early && (!rangebv.prioritize || !rangebv.words)) return 0;
++    if ((role != 2 && !rangebv.early) || r[8] || r[304] != 6 || r[357] || !slice.keyed || !usable ||
+         !r[150] || context_sent != r[160] || r[151] <= r[160] ||
+         r[151] - r[160] > 32768 || r[151] > TEXT_LIMIT - 256 ||
++        (rangebv.early && !word_candidate((const char *)(uintptr_t)r[150]+r[160],
++                                            r[151]-r[160])) ||
+         !rangebv_sorts() ||
+         !rangebv_frame((const char *)(uintptr_t)r[150] + r[160], r[151] - r[160])) {
+         rangebv_note('R');
+@@ -123,10 +143,16 @@ static uint64_t rangebv_try(const char *s, uint64_t n) {
+     const uint64_t *r = rangebv.request;
+     rangebv.request = NULL;
+     if (!r || !s || !n || n > 65536 || (uintptr_t)s != r[142] || n != r[143] ||
+-        !fi_check_scope(s, s+n, bound_literal, rangebv.exact ? 3 : 1)) {
++        !fi_check_scope(s, s+n, bound_literal, rangebv.exact ? (rangebv.early ? 11 : 3) : 1)) {
+         rangebv_note('R');
+         return 0;
+     }
++    if (rangebv.early) {
++        // A plain word bound also proves many integer goals. Prefer the
++        // cheaper integer cache path unless a tighter primitive range mattered.
++        if (!rangebv.exact || fi_check_scope(s,s+n,bound_literal,7)) return 0;
++        rangebv_note('E');
++    }
+     return rangebv.audit ? 2 : 1;
+ }
+
+diff --git a/docs/formal-compiler-proofs.md b/docs/formal-compiler-proofs.md
+index 1d2426da55df8dacf294ff0968c4a8a930a7274d..a434a9738671a46b70bde864939c5b52d21fd44f 100644
+--- a/docs/formal-compiler-proofs.md
++++ b/docs/formal-compiler-proofs.md
+@@ -42,6 +42,8 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
+ | [`proofs/LiveBeta.lean`](../proofs/LiveBeta.lean) | `liveBound`, `Az`, `fi_term` | Bind evaluated arguments in fresh scope only for a matching current definition. Bounded failure leaves the original solver available. Model assumes typed compiler output, a faithful command decoder and correct interval arithmetic. |
+ | [`proofs/LiveChainSolve.lean`](../proofs/LiveChainSolve.lean) | `liveBound`, `ivPrelude`, `fi_length` | Word wrappers, explicit constructors and scaled division in affine lower bounds under the original integer translation. |
+ | [`proofs/LiveDivLower.lean`](../proofs/LiveDivLower.lean) | `liveBound`, `ivPrelude`, `fi_solve` | A positive constant divisor permits a checked backward lower bound in the integer approximation. |
++| [`proofs/LiveWordOrder.lean`](../proofs/LiveWordOrder.lean) | `liveConsume`, `liveRangeBv` | An exact validated word proof may replace a mandatory obligation through its bit-vector answer only. The associated integer GAVE_UP is not proof. The optional shorter preload in the model is disabled here. |
++| [`proofs/LiveRoute.lean`](../proofs/LiveRoute.lean) | `liveConsume`, `liveBound`, `liveRangeBv` | Arbitrary scheduling hints may veto early checks. Only validated integer or exact word proofs discharge the goal, assuming sound individual checks, faithful translation and matching receipts. |
+ | [`proofs/LiveQueue.lean`](../proofs/LiveQueue.lean) | Worker answers require identical proof context, scope, budget and logic. A bit-vector result can accompany the corresponding failed integer check. Assumes genuine answers, append-only contexts, immutable rows and faithful IPC. | `wire_roundtrip`, `prediction_private`, `scheduled_genuine`, `issued_genuine`, `initially_verified`, `worker_restore`, `append_verified`, `suffix_complete`, `primary_exact`, `advance_verified`, `companion_exact`, `follow_once`, `answer_bound`, `replay_sound`, `bv_or_retry`, `companion_used` | `mutation_counterexample`, `budget_counterexample`, `logic_counterexample`, `boundary_counterexample`, `scope_counterexample`, `inconclusive_counterexample`, `prediction_counterexample` | `Lean.collectAxioms` (23 theorems) |
+ | [`proofs/LiveRangeBV.lean`](../proofs/LiveRangeBV.lean) | Use unsigned selector ranges only for the original word obligation, after validating the exact selector prelude, scope and widths. | `exact_sort`, `word_image`, `single_use`, `iv_unrestricted`, `transfer_countermodel`, `bv_only`, `decline`, `direct_result`, `answer_sound`, `audit_disagreement` | `iv_counterexample`, `width_counterexample`, `wrong_call_counterexample`, `invalid_scope_counterexample`, `sort_counterexample`, `audit_counterexample` | `Lean.collectAxioms` (16 theorems) |
+ | [`proofs/LiveWordBounds.lean`](../proofs/LiveWordBounds.lean) | Bound the exact smBP trailing-zero expression in a 64-bit obligation. An inequality over a choice must hold independently in both arms. Assumes faithful parsing and existing interval rules. | `ctzb_choice`, `ctzb_bound`, `or_bound`, `six_bound`, `zero_value`, `nonzero_bound`, `ctz_range`, `ite_le`, `ite_lt`, `le_ite`, `lt_ite`, `ctz_image`, `lift_countermodel`, `range_unsat`, `each_arm_sound`, `conditional_goal`, `conditional_word`, `retain_integer`, `fallback`, `reject_disagreement`, `direct_sound` | `zero_counterexample`, `alias_counterexample`, `weight_counterexample`, `missing_arm_counterexample`, `wrong_gap_counterexample`, `relaxed_sat_counterexample`, `unrestricted_integer_counterexample`, `prelude_counterexample`, `wrong_mode_counterexample` | `Lean.collectAxioms` (30 theorems) |
+diff --git a/proofs/LiveRoute.lean b/proofs/LiveRoute.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..c695fe37831e04c9991b4939314bbc9339d1ae3a
+--- /dev/null
++++ b/proofs/LiveRoute.lean
+@@ -0,0 +1,111 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveRoute
++
++/- One mandatory integer cache miss and its corresponding exact word question.
++   The parent must match the current identity, commands, scope and mode before
++   using a receipt. We assume faithful translation and independently sound
++   validators, including any solver or validated cache result. Integer validity
++   suffices for word validity. The reverse implication is unnecessary.
++   The scheduling hint is arbitrary. This model verifies the composition of
++   results, leaving native parsing, receipt matching and solving outside it. -/
++
++structure Checks where
++  hint : Bool
++  earlyWord : Bool
++  expanded : Bool
++  plain : Bool
++  solverInt : Bool
++  fallbackWord : Bool
++
++structure Sound (c : Checks) (integer word : Prop) : Prop where
++  early : c.earlyWord → word
++  expanded : c.expanded → integer
++  plain : c.plain → integer
++  solver : c.solverInt → integer
++  fallback : c.fallbackWord → word
++  liftInt : integer → word
++
++inductive Primary where
++  | proved | gaveUp
++  deriving DecidableEq
++
++structure Reply where
++  primary : Primary
++  attachedProof : Bool
++  deriving DecidableEq
++
++def ordinary (c : Checks) : Reply :=
++  if c.expanded || c.plain || c.solverInt then ⟨.proved, false⟩
++  else ⟨.gaveUp, c.fallbackWord⟩
++
++def route (c : Checks) : Reply :=
++  if c.hint && c.earlyWord then ⟨.gaveUp, true⟩ else ordinary c
++
++def accepts (r : Reply) : Prop :=
++  r.primary = .proved ∨ (r.primary = .gaveUp ∧ r.attachedProof)
++
++theorem veto_or_failed_validation (c : Checks) (h : ¬(c.hint ∧ c.earlyWord)) :
++    route c = ordinary c := by
++  simp [route, h]
++
++theorem early_pair (c : Checks) (h : c.hint ∧ c.earlyWord) :
++    route c = ⟨.gaveUp, true⟩ := by
++  simp [route, h]
++
++theorem validated_fields {c : Checks} {integer word : Prop}
++    (s : Sound c integer word) :
++    ((route c).primary = .proved → integer) ∧ ((route c).attachedProof → word) := by
++  unfold route
++  split
++  · rename_i hit
++    exact ⟨by simp, fun _ => s.early (Bool.and_eq_true_iff.mp hit).2⟩
++  · unfold ordinary
++    split
++    · rename_i ok
++      simp only [Bool.or_eq_true] at ok
++      rcases ok with (h|h)|h
++      · exact ⟨fun _ => s.expanded h, by simp⟩
++      · exact ⟨fun _ => s.plain h, by simp⟩
++      · exact ⟨fun _ => s.solver h, by simp⟩
++    · exact ⟨by simp, s.fallback⟩
++
++theorem accepted_word {c : Checks} {integer word : Prop}
++    (s : Sound c integer word) (ok : accepts (route c)) : word := by
++  obtain ⟨primary, attached⟩ := validated_fields s
++  exact ok.elim (fun h => s.liftInt (primary h)) (fun h => attached h.2)
++
++def missed : Checks := ⟨false, false, false, false, false, false⟩
++
++-- Even with sound checks, a veto and a gaveUp primary can accompany a
++-- false goal. Neither authorizes a result without the validated follow-up.
++theorem veto_counterexample :
++    Sound missed False False ∧ missed.hint = false ∧
++    (route missed).primary = .gaveUp ∧ ¬ accepts (route missed) := by
++  constructor
++  · constructor <;> simp [missed]
++  · simp [missed, route, ordinary, accepts]
++
++-- A true word answer must not be published as a positive integer answer.
++theorem converse_counterexample :
++    let c := {missed with hint := true, earlyWord := true}
++    Sound c False True ∧ accepts (route c) ∧ (route c).primary ≠ .proved := by
++  dsimp
++  constructor
++  · constructor <;> simp [missed]
++  · simp [route, accepts]
++
++run_cmd do
++  for name in [``veto_or_failed_validation, ``early_pair, ``validated_fields,
++      ``accepted_word, ``veto_counterexample, ``converse_counterexample] do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++
++end Fire.LiveRoute
+diff --git a/proofs/LiveWordOrder.lean b/proofs/LiveWordOrder.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b69b8b5148cac0a54c677648919ddce4a5b3617
+--- /dev/null
++++ b/proofs/LiveWordOrder.lean
+@@ -0,0 +1,233 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveWordOrder
++
++/- A queue slot and its prefix are immutable. The two queries differ only in
++mode. The parent reconstructs both keys independently, using the same session
++identity, ordered prefix and scope. We model the decoded producer fields
++before the cache adds one to distinguish an answer from a miss.
++
++The word validator has its own proof obligations. Here we assume every real
++word counterexample induces a counterexample in its checked relaxation, and
++that successful validation excludes the latter. The theorem concerns the
++new ordering and attachment protocol, not the native parser or Z3. -/
++
++abbrev Bytes := List UInt8
++
++structure Query where
++  identity : Bytes
++  context : Bytes
++  scope : Bytes
++  mode : Nat
++  deriving DecidableEq
++
++def word (q : Query) : Query := {q with mode := 154}
++
++inductive Answer
++  | gaveUp | proved | refuted
++  deriving DecidableEq
++
++structure Packet where
++  primary : Query
++  integerAnswer : Answer
++  attached : Option Answer
++  deriving DecidableEq
++
++-- A cached gaveUp already has a meaning and is distinct from a miss.
++structure Request where
++  key : Query
++  worker : Bool
++  hit : Option Answer
++  enabled : Bool
++
++def eligible (r : Request) : Bool :=
++  r.worker && r.enabled && r.key.mode == 300000 && r.hit.isNone
++
++def paired (q : Query) : Packet := ⟨q, .gaveUp, some .proved⟩
++
++def attempt (validate : Query → Bool) (r : Request) : Option Packet :=
++  if eligible r && validate (word r.key) then some (paired r.key) else none
++
++def schedule (validate : Query → Bool) (original : Request → Packet) (r : Request) :
++    Packet := (attempt validate r).getD (original r)
++
++theorem attempt_iff {validate : Query → Bool} {r : Request} {p : Packet} :
++    attempt validate r = some p ↔
++      r.worker = true ∧ r.enabled = true ∧ r.key.mode = 300000 ∧ r.hit = none ∧
++      validate (word r.key) = true ∧ p = paired r.key := by
++  cases r with
++  | mk key worker hit enabled =>
++    cases hit <;> simp [attempt, eligible, and_assoc]
++    exact fun _ _ _ _ => eq_comm
++
++theorem original_on_miss {validate : Query → Bool} (original : Request → Packet)
++    (r : Request) (failed : eligible r = false ∨ validate (word r.key) = false) :
++    schedule validate original r = original r := by
++  rcases failed with h|h <;> simp [schedule, attempt, h]
++
++theorem preserve_cached_gaveUp (validate : Query → Bool) (original : Request → Packet)
++    {r : Request} (cached : r.hit = some .gaveUp) :
++    schedule validate original r = original r := by
++  apply original_on_miss
++  exact Or.inl (by simp [eligible, cached])
++
++-- The original goal can have a different truth value from its integer
++-- approximation. No logical information about the integer formula follows
++-- from giving up on it.
++def discharges (counter : Query → Prop) (entry : Query × Answer) : Prop :=
++  entry.2 = .proved → ¬counter entry.1
++
++theorem validated_word {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    {r : Request} {p : Packet} (early : attempt validate r = some p) :
++    ¬counter (word p.primary) := by
++  obtain ⟨_, _, _, _, ok, rfl⟩ := attempt_iff.mp early
++  exact fun h => check _ rfl ok (liftModel _ rfl h)
++
++-- Publication of a successful *attached* pair. A mismatch takes the
++-- ordinary path, as does loss of an answer or a failed join. Other packet
++-- kinds are handled by the unchanged protocol. The parent must see the
++-- actual matching BV follow-up or its reserved equivalent at the join.
++abbrev Entries := List (Query × Answer)
++def publish (q follow : Query) (p : Packet) : Entries :=
++  if p.primary = q ∧ q.mode = 300000 ∧ follow = word q ∧
++     p.integerAnswer = .gaveUp ∧ p.attached = some .proved then
++    [(q, .gaveUp), (follow, .proved)]
++  else []
++
++theorem publish_exact {q follow : Query} {p : Packet} (used : publish q follow p ≠ []) :
++    p = paired q ∧ q.mode = 300000 ∧ follow = word q ∧
++    publish q follow p = [(q, .gaveUp), (word q, .proved)] := by
++  unfold publish at *
++  split at used
++  · rename_i h
++    obtain ⟨hp, hm, hf, hi, hb⟩ := h
++    exact ⟨by cases p <;> simp_all [paired], hm, hf, by simp [hp, hm, hf, hi, hb]⟩
++  · contradiction
++
++theorem publish_complete (q : Query) (mandatory : q.mode = 300000) :
++    publish q (word q) (paired q) = [(q, .gaveUp), (word q, .proved)] := by
++  simp [publish, paired, mandatory]
++
++theorem early_sound {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    {r : Request} {p : Packet} (early : attempt validate r = some p)
++    (q follow : Query) : ∀ e ∈ publish q follow p, discharges counter e := by
++  by_cases used : publish q follow p = []
++  · simp [used]
++  have valid := validated_word liftModel check early
++  obtain ⟨rfl, _, _, written⟩ := publish_exact used
++  rw [written]
++  simpa [discharges, paired] using valid
++
++theorem schedule_sound {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    (original : Request → Packet) (r : Request) (q follow : Query)
++    (base : ∀ e ∈ publish q follow (original r), discharges counter e) :
++    ∀ e ∈ publish q follow (schedule validate original r), discharges counter e := by
++  unfold schedule
++  cases hit : attempt validate r with
++  | none => exact base
++  | some p => exact early_sound liftModel check hit q follow
++
++def exampleKey : Query := ⟨[1], [3,4], [5], 300000⟩
++
++-- Giving up can coincide with a satisfiable integer image. Treating the
++-- primary field as a proof of that image would authorize a false result.
++theorem gaveUp_counterexample :
++    let counter := fun q : Query => q.mode = 300000
++    ¬counter (word exampleKey) ∧
++    discharges counter (exampleKey, .gaveUp) ∧
++    ¬discharges counter (exampleKey, .proved) ∧
++    publish exampleKey (word exampleKey) ⟨exampleKey, .gaveUp, none⟩ = [] := by
++  simp [discharges, word, exampleKey, publish]
++
++-- Equal concatenations conceal different scope boundaries.
++theorem wrong_prefix_counterexample :
++    let changed := { exampleKey with context := [3], scope := [4,5] }
++    changed.context ++ changed.scope = exampleKey.context ++ exampleKey.scope ∧
++    publish changed (word changed) (paired exampleKey) = [] ∧
++    publish exampleKey (word changed) (paired exampleKey) = [] ∧
++    publish exampleKey (word exampleKey) ⟨exampleKey, .proved, some .proved⟩ = [] := by
++  decide
++
++/- The preloader supplies a sequence of complete, permitted commands.
++The serialized bytes of each command include separators. The trusted
++boundary is exact extraction and recognition of complete prefixes, a
++non-forking solver faithfully executing the acknowledged bytes, and a
++stack-depth read that does not mutate the context. A failed match runs
++the complete reset script. A shorter preload need not include every
++command the cold solver would see. -/
++structure Preload where
++  edit : Nat
++  handle : Nat
++  bytes : Bytes
++  whole : Bool
++  ackZero : Bool
++  deriving DecidableEq
++
++def reusable (p : Preload) (edit handle : Nat) (script : Bytes) : Bool :=
++  p.edit == edit && p.handle == handle && p.whole && p.ackZero &&
++  !p.bytes.isEmpty && script.take p.bytes.length == p.bytes
++
++def effective (p : Preload) (edit handle : Nat) (script : Bytes) : Bytes :=
++  if reusable p edit handle script then p.bytes ++ script.drop p.bytes.length
++  else script
++
++theorem reuse_guard {p : Preload} {e h : Nat} {s : Bytes}
++    (ok : reusable p e h s = true) :
++    p.edit = e ∧ p.handle = h ∧ p.whole = true ∧ p.ackZero = true ∧
++    p.bytes ≠ [] ∧ s.take p.bytes.length = p.bytes := by
++  simpa [reusable, and_assoc] using ok
++
++theorem preload_exact (p : Preload) (e h : Nat) (s : Bytes) :
++    effective p e h s = s := by
++  unfold effective
++  split
++  · rename_i ok
++    obtain ⟨_, _, _, _, _, same⟩ := reuse_guard ok
++    exact (congrArg (fun b => b ++ s.drop p.bytes.length) same.symm).trans
++      (List.take_append_drop _ _)
++  · rfl
++
++theorem preload_result {α : Type} (solve : Bytes → Nat → α)
++    (p : Preload) (e h budget : Nat) (s : Bytes) :
++    solve (effective p e h s) budget = solve s budget := by
++  rw [preload_exact]
++
++theorem shorter_preload (chunks : List Bytes) (n : Nat) (tail : Bytes) (e h : Nat) :
++    let early := (chunks.take n).flatten
++    let later := (chunks.drop n).flatten ++ tail
++    effective ⟨e,h,early,true,true⟩ e h (early ++ later) = chunks.flatten ++ tail := by
++  dsimp
++  rw [preload_exact, ← List.append_assoc, ← List.flatten_append, List.take_append_drop]
++
++theorem stale_preload_counterexample :
++    let p : Preload := ⟨1,2,[1,3],true,true⟩
++    let s : Bytes := [1,4,5]
++    p.bytes ++ s.drop p.bytes.length ≠ s ∧ effective p 1 2 s = s ∧
++    reusable p 1 2 s = false ∧ reusable p 2 2 [1,3,5] = false ∧
++    reusable p 1 3 [1,3,5] = false ∧
++    reusable {p with whole := false} 1 2 [1,3,5] = false ∧
++    reusable {p with ackZero := false} 1 2 [1,3,5] = false := by
++  decide
++
++run_cmd do
++  for name in [``attempt_iff, ``original_on_miss, ``preserve_cached_gaveUp, ``validated_word,
++      ``publish_exact, ``publish_complete, ``early_sound, ``schedule_sound,
++      ``gaveUp_counterexample, ``wrong_prefix_counterexample, ``reuse_guard,
++      ``preload_exact, ``preload_result, ``shorter_preload, ``stale_preload_counterexample] do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++
++end Fire.LiveWordOrder

@@ -1,0 +1,2361 @@
+diff --git a/bench/check_live_queue.py b/bench/check_live_queue.py
+index 00763b2c64bd634ea9929797a5e2a335d5328b05..9bca7038baf2f82a67c070e7a4103d8095e02486 100644
+--- a/bench/check_live_queue.py
++++ b/bench/check_live_queue.py
+@@ -75,7 +75,9 @@ static int queue_poll(struct pollfd *p, int ms) {
+     return rc;
+ }''')
+     replace('poll(&p,1,(int)(until-now))', 'queue_poll(&p,(int)(until-now))')
+-    replace('pid_t pid=fork();', '''pid_t pid = ((i == 1 && queue_fault("partial")) ||
++    # Only the worker loop uses i. Leave the preview fork intact.
++    loop = 'for (unsigned i=0;i<n;++i) {\n        '
++    replace(loop + 'pid_t pid=fork();', loop + '''pid_t pid = ((i == 1 && queue_fault("partial")) ||
+                      (i == 2 && queue_fault("reduced"))) ? -1 : fork();''')
+     replace('if (id>=Q_SLOTS || r[160]', '''if (id >= (queue_fault("cap") ? 1u : Q_SLOTS) || r[160]''')
+     replace('QItem q=qu.sh->row[id];', '''QItem q=qu.sh->row[id];
+diff --git a/bench/check_live_wordorder.py b/bench/check_live_wordorder.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..55aa21e97e8a469b17ade357852a85748fe4a196
+--- /dev/null
++++ b/bench/check_live_wordorder.py
+@@ -0,0 +1,105 @@
++"""Order changes must preserve exact word validation and reject a weaker conclusion."""
++import argparse,platform,shutil,struct,subprocess,tempfile
++from pathlib import Path
++from check_live_rangebv import BOOT,PRE,word_prelude,translate
++driver=r'''
++static struct { int keyed; } slice;
++static size_t context_sent;
++#include "live/direct.h"
++#include <assert.h>
++int main(int argc, char **argv) {
++    assert(argc==2);
++    uint32_t n[3];
++    assert(fread(n,sizeof n,1,stdin)==1);
++    size_t total=n[0]+n[1];
++    char *raw=malloc(total),*s=malloc(n[2]);
++    assert(raw && s && fread(raw,1,total,stdin)==total && fread(s,1,n[2],stdin)==n[2]);
++    assert(commands((unsigned char *)raw,n[0]));
++    uint64_t r[560]={0};
++    const char *flag=argv[1];
++    r[150]=(uintptr_t)raw;r[160]=n[0];r[151]=total;
++    r[142]=(uintptr_t)s;r[143]=n[2];r[304]=6;
++    rangebv.enabled=1;
++    rangebv.words=strcmp(flag,"disabled")!=0;
++    rangebv.prioritize=strcmp(flag,"late")!=0;
++    slice.keyed=strcmp(flag,"unkeyed")!=0;
++    context_sent=n[0]-(!strcmp(flag,"stale"));
++    if (!strcmp(flag,"writer")) r[304]=5;
++    if (!strcmp(flag,"parent")) r[8]=1;
++    if (!strcmp(flag,"speculative")) r[357]=1;
++    if (!strcmp(flag,"badlength")) --r[143];
++    int ready=fire_interval_ready(r,154,!strcmp(flag,"normal")?2:3);
++    int ok=ready && fire_interval_try(s,n[2],154)==1;
++    assert(!fire_interval_try(s,n[2],154));
++    printf("%d\n",ok);
++    free(s);free(raw);
++}
++'''
++def checks():
++    base=PRE+word_prelude()
++    head='(push 1) (declare-const v1 (_ BitVec 64)) '
++    term='(fire_ctz v1)'
++    def limit(x,n=64):return f'(assert (not (bvule {x} (_ bv{n} 64)))) '
++    raw=head+limit(term)
++    yield (raw,True)
++    yield (raw,True,'normal')
++    for flag in ('disabled','late','unkeyed','stale','writer','parent','speculative','badlength'):
++        yield (raw,False,flag)
++    yield (head+limit(term,63),False)
++    yield (head+limit(term,2**64-1),False)
++    yield (head+limit(term,2**64-1),True,'normal')
++    q=head+'(define-fun v2 () (_ BitVec 64) (fire_ctz v1)) '
++    alias=q+'(define-fun v3 () (_ BitVec 64) (bvadd v2 (_ bv1 64))) '
++    yield (alias+limit('v3',65),True)
++    guard='(assert (not (= v3 (_ bv5 64)))) '
++    yield (alias+guard+limit('v3',65),False)
++    yield (alias+guard+limit('v3',65),True,'normal')
++    yield (alias+'(assert (= v1 (_ bv3 64))) '+limit('v3',65),True)
++    yield (raw,False,'on',base.replace('(_ bv64 64)','(_ bv65 64)',1))
++    yield (raw,False,'on',base,translate(raw).replace('12000000','300000'))
++    yield (raw.replace('(_ BitVec 64)','(_ BitVec 32)'),False,'on',base,translate(raw))
++mutations=[
++ ('rangebv.h','!rangebv.prioritize || ',''),
++ ('rangebv.h',' || r[8] || r[304] != 6',' || r[304] != 6'),
++ ('rangebv.h',' || r[357] ||',' ||'),
++ ('rangebv.h',' || !slice.keyed ||',' ||'),
++ ('rangebv.h','context_sent != r[160] ||',''),
++ ('rangebv.h',' || n != r[143]',''),
++ ('rangebv.h','fi_check_scope(s,s+n,bound_literal,7)','0'),
++ ('interval.h',' && fi_constrained(&s)',' && 0'),
++ ('interval.h','(FiRange){0,64,FI_BOTH}','(FiRange){0,63,FI_BOTH}')]
++def verify(arch):
++    packets=[]
++    def add(raw,want,mode='on',pre=None,iv=None):
++        fields=[v.encode() for v in (pre or PRE+word_prelude(),raw,iv or translate(raw))]
++        packets.append((mode,struct.pack('3I',*map(len,fields))+b''.join(fields),want))
++    for case in checks():add(*case)
++    src='#define _DARWIN_C_SOURCE 1\n'+(BOOT/'proofcache.c').read_text().split('static void open_store(')[0]+driver
++    with tempfile.TemporaryDirectory(prefix='fire-word-test-') as tmp:
++        d=Path(tmp)
++        (d/'driver.c').write_text(src)
++        shutil.copytree(BOOT/'live',d/'live')
++        flags=['-arch',arch,'-Wl,-dead_strip'] if platform.system()=='Darwin' else ['-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-lcrypto']
++        for mutation in [None]+mutations:
++            if mutation:
++                name,k,v=mutation
++                p=d/'live'/name
++                original=p.read_text()
++                assert original.count(k)==1,(name,k)
++                p.write_text(original.replace(k,v))
++            subprocess.run(['clang','-std=c11','-O1','-fsanitize=undefined','-fno-sanitize-recover=all','driver.c','-lsqlite3',*flags,'-o','run'],cwd=d,check=True,timeout=50)
++            wrong=[]
++            for i,(mode,packet,expected) in enumerate(packets):
++                got=subprocess.run([d/'run',mode],input=packet,capture_output=True,timeout=15,check=True)
++                assert not got.stderr and got.stdout in (b'0\n',b'1\n'),got
++                if int(got.stdout)!=expected:wrong.append(i)
++            if mutation:p.write_text(original)
++            assert bool(wrong)==bool(mutation),(mutation,wrong)
++        print(f'PASS word order {arch}, {len(packets)} native checks, {len(mutations)} rejected mutations',flush=True)
++if __name__=='__main__':
++    parser=argparse.ArgumentParser()
++    parser.add_argument('--rosetta',action='store_true')
++    opts=parser.parse_args()
++    assert __debug__
++    verify(platform.machine())
++    if opts.rosetta:verify('x86_64')
+diff --git a/bootstrap/build-live.sh b/bootstrap/build-live.sh
+index 311d37ce848c1f353ffaea047b9498ffb62c1b9b..a72011591ba14d7df697fdd0cad14eba42b7ba79 100644
+--- a/bootstrap/build-live.sh
++++ b/bootstrap/build-live.sh
+@@ -70,7 +70,12 @@ awk '
+     echo 'fire: unexpected resident type-checking boundary' >&2
+     exit 1
+ }
+-awk -f bootstrap/try/shake.awk "$sources"/*.fire "$work/arithmetic.fire" "$work/ahead.fire" bootstrap/*.fire > "$work/shaken.fire"
++awk -f bootstrap/try/shake.awk "$sources"/*.fire "$work/arithmetic.fire" "$work/ahead.fire" bootstrap/*.fire > "$work/phase.fire"
++awk '
++    /^def aL\(/ { guards += sub(/put\(1,a\+b\)/, "put(1,sys_fire_phase_room(a+b))") }
++    { gsub(/sys_write\(/, "sys_fire_phase_output("); print }
++    END { if(guards!=1) exit 1 }
++' "$work/phase.fire" > "$work/shaken.fire"
+ # The optional arena overlay inlines checked accesses in this private
+ # compiler only. Inputs to the compiler and ordinary firec stay unchanged.
+ if [ -f "$sources/tune_arena.fire" ]; then
+diff --git a/bootstrap/live/ahead.h b/bootstrap/live/ahead.h
+index 4f4a612641bd285aa6e8bfd3002419d91a8e9ddc..8bba129e9cb1d3b9888760af3b676fafce77ab75 100644
+--- a/bootstrap/live/ahead.h
++++ b/bootstrap/live/ahead.h
+@@ -51,7 +51,14 @@ static void preview_reap(void) {
+     while (waitpid(preview.child, NULL, 0) < 0 && errno == EINTR) {}
+ }
+
++static int preview_waiting;
+ uint64_t fire_ahead_start(uint64_t *arena) {
++    const char *phase=getenv("FIRE_LIVE_PHASE");
++    if (phase && (!strcmp(phase,"1") || !strcmp(phase,"2")) && mirror_old &&
++        mirror_next && pipeline_attempt==3) {
++        preview_waiting=1;
++        return 0;
++    }
+     if (!preview.object) return 0;
+     preview.owner = getpid();
+     if (atexit(preview_reap)) {
+diff --git a/bootstrap/live/host.c b/bootstrap/live/host.c
+index 07c11ce7f624b857c0249ecc4425c12065d14d5f..74a8c3fd05625d098ae23e3278ff75b5cd3c44dc 100644
+--- a/bootstrap/live/host.c
++++ b/bootstrap/live/host.c
+@@ -8,6 +8,7 @@
+ #define FIRE_LIVE_SITE_KEYS 1
+ static int pipeline_attempt;
+ enum { PIPELINE_REAPED = 97 };
++#define FIRE_LIVE_MIRROR 1
+ #include "../proofcache.c"
+ #include <sys/mman.h>
+
+@@ -132,7 +133,9 @@ static size_t context_sent;
+ #include "direct.h"
+ #include "prefill.h"
+
++static void pair_reap(void);
+ static _Noreturn void bad_reply(void) {
++    pair_reap();
+     fputs("fire: invalid resident proof protocol\n", stderr);
+     _exit(1);
+ }
+@@ -156,6 +159,10 @@ uint64_t fire_live_begin(uint64_t *r) {
+         if (enabled != 3 || !exact(1, absent_bits, sizeof absent_bits)) bad_reply();
+         enabled=absent_enabled=1;
+     }
++    if (mirror_next && enabled) {
++        memcpy(mirror_prefix,identity,sizeof mirror_prefix);
++        mirror_enabled=1;
++    }
+     share_begin();
+     const char *probe = getenv("FIRE_LIVE_WITNESS");
+     witness.active = probe && !strcmp(probe,"1") && !solver_quick;
+@@ -207,6 +214,15 @@ uint64_t fire_live_begin(uint64_t *r) {
+         const char *words = getenv("FIRE_LIVE_WORD_BOUNDS");
+         rangebv.words = words && !strcmp(words,"1");
+         rangebv.audit = audit && !strcmp(audit, "1");
++        const char *first=getenv("FIRE_LIVE_WORD_FIRST");
++        rangebv.prioritize=rangebv.words && first && !strcmp(first,"1");
++        if (rangebv.prioritize) {
++            // The integer approximation may be omitted only for a validated
++            // exact proof. Keep receipts isolated by solver policy.
++            unsigned char payload[sizeof identity+4]={'W','O',1,0};
++            memcpy(payload+4,identity,sizeof identity);
++            if (!SHA256(payload,sizeof payload,identity)) bad_reply();
++        }
+         rangebv.log = getenv("FIRE_LIVE_RANGE_BV_LOG");
+         if (rangebv.audit && (!rangebv.log || !*rangebv.log)) bad_reply();
+         unsigned char tag[sizeof identity+4] = {'R','B',(unsigned char)(rangebv.words ? 2 : 1),(unsigned char)rangebv.audit};
+@@ -362,6 +378,7 @@ static int request_once(int argc, char **argv, const unsigned char *source,
+         --solver_edit;
+         return pipeline_attempt ? -1 : 0;
+     }
++    mirror_reset();
+     updates->count = updates->hits = 0;
+     memset(front, 0, sizeof *front);
+     parse_reset();
+@@ -427,6 +444,7 @@ static int request_once(int argc, char **argv, const unsigned char *source,
+     if (!pipeline_replay_notes()) { fclose(output); return 0; }
+     if (ok) {
+         accept_batch();
++        mirror_accept();
+         sites_accept();
+         parse_accept();
+         type_accept();
+diff --git a/bootstrap/live/independent.h b/bootstrap/live/independent.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c02233d2996eca2a8ec4c2bc7c35a04d268235a9
+--- /dev/null
++++ b/bootstrap/live/independent.h
+@@ -0,0 +1,19 @@
++// Scheduling only. If an assumption mentions a result whose interval
++// is known only under word semantics, it may already constrain that
++// result in the integer approximation. Prefer ordinary checking then.
++// fi_node numbers operands before their users, including local aliases.
++// Dropped operands of opaque calls carry no bound in this approximation.
++static int fi_constrained(const FiScope *s) {
++    unsigned char depends[FI_NODES];
++    depends[0]=0;
++    for (unsigned i=1;i<=s->used;i++) {
++        const FiNode *v=s->node+i;
++        if (v->a>=i || v->b>=i || v->c>=i) return 1;
++        depends[i]=(v->op==FI_FREE && v->r.flags==FI_BOTH && v->r.lo!=v->r.hi)
++            || depends[v->a] || depends[v->b] || depends[v->c];
++    }
++    if (!s->used) return 1;
++    for (unsigned i=0;i<s->count;i++)
++        if (s->premise[i]>s->used || depends[s->premise[i]]) return 1;
++    return 0;
++}
+diff --git a/bootstrap/live/interval.h b/bootstrap/live/interval.h
+index e12cb2dba14848b61e37681a098dfebe3bf4523e..5462afc5135d5fdc39c7c0edb196445e519bb0a4 100644
+--- a/bootstrap/live/interval.h
++++ b/bootstrap/live/interval.h
+@@ -184,7 +184,9 @@ static unsigned fi_term(FiScope *s,unsigned depth,unsigned old) {
+     else if ((s->bv&2) && FI_IS(t,"fire_ctz")) {
+         if (!fi_term(s,depth+1,old) || !fi_char(s,')')) return fi_fail(s);
+         // A fresh identity prevents any transfer between two arguments.
+-        return fi_node(s,FI_FREE,0,0,0,(FiRange){0,64,FI_BOTH});
++        // Flag 4 is a second, deliberately weaker scheduling probe.
++        // This probe can only veto an already established BV proof.
++        return fi_node(s,FI_FREE,0,0,0,(s->bv&4) ? fi_word : (FiRange){0,64,FI_BOTH});
+     }
+     else if (FI_IS(t,"ivand")) op=FI_MASK;
+     else if (FI_IS(t,"ivor")) op=FI_BITOR;
+@@ -493,6 +495,7 @@ static int fi_goal(FiScope *s,unsigned id,unsigned depth) {
+     if (s->bv&2) return fi_each_arm(s,y,x,k==FI_LT,0);
+     return fi_affine(s,y,x,k==FI_LT);
+ }
++#include "independent.h"
+ static int fi_check_scope(const char *scope,const char *end,
+                           FiLookup lookup, int bv) {
+     if (!scope || !end || end<=scope || (size_t)(end-scope)>65536) return 0;
+@@ -501,7 +504,7 @@ static int fi_check_scope(const char *scope,const char *end,
+     s.p=scope;s.end=end;s.lookup=lookup;
+     s.bv = bv;
+     unsigned goal=fi_parse(&s);
+-    if (!goal || s.bad) return 0;
++    if (!goal || s.bad || ((bv&8) && fi_constrained(&s))) return 0;
+     if (bv) {
+         unsigned count = 0;
+         for (unsigned i = 1; i <= s.used; ++i) {
+diff --git a/bootstrap/live/mirror.h b/bootstrap/live/mirror.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bbe1e9357f25c00fb497ea0e97c3b22fd1e8b52b
+--- /dev/null
++++ b/bootstrap/live/mirror.h
+@@ -0,0 +1,254 @@
++#ifndef FIRE_LIVE_MIRROR_H
++#define FIRE_LIVE_MIRROR_H
++#include <sys/mman.h>
++
++/*
++ * Observer-only. No proof or function cache decision consumes this index.
++ * The helper is the sole producer. Successful controller wait + helper seal
++ * promotes one immutable mapping. A fresh mapping for each attempt prevents
++ * an orphan's partial writes from racing a retry. Old rows may have expired
++ * or SQLite may contain rows we never observed. The caller must compare
++ * the entire prediction with the independently obtained authoritative wire.
++ */
++enum { MIRROR_MAX = 4 * 1048576, MIRROR_ROWS = 16384, MIRROR_ASK = 10 * 1048576 };
++typedef struct {
++    Digest layout;
++    uint32_t offset, size, next;
++} MirrorRow;
++typedef struct {
++    uint32_t count, bytes, failed, sealed, heads[BUCKETS];
++    MirrorRow row[MIRROR_ROWS];
++    unsigned char data[MIRROR_MAX-sizeof(MirrorRow)*MIRROR_ROWS-(BUCKETS+4)*sizeof(uint32_t)];
++} MirrorBank;
++_Static_assert(sizeof(MirrorBank)<=MIRROR_MAX,"oversize function mirror");
++static MirrorBank *mirror_old, *mirror_next;
++static Digest mirror_prefix;
++static int mirror_enabled;
++static pid_t mirror_reader;
++
++static void mirror_drop(MirrorBank **b) {
++    if (*b) munmap(*b,sizeof **b);
++    *b=NULL;
++}
++
++/* Controller only, including every independent pipeline retry. */
++static void mirror_reset(void) {
++    mirror_drop(&mirror_next);
++    const char *path=getenv("FIRE_LIVE_PHASE");
++    if (!path || (strcmp(path,"1") && strcmp(path,"2"))) return;
++    void *m=mmap(NULL,sizeof(MirrorBank),PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);
++    if (m!=MAP_FAILED) mirror_next=m; /* zero initialized, including all heads */
++}
++
++static int mirror_find(const MirrorBank *b, const Digest key, const MirrorRow **row) {
++    *row=NULL;
++    if (!b) return 1;
++    if (b->count>MIRROR_ROWS || b->bytes>sizeof b->data) return 0;
++    uint32_t limit=b->count;
++    for (uint32_t i=b->heads[bucket(key)]; i; ) {
++        if (i>limit) return 0;
++        const MirrorRow *r=b->row+i-1;
++        if (r->offset>b->bytes || r->size>b->bytes-r->offset || r->size<41) return 0;
++        if (!memcmp(r->layout,key,sizeof(Digest))) { *row=r; return 1; }
++        limit=i-1;
++        i=r->next;
++    }
++    return 1;
++}
++
++/* Record only the original, sealed blob. Raw helper IDs and restored
++ * relocation lists belong to their original request and cannot be copied. */
++static void mirror_add(MirrorBank *b,const Digest key,const unsigned char *data,size_t size) {
++    if (!data || size<41 || b->count>=MIRROR_ROWS ||
++        b->bytes>sizeof b->data || size>sizeof b->data-b->bytes) {
++        b->failed=1;
++        return;
++    }
++    size_t h=bucket(key);
++    MirrorRow *r=b->row+b->count;
++    memcpy(r->layout,key,sizeof(Digest));
++    r->next=b->heads[h];
++    r->size=(uint32_t)size;
++    r->offset=b->bytes;
++    memcpy(b->data+b->bytes,data,size);
++    b->bytes+=(uint32_t)size;
++    b->heads[h]=++b->count;
++}
++
++static void mirror_record(const Digest key, const unsigned char *data, size_t size) {
++    if (mirror_next && !mirror_next->failed && !mirror_next->sealed)
++        mirror_add(mirror_next,key,data,size);
++}
++
++/* Called only by the authoritative helper. Keep SQLite blob lifetime and
++ * the restore result identical. A mirror capacity failure has no effect. */
++static int mirror_observe(Function *f, const unsigned char *data, size_t size) {
++    int ok=restore(f,data,size);
++    if (ok) mirror_record(f->layout,data,size);
++    return ok;
++}
++
++/* Controller only after waitpid + successful diagnostic replay. Carry old
++ * non-shadowed rows into spare space so reverting an edit can still hit. */
++static void mirror_accept(void) {
++    MirrorBank *b=mirror_next;
++    if (!b || !b->sealed || b->failed || b->count>MIRROR_ROWS || b->bytes>sizeof b->data) return;
++    if (mirror_old && mirror_old->count<=MIRROR_ROWS && mirror_old->bytes<=sizeof mirror_old->data) {
++        for (uint32_t i=0;i<mirror_old->count && b->count<MIRROR_ROWS;++i) {
++            const MirrorRow *r=mirror_old->row+i, *seen;
++            if (r->offset>mirror_old->bytes || r->size>mirror_old->bytes-r->offset ||
++                r->size<41 || r->size>sizeof b->data-b->bytes) continue;
++            if (!mirror_find(b,r->layout,&seen)) return;
++            if (seen) continue;
++            mirror_add(b,r->layout,mirror_old->data+r->offset,r->size);
++            if (b->failed) return;
++        }
++    }
++    if (mprotect(b,sizeof *b,PROT_READ)) return;
++    mirror_drop(&mirror_old);
++    mirror_old=b;
++    mirror_next=NULL;
++}
++
++/* At the Q_WRITER fork, before any proof traversal. Never consult the
++ * in-progress bank. A protection failure disarms the observer in this child. */
++static void mirror_writer(void) {
++    if (!mirror_next) return;
++    if (mprotect(mirror_next,sizeof *mirror_next,PROT_READ) ||
++        (mirror_old && mprotect(mirror_old,sizeof *mirror_old,PROT_READ))) {
++        mirror_drop(&mirror_next);
++        mirror_drop(&mirror_old);
++        return;
++    }
++    mirror_reader=getpid();
++}
++
++static uint64_t mirror_word(const unsigned char *p) {
++    uint64_t v;
++    memcpy(&v,p,8);
++    return v;
++}
++
++/* Pre-reserve private scratch. The helper's put() otherwise exits on OOM. */
++static int mirror_room(Bytes *b,size_t n) {
++    if (b->room>=n) return 1;
++    void *p=realloc(b->at,n);
++    if (!p) return 0;
++    b->at=p;
++    b->room=n;
++    return 1;
++}
++
++/* fK encodes four roots. A null child is one word, and a non-null node
++ * is six words followed by four children. A dependency without a key is
++ * a normal skip, exactly as in describe(). Check even its remaining bytes. */
++static int mirror_fields(const unsigned char *p,size_t size,uint64_t id,int *skip) {
++    size_t at=16, roots=4;
++    *skip=0;
++    for (;;) {
++        if (size-at<8) return 0;
++        uint64_t param=mirror_word(p+at);
++        at+=8;
++        if (!param) break;
++    }
++    while (at<size) {
++        if (!roots) return 0;
++        --roots;
++        if (!mirror_word(p+at)) { at+=8; continue; }
++        if (size-at<48) return 0;
++        uint64_t ref=mirror_word(p+at+40);
++        if (ref>=TEXT_LIMIT) return 0;
++        if (ref && ref!=id && !function_id(ref)) *skip=1;
++        roots+=4;
++        at+=48;
++    }
++    return !roots;
++}
++
++/* Borrow only request payloads for describe(). The helper hashes them
++ * exactly as on the socket, with the untagged origin digest. */
++static int mirror_descriptors(const unsigned char *p,size_t n,unsigned char *seen,
++                              uint64_t *outgoing) {
++    size_t rows=0;
++    while (n>=24) {
++        uint64_t id=mirror_word(p), len=mirror_word(p+8), tag=mirror_word(p+16);
++        p+=24; n-=24;
++        if (tag==FETCH) {
++            if (n || id<rows || id>TEXT_LIMIT || len>TEXT_LIMIT || len%8) return 0;
++            *outgoing=len;
++            return 1;
++        }
++        if (!id || id>=TEXT_LIMIT || !len || len>TEXT_LIMIT || len>n ||
++            tag<DESCRIBE+24 || tag>DESCRIBE+TEXT_LIMIT || ++rows>MIRROR_ROWS) return 0;
++        size_t fields=(size_t)(tag-DESCRIBE);
++        if (fields%8 || fields>n-len || (seen[id/8] & (1u<<(id%8)))) return 0;
++        seen[id/8]|=(unsigned char)(1u<<(id%8));
++        int skip;
++        if (!mirror_fields(p+len,fields,id,&skip)) return 0;
++        if (!skip) {
++            /* A 48-byte node may expand to 40+1+32 bytes. */
++            if (!mirror_room(&stream,40+len+2*fields)) return 0;
++            frame.at=(unsigned char *)p;
++            describe(mirror_prefix,id,len,fields);
++            frame.at=NULL;
++            if (!function_id(id)) return 0;
++        }
++        p+=len+fields;
++        n-=len+fields;
++    }
++    return 0;
++}
++
++static int mirror_batch(uint64_t outgoing,unsigned char *out,size_t cap,size_t *used) {
++    uint64_t length=0;
++    for (Function *f=first;f;f=f->next) {
++        struct { Digest key; uint64_t outgoing; } layout={.outgoing=outgoing};
++        memcpy(layout.key,f->key,sizeof(Digest));
++        if (!SHA256((const unsigned char *)&layout,sizeof layout,f->layout)) return 0;
++        const MirrorRow *r;
++        if (!mirror_find(mirror_old,f->layout,&r)) return 0;
++        if (r && (!mirror_room(&stream,r->size) || !mirror_room(&frame,r->size) ||
++                  !restore(f,mirror_old->data+r->offset,r->size))) return 0;
++        size_t bytes=r?frame.n:16;
++        if (length+8+bytes>4*TEXT_LIMIT) continue;
++        if (length+16+bytes>cap) return 0;
++        memcpy(out+8+length,&f->id,8);
++        if (r) memcpy(out+16+length,frame.at,bytes);
++        else memset(out+16+length,0,16);
++        length+=8+bytes;
++    }
++    memcpy(out,&length,8);
++    *used=8+(size_t)length;
++    return 1;
++}
++
++/* Disjoint input and output buffers. On decline, disregard all output
++ * bytes, including any partial rows. Never computes or publishes proof data. */
++static inline int mirror_predict(const unsigned char *ask,size_t n,unsigned char *output,
++                                 size_t cap,size_t *used) {
++    if (!used) return 0;
++    *used=0;
++    if (!mirror_reader || mirror_reader!=getpid() || !mirror_enabled || db ||
++        !ask || n<24 || n>MIRROR_ASK || !output || cap<8 ||
++        first || last!=&first || (mirror_old && (!mirror_old->sealed || mirror_old->failed))) return 0;
++    unsigned char *seen=calloc(TEXT_LIMIT/8,1);
++    if (!seen) return 0;
++    Bytes saved_frame=frame, saved_stream=stream;
++    frame=(Bytes){0}; stream=(Bytes){0};
++    uint64_t outgoing=0;
++    int ok=mirror_descriptors(ask,n,seen,&outgoing) &&
++           mirror_batch(outgoing,output,cap,used);
++    free(seen);
++    free(frame.at); free(stream.at);
++    frame=saved_frame; stream=saved_stream;
++    while (first) {
++        Function *f=first;
++        first=f->next;
++        by_id[f->id%BUCKETS]=NULL;
++        by_key[bucket(f->key)]=NULL;
++        free(f);
++    }
++    last=&first;
++    return ok;
++}
++#endif
+diff --git a/bootstrap/live/pair.fire b/bootstrap/live/pair.fire
+new file mode 100644
+index 0000000000000000000000000000000000000000..387be29cf2bbe2d04e2ec80d9a235dea9f626873
+--- /dev/null
++++ b/bootstrap/live/pair.fire
+@@ -0,0 +1,5 @@
++def obWr(p,n):=if n=0 then 0 else let a:=sys_fire_pair_write(p,n);if a=0||a>n then aC(0,"cannot write object")else obWr(p+a,n-a)
++def fR(p,n):=if n=0 then 0 else let a:=sys_fire_pair_read(p,n);if a=0||a>n then aC(0,"bad function cache reply")else fR(p+a,n-a)
++def fT():=let h:=ce(150);let a:=fH(ce(410),ce(206),30000000)+fR(h,8);let n:=rtLoad(h);if n>33554432 then aC(0,"bad batch")else let p:=neB(n+24);let b:=fR(p,n)+put(411,p+n);let paired:=sys_fire_pair_stage(rtRoot(),2);put(409,p)
++def zw(c,b):bool:=let a:=bE();let d:=Zy("(= ",c,b);if ce(304)=7 then liveRemainder(a,c)=1 else bD(a,c,0)=1
++def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then aC(0,"source exceeds 1 MiB")else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);if (if b=0 then sys_fire_ahead_start(rtRoot())else 0)!=0 then liveAhead(a)else let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);let n:=if ce(8)=0 then 0 else if b=0 then Cl(163)+Cl(164)+Cl(165)else prCE();if b=0&&sys_fire_phase_entry(rtRoot(),a)!=0 then (let finish:=prCE();sys_fire_phase_object())else if b=2||b=5 then 0 else let k:=if b<2 then stOs(a)+foCA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let z:=if sys_fire_pair_stage(rtRoot(),3)!=0||ce(8)=0 then 0 else prCE();let objpair:=sys_fire_pair_stage(rtRoot(),4);let m:=if taM()then writeObject()else xWr();sys_fire_pair_stage(rtRoot(),5)
+diff --git a/bootstrap/live/pair.h b/bootstrap/live/pair.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dee7f263d5c1b969abef9a14103a1b915836c199
+--- /dev/null
++++ b/bootstrap/live/pair.h
+@@ -0,0 +1,295 @@
++// The private preview may finish ahead of the checked proof traversal. A successful
++// writer is *not* proof. This path is private to a retryable compiler attempt.
++// Only a checked parent with an identical backend input may use a result.
++#include "wire.h"
++#include <inttypes.h>
++enum { PAIR_WORDS=8388608, PAIR_SOURCE=1179648, EXTRA_WORDS=65536 };
++typedef struct {
++    uint64_t head, start, folded, done;
++    atomic_uint ready;
++    Wire wire;
++    unsigned char source[PAIR_SOURCE];
++    uint64_t heap[PAIR_WORDS];
++} Twin;
++static struct {
++    Twin *child;
++    pid_t pid;
++    int writer,mode,stage,valid,protected,adopted;
++    const char *path;
++    size_t low,high;
++    uint64_t *root,start,proof,checked,received;
++    unsigned status;
++    Wire *shadow;
++} pair_state;
++static uint64_t pair_ns(void) {
++    struct timespec t;
++    if (clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
++    return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
++}
++static void pair_reap(void) {
++    if (pair_state.pid<=0 || getpid()!=qu.owner) return;
++    int status;
++    pid_t pid=pair_state.pid, got;
++    do got=waitpid(pid,&status,WNOHANG); while (got<0 && errno==EINTR);
++    if (!got) {
++        kill(pid,SIGKILL);
++        while (waitpid(pid,&status,0)<0 && errno==EINTR) {}
++    }
++    pair_state.pid=0;
++}
++static uint64_t pair_read_bytes;
++
++static void phase_unlock(void) {
++    if (!pair_state.protected) return;
++    if (mprotect(pair_state.root+pair_state.low,8*(pair_state.high-pair_state.low),
++                 PROT_READ|PROT_WRITE)) _exit(90);
++    pair_state.protected=0;
++}
++// An ordinary arena allocation must never fail just because this experiment
++// split the image. Drop the certificate before admitting a larger allocation.
++uint64_t fire_phase_room(uint64_t end) {
++    if (pair_state.protected && end>pair_state.low) {
++        pair_state.valid=0;
++        phase_unlock();
++    }
++    return end;
++}
++static void pair_prepare(uint64_t *r) {
++    const char *opt=getenv("FIRE_LIVE_PHASE");
++    if (!preview_waiting || !opt || (strcmp(opt,"1") && strcmp(opt,"2")) || !mirror_old ||
++        !mirror_next || !mirror_enabled || pipeline_attempt!=3 || r[4] || r[8]!=1 ||
++        r[1]<1024 || r[1]>PARSE_ST-EXTRA_WORDS || !r[2] || r[3]>1048576 ||
++        !r[150] || r[550] || atexit(pair_reap)) return;
++    // The inaccessible-to-writes middle is inherited by both processes.
++    // Fully compare partial edge pages, all allocated words and high names.
++    long page=sysconf(_SC_PAGESIZE);
++    if (page<8 || page>65536 || page%8 || (uintptr_t)r%8) return;
++    uintptr_t base=(uintptr_t)r;
++    uintptr_t left=(uintptr_t)(r+r[1]+EXTRA_WORDS), right=(uintptr_t)(r+PARSE_ST);
++    left=(left+page-1)/page*page; right=right/page*page;
++    if (right<=left) return;
++    Twin *c=mmap(NULL,sizeof *c,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);
++    if (c==MAP_FAILED) return;
++    if (*opt=='1' && !(pair_state.shadow=calloc(1,sizeof(Wire)))) return;
++    if (mprotect((void *)left,right-left,PROT_READ)) return;
++    pair_state.low=(left-base)/8;
++    pair_state.high=(right-base)/8;
++    pair_state.root=r;pair_state.protected=pair_state.valid=1;
++    pair_state.path=getenv("FIRE_PAIR_LOG");
++    pair_state.mode=*opt-'0';
++    atomic_init(&c->ready,0);
++    pair_state.child=c;
++    pair_state.start=pair_ns();
++}
++uint64_t fire_pair_begin(uint64_t *r,uint64_t head) {
++    if (!pair_state.child || !head || getpid()==qu.owner || r[304]!=7 || r[8] || r[4]) _exit(74);
++    pair_state.child->head=head;
++    pair_state.writer=1;
++    r[8]=1;
++    return 1;
++}
++// Both canonical images exclude exactly these proof-only cells. The parent
++// retains its originals for liveBatchStats and the ordinary proof close.
++static void phase_canonical(uint64_t *r) {
++    r[40]=r[140]=r[141]=r[142]=r[143]=r[151]=r[154]=r[512]=r[548]=0;
++}
++static void phase_snapshot(uint64_t *r, uint64_t head) {
++    Twin *t=pair_state.child;
++    if (head!=t->head || !pair_state.valid || !pair_state.protected ||
++        r!=pair_state.root || !r[2] || r[1]>pair_state.low || !r[150] || r[550]) _exit(76);
++    t->start=pair_ns();
++    phase_canonical(r);
++    memcpy(t->heap,r,pair_state.low*8);
++    memcpy(t->heap+pair_state.high,r+pair_state.high,(PAIR_WORDS-pair_state.high)*8);
++    memcpy(t->source,(const void *)(uintptr_t)r[2],PAIR_SOURCE);
++    atomic_store_explicit(&t->ready,1,memory_order_release);
++    phase_unlock();
++    // Drop the spelling cache. Names are still read from the same input.
++    r[506]=0;
++    // Do not let prior proof text contribute any byte to the new backend.
++    r[150]=(uintptr_t)calloc(1,8388640);
++    if (!r[150]) _exit(76);
++}
++static int phase_equal(const uint64_t *r, uint64_t head) {
++    Twin *c=pair_state.child;
++    if (!pair_state.valid || c->head!=head || pair_state.root!=r || !r[2] ||
++        r[1]>pair_state.low || !r[150] || r[550]) return 0;
++    uint64_t canonical[1024];
++    memcpy(canonical,r,sizeof canonical);
++    phase_canonical(canonical);
++    if (memcmp(c->heap,canonical,sizeof canonical)) return 0;
++    if (memcmp(c->heap+1024,r+1024,(pair_state.low-1024)*8)) return 0;
++    if (memcmp(c->heap+pair_state.high,r+pair_state.high,(PAIR_WORDS-pair_state.high)*8)) return 0;
++    return !memcmp(c->source,(const void *)(uintptr_t)r[2],PAIR_SOURCE);
++}
++uint64_t fire_phase_output(uint64_t fd,const void *p,uint64_t n) {
++    // Even a nonfatal diagnostic must be produced by the regular compiler.
++    if (pair_state.writer) _exit(78);
++    return write(fd,p,n);
++}
++uint64_t fire_pair_write(const void *p,uint64_t n) {
++    int s=pair_state.stage;
++    if ((pair_state.writer || pair_state.shadow) && (s==1 || s==2 || s==4)) {
++        if (pair_state.writer && s==1 && pair_read_bytes) _exit(77);
++        Wire *w=pair_state.writer?&pair_state.child->wire:pair_state.shadow;
++        int ok=s==1?wire_ask(w,p,n):s==2?wire_save(w,p,n):wire_object(w,p,n);
++        if (!ok) _exit(77);
++    }
++    if (pair_state.writer) {
++        if (s!=1 && s!=2 && s!=4) _exit(78);
++        return n;
++    }
++    return write(1,p,n);
++}
++uint64_t fire_pair_read(void *p,uint64_t n) {
++    if (!pair_state.writer) {
++        ssize_t got=read(1,p,n);
++        if (got>0 && pair_state.shadow && pair_state.stage==1 &&
++            !wire_reply(pair_state.shadow,p,(uint64_t)got)) _exit(79);
++        return (uint64_t)got;
++    }
++    Twin *t=pair_state.child;
++    Wire *w=&t->wire;
++    if (pair_state.stage!=1) _exit(80);
++    if (!pair_read_bytes) {
++        t->folded=pair_ns();
++        if (!wire_fetch_ok(w)) _exit(81);
++        size_t length=0;
++        if (!mirror_predict(w->ask,w->ask_n,w->reply,sizeof w->reply,&length)) _exit(82);
++        w->reply_n=length;
++        if (!wire_reply_ok(w)) _exit(83);
++        // DESCRIBE, FETCH and predicted reply are immutable from here on.
++        atomic_store_explicit(&t->ready,2,memory_order_release);
++    }
++    if (pair_read_bytes>w->reply_n || n>w->reply_n-pair_read_bytes) _exit(84);
++    memcpy(p,w->reply+pair_read_bytes,n);
++    pair_read_bytes+=n;
++    return n;
++}
++static void phase_report(const char *result,int same) {
++    const char *path=pair_state.path;
++    if (!path || path[0]!='/') return;
++    Twin *c=pair_state.child;
++    int fd=open(path,O_WRONLY|O_NOFOLLOW|O_APPEND|O_NONBLOCK);
++    struct stat st;
++    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) ||
++        st.st_uid!=geteuid() || st.st_nlink!=1) _exit(88);
++    FILE *log=fdopen(fd,"a");
++    if (!log) _exit(89);
++    Wire *w=&c->wire;
++    unsigned char digest[32];
++    if (w->object_n>sizeof w->object || !SHA256(w->object,w->object_n,digest)) _exit(89);
++    fprintf(log,"{\"event\":\"%s\"",result);
++#define METRIC(name,val) fprintf(log,",\"" #name "\":%" PRIu64,(uint64_t)(val))
++    METRIC(mode,pair_state.mode); METRIC(exit,pair_state.status);
++    METRIC(match,same); METRIC(input,pair_state.valid);
++    METRIC(protected,(pair_state.high-pair_state.low)*8);
++    METRIC(begin,pair_state.start);
++    METRIC(worker,c->start); METRIC(request,c->folded); METRIC(proof,pair_state.proof);
++    METRIC(done,c->done); METRIC(check,pair_state.checked); METRIC(received,pair_state.received);
++    METRIC(end,pair_ns()); METRIC(requestBytes,w->ask_n); METRIC(replyBytes,w->reply_n);
++    METRIC(saveBytes,w->save_n); METRIC(objectBytes,w->object_n);
++#undef METRIC
++    fprintf(log,",\"object\":\"");
++    for (unsigned i=0;i<32;++i) fprintf(log,"%02x",digest[i]);
++    fprintf(log,"\"}\n");
++    if (fclose(log)) _exit(90);
++}
++static int phase_join(void) {
++    if (pair_state.pid<=0 || getpid()!=qu.owner) return 0;
++    int status;
++    pid_t got;
++    do got=waitpid(pair_state.pid,&status,0); while (got<0 && errno==EINTR);
++    if (got!=pair_state.pid) _exit(91);
++    pair_state.pid=0;
++    pair_state.status=WIFEXITED(status)?WEXITSTATUS(status):128+WTERMSIG(status);
++    Twin *c=pair_state.child;
++    if (pair_state.status || atomic_load_explicit(&c->ready,memory_order_acquire)!=3) return 0;
++    Wire *w=&c->wire;
++    return wire_fetch_ok(w) && wire_reply_ok(w) && wire_save_ok(w) &&
++           w->object_n && w->object_n<=sizeof w->object;
++}
++// Only the checked parent speaks on fd 1. No transaction may resume ordinary
++// lowering on this connection once a DESCRIBE frame has been sent.
++static void phase_fetch(Wire *w) {
++    unsigned char chunk[32768];
++    if (!send_all(1,w->ask,w->ask_n)) bad_reply();
++    size_t n=w->reply_n;
++    if (!exact(1,chunk,8) || memcmp(chunk,w->reply,8)) bad_reply();
++    for (size_t at=8;at<n;) {
++        size_t more=n-at<sizeof chunk?n-at:sizeof chunk;
++        if (!exact(1,chunk,more) || memcmp(chunk,w->reply+at,more)) bad_reply();
++        at+=more;
++    }
++    pair_state.received=pair_ns();
++}
++// Wait briefly for publication of the whole private result. If the preview
++// is late, discard it before any real function transaction is started.
++static int phase_ready(void) {
++    uint64_t start=pair_ns();
++    Twin *c=pair_state.child;
++    if (!start || pair_state.pid<=0) return 0;
++    while (atomic_load_explicit(&c->ready,memory_order_acquire)!=3) {
++        if (pair_ns()-start>=5000000) return 0;
++        struct timespec ts={0,30000};
++        nanosleep(&ts,NULL);
++    }
++    return 1;
++}
++uint64_t fire_phase_entry(uint64_t *r,uint64_t head) {
++    if (!pair_state.child) return 0;
++    pair_state.stage=1;
++    if (pair_state.writer) {phase_snapshot(r,head);return 0;}
++    if (!pair_state.protected) pair_state.valid=0;
++    phase_unlock();
++    pair_state.proof=pair_ns();
++    Wire *w=&pair_state.child->wire;
++    if (pair_state.mode!=1 && !phase_ready()) {
++        pair_reap();
++        pair_state.valid=0;
++        pair_state.status=99;
++        phase_report("fallback",0);
++        return 0;
++    }
++    int ok=phase_join();
++    pair_state.valid=ok && phase_equal(r,head);
++    pair_state.checked=pair_ns();
++    if (pair_state.mode==1) return 0;
++    if (!pair_state.valid) { phase_report("fallback",0);return 0; }
++    phase_fetch(w);
++    if (w->save_n && !send_all(1,w->save,w->save_n)) bad_reply();
++    pair_state.adopted=1;
++    pair_state.stage=3;
++    return 1;
++}
++uint64_t fire_phase_object(void) {
++    if (pair_state.writer || pair_state.adopted!=1 || getpid()!=qu.owner) bad_reply();
++    // Fire has executed prCE including flight_close and the zero frame.
++    Wire *w=&pair_state.child->wire;
++    pair_state.adopted=2;
++    if (!send_all(1,w->object,w->object_n)) bad_reply();
++    phase_report("adopt",1);
++    return 0;
++}
++uint64_t fire_pair_stage(uint64_t *r,uint64_t s) {
++    if (!pair_state.child) return 0;
++    pair_state.stage=(int)s;
++    if (pair_state.writer) {
++        Twin *t=pair_state.child;
++        if (s==2 && pair_read_bytes!=t->wire.reply_n) _exit(80);
++        if (s==3) {r[8]=0;return 1;}
++        if (s==5) {
++            t->done=pair_ns();
++            // The driver may speculatively link this object. It must still
++            // compare it with the checked object and await final success.
++            if (preview.object && send_all(fileno(preview.object),t->wire.object,t->wire.object_n))
++                (void)send_all(preview.pipe[1],(const unsigned char *)"P",1);
++            atomic_store_explicit(&t->ready,3,memory_order_release);
++            _exit(0);
++        }
++    } else if (s==5 && pair_state.shadow) {
++        int same=!pair_state.status && wire_equal(&pair_state.child->wire,pair_state.shadow);
++        phase_report("shadow",same);
++    }
++    return 0;
++}
+diff --git a/bootstrap/live/parallel.fire b/bootstrap/live/parallel.fire
+index 556447b4382130bb518194cd8390c2d1aedc544a..f1d60dcf665e0aef4c748724cbae3768b2421711 100644
+--- a/bootstrap/live/parallel.fire
++++ b/bootstrap/live/parallel.fire
+@@ -35,7 +35,7 @@ let prep:=put(304,role)+On(530)+On(511)+put(510,ce(309));
+ let warm:=liveFlag("FIRE_LIVE_PREWARM");
+ let trace:=if role=4&&liveFlag("FIRE_LIVE_EARLY_STATS")then
+   (let msg:=say("resident queue start: early=")+Ct(if sys_fire_batch_hit()=2 then 1 else 0)+say(" prewarm=")+Ct(if warm then 1 else 0);pNL())else 0;
+-if role=4 then 0 else if role=5 then 1 else
++if role=4 then 0 else if role=5||role=7 then 1 else
+ let init:=if role=6&&ce(8)=0&&ce(140)=0&&ce(141)=0&&warm then neSo(140)else 0;
+ let fill:=if role=6&&ce(8)=0&&sys_fire_batch_hit()=2&&liveFlag("FIRE_LIVE_PREFILL")then livePrefill()else 0;
+ liveConsume())else
+@@ -79,7 +79,13 @@ sys_fire_share_result(m,verdict,ce(8))
+ -- A snapshot child retries the current query with worker semantics and its
+ -- own text buffer. Clearing 8 suppresses all publications to the live caches.
+ -- The parent alone completes the outstanding proofAsk/proofTell exchange.
++-- The preview is isolated from solver and transaction state. Guesses
++-- only predict backend inputs, never answers in the checked process.
++def dryGuess(m):=
++let p:=if m=20000||ce(357)!=0 then wHot(ce(150)+ce(160),m)else 0;
++if p!=0 then p-1 else if m=20000&&ce(533)=0 then 1 else if m=300000||m=20001 then 1 else if m=154 then 2 else 0
+ def wAsk(m):=
++if ce(304)=7 then dryGuess(m)else
+ if ce(530)=0&&ce(304)=2&&ce(357)=0&&(m=300000||m=154)then(if m=154 then 2 else 1)else
+ let s:=ce(150)+ce(160);
+ let u:=if ce(8)=0 then wHot(s,m)else proofAsk(s,ce(151)-ce(160),m);
+@@ -90,7 +96,7 @@ if u=0&&ce(509)!=0&&liveSnapshot(ce(509))!=0 then wAsk(m)else
+ let early:=if ce(509)>=3&&ce(529)!=0&&ce(304)=0&&ce(8)!=0&&u!=0&&sys_fire_batch_hit()=2&&
+   ce(140)=0&&ce(154)=0&&ce(502)=0&&liveFlag("FIRE_LIVE_QUEUE")&&(!liveFlag("FIRE_LIVE_QUICK"))&&sys_fire_batch_ready()!=0
+   then liveSnapshot(ce(509))else 0;
+-if ce(304)>=4 then liveQueueAsk(m,u)else
++if ce(304)=7 then (if u!=0 then u-1 else dryGuess(m))else if ce(304)>=4 then liveQueueAsk(m,u)else
+ if ce(530)!=0&&sys_fire_batch_hit()!=0&&u!=0 then u-1 else
+ let step:=if ce(530)=0||m=154 then 0 else liveBatchStep();
+ let k:=ce(304);
+@@ -127,6 +133,8 @@ if ce(8)=0||!liveFlag("FIRE_LIVE_PROOFS")then
+ else
+ let mode:=if liveFlag("FIRE_LIVE_BATCH") then On(529)else 0;
+ let start:=wCt(a,1)+On(308)+put(509,n)+smDe(a);
+-if ce(8)=0 then(let done:=if ce(304)=1 then wDone()else 0;sys__exit(0))else
++if ce(8)=0 then
++  (if ce(304)=7&&sys_fire_pair_begin(rtRoot(),a)!=0 then Cl(304)+Cl(308)+Cl(509)else
++   let done:=if ce(304)=1 then wDone()else 0;sys__exit(0))else
+ let cleanup:=if ce(510)=0||ce(308)=0||ce(304)!=0 then 0 else sys_P_close(rtWord(f+4));
+ let endq:=if ce(304)=4 then sys_fire_pool_finish()else 0;let report:=liveProofStats();Cl(304)+Cl(308)+Cl(509)
+diff --git a/bootstrap/live/queue.fire b/bootstrap/live/queue.fire
+index cb037ece26481d7d57f04a172030cc1196961bb0..b581c0f207650113291ab89621fc4f7b06bd2511 100644
+--- a/bootstrap/live/queue.fire
++++ b/bootstrap/live/queue.fire
+@@ -3,11 +3,16 @@
+ def liveConsume():=
+ let m:=sys_fire_pool_take(rtRoot());
+ let h:=wHot(ce(150)+ce(160),m);
+-let v:=if h!=0 then h-1 else liveSolve(m);
++-- Mode 300000 is only a sufficient integer approximation. A validated
++-- direct word proof can take the existing fallback path immediately.
++-- Zero records no integer proof. It cannot satisfy the exact obligation.
++-- Audit mode (2) keeps the original integer check and full BV fallback.
++let early:=if m=300000&&h=0 then liveBound(154,3)else 0;
++let v:=if h!=0 then h-1 else if early=1 then 0 else liveSolve(m);
+ -- A required integer check may fall through to the bit-vector query.
+ -- Both calls use exactly the same unmodified scope and prefix.
+ let bv:=if m=300000&&v=0 then
+-(let c:=wHot(ce(150)+ce(160),154);if c!=0 then c-1 else liveRangeBv())else 0;
++(let c:=wHot(ce(150)+ce(160),154);if c!=0 then c-1 else if early=1 then 1 else liveRangeBv())else 0;
+ let done:=sys_fire_pool_reply(rtRoot(),m,v,bv);liveConsume()
+
+ -- Iterate ahead without granting permissions. Path-sensitive guesses
+diff --git a/bootstrap/live/queue.h b/bootstrap/live/queue.h
+index c6711f5edecc82d2de6897ca1c75df06aa2a7501..fa67d0ce9fdf0446192546396af542273aca9978 100644
+--- a/bootstrap/live/queue.h
++++ b/bootstrap/live/queue.h
+@@ -19,6 +19,7 @@ static struct {
+     unsigned char answer[Q_SLOTS], extra[Q_SLOTS];
+     unsigned follow;
+ } qu;
++#include "pair.h"
+ static void pairclose(int p[2]) { close(p[0]);close(p[1]); }
+
+ static void qstop(void);
+@@ -50,13 +51,40 @@ uint64_t fire_pool_begin(uint64_t *r, unsigned n) {
+     if (pipe(replies)) {pairclose(jobs);return 0;}
+     if (atexit(qstop)) {pairclose(jobs);pairclose(replies);return 0;}
+     qu.owner=getpid();
++    pair_prepare(r);
++    if (pair_state.child) {
++        pid_t pid=fork();
++        if (!pid) {
++            qchild();
++            pairclose(jobs);pairclose(replies);
++            mirror_writer();
++            site_pending=NULL;
++            for (size_t i=0;i<shared_count;i++)
++                if (mprotect(shared_regions[i].base,shared_regions[i].size,PROT_NONE)) _exit(74);
++            r[8]=0;
++            return 7;
++        }
++        // Protect the only output mapping before forking any proof processes.
++        if (pid<0) {
++            phase_unlock();pair_state.child=NULL;
++        } else {
++            pair_state.pid=pid;
++            if (mprotect(pair_state.child,sizeof(Twin),PROT_READ)) bad_reply();
++        }
++    }
++    if (preview_waiting && preview.object) preview_drop();
+     for (unsigned i=0;i<n;++i) {
+         pid_t pid=fork();
+         if (pid<0) break;
+         if (!pid) {
+             qchild();
+             close(replies[0]);qu.out=replies[1];r[8]=0;
+-            if (i==0) {close(jobs[0]);qu.in=jobs[1];return Q_WRITER;}
++            if (i==0) {
++#ifdef FIRE_LIVE_MIRROR
++                mirror_writer();
++#endif
++                close(jobs[0]);qu.in=jobs[1];return Q_WRITER;
++            }
+             prefill.worker=prefill.enabled && batch_hit==2;
+             if (prefill.worker && prefill.report) prefill.stats=&qu.sh->prefill_stats;
+             close(jobs[1]);qu.in=jobs[0];local_filter.worker=1;return Q_SOLVER;
+diff --git a/bootstrap/live/rangebv.h b/bootstrap/live/rangebv.h
+index b5fbd8905004dd12bcb6ab436b81f2da694064a2..f70d03524ac85753889d7b23fe7df03906d60642 100644
+--- a/bootstrap/live/rangebv.h
++++ b/bootstrap/live/rangebv.h
+@@ -3,7 +3,7 @@
+ // A current BV countermodel, however, maps every occurrence of these three
+ // selectors to the unsigned image of a word by their exact declaration.
+ static struct {
+-    int enabled, audit, words, exact;
++    int enabled, audit, words, exact, prioritize, early;
+     const char *log;
+     const uint64_t *request;
+ } rangebv;
+@@ -104,12 +104,32 @@ static int rangebv_frame(const char *p, size_t n) {
+     return !depth && last;
+ }
+
++// The early test compares two complete checked interval proofs. They
++// differ only in the maximum of fire_ctz. Avoid even preparing the word
++// translation if the generated local frame lacks that operation. This
++// filter may suppress a scheduling attempt but cannot accept any proof.
++static int word_candidate(const char *p, size_t n) {
++    static const char op[] = "fire_ctz";
++    const size_t width=sizeof op-1;
++    const char *end=p+n;
++    while ((size_t)(end-p)>=width) {
++        p=memchr(p,'f',(size_t)(end-p)-width+1);
++        if (!p) return 0;
++        if (!memcmp(p,op,width)) return 1;
++        ++p;
++    }
++    return 0;
++}
+ static int rangebv_ready(const uint64_t *r, uint64_t role) {
+     rangebv.request = NULL;
+     if (!rangebv.enabled) return 0;
+-    if (role != 2 || r[8] || r[304] != 6 || r[357] || !slice.keyed || !usable ||
++    rangebv.early = role == 3;
++    if (rangebv.early && (!rangebv.prioritize || !rangebv.words)) return 0;
++    if ((role != 2 && !rangebv.early) || r[8] || r[304] != 6 || r[357] || !slice.keyed || !usable ||
+         !r[150] || context_sent != r[160] || r[151] <= r[160] ||
+         r[151] - r[160] > 32768 || r[151] > TEXT_LIMIT - 256 ||
++        (rangebv.early && !word_candidate((const char *)(uintptr_t)r[150]+r[160],
++                                            r[151]-r[160])) ||
+         !rangebv_sorts() ||
+         !rangebv_frame((const char *)(uintptr_t)r[150] + r[160], r[151] - r[160])) {
+         rangebv_note('R');
+@@ -123,10 +143,16 @@ static uint64_t rangebv_try(const char *s, uint64_t n) {
+     const uint64_t *r = rangebv.request;
+     rangebv.request = NULL;
+     if (!r || !s || !n || n > 65536 || (uintptr_t)s != r[142] || n != r[143] ||
+-        !fi_check_scope(s, s+n, bound_literal, rangebv.exact ? 3 : 1)) {
++        !fi_check_scope(s, s+n, bound_literal, rangebv.exact ? (rangebv.early ? 11 : 3) : 1)) {
+         rangebv_note('R');
+         return 0;
+     }
++    if (rangebv.early) {
++        // A plain word bound also proves many integer goals. Prefer the
++        // cheaper integer cache path unless a tighter primitive range mattered.
++        if (!rangebv.exact || fi_check_scope(s,s+n,bound_literal,7)) return 0;
++        rangebv_note('E');
++    }
+     return rangebv.audit ? 2 : 1;
+ }
+
+diff --git a/bootstrap/live/wire.h b/bootstrap/live/wire.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e62502c7ab53b614b8af8f6393fae3cfa0aa04d8
+--- /dev/null
++++ b/bootstrap/live/wire.h
+@@ -0,0 +1,126 @@
++#ifndef FIRE_LIVE_WIRE_H
++#define FIRE_LIVE_WIRE_H
++#include <stdint.h>
++#include <string.h>
++
++/* One zero-initialized, private-to-attempt mapping per observer. These
++ * functions only collect and compare bytes. The caller owns synchronization,
++ * status, failure latching, and the real cache protocol. Read a stream only
++ * when its sole writer has finished it. Oversize means no observation.
++ */
++enum {
++    WIRE_LIMIT = 8388608,
++    WIRE_ASK = 10 * 1048576,
++    WIRE_REPLY = 4 * WIRE_LIMIT + 8,
++    WIRE_SAVE = 10 * 1048576,
++    WIRE_OBJECT = 12 * 1048576 - 4096,
++    WIRE_DESCRIBE = 10000000,
++    WIRE_SAVE_TAG = 20000000,
++    WIRE_FETCH = 30000000
++};
++typedef struct {
++    uint64_t ask_n, reply_n, save_n, object_n, status;
++    unsigned char ask[WIRE_ASK], reply[WIRE_REPLY], save[WIRE_SAVE], object[WIRE_OBJECT];
++} Wire;
++_Static_assert(sizeof(Wire) <= 64 * 1048576, "wire mapping too large");
++
++static inline int wire_append(unsigned char *dst, uint64_t *used, uint64_t capacity,
++                              const void *src, uint64_t n) {
++    if (*used > capacity || n > capacity - *used || (n && !src)) return 0;
++    if (n) memmove(dst + *used, src, (size_t)n);
++    *used += n;
++    return 1;
++}
++static inline int wire_ask(Wire *w, const void *p, uint64_t n) {
++    return w && wire_append(w->ask, &w->ask_n, sizeof w->ask, p, n);
++}
++static inline int wire_reply(Wire *w, const void *p, uint64_t n) {
++    return w && wire_append(w->reply, &w->reply_n, sizeof w->reply, p, n);
++}
++static inline int wire_save(Wire *w, const void *p, uint64_t n) {
++    return w && wire_append(w->save, &w->save_n, sizeof w->save, p, n);
++}
++static inline int wire_object(Wire *w, const void *p, uint64_t n) {
++    return w && wire_append(w->object, &w->object_n, sizeof w->object, p, n);
++}
++
++/* The protocol uses native 64-bit words on little-endian hosts. Source
++ * fragments and x64 code can put following headers at odd byte offsets. */
++static inline uint64_t wire_u64(const unsigned char *p) {
++    uint64_t x;
++    memcpy(&x,p,sizeof x);
++    return x;
++}
++
++/* DESCRIBE* followed by exactly one FETCH. Disabled caches and ineligible
++ * definitions can produce a FETCH without any preceding descriptions.
++ * Keep descriptor contents opaque; only the original helper resolves them. */
++static inline int wire_fetch_ok(const Wire *w) {
++    if (!w || w->ask_n > sizeof w->ask) return 0;
++    const unsigned char *p=w->ask;
++    uint64_t left=w->ask_n, rows=0;
++    while (left >= 24) {
++        uint64_t id=wire_u64(p), n=wire_u64(p+8), tag=wire_u64(p+16);
++        p+=24;
++        left-=24;
++        if (tag == WIRE_FETCH)
++            return !left && id >= rows && id <= WIRE_LIMIT && n <= WIRE_LIMIT && !(n%8);
++        if (!id || id >= WIRE_LIMIT || !n || n > WIRE_LIMIT || n > left ||
++            tag < WIRE_DESCRIBE + 24 || tag > WIRE_DESCRIBE + WIRE_LIMIT) return 0;
++        uint64_t fields=tag-WIRE_DESCRIBE;
++        if (fields%8 || fields > left-n) return 0;
++        ++rows;
++        p+=n+fields;
++        left-=n+fields;
++    }
++    return 0;
++}
++
++/* Both streams carry 24-byte records followed by unpatched code and
++ * 24-byte relocation triples. A reply may request fresh emission with
++ * n=sites=0. A SAVE must contain text. Neither stream carries the final
++ * proof-cache zero frame, proof queries or object data. */
++static inline int wire_records(const unsigned char *p, uint64_t left, int saving) {
++    while (left) {
++        if (left < 24) return 0;
++        uint64_t id=wire_u64(p), n=wire_u64(p+8), sites=wire_u64(p+16);
++        p+=24;
++        left-=24;
++        if (saving) {
++            if (sites < WIRE_SAVE_TAG || !n) return 0;
++            sites-=WIRE_SAVE_TAG;
++        }
++        if (!id || id >= WIRE_LIMIT || n > WIRE_LIMIT || n > left ||
++            sites > WIRE_LIMIT || sites%24 || sites > left-n || (sites && n<4)) return 0;
++        /* Even a byte-PC target needs four bytes per patch. The helper
++         * and ordinary compiler retain all target-specific checks. */
++        for (uint64_t at=0;at<sites;at+=24) {
++            uint64_t site=wire_u64(p+n+at), callee=wire_u64(p+n+at+8);
++            if (site > n-4 || !callee || callee >= WIRE_LIMIT) return 0;
++        }
++        p+=n+sites;
++        left-=n+sites;
++    }
++    return 1;
++}
++static inline int wire_reply_ok(const Wire *w) {
++    return w && w->reply_n >= 8 && w->reply_n <= sizeof w->reply &&
++           wire_u64(w->reply) == w->reply_n-8 &&
++           wire_records(w->reply+8,w->reply_n-8,0);
++}
++static inline int wire_save_ok(const Wire *w) {
++    return w && w->save_n <= sizeof w->save && wire_records(w->save,w->save_n,1);
++}
++
++/* Exact transcript identity is separate from frame and status validation. */
++static inline int wire_equal(const Wire *a, const Wire *b) {
++    if (!a || !b || a->ask_n != b->ask_n || a->reply_n != b->reply_n ||
++        a->save_n != b->save_n || a->object_n != b->object_n ||
++        a->ask_n > sizeof a->ask || a->reply_n > sizeof a->reply ||
++        a->save_n > sizeof a->save || a->object_n > sizeof a->object) return 0;
++    return !memcmp(a->ask,b->ask,(size_t)a->ask_n) &&
++           !memcmp(a->reply,b->reply,(size_t)a->reply_n) &&
++           !memcmp(a->save,b->save,(size_t)a->save_n) &&
++           !memcmp(a->object,b->object,(size_t)a->object_n);
++}
++#endif
+diff --git a/bootstrap/live_ir/abi.py b/bootstrap/live_ir/abi.py
+index eeee9e30301456eaafdeffec162950d09ca0af42..d93165ef3aad297e42b976803ca5781d464919bc 100644
+--- a/bootstrap/live_ir/abi.py
++++ b/bootstrap/live_ir/abi.py
+@@ -31,6 +31,14 @@ _LIVE = {
+     "fire_parse_skip": "i64 ptr i64",
+     "fire_parse_src": "i64 ptr i64",
+     "fire_parse_step": "i64 ptr i64",
++    "fire_phase_output": "i64 i64 ptr i64",
++    "fire_phase_entry": "i64 ptr i64",
++    "fire_phase_object": "i64",
++    "fire_phase_room": "i64 i64",
++    "fire_pair_begin": "i64 ptr i64",
++    "fire_pair_stage": "i64 ptr i64",
++    "fire_pair_write": "i64 ptr i64",
++    "fire_pair_read": "i64 ptr i64",
+     "fire_pool_begin": "i64 ptr i32",
+     "fire_pool_find": "i64 ptr i64",
+     "fire_pool_finish": "i64",
+diff --git a/bootstrap/proofcache.c b/bootstrap/proofcache.c
+index 95914257195641ec036515c51e99e6cca0a0ddfd..1802dba7db4351040dae9f0f8612a4f1fc46b114 100644
+--- a/bootstrap/proofcache.c
++++ b/bootstrap/proofcache.c
+@@ -635,7 +635,7 @@ static Function *function_key(const Digest key) {
+ }
+
+ static void describe(const Digest prefix, uint64_t id, uint64_t n, size_t size) {
+-    if (!db || !id || function_id(id) || size % 8 || size < 24) return;
++    if (!id || function_id(id) || size % 8 || size < 24) return;
+     // Target flags, signature, parameter types terminated by zero. Each
+     // body node carries five scalar fields followed by a resolved callee.
+     const unsigned char *fields = frame.at + n;
+@@ -682,6 +682,9 @@ static void describe(const Digest prefix, uint64_t id, uint64_t n, size_t size)
+
+ // The receipt holds a checksum of (layout key, payload), then the text
+ // length, unpatched bytes, and (relative site, opcode, callee key) records.
++#ifdef FIRE_LIVE_MIRROR
++static void mirror_record(const Digest, const unsigned char *, size_t);
++#endif
+ static void save_function(uint64_t id, uint64_t n, size_t sites) {
+     Function *f = function_id(id);
+     if (!f || !f->requested || !n || sites % 24) return;
+@@ -703,6 +706,9 @@ static void save_function(uint64_t id, uint64_t n, size_t sites) {
+     if (!SHA256(b.at, b.n, sum)) { free(b.at); return; }
+     memcpy(b.at, sum, sizeof sum);
+     f->receipt = b;
++#ifdef FIRE_LIVE_MIRROR
++    mirror_record(f->layout,b.at,b.n);
++#endif
+ }
+
+ static int restore(Function *f, const unsigned char *data, size_t size) {
+@@ -732,6 +738,10 @@ static int restore(Function *f, const unsigned char *data, size_t size) {
+     return 1;
+ }
+
++#ifdef FIRE_LIVE_MIRROR
++#include "live/mirror.h"
++#endif
++
+ static int send_all(int fd, const unsigned char *p, size_t n) {
+     while (n) {
+         ssize_t sent = write(fd, p, n);
+@@ -761,7 +771,11 @@ static int fetch_functions(int fd, uint64_t count, uint64_t outgoing) {
+         int rc = sqlite3_bind_blob(fetch, 1, f->layout, sizeof(Digest), SQLITE_STATIC);
+         if (rc == SQLITE_OK) rc = sqlite3_step(fetch);
+         int ok = rc == SQLITE_ROW && sqlite3_column_type(fetch, 0) == SQLITE_BLOB &&
++#ifdef FIRE_LIVE_MIRROR
++                 mirror_observe(f, sqlite3_column_blob(fetch, 0), sqlite3_column_bytes(fetch, 0));
++#else
+                  restore(f, sqlite3_column_blob(fetch, 0), sqlite3_column_bytes(fetch, 0));
++#endif
+         sqlite3_reset(fetch);
+         if (rc != SQLITE_ROW && rc != SQLITE_DONE) { disable(); break; }
+         if (batch.n + 8 + (ok ? frame.n : 16) > 4 * TEXT_LIMIT) continue;
+@@ -855,7 +869,7 @@ static int exchange(int fd, const Digest compiler, const Digest helper) {
+                 frame.at = more(frame.at, length + size, &frame.room, 1);
+                 if (!exact(fd, frame.at, length + size)) return 0;
+                 if (saving) save_function(added, length, size);
+-                else describe(prefix, added, length, size);
++                else if (db) describe(prefix, added, length, size);
+             }
+             continue;
+         }
+@@ -1004,6 +1018,11 @@ int main(int argc, char **argv) {
+ #endif
+     publish();
+     if (complete && ok) publish_functions();
++#ifdef FIRE_LIVE_MIRROR
++    // A write failure disables the store, including joint transaction failures.
++    if (complete && ok && db && mirror_next && !mirror_next->failed)
++        mirror_next->sealed=1;
++#endif
+     const char *detail = getenv("FIRE_CACHE_STATS");
+ #ifdef FIRE_LIVE
+     hits += live_hits();
+diff --git a/docs/formal-compiler-proofs.md b/docs/formal-compiler-proofs.md
+index 1dd74228b7e41ae2d6dfea753f155f7f4534e460..795659b917fb6ace2b1b5480e5f5bf094c94f3ff 100644
+--- a/docs/formal-compiler-proofs.md
++++ b/docs/formal-compiler-proofs.md
+@@ -39,6 +39,9 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
+ | [`proofs/LiveOverlap.lean`](../proofs/LiveOverlap.lean) | Linking a completed object can overlap cache publication. Assumes faithful IPC, private deterministic linking, complete checks and atomic replacement after confirmation. | `provisional_requires_ready`, `receipt_mode`, `read_exactly_when_staged`, `unrequested_rejected`, `unconfirmed_discard`, `link_failure_discard`, `overlap_sound`, `strict_publication_order`, `failed_revalidation_discard` | `eager_counterexample` | `Lean.collectAxioms` (10 theorems) |
+ | [`proofs/LiveAhead.lean`](../proofs/LiveAhead.lean) | Arbitrary private object predictions preserve checked publication and cache effects. Assumes isolated processes, faithful IPC and snapshots, equivalence of successful calibrated and ordinary links on supported inputs, and atomic replacement. | `calibrated_only`, `rejected_prediction`, `promotion_sound`, `selection_sound`, `ahead_sound`, `prediction_isolated`, `failed_build_preserves`, `published_checked` | `missing_object_check_counterexample`, `missing_image_check_counterexample`, `stale_plan_counterexample`, `missing_confirmation_counterexample` | `Lean.collectAxioms` (12 theorems) |
+ | [`proofs/WorkerClaims.lean`](../proofs/WorkerClaims.lean) | One-byte group claims decode in order and fit in an initially empty 512-byte pipe even with an optional discarded wakeup. Assumes FIFO delivery, a single writer and one consumer per byte. The model covers capacity and decoding. It does not establish OS progress or proof validity. | `roundtrip`, `unique`, `ordered`, `claim_at`, `fits`, `no_capacity_cycle` | `old_width_counterexample`, `wakeup_counterexample`, `wrap_counterexample` | `Lean.collectAxioms` (9 theorems) |
++| [`proofs/LiveWordOrder.lean`](../proofs/LiveWordOrder.lean) | `liveConsume`, `liveRangeBv` | An exact validated word proof may replace a mandatory obligation through its bit-vector answer only. The associated integer GAVE_UP is not proof. The optional shorter preload in the model is disabled here. |
++| [`proofs/LiveRoute.lean`](../proofs/LiveRoute.lean) | `liveConsume`, `liveBound`, `liveRangeBv` | Arbitrary scheduling hints may veto early checks. Only validated integer or exact word proofs discharge the goal, assuming sound individual checks, faithful translation and matching receipts. |
++| [`proofs/LivePhase.lean`](../proofs/LivePhase.lean) | Private lowering may guess proof answers. Adoption requires the complete canonical backend input, exact authoritative cache reply and clean worker termination. Only the checked parent with proof joins, validation and commit can publish. Assumes faithful fork isolation and framing, immutable omitted memory, dead proof scratch, clean allocation and deterministic backend effects. | `unchanged_middle`, `common_middle`, `exact_regions`, `arena_equal`, `cleared_cell`, `clear_twice`, `retained_cell`, `address_retained`, `parent_stats`, `same_input`, `exact_source_and_head`, `request_before_reply`, `pre_request_fallback`, `before_implications`, `sent_request_exact`, `post_request_failure`, `reply_mismatch`, `accepted`, `abnormal_rejected`, `adopted_serial`, `adopted_protocol`, `parent_only`, `checked_publication`, `no_partial_publication`, `one_request`, `no_double_backend`, `checked_result_unchanged`, `private_run_faithful`, `canonical_mismatch`, `validated_replacement`, `guesses_independent` | `middle_counterexample`, `transient_counterexample`, `edge_counterexample`, `source_counterexample`, `scratch_counterexample`, `hidden_memory_counterexample`, `stale_reply_counterexample`, `exit_counterexample`, `partial_counterexample`, `invalid_frame_counterexample`, `private_success_counterexample`, `object_only_counterexample`, `hidden_state_counterexample`, `premature_read_counterexample`, `prediction_counterexample`, `trailing_reply_counterexample`, `late_rejection_counterexample` | `Lean.collectAxioms` (48 theorems) |
+ | [`proofs/LiveQueue.lean`](../proofs/LiveQueue.lean) | Worker answers require identical proof context, scope, budget and logic. A bit-vector result can accompany the corresponding failed integer check. Assumes genuine answers, append-only contexts, immutable rows and faithful IPC. | `wire_roundtrip`, `prediction_private`, `scheduled_genuine`, `issued_genuine`, `initially_verified`, `worker_restore`, `append_verified`, `suffix_complete`, `primary_exact`, `advance_verified`, `companion_exact`, `follow_once`, `answer_bound`, `replay_sound`, `bv_or_retry`, `companion_used` | `mutation_counterexample`, `budget_counterexample`, `logic_counterexample`, `boundary_counterexample`, `scope_counterexample`, `inconclusive_counterexample`, `prediction_counterexample` | `Lean.collectAxioms` (23 theorems) |
+ | [`proofs/LiveRangeBV.lean`](../proofs/LiveRangeBV.lean) | Use unsigned selector ranges only for the original word obligation, after validating the exact selector prelude, scope and widths. | `exact_sort`, `word_image`, `single_use`, `iv_unrestricted`, `transfer_countermodel`, `bv_only`, `decline`, `direct_result`, `answer_sound`, `audit_disagreement` | `iv_counterexample`, `width_counterexample`, `wrong_call_counterexample`, `invalid_scope_counterexample`, `sort_counterexample`, `audit_counterexample` | `Lean.collectAxioms` (16 theorems) |
+ | [`proofs/LiveWordBounds.lean`](../proofs/LiveWordBounds.lean) | Bound the exact smBP trailing-zero expression in a 64-bit obligation. An inequality over a choice must hold independently in both arms. Assumes faithful parsing and existing interval rules. | `ctzb_choice`, `ctzb_bound`, `or_bound`, `six_bound`, `zero_value`, `nonzero_bound`, `ctz_range`, `ite_le`, `ite_lt`, `le_ite`, `lt_ite`, `ctz_image`, `lift_countermodel`, `range_unsat`, `each_arm_sound`, `conditional_goal`, `conditional_word`, `retain_integer`, `fallback`, `reject_disagreement`, `direct_sound` | `zero_counterexample`, `alias_counterexample`, `weight_counterexample`, `missing_arm_counterexample`, `wrong_gap_counterexample`, `relaxed_sat_counterexample`, `unrestricted_integer_counterexample`, `prelude_counterexample`, `wrong_mode_counterexample` | `Lean.collectAxioms` (30 theorems) |
+diff --git a/proofs/LivePhase.lean b/proofs/LivePhase.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ccaef2060bfa89c46ec0fb4c7e666a924401779
+--- /dev/null
++++ b/proofs/LivePhase.lean
+@@ -0,0 +1,712 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LivePhase
++
++/-!
++The private writer finishes preparing its own lowering inputs and runs
++the ordinary serial backend once. It can guess arbitrary answers while
++preparing those inputs. Its traversal grants no proof permissions. A parent
++that adopts its work must have the same complete normalized backend
++input, the same real cache reply, a successfully terminated worker, all
++ordinary proofs and joins, and the original transaction checks.
++
++Assumptions include a faithful fork snapshot, matching arena bounds and
++addresses, exact comparisons and framing, private frozen worker output
++and trustworthy process status. The protected path excludes every write
++to the omitted interval on both sides through their proof boundaries.
++The normalization below requires that discarded proof state is dead,
++only the clean contents of fresh scratch storage matter, and every
++other observable backend input is represented. Determinism of the serial backend on these inputs
++and the checked helper response is a premise of the model. This is not
++verification of the compiler implementation or its memory protection.
++-/
++
++abbrev Bytes := List UInt8
++abbrev Write := Nat × UInt8
++
++structure Cut where
++  lo : Nat
++  hi : Nat
++
++def applyWrites (xs : Bytes) (ws : List Write) :=
++  ws.foldl (fun bytes change => bytes.set change.1 change.2) xs
++
++def protectedWrites (c : Cut) (ws : List Write) :=
++  ∀ w ∈ ws, w.1 < c.lo ∨ c.hi ≤ w.1
++
++theorem unchanged_middle (c : Cut) (ws : List Write) (xs : Bytes)
++    (safe : protectedWrites c ws) (i : Nat) (lower : c.lo ≤ i) (upper : i < c.hi) :
++    (applyWrites xs ws)[i]? = xs[i]? := by
++  induction ws generalizing xs with
++  | nil => rfl
++  | cons w ws ih =>
++    have outside := safe w List.mem_cons_self
++    have other : w.1 ≠ i := by omega
++    have tail : protectedWrites c ws := fun j h => safe j (List.mem_cons_of_mem _ h)
++    change (applyWrites (xs.set w.1 w.2) ws)[i]? = _
++    rw [ih _ tail]
++    simp [other]
++
++theorem common_middle (c : Cut) (initial : Bytes) (parent worker : List Write)
++    (p : protectedWrites c parent) (w : protectedWrites c worker)
++    (i : Nat) (lo : c.lo ≤ i) (hi : i < c.hi) :
++    (applyWrites initial parent)[i]? = (applyWrites initial worker)[i]? := by
++  rw [unchanged_middle c parent initial p i lo hi,
++      unchanged_middle c worker initial w i lo hi]
++
++abbrev exposed (c : Cut) (x y : Bytes) :=
++  x.take c.lo = y.take c.lo ∧ x.drop c.hi = y.drop c.hi
++
++theorem exact_regions (c : Cut) (x y : Bytes) (checkedBytes : exposed c x y)
++    (middle : ∀ i : Nat, c.lo ≤ i → i < c.hi → x[i]? = y[i]?) : x = y := by
++  apply List.ext_getElem?
++  intro i
++  by_cases left : i < c.lo
++  · have same := congrArg (fun v : Bytes => v[i]?) checkedBytes.1
++    simpa [List.getElem?_take,left] using same
++  by_cases right : c.hi ≤ i
++  · have same := congrArg (fun v : Bytes => v[i-c.hi]?) checkedBytes.2
++    simpa [List.getElem?_drop,Nat.add_sub_of_le right] using same
++  exact middle i (by omega) (by omega)
++
++-- In the absence of protection compare the entire arena. Its middle
++-- need not match the fork snapshot if both traversals changed it alike.
++def arenaTest (protectedRange : Bool) (cut : Cut) (x y : Bytes) :=
++  if protectedRange then decide (x.take cut.lo = y.take cut.lo ∧ x.drop cut.hi = y.drop cut.hi)
++  else decide (x = y)
++
++-- The arena excludes the first 1024 words modeled separately as globals.
++structure Fork where
++  initial : Bytes
++  cut : Cut
++  guarded : Bool
++  parent : List Write
++  worker : List Write
++
++def safeFork (f : Fork) :=
++  f.guarded = true → protectedWrites f.cut f.parent ∧ protectedWrites f.cut f.worker
++
++def arenaOK (f : Fork) :=
++  arenaTest f.guarded f.cut (applyWrites f.initial f.parent) (applyWrites f.initial f.worker)
++
++theorem arena_equal (f : Fork) (safe : safeFork f) (ok : arenaOK f = true) :
++    applyWrites f.initial f.parent = applyWrites f.initial f.worker := by
++  unfold arenaOK arenaTest at ok
++  split at ok
++  · rename_i guarded
++    exact exact_regions _ _ _ (of_decide_eq_true ok)
++      (common_middle _ _ _ _ (safe guarded).1 (safe guarded).2)
++  · exact of_decide_eq_true ok
++
++-- Index 150 remains live. Index 512 is separately preserved for
++-- reporting by the parent. Only the backend view clears it.
++def scratchSlot (i : Nat) : Bool :=
++  decide (i = 40 ∨ (140 ≤ i ∧ i ≤ 143) ∨ i = 151 ∨ i = 154 ∨ i = 512 ∨ i = 548)
++
++def clear (base : Nat) : List Nat → List Nat
++  | [] => []
++  | x :: rest => (if scratchSlot base then 0 else x) :: clear (base+1) rest
++
++theorem cleared_cell (xs : List Nat) (base i : Nat) :
++    (clear base xs)[i]? = xs[i]?.map (fun x => if scratchSlot (base+i) then 0 else x) := by
++  induction xs generalizing base i with
++  | nil => simp [clear]
++  | cons x xs ih =>
++    cases i with
++    | zero => rfl
++    | succ i =>
++      simp only [clear,List.getElem?_cons_succ,ih]
++      rw [show base+1+i = base+(i+1) by omega]
++
++theorem clear_twice (xs : List Nat) (base : Nat) :
++    clear base (clear base xs) = clear base xs := by
++  induction xs generalizing base with
++  | nil => rfl
++  | cons x xs ih => cases flag : scratchSlot base <;> simp [clear,flag,ih]
++
++theorem retained_cell (xs ys : List Nat) (same : clear 0 xs = clear 0 ys)
++    (i : Nat) (live : scratchSlot i = false) : xs[i]? = ys[i]? := by
++  have agree := congrArg (fun v : List Nat => v[i]?) same
++  simpa [cleared_cell,live] using agree
++
++theorem address_retained (xs ys : List Nat) (same : clear 0 xs = clear 0 ys) :
++    xs[150]? = ys[150]? := retained_cell xs ys same 150 (by decide)
++
++structure Side where
++  source : Bytes
++  head : Nat
++  globals : List Nat
++  deriving DecidableEq
++
++def normalize (s : Side) := {s with globals := clear 0 s.globals}
++
++def prepare (s : Side) := (normalize s,s.globals[512]?)
++
++theorem parent_stats (s : Side) :
++    (prepare s).2 = s.globals[512]? ∧
++    (prepare s).1.globals[512]? = s.globals[512]?.map (fun _ => 0) := by
++  refine ⟨rfl,?_⟩
++  rw [prepare,normalize]
++  exact cleared_cell _ 0 512
++
++structure Input where
++  side : Side
++  arena : Bytes
++  scratch : Bytes
++  deriving DecidableEq
++
++structure Split where
++  memory : Fork
++  parent : Side
++  writer : Side
++  scratchSize : Nat
++
++def prepared (s : Split) (side : Side) (changes : List Write) : Input :=
++  ⟨normalize side, applyWrites s.memory.initial changes, List.replicate s.scratchSize 0⟩
++
++def checked (s : Split) := prepared s s.parent s.memory.parent
++def predicted (s : Split) := prepared s s.writer s.memory.worker
++
++def inputTest (s : Split) := arenaOK s.memory && decide (normalize s.parent = normalize s.writer)
++
++theorem same_input (s : Split) (safe : safeFork s.memory) (ok : inputTest s = true) :
++    predicted s = checked s := by
++  simp only [inputTest,Bool.and_eq_true,decide_eq_true_eq] at ok
++  simp [predicted,checked,prepared,ok.2,arena_equal _ safe ok.1]
++
++theorem exact_source_and_head (s : Split) (ok : inputTest s = true) :
++    s.parent.source = s.writer.source ∧ s.parent.head = s.writer.head ∧
++    s.parent.globals[150]? = s.writer.globals[150]? := by
++  simp only [inputTest,Bool.and_eq_true,decide_eq_true_eq] at ok
++  have src := congrArg Side.source ok.2
++  have head := congrArg Side.head ok.2
++  exact ⟨src,head,
++    address_retained _ _ (congrArg Side.globals ok.2)⟩
++
++-- DESCRIBE is a sequence of complete requests. FETCH is the sole
++-- module footer. The key point is that request construction cannot
++-- depend on a predicted response. The reply includes its length word.
++structure Ask where
++  descriptions : Bytes
++  fetch : Bytes
++  deriving DecidableEq
++
++structure Output where
++  saves : Bytes
++  object : Bytes
++  deriving DecidableEq
++
++structure Transcript where
++  ask : Ask
++  reply : Bytes
++  output : Output
++  deriving DecidableEq
++
++def zero : Bytes := List.replicate 24 0
++
++inductive Message where
++  | describe (data : Bytes)
++  | fetch (data : Bytes)
++  | readReply (data : Bytes)
++  | save (data : Bytes)
++  | finish (data : Bytes)
++  | object (data : Bytes)
++  deriving DecidableEq
++
++def protocol (t : Transcript) : List Message :=
++  [.describe t.ask.descriptions,.fetch t.ask.fetch,.readReply t.reply,
++    .save t.output.saves,.finish zero,.object t.output.object]
++
++structure Backend where
++  request : Input → Ask
++  resume : Input → Bytes → Option Output
++
++abbrev Helper := Ask → Option Bytes
++
++def serial (b : Backend) (input : Input) (real : Helper) : Option Transcript := do
++  let request := b.request input
++  let reply ← real request
++  let output ← b.resume input reply
++  return ⟨request,reply,output⟩
++
++def realReply (h : Helper) (t : Transcript) := h t.ask = some t.reply
++
++theorem request_before_reply (b : Backend) (input : Input) (h : Helper) (t : Transcript)
++    (done : serial b input h = some t) :
++    (protocol t).take 2 = [.describe (b.request input).descriptions,
++       .fetch (b.request input).fetch] ∧ realReply h t := by
++  cases real : h (b.request input) with
++  | none => simp [serial,real] at done
++  | some reply =>
++    cases backend : b.resume input reply with
++    | none => simp [serial,real,backend] at done
++    | some out =>
++      simp [serial,real,backend] at done
++      subst t
++      exact ⟨rfl,real⟩
++
++-- The worker has no descriptor for publication. ready refers to a
++-- frozen, completely framed request after its private traversal. A normal
++-- result additionally requires complete lowering and a clean exit.
++structure Worker where
++  finishedTraversal : Bool
++  ready : Bool
++  normalExit : Bool
++  complete : Bool
++  consumed : Nat
++  trace : Transcript
++
++def success (w : Worker) := w.normalExit && w.complete && decide (w.consumed = w.trace.reply.length)
++
++def faithful (b : Backend) (s : Split) (w : Worker) :=
++  (w.ready = true → w.trace.ask = b.request (predicted s)) ∧
++  (success w = true → b.resume (predicted s) w.trace.reply = some w.trace.output)
++
++-- The first schedule waits for worker completion before contacting
++-- the helper. The second allows a frozen request to overlap the wait.
++-- Both schedules require success before any worker output can be used.
++structure Gates where
++  enabled : Bool
++  overlapExit : Bool
++  requestValid : Bool
++  replyValid : Bool
++  saveValid : Bool
++  objectValid : Bool
++
++def before (s : Split) (w : Worker) (g : Gates) :=
++  g.enabled && w.finishedTraversal && w.ready && inputTest s &&
++    g.requestValid && (g.overlapExit || success w)
++
++def after (w : Worker) (g : Gates) (actual : Bytes) :=
++  success w && g.replyValid && g.saveValid && g.objectValid &&
++    decide (actual = w.trace.reply)
++
++inductive Route where
++  | localBackend
++  | discardAttempt
++  | adopt (wire : Transcript)
++  deriving DecidableEq
++
++def path (s : Split) (w : Worker) (g : Gates) (real : Helper) : Route :=
++  if before s w g then
++    match real w.trace.ask with
++    | none => .discardAttempt
++    | some actual => if after w g actual then .adopt w.trace else .discardAttempt
++  else .localBackend
++
++variable {b : Backend} {s : Split} {w : Worker} {g : Gates} {real : Helper} {t : Transcript}
++
++theorem pre_request_fallback : path s w g real = .localBackend ↔ before s w g = false := by
++  unfold path
++  cases before s w g
++  · simp
++  · cases real w.trace.ask <;> simp
++    split <;> simp
++
++theorem before_implications (ok : before s w g = true) :
++    w.finishedTraversal = true ∧ w.ready = true ∧ inputTest s = true ∧
++    g.requestValid = true ∧ (g.overlapExit = false → success w = true) := by
++  simp only [before, Bool.and_eq_true, Bool.or_eq_true] at ok
++  refine ⟨ok.1.1.1.1.2,ok.1.1.1.2,ok.1.1.2,ok.1.2,?_⟩
++  intro wait
++  exact ok.2.resolve_left (by simp [wait])
++
++theorem sent_request_exact (safe : safeFork s.memory) (writer : faithful b s w)
++    (sent : before s w g = true) : w.trace.ask = b.request (checked s) := by
++  obtain ⟨_,ready,valid,_⟩ := before_implications sent
++  rw [writer.1 ready,same_input s safe valid]
++
++theorem post_request_failure (sent : before s w g = true)
++    (failed : real w.trace.ask = none ∨
++      ∃ actual, real w.trace.ask = some actual ∧ after w g actual = false) :
++    path s w g real = .discardAttempt := by
++  rcases failed with lost | ⟨actual,h,bad⟩
++  · simp [path,sent,lost]
++  · simp [path,sent,h,bad]
++
++theorem reply_mismatch (sent : before s w g = true)
++    (actual : Bytes) (response : real w.trace.ask = some actual)
++    (changed : actual ≠ w.trace.reply) : path s w g real = .discardAttempt :=
++  post_request_failure sent (.inr ⟨actual,response,by simp [after,changed]⟩)
++
++theorem accepted (ok : path s w g real = .adopt t) :
++    before s w g = true ∧ t = w.trace ∧ real w.trace.ask = some w.trace.reply ∧
++    success w = true ∧ g.replyValid = true ∧ g.saveValid = true ∧ g.objectValid = true := by
++  unfold path at ok
++  split at ok
++  · rename_i sent
++    cases h : real w.trace.ask with
++    | none => simp [h] at ok
++    | some actual =>
++      simp only [h] at ok
++      split at ok
++      · rename_i verified
++        cases ok
++        simp only [after,Bool.and_eq_true,decide_eq_true_eq] at verified
++        have matchReply := congrArg some verified.2
++        exact ⟨sent,rfl,matchReply,verified.1.1.1.1,verified.1.1.1.2,verified.1.1.2,verified.1.2⟩
++      · contradiction
++  · contradiction
++
++theorem abnormal_rejected (bad : w.normalExit = false ∨ w.complete = false ∨
++    w.consumed ≠ w.trace.reply.length) : path s w g real ≠ .adopt t := by
++  intro acceptedTrace
++  have ok := (accepted acceptedTrace).2.2.2.1
++  rcases bad with h | h | h <;> simp [success,h] at ok
++
++-- Key refinement. With the same serial backend, independent real helper
++-- and immutable inputs, the entire adopted transcript is forced. No
++-- separate comparison against an imagined ordinary object is assumed.
++theorem adopted_serial (safe : safeFork s.memory) (writer : faithful b s w)
++    (ok : path s w g real = .adopt t) : serial b (checked s) real = some t := by
++  obtain ⟨sent,rfl,reply,completed,_⟩ := accepted ok
++  have req := sent_request_exact safe writer sent
++  have input := same_input s safe (before_implications sent).2.2.1
++  have out := writer.2 completed
++  rw [input] at out
++  simp [serial,← req,reply,out]
++
++theorem adopted_protocol (safe : safeFork s.memory) (writer : faithful b s w)
++    (ok : path s w g real = .adopt t) :
++    (serial b (checked s) real).map protocol =
++      some [.describe t.ask.descriptions,.fetch t.ask.fetch,.readReply t.reply,
++        .save t.output.saves,.finish zero,.object t.output.object] := by
++  rw [adopted_serial safe writer ok]
++  rfl
++
++-- The parent alone can authorize a publication. The gates refer to
++-- ordinary proof checks, all outstanding joins, canonical framing,
++-- successful object/link validation and the helper transaction.
++structure Parent where
++  proof : Bool
++  joined : Bool
++  validated : Bool
++  committed : Bool
++  stats : Option Nat
++
++def authorized (p : Parent) := p.proof && p.joined && p.validated && p.committed
++
++def candidate (ordinary : Option Transcript) : Route → Option Transcript
++  | .localBackend => ordinary
++  | .discardAttempt => none
++  | .adopt wire => some wire
++
++def publish (p : Parent) (ordinary : Option Transcript) (r : Route) :=
++  if authorized p then candidate ordinary r else none
++
++theorem parent_only (p : Parent) (ordinary : Option Transcript) (r : Route)
++    (done : publish p ordinary r = some t) :
++    p.proof = true ∧ p.joined = true ∧ p.validated = true ∧ p.committed = true := by
++  unfold publish at done
++  split at done
++  · rename_i auth
++    simpa [authorized,and_assoc] using auth
++  · contradiction
++
++theorem checked_publication (p : Parent) (safe : safeFork s.memory) (writer : faithful b s w)
++    (done : publish p (serial b (checked s) real) (path s w g real) = some t) :
++    authorized p = true ∧ serial b (checked s) real = some t := by
++  unfold publish at done
++  split at done
++  · rename_i auth
++    refine ⟨auth,?_⟩
++    cases decision : path s w g real with
++    | localBackend => simpa [decision,candidate] using done
++    | discardAttempt => simp [decision,candidate] at done
++    | adopt wire =>
++      simp [decision,candidate] at done
++      subst wire
++      exact adopted_serial safe writer decision
++  · contradiction
++
++theorem no_partial_publication (p : Parent) (ordinary : Option Transcript) :
++    publish p ordinary .discardAttempt = none := by simp [publish,candidate]
++
++-- Local fallback owns its own new request. Adoption or abort never
++-- starts another local backend in this attempt. Count attempted requests
++-- including one whose write failed. An isolated retry has a fresh channel.
++def requests (b : Backend) (s : Split) (w : Worker) (g : Gates) (real : Helper) :=
++  let forwarded := if before s w g then [w.trace.ask] else []
++  let ordinary := if path s w g real = .localBackend then [b.request (checked s)] else []
++  forwarded ++ ordinary
++
++theorem one_request (safe : safeFork s.memory) (writer : faithful b s w)
++    (g : Gates) (real : Helper) :
++    requests b s w g real = [b.request (checked s)] := by
++  unfold requests
++  cases h : before s w g with
++  | false => simp [(pre_request_fallback (real := real)).mpr h]
++  | true =>
++    have noLocal : path s w g real ≠ .localBackend := by
++      intro localPath
++      rw [pre_request_fallback,h] at localPath
++      contradiction
++    simp [noLocal,sent_request_exact safe writer h]
++
++theorem no_double_backend (sent : before s w g = true) (real : Helper) :
++    path s w g real ≠ .localBackend := by
++  rw [Ne,pre_request_fallback,sent]
++  decide
++
++theorem checked_result_unchanged (p : Parent) (safe : safeFork s.memory)
++    (writer : faithful b s w) (carried : path s w g real ≠ .discardAttempt) :
++    publish p (serial b (checked s) real) (path s w g real) =
++    publish p (serial b (checked s) real) .localBackend := by
++  cases decision : path s w g real with
++  | localBackend => rfl
++  | discardAttempt => exact False.elim (carried decision)
++  | adopt wire =>
++    rw [adopted_serial safe writer decision]
++    rfl
++
++private def raw : Side := ⟨[44,51],1024,[0,1030,901]⟩
++private def snapshot : Fork := ⟨[1,2,3,4],⟨1,3⟩,true,[],[]⟩
++private def split0 : Split := ⟨snapshot,raw,raw,2⟩
++private def sample : Transcript := ⟨⟨[1,2],[3]⟩,[20,21],⟨[41],[42]⟩⟩
++private def worker : Worker := ⟨true,true,true,true,2,sample⟩
++private def waits : Gates := ⟨true,false,true,true,true,true⟩
++private def overlaps : Gates := {waits with overlapExit := true}
++private def helper : Helper := fun _ => some sample.reply
++private def parent : Parent := ⟨true,true,true,true,some 7⟩
++
++theorem middle_counterexample :
++    let changed := {snapshot with worker := [(1,9)]}
++    arenaOK changed = true ∧
++    applyWrites changed.initial changed.parent ≠ applyWrites changed.initial changed.worker ∧
++    arenaOK {changed with guarded := false} = false := by decide
++
++theorem transient_counterexample :
++    let writes : List Write := [(1,9),(1,2)]
++    applyWrites snapshot.initial writes = snapshot.initial ∧
++    ¬ protectedWrites snapshot.cut writes := by
++  refine ⟨rfl,?_⟩
++  intro protectedHistory
++  exact (show ¬ (1 < snapshot.cut.lo ∨ snapshot.cut.hi ≤ 1) by decide)
++    (protectedHistory (1,9) List.mem_cons_self)
++
++theorem edge_counterexample :
++    arenaOK {snapshot with worker := [(0,4)]} = false ∧
++    arenaOK {snapshot with parent := [(3,7)]} = false := by decide
++
++theorem source_counterexample :
++    inputTest {split0 with writer := {raw with source := [44,52]}} = false ∧
++    inputTest {split0 with writer := {raw with head := 1025}} = false := by decide
++
++theorem scratch_counterexample :
++    clear 150 [4] ≠ clear 150 [5] ∧ clear 151 [4] = clear 151 [5] ∧
++    clear 512 [4] = clear 512 [5] ∧ (some 4 : Option Nat) ≠ some 5 := by decide
++
++theorem hidden_memory_counterexample :
++    let readOld := fun xs : Bytes => xs.head?
++    readOld [0] ≠ readOld [1] ∧
++    readOld (List.replicate 1 0) = some 0 := by decide
++
++theorem stale_reply_counterexample :
++    path split0 worker waits helper = .adopt sample ∧
++    path split0 worker waits (fun _ => some [20,22]) = .discardAttempt ∧
++    path split0 worker waits (fun _ => none) = .discardAttempt := by decide
++
++theorem exit_counterexample :
++    let crash := {worker with normalExit := false}
++    path split0 crash waits helper = .localBackend ∧
++    path split0 crash overlaps helper = .discardAttempt := by decide
++
++theorem partial_counterexample :
++    path split0 {worker with consumed := 1} overlaps helper = .discardAttempt ∧
++    path split0 {worker with complete := false} waits helper = .localBackend ∧
++    path split0 {worker with finishedTraversal := false} overlaps helper = .localBackend := by decide
++
++theorem invalid_frame_counterexample :
++    path split0 worker {waits with requestValid := false} helper = .localBackend ∧
++    path split0 worker {waits with replyValid := false} helper = .discardAttempt ∧
++    path split0 worker {waits with saveValid := false} helper = .discardAttempt ∧
++    path split0 worker {waits with objectValid := false} helper = .discardAttempt := by decide
++
++theorem private_success_counterexample :
++    let adopted := path split0 worker waits helper
++    adopted = .adopt sample ∧
++    publish {parent with proof := false} none adopted = none ∧
++    publish {parent with joined := false} none adopted = none ∧
++    publish {parent with validated := false} none adopted = none ∧
++    publish {parent with committed := false} none adopted = none := by decide
++
++theorem object_only_counterexample :
++    let changed := {sample with output := {sample.output with saves := [11]}}
++    sample.output.object = changed.output.object ∧ protocol sample ≠ protocol changed := by decide
++
++-- A hidden backend input can violate refinement even when all visible
++-- comparisons succeed. The faithful worker premise excludes this case.
++theorem hidden_state_counterexample :
++    let other : Backend := ⟨fun _ => sample.ask,fun _ _ => some ⟨[41],[88]⟩⟩
++    inputTest split0 = true ∧ path split0 worker waits helper = .adopt sample ∧
++    serial other (checked split0) helper ≠ some sample := by decide
++
++-- Consulting the prediction while constructing FETCH could change
++-- which real query a parent sent. Such a backend violates the interface.
++theorem premature_read_counterexample :
++    let request := fun response : Bytes => Ask.mk [1] response
++    request [0] ≠ request [1] := by decide
++
++-- A private pass may choose its snapshot from any sequence of guessed
++-- proof answers. Its Input is the complete canonical image at lowering
++-- entry, frozen before the backend mutates its own copy. The helper
++-- prediction is arbitrary too. Neither prediction needs to be sound.
++-- The same deterministic serial backend must execute in the fork.
++def privateRun (b : Backend) (s : Split) (w : Worker) (guess : Helper) :=
++  (w.ready = true → w.trace.ask = b.request (predicted s)) ∧
++  (success w = true → serial b (predicted s) guess = some w.trace)
++
++theorem private_run_faithful {guess : Helper} (run : privateRun b s w guess) :
++    faithful b s w := by
++  refine ⟨run.1, ?_⟩
++  intro done
++  have result := run.2 done
++  cases reply : guess (b.request (predicted s)) with
++  | none => simp [serial, reply] at result
++  | some bytes =>
++    cases output : b.resume (predicted s) bytes with
++    | none => simp [serial, reply, output] at result
++    | some value =>
++      simp [serial, reply, output] at result
++      rw [← result]
++      exact output
++
++-- Input validation is independent of whether the private worker
++-- successfully guessed the real cache response. A mismatch disallows
++-- even forwarding its request on the parent's transaction.
++theorem canonical_mismatch (safe : safeFork s.memory) (diff : predicted s ≠ checked s)
++    (w : Worker) (g : Gates) (real : Helper) : path s w g real = .localBackend := by
++  apply pre_request_fallback.mpr
++  cases decision : before s w g with
++  | false => rfl
++  | true => exact False.elim (diff (same_input s safe (before_implications decision).2.2.1))
++
++-- A result is replaced only when the checked parent authorizes a
++-- publication. Earlier speculative work remains private. This includes
++-- the full request, reply length and payload, saves, and object bytes.
++def replace (s : Split) (w : Worker) (g : Gates) (real : Helper) (p : Parent) :=
++  publish p none (path s w g real)
++
++theorem validated_replacement {guess : Helper} {p : Parent} (safe : safeFork s.memory)
++    (run : privateRun b s w guess) (used : replace s w g real p = some t) :
++    predicted s = checked s ∧ real t.ask = some t.reply ∧
++    w.normalExit = true ∧ w.complete = true ∧ w.consumed = t.reply.length ∧
++    p.proof = true ∧ p.joined = true ∧ p.validated = true ∧ p.committed = true ∧
++    serial b (checked s) real = some t := by
++  have ⟨proof, joined, valid, committed⟩ := parent_only p none _ used
++  have route : path s w g real = .adopt t := by
++    cases h : path s w g real <;>
++      simp [replace, publish, authorized, proof, joined, valid, committed, h, candidate] at used ⊢
++    exact used
++  have ordinary := adopted_serial safe (private_run_faithful run) route
++  obtain ⟨sent, rfl, reply, completed, _⟩ := accepted route
++  simp only [success, Bool.and_eq_true, decide_eq_true_eq] at completed
++  exact ⟨same_input s safe (before_implications sent).2.2.1, reply, completed.1.1,
++    completed.1.2, completed.2, proof, joined, valid, committed, ordinary⟩
++
++-- Distinct predicted proof decisions and distinct private helper
++-- predictions cannot change the observable transcript for a fixed
++-- checked input and an independent real helper.
++theorem guesses_independent {first second : Helper} {p : Parent}
++    {s₂ : Split} {w₂ : Worker} {g₂ : Gates} {t₂ : Transcript}
++    (same : checked s = checked s₂)
++    (safe : safeFork s.memory) (safe₂ : safeFork s₂.memory)
++    (run : privateRun b s w first) (run₂ : privateRun b s₂ w₂ second)
++    (one : replace s w g real p = some t) (two : replace s₂ w₂ g₂ real p = some t₂) :
++    t = t₂ := by
++  have ⟨_, _, _, _, _, _, _, _, _, a⟩ := validated_replacement safe run one
++  have ⟨_, _, _, _, _, _, _, _, _, c⟩ := validated_replacement safe₂ run₂ two
++  rw [same, c] at a
++  exact (Option.some.inj a).symm
++
++-- A changed proof-directed decision can change one input byte even
++-- with the same source, the same request and the very same cache reply.
++private def forkBackend : Backend :=
++  ⟨fun _ => sample.ask, fun i _ => some ⟨sample.output.saves, i.arena⟩⟩
++private def guessed : Split :=
++  {split0 with memory := {snapshot with worker := [(0,8)]}}
++private def early : Worker :=
++  {worker with trace := {sample with output := ⟨sample.output.saves, [8,2,3,4]⟩}}
++
++theorem prediction_counterexample :
++    serial forkBackend (predicted guessed) helper = some early.trace ∧
++    helper early.trace.ask = some early.trace.reply ∧
++    serial forkBackend (checked guessed) helper ≠ some early.trace ∧
++    path guessed early overlaps helper = .localBackend ∧
++    replace guessed early overlaps helper parent = none := by decide
++
++theorem trailing_reply_counterexample :
++    let more : Helper := fun _ => some (sample.reply ++ [0])
++    (sample.reply ++ [0]).take sample.reply.length = sample.reply ∧
++    path split0 worker overlaps more = .discardAttempt ∧
++    replace split0 worker overlaps more parent = none := by decide
++
++theorem late_rejection_counterexample :
++    replace split0 worker overlaps helper parent = some sample ∧
++    replace split0 worker overlaps helper {parent with joined := false} = none ∧
++    replace split0 worker overlaps helper {parent with proof := false} = none ∧
++    replace split0 {worker with normalExit := false} overlaps helper parent = none := by decide
++
++run_cmd do
++  let thms := [
++    ``unchanged_middle,
++    ``common_middle,
++    ``exact_regions,
++    ``arena_equal,
++    ``cleared_cell,
++    ``clear_twice,
++    ``retained_cell,
++    ``address_retained,
++    ``parent_stats,
++    ``same_input,
++    ``exact_source_and_head,
++    ``request_before_reply,
++    ``pre_request_fallback,
++    ``before_implications,
++    ``sent_request_exact,
++    ``post_request_failure,
++    ``reply_mismatch,
++    ``accepted,
++    ``abnormal_rejected,
++    ``adopted_serial,
++    ``adopted_protocol,
++    ``parent_only,
++    ``checked_publication,
++    ``no_partial_publication,
++    ``one_request,
++    ``no_double_backend,
++    ``checked_result_unchanged,
++    ``middle_counterexample,
++    ``transient_counterexample,
++    ``edge_counterexample,
++    ``source_counterexample,
++    ``scratch_counterexample,
++    ``hidden_memory_counterexample,
++    ``stale_reply_counterexample,
++    ``exit_counterexample,
++    ``partial_counterexample,
++    ``invalid_frame_counterexample,
++    ``private_success_counterexample,
++    ``object_only_counterexample,
++    ``hidden_state_counterexample,
++    ``premature_read_counterexample,
++    ``private_run_faithful,
++    ``canonical_mismatch,
++    ``validated_replacement,
++    ``guesses_independent,
++    ``prediction_counterexample,
++    ``trailing_reply_counterexample,
++    ``late_rejection_counterexample]
++  for name in thms do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++  Lean.logInfo m!"Fire.LivePhase: audited {thms.length} theorems"
++
++end Fire.LivePhase
+diff --git a/proofs/LiveRoute.lean b/proofs/LiveRoute.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..c695fe37831e04c9991b4939314bbc9339d1ae3a
+--- /dev/null
++++ b/proofs/LiveRoute.lean
+@@ -0,0 +1,111 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveRoute
++
++/- One mandatory integer cache miss and its corresponding exact word question.
++   The parent must match the current identity, commands, scope and mode before
++   using a receipt. We assume faithful translation and independently sound
++   validators, including any solver or validated cache result. Integer validity
++   suffices for word validity. The reverse implication is unnecessary.
++   The scheduling hint is arbitrary. This model verifies the composition of
++   results, leaving native parsing, receipt matching and solving outside it. -/
++
++structure Checks where
++  hint : Bool
++  earlyWord : Bool
++  expanded : Bool
++  plain : Bool
++  solverInt : Bool
++  fallbackWord : Bool
++
++structure Sound (c : Checks) (integer word : Prop) : Prop where
++  early : c.earlyWord → word
++  expanded : c.expanded → integer
++  plain : c.plain → integer
++  solver : c.solverInt → integer
++  fallback : c.fallbackWord → word
++  liftInt : integer → word
++
++inductive Primary where
++  | proved | gaveUp
++  deriving DecidableEq
++
++structure Reply where
++  primary : Primary
++  attachedProof : Bool
++  deriving DecidableEq
++
++def ordinary (c : Checks) : Reply :=
++  if c.expanded || c.plain || c.solverInt then ⟨.proved, false⟩
++  else ⟨.gaveUp, c.fallbackWord⟩
++
++def route (c : Checks) : Reply :=
++  if c.hint && c.earlyWord then ⟨.gaveUp, true⟩ else ordinary c
++
++def accepts (r : Reply) : Prop :=
++  r.primary = .proved ∨ (r.primary = .gaveUp ∧ r.attachedProof)
++
++theorem veto_or_failed_validation (c : Checks) (h : ¬(c.hint ∧ c.earlyWord)) :
++    route c = ordinary c := by
++  simp [route, h]
++
++theorem early_pair (c : Checks) (h : c.hint ∧ c.earlyWord) :
++    route c = ⟨.gaveUp, true⟩ := by
++  simp [route, h]
++
++theorem validated_fields {c : Checks} {integer word : Prop}
++    (s : Sound c integer word) :
++    ((route c).primary = .proved → integer) ∧ ((route c).attachedProof → word) := by
++  unfold route
++  split
++  · rename_i hit
++    exact ⟨by simp, fun _ => s.early (Bool.and_eq_true_iff.mp hit).2⟩
++  · unfold ordinary
++    split
++    · rename_i ok
++      simp only [Bool.or_eq_true] at ok
++      rcases ok with (h|h)|h
++      · exact ⟨fun _ => s.expanded h, by simp⟩
++      · exact ⟨fun _ => s.plain h, by simp⟩
++      · exact ⟨fun _ => s.solver h, by simp⟩
++    · exact ⟨by simp, s.fallback⟩
++
++theorem accepted_word {c : Checks} {integer word : Prop}
++    (s : Sound c integer word) (ok : accepts (route c)) : word := by
++  obtain ⟨primary, attached⟩ := validated_fields s
++  exact ok.elim (fun h => s.liftInt (primary h)) (fun h => attached h.2)
++
++def missed : Checks := ⟨false, false, false, false, false, false⟩
++
++-- Even with sound checks, a veto and a gaveUp primary can accompany a
++-- false goal. Neither authorizes a result without the validated follow-up.
++theorem veto_counterexample :
++    Sound missed False False ∧ missed.hint = false ∧
++    (route missed).primary = .gaveUp ∧ ¬ accepts (route missed) := by
++  constructor
++  · constructor <;> simp [missed]
++  · simp [missed, route, ordinary, accepts]
++
++-- A true word answer must not be published as a positive integer answer.
++theorem converse_counterexample :
++    let c := {missed with hint := true, earlyWord := true}
++    Sound c False True ∧ accepts (route c) ∧ (route c).primary ≠ .proved := by
++  dsimp
++  constructor
++  · constructor <;> simp [missed]
++  · simp [route, accepts]
++
++run_cmd do
++  for name in [``veto_or_failed_validation, ``early_pair, ``validated_fields,
++      ``accepted_word, ``veto_counterexample, ``converse_counterexample] do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++
++end Fire.LiveRoute
+diff --git a/proofs/LiveWordOrder.lean b/proofs/LiveWordOrder.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b69b8b5148cac0a54c677648919ddce4a5b3617
+--- /dev/null
++++ b/proofs/LiveWordOrder.lean
+@@ -0,0 +1,233 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveWordOrder
++
++/- A queue slot and its prefix are immutable. The two queries differ only in
++mode. The parent reconstructs both keys independently, using the same session
++identity, ordered prefix and scope. We model the decoded producer fields
++before the cache adds one to distinguish an answer from a miss.
++
++The word validator has its own proof obligations. Here we assume every real
++word counterexample induces a counterexample in its checked relaxation, and
++that successful validation excludes the latter. The theorem concerns the
++new ordering and attachment protocol, not the native parser or Z3. -/
++
++abbrev Bytes := List UInt8
++
++structure Query where
++  identity : Bytes
++  context : Bytes
++  scope : Bytes
++  mode : Nat
++  deriving DecidableEq
++
++def word (q : Query) : Query := {q with mode := 154}
++
++inductive Answer
++  | gaveUp | proved | refuted
++  deriving DecidableEq
++
++structure Packet where
++  primary : Query
++  integerAnswer : Answer
++  attached : Option Answer
++  deriving DecidableEq
++
++-- A cached gaveUp already has a meaning and is distinct from a miss.
++structure Request where
++  key : Query
++  worker : Bool
++  hit : Option Answer
++  enabled : Bool
++
++def eligible (r : Request) : Bool :=
++  r.worker && r.enabled && r.key.mode == 300000 && r.hit.isNone
++
++def paired (q : Query) : Packet := ⟨q, .gaveUp, some .proved⟩
++
++def attempt (validate : Query → Bool) (r : Request) : Option Packet :=
++  if eligible r && validate (word r.key) then some (paired r.key) else none
++
++def schedule (validate : Query → Bool) (original : Request → Packet) (r : Request) :
++    Packet := (attempt validate r).getD (original r)
++
++theorem attempt_iff {validate : Query → Bool} {r : Request} {p : Packet} :
++    attempt validate r = some p ↔
++      r.worker = true ∧ r.enabled = true ∧ r.key.mode = 300000 ∧ r.hit = none ∧
++      validate (word r.key) = true ∧ p = paired r.key := by
++  cases r with
++  | mk key worker hit enabled =>
++    cases hit <;> simp [attempt, eligible, and_assoc]
++    exact fun _ _ _ _ => eq_comm
++
++theorem original_on_miss {validate : Query → Bool} (original : Request → Packet)
++    (r : Request) (failed : eligible r = false ∨ validate (word r.key) = false) :
++    schedule validate original r = original r := by
++  rcases failed with h|h <;> simp [schedule, attempt, h]
++
++theorem preserve_cached_gaveUp (validate : Query → Bool) (original : Request → Packet)
++    {r : Request} (cached : r.hit = some .gaveUp) :
++    schedule validate original r = original r := by
++  apply original_on_miss
++  exact Or.inl (by simp [eligible, cached])
++
++-- The original goal can have a different truth value from its integer
++-- approximation. No logical information about the integer formula follows
++-- from giving up on it.
++def discharges (counter : Query → Prop) (entry : Query × Answer) : Prop :=
++  entry.2 = .proved → ¬counter entry.1
++
++theorem validated_word {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    {r : Request} {p : Packet} (early : attempt validate r = some p) :
++    ¬counter (word p.primary) := by
++  obtain ⟨_, _, _, _, ok, rfl⟩ := attempt_iff.mp early
++  exact fun h => check _ rfl ok (liftModel _ rfl h)
++
++-- Publication of a successful *attached* pair. A mismatch takes the
++-- ordinary path, as does loss of an answer or a failed join. Other packet
++-- kinds are handled by the unchanged protocol. The parent must see the
++-- actual matching BV follow-up or its reserved equivalent at the join.
++abbrev Entries := List (Query × Answer)
++def publish (q follow : Query) (p : Packet) : Entries :=
++  if p.primary = q ∧ q.mode = 300000 ∧ follow = word q ∧
++     p.integerAnswer = .gaveUp ∧ p.attached = some .proved then
++    [(q, .gaveUp), (follow, .proved)]
++  else []
++
++theorem publish_exact {q follow : Query} {p : Packet} (used : publish q follow p ≠ []) :
++    p = paired q ∧ q.mode = 300000 ∧ follow = word q ∧
++    publish q follow p = [(q, .gaveUp), (word q, .proved)] := by
++  unfold publish at *
++  split at used
++  · rename_i h
++    obtain ⟨hp, hm, hf, hi, hb⟩ := h
++    exact ⟨by cases p <;> simp_all [paired], hm, hf, by simp [hp, hm, hf, hi, hb]⟩
++  · contradiction
++
++theorem publish_complete (q : Query) (mandatory : q.mode = 300000) :
++    publish q (word q) (paired q) = [(q, .gaveUp), (word q, .proved)] := by
++  simp [publish, paired, mandatory]
++
++theorem early_sound {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    {r : Request} {p : Packet} (early : attempt validate r = some p)
++    (q follow : Query) : ∀ e ∈ publish q follow p, discharges counter e := by
++  by_cases used : publish q follow p = []
++  · simp [used]
++  have valid := validated_word liftModel check early
++  obtain ⟨rfl, _, _, written⟩ := publish_exact used
++  rw [written]
++  simpa [discharges, paired] using valid
++
++theorem schedule_sound {counter relaxed : Query → Prop} {validate : Query → Bool}
++    (liftModel : ∀ q, q.mode = 154 → counter q → relaxed q)
++    (check : ∀ q, q.mode = 154 → validate q = true → ¬relaxed q)
++    (original : Request → Packet) (r : Request) (q follow : Query)
++    (base : ∀ e ∈ publish q follow (original r), discharges counter e) :
++    ∀ e ∈ publish q follow (schedule validate original r), discharges counter e := by
++  unfold schedule
++  cases hit : attempt validate r with
++  | none => exact base
++  | some p => exact early_sound liftModel check hit q follow
++
++def exampleKey : Query := ⟨[1], [3,4], [5], 300000⟩
++
++-- Giving up can coincide with a satisfiable integer image. Treating the
++-- primary field as a proof of that image would authorize a false result.
++theorem gaveUp_counterexample :
++    let counter := fun q : Query => q.mode = 300000
++    ¬counter (word exampleKey) ∧
++    discharges counter (exampleKey, .gaveUp) ∧
++    ¬discharges counter (exampleKey, .proved) ∧
++    publish exampleKey (word exampleKey) ⟨exampleKey, .gaveUp, none⟩ = [] := by
++  simp [discharges, word, exampleKey, publish]
++
++-- Equal concatenations conceal different scope boundaries.
++theorem wrong_prefix_counterexample :
++    let changed := { exampleKey with context := [3], scope := [4,5] }
++    changed.context ++ changed.scope = exampleKey.context ++ exampleKey.scope ∧
++    publish changed (word changed) (paired exampleKey) = [] ∧
++    publish exampleKey (word changed) (paired exampleKey) = [] ∧
++    publish exampleKey (word exampleKey) ⟨exampleKey, .proved, some .proved⟩ = [] := by
++  decide
++
++/- The preloader supplies a sequence of complete, permitted commands.
++The serialized bytes of each command include separators. The trusted
++boundary is exact extraction and recognition of complete prefixes, a
++non-forking solver faithfully executing the acknowledged bytes, and a
++stack-depth read that does not mutate the context. A failed match runs
++the complete reset script. A shorter preload need not include every
++command the cold solver would see. -/
++structure Preload where
++  edit : Nat
++  handle : Nat
++  bytes : Bytes
++  whole : Bool
++  ackZero : Bool
++  deriving DecidableEq
++
++def reusable (p : Preload) (edit handle : Nat) (script : Bytes) : Bool :=
++  p.edit == edit && p.handle == handle && p.whole && p.ackZero &&
++  !p.bytes.isEmpty && script.take p.bytes.length == p.bytes
++
++def effective (p : Preload) (edit handle : Nat) (script : Bytes) : Bytes :=
++  if reusable p edit handle script then p.bytes ++ script.drop p.bytes.length
++  else script
++
++theorem reuse_guard {p : Preload} {e h : Nat} {s : Bytes}
++    (ok : reusable p e h s = true) :
++    p.edit = e ∧ p.handle = h ∧ p.whole = true ∧ p.ackZero = true ∧
++    p.bytes ≠ [] ∧ s.take p.bytes.length = p.bytes := by
++  simpa [reusable, and_assoc] using ok
++
++theorem preload_exact (p : Preload) (e h : Nat) (s : Bytes) :
++    effective p e h s = s := by
++  unfold effective
++  split
++  · rename_i ok
++    obtain ⟨_, _, _, _, _, same⟩ := reuse_guard ok
++    exact (congrArg (fun b => b ++ s.drop p.bytes.length) same.symm).trans
++      (List.take_append_drop _ _)
++  · rfl
++
++theorem preload_result {α : Type} (solve : Bytes → Nat → α)
++    (p : Preload) (e h budget : Nat) (s : Bytes) :
++    solve (effective p e h s) budget = solve s budget := by
++  rw [preload_exact]
++
++theorem shorter_preload (chunks : List Bytes) (n : Nat) (tail : Bytes) (e h : Nat) :
++    let early := (chunks.take n).flatten
++    let later := (chunks.drop n).flatten ++ tail
++    effective ⟨e,h,early,true,true⟩ e h (early ++ later) = chunks.flatten ++ tail := by
++  dsimp
++  rw [preload_exact, ← List.append_assoc, ← List.flatten_append, List.take_append_drop]
++
++theorem stale_preload_counterexample :
++    let p : Preload := ⟨1,2,[1,3],true,true⟩
++    let s : Bytes := [1,4,5]
++    p.bytes ++ s.drop p.bytes.length ≠ s ∧ effective p 1 2 s = s ∧
++    reusable p 1 2 s = false ∧ reusable p 2 2 [1,3,5] = false ∧
++    reusable p 1 3 [1,3,5] = false ∧
++    reusable {p with whole := false} 1 2 [1,3,5] = false ∧
++    reusable {p with ackZero := false} 1 2 [1,3,5] = false := by
++  decide
++
++run_cmd do
++  for name in [``attempt_iff, ``original_on_miss, ``preserve_cached_gaveUp, ``validated_word,
++      ``publish_exact, ``publish_complete, ``early_sound, ``schedule_sound,
++      ``gaveUp_counterexample, ``wrong_prefix_counterexample, ``reuse_guard,
++      ``preload_exact, ``preload_result, ``shorter_preload, ``stale_preload_counterexample] do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++
++end Fire.LiveWordOrder
