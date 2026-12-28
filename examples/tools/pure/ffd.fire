@@ -3529,7 +3529,7 @@ partial def lostFirst(names: ByteBuf, start: u64, last: u64) : ByteBuf :=
   let end := byteBufLen(n1);
   put(n1, nAnswer(), Bit.add(decided(), Bit.sub(end, at(byteBufBytes(b), 0))))
 
--- What has to come after the last entry for that. It is not there before all is decided.
+-- Extra room for the fixed-width name loads in a serial walk.
 def padded(names: ByteBuf) : ByteBuf :=
   let n := byteBufLen(names);
   grow(names, Bit.add(n, 32))
@@ -3538,9 +3538,10 @@ partial def quick(out: MutBytes, names: Bytes, i: u64, to: u64, from: u64, n: u6
   let ends := Bit.or(Bit.or(47, Bit.shl(Bit.and(style, 255), 8)), if Bit.and(style, wStop()) != 0 then 262144 else 16777216);
   if n > 64 then longLines(out, names, i, to, from, n, left, ends) else quickLines(out, names, i, to, from, n, left, ends)
 
--- Add the lines of the entries from the one at names[i..] back to the first. `prefix` says what
--- goes before each name: where it is in `a`, above bit 32, and its length.
-partial def writeLines(out: MutBytes, names: Bytes, a: Bytes, i: u64, to: u64, left: u64, style: u64, prefix: u64) : u64 :=
+-- Start a batch with one complete line. The first n bytes of path
+-- are the directory prefix. The record trailer pads the final word.
+-- Later lines can copy the prefix from this line in the output.
+partial def writeLines(out: MutBytes, names: Bytes, path: Bytes, i: u64, to: u64, left: u64, style: u64, n: u64) : u64 :=
   if byteLen(names) < 16 then noteLines(out, to, left, 0, 0, 0)
   else if i > byteLen(names) - 16 then noteLines(out, to, left, 0, 0, 0) else
   let w := byteGet64(names, i);
@@ -3548,38 +3549,37 @@ partial def writeLines(out: MutBytes, names: Bytes, a: Bytes, i: u64, to: u64, l
   let next := Bit.sub(i, Bit.shr(w, 32));
   if Bit.and(w, noLine()) != 0 then
     if Bit.and(w, leaf() + 255) = 4 && Bit.and(style, wStop()) != 0 then noteLines(out, to, left, next, i, 0)
-    else writeLines(out, names, a, skipNames(names, next), to, left, style, prefix)
+    else writeLines(out, names, path, skipNames(names, next), to, left, style, n)
   else
   let first := byteGet64(names, i + 8);
   let dash := if Bit.and(style, wDashes() + wDashed()) = 0 then 0 else dashLength(style, first);
-  let before := Bit.and(prefix, 65535) + dash;
+  if n > 17592186044416 then noteLines(out, to, left, i, 0, 1) else
+  let before := n + dash;
   let m := nameLength(w);
   if left = 0 then noteLines(out, to, 0, i, 0, 0)
   else if to > 17592186044416 then noteLines(out, to, left, i, 0, 1)
   else if to + before + m + 16 > byteLen(out) then noteLines(out, to, left, i, 0, 1)
   else
   let c0 := if dash != 0 then byteSet64(out, to, 12078) else 0;
-  let start := Bit.shr(prefix, 32);
-  let c1 := copyText(out, to + dash, a, start, Bit.add(start, Bit.and(prefix, 65535)));
+  let c1 := copyText(out, to + dash, path, 0, n);
   let mid := to + before;
   let c2 := byteSet64(out, mid, first);
   let c3 := if m > 8 then copyText(out, mid + 8, names, i + 16, i + 8 + m) else 0;
   let end := mid + m;
-  if Bit.and(w, 255) = 4 then
-    let c4 := byteSet64(out, end, Bit.or(47, Bit.shl(Bit.and(style, 255), 8)));
-    if Bit.and(w, leaf()) = 0 && Bit.and(style, wStop()) != 0 then noteLines(out, end + 2, left - 1, next, i, 0)
-    else writeLines(out, names, a, next, end + 2, left - 1, style, prefix)
-  else
-  let c4 := byteSet64(out, end, Bit.and(style, 255));
-  if byteLen(out) < 64 || Bit.and(style, wDashes()) != 0 then writeLines(out, names, a, next, end + 1, left - 1, style, prefix) else
-  let r0 := byteSet64(out, oEnd() * 8, end + 1);
+  let dir := Bit.and(w, 255) = 4;
+  let eol := Bit.and(style, 255);
+  let c4 := byteSet64(out, end, if dir then Bit.or(47, Bit.shl(eol, 8)) else eol);
+  let after := if dir then end + 2 else end + 1;
+  if dir && Bit.and(w, leaf()) = 0 && Bit.and(style, wStop()) != 0 then noteLines(out, after, left - 1, next, i, 0)
+  else if byteLen(out) < 64 || Bit.and(style, wDashes()) != 0 then writeLines(out, names, path, next, after, left - 1, style, n) else
+  let r0 := byteSet64(out, oEnd() * 8, after);
   let r1 := byteSet64(out, oLeft() * 8, left - 1);
-  let on := quick(out, names, next, end + 1, to, before, left - 1, style);
+  let on := quick(out, names, next, after, to, before, left - 1, style);
   if Bit.and(on, 1) != 0 then
     let below := Bit.sub(on - 1, Bit.shr(nameWord(names, on), 32));
     noteLines(out, byteGet64(out, oEnd() * 8), byteGet64(out, oLeft() * 8), below, on - 1, 0)
   else
-  writeLines(out, names, a, on, byteGet64(out, oEnd() * 8), byteGet64(out, oLeft() * 8), style, prefix)
+  writeLines(out, names, path, on, byteGet64(out, oEnd() * 8), byteGet64(out, oLeft() * 8), style, n)
 
 -- From now on lines are not sorted: give those that are there the ends they are written with.
 partial def unsorted(out: ByteBuf, bits: u64) : ByteBuf :=
@@ -3618,20 +3618,11 @@ partial def fill(out: ByteBuf, cfg: Bytes, a: Bytes, q: u64, names: Bytes, last:
   let dash := if Bit.and(bits, bStrip()) = 0 then 0 else if n = 0 then wDashes() else if byteGet(a, where) = 45 then wDashed() else 0;
   let style := Bit.or(if few then 0 else eolOf(bits), Bit.or(dash, if Bit.and(bits, bShared()) != 0 then 0 else wStop()));
   if byteBufLen(o1) < 64 then o1 else
-  let ready := byteBufSet64(byteBufSet64(o1, oEnd(), start), oLeft(), left);
-  -- `quick` takes the prefix from the line before; for the first one it is put there now.
-  let c := if dash != 0 then 0 else copyText(byteBufMutBytes(ready), start, a, where, Bit.add(where, n));
-  let on := if dash != 0 then i else quick(byteBufMutBytes(ready), names, i, start, start, n, left, style);
-  -- Mostly that was all, or all up to a directory to go into.
-  let entry := nameWord(names, on);
-  let dir := if Bit.and(on, 1) != 0 then on - 1 else 0;
-  let to := byteBufGet64(ready, oEnd());
-  let more := byteBufGet64(ready, oLeft());
-  let w := if dir != 0 then noteLines(byteBufMutBytes(ready), to, more, Bit.sub(dir, Bit.shr(entry, 32)), dir, 0)
-           else if entry >= decided() then noteLines(byteBufMutBytes(ready), to, more, 0, 0, 0)
-           else writeLines(byteBufMutBytes(ready), names, a, on, to, more, style, Bit.or(Bit.shl(where, 32), n));
-  let used := Bit.sub(left, byteBufGet64(ready, oLeft()));
-  let o2 := byteBufSet64(byteBufSet64(ready, oCount(), Bit.add(count, used)), oLeft(), Bit.sub(most, used));
+  -- Write the first prefix once. A speculative copy would have to be
+  -- repeated when the name is long or the output block is nearly full.
+  let w := writeLines(byteBufMutBytes(o1), names, byteSlice(a, where, byteLen(a)), i, start, left, style, n);
+  let used := Bit.sub(left, byteBufGet64(o1, oLeft()));
+  let o2 := byteBufSet64(byteBufSet64(o1, oCount(), Bit.add(count, used)), oLeft(), Bit.sub(most, used));
   -- That was all, unless there was no room or lines are not sorted from here on.
   if !few then o2 else
   let next := byteBufGet64(o2, oNext());
@@ -3893,10 +3884,22 @@ partial def teachEdges(d: ByteBuf, cfg: Bytes, text: Bytes, r: u64) : ByteBuf :=
   let next := run(byteBufBytes(d1), text, j, byteLen(text), Bit.shl(state, 3));
   teachEdges(d1, cfg, text, next)
 
+-- Learning uses offsets relative to the text, including its end marker.
+-- A basename that needs no marks can borrow the exact slice from the
+-- directory listing. Only the DFA grows while the slice is live.
+partial def teachText(d: ByteBuf, cfg: Bytes, text: Bytes) : ByteBuf :=
+  let r := matches(byteBufBytes(d), cfg, text, 0, byteLen(text), 0);
+  teachEdges(d, cfg, text, r)
+
 partial def teach(d: ByteBuf, cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, bits: u64) : ByteBuf :=
-  let p := if has(bits, bMarks()) then markedText(cfg, a, q, names, i, bits) else textOf(cfg, a, q, names, i, bits);
-  let r := matches(byteBufBytes(d), cfg, byteBufBytes(p), 0, byteBufLen(p), 0);
-  teachEdges(d, cfg, byteBufBytes(p), r)
+  let from := nameAt(i);
+  let end := Bit.add(from, nameLen(names, i));
+  if !has(bits, bFullPath()) && from <= end && end <= byteLen(names) &&
+     (!has(bits, bMarks()) || skipAscii(names, from, end) >= end) then
+    teachText(d, cfg, byteSlice(names, from, end))
+  else
+    let p := if has(bits, bMarks()) then markedText(cfg, a, q, names, i, bits) else textOf(cfg, a, q, names, i, bits);
+    teachText(d, cfg, byteBufBytes(p))
 
 -- With -t e, statFits can accept a directory only after reading it to EOF
 -- without seeing any children. A rejected name may still have matching children.
@@ -4219,11 +4222,15 @@ partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, 
   let e := noteDecided(byteBufMutBytes(names), end, Bit.and(last, 65535), Bit.shr(last, 32));
   if !lines || (!test && Bit.and(bits, bExtensions()) = 0) then names else
   let n1 := if Bit.and(bits, bExtensions()) = 0 || i != first then names else fitEnds(names, cfg, i);
-  let from := if !test then first else skipOthers(byteBufBytes(n1), first);
+  -- A resume points to the very name that had a missing transition.
+  -- Its type and extension have already been checked.
+  let from := if !test || i != first then first else skipOthers(byteBufBytes(n1), first);
   -- Most often all names are ASCII, and there is nothing to mark in them.
   let plain := Bit.and(bits, bFullPath() + bMarks()) = bMarks() && skipAscii(byteBufBytes(n1), from, end) >= end;
   let n2 := if from >= end || !test then n1
-            else if path && start > toFailure() && byteLen(d) >= 2056 then fitBatch(n1, d, from, start)
+            -- fitNames applied the basename suffix mask to the entire
+            -- batch before matching. Those exclusions survive a DFA reset.
+            else if (path || i != first) && start > toFailure() && byteLen(d) >= 2056 then fitBatch(n1, d, from, start)
             else fitNames(n1, cfg, a, q, d, from, if plain then Bit.sub(bits, bMarks()) else bits);
   -- A completed batch replaces nLines with 0 or 1. The other paths
   -- still have noLine() set for potential matches and must check them.
@@ -5320,9 +5327,11 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
     if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
     let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
-    let n2 := if at(byteBufBytes(o1), oLeft()) = 0 then n1 else padded(n1);
-    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n2), last, o1, bits);
-    work(c, cfg, if dirs = 0 then popFinished(a2, q) else a2, n2, o2, dfa, none(), bits)
+    -- A worker discards these names after reporting. The first line
+    -- reads only whole padded words, and quick checks the remaining
+    -- input before wider loads. No extra allocation is needed here.
+    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n1), last, o1, bits);
+    work(c, cfg, if dirs = 0 then popFinished(a2, q) else a2, n1, o2, dfa, none(), bits)
   else if i = lacking() then
     let s := atomicStore(c, hShallow(), 1);
     let a1 := release(again(arena, q), q);

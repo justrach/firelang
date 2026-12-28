@@ -543,9 +543,9 @@ def check_worker_lines(candidate, ref_fd, base, env):
     roots = ['oak', 'maple', 'lime', 'birch', 'pine']
     passed = 0
 
-    def compare(count, pattern, *options, delay='100000', status=0):
+    def compare(count, pattern, *options, delay='100000', status=0, paths=roots, jobs=4):
         nonlocal passed
-        args = ['-j4', '--max-buffer-time', delay, '--show-errors', *options, pattern, *roots]
+        args = [f'-j{jobs}', '--max-buffer-time', delay, '--show-errors', *options, pattern, *paths]
         ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
         sep = b'\0' if '-0' in options else b'\n'
         for result in (ref, cand):
@@ -590,6 +590,19 @@ def check_worker_lines(candidate, ref_fd, base, env):
     compare(1, '^gate$', '-0', '-t', 'd', '--max-results', '1')
     compare(0, pattern, '--quiet')
     compare(0, '^absent$', '--quiet', status=1)
+
+    # With no root operand, fd protects option-like names with ./.
+    # Cross both prefix-copy limits, counting that protection and '/'.
+    count = 0
+    for size in (0, 63, 64, 65, 191, 192, 193):
+        directory = place if not size else place / ('-' + 'p' * (size - 4))
+        for name in ('a.record', '-b.record', 'y' * 24 + '.record', 'z' * 25 + '.record'):
+            write(directory / name)
+        write(directory / 'd.record' / 'leaf.record')
+        count += 6
+    compare(count, r'\.record$', '--strip-cwd-prefix', paths=(), jobs=1)
+    compare(count, r'\.record$', '--strip-cwd-prefix', '-0', paths=())
+    compare(count, r'\.record$', '--strip-cwd-prefix=never', paths=())
     return passed
 
 
@@ -664,6 +677,25 @@ def check_batch_transitions(candidate, ref_fd, base, env):
             passed += 1
         compare([jobs, '-t', 'f', '-I', '-e', 'rs', r'^(never|other)\.rs$'], empty=True)
         passed += 1
+
+    # Retry a cold transition between names excluded by type, suffix,
+    # extension and ignore rules. Include both ASCII slices and names
+    # that need Unicode marks, and hit end-of-name at word boundaries.
+    roots = [f'cold-{k}' for k in range(5)]
+    for k, root in enumerate(roots):
+        directory = place / root
+        write(directory / '.ignore', 'ignored.rs\n')
+        for n in (7, 8, 9, 15, 16, 17, 31, 32, 33):
+            base_name = chr(97 + k) * (n - 3)
+            for name in (base_name + '.rs', base_name + '.rt', base_name + 'π.rs'):
+                write(directory / name)
+        write(directory / 'ignored.rs')
+        write(directory / 'child.rs' / 'leaf.rs')
+    for jobs in ('-j1', '-j4'):
+        for query in (['-e', 'rs', r'^[a-e]+\.rs$'], [r'^\w+\.rs$'],
+                      ['--and', r'^[a-e]+', r'π\.rs$'], ['-p', r'/child\.rs/leaf\.rs$']):
+            compare([jobs, '-t', 'f', *query, *roots])
+            passed += 1
 
     # The thirteenth byte from the end determines the answer. Enough
     # distinct suffixes fill the DFA, so learning must resume after a reset.
