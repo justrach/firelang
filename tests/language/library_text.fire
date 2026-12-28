@@ -112,6 +112,17 @@ def words(s: Bytes) : u64 := {
 #eval equal("0123456789abcdef!", "0123456789abcdef!") -- = true
 #eval equal("0123456789abcdef!", "0123456789abcdef?") -- = false
 #eval equal("abcdefgh", "abcdefghi") -- = false
+-- Overlapping word comparisons must cover the middle and both ends.
+#eval equal("abcd", "abce") -- = false
+#eval equal("abcdEFg", "abcxEFg") -- = false
+#eval equal("abcdEFg", "abcdEFg") -- = true
+#eval equal("12345678abcdefg", "12345678Xbcdefg") -- = false
+#eval equal("12345678abcdefg", "12345678abcdefg") -- = true
+#eval equal("0123456789abcdefg", "0123456789abcdefx") -- = false
+#eval std.equal_("xabc", "yabc", 1) -- = true
+#eval std.equal_("xabcdef", "yabcdef", 1) -- = true
+#eval std.equal_("xabcdefgh", "yabcdefgh", 1) -- = true
+#eval std.equal_("xabcdefghijk", "yabcdefghijz", 1) -- = false
 
 -- compare gives 0 if a comes first, 1 if they are equal and 2 if a comes after b.
 #eval compare("", "") -- = 1

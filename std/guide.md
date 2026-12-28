@@ -79,6 +79,7 @@ The library, without an import (`fire std` lists it, `fire std WORD` searches it
 | Walk through text | `lineEnd(s, i)`, `skipSpace(s, i)`, `wordEnd(s, i)`, `find(s, i, c)`, `findText(s, i, t)`: a place, `len(s)` if none |
 | Compare | `equal(s, t)`, `startsWith(s, t)`, `compare(s, t)`: 0 less, 1 equal, 2 greater |
 | Build text | `byteBuf(0)`, `push(b, c)`, `append(b, s)`, `pushMany(b, c, n)`, `setAt(b, i, c)` |
+| Little-endian 32-bit words | `push32(b, x)` appends the low four bytes. `item32(s, i)` reads the word at byte offset `4*i` and returns zero for a missing or incomplete word. |
 | Lists of numbers | `byteBuf(0)`, `push64(xs, x)`, `count(xs)`, `item(xs, i)`, `setItem(xs, i, x)`, `addItem(xs, i, x)`: adds x, a shorter list grows, `insertItem(xs, i, x)`, `removeItem(xs, i)`, `last(xs)`, `pop(xs)` |
 | Sort | `sort(xs)`, `sortRows(xs, w)` for rows of w numbers, `sortTexts(s, xs, w)` for texts `s[a..b]` |
 | Search a sorted list | `lowerBound(xs, x)`: how many are less than x, `upperBound(xs, x)`: how many are at most x |
@@ -88,6 +89,10 @@ The library, without an import (`fire std` lists it, `fire std WORD` searches it
 | Names to 0, 1, 2, ... | `mapNew(m, key)` gives a new key the next number, `mapGet(m, key)` tells it: its place in lists about the keys |
 | Go through a map | `mapNext(m, 0)`, `mapByKey(m)`, `mapByValue(m)`, `pushKey(b, m, e)`, `mapValue(m, e)` for an entry e |
 | Others | `isDigit(c)`, `isLetter(c)`, `isSpace(c)`, `toLower(c)`, `toUpper(c)`, `min(a, b)`, `max(a, b)` |
+
+Map entries keep their numbers as a map grows. The buffer format is internal.
+Newer builds can read the older links, but older builds cannot read links with cached hash bits.
+For exchange between versions, write each key and its value.
 
 Count the words of a text, and go through the entries of a map:
 

@@ -114,6 +114,19 @@ partial def std.numbers_(s: Bytes, i: u64, signs: bool, xs: ByteBuf) : ByteBuf :
 -- Byte i of s, or 0 if i is outside.
 def std.at(s: Bytes, i: u64) : u64 := if i < len(s) then s[i] else 0
 
+-- Little-endian 32-bit word i (four bytes starting at 4*i), or 0 if incomplete or outside.
+def std.item32(s: Bytes, i: u64) : u64 :=
+  if i < len(s) / 4 then byteGet32(s, i * 4) else 0
+
+-- Append the low four bytes of x, least significant first.
+def std.push32(b: ByteBuf, x: u64) : ByteBuf
+  ensures len(result) = len(b) + 4
+:= let n := len(b);
+  -- Use one capacity check and one store. Near the 2^44 byte limit
+  -- there may be room for four bytes but no room for the wider store.
+  if n <= 0x100000000000 - 8 then byteBufTrunc(push64(b, x), n + 4)
+  else push(push(push(push(b, x), x >> 8), x >> 16), x >> 24)
+
 -- byteSet(b, i, x), byteSet32 and byteSet64 with a ByteBuf b are these.
 def std.setIn_(m: MutBytes, i: u64, x: u64) : u64 requires i < len(m) := byteSet(m, i, x)
 def std.setIn32_(m: MutBytes, i: u64, x: u64) : u64 requires len(m) >= 4 && i <= len(m) - 4 := byteSet32(m, i, x)
@@ -164,8 +177,15 @@ partial def std.startsWith(s: Bytes, t: Bytes) : bool := if len(t) <= len(s) the
 partial def std.equal(a: Bytes, b: Bytes) : bool := if len(a) != len(b) then false else std.equal_(a, b, 0)
 partial def std.equal_(a: Bytes, b: Bytes, i: u64) : bool
   requires len(a) = len(b) && i <= len(a)
-:= if len(a) - i >= 8 then (if byteGet64(a, i) != byteGet64(b, i) then false else std.equal_(a, b, i + 8))
-  else if i = len(a) then true
+:= let n := len(a) - i;
+  -- Cover a short tail from both ends. The loads may overlap, but stay
+  -- inside the suffix that starts at i.
+  if n >= 8 then
+    if byteGet64(a, i) != byteGet64(b, i) then false
+    else if n > 16 then std.equal_(a, b, i + 8)
+    else n = 8 || byteGet64(a, len(a) - 8) = byteGet64(b, len(b) - 8)
+  else if n >= 4 then byteGet32(a, i) = byteGet32(b, i) && byteGet32(a, len(a) - 4) = byteGet32(b, len(b) - 4)
+  else if n = 0 then true
   else if a[i] != b[i] then false
   else std.equal_(a, b, i + 1)
 
@@ -444,6 +464,7 @@ partial def std.pushWide(b: ByteBuf, h: u64, l: u64) : ByteBuf :=
 
 -- # Maps from a text to a number. A map is a ByteBuf that starts as byteBuf(0).
 -- # The hash is fixed: do not use them for many keys from people you do not trust. An entry is a number above 0. It stays the same when the map grows. Entries are in the order of insertion.
+-- # The internal links now include hash bits. Older maps remain readable. To exchange data with an older program, write the keys and values instead of the raw buffer.
 
 -- The number of the text key, or 0 if the map does not have it.
 partial def std.mapGet(m: Bytes, key: Bytes) : u64 := std.mapValue(m, std.mapFind(m, key))
@@ -457,13 +478,15 @@ partial def std.mapAdd(m: ByteBuf, key: Bytes, x: u64) : ByteBuf := std.mapPut_(
 -- The map with the text key. A new key gets the next number of 0, 1, 2 and so on, which mapGet(m, key) then gives: the
 -- place of the key in lists about it.
 partial def std.mapNew(m: ByteBuf, key: Bytes) : ByteBuf :=
-  if std.mapFind(m, key) = 0 then std.mapPut_(m, key, 0, std.mapCount(m)) else m
+  std.mapPut_(m, key, 2, std.mapCount(m))
 
 -- How many keys the map has.
 def std.mapCount(m: Bytes) : u64 := std.item(m, 0)
 
 -- The entry of the text key, or 0.
-partial def std.mapFind(m: Bytes, key: Bytes) : u64 := let h := std.hash(key); std.item(m, std.mapSlot_(m, key, 2 + h % 1024, h / 1024))
+partial def std.mapFind(m: Bytes, key: Bytes) : u64 :=
+  let h := std.hash(key);
+  std.item(m, std.mapSlot_(m, key, 2 + h % 1024, h >> 10, h >> 41)) & 0x1ffffffffff
 
 -- The entry after e, or 0 behind the last one. mapNext(m, 0) is the first one.
 def std.mapNext(m: Bytes, e: u64) : u64 :=
@@ -499,24 +522,38 @@ partial def std.mapRanks_(m: Bytes, es: Bytes, i: u64, rows: ByteBuf) : ByteBuf 
 
 -- How it works, in words of 8 bytes: word 0 has the number of keys, words 2 to 1025 the first entry for each value of
 -- 10 bits of the hash. An entry is 4 words for the next entry by 2 more bits, the number, the length of the key and the key.
+-- A buffer holds at most 2^44 bytes, so every entry index fits in 41 bits.
+-- The other 23 bits of a link cache the high bits of the hash. A match
+-- still needs the full key. A zero tag also accepts links from older maps.
+-- On an existing key, keep = 0 replaces the value, 1 adds to it, and 2 leaves it alone.
 partial def std.mapPut_(m: ByteBuf, key: Bytes, keep: u64, x: u64) : ByteBuf :=
   let m := if len(m) < 8208 then byteBufGrow(m, 8208) else m;
   let h := std.hash(key);
-  let slot := std.mapSlot_(m, key, 2 + h % 1024, h / 1024);
-  let e := std.item(m, slot);
-  if e > 0 then std.setItem(m, e +% 4, std.mapValue(m, e) *% keep +% x)
+  let slot := std.mapSlot_(m, key, 2 + h % 1024, h >> 10, h >> 41);
+  let e := std.item(m, slot) & 0x1ffffffffff;
+  if e > 0 then (if keep = 2 then m else std.setItem(m, e +% 4, std.mapValue(m, e) *% keep +% x))
   else
     let e := len(m) / 8;
     let n := std.mapCount(m);
-    let m := std.setItem(std.setItem(m, slot, e), 0, n +% 1);
+    let m := std.setItem(std.setItem(m, slot, e | (h & 0xfffffe0000000000)), 0, n +% 1);
     let m := push64(push64(push64(push64(push64(push64(m, 0), 0), 0), 0), x), len(key));
     std.pushMany(append(m, key), 0, (8 - len(key) % 8) % 8)
 -- The place of the entry of key, or the free place where it belongs.
-partial def std.mapSlot_(m: Bytes, key: Bytes, slot: u64, h: u64) : u64 :=
-  let e := std.item(m, slot);
+partial def std.mapSlot_(m: Bytes, key: Bytes, slot: u64, h: u64, tag: u64) : u64 :=
+  let link := std.item(m, slot);
+  let e := link & 0x1ffffffffff;
   if e = 0 then slot
-  else if std.equal(m[std.mapKey(m, e)..std.mapKeyEnd(m, e)], key) then slot
-  else std.mapSlot_(m, key, e +% h % 4, h / 4)
+  else if (link >> 41 = tag || link >> 41 = 0) && std.mapMatches_(m, e, key) then slot
+  else std.mapSlot_(m, key, e +% h % 4, h >> 2, tag)
+
+-- Reject a different length before constructing a slice. Check the entry
+-- header and key extent here once, including an empty key at the very end.
+partial def std.mapMatches_(m: Bytes, e: u64, key: Bytes) : bool :=
+  if e >= len(m) / 8 || len(m) / 8 - e < 6 then false
+  else
+    let start := (e + 6) * 8;
+    if byteGet64(m, start - 8) != len(key) || len(key) > len(m) - start then false
+    else std.equal(m[start..start + len(key)], key)
 
 -- A number that looks random and depends on every byte of s.
 partial def std.hash(s: Bytes) : u64 := std.hash_(s, 0, 0x9e3779b97f4a7c15 +% len(s))

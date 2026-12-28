@@ -69,6 +69,30 @@ def alike(x: u64) : u64 := {
 }
 #eval alike(0) -- = 71234567
 
+-- Same root slot and same cached hash bits. The full keys must decide.
+def collision(a: Bytes, b: Bytes) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, a, 4);
+  mapSet(m, b, 8);
+  mapAdd(m, a, 1);
+  mapNew(m, b);
+  mapCount(m) *% 100 +% mapGet(m, a) *% 10 +% mapGet(m, b)
+}
+#eval (hash("prefix_000014960") & 0xfffffe00000003ff) = (hash("prefix_000020215") & 0xfffffe00000003ff) -- = true
+#eval collision("prefix_000014960", "prefix_000020215") -- = 258
+
+-- Links in an older map contain just the entry number. Preserve the
+-- entry and update its value in place even if its hash tag is nonzero.
+def untagged(key: Bytes) : u64 := {
+  let m := byteBuf(0);
+  mapSet(m, key, 17);
+  let e := mapFind(m, key);
+  setItem(m, 2 + hash(key) % 1024, e);
+  mapAdd(m, key, 25);
+  if mapFind(m, key) = e then mapValue(m, e) else 0
+}
+#eval untagged("older") -- = 42
+
 -- mapNext goes through the entries in the order of insertion. mapKey and mapKeyEnd say where the key is in
 -- the map, pushKey copies it, and mapValue reads the number.
 def shownEntry(b: ByteBuf, m: Bytes, e: u64) : ByteBuf := {
