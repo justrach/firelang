@@ -107,6 +107,8 @@ class IdleTest(unittest.TestCase):
 
 
 class ToolSessionTest(unittest.TestCase):
+    fresh_suites = ('tools-primary', 'tools-grep-definitions', 'tools-complete')
+
     def prepare(self, suite):
         with patch.dict(measure.os.environ, RUNNER_TEMP='/tmp', FIRE_MEASURE_BLOOD_REF=measure.BLOOD), \
                 patch.object(measure.Path, 'mkdir'), patch.object(measure.shutil, 'copyfile'), \
@@ -114,8 +116,8 @@ class ToolSessionTest(unittest.TestCase):
                 patch.object(measure, 'disclose') as disclose, patch.object(measure.subprocess, 'run') as run:
             run.return_value.returncode = 75
             rc = measure.tools(measure.Path('tmp'), measure.TOOL_SUITES[suite])
-            self.assertEqual(rc, 75 if suite in ('tools-primary', 'tools-grep-definitions') else 1)
-        if suite in ('tools-primary', 'tools-grep-definitions'):
+            self.assertEqual(rc, 75 if suite in self.fresh_suites else 1)
+        if suite in self.fresh_suites:
             verify.assert_called_once_with(measure.Path('tmp/blood'))
         else:
             verify.assert_not_called()
@@ -127,7 +129,7 @@ class ToolSessionTest(unittest.TestCase):
 
     def test_direct_source_still_checks_freshness_and_idle(self):
         with patch.dict(measure.os.environ, FIRE_MEASURE_MACOS_SOURCE='1'):
-            for suite in ('tools-primary', 'tools-grep-definitions'):
+            for suite in self.fresh_suites:
                 with self.subTest(suite=suite):
                     build, idle = self.prepare(suite)[-2:]
                     self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
@@ -157,6 +159,9 @@ class ToolSessionTest(unittest.TestCase):
     def test_definitions_preparation(self):
         self.check_preparation('grep-definitions')
 
+    def test_complete_preparation(self):
+        self.check_preparation('complete')
+
     def check_preparation(self, name):
         calls = self.prepare(f'tools-{name}')
         self.assertEqual(len(calls), 13)  # five builds, five parity tests, fetch, build, one window
@@ -176,7 +181,7 @@ class ToolSessionTest(unittest.TestCase):
                                          measure.__file__, f'sample-{name}', measure.Path('tmp')])
 
     def test_stale_session_never_launches(self):
-        for name in ('primary', 'grep-definitions'):
+        for name in ('primary', 'grep-definitions', 'complete'):
             with self.subTest(name=name):
                 self.check_stale(name)
 
@@ -192,7 +197,7 @@ class ToolSessionTest(unittest.TestCase):
             run.assert_not_called()
 
     def test_rebuilds_only_on_stale_before_launch(self):
-        for label in ('primary', 'grep-definitions'):
+        for label in ('primary', 'grep-definitions', 'complete'):
             with self.subTest(label=label):
                 self.check_rebuilds(label)
 
@@ -272,6 +277,25 @@ class ToolSessionTest(unittest.TestCase):
             self.assertEqual(fd, [*base, '4', '--out', measure.OUT / 'primary-4.json', '--parallel-only', '--only', 'fd'])
             self.assertEqual(rest, [*base, '1', '--out', measure.OUT / 'primary-1.json',
                                     '--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])
+
+    def test_complete_runs_every_report_once_even_after_exclusions(self):
+        tmp = measure.Path('tmp')
+        base = [*measure.PYTHON, 'bench/dropin/bench_normalized.py', '--corpus-root', tmp,
+                '--split', 'held', '--candidate-dir', measure.FIRE_TOOLS, '--blood-dir', tmp / 'blood',
+                '--locale', 'C', '--warmups', '2', '--rounds', '6', '--threads']
+        expected = [
+            [*base, '4', '--out', measure.OUT / 'held-4.json', '--parallel-only'],
+            [*base, '1', '--out', measure.OUT / 'held-1.json'],
+            [*base, '4', '--out', measure.OUT / 'grep-definitions.json', '--parallel-only', '--grep-definitions'],
+            [*base, '1', '--out', measure.OUT / 'everyday-awk.json', '--everyday-awk'],
+        ]
+        for codes in ((0, 0, 0, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 75, 0), (0, 0, 0, 76), (76, 1, 1, 1)):
+            results = [SimpleNamespace(returncode=code) for code in codes]
+            with self.subTest(codes=codes), patch.object(measure.build_blood_dev, 'verify_dev') as verify, \
+                    patch.object(subprocess, 'run', side_effect=results) as run:
+                self.assertEqual(measure.sample_verified(tmp, 'complete'), int(any(codes)))
+                verify.assert_called_once_with(tmp / 'blood')
+                self.assertEqual([c.args[0] for c in run.call_args_list], expected)
 
     def test_isolate_unlaunched_session(self):
         full = self.commands('tools')

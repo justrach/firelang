@@ -24,9 +24,12 @@ INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
 TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4',
-               'tools-primary': 'primary', 'tools-grep-definitions': 'grep-definitions'}
-VERIFIED_SESSIONS = ('primary', 'grep-definitions')
+               'tools-primary': 'primary', 'tools-grep-definitions': 'grep-definitions', 'tools-complete': 'complete'}
+VERIFIED_SESSIONS = ('primary', 'grep-definitions', 'complete')
+HELD_SINGLE = ('held-1', 1, [])
+HELD_FOUR = ('held-4', 4, ['--parallel-only'])
 GREP_DEFINITIONS = ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])
+EVERYDAY_AWK = ('everyday-awk', 1, ['--everyday-awk'])
 FIRE_TOOLS = Path('.fire-build/tools')
 STALE_BEFORE_LAUNCH = build_blood_dev.STALE_BEFORE_LAUNCH
 MAX_DEV_BUILDS = 4
@@ -112,6 +115,9 @@ def sample_verified(tmp, name):
         return STALE_BEFORE_LAUNCH
     if name == 'grep-definitions':
         commands = [normalized(tmp, *GREP_DEFINITIONS)]
+    elif name == 'complete':
+        # All four reports share one pair of idle windows and the same five binaries.
+        commands = [normalized(tmp, *report) for report in (HELD_FOUR, HELD_SINGLE, GREP_DEFINITIONS, EVERYDAY_AWK)]
     elif name == 'primary':
         commands = [normalized(tmp, 'primary-4', 4, ['--parallel-only', '--only', 'fd']),
                     normalized(tmp, 'primary-1', 1, ['--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])]
@@ -156,7 +162,8 @@ def verified_session(tmp, name):
 
 def tools(tmp, only=None):
     if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1' and only not in VERIFIED_SESSIONS:
-        raise SystemExit('Direct Blood builds require tools-primary or tools-grep-definitions for live dev verification')
+        raise SystemExit('Direct Blood builds require tools-primary, tools-grep-definitions or tools-complete '
+                         'for live dev verification')
     fire = FIRE_TOOLS
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:
@@ -179,8 +186,7 @@ def tools(tmp, only=None):
     # bench_normalized writes the complete report (including recursive grep
     # order diagnostics) before returning a failure for any excluded workload.
     failed = False
-    for label, n, options in (('held-1', 1, []), ('held-4', 4, ['--parallel-only']),
-                              ('everyday-awk', 1, ['--everyday-awk']), GREP_DEFINITIONS):
+    for label, n, options in (HELD_SINGLE, HELD_FOUR, EVERYDAY_AWK, GREP_DEFINITIONS):
         if only is not None and label != only:
             continue
         rc = session(label, normalized(tmp, label, n, options),
