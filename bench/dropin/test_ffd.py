@@ -625,6 +625,57 @@ def check_initial_transitions(candidate, ref_fd, base, env):
     return passed
 
 
+def check_batch_transitions(candidate, ref_fd, base, env):
+    """A cold transition late in a directory cannot erase an earlier match."""
+    place = base / 'learn-edges'
+    # A single broad root gives the workers a mix of empty, unmatched and
+    # matching siblings. Keep the results below fd's sorting threshold.
+    for n in range(17):
+        leaf = place / ('group-' + str(n) + '-' + 'x' * (n * 3))
+        leaf.mkdir(parents=True)
+        if n % 4 == 0:
+            continue
+        for name in ('alpha.rs', 'also.txt', '.alpha.rs', 'alpine.rs', 'Ω.go', 'zzzzzzzzzz.rs'):
+            write(leaf / name)
+        if n % 4 == 1:
+            write(leaf / 'a-123.rs')
+            write(leaf / 'z-rare.rs')
+    write(place / '.ignore', 'group-3-*/\n')
+    write(place / 'group-2-xxxxxx/.ignore', 'alpha.rs\n')
+    cases = (
+        ['-t', 'f', '-e', 'rs', r'^(alpha|z-rare|a-[0-9]+)\.rs$'],
+        ['-H', '-p', r'/group-[1-9]-x+/(\.alpha|z-rare)\.rs$'],
+        ['--and', r'^(a|Ω)', r'\.(rs|go)$'],
+        ['-p', '--and', '/group-', r'/(a-123|Ω)\.(rs|go)$'],
+    )
+    passed = 0
+
+    def compare(args, empty=False):
+        ref, cand = (run_tool(tool, ['-0', '--max-buffer-time', '100000', *args], place, env)
+                     for tool in (ref_fd, candidate))
+        if ref.returncode or ref.stderr or bool(ref.stdout) == empty:
+            raise AssertionError(f'invalid batch reference for {args!r}: {ref!r}')
+        if (cand.stdout, cand.stderr, cand.returncode) != (ref.stdout, ref.stderr, ref.returncode):
+            raise AssertionError(f'batch mismatch for {args!r}: expected {ref!r}, got {cand!r}')
+
+    for jobs in ('-j1', '-j4'):
+        for flags in cases:
+            compare([jobs, *flags])
+            passed += 1
+        compare([jobs, '-t', 'f', '-I', '-e', 'rs', r'^(never|other)\.rs$'], empty=True)
+        passed += 1
+
+    # The thirteenth byte from the end determines the answer. Enough
+    # distinct suffixes fill the DFA, so learning must resume after a reset.
+    rng = random.Random(1921)
+    for _ in range(96):
+        write(place / 'many-states' / ''.join(rng.choices('ab', k=80)))
+    for jobs in ('-j1', '-j4'):
+        compare([jobs, '-s', r'^[ab]*a[ab]{12}$'])
+        passed += 1
+    return passed
+
+
 def check_full_path_prefixes(candidate, ref_fd, base, env):
     """A directory prefix includes its slash but never an end-of-input marker."""
     cwd = base / 'full-prefix'
@@ -897,6 +948,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_extension_lists(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
+    passed += check_batch_transitions(candidate, ref_fd, base, env)
     passed += check_full_path_prefixes(candidate, ref_fd, base, env)
     passed += check_rule_transitions(candidate, ref_fd, base, env)
     passed += check_git_excludes(candidate, ref_fd, base)
