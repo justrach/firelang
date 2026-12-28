@@ -627,6 +627,7 @@ def check_initial_transitions(candidate, ref_fd, base, env):
                       # A hit can still require a suffix or an end assertion.
                       ['-I', 'z|bell'], ['-I', 'x|be$'], ['-I', 'a|Ω'], ['-H', '[a-c]'],
                       ['-s', '[ab]c'], ['-I', '[^x]e'], ['-H', '-I', '(?-s).x'], ['-I', '(?m)^x'],
+                      ['-H', '-t', 'd', r'^(x|a|broad|\.x)'], ['-H', '-t', 'f', r'^(\.|b|x)'],
                       ['-i', 'bEL'], ['-I', '--and', 'x|b', 'md$']):
             args = [workers, '-0', '--max-buffer-time', '100000', *flags, *roots]
             ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))

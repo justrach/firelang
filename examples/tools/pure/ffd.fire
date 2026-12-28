@@ -3960,19 +3960,31 @@ def noteDecided(names: MutBytes, i: u64, size: u64, dirs: u64) : u64 :=
   let w := byteSet64(names, nDirs() * 8, dirs);
   byteSet64(names, nAnswer() * 8, Bit.add(decided(), Bit.sub(i, size)))
 
+-- nLines records whether any entry may produce a line (bit 25) and
+-- whether such an entry still needs matching after its first byte (bit 0).
+def lineFlags(f: u64, to: u64) : u64 :=
+  let visible := Bit.and(Bit.xor(f, noLine()), noLine());
+  let pending := if to = toMatch() then 0 else Bit.shr(visible, 25);
+  Bit.or(visible, pending)
+
+theorem visibleAndPending(f: u64, to: u64) :
+  lineFlags(f, to) = (if Bit.and(f, noLine()) != 0 then 0 else if to = toMatch() then noLine() else noLine() + 1) := by decide
+
 -- Decide about the entries from names[i..] on where only their types matter, and whether the first
 -- byte with `mask` is a dot. `others` has a bit for each type not to show; `flags` goes for all, and
 -- `back` is as in decideAll. The registers of a machine have to do for this loop. Returns how far
 -- it came, which is up to an entry whose type is not known. After the last, nBack() has `back`, and
 -- nLines() has `lines`. For one pattern over raw names, look up the
 -- first transition while testing the same byte for a leading dot.
+-- The caller has selected the row once for the whole directory. An
+-- empty row leaves every eligible name to a separate matching pass.
 -- Only a terminal transition decides a name. Any missing transition or
 -- live state leaves bit 0 set for the ordinary matching pass.
 -- In a probe the directory's own rules are not known yet. Stop at the
 -- first dot name, even under -H. Up to that point only the high bits of
 -- entry headers have changed. The type, length and name still suffice for
 -- special and a fresh pass. No nBack or nLines is published on a stop.
-partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u64, flags: u64, lines: u64, d: Bytes, start: u64, probe: bool) : u64
+partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u64, flags: u64, lines: u64, row: Bytes, probe: bool) : u64
   requires byteLen(names) >= 48
 :=
   if i > byteLen(names) - 16 then
@@ -3986,13 +3998,11 @@ partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u
   if t = 0 || (probe && first = 46) then i else
   let size := Bit.and(Bit.add(Bit.and(Bit.shr(w, 8), 65535), 15), 131064);
   let hidden := if Bit.and(first, mask) = 46 then Bit.or(flags, leaf() + noLine()) else flags;
-  let to := if start > 2 && byteLen(d) >= 2056 && start <= byteLen(d) - 2056 && first != 0
-            then byteGet64(d, start + first * 8) else 0;
+  let to := if byteLen(row) >= 2048 && first != 0 then byteGet64(row, first * 8) else 0;
   let f := Bit.or(hidden, if to = toFailure() then noLine() else Bit.shl(Bit.and(Bit.shr(others, Bit.and(w, 15)), 1), 25));
-  let pending := if to = toMatch() || Bit.and(f, noLine()) != 0 then lines else Bit.or(lines, 1);
   let on := Bit.add(Bit.shl(Bit.add(Bit.shr(back, 32), if Bit.or(t, Bit.and(f, leaf())) = 4 then 1 else 0), 32), size);
   let s := byteSet64(names, i, Bit.or(Bit.or(Bit.and(w, 16777215), Bit.shl(back, 32)), f));
-  decideTypes(names, Bit.add(i, size), on, others, mask, flags, Bit.or(pending, Bit.xor(f, noLine())), d, start, probe)
+  decideTypes(names, Bit.add(i, size), on, others, mask, flags, Bit.or(lines, lineFlags(f, to)), row, probe)
 
 theorem othersGetNoLine(kinds: u64, t: u64) :
   t < 16 → Bit.shl(Bit.and(Bit.shr(Bit.xor(kinds, none()), t), 1), 25) = (if Bit.and(Bit.shr(kinds, t), 1) = 0 then noLine() else 0) := by decide
@@ -4203,8 +4213,11 @@ partial def decidePlain(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, 
   let flags := Bit.and(all, leaf() + noLine());
   let hide := if Bit.and(all, bHidden() + bListed()) != 0 then 0 else 255;
   let next := if Bit.and(i, 1) != 0 then byteBufLen(names)
-              else decideTypes(byteBufMutBytes(names), i, back, Bit.xor(Bit.shr(bits, typeShift()), none()),
-                               hide, if start = toFailure() then Bit.or(flags, noLine()) else flags, 0, d, start, probe);
+              else
+                let row := if start > 2 && byteLen(d) >= 2056 && start <= byteLen(d) - 2056
+                           then byteSlice(d, start, start + 2048) else byteSlice(d, 0, 0);
+                decideTypes(byteBufMutBytes(names), i, back, Bit.xor(Bit.shr(bits, typeShift()), none()),
+                            hide, if start = toFailure() then Bit.or(flags, noLine()) else flags, 0, row, probe);
   if next < byteBufLen(names) then byteBufSet64(names, nAnswer(), 0) else
   let last := byteBufGet64(names, nBack());
   let end := byteBufLen(names);
