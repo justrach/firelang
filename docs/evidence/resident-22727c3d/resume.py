@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 BASE = '22727c3dd50134655dec1628b52d12466f3d4ee4'
 # Full repository tree IDs from applying the original, unsplit source patches.
 TREES = {
+    'state': 'd7a2d8aef275520bf744e87def9e4f3b01d349f9',
     'retained': 'e08b60f145b1348d414499427d7b05ee143142e2',
     'relations': 'd39b1bac9a2e5037dfeb1ac721f74b970c89fabb',
     'foreground': 'd55ec3dc755d97a953c324c82c9ac6ca6287a7e9',
@@ -24,6 +25,7 @@ OPTIONS = {
     'beta': ('BETA',), 'bounds': ('ACCEL',), 'relations': ('BETA', 'ACCEL'),
     'word': ('WORD_FIRST',), 'short': ('PREFIX_CUT',), 'order': ('WORD_FIRST', 'PREFIX_CUT'),
     'foreground': ('WORD_FIRST', 'BETA', 'ACCEL'),
+    'reuse': ('PHASE',), 'both': ('WORD_FIRST', 'PHASE'),
     'off': (),
 }
 
@@ -64,7 +66,7 @@ def run(dest, source, output, mode):
     if not (live / 'interval.h').is_file():
         raise SystemExit('Expected a restored resident compiler.')
     switches = OPTIONS[mode]
-    host_text = (live / 'host.c').read_text() + (live / 'prefill.h').read_text()
+    host_text = ''.join((live / f).read_text() for f in ('host.c', 'prefill.h', 'ahead.h'))
     for k in switches:
         if 'FIRE_LIVE_' + k not in host_text:
             raise SystemExit(f'This checkout does not contain {k}. Choose the corresponding patch.')
@@ -73,7 +75,8 @@ def run(dest, source, output, mode):
     with TemporaryDirectory(prefix='fire-checkpoint-') as temp:
         fire, env = Variant.parse(PROFILE).setup(Path(temp) / 'host', dest)
         env.update({'FIRE_LIVE_' + k: str(v) for k, v in COMMON.items()})
-        env.update({'FIRE_LIVE_' + k: '1' for k in switches})
+        # PHASE=1 is observation only. PHASE=2 permits checked reuse.
+        env.update({'FIRE_LIVE_' + k: '2' if k == 'PHASE' else '1' for k in switches})
         subprocess.run(['sh', 'bootstrap/build-live.sh'], cwd=fire.parent, env=env,
                        check=True, stdout=sys.stderr)
         binary = fire.parent / '.fire-build/firelive'
