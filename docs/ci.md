@@ -1,6 +1,6 @@
 # Native regression checks
 
-[Regression tests](../.github/workflows/regressions.yml) runs on relevant pull requests and pushes to `main` and `dropin-hillclimb`. The path filters include `bootstrap/`, `runtime/` and `firec`. A manual dispatch can check another branch. New commits cancel obsolete runs on the same pull request.
+[Regression tests](../.github/workflows/regressions.yml) runs on relevant pull requests and pushes to `main` and `dropin-hillclimb`. The path filters include `bootstrap/`, `runtime/`, `firec` and `bench/miscompiled/`. Editing a regression case alone triggers the macOS checks. A manual dispatch can check another branch. New commits cancel obsolete runs on the same pull request.
 
 ## Incremental builds
 
