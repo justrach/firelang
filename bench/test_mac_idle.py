@@ -114,8 +114,8 @@ class ToolSessionTest(unittest.TestCase):
                 patch.object(measure, 'disclose') as disclose, patch.object(measure.subprocess, 'run') as run:
             run.return_value.returncode = 75
             rc = measure.tools(measure.Path('tmp'), measure.TOOL_SUITES[suite])
-            self.assertEqual(rc, 75 if suite == 'tools-primary' else 1)
-        if suite == 'tools-primary':
+            self.assertEqual(rc, 75 if suite in ('tools-primary', 'tools-grep-definitions') else 1)
+        if suite in ('tools-primary', 'tools-grep-definitions'):
             verify.assert_called_once_with(measure.Path('tmp/blood'))
         else:
             verify.assert_not_called()
@@ -127,16 +127,38 @@ class ToolSessionTest(unittest.TestCase):
 
     def test_direct_source_still_checks_freshness_and_idle(self):
         with patch.dict(measure.os.environ, FIRE_MEASURE_MACOS_SOURCE='1'):
-            build, idle = self.prepare('tools-primary')[-2:]
-            self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
-                                             measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2',
-                                             '--macos-source'])
-            self.assertIn('--verify-blood-dev', idle.args[0])
+            for suite in ('tools-primary', 'tools-grep-definitions'):
+                with self.subTest(suite=suite):
+                    build, idle = self.prepare(suite)[-2:]
+                    self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
+                                                       measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2',
+                                                       '--macos-source'])
+                    self.assertIn('--verify-blood-dev', idle.args[0])
             with self.assertRaisesRegex(SystemExit, 'tools-primary'):
                 measure.tools(measure.Path('tmp'), 'held-4')
 
+    def test_definitions_run_once(self):
+        tmp = measure.Path('tmp')
+        for code in (0, 1, 75, 76):
+            with self.subTest(code=code), patch.object(measure.build_blood_dev, 'verify_dev') as verify, \
+                    patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=code)) as run:
+                self.assertEqual(measure.sample_verified(tmp, 'grep-definitions'), int(code != 0))
+                verify.assert_called_once_with(tmp / 'blood')
+                run.assert_called_once_with([*measure.PYTHON, 'bench/dropin/bench_normalized.py',
+                                             '--corpus-root', tmp, '--split', 'held', '--candidate-dir',
+                                             measure.FIRE_TOOLS, '--blood-dir', tmp / 'blood', '--locale', 'C',
+                                             '--warmups', '2', '--rounds', '6', '--threads', '4',
+                                             '--out', measure.OUT / 'grep-definitions.json',
+                                             '--parallel-only', '--grep-definitions'])
+
     def test_primary_preparation(self):
-        calls = self.prepare('tools-primary')
+        self.check_preparation('primary')
+
+    def test_definitions_preparation(self):
+        self.check_preparation('grep-definitions')
+
+    def check_preparation(self, name):
+        calls = self.prepare(f'tools-{name}')
         self.assertEqual(len(calls), 13)  # five builds, five parity tests, fetch, build, one window
         scripts = [measure.Path(c.args[0][2]).name for c in calls if c.args[0][0] == measure.PYTHON[0]]
         self.assertEqual(scripts, ['test_fdu.py', 'test_ffd.py', 'bench_corpora.py', 'test_fgrep.py',
@@ -148,23 +170,33 @@ class ToolSessionTest(unittest.TestCase):
                                          measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2'])
         self.assertEqual(set(idle.kwargs['env']), {'PATH', 'HOME', 'TMPDIR'})
         self.assertEqual(idle.args[0], [*measure.PYTHON, 'bench/mac_idle.py', '--log',
-                                         measure.OUT / 'primary.idle.jsonl', '--min-idle', '90',
+                                         measure.OUT / f'{name}.idle.jsonl', '--min-idle', '90',
                                          '--median-idle', '95', '--attempts', '40', '--verify-blood-dev',
                                          measure.Path('tmp/blood'), '--', *measure.PYTHON,
-                                         measure.__file__, 'sample-primary', measure.Path('tmp')])
+                                         measure.__file__, f'sample-{name}', measure.Path('tmp')])
 
-    def test_stale_primary_never_launches(self):
+    def test_stale_session_never_launches(self):
+        for name in ('primary', 'grep-definitions'):
+            with self.subTest(name=name):
+                self.check_stale(name)
+
+    def check_stale(self, name):
         dev = measure.build_blood_dev
         with patch.object(subprocess, 'run') as run, patch.object(dev, 'verify_dev') as verify:
             verify.side_effect = dev.DevMoved('moved during setup')
-            self.assertEqual(measure.sample_primary(measure.Path('tmp')), measure.STALE_BEFORE_LAUNCH)
+            self.assertEqual(measure.sample_verified(measure.Path('tmp'), name), measure.STALE_BEFORE_LAUNCH)
             verify.assert_called_once_with(measure.Path('tmp/blood'))
             verify.side_effect = SystemExit('malformed receipt')
             with self.assertRaisesRegex(SystemExit, 'malformed receipt'):
-                measure.sample_primary(measure.Path('tmp'))
+                measure.sample_verified(measure.Path('tmp'), name)
             run.assert_not_called()
 
-    def test_primary_rebuilds_only_on_stale_before_launch(self):
+    def test_rebuilds_only_on_stale_before_launch(self):
+        for label in ('primary', 'grep-definitions'):
+            with self.subTest(label=label):
+                self.check_rebuilds(label)
+
+    def check_rebuilds(self, label):
         stale = measure.STALE_BEFORE_LAUNCH
         # None means the build is already stale before any idle observations.
         for codes in ([stale, 0], [stale, 1], [stale, 75], [stale] * 4, [1], [75], [0],
@@ -191,7 +223,8 @@ class ToolSessionTest(unittest.TestCase):
                 def launch(name, cmd, *, first, attempt, verify_blood_dev):
                     self.assertTrue(first)
                     self.assertEqual(verify_blood_dev, tmp / 'blood')
-                    self.assertEqual(cmd[-1], tmp)
+                    self.assertEqual(name, label)
+                    self.assertEqual(cmd, [measure.__file__, f'sample-{label}', tmp])
                     self.assertEqual(attempt, builds)
                     self.assertEqual(checked.call_count, builds)
                     self.assertIsNotNone(codes[attempt - 1])
@@ -203,7 +236,7 @@ class ToolSessionTest(unittest.TestCase):
                         patch.object(measure, 'fetch_held') as fetch, \
                         patch.object(measure.build_blood_dev, 'verify_dev', side_effect=verify) as checked, \
                         patch.object(measure, 'build_blood', build), patch.object(measure, 'session', launch):
-                    self.assertEqual(measure.primary(tmp), stale if codes[-1] is None else codes[-1])
+                    self.assertEqual(measure.verified_session(tmp, label), stale if codes[-1] is None else codes[-1])
                     fetch.assert_not_called()
                 self.assertEqual(checked.call_count, len(codes))
                 self.assertEqual(builds, len(codes))
@@ -212,16 +245,16 @@ class ToolSessionTest(unittest.TestCase):
                     self.assertEqual((receipt / 'blood.json').read_text(), str(i))
                     if codes[i - 1] is None:
                         self.assertEqual((receipt / 'before-idle.txt').read_text(), f'moved during build {i}\n')
-                        self.assertFalse((receipt / 'primary.idle.jsonl').exists())
+                        self.assertFalse((receipt / f'{label}.idle.jsonl').exists())
                     else:
-                        self.assertEqual((receipt / 'primary.idle.jsonl').read_text(), str(i))
+                        self.assertEqual((receipt / f'{label}.idle.jsonl').read_text(), str(i))
                         self.assertFalse((receipt / 'before-idle.txt').exists())
 
     def test_postbuild_lookup_failure_stops(self):
         with patch.object(measure, 'build_blood') as build, patch.object(measure, 'session') as launch, \
                 patch.object(measure.build_blood_dev, 'verify_dev', side_effect=SystemExit('failed lookup')):
             with self.assertRaisesRegex(SystemExit, 'failed lookup'):
-                measure.primary(measure.Path('tmp'))
+                measure.verified_session(measure.Path('tmp'), 'primary')
             build.assert_called_once_with(measure.Path('tmp'), 'dev', jobs=2)
             launch.assert_not_called()
 
@@ -230,7 +263,7 @@ class ToolSessionTest(unittest.TestCase):
             results = [SimpleNamespace(returncode=rc) for rc in (first, second)]
             with patch.object(measure.build_blood_dev, 'verify_dev') as verify, \
                     patch.object(subprocess, 'run', side_effect=results) as run:
-                self.assertEqual(measure.sample_primary(measure.Path('tmp')), int(bool(first or second)))
+                self.assertEqual(measure.sample_verified(measure.Path('tmp'), 'primary'), int(bool(first or second)))
                 verify.assert_called_once_with(measure.Path('tmp/blood'))
             fd, rest = [c.args[0] for c in run.call_args_list]
             base = [*measure.PYTHON, 'bench/dropin/bench_normalized.py', '--corpus-root', measure.Path('tmp'),

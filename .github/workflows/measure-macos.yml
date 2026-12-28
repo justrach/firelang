@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
       macos_source:
-        description: Compile Blood dev directly without packaging (requires primary_only)
+        description: Compile Blood dev directly for primary_only or grep_definitions_only
         type: boolean
         default: false
       single_worker_only:
@@ -16,6 +16,10 @@ on:
         default: false
       four_worker_only:
         description: Run only the four-worker tool comparison after a skipped preflight
+        type: boolean
+        default: false
+      grep_definitions_only:
+        description: Run only the four-worker recursive source lookups against fresh Blood dev
         type: boolean
         default: false
       primary_only:
@@ -38,15 +42,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Require a fresh primary session for direct source builds
-        if: inputs.macos_source && !inputs.primary_only
+      - name: Require a fresh session for direct source builds
+        if: inputs.macos_source && !inputs.primary_only && !inputs.grep_definitions_only
         run: |
-          echo 'Select primary_only to compare direct source builds.' >&2
+          echo 'Select primary_only or grep_definitions_only to compare direct source builds.' >&2
           exit 1
       - name: Reject conflicting session selections
         if: >-
           (inputs.single_worker_only && inputs.four_worker_only) ||
-          (inputs.primary_only && (inputs.single_worker_only || inputs.four_worker_only))
+          (inputs.primary_only && (inputs.single_worker_only || inputs.four_worker_only)) ||
+          (inputs.grep_definitions_only && (inputs.primary_only || inputs.single_worker_only || inputs.four_worker_only))
         run: |
           echo 'Select at most one tool session.' >&2
           exit 1
@@ -78,21 +83,21 @@ jobs:
             /usr/bin/awk -version
             shasum -a 256 .fire-build/firec
           } | tee evidence/host.txt
-      - name: Compare five tools with Blood and host references
+      - name: Check all five tools and run the selected comparison
         env:
           FIRE_MEASURE_BLOOD_REF: ${{ inputs.blood_dev && 'dev' || '' }}
           FIRE_MEASURE_MACOS_SOURCE: ${{ inputs.macos_source && '1' || '0' }}
           TOOL_SUITE: >-
             ${{ inputs.primary_only && 'tools-primary' || inputs.single_worker_only && 'tools-single' ||
-            inputs.four_worker_only && 'tools-four' || 'tools' }}
+            inputs.four_worker_only && 'tools-four' || inputs.grep_definitions_only && 'tools-grep-definitions' || 'tools' }}
         run: python -uB bench/measure_macos.py "$TOOL_SUITE" 2>&1 | tee evidence/tools.log
       # A parity exclusion, changed download or busy host fails its step.
       # Keep independent evidence without retrying a measured command.
       - name: Compare 20 hbench kernels with C
-        if: ${{ !cancelled() && !inputs.primary_only && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.primary_only && !inputs.grep_definitions_only && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py hbench 2>&1 | tee evidence/hbench.log
       - name: Run standalone 1brc on 2023 and 2024 NOAA observations
-        if: ${{ !cancelled() && !inputs.primary_only && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.primary_only && !inputs.grep_definitions_only && !inputs.single_worker_only && !inputs.four_worker_only && steps.host.outcome == 'success' }}
         run: python -uB bench/measure_macos.py weather 2>&1 | tee evidence/weather.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -103,7 +108,7 @@ jobs:
 
   historical-x64:
     name: Compare unchanged kernels with the pre-merge compiler on x86-64
-    if: github.ref == 'refs/heads/main' && !inputs.primary_only && !inputs.single_worker_only && !inputs.four_worker_only
+    if: github.ref == 'refs/heads/main' && !inputs.primary_only && !inputs.grep_definitions_only && !inputs.single_worker_only && !inputs.four_worker_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

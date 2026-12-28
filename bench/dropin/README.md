@@ -245,6 +245,8 @@ If a primary comparison was skipped **before launch**, select either `single_wor
 
 To check [four-worker recursive grep](https://github.com/justrach/firelang/issues/149) on nonempty results, search the full source tree for two function definitions. Each query runs once in filename mode and once in numbered-line mode. The development tree uses Go and the held tree uses LLVM and Clang. The queries are fixed in advance. Keep all four results, including misses and mismatches.
 
+Select `grep_definitions_only` in the [Apple Silicon workflow](../../.github/workflows/measure-macos.yml) to run just this supplement. Like `primary_only`, it checks all five Fire tools, builds all five Blood tools from `dev`, verifies the tip and executable hashes before launch and requires quiet windows before and after timing. It never retries a launched session. Keep `grep-definitions.json`, `grep-definitions.idle.jsonl`, `blood.json` and `manifest.json` together.
+
 ```sh
 python3 -B bench/dropin/bench_normalized.py --corpus-root DIR --split held \
     --candidate-dir .fire-build/tools --blood-dir .fire-build/blood \

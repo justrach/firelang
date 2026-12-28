@@ -23,10 +23,13 @@ BLOOD = '889a66e2328fad7e34522456217e9d1ddb73f9c4'
 INPUTS = Path('docs/evidence/0.0.3.13/inputs.json')
 OUT = Path('evidence')
 PYTHON = [sys.executable, '-uB']
-TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4', 'tools-primary': 'primary'}
+TOOL_SUITES = {'tools': None, 'tools-single': 'held-1', 'tools-four': 'held-4',
+               'tools-primary': 'primary', 'tools-grep-definitions': 'grep-definitions'}
+VERIFIED_SESSIONS = ('primary', 'grep-definitions')
+GREP_DEFINITIONS = ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])
 FIRE_TOOLS = Path('.fire-build/tools')
 STALE_BEFORE_LAUNCH = build_blood_dev.STALE_BEFORE_LAUNCH
-MAX_PRIMARY_BUILDS = 4
+MAX_DEV_BUILDS = 4
 
 
 def digest(path):
@@ -99,29 +102,35 @@ def normalized(tmp, label, n, options):
             '--out', OUT / f'{label}.json', *options]
 
 
-def sample_primary(tmp):
-    # Inside one idle window, fail closed on a stale build. Once launched,
-    # collect both reports exactly once, even if the first fails parity.
+def sample_verified(tmp, name):
+    # Recheck the live tip inside the idle window, immediately before launch.
+    # Run the requested reports exactly once, even if the first fails parity.
     try:
         build_blood_dev.verify_dev(tmp / 'blood')
     except build_blood_dev.DevMoved as moved:
         print(moved, file=sys.stderr)
         return STALE_BEFORE_LAUNCH
-    fd = normalized(tmp, 'primary-4', 4, ['--parallel-only', '--only', 'fd'])
-    rest = normalized(tmp, 'primary-1', 1, ['--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])
-    first = subprocess.run([*PYTHON, *fd]).returncode
-    second = subprocess.run([*PYTHON, *rest]).returncode
+    if name == 'grep-definitions':
+        commands = [normalized(tmp, *GREP_DEFINITIONS)]
+    elif name == 'primary':
+        commands = [normalized(tmp, 'primary-4', 4, ['--parallel-only', '--only', 'fd']),
+                    normalized(tmp, 'primary-1', 1, ['--only', 'awk', '--only', 'jq', '--only', 'grep', '--only', 'du'])]
+    else:
+        raise ValueError(f'unknown session: {name}')
     # No benchmark exit code, even 76, can request another launch.
-    return int(first != 0 or second != 0)
+    failed = False
+    for command in commands:
+        failed |= subprocess.run([*PYTHON, *command]).returncode != 0
+    return int(failed)
 
 
-def primary(tmp):
-    for attempt in range(1, MAX_PRIMARY_BUILDS + 1):
+def verified_session(tmp, name):
+    for attempt in range(1, MAX_DEV_BUILDS + 1):
         # Shorten the interval from checkout to freshness check. Every build
         # has finished before we start checking CPU activity.
         build_blood(tmp, 'dev', jobs=2)
         # Avoid waiting for a quiet Mac if the build is already stale.
-        # sample_primary still verifies the live tip immediately before timing.
+        # sample_verified still verifies the live tip immediately before timing.
         try:
             build_blood_dev.verify_dev(tmp / 'blood')
         except build_blood_dev.DevMoved as moved:
@@ -131,37 +140,37 @@ def primary(tmp):
                 print(moved, file=log)
             rc = STALE_BEFORE_LAUNCH
         else:
-            record = 'primary.idle.jsonl'
-            rc = session('primary', [__file__, 'sample-primary', tmp], first=True, attempt=attempt,
+            record = f'{name}.idle.jsonl'
+            rc = session(name, [__file__, f'sample-{name}', tmp], first=True, attempt=attempt,
                          verify_blood_dev=tmp / 'blood')
-        if rc != STALE_BEFORE_LAUNCH or attempt == MAX_PRIMARY_BUILDS:
+        if rc != STALE_BEFORE_LAUNCH or attempt == MAX_DEV_BUILDS:
             return rc
         # A slow build or the wait for a quiet host can outlast a dev tip.
         # Keep all receipts. Reuse the same inputs and require a new idle window.
         archive = OUT / f'stale-{attempt}'
         archive.mkdir()
-        for name in ('blood.json', record):
-            (OUT / name).rename(archive / name)
+        for filename in ('blood.json', record):
+            (OUT / filename).rename(archive / filename)
         (tmp / 'blood').rename(tmp / f'stale-{attempt}')
 
 
 def tools(tmp, only=None):
-    if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1' and only != 'primary':
-        raise SystemExit('Direct Blood builds require tools-primary for live dev verification')
+    if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1' and only not in VERIFIED_SESSIONS:
+        raise SystemExit('Direct Blood builds require tools-primary or tools-grep-definitions for live dev verification')
     fire = FIRE_TOOLS
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:
         # Let the host settle after extraction during the longer suites.
         # Keep the fd tests with buffering deadlines ahead of that activity.
-        if only == 'primary' and tool == 'fgrep':
+        if only in VERIFIED_SESSIONS and tool == 'fgrep':
             fetch_held(tmp)
         source = Path(f'examples/tools/pure/{tool}.fire')
         subprocess.run(['./firec', 'build', '--release', source, '-o', fire / tool], check=True)
         disclose(source, fire / tool)
         subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
 
-    if only == 'primary':
-        return primary(tmp)
+    if only in VERIFIED_SESSIONS:
+        return verified_session(tmp, only)
 
     # Resolve once, then use the same five binaries for every session.
     build_blood(tmp, os.environ.get('FIRE_MEASURE_BLOOD_REF') or BLOOD)
@@ -171,8 +180,7 @@ def tools(tmp, only=None):
     # order diagnostics) before returning a failure for any excluded workload.
     failed = False
     for label, n, options in (('held-1', 1, []), ('held-4', 4, ['--parallel-only']),
-                              ('everyday-awk', 1, ['--everyday-awk']),
-                              ('grep-definitions', 4, ['--parallel-only', '--grep-definitions'])):
+                              ('everyday-awk', 1, ['--everyday-awk']), GREP_DEFINITIONS):
         if only is not None and label != only:
             continue
         rc = session(label, normalized(tmp, label, n, options),
@@ -260,12 +268,13 @@ def sample(suite, tmp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    verified = {f'sample-{name}': name for name in VERIFIED_SESSIONS}
     parser.add_argument('suite', choices=[*TOOL_SUITES, 'hbench', 'weather', 'sample-hbench', 'sample-weather',
-                                          'sample-primary'])
+                                          *verified])
     parser.add_argument('tmp', nargs='?', type=Path)
     args = parser.parse_args()
-    if args.suite == 'sample-primary':
-        sys.exit(sample_primary(args.tmp))
+    if args.suite in verified:
+        sys.exit(sample_verified(args.tmp, verified[args.suite]))
     if args.suite.startswith('sample-'):
         sample(args.suite.removeprefix('sample-'), args.tmp)
     else:
