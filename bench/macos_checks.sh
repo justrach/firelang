@@ -40,6 +40,7 @@ python3 -B bench/check_partial_heap.py
 python3 -B bench/check_parallel_walk.py
 python3 -B bench/check_run.py
 python3 -B bench/check_cross_os_simd.py --require-simd
+python3 -B bench/check_simd_mix.py
 python3 -B bench/check_regloop_bugs.py --require-regloop --require-r4 --require-r5 --require-r6 --require-r7 --require-r8
 python3 -B bench/check_parallel_proofs.py
 python3 -B bench/check_proof_cache.py

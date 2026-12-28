@@ -1,0 +1,38 @@
+-- Add 1 before dividing by 2 to round halves up. The sum needs more than a byte.
+def average64(d: MutBytes, a: Bytes, b: Bytes) : u64
+  requires len(d) >= 64 && len(a) >= 64 && len(b) >= 64
+:= simdMix8(d, 0, 1, 1, a, 0, 1, b, 0, 1)
+
+def averageLast(x: u64, y: u64) : u64 := {
+  let a := byteBuf(64);
+  let b := byteBuf(64);
+  let d := byteBuf(64);
+  set(a, 63, x);
+  set(b, 63, y);
+  let r := average64(byteBufMutBytes(d), a, b);
+  if r = 0 then at(d, 63) else 256
+}
+#eval averageLast(0, 1) -- = 1
+#eval averageLast(255, 255) -- = 255
+#eval averageLast(201, 3) -- = 102
+
+-- The sum wraps at 16 bits before the shift. The block leaves both ends of d intact.
+def scale64(d: MutBytes, s: Bytes, bias: u64, weight: u64) : u64
+  requires len(d) >= 66 && len(s) >= 65
+:= simdMix8(d, 1, bias, 9, s, 1, weight)
+
+def scaled(bias: u64, weight: u64, i: u64) : u64 := {
+  let s := byteBuf(65);
+  let d := byteBuf(66);
+  set(s, 1, 1);
+  set(s, 64, 255);
+  set(d, 0, 23);
+  set(d, 65, 45);
+  let r := scale64(byteBufMutBytes(d), s, bias, weight);
+  if r = 0 then at(d, i) else 256
+}
+#eval scaled(0, 65535, 0) -- = 23
+#eval scaled(0, 65535, 1) -- = 127
+#eval scaled(255, 65535, 64) -- = 0
+#eval scaled(257, 65537, 64) -- = 1
+#eval scaled(0, 65535, 65) -- = 45

@@ -21,6 +21,7 @@ byteBufDrop(b) : u64 -- free it now
 byteBufMutBytes(b) : MutBytes -- all bytes of b
 byteBufMut(b, i, j) : MutBytes -- the bytes from i up to j
 byteSet(m, i, x) : u64 -- set byte i of a parameter m; the result is the stored byte. Also byteSet32 and byteSet64, which count i in bytes
+simdMix8(d, i, bias, shift, s, j, weight, ...) : u64 -- mix 1 to 32 blocks of 64 bytes into d at i. Add bias and weighted bytes modulo 65536, shift right by a literal 0 to 15, store the low byte and return 0
 # Buffer: an array of n numbers
 buffer(n) : Buffer -- n zeros; a[i], len(a) and set(a, i, x) work on it
 borrow(a) : View -- to read it in another function

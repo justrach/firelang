@@ -459,6 +459,24 @@ The prover knows that the result is at most `stop - i`, so a count can be an ind
 
 The call compares 64 bytes at a time (128 on [x86-64-v3](native.md#x86-64-v3)) and never reads outside the range. Its work is a loop of its own: use it once for a long range. In a self-tail loop that calls it directly, the loop keeps its state in the frame, so for a few bytes per step a plain loop is the better choice. `bench/check_byte_masks.py` compares it with byte-by-byte C, and [WideBytes.lean](../proofs/WideBytes.lean) proves why the vector lanes have to be added up every 63 rounds.
 
+## Mixing byte blocks
+
+`simdMix8(d, i, bias, shift, s, j, weight, ...)` writes 64 bytes at offset `i` and returns 0.
+Supply 1 to 32 triples `(s, j, weight)`. For each lane `k` from 0 through 63, Fire adds
+`bias` and all the products `s[j + k] * weight` modulo 65536, shifts the unsigned sum
+right by `shift`, and stores the low byte at `d[i + k]`.
+
+Use a named `MutBytes` parameter for `d` and named `Bytes` parameters for the sources.
+The numbers are `u64`, with a literal from 0 through 15 for `shift`. Prove that each
+block fits, for example `len(s) >= 64 && j <= len(s) - 64`. Use the operation in a
+function body only. This example averages two blocks, rounding halves up.
+
+```fire
+def average64(d: MutBytes, a: Bytes, b: Bytes) : u64
+  requires len(d) >= 64 && len(a) >= 64 && len(b) >= 64
+:= simdMix8(d, 0, 1, 1, a, 0, 1, b, 0, 1)
+```
+
 ## Changes that can affect old programs
 
 Changes after 0.0.3.12 that can affect old programs: a handler after `let` gives a value (add `return` to leave the function), and names of the library are known everywhere, so a misspelled name can mean one of them. Nothing changes for a `def` that is total: only a `def` that calls a loop, which was refused before, counts as partial.

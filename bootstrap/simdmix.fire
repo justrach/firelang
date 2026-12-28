@@ -1,0 +1,35 @@
+-- simdMix8(dst, at, bias, shift, src, offset, weight, ...). Width 64.
+-- Require named parameters, exactly one mutable destination and 1..32
+-- read-only terms. The existing slice ABI excludes write/read aliasing.
+def mxTy(t,d,a,i):=if d=0 then(if i<7||i%3!=1 then aC(po(t),"incomplete simdMix8")else 0)else if i>=100 then aC(po(t),"too many simdMix8 arguments")else let h:=if i=0 then 10 else if i>3&&i%3=1 then 9 else 1;let q:=tE(d,a,0);if h!=q||h!=1&&ce(d)!=5||i=3&&a5(d)>15 then aC(po(t),"invalid simdMix8 operand")else mxTy(t,e5(d),a,i+1)
+def mxCa(e,a):=let t:=e1(e);let c:=if ce(107)!=0 then tyCe(t,"simdMix8")else mxTy(t,e2(e),a,0);let k:=On(108)+put(e,170);1
+-- The length guard precedes subtraction. Never test (index + 64) mod 2^64.
+def mxC(e,d,i):=if d=0 then 0 else let t:=smBlk(e,170,d);mxC(e,e5(e5(e5(if i=0 then e5(d)else d))),1)
+-- Evaluate operands in source order before using any SIMD scratch state.
+def mxE(a):=if a=0 then 0 else let k:=if aO()then xP(a,false)else BG(a,false);mxE(e5(a))
+-- ARM64. x9 is the addressed block, x10 the offset or coefficient.
+-- v16..23 hold the eight groups of eight u16 sums. v24..27 are four
+-- contiguous loads, v28 the zero-extended half and v31 the coefficient.
+def mxPt(d):=aE(9,b6(d))+aE(10,b6(e5(d)))+qA(4181721385,2332688681)
+def mxB(i):=if i=8 then 0 else let a:=eI(1320164880+i);mxB(i+1)
+def mxM(i):=if i=8 then 0 else let a:=qA(789096220+i/2*32+i%2*1073741824,1316984720+i);mxM(i+1)
+-- Always accumulate x * (weight & 255) using widening byte multiplies.
+-- For weights >= 256 add x * (weight & 0xff00). Only the low word matters.
+-- B.LO skips the AND, DUP and eight USHLL/MLA pairs.
+def mxL(i):=if i=8 then 0 else let a:=eI(775914256+i/2*32+i%2*1073741824+i);mxL(i+1)
+def mxT(a):=if a=0 then 0 else let b:=e5(e5(a));let c:=mxPt(a)+eI(1279271224)+aE(10,b6(b))+eI(1308691807)+mxL(0)+qA(4043571551,1409286755)+eI(303570250)+eI(1308757343)+mxM(0);mxT(e5(b))
+-- For shifts 1..8 SHRN fuses logical shift and low-byte extraction.
+-- Otherwise use USHR (identity for zero) and UZP1 on even bytes.
+def mxN(i,s):=if i=8 then 0 else let v:=252216856+(8-s)*65536+i*32+i/2;let t:=if s>0&&s<=8 then qA(v,v+1073741856)else let h:=1864369680-s*65536+i*33;let u:=if s=0 then 0 else qA(h,h+33);eI(1309743640+i*65568+i/2);mxN(i+2,s)
+def mxArm(e,n):=let a:=e2(e);let b:=e5(e5(a));let s:=e5(b);let t:=mxE(a)+aE(10,b6(b))+eI(1308757328)+mxB(1)+mxT(e5(s))+mxN(0,eN(s))+mxPt(a)+eI(1275076920);aH(31,n)
+
+-- simdMix8: SSE2, four iterations of sixteen bytes each. Argument slots
+-- are ready before entry. Only rax, rcx, rdx and xmm0..5 are clobbered.
+-- Broadcast the low word by duplicating it within dword 0, then across dwords.
+def xmB(a,r):=aJ(0,b6(a))+xbMd(r,0)+aG(97,r,r)+aG(112,r,r)+a7(0)
+-- Unaligned load/store at slice.data + offset + rdx (0,16,32,48).
+def xmS(a,w:bool,r):=aJ(0,b6(a))+aJ(1,b6(e5(a)))+a3(72,139,0)+aN(3,0,1)+xbDq(w,r,0,2,0)
+-- Zero-extend the two halves into 16-bit lanes and accumulate modulo 65536.
+def xmT(a):=if a=0 then 0 else let k:=e5(e5(a));let t:=xmS(a,false,2)+aG(111,3,2)+aG(96,2,5)+aG(104,3,5)+xmB(k,4)+aG(213,2,4)+aG(213,3,4)+aG(253,0,2)+aG(253,1,3);xmT(e5(k))
+-- Mask before PACKUSWB to keep the low byte instead of saturating.
+def xmMix(e,p):=let a:=e2(e);let b:=e5(e5(a));let s:=e5(b);let n:=eN(s);let t:=aN(51,2,2)+aG(239,5,5);let l:=pc();let u:=xmB(b,0)+aG(111,1,0)+xmT(e5(s))+aG(113,2,0)+a7(n)+aG(113,2,1)+a7(n)+aG(117,4,4)+aG(113,2,4)+a7(8)+aG(219,0,4)+aG(219,1,4)+aG(103,0,1)+xmS(a,true,0)+aX(10,2,16)+aX(15,2,64)+xA(a9(130),l)+aN(51,0,0);aM(0,p)
