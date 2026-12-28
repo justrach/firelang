@@ -2,6 +2,24 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 41eb5e6c and Blood dev at 3edf82ef
+
+**All seven four-worker file searches matched the reference. The host was too busy to establish a speed winner.** The [December 28 run](https://github.com/justrach/firelang/actions/runs/52276749462) built the five Fire tools with the seed-built compiler and compiled all five Blood tools directly from [Blood dev at 3edf82ef](https://github.com/anomalyco/blood/commit/3edf82efc987e08360af83c4bbec786f4f72ce50) using Blood 0.0.25. The runner verified the live commit and all five executable hashes immediately before timing at 11:02 UTC.
+
+On the virtual M1, Fire passed 132,921 applicable host comparisons. The installed jq limited eight additional checks. In the public file workloads, Fire matched **44 of 44** and Blood matched **41 of 44**. Both passed the separate fileless awk control.
+
+| Tool | Workers | Fire matched host | Blood matched host |
+|---|---:|---:|---:|
+| `ffd` | 4 | 7/7 | 7/7 |
+| `fawk` | 1 | 11/11 | 8/11 |
+| `fdu` | 1 | 3/3 | 3/3 |
+| `fgrep` | 1 | 12/12 | 12/12 |
+| `fjq` | 1 | 11/11 | 11/11 |
+
+The run failed on three Blood output comparisons (`awk-csv-group`, `awk-count-key` and `awk-log-stats`). CPU idle fell from 92% minimum and 98.5% median before measurement to 82% minimum and 90% median afterward. We excluded all timings from this session. An [earlier attempt](https://github.com/justrach/firelang/actions/runs/52268378076) stopped before measurement when Blood dev advanced during four successive builds.
+
+[Source, binary and output hashes plus idle samples](evidence/macos-41eb5e6c/results.json) · [Trust manifests, symbols and linked libraries](evidence/macos-41eb5e6c/disclosures.txt)
+
 ## Post-merge coverage
 
 The [post-merge measurements requested in #171](https://github.com/justrach/firelang/issues/171) use sessions that passed both idle checks on virtual M1 hosts. The runs used different source revisions, so their results stay separate.
