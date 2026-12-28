@@ -40,7 +40,7 @@ Try removing `% n`. Fire can no longer prove the promise. With eight slots, `nex
 [Get the latest release](https://github.com/justrach/firelang/releases/latest) for macOS, Linux or Windows.
 
 > [!WARNING]
-> Fire 0.0.3.13 can silently miscount zero bits on ARM64 and Linux x64-v3 if the count also controls when the loop stops. If your program uses this pattern, [build from the current checkout](#build-from-a-checkout) and recompile it with the [fix on main](https://github.com/justrach/firelang/commit/153575cb). [See the example and affected targets](https://github.com/justrach/firelang/issues/192).
+> **Rebuild affected programs with [Fire 0.0.3.14](docs/releases/v0.0.3.14.md) or later.** Fire 0.0.3.13 can silently miscount zero bits on ARM64 and Linux x64-v3 when the count also controls when the loop stops. Recompile the affected objects and relink the program. [See the example and affected targets](https://github.com/justrach/firelang/issues/192).
 
 - **To write Fire programs**, choose the native kit for your OS and CPU. It includes the compiler and Z3. Keep the hidden `.fire-build` directory when extracting it. You’ll also need a system linker, or Zig on Windows.
 - **To use the five utilities**, choose a tools archive. On Linux x64, choose the baseline build unless your CPU supports x86-64-v3.
@@ -108,7 +108,7 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 ### How fast are the tools?
 
-On an M3 Ultra, all five packaged utilities led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
+On an M3 Ultra, all five utilities packaged with Fire 0.0.3.13 led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 
 On the [M3 Ultra with Blood dev at abc646a5](docs/blood-dev-macos.md#fire-d59cf64f-and-blood-dev-at-abc646a5), Fire matched all 136 reference cases and Blood matched 128. Fire led four of five averages on comparable cases. **Four-worker file search was effectively tied.** `ffd` took 0.71% less time overall, but the lead changed with tree order. `fdu` took 0.73% more time than `bdu`. The Mac missed both idle checks, so this run cannot qualify a release.
 

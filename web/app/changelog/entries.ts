@@ -29,11 +29,50 @@ const RELEASES_BASE = 'https://github.com/justrach/firelang/releases/tag/';
 
 export const changelog: ReleaseEntry[] = [
   {
+    version: '0.0.3.14',
+    tag: 'v0.0.3.14',
+    date: '28 December 2026',
+    isoDate: '2026-12-28',
+    latest: true,
+    title: 'Hotfix for zero-bit counts with a changing loop bound',
+    summary: 'Fire 0.0.3.13 could silently return the wrong count on ARM64 and Linux x64-v3 when the count also determined the last bit to examine.',
+    note: 'Upgrade the compiler, recompile affected objects and relink the program.',
+    highlights: [
+      {
+        category: 'Compiler',
+        title: 'Check the loop bound before optimizing',
+        detail: 'The compiler now verifies that the upper bound stays fixed. The regression test covers three code layouts.',
+      },
+      {
+        category: 'Pure-Fire CLIs',
+        title: 'More reliable directory traversal and disk usage',
+        detail: 'ffd handles paths near the system limit. On macOS, fdu now accounts for resource forks and rounds apparent sizes per item.',
+      },
+    ],
+    releaseUrl: RELEASES_BASE + 'v0.0.3.14',
+  },
+  {
+    version: '0.0.3.13',
+    tag: 'v0.0.3.13',
+    date: '25 December 2026',
+    isoDate: '2026-12-25',
+    title: 'Native code fixes and incremental proof checking',
+    summary: 'Fire fixed incorrect code generation on x86-64 and ARM64 and added proof reuse for checks, tests and builds.',
+    note: 'Rebuild existing programs and native objects with the compiler, runtime and headers from the same kit.',
+    highlights: [
+      {
+        category: 'Runtime',
+        title: 'More file timestamps',
+        detail: 'The larger Stat record includes access, modification and change timestamps.',
+      },
+    ],
+    releaseUrl: RELEASES_BASE + 'v0.0.3.13',
+  },
+  {
     version: '0.0.3.12',
     tag: 'v0.0.3.12',
     date: '21 December 2026',
     isoDate: '2026-12-21',
-    latest: true,
     title: 'Cross-OS SIMD byte idioms, Slice/ByteBuf register-loop promotion & inlining, and 180 audited Lean 4 proofs',
     summary:
       'Lands generic x86-64 SSE2 and ARM64 NEON byte-slice/fill lowering across all six OS/CPU targets, Slice/MutSlice and linear ByteBuf register-loop promotion with zero-frame inner-loop inlining and destination coalescing, a thread-local ByteBuf pool with ByteBuf.fill/reserve/push64 and bytesWordsLt, zero-frame volatile-only register safety fixes on x86-64, and six new Lean 4 soundness modules (180 audited compiler-pass theorems across 11 modules; 14 proofs/*.lean files total).',
