@@ -29,7 +29,7 @@ MUTATIONS = [
     ('the name starts too early', 'p - entry + e.name.attr_dataoffset', 'p - entry + e.name.attr_dataoffset - 4'),
     ('what fstatat had to say is lost', 'count += (uint64_t)pack_stat_rec(dst, fd, entry + at, (uint64_t)n)', 'count += 0'),
     ('only the first record of a call', 'i < nent && end - cur >= 4', 'i < 1 && nent && end - cur >= 4'),
-    ('an error is the end', 'if (nent < 0) { err = clamp_err(map_errno(errno), 0, 0); break; }', 'if (nent < 0) break;'),
+    ('an error is the end', 'if (nent < 0) { err = map_errno(errno, BASIC_ERRORS); break; }', 'if (nent < 0) break;'),
 ]
 
 

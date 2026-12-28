@@ -105,7 +105,7 @@ LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c
 sh bootstrap/build.sh --seed
 ```
 
-The [runtime audit](../../bench/check_audit_policy.py) checks the full physical count and shows how much of `runtime/os.c` each target compiles. The 477-line ceiling prevents further growth while we work toward the physical target of about 400 lines. Preprocessing counts nonblank lines from this file alone, with a limit of 400 on each target. Run the macOS check with Xcode and the Linux check with Zig for both glibc and musl. Both checks cover ARM64 and x64.
+The [runtime audit](../../bench/check_audit_policy.py) checks the full physical count and shows how much of `runtime/os.c` each target compiles. The 475-line ceiling prevents further growth while we work toward the physical target of about 400 lines. Preprocessing counts nonblank lines from this file alone, with a limit of 400 on each target. Run the macOS check with Xcode and the Linux check with Zig for both glibc and musl. Both checks cover ARM64 and x64.
 
 ```sh
 python3 -B bench/check_audit_policy.py --source-only --os-targets macos

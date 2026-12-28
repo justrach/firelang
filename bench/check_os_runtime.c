@@ -683,6 +683,14 @@ static void many_name(char *out, size_t size, const char *dir, int i) {
 }
 
 static void test_wave3a_os(const char *root) {
+    /* A shared conversion must keep CLOCK_MONOTONIC in nanoseconds. */
+    struct timespec lo, hi;
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &lo) == 0);
+    uint64_t ticks = fire_os_clock_ns();
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &hi) == 0);
+    CHECK((uint64_t)lo.tv_sec * 1000000000ull + (uint64_t)lo.tv_nsec <= ticks);
+    CHECK(ticks <= (uint64_t)hi.tv_sec * 1000000000ull + (uint64_t)hi.tv_nsec);
+
     /* now: seconds since the epoch */
     uint64_t before = (uint64_t)time(NULL), now = fire_os_now();
     CHECK(now >= before && now <= (uint64_t)time(NULL) + 1); /* time() may lag behind the clock by a tick */
@@ -707,6 +715,11 @@ static void test_wave3a_os(const char *root) {
     CHECK(getcwd(ref_cwd, sizeof(ref_cwd)) != NULL);
     CHECK(cwd->len == strlen(ref_cwd) && memcmp(cwd->data, ref_cwd, cwd->len) == 0);
     CHECK(fire_os_getcwd(NULL) == FIRE_OS_ERR_INVALID);
+    char missing[512];
+    join_path(missing, sizeof(missing), root, "does-not-exist");
+    FireBytes absent = cbytes(missing);
+    CHECK(fire_os_realpath(&absent, cwd) == FIRE_OS_ERR_MISSING && !cwd->len);
+    CHECK(fire_os_errno() == ENOENT);
     CHECK(fire_os_buf_free(cwd) == 0);
 
     /* map_file: non-empty regular file, trunc+push promote, format promote, grow promote, 0-byte, pipe, dir, invalid fd */
