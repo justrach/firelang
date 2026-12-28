@@ -75,12 +75,12 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
         path.write_text('#!/bin/sh\nset -eu\n' + body)
         path.chmod(0o755)
 
-    def build(self, ref='dev', host=('Darwin', 'arm64'), only=None, jobs=1):
+    def build(self, ref='dev', host=('Darwin', 'arm64'), only=None, jobs=1, macos_source=False):
         with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value=host[0]), \
                 patch.object(dev.platform, 'machine', return_value=host[1]), \
                 patch.dict(os.environ, GH_TOKEN='dummy', GITHUB_TOKEN='dummy', BLOOD_RELEASE_REPO='wrong'):
             before = os.environ['PATH']
-            dev.build(self.out, ref, only, jobs=jobs)
+            dev.build(self.out, ref, only, jobs=jobs, macos_source=macos_source)
             self.assertEqual(os.environ['PATH'], before)
 
     def verify(self, only=None, host=('Darwin', 'arm64')):
@@ -150,6 +150,109 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
             for tool, meta in info['tools'].items():
                 self.assertEqual(meta['version'], version)
                 self.assertEqual(meta['sha256'], hashlib.sha256((self.out / tool).read_bytes()).hexdigest())
+
+    def source_fixture(self):
+        # A rejected archive must stay rejected. Direct builds use a fresh workspace.
+        self.script('build.sh', 'exit 99\n')
+        with (self.release / 'lib.sh').open('a') as f:
+            f.write('app_of() { if [ "$1" = bawk ]; then echo bawk2; else echo "$1"; fi; }\n')
+        for path in ('std', 'pkg', 'apps/bdev', 'tools', 'compiler'):
+            (self.repo / path).mkdir(parents=True)
+            (self.repo / path / 'stub').touch()
+        for tool in dev.TOOLS:
+            app = 'bawk2' if tool == 'bawk' else tool
+            package = self.repo / 'apps' / app
+            package.mkdir()
+            (package / 'package.blood').write_text(f'{app}.main\n')
+        (self.repo / 'tools/release-tarball-lib.sh').write_text("""
+rt_args() {
+    test "$1 $2 $3" = "--channel dev --app"
+    test "$7" = "$BLOOD_SEED_DIR/blood"
+    entry=$(cat "apps/$4/package.blood")
+}
+""")
+        self.git('add', 'std', 'pkg', 'apps', 'tools', 'compiler')
+        return self.snapshot()
+
+    def test_macos_source(self):
+        sha = self.source_fixture()
+        with self.assertRaises(subprocess.CalledProcessError) as rejected:
+            self.build(only='bfd')
+        self.assertEqual(rejected.exception.returncode, 99)
+        self.assertFalse(self.out.exists())
+
+        run = subprocess.run
+        stages = {tool: [] for tool in dev.TOOLS}
+
+        def source_tool(cmd, **kwargs):
+            if cmd[1] != '--db' and cmd[0] not in ('/usr/bin/strip', '/usr/bin/codesign'):
+                return run(cmd, **kwargs)
+            env = kwargs['env']
+            base = Path(env['RUNNER_TEMP'])
+            tool = base.name
+            app = 'bawk2' if tool == 'bawk' else tool
+            binary = Path(env['BLOOD_SEED_DIR']).parent / 'bin' / tool
+            if cmd[1] == '--db':
+                self.assertEqual(cmd[0], Path(env['BLOOD_SEED_DIR']) / 'blood')
+                self.assertEqual(cmd[2], base / 'db')
+                workspace = kwargs['cwd']
+                self.assertEqual(workspace, base / 'workspace')
+                self.assertEqual({p.name for p in (workspace / 'apps').iterdir()}, {app, 'bdev'})
+                self.assertFalse((workspace / 'compiler').exists())
+                self.assertEqual((workspace / 'workspace.blood').read_text(),
+                                 f'Workspace {{ members: ["std", "pkg/**", "apps/{app}"] }}\n')
+                if cmd[3] == 'load':
+                    self.assertEqual(cmd[4:], ('--stage-only', '.'))
+                else:
+                    self.assertEqual(cmd[3:], ('build', '--target', 'arm64-apple-darwin', app + '.main', '-o', binary))
+                    binary.write_text(f'#!/bin/sh\necho {tool} 1.2.3\n')
+                    binary.chmod(0o755)
+                stages[tool].append(cmd[3])
+            else:
+                self.assertEqual(cmd[-1], binary)
+                stages[tool].append(cmd[:-1])
+            return subprocess.CompletedProcess(cmd, 0)
+
+        def fail_signature(cmd, **kwargs):
+            if cmd[:2] == ('/usr/bin/codesign', '--verify'):
+                raise subprocess.CalledProcessError(1, cmd)
+            return source_tool(cmd, **kwargs)
+
+        with patch.object(subprocess, 'run', fail_signature), self.assertRaises(subprocess.CalledProcessError):
+            self.build(only='bfd', macos_source=True)
+        self.assertFalse(self.out.exists())
+        stages['bfd'].clear()
+        with patch.object(subprocess, 'run', source_tool):
+            self.build(jobs=3, macos_source=True)
+        self.verify()
+        info = json.loads((self.out / 'provenance.json').read_text())
+        self.assertEqual((info['commit'], info['build_method']), (sha, 'macos-source'))
+        self.assertEqual(info['seed']['archive_sha256'], self.hash)
+        self.assertEqual(info['tools']['bawk']['entry'], 'bawk2.main')
+        for tool in dev.TOOLS:
+            self.assertEqual(stages[tool], ['load', 'build', ('/usr/bin/strip', '-x'),
+                                            ('/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none'),
+                                            ('/usr/bin/codesign', '--verify', '--strict', '--verbose=2')])
+            self.assertNotIn('archive_sha256', info['tools'][tool])
+            self.assertEqual(info['tools'][tool]['sha256'], dev.digest(self.out / tool))
+
+    def test_macos_source_rejects_invalid_inputs(self):
+        with self.assertRaisesRegex(SystemExit, 'requires macOS'):
+            self.build(host=('Linux', 'x86_64'), macos_source=True)
+        with self.assertRaisesRegex(SystemExit, 'known Blood tool'):
+            self.build(only='../bfd', macos_source=True)
+        self.source_fixture()
+        (self.repo / 'apps/bfd/package.blood').write_text('--target\n')
+        self.git('add', 'apps')
+        self.snapshot()
+        with self.assertRaisesRegex(SystemExit, 'invalid entry point'):
+            self.build(only='bfd', macos_source=True)
+        with (self.release / 'lib.sh').open('a') as f:
+            f.write('app_of() { echo ../bfd; }\n')
+        self.snapshot()
+        with self.assertRaisesRegex(SystemExit, 'invalid app directory'):
+            self.build(only='bfd', macos_source=True)
+        self.assertFalse(self.out.exists())
 
     def test_no_other_compiler_on_seed_loss(self):
         path = self.release / 'build.sh'

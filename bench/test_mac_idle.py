@@ -125,6 +125,16 @@ class ToolSessionTest(unittest.TestCase):
     def commands(self, suite):
         return [c.args[0] for c in self.prepare(suite) if 'bench/mac_idle.py' in c.args[0]]
 
+    def test_direct_source_still_checks_freshness_and_idle(self):
+        with patch.dict(measure.os.environ, FIRE_MEASURE_MACOS_SOURCE='1'):
+            build, idle = self.prepare('tools-primary')[-2:]
+            self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
+                                             measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2',
+                                             '--macos-source'])
+            self.assertIn('--verify-blood-dev', idle.args[0])
+            with self.assertRaisesRegex(SystemExit, 'tools-primary'):
+                measure.tools(measure.Path('tmp'), 'held-4')
+
     def test_primary_preparation(self):
         calls = self.prepare('tools-primary')
         self.assertEqual(len(calls), 13)  # five builds, five parity tests, fetch, build, one window

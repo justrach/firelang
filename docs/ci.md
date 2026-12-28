@@ -46,7 +46,9 @@ The [OS shim checks](../examples/tools/README.md) report both the physical line 
 
 ## Apple Silicon
 
-The macOS release checks run [standalone compiler regressions](../bench/miscompiled/) in three code layouts, including [a zero-bit count that changes its own loop bound](../bench/miscompiled/bit_scan_moving.fire). The [download smoke test](../tools/smoke_cli.py) also builds and runs this case with each installed compiler in both default and release mode. On compatible Linux x64 hosts it also checks the x64-v3 target. The [runner](../bench/check_miscompiled.py) reports any programs it skips because they require GMP.
+The macOS release checks run [standalone compiler regressions](../bench/miscompiled/) in three code layouts, including [a zero-bit count that changes its own loop bound](../bench/miscompiled/bit_scan_moving.fire). The [runner](../bench/check_miscompiled.py) reports any programs it skips because they require GMP. Apple Silicon also runs [optimized and fallback comparison trees](../bench/check_threshold.py) and [floating-point rounding checks](../bench/check_float_rounding.py).
+
+The [download smoke test](../tools/smoke_cli.py) builds and runs the zero-bit count with each installed compiler in both default and release mode. On compatible Linux x64 hosts it also checks the x64-v3 target.
 
 The pull request job uses macOS 26 and checks the installed SDK before compiling all Metal services with and without the build cache. The [macOS script](../bench/macos_checks.sh) is shared with release packaging. After the seed build, reproduce the checks with the following commands.
 
@@ -84,3 +86,5 @@ The interval optimization formerly called `wordIntervals` uses `thFu`, `tB` and 
 The [regression workflow](../.github/workflows/regressions.yml) runs the five reference suites on baseline Linux x64 and in a separate Linux x64-v3 job. The [download workflow](../.github/workflows/downloads.yml) exercises the packaged tools on native Linux ARM64 and macOS ARM64. The Windows smoke jobs exercise x64 and ARM64 archives. The release workflow uses the notes in `docs/releases/v<VERSION>.md` and checks that the tested commit is still the head of `main` before publishing.
 
 For independent Linux timing, dispatch [the held-out comparison](../.github/workflows/dropin-held.yml) on `main`. It records benchmark results separately from the build and conformance jobs.
+
+For the [Apple Silicon comparison](../.github/workflows/measure-macos.yml), select `primary_only` to compare four-worker file search and the other four tools at one worker. Select `macos_source` as well to build Blood directly from its live `dev` branch with the pinned upstream compiler. This option creates local executables only. It checks Darwin signatures and records the build method in `blood.json`. The default still requires upstream release archives. Both modes require the same host checks, idle windows and fresh commit at launch.
