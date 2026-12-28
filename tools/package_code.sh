@@ -3,6 +3,24 @@
 # Copy an explicit file list, never .fire-build state, sessions or profiles.
 set -eu
 [ "$#" = 1 ] && [ -n "$1" ] || { echo 'usage: ./firec code package NEW_DIRECTORY' >&2; exit 2; }
+# Keep an explicit allowlist so local experiments cannot enter a release.
+compiler_sources='arm array atomics bytebuf bytesum canonical climb console core errors
+fold frame generate give grid gridarm grideval gridmetal heap heap_proof
+heapcode leaf loop mapcode matrix nat neon neon_bytes object ownership
+parallel parse proof proofcache proofint rootarm scalar services simdmix slice
+stmt threshold tool_eval types wave while workers x64 xbytes xbytesum
+xfunction xgenerate xgrid xinterval xloop xobject xscalar'
+if [ "$1" = --check-sources ]; then
+    cd "$(dirname "$0")/.."
+    export LC_ALL=C
+    listed=$(for name in $compiler_sources; do printf 'bootstrap/%s.fire\n' "$name"; done | sort)
+    actual=$(printf '%s\n' bootstrap/*.fire | sort)
+    if [ "$listed" != "$actual" ]; then
+        echo 'Fire Code bootstrap list is out of date. Check compiler_sources in tools/package_code.sh.' >&2
+        exit 1
+    fi
+    exit 0
+fi
 case $1 in /*) out=$1 ;; *) out=$PWD/$1 ;; esac
 [ ! -e "$out" ] && [ ! -L "$out" ] || { echo 'Choose a new directory.' >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -49,7 +67,7 @@ for name in agent answer anthropic base codegraff codemode codetext context demo
     cp "harness/$name.fire" "$work/harness/"
 done
 for name in archive.py fixtures.py lab.py policy.py worker.js worker.sb; do cp "harness/lab/$name" "$work/harness/lab/"; done
-for name in arm array atomics bytebuf bytesum canonical climb console core errors fold frame generate give grid gridarm grideval gridmetal heap heap_proof heapcode leaf loop mapcode matrix nat neon neon_bytes object ownership parallel parse proof proofcache proofint rootarm scalar services slice stmt threshold tool_eval types wave while workers x64 xbytes xbytesum xfunction xgenerate xgrid xinterval xloop xobject xscalar; do
+for name in $compiler_sources; do
     cp "bootstrap/$name.fire" "$work/bootstrap/"
 done
 mkdir "$work/runtime/tools"

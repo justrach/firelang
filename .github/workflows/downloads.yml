@@ -43,6 +43,8 @@ jobs:
           if [[ $GITHUB_REF_TYPE == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           if [[ $PUBLISH == true ]]; then test "$GITHUB_REF" = refs/heads/main; fi
           if [[ $ATTACH == true ]]; then test "$GITHUB_REF_TYPE" = tag; fi
+      - name: Check the Fire Code compiler source list
+        run: /bin/sh tools/package_code.sh --check-sources
       - uses: ./.github/actions/fire-setup
         with:
           host: macos-arm64
