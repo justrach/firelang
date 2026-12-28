@@ -2,6 +2,38 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 293ac8bd and Blood dev at a32e09aa
+
+**Fire matched all 44 file queries, including all seven four-worker searches. No timings qualified.** The [December 28 comparison](https://github.com/justrach/firelang/actions/runs/52317561824) used a virtual M1 with three logical CPUs. The runner built all five tools in each project from source. It verified [Blood dev at a32e09aa](https://github.com/anomalyco/blood/commit/a32e09aa2251ea4b6508dac260d5becd4f2c07ac) and all five Blood executables at 15:09 UTC immediately before launch.
+
+| Tool | Workers | Fire matched host | Blood matched host |
+|---|---:|---:|---:|
+| `ffd` | 4 | 7/7 | 7/7 |
+| `fdu` | 1 | 3/3 | 3/3 |
+| `fgrep` | 1 | 12/12 | 12/12 |
+| `fjq` | 1 | 11/11 | 11/11 |
+| `fawk` | 1 | 11/11 | 8/11 |
+
+Blood differed from the host on `awk-csv-group`, `awk-count-key` and `awk-log-stats`. Both tools also passed the separate fileless awk control. The five Fire reference suites passed 132,930 applicable checks. The host jq limited eight additional comparisons.
+
+The minimum and median CPU idle readings were 90% and 97% before the session and 86% and 93.5% afterward. Both closing readings missed the required 90% minimum and 95% median. The [results](evidence/macos-293ac8bd/results.json) retain output hashes and exit codes and omit the timings. The [trust disclosures](evidence/macos-293ac8bd/disclosures.txt) list Fire's external calls and linked libraries.
+
+### Changes in this build
+
+In [parallel file search](https://github.com/justrach/firelang/commit/293ac8bd), the last local child can take over its parent's descriptor slot after opening successfully. A worker closes finished directory records from the top down and trims the stack once. The new tests exercise sibling chains with inherited ignore rules at one, four and eight workers. The [runtime cleanup](https://github.com/justrach/firelang/commit/5790a4ce) also shares error handling and returns zero if the wall clock cannot be read.
+
+Three earlier preflights launched no benchmark. The [first hosted Mac](evidence/macos-293ac8bd/preflight-52292691663.json) missed every quiet window. Blood moved during each of the [second host's four builds or waits](evidence/macos-293ac8bd/preflight-52307026626.json). The [local M3 Ultra](evidence/macos-293ac8bd/preflight-m3-ultra.json) verified the same Blood commit as the measured session but missed all 40 idle windows.
+
+At 15:45 UTC we rebuilt all five Blood tools on the M3 Ultra and verified [dev at 45e3ef80](https://github.com/anomalyco/blood/commit/45e3ef80b4d8e082e819e4ff818c0b6b2e73afa9). The [five local executables](evidence/macos-293ac8bd/followup-m3-ultra.json) were byte-identical to their local builds at `a32e09aa`. The hosted results above belong to the M1 build at `a32e09aa`.
+
+## Four-worker recursive grep on Fire 1443d801
+
+Both tools matched the host on all four [definition lookups](../bench/dropin/README.md#optional-recursive-source-lookups) for [#149](https://github.com/justrach/firelang/issues/149). The [December 28 run](https://github.com/justrach/firelang/actions/runs/52288751642) checked the exact bytes and exit codes for file lists and numbered lines in LLVM and Clang. The virtual M1 exposed three logical CPUs to the four workers. The workflow built all five Blood tools from source and verified [dev at d91143d1](https://github.com/anomalyco/blood/commit/d91143d1b46f5bd051f8ba1c853bb53d37cf5cad) at 12:27 UTC just before launching the searches.
+
+The minimum and median CPU idle readings were 90% and 96% before the session, then 87% and 96.5% afterward. The last window missed the 90% minimum, so no timing qualified. The [broader recursive searches](#virtual-m1-on-macos-26) still have a separate output-order limitation.
+
+[Builds, output hashes and idle samples](evidence/macos-1443d801/results.json) · [Fire trust manifests, symbols and linked libraries](evidence/macos-1443d801/disclosures.txt)
+
 ## Fire 41eb5e6c and Blood dev at 3edf82ef
 
 **All seven four-worker file searches matched the reference. The host was too busy to establish a speed winner.** The [December 28 run](https://github.com/justrach/firelang/actions/runs/52276749462) built the five Fire tools with the seed-built compiler and compiled all five Blood tools directly from [Blood dev at 3edf82ef](https://github.com/anomalyco/blood/commit/3edf82efc987e08360af83c4bbec786f4f72ce50) using Blood 0.0.25. The runner verified the live commit and all five executable hashes immediately before timing at 11:02 UTC.
