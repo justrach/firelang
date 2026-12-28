@@ -49,7 +49,7 @@ HBENCH = (
 PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
 BOOTSTRAP_LIMIT = 524288
 # Track the entire file separately while reducing it toward the ~400-line goal.
-OS_PHYSICAL_CEILING = 475
+OS_PHYSICAL_CEILING = 459
 OS_TARGET_LIMIT = 400
 ASM_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:__asm__|__asm|asm)\s*\(')
 ASM_ALLOW = {Path('bench/mojo/driver.c')}

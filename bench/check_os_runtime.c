@@ -682,6 +682,53 @@ static void many_name(char *out, size_t size, const char *dir, int i) {
     else snprintf(out, size, "%s/%s%03d%.*s", dir, start[i % 4], i, n, tail);
 }
 
+/* Bulk replaces the previous batch and must visit every fixture once, in any order. */
+static void check_many_bulk(const char *path, FireByteBuf *dst) {
+    FireBytes dir = cbytes(path);
+    uint64_t fd = expect_ok(fire_os_open(&dir, FIRE_O_RDONLY | FIRE_O_DIRECTORY, 0));
+    uint64_t inos[700], total = 0, batches = 0;
+    uint8_t seen[700] = {0};
+    char expected[800], leaf[256];
+    struct stat st;
+    for (int i = 0; i < 700; ++i) {
+        many_name(expected, sizeof(expected), path, i);
+        CHECK(lstat(expected, &st) == 0);
+        inos[i] = st.st_ino;
+    }
+    CHECK(fire_os_buf_push(buf_trunc(dst, 0), 42) == dst);
+    for (;;) {
+        uint64_t n = expect_ok(fire_os_dir_readbulk(fd, dst)), off = 0;
+        if (!n) break;
+        CHECK(n <= 700 - total && dst->len <= 65536);
+        for (uint64_t i = 0; i < n; ++i) {
+            uint64_t header[8];
+            CHECK(off + sizeof(header) <= dst->len);
+            memcpy(header, dst->data + off, sizeof(header));
+            off += sizeof(header);
+            uint64_t len = header[7], padded = (len + 7) & ~7ULL;
+            CHECK(len && len < sizeof(leaf) && off + padded <= dst->len);
+            memcpy(leaf, dst->data + off, len);
+            leaf[len] = 0;
+            for (uint64_t j = len; j < padded; ++j) CHECK(dst->data[off + j] == 0);
+            off += padded;
+            CHECK(strlen(leaf) == len && fstatat((int)fd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0);
+            CHECK(header[0] == FIRE_DT_REG && header[4] == st.st_ino);
+            int index = 0;
+            while (index < 700 && inos[index] != header[4]) ++index;
+            CHECK(index < 700 && !seen[index]);
+            many_name(expected, sizeof(expected), path, index);
+            CHECK(strcmp(leaf, expected + strlen(path) + 1) == 0);
+            seen[index] = 1;
+        }
+        CHECK(off == dst->len);
+        total += n;
+        ++batches;
+    }
+    CHECK(total == 700 && batches > 1 && dst->len == 0);
+    CHECK(expect_ok(fire_os_dir_readbulk(fd, dst)) == 0 && dst->len == 0);
+    CHECK(fire_os_close(fd) == 0);
+}
+
 static void test_wave3a_os(const char *root) {
     /* A shared conversion must keep CLOCK_MONOTONIC in nanoseconds. */
     struct timespec lo, hi;
@@ -922,6 +969,7 @@ static void test_wave3a_os(const char *root) {
         FireBytes fb_one = cbytes(p_one);
         CHECK(fire_os_close(expect_ok(fire_os_open(&fb_one, FIRE_O_WRONLY | FIRE_O_CREAT, 0644))) == 0);
     }
+    check_many_bulk(p_many, bulk);
     for (int pass = 0; pass < 2; ++pass) {
         FireBytes fb_dir = cbytes(pass ? p_many : root);
         uint64_t nfd = expect_ok(fire_os_open(&fb_dir, FIRE_O_RDONLY | FIRE_O_DIRECTORY, 0)), off = 8;

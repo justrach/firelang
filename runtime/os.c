@@ -22,12 +22,14 @@
 #ifdef __APPLE__
 #include <sys/attr.h>
 enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t values from getattrlist(2) */
+#define STAT_NSEC(st, field) (st)->field##espec.tv_nsec
 #define PIPE(ends) pipe(ends)
 #define ONLY_THESE POSIX_SPAWN_CLOEXEC_DEFAULT /* a program gets no descriptors but those that are named */
 #define CLOEXEC ""
 #define QUIET(fd) fcntl(fd, F_SETNOSIGPIPE, 1) /* the signal would go to all threads, so none can block it */
 #else
 #include <sys/syscall.h>
+#define STAT_NSEC(st, field) (st)->field.tv_nsec
 #define PIPE(ends) pipe2(ends, O_CLOEXEC)
 #define ONLY_THESE 0
 #define CLOEXEC "e"
@@ -185,17 +187,14 @@ uint64_t fire_os_now(void) { return fire_os_now_us() / 1000000; }
 uint64_t fire_os_errno(void) { return (uint64_t)errno; }
 uint64_t fire_os_ignore_sigpipe(void) { signal(SIGPIPE, SIG_IGN); return 0; }
 uint64_t fire_os_chdir(const FireBytes *path) { char name[4096]; uint64_t err = path_to_cstr(path, name); return err ? err : chdir(name) ? map_errno(errno, PATH_ERRORS) : 0; }
-static int translate_flags(uint64_t flags) {
-    uint64_t acc = flags & FIRE_O_ACCMODE; if (flags > 1023 || acc == 3) return -1;
-    return O_CLOEXEC | (acc == FIRE_O_RDONLY ? O_RDONLY : acc == FIRE_O_WRONLY ? O_WRONLY : O_RDWR) |
-        (flags & FIRE_O_CREAT ? O_CREAT : 0) | (flags & FIRE_O_EXCL ? O_EXCL : 0) | (flags & FIRE_O_TRUNC ? O_TRUNC : 0) |
-        (flags & FIRE_O_APPEND ? O_APPEND : 0) | (flags & FIRE_O_DIRECTORY ? O_DIRECTORY : 0) |
-        (flags & FIRE_O_NOFOLLOW ? O_NOFOLLOW : 0) | (flags & FIRE_O_NONBLOCK ? O_NONBLOCK : 0);
-}
+_Static_assert(FIRE_O_RDONLY == O_RDONLY && FIRE_O_WRONLY == O_WRONLY && FIRE_O_RDWR == O_RDWR, "access mode layout");
+#define OPEN_FLAG(flags, f) (((flags) & FIRE_O_##f) ? O_##f : 0)
 static int parse_dirfd(uint64_t dfd) { return dfd == FIRE_OS_AT_FDCWD ? AT_FDCWD : dfd > INT_MAX ? -1 : (int)dfd; }
 FireBuffer *fire_os_openat(uint64_t dirfd, const FireBytes *path, uint64_t flags, uint64_t mode) {
-    char name[4096]; int dfd = parse_dirfd(dirfd), oflags = translate_flags(flags), fd;
-    if (dfd == -1 || oflags == -1 || path_to_cstr(path, name)) return invalid();
+    char name[4096]; int dfd = parse_dirfd(dirfd), acc = flags & FIRE_O_ACCMODE, fd;
+    if (dfd == -1 || flags > 1023 || acc == 3 || path_to_cstr(path, name)) return invalid();
+    int oflags = O_CLOEXEC | acc | OPEN_FLAG(flags, CREAT) | OPEN_FLAG(flags, EXCL) | OPEN_FLAG(flags, TRUNC)
+        | OPEN_FLAG(flags, APPEND) | OPEN_FLAG(flags, DIRECTORY) | OPEN_FLAG(flags, NOFOLLOW) | OPEN_FLAG(flags, NONBLOCK);
     do fd = openat(dfd, name, oflags, (mode_t)(mode & 07777U)); while (fd < 0 && errno == EINTR);
     return sys_result(fd, PATH_ERRORS);
 }
@@ -258,18 +257,12 @@ uint64_t fire_os_realpath(const FireBytes *path, FireByteBuf *dst) {
     return path_to_cstr(path, name) ? FIRE_OS_ERR_INVALID : copy_path(dst, realpath(name, NULL), PATH_ERRORS);
 }
 
-static uint64_t finish_stat(uint64_t err, struct stat *st, FireStat *out) { /* nothing reads *st after an error */
-    if (err) { memset(out, 0, sizeof(*out)); return err; }
-    out->dev = st->st_dev; out->ino = st->st_ino; out->mode = st->st_mode; out->nlink = st->st_nlink;
-    out->size = st->st_size >= 0 ? (uint64_t)st->st_size : 0; out->blocks = st->st_blocks >= 0 ? (uint64_t)st->st_blocks : 0;
-    out->mtime_sec = st->st_mtime; out->owner = (uint64_t)st->st_gid << 32 | st->st_uid;
-    out->atime_sec = st->st_atime; out->ctime_sec = st->st_ctime;
-#ifdef __APPLE__
-    out->atime_nsec = st->st_atimespec.tv_nsec; out->mtime_nsec = st->st_mtimespec.tv_nsec; out->ctime_nsec = st->st_ctimespec.tv_nsec;
-#else
-    out->atime_nsec = st->st_atim.tv_nsec; out->mtime_nsec = st->st_mtim.tv_nsec; out->ctime_nsec = st->st_ctim.tv_nsec;
-#endif
-    out->kind = (st->st_mode & S_IFMT) >> 12; return 0; /* the type bits are the d_type values, shifted */
+static uint64_t finish_stat(uint64_t err, struct stat *st, FireStat *out) {
+    if (err) { *out = (FireStat){0}; return err; }
+    *out = (FireStat){st->st_dev, st->st_ino, st->st_mode, st->st_nlink, st->st_size < 0 ? 0 : st->st_size,
+        st->st_blocks < 0 ? 0 : st->st_blocks, st->st_mtime, (st->st_mode & S_IFMT) >> 12,
+        (uint64_t)st->st_gid << 32 | st->st_uid, st->st_atime, st->st_ctime, STAT_NSEC(st, st_atim), STAT_NSEC(st, st_mtim), STAT_NSEC(st, st_ctim)};
+    return 0;
 }
 uint64_t fire_os_fstat(uint64_t fd, FireStat *out) {
     struct stat st; if (!out) return FIRE_OS_ERR_INVALID;
@@ -319,9 +312,7 @@ FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (de) fire_os_buf_append(out, &(FireBytes){(const uint8_t *)de->d_name, strlen(de->d_name)});
     uint64_t tag = de ? 1ULL + de->d_type : 0; pthread_mutex_unlock(&s->lock); return make_pair(tag, err);
 }
-/* Both directory formats have a word-aligned header and a zero-padded name.
-   In-place batches reserve all their space before reading. Move the name first
-   because its source can overlap the record we are writing. */
+/* Linux batches may overlap the destination. Move the name before writing its header. */
 static int pack_rec(FireByteBuf *dst, const uint64_t *header, size_t head, const char *name, size_t n) {
     size_t pad = -n & 7, end = dst->len + head + n + pad;
     if (end > dst->cap) buf_ensure_cap(dst, head == 8 && end < BULK_CAP ? BULK_CAP : end);
@@ -332,16 +323,15 @@ static int pack_rec(FireByteBuf *dst, const uint64_t *header, size_t head, const
     dst->len = end;
     return 1;
 }
-static int pack_name(FireByteBuf *dst, const struct dirent *de, size_t n) {
-    const char *s = de->d_name;
-    if (!n || (s[0] == '.' && (n == 1 || (n == 2 && s[1] == '.')))) return 0;
-    uint64_t tag = n << 8 | de->d_type;
-    return pack_rec(dst, &tag, 8, s, n);
-}
 static int pack_stat_rec(FireByteBuf *dst, uint64_t fd, const char *name, uint64_t n) {
     FireStat f; if (fire_os_fstatat(fd, &(FireBytes){(const uint8_t *)name, n}, &f, FIRE_AT_SYMLINK_NOFOLLOW)) return 0;
     if (f.kind == FIRE_DT_DIR) f.nlink = f.size = 0;
     return pack_rec(dst, (uint64_t[]){f.kind, f.mode, f.nlink, f.dev, f.ino, f.size, f.blocks, n}, 64, name, n);
+}
+static int pack_entry(FireByteBuf *dst, const struct dirent *de, size_t n, int statfd) {
+    const char *s = de->d_name;
+    if (!n || (s[0] == '.' && (n == 1 || (n == 2 && s[1] == '.')))) return 0;
+    return statfd >= 0 ? pack_stat_rec(dst, statfd, s, n) : pack_rec(dst, &(uint64_t){n << 8 | de->d_type}, 8, s, n);
 }
 #ifdef __APPLE__
 /* What getattrlistbulk gives for an entry of which it gives all that is asked for, after its size and the bits. */
@@ -351,11 +341,21 @@ typedef struct __attribute__((packed)) {
             struct __attribute__((packed)) { uint32_t links; int64_t alloc, size; } file; } of;
 } BulkEntry;
 #endif
-/* The next entries of the open directory fd, each with its stat. */
-FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) {
-    if (!dst || fd > INT_MAX) return invalid();
-    uint64_t count = 0, err = 0; dst->len = 0;
+/* Inline so names-only calls need no bulk frame. Only bulk replaces the buffer and stops after one batch. */
+static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd, FireByteBuf *dst, int bulk) {
+    if (!dst || fd > INT_MAX || (!bulk && dst->len % 8)) return invalid();
+    if (bulk) dst->len = 0;
+    uint64_t count = 0, err = 0;
 #ifdef __APPLE__
+    if (!bulk) {
+        DirSlot *slot = dir_slot((int)fd, 1); if (!slot) return make_pair(0, FIRE_OS_ERR_FAILURE); else pthread_mutex_lock(&slot->lock);
+        DIR *dp = slot->dp ? slot->dp : slot->own ? slot->own : (slot->own = fdopendir((int)fd));
+        const struct dirent *de; int *e = &errno;
+        while (dp && (*e = 0, de = readdir(dp))) count += pack_entry(dst, de, de->d_namlen, -1);
+        int saved = *e; pthread_mutex_unlock(&slot->lock);
+        if (saved) err = map_errno(saved, BASIC_ERRORS);
+        return err ? make_pair(0, err) : make_pair(count, 0);
+    }
     const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
                    nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH;
     struct attrlist al = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | nc, 0, nd, nf, 0};
@@ -390,39 +390,23 @@ FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) {
         }
     }
 #else
-    FireByteBuf *names = fire_os_buf_alloc(0); err = fire_os_dir_readnames(fd, names)->words[1];
-    for (uint64_t at = 0, n; at < names->len; at += 8 + ((n + 7ULL) & ~7ULL)) {
-        memcpy(&n, names->data + at, 8); n >>= 8; count += (uint64_t)pack_stat_rec(dst, fd, (char *)names->data + at + 8, n);
-    }
-    fire_os_buf_free(names);
+    /* Linux name records shrink in place. Stat records expand at most 3x (24 bytes to 72
+       for the shortest dirent), so reserve the last quarter for one batch of input. */
+    do {
+        buf_ensure_cap(dst, dst->len ? dst->len + BULK_CAP / 2 : BULK_CAP);
+        uint8_t *in = dst->data + (bulk ? BULK_CAP * 3 / 4 : dst->len);
+        long got = syscall(SYS_getdents64, (int)fd, in, bulk ? BULK_CAP / 4 : BULK_CAP / 2);
+        if (got <= 0) { if (got < 0) err = map_errno(errno, BASIC_ERRORS); break; }
+        for (long at = 0; at < got;) {
+            const struct dirent *de = (void *)(in + at); at += de->d_reclen;
+            count += pack_entry(dst, de, strlen(de->d_name), bulk ? (int)fd : -1);
+        }
+    } while (!bulk || !count);
 #endif
     return err ? make_pair(0, err) : make_pair(count, 0);
 }
-/* Appends all that is left of the open directory fd. */
-FireBuffer *fire_os_dir_readnames(uint64_t fd, FireByteBuf *dst) {
-    if (!dst || fd > INT_MAX || dst->len % 8) return invalid();
-    uint64_t count = 0; int err = 0; const struct dirent *de;
-#ifdef __linux__
-    for (;;) { /* The 8-byte header is shorter than a dirent, so the output never overtakes the input. */
-        buf_ensure_cap(dst, dst->len + (dst->len ? 32768 : BULK_CAP));
-        uint8_t *in = dst->data + dst->len;
-        long got = syscall(SYS_getdents64, (int)fd, in, 32768);
-        if (got <= 0) { if (got < 0) err = errno; break; }
-        for (long at = 0; at < got;) {
-            de = (void *)(in + at);
-            at += de->d_reclen;
-            count += pack_name(dst, de, strlen(de->d_name));
-        }
-    }
-#else
-    /* The stream stays until fire_os_close: it cannot be closed without the descriptor. */
-    DirSlot *slot = dir_slot((int)fd, 1); if (!slot) return make_pair(0, FIRE_OS_ERR_FAILURE); else pthread_mutex_lock(&slot->lock);
-    DIR *dp = slot->dp ? slot->dp : slot->own ? slot->own : (slot->own = fdopendir((int)fd)); int *e = &errno; /* a call per directory, not per name */
-    while (dp && (*e = 0, de = readdir(dp))) count += pack_name(dst, de, de->d_namlen);
-    err = errno; pthread_mutex_unlock(&slot->lock);
-#endif
-    return err ? make_pair(0, map_errno(err, BASIC_ERRORS)) : make_pair(count, 0);
-}
+FireBuffer *fire_os_dir_readnames(uint64_t fd, FireByteBuf *dst) { return dir_entries(fd, dst, 0); }
+FireBuffer *fire_os_dir_readbulk(uint64_t fd, FireByteBuf *dst) { return dir_entries(fd, dst, 1); }
 static int finish(uint64_t h, int proc) {
     DirSlot *s = acquire(h, proc); if (!s) { errno = EBADF; return -1; }
     DIR *dp = s->dp; FILE *fp = s->fp; s->dp = NULL; s->fp = NULL; if (++s->gen == 0) s->gen = 1;
