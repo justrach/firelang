@@ -312,13 +312,14 @@ FireBuffer *fire_os_readdir(uint64_t h, FireByteBuf *out) {
     if (de) fire_os_buf_append(out, &(FireBytes){(const uint8_t *)de->d_name, strlen(de->d_name)});
     uint64_t tag = de ? 1ULL + de->d_type : 0; pthread_mutex_unlock(&s->lock); return make_pair(tag, err);
 }
-/* Linux batches may overlap the destination. Move the name before writing its header. */
+/* Move names first. Replacing a Linux dirent header (19 bytes) with 8 leaves room for a zero word. */
 static int pack_rec(FireByteBuf *dst, const uint64_t *header, size_t head, const char *name, size_t n) {
     size_t pad = -n & 7, end = dst->len + head + n + pad;
     if (end > dst->cap) buf_ensure_cap(dst, head == 8 && end < BULK_CAP ? BULK_CAP : end);
     uint8_t *out = dst->data + dst->len;
     memmove(out + head, name, n);
-    memset(out + head + n, 0, pad);
+    if (head == 8 && dst->cap - end >= 8) memset(out + head + n, 0, 8);
+    else memset(out + head + n, 0, pad);
     memcpy(out, header, head);
     dst->len = end;
     return 1;
@@ -353,8 +354,7 @@ static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd
         const struct dirent *de; int *e = &errno;
         while (dp && (*e = 0, de = readdir(dp))) count += pack_entry(dst, de, de->d_namlen, -1);
         int saved = *e; pthread_mutex_unlock(&slot->lock);
-        if (saved) err = map_errno(saved, BASIC_ERRORS);
-        return err ? make_pair(0, err) : make_pair(count, 0);
+        return saved ? make_pair(0, map_errno(saved, BASIC_ERRORS)) : make_pair(count, 0);
     }
     const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
                    nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH;

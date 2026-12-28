@@ -864,6 +864,21 @@ static void test_wave3a_os(const char *root) {
         at = next;
     }
     CHECK(seen == 7 && expect_ok(fire_os_dir_readnames(subfd, names)) == 0 && names->len == 64);
+#ifdef __APPLE__
+    /* readdir supplies names separately from dst. These records end at byte 64.
+       Vary the advertised slack and check the canary outside that capacity. */
+    for (size_t cap = 64; cap <= 72; ++cap) {
+        uint64_t fd = expect_ok(fire_os_open(&sub_path, FIRE_O_RDONLY | FIRE_O_DIRECTORY, 0));
+        FireByteBuf *b = fire_os_buf_fill(80, 0xa5);
+        uint64_t allocated = b->cap;
+        b->cap = cap;
+        CHECK(expect_ok(fire_os_dir_readnames(fd, buf_trunc(b, 8))) == 3);
+        CHECK(b->len == 64 && b->cap == cap);
+        for (size_t j = cap; j < 80; ++j) CHECK(b->data[j] == 0xa5);
+        b->cap = allocated;
+        CHECK(fire_os_close(fd) == 0 && fire_os_buf_free(b) == 0);
+    }
+#endif
     for (size_t i = 0; i < 3; ++i) CHECK(unlinkat((int)subfd, leaves[i], 0) == 0);
     CHECK(fire_os_close(subfd) == 0 && fire_os_buf_free(names) == 0);
     CHECK(fire_os_close(brfd) == 0 && unlink(p_big) == 0);
