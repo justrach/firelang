@@ -75,7 +75,8 @@ def bTime() : u64 := 1572864   -- two bits starting at bit 19, as in cTime
 def bLatin() : u64 := 2097152  -- macOS 27 du in the C locale prints one byte per character
 def bEnglish() : u64 := 16777216  -- US English range ordering in -I
 def bIgnoreBytes() : u64 := 8388608 -- native -I uses one byte per wildcard in a single-byte locale
-def bLegacyDu() : u64 := 4194304  -- before macOS 27, -t filters only directories and child paths keep an extra slash
+def bLegacyDu() : u64 := 4194304  -- before macOS 27, -t filters only directories and names stay in UTF-8
+def bReuseSlash() : u64 := 33554432 -- some pre-27 systems also reuse the operand's trailing slash
 def timed(bits: u64) : bool := Bit.and(bits, bTime()) != 0
 
 -- arena: words. First the state of the walk, then one frame per open directory, each followed
@@ -937,9 +938,10 @@ def scanned(arena: ByteBuf, sum: u64, err: u64) : ByteBuf :=
   if byteBufLen(arena) < 64 then arena else
   byteBufSet64(byteBufSet64(arena, aSum(), sum), aScanErr(), err)
 
--- The older macOS du adds its own child separator even after a trailing
--- slash, except for "/" itself. The root line still uses the operand as given.
-def reuseSlash(n: u64, bits: u64) : bool := n = 1 || Bit.and(bits, bLegacyDu()) = 0
+-- Some versions of Apple's fts add their own child separator even after
+-- a trailing slash, except for "/". The root line keeps the operand as given.
+def reuseSlash(n: u64, bits: u64) : bool :=
+  n = 1 || Bit.and(bits, bLegacyDu() + bReuseSlash()) != bLegacyDu()
 
 theorem duSlashBoundary() :
   reuseSlash(1, bLegacyDu()) && !reuseSlash(2, bLegacyDu()) && reuseSlash(2, 0) := by decide
@@ -3555,32 +3557,50 @@ partial def versionEnd(xml: Bytes, i: u64) : bool :=
   let end := decimalEnd(xml, start);
   end > start && versionEnd(xml, end)
 
-partial def productMajor(xml: Bytes, i: u64) : u64 :=
-  let key := byteFind(xml, i, byteLen(xml), 60);
-  if key >= byteLen(xml) then 0 else
-  let field := lit("<key>ProductVersion</key>");
-  if !equalAt(xml, key, field, 0) then productMajor(xml, key + 1) else
-  let tag := blanksEnd(xml, Bit.add(key, byteLen(field)));
-  let opening := lit("<string>");
-  if !equalAt(xml, tag, opening, 0) then 0 else
-  let start := Bit.add(tag, byteLen(opening));
-  let end := decimalEnd(xml, start);
-  if end <= start || !versionEnd(xml, end) then 0 else digitsValue(xml, start, end, 10, 0)
-
 def modernDu(major: u64) : bool := major >= 27 && major < tooLarge()
 
 theorem duVersionBoundary() :
   !modernDu(0) && !modernDu(26) && modernDu(27) && !modernDu(tooLarge()) := by decide
 
--- macOS 27 changed C locale display, trailing slashes and which entries -t filters.
--- Read it once before the walk and close the descriptor before opening roots.
-partial def modernSystemDu() : bool uses [Io] :=
+-- Apple's fts started reusing the slash in 15.4. The bundled du went
+-- back to adding a separator in 26.4. Locale display and -t changed in 27.
+def duVersionBits(major: u64, minor: u64) : u64 :=
+  if modernDu(major) then 0
+  else if (major = 15 && minor >= 4 && minor < tooLarge()) || (major = 26 && minor < 4)
+       then bLegacyDu() + bReuseSlash()
+  else bLegacyDu()
+
+theorem duSystemSlashes() :
+  !reuseSlash(2, duVersionBits(15, 3)) && reuseSlash(2, duVersionBits(15, 4)) &&
+  reuseSlash(2, duVersionBits(26, 3)) && !reuseSlash(2, duVersionBits(26, 4)) &&
+  reuseSlash(1, duVersionBits(26, 4)) && reuseSlash(2, duVersionBits(27, 0)) &&
+  Bit.and(duVersionBits(15, 4), bLegacyDu()) != 0 &&
+  Bit.and(duVersionBits(26, 4), bLegacyDu()) != 0 && duVersionBits(27, 0) = 0 := by decide
+
+partial def productDuBits(xml: Bytes, i: u64) : u64 :=
+  let key := byteFind(xml, i, byteLen(xml), 60);
+  if key >= byteLen(xml) then bLegacyDu() else
+  let field := lit("<key>ProductVersion</key>");
+  if !equalAt(xml, key, field, 0) then productDuBits(xml, key + 1) else
+  let tag := blanksEnd(xml, Bit.add(key, byteLen(field)));
+  let opening := lit("<string>");
+  if !equalAt(xml, tag, opening, 0) then bLegacyDu() else
+  let start := Bit.add(tag, byteLen(opening));
+  let end := decimalEnd(xml, start);
+  if end <= start || !versionEnd(xml, end) then bLegacyDu() else
+  let major := digitsValue(xml, start, end, 10, 0);
+  let from := Bit.add(end, 1);
+  let minor := if byteAt(xml, end) = 46 then digitsValue(xml, from, decimalEnd(xml, from), 10, 0) else 0;
+  duVersionBits(major, minor)
+
+-- Read once before the walk and close the descriptor before opening roots.
+partial def systemDuBits() : u64 uses [Io] :=
   let fd := openRead(lit("/System/Library/CoreServices/SystemVersion.plist"));
-  if fd = none() then false else
+  if fd = none() then bLegacyDu() else
   let data := byteBuf(4096);
   let n := readOnce(fd, byteBufMutBytes(data));
   let closed := closeFd(fd);
-  if n = 0 || n > byteBufLen(data) then false else modernDu(productMajor(byteBufSlice(data, 0, n), 0))
+  if n = 0 || n > byteBufLen(data) then bLegacyDu() else productDuBits(byteBufSlice(data, 0, n), 0)
 
 partial def englishCollation() : bool uses [Cli] :=
   let env := byteBuf(0);
@@ -3606,7 +3626,7 @@ partial def main() : u64 uses [Cli, Atomic, Io, Dir] :=
   let clock := newClock(byteBufBytes(args));
   let parsed := patternsFirst(args);
   let flags := optionBits(byteBufBytes(parsed));
-  let version := if asApple(flags) && !modernSystemDu() then Bit.or(flags, bLegacyDu()) else flags;
+  let version := if asApple(flags) then Bit.or(flags, systemDuBits()) else flags;
   let bits := if !asApple(flags) || !singleByteLocale() then version
               else if Bit.and(version, bLegacyDu()) != 0 then Bit.or(version, bIgnoreBytes())
               else Bit.or(version, bIgnoreBytes() + bLatin());

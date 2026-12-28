@@ -921,6 +921,7 @@ def run_bsd_ignore_cases(candidate, ref_du, root, env):
         ['-a', '-I', r'a\*b', 'ignore'], ['-a', '-I', r'a\.b', 'ignore'],
         ['-a', '-I', '?', 'ignore'], ['-a', '-I', '??', 'ignore'],
         ['-a', '-I', 'sub', 'ignore/sub', 'ignore/other'], ['-a', '-I', 'sub', 'ignore/sub/'],
+        ['-a', 'ignore/sub/'], ['-a', 'ignore/sub//'], ['-a', '-I', 'skip', 'ignore/sub//'],
         ['-a', '-I', '', 'ignore/sub/'], ['-s', '-I', '*', 'ignore'],
         ['-c', '-I', 'ignore', 'ignore'], ['--si', '-I', 'skip', 'ignore'],
         ['-I', '*', 'absent'], ['-I'], ['-I', 'skip', '-b', 'ignore'],
