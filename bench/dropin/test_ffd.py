@@ -841,6 +841,32 @@ def check_nested_rules(candidate, ref_fd, base, env):
     return passed
 
 
+def check_parent_handoff(candidate, ref_fd, base, env):
+    # The last local sibling may close its parent as soon as it opens.
+    # Interleave long chains with branches that still have unread siblings.
+    # Each branch must retain its own ignore rules and descriptor.
+    cwd = base / 'handoff'
+    chains = [f'chain-{i}' for i in range(6)]
+    for root in chains:
+        cursor = cwd / root
+        for depth in range(6):
+            write(cursor / 'left/leaf.txt')
+            write(cursor / 'right/leaf.txt')
+            write(cursor / '.ignore', 'left/\n' if depth % 2 else 'right/\n')
+            cursor /= 'next'
+        write(cursor / 'bottom.txt')
+    passed = 0
+    for workers in ('-j1', '-j4', '-j8'):
+        for options in ([], ['-I'], ['-L']):
+            args = [workers, '--max-buffer-time', '100000', '--show-errors', *options, '-t', 'f', '.', *chains]
+            ref, cand = (run_tool(tool, args, cwd, env) for tool in (ref_fd, candidate))
+            if (ref.returncode or ref.stderr or not ref.stdout or
+                    (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr)):
+                raise AssertionError(f'parent handoff {args!r}: expected {ref!r}, got {cand!r}')
+            passed += 1
+    return passed
+
+
 def check_inherited_masks(candidate, ref_fd, base, env):
     """Add rules twice below a repository, with and without a change of repository."""
     cwd = base / 'inherited-masks'
@@ -953,6 +979,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_rule_transitions(candidate, ref_fd, base, env)
     passed += check_git_excludes(candidate, ref_fd, base)
     passed += check_nested_rules(candidate, ref_fd, base, env)
+    passed += check_parent_handoff(candidate, ref_fd, base, env)
     passed += check_inherited_masks(candidate, ref_fd, base, env)
     passed += check_child_path_limit(candidate, ref_fd, base, env)
 

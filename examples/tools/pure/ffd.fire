@@ -4363,9 +4363,27 @@ partial def again(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
   let a1 := put(put(trunc(shut(a, q), Bit.shl(end, 3)), q, 0), aStarved(), 0);
   add(if list = 0 then a1 else put(a1, Bit.add(q, qList()), list), aWaiting(), 1)
 
+-- Siblings are consecutive on a worker stack. When the next record
+-- down owns the parent descriptor, the child just opened was the
+-- last local sibling. Gifts use whole paths. Transfer the cleanup link
+-- and replace the descriptor in the held count instead of incrementing
+-- and immediately decrementing it. Never retire a parent on failure.
+partial def ownOpened(a: ByteBuf, q: u64, fd: u64, bits: u64) : ByteBuf uses [Io] :=
+  if q > 2199023255551 || q * 8 + 88 > byteBufLen(a) then a else
+  let a1 := byteBufSet64(a, q, Bit.add(fd, 2));
+  let parent := byteBufGet64(a1, q + qFd());
+  if parent = Io.cwd || Bit.and(bits, bShared() + bFollow() + bShallow()) != bShared() then add(a1, aHeld(), 1) else
+  let p := below(byteBufBytes(a1), q);
+  if p = 0 || p >= q || p + 11 > q || byteBufGet64(a1, p) != Bit.add(parent, 2) then add(a1, aHeld(), 1) else
+  let dir := byteBufGet64(a1, p + qFd());
+  let from := byteBufGet64(a1, p + qFrom());
+  let a2 := byteBufSet64(byteBufSet64(a1, q + qFd(), dir), q + qFrom(), from);
+  let c := closeFd(parent);
+  byteBufSet64(a2, p, 1)
+
 -- Note what openDir gave for record `q`. Without a descriptor aStarved is set, unless that is final.
 partial def opened(a: ByteBuf, cfg: Bytes, q: u64, fd: u64, bits: u64) : ByteBuf uses [Io] :=
-  if fd < noFd() then add(put(a, q, fd + 2), aHeld(), 1)
+  if fd < noFd() then ownOpened(a, q, fd, bits)
   else if fd = noFd() + 12 && !has(bits, bFinal()) then put(a, aStarved(), 1)
   else if !has(bits, bShowErrors()) then put(a, q, 1) else
   let prefix := prefixOf(byteBufBytes(a), q);
@@ -4375,29 +4393,30 @@ partial def opened(a: ByteBuf, cfg: Bytes, q: u64, fd: u64, bits: u64) : ByteBuf
 
 -- Open the directory of record `q`, relative to the deepest one above it that is open or by its
 -- whole path.
-partial def openRecord(a: ByteBuf, cfg: Bytes, q: u64, bits: u64) : ByteBuf uses [Io] :=
-  if q > 2199023255551 || q * 8 + 88 > byteBufLen(a) then a else
+partial def tryRecord(a: Bytes, cfg: Bytes, q: u64, bits: u64) : u64 uses [Io] :=
+  if q > 2199023255551 || q * 8 + 88 > byteLen(a) then noFd() + 11 else
   let start := q * 8 + qPrefix() * 8;
-  let n := byteBufGet64(a, q + qLength());
-  let dir := byteBufGet64(a, q + qFd());
-  let from := Bit.add(start, byteBufGet64(a, q + qFrom()));
+  let n := byteGet64(a, q * 8 + qLength() * 8);
+  let dir := byteGet64(a, q * 8 + qFd() * 8);
+  let from := Bit.add(start, byteGet64(a, q * 8 + qFrom() * 8));
   let end := Bit.sub(Bit.add(start, n), 1);
-  let follow := Bit.and(bits, bFollow()) != 0 || byteBufGet64(a, q + qDepth()) = 1;
-  if n > 0 && tooLong(Bit.sub(n, 1), bits) then opened(a, cfg, q, noFd() + 13, bits)
-  else if dir = Io.cwd || Bit.and(bits, bShallow()) != 0 || from >= end || end > byteBufLen(a) then
+  let follow := Bit.and(bits, bFollow()) != 0 || byteGet64(a, q * 8 + qDepth() * 8) = 1;
+  if n > 0 && tooLong(Bit.sub(n, 1), bits) then noFd() + 13
+  else if dir = Io.cwd || Bit.and(bits, bShallow()) != 0 || from >= end || end > byteLen(a) then
     -- Records end in a slash for joining child names. Leave it off for
     -- openat, just as for a relative open. It can exceed PATH_MAX or
     -- change which component O_NOFOLLOW checks. Keep the slash in "/".
     let size := if n > 1 && Io.target != 2 && Io.target != 5 then n - 1 else n;
-    if n > 0 && n <= byteBufLen(a) - start && (at(cfg, cWhere()) = 0 || byteBufGet(a, start) = 47) then
-      let fd := openDir(Io.cwd, byteBufSlice(a, start, start + size), follow);
-      opened(a, cfg, q, fd, bits)
+    if n > 0 && n <= byteLen(a) - start && (at(cfg, cWhere()) = 0 || byteGet(a, start) = 47) then
+      openDir(Io.cwd, byteSlice(a, start, start + size), follow)
     else
-    let prefix := appendRange(byteBuf(0), byteBufBytes(a), start, size);
+    let prefix := appendRange(byteBuf(0), a, start, size);
     let path := pathTo(cfg, byteBufBytes(prefix), lit(""));
-    opened(a, cfg, q, openDir(Io.cwd, byteBufBytes(path), follow), bits)
-  else
-  let fd := openDir(dir, byteBufSlice(a, from, end), follow);
+    openDir(Io.cwd, byteBufBytes(path), follow)
+  else openDir(dir, byteSlice(a, from, end), follow)
+
+partial def openRecord(a: ByteBuf, cfg: Bytes, q: u64, bits: u64) : ByteBuf uses [Io] :=
+  let fd := tryRecord(byteBufBytes(a), cfg, q, bits);
   opened(a, cfg, q, fd, bits)
 
 -- A directory could not be read to its end.
@@ -5228,8 +5247,9 @@ partial def openShared(c: Atomics, a: ByteBuf, cfg: Bytes, q: u64, bits: u64, me
   let share := isMac() && atomicLoad(c, hWorkers()) > 4 && !has(bits, bShallow());
   let slot := openLock(me);
   let guard := if share then lock(c, slot) else 0;
-  let a1 := openRecord(a, cfg, q, bits);
+  let fd := tryRecord(byteBufBytes(a), cfg, q, bits);
   let done := if share then unlock(c, slot) else 0;
+  let a1 := opened(a, cfg, q, fd, bits);
   if !has(bits, bNotes()) || at(byteBufBytes(a1), q) != 1 then a1 else
   let l := lock(c, hPrint());
   let a2 := openRecord(put(a1, q, 0), cfg, q, Bit.or(bits, bShowErrors()));
@@ -5243,30 +5263,22 @@ partial def allClosed(c: Atomics) : u64 uses [Atomic] requires len(c) >= 2097152
   let w := atomicWait(c, hLoose(), n);
   allClosed(c)
 
--- A finished frame can only release its descriptor and pop the stack.
--- Do both locally until there is another unread job. The next iteration
--- still observes stop and descriptor pressure before opening that job.
-partial def popFinished(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
-  let rest := leave(a, q);
-  let top := topRecord(byteBufBytes(rest));
-  if top = 0 || top >= q || at(byteBufBytes(rest), top) = 0 then rest else popFinished(rest, top)
-
--- Siblings are consecutive on the worker stack. Once the directory
--- immediately below the newly opened child is its open parent, no
--- pending sibling can still need that descriptor. Gifts use whole paths.
--- Keep the prefix and rules. Inherit the parent's cleanup link so
--- release can still reach older open directories. A descriptor retry
--- runs release first, clearing all relative paths before reopening.
-partial def retireParent(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
+-- Drop a run of finished worker records, closing descriptors from the
+-- top down. No job can read or borrow from the popped suffix. Keep
+-- its length and descriptor count local until the next unread job.
+partial def popClosed(a: ByteBuf, q: u64, closed: u64) : ByteBuf uses [Io] :=
   if q > 2199023255551 || q * 8 + 88 > byteBufLen(a) then a else
-  let fd := byteBufGet64(a, q + qFd());
-  if fd = Io.cwd || byteBufGet64(a, q) < 2 then a else
-  let p := below(byteBufBytes(a), q);
-  if p = 0 || p >= q || p + 11 > q || byteBufGet64(a, p) != Bit.add(fd, 2) then a else
-  let dir := byteBufGet64(a, p + qFd());
-  let from := byteBufGet64(a, p + qFrom());
-  let a1 := byteBufSet64(byteBufSet64(a, q + qFd(), dir), q + qFrom(), from);
-  shut(a1, p)
+  let state := byteBufGet64(a, q);
+  let c := if state < 2 then 0 else closeFd(state - 2);
+  let count := if state < 2 then closed else Bit.add(closed, 1);
+  let base := byteBufGet64(a, q + qBase());
+  let top := if base < 16 || base > q || base <= byteBufGet64(a, aBottom()) then 0 else byteBufGet64(a, base - 1);
+  if top > 0 && top < base && byteBufGet64(a, top) != 0 then popClosed(a, top, count) else
+  let rest := trunc(a, Bit.shl(base, 3));
+  if count = 0 then rest else add(rest, aHeld(), Bit.sub(0, count))
+
+partial def popFinished(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
+  popClosed(a, q, 0)
 
 -- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
 -- and take turns, so that they get along with as many as one thread does.
@@ -5342,8 +5354,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   -- local while everybody is occupied, then split with the first idle peer.
   let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
-  let opened := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
-  let a1 := if Bit.and(bits, bFollow() + bShallow()) = 0 then retireParent(opened, q) else opened;
+  let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
   let state := at(byteBufBytes(a1), q);
   let start := nHeader() + 8;
   -- The sentinel before the first name is immutable. Keep it in place
