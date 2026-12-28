@@ -1,0 +1,1327 @@
+diff --git a/bench/check_live_builtin.py b/bench/check_live_builtin.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a1a7365055025e58339cd9e6f5a9e9679e7e4a0
+--- /dev/null
++++ b/bench/check_live_builtin.py
+@@ -0,0 +1,179 @@
++#!/usr/bin/env python3
++"""Test the resident builtin screen, altered tables, shadowing, errors and recovery."""
++import argparse
++import importlib.util
++import os
++from pathlib import Path
++import platform
++import re
++import subprocess
++import sys
++import tempfile
++from unittest.mock import patch
++
++DRIVER = r"""
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++enum { LIVE_ARENA_END = 8388608, PARSE_SLAB = 1179648 };
++#include "builtin.h"
++int main(void) {
++    uint64_t r[1072] = {0};
++    unsigned char data[256];
++    uint64_t e = 1024, t = 1040;
++    r[1] = 1043;
++    r[2] = (uintptr_t)data;
++    r[e] = 6;
++    r[e+1] = t;
++    builtin_init();
++    assert(builtin_enabled && !builtin_audit);
++    for (;;) {
++        int n = getchar();
++        if (n == EOF) break;
++        int skip = getchar();
++        assert(skip == 0 || skip == 1);
++        assert(fread(data+1, 1, n, stdin) == (size_t)n);
++        r[3] = n+1; r[t] = 1; r[t+1] = n;
++        for (int k = 0; k <= 1; ++k) {
++            r[4] = k * 2;
++            assert(fire_builtin_skip(r, e, k) == (unsigned)skip);
++        }
++    }
++    r[4] = 0;
++    memcpy(data, "myfunction", 10);
++    r[3] = r[t+1] = 10;
++    r[t] = 0;
++    assert(fire_builtin_skip(r, e, 0) == 1);
++    builtin_enabled = 0;
++    assert(fire_builtin_skip(r, e, 0) == 0);
++    builtin_enabled = builtin_audit = 1;
++    assert(fire_builtin_skip(r, e, 1) == 2);
++    assert(builtin_seen[1] == 1 && builtin_skips[1] == 1);
++    assert(!fire_builtin_skip(r, UINT64_MAX, 0));
++    assert(!fire_builtin_skip(r, 0, 0));
++    assert(!fire_builtin_skip(r, e, 2));
++#define CHECK(field,value) do { \
++    uint64_t old = (field); (field) = (value); \
++    assert(!fire_builtin_skip(r,e,1)); (field) = old; \
++} while (0)
++    CHECK(r[4], 1); CHECK(r[4], 3); CHECK(r[e], 5);
++    CHECK(r[e+8], 22); CHECK(r[e+8], 137); CHECK(r[e+10], 9);
++    CHECK(r[e+1], UINT64_MAX); CHECK(r[e+1], 0);
++    CHECK(r[t], 10); CHECK(r[t], UINT64_MAX);
++    CHECK(r[t+1], 0); CHECK(r[t+1], 11); CHECK(r[t+1], UINT64_MAX);
++    CHECK(r[1], e+13); CHECK(r[1], LIVE_ARENA_END+1);
++    CHECK(r[2], 0); CHECK(r[3], PARSE_SLAB+1);
++    builtin_report();
++    return 0;
++}
++"""
++
++
++def tables(boot):
++    live = boot / 'live'
++    spec = importlib.util.spec_from_file_location('spelling_filter', live / 'builtin.py')
++    api = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(api)
++    text = '\n'.join((boot / (name + '.fire')).read_text()
++                     for name in ('heap', 'array', 'atomics', 'bytebuf', 'slice', 'types'))
++    defs = api.definitions(text)
++    words = api.spellings(defs)
++    table = (live / 'builtin_table.h').read_text()
++    result = api.expand(text, table)
++    assert result.count('liveNoBuiltin(') == 3 and 'liveNoBuiltin(e,a,1)' in result
++    assert result.index('then fsTy(e,a)') < result.index('liveNoBuiltin(e,a,1)')
++    assert len(words) == 116 and {b'get', b'Bit.and', b'byteBufMut', b'parMap', b'len'} <= words
++    for body, mask in [(text.replace('"Bit.and"', '"Bit.changed"'), table),
++                       (text, table.replace('] = 1,', '] = 0,', 1))]:
++        try:
++            api.expand(body, mask)
++        except ValueError:
++            pass
++        else:
++            raise AssertionError('unexpected recognizer or table accepted')
++    occupied = {api.bucket(w) for w in words}
++    other = {b'', b'x', b'gat', b'myfunction', b'\xff', b'0'*200}
++    for word in words:
++        for i in range(len(word)):
++            other.add(word[:i] + b'?' + word[i+1:])
++    assert api.bucket(b'myfunction') not in occupied and api.bucket(b'gat') in occupied
++    data = bytearray()
++    for w in sorted(words | other):
++        skip = bool(w) and api.bucket(w) not in occupied
++        data.extend(bytes([len(w), int(skip)]) + w)
++    return data, len(words | other)
++
++
++def native(boot, work, cross):
++    data, count = tables(boot)
++    for arch in [platform.machine()] + (['x86_64'] if cross else []):
++        suffix = ['-arch', arch] if sys.platform == 'darwin' else []
++        exe = work / ('mask-' + arch)
++        subprocess.run(['cc', *suffix, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
++                        '-I', boot/'live', '-x', 'c', '-', '-o', exe], input=DRIVER.encode(), check=True)
++        result = subprocess.run([exe], env=dict(os.environ, FIRE_LIVE_BUILTIN='1',
++                                FIRE_LIVE_BUILTIN_AUDIT='0'), input=data, capture_output=True)
++        assert result.returncode == 0 and b'type=1/' in result.stderr, result.stderr
++        print('PASS builtin', arch, count, 'spellings, bounds and tag guards, two rejected mutations')
++
++
++def inputs():
++    yield 'def myfunction(x: u64) : u64 := x +% 1\ndef main(x: u64) : u64 := myfunction(Bit.add(x, 1))\n', None
++    yield 'def myfunction(x: u64) : u64 := x +% 1\ndef main(x: u64) : u64 := missing(x)\n', b'unknown function'
++    yield 'def main(x: u64) : u64 := myfunction(x)\ndef myfunction(x: u64) : u64 := Bit.xor(x, 1)\n', None
++    yield 'def main(x: u64) : u64 := myfunction(x)\ndef myfunction(x: bool) : u64 := 1\n', b'expected bool'
++    yield 'def get(x: u64) : u64 := x\ndef main(x: u64) : u64 := get(x)\n', None
++    yield 'def gat(x: u64) : u64 := x\ndef main(x: u64) : u64 := gat(x)\n', None
++    yield 'def main(x: u64) : u64 := Bit.add(x)\n', b'too few arguments'
++    yield 'def main(x: u64) : u64 := let a := [1, 2]; a[0] +% x\n', None
++    t = 'def move(x: u64) : u64 requires x < 16 ensures result = x + 1 := x + 1\n'
++    t += 'def main(x: u64) : u64 requires x < 16 := move(x)\n'
++    yield t, None
++    yield t.replace(':= x + 1', ':= x + 2'), b'cannot prove postcondition'
++    yield t, None
++
++
++def objects(bench, host):
++    sys.path.insert(0, str(bench))
++    from check_resident import session
++    examples = list(inputs())
++    flags = re.compile(rb'^resident builtin: order=(\d+)/(\d+) type=(\d+)/(\d+)$', re.M)
++    for target in ('macos-arm64', 'linux-x64', 'windows-x64'):
++        for audit in ('0', '1'):
++            with patch.dict(os.environ, FIRE_LIVE_BUILTIN='1', FIRE_LIVE_BUILTIN_AUDIT=audit), \
++                    session(host/'fire', 'build', 4, examples[0][0], '--target', target, library=True) as edit:
++                logs = [edit(text, error=error) for text, error in examples]
++                counts = flags.findall(b'\n'.join(logs))
++                if audit == '1':
++                    assert any(int(a) and int(b) for a, _, b, _ in counts), logs
++                else:
++                    assert not counts, logs
++            print('PASS builtin', target, 'audit', audit, '7 fresh matches, 4 rejections, rollback and recovery')
++
++
++def main():
++    cli = argparse.ArgumentParser(description=__doc__)
++    cli.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
++    cli.add_argument('--host', type=Path, help='Existing disposable host directory')
++    cli.add_argument('--rosetta', action='store_true')
++    args = cli.parse_args()
++    if not __debug__:
++        cli.error('Use Python with assertions enabled.')
++    root = args.root.resolve()
++    with tempfile.TemporaryDirectory(prefix='fire-builtin-') as tmp:
++        work = Path(tmp)
++        if args.host:
++            host = args.host.resolve()
++        else:
++            sys.path.insert(0, str(root/'bench'))
++            from build_edits import driver
++            host = driver(root, work/'host').parent
++            subprocess.run(['sh', 'bootstrap/build-live.sh'], cwd=host, check=True)
++        native(host/'bootstrap', work, args.rosetta)
++        objects(root/'bench', host)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/bench/check_live_reap.py b/bench/check_live_reap.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f1bf9491c1fe8df16d875f2973093685490d7ac
+--- /dev/null
++++ b/bench/check_live_reap.py
+@@ -0,0 +1,209 @@
++#!/usr/bin/env python3
++"""Test actual resident queue startup and cleanup with controlled fork and wait results."""
++import argparse
++from pathlib import Path
++import platform
++import subprocess
++from tempfile import TemporaryDirectory
++
++
++# Use the real queue owner guard, startup, qchild, and shutdown. No compiler
++# invocations or Z3 state are needed for checking the child process lifecycle.
++PRE = r'''
++#define _DEFAULT_SOURCE 1
++#define _DARWIN_C_SOURCE 1
++#include <errno.h>
++#include <signal.h>
++#include <stdatomic.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++enum { TEXT_LIMIT=4096 };
++typedef struct { atomic_uint attempted,loaded,matched,bytes,rejected; } PrefillStats;
++static struct { int report,enabled,worker; PrefillStats *stats; } prefill;
++static struct { int enabled,pending; } share;
++static struct { int worker; } local_filter;
++static int batch_hit=2;
++static void solver_detach(void) {}
++static void *live_shared(size_t size) {
++    void *p=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);
++    return p==MAP_FAILED ? NULL : p;
++}
++
++enum { GONE=1, ZOMBIE=2, RACING=3 };
++static unsigned actual, cap, mix, together, probes, blocks, signals;
++static unsigned visited[16], waited[16], killed[16];
++static pid_t children[16];
++
++static void fail(int line) {
++    for (unsigned j=0;j<actual;++j) {
++        pid_t p=children[j];
++        if (p>0 && waitpid(p,NULL,WNOHANG)==0) {
++            kill(p,SIGKILL);
++            while (waitpid(p,NULL,0)<0 && errno==EINTR) {}
++        }
++    }
++    fprintf(stderr,"queue cleanup assertion failed at line %d\n",line);
++    _exit(81);
++}
++#define CHECK(x) do { if (!(x)) fail(__LINE__); } while(0)
++static unsigned indexof(pid_t p) {
++    CHECK(p>0);
++    for (unsigned j=0;j<actual;++j) if (children[j]==p) return j;
++    fail(__LINE__); return 0;
++}
++static pid_t launch(void) {
++    if (actual==cap) {errno=EAGAIN;return -1;}
++    unsigned i=actual;
++    pid_t pid=fork();
++    if (!pid) {
++        if (mix && (i==GONE || i==ZOMBIE)) _exit(17);
++        return 0;
++    }
++    CHECK(pid>0);
++    children[actual++]=pid;
++    if (mix && i==GONE) {
++        int status;
++        CHECK(waitpid(pid,&status,0)==pid && WIFEXITED(status) && WEXITSTATUS(status)==17);
++    }
++    if (mix && i==ZOMBIE) {
++        siginfo_t info={0};
++        CHECK(!waitid(P_PID,(id_t)pid,&info,WEXITED|WNOWAIT) && info.si_pid==pid);
++    }
++    return pid;
++}
++static pid_t observe(pid_t pid, int *status, int flags) {
++    CHECK(status==NULL && (flags==0 || flags==WNOHANG));
++    unsigned j=indexof(pid);
++    unsigned *count=flags ? visited+j : waited+j;
++    CHECK(*count<2);
++    if (!(*count)++) {errno=EINTR;return -1;}
++    if (flags) {
++        CHECK(probes++==j && !killed[j]);
++        if (together) CHECK(!blocks);
++    } else {
++        CHECK(killed[j] && visited[j]==2);
++        if (together) CHECK(probes==actual);
++        else CHECK(probes==j+1);
++        ++blocks;
++    }
++    int info=0;
++    pid_t value=waitpid(pid,&info,flags);
++    if (!flags) CHECK(value==pid && WIFSIGNALED(info) && WTERMSIG(info)==SIGKILL);
++    else if (mix && j==GONE) CHECK(value<0 && errno==ECHILD);
++    else if (mix && j==ZOMBIE) CHECK(value==pid && WIFEXITED(info) && WEXITSTATUS(info)==17);
++    else CHECK(!value);
++    return value;
++}
++static int terminate(pid_t pid, int sig) {
++    unsigned j=indexof(pid);
++    CHECK(visited[j]==2 && !killed[j] && !waited[j] && sig==SIGKILL);
++    CHECK(!mix || (j!=GONE && j!=ZOMBIE));
++    CHECK(!kill(pid,sig));
++    ++signals; ++killed[j];
++    // Model a child exiting after the probe and before signal delivery.
++    // The caller must still issue the final wait on this exact child.
++    if (mix && j==RACING) {errno=ESRCH;return -1;}
++    return 0;
++}
++#define fork launch
++#define waitpid observe
++#define kill terminate
++'''
++POST = r'''
++#undef fork
++#undef waitpid
++#undef kill
++int main(int argc, char **argv) {
++    CHECK(argc==4);
++    cap=(unsigned)atoi(argv[1]);mix=(unsigned)atoi(argv[2]);together=(unsigned)atoi(argv[3]);
++    CHECK(cap<=16 && (!mix || cap>=4));
++    uint64_t arena[10]={0};
++    unsigned role=(unsigned)fire_pool_begin(arena,16);
++    if (role==Q_WRITER || role==Q_SOLVER) for (;;) pause();
++    CHECK(actual==cap && (cap<2 ? role==0 : role==Q_PARENT));
++    if (cap>=2) {
++        CHECK(qu.active && qu.count==cap);
++        qu.owner=getpid()+1;
++        qstop();
++        CHECK(qu.active && !probes);
++        qu.owner=getpid();
++        qstop();
++    }
++    CHECK(!qu.active && qu.count==0);
++    qstop();
++    CHECK(probes==actual && signals==actual-(mix?2u:0u) && signals==blocks);
++    for (unsigned i=0;i<actual;++i) {
++        int live=!mix || (i!=GONE && i!=ZOMBIE);
++        CHECK(visited[i]==2 && waited[i]==(live?2u:0u) && killed[i]==(live?1u:0u));
++        CHECK(waitpid(children[i],NULL,WNOHANG)==-1 && errno==ECHILD);
++    }
++    return 0;
++}
++'''
++
++
++def exercise(queue, arch, flags, work):
++    import os
++    env = dict(os.environ)
++    env.pop('FIRE_LIVE_REAP', None)
++    source = work / 'retire.c'
++    executable = work / 'retire'
++    changes = [('for (unsigned i=0;i<waiting;++i)', 'for (unsigned i=waiting;i<waiting;++i)'),
++               ('if (found!=0) continue;', 'if (found>0) continue;'),
++               ('if (together) pending[waiting++]=pid;', 'if (!together) pending[waiting++]=pid;')]
++    tests = [(str(n), '0') for n in (0, 1, 2, 4, 16)] + [('8','1')]
++    for mutation, edit in enumerate([None, *changes]):
++        body = queue
++        if edit:
++            assert body.count(edit[0]) == 1
++            body = body.replace(*edit)
++        source.write_text(PRE + body + POST)
++        subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *flags,
++                        str(source), '-o', str(executable)], check=True)
++        if edit:
++            result = subprocess.run([executable, '8', '1', '1'], timeout=8, capture_output=True,
++                                    env=dict(env, FIRE_LIVE_REAP='1'))
++            assert result.returncode == 81 and b'cleanup assertion failed' in result.stderr, (mutation, result)
++            continue
++        for value in (None, '0', '1', '10'):
++            cfg = env if value is None else dict(env, FIRE_LIVE_REAP=value)
++            for cap, mixed in tests:
++                subprocess.run([executable, cap, mixed, str(int(value == '1'))],
++                               env=cfg, timeout=8, check=True)
++    print(f'PASS {arch} · 24 queue lifecycles, 3 rejected mutations')
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
++    parser.add_argument('--rosetta', action='store_true')
++    args = parser.parse_args()
++    if not __debug__:
++        parser.error('Use Python with assertions enabled')
++    text = (args.root / 'bootstrap/live/queue.h').read_text()
++    # The test owns only the writer and solvers. Use the no-preview branch
++    # of fire_pool_begin, preserving its entire worker loop and qstop.
++    if '#include "pair.h"' in text:
++        text = text.replace('#include "pair.h"', '')
++        first = text.index('    pair_prepare(r);')
++        loop = text.index('    for (unsigned i=0;i<n;++i)', first)
++        assert text[first:loop].endswith('    if (preview_waiting && preview.object) preview_drop();\n')
++        text = text[:first] + text[loop:]
++    start = text.index('static void qstop(void) {')
++    subset = text[:text.index('static void qsignal(')] + text[start:text.index('\n}', start) + 2] + '\n'
++    with TemporaryDirectory(prefix='fire-reap-', dir=None) as tmp:
++        exercise(subset, platform.machine(), [], Path(tmp))
++        if args.rosetta:
++            if platform.system() != 'Darwin' or platform.machine() != 'arm64':
++                parser.error('--rosetta needs an Apple silicon host')
++            exercise(subset, 'x86_64', ['-arch','x86_64'], Path(tmp))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/bootstrap/build-live.sh b/bootstrap/build-live.sh
+index a72011591ba14d7df697fdd0cad14eba42b7ba79..2ae46b66657dc0ae2bc253e707d608cf28a92a0f 100644
+--- a/bootstrap/build-live.sh
++++ b/bootstrap/build-live.sh
+@@ -11,6 +11,7 @@ setting=${1:-default}
+ # Include the expanded list of inputs as well as file contents. A checkout
+ # can remove a compiler source or restore a file with an older timestamp.
+ live_inputs() {
++    library_digest bootstrap/live/builtin.py || return 1
+     library_digest bootstrap/live_ir/* || return 1
+     clang --version || return 1
+     if [ "$setting" != default ]; then
+@@ -72,10 +73,21 @@ awk '
+ }
+ awk -f bootstrap/try/shake.awk "$sources"/*.fire "$work/arithmetic.fire" "$work/ahead.fire" bootstrap/*.fire > "$work/phase.fire"
+ awk '
++    /^def (aD|a2|sM|smN|aV)\(/ {
++        writes += sub(/:=/,":=if ce(304)=7 then 0 else ")
++    }
++    /^def smAr\(/ {
++        hint += sub(/else if k!=0/, "else if ce(304)=7 then (let predicted:=sys_fire_pair_hint(rtRoot(),eP(e),0);if predicted=0 then 0 else put(e+8,predicted))else if k!=0")
++        one += sub(/then On\(e\+8\)/, "then (let keep:=sys_fire_pair_hint(rtRoot(),eP(e),1);On(e+8))")
++        two += sub(/then put\(e\+8,2\)/, "then (let keep:=sys_fire_pair_hint(rtRoot(),eP(e),2);put(e+8,2))")
++    }
++    END { if(writes!=5 || hint!=1 || one!=1 || two!=1) exit 1 }
+     /^def aL\(/ { guards += sub(/put\(1,a\+b\)/, "put(1,sys_fire_phase_room(a+b))") }
+     { gsub(/sys_write\(/, "sys_fire_phase_output("); print }
+     END { if(guards!=1) exit 1 }
+ ' "$work/phase.fire" > "$work/shaken.fire"
++python3 -I -B bootstrap/live/builtin.py < "$work/shaken.fire" > "$work/dispatched.fire"
++mv "$work/dispatched.fire" "$work/shaken.fire"
+ # The optional arena overlay inlines checked accesses in this private
+ # compiler only. Inputs to the compiler and ordinary firec stay unchanged.
+ if [ -f "$sources/tune_arena.fire" ]; then
+diff --git a/bootstrap/live/builtin.h b/bootstrap/live/builtin.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bcf75f08b48de36428ca6ede31e2ee53eca25402
+--- /dev/null
++++ b/bootstrap/live/builtin.h
+@@ -0,0 +1,37 @@
++// Only the private, trusted compiler uses this spelling screen. A table
++// hit says nothing about the selected overload. Leave all dispatch to Fire
++// when the token, expression tag, or source extent is outside this fragment.
++#include "builtin_table.h"
++static unsigned builtin_enabled, builtin_audit;
++static uint64_t builtin_seen[2], builtin_skips[2];
++
++static void builtin_init(void) {
++    const char *enable = getenv("FIRE_LIVE_BUILTIN");
++    const char *audit = getenv("FIRE_LIVE_BUILTIN_AUDIT");
++    builtin_enabled = enable && !strcmp(enable, "1");
++    builtin_audit = builtin_enabled && audit && !strcmp(audit, "1");
++}
++
++uint64_t fire_builtin_skip(const uint64_t *r, uint64_t e, uint64_t site) {
++    if (!builtin_enabled || site > 1) return 0;
++    if (builtin_audit) ++builtin_seen[site];
++    if ((r[4] != 0 && r[4] != 2) || !r[2] || r[3] > PARSE_SLAB ||
++        e < 1024 || r[1] > LIVE_ARENA_END || e > LIVE_ARENA_END - 14 ||
++        e + 14 > r[1] || r[e] != 6 || r[e+8] || r[e+10]) return 0;
++    uint64_t t = r[e+1];
++    if (t < 1024 || t > r[1] - 3) return 0;
++    uint64_t p = r[t], n = r[t+1];
++    if (!n || p >= r[3] || n > r[3]-p) return 0;
++    const unsigned char *s = (const unsigned char *)(uintptr_t)r[2] + p;
++    if (builtin_possible[(n*31 + s[0]*11 + s[n-1]*5) & 4095]) return 0;
++    if (!builtin_audit) return 1;
++    ++builtin_skips[site];
++    return 2;
++}
++
++static void builtin_report(void) {
++    if (builtin_audit)
++        fprintf(stderr, "resident builtin: order=%llu/%llu type=%llu/%llu\n",
++                (unsigned long long)builtin_skips[0], (unsigned long long)builtin_seen[0],
++                (unsigned long long)builtin_skips[1], (unsigned long long)builtin_seen[1]);
++}
+diff --git a/bootstrap/live/builtin.py b/bootstrap/live/builtin.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bec34662fa4ab91c7f3a5041e06c18912330d32
+--- /dev/null
++++ b/bootstrap/live/builtin.py
+@@ -0,0 +1,88 @@
++"""Generate a conservative negative filter for the host's builtin dispatch.
++
++No application source or runtime frequencies enter the table. A collision
++means that the complete ordinary implementation handles the call.
++"""
++from hashlib import sha256
++from pathlib import Path
++import re
++import sys
++
++OPS = ('geOp', 'heOp', 'bbOp', 'bbMO', 'Zw', 'flOp', 'slOp', 'biOp', 'arOp', 'atOp')
++FORM = 'd607f591edd13450e3155030bdcae94d0ca080c0271aa786357338cf90142bc8'
++WRAP = '16fab3175447aeb3ea776e448b75aa5ef912b0acfc65e6c3a246c1cb8d577771'
++ROOTS = '1062914d8056e46c4bd26967577afcb25b32680bccf5904e53a2989166697a11'
++
++
++def definitions(text):
++    result = {}
++    lines = []
++    for line in text.splitlines():
++        if not line.strip() or line.lstrip().startswith('--'):
++            continue
++        found = re.match(r'^(?:partial )?def (\w+)\(', line)
++        if found:
++            lines = []
++            name = found[1]
++            if name in result:
++                raise ValueError('duplicate definition ' + name)
++            result[name] = lines
++        lines.append(line)
++    return {k: '\n'.join(rows) for k, rows in result.items()}
++
++
++def require(text, digest):
++    if sha256(text.encode()).hexdigest() != digest:
++        raise ValueError('resident builtin dispatch changed, review the rejection invariant')
++
++
++def spellings(defs):
++    # The optional spelling memo stores exactly the return of the original
++    # bbMO. It does not change the visibility or precedence of a builtin.
++    funcs = dict(defs)
++    if 'liveRawbbMO' in funcs:
++        require(funcs['bbMO'], WRAP)
++        funcs['bbMO'] = funcs['liveRawbbMO'].replace('def liveRawbbMO(', 'def bbMO(', 1)
++    code = '\n'.join(funcs[k] for k in OPS)
++    require(code, FORM)
++    require(defs['tyIn'] + '\n' + defs['orOw'], ROOTS)
++    # Include even non-name literals (e.g. the Atomics diagnostic). Any
++    # extra occupied bucket can only result in doing ordinary dispatch.
++    return set(w.encode('ascii') for w in re.findall(r'"([^"]+)"', code))
++
++
++def bucket(s):
++    return (len(s) * 31 + s[0] * 11 + s[-1] * 5) & 4095
++
++
++def table(defs):
++    occupied = sorted({bucket(s) for s in spellings(defs)})
++    return ('// Derived exclusively from the reviewed builtin spellings.\n'
++            'static const unsigned char builtin_possible[4096] = {\n' +
++            ''.join('    [%d] = 1,\n' % k for k in occupied) + '};\n')
++
++
++def expand(source, stored):
++    defs = definitions(source)
++    if stored != table(defs):
++        raise ValueError('resident builtin table differs from the canonical table')
++    # Only enter after interpolation has a chance to replace the name.
++    # Keep both declaration table writes in orOw in their original order.
++    for name, old, new in (
++        ('tyIn', 'let i:=heOp(e,a);', 'if liveNoBuiltin(e,a,1)then tyCl(e,a)else let i:=heOp(e,a);'),
++        ('orOw', 'let b:=heOp(e,0)+', 'let b:=if liveNoBuiltin(e,0,0)then 0 else heOp(e,0)+'),
++    ):
++        body = defs[name]
++        if body.count(old) != 1 or source.count(body) != 1:
++            raise ValueError('unexpected builtin site ' + name)
++        source = source.replace(body, body.replace(old, new))
++    # Only the optional observer re-runs all five recognizers on a rejection.
++    return source + """
++def liveNoBuiltin(e,a,site):bool:=
++let k:=sys_fire_builtin_skip(rtRoot(),e,site);
++if k=2&&heOp(e,a)+bbOp(e,a)+slOp(e,a)+biOp(e,a)+arOp(e,a)!=0 then aC(0,"resident builtin filter disagreement")!=0 else k!=0
++"""
++
++
++if __name__ == '__main__':
++    sys.stdout.write(expand(sys.stdin.read(), Path(__file__).with_name('builtin_table.h').read_text()))
+diff --git a/bootstrap/live/builtin_table.h b/bootstrap/live/builtin_table.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f84d691a1aa42ef9b2d79b060b08cd8d1de7da98
+--- /dev/null
++++ b/bootstrap/live/builtin_table.h
+@@ -0,0 +1,91 @@
++// Derived exclusively from the reviewed builtin spellings.
++static const unsigned char builtin_possible[4096] = {
++    [1371] = 1,
++    [1433] = 1,
++    [1443] = 1,
++    [1482] = 1,
++    [1483] = 1,
++    [1513] = 1,
++    [1539] = 1,
++    [1549] = 1,
++    [1564] = 1,
++    [1589] = 1,
++    [1607] = 1,
++    [1609] = 1,
++    [1616] = 1,
++    [1617] = 1,
++    [1639] = 1,
++    [1644] = 1,
++    [1660] = 1,
++    [1678] = 1,
++    [1681] = 1,
++    [1700] = 1,
++    [1710] = 1,
++    [1722] = 1,
++    [1741] = 1,
++    [1753] = 1,
++    [1754] = 1,
++    [1764] = 1,
++    [1784] = 1,
++    [1792] = 1,
++    [1803] = 1,
++    [1804] = 1,
++    [1805] = 1,
++    [1806] = 1,
++    [1831] = 1,
++    [1834] = 1,
++    [1836] = 1,
++    [1845] = 1,
++    [1846] = 1,
++    [1859] = 1,
++    [1862] = 1,
++    [1875] = 1,
++    [1876] = 1,
++    [1877] = 1,
++    [1882] = 1,
++    [1885] = 1,
++    [1895] = 1,
++    [1896] = 1,
++    [1913] = 1,
++    [1916] = 1,
++    [1921] = 1,
++    [1923] = 1,
++    [1925] = 1,
++    [1937] = 1,
++    [1938] = 1,
++    [1939] = 1,
++    [1945] = 1,
++    [1946] = 1,
++    [1948] = 1,
++    [1955] = 1,
++    [1957] = 1,
++    [1959] = 1,
++    [1963] = 1,
++    [1968] = 1,
++    [1978] = 1,
++    [1979] = 1,
++    [1981] = 1,
++    [1988] = 1,
++    [1996] = 1,
++    [2013] = 1,
++    [2014] = 1,
++    [2017] = 1,
++    [2018] = 1,
++    [2020] = 1,
++    [2024] = 1,
++    [2025] = 1,
++    [2030] = 1,
++    [2037] = 1,
++    [2049] = 1,
++    [2072] = 1,
++    [2076] = 1,
++    [2077] = 1,
++    [2079] = 1,
++    [2106] = 1,
++    [2114] = 1,
++    [2118] = 1,
++    [2140] = 1,
++    [2150] = 1,
++    [2163] = 1,
++    [2622] = 1,
++};
+diff --git a/bootstrap/live/host.c b/bootstrap/live/host.c
+index 74a8c3fd05625d098ae23e3278ff75b5cd3c44dc..51694129bb03d91a38318b316bbfa6739ec7c5f1 100644
+--- a/bootstrap/live/host.c
++++ b/bootstrap/live/host.c
+@@ -31,6 +31,7 @@ static void *live_shared(size_t bytes) {
+
+ #include "parse.h"
+ #include "type.h"
++#include "builtin.h"
+ #include "terms.h"
+
+ // Keep a private diagnostics stream for the session. A persistent solver can
+@@ -145,6 +146,7 @@ static void flight_conflict(const Digest);
+ static int flight_offer(const Digest,uint64_t);
+ static void flight_close(void);
+ uint64_t fire_live_begin(uint64_t *r) {
++    builtin_report();
+     flight_arena=r;
+     const char *construct = getenv("FIRE_LIVE_CONSTRUCT");
+     r[551] = construct && !strcmp(construct, "1");
+@@ -500,6 +502,7 @@ int main(int argc, char **argv) {
+     if (!updates || !front) return 1;
+     parse_init();
+     type_init();
++    builtin_init();
+     terms_init();
+     sites_init();
+     const char *pipeline = getenv("FIRE_LIVE_OVERLAP");
+diff --git a/bootstrap/live/mirror.h b/bootstrap/live/mirror.h
+index bbe1e9357f25c00fb497ea0e97c3b22fd1e8b52b..a460d6f0fdcc3a7450f524cb6e2246fcd5d7a517 100644
+--- a/bootstrap/live/mirror.h
++++ b/bootstrap/live/mirror.h
+@@ -10,6 +10,8 @@
+  * or SQLite may contain rows we never observed. The caller must compare
+  * the entire prediction with the independently obtained authoritative wire.
+  */
++enum { HINTS=256 };
++typedef struct { unsigned char len,result,text[64]; } PreviewHint;
+ enum { MIRROR_MAX = 4 * 1048576, MIRROR_ROWS = 16384, MIRROR_ASK = 10 * 1048576 };
+ typedef struct {
+     Digest layout;
+@@ -17,8 +19,10 @@ typedef struct {
+ } MirrorRow;
+ typedef struct {
+     uint32_t count, bytes, failed, sealed, heads[BUCKETS];
++    uint32_t used_hints;
++    PreviewHint hints[HINTS];
+     MirrorRow row[MIRROR_ROWS];
+-    unsigned char data[MIRROR_MAX-sizeof(MirrorRow)*MIRROR_ROWS-(BUCKETS+4)*sizeof(uint32_t)];
++    unsigned char data[MIRROR_MAX-sizeof(MirrorRow)*MIRROR_ROWS-(BUCKETS+5)*sizeof(uint32_t)-HINTS*sizeof(PreviewHint)];
+ } MirrorBank;
+ _Static_assert(sizeof(MirrorBank)<=MIRROR_MAX,"oversize function mirror");
+ static MirrorBank *mirror_old, *mirror_next;
+diff --git a/bootstrap/live/pair.h b/bootstrap/live/pair.h
+index dee7f263d5c1b969abef9a14103a1b915836c199..98de74a95246289474fdc04dd99358bce23daa03 100644
+--- a/bootstrap/live/pair.h
++++ b/bootstrap/live/pair.h
+@@ -21,6 +21,32 @@ static struct {
+     unsigned status;
+     Wire *shadow;
+ } pair_state;
++// Untrusted rewrite hints come from the last sealed bank. The checked
++// compiler can only append. The preview can only look up. A context collision
++// has no authority. The complete backend input still needs to match.
++uint64_t fire_pair_hint(const uint64_t *r,uint64_t pos,uint64_t mode) {
++    if (!mirror_enabled || !r || !r[2] || r[3]>1048576 || pos>=r[3]) return 0;
++    size_t left=pos < 32 ? pos : 32;
++    size_t right=r[3]-pos < 32 ? r[3]-pos : 32;
++    size_t n=left+right;
++    const unsigned char *text=(const unsigned char *)(uintptr_t)r[2]+(pos-left);
++    if (mode) {
++        if (!mirror_next || mode>2 || r[8]!=1 || r[304]==7 || getpid()!=compiler_pid ||
++            mirror_next->used_hints>=HINTS) return 0;
++        PreviewHint *slot=&mirror_next->hints[mirror_next->used_hints++];
++        slot->len=(unsigned char)n;
++        slot->result=(unsigned char)mode;
++        memcpy(slot->text,text,n);
++    } else if (r[304]==7 && !r[8] && mirror_old && mirror_old->used_hints<=HINTS &&
++               mirror_reader==getpid() && mirror_reader!=compiler_pid) {
++        for (unsigned i=0;i<mirror_old->used_hints;++i) {
++            const PreviewHint *h=&mirror_old->hints[i];
++            if (h->len==n && (h->result==1 || h->result==2) && !memcmp(text,h->text,n))
++                return h->result;
++        }
++    }
++    return 0;
++}
+ static uint64_t pair_ns(void) {
+     struct timespec t;
+     if (clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
+@@ -88,10 +114,13 @@ uint64_t fire_pair_begin(uint64_t *r,uint64_t head) {
+     r[8]=1;
+     return 1;
+ }
++// After completion of the proof walk, the context and frame-start
++// offsets (160 and 162) are dead. The loop emitter can copy and restore
++// the latter opaquely. Offsets do not participate in the later joins.
+ // Both canonical images exclude exactly these proof-only cells. The parent
+ // retains its originals for liveBatchStats and the ordinary proof close.
+ static void phase_canonical(uint64_t *r) {
+-    r[40]=r[140]=r[141]=r[142]=r[143]=r[151]=r[154]=r[512]=r[548]=0;
++    r[40]=r[140]=r[141]=r[142]=r[143]=r[151]=r[154]=r[160]=r[162]=r[512]=r[548]=0;
+ }
+ static void phase_snapshot(uint64_t *r, uint64_t head) {
+     Twin *t=pair_state.child;
+diff --git a/bootstrap/live/parallel.fire b/bootstrap/live/parallel.fire
+index f1d60dcf665e0aef4c748724cbae3768b2421711..4b19372b86463351fc9e57710fc139f86657be9f 100644
+--- a/bootstrap/live/parallel.fire
++++ b/bootstrap/live/parallel.fire
+@@ -82,7 +82,7 @@ sys_fire_share_result(m,verdict,ce(8))
+ -- The preview is isolated from solver and transaction state. Guesses
+ -- only predict backend inputs, never answers in the checked process.
+ def dryGuess(m):=
+-let p:=if m=20000||ce(357)!=0 then wHot(ce(150)+ce(160),m)else 0;
++let p:=0;
+ if p!=0 then p-1 else if m=20000&&ce(533)=0 then 1 else if m=300000||m=20001 then 1 else if m=154 then 2 else 0
+ def wAsk(m):=
+ if ce(304)=7 then dryGuess(m)else
+diff --git a/bootstrap/live/queue.h b/bootstrap/live/queue.h
+index fa67d0ce9fdf0446192546396af542273aca9978..543f585326ee524db5c5214c0eec3690799b6d8b 100644
+--- a/bootstrap/live/queue.h
++++ b/bootstrap/live/queue.h
+@@ -151,13 +151,25 @@ uint64_t fire_pool_reply(const uint64_t *r,uint64_t mode,uint64_t verdict,unsign
+ static void qstop(void) {
+     if (!qu.active || getpid()!=qu.owner) return;
+     qu.active=0; close(qu.in);
++    // Only the warm queue owner reaches this branch. An unreaped child
++    // retains its PID. This process has no competing reaper. Test before
++    // signaling, and retain the wait obligation even if the signal races
++    // with normal child exit. Never wait for an unrelated child.
++    const char *option=getenv("FIRE_LIVE_REAP");
++    int together=option && !strcmp(option,"1");
++    pid_t pending[sizeof qu.children / sizeof qu.children[0]];
++    unsigned waiting=0;
+     for (unsigned i=0;i<qu.count;++i) {
+         pid_t pid=qu.children[i], found;
++        if (pid<=0) continue;
+         do found=waitpid(pid,NULL,WNOHANG); while (found<0 && errno==EINTR);
+         if (found!=0) continue;
+         kill(pid,SIGKILL);
+-        while (waitpid(pid,NULL,0)<0 && errno==EINTR) {}
++        if (together) pending[waiting++]=pid;
++        else while (waitpid(pid,NULL,0)<0 && errno==EINTR) {}
+     }
++    for (unsigned i=0;i<waiting;++i)
++        while (waitpid(pending[i],NULL,0)<0 && errno==EINTR) {}
+     qu.count=0;
+ }
+ static int64_t qmillis(void) {
+diff --git a/bootstrap/live_ir/abi.py b/bootstrap/live_ir/abi.py
+index d93165ef3aad297e42b976803ca5781d464919bc..9cca01071acf28a13dfacf508762078dfb26dc4c 100644
+--- a/bootstrap/live_ir/abi.py
++++ b/bootstrap/live_ir/abi.py
+@@ -38,6 +38,7 @@ _LIVE = {
+     "fire_pair_begin": "i64 ptr i64",
+     "fire_pair_stage": "i64 ptr i64",
+     "fire_pair_write": "i64 ptr i64",
++    "fire_pair_hint": "i64 ptr i64 i64",
+     "fire_pair_read": "i64 ptr i64",
+     "fire_pool_begin": "i64 ptr i32",
+     "fire_pool_find": "i64 ptr i64",
+@@ -62,6 +63,7 @@ _LIVE = {
+     "fire_term_number": "i64 ptr ptr i64",
+     "fire_term_save": "i64 ptr",
+     "fire_term_text": "i64 ptr ptr",
++    "fire_builtin_skip": "i64 ptr i64 i64",
+     "fire_type_decl": "i64 ptr i64",
+     "fire_type_dep": "i64 ptr i64",
+     "fire_type_hash": "i64 ptr i64 i64 i64",
+diff --git a/docs/formal-compiler-proofs.md b/docs/formal-compiler-proofs.md
+index 795659b917fb6ace2b1b5480e5f5bf094c94f3ff..51df7db9b3b6e90b1ecb6b4731849c41b7168afa 100644
+--- a/docs/formal-compiler-proofs.md
++++ b/docs/formal-compiler-proofs.md
+@@ -41,7 +41,9 @@ Lean is pinned in [`lean-toolchain`](../lean-toolchain) to `leanprover/lean4:v4.
+ | [`proofs/WorkerClaims.lean`](../proofs/WorkerClaims.lean) | One-byte group claims decode in order and fit in an initially empty 512-byte pipe even with an optional discarded wakeup. Assumes FIFO delivery, a single writer and one consumer per byte. The model covers capacity and decoding. It does not establish OS progress or proof validity. | `roundtrip`, `unique`, `ordered`, `claim_at`, `fits`, `no_capacity_cycle` | `old_width_counterexample`, `wakeup_counterexample`, `wrap_counterexample` | `Lean.collectAxioms` (9 theorems) |
+ | [`proofs/LiveWordOrder.lean`](../proofs/LiveWordOrder.lean) | `liveConsume`, `liveRangeBv` | An exact validated word proof may replace a mandatory obligation through its bit-vector answer only. The associated integer GAVE_UP is not proof. The optional shorter preload in the model is disabled here. |
+ | [`proofs/LiveRoute.lean`](../proofs/LiveRoute.lean) | `liveConsume`, `liveBound`, `liveRangeBv` | Arbitrary scheduling hints may veto early checks. Only validated integer or exact word proofs discharge the goal, assuming sound individual checks, faithful translation and matching receipts. |
+-| [`proofs/LivePhase.lean`](../proofs/LivePhase.lean) | Private lowering may guess proof answers. Adoption requires the complete canonical backend input, exact authoritative cache reply and clean worker termination. Only the checked parent with proof joins, validation and commit can publish. Assumes faithful fork isolation and framing, immutable omitted memory, dead proof scratch, clean allocation and deterministic backend effects. | `unchanged_middle`, `common_middle`, `exact_regions`, `arena_equal`, `cleared_cell`, `clear_twice`, `retained_cell`, `address_retained`, `parent_stats`, `same_input`, `exact_source_and_head`, `request_before_reply`, `pre_request_fallback`, `before_implications`, `sent_request_exact`, `post_request_failure`, `reply_mismatch`, `accepted`, `abnormal_rejected`, `adopted_serial`, `adopted_protocol`, `parent_only`, `checked_publication`, `no_partial_publication`, `one_request`, `no_double_backend`, `checked_result_unchanged`, `private_run_faithful`, `canonical_mismatch`, `validated_replacement`, `guesses_independent` | `middle_counterexample`, `transient_counterexample`, `edge_counterexample`, `source_counterexample`, `scratch_counterexample`, `hidden_memory_counterexample`, `stale_reply_counterexample`, `exit_counterexample`, `partial_counterexample`, `invalid_frame_counterexample`, `private_success_counterexample`, `object_only_counterexample`, `hidden_state_counterexample`, `premature_read_counterexample`, `prediction_counterexample`, `trailing_reply_counterexample`, `late_rejection_counterexample` | `Lean.collectAxioms` (48 theorems) |
++| [`proofs/LiveBuiltin.lean`](../proofs/LiveBuiltin.lean) | `orOw`, `tyIn`, `fire_builtin_skip` | An empty bucket skips only a cascade of pure declines. Assumes complete builtin spelling coverage for ordinary source calls, faithful source bounds and tag checks, and transparent spelling memoization. Occupied buckets preserve overload resolution and diagnostics. |
++| [`proofs/LivePhase.lean`](../proofs/LivePhase.lean) | A preview can skip SMT text and use arbitrary remainder hints. A changed backend input forces fallback. Resetting proof cursors 160 and 162 preserves the transcript if the backend treats those words as dead or saves and restores them opaquely. Word 161 stays live. Only the checked parent can publish after matching the complete canonical input and cache reply, joining proofs, checking worker success and committing. Assumes faithful cursor programs with no hidden aliases, exact framing, private fork state, immutable omitted memory, clean scratch and deterministic lowering. | `unchanged_middle`, `common_middle`, `exact_regions`, `arena_equal`, `cleared_cell`, `clear_twice`, `retained_cell`, `address_retained`, `cursor_window`, `frame_restored`, `cursor_independent`, `cursor_reset`, `parent_stats`, `same_input`, `exact_source_and_head`, `request_before_reply`, `pre_request_fallback`, `before_implications`, `sent_request_exact`, `post_request_failure`, `reply_mismatch`, `accepted`, `abnormal_rejected`, `adopted_serial`, `adopted_protocol`, `parent_only`, `checked_publication`, `no_partial_publication`, `one_request`, `no_double_backend`, `checked_result_unchanged`, `private_run_faithful`, `canonical_mismatch`, `validated_replacement`, `guesses_independent`, `cursor_publication`, `wrong_hint_rejected` | `middle_counterexample`, `transient_counterexample`, `edge_counterexample`, `source_counterexample`, `scratch_counterexample`, `hidden_memory_counterexample`, `stale_reply_counterexample`, `exit_counterexample`, `partial_counterexample`, `invalid_frame_counterexample`, `private_success_counterexample`, `object_only_counterexample`, `hidden_state_counterexample`, `premature_read_counterexample`, `prediction_counterexample`, `trailing_reply_counterexample`, `late_rejection_counterexample`, `cursor_counterexample`, `stale_hint_counterexample` | `Lean.collectAxioms` (56 theorems) |
++| [`proofs/LiveReap.lean`](../proofs/LiveReap.lean) | Sending queue shutdown signals before blocking waits preserves the operation order for each distinct PID given the same initial wait results. Assumes exclusive ownership, no automatic reaping, correct nonblocking status after interruptions and successful final waits. | `view_append`, `pending_bound`, `outside`, `same_child_order`, `running_waited`, `inactive_skipped`, `cleanup_complete` | `duplicate_counterexample`, `skipped_wait_counterexample` | `Lean.collectAxioms` (9 theorems) |
+ | [`proofs/LiveQueue.lean`](../proofs/LiveQueue.lean) | Worker answers require identical proof context, scope, budget and logic. A bit-vector result can accompany the corresponding failed integer check. Assumes genuine answers, append-only contexts, immutable rows and faithful IPC. | `wire_roundtrip`, `prediction_private`, `scheduled_genuine`, `issued_genuine`, `initially_verified`, `worker_restore`, `append_verified`, `suffix_complete`, `primary_exact`, `advance_verified`, `companion_exact`, `follow_once`, `answer_bound`, `replay_sound`, `bv_or_retry`, `companion_used` | `mutation_counterexample`, `budget_counterexample`, `logic_counterexample`, `boundary_counterexample`, `scope_counterexample`, `inconclusive_counterexample`, `prediction_counterexample` | `Lean.collectAxioms` (23 theorems) |
+ | [`proofs/LiveRangeBV.lean`](../proofs/LiveRangeBV.lean) | Use unsigned selector ranges only for the original word obligation, after validating the exact selector prelude, scope and widths. | `exact_sort`, `word_image`, `single_use`, `iv_unrestricted`, `transfer_countermodel`, `bv_only`, `decline`, `direct_result`, `answer_sound`, `audit_disagreement` | `iv_counterexample`, `width_counterexample`, `wrong_call_counterexample`, `invalid_scope_counterexample`, `sort_counterexample`, `audit_counterexample` | `Lean.collectAxioms` (16 theorems) |
+ | [`proofs/LiveWordBounds.lean`](../proofs/LiveWordBounds.lean) | Bound the exact smBP trailing-zero expression in a 64-bit obligation. An inequality over a choice must hold independently in both arms. Assumes faithful parsing and existing interval rules. | `ctzb_choice`, `ctzb_bound`, `or_bound`, `six_bound`, `zero_value`, `nonzero_bound`, `ctz_range`, `ite_le`, `ite_lt`, `le_ite`, `lt_ite`, `ctz_image`, `lift_countermodel`, `range_unsat`, `each_arm_sound`, `conditional_goal`, `conditional_word`, `retain_integer`, `fallback`, `reject_disagreement`, `direct_sound` | `zero_counterexample`, `alias_counterexample`, `weight_counterexample`, `missing_arm_counterexample`, `wrong_gap_counterexample`, `relaxed_sat_counterexample`, `unrestricted_integer_counterexample`, `prelude_counterexample`, `wrong_mode_counterexample` | `Lean.collectAxioms` (30 theorems) |
+diff --git a/proofs/LiveBuiltin.lean b/proofs/LiveBuiltin.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..73975422684f4bef53b55b0d9f9a579c1f295515
+--- /dev/null
++++ b/proofs/LiveBuiltin.lean
+@@ -0,0 +1,144 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveBuiltin
++
++-- A call is eligible only after checking its tag, source bounds and mode.
++-- The byte list is the current spelling after any interpolation rewrite.
++-- The compiler can reserve extra slots. A false positive is always safe.
++abbrev Bytes := List Nat
++
++def bucket (s : Bytes) : Nat :=
++  (s.length * 31 + s.headD 0 * 11 + (s.getLast?.getD 0) * 5) % 4096
++
++def slots (names : List Bytes) := names.map bucket
++
++structure Call where
++  eligible : Bool
++  spelling : Bytes
++
++def skip (enabled : Bool) (table : List Nat) (c : Call) : Bool :=
++  enabled && c.eligible && !(table.contains (bucket c.spelling))
++
++theorem occupied {names : List Bytes} {s : Bytes} (h : s ∈ names) :
++    bucket s ∈ slots names := by
++  exact List.mem_map.mpr ⟨s, h, rfl⟩
++
++theorem no_false_negative {names : List Bytes} {enabled : Bool} {c : Call}
++    (hit : c.spelling ∈ names) : skip enabled (slots names) c = false := by
++  simp [skip, occupied hit]
++
++theorem absent_of_skip {names : List Bytes} {enabled : Bool} {c : Call}
++    (h : skip enabled (slots names) c = true) : c.spelling ∉ names := by
++  intro hit
++  rw [no_false_negative hit] at h
++  contradiction
++
++theorem disabled (table : List Nat) (c : Call) : skip false table c = false := by
++  simp [skip]
++
++theorem tagged (enabled : Bool) (table : List Nat) (name : Bytes) :
++    skip enabled table ⟨false, name⟩ = false := by
++  simp [skip]
++
++-- A non-decline includes diagnostics, writes and any visible effects.
++-- Each recognizer may read arbitrary current state, including bindings.
++-- The semantic premise excludes visible effects on a declined miss.
++-- Unobservable spelling memoization need not be reproduced.
++variable {α : Type}
++
++def Covered (names : List Bytes) (recognize : Call → Option α) : Prop :=
++  ∀ c, c.eligible = true → recognize c ≠ none → c.spelling ∈ names
++
++def first (left right : Call → Option α) (c : Call) : Option α :=
++  match left c with
++  | none => right c
++  | some result => some result
++
++theorem compose {xs ys : List Bytes} {left right : Call → Option α}
++    (a : Covered xs left) (b : Covered ys right) :
++    Covered (xs ++ ys) (first left right) := by
++  intro c safe hit
++  cases e : left c with
++  | none =>
++      simp [first, e] at hit
++      exact List.mem_append_right xs (b c safe hit)
++  | some value =>
++      exact List.mem_append_left ys (a c safe (by simp [e]))
++
++theorem rejection {names : List Bytes} {recognize : Call → Option α}
++    {enabled : Bool} {c : Call} (cover : Covered names recognize)
++    (h : skip enabled (slots names) c = true) : recognize c = none := by
++  apply Classical.byContradiction
++  intro hit
++  have safe : c.eligible = true := by
++    simp [skip] at h
++    exact h.1.2
++  exact absent_of_skip h (cover c safe hit)
++
++def dispatch (recognize : Call → Option α) (ordinary : Call → α) (c : Call) : α :=
++  (recognize c).getD (ordinary c)
++
++theorem typing {names : List Bytes} {recognize : Call → Option α}
++    (cover : Covered names recognize) (ordinary : Call → α) (enabled : Bool) (c : Call) :
++    (if skip enabled (slots names) c then ordinary c else dispatch recognize ordinary c) =
++      dispatch recognize ordinary c := by
++  split
++  next h => simp [dispatch, rejection cover h]
++  next => rfl
++
++-- Ordering tests all recognizers. A miss has numeric result zero.
++def total (rs : List (Call → Option Nat)) (c : Call) : Nat :=
++  (rs.map (fun r => (r c).getD 0)).sum
++
++theorem zero_total {names : List Bytes} {rs : List (Call → Option Nat)}
++    (all : ∀ r ∈ rs, Covered names r) {enabled : Bool} {c : Call}
++    (h : skip enabled (slots names) c = true) : total rs c = 0 := by
++  induction rs with
++  | nil => rfl
++  | cons r rs ih =>
++    have head := rejection (all r (by simp)) h
++    have tail := ih (fun f hf => all f (List.mem_cons_of_mem _ hf))
++    simp [total] at tail
++    simp [total, head, tail]
++
++theorem ordering {names : List Bytes} {rs : List (Call → Option Nat)}
++    (all : ∀ r ∈ rs, Covered names r) (enabled : Bool) (c : Call) :
++    (if skip enabled (slots names) c then 0 else total rs c) = total rs c := by
++  split
++  next h => exact (zero_total all h).symm
++  next => rfl
++
++-- Distinct middle bytes always collide. A hit cannot select an operation.
++theorem collision_counterexample :
++    [103, 101, 116] ≠ ([103, 97, 116] : Bytes) ∧
++    skip true (slots [[103, 101, 116]]) ⟨true, [103, 97, 116]⟩ = false := by decide
++
++-- Removing one spelling can incorrectly route a builtin to an ordinary call.
++theorem incomplete_counterexample :
++    let c : Call := ⟨true, [103, 101, 116]⟩
++    let special := fun _ : Call => some 17
++    let ordinary := fun _ : Call => 0
++    (if skip true (slots []) c then ordinary c else dispatch special ordinary c) ≠
++      dispatch special ordinary c := by decide
++
++theorem ignored_tag_counterexample :
++    let name : Bytes := [120]
++    skip true [] ⟨true, name⟩ ≠ skip true [] ⟨false, name⟩ := by decide
++
++run_cmd do
++  let thms := [``occupied, ``no_false_negative, ``absent_of_skip, ``disabled, ``tagged,
++    ``compose, ``rejection, ``typing, ``zero_total, ``ordering, ``collision_counterexample,
++    ``incomplete_counterexample, ``ignored_tag_counterexample]
++  for name in thms do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++  Lean.logInfo m!"Fire.LiveBuiltin: audited {thms.length} theorems"
++
++end Fire.LiveBuiltin
+diff --git a/proofs/LivePhase.lean b/proofs/LivePhase.lean
+index 3ccaef2060bfa89c46ec0fb4c7e666a924401779..0b49bb1c2224fbce3c4619362c757130f267beb1 100644
+--- a/proofs/LivePhase.lean
++++ b/proofs/LivePhase.lean
+@@ -106,7 +106,8 @@ theorem arena_equal (f : Fork) (safe : safeFork f) (ok : arenaOK f = true) :
+ -- Index 150 remains live. Index 512 is separately preserved for
+ -- reporting by the parent. Only the backend view clears it.
+ def scratchSlot (i : Nat) : Bool :=
+-  decide (i = 40 ∨ (140 ≤ i ∧ i ≤ 143) ∨ i = 151 ∨ i = 154 ∨ i = 512 ∨ i = 548)
++  decide (i = 40 ∨ (140 ≤ i ∧ i ≤ 143) ∨ i = 151 ∨ i = 154 ∨
++    i = 160 ∨ i = 162 ∨ i = 512 ∨ i = 548)
+
+ def clear (base : Nat) : List Nat → List Nat
+   | [] => []
+@@ -137,6 +138,76 @@ theorem retained_cell (xs ys : List Nat) (same : clear 0 xs = clear 0 ys)
+ theorem address_retained (xs ys : List Nat) (same : clear 0 xs = clear 0 ys) :
+     xs[150]? = ys[150]? := retained_cell xs ys same 150 (by decide)
+
++-- Proof cursors 160 and 162 may diverge when a private traversal skips
++-- SMT text. Word 161 between them stays live, as do all AST words.
++theorem cursor_window (prefixWord solverWord frameWord : Nat) :
++    clear 160 [prefixWord, solverWord, frameWord] = [0, solverWord, 0] := by
++  simp [clear, scratchSlot]
++
++-- Abstract the cursor-dependent portion of a backend stage for fixed
++-- public inputs (including the arena, source, and, on resume, reply).
++-- A read can choose a branch or affect any visible result. A scope
++-- represents the frame component of the AB(s,161,34) save and restore.
++-- Only the private stack can hold the saved frame. Its address cannot
++-- alias an observable cell. Bytes, control flow, errors, live writes and
++-- any other externally relevant effects must be represented in the
++-- program's output or continuations. No assertion here infers a trace
++-- from native code or rules out hidden aliases in that code.
++inductive CursorProgram (α : Type) where
++  | done (result : α)
++  | read (i : Nat) (next : Option Nat → CursorProgram α)
++  | setFrame (n : Nat) (next : CursorProgram α)
++  | scope (body : CursorProgram α) (next : α → CursorProgram α)
++
++variable {α : Type}
++
++def evalCursor (xs : List Nat) (frame : Option Nat) : CursorProgram α → α × Option Nat
++  | .done value => (value, frame)
++  | .read i next => evalCursor xs frame (next (if i = 162 then frame else xs[i]?))
++  | .setFrame n next => evalCursor xs (some n) next
++  | .scope body next =>
++    let inner := evalCursor xs frame body
++    evalCursor xs frame (next inner.1)
++
++-- Saving and restoring an opaque frame is allowed. The stage may never
++-- compute with the saved word or the old proof prefix. We conservatively
++-- exclude even direct reads of the frame after overwriting it.
++def cursorSafe : CursorProgram α → Prop
++  | .done _ => True
++  | .read i next => scratchSlot i = false ∧ ∀ x, cursorSafe (next x)
++  | .setFrame _ next => cursorSafe next
++  | .scope body next => cursorSafe body ∧ ∀ v, cursorSafe (next v)
++
++theorem frame_restored (xs : List Nat) (frame : Option Nat) (body : CursorProgram α) :
++    evalCursor xs frame (.scope body CursorProgram.done) =
++      ((evalCursor xs frame body).1, frame) := by
++  simp only [evalCursor]
++
++theorem cursor_independent (program : CursorProgram α) (ok : cursorSafe program)
++    (xs ys : List Nat) (same : clear 0 xs = clear 0 ys) (x y : Option Nat) :
++    (evalCursor xs x program).1 = (evalCursor ys y program).1 := by
++  induction program generalizing x y with
++  | done => rfl
++  | read i next ih =>
++    obtain ⟨live, allowed⟩ := ok
++    have other : i ≠ 162 := by
++      intro equal
++      subst i
++      contradiction
++    simp only [evalCursor, ite_eq_right other, retained_cell xs ys same i live]
++    exact ih _ (allowed _) _ _
++  | setFrame _ _ ih => exact ih ok _ _
++  | scope body next ihBody ihNext =>
++    obtain ⟨inner, outer⟩ := ok
++    simp only [evalCursor, ihBody inner x y]
++    exact ihNext _ (outer _) _ _
++
++def observe (xs : List Nat) (p : CursorProgram α) := (evalCursor xs xs[162]? p).1
++
++theorem cursor_reset (xs : List Nat) (program : CursorProgram α) (ok : cursorSafe program) :
++    observe xs program = observe (clear 0 xs) program :=
++  cursor_independent program ok xs _ (clear_twice xs 0).symm _ _
++
+ structure Side where
+   source : Bytes
+   head : Nat
+@@ -652,6 +723,72 @@ theorem late_rejection_counterexample :
+     replace split0 worker overlaps helper {parent with proof := false} = none ∧
+     replace split0 {worker with normalExit := false} overlaps helper parent = none := by decide
+
++-- A model of the actual unnormalized parent. Its request and continuation
++-- may depend on any fixed common input. All dependencies on original
++-- scratch words have to pass through these programs, even in failure cases.
++def cursorSerial (xs : List Nat) (ask : CursorProgram Ask)
++    (resume : Bytes → CursorProgram (Option Output)) (real : Helper) : Option Transcript := do
++  let request := observe xs ask
++  let response ← real request
++  let out ← observe xs (resume response)
++  return ⟨request, response, out⟩
++
++theorem cursor_publication {guess : Helper} {p : Parent} (safe : safeFork s.memory)
++    (run : privateRun b s w guess) (used : replace s w g real p = some t)
++    (ask : CursorProgram Ask) (resume : Bytes → CursorProgram (Option Output))
++    (requestSafe : cursorSafe ask) (resumeSafe : ∀ bytes, cursorSafe (resume bytes))
++    (requestModel : observe (checked s).side.globals ask = b.request (checked s))
++    (resumeModel : ∀ bytes, observe (checked s).side.globals (resume bytes) =
++      b.resume (checked s) bytes) :
++    cursorSerial s.parent.globals ask resume real = some t := by
++  have requestSame : observe s.parent.globals ask = b.request (checked s) :=
++    (cursor_reset _ _ requestSafe).trans requestModel
++  have resumeSame : (fun bytes => observe s.parent.globals (resume bytes)) =
++      b.resume (checked s) :=
++    funext fun bytes => (cursor_reset _ _ (resumeSafe bytes)).trans (resumeModel bytes)
++  have ⟨_, _, _, _, _, _, _, _, _, ordinary⟩ := validated_replacement safe run used
++  have eq : ∀ bytes, observe s.parent.globals (resume bytes) = b.resume (checked s) bytes :=
++    congrFun resumeSame
++  simpa only [cursorSerial, requestSame, eq, serial] using ordinary
++
++-- The dry remainder lookup takes the previous local source window as a
++-- hint only. Any bank, collision or miss is allowed. 1 and 2 denote the
++-- two rewrites, otherwise the preview leaves the original word intact.
++-- A difference in the low byte of e+8 suffices to force full fallback.
++def rewriteHint (old hint : UInt8) : UInt8 := if hint = 1 ∨ hint = 2 then hint else old
++
++theorem wrong_hint_rejected (safe : safeFork s.memory) (offset : Nat)
++    (old hint actual : UInt8)
++    (dry : (predicted s).arena[offset]? = some (rewriteHint old hint))
++    (proved : (checked s).arena[offset]? = some actual) (different : rewriteHint old hint ≠ actual)
++    (w : Worker) (g : Gates) (real : Helper) (p : Parent) :
++    path s w g real = .localBackend ∧ replace s w g real p = none := by
++  have diff : predicted s ≠ checked s := by
++    intro equal
++    rw [equal, proved] at dry
++    exact different (Option.some.inj dry).symm
++  have fallback := canonical_mismatch safe diff w g real
++  exact ⟨fallback, by simp [replace, publish, fallback, candidate]⟩
++
++-- Restoring a word alone is insufficient if later code reads that word
++-- as a value. A backend that branches on 162 violates cursorSafe.
++theorem cursor_counterexample :
++    let expose : CursorProgram (Option Nat) :=
++      .scope (.setFrame 4 (.done none)) (fun _ => .read 162 .done)
++    clear 160 [5, 8, 17] = clear 160 [0, 8, 0] ∧
++    (evalCursor [] (some 17) expose).1 ≠ (evalCursor [] (some 0) expose).1 := by decide
++
++-- An unchanged source window and even a matching output object do not
++-- justify using an old modulo decision after a dependency changes.
++theorem stale_hint_counterexample :
++    let revised : Split := {split0 with memory := {snapshot with
++      parent := [(0,2)], worker := [(0,rewriteHint 0 1)]}}
++    let blind : Backend := ⟨fun _ => sample.ask, fun _ _ => some sample.output⟩
++    revised.writer.source = revised.parent.source ∧
++    serial blind (predicted revised) helper = serial blind (checked revised) helper ∧
++    path revised worker waits helper = .localBackend ∧
++    replace revised worker waits helper parent = none := by decide
++
+ run_cmd do
+   let thms := [
+     ``unchanged_middle,
+@@ -662,6 +799,10 @@ run_cmd do
+     ``clear_twice,
+     ``retained_cell,
+     ``address_retained,
++    ``cursor_window,
++    ``frame_restored,
++    ``cursor_independent,
++    ``cursor_reset,
+     ``parent_stats,
+     ``same_input,
+     ``exact_source_and_head,
+@@ -701,7 +842,11 @@ run_cmd do
+     ``guesses_independent,
+     ``prediction_counterexample,
+     ``trailing_reply_counterexample,
+-    ``late_rejection_counterexample]
++    ``late_rejection_counterexample,
++    ``cursor_publication,
++    ``wrong_hint_rejected,
++    ``cursor_counterexample,
++    ``stale_hint_counterexample]
+   for name in thms do
+     let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
+     for ax in ← Lean.collectAxioms name do
+diff --git a/proofs/LiveReap.lean b/proofs/LiveReap.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..eedc5be928db1f87ec8f97c402da02051859088b
+--- /dev/null
++++ b/proofs/LiveReap.lean
+@@ -0,0 +1,131 @@
++import Std
++import Lean.Elab.Command
++import Lean.Util.CollectAxioms
++
++set_option autoImplicit false
++set_option warningAsError true
++
++namespace Fire.LiveReap
++
++-- Model a queue with at most 16 distinct child PIDs. After retrying EINTR,
++-- the owner's nonblocking wait finds a running child, reaps a finished one,
++-- or reports that there is no child left to reap. Assume one exclusive owner,
++-- no concurrent waiters or auto-reaping, and a successful final wait for each
++-- child initially found running. A racing exit may make the signal redundant.
++inductive Status where
++  | running | finished | gone
++  deriving DecidableEq
++
++structure Child where
++  pid : Nat
++  state : Status
++  deriving DecidableEq
++
++inductive Kind where
++  | probe | signal | wait
++  deriving DecidableEq
++
++structure Op where
++  pid : Nat
++  kind : Kind
++  deriving DecidableEq
++
++def beginChild (c : Child) : List Op :=
++  ⟨c.pid, .probe⟩ :: if c.state = .running then [⟨c.pid, .signal⟩] else []
++
++def finishChild (c : Child) : List Op :=
++  if c.state = .running then [⟨c.pid, .wait⟩] else []
++
++def sequential (cs : List Child) : List Op :=
++  cs.flatMap (fun c => beginChild c ++ finishChild c)
++
++def batched (cs : List Child) : List Op :=
++  cs.flatMap beginChild ++ cs.flatMap finishChild
++
++def view (p : Nat) (ops : List Op) := ops.filter (fun op => op.pid == p)
++
++theorem view_append (p : Nat) (a b : List Op) :
++    view p (a ++ b) = view p a ++ view p b := by
++  simp [view]
++
++theorem pending_bound (cs : List Child) :
++    (cs.flatMap finishChild).length ≤ cs.length := by
++  induction cs with
++  | nil => simp
++  | cons c cs ih =>
++    simp only [List.flatMap_cons, List.length_append, List.length_cons, finishChild]
++    split <;> simp only [List.length_nil, List.length_cons] <;> omega
++
++theorem outside {p : Nat} {cs : List Child} (h : p ∉ cs.map Child.pid) :
++    view p (cs.flatMap beginChild) = [] ∧ view p (cs.flatMap finishChild) = [] := by
++  induction cs with
++  | nil => simp [view]
++  | cons c cs ih =>
++    simp only [List.map_cons, List.mem_cons, not_or] at h
++    obtain ⟨first, last⟩ := ih h.2
++    simp only [List.flatMap_cons, view_append, first, last, List.append_nil]
++    have miss := Ne.symm h.1
++    cases s : c.state <;> simp [view, beginChild, finishChild, s, miss]
++
++-- Compare the order seen by every named child. A different schedule may
++-- change the observed status. The next lemmas also cover a change of status.
++theorem same_child_order (p : Nat) (cs : List Child)
++    (unique : (cs.map Child.pid).Nodup) :
++    view p (batched cs) = view p (sequential cs) := by
++  induction cs with
++  | nil => rfl
++  | cons c cs ih =>
++    simp only [List.map_cons, List.nodup_cons] at unique
++    have step := ih unique.2
++    rw [show sequential (c :: cs) = (beginChild c ++ finishChild c) ++ sequential cs
++        from List.flatMap_cons, view_append, ← step]
++    simp only [batched, List.flatMap_cons, view_append]
++    by_cases h : c.pid = p
++    · subst p
++      rw [(outside unique.1).1]
++      simp
++    · have skip : view p (finishChild c) = [] := by
++        unfold finishChild
++        split <;> simp [view, h]
++      simp [skip]
++
++-- A wait obligation depends on the observed status only. In particular it
++-- is not conditional on kill returning zero. Only running children get signals.
++theorem running_waited (p : Nat) :
++    beginChild ⟨p, .running⟩ ++ finishChild ⟨p, .running⟩ =
++      [⟨p, .probe⟩, ⟨p, .signal⟩, ⟨p, .wait⟩] := by rfl
++
++theorem inactive_skipped (c : Child) (h : c.state ≠ .running) :
++    beginChild c ++ finishChild c = [⟨c.pid, .probe⟩] := by
++  simp [beginChild, finishChild, h]
++
++-- A finished child's successful probe is itself the reap. An absent child
++-- has no obligation remaining. Otherwise the final wait provides the reap.
++def reaps (s : Status) (op : Op) : Bool :=
++  (s == .finished && op.kind == .probe) || op.kind == .wait
++
++theorem cleanup_complete (p : Nat) (s : Status) :
++    ((beginChild ⟨p, s⟩ ++ finishChild ⟨p, s⟩).filter (reaps s)).length =
++       if s = .gone then 0 else 1 := by
++  cases s <;> rfl
++
++theorem duplicate_counterexample :
++    let cs := [Child.mk 3 .running, Child.mk 3 .running]
++    view 3 (batched cs) ≠ view 3 (sequential cs) := by decide
++
++theorem skipped_wait_counterexample :
++    (beginChild ⟨3, .running⟩).filter (reaps .running) = [] ∧
++    (batched [⟨3, .running⟩]).filter (reaps .running) ≠ [] := by decide
++
++run_cmd do
++  let thms := [``view_append, ``pending_bound, ``outside, ``same_child_order,
++    ``running_waited, ``inactive_skipped, ``cleanup_complete,
++    ``duplicate_counterexample, ``skipped_wait_counterexample]
++  for name in thms do
++    let some (.thmInfo _) := (← Lean.getEnv).find? name | throwError "missing theorem {name}"
++    for ax in ← Lean.collectAxioms name do
++      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
++        throwError "{name} depends on forbidden axiom {ax}"
++  Lean.logInfo m!"Fire.LiveReap: audited {thms.length} theorems"
++
++end Fire.LiveReap

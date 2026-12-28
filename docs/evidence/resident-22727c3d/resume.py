@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 BASE = '22727c3dd50134655dec1628b52d12466f3d4ee4'
 # Full repository tree IDs from applying the original, unsplit source patches.
 TREES = {
+    'projection': 'efe4c85c540f0a31bc19633921012aa4a5aafdc0',
     'state': 'd7a2d8aef275520bf744e87def9e4f3b01d349f9',
     'retained': 'e08b60f145b1348d414499427d7b05ee143142e2',
     'relations': 'd39b1bac9a2e5037dfeb1ac721f74b970c89fabb',
@@ -45,6 +46,8 @@ def restore(dest, name):
     parts = ['retained']
     if name == 'foreground':
         parts.append('relations')
+    if name == 'projection':
+        parts.append('state')
     if name != 'retained':
         parts.append(name)
     for part in parts:
@@ -58,15 +61,19 @@ def restore(dest, name):
     print(f'Restored {name} in {dest} at {BASE}. Changes are unstaged.')
 
 
-def run(dest, source, output, mode):
+def run(dest, source, output, mode, builtin=False, reap=False):
     dest = dest.resolve()
     if not (dest / '.fire-build/firec').is_file():
         raise SystemExit('Run sh bootstrap/build.sh --seed in the restored checkout first.')
     live = dest / 'bootstrap/live'
     if not (live / 'interval.h').is_file():
         raise SystemExit('Expected a restored resident compiler.')
-    switches = OPTIONS[mode]
-    host_text = ''.join((live / f).read_text() for f in ('host.c', 'prefill.h', 'ahead.h'))
+    switches = list(OPTIONS[mode])
+    if builtin:
+        switches.append('BUILTIN')
+    if reap:
+        switches.append('REAP')
+    host_text = '\n'.join(path.read_text() for path in [live / 'host.c', *live.glob('*.h')])
     for k in switches:
         if 'FIRE_LIVE_' + k not in host_text:
             raise SystemExit(f'This checkout does not contain {k}. Choose the corresponding patch.')
@@ -96,11 +103,13 @@ def main():
     live.add_argument('source', type=Path)
     live.add_argument('-o', '--output', type=Path, required=True)
     live.add_argument('--mode', choices=OPTIONS, default='off')
+    live.add_argument('--builtin', action='store_true', help='Enable the projection builtin name filter')
+    live.add_argument('--reap', action='store_true', help='Enable the projection worker shutdown order')
     args = parser.parse_args()
     if args.action == 'restore':
         restore(args.dest, args.name)
     else:
-        return run(args.dest, args.source, args.output, args.mode)
+        return run(args.dest, args.source, args.output, args.mode, args.builtin, args.reap)
 
 
 if __name__ == '__main__':
