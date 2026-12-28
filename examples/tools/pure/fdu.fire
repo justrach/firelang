@@ -1172,6 +1172,14 @@ def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow() + bTime()) 
 
 def withCount(bits: u64, count: u64) : u64 := Bit.add(Bit.and(bits, 4294967295), Bit.shl(count, 32))
 
+-- The count is biased by one. More entries than expected invalidate the hint.
+def afterBatch(bits: u64, n: u64) : u64 :=
+  let left := Bit.shr(bits, 32);
+  withCount(bits, if n < left then left - n else 0)
+
+theorem bulkCountBoundary(bits: u64, n: u64) :
+  (Bit.shr(afterBatch(bits, n), 32) = 1) = (Bit.shr(bits, 32) > n && Bit.shr(bits, 32) - n = 1) := by decide
+
 -- Add up what the entries of `bulk` from byte `i` on take that need no record: `one` each, or their
 -- blocks if that is 0. Those on other devices than `dev` count for nothing, unless that is none().
 -- Returns the word where the first of the others is, and aSum() gets the sum.
@@ -1196,24 +1204,33 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, de
 -- at most a third longer in the 32 KB that it is read to.
 -- For the walk, frameEnd is the byte after the frame, reserved only on the first kept
 -- record. A worker has no frame to reserve and passes 0.
-partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, bits: u64, dev: u64, cfg: Bytes, frameEnd: u64) : ByteBuf uses [Io, Dir] :=
+-- A zero start requests the next batch. Process it in the same iteration,
+-- so a small leaf directory only goes through this loop once.
+partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, pending: u64, dev: u64, cfg: Bytes, frameEnd: u64) : ByteBuf uses [Io, Dir] :=
+  let advanced := start = 0 && byteBufLen(bulk) != 0;
+  let n := if start = 0 then readBatch(d, mutBuf(bulk)) else 0;
+  if start = 0 && (n = 0 || n = none()) then
+    let e := if n = none() then lastError(12) else 0;
+    let b := byteBufDrop(bulk);
+    -- Once a batch has advanced the directory, even without kept records,
+    -- scanDir must not restart it by name. Preserve its subtotal on error.
+    let onError := if e != 0 && advanced && byteBufLen(arena) < frameEnd && frameEnd <= 17592186044416 then byteBufGrow(arena, frameEnd) else arena;
+    scanned(onError, before, e)
+  else
+  let bits := if start = 0 then afterBatch(pending, n) else pending;
   let len := byteBufLen(bulk);
   let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
   let one := if Bit.and(bits, 3) = 2 then 1 else 0;
   let within := if Bit.and(bits, bOneFs()) != 0 && !asApple(bits) then dev else none();
   let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, within) else start;
-  let sum := if simple then word(byteBufBytes(arena), aSum() * 8) else before;
-  if off > 2199023255551 || off * 8 + 72 > len then
-    let left := Bit.shr(bits, 32);
-    let n := if left = 1 && off != 0 && len < 16384 then 0 else readBatch(d, mutBuf(bulk));
-    let e := if n = none() then lastError(12) else 0;
-    if n != 0 && n != none() then scanBulk(arena, bulk, d, 0, sum, withCount(bits, if n < left then left - n else 0), dev, cfg, frameEnd) else
+  let done := off > 2199023255551 || off * 8 + 72 > len;
+  if done && off != 0 && len < 16384 && Bit.shr(bits, 32) = 1 then
     let b := byteBufDrop(bulk);
-    -- len is from before readBatch. Once a batch has advanced the directory,
-    -- even a batch with no kept records, scanDir must not restart it by name.
-    -- Reserve the error frame now so the subtotal and error reach openFrame.
-    let onError := if e != 0 && len != 0 && byteBufLen(arena) < frameEnd && frameEnd <= 17592186044416 then byteBufGrow(arena, frameEnd) else arena;
-    scanned(onError, sum, e)
+    -- sumBulk already wrote the final sum.
+    if simple then byteBufSet64(arena, aScanErr(), 0) else scanned(arena, before, 0)
+  else
+  let sum := if simple then word(byteBufBytes(arena), aSum() * 8) else before;
+  if done then scanBulk(arena, bulk, d, 0, sum, bits, dev, cfg, frameEnd)
   else
   let kind := byteBufGet64(bulk, off);
   let from := off * 8 + 64;
