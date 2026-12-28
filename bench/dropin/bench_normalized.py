@@ -49,10 +49,12 @@ def inspect_blood_tools(blood_dir, selected):
             raise SystemExit(f'missing executable Blood binary: {exe}')
         proc = subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=10)
         version = (proc.stdout or proc.stderr).strip().splitlines()[0] if (proc.stdout or proc.stderr).strip() else 'unknown'
+        st = exe.stat()
         info[name] = {
             'path': str(exe),
             'version': version,
-            'size_bytes': exe.stat().st_size,
+            'size_bytes': st.st_size,
+            'nlink': st.st_nlink,
             'sha256': sha256_file(exe),
         }
     return info
@@ -576,11 +578,13 @@ def run_benchmark(args):
         if not selected:
             raise SystemExit('no parallel workloads selected')
 
+    candidate_nlink = {}
     if cand_dir:
         for tool in sorted(selected):
             exe = cand_dir / FIRE_BIN_NAME[tool]
             if not exe.is_file() or not os.access(exe, os.X_OK):
                 raise SystemExit(f'missing executable candidate: {exe}')
+            candidate_nlink[tool] = exe.stat().st_nlink
     blood_meta = inspect_blood_tools(blood_dir, selected) if blood_dir else None
 
     rounds = args.rounds if args.rounds is not None else (3 if args.quick else 6)
@@ -728,6 +732,7 @@ def run_benchmark(args):
             'candidate_dir': str(cand_dir) if cand_dir else None,
             'candidate_sha256': {t: sha256_file(cand_dir / FIRE_BIN_NAME[t])
                                  for t in sorted(selected)} if cand_dir else None,
+            'candidate_nlink': candidate_nlink if cand_dir else None,
             'blood_dir': str(blood_dir) if blood_dir else None,
             'blood_binaries': blood_meta,
             'results': results,

@@ -189,6 +189,8 @@ This reads the local build record, checks all five executable hashes and looks u
 
 Use `--blood-dir .fire-build/blood-dev` in the commands below. Save the check output and compare the executable hashes in the result JSON with those in `provenance.json`. A matching version number alone cannot identify a build. If the branch advances during timing, keep the results under the commit that ran.
 
+Build each executable in place or use an independent copy. On macOS, giving one executable an extra hard link can change its system CPU time even when the bytes are identical. Check `candidate_nlink` and each entry's `nlink` in `blood_binaries` alongside the hashes. These counts describe the executables. Leave hard links in the input trees intact for the disk usage tests.
+
 ### Run the comparison
 
 Run `bench/dropin/bench_normalized.py` on the public corpora for comparisons. Set `PATH` so `fd --version` reports the intended reference version (CI uses 10.5.2). The runner and the two `fd` conformance suites use this same executable.

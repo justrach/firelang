@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -80,6 +81,18 @@ def cases(jobs=1, split=None, *, flat_jq=False, everyday_awk=False, grep_definit
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_blood_hard_link_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exe = root / 'bfd'
+            exe.touch(mode=0o755)
+            with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'bfd', '')):
+                original = bench.inspect_blood_tools(root, {'fd'})['bfd']
+                os.link(exe, root / 'second-name')
+                linked = bench.inspect_blood_tools(root, {'fd'})['bfd']
+            self.assertEqual(original['sha256'], linked['sha256'])
+            self.assertEqual((original['nlink'], linked['nlink']), (1, 2))
+
     def test_shared_locale(self):
         self.assertEqual(bench.make_env(Path('home'))['LC_ALL'], 'C')
         env = bench.make_env(Path('home'), 'en_US.UTF-8')
@@ -281,6 +294,7 @@ class ComparisonTest(unittest.TestCase):
             report = root / 'report.json'
             binary = root / 'fgrep'
             binary.touch(mode=0o755)
+            os.link(binary, root / 'second-name')
             argv = ['bench', '--only', 'grep', '--threads', '4', '--candidate-dir', directory,
                     '--blood-dir', directory, '--split', 'dev', '--corpus-root', directory,
                     '--rounds', '1', '--warmups', '0', '--out', str(report)]
@@ -293,7 +307,9 @@ class ComparisonTest(unittest.TestCase):
                     patch.object(subprocess, 'run', side_effect=untimed) as probes, \
                     self.assertRaisesRegex(SystemExit, '1/2 workloads failed parity'):
                 bench.main()
-            failed, passed = json.loads(report.read_text())['results']
+            data = json.loads(report.read_text())
+            self.assertEqual(data['candidate_nlink'], {'grep': 2})
+            failed, passed = data['results']
         self.assertNotIn('grep_output_checks', passed)
         for status in passed['status'].values():
             self.assertNotIn('lf_vs_preflight_ref', status)
