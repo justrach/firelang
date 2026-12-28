@@ -9,6 +9,8 @@ python3 -B bench/check_frame_slots.py
 python3 -B bench/check_loop_registers.py
 if [ "$(uname -m)" = arm64 ]; then
     python3 -B bench/check_miscompiled.py
+    python3 -B bench/check_threshold.py
+    python3 -B bench/check_float_rounding.py
 fi
 python3 -B bench/check_loop_promises.py
 python3 -B bench/check_random_loops.py

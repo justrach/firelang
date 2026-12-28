@@ -46,7 +46,7 @@ The [OS shim checks](../examples/tools/README.md) report both the physical line 
 
 ## Apple Silicon
 
-The macOS release checks run [standalone compiler regressions](../bench/miscompiled/) in three code layouts, including [a zero-bit count that changes its own loop bound](../bench/miscompiled/bit_scan_moving.fire). The [runner](../bench/check_miscompiled.py) reports any programs it skips because they require GMP.
+The macOS release checks run [standalone compiler regressions](../bench/miscompiled/) in three code layouts, including [a zero-bit count that changes its own loop bound](../bench/miscompiled/bit_scan_moving.fire). The [runner](../bench/check_miscompiled.py) reports any programs it skips because they require GMP. Apple Silicon also runs [optimized and fallback comparison trees](../bench/check_threshold.py) and [floating-point rounding checks](../bench/check_float_rounding.py).
 
 The pull request job uses macOS 26 and checks the installed SDK before compiling all Metal services with and without the build cache. The [macOS script](../bench/macos_checks.sh) is shared with release packaging. After the seed build, reproduce the checks with the following commands.
 
