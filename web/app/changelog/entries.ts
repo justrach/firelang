@@ -29,11 +29,37 @@ const RELEASES_BASE = 'https://github.com/justrach/firelang/releases/tag/';
 
 export const changelog: ReleaseEntry[] = [
   {
+    version: '0.0.3.15',
+    tag: 'v0.0.3.15',
+    date: '28 December 2026',
+    isoDate: '2026-12-28',
+    latest: true,
+    title: 'Checked mixing of 64-byte blocks',
+    summary: 'The native compiler now supports simdMix8 on ARM64 and x86-64. For example, you can average two blocks of bytes and round halves up.',
+    highlights: [
+      {
+        category: 'Compiler',
+        title: 'Combine up to 32 weighted inputs',
+        detail: 'Fire checks that every 64-byte input and the output fit their slices. Each sum wraps at 16 bits before shifting.',
+      },
+      {
+        category: 'Formal Proofs',
+        title: 'Check arithmetic and bounds',
+        detail: 'A Lean model covers the arithmetic for each byte and the bounds of each block. Regression tests include exact fits and calls that exceed a slice by one byte.',
+      },
+      {
+        category: 'Audit & Safety',
+        title: 'Test the compiler people install',
+        detail: 'Release checks now use each installed compiler to build and run the zero-bit counting regression in both default and release modes.',
+      },
+    ],
+    releaseUrl: RELEASES_BASE + 'v0.0.3.15',
+  },
+  {
     version: '0.0.3.14',
     tag: 'v0.0.3.14',
     date: '28 December 2026',
     isoDate: '2026-12-28',
-    latest: true,
     title: 'Hotfix for zero-bit counts with a changing loop bound',
     summary: 'Fire 0.0.3.13 could silently return the wrong count on ARM64 and Linux x64-v3 when the count also determined the last bit to examine.',
     note: 'Upgrade the compiler, recompile affected objects and relink the program.',

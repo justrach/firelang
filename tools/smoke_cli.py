@@ -56,6 +56,23 @@ def smoke(dist, work):
     run('-C', 'hello', 'build', '--release')
     binary = project / 'target/release' / ('hello.exe' if windows else 'hello')
     assert sp.check_output([binary], text=True, timeout=10).strip() == 'the answer is 42'
+    # Issue #192 affected packaged compilers. Execute each generated program
+    # so that compiling successfully but returning a wrong count fails the job.
+    fixture = Path(__file__).resolve().parents[1] / 'bench/miscompiled/bit_scan_moving.fire'
+    (work / 'scan.fire').write_bytes(fixture.read_bytes())
+    targets = {'native': []}
+    if sys.platform == 'linux' and platform.machine().lower() in ('x86_64', 'amd64'):
+        cpu_flags = set(Path('/proc/cpuinfo').read_text().split())
+        if {'avx2', 'bmi1', 'bmi2', 'movbe', 'popcnt'} <= cpu_flags and {'abm', 'lzcnt'} & cpu_flags:
+            targets['linux-x64-v3'] = ['--target', 'linux-x64-v3']
+    for target, options in targets.items():
+        for profile, flags in [('debug', []), ('release', ['--release'])]:
+            name = f'scan-{target}-{profile}' + ('.exe' if windows else '')
+            run('build', 'scan.fire', *options, *flags, '-o', name)
+            output = sp.check_output([work / name], cwd=work, text=True, timeout=10)
+            if output != 'main() = 2\n':
+                raise AssertionError(('#192 moving bit count', name, output))
+        print(f'Installed compiler passed #192 in default and release builds on {target}')
     # The linter reads scalar programs.
     (project / 'src/main.fire').write_text('def main() : u64 := 42\n\n#eval main()\n')
     (project / 'tests/main.fire').write_text('theorem answer() : main() = 42 := by decide\n')
