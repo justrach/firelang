@@ -86,6 +86,8 @@ def build_blood(tmp, ref, *, jobs=1):
     cmd = [*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', ref]
     if jobs != 1:
         cmd.extend(['--jobs', str(jobs)])
+    if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
+        cmd.append('--macos-source')
     subprocess.run(cmd, check=True)
     shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
 
@@ -144,6 +146,8 @@ def primary(tmp):
 
 
 def tools(tmp, only=None):
+    if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1' and only != 'primary':
+        raise SystemExit('Direct Blood builds require tools-primary for live dev verification')
     fire = FIRE_TOOLS
     fire.mkdir(exist_ok=True)
     for tool in audit.PURE_CLIS:

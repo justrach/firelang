@@ -6,6 +6,10 @@ on:
         description: Build all five Blood tools from the dev tip and record its commit
         type: boolean
         default: false
+      macos_source:
+        description: Compile Blood dev directly without packaging (requires primary_only)
+        type: boolean
+        default: false
       single_worker_only:
         description: Run only the single-worker tool comparison after a skipped preflight
         type: boolean
@@ -34,6 +38,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Require a fresh primary session for direct source builds
+        if: inputs.macos_source && !inputs.primary_only
+        run: |
+          echo 'Select primary_only to compare direct source builds.' >&2
+          exit 1
       - name: Reject conflicting session selections
         if: >-
           (inputs.single_worker_only && inputs.four_worker_only) ||
@@ -72,6 +81,7 @@ jobs:
       - name: Compare five tools with Blood and host references
         env:
           FIRE_MEASURE_BLOOD_REF: ${{ inputs.blood_dev && 'dev' || '' }}
+          FIRE_MEASURE_MACOS_SOURCE: ${{ inputs.macos_source && '1' || '0' }}
           TOOL_SUITE: >-
             ${{ inputs.primary_only && 'tools-primary' || inputs.single_worker_only && 'tools-single' ||
             inputs.four_worker_only && 'tools-four' || 'tools' }}

@@ -171,6 +171,14 @@ The script fetches `anomalyco/blood` at the tip of `dev` once. It verifies the s
 
 By default the script builds one tool at a time. Pass `--jobs 2` to build two at once. Each tool gets a separate home, temporary directory and workspace. All builds use the same checkout and verified seed. The `build_jobs` field records the build concurrency. Benchmark worker counts are set separately.
 
+For a local source comparison on Apple Silicon, select `--macos-source` explicitly.
+
+```sh
+python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev --macos-source
+```
+
+This builds each entry point directly with Blood’s pinned compiler and macOS target flags, strips local symbols, signs the executable ad hoc and runs `codesign --verify --strict`. The record identifies `build_method` as `macos-source` and includes each app, entry point and executable hash. Only the compiler seed has an archive hash. Label these results as local source builds. This mode creates no release archives and runs no archive checks. A failed release build never switches modes automatically.
+
 After the differential suites pass, check freshness immediately before comparing with the latest `dev` build.
 
 ```sh

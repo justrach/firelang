@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Blood's macOS arm64 or Linux x64 CLIs using upstream release scripts.
+"""Build Blood's macOS arm64 or Linux x64 CLIs from a single checkout.
 
 This executes upstream code. Use a disposable host without credentials. Requires
 jq and the upstream release toolchain. Only child processes use the temporary seed.
@@ -84,7 +84,9 @@ def verify_dev(out, only=None, *, announce=True):
     return commit
 
 
-def build(out, ref='dev', only=None, jobs=1):
+def build(out, ref='dev', only=None, jobs=1, *, macos_source=False):
+    if only is not None and only not in TOOLS:
+        raise SystemExit('expected a known Blood tool')
     if not 1 <= jobs <= len(TOOLS):
         raise SystemExit(f'expected 1 to {len(TOOLS)} build jobs')
     if ref != 'dev' and not re.fullmatch('[0-9a-f]{40}', ref):
@@ -92,6 +94,8 @@ def build(out, ref='dev', only=None, jobs=1):
     if os.path.lexists(out):
         raise SystemExit(f'refusing to replace existing output: {out}')
     target, seed_target = targets()
+    if macos_source and target != 'macos-arm64':
+        raise SystemExit('--macos-source requires macOS on arm64')
     os_name = target.split('-')[0]
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -110,8 +114,8 @@ def build(out, ref='dev', only=None, jobs=1):
         if os_name == 'linux':
             env.update(BLOOD_CALLS='off', BLOOD_STD_STORE='0')
 
-        def run(*args, capture=False, environ=None):
-            result = subprocess.run(args, cwd=src, env=env if environ is None else environ, check=True, text=True,
+        def run(*args, capture=False, environ=None, cwd=src):
+            result = subprocess.run(args, cwd=cwd, env=env if environ is None else environ, check=True, text=True,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if capture else None)
             if capture:
                 return result.stdout.strip()
@@ -124,6 +128,8 @@ def build(out, ref='dev', only=None, jobs=1):
             raise SystemExit(f'expected {ref}, checked out {commit}')
         metadata = dict(repository=REPO, ref=ref, commit=commit, platform=target,
                         resolved_at=datetime.now(timezone.utc).isoformat(), tools={})
+        if macos_source:
+            metadata['build_method'] = 'macos-source'
         print(f'Blood {ref} resolved to {commit}', flush=True)
 
         # Upstream verifies the pinned archive before unpacking it. Record both hashes.
@@ -139,6 +145,39 @@ def build(out, ref='dev', only=None, jobs=1):
         names = (only,) if only else TOOLS
         workers = min(jobs, len(names))
 
+        def compile_macos(tool, version, binary, local):
+            # Use upstream's app mapping and manifest parser (bawk builds bawk2.main).
+            app = run('bash', '-c', '. .github/release/lib.sh; app_of "$1"', 'bash', tool,
+                      capture=True, environ=local)
+            if not re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?', app):
+                raise SystemExit(f'{tool}: invalid app directory')
+            entry = run('sh', '-eu', '-c', 'rt_prog=macos-source; . "$0"; rt_args "$@"; printf "%s" "$entry"',
+                        'tools/release-tarball-lib.sh', '--channel', 'dev', '--app', app, tool, version,
+                        compiler, binary.parent, capture=True, environ=local)
+            if not re.fullmatch(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+', entry):
+                raise SystemExit(f'{tool}: invalid entry point')
+
+            # Keep the trimmed workspace and build flags in step with .github/release/build.sh
+            # and tools/build-macos-tarball.sh. The cache and database live outside the checkout.
+            base = Path(local['RUNNER_TEMP'])
+            workspace, db = base / 'workspace', base / 'db'
+            db.mkdir(parents=True)
+            for path in ('std', 'pkg', f'apps/{app}', 'apps/bdev'):
+                shutil.copytree(src / path, workspace / path, symlinks=True)
+            (workspace / 'workspace.blood').write_text(
+                f'Workspace {{ members: ["std", "pkg/**", "apps/{app}"] }}\n')
+            run(compiler, '--db', db, 'load', '--stage-only', '.', cwd=workspace, environ=local)
+            run(compiler, '--db', db, 'build', '--target', 'arm64-apple-darwin', entry, '-o', binary,
+                cwd=workspace, environ=local)
+            if binary.is_symlink() or not binary.is_file():
+                raise SystemExit(f'{tool}: expected a regular executable')
+            if run(binary, '--version', capture=True, environ=local) != f'{tool} {version}':
+                raise SystemExit(f'{tool}: unexpected binary version before stripping')
+            run('/usr/bin/strip', '-x', binary, environ=local)
+            run('/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', binary, environ=local)
+            run('/usr/bin/codesign', '--verify', '--strict', '--verbose=2', binary, environ=local)
+            return dict(app=app, entry=entry)
+
         def build_tool(tool):
             # Upstream builds in RUNNER_TEMP/workspace. Give each tool a
             # private workspace, home and temporary directory, even when
@@ -152,18 +191,22 @@ def build(out, ref='dev', only=None, jobs=1):
                 raise SystemExit('pinned seed compiler missing from build environment')
             version = run('bash', '-c', '. .github/release/lib.sh; version_of "$1"', 'bash', tool,
                           capture=True, environ=local)
-            dist = root / 'dist' / tool
-            run('.github/release/build.sh', os_name, tool, version, dist, 'dev', environ=local)
-            archive = dist / f'{tool}-{version}-{target}.tar.gz'
             binary = stage / tool
-            with tarfile.open(archive) as tar:
-                if not tar.getmember(tool).isfile():
-                    raise SystemExit(f'{tool}: expected a regular file in {archive}')
-                binary.write_bytes(tar.extractfile(tool).read())
-            binary.chmod(0o755)
+            if macos_source:
+                details = compile_macos(tool, version, binary, local)
+            else:
+                dist = root / 'dist' / tool
+                run('.github/release/build.sh', os_name, tool, version, dist, 'dev', environ=local)
+                archive = dist / f'{tool}-{version}-{target}.tar.gz'
+                with tarfile.open(archive) as tar:
+                    if not tar.getmember(tool).isfile():
+                        raise SystemExit(f'{tool}: expected a regular file in {archive}')
+                    binary.write_bytes(tar.extractfile(tool).read())
+                binary.chmod(0o755)
+                details = dict(archive_sha256=digest(archive))
             if run(binary, '--version', capture=True, environ=local) != f'{tool} {version}':
                 raise SystemExit(f'{tool}: unexpected binary version')
-            return tool, dict(version=version, sha256=digest(binary), archive_sha256=digest(archive))
+            return tool, dict(version=version, sha256=digest(binary), **details)
 
         if workers == 1:
             metadata['tools'] = dict(map(build_tool, names))
@@ -182,6 +225,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path, help='directory for binaries and provenance.json')
     parser.add_argument('--only', choices=TOOLS, help='build or check only the named CLI')
+    parser.add_argument('--macos-source', action='store_true',
+                        help='build local Apple Silicon executables without packaging release archives')
     parser.add_argument('--jobs', choices=range(1, len(TOOLS) + 1), type=int,
                         help='concurrent upstream builds (default 1). Does not change benchmark workers.')
     mode = parser.add_mutually_exclusive_group()
@@ -191,6 +236,8 @@ if __name__ == '__main__':
     if args.verify_dev:
         if args.jobs is not None:
             parser.error('--jobs applies only to builds')
+        if args.macos_source:
+            parser.error('--macos-source applies only to builds')
         verify_dev(args.directory, args.only)
     else:
-        build(args.directory, args.ref, args.only, jobs=args.jobs or 1)
+        build(args.directory, args.ref, args.only, jobs=args.jobs or 1, macos_source=args.macos_source)
