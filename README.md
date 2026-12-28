@@ -108,7 +108,7 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 ### How fast are the tools?
 
-The [December 28 comparison with Blood dev](docs/blood-dev-macos.md#fire-41eb5e6c-and-blood-dev-at-3edf82ef) checked four-worker file search and the other four utilities with one worker. Both file finders matched all seven searches. The Mac missed the closing idle threshold, so that session has no speed ranking.
+In the [December 28 macOS comparison](docs/blood-dev-macos.md#release-image-comparison-on-fire-8063d481), Fire matched the host on 44 of 44 primary file queries and Blood dev matched 41. Both file finders matched all seven four-worker searches. The Mac missed the closing CPU idle thresholds, so the run gives no speed ranking.
 
 On a [hosted Apple M1 with one worker](docs/blood-dev-macos.md#single-worker-results-on-the-merged-compiler), Fire matched all 44 file queries and pinned Blood `889a66e2` matched 34. Fire was faster on **29 of those 34**. Blood’s output differed from the host on all seven file searches, so this run gives no speed comparison for `ffd`.
 

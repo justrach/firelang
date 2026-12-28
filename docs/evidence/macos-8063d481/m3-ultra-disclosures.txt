@@ -1,0 +1,1102 @@
+== fawk.axioms ==
+axioms: examples/tools/pure/fawk.fire
+mode: checked
+proof: verified
+capabilities: Io, Proc, Cli
+external_symbols (26):
+  fire_f64_format [standard: runtime/float.c]
+  fire_f64_mod [standard: runtime/float.c]
+  fire_f64_parse [standard: runtime/float.c]
+  fire_f64_pow [standard: runtime/float.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_append [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_faccessat [standard: runtime/os.c]
+  fire_os_fstat [standard: runtime/os.c]
+  fire_os_fstatat [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_isatty [standard: runtime/os.c]
+  fire_os_now [standard: runtime/os.c]
+  fire_os_open [standard: runtime/os.c]
+  fire_os_pclose [standard: runtime/os.c]
+  fire_os_pipe_write [standard: runtime/os.c]
+  fire_os_popen [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_system [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+== fawk.symbols ==
+00000001000516ec t _OUTLINED_FUNCTION_0
+00000001000516f8 t _OUTLINED_FUNCTION_1
+0000000100051704 t _OUTLINED_FUNCTION_2
+                 U __Exit
+                 U ___chkstk_darwin
+                 U ___error
+                 U ___memcpy_chk
+                 U ___stack_chk_fail
+                 U ___stack_chk_guard
+                 U ___stderrp
+0000000100000000 t __mh_execute_header
+                 U __tlv_bootstrap
+0000000100051dc8 t _append_chars
+0000000100050164 t _buf_ensure_cap
+0000000100051fb4 t _buf_ensure_cap.cold.1
+0000000100051fc8 t _buf_ensure_cap.cold.2
+                 U _calloc
+                 U _clock_gettime
+                 U _close
+                 U _closedir
+                 U _environ
+                 U _faccessat
+                 U _fcntl
+                 U _fileno
+0000000100051170 t _finish
+0000000100051970 t _fire_f64_format
+0000000100051710 t _fire_f64_mod
+0000000100051750 t _fire_f64_parse
+0000000100052240 s _fire_f64_parse.pow10
+0000000100051730 t _fire_f64_pow
+000000010004fe74 t _fire_os_arg_copy
+0000000100051f3c t _fire_os_arg_copy.cold.1
+0000000100051f50 t _fire_os_arg_copy.cold.2
+000000010004fe68 t _fire_os_argc
+000000010004ff38 t _fire_os_buf_alloc
+000000010004ff40 t _fire_os_buf_append
+0000000100051f5c t _fire_os_buf_append.cold.1
+0000000100051f68 t _fire_os_buf_append.cold.2
+0000000100050394 t _fire_os_buf_copy
+0000000100051fe8 t _fire_os_buf_copy.cold.1
+000000010004ffc8 t _fire_os_buf_fill
+0000000100051f74 t _fire_os_buf_fill.cold.1
+0000000100051f80 t _fire_os_buf_fill.cold.2
+0000000100051f94 t _fire_os_buf_fill.cold.3
+0000000100051fa8 t _fire_os_buf_fill.cold.4
+0000000100050254 t _fire_os_buf_free
+0000000100051fdc t _fire_os_buf_free.cold.1
+0000000100050404 t _fire_os_buf_push
+0000000100051ffc t _fire_os_buf_push.cold.1
+0000000100052008 t _fire_os_buf_push.cold.2
+0000000100050818 t _fire_os_close
+000000010005045c t _fire_os_environ
+0000000100052014 t _fire_os_environ.cold.1
+0000000100052020 t _fire_os_environ.cold.2
+0000000100050fb8 t _fire_os_faccessat
+0000000100050c80 t _fire_os_fstat
+0000000100050d98 t _fire_os_fstatat
+000000010004fe3c t _fire_os_init_args
+0000000100051144 t _fire_os_isatty
+0000000100050524 t _fire_os_now
+0000000100050804 t _fire_os_open
+00000001000505c4 t _fire_os_openat
+000000010005144c t _fire_os_pclose
+00000001000514c4 t _fire_os_pipe_write
+0000000100051274 t _fire_os_popen
+0000000100050990 t _fire_os_read
+00000001000515f4 t _fire_os_system
+0000000100050aec t _fire_os_write
+                 U _fmod
+0000000100051d0c t _fmt_run
+                 U _fprintf
+                 U _free
+                 U _fstat
+                 U _fstatat
+00000001000580b0 b _g_argc
+00000001000580b8 b _g_argv
+00000001000580c8 b _g_dir_chunks
+0000000100058058 s _g_pool
+00000001000580a8 s _g_pool$tlv$init
+0000000100058000 d _g_pools
+00000001000580c0 b _g_writes
+                 U _isatty
+000000010004fe1c t _main
+0000000100058070 s _make_pair.pair
+0000000100058088 s _make_pair.pair$tlv$init
+                 U _malloc
+                 U _memchr
+                 U _memcpy
+                 U _memmove
+                 U _memset
+                 U _munmap
+                 U _openat
+0000000100051f08 t _os_fatal
+                 U _pause
+                 U _pclose
+000000010005169c t _pool_end
+                 U _popen$DARWIN_EXTSN
+                 U _pow
+                 U _pthread_key_create
+                 U _pthread_mutex_init
+                 U _pthread_mutex_lock
+                 U _pthread_mutex_unlock
+                 U _pthread_setspecific
+                 U _pthread_sigmask
+                 U _read
+                 U _realloc
+                 U _sigpending
+                 U _sigwait
+                 U _snprintf
+                 U _strlen
+                 U _strtod
+                 U _system
+                 U _write
+__Exit
+___chkstk_darwin
+___error
+___memcpy_chk
+___stack_chk_fail
+___stack_chk_guard
+___stderrp
+__tlv_bootstrap
+_calloc
+_clock_gettime
+_close
+_closedir
+_environ
+_faccessat
+_fcntl
+_fileno
+_fmod
+_fprintf
+_free
+_fstat
+_fstatat
+_isatty
+_malloc
+_memchr
+_memcpy
+_memmove
+_memset
+_munmap
+_openat
+_pause
+_pclose
+_popen$DARWIN_EXTSN
+_pow
+_pthread_key_create
+_pthread_mutex_init
+_pthread_mutex_lock
+_pthread_mutex_unlock
+_pthread_setspecific
+_pthread_sigmask
+_read
+_realloc
+_sigpending
+_sigwait
+_snprintf
+_strlen
+_strtod
+_system
+_write
+.fire-build/tools/fawk:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+
+== fdu.axioms ==
+axioms: examples/tools/pure/fdu.fire
+mode: checked
+proof: verified
+capabilities: Io, Cli, Dir, Atomic
+external_symbols (28):
+  fire_heap_drop [standard: runtime/heap.c]
+  fire_heap_for_threads [standard: runtime/heap.c]
+  fire_heap_new [standard: runtime/heap.c]
+  fire_heap_wait [standard: runtime/heap.c]
+  fire_heap_wake [standard: runtime/heap.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_append [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_grow [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_buf_push64 [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_cpus [standard: runtime/os.c]
+  fire_os_dir_readbulk [standard: runtime/os.c]
+  fire_os_dir_readnames [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_errno [standard: runtime/os.c]
+  fire_os_exit [standard: runtime/os.c]
+  fire_os_fstat [standard: runtime/os.c]
+  fire_os_fstatat [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_open [standard: runtime/os.c]
+  fire_os_openat [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+== fdu.symbols ==
+0000000100020a70 t _OUTLINED_FUNCTION_0
+0000000100022464 t _OUTLINED_FUNCTION_0
+0000000100020a7c t _OUTLINED_FUNCTION_1
+0000000100022470 t _OUTLINED_FUNCTION_1
+0000000100020a88 t _OUTLINED_FUNCTION_2
+000000010002247c t _OUTLINED_FUNCTION_2
+0000000100020a94 t _OUTLINED_FUNCTION_4
+                 U __Exit
+                 U ___chkstk_darwin
+                 U ___error
+                 U ___memcpy_chk
+                 U ___stack_chk_fail
+                 U ___stack_chk_guard
+                 U ___stderrp
+0000000100000000 t __mh_execute_header
+                 U __tlv_bootstrap
+0000000100020e60 t _buf_ensure_cap
+00000001000225fc t _buf_ensure_cap.cold.1
+0000000100022610 t _buf_ensure_cap.cold.2
+                 U _bzero
+                 U _calloc
+                 U _close
+                 U _closedir
+                 U _environ
+                 U _exit
+0000000100022488 t _fatal
+                 U _fdopendir
+                 U _fflush
+0000000100020598 t _fire_heap_drop
+00000001000224e8 t _fire_heap_drop.cold.1
+00000001000205b8 t _fire_heap_for_threads
+00000001000224f4 t _fire_heap_for_threads.cold.1
+0000000100022508 t _fire_heap_for_threads.cold.2
+0000000100022514 t _fire_heap_for_threads.cold.3
+0000000100020550 t _fire_heap_new
+00000001000224c8 t _fire_heap_new.cold.1
+00000001000224d4 t _fire_heap_new.cold.2
+0000000100020958 t _fire_heap_wait
+0000000100022520 t _fire_heap_wait.cold.1
+000000010002252c t _fire_heap_wait.cold.2
+00000001000209f4 t _fire_heap_wake
+0000000100022538 t _fire_heap_wake.cold.1
+0000000100022544 t _fire_heap_wake.cold.2
+0000000100020ad8 t _fire_os_arg_copy
+0000000100022584 t _fire_os_arg_copy.cold.1
+0000000100022598 t _fire_os_arg_copy.cold.2
+0000000100020acc t _fire_os_argc
+0000000100020b9c t _fire_os_buf_alloc
+0000000100020ba4 t _fire_os_buf_append
+00000001000225a4 t _fire_os_buf_append.cold.1
+00000001000225b0 t _fire_os_buf_append.cold.2
+00000001000210d8 t _fire_os_buf_copy
+0000000100022630 t _fire_os_buf_copy.cold.1
+0000000100020cc4 t _fire_os_buf_fill
+00000001000225bc t _fire_os_buf_fill.cold.1
+00000001000225c8 t _fire_os_buf_fill.cold.2
+00000001000225dc t _fire_os_buf_fill.cold.3
+00000001000225f0 t _fire_os_buf_fill.cold.4
+0000000100020f98 t _fire_os_buf_free
+0000000100022624 t _fire_os_buf_free.cold.1
+0000000100020f50 t _fire_os_buf_grow
+0000000100021148 t _fire_os_buf_push
+0000000100022644 t _fire_os_buf_push.cold.1
+0000000100022650 t _fire_os_buf_push.cold.2
+00000001000211a0 t _fire_os_buf_push64
+000000010002265c t _fire_os_buf_push64.cold.1
+0000000100022668 t _fire_os_buf_push64.cold.2
+0000000100021534 t _fire_os_close
+0000000100020c2c t _fire_os_cpus
+0000000100021f64 t _fire_os_dir_readbulk
+0000000100021cd4 t _fire_os_dir_readnames
+0000000100021200 t _fire_os_environ
+0000000100022674 t _fire_os_environ.cold.1
+0000000100022680 t _fire_os_environ.cold.2
+00000001000212c8 t _fire_os_errno
+0000000100020c4c t _fire_os_exit
+000000010002199c t _fire_os_fstat
+0000000100021ab4 t _fire_os_fstatat
+0000000100020aa0 t _fire_os_init_args
+0000000100021520 t _fire_os_open
+00000001000212e0 t _fire_os_openat
+00000001000216ac t _fire_os_read
+0000000100021808 t _fire_os_write
+                 U _fprintf
+                 U _free
+                 U _fstat
+                 U _fstatat
+000000010002a0b0 b _g_argc
+000000010002a0b8 b _g_argv
+000000010002a0c8 b _g_dir_chunks
+000000010002a058 s _g_pool
+000000010002a0a8 s _g_pool$tlv$init
+000000010002a000 d _g_pools
+000000010002a0c0 b _g_writes
+                 U _getattrlistbulk
+0000000100028000 d _idle_words
+0000000100020a58 t _lane
+0000000100020530 t _main
+000000010002a070 s _make_pair.pair
+000000010002a088 s _make_pair.pair$tlv$init
+                 U _malloc
+00000001000207dc t _map_slice
+                 U _memchr
+                 U _memcpy
+                 U _memmove
+                 U _memset
+                 U _munmap
+                 U _nanosleep
+                 U _openat
+0000000100022550 t _os_fatal
+                 U _pause
+0000000100022414 t _pool_end
+                 U _pthread_attr_destroy
+                 U _pthread_attr_init
+                 U _pthread_attr_setguardsize
+                 U _pthread_attr_setstacksize
+                 U _pthread_cond_broadcast
+                 U _pthread_cond_wait
+                 U _pthread_create
+                 U _pthread_join
+                 U _pthread_key_create
+                 U _pthread_mutex_init
+                 U _pthread_mutex_lock
+                 U _pthread_mutex_unlock
+                 U _pthread_setspecific
+                 U _read
+                 U _readdir
+                 U _realloc
+                 U _strlen
+                 U _sysconf
+                 U _write
+__Exit
+___chkstk_darwin
+___error
+___memcpy_chk
+___stack_chk_fail
+___stack_chk_guard
+___stderrp
+__tlv_bootstrap
+_bzero
+_calloc
+_close
+_closedir
+_environ
+_exit
+_fdopendir
+_fflush
+_fprintf
+_free
+_fstat
+_fstatat
+_getattrlistbulk
+_malloc
+_memchr
+_memcpy
+_memmove
+_memset
+_munmap
+_nanosleep
+_openat
+_pause
+_pthread_attr_destroy
+_pthread_attr_init
+_pthread_attr_setguardsize
+_pthread_attr_setstacksize
+_pthread_cond_broadcast
+_pthread_cond_wait
+_pthread_create
+_pthread_join
+_pthread_key_create
+_pthread_mutex_init
+_pthread_mutex_lock
+_pthread_mutex_unlock
+_pthread_setspecific
+_read
+_readdir
+_realloc
+_strlen
+_sysconf
+_write
+.fire-build/tools/fdu:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+
+== ffd.axioms ==
+axioms: examples/tools/pure/ffd.fire
+mode: checked
+proof: verified
+capabilities: Io, Cli, Dir, Clock, Atomic, Proc
+external_symbols (37):
+  fire_heap_drop [standard: runtime/heap.c]
+  fire_heap_for_threads [standard: runtime/heap.c]
+  fire_heap_new [standard: runtime/heap.c]
+  fire_heap_wait [standard: runtime/heap.c]
+  fire_heap_wake [standard: runtime/heap.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_append [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_grow [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_buf_push64 [standard: runtime/os.c]
+  fire_os_buf_reserve [standard: runtime/os.c]
+  fire_os_chdir [standard: runtime/os.c]
+  fire_os_clock_ns [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_closedir [standard: runtime/os.c]
+  fire_os_cpus [standard: runtime/os.c]
+  fire_os_dir_readnames [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_errno [standard: runtime/os.c]
+  fire_os_exit [standard: runtime/os.c]
+  fire_os_faccessat [standard: runtime/os.c]
+  fire_os_fdopendir [standard: runtime/os.c]
+  fire_os_fstatat [standard: runtime/os.c]
+  fire_os_getcwd [standard: runtime/os.c]
+  fire_os_ignore_sigpipe [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_isatty [standard: runtime/os.c]
+  fire_os_now [standard: runtime/os.c]
+  fire_os_openat [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_readdir [standard: runtime/os.c]
+  fire_os_run [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+== ffd.symbols ==
+000000010006c868 t _OUTLINED_FUNCTION_0
+000000010006eb90 t _OUTLINED_FUNCTION_0
+000000010006c874 t _OUTLINED_FUNCTION_1
+000000010006eb9c t _OUTLINED_FUNCTION_1
+000000010006c880 t _OUTLINED_FUNCTION_2
+000000010006eba8 t _OUTLINED_FUNCTION_2
+000000010006c88c t _OUTLINED_FUNCTION_4
+                 U __Exit
+                 U ___chkstk_darwin
+                 U ___error
+                 U ___memcpy_chk
+                 U ___stack_chk_fail
+                 U ___stack_chk_guard
+                 U ___stderrp
+0000000100000000 t __mh_execute_header
+                 U __tlv_bootstrap
+000000010006cc58 t _buf_ensure_cap
+000000010006ed28 t _buf_ensure_cap.cold.1
+000000010006ed3c t _buf_ensure_cap.cold.2
+                 U _bzero
+                 U _calloc
+                 U _chdir
+                 U _clock_gettime
+                 U _close
+                 U _closedir
+000000010006da5c t _copy_path
+000000010006edb8 t _copy_path.cold.1
+000000010006df4c t _dir_adopt
+                 U _environ
+                 U _exit
+                 U _faccessat
+000000010006ebb4 t _fatal
+                 U _fdopendir
+                 U _fflush
+000000010006e5a0 t _finish
+000000010006c390 t _fire_heap_drop
+000000010006ec14 t _fire_heap_drop.cold.1
+000000010006c3b0 t _fire_heap_for_threads
+000000010006ec20 t _fire_heap_for_threads.cold.1
+000000010006ec34 t _fire_heap_for_threads.cold.2
+000000010006ec40 t _fire_heap_for_threads.cold.3
+000000010006c348 t _fire_heap_new
+000000010006ebf4 t _fire_heap_new.cold.1
+000000010006ec00 t _fire_heap_new.cold.2
+000000010006c750 t _fire_heap_wait
+000000010006ec4c t _fire_heap_wait.cold.1
+000000010006ec58 t _fire_heap_wait.cold.2
+000000010006c7ec t _fire_heap_wake
+000000010006ec64 t _fire_heap_wake.cold.1
+000000010006ec70 t _fire_heap_wake.cold.2
+000000010006c8d0 t _fire_os_arg_copy
+000000010006ecb0 t _fire_os_arg_copy.cold.1
+000000010006ecc4 t _fire_os_arg_copy.cold.2
+000000010006c8c4 t _fire_os_argc
+000000010006c994 t _fire_os_buf_alloc
+000000010006c99c t _fire_os_buf_append
+000000010006ecd0 t _fire_os_buf_append.cold.1
+000000010006ecdc t _fire_os_buf_append.cold.2
+000000010006cf00 t _fire_os_buf_copy
+000000010006ed5c t _fire_os_buf_copy.cold.1
+000000010006cabc t _fire_os_buf_fill
+000000010006ece8 t _fire_os_buf_fill.cold.1
+000000010006ecf4 t _fire_os_buf_fill.cold.2
+000000010006ed08 t _fire_os_buf_fill.cold.3
+000000010006ed1c t _fire_os_buf_fill.cold.4
+000000010006cdc0 t _fire_os_buf_free
+000000010006ed50 t _fire_os_buf_free.cold.1
+000000010006cd48 t _fire_os_buf_grow
+000000010006cf70 t _fire_os_buf_push
+000000010006ed70 t _fire_os_buf_push.cold.1
+000000010006ed7c t _fire_os_buf_push.cold.2
+000000010006cfc8 t _fire_os_buf_push64
+000000010006ed88 t _fire_os_buf_push64.cold.1
+000000010006ed94 t _fire_os_buf_push64.cold.2
+000000010006cd90 t _fire_os_buf_reserve
+000000010006d230 t _fire_os_chdir
+000000010006d0f0 t _fire_os_clock_ns
+000000010006d5b4 t _fire_os_close
+000000010006e538 t _fire_os_closedir
+000000010006ca24 t _fire_os_cpus
+000000010006e2a8 t _fire_os_dir_readnames
+000000010006d028 t _fire_os_environ
+000000010006eda0 t _fire_os_environ.cold.1
+000000010006edac t _fire_os_environ.cold.2
+000000010006d1f8 t _fire_os_errno
+000000010006ca44 t _fire_os_exit
+000000010006dd94 t _fire_os_faccessat
+000000010006e0dc t _fire_os_fdopendir
+000000010006db74 t _fire_os_fstatat
+000000010006da1c t _fire_os_getcwd
+000000010006d210 t _fire_os_ignore_sigpipe
+000000010006c898 t _fire_os_init_args
+000000010006df20 t _fire_os_isatty
+000000010006d158 t _fire_os_now
+000000010006d374 t _fire_os_openat
+000000010006d72c t _fire_os_read
+000000010006e124 t _fire_os_readdir
+000000010006edc4 t _fire_os_readdir.cold.1
+000000010006e6a4 t _fire_os_run
+000000010006edd0 t _fire_os_run.cold.1
+000000010006eddc t _fire_os_run.cold.2
+000000010006edf0 t _fire_os_run.cold.3
+000000010006d888 t _fire_os_write
+                 U _fprintf
+                 U _free
+                 U _fstatat
+00000001000760b0 b _g_argc
+00000001000760b8 b _g_argv
+00000001000760c8 b _g_dir_chunks
+0000000100076058 s _g_pool
+00000001000760a8 s _g_pool$tlv$init
+0000000100076000 d _g_pools
+00000001000760c0 b _g_writes
+                 U _getcwd
+0000000100074000 d _idle_words
+                 U _isatty
+000000010006c850 t _lane
+000000010006c328 t _main
+0000000100076070 s _make_pair.pair
+0000000100076088 s _make_pair.pair$tlv$init
+                 U _malloc
+000000010006c5d4 t _map_slice
+                 U _memchr
+                 U _memcpy
+                 U _memmove
+                 U _memset
+                 U _munmap
+                 U _nanosleep
+                 U _openat
+000000010006ec7c t _os_fatal
+                 U _pause
+                 U _pclose
+                 U _pipe
+                 U _poll
+000000010006eb40 t _pool_end
+                 U _posix_spawn_file_actions_adddup2
+                 U _posix_spawn_file_actions_addopen
+                 U _posix_spawn_file_actions_destroy
+                 U _posix_spawn_file_actions_init
+                 U _posix_spawnattr_destroy
+                 U _posix_spawnattr_init
+                 U _posix_spawnattr_setflags
+                 U _posix_spawnattr_setsigdefault
+                 U _posix_spawnattr_setsigmask
+                 U _posix_spawnp
+                 U _pthread_attr_destroy
+                 U _pthread_attr_init
+                 U _pthread_attr_setguardsize
+                 U _pthread_attr_setstacksize
+                 U _pthread_cond_broadcast
+                 U _pthread_cond_wait
+                 U _pthread_create
+                 U _pthread_join
+                 U _pthread_key_create
+                 U _pthread_mutex_init
+                 U _pthread_mutex_lock
+                 U _pthread_mutex_unlock
+                 U _pthread_setspecific
+                 U _read
+                 U _readdir
+                 U _realloc
+                 U _signal
+                 U _strlen
+                 U _sysconf
+                 U _waitpid
+                 U _write
+__Exit
+___chkstk_darwin
+___error
+___memcpy_chk
+___stack_chk_fail
+___stack_chk_guard
+___stderrp
+__tlv_bootstrap
+_bzero
+_calloc
+_chdir
+_clock_gettime
+_close
+_closedir
+_environ
+_exit
+_faccessat
+_fdopendir
+_fflush
+_fprintf
+_free
+_fstatat
+_getcwd
+_isatty
+_malloc
+_memchr
+_memcpy
+_memmove
+_memset
+_munmap
+_nanosleep
+_openat
+_pause
+_pclose
+_pipe
+_poll
+_posix_spawn_file_actions_adddup2
+_posix_spawn_file_actions_addopen
+_posix_spawn_file_actions_destroy
+_posix_spawn_file_actions_init
+_posix_spawnattr_destroy
+_posix_spawnattr_init
+_posix_spawnattr_setflags
+_posix_spawnattr_setsigdefault
+_posix_spawnattr_setsigmask
+_posix_spawnp
+_pthread_attr_destroy
+_pthread_attr_init
+_pthread_attr_setguardsize
+_pthread_attr_setstacksize
+_pthread_cond_broadcast
+_pthread_cond_wait
+_pthread_create
+_pthread_join
+_pthread_key_create
+_pthread_mutex_init
+_pthread_mutex_lock
+_pthread_mutex_unlock
+_pthread_setspecific
+_read
+_readdir
+_realloc
+_signal
+_strlen
+_sysconf
+_waitpid
+_write
+.fire-build/tools/ffd:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+
+== fgrep.axioms ==
+axioms: examples/tools/pure/fgrep.fire
+mode: checked
+proof: verified
+capabilities: Io, Dir, Cli, Atomic
+external_symbols (28):
+  fire_heap_drop [standard: runtime/heap.c]
+  fire_heap_for_threads [standard: runtime/heap.c]
+  fire_heap_new [standard: runtime/heap.c]
+  fire_heap_wait [standard: runtime/heap.c]
+  fire_heap_wake [standard: runtime/heap.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_append [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_grow [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_buf_push64 [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_cpus [standard: runtime/os.c]
+  fire_os_dir_readnames [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_exit [standard: runtime/os.c]
+  fire_os_fstat [standard: runtime/os.c]
+  fire_os_fstatat [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_isatty [standard: runtime/os.c]
+  fire_os_openat [standard: runtime/os.c]
+  fire_os_pread [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_seek [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+== fgrep.symbols ==
+000000010006c1f0 t _OUTLINED_FUNCTION_0
+000000010006d9b8 t _OUTLINED_FUNCTION_0
+000000010006c1fc t _OUTLINED_FUNCTION_1
+000000010006d9c4 t _OUTLINED_FUNCTION_1
+000000010006c208 t _OUTLINED_FUNCTION_2
+000000010006d9d0 t _OUTLINED_FUNCTION_2
+000000010006c214 t _OUTLINED_FUNCTION_4
+                 U __Exit
+                 U ___chkstk_darwin
+                 U ___error
+                 U ___memcpy_chk
+                 U ___stack_chk_fail
+                 U ___stack_chk_guard
+                 U ___stderrp
+0000000100000000 t __mh_execute_header
+                 U __tlv_bootstrap
+000000010006c5e0 t _buf_ensure_cap
+000000010006db50 t _buf_ensure_cap.cold.1
+000000010006db64 t _buf_ensure_cap.cold.2
+                 U _bzero
+                 U _calloc
+                 U _close
+                 U _closedir
+                 U _environ
+                 U _exit
+000000010006d9dc t _fatal
+                 U _fdopendir
+                 U _fflush
+000000010006bd18 t _fire_heap_drop
+000000010006da3c t _fire_heap_drop.cold.1
+000000010006bd38 t _fire_heap_for_threads
+000000010006da48 t _fire_heap_for_threads.cold.1
+000000010006da5c t _fire_heap_for_threads.cold.2
+000000010006da68 t _fire_heap_for_threads.cold.3
+000000010006bcd0 t _fire_heap_new
+000000010006da1c t _fire_heap_new.cold.1
+000000010006da28 t _fire_heap_new.cold.2
+000000010006c0d8 t _fire_heap_wait
+000000010006da74 t _fire_heap_wait.cold.1
+000000010006da80 t _fire_heap_wait.cold.2
+000000010006c174 t _fire_heap_wake
+000000010006da8c t _fire_heap_wake.cold.1
+000000010006da98 t _fire_heap_wake.cold.2
+000000010006c258 t _fire_os_arg_copy
+000000010006dad8 t _fire_os_arg_copy.cold.1
+000000010006daec t _fire_os_arg_copy.cold.2
+000000010006c24c t _fire_os_argc
+000000010006c31c t _fire_os_buf_alloc
+000000010006c324 t _fire_os_buf_append
+000000010006daf8 t _fire_os_buf_append.cold.1
+000000010006db04 t _fire_os_buf_append.cold.2
+000000010006c858 t _fire_os_buf_copy
+000000010006db84 t _fire_os_buf_copy.cold.1
+000000010006c444 t _fire_os_buf_fill
+000000010006db10 t _fire_os_buf_fill.cold.1
+000000010006db1c t _fire_os_buf_fill.cold.2
+000000010006db30 t _fire_os_buf_fill.cold.3
+000000010006db44 t _fire_os_buf_fill.cold.4
+000000010006c718 t _fire_os_buf_free
+000000010006db78 t _fire_os_buf_free.cold.1
+000000010006c6d0 t _fire_os_buf_grow
+000000010006c8c8 t _fire_os_buf_push
+000000010006db98 t _fire_os_buf_push.cold.1
+000000010006dba4 t _fire_os_buf_push.cold.2
+000000010006c920 t _fire_os_buf_push64
+000000010006dbb0 t _fire_os_buf_push64.cold.1
+000000010006dbbc t _fire_os_buf_push64.cold.2
+000000010006cc88 t _fire_os_close
+000000010006c3ac t _fire_os_cpus
+000000010006d6d8 t _fire_os_dir_readnames
+000000010006c980 t _fire_os_environ
+000000010006dbc8 t _fire_os_environ.cold.1
+000000010006dbd4 t _fire_os_environ.cold.2
+000000010006c3cc t _fire_os_exit
+000000010006d374 t _fire_os_fstat
+000000010006d48c t _fire_os_fstatat
+000000010006c220 t _fire_os_init_args
+000000010006d6ac t _fire_os_isatty
+000000010006ca48 t _fire_os_openat
+000000010006cf5c t _fire_os_pread
+000000010006ce00 t _fire_os_read
+000000010006d0c8 t _fire_os_seek
+000000010006d1e0 t _fire_os_write
+                 U _fprintf
+                 U _free
+                 U _fstat
+                 U _fstatat
+00000001000760b0 b _g_argc
+00000001000760b8 b _g_argv
+00000001000760c8 b _g_dir_chunks
+0000000100076058 s _g_pool
+00000001000760a8 s _g_pool$tlv$init
+0000000100076000 d _g_pools
+00000001000760c0 b _g_writes
+0000000100074000 d _idle_words
+                 U _isatty
+000000010006c1d8 t _lane
+                 U _lseek
+000000010006bcb0 t _main
+0000000100076070 s _make_pair.pair
+0000000100076088 s _make_pair.pair$tlv$init
+                 U _malloc
+000000010006bf5c t _map_slice
+                 U _memchr
+                 U _memcpy
+                 U _memmove
+                 U _memset
+                 U _munmap
+                 U _nanosleep
+                 U _openat
+000000010006daa4 t _os_fatal
+                 U _pause
+000000010006d968 t _pool_end
+                 U _pread
+                 U _pthread_attr_destroy
+                 U _pthread_attr_init
+                 U _pthread_attr_setguardsize
+                 U _pthread_attr_setstacksize
+                 U _pthread_cond_broadcast
+                 U _pthread_cond_wait
+                 U _pthread_create
+                 U _pthread_join
+                 U _pthread_key_create
+                 U _pthread_mutex_init
+                 U _pthread_mutex_lock
+                 U _pthread_mutex_unlock
+                 U _pthread_setspecific
+                 U _read
+                 U _readdir
+                 U _realloc
+                 U _strlen
+                 U _sysconf
+                 U _write
+__Exit
+___chkstk_darwin
+___error
+___memcpy_chk
+___stack_chk_fail
+___stack_chk_guard
+___stderrp
+__tlv_bootstrap
+_bzero
+_calloc
+_close
+_closedir
+_environ
+_exit
+_fdopendir
+_fflush
+_fprintf
+_free
+_fstat
+_fstatat
+_isatty
+_lseek
+_malloc
+_memchr
+_memcpy
+_memmove
+_memset
+_munmap
+_nanosleep
+_openat
+_pause
+_pread
+_pthread_attr_destroy
+_pthread_attr_init
+_pthread_attr_setguardsize
+_pthread_attr_setstacksize
+_pthread_cond_broadcast
+_pthread_cond_wait
+_pthread_create
+_pthread_join
+_pthread_key_create
+_pthread_mutex_init
+_pthread_mutex_lock
+_pthread_mutex_unlock
+_pthread_setspecific
+_read
+_readdir
+_realloc
+_strlen
+_sysconf
+_write
+.fire-build/tools/fgrep:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+
+== fjq.axioms ==
+axioms: examples/tools/pure/fjq.fire
+mode: checked
+proof: verified
+capabilities: Io, Cli
+external_symbols (23):
+  fire_f64_format [standard: runtime/float.c]
+  fire_f64_mod [standard: runtime/float.c]
+  fire_f64_parse [standard: runtime/float.c]
+  fire_f64_pow [standard: runtime/float.c]
+  fire_os_arg_copy [standard: runtime/os.c]
+  fire_os_argc [standard: runtime/os.c]
+  fire_os_buf_alloc [standard: runtime/os.c]
+  fire_os_buf_copy [standard: runtime/os.c]
+  fire_os_buf_free [standard: runtime/os.c]
+  fire_os_buf_grow [standard: runtime/os.c]
+  fire_os_buf_push [standard: runtime/os.c]
+  fire_os_close [standard: runtime/os.c]
+  fire_os_environ [standard: runtime/os.c]
+  fire_os_fstat [standard: runtime/os.c]
+  fire_os_getcwd [standard: runtime/os.c]
+  fire_os_init_args [standard: runtime/os.c]
+  fire_os_isatty [standard: runtime/os.c]
+  fire_os_now_us [standard: runtime/os.c]
+  fire_os_open [standard: runtime/os.c]
+  fire_os_pread [standard: runtime/os.c]
+  fire_os_read [standard: runtime/os.c]
+  fire_os_realpath [standard: runtime/os.c]
+  fire_os_write [standard: runtime/os.c]
+non_standard_symbols: none
+
+== fjq.symbols ==
+000000010007b890 t _OUTLINED_FUNCTION_0
+000000010007b89c t _OUTLINED_FUNCTION_1
+000000010007b8a8 t _OUTLINED_FUNCTION_2
+                 U __Exit
+                 U ___chkstk_darwin
+                 U ___error
+                 U ___memcpy_chk
+                 U ___stack_chk_fail
+                 U ___stack_chk_guard
+                 U ___stderrp
+0000000100000000 t __mh_execute_header
+                 U __tlv_bootstrap
+000000010007bf6c t _append_chars
+000000010007a7ec t _buf_ensure_cap
+000000010007c140 t _buf_ensure_cap.cold.1
+000000010007c154 t _buf_ensure_cap.cold.2
+                 U _bzero
+                 U _calloc
+                 U _clock_gettime
+                 U _close
+                 U _closedir
+000000010007b4e4 t _copy_path
+000000010007c1b8 t _copy_path.cold.1
+                 U _environ
+000000010007bb14 t _fire_f64_format
+000000010007b8b4 t _fire_f64_mod
+000000010007b8f4 t _fire_f64_parse
+000000010007c390 s _fire_f64_parse.pow10
+000000010007b8d4 t _fire_f64_pow
+000000010007a584 t _fire_os_arg_copy
+000000010007c0e0 t _fire_os_arg_copy.cold.1
+000000010007c0f4 t _fire_os_arg_copy.cold.2
+000000010007a578 t _fire_os_argc
+000000010007a648 t _fire_os_buf_alloc
+000000010007aa64 t _fire_os_buf_copy
+000000010007c174 t _fire_os_buf_copy.cold.1
+000000010007a650 t _fire_os_buf_fill
+000000010007c100 t _fire_os_buf_fill.cold.1
+000000010007c10c t _fire_os_buf_fill.cold.2
+000000010007c120 t _fire_os_buf_fill.cold.3
+000000010007c134 t _fire_os_buf_fill.cold.4
+000000010007a924 t _fire_os_buf_free
+000000010007c168 t _fire_os_buf_free.cold.1
+000000010007a8dc t _fire_os_buf_grow
+000000010007aad4 t _fire_os_buf_push
+000000010007c188 t _fire_os_buf_push.cold.1
+000000010007c194 t _fire_os_buf_push.cold.2
+000000010007aed0 t _fire_os_close
+000000010007ab2c t _fire_os_environ
+000000010007c1a0 t _fire_os_environ.cold.1
+000000010007c1ac t _fire_os_environ.cold.2
+000000010007b6fc t _fire_os_fstat
+000000010007b4a4 t _fire_os_getcwd
+000000010007a54c t _fire_os_init_args
+000000010007b814 t _fire_os_isatty
+000000010007abf4 t _fire_os_now_us
+000000010007aebc t _fire_os_open
+000000010007ac7c t _fire_os_openat
+000000010007b1a4 t _fire_os_pread
+000000010007b048 t _fire_os_read
+000000010007b5fc t _fire_os_realpath
+000000010007b310 t _fire_os_write
+                 U _fmod
+000000010007beb0 t _fmt_run
+                 U _fprintf
+                 U _free
+                 U _fstat
+00000001000840b0 b _g_argc
+00000001000840b8 b _g_argv
+00000001000840c8 b _g_dir_chunks
+0000000100084058 s _g_pool
+00000001000840a8 s _g_pool$tlv$init
+0000000100084000 d _g_pools
+00000001000840c0 b _g_writes
+                 U _getcwd
+                 U _isatty
+000000010007a52c t _main
+0000000100084070 s _make_pair.pair
+0000000100084088 s _make_pair.pair$tlv$init
+                 U _malloc
+                 U _memchr
+                 U _memcpy
+                 U _memmove
+                 U _memset
+                 U _munmap
+                 U _openat
+000000010007c0ac t _os_fatal
+                 U _pause
+000000010007b840 t _pool_end
+                 U _pow
+                 U _pread
+                 U _pthread_key_create
+                 U _pthread_mutex_lock
+                 U _pthread_mutex_unlock
+                 U _pthread_setspecific
+                 U _read
+                 U _realloc
+                 U _realpath$DARWIN_EXTSN
+                 U _snprintf
+                 U _strlen
+                 U _strtod
+                 U _write
+__Exit
+___chkstk_darwin
+___error
+___memcpy_chk
+___stack_chk_fail
+___stack_chk_guard
+___stderrp
+__tlv_bootstrap
+_bzero
+_calloc
+_clock_gettime
+_close
+_closedir
+_environ
+_fmod
+_fprintf
+_free
+_fstat
+_getcwd
+_isatty
+_malloc
+_memchr
+_memcpy
+_memmove
+_memset
+_munmap
+_openat
+_pause
+_pow
+_pread
+_pthread_key_create
+_pthread_mutex_lock
+_pthread_mutex_unlock
+_pthread_setspecific
+_read
+_realloc
+_realpath$DARWIN_EXTSN
+_snprintf
+_strlen
+_strtod
+_write
+.fire-build/tools/fjq:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)

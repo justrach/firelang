@@ -2,6 +2,58 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Release image comparison on Fire 8063d481
+
+**Both file finders matched all seven four-worker searches. The closing CPU check failed, so there is no speed ranking.** The [December 28 run](https://github.com/justrach/firelang/actions/runs/52372416944) used the release image, macOS 15.8.3 on a virtual M1 with three logical CPUs. It built all five Fire tools with the seed-built compiler and all five Blood tools from source. The workflow verified [Blood dev at 06ab12b3](https://github.com/anomalyco/blood/commit/06ab12b3345ee3dc450ef90ba7fc3694b492ad19) and all five executable hashes at 20:30 UTC, immediately before launching the comparison.
+
+| Primary comparison | Workers | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| `ffd` and `bfd` | 4 | 7/7 | 7/7 |
+| `fdu` and `bdu` | 1 | 3/3 | 3/3 |
+| `fgrep` and `bgrep` | 1 | 12/12 | 12/12 |
+| `fjq` and `bjq` | 1 | 11/11 | 11/11 |
+| `fawk` and `bawk` | 1 | 11/11 | 8/11 |
+| **File queries** | | **44/44** | **41/44** |
+
+Fire passed 132,941 applicable host comparisons. The host jq version limited eight additional checks. In the primary table, Blood missed `awk-csv-group`, `awk-count-key` and `awk-log-stats`. The fileless awk control passed for both.
+
+### Both worker tables and supplements
+
+| Cases | Workers | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| Full single-worker file table | 1 | 44/44 | 34/44 |
+| Parallel file search, disk usage and recursive grep | 4 | 10/12 | 10/12 |
+| Recursive definition lookups | 4 | 4/4 | 4/4 |
+| Everyday awk | 1 | 6/6 | 6/6 |
+
+The primary table takes file search from the four-worker report and the four other tools from the single-worker report. The tables overlap. With one worker, Blood's seven file searches differed from the host. With four workers, both grep tools returned the same lines with the same multiplicities as the host on `grep-tree-list` and `grep-tree-lines`, in a different order. Both rows failed byte comparison. The four narrower definition lookups passed.
+
+The required minimum and median idle percentages were 90% and 95%. They reached 91% and 97% before the session, then fell to 89% and 94%. The [results](evidence/macos-8063d481/results.json) include the full idle trace, output hashes and exclusions. All timings are omitted. The [trust report](evidence/macos-8063d481/disclosures.txt) lists foreign calls, symbols and linked libraries.
+
+An [earlier release-image attempt](evidence/macos-8063d481/preflight-52364213877.json) stopped before benchmarking. One quiet window passed, but the live commit changed before the final freshness check. In the completed session, one stale build was discarded before the successful launch.
+
+## M3 Ultra output checks on Fire 8063d481
+
+**Fire matched all 44 primary file queries and Blood matched 41.** On December 28, we built all five Blood tools directly from [dev at b99c5650](https://github.com/anomalyco/blood/commit/b99c565020a853d51a370ef323c669c9f9753cc2) on macOS 27. We verified the live revision and all executable hashes at 19:51 UTC. The Fire executables were the ones that passed 132,941 host checks at `c530d18e`. The only changes since then were the measurement image selector and documentation.
+
+| Primary comparison | Workers | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| File search | 4 | 7/7 | 7/7 |
+| Disk usage | 1 | 3/3 | 3/3 |
+| Grep | 1 | 12/12 | 12/12 |
+| JSON filters | 1 | 11/11 | 11/11 |
+| Awk | 1 | 11/11 | 8/11 |
+
+The three Blood misses were `awk-csv-group`, `awk-count-key` and `awk-log-stats`. Both passed the separate fileless awk control. We used the preflight in [bench_normalized.measure](../bench/dropin/bench_normalized.py) with zero warmups and zero timed rounds. Each comparison checked stdout and exit status. Only four-worker file lists from fd were sorted. These checks give no speed ranking.
+
+### Additional checks on the same build
+
+- At one worker, `ffd` matched all seven file searches byte for byte. `bfd` differed on all seven.
+- At four workers, both disk usage tools matched all three queries. Both grep tools differed from the host on the two broad recursive searches. All four narrower definition lookups matched for both tools.
+- Both awk tools matched the six everyday programs.
+
+[Output hashes, build records and inputs](evidence/macos-8063d481/m3-ultra-parity.json) · [Fire trust manifests, symbols and linked libraries](evidence/macos-8063d481/m3-ultra-disclosures.txt)
+
 ## Fire c530d18e on macOS 26 and 27
 
 **No benchmark launched on these hosts.** Fire passed 132,941 applicable host checks on the M3 Ultra and on each of three virtual M1s. The hosted jq version limited eight further comparisons. The [regular regression jobs](https://github.com/justrach/firelang/actions/runs/52337180353) passed.
