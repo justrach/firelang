@@ -13,6 +13,7 @@ BASE = '22727c3dd50134655dec1628b52d12466f3d4ee4'
 TREES = {
     'retained': 'e08b60f145b1348d414499427d7b05ee143142e2',
     'relations': 'd39b1bac9a2e5037dfeb1ac721f74b970c89fabb',
+    'foreground': 'd55ec3dc755d97a953c324c82c9ac6ca6287a7e9',
     'order': '1eed18eb6725a8e0fa1da8b6131c07ebc5825f96',
 }
 PROFILE = ('names-proofs-link-keys-slice-share-terms-reparse-fastlink-batch-bind-'
@@ -22,6 +23,7 @@ COMMON = dict(QUEUE=1, OPAQUE=1, PRODUCE=1, MISS_FILTER=1, EARLY=1, PREFILL=1,
 OPTIONS = {
     'beta': ('BETA',), 'bounds': ('ACCEL',), 'relations': ('BETA', 'ACCEL'),
     'word': ('WORD_FIRST',), 'short': ('PREFIX_CUT',), 'order': ('WORD_FIRST', 'PREFIX_CUT'),
+    'foreground': ('WORD_FIRST', 'BETA', 'ACCEL'),
     'off': (),
 }
 
@@ -38,7 +40,12 @@ def restore(dest, name):
     git(dest, 'sparse-checkout', 'set', '--cone', 'bootstrap', 'bench', 'examples',
         'docs', 'proofs', 'runtime', 'std', 'tests')
     git(dest, 'checkout', '--detach', BASE)
-    for part in (['retained'] if name == 'retained' else ['retained', name]):
+    parts = ['retained']
+    if name == 'foreground':
+        parts.append('relations')
+    if name != 'retained':
+        parts.append(name)
+    for part in parts:
         patch = HERE / (part + '.patch')
         git(dest, 'apply', '--check', '--index', patch)
         git(dest, 'apply', '--index', patch)

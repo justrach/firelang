@@ -1,6 +1,6 @@
 # Resident compiler checkpoint
 
-Use **retained** to continue work on checked edit latency. **relations** is the latest proof experiment. Neither new proof strategy consistently beat the retained compiler on historical edits. These sources are for development. They leave the installed compiler and its saved profile unchanged.
+Use **retained** to continue work on checked edit latency. **foreground** combines two proof experiments. None of the new strategies consistently beat the retained compiler on historical edits. These sources are for development. They leave the installed compiler and its saved profile unchanged.
 
 ## Start a session
 
@@ -27,11 +27,16 @@ Use the first column as the argument after `restore`. Add the corresponding `--m
 | [retained](retained.patch) | `off` | The experimental baseline. Generates LLVM IR for the resident compiler host, queues proof work, reuses verified results and overlaps linking with checking. |
 | [relations](relations.patch) | `off`, `beta`, `bounds`, `relations` | Adds bounded expansion of generated definitions and stronger interval bounds. The last mode enables both. |
 | [order](order.patch) | `off`, `word`, `short`, `order` | Tries selected machine-word checks earlier and shortens solver preloads. The last mode enables both. |
+| [foreground](foreground.patch) | `off`, `word`, `relations`, `foreground` | Tries the plain integer check before expanding calls and skips early word attempts where they cannot help. The last mode enables both. |
 
-The two experiments each extend the baseline separately. Their source patches contain regression tests, Lean models and proof documentation. The models cover selected invariants and assume correct native implementations. The generated host, external solver and system interfaces remain in the trust boundary.
+For the combined compiler, choose a fresh directory, replace `restore retained` with `restore foreground`, and append `--mode foreground` to the run command. The `word` switch here enables the filtered early attempt. The `relations` switch enables the deferred integer checks.
+
+The order and relations experiments each extend the baseline separately. The foreground experiment builds on relations. The restore helper applies each prerequisite automatically. Their source patches contain regression tests, Lean models and proof documentation. The models cover selected invariants and assume correct native implementations. The generated host, external solver and system interfaces remain in the trust boundary.
 
 ## Checks and limits
 
-All three restored trees reached a byte-identical seed fixed point and produced the same checked `fdu` executable as a fresh build on the development Mac. The relations study passed the Lean audit and focused proof, mutation, cache and cross-target checks. It did not clear the timing rule for independent testing. The complete pre-commit compiler suite is still required before integrating changes into `bootstrap/`. This checkpoint makes no new independent speedup claim.
+All four restored trees reached a byte-identical seed fixed point and produced the same checked `fdu` executable as a fresh build on the development Mac. The relations and foreground studies passed the Lean audit and focused proof, mutation, cache and cross-target checks. Neither cleared the timing rule for independent testing. The complete pre-commit compiler suite is still required before integrating changes into `bootstrap/`. This checkpoint makes no new independent speedup claim.
+
+The combined experiment reduced Z3 calls inside completed proof jobs, with most of the benefit on `fjq`. The compiler still waited for optional checks on `fdu` and `ffd`. An offline replay of the earlier relations study found some pairs that share one counterexample. Before trying batching in the compiler, check whether both requests are available before dispatch and whether failed joint attempts cost more than they save. Keep the existing fallback and require all mandatory proofs.
 
 The [Apple probes](apple/README.md) compare CPU and Metal operations separately. Source comparison uses Git history. Replaying proof lookup and scanning also requires the locally captured trace inputs. No application caches, binaries or recorded proof data are included.
