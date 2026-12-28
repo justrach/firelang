@@ -2,6 +2,10 @@ name: Apple Silicon measurements
 on:
   workflow_dispatch:
     inputs:
+      release_image:
+        description: Use the macOS 15 Apple Silicon release image instead of macOS 26
+        type: boolean
+        default: false
       blood_dev:
         description: Build all five Blood tools from the dev tip and record its commit
         type: boolean
@@ -40,7 +44,7 @@ concurrency:
 jobs:
   measure:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: ${{ inputs.release_image && 'macos-15' || 'macos-26' }}
     timeout-minutes: 180
     defaults:
       run:

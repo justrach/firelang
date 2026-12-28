@@ -2,6 +2,19 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire c530d18e on macOS 26 and 27
+
+**No benchmark launched on these hosts.** Fire passed 132,941 applicable host checks on the M3 Ultra and on each of three virtual M1s. The hosted jq version limited eight further comparisons. The [regular regression jobs](https://github.com/justrach/firelang/actions/runs/52337180353) passed.
+
+The [first](evidence/macos-c530d18e/preflight-52337185039.json) and [second](evidence/macos-c530d18e/preflight-52346643513.json) hosted Macs each built the five Blood tools from source four times. The live branch changed during every build. The [third Mac](evidence/macos-c530d18e/preflight-52354899794.json) verified two of its four builds but missed all 20 quiet windows before the branch changed. On the [M3 Ultra](evidence/macos-c530d18e/preflight-m3-ultra.json), none of 36 windows passed. The highest idle sample was 87%.
+
+### What changed
+
+- [File search](https://github.com/justrach/firelang/commit/bd8ad541) can learn regex transitions from filename slices in the directory buffer. It reuses prior filtering decisions when it resumes and copies directory prefixes from the first complete output line.
+- [Disk usage](https://github.com/justrach/firelang/commit/5eb3fc46) processes a new macOS metadata batch immediately. A checked theorem covers the entry count that permits skipping an extra read. An error after a successful batch preserves its subtotal.
+- [Linux directory reads](https://github.com/justrach/firelang/commit/164ad1e1) use bounded batches for metadata. A new test checks 700 names against the inodes reported by the OS and detects skipped or repeated entries.
+- The [complete comparison](https://github.com/justrach/firelang/commit/c530d18e) runs both worker tables and the grep and awk supplements on one verified Blood build. A busy closing window excludes timings from all four reports.
+
 ## Fire 293ac8bd and Blood dev at a32e09aa
 
 **Fire matched all 44 file queries, including all seven four-worker searches. No timings qualified.** The [December 28 comparison](https://github.com/justrach/firelang/actions/runs/52317561824) used a virtual M1 with three logical CPUs. The runner built all five tools in each project from source. It verified [Blood dev at a32e09aa](https://github.com/anomalyco/blood/commit/a32e09aa2251ea4b6508dac260d5becd4f2c07ac) and all five Blood executables at 15:09 UTC immediately before launch.
