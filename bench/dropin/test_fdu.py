@@ -365,6 +365,13 @@ def run_gnu_cases(candidate, gnu_du, mac_du, work, env, bulk=False):
                     '[s[.su.]]*', '[[:digit:]]*', '[s[=x=]]*'):
         passed += check(['-ka', '--exclude=' + pattern, 'q', 'x'], cwd=work.parent)
     passed += check(['-k', '--files0-from=list0'])
+    # Duplicate and overlapping roots count every name with -l, including hard
+    # links in several directories. Also check a final root without a terminator.
+    overlap = b'hl_deep/x\0hl_deep\0hl_deep/x/y\0hl_deep/x'
+    passed += check(['-k', '-l', '-s', '-c', '--files0-from=-'], stdin=overlap)
+    passed += check(['--inodes', '--count-links', '-d', '1', '--files0-from=-'], stdin=overlap)
+    passed += check(['-b', '-l', '-D', 'tree/sym_dir', 'tree/sub1', 'tree/sym_dir'])
+    passed += check(['-b', '-L', '-l', 'links/a', 'tree/sym_dir', 'tree/sub1'])
     passed += check(['-k', '-s', '--files0-from=-'], stdin=b'hl_a\0tree\0hl_a')
     passed += check(['-k', '-a', '-X', '-', 'tree'], stdin=b'*.dat\nsmall*')
     passed += check(['-k', '--', 'tree'])
@@ -488,6 +495,8 @@ THREAD_CASES = [
     ['-k', '-L', '-d', '2', 'many'], ['-k', '-D', 'many/loop0', 'many'], ['-k', '-c', 'many', 'many/d1', 'many'],
     ['-k', '-l', 'many', 'many'], ['-k', 'nope', 'many/d2', 'pairs', 'many/d2/nope', 'many'],
     ['-k', 'pairs'], ['-s', '-k', 'pairs'], ['-k', 'pairs/a', 'pairs', 'pairs/b'],
+    ['-b', '-l', 'pairs'], ['--inodes', '-l', 'pairs/a', 'pairs', 'pairs/b'],
+    ['-b', '-l', '--exclude=d*7', 'many'], ['-b', '-s', '-c', 'many'],
     ['-k', 'flat'], ['-s', '-k', 'flat'], ['-k', '-a', 'flat'], ['-k', '-d', '1', 'flat'], ['-k', '-a', '-L', 'flat'],
     ['-k', '-d', '1', 'flat//'],
     ['-k', '-a', '-x', 'many'], ['-k', '-a', '-t', '9K', 'many'], ['-k', '-a', '-t', '-9K', 'flat'], ['-h', '-a', '-0', 'many'],
@@ -495,6 +504,7 @@ THREAD_CASES = [
     ['-k', '-x', '--exclude=many/*/*/*/d*', 'many'], ['-k', '-a', '-d', '1', 'flat', 'flat'],
     ['-k', '--exclude=*9', 'flat'], ['-k', 'flat', 'pairs', 'many'], ['-k', '-a', 'flat/sub7', 'flat'],
     ['-k', '--files0-from=roots0'], ['-s', '-k', '--files0-from=roots0'],
+    ['-k', '-l', '-s', '-c', '--files0-from=roots0'], ['-b', '-L', '-l', 'twice', 'twice/k2/in'],
     ['-k', 'crowd'], ['-s', '-k', 'crowd'], ['-k', '-a', 'crowd'], ['-k', '-S', '-d', '1', 'crowd', 'many'],
     ['-k', '-a', '-x', '--exclude=*3', 'crowd'], ['-k', 'crowd/09574', 'crowd'], ['-k', '-a', '-l', 'pairs', 'crowd', 'crowd'],
     ['-k', '-L', 'crowd'], ['-k', '-a', '-L', 'crowd', 'pairs'], ['-k', '-a', '-L', '--exclude=f', 'crowd/', 'many'],

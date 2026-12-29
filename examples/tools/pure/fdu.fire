@@ -1108,7 +1108,7 @@ partial def scanNames(arena: ByteBuf, names: ByteBuf, at: u64, fd: u64, sum: u64
     let last := byteBufLen(k) / 8;
     let a := markMount(timedRecord(k, byteBufSlice(names, from, end), st, e, bits), last, dev, bits);
     scanNames(a, names, after, fd, sum, bits, dev, 0)
-  else if Bit.and(bits, 4096) = 0 && statNlink(st) <= 1 then
+  else if Bit.and(bits, 4096) = 0 && (statNlink(st) <= 1 || Bit.and(bits, bCountLinks()) != 0) then
     scanNames(arena, names, after, fd, Bit.add(sum, size), bits, dev, pairs)
   else if Bit.and(bits, 8192) != 0 && byteBufLen(arena) >= 64 then
     let fresh := pairs = 0 || pairs >= byteBufLen(arena) / 8 - 3 || byteBufGet64(arena, pairs + 3) != statDev(st);
@@ -1180,21 +1180,24 @@ def afterBatch(bits: u64, n: u64) : u64 :=
 theorem bulkCountBoundary(bits: u64, n: u64) :
   (Bit.shr(afterBatch(bits, n), 32) = 1) = (Bit.shr(bits, 32) > n && Bit.shr(bits, 32) - n = 1) := by decide
 
--- Add up what the entries of `bulk` from byte `i` on take that need no record: `one` each, or their
--- blocks if that is 0. Those on other devices than `dev` count for nothing, unless that is none().
+-- Add entries that need no record. With --count-links every name contributes
+-- independently, so even hard links can go straight into the subtotal.
+-- Skip other devices unless dev is none().
 -- Returns the word where the first of the others is, and aSum() gets the sum.
-partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, one: u64, dev: u64) : u64
+partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, what: u64, dev: u64, links: u64) : u64
   requires byteLen(arena) >= 64
 :=
   if byteLen(bulk) < 72 || i > byteLen(bulk) - 72 then (let s := byteSet64(arena, aSum() * 8, sum); Bit.shr(i, 3)) else
   let there := dev = none() || byteGet64(bulk, i + 24) = dev;
   let next := Bit.add(i, Bit.and(Bit.add(byteGet64(bulk, i + 56), 71), 18446744073709551608));
-  if next > byteLen(bulk) || (there && (byteGet64(bulk, i) = kindDir() || byteGet64(bulk, i + 16) > 1)) then
+  if next > byteLen(bulk) || (there && (byteGet64(bulk, i) = kindDir() || byteGet64(bulk, i + 16) > links)) then
     let s := byteSet64(arena, aSum() * 8, sum);
     Bit.shr(i, 3)
   else
-  let size := if one != 0 then one else Bit.shl(byteGet64(bulk, i + 48), 9);
-  sumBulk(arena, bulk, next, if there then Bit.add(sum, size) else sum, one, dev)
+  let size := if what = 0 then Bit.shl(byteGet64(bulk, i + 48), 9)
+              else if what = 2 then 1
+              else entrySize(what, byteGet64(bulk, i), byteGet64(bulk, i + 40), 0);
+  sumBulk(arena, bulk, next, if there then Bit.add(sum, size) else sum, what, dev, links)
 
 -- scanList with Dir.readbulk: the same choices, from records that come with their metadata. `bulk` has
 -- the last batch, and `off` is the word where its next record is. Only patterns that need the whole path
@@ -1219,10 +1222,10 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   else
   let bits := if start = 0 then afterBatch(pending, n) else pending;
   let len := byteBufLen(bulk);
-  let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns() + 1) = 0 && byteBufLen(arena) >= 64;
-  let one := if Bit.and(bits, 3) = 2 then 1 else 0;
+  let simple := len >= 72 && Bit.and(bits, bRecords() + bPatterns()) = 0 && byteBufLen(arena) >= 64;
+  let links := if Bit.and(bits, bCountLinks()) = 0 then 1 else none();
   let within := if Bit.and(bits, bOneFs()) != 0 && !asApple(bits) then dev else none();
-  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, one, within) else start;
+  let off := if simple then sumBulk(byteBufMutBytes(arena), byteBufBytes(bulk), Bit.shl(start, 3), before, Bit.and(bits, 3), within, links) else start;
   let done := off > 2199023255551 || off * 8 + 72 > len;
   if done && off != 0 && len < 16384 && Bit.shr(bits, 32) = 1 then
     let b := byteBufDrop(bulk);
@@ -1240,7 +1243,7 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
   if (within != none() && byteBufGet64(bulk, off + 3) != dev)
      || (Bit.and(bits, bPatterns()) != 0 && isNamed(cfg, cBase(), byteBufSlice(bulk, from, end))) then
     scanBulk(arena, bulk, d, next, sum, bits, dev, cfg, frameEnd)
-  else if Bit.and(bits, bRecords()) = 0 && kind != 4 && byteBufGet64(bulk, off + 2) <= 1 then
+  else if Bit.and(bits, bRecords()) = 0 && kind != 4 && byteBufGet64(bulk, off + 2) <= links then
     let size := entrySize(Bit.and(bits, 3), kind, byteBufGet64(bulk, off + 5), byteBufGet64(bulk, off + 6));
     scanBulk(arena, bulk, d, next, Bit.add(sum, size), bits, dev, cfg, frameEnd)
   else
@@ -1700,9 +1703,9 @@ partial def openEntry(c: Atomics, top: Bytes, cfg: Bytes, entry: u64, bits: u64)
   let n := loadAt(c, Bit.add(rec, rNameLen()));
   let path := if dir = none() || match then entryPath(byteBuf(0), c, top, entry, bits)
               else appendShared(byteBuf(0), c, Bit.add(rec, 8), n);
-  let hash := seenHash(loadAt(c, Bit.add(rec, rIno())), loadAt(c, Bit.add(rec, rDev())));
   let skip := atomicLoad(c, hFull()) != none() || (match && isExcluded(cfg, cBase(), byteBufBytes(path), 0))
-              || (Bit.and(bits, bHashAll()) != 0 && !claim(c, rec, hash, 32));
+              || (Bit.and(bits, bHashAll()) != 0 &&
+                  !claim(c, rec, seenHash(loadAt(c, Bit.add(rec, rIno())), loadAt(c, Bit.add(rec, rDev()))), 32));
   let from := if dir = none() || !match then 0 else Bit.sub(byteBufLen(path), n);
   let at := if dir = none() then Io.cwd else dir;
   let d := if skip || from > byteBufLen(path) then noDir()
@@ -3517,10 +3520,11 @@ def optionBits(cfg: Bytes) : u64 :=
   let b1 := Bit.or(what, Bit.or(bitIf(cfg, cAll(), bAll()), b0));
   let b2 := Bit.or(b1, Bit.or(bitIf(cfg, cOneFs(), bOneFs()), bitIf(cfg, cDerefAll(), bFollow())));
   let b3 := Bit.or(b2, Bit.or(bitIf(cfg, cDerefArgs(), bFollowRoots()), bitIf(cfg, cCountLinks(), bCountLinks())));
-  -- Only GNU du skips a file or directory that a second root or a followed link reaches again.
-  let many := setting(cfg, cRoots()) > 1 || setting(cfg, cFiles0()) != 0 || setting(cfg, cDerefAll()) != 0;
+  -- GNU du counts overlapping roots independently with --count-links.
+  -- With -L workers still need to claim directories to avoid cycles.
+  let many := setting(cfg, cRoots()) > 1 || setting(cfg, cFiles0()) != 0;
   let apple := isMac() && setting(cfg, cGnu()) = 0;
-  let twice := many && !apple;
+  let twice := !apple && (setting(cfg, cDerefAll()) != 0 || (many && setting(cfg, cCountLinks()) = 0));
   let b4 := Bit.or(b3, Bit.or(bitIf(cfg, cSeparate(), bSeparate()), if twice then bHashAll() else if apple then bApple() else 0));
   -- A total alone loses its timestamp. Replay every record, even when only the root is shown.
   let when := Bit.and(setting(cfg, cTime()), 3);
