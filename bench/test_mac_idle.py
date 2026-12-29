@@ -43,9 +43,9 @@ class IdleTest(unittest.TestCase):
                 patch.object(mac_idle, 'linux_ticks', return_value=[1] * 8), self.assertRaises(ValueError):
             mac_idle.sample(5)
 
-    def run_session(self, values, code=0, *, attempts=2, watch=None):
+    def run_session(self, values, code=0, *, attempts=2, watch=None, diagnose=False):
         args = SimpleNamespace(interval=5, samples=3, attempts=attempts, min_idle=90,
-                               median_idle=95, command=['session'], verify_blood_dev=watch)
+                               median_idle=95, command=['session'], verify_blood_dev=watch, diagnose_load=diagnose)
         log = StringIO()
         with patch.object(mac_idle, 'sample', side_effect=values), \
                 patch.object(mac_idle.sys, 'stderr', StringIO()), \
@@ -58,6 +58,28 @@ class IdleTest(unittest.TestCase):
         self.events = events
         self.assertEqual([e['idle_pct'] for e in events if 'idle_pct' in e], values)
         return status, start.call_count, events[-1]
+
+    def test_diagnostic_only_after_failed_preflight(self):
+        with patch.object(mac_idle.sys, 'platform', 'darwin'), \
+                patch.object(mac_idle, 'mac_cpu_groups', return_value={'other': 12.5}) as snapshot:
+            self.assertEqual(self.run_session([99] * 7, diagnose=True)[:2], (0, 1))
+            self.assertEqual(self.run_session([30] * 6)[:2], (75, 0))
+            snapshot.assert_not_called()
+            self.assertEqual(self.run_session([50] * 3 + [99] * 3 + [0] * 4, diagnose=True)[:2], (75, 1))
+        snapshot.assert_called_once_with()
+        self.assertEqual([(e['window'], e['cpu_pct_per_core']) for e in self.events if e['event'] == 'busy'],
+                         [(1, {'other': 12.5})])
+
+    def test_diagnostic_never_reports_process_names(self):
+        rows = '  80.0 mdworker_shared\n27.2 mds\n 6.0 fseventsd\n 3.0 private name\n'
+        with patch.object(subprocess, 'check_output', return_value=rows) as ps:
+            self.assertEqual(mac_idle.mac_cpu_groups(), {'indexing': 107.2, 'filesystem': 6.0, 'other': 3.0})
+        self.assertEqual(ps.call_args.args[0], ['/bin/ps', '-A', '-o', 'pcpu=,ucomm='])
+        for invalid in ('', 'bad', 'NaN mds', '-2 mds'):
+            with patch.object(subprocess, 'check_output', return_value=invalid):
+                self.assertIsNone(mac_idle.mac_cpu_groups())
+        with patch.object(subprocess, 'check_output', side_effect=subprocess.TimeoutExpired('ps', 3)):
+            self.assertIsNone(mac_idle.mac_cpu_groups())
 
     def test_busy_preflight(self):
         # First window fails minimum, second fails median.
@@ -130,14 +152,30 @@ class ToolSessionTest(unittest.TestCase):
     def test_direct_source_still_checks_freshness_and_idle(self):
         with patch.dict(measure.os.environ, FIRE_MEASURE_MACOS_SOURCE='1'):
             for suite in self.fresh_suites:
-                with self.subTest(suite=suite):
-                    build, idle = self.prepare(suite)[-2:]
-                    self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
-                                                       measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2',
-                                                       '--macos-source', '--shared-stage'])
+                closed = []
+                def build(out, ref, *, jobs, macos_source, shared_stage, cleanup):
+                    self.assertEqual((out, ref, jobs, macos_source, shared_stage),
+                                     (measure.Path('tmp/blood'), 'dev', 2, True, True))
+                    cleanup.callback(closed.append, True)
+                with self.subTest(suite=suite), patch.object(measure.build_blood_dev, 'build', side_effect=build) as call:
+                    idle = self.prepare(suite)[-1]
+                    call.assert_called_once()
+                    self.assertEqual(closed, [True])
                     self.assertIn('--verify-blood-dev', idle.args[0])
+                    self.assertIn('--diagnose-load', idle.args[0])
             with self.assertRaisesRegex(SystemExit, 'tools-primary'):
                 measure.tools(measure.Path('tmp'), 'held-4')
+
+    def test_direct_staging_cleanup_on_failure(self):
+        with TemporaryDirectory() as root, patch.object(subprocess, 'check_output', return_value=root + '\n'), \
+                patch.object(measure, 'tools', side_effect=RuntimeError('failed build')) as tools:
+            with self.assertRaisesRegex(RuntimeError, 'failed build'):
+                measure.direct_tools('complete')
+            work, = tools.call_args.args
+            self.assertEqual(work.parent, measure.Path(root))
+            self.assertFalse(work.exists())
+        with patch.object(subprocess, 'check_output', return_value=''), self.assertRaises(SystemExit):
+            measure.direct_tools('complete')
 
     def test_definitions_run_once(self):
         tmp = measure.Path('tmp')
@@ -176,7 +214,7 @@ class ToolSessionTest(unittest.TestCase):
         self.assertEqual(set(idle.kwargs['env']), {'PATH', 'HOME', 'TMPDIR'})
         self.assertEqual(idle.args[0], [*measure.PYTHON, 'bench/mac_idle.py', '--log',
                                          measure.OUT / f'{name}.idle.jsonl', '--min-idle', '90',
-                                         '--median-idle', '95', '--attempts', '40', '--verify-blood-dev',
+                                         '--median-idle', '95', '--attempts', '40', '--diagnose-load', '--verify-blood-dev',
                                          measure.Path('tmp/blood'), '--', *measure.PYTHON,
                                          measure.__file__, f'sample-{name}', measure.Path('tmp')])
 

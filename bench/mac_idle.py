@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 from statistics import median
@@ -48,6 +49,35 @@ def sample(interval):
     return value
 
 
+def mac_cpu_groups():
+    """Best-effort per-core CPU snapshot. Never log names supplied by ps."""
+    categories = {
+        'indexing': {'mds', 'mds_stores', 'mdworker', 'mdworker_shared', 'corespotlightd'},
+        'filesystem': {'fseventsd', 'diskarbitrationd'},
+        'signing': {'syspolicyd', 'trustd', 'amfid'},
+        'runner': {'Runner.Worker', 'Runner.Listener'},
+        'system': {'kernel_task', 'WindowServer', 'launchd', 'logd'},
+    }
+    labels = {name: group for group, names in categories.items() for name in names}
+    try:
+        rows = subprocess.check_output(['/bin/ps', '-A', '-o', 'pcpu=,ucomm='],
+                                       env={'LC_ALL': 'C'}, stderr=subprocess.DEVNULL,
+                                       text=True, timeout=3)
+        totals = {}
+        for row in rows.splitlines():
+            if not row.strip():
+                continue
+            value, name = row.split(None, 1)
+            value = float(value)
+            if not math.isfinite(value) or value < 0:
+                return None
+            group = labels.get(name, 'other')
+            totals[group] = totals.get(group, 0.0) + value
+        return {group: round(cpu, 1) for group, cpu in totals.items()} or None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def monitor(args, log):
     def record(event, **data):
         print(json.dumps(dict(utc=datetime.now(timezone.utc).isoformat(), event=event, **data)),
@@ -71,6 +101,10 @@ def monitor(args, log):
     for attempt in range(1, args.attempts + 1):
         if window('before'):
             break
+        # Only sample diagnostics after a rejected window, outside the
+        # idle observations. They never enter the eligibility decision.
+        if args.diagnose_load and sys.platform == 'darwin':
+            record('busy', window=attempt, cpu_pct_per_core=mac_cpu_groups())
         # The hosted Mac can spend twenty minutes waiting for a quiet window.
         # Check only between failed windows. A final idle failure stays final.
         if args.verify_blood_dev and attempt % 4 == 0 and attempt < args.attempts:
@@ -109,6 +143,8 @@ def main():
     parser.add_argument('--interval', type=int, default=5, help='Seconds per observation')
     parser.add_argument('--samples', type=int, default=6, help='Observations per idle window')
     parser.add_argument('--attempts', type=int, default=1, help='Maximum preflight windows')
+    parser.add_argument('--diagnose-load', action='store_true',
+                        help='Record aggregate CPU categories after failed macOS preflights')
     parser.add_argument('--verify-blood-dev', type=Path, help='Recheck this Blood build every four failed preflight windows')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()

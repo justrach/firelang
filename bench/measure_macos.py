@@ -4,6 +4,7 @@ A session qualifies only if both windows pass. Each session keeps its idle
 log even on failure. Never select individual rounds for low load.
 """
 import argparse
+from contextlib import ExitStack
 import gzip
 import hashlib
 import importlib
@@ -13,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import check_audit_policy as audit
 from check_1brc import exact
@@ -74,7 +76,7 @@ def session(name, command, *, first=False, attempt=1, verify_blood_dev=None):
     # Mac busy for over ten minutes. Later sessions wait up to five minutes.
     # There is still only one launch and one postflight window per session.
     attempts = 40 if first else 10
-    watch = ['--verify-blood-dev', verify_blood_dev] if verify_blood_dev else []
+    watch = ['--diagnose-load', '--verify-blood-dev', verify_blood_dev] if verify_blood_dev else []
     return subprocess.run([*PYTHON, 'bench/mac_idle.py', '--log', OUT / f'{name}.idle.jsonl',
                            '--min-idle', '90', '--median-idle', '95', '--attempts', str(attempts),
                            *watch, '--', *PYTHON, *command], env=env).returncode
@@ -92,8 +94,6 @@ def build_blood(tmp, ref, *, jobs=1):
     cmd = [*PYTHON, 'bench/dropin/build_blood_dev.py', blood, '--ref', ref]
     if jobs != 1:
         cmd.extend(['--jobs', str(jobs)])
-    if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
-        cmd.extend(['--macos-source', '--shared-stage'])
     subprocess.run(cmd, check=True)
     shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
 
@@ -132,23 +132,30 @@ def sample_verified(tmp, name):
 
 def verified_session(tmp, name):
     for attempt in range(1, MAX_DEV_BUILDS + 1):
-        # Shorten the interval from checkout to freshness check. Every build
-        # has finished before we start checking CPU activity.
-        build_blood(tmp, 'dev', jobs=2)
-        # Avoid waiting for a quiet Mac if the build is already stale.
-        # sample_verified still verifies the live tip immediately before timing.
-        try:
-            build_blood_dev.verify_dev(tmp / 'blood')
-        except build_blood_dev.DevMoved as moved:
-            record = 'before-idle.txt'
-            print(f'Skipping idle check for build {attempt}: {moved}', file=sys.stderr)
-            with (OUT / record).open('x') as log:
-                print(moved, file=log)
-            rc = STALE_BEFORE_LAUNCH
-        else:
-            record = f'{name}.idle.jsonl'
-            rc = session(name, [__file__, f'sample-{name}', tmp], first=True, attempt=attempt,
-                         verify_blood_dev=tmp / 'blood')
+        # Leave the checkout and private compiler databases alone until
+        # after the session. Unlinking them just before iostat can leave
+        # filesystem work competing with the measurement.
+        with ExitStack() as cleanup:
+            if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
+                build_blood_dev.build(tmp / 'blood', 'dev', jobs=2, macos_source=True,
+                                      shared_stage=True, cleanup=cleanup)
+                shutil.copyfile(tmp / 'blood/provenance.json', OUT / 'blood.json')
+            else:
+                build_blood(tmp, 'dev', jobs=2)
+            # Avoid waiting for a quiet Mac if the build is already stale.
+            # sample_verified still verifies the live tip immediately before timing.
+            try:
+                build_blood_dev.verify_dev(tmp / 'blood')
+            except build_blood_dev.DevMoved as moved:
+                record = 'before-idle.txt'
+                print(f'Skipping idle check for build {attempt}: {moved}', file=sys.stderr)
+                with (OUT / record).open('x') as log:
+                    print(moved, file=log)
+                rc = STALE_BEFORE_LAUNCH
+            else:
+                record = f'{name}.idle.jsonl'
+                rc = session(name, [__file__, f'sample-{name}', tmp], first=True, attempt=attempt,
+                             verify_blood_dev=tmp / 'blood')
         if rc != STALE_BEFORE_LAUNCH or attempt == MAX_DEV_BUILDS:
             return rc
         # A slow build or the wait for a quiet host can outlast a dev tip.
@@ -272,6 +279,16 @@ def sample(suite, tmp):
                         raise SystemExit(f'{name}: {lang} output changed')
 
 
+def direct_tools(only):
+    # Keep the large corpus and private build trees outside the runner
+    # workspace. Receipts remain in evidence/ even if preparation fails.
+    folder = subprocess.check_output(['/usr/bin/getconf', 'DARWIN_USER_TEMP_DIR'], text=True).strip()
+    if not Path(folder).is_absolute():
+        raise SystemExit('expected an absolute Darwin temporary directory')
+    with TemporaryDirectory(prefix='fire-compare-', dir=folder) as tmp:
+        return tools(Path(tmp), only=only)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     verified = {f'sample-{name}': name for name in VERIFIED_SESSIONS}
@@ -283,6 +300,8 @@ if __name__ == '__main__':
         sys.exit(sample_verified(args.tmp, verified[args.suite]))
     if args.suite.startswith('sample-'):
         sample(args.suite.removeprefix('sample-'), args.tmp)
+    elif TOOL_SUITES.get(args.suite) in VERIFIED_SESSIONS and os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
+        sys.exit(direct_tools(TOOL_SUITES[args.suite]))
     else:
         work = Path(os.environ['RUNNER_TEMP']) / ('prepare-' + args.suite)
         work.mkdir()

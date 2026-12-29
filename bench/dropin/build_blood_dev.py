@@ -6,6 +6,7 @@ jq and the upstream release toolchain. Only child processes use the temporary se
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -85,7 +86,7 @@ def verify_dev(out, only=None, *, announce=True):
     return commit
 
 
-def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage=False):
+def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage=False, cleanup=None):
     if shared_stage and (not macos_source or only is not None):
         raise SystemExit('--shared-stage requires all five tools with --macos-source')
     if only is not None and only not in TOOLS:
@@ -102,8 +103,11 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage
     os_name = target.split('-')[0]
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out.parent) as tmp:
-        root = Path(tmp).resolve()
+    # A hosted measurement can own the temporary checkout until its
+    # postflight ends. Ordinary builds still remove it before returning.
+    with ExitStack() as local_cleanup:
+        owner = cleanup if cleanup is not None else local_cleanup
+        root = Path(owner.enter_context(TemporaryDirectory(dir=out.parent))).resolve()
         if os.pathsep in str(root):
             raise SystemExit('output parent cannot contain a PATH separator')
         src, seed, stage = root / 'src', root / 'seed', root / 'bin'

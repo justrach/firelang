@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the dev build helper offline with a local Git fixture and shell stubs."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -75,12 +76,13 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
         path.chmod(0o755)
 
     def build(self, ref='dev', host=('Darwin', 'arm64'), only=None, jobs=1, macos_source=False,
-              shared_stage=False):
+              shared_stage=False, cleanup=None):
         with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value=host[0]), \
                 patch.object(dev.platform, 'machine', return_value=host[1]), \
                 patch.dict(os.environ, GH_TOKEN='dummy', GITHUB_TOKEN='dummy', BLOOD_RELEASE_REPO='wrong'):
             before = os.environ['PATH']
-            dev.build(self.out, ref, only, jobs=jobs, macos_source=macos_source, shared_stage=shared_stage)
+            dev.build(self.out, ref, only, jobs=jobs, macos_source=macos_source, shared_stage=shared_stage,
+                      cleanup=cleanup)
             self.assertEqual(os.environ['PATH'], before)
 
     def verify(self, only=None, host=('Darwin', 'arm64')):
@@ -295,8 +297,11 @@ rt_args() {
                     self.git('add', 'std/stub')
                     self.snapshot()
                     self.out = self.out.parent / 'replay'
-                with patch.object(subprocess, 'run', source_tool):
-                    self.build(ref, jobs=2, macos_source=True, shared_stage=True)
+                with patch.object(subprocess, 'run', source_tool), ExitStack() as cleanup:
+                    self.build(ref, jobs=2, macos_source=True, shared_stage=True,
+                               cleanup=cleanup if ref == 'dev' else None)
+                    self.assertEqual(loaded[0].exists(), ref == 'dev')
+                self.assertFalse(loaded[0].exists())
                 if ref == 'dev':
                     self.verify()
                 else:

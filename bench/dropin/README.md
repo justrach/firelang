@@ -253,6 +253,10 @@ The [manual Apple Silicon workflow](../../.github/workflows/measure-macos.yml) r
 
 Select `primary_only` for a single comparison of the five tools on one hosted Mac. The workflow extracts the held-out inputs once, after the `ffd` tests and before the longer `fgrep`, `fjq` and `fawk` suites. This gives background activity from extraction time to settle before the workflow fetches Blood’s `dev` tip. After all five Fire tools pass their checks, it builds Blood with `--jobs 2`.
 
+With `macos_source`, the hosted Mac prepares the corpus and Blood checkouts in a private Darwin temporary directory. It removes the checkout and private compiler databases after the idle checks and comparison, or before replacing a stale build. This keeps bulk file deletion out of the interval between compilation and the first idle observation.
+
+After each rejected preflight, verified macOS sessions record a `busy` event with a snapshot of CPU usage grouped by service category. In this diagnostic, 100% means one core. Unrecognized processes contribute to `other`, and a missing snapshot is recorded as `null`. Only the six `iostat` readings determine whether a window passes.
+
 The workflow checks all five Blood executable hashes and the live commit after each build and again immediately before timing. While waiting for a quiet Mac it repeats the same check between windows after every fourth failed 30-second window, as long as another window remains. This lets it discard an obsolete build early. A passing window still has to be followed by a successful launch check.
 
 Only a verified change of the branch before timing can trigger a rebuild. The workflow allows four builds in all. Earlier attempts keep their receipts in `stale-1/` through `stale-3/`, with `before-idle.txt` for changes detected immediately after the build or `primary.idle.jsonl` for changes detected later. The last attempt keeps its records at the top level. A failed lookup, bad executable hash, build failure or exhausted idle window limit ends the job. Once timing starts, there is no retry. The two reports share one idle log and the same held-out inputs.
