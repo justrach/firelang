@@ -93,7 +93,7 @@ def build_blood(tmp, ref, *, jobs=1):
     if jobs != 1:
         cmd.extend(['--jobs', str(jobs)])
     if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
-        cmd.append('--macos-source')
+        cmd.extend(['--macos-source', '--shared-stage'])
     subprocess.run(cmd, check=True)
     shutil.copyfile(blood / 'provenance.json', OUT / 'blood.json')
 

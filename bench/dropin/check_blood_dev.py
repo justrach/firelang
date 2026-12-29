@@ -26,8 +26,7 @@ class BloodDevTest(unittest.TestCase):
         (self.release / 'lib.sh').write_text('version_of() { echo 1.2.3; }\n')
         self.script('seed.sh', """
 case "$1" in
-  linux-x86_64) test "$BLOOD_CALLS/$BLOOD_STD_STORE" = off/0 ;;
-  macos-arm64) ;;
+  linux-x86_64|macos-arm64) test "$BLOOD_CALLS/$BLOOD_STD_STORE" = off/0 ;;
   *) exit 1 ;;
 esac
 test -z "${GH_TOKEN-}${GITHUB_TOKEN-}${BLOOD_RELEASE_REPO-}"
@@ -75,12 +74,13 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
         path.write_text('#!/bin/sh\nset -eu\n' + body)
         path.chmod(0o755)
 
-    def build(self, ref='dev', host=('Darwin', 'arm64'), only=None, jobs=1, macos_source=False):
+    def build(self, ref='dev', host=('Darwin', 'arm64'), only=None, jobs=1, macos_source=False,
+              shared_stage=False):
         with patch.object(dev, 'REPO', str(self.repo)), patch.object(dev.platform, 'system', return_value=host[0]), \
                 patch.object(dev.platform, 'machine', return_value=host[1]), \
                 patch.dict(os.environ, GH_TOKEN='dummy', GITHUB_TOKEN='dummy', BLOOD_RELEASE_REPO='wrong'):
             before = os.environ['PATH']
-            dev.build(self.out, ref, only, jobs=jobs, macos_source=macos_source)
+            dev.build(self.out, ref, only, jobs=jobs, macos_source=macos_source, shared_stage=shared_stage)
             self.assertEqual(os.environ['PATH'], before)
 
     def verify(self, only=None, host=('Darwin', 'arm64')):
@@ -235,6 +235,78 @@ rt_args() {
                                             ('/usr/bin/codesign', '--verify', '--strict', '--verbose=2')])
             self.assertNotIn('archive_sha256', info['tools'][tool])
             self.assertEqual(info['tools'][tool]['sha256'], dev.digest(self.out / tool))
+
+    def test_shared_stage_keeps_builds_private(self):
+        sha = self.source_fixture()
+        run = subprocess.run
+        apps = ['bfd', 'bdu', 'bgrep', 'bjq', 'bawk2']
+        loaded, built = [], []
+
+        def source_tool(cmd, **kwargs):
+            if cmd[0] in ('/usr/bin/strip', '/usr/bin/codesign'):
+                return subprocess.CompletedProcess(cmd, 0)
+            if cmd[1] != '--db':
+                return run(cmd, **kwargs)
+            env = kwargs['env']
+            self.assertEqual((env['BLOOD_CALLS'], env['BLOOD_STD_STORE']), ('off', '0'))
+            base = Path(env['RUNNER_TEMP'])
+            db, workspace = cmd[2], kwargs['cwd']
+            self.assertEqual((db, workspace), (base / 'db', base / 'workspace'))
+            self.assertEqual((workspace / 'workspace.blood').read_text(),
+                             'Workspace { members: ["std", "pkg/**", "apps/bfd", "apps/bdu", '
+                             '"apps/bgrep", "apps/bjq", "apps/bawk2"] }\n')
+            self.assertEqual({p.name for p in (workspace / 'apps').iterdir()}, {*apps, 'bdev'})
+            if cmd[3] == 'load':
+                self.assertEqual(cmd[4:], ('--stage-only', '.'))
+                self.assertFalse(built)
+                loaded.append(base)
+                (db / 'state').write_bytes(b'staged')
+            else:
+                self.assertEqual(len(loaded), 1)
+                tool = base.name
+                binary = Path(env['BLOOD_SEED_DIR']).parent / 'bin' / tool
+                app = 'bawk2' if tool == 'bawk' else tool
+                self.assertEqual(cmd[3:], ('build', '--target', 'arm64-apple-darwin', app + '.main', '-o', binary))
+                for member in ('workspace/std/stub', 'db/state'):
+                    src, dst = loaded[0] / member, base / member
+                    self.assertFalse(dst.samefile(src))
+                    self.assertEqual(dst.read_bytes(), src.read_bytes())
+                    dst.write_text(tool)
+                    self.assertNotEqual(dst.read_bytes(), src.read_bytes())
+                binary.write_text(f'#!/bin/sh\necho {tool} 1.2.3\n')
+                binary.chmod(0o755)
+                built.append(tool)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(subprocess, 'run', source_tool):
+            self.build(jobs=2, macos_source=True, shared_stage=True)
+        self.verify()
+        info = json.loads((self.out / 'provenance.json').read_text())
+        self.assertEqual((info['commit'], info['shared_stage']), (sha, apps))
+        self.assertEqual(list(info['tools']), list(dev.TOOLS))
+        self.assertCountEqual(built, dev.TOOLS)
+
+    def test_shared_stage_requires_multiple_source_builds(self):
+        for args in ({}, {'macos_source': True, 'only': 'bfd'}):
+            with self.assertRaisesRegex(SystemExit, 'requires all five tools'):
+                self.build(shared_stage=True, **args)
+        self.assertFalse(self.out.exists())
+
+    def test_failed_stage_stops_before_build(self):
+        self.source_fixture()
+        run = subprocess.run
+        commands = []
+
+        def fail_load(cmd, **kwargs):
+            if cmd[1] == '--db':
+                commands.append(cmd[3])
+                raise subprocess.CalledProcessError(1, cmd)
+            return run(cmd, **kwargs)
+
+        with patch.object(subprocess, 'run', fail_load), self.assertRaises(subprocess.CalledProcessError):
+            self.build(jobs=2, macos_source=True, shared_stage=True)
+        self.assertEqual(commands, ['load'])
+        self.assertFalse(self.out.exists())
 
     def test_macos_source_rejects_invalid_inputs(self):
         with self.assertRaisesRegex(SystemExit, 'requires macOS'):

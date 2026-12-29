@@ -134,7 +134,7 @@ class ToolSessionTest(unittest.TestCase):
                     build, idle = self.prepare(suite)[-2:]
                     self.assertEqual(build.args[0], [*measure.PYTHON, 'bench/dropin/build_blood_dev.py',
                                                        measure.Path('tmp/blood'), '--ref', 'dev', '--jobs', '2',
-                                                       '--macos-source'])
+                                                       '--macos-source', '--shared-stage'])
                     self.assertIn('--verify-blood-dev', idle.args[0])
             with self.assertRaisesRegex(SystemExit, 'tools-primary'):
                 measure.tools(measure.Path('tmp'), 'held-4')

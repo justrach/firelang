@@ -179,6 +179,19 @@ python3 -B bench/dropin/build_blood_dev.py .fire-build/blood-dev --macos-source
 
 This builds each entry point directly with Blood’s pinned compiler and macOS target flags, strips local symbols, signs the executable ad hoc and runs `codesign --verify --strict`. The record identifies `build_method` as `macos-source` and includes each app, entry point and executable hash. Only the compiler seed has an archive hash. Label these results as local source builds. This mode creates no release archives and runs no archive checks. A failed release build never switches modes automatically.
 
+The hosted Mac adds `--shared-stage --jobs 2` for direct source builds. This loads the standard library, packages and all five apps once with `blood load --stage-only`. Each compiler process gets a private copy of the staged workspace and database. The `shared_stage` list in `provenance.json` records the app directories, including `bawk2` for `bawk`. A new checkout always starts with an empty database.
+
+To check the build method on Apple Silicon, build twice at the same commit in fresh directories. Without `--shared-stage`, each tool gets its own single-app manifest. The following comparison checks the final signed executables.
+
+```sh
+python3 -B bench/dropin/build_blood_dev.py .fire-build/staged --macos-source --shared-stage --jobs 2
+commit=$(jq -r .commit .fire-build/staged/provenance.json)
+python3 -B bench/dropin/build_blood_dev.py .fire-build/isolated --ref "$commit" --macos-source --jobs 2
+for tool in bfd bdu bgrep bjq bawk; do
+    cmp ".fire-build/staged/$tool" ".fire-build/isolated/$tool" || exit 1
+done
+```
+
 After the differential suites pass, check freshness immediately before comparing with the latest `dev` build.
 
 ```sh

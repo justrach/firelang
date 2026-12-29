@@ -15,6 +15,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
@@ -84,7 +85,9 @@ def verify_dev(out, only=None, *, announce=True):
     return commit
 
 
-def build(out, ref='dev', only=None, jobs=1, *, macos_source=False):
+def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage=False):
+    if shared_stage and (not macos_source or only is not None):
+        raise SystemExit('--shared-stage requires all five tools with --macos-source')
     if only is not None and only not in TOOLS:
         raise SystemExit('expected a known Blood tool')
     if not 1 <= jobs <= len(TOOLS):
@@ -111,8 +114,8 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False):
                    HOME=str(root / 'home'), TMPDIR=str(root / 'tmp') + '/',
                    GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0',
                    BLOOD_SEED_DIR=str(seed), GITHUB_PATH=os.devnull)
-        if os_name == 'linux':
-            env.update(BLOOD_CALLS='off', BLOOD_STD_STORE='0')
+        # Match both upstream release-tool.yml build jobs.
+        env.update(BLOOD_CALLS='off', BLOOD_STD_STORE='0')
 
         def run(*args, capture=False, environ=None, cwd=src):
             result = subprocess.run(args, cwd=cwd, env=env if environ is None else environ, check=True, text=True,
@@ -145,28 +148,60 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False):
         names = (only,) if only else TOOLS
         workers = min(jobs, len(names))
 
-        def compile_macos(tool, version, binary, local):
-            # Use upstream's app mapping and manifest parser (bawk builds bawk2.main).
+        def worker_env(tool):
+            base = root / 'workers' / tool
+            home, tmp = base / 'home', base / 'tmp'
+            home.mkdir(parents=True)
+            tmp.mkdir()
+            return dict(env, HOME=str(home), TMPDIR=str(tmp) + '/', RUNNER_TEMP=str(tmp / tool))
+
+        def app_of(tool, local):
             app = run('bash', '-c', '. .github/release/lib.sh; app_of "$1"', 'bash', tool,
                       capture=True, environ=local)
             if not re.fullmatch(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?', app):
                 raise SystemExit(f'{tool}: invalid app directory')
+            return app
+
+        def stage_sources(apps, local):
+            base = Path(local['RUNNER_TEMP'])
+            workspace, db = base / 'workspace', base / 'db'
+            db.mkdir(parents=True)
+            members = ['std', 'pkg/**', *(f'apps/{app}' for app in apps)]
+            for path in ('std', 'pkg', *members[2:], 'apps/bdev'):
+                shutil.copytree(src / path, workspace / path, symlinks=True)
+            (workspace / 'workspace.blood').write_text(
+                f'Workspace {{ members: {json.dumps(members)} }}\n')
+            run(compiler, '--db', db, 'load', '--stage-only', '.', cwd=workspace, environ=local)
+
+        # Stage a single snapshot before the pool starts. A build can write to
+        # both its database and working tree. Never share those writes or reuse
+        # a snapshot across checkouts, even if tool versions haven't changed.
+        if shared_stage:
+            loader = worker_env('stage')
+            apps = {tool: app_of(tool, loader) for tool in names}
+            stage_sources(apps.values(), loader)
+            metadata['shared_stage'] = list(apps.values())
+
+        def compile_macos(tool, version, binary, local):
+            # Use upstream's app mapping and manifest parser (bawk builds bawk2.main).
+            app = apps[tool] if shared_stage else app_of(tool, local)
             entry = run('sh', '-eu', '-c', 'rt_prog=macos-source; . "$0"; rt_args "$@"; printf "%s" "$entry"',
                         'tools/release-tarball-lib.sh', '--channel', 'dev', '--app', app, tool, version,
                         compiler, binary.parent, capture=True, environ=local)
             if not re.fullmatch(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+', entry):
                 raise SystemExit(f'{tool}: invalid entry point')
 
-            # Keep the trimmed workspace and build flags in step with .github/release/build.sh
-            # and tools/build-macos-tarball.sh. The cache and database live outside the checkout.
             base = Path(local['RUNNER_TEMP'])
             workspace, db = base / 'workspace', base / 'db'
-            db.mkdir(parents=True)
-            for path in ('std', 'pkg', f'apps/{app}', 'apps/bdev'):
-                shutil.copytree(src / path, workspace / path, symlinks=True)
-            (workspace / 'workspace.blood').write_text(
-                f'Workspace {{ members: ["std", "pkg/**", "apps/{app}"] }}\n')
-            run(compiler, '--db', db, 'load', '--stage-only', '.', cwd=workspace, environ=local)
+            if shared_stage:
+                snapshot = Path(loader['RUNNER_TEMP'])
+                if sys.platform == 'darwin':
+                    # Request copy-on-write clones on APFS. No hard links.
+                    run('/bin/cp', '-cR', snapshot, base, environ=local)
+                else:
+                    shutil.copytree(snapshot, base, symlinks=True)
+            else:
+                stage_sources([app], local)
             run(compiler, '--db', db, 'build', '--target', 'arm64-apple-darwin', entry, '-o', binary,
                 cwd=workspace, environ=local)
             if binary.is_symlink() or not binary.is_file():
@@ -182,11 +217,7 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False):
             # Upstream builds in RUNNER_TEMP/workspace. Give each tool a
             # private workspace, home and temporary directory, even when
             # multiple release scripts use the same checkout and seed.
-            base = root / 'workers' / tool
-            home, tmp = base / 'home', base / 'tmp'
-            home.mkdir(parents=True)
-            tmp.mkdir()
-            local = dict(env, HOME=str(home), TMPDIR=str(tmp) + '/', RUNNER_TEMP=str(tmp / tool))
+            local = worker_env(tool)
             if shutil.which('blood', path=local['PATH']) != str(compiler):
                 raise SystemExit('pinned seed compiler missing from build environment')
             version = run('bash', '-c', '. .github/release/lib.sh; version_of "$1"', 'bash', tool,
@@ -227,6 +258,8 @@ if __name__ == '__main__':
     parser.add_argument('--only', choices=TOOLS, help='build or check only the named CLI')
     parser.add_argument('--macos-source', action='store_true',
                         help='build local Apple Silicon executables without packaging release archives')
+    parser.add_argument('--shared-stage', action='store_true',
+                        help='stage all five macOS apps once, then build from private copies')
     parser.add_argument('--jobs', choices=range(1, len(TOOLS) + 1), type=int,
                         help='concurrent upstream builds (default 1). Does not change benchmark workers.')
     mode = parser.add_mutually_exclusive_group()
@@ -236,8 +269,9 @@ if __name__ == '__main__':
     if args.verify_dev:
         if args.jobs is not None:
             parser.error('--jobs applies only to builds')
-        if args.macos_source:
-            parser.error('--macos-source applies only to builds')
+        if args.macos_source or args.shared_stage:
+            parser.error('--macos-source and --shared-stage apply only to builds')
         verify_dev(args.directory, args.only)
     else:
-        build(args.directory, args.ref, args.only, jobs=args.jobs or 1, macos_source=args.macos_source)
+        build(args.directory, args.ref, args.only, jobs=args.jobs or 1,
+              macos_source=args.macos_source, shared_stage=args.shared_stage)
