@@ -4987,35 +4987,37 @@ partial def countLines(names: Bytes, i: u64, n: u64) : u64 :=
   let w := byteGet64(names, i);
   if w >= decided() then n else countLines(names, Bit.sub(i, Bit.shr(w, 32)), if Bit.and(w, noLine()) != 0 then n else Bit.add(n, 1))
 
--- A worker pushes every child before reading another directory. Count the
--- lines on the same backward pass, including entries that are not directories.
+-- Walk a worker's complete listing in storage order. The stack keeps
+-- the most recently listed child local and offers earlier ones first.
+-- Only the initial fork can start partway through a listing. Follow
+-- its existing backward cursor so no earlier child is visited twice.
 -- qNext is the cursor of a one-thread walk and is free once the walk forks.
-partial def pushAndCount(a: ByteBuf, q: u64, names: Bytes, i: u64, n: u64, new: u64, length: u64) : ByteBuf :=
+partial def pushAndCount(a: ByteBuf, q: u64, names: Bytes, i: u64, n: u64, new: u64, length: u64, forward: bool) : ByteBuf :=
   if byteLen(names) < 8 || i > byteLen(names) - 8 then put(trunc(a, Bit.shl(new, 3)), Bit.add(q, qNext()), n) else
   let w := byteGet64(names, i);
   if w >= decided() || w = 0 then put(trunc(a, Bit.shl(new, 3)), Bit.add(q, qNext()), n) else
-  let next := Bit.sub(i, Bit.shr(w, 32));
+  let next := if forward then nameNext(i, nameLength(w)) else Bit.sub(i, Bit.shr(w, 32));
   let count := if Bit.and(w, noLine()) != 0 then n else Bit.add(n, 1);
-  if Bit.and(w, leaf() + 255) != 4 then pushAndCount(a, q, names, next, count, new, length) else
+  if Bit.and(w, leaf() + 255) != 4 then pushAndCount(a, q, names, next, count, new, length, forward) else
   let size := nameLength(w);
   let last := childTrailer(new, length, size);
   let a1 := writeChild(a, q, names, nameAt(i), size, new, length, last);
-  pushAndCount(a1, q, names, next, count, Bit.add(last, 1), length)
+  pushAndCount(a1, q, names, next, count, Bit.add(last, 1), length, forward)
 
 -- Allocate the sibling records together. Each needs the header, prefix
 -- with a slash and trailer, plus at most its padded name. Don't reserve
 -- an entire listing for a directory of mostly files. Bound the extra
 -- space by the fixed part and let writeChild grow again if necessary.
-partial def pushChildren(a: ByteBuf, q: u64, names: Bytes, i: u64, dirs: u64) : ByteBuf :=
+partial def pushChildren(a: ByteBuf, q: u64, names: Bytes, i: u64, dirs: u64, forward: bool) : ByteBuf :=
   let old := byteBufLen(a);
   let length := at(byteBufBytes(a), Bit.add(q, qLength()));
   -- A single child is a continuation. Its exact size is known as
   -- soon as pushAndCount reaches it. Let writeChild grow once there.
-  if dirs = 1 then pushAndCount(a, q, names, i, 0, Bit.shr(old, 3), length) else
+  if dirs = 1 then pushAndCount(a, q, names, i, 0, Bit.shr(old, 3), length, forward) else
   let fixed := Bit.mul(dirs, Bit.shl(Bit.add(childTrailer(0, length, 0), 1), 3));
   let extra := Bit.sub(byteLen(names), Bit.add(nHeader() + 8, Bit.shl(dirs, 3)));
   let room := Bit.add(fixed, if extra < fixed then extra else fixed);
-  pushAndCount(grow(a, Bit.add(old, room)), q, names, i, 0, Bit.shr(old, 3), length)
+  pushAndCount(grow(a, Bit.add(old, room)), q, names, i, 0, Bit.shr(old, 3), length, forward)
 
 -- Set oLeft() to how many of these lines are to be written. The number of results is only of
 -- interest as long as they may have to be sorted, and when there is a limit.
@@ -5356,7 +5358,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     else
     let a1 := hold(arena, q, dirs, bits);
     let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
-    let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(n1), last, dirs);
+    let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(n1), start, dirs, true);
     let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
     if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
     let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
@@ -5567,7 +5569,7 @@ partial def fork(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
   let waiting := at(byteBufBytes(a1), aWaiting());
   let pending := if waiting > 1 && under != 0 && at(byteBufBytes(a1), under) != 0 && below(byteBufBytes(a1), under) = 0 then
       let next := at(byteBufBytes(a1), Bit.add(under, qNext()));
-      pushChildren(a1, under, byteBufBytes(names), next, waiting - 1)
+      pushChildren(a1, under, byteBufBytes(names), next, waiting - 1, false)
     else pushRest(a1, under, byteBufBytes(names));
   let a2 := put(put(put(pending, aBottom(), q), aLow(), q), aMayHold(), mayHold(threads));
   let d1 := byteBufDrop(names);

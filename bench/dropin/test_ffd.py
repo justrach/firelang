@@ -595,6 +595,23 @@ def check_worker_lines(candidate, ref_fd, base, env):
                 for extra in ((), ('-0',)):
                     compare(32 * 31 + n, r'\.part$', '-t', 'f', *extra, paths=['batches'], jobs=jobs)
 
+    # The first worker jobs share a partially visited parent. Inside
+    # each job, directory records alternate with file records on either
+    # side of word boundaries. Count all matches and compare their
+    # actual bytes while fd still sorts the entire result.
+    widths = (1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 127)
+    branch = place / 'handover'
+    for k in range(11):
+        group = branch / f'group-{k}'
+        for width in widths:
+            write(group / ('d' * width) / 'hit.keep')
+            write(group / ('f' * width))
+        write(group / '.ignore', 'ddddddd/\n')
+    for jobs in (1, 4, 8):
+        for opts, kept in (((), len(widths) - 1), (('-I',), len(widths))):
+            compare(11 * kept, r'\.keep$', '-0', '-t', 'f', *opts, paths=['handover'], jobs=jobs)
+            compare(11 * (kept + len(widths)), '.', '-t', 'f', *opts, paths=['handover'], jobs=jobs)
+
     # A single leaf crosses 1000 locally. Its paths fill multiple output
     # buffers and include a newline that must remain inside the NUL record.
     large = place / roots[0] / 'many\npaths'
