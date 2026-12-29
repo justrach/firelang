@@ -2,6 +2,12 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Directory probes on Fire 21190de1
+
+The [updated `ffd` walker](https://github.com/justrach/firelang/commit/3769f40e7567d65144432287a1d59497fc1f5805) checks exact names while classifying directory entries. Like [Blood's directory scan](https://github.com/anomalyco/blood/blob/7a9b9266f5f94bd7bc1d6673b16c8b03aa22ce1d/pkg/walk/raw_walk.blood#L216-L225), it distinguishes ignore files and repository markers from ordinary dotfiles. A `.gitignore` can still change how we handle its siblings. A `.gitignore2` alone no longer forces a second pass.
+
+The [macOS 15 run](https://github.com/justrach/firelang/actions/runs/52434143590) passed 132,947 host checks, including 6,043 for `ffd`. The host version of `jq` limited eight more comparisons. Blood's `dev` branch moved during all four builds. The [freshness records](evidence/macos-21190de1/preflight-52434143590.json) show why the workflow stopped before timing any tools.
+
 ## Apple Silicon source builds on Fire c0eac523
 
 The [macOS 15 run](https://github.com/justrach/firelang/actions/runs/52423034481) verified all five [Blood dev executables at 807f3844](https://github.com/anomalyco/blood/commit/807f38444ba8deef4e29935a552ee95e1afccbee) immediately before launch at 01:29 UTC on December 29. Fire matched 44 of 44 primary file queries and Blood matched 41. Both file finders matched all seven four-worker searches. Blood differed on `awk-csv-group`, `awk-count-key` and `awk-log-stats`. Both passed the separate fileless control.
