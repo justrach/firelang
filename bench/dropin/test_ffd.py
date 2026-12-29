@@ -494,10 +494,13 @@ def check_sibling_rules(candidate, ref_fd, base, env):
 def check_rule_transitions(candidate, ref_fd, base, env):
     """Local rules after ordinary names and similarly sized dotfiles. All outputs fit the sort buffer."""
     place = base / 'local-rules'
-    roots = ['left', 'right', 'deep', 'wide', 'end']
+    roots = ['left', 'right', 'deep', 'wide', 'jj', 'end']
     for root in roots:
         child = place / root / 'child'
-        for name in ('alpha', 'bravo', 'd.name', '.abc', '.gitignore2', '.aa', '.abcdefghij', '.fdignorex', 'zebra'):
+        # The two longer markers share their first eight bytes with
+        # ordinary dotfiles. In "end" none of the names adds a rule.
+        for name in ('alpha', 'bravo', 'd.name', '.abc', '.aa', '.abcdefghij', '.gitx', '.jjx',
+                     '.ignorex', '.gitigno', '.gitignora', '.gitignore2', '.fdignor', '.fdignorex', 'zebra'):
             write(child / name)
         # The probe can finish in plain, which has no dotfiles. Its name
         # misses the suffix but descent must still reach the matching files.
@@ -518,11 +521,14 @@ def check_rule_transitions(candidate, ref_fd, base, env):
             write(child / '.gitignore', 'zebra\n')
         elif root == 'wide':
             write(child / '.gitignore', 'sub\n')
+        elif root == 'jj':
+            (child / '.jj').mkdir()
+            write(child / '.gitignore', 'bravo\n')
     count = 0
     # A partial DFA match may resume among names already rejected by the suffix or -e.
     suffix = r'^\.?[a-z]+[0-9]+\.[rt]s$'
     for flags in (['.'], ['-H', '.'], ['--no-require-git', '.'], ['--no-ignore', '.'],
-                  ['-E', 'alpha', '.'], ['-L', '.'], [suffix], ['-H', suffix],
+                  ['-E', 'alpha', '.'], ['-L', '.'], ['-H', '-t', 'f', r'^\.'], [suffix], ['-H', suffix],
                   ['-e', 'rs', suffix], ['-H', '-e', 'ts', '-E', 'bravo2.ts', suffix]):
         for jobs in ('1', '4'):
             args = ['-j', jobs, '--max-buffer-time', '100000', '--show-errors', '-0', *flags, *roots]

@@ -2309,6 +2309,19 @@ def foundGitFile() : u64 := 32     -- .git is a file that says where the reposit
 def foundGitLink() : u64 := 64     -- .git or .jj is a link, or the directory does not say what it is
 def foundJjLink() : u64 := 128
 
+-- A local rule file or repository marker occupies one or two padded
+-- words. The parallel probe and the full scan must agree on these names.
+def dotMarker(first: u64, second: u64, n: u64, t: u64) : u64 :=
+  if first = 1953064750 && n = 4 then (if t = 8 then foundGit() + foundGitFile() else if t = 10 || t = 0 then foundGit() + foundGitLink() else foundGit())
+  else if first = 6973998 && n = 3 then (if t = 10 || t = 0 then foundJj() + foundJjLink() else foundJj())
+  else if first = 28554795566983470 && n = 7 then foundIgnore()
+  else if first = 8029468888270464814 && n = 10 && second = 25970 then foundGitignore()
+  else if first = 8245930833167541806 && n = 9 && second = 101 then foundFdignore() else 0
+
+theorem twoWordMarkers(t: u64, tail: u64) :
+  dotMarker(8029468888270464814, tail, 10, t) = (if tail = 25970 then foundGitignore() else 0) &&
+  dotMarker(8245930833167541806, tail, 9, t) = (if tail = 101 then foundFdignore() else 0) := by decide
+
 -- Which of the files that matter are among the names from names[i..] on.
 partial def special(names: Bytes, i: u64, found: u64) : u64 :=
   if byteLen(names) < 16 || i > byteLen(names) - 16 then found else
@@ -2318,12 +2331,7 @@ partial def special(names: Bytes, i: u64, found: u64) : u64 :=
   let next := nameNext(i, n);
   if Bit.and(first, 255) != 46 || n > 10 || n < 3 then special(names, next, found) else
   let second := if n > 8 then at(names, Bit.shr(i, 3) + 2) else 0;
-  let t := Bit.and(w, 255);
-  let one := if first = 1953064750 && n = 4 then (if t = 8 then foundGit() + foundGitFile() else if t = 10 || t = 0 then foundGit() + foundGitLink() else foundGit())
-             else if first = 6973998 && n = 3 then (if t = 10 || t = 0 then foundJj() + foundJjLink() else foundJj())
-             else if first = 28554795566983470 && n = 7 then foundIgnore()
-             else if first = 8029468888270464814 && second = 25970 then foundGitignore()
-             else if first = 8245930833167541806 && second = 101 then foundFdignore() else 0;
+  let one := dotMarker(first, second, n, Bit.and(w, 255));
   special(names, next, Bit.or(found, one))
 
 -- The type of an entry as in a directory, from its mode.
@@ -3981,7 +3989,7 @@ theorem visibleAndPending(f: u64, to: u64) :
 -- Only a terminal transition decides a name. Any missing transition or
 -- live state leaves bit 0 set for the ordinary matching pass.
 -- In a probe the directory's own rules are not known yet. Stop at the
--- first dot name, even under -H. Up to that point only the high bits of
+-- first rule or repository marker, even under -H. Only the high bits of
 -- entry headers have changed. The type, length and name still suffice for
 -- special and a fresh pass. No nBack or nLines is published on a stop.
 partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u64, flags: u64, lines: u64, row: Bytes, probe: bool) : u64
@@ -3995,7 +4003,13 @@ partial def decideTypes(names: MutBytes, i: u64, back: u64, others: u64, mask: u
   let w := byteGet64(names, i);
   let t := Bit.and(w, 255);
   let first := byteGet(names, i + 8);
-  if t = 0 || (probe && first = 46) then i else
+  let marker := if !probe || first != 46 then false else
+    let n := nameLength(w);
+    let word := byteGet64(names, i + 8);
+    if n <= 8 then dotMarker(word, 0, n, t) != 0
+    else if i > byteLen(names) - 24 then true
+    else dotMarker(word, byteGet64(names, i + 16), n, t) != 0;
+  if t = 0 || marker then i else
   let size := Bit.and(Bit.add(Bit.and(Bit.shr(w, 8), 65535), 15), 131064);
   let hidden := if Bit.and(first, mask) = 46 then Bit.or(flags, leaf() + noLine()) else flags;
   let to := if byteLen(row) >= 2048 && first != 0 then byteGet64(row, first * 8) else 0;
