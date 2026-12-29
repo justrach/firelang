@@ -2,6 +2,26 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 47b42524 on macOS 15
+
+[Fire 47b42524](https://github.com/justrach/firelang/commit/47b42524) matched the host on **44 of 44** primary queries and [Blood dev 90f54879](https://github.com/anomalyco/blood/commit/90f548796c040390ffe1a1c014cf0e7f6e9341a4) matched 41. **No speed comparison qualified.** The [virtual M1 run](https://github.com/justrach/firelang/actions/runs/52570528962) passed 133,032 differential checks before building all five Blood tools from source. Three builds went stale before timing. The fourth matched the live branch and its executable hashes at launch.
+
+| Programs | Workers each | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| `ffd` and `bfd` | 4 | 7/7 | 7/7 |
+| `fdu` and `bdu` | 1 | 3/3 | 3/3 |
+| `fgrep` and `bgrep` | 1 | 12/12 | 12/12 |
+| `fjq` and `bjq` | 1 | 11/11 | 11/11 |
+| `fawk` and `bawk` | 1 | 11/11 | 8/11 |
+
+Blood differed on `awk-csv-group`, `awk-count-key` and `awk-log-stats`. In additional checks, both four-worker recursive grep queries returned the right lines in a different order from the host for both tools. They failed the byte comparison. Blood also differed from the host in all seven one-worker file searches.
+
+Before the first Blood build the host was already busy, with 88% minimum and 93% median CPU idle. The opening window passed at 90% minimum and 95% median. The closing readings were 94%, 94%, 94%, 99%, 94% and 99%. Their median missed the required 95%, so all four reports are excluded from speed comparisons.
+
+[Four builds and CPU observations](evidence/macos-47b42524/run.json) · [Output checks](evidence/macos-47b42524/checks.json) · [Corpus manifest](evidence/macos-47b42524/manifest.json) · [Trust and linking disclosures](evidence/macos-47b42524/disclosures.txt)
+
+A subsequent build on the M3 Ultra included [Blood’s updated bfd walk](https://github.com/anomalyco/blood/commit/bcb15e93818f1261f9b36cc3d7ded0980fe932cd). All five binaries were verified against [dev a8f4129e](https://github.com/anomalyco/blood/commit/a8f4129e52f0816bfa162a5bf941ed22ed2efa45) before and after the [66 local output checks](evidence/macos-47b42524/local.json). The primary counts above stayed the same. The highest preflight median was 70.5% idle, so timing never started. [Local proof and symbol disclosures](evidence/macos-47b42524/local-disclosures.txt)
+
 ## Fire c3d7d2dc and Blood dev ea26a5e1
 
 On macOS 27, we built all five tools from [Blood dev ea26a5e1](https://github.com/anomalyco/blood/commit/ea26a5e16660c6da58dc2b3803fc2ce23dfb1186) and checked the live branch and executable hashes before running the held-out correctness checks. Fire matched all 44 primary queries. Blood differed on three awk queries. **We have no speed comparison for this pair.** Neither CPU observation window qualified for timing.

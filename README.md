@@ -111,7 +111,7 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 [The first `fsed` report](docs/evidence/fsed-c3d7d2dc/README.md) compares seven stream edits with xPack GNU sed 4.9. It includes the slower cases and explains how host load affected the Linux VM measurements.
 
-[Fire `c3d7d2dc` and Blood dev `ea26a5e1`](docs/blood-dev-macos.md#fire-c3d7d2dc-and-blood-dev-ea26a5e1) both matched all seven four-worker file searches on macOS 27. The host was too busy for reliable timings.
+In the [December 29 Apple Silicon comparison](docs/blood-dev-macos.md#fire-47b42524-on-macos-15), Fire matched the host on 44 of 44 primary queries and Blood dev matched 41. Both file finders passed all seven four-worker searches. The hosted Mac missed the closing idle requirement by one percentage point, so there’s no speed verdict from this run.
 
 On [macOS 15 with Fire `c0eac523`](docs/blood-dev-macos.md#apple-silicon-source-builds-on-fire-c0eac523), Fire matched all 44 file queries and Blood dev matched 41. Both file finders passed all seven four-worker searches. The Mac was busy at the end, so we excluded the timings. On macOS 26, Blood dev changed before a quiet run could start.
 
