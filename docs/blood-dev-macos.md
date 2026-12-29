@@ -2,6 +2,38 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire ef67b964 on Apple Silicon
+
+On **macOS 27** and **macOS 15**, Fire matched all 44 primary file queries and Blood matched 41. Both file finders passed all seven four-worker searches. Neither Mac qualified for a speed ranking.
+
+| Primary file queries | Workers | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| `ffd` and `bfd` | 4 | 7/7 | 7/7 |
+| `fdu` and `bdu` | 1 | 3/3 | 3/3 |
+| `fgrep` and `bgrep` | 1 | 12/12 | 12/12 |
+| `fjq` and `bjq` | 1 | 11/11 | 11/11 |
+| `fawk` and `bawk` | 1 | 11/11 | 8/11 |
+
+Both Macs built [Fire ef67b964](https://github.com/justrach/firelang/commit/ef67b9648c59578ffcf4d548f2cac7a8d2ed9b02) with the seed-built compiler and all five Blood tools directly from source. Each executable had one hard link. Fire passed 132,945 applicable host comparisons on each machine. The hosted Macs skipped eight additional jq comparisons because of the installed jq version. The local audit passed 116 checks, including 80 Lean files. All [regression tests](https://github.com/justrach/firelang/actions/runs/52396103205) passed.
+
+### What qualified on each Mac
+
+- **M3 Ultra, macOS 27.0.** We verified [Blood dev at 4bb76f47](https://github.com/anomalyco/blood/commit/4bb76f471dca6fc12da8252fc95972fd257b4cf1) and all five hashes at 22:12 UTC on December 28. This Mac was busy, so the comparison checked output and exit status with zero timed rounds. See the [output hashes and build records](evidence/macos-ef67b964/m3-ultra-parity.json) and [trust report](evidence/macos-ef67b964/m3-ultra-disclosures.txt).
+- **Virtual M1, macOS 15.8.3, three logical CPUs.** The [release image run](https://github.com/justrach/firelang/actions/runs/52396116831) discarded a stale build, then verified [Blood dev at b50cd0cb](https://github.com/anomalyco/blood/commit/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3) and all five hashes at 22:38 UTC on December 28, just before launch. The required minimum and median idle percentages were 90% and 95%. The opening window reached 90% and 95%. The closing window reached 89% and 96%. We excluded all timings. See the [idle trace, inputs and output checks](evidence/macos-ef67b964/results.json) and [trust report](evidence/macos-ef67b964/disclosures.txt).
+- **Virtual M1, macOS 26.7.3.** The [first](evidence/macos-ef67b964/preflight-52407618696.json) and [second](evidence/macos-ef67b964/preflight-52413823920.json) runners passed the Fire suites. Across eight Blood builds, three revisions were stale by the end of the build. Five passed the initial freshness check but became stale while waiting for a quiet Mac. None of the 36 idle windows passed. No benchmark launched.
+
+### Other output checks on macOS 15 and 27
+
+Blood missed `awk-csv-group`, `awk-count-key` and `awk-log-stats` in the primary comparison. Both passed the fileless control and six additional everyday awk programs.
+
+With one worker, Fire matched all seven file searches byte for byte and Blood differed on all seven. Only unordered parallel file lists were sorted. With four workers, both tools matched all three disk usage cases and all four definition lookups. Both missed the two broad recursive grep queries. The macOS 15 diagnostics confirmed the same lines and multiplicities in a different order. Those rows failed byte comparison.
+
+### What changed in file search
+
+- [Directory reads](https://github.com/justrach/firelang/commit/ab21b568) can clear a word of padding in one operation when the output buffer has room. Near the boundary they clear only the exact padding. A test checks the bytes just beyond the declared capacity.
+- [Filename filtering](https://github.com/justrach/firelang/commit/8b81e9a6) selects the regex transition table once per directory. A checked theorem covers the flags for possible output and names that still need matching.
+- [Comparison reports](https://github.com/justrach/firelang/commit/ef67b964) record hard link counts for the executables. On the development trees, an extra hard link changed system CPU time even when the executable hash stayed the same.
+
 ## Release image comparison on Fire 8063d481
 
 **Both file finders matched all seven four-worker searches. The closing CPU check failed, so there is no speed ranking.** The [December 28 run](https://github.com/justrach/firelang/actions/runs/52372416944) used the release image, macOS 15.8.3 on a virtual M1 with three logical CPUs. It built all five Fire tools with the seed-built compiler and all five Blood tools from source. The workflow verified [Blood dev at 06ab12b3](https://github.com/anomalyco/blood/commit/06ab12b3345ee3dc450ef90ba7fc3694b492ad19) and all five executable hashes at 20:30 UTC, immediately before launching the comparison.
