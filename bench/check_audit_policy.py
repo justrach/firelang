@@ -48,9 +48,9 @@ HBENCH = (
 )
 PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
 BOOTSTRAP_LIMIT = 524288
-# Track the entire file separately while reducing it toward the ~400-line goal.
-OS_PHYSICAL_CEILING = 459
 OS_TARGET_LIMIT = 400
+# Count headers and both shims as well, so moving code across files cannot buy space.
+OS_TOTAL_LIMIT = 1104
 ASM_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:__asm__|__asm|asm)\s*\(')
 ASM_ALLOW = {Path('bench/mojo/driver.c')}
 BANNED_IN_KERNELS = (
@@ -225,31 +225,44 @@ def check_bootstrap_size(rep):
         rep.add('bootstrap size', 'PASS', f'{n} B < {BOOTSTRAP_LIMIT} B')
 
 
-def os_target_lines(output, source):
-    """Count nonblank lines emitted from os.c, following Clang's file changes across includes."""
-    marker = re.compile(r'^#\s+\d+\s+"([^"]+)"')
-    names = {source, ROOT / source}
-    active = False
-    count = 0
+def os_target_lines(output, source, header, shared_start):
+    """Use Clang's filename and line markers to exclude only API declarations and system headers."""
+    marker = re.compile(r'^#\s+(\d+)\s+"([^"]+)"')
+    native = shared = 0
+    path, number = None, 0
+    sources, headers = {source, ROOT / source}, {header, ROOT / header}
     for line in output.splitlines():
         match = marker.match(line)
         if match:
-            active = Path(match[1]) in names
-        elif active and line.strip():
-            count += 1
-    return count
+            number, path = int(match[1]), Path(match[2])
+            continue
+        if line.strip():
+            if path in sources:
+                native += 1
+            elif path in headers and number > shared_start:
+                shared += 1
+        number += 1
+    return native, shared
 
 
 def check_os_size(rep, targets):
-    source = Path('runtime/os.c')
+    source, header, windows = (Path('runtime') / name for name in ('os.c', 'os.h', 'os_win.c'))
     try:
-        with (ROOT / source).open(encoding='utf-8') as f:
-            physical = sum(1 for _ in f)
+        files = {p: (ROOT / p).read_text(encoding='utf-8').splitlines() for p in (source, header, windows)}
     except OSError as exc:
-        rep.add('runtime/os.c physical growth', 'FAIL', str(exc))
+        rep.add('OS shim sources', 'FAIL', str(exc))
         return
-    rep.add('runtime/os.c physical growth', 'PASS' if 0 < physical <= OS_PHYSICAL_CEILING else 'FAIL',
-            f'{physical} physical lines, ceiling {OS_PHYSICAL_CEILING}, goal ~400')
+    guard = '#ifdef FIRE_OS_IMPLEMENTATION'
+    if files[header].count(guard) != 1:
+        rep.add('OS shim sources', 'FAIL', f'expected one {guard} in {header}')
+        return
+    shared_start = files[header].index(guard) + 1
+    physical = len(files[source])
+    total = sum(map(len, files.values()))
+    rep.add('runtime/os.c physical growth', 'PASS' if 0 < physical <= OS_TARGET_LIMIT else 'FAIL',
+            f'{physical} physical lines, limit {OS_TARGET_LIMIT}')
+    rep.add('OS shim sources', 'PASS' if all(files.values()) and total <= OS_TOTAL_LIMIT else 'FAIL',
+            f'{physical} os.c + {len(files[windows])} os_win.c + {len(files[header])} os.h = {total}, limit {OS_TOTAL_LIMIT}')
     if not targets:
         return
     if targets == 'macos':
@@ -268,12 +281,10 @@ def check_os_size(rep, targets):
         if result.returncode:
             rep.add(name, 'FAIL', clip(result.stderr or result.stdout))
             continue
-        count = os_target_lines(result.stdout, source)
-        if not count:
-            rep.add(name, 'FAIL', 'preprocessor did not identify any runtime/os.c lines')
-        else:
-            rep.add(name, 'PASS' if count <= OS_TARGET_LIMIT else 'FAIL',
-                    f'{count} nonblank preprocessed lines, limit {OS_TARGET_LIMIT}')
+        native, shared = os_target_lines(result.stdout, source, header, shared_start)
+        count = native + shared
+        rep.add(name, 'PASS' if native and shared and count <= OS_TARGET_LIMIT else 'FAIL',
+                f'{native} native + {shared} shared = {count} nonblank preprocessed lines, limit {OS_TARGET_LIMIT}')
 
 
 def check_asm_files(rep):

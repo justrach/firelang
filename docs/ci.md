@@ -42,7 +42,7 @@ The full audit runs the five differential suites, proof cache, hbench, Lean and 
 
 The Linux runtime job also runs `check_bulk.py`. It simulates Darwin bulk directory reads, compares `fdu` with GNU `du` and checks that deliberately broken record handling changes the result. The script checks every mutation site before deciding whether the host can run the simulator.
 
-The [OS shim checks](../examples/tools/README.md) report both the physical line count of `runtime/os.c` and the nonblank lines the preprocessor emits for each architecture. Linux checks ARM64 and x64 with glibc and musl. The macOS script checks both architectures with Xcode. The file still exceeds the approximate 400-line physical goal. CI blocks growth above 459 physical lines and limits each target to 400 preprocessed lines.
+The [OS shim checks](../examples/tools/README.md) limit `runtime/os.c` to 400 physical lines. The combined limit for `os.c`, `os_win.c` and `os.h` is 1,104 physical lines. Each macOS and Linux target also has a limit of 400 nonblank preprocessed lines, including the shared implementation in `os.h`. The check fails if either source contributes no code. Linux checks ARM64 and x64 with glibc and musl. The macOS script checks both architectures with Xcode.
 
 ## Apple Silicon
 

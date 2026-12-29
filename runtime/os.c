@@ -1,6 +1,9 @@
 // Thin portable POSIX/Darwin C11 OS runtime for pure-Fire standalone CLIs.
 #define _DARWIN_C_SOURCE
 #define _GNU_SOURCE
+#include <sys/mman.h>
+enum { POOL_CAP = 131072 };
+#define FIRE_OS_IMPLEMENTATION
 #include "os.h"
 #include <dirent.h>
 #include <errno.h>
@@ -11,10 +14,6 @@
 #include <sched.h>
 #include <signal.h>
 #include <spawn.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -36,16 +35,13 @@ enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t
 #define QUIET(fd) ((void)0)
 #endif
 
-enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536, POOL_CAP = 131072 };
+enum { DIR_CHUNK = 64, DIR_CHUNKS = 1024, BULK_CAP = 65536 };
 /* One slot per descriptor, and 128 bytes, a cache line on macOS, for each, so threads on different descriptors never
    contend. `own` is the stream that dir_readnames made and fire_os_close closes, `fp` the pipe of a command. */
 typedef struct { pthread_mutex_t lock; _Atomic(DIR *) dp, own; _Atomic(FILE *) fp; uint32_t gen; char apart[124 - sizeof(pthread_mutex_t) - 3 * sizeof(DIR *)]; } DirSlot;
-static uint64_t g_argc;
-static const char *const *g_argv;
 static DirSlot *g_dir_chunks[DIR_CHUNKS];
 static uint64_t g_writes; /* low half: writes under way in any thread; high half: calls of fire_os_exit */
 
-static _Noreturn void os_fatal(const char *s) { fprintf(stderr, "Fire os: %s\n", s); _Exit(1); }
 enum ErrorSet { BASIC_ERRORS, IO_ERRORS, PATH_ERRORS };
 static uint64_t map_errno(int e, enum ErrorSet allowed) {
     switch (e) {
@@ -55,53 +51,29 @@ static uint64_t map_errno(int e, enum ErrorSet allowed) {
         default: return FIRE_OS_ERR_FAILURE;
     }
 }
-/* Generated code reads both words right after the call and never frees the pair. */
-static FireBuffer *make_pair(uint64_t v, uint64_t err) {
-    static _Thread_local uint64_t pair[4] = {2, 0, 0, 0};
-    pair[2] = v; pair[3] = err; return (FireBuffer *)pair;
-}
 static FireBuffer *sys_result(int64_t rc, enum ErrorSet allowed) { return rc < 0 ? make_pair(0, map_errno(errno, allowed)) : make_pair((uint64_t)rc, 0); }
-static FireBuffer *invalid(void) { return make_pair(0, FIRE_OS_ERR_INVALID); }
 /* No system takes a path of PATH_MAX bytes, which is 4096 at most: what does not fit is what it calls invalid. */
 static uint64_t path_to_cstr(const FireBytes *path, char out[4096]) {
     if (!path || path->len >= 4096 || (path->len > 0 && (!path->ptr || memchr(path->ptr, 0, path->len)))) return FIRE_OS_ERR_INVALID;
     memcpy(out, path->len ? path->ptr : (const uint8_t *)"", path->len); out[path->len] = '\0'; return FIRE_OS_OK;
 }
-static void buf_ensure_cap(FireByteBuf *b, uint64_t need) {
-    if (need > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf capacity overflow");
-    if (need <= b->cap) return; /* `error` is the size of a mapping; one of a file has no capacity */
-    uint64_t want = (b->error && b->len > need) ? b->len : need, cap = b->cap ? b->cap : 64;
-    while (cap < want) cap = (cap <= FIRE_OS_MAX_BYTES / 2) ? cap * 2 : FIRE_OS_MAX_BYTES;
+static void buf_unmap(FireByteBuf *b) { munmap(b->data, (size_t)b->error); }
 #ifdef MREMAP_MAYMOVE
-    if (b->error && b->cap) {
-        if ((b->data = mremap(b->data, (size_t)b->error, (size_t)cap, MREMAP_MAYMOVE)) == MAP_FAILED) os_fatal("cannot grow ByteBuf");
-        b->cap = b->error = cap; return;
-    }
-#endif
-    uint8_t *p = b->error ? malloc((size_t)cap) : realloc(b->data, (size_t)cap);
-    if (!p) os_fatal("cannot grow ByteBuf");
-    if (b->error) { if (b->len) memcpy(p, b->data, (size_t)b->len); munmap(b->data, (size_t)b->error); b->error = 0; }
-    b->data = p; b->cap = cap;
+static void buf_remap(FireByteBuf *b, uint64_t cap) {
+    void *p = mremap(b->data, (size_t)b->error, (size_t)cap, MREMAP_MAYMOVE);
+    if (p == MAP_FAILED) os_fatal("cannot grow ByteBuf");
+    b->data = p; b->cap = b->error = cap;
 }
+#endif
 
 /* Cli */
 void fire_os_init_args(int argc, char **argv) { g_argc = (argc > 0 && argv) ? (uint64_t)argc : 0; g_argv = (argc > 0 && argv) ? (const char *const *)argv : NULL; }
-uint64_t fire_os_argc(void) { return g_argc; }
-const char *fire_os_argv_raw(uint64_t i) { return (i < g_argc && g_argv) ? g_argv[i] : NULL; }
-FireByteBuf *fire_os_arg_copy(uint64_t i, FireByteBuf *dst) {
-    if (i >= g_argc || !g_argv) os_fatal("argv index out of bounds");
-    const char *s = g_argv[i] ? g_argv[i] : ""; FireByteBuf *out = dst ? dst : fire_os_buf_alloc(0);
-    out->len = 0; return fire_os_buf_append(out, &(FireBytes){(const uint8_t *)s, strlen(s)});
-}
 /* The processors this process may run on. */
 uint64_t fire_os_cpus(void) {
 #ifdef __linux__
     cpu_set_t set; if (sched_getaffinity(0, sizeof(set), &set) == 0) return (uint64_t)CPU_COUNT(&set);
 #endif
     long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (uint64_t)n : 1;
-}
-_Noreturn void fire_os_stop(const FireBytes *m) {
-    fflush(NULL); fputs("Fire: check failed in ", stderr); fwrite(m->ptr, 1, (size_t)m->len, stderr); fputc('\n', stderr); fflush(stderr); _Exit(EXIT_FAILURE);
 }
 _Noreturn void fire_os_exit(uint64_t code) { /* the first call ends the process, once the writes of other threads are complete */
     if (__atomic_fetch_add(&g_writes, 1ULL << 32, __ATOMIC_SEQ_CST) >> 32) for (;;) pause();
@@ -110,7 +82,6 @@ _Noreturn void fire_os_exit(uint64_t code) { /* the first call ends the process,
 }
 
 /* ByteBuf */
-typedef struct BufPool { FireByteBuf *b[8]; uint32_t n; struct BufPool *next; } BufPool;
 static _Thread_local BufPool *g_pool;
 /* The key hands the pool of a thread that ends to the next that starts: unmapping it would interrupt all that still run. */
 static struct { pthread_mutex_t lock; pthread_key_t key; int made; BufPool *spare; } g_pools = { .lock = PTHREAD_MUTEX_INITIALIZER };
@@ -122,11 +93,8 @@ static BufPool *pool_open(void) {
     g_pools.spare = pl->next; pthread_mutex_unlock(&g_pools.lock); return (g_pool = pl);
 }
 static inline BufPool *pool(void) { return g_pool ? g_pool : pool_open(); }
-FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) {
-    if (len > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf size overflow");
-    BufPool *pl = pool(); FireByteBuf *b = len <= BULK_CAP && pl->n > 0 ? pl->b[--pl->n] : calloc(1, sizeof(FireByteBuf));
-    if (!b) os_fatal("cannot allocate ByteBuf"); else { b->len = b->error = 0; v &= 0xffU; }
-    if (len > BULK_CAP && !v) { /* zero pages that take no memory before they are used */
+static void buf_fill_data(FireByteBuf *b, uint64_t len, int v) {
+    if (len > BUF_REUSE_LIMIT && !v) { /* zero pages that take no memory before they are used */
 #ifdef MREMAP_MAYMOVE /* large ones come from the kernel itself: some C libraries clear even fresh pages in calloc */
         if (len >= 1ULL << 20) {
             if ((b->data = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) os_fatal("cannot allocate ByteBuf data");
@@ -136,37 +104,8 @@ FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) {
 #endif
         if (!(b->data = calloc(1, (size_t)len))) os_fatal("cannot allocate ByteBuf data");
         b->cap = len;
-    } else if (len > 0) { buf_ensure_cap(b, len); memset(b->data, (int)v, (size_t)len); }
-    b->len = len; return b;
+    } else { buf_ensure_cap(b, len); memset(b->data, v, (size_t)len); }
 }
-FireByteBuf *fire_os_buf_alloc(uint64_t len) { return fire_os_buf_fill(len, 0); }
-FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
-    if (n > b->len) { buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; }
-    return b;
-}
-FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) { if (cap > b->cap) buf_ensure_cap(b, cap); return b; }
-uint64_t fire_os_buf_free(FireByteBuf *b) {
-    if (!b) return 0;
-    BufPool *pl = pool();
-    if (!b->error && b->cap > 0 && b->cap <= POOL_CAP && pl->n < 8) { pl->b[pl->n++] = b; return 0; }
-    if (b->error) munmap(b->data, (size_t)b->error); else free(b->data);
-    free(b); return 0;
-}
-FireByteBuf *fire_os_buf_copy(FireByteBuf *dst, uint64_t d, const FireBytes *src, uint64_t s, uint64_t n) {
-    if (!dst || !src || d > dst->len || n > dst->len - d || s > src->len || n > src->len - s ||
-        (n > 0 && (!dst->data || !src->ptr))) os_fatal("ByteBuf copy out of bounds");
-    if (n > 0) memmove(dst->data + d, src->ptr + s, (size_t)n);
-    return dst;
-}
-FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src) {
-    if (!b || !src || (src->len > 0 && !src->ptr)) os_fatal("ByteBuf append invalid");
-    if (src->len == 0) return b;
-    if (b->len > FIRE_OS_MAX_BYTES || src->len > FIRE_OS_MAX_BYTES - b->len) os_fatal("ByteBuf size overflow");
-    buf_ensure_cap(b, b->len + src->len); memcpy(b->data + b->len, src->ptr, src->len); b->len += src->len; return b;
-}
-/* These two are only called when there is no room. */
-FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte) { return fire_os_buf_append(b, &(FireBytes){&(uint8_t){(uint8_t)byte}, 1}); }
-FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val) { return fire_os_buf_append(b, &(FireBytes){(const uint8_t *)&val, 8}); }
 
 /* Appends the environment, each NAME=value with its NUL. */
 extern char **environ;

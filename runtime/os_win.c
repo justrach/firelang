@@ -1,44 +1,18 @@
 /* Windows OS boundary: UTF-8 in Fire, UTF-16 in Win32. */
 #ifdef _WIN32
-#include "os.h"
-#include "heap.h"
+enum { POOL_CAP = 65536 };
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
 #include <limits.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <windows.h>
 #include <shellapi.h>
+#define FIRE_OS_IMPLEMENTATION
+#include "os.h"
 
-static uint64_t g_argc;
-static const char *const *g_argv;
-static _Noreturn void os_fatal(const char *s) { fprintf(stderr, "Fire os: %s\n", s); fflush(stderr); _Exit(EXIT_FAILURE); }
-
-#ifdef _MSC_VER
-#define FIRE_TLS __declspec(thread)
-#else
-#define FIRE_TLS _Thread_local
-#endif
-/* Generated code reads both words right after the call and never frees the pair. */
-static FireBuffer *make_pair(uint64_t v, uint64_t err) {
-    static FIRE_TLS uint64_t pair[4] = {2, 0, 0, 0};
-    pair[2] = v; pair[3] = err; return (FireBuffer *)pair;
-}
-
-static void buf_ensure_cap(FireByteBuf *b, uint64_t need) {
-    if (need > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf capacity overflow");
-    if (need <= b->cap && !b->error) return;
-    if (b->error && b->len > need) need = b->len;
-    uint64_t cap = b->cap ? b->cap : 64;
-    while (cap < need) cap = (cap <= FIRE_OS_MAX_BYTES / 2) ? cap * 2 : FIRE_OS_MAX_BYTES;
-    uint8_t *p = b->error ? malloc(cap) : realloc(b->data, cap);
-    if (!p) os_fatal("cannot grow ByteBuf");
-    if (b->error) { memcpy(p, b->data, b->len); UnmapViewOfFile(b->data); b->error = 0; }
-    b->data = p; b->cap = cap;
-}
+static void buf_unmap(FireByteBuf *b) { UnmapViewOfFile(b->data); }
 
 void fire_os_init_args(int argc, char **argv) {
     _setmode(0, _O_BINARY);
@@ -55,82 +29,30 @@ void fire_os_init_args(int argc, char **argv) {
     }
     LocalFree(wide); g_argc = argc; g_argv = (const char *const *)args;
 }
-uint64_t fire_os_argc(void) { return g_argc; }
-const char *fire_os_argv_raw(uint64_t i) { return (i < g_argc && g_argv) ? g_argv[i] : NULL; }
-FireByteBuf *fire_os_arg_copy(uint64_t i, FireByteBuf *dst) {
-    if (i >= g_argc || !g_argv) os_fatal("argv index out of bounds");
-    const char *s = g_argv[i] ? g_argv[i] : ""; uint64_t n = (uint64_t)strlen(s);
-    if (n > FIRE_OS_MAX_BYTES) os_fatal("argv string too long");
-    FireByteBuf *out = dst ? dst : fire_os_buf_alloc(n);
-    if (dst) { out->len = 0; buf_ensure_cap(out, n); }
-    if (n > 0) memcpy(out->data, s, (size_t)n);
-    out->len = n; out->error = 0; return out;
-}
 static volatile LONG64 g_writes; /* low half: writes under way in any thread; high half: calls of fire_os_exit */
-_Noreturn void fire_os_stop(const FireBytes *m) {
-    fflush(NULL); fputs("Fire: check failed in ", stderr); fwrite(m->ptr, 1, (size_t)m->len, stderr); fputc('\n', stderr); fflush(stderr); _Exit(EXIT_FAILURE);
-}
 _Noreturn void fire_os_exit(uint64_t code) { /* the first call ends the process, once the writes of other threads are complete */
     if (InterlockedExchangeAdd64(&g_writes, 1LL << 32) >> 32) Sleep(INFINITE);
     while ((uint32_t)InterlockedExchangeAdd64(&g_writes, 0)) Sleep(1);
     fflush(NULL); exit((int)(code & 0xffU));
 }
 
-typedef struct { FireByteBuf *b[8]; uint32_t n; } BufPool;
 static FIRE_TLS BufPool g_pool;
-
-static FireByteBuf *buf_alloc_fill(uint64_t len, int val) {
-    if (len > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf size overflow");
-    BufPool *pl = &g_pool;
-    if (len <= 65536 && pl->n > 0) {
-        FireByteBuf *b = pl->b[--pl->n];
-        if (len > b->cap) { uint8_t *p = realloc(b->data, (size_t)len); if (!p) os_fatal("cannot allocate ByteBuf data"); b->data = p; b->cap = len; }
-        if (len > 0) memset(b->data, val, (size_t)len);
-        b->len = len; b->error = 0; return b;
+static inline BufPool *pool(void) { return &g_pool; }
+static void buf_fill_data(FireByteBuf *b, uint64_t len, int v) {
+    if (!b->cap && !v) {
+        b->data = calloc(1, (size_t)len);
+        if (!b->data) os_fatal("cannot allocate ByteBuf data");
+        b->cap = len;
+        return;
     }
-    FireByteBuf *b = calloc(1, sizeof(FireByteBuf));
-    if (!b) os_fatal("cannot allocate ByteBuf");
-    if (len > 0) { if (!(b->data = val ? malloc((size_t)len) : calloc(1, (size_t)len))) os_fatal("cannot allocate ByteBuf data"); if (val) memset(b->data, val, (size_t)len); b->len = b->cap = len; }
-    return b;
+    if (len > b->cap) {
+        uint8_t *p = realloc(b->data, (size_t)len);
+        if (!p) os_fatal("cannot allocate ByteBuf data");
+        b->data = p;
+        b->cap = len;
+    }
+    memset(b->data, v, (size_t)len);
 }
-FireByteBuf *fire_os_buf_alloc(uint64_t len) {
-    if (len == 0 && g_pool.n > 0) { FireByteBuf *b = g_pool.b[--g_pool.n]; b->len = 0; b->error = 0; return b; }
-    return buf_alloc_fill(len, 0);
-}
-FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) { return buf_alloc_fill(len, (int)(v & 0xffU)); }
-FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
-    if (!b || n > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf grow invalid");
-    if (n <= b->len) return b;
-    buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; return b;
-}
-FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) {
-    if (!b || cap > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf reserve invalid");
-    if (cap > b->cap || b->error) buf_ensure_cap(b, cap);
-    return b;
-}
-uint64_t fire_os_buf_free(FireByteBuf *b) {
-    if (!b) return 0;
-    BufPool *pl = &g_pool;
-    if (!b->error && b->cap > 0 && b->cap <= 65536 && pl->n < 8) { pl->b[pl->n++] = b; return 0; }
-    if (b->error) UnmapViewOfFile(b->data); else free(b->data);
-    free(b); return 0;
-}
-FireByteBuf *fire_os_buf_copy(FireByteBuf *dst, uint64_t d, const FireBytes *src, uint64_t s, uint64_t n) {
-    if (!dst || !src || d > dst->len || n > dst->len - d || s > src->len || n > src->len - s ||
-        (n > 0 && (!dst->data || !src->ptr))) os_fatal("ByteBuf copy out of bounds");
-    if (n > 0) memmove(dst->data + d, src->ptr + s, (size_t)n);
-    return dst;
-}
-FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src) {
-    if (!b || !src || (src->len > 0 && !src->ptr)) os_fatal("ByteBuf append invalid");
-    if (src->len == 0) return b;
-    if (b->len > FIRE_OS_MAX_BYTES || src->len > FIRE_OS_MAX_BYTES - b->len) os_fatal("ByteBuf size overflow");
-    buf_ensure_cap(b, b->len + src->len); memcpy(b->data + b->len, src->ptr, (size_t)src->len);
-    b->len += src->len; return b;
-}
-/* These two are only called when there is no room. */
-FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte) { return fire_os_buf_append(b, &(FireBytes){&(uint8_t){(uint8_t)byte}, 1}); }
-FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val) { return fire_os_buf_append(b, &(FireBytes){(const uint8_t *)&val, 8}); }
 
 /* Never expose raw process handles as Fire integers. Directory streams own
    their fd until closedir, the pipes of commands until pclose; generation tags
@@ -161,7 +83,6 @@ static uint64_t winerr(DWORD e) {
         default: return FIRE_OS_ERR_FAILURE;
     }
 }
-static FireBuffer *invalid(void) { return make_pair(0, FIRE_OS_ERR_INVALID); }
 static FireBuffer *failure(void) { return make_pair(0, FIRE_OS_ERR_FAILURE); }
 static uint64_t finish(uint64_t fd, int stream) {
     AcquireSRWLockExclusive(&lock);

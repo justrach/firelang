@@ -99,13 +99,15 @@ Both build scripts compile the five checked Fire programs in `examples/tools/pur
 Run these commands from the repository root. The first command counts physical lines in each full C shim, including comments and code for other platforms. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
 
 ```sh
-wc -l runtime/os.c runtime/os_win.c runtime/heap.c runtime/float.c
+wc -l runtime/os.c runtime/os_win.c runtime/os.h runtime/heap.c runtime/float.c
 wc -c examples/tools/pure/*.fire
 LC_ALL=C sed '/^[[:blank:]]*--/d' bootstrap/*.fire | wc -c
 sh bootstrap/build.sh --seed
 ```
 
-The [runtime audit](../../bench/check_audit_policy.py) checks the full physical count and shows how much of `runtime/os.c` each target compiles. The 459-line ceiling prevents further growth while we work toward the physical target of about 400 lines. Preprocessing counts nonblank lines from this file alone, with a limit of 400 on each target. Run the macOS check with Xcode and the Linux check with Zig for both glibc and musl. Both checks cover ARM64 and x64.
+The POSIX and Windows shims share the argument, result and byte buffer implementation in [os.h](../../runtime/os.h). Only `os.c` and `os_win.c` enable it. Each still links independently. Thread storage, mapped memory and initial allocation use the platform's own routines. Reserving zero bytes on a mapped buffer keeps its view on both platforms.
+
+The [runtime audit](../../bench/check_audit_policy.py) limits `os.c` to 400 physical lines. It also counts all three files together, including comments and declarations, with a ceiling of 1,104 lines. Each macOS and Linux target must fit within 400 nonblank preprocessed implementation lines **including the shared code**. Run the macOS check with Xcode and the Linux check with Zig for both glibc and musl. Both checks cover ARM64 and x64.
 
 ```sh
 python3 -B bench/check_audit_policy.py --source-only --os-targets macos

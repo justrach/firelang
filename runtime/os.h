@@ -170,4 +170,115 @@ FireBuffer *fire_os_system(const FireBytes *cmd);
    it writes is added to out and err, until nobody can write more. */
 FireBuffer *fire_os_run(const FireBytes *argv, uint64_t capture, FireByteBuf *out, FireByteBuf *err);
 
+/* Both OS shims implement the same buffer and argument ABI. Other translation
+   units only see the declarations above. Count this section in the runtime audit. */
+#ifdef FIRE_OS_IMPLEMENTATION
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _MSC_VER
+#define FIRE_TLS __declspec(thread)
+#else
+#define FIRE_TLS _Thread_local
+#endif
+
+static uint64_t g_argc;
+static const char *const *g_argv;
+static _Noreturn void os_fatal(const char *s) { fprintf(stderr, "Fire os: %s\n", s); fflush(stderr); _Exit(EXIT_FAILURE); }
+/* Generated code reads both words right after the call and never frees the pair. */
+static FireBuffer *make_pair(uint64_t v, uint64_t err) {
+    static FIRE_TLS uint64_t pair[4] = {2, 0, 0, 0};
+    pair[2] = v; pair[3] = err; return (FireBuffer *)pair;
+}
+static FireBuffer *invalid(void) { return make_pair(0, FIRE_OS_ERR_INVALID); }
+
+uint64_t fire_os_argc(void) { return g_argc; }
+const char *fire_os_argv_raw(uint64_t i) { return (i < g_argc && g_argv) ? g_argv[i] : NULL; }
+FireByteBuf *fire_os_arg_copy(uint64_t i, FireByteBuf *dst) {
+    if (i >= g_argc || !g_argv) os_fatal("argv index out of bounds");
+    const char *s = g_argv[i] ? g_argv[i] : ""; FireByteBuf *out = dst ? dst : fire_os_buf_alloc(0);
+    out->len = 0; return fire_os_buf_append(out, &(FireBytes){(const uint8_t *)s, strlen(s)});
+}
+_Noreturn void fire_os_stop(const FireBytes *m) {
+    fflush(NULL); fputs("Fire: check failed in ", stderr); fwrite(m->ptr, 1, (size_t)m->len, stderr); fputc('\n', stderr); fflush(stderr); _Exit(EXIT_FAILURE);
+}
+
+/* Each platform supplies thread storage, file mappings and initial data allocation. */
+enum { BUF_REUSE_LIMIT = 65536 };
+typedef struct BufPool { FireByteBuf *b[8]; uint32_t n; struct BufPool *next; } BufPool;
+static inline BufPool *pool(void);
+static void buf_unmap(FireByteBuf *b);
+static void buf_fill_data(FireByteBuf *b, uint64_t len, int byte);
+#if defined(MREMAP_MAYMOVE) && !defined(_WIN32)
+static void buf_remap(FireByteBuf *b, uint64_t cap);
+#endif
+
+/* File views have no capacity. Copy the entire live prefix before releasing
+   one, even if the requested capacity is smaller than the current length. */
+static void buf_ensure_cap(FireByteBuf *b, uint64_t need) {
+    if (need > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf capacity overflow");
+    if (need <= b->cap) return;
+    if (b->error && b->len > need) need = b->len;
+    uint64_t cap = b->cap ? b->cap : 64;
+    while (cap < need) cap = cap <= FIRE_OS_MAX_BYTES / 2 ? cap * 2 : FIRE_OS_MAX_BYTES;
+#if defined(MREMAP_MAYMOVE) && !defined(_WIN32)
+    if (b->error && b->cap) { buf_remap(b, cap); return; }
+#endif
+    uint8_t *p = b->error ? malloc((size_t)cap) : realloc(b->data, (size_t)cap);
+    if (!p) os_fatal("cannot grow ByteBuf");
+    if (b->error) {
+        if (b->len) memcpy(p, b->data, (size_t)b->len);
+        buf_unmap(b);
+        b->error = 0;
+    }
+    b->data = p; b->cap = cap;
+}
+
+FireByteBuf *fire_os_buf_fill(uint64_t len, uint64_t v) {
+    if (len > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf size overflow");
+    BufPool *pl = pool();
+    FireByteBuf *b = len <= BUF_REUSE_LIMIT && pl->n ? pl->b[--pl->n] : calloc(1, sizeof(*b));
+    if (!b) os_fatal("cannot allocate ByteBuf");
+    b->len = b->error = 0;
+    if (len) buf_fill_data(b, len, (int)(v & 0xffU));
+    b->len = len;
+    return b;
+}
+FireByteBuf *fire_os_buf_alloc(uint64_t len) { return fire_os_buf_fill(len, 0); }
+FireByteBuf *fire_os_buf_grow(FireByteBuf *b, uint64_t n) {
+    if (!b || n > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf grow invalid");
+    if (n <= b->len) return b;
+    buf_ensure_cap(b, n); memset(b->data + b->len, 0, (size_t)(n - b->len)); b->len = n; return b;
+}
+FireByteBuf *fire_os_buf_reserve(FireByteBuf *b, uint64_t cap) {
+    if (!b || cap > FIRE_OS_MAX_BYTES) os_fatal("ByteBuf reserve invalid");
+    if (cap > b->cap) buf_ensure_cap(b, cap);
+    return b;
+}
+uint64_t fire_os_buf_free(FireByteBuf *b) {
+    if (!b) return 0;
+    BufPool *pl = pool();
+    if (!b->error && b->cap > 0 && b->cap <= POOL_CAP && pl->n < 8) { pl->b[pl->n++] = b; return 0; }
+    if (b->error) buf_unmap(b); else free(b->data);
+    free(b); return 0;
+}
+FireByteBuf *fire_os_buf_copy(FireByteBuf *dst, uint64_t d, const FireBytes *src, uint64_t s, uint64_t n) {
+    if (!dst || !src || d > dst->len || n > dst->len - d || s > src->len || n > src->len - s ||
+        (n > 0 && (!dst->data || !src->ptr))) os_fatal("ByteBuf copy out of bounds");
+    if (n > 0) memmove(dst->data + d, src->ptr + s, (size_t)n);
+    return dst;
+}
+FireByteBuf *fire_os_buf_append(FireByteBuf *b, const FireBytes *src) {
+    if (!b || !src || (src->len > 0 && !src->ptr)) os_fatal("ByteBuf append invalid");
+    if (src->len == 0) return b;
+    if (b->len > FIRE_OS_MAX_BYTES || src->len > FIRE_OS_MAX_BYTES - b->len) os_fatal("ByteBuf size overflow");
+    buf_ensure_cap(b, b->len + src->len); memcpy(b->data + b->len, src->ptr, (size_t)src->len);
+    b->len += src->len; return b;
+}
+/* These two are only called when there is no room. */
+FireByteBuf *fire_os_buf_push(FireByteBuf *b, uint64_t byte) { return fire_os_buf_append(b, &(FireBytes){&(uint8_t){(uint8_t)byte}, 1}); }
+FireByteBuf *fire_os_buf_push64(FireByteBuf *b, uint64_t val) { return fire_os_buf_append(b, &(FireBytes){(const uint8_t *)&val, 8}); }
+#endif /* FIRE_OS_IMPLEMENTATION */
+
 #endif

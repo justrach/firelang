@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the buffers and Io.mapFile of runtime/os_win.c on Linux and macOS. The file is compiled unchanged over bench/os_win_mock.h,
 in which a page without access follows each view and a mapping can be refused. A driver and a checked Fire program run
-every buffer operation on views, after buffers that were freed and without. Mutants of os_win.c have to be noticed.
+every buffer operation on views, after buffers that were freed and without. Mutants of os_win.c and the shared buffer code in os.h have to be noticed.
 
 `--build DIR` links the Fire program for Windows with Zig, on any host, and `--run DIR` runs it on Windows."""
 import argparse
@@ -47,7 +47,7 @@ static void one(uint64_t n, int op) {
     assert(b->len == n && b->error == n && (!n || !b->cap)); holds(b);
     uint64_t kept = n, room = 0; uint8_t extra[8] = {9, 8, 7, 6, 5, 4, 3, 2}; uint64_t word, more = 0; memcpy(&word, extra, 8);
     switch (op) {
-        case RESERVE_0: fire_os_buf_reserve(b, 0); break;
+        case RESERVE_0: fire_os_buf_reserve(b, 0); assert(!n || b->error == n); break;
         case RESERVE_HALF: fire_os_buf_reserve(b, room = n / 2); break;
         case RESERVE_LEN: fire_os_buf_reserve(b, room = n); break;
         case RESERVE_MORE: fire_os_buf_reserve(b, room = n + 1); break;
@@ -67,7 +67,19 @@ static void one(uint64_t n, int op) {
     if (more) assert(!memcmp(b->data + kept, extra, more));
     fire_os_buf_free(b); nothing_left();
 }
+static void check_pool(void) {
+    FireByteBuf *b = fire_os_buf_fill(65536, 0x1ab);
+    assert(b->len == 65536 && b->cap == 65536 && !b->error);
+    for (uint64_t i = 0; i < b->len; ++i) assert(b->data[i] == 0xab);
+    fire_os_buf_free(b);
+    FireByteBuf *next = fire_os_buf_alloc(65536);
+    assert(next == b && next->len == 65536 && !next->error);
+    for (uint64_t i = 0; i < next->len; ++i) assert(!next->data[i]);
+    fire_os_buf_free(next);
+    nothing_left();
+}
 int main(void) {
+    check_pool();
     static const uint64_t sizes[] = {0, 1, 10, 4095, 4096, 4097, 8192, 65536, 70000}, before[] = {0, 100, 8000, 60000};
     for (int s = 0; s < 9; ++s) {
         file(sizes[s]);
@@ -103,16 +115,18 @@ partial def main() : u64 uses [Io] :=
 '''
 
 HEADER = 'size.QuadPart ? calloc(1, sizeof(FireByteBuf)) : fire_os_buf_alloc(0)'
-# what goes wrong, the text of os_win.c, the text instead of it
+# what goes wrong, the text in either runtime file, the text instead of it
 MUTATIONS = [
+    ('the largest reusable block is missed', 'len <= BUF_REUSE_LIMIT && pl->n', 'len < BUF_REUSE_LIMIT && pl->n'),
+    ('a pooled block keeps old bytes', 'memset(b->data, v, (size_t)len);', 'if (v) memset(b->data, v, (size_t)len);'),
     ('the header of a view comes from the pool', HEADER, 'fire_os_buf_alloc(0)'),
     ('a view has a capacity', 'b->len = b->error = size.QuadPart;', 'b->cap = b->len = b->error = size.QuadPart;'),
     ('a refused mapping leaves a header', '{ free(b); CloseHandle(h); return failure(); }', '{ CloseHandle(h); return failure(); }'),
     ('a refused mapping leaves a handle', '{ free(b); CloseHandle(h); return failure(); }', '{ free(b); return failure(); }'),
     ('a view leaves the handle of its mapping', 'size.QuadPart); CloseHandle(map); }', 'size.QuadPart); }'),
     ('room for less than a view holds', 'if (b->error && b->len > need) need = b->len;', ''),
-    ('a block that was a view is one still', 'UnmapViewOfFile(b->data); b->error = 0; }', 'UnmapViewOfFile(b->data); }'),
-    ('a view is not unmapped when it is copied', 'UnmapViewOfFile(b->data); b->error = 0; }', 'b->error = 0; }'),
+    ('a block that was a view is one still', 'buf_unmap(b);\n        b->error = 0;', 'buf_unmap(b);'),
+    ('a view is not unmapped when it is copied', 'buf_unmap(b);\n        b->error = 0;', 'b->error = 0;'),
     ('a view goes to the pool', 'if (!b->error && b->cap > 0 &&', 'if ('),
     ('a pipe is mapped like a file', 'GetFileType(h) != FILE_TYPE_DISK || ', ''),
 ]
@@ -122,7 +136,7 @@ def run(work, runtime, objects):
     """What went wrong with this os_win.c, or None."""
     inc = work / 'include'
     inc.mkdir(exist_ok=True)
-    for name, text in (('io.h', ''), ('shellapi.h', ''), ('windows.h', f'#include "{ROOT}/bench/os_win_mock.h"\n'), ('os_win.c', runtime), ('driver.c', DRIVER)):
+    for name, text in (('io.h', ''), ('shellapi.h', ''), ('windows.h', f'#include "{ROOT}/bench/os_win_mock.h"\n'), *runtime.items(), ('driver.c', DRIVER)):
         (inc / name).write_text(text)
     strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
     flags = ['-std=gnu11', '-O1', '-D_WIN32', '-D_GNU_SOURCE', f'-I{inc}', f'-I{ROOT}/runtime', '-ffunction-sections', strip]
@@ -170,7 +184,7 @@ def main():
     if sys.platform not in ('linux', 'darwin'):
         print('SKIP: the stand-in for Windows runs on Linux and macOS')
         return
-    runtime = (ROOT / 'runtime/os_win.c').read_text()
+    runtime = {name: (ROOT / 'runtime' / name).read_text() for name in ('os_win.c', 'os.h')}
     hosts = {'x86_64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}
     native = ('macos-' if sys.platform == 'darwin' else 'linux-') + hosts[platform.machine()]
     targets = [(native, ['cc'], [])]
@@ -189,8 +203,9 @@ def main():
         wrong = run(work, runtime, objects)
         assert wrong is None, wrong
         for what, old, new in MUTATIONS:
-            assert runtime.count(old) == 1, f'not in os_win.c once: {old}'
-            wrong = run(work, runtime.replace(old, new), objects)
+            assert sum(text.count(old) for text in runtime.values()) == 1, f'expected one mutation site for {old!r}'
+            mutant = {name: text.replace(old, new) for name, text in runtime.items()}
+            wrong = run(work, mutant, objects)
             assert wrong, f'not noticed: {what}'
             if args.v:
                 print(f'  {what}: {wrong}')
