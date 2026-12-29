@@ -543,6 +543,51 @@ def check_rule_transitions(candidate, ref_fd, base, env):
     return count
 
 
+def check_empty_siblings(candidate, ref_fd, base, env):
+    """Skipping descent must keep directory output and every live child."""
+    place = base / 'empty-siblings'
+    write(place / '.ignore', 'ignored/\n')
+    # Each worker gets several listings after the initial fork. Visiting
+    # one group reveals empty leaves before later groups need a decision.
+    widths = (1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 127, 255)
+    groups = 0
+    for i in range(8):
+        for j in range(4):
+            folder = place / f'parent-{i}' / f'group-{j}'
+            write(folder / 'busy/branch/hit')
+            write(folder / 'secret/.hit')
+            write(folder / 'ignored/hit')
+            # A one-byte file and link can have the same size field
+            # as a directory reported empty by Darwin.
+            write(folder / 'plain', 'x')
+            (folder / 'alias').symlink_to('busy')
+            for width in widths:
+                (folder / ('q' * width)).mkdir()
+            (folder / 'one').symlink_to('q')
+            groups += 1
+
+    cases = [
+        (len(widths) + 4, ['^(q+|one|plain|alias|hit)$']),
+        (len(widths), ['-t', 'd', '^q+$']),
+        (len(widths), ['-t', 'd', '-t', 'e', '.']),
+        (2, ['-t', 'l', '.']),
+        (1, ['-t', 'f', '^hit$']),
+        (2, ['-H', '-t', 'f', 'hit$']),
+        (3, ['-H', '-I', '-t', 'f', 'hit$']),
+        (2, ['-L', '-t', 'f', '^hit$']),
+        (1, ['--show-errors', '-t', 'f', '^hit$']),
+    ]
+    for count, opts in cases:
+        args = ['-j4', '--max-buffer-time', '100000', '-0', *opts]
+        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+        sizes = [result.stdout.count(b'\0') for result in (ref, cand)]
+        if (ref.returncode or ref.stderr or sizes[0] != groups * count
+                or (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+            raise AssertionError(f'empty siblings {args!r}: expected {groups * count} records, '
+                                 f'fd {sizes[0]}, ffd {sizes[1]}')
+    return len(cases)
+
+
 def check_worker_lines(candidate, ref_fd, base, env):
     """Exercise the aggregate and per-worker sorting thresholds with the same flags."""
     place = base / 'worker-lines'
@@ -1052,6 +1097,7 @@ def check_rule_roots(candidate, ref_fd, base):
     env = make_env(home)
     passed = check_sibling_rules(candidate, ref_fd, base, env)
     passed += check_extension_lists(candidate, ref_fd, base, env)
+    passed += check_empty_siblings(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_batch_transitions(candidate, ref_fd, base, env)

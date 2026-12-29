@@ -5322,6 +5322,54 @@ partial def popClosed(a: ByteBuf, q: u64, closed: u64) : ByteBuf uses [Io] :=
 partial def popFinished(a: ByteBuf, q: u64) : ByteBuf uses [Io] :=
   popClosed(a, q, 0)
 
+-- A worker does not use peek. Its nRead slot can remember whether
+-- it has seen empty directories. Avoid the extra query on trees of
+-- nonempty directories. One unproductive query turns it back off.
+def nEmpty() : u64 := nRead()
+
+-- Dir.readbulk gives a directory's entry count plus one on Darwin.
+-- A zero means unknown, including mount points and firmlinks. We can
+-- omit a descent only for a directory we were actually going to visit.
+def skipDescent(w: u64, kind: u64, size: u64) : bool :=
+  Bit.and(w, leaf() + 255) = 4 && kind = 4 && size = 1
+
+theorem skipsOnlyKnownEmptyDirs(w: u64, k: u64, s: u64) :
+  skipDescent(w, k, s) → Bit.and(w, 255) = 4 && Bit.and(w, leaf()) = 0 && k = 4 && s = 1 := by decide
+
+def dirHints(fd: u64, dst: MutByteBuf) : u64 uses [Dir] :=
+  try Dir.readbulk(fd, dst)
+  catch Io.Invalid then 0
+  catch Io.Failure then 0
+
+-- The normal listing remains authoritative. Match its names exactly in
+-- order before using a hint. A different order, partial record or error
+-- leaves the rest of the stack to the ordinary walk.
+partial def markEmpty(names: ByteBuf, i: u64, hints: Bytes, j: u64, dirs: u64) : ByteBuf :=
+  if dirs = 0 || byteLen(hints) < 72 || j > byteLen(hints) - 72 ||
+     byteBufLen(names) < 16 || i > byteBufLen(names) - 16 || i % 8 != 0 || i > 2199023255551 then put(names, nDirs(), dirs) else
+  let w := byteBufGet64(names, i / 8);
+  let n := nameLength(w);
+  if n = 0 || byteGet64(hints, j + 56) != n || j + 64 + n > byteLen(hints) || i + 8 + n > byteBufLen(names) ||
+     !equalRange(byteBufBytes(names), i + 8, hints, j + 64, n) then put(names, nDirs(), dirs) else
+  let empty := skipDescent(w, byteGet64(hints, j), byteGet64(hints, j + 40));
+  let next := if empty then byteBufSet64(names, i / 8, Bit.or(w, leaf())) else names;
+  markEmpty(next, nameNext(i, n), hints, nameNext(j + 56, n), if empty then dirs - 1 else dirs)
+
+-- Keep the ordinary directory stream and its offset intact. One batch
+-- is enough for a hint. Only try where several descents could be saved.
+partial def avoidEmpty(names: ByteBuf, fd: u64, bits: u64) : ByteBuf uses [Dir, Io] :=
+  let dirs := at(byteBufBytes(names), nDirs());
+  if !isMac() || dirs < 4 || at(byteBufBytes(names), nEmpty()) = 0 || Bit.shl(dirs, 6) < byteBufLen(names) ||
+     Bit.and(bits, bFollow() + bNotes() + bShallow() + bRare()) != 0 then names else
+  let second := openDir(fd, lit("."), true);
+  if second >= noFd() then put(names, nEmpty(), 0) else
+  let hints := byteBuf(0);
+  let r := dirHints(second, mutBuf(hints));
+  let c := closeFd(second);
+  let n1 := if r = 0 then names else markEmpty(names, nHeader() + 8, byteBufBytes(hints), 0, dirs);
+  let d := byteBufDrop(hints);
+  if Bit.add(at(byteBufBytes(n1), nDirs()), 1) < dirs then n1 else put(n1, nEmpty(), 0)
+
 -- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
 -- and take turns, so that they get along with as many as one thread does.
 partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, bits: u64) : u64 uses [Atomic, Io, Dir]
@@ -5344,29 +5392,30 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
       work(c, cfg, arena, n1, out, d1, answer, bits)
     else
     let last := answer - decided();
-    let dirs := at(byteBufBytes(n1), nDirs());
-    let some := has(bits, bNotes()) && suspicious(byteBufBytes(n1), last, bits);
+    let scanned := avoidEmpty(n1, openFd(byteBufBytes(arena), q), bits);
+    let dirs := at(byteBufBytes(scanned), nDirs());
+    let some := has(bits, bNotes()) && suspicious(byteBufBytes(scanned), last, bits);
     let l := if some then lock(c, hPrint()) else 0;
-    let m := if some then sayWhy(cfg, byteBufBytes(arena), q, byteBufBytes(n1), last, Bit.or(bits, bShowErrors())) else 0;
+    let m := if some then sayWhy(cfg, byteBufBytes(arena), q, byteBufBytes(scanned), last, Bit.or(bits, bShowErrors())) else 0;
     let v := if some then unlock(c, hPrint()) else 0;
     -- A worker has just one directory in names. When the answer is its
     -- sentinel, it has no results to claim and no child to put on the stack.
     if last = nHeader() && dirs = 0 then
       let a1 := popFinished(arena, q);
       let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
-      work(c, cfg, a1, n1, out, dfa, none(), bits)
+      work(c, cfg, a1, scanned, out, dfa, none(), bits)
     else
     let a1 := hold(arena, q, dirs, bits);
     let u := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
-    let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(n1), start, dirs, true);
+    let a2 := if dirs = 0 then a1 else pushChildren(a1, q, byteBufBytes(scanned), start, dirs, true);
     let known := if dirs = 0 then none() else at(byteBufBytes(a2), Bit.add(q, qNext()));
-    if known = 0 then work(c, cfg, a2, n1, out, dfa, none(), bits) else
-    let o1 := claimLines(c, cfg, byteBufBytes(n1), last, known, out, bits);
+    if known = 0 then work(c, cfg, a2, scanned, out, dfa, none(), bits) else
+    let o1 := claimLines(c, cfg, byteBufBytes(scanned), last, known, out, bits);
     -- A worker discards these names after reporting. The first line
     -- reads only whole padded words, and quick checks the remaining
     -- input before wider loads. No extra allocation is needed here.
-    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(n1), last, o1, bits);
-    work(c, cfg, if dirs = 0 then popFinished(a2, q) else a2, n1, o2, dfa, none(), bits)
+    let o2 := if at(byteBufBytes(o1), oLeft()) = 0 then o1 else reportShared(c, cfg, byteBufBytes(a2), q, byteBufBytes(scanned), last, o1, bits);
+    work(c, cfg, if dirs = 0 then popFinished(a2, q) else a2, scanned, o2, dfa, none(), bits)
   else if i = lacking() then
     let s := atomicStore(c, hShallow(), 1);
     let a1 := release(again(arena, q), q);
@@ -5403,8 +5452,9 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let start := nHeader() + 8;
   -- The sentinel before the first name is immutable. Keep it in place
   -- between directories instead of removing and appending it every time.
-  let n1 := put(trunc(names, start), nBack(), 8);
-  let n := if state >= 2 then readNames(state - 2, mutBuf(n1)) else 0;
+  let buffer := put(trunc(names, start), nBack(), 8);
+  let n := if state >= 2 then readNames(state - 2, mutBuf(buffer)) else 0;
+  let n1 := if isMac() && state >= 2 && n = 0 then put(buffer, nEmpty(), 1) else buffer;
   let some := has(bits, bNotes()) && n = none();
   let k := if some then lock(c, hPrint()) else 0;
   let m := if some then sayUnread(byteBufBytes(a1), q, Bit.or(bits, bShowErrors())) else 0;

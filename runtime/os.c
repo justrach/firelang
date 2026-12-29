@@ -20,7 +20,14 @@ enum { POOL_CAP = 131072 };
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/attr.h>
+#include <sys/vnode.h>
 enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t values from getattrlist(2) */
+/* What getattrlistbulk gives for an entry of which it gives all that is asked for, after its size and the bits. */
+typedef struct __attribute__((packed)) {
+    attrreference_t name; dev_t dev; uint32_t obj, tag, access, flags; uint64_t ino;
+    union { struct __attribute__((packed)) { uint32_t inside, mount; int64_t alloc; } dir;
+            struct __attribute__((packed)) { uint32_t links; int64_t alloc, size; } file; } of;
+} BulkEntry;
 #define STAT_NSEC(st, field) (st)->field##espec.tv_nsec
 #define PIPE(ends) pipe(ends)
 #define ONLY_THESE POSIX_SPAWN_CLOEXEC_DEFAULT /* a program gets no descriptors but those that are named */
@@ -273,14 +280,6 @@ static int pack_entry(FireByteBuf *dst, const struct dirent *de, size_t n, int s
     if (!n || (s[0] == '.' && (n == 1 || (n == 2 && s[1] == '.')))) return 0;
     return statfd >= 0 ? pack_stat_rec(dst, statfd, s, n) : pack_rec(dst, &(uint64_t){n << 8 | de->d_type}, 8, s, n);
 }
-#ifdef __APPLE__
-/* What getattrlistbulk gives for an entry of which it gives all that is asked for, after its size and the bits. */
-typedef struct __attribute__((packed)) {
-    attrreference_t name; dev_t dev; uint32_t obj, access, flags; uint64_t ino;
-    union { struct __attribute__((packed)) { uint32_t inside, mount; int64_t alloc; } dir;
-            struct __attribute__((packed)) { uint32_t links; int64_t alloc, size; } file; } of;
-} BulkEntry;
-#endif
 /* Inline so names-only calls need no bulk frame. Only bulk replaces the buffer and stops after one batch. */
 static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd, FireByteBuf *dst, int bulk) {
     if (!dst || fd > INT_MAX || (!bulk && dst->len % 8)) return invalid();
@@ -295,7 +294,7 @@ static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd
         int saved = *e; pthread_mutex_unlock(&slot->lock);
         return saved ? make_pair(0, map_errno(saved, BASIC_ERRORS)) : make_pair(count, 0);
     }
-    const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
+    const uint32_t nc = ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_OBJTAG | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID,
                    nd = ATTR_DIR_ENTRYCOUNT | ATTR_DIR_MOUNTSTATUS | ATTR_DIR_ALLOCSIZE, nf = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH;
     struct attrlist al = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | nc, 0, nd, nf, 0};
     /* A name follows at least 32 bytes of attributes. The packed result is at
@@ -323,6 +322,7 @@ static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd
             if (!bad) {
                 uint64_t kind = dir ? FIRE_DT_DIR : e.obj == FIRE_VREG ? FIRE_DT_REG : FIRE_DT_LNK;
                 int64_t size = dir ? (int64_t)e.of.dir.inside + 1 : e.of.file.size, alloc = dir ? e.of.dir.alloc : e.of.file.alloc;
+                if (dir && (e.tag != VT_APFS || (e.flags & SF_SYNTHETIC) || e.ino <= 2)) size = 0;
                 count += pack_rec(dst, (uint64_t[]){kind, kind << 12 | (e.access & 07777U), dir ? 0 : e.of.file.links, (uint64_t)e.dev, e.ino,
                     size > 0 ? (uint64_t)size : 0, alloc > 0 ? ((uint64_t)alloc + 511) / 512 : 0, (uint64_t)n}, 64, entry + at, (size_t)n);
             } else count += (uint64_t)pack_stat_rec(dst, fd, entry + at, (uint64_t)n);

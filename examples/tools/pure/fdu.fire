@@ -931,7 +931,9 @@ def setRecord(arena: ByteBuf, rec: u64, st: Stat, err: u64) : ByteBuf :=
   -- A directory has rScan() instead of the number of links.
   let links := if statKind(st) = kindDir() then 0 else statNlink(st);
   let a2 := byteBufSet64(byteBufSet64(a1, rec + 2, links), rec + 3, statDev(st));
-  byteBufSet64(byteBufSet64(byteBufSet64(a2, rec + 4, if err = 0 then statIno(st) else err), rec + 5, statSize(st)), rec + 6, statBlocks(st))
+  -- As in addRecord, a fallback stat gives no child count. Keep it unknown.
+  byteBufSet64(byteBufSet64(byteBufSet64(a2, rec + 4, if err = 0 then statIno(st) else err), rec + 5,
+    if hasBulk() && statKind(st) = kindDir() then 0 else statSize(st)), rec + 6, statBlocks(st))
 
 -- Set aSum and aScanErr once a directory has been read.
 def scanned(arena: ByteBuf, sum: u64, err: u64) : ByteBuf :=
@@ -1170,7 +1172,13 @@ partial def scanList(arena: ByteBuf, names: ByteBuf, fd: u64, bits: u64, dev: u6
 -- -A needs a directory stat size, whereas Dir.readbulk returns an entry count.
 def inBulk(bits: u64) : bool := hasBulk() && Bit.and(bits, bFollow() + bTime()) = 0 && Bit.and(bits, 3) != 3
 
-def withCount(bits: u64, count: u64) : u64 := Bit.add(Bit.and(bits, 4294967295), Bit.shl(count, 32))
+-- A count that does not fit is unknown. Its low word alone could
+-- make a populated directory look empty.
+def withCount(bits: u64, count: u64) : u64 :=
+  Bit.or(Bit.and(bits, 4294967295), if count > 4294967295 then 0 else Bit.shl(count, 32))
+
+theorem emptyCountOnly(bits: u64, count: u64) :
+  (Bit.shr(withCount(bits, count), 32) = 1) = (count = 1) := by decide
 
 -- The count is biased by one. More entries than expected invalidate the hint.
 def afterBatch(bits: u64, n: u64) : u64 :=
@@ -1211,7 +1219,11 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, what: u64, d
 -- so a small leaf directory only goes through this loop once.
 partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: u64, pending: u64, dev: u64, cfg: Bytes, frameEnd: u64) : ByteBuf uses [Io, Dir] :=
   let advanced := start = 0 && byteBufLen(bulk) != 0;
-  let n := if start = 0 then readBatch(d, mutBuf(bulk)) else 0;
+  -- The directory is already open, so permission failures still go
+  -- through the normal error path. Only a new scan can use the
+  -- parent's empty count. Preserve EOF and error handling on retries.
+  let empty := start = 0 && !advanced && Bit.shr(pending, 32) = 1;
+  let n := if start = 0 && !empty then readBatch(d, mutBuf(bulk)) else 0;
   if start = 0 && (n = 0 || n = none()) then
     let e := if n = none() then lastError(12) else 0;
     let b := byteBufDrop(bulk);
@@ -2193,7 +2205,7 @@ partial def lateStat(arena: ByteBuf, rec: u64, f: u64, path: Bytes, d: u64, bits
     if e != 0 || rec > 2199023255551 || rec * 8 + 64 > byteBufLen(arena) then setRecord(arena, rec, st, e) else
     -- It is a directory, as the record says already.
     let a := byteBufSet64(byteBufSet64(arena, rec + rMode(), statMode(st)), rec + rDev(), statDev(st));
-    byteBufSet64(byteBufSet64(byteBufSet64(a, rec + rIno(), statIno(st)), rec + rSize(), statSize(st)), rec + rBlocks(), statBlocks(st))
+    byteBufSet64(byteBufSet64(byteBufSet64(a, rec + rIno(), statIno(st)), rec + rSize(), if hasBulk() then 0 else statSize(st)), rec + rBlocks(), statBlocks(st))
   else
   let at := frameField(byteBufBytes(arena), f, fFd());
   let from := frameField(byteBufBytes(arena), f, fFdPath());

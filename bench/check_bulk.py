@@ -33,23 +33,84 @@ MUTATIONS = [
 ]
 
 
+def compile_fire(work, name, source):
+    target = {'x86_64': '--linux-x64', 'aarch64': '--linux-arm64'}[platform.machine()]
+    done = subprocess.run([str(ROOT / '.fire-build/firec'), target], input=source.encode(), capture_output=True)
+    if done.returncode or not done.stdout.startswith(b'\x7fELF'): raise SystemExit(f'check_bulk: {name} does not compile: {done.stdout[-500:]!r} {done.stderr[-500:]!r}')
+    (work / f'{name}.o').write_bytes(done.stdout)
+
+
 def compile_fdu(work):
     """fdu.fire as an object file, with the switch on."""
     source = (ROOT / 'examples/tools/pure/fdu.fire').read_text()
     if source.count(SWITCH) != 1: raise SystemExit(f'check_bulk: fdu.fire has no line {SWITCH!r}')
-    target = {'x86_64': '--linux-x64', 'aarch64': '--linux-arm64'}[platform.machine()]
-    done = subprocess.run([str(ROOT / '.fire-build/firec'), target], input=source.replace(SWITCH, SWITCH.replace('isMac()', 'true')).encode(), capture_output=True)
-    if done.returncode or not done.stdout.startswith(b'\x7fELF'): raise SystemExit(f'check_bulk: fdu does not compile: {done.stdout[-500:]!r} {done.stderr[-500:]!r}')
-    (work / 'fdu.o').write_bytes(done.stdout)
+    compile_fire(work, 'fdu', source.replace(SWITCH, SWITCH.replace('isMac()', 'true')))
     (work / 'include/sys').mkdir(parents=True)
     shutil.copy(ROOT / 'bench/os_mac_mock.h', work / 'include/sys/attr.h')
+    # Darwin's enum vtagtype from <sys/vnode.h>, used by both the encoder and the runtime.
+    (work / 'include/sys/vnode.h').write_text('#pragma once\nenum vtagtype { VT_CIFS = 23, VT_APFS = 25 };\n')
+
+
+def link_program(work, name, exe):
+    subprocess.run([shutil.which('cc') or 'gcc', '-O2', str(work / f'{name}.o'), str(work / 'os.o'), str(ROOT / 'runtime/heap.c'), '-pthread', '-o', str(exe)], check=True)
 
 
 def link(work, runtime, exe, *flags):
     (work / 'os.c').write_text(runtime)
     subprocess.run([shutil.which('cc') or 'gcc', '-std=c11', '-O2', *flags, '-U__linux__', '-D__APPLE__', f'-I{work}/include', f'-I{ROOT}/runtime',
                     '-c', str(work / 'os.c'), '-o', str(work / 'os.o')], check=True)
-    subprocess.run([shutil.which('cc') or 'gcc', '-O2', str(work / 'fdu.o'), str(work / 'os.o'), str(ROOT / 'runtime/heap.c'), '-pthread', '-o', str(exe)], check=True)
+    link_program(work, 'fdu', exe)
+
+
+def check_directory_hints(work, fdu, du):
+    """An unsupported count and a known empty directory must have distinct packed sizes."""
+    compile_fire(work, 'hint', '''
+def openHere() : u64 uses [Io] :=
+  try Io.open(lit("."), Io.O_RDONLY + Io.O_DIRECTORY, 0)
+  catch Io.Missing then 0 catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+
+def readHint(fd: u64, dst: MutByteBuf) : u64 uses [Dir] :=
+  try Dir.readbulk(fd, dst) catch Io.Invalid then 0 catch Io.Failure then 0
+
+def main() : u64 uses [Cli, Io, Dir] :=
+  let fd := openHere();
+  if fd = 0 then 10 else
+  let b := byteBuf(0);
+  let n := readHint(fd, mutBuf(b));
+  let closed := try Io.close(fd) catch Io.Invalid then 1 catch Io.Failure then 1;
+  let answer := if n != 1 || closed != 0 || byteBufLen(b) != 72 then 11
+                else if byteBufGet64(b, 0) != 4 || byteBufGet64(b, 1) != 16877 then 12
+                else if byteBufGet64(b, 5) > 2 then 13 else byteBufGet64(b, 5);
+  let dropped := byteBufDrop(b);
+  answer
+''')
+    exe = work / 'hint'
+    link_program(work, 'hint', exe)
+    tree = work / 'counts'
+    child = tree / 'child'
+    child.mkdir(parents=True)
+    child.chmod(0o755)  # Directory mode 040755 must survive a fallback to fstatat.
+
+    def check(case, expected):
+        got = subprocess.run([exe], cwd=tree, env={'FIRE_MOCK_BULK_HINT': case}, capture_output=True, timeout=30)
+        if (got.returncode, got.stdout, got.stderr) != (expected, b'', b''):
+            raise SystemExit(f'FAIL: {case} directory hint, expected {expected}, got {got}')
+
+        # Run the real consumer on the same tree. Even if the mock reports
+        # zero children, an untrusted count must not hide the nested file.
+        args = ['--inodes', '-a', 'counts']
+        env = {'LC_ALL': 'C', 'FIRE_MOCK_BULK_HINT': case}
+        ref = subprocess.run([du, *args], cwd=work, env=env, capture_output=True, check=True, timeout=30)
+        for j in ('1', '4'):
+            result = subprocess.run([fdu, '-j', j, *args], cwd=work, env=env, capture_output=True, timeout=30)
+            if (result.returncode, result.stdout, result.stderr) != (ref.returncode, ref.stdout, ref.stderr):
+                raise SystemExit(f'FAIL: {case} directory traversal with {j} workers, {result!r} vs {ref!r}')
+
+    check('apfs', 1)
+    (child / 'file').touch()
+    check('apfs', 2)
+    for case in ('smb', 'dataless', 'synthetic', 'root0', 'root1', 'root2', 'no-tag'):
+        check(case, 0)
 
 
 def make_tree(top):
@@ -139,6 +200,7 @@ def main():
         if args.keep: return link(work, runtime, args.keep)
         exe, top = work / 'fdu', work / 'tree'
         link(work, runtime, exe, '-Wall', '-Wextra', '-Werror')
+        check_directory_hints(work, exe, du)
         check_bulk_denial(exe, du, work)
         make_tree(top)
         wrong = differs(exe, du, top)
