@@ -171,6 +171,7 @@ rt_args() {
     entry=$(cat "apps/$4/package.blood")
 }
 """)
+        self.git('config', 'uploadpack.allowfilter', 'true')
         self.git('add', 'std', 'pkg', 'apps', 'tools', 'compiler')
         return self.snapshot()
 
@@ -259,6 +260,11 @@ rt_args() {
             if cmd[3] == 'load':
                 self.assertEqual(cmd[4:], ('--stage-only', '.'))
                 self.assertFalse(built)
+                checkout = Path(env['BLOOD_SEED_DIR']).parent / 'src'
+                self.assertFalse((checkout / 'compiler').exists())
+                self.assertTrue((checkout / 'tools/release-tarball-lib.sh').is_file())
+                self.assertEqual((workspace / 'std/stub').read_bytes(), b'')
+                self.assertFalse((workspace / 'std/stub').samefile(checkout / 'std/stub'))
                 loaded.append(base)
                 (db / 'state').write_bytes(b'staged')
             else:
@@ -278,13 +284,28 @@ rt_args() {
                 built.append(tool)
             return subprocess.CompletedProcess(cmd, 0)
 
-        with patch.object(subprocess, 'run', source_tool):
-            self.build(jobs=2, macos_source=True, shared_stage=True)
-        self.verify()
-        info = json.loads((self.out / 'provenance.json').read_text())
-        self.assertEqual((info['commit'], info['shared_stage']), (sha, apps))
-        self.assertEqual(list(info['tools']), list(dev.TOOLS))
-        self.assertCountEqual(built, dev.TOOLS)
+        # Replaying a pinned receipt must materialize the old tree, even
+        # after the default branch has advanced.
+        for ref in ('dev', sha):
+            with self.subTest(ref=ref):
+                loaded.clear()
+                built.clear()
+                if ref != 'dev':
+                    (self.repo / 'std/stub').write_text('newer')
+                    self.git('add', 'std/stub')
+                    self.snapshot()
+                    self.out = self.out.parent / 'replay'
+                with patch.object(subprocess, 'run', source_tool):
+                    self.build(ref, jobs=2, macos_source=True, shared_stage=True)
+                if ref == 'dev':
+                    self.verify()
+                else:
+                    with self.assertRaises(dev.DevMoved):
+                        self.verify()
+                info = json.loads((self.out / 'provenance.json').read_text())
+                self.assertEqual((info['commit'], info['shared_stage']), (sha, apps))
+                self.assertEqual(list(info['tools']), list(dev.TOOLS))
+                self.assertCountEqual(built, dev.TOOLS)
 
     def test_shared_stage_requires_multiple_source_builds(self):
         for args in ({}, {'macos_source': True, 'only': 'bfd'}):

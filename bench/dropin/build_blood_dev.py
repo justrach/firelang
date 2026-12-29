@@ -124,7 +124,18 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage
                 return result.stdout.strip()
 
         run('git', 'init', '-q')
-        run('git', 'fetch', '-q', '--depth=1', '--no-tags', REPO, 'refs/heads/dev' if ref == 'dev' else ref)
+        revision = 'refs/heads/dev' if ref == 'dev' else ref
+        if shared_stage:
+            # Direct builds use the pinned compiler. Fetch the Git trees first
+            # and batch the content for the release scripts and workspace in
+            # one checkout. Keep apps/ complete for upstream's app mapping.
+            run('git', 'remote', 'add', 'origin', REPO)
+            run('git', 'config', 'remote.origin.promisor', 'true')
+            run('git', 'config', 'remote.origin.partialclonefilter', 'blob:none')
+            run('git', 'sparse-checkout', 'set', '--cone', '.github/release', 'tools', 'std', 'pkg', 'apps')
+            run('git', 'fetch', '-q', '--depth=1', '--no-tags', '--filter=blob:none', 'origin', revision)
+        else:
+            run('git', 'fetch', '-q', '--depth=1', '--no-tags', REPO, revision)
         run('git', 'checkout', '-q', '--detach', 'FETCH_HEAD')
         commit = run('git', 'rev-parse', 'HEAD', capture=True)
         if ref != 'dev' and commit != ref:
@@ -162,13 +173,21 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage
                 raise SystemExit(f'{tool}: invalid app directory')
             return app
 
+        def clone_tree(source, dest, local):
+            if sys.platform == 'darwin':
+                # Request private copy-on-write clones on APFS. No hard links.
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                run('/bin/cp', '-cR', source, dest, environ=local)
+            else:
+                shutil.copytree(source, dest, symlinks=True)
+
         def stage_sources(apps, local):
             base = Path(local['RUNNER_TEMP'])
             workspace, db = base / 'workspace', base / 'db'
             db.mkdir(parents=True)
             members = ['std', 'pkg/**', *(f'apps/{app}' for app in apps)]
             for path in ('std', 'pkg', *members[2:], 'apps/bdev'):
-                shutil.copytree(src / path, workspace / path, symlinks=True)
+                clone_tree(src / path, workspace / path, local)
             (workspace / 'workspace.blood').write_text(
                 f'Workspace {{ members: {json.dumps(members)} }}\n')
             run(compiler, '--db', db, 'load', '--stage-only', '.', cwd=workspace, environ=local)
@@ -195,11 +214,7 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage
             workspace, db = base / 'workspace', base / 'db'
             if shared_stage:
                 snapshot = Path(loader['RUNNER_TEMP'])
-                if sys.platform == 'darwin':
-                    # Request copy-on-write clones on APFS. No hard links.
-                    run('/bin/cp', '-cR', snapshot, base, environ=local)
-                else:
-                    shutil.copytree(snapshot, base, symlinks=True)
+                clone_tree(snapshot, base, local)
             else:
                 stage_sources([app], local)
             run(compiler, '--db', db, 'build', '--target', 'arm64-apple-darwin', entry, '-o', binary,
