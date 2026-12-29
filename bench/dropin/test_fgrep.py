@@ -1988,6 +1988,22 @@ def check_dense(candidate, ref_grep, root, env):
                     raise AssertionError(f'dense {argv}: exit {got.returncode}, {len(got.stdout)} of {len(want.stdout)} bytes, '
                                          f'{got.stdout[:60]!r} for {want.stdout[:60]!r}')
                 passed += 1
+    # Exhaust the low six position bits with a dense pair, leave the
+    # matching line open over several blocks and include empty lines.
+    # Overlapping starts must count once, even with inverted selection.
+    part = b'.' * 63 + b'abab\na\nb\n\naab\nab\naaaba\nAB\nab' + b'x' * 202 + b'ab\n' + b'a' * 64 + b'\n'
+    pairs = part * 103 + b'\nlast ab'
+    path = root / 'dense_pairs'
+    for tail in (b'', b'\n' * 130, b'\0ab\n'):
+        path.write_bytes(pairs + tail)
+        for args in (['-Fac', 'ab'], ['-Favc', 'ab'], ['-Fac', 'aa'], ['-Favc', 'aa'],
+                     ['-Fac', 'abc'], ['-Fawc', 'ab'], ['-Faxc', 'ab'], ['-Faic', 'ab']):
+            argv = [*args, path.name]
+            want = run_tool(ref_grep, argv, root, env)
+            got = run_tool(candidate, argv, root, env)
+            if (got.returncode, got.stdout, got.stderr) != (want.returncode, want.stdout, want.stderr):
+                raise AssertionError(f'dense pairs {argv} tail={len(tail)}: {got!r} vs {want!r}')
+            passed += 1
     return passed
 
 

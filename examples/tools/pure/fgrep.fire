@@ -6642,6 +6642,24 @@ def pairOf(a: MutBytes) : u64
   Bit.or(Bit.or(e, Bit.shl(d, 16)), Bit.or(Bit.shl(gap, 32), if kind != 5 then 0 else
     Bit.or(1099511627776, Bit.or(Bit.shl(Bit.xor(e, 32), 8), Bit.shl(Bit.xor(d, 32), 24)))))
 
+-- If both bytes settle the match, their intersection is an exact mask of starts.
+-- Read one byte ahead so a start at bit 63 counts in this block. Carry line
+-- membership across blocks as in linesLike, including when counting with -v.
+partial def exactPairLines(b: Bytes, i: u64, stop: u64, pair: u64, flip: u64, hit: u64, acc: u64) : u64
+  requires stop <= 17592186044416 && stop + 80 <= byteLen(b)
+:=
+  if i >= stop then acc else
+  let x := byteEqMask(b, i, Bit.and(pair, 255));
+  let y := byteEqMask(b, i + 1, Bit.and(Bit.shr(pair, 16), 255));
+  let both := Bit.and(x, y);
+  if stop - i < 64 then Bit.add(acc, Bit.shr(linesIn(b, i, 0, stop - i, both, flip, hit), 1)) else
+  let ends := byteEqMask(b, i, 10);
+  let m := Bit.xor(ends, 18446744073709551615);
+  let s := Bit.add(both, hit);
+  let u := Bit.add(s, m);
+  let n := bitCount(Bit.and(Bit.xor(u, flip), ends));
+  exactPairLines(b, i + 64, stop, pair, flip, if u < m || s < hit then 1 else 0, Bit.add(acc, n))
+
 -- The next two run in blocks of 64 bytes, each in one loop that keeps everything in registers, which takes
 -- accesses that are spelled out. m holds the hits of the block before i that are still to be looked at, and l
 -- its ends of lines. The two words with 48 bits in common tell word bytes, below 64 and from there on.
@@ -6741,7 +6759,12 @@ partial def countBlocks(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
   let end0 := if z >= stop then stop else lineStart(b, pos, z, 10);
   let u := if z < stop then byteSet64(a, F_DIRTY(), end0) else 0;
   if end0 > stop then 0 else
-  if byteGet64(a, L_PAIR()) != 0 then (
+  let pair := byteGet64(a, L_PAIR());
+  -- A gap of one with no fold flag, one exact scan starting at its first
+  -- byte and no remaining set, word or boundary tests (see pairIsAll).
+  if Bit.shr(pair, 32) = 1 && byteGet64(a, L_EXACT()) = 2 && sg(a, SCANS(), S_TESTS()) = 0 then
+    exactPairLines(b, pos, end0, pair, if byteGet64(a, O_INVERT()) = 0 then 0 else 18446744073709551615, 0, 0)
+  else if pair != 0 then (
     let hits := if pos >= end0 then 0 else pairLines(a, b, pos, end0, 0, 0, 0);
     if byteGet64(a, O_INVERT()) = 0 then hits else Bit.sub(countByte(b, pos, end0, 10, 0), hits)
   ) else
