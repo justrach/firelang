@@ -356,6 +356,26 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/([ab](a*)+.|a+)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
     s.check([r's/\(.\(a*\)\+.\)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
     s.check(['-E', r's/((((((((.)(a*)?)*))))))/(&:\1:\2:\9)/g'], b'aabb\nxaa\n')
+    # With NUL-delimited input, multiline dot and negative brackets
+    # exclude LF too. The anchors still use the record separator.
+    multi = b'xx\nzz\0ab\ncc\0'
+    for pattern in ('.', '[^a]', '^.', '.$', '[[:space:]]'):
+        s.check(['-zE', f'N;s/{pattern}/X/gm'], multi)
+    s.check(['-zE', 'N;s/./X/g'], multi)
+    for pattern in (r'\S', r'\W', r'\x00', r'z\x00a', r'[z\x00a]+', r'[[:cntrl:]]',
+                    r'\`', r"\'"):
+        s.check(['-zE', f'N;s/{pattern}/X/gm'], multi)
+    s.check(['-zE', r'N;s/z\x00a/X/g'], multi)
+    s.check(['-E', r'N;s/z\na/X/gm'], b'zz\nab\n')
+    # A boolean address can see the join. Reusing the same expression
+    # in a substitution must enforce the boundary again.
+    s.check(['-nzE', r'N;/z\x00a/Mp'], multi)
+    s.check(['-zE', r'N;/z\x00a/Ms//X/'], multi)
+    s.check(['-zE', r'N;s/[[:cntrl:]]*/X/gm'], multi)
+    # A rejected empty match at the end of a segment must not hide
+    # the first match in the next one.
+    for mode in ('gm', '2m'):
+        s.check(['-zE', rf'N;s/((x*)?y)*\2(.*)/X/{mode}'], b'xxyyxx\0xxyyxxx\0')
     # GNU addresses only need a span. Substitutions must replay the
     # chosen span even when the replacement contains no references.
     data = b'aabb\nbb\naabbaa\n'
@@ -366,9 +386,44 @@ def gnu_extensions(s):
     s.check([r's/\(\(a*\)\?b\)*\2/(&:\1:\2)/g'], data)
     s.check(['-E', r's/((a*)?b)*\2/(&:\1:\2)/gI'], b'aAbb\nbB\naABBaA\n')
     s.check(['-E', r's/()()()()()()()((a*)?b)*\9\9/(&:\8:\9)/g'], data + b'aabbaaaa\n')
+    # An empty capture on a sibling branch can select the initial span.
+    # An address accepts that span, but substitution needs a valid path.
+    starts = b'ab\naab\ncb\nx\n\naba\naaba\nb\nbb\naba aba\n'
+    s.check(['-E', r's/((a*)?b)*\2/X/g'], starts)
+    s.check(['-n', '-E', r'/((a*)?b)*\2/p'], starts)
+    s.check(['--debug', '-E', r's/((a*)b)*\2/(&:\1:\2)/g'], starts)
+    s.check([r's/\(\(a*\)\?b\)*\2/X/g'], starts)
+    s.check(['-E', r's/()()()()()()()((a*)?b)*\9\9/(&:\8:\9)/g'], starts)
+    # The rest of the expression must still match. A consuming prefix
+    # ends the opportunity to use a sibling capture. A zero-width
+    # assertion still leaves the group structurally reachable.
+    s.check(['-E', r's/((a*)?b)*\2$/[&]/'], starts)
+    s.check(['-E', r's/x((a*)?b)*\2/[&]/g'], b'xxb\nxa\nxaxba\nxxaba\n')
+    s.check(['-n', '-E', r'/((^)b)*\2x/p'], b'x\nzx\nzxx\nbx\n')
     # A local bypass for a required copy restores the original offsets.
     s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], b'abab\nbabab\n')
     s.check(['-E', r's/((a*)?b)*(a*){1,2}\3/(&:\1:\2:\3)/g'], b'aba\nbababa\n')
+    # Empty copies can also restore a preceding outer group. Keep
+    # these distinct from an immediately preceding consuming copy.
+    bounds = b'bb\nbba\nbbb\nbaab\nabab\nbabab\n'
+    s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], bounds)
+    s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/gI'], bounds.upper())
+    s.check([r's/\(\(a*\)\{1,2\}b\)*\2/(&:\1:\2)/g'], bounds)
+    s.check(['-nE', r'/^(($)X)?\2b/p'], b'b\nx\n')
+    s.check(['-nE', r'/(^()X)?\2b/p'], b'ab\nx\n')
+    # A suffix may absorb a change in the length of an empty reference.
+    # Use the new captures only if the winning span is unchanged.
+    replay = b'xxyyxx\nxxyyxxx\nxyyxxyy\nxyy\nyy\nxxyy\nyxy\n'
+    for tail in (r'(.*)', r'(xx)?', r'(.?)', r'(.*)\1'):
+        s.check(['-E', rf's/((x*)?y)*\2{tail}/(\2:&:\1:\3)/g'], replay)
+    s.check(['--debug', '-E', r's/((a*)?b)*\2.*/\1/'], b'abba\naabb\naabbaa\n')
+    s.check(['-nE', r'/((x*)?y)*\2(.*)/s//(\2:&:\1:\3)/p'], replay)
+    s.check(['-E', r's/()()()()()()()((x*)?y)*\9.*/(\8:&:\9)/g'], replay)
+    # A retry ends on the original boundary. Word tests still see
+    # the following character even though it lies outside the match.
+    for assertion in (r'\b', r'\B'):
+        s.check(['-E', rf's/((x*)?y)*\2(x*){assertion}/(\2:&:\1:\3)/g'],
+                b'xyyxxyy!\nxxyyxx!\nxxyyxxxz\n')
     # A backreference to an empty group is itself nullable. Its
     # alternative can roll captures back, even if the match spans a line.
     for initial in ('()', '(x?)', '(x*)', '(x+)'):
