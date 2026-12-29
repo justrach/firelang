@@ -512,7 +512,8 @@ def rcCompile(m: MutBytes, start: u64, stop: u64, flags: u64) : u64 :=
 -- every instruction its continuation immediately, including both arms of a choice.
 -- Handle: flags, groups, literal bytes and length, entry, backrefs, parse cursor,
 -- closed groups, instruction count, first mandatory byte (256 if none), source and length, direct entry,
--- literal anchors (bit 1 start, bit 2 end), decoded pattern start, first-tag bytes.
+-- literal anchors (bit 1 start, bit 2 end), decoded pattern start, first-tag
+-- bytes, and the current GNU nullable group during instruction emission.
 def rxStart(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1024, mul(k, 16))) else none()
 def rxEnd(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1032, mul(k, 16))) else none()
 def rxGroups(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 8))
@@ -800,7 +801,7 @@ def rxInstr(m: MutBytes, rx: u64, op: u64, arg: u64, next: u64) : u64 :=
   let a := w(m, pc, op);
   let b := w(m, add(pc, 8), arg);
   let c := w(m, add(pc, 16), next);
-  let d := w(m, add(pc, 24), 0);
+  let d := w(m, add(pc, 24), r(m, add(rx, 128)));
   let h := w(m, add(rx, 64), add(n, 1));
   pc
 
@@ -830,10 +831,14 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64) : u64
     -- capture. GNU expands longer finite option lists as plain copies.
     let optional := most != none() && built < sub(most, least) && add(built, 1) < most;
     let preserve := optional && (!rxGnu(m) || most = add(least, 1));
-    let resume := if loop && rxGnu(m) && rxNullable(m, arg) then rxInstr(m, rx, 23, mul(id, 16), after) else
+    let nullable := loop && rxGnu(m) && rxNullable(m, arg);
+    let outer := r(m, add(rx, 128));
+    let enter := if nullable then w(m, add(rx, 128), id) else 0;
+    let resume := if nullable then rxInstr(m, rx, 23, mul(id, 16), after) else
                   if preserve then rxInstr(m, rx, if rxGnu(m) then 22 else 21, mul(id, 16), after) else after;
     let close := rxInstr(m, rx, 17, add(8, mul(id, 16)), resume);
     let body := rxEmit(m, rx, arg, close, 0);
+    let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
     let clear := if rxGnu(m) then 0 else sub(min2(9, r(m, add(node, 48))), id);
     let mark := if rxGnu(m) && least > 0 && most > 1 then 4096 else 0;
@@ -896,9 +901,9 @@ partial def rxDeterministic(m: MutBytes, pc: u64, flags: u64) : bool :=
   rxDeterministic(m, after, flags)
 
 def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
-  let rx := alloc(m, 128);
+  let rx := alloc(m, 136);
   if rx = 0 then 0 else
-  let a := fill(m, rx, 128, 0);
+  let a := fill(m, rx, 136, 0);
   let b := w(m, rx, flags);
   let src := w(m, add(rx, 80), source);
   let len := w(m, add(rx, 88), sub(stop, source));
@@ -981,13 +986,21 @@ partial def rxBetter(m: MutBytes, a: u64, b: u64, n: u64) : bool :=
   let y := r(m, add(b, 8));
   if x != y then x > y else rxBetter(m, add(a, 16), add(b, 16), sub(n, 16))
 
-def rxDominated(m: MutBytes, pc: u64, budget: u64) : bool :=
+def rxDominated(m: MutBytes, pc: u64, at: u64, budget: u64) : bool :=
   if budget != none() then budget = 0 else
   let stamp := r(m, 1384);
-  let seen := r(m, add(pc, 24)) = stamp;
+  -- Two threads in a GNU nullable loop can have different continuations
+  -- at the same position. Distinguish an empty iteration from one that
+  -- consumed input. Low four bits identify the innermost such group.
+  let visit := r(m, add(pc, 24));
+  let id := Bit.and(visit, 15);
+  let phase := if id != 0 && at = r(m, add(1616, mul(id, 16))) then 32 else 16;
+  -- Compare the same 58 generation bits on both sides across a wrap.
+  let current := Bit.and(visit, 18446744073709551552) = Bit.shl(stamp, 6);
+  let seen := current && has(visit, phase);
   let n := r(m, 1496);
   if seen && (n = 0 || r(m, 1616) != r(m, add(pc, 32)) || !rxBetter(m, rxTags(m), add(pc, 40), n)) then true else
-  let a := w(m, add(pc, 24), stamp);
+  let a := w(m, add(pc, 24), Bit.or(if current then visit else Bit.or(Bit.shl(stamp, 6), id), phase));
   let b := if n = 0 then 0 else
     let save := w(m, add(pc, 32), r(m, 1616));
     move(m, add(pc, 40), rxTags(m), n);
@@ -1031,7 +1044,7 @@ partial def rxNestedCopy(m: MutBytes, arg: u64) : bool :=
 -- Backreferences need the individual capture histories. Bound empty paths
 -- there by the program size, restoring that allowance on every input step.
 partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 :=
-  if rxDominated(m, pc, budget) then 0 else
+  if rxDominated(m, pc, at, budget) then 0 else
   let op := r(m, pc);
   let next := r(m, add(pc, 16));
   let arg := r(m, add(pc, 8));

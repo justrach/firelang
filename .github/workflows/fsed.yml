@@ -1,6 +1,11 @@
 name: Stream editor compatibility and measurements
 on:
   workflow_dispatch:
+    inputs:
+      compatibility_only:
+        description: Check macOS, Linux and Windows compatibility without collecting timings
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,6 +62,7 @@ jobs:
           python -B bench/dropin/test_fsed.py .fire-build/tools/fsed --gnu --reference xpack/bin/gsed | tee evidence/xpack.log
           python -B bench/dropin/test_fsed.py .fire-build/tools/fsed | tee evidence/apple.log
       - name: Measure only after both conformance suites pass
+        if: ${{ !inputs.compatibility_only }}
         shell: bash
         run: |
           python -B bench/dropin/bench_corpora.py fetch --root "$RUNNER_TEMP/sed" --splits held

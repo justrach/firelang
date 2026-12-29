@@ -338,6 +338,13 @@ def stream(s):
 
 
 def gnu_extensions(s):
+    # An empty trip through a repeated nullable group can exit with
+    # different captures from the consuming trip at the same offset.
+    for pattern, data in ((r'(.(a*)+)+', b'xxa\nxaa\n'),
+                          (r'(.(a*)+)*', b'xxa\nxaa\n'),
+                          (r'(([ab]?)*|.){1,2}', b' b\n'),
+                          (r'^((a?|[ab])?)*[ab]+.', b'abaa\n')):
+        s.check(['-E', rf's/{pattern}/(&:\1:\2)/g'], data)
     # A replacement must never reuse captures from an earlier regex.
     s.check(['-E', r's/(a)/a/;s/a/a/;s//\1/'], b'ab\n')
     s.check(['--posix', '-E', r's/(a)/a/;s/a/\1/'], b'ab\n')
