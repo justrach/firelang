@@ -582,6 +582,19 @@ def check_worker_lines(candidate, ref_fd, base, env):
             compare(i + 1, pattern, '-0', '-t', 'f')
             compare(i + 1, pattern, '-t', 'f', '--max-results', str(i + 1))
 
+    # Spread matches across short sibling jobs and the root. The sort
+    # boundary applies to their total, even after workers split the tree.
+    tree = place / 'batches'
+    for i in range(32):
+        for j in range(31):
+            write(tree / f'd{i}/row-{j}.part')
+    for n in range(1, 10):
+        write(tree / f'root-{n}.part')
+        if n >= 7:
+            for jobs in (4, 8):
+                for extra in ((), ('-0',)):
+                    compare(32 * 31 + n, r'\.part$', '-t', 'f', *extra, paths=['batches'], jobs=jobs)
+
     # A single leaf crosses 1000 locally. Its paths fill multiple output
     # buffers and include a newline that must remain inside the NUL record.
     large = place / roots[0] / 'many\npaths'
