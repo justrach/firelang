@@ -19,7 +19,7 @@ For the full set of tools, run `sh examples/tools/build.sh` and put `.fire-build
 
 ## Choose a dialect
 
-macOS defaults to Apple sed syntax. Put `--gnu` first or invoke the binary through a symlink named `gsed` to select GNU syntax. Linux and Windows default to GNU syntax. The GNU reference is [xPack GNU sed](https://github.com/xpack-dev-tools/sed-xpack), a distribution of [GNU sed 4.9](https://www.gnu.org/software/sed/manual/sed.html). Its packages target macOS and Linux.
+macOS defaults to Apple sed syntax. In Apple mode, `fsed` reads the system version once to select the older handling of unterminated text and empty substitutions on releases before macOS 26. Put `--gnu` first or invoke the binary through a symlink named `gsed` to select GNU syntax. Linux and Windows default to GNU syntax. The GNU reference is [xPack GNU sed](https://github.com/xpack-dev-tools/sed-xpack), a distribution of [GNU sed 4.9](https://www.gnu.org/software/sed/manual/sed.html). Its packages target macOS and Linux.
 
 * Use `-n`, `-e`, `-f`, `-E` or `-r` for quiet mode, scripts and extended expressions. GNU mode also accepts `--posix`, `--debug`, `--sandbox`, `-s`, `-u`, `-b`, `-z` and `-l N`. Run `fsed --help` to see long options. Apple mode supports `-a`, `-H`, `-I` and line buffering with `-l`.
 * Select records by line number, final line, regular expression, range, negation or GNU step address. Use braces, labels, `b`, `t` and `T` for control flow.

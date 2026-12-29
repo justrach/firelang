@@ -180,6 +180,10 @@ partial def bufNum(m: MutBytes, d: u64, n: u64) : u64 :=
   let x := if n >= 10 then bufNum(m,d,n / 10) else 0;
   bufPut(m,d,add(48,n % 10))
 
+-- Older Apple sed used different text termination and empty-match rules.
+def legacyBSD(m: MutBytes) : bool :=
+  Bit.and(r(m,sFlags()),32768+256) = 32768
+
 -- === os ===
 def scriptBuf() : u64 := 416
 def fileList() : u64 := 448
@@ -1668,6 +1672,12 @@ partial def subRegex(m: MutBytes, ip: u64, rx: u64, lo: u64, hi: u64, src: u64, 
   let end := rxEnd(m, 0);
   if hit < src || hit > end || end > hi then fault(m, 4) else
   let trace := if prev = none() && has(r(m, sFlags()), 4096) then dbgMatches(m, rx, lo) else 0;
+  -- Older Apple sed ends the pattern on an empty match at NUL or LF,
+  -- even when the preceding nonempty match prevents this replacement.
+  -- Keep the LF, discard the NUL and stop searching in either case.
+  let boundary := if hit = end && end < hi && legacyBSD(m) then g(m, end) else none();
+  let stop := if boundary = 0 then end else if boundary = 10 then add(end, 1) else none();
+  if stop != none() && (hit = prev || skip != 0) then subFinish(m, kept, stop, changed) else
   let next := if end > hit then end else
     add(end, if utf && end < hi && !has(r(m, sFlags()), 256) then rcSize(m, end, hi) else 1);
   if hit = end && hit = prev then subRegex(m, ip, rx, lo, hi, next, prev, kept, skip, all, utf, changed) else
@@ -1675,6 +1685,7 @@ partial def subRegex(m: MutBytes, ip: u64, rx: u64, lo: u64, hi: u64, src: u64, 
   let a := bufAdd(m, tmp(), kept, sub(hit, kept));
   let rhs := r(m, add(ip, 120));
   let b := if rhs = 0 then bufAdd(m, tmp(), r(m, add(ip, 48)), r(m, add(ip, 56))) else subExpand(m, rhs, 0, utf);
+  if stop != none() then subFinish(m, end, stop, true) else
   if !all || r(m, sErr()) != 0 then subFinish(m, end, hi, true) else
   subRegex(m, ip, rx, lo, hi, next, end, end, 0, all, utf, true)
 
@@ -2044,19 +2055,24 @@ partial def psUnfinished(m: MutBytes, i: u64) : bool :=
   if d = none() || (d = 10 && psPosix(m) && psExprEnd(m, j)) then true else
   psUnfinished(m, add(j, 1))
 
--- BSD preserves an unterminated last text line of a script file. A line
--- in a command-line expression instead has an implicit newline.
+-- BSD always adds an implicit LF to -e, never to -f. Older Apple sed
+-- also kept positional scripts verbatim. The CLI records the final file
+-- flag in cliEndsInFile (2184) and the last explicit source in cliExplicit
+-- (3456), which stays zero for a positional script.
+def psKeepEOF(m: MutBytes) : bool :=
+  r(m, 2184) != 0 || (legacyBSD(m) && r(m, 3456) = 0)
+
 partial def psReadText(m: MutBytes, execute: bool) : u64 :=
   if r(m, sErr()) != 0 then 0 else
   let i := psLoc(m);
   let c := psTake(m);
-  if c = none() && r(m, 2184) != 0 then 0 else
+  if c = none() && psKeepEOF(m) then 0 else
   if c = 10 && psFileEnd(m, i) then 0 else
   if c = 10 || c = none() then (if execute then 0 else bufPut(m, psScratch(), 10)) else
   if c = 92 then
     let j := psLoc(m);
     let d := psTake(m);
-    if (d = none() && r(m, 2184) != 0) || (d = 10 && psFileEnd(m, j)) then bufPut(m, psScratch(), 92) else
+    if (d = none() && psKeepEOF(m)) || (d = 10 && psFileEnd(m, j)) then bufPut(m, psScratch(), 92) else
     if d = none() || (d = 10 && !psGNU(m) && psExprEnd(m, j)) then
       (if execute then 0 else bufPut(m, psScratch(), 10))
     else
@@ -2931,6 +2947,35 @@ def cliFinish(m: MutBytes) : u64 :=
   let size := bufLen(m,scriptBuf());
   let term := bufPut(m,scriptBuf(),0);
   w(m,add(scriptBuf(),8),size)
+-- Read the OS major once in Apple mode, even when cross-built. macOS 26
+-- introduced the newer sed behavior. An unavailable plist keeps that default.
+def cliLegacy(major: u64) : bool := major > 0 && major < 26
+
+theorem sedVersionBoundary() :
+  !cliLegacy(0) && cliLegacy(15) && !cliLegacy(26) && !cliLegacy(27) := by decide
+
+partial def cliSkipBlanks(b: Bytes, i: u64) : u64 :=
+  if i >= byteLen(b) || !space(byteGet(b,i)) then i else cliSkipBlanks(b,i+1)
+
+partial def cliVersion(xml: Bytes, i: u64) : u64 :=
+  if i >= byteLen(xml) then 0 else
+  let key := lit("<key>ProductVersion</key>");
+  if byteGet(xml,i) != 60 || !cliEqual(xml,i,key,0,byteLen(key)) then cliVersion(xml,i+1) else
+  let tag := cliSkipBlanks(xml,add(i,byteLen(key)));
+  let open := lit("<string>");
+  if !cliEqual(xml,tag,open,0,byteLen(open)) then 0 else
+  cliDecimal(xml,add(tag,byteLen(open)),0)
+
+def cliOldMac() : bool uses [Io] :=
+  let fd := ioOpen(lit("/System/Library/CoreServices/SystemVersion.plist"));
+  if fd = none() then false else
+  let xml := byteBuf(4096);
+  let n := ioRead(fd,byteBufMutBytes(xml));
+  let closed := ioClose(fd);
+  let major := if n > byteBufLen(xml) then 0 else cliVersion(byteBufSlice(xml,0,n),0);
+  let drop := byteBufDrop(xml);
+  cliLegacy(major)
+
 partial def cliArgs(m: ByteBuf) : ByteBuf uses [Io,Cli] :=
   let env := byteBuf(0);
   let n := Cli.environ(mutBuf(env));
@@ -2940,6 +2985,8 @@ partial def cliArgs(m: ByteBuf) : ByteBuf uses [Io,Cli] :=
   if val(byteBufBytes(a),sDone()) != 0 then a else
   let parsed := val(byteBufBytes(a),sErr()) = 0;
   let f := if parsed then cliFinish(byteBufMutBytes(a)) else 0;
+  let apple := !has(val(byteBufBytes(a),sFlags()),256);
+  let version := if apple && cliOldMac() then cliSet(byteBufMutBytes(a),32768) else 0;
   let err := val(byteBufBytes(a),sErr());
   let help := if err = 1 then cliHelp(Io.stderr) else
     if parsed && err = 4 && has(val(byteBufBytes(a),sFlags()),128) then ioWrite(Io.stderr,lit("fsed: no input files\n")) else 0;

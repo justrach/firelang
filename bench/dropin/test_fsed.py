@@ -130,6 +130,15 @@ def options(s):
     for expr in ('a\\', 'a\\\n'):
         s.check(['-e', expr, '-e', 'p'], b'line\n')
     if not s.gnu:
+        # On older Apple releases the final newline depends on whether
+        # text came from a positional argument, an expression or a file.
+        for command in ('a', 'i', 'c'):
+            script = '1' + command + '\\\ntext'
+            for ending in ('', '\n'):
+                source = script + ending
+                s.check([source], b'one\ntwo\n')
+                s.check(['-e', source], b'one\ntwo\n')
+                s.check(['-f', 'edit.sed'], b'one\ntwo\n', files={'edit.sed': source.encode()})
         s.check(['-l', '2,4d'])
         s.check(['-H', r's/a\+/Z/g'], WORDS)
 
@@ -296,6 +305,9 @@ def stream(s):
         s.check([script], b'left\0right\nnext\n')
     for script in ('y/abc/bca/', r'y/\n/:/'):
         s.check([script], b'first\n' + b'abca' * 32767 + b'\nabc\nlast')
+    if not s.gnu:
+        for script in ('N;s/a*/#&/g', 'N;s/^/#/', 'N;s/a*/#/', 'N;s/.$/!/', 'N;s/a*/+&/2'):
+            s.check([script], b'\nmore\na\nnext\naa\nline\n')
     # Check boundaries on either side of common input and output chunk sizes.
     for n in (4095, 4096, 4097, 65535, 65536, 65537, 131071, 131072, 131073, 1048579):
         data = b'x' * (n - 3) + b'end\nmid\nafter end'
