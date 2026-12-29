@@ -256,6 +256,8 @@ Select `primary_only` for a single comparison of the five tools on one hosted Ma
 
 With `macos_source`, the hosted Mac prepares the corpus and Blood checkouts in a private Darwin temporary directory. It removes the checkout and private compiler databases after the idle checks and comparison, or before replacing a stale build. This keeps bulk file deletion out of the interval between compilation and the first idle observation.
 
+Direct source sessions record six five-second CPU idle readings in `prebuild.json` after the Fire checks and before resolving Blood’s branch. Compare these readings with the preflight log to see whether the host was already busy before compilation. The diagnostic runs once and has no effect on eligibility.
+
 After each rejected preflight, verified macOS sessions record a `busy` event with a snapshot of CPU usage grouped by service category. In this diagnostic, 100% means one core. Unrecognized processes contribute to `other`, and a missing snapshot is recorded as `null`. Only the six `iostat` readings determine whether a window passes.
 
 The workflow checks all five Blood executable hashes and the live commit after each build and again immediately before timing. While waiting for a quiet Mac it repeats the same check between windows after every fourth failed 30-second window, as long as another window remains. This lets it discard an obsolete build early. A passing window still has to be followed by a successful launch check.

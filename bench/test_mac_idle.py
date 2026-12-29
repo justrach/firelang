@@ -149,6 +149,16 @@ class ToolSessionTest(unittest.TestCase):
     def commands(self, suite):
         return [c.args[0] for c in self.prepare(suite) if 'bench/mac_idle.py' in c.args[0]]
 
+    def test_prebuild_activity_keeps_all_observations(self):
+        values = [7, 95, 86, 100, 90, 97]
+        with TemporaryDirectory() as directory, patch.object(measure, 'OUT', measure.Path(directory)), \
+                patch.object(mac_idle, 'sample', side_effect=values) as read, \
+                patch.object(mac_idle, 'mac_cpu_groups', return_value=None):
+            measure.prebuild_activity()
+            self.assertEqual([call.args for call in read.call_args_list], [(5,)] * 6)
+            self.assertEqual(json.loads((measure.OUT / 'prebuild.json').read_text()),
+                             dict(source='iostat', interval=5, idle_pct=values, cpu_pct_per_core=None))
+
     def test_direct_source_still_checks_freshness_and_idle(self):
         with patch.dict(measure.os.environ, FIRE_MEASURE_MACOS_SOURCE='1'):
             for suite in self.fresh_suites:
@@ -157,8 +167,10 @@ class ToolSessionTest(unittest.TestCase):
                     self.assertEqual((out, ref, jobs, macos_source, shared_stage),
                                      (measure.Path('tmp/blood'), 'dev', 2, True, True))
                     cleanup.callback(closed.append, True)
-                with self.subTest(suite=suite), patch.object(measure.build_blood_dev, 'build', side_effect=build) as call:
+                with self.subTest(suite=suite), patch.object(measure, 'prebuild_activity') as baseline, \
+                        patch.object(measure.build_blood_dev, 'build', side_effect=build) as call:
                     idle = self.prepare(suite)[-1]
+                    baseline.assert_called_once_with()
                     call.assert_called_once()
                     self.assertEqual(closed, [True])
                     self.assertIn('--verify-blood-dev', idle.args[0])

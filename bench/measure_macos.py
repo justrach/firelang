@@ -17,6 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 import check_audit_policy as audit
+import mac_idle
 from check_1brc import exact
 from dropin import build_blood_dev
 from hbench import run as hbench
@@ -130,6 +131,17 @@ def sample_verified(tmp, name):
     return int(failed)
 
 
+def prebuild_activity():
+    # Take one diagnostic window after Fire tests and extraction. Resolving
+    # dev afterwards keeps this observation outside the freshness interval.
+    values = [mac_idle.sample(5) for _ in range(6)]
+    with (OUT / 'prebuild.json').open('x') as log:
+        json.dump(dict(source='iostat', interval=5, idle_pct=values,
+                       cpu_pct_per_core=mac_idle.mac_cpu_groups()), log)
+        log.write('\n')
+    print('Before Blood build, diagnostic idle percentages', values)
+
+
 def verified_session(tmp, name):
     for attempt in range(1, MAX_DEV_BUILDS + 1):
         # Leave the checkout and private compiler databases alone until
@@ -184,6 +196,8 @@ def tools(tmp, only=None):
         subprocess.run([*PYTHON, f'bench/dropin/test_{tool}.py', fire / tool], check=True)
 
     if only in VERIFIED_SESSIONS:
+        if os.environ.get('FIRE_MEASURE_MACOS_SOURCE') == '1':
+            prebuild_activity()
         return verified_session(tmp, only)
 
     # Resolve once, then use the same five binaries for every session.
