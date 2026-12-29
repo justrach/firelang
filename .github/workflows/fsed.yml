@@ -1,0 +1,103 @@
+name: Stream editor compatibility and measurements
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/fire-setup
+        with:
+          host: macos-arm64
+          scope: native
+      - name: Build all three targets from the same source
+        run: |
+          mkdir -p evidence guests .fire-build/tools
+          source=examples/tools/pure/fsed.fire
+          ./firec build --release "$source" -o .fire-build/tools/fsed
+          ./firec build --release --target linux-x64 "$source" -o guests/fsed
+          ./firec build --release --target windows-x64 "$source" -o guests/fsed.exe
+          ./firec --axioms "$source" > evidence/fsed.axioms
+          nm .fire-build/tools/fsed > evidence/fsed.nm
+          otool -L .fire-build/tools/fsed > evidence/fsed.libraries
+          shasum -a 256 "$source" .fire-build/firec .fire-build/tools/fsed guests/* > evidence/sha256.txt
+          { git rev-parse HEAD; sw_vers; sysctl hw.logicalcpu machdep.cpu.brand_string; } > evidence/host.txt
+          python -B - <<'PY'
+          from pathlib import Path
+          from bench.check_audit_policy import Report, check_binary
+          report = Report()
+          check_binary(report, Path('.fire-build/tools/fsed'), 'fsed')
+          if report.failed():
+              raise SystemExit('fsed link audit failed')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fsed-guests
+          path: guests/
+      - name: Compare Apple sed and pinned xPack GNU sed 4.9
+        shell: bash
+        run: |
+          set -eo pipefail
+          archive=xpack-sed-4.9.0-3-darwin-arm64.tar.gz
+          curl --proto '=https' --retry 3 -fsSL "https://github.com/xpack-dev-tools/sed-xpack/releases/download/v4.9.0-3/$archive" -o "$archive"
+          echo "38341252e6693fd63d641d33faeff1addef383744af4bf983999948df2f01929  $archive" | shasum -a 256 -c -
+          mkdir xpack
+          tar -xzf "$archive" --strip-components=1 -C xpack
+          python -I -B tools/daytona_sed.py --verify-reference xpack/bin/gsed
+          python -B bench/dropin/test_fsed.py .fire-build/tools/fsed --gnu --reference xpack/bin/gsed | tee evidence/xpack.log
+          python -B bench/dropin/test_fsed.py .fire-build/tools/fsed | tee evidence/apple.log
+      - name: Measure only after both conformance suites pass
+        shell: bash
+        run: |
+          python -B bench/dropin/bench_corpora.py fetch --root "$RUNNER_TEMP/sed" --splits held
+          cp "$RUNNER_TEMP/sed/held/manifest.json" evidence/
+          cat > "$RUNNER_TEMP/measure.sh" <<'SCRIPT'
+          set -eu
+          suite=(python -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --only sed --locale C --threads 1 --rounds 6 --warmups 2 --split held --corpus-root "$RUNNER_TEMP/sed")
+          "${suite[@]}" --sed-reference xpack/bin/gsed --out evidence/xpack.json
+          "${suite[@]}" --out evidence/apple.json
+          SCRIPT
+          python -B bench/mac_idle.py --log evidence/idle.jsonl --min-idle 90 --median-idle 95 --attempts 10 -- bash "$RUNNER_TEMP/measure.sh"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsed-macos
+          path: evidence/
+
+  guests:
+    needs: build
+    if: always() && !cancelled()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: fsed-guests
+          path: guests
+      - if: runner.os == 'Linux'
+        run: |
+          chmod +x guests/fsed
+          python -I -B tools/daytona_sed.py --verify-candidate guests/fsed
+          python -B bench/dropin/test_fsed.py guests/fsed
+      - if: runner.os == 'Windows'
+        run: python -I -B tools/daytona_sed.py --verify-candidate guests/fsed.exe

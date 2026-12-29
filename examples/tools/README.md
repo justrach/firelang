@@ -1,8 +1,8 @@
-# Five Fire utilities and a source navigator
+# Six Fire utilities and a source navigator
 
-## Download the five standalone tools
+## Download the standalone tools
 
-Choose a `fire-tools` archive from the [release assets](https://github.com/justrach/firelang/releases) or the [Fire downloads workflow](../../.github/workflows/downloads.yml). Each contains **`fgrep`, `ffd`, `fdu`, `fjq` and `fawk`**. Pick `x64` for Intel/AMD x86-64 or `arm64` for Apple Silicon and other 64-bit ARM machines.
+Choose a `fire-tools` archive from the [release assets](https://github.com/justrach/firelang/releases) or the [Fire downloads workflow](../../.github/workflows/downloads.yml). Released archives through 0.0.3.15 contain **`fgrep`, `ffd`, `fdu`, `fjq` and `fawk`**. New builds also include [`fsed`](fsed.md). Pick `x64` for Intel/AMD x86-64 or `arm64` for Apple Silicon and other 64-bit ARM machines.
 
 | OS | Archive (replace `VERSION` and `CPU`) |
 |---|---|
@@ -12,7 +12,7 @@ Choose a `fire-tools` archive from the [release assets](https://github.com/justr
 
 **Check the version.** **v0.0.3.11** and the [source build](#build-or-test-the-archives) provide native Fire tools for all six targets. In v0.0.3.10, only the Apple Silicon macOS kit used Fire. The other five used Go, with different command syntax and behavior. Releases through v0.0.3.2 used Go for all six.
 
-Compare the archive's SHA-256 with the entry in a trusted release `SHA256SUMS` before extracting it. Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS or `Get-FileHash FILE -Algorithm SHA256` in PowerShell. Each archive unpacks to one directory named after the archive without its extension, containing five independent binaries (`.exe` on Windows), `VERSION`, `LICENSE` and a second `SHA256SUMS` for the contents. Run the tools in place or copy just the commands you need. No Fire installation is required. Use explicit paths if your system already has an `fgrep`.
+Compare the archive's SHA-256 with the entry in a trusted release `SHA256SUMS` before extracting it. Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS or `Get-FileHash FILE -Algorithm SHA256` in PowerShell. Each archive unpacks to one directory named after the archive without its extension, containing the independent binaries (`.exe` on Windows), `VERSION`, `LICENSE` and a second `SHA256SUMS` for the contents. Run the tools in place or copy just the commands you need. No Fire installation is required. Use explicit paths if your system already has an `fgrep`.
 
 For native Fire archives, replace `VERSION` with the version in the filename:
 
@@ -40,7 +40,7 @@ sh tools/package_tools.sh dist/utilities
 (cd dist/utilities && shasum -a 256 -c SHA256SUMS)  # or sha256sum -c SHA256SUMS
 ```
 
-The packager runs `./firec build --release --target` for each of the five `examples/tools/pure/*.fire` programs on `macos-x64`, `macos-arm64`, `linux-x64`, `linux-x64-v3`, `linux-arm64`, `windows-x64` and `windows-arm64`. It writes seven native archives, `VERSION` and `SHA256SUMS`. There is no Go fallback. Of the two for x64 Linux, take `linux-x64-v3` on a CPU with AVX2 and BMI2 (2013 and later): it scans faster, and [on an older CPU](../../docs/language.md#x86-64-v3) it stops with a message and status 127. `linux-x64` runs everywhere. Both are static.
+The packager runs `./firec build --release --target` for each of the six `examples/tools/pure/*.fire` programs on `macos-x64`, `macos-arm64`, `linux-x64`, `linux-x64-v3`, `linux-arm64`, `windows-x64` and `windows-arm64`. It writes seven native archives, `VERSION` and `SHA256SUMS`. There is no Go fallback. Of the two for x64 Linux, take `linux-x64-v3` on a CPU with AVX2 and BMI2 (2013 and later): it scans faster, and [on an older CPU](../../docs/language.md#x86-64-v3) it stops with a message and status 127. `linux-x64` runs everywhere. Both are static.
 
 On each target, extract the matching archive and run this command from the checkout, replacing `EXTRACTED_DIR` with the directory containing the binaries:
 
@@ -48,9 +48,9 @@ On each target, extract the matching archive and run this command from the check
 python3 -I tools/portable/smoke.py EXTRACTED_DIR
 ```
 
-On Windows, use `py -3 -I tools/portable/smoke.py EXTRACTED_DIR`. Despite its historical path, the script checks the manifest and exercises only the five native Fire tools. For Unix conformance checks, see [the differential test suites](#conformance-and-held-out-benchmark).
+On Windows, use `py -3 -I tools/portable/smoke.py EXTRACTED_DIR`. Despite its historical path, the script checks the manifest and exercises the six native Fire tools. For Unix conformance checks, see [the differential test suites](#conformance-and-held-out-benchmark).
 
-For x64 Linux or Windows guest checks, [the Daytona runner](../../tools/daytona_tools.py) takes the archives in `dist/portable-tools`, verifies the checksums, and sends only the five executables and synthetic fixtures to private, network-blocked sandboxes. It checks for sandbox destruction and writes a sanitized report to `.fire-build/portable-tools/daytona.json`. This is optional and may incur compute charges. Use the hidden terminal prompt or `DAYTONA_API_KEY`, never a key in the command line. Omit `--os windows` to run both guests.
+For x64 Linux or Windows guest checks, [the Daytona runner](../../tools/daytona_tools.py) takes the archives in `dist/portable-tools`, verifies the checksums, and sends only the six executables and synthetic fixtures to private, network-blocked sandboxes. It checks for sandbox destruction and writes a sanitized report to `.fire-build/portable-tools/daytona.json`. This is optional and may incur compute charges. Use the hidden terminal prompt or `DAYTONA_API_KEY`, never a key in the command line. Omit `--os windows` to run both guests.
 
 ```sh
 uv run --no-project --python 3.13 --with 'daytona[v0-sdk]==2.12.0' python -I -B tools/daytona_tools.py --os windows
@@ -68,7 +68,7 @@ On a POSIX host, compare two or more **extracted** kits of the same architecture
 
 ## Native Fire build and command reference
 
-Build all five standalone pure-Fire drop-in CLIs (`fgrep`, `ffd`, `fdu`, `fjq`, `fawk`) plus `fnav` on Apple Silicon (with macOS Command Line Tools) or Linux (`x86_64` / `aarch64`) using the bootstrapped compiler (zero `tools_os.c`, zero `--lib`, zero `--system` for the five CLIs, no external JSON C library). From the repository root:
+Build all six standalone pure-Fire drop-in CLIs (`fgrep`, `ffd`, `fdu`, `fjq`, `fawk`, `fsed`) plus `fnav` on Apple Silicon (with macOS Command Line Tools) or Linux (`x86_64` / `aarch64`) using the bootstrapped compiler (zero `tools_os.c`, zero `--lib`, zero `--system` for the five CLIs, no external JSON C library). From the repository root:
 
 ```sh
 ./examples/tools/build.sh
@@ -86,15 +86,15 @@ t=.fire-build/tools
 ./firec code --demo-tools  # all six through the offline agent
 ```
 
-To cross-build static musl Linux binaries of the five pure-Fire CLIs (`aarch64` or `x86_64`, requires `zig`):
+To cross-build static musl Linux binaries of the six pure-Fire CLIs (`aarch64` or `x86_64`, requires `zig`):
 
 ```sh
 FIRE_LINUX_ARCH=aarch64 ./examples/tools/build_linux.sh  # or FIRE_LINUX_ARCH=x86_64
 ```
 
-Both build scripts compile the five checked Fire programs in `examples/tools/pure/` with `./firec build --release`. The generic C shims are `runtime/os.c`, `runtime/heap.c` and `runtime/float.c`. Native Windows builds use `runtime/os_win.c` in place of `runtime/os.c`. These C files are outside the proof boundary.
+Both build scripts compile the six checked Fire programs in `examples/tools/pure/` with `./firec build --release`. The generic C shims are `runtime/os.c`, `runtime/heap.c` and `runtime/float.c`. Native Windows builds use `runtime/os_win.c` in place of `runtime/os.c`. These C files are outside the proof boundary.
 
-`examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the five utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds only the five utilities for Linux. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
+`examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the six utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds only the five utilities for Linux. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
 
 Run these commands from the repository root. The first command counts physical lines in each full C shim, including comments and code for other platforms. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
 
@@ -120,6 +120,7 @@ python3 -B bench/check_audit_policy.py --source-only --os-targets linux
 | [`ffd`](pure/ffd.fire) | `ffd -e fire -t f . examples` | Find files with ignore rules, Unicode properties, custom output, `--owner` and color. On Unix, use `-x` or `-X` to run commands. |
 | [`fdu`](pure/fdu.fire) | `fdu -sk examples` | Total disk usage, count hard links once, show apparent sizes with `-b` or modification times with `--time`. |
 | [`fjq`](pure/fjq.fire) | `fjq -r '.name' package.json` | Filter JSON and NDJSON, load modules and process large documents with `--stream`. |
+| [`fsed`](pure/fsed.fire) | `fsed -E 's/[0-9]+/#/g' data.csv` | Stream edits with GNU and Apple syntax. See [options, examples and limits](fsed.md). |
 | [`fawk`](pure/fawk.fire) | `fawk -F, '{print $1}' data.csv` | Process delimited text with pattern-action rules, associative arrays and built-in functions. |
 
 The [differential tests](../../bench/dropin/) show what is covered on each platform. Some host-specific behavior varies by utility version and locale.
@@ -205,10 +206,10 @@ def ringRows() : u64 uses [Files.Read]
 
 Keep the four tool implementations and their trust boundaries distinct:
 
-1. **Five standalone pure-Fire drop-in CLIs** use checked Fire and the unproved shims listed above. Each program has its own capabilities and imports. After building the native tools, print the compiler's trust manifest and inspect the symbols and shared libraries for the same build.
+1. **Six standalone pure-Fire drop-in CLIs** use checked Fire and the unproved shims listed above. Each program has its own capabilities and imports. After building the native tools, print the compiler's trust manifest and inspect the symbols and shared libraries for the same build.
 
    ```sh
-   for tool in fdu ffd fgrep fjq fawk; do
+   for tool in fdu ffd fgrep fjq fawk fsed; do
        ./firec --axioms "examples/tools/pure/$tool.fire" || exit 1
        binary=".fire-build/tools/$tool"
        nm "$binary" || exit 1
@@ -226,6 +227,7 @@ Keep the four tool implementations and their trust boundaries distinct:
    | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
    | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
+   | `fsed` | `checked` / `verified` | `Io, Cli, Proc` | 17 (17 `runtime/os.c`) | `none` |
 
    The [CI audit](../../docs/ci.md) checks for unexpected runtime symbols and library dependencies. A verified function still relies on its imported C functions.
 
@@ -239,7 +241,7 @@ Run the strict differential drop-in suites against the built native pure-Fire bi
 
 ```sh
 ./examples/tools/build.sh
-for tool in fdu ffd fgrep fjq fawk; do
+for tool in fdu ffd fgrep fjq fawk fsed; do
     python3 -B "bench/dropin/test_${tool}.py" ".fire-build/tools/$tool" || exit 1
 done
 python3 -B bench/dropin/test_realworld_fuzz.py --tools-dir .fire-build/tools

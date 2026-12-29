@@ -15,7 +15,7 @@ out=${1:-$default_out}
 mkdir -p "$out"
 
 set --
-for tool in fgrep ffd fdu fjq fawk; do
+for tool in fgrep ffd fdu fjq fawk fsed; do
     ./firec build --release --target "$firec_target" "examples/tools/pure/$tool.fire" -o "$out/$tool" &
     set -- "$@" "$!"
 done
@@ -25,4 +25,4 @@ for pid do
 done
 [ "$failed" = 0 ] || exit 1
 
-echo "Built Linux $arch fgrep ffd fdu fjq fawk in $out/"
+echo "Built Linux $arch fgrep ffd fdu fjq fawk fsed in $out/"

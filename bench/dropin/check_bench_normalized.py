@@ -98,6 +98,93 @@ class ComparisonTest(unittest.TestCase):
         env = bench.make_env(Path('home'), 'en_US.UTF-8')
         self.assertEqual((env['LANG'], env['LC_ALL']), ('en_US.UTF-8', 'en_US.UTF-8'))
 
+    def test_sed_workloads(self):
+        names = {'literal', 'range', 'delete', 'captures', 'translate', 'hold-branch', 'multiline'}
+        for split in (None, 'dev'):
+            self.assertFalse(any(k.startswith('sed-') for k in cases(split=split)))
+            rows = bench.build_workloads({'sed': 'sed'}, Path('fire'), None, 1, split=split)
+            self.assertEqual({r['name'] for r in rows}, {'sed-' + n for n in names})
+            if split:
+                self.assertEqual(len({r['ref_cmd'][-1] for r in rows}), len(rows))
+            for row in rows:
+                self.assertEqual((row['tool'], row['norm'], row['time_ref']), ('sed', 'bytes', True))
+                self.assertFalse(bench.parallel_workload(row))
+                self.assertIsNone(row['blood_cmd'])
+                self.assertEqual(row['cand_cmd'], [str(Path('fire/fsed')), *row['ref_cmd'][1:]])
+
+    def test_sed_options(self):
+        base = ['bench', '--candidate-dir', 'fire']
+        with patch.object(bench, 'run_benchmark') as run, patch.object(sys, 'stderr', io.StringIO()):
+            for extra in (['--only', 'sed', '--threads', '4'], ['--only', 'sed', '--parallel-only'],
+                          ['--only', 'fsed', '--blood-dir', 'blood'], ['--sed-reference', 'gsed']):
+                with patch.object(sys, 'argv', base + extra), self.assertRaises(SystemExit):
+                    bench.main()
+            run.assert_not_called()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'gsed'
+            argv = ['bench', '--only', 'sed', '--sed-reference', str(path), '--candidate-dir', directory]
+            with patch.object(sys, 'argv', argv):
+                with self.assertRaisesRegex(SystemExit, 'missing executable sed reference'):
+                    bench.main()
+                path.touch(mode=0o755)
+                with self.assertRaisesRegex(SystemExit, 'missing executable candidate: .*fsed'):
+                    bench.main()
+
+    def test_sed_gnu_alias_and_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'dev').mkdir()
+            (root / 'dev/manifest.json').write_text('{}')
+            for name in ('sed', 'fsed'):
+                (root / name).write_bytes(name.encode())
+                (root / name).chmod(0o755)
+            ref = root / 'gsed'
+            ref.symlink_to(root / 'sed')
+            calls = []
+
+            def invoke(cmd, cwd, env):
+                binary = Path(cmd[0])
+                self.assertEqual(binary.name, 'gsed')
+                calls.append((binary.resolve().name, cmd[1:]))
+                return subprocess.CompletedProcess(cmd, 0, b'line\n', b''), 1.0
+
+            report = root / 'report.json'
+            argv = ['bench', '--only', 'fsed', '--candidate-dir', directory, '--sed-reference', str(ref),
+                    '--split', 'dev', '--corpus-root', directory, '--rounds', '1', '--warmups', '0',
+                    '--out', str(report)]
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', io.StringIO()), \
+                    patch.object(bench, 'find_ref_tools', side_effect=AssertionError), \
+                    patch.object(bench, 'time_cmd', invoke):
+                bench.main()
+            data = json.loads(report.read_text())
+            self.assertEqual(data['references'], {'sed': str(ref)})
+            self.assertEqual(data['reference_sha256'], {'sed': bench.sha256_bytes(b'sed')})
+            self.assertEqual(data['candidate_sha256'], {'sed': bench.sha256_bytes(b'fsed')})
+            self.assertEqual(data['threads'], 1)
+            self.assertEqual(len(data['results']), 7)
+            for i, row in enumerate(data['results']):
+                self.assertEqual(row['candidate_name'], 'gsed')
+                self.assertEqual(calls[4*i:4*i+4], [('sed', row['args']), ('fsed', row['args'])] * 2)
+                self.assertEqual(row['cand_samples_ms'], [1.0])
+                self.assertEqual(row['ref_samples_ms'], [1.0])
+                self.assertNotIn('blood_samples_ms', row)
+
+    def test_sed_parity_rejection(self):
+        row = bench.build_workloads({'sed': 'sed'}, Path('fire'), None, 1)[0]
+        good = subprocess.CompletedProcess([], 0, b'one\ttwo\n', b'')
+        for code, data, err in [(1, good.stdout, b''), (0, b'one two\n', b''),
+                                (0, good.stdout[:-1], b''), (0, good.stdout, b'error')]:
+            bad = subprocess.CompletedProcess([], code, data, err)
+            # Candidate fails at preflight or after both roles have recorded a sample.
+            for before in (1, 4):
+                replies = [(good, 1.0)] * before + [(bad, 1.0)]
+                with patch.object(bench, 'time_cmd', side_effect=replies) as invoke:
+                    samples, _, failures, want = bench.measure(row, '.', {}, 0, 2)
+                self.assertEqual(invoke.call_count, len(replies))
+                self.assertEqual(want, (0, bench.sha256_bytes(good.stdout)))
+                self.assertEqual(set(failures), {'cand'})
+                self.assertFalse(any(samples.values()))
+
     def test_flat_package_pairs(self):
         self.assertFalse(any(k.startswith('jq-flat-') for k in cases(split='dev')))
         stub = SimpleNamespace(condition='.size >= 7', projection='.section')

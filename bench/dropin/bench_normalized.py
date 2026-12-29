@@ -23,8 +23,9 @@ TOOL_ALIASES = {
     'grep': 'grep', 'rg': 'grep', 'fgrep': 'grep',
     'jq': 'jq', 'fjq': 'jq',
     'awk': 'awk', 'fawk': 'awk',
+    'sed': 'sed', 'fsed': 'sed',
 }
-FIRE_BIN_NAME = {'du': 'fdu', 'fd': 'ffd', 'grep': 'fgrep', 'jq': 'fjq', 'awk': 'fawk'}
+FIRE_BIN_NAME = {'du': 'fdu', 'fd': 'ffd', 'grep': 'fgrep', 'jq': 'fjq', 'awk': 'fawk', 'sed': 'fsed'}
 BLOOD_BIN_NAME = {'du': 'bdu', 'fd': 'bfd', 'grep': 'bgrep', 'jq': 'bjq', 'awk': 'bawk'}
 
 
@@ -273,6 +274,36 @@ def normalize_output(data, mode):
     raise ValueError(f'unknown mode: {mode}')
 
 
+def sed_programs(split):
+    """Portable sed scripts. Each public question consumes a different file."""
+    lower = 'abcdefghijklmnopqrstuvwxyz'
+    upper = lower.upper()
+    if split:
+        held = split == 'held'
+        literal = 's|"name":|"module":|g' if held else 's|"version":|"release":|g'
+        yield 'literal', [literal, 'versions.ndjson']
+        yield 'range', ['-n', '2501,12500p' if held else '501,8500p', 'source.txt']
+        remove = ('tarball', 'integrity') if held else ('shasum', 'license')
+        yield 'delete', ['-e', f'/"{remove[0]}"/d', '-e', f'/"{remove[1]}"/d', 'pretty.json']
+        fields = r's/^([^,]*),([^,]*),([^,]*),/\3,\2,\1,/' if held else r's/^([^,]*),([^,]*),/\2,\1,/'
+        yield 'captures', ['-E', fields, 'table.csv']
+        yield 'translate', [f'y/{upper}/{lower}/' if held else f'y/{lower}/{upper}/', 'packages.tsv']
+        begin, end, records = '^Package: ', '^Section: ' if held else '^Version: ', 'packages.txt'
+        pairs = 'packages.ndjson' if held else 'crates.ndjson'
+    else:
+        # Generated fixtures are for quick local checks only.
+        yield 'literal', ['s|/api/v1/|/api/v3/|g', 'access.tsv']
+        yield 'range', ['-n', '101,350p', 'corpus_all.txt']
+        yield 'delete', ['-e', '/"latency_ms"/d', '-e', '/"trace"/d', 'events_pretty.json']
+        yield 'captures', ['-E', 's/^([^\t]+)\t([^\t]+)\t/\\2\t\\1\t/', 'access.tsv']
+        yield 'translate', [f'y/{lower}/{upper}/', 'corpus_all.txt']
+        begin, end, records = '"status"', '"tags"', 'events_pretty.json'
+        pairs = 'events.ndjson'
+    # Branch to the end of the script unless this line completes a pair.
+    yield 'hold-branch', ['-n', '-e', f'/{begin}/h', '-e', f'/{end}/!b', '-e', 'H;x;p', records]
+    yield 'multiline', ['-n', r'N;s/\n/ /;p', pairs]
+
+
 def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split=None, *,
                     flat_jq=False, everyday_awk=False, grep_definitions=False):
     cases = []
@@ -332,6 +363,14 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
                 add('jq', f'jq-flat-{query}-{form}', [refs['jq'], *args], ['fjq', *args], ['bjq', *args],
                     '.', note=f'public package records ({split})')
         return cases
+
+    if 'sed' in refs:
+        source = f'public corpus ({split})' if split else 'generated fixtures'
+        for name, args in sed_programs(split):
+            add('sed', f'sed-{name}', [refs['sed'], *args], ['fsed', *args], None,
+                '.', note=f'{source}, single worker, cold process, filesystem cache uncontrolled')
+        if len(refs) == 1:
+            return cases
 
     if split:
         import bench_corpora
@@ -566,10 +605,17 @@ def parallel_workload(w):
 
 
 def run_benchmark(args):
-    refs = find_ref_tools()
     cand_dir = args.candidate_dir.resolve() if args.candidate_dir else None
     blood_dir = args.blood_dir.resolve() if args.blood_dir else None
     selected = {TOOL_ALIASES[t] for t in args.only} if args.only else {'du', 'fd', 'grep', 'jq', 'awk'}
+    # Standalone sed comparisons should not require fd, rg or jq to be installed.
+    refs = {} if selected == {'sed'} else find_ref_tools()
+    if 'sed' in selected:
+        sed = args.sed_reference or shutil.which('/usr/bin/sed') or shutil.which('sed')
+        if not sed or not Path(sed).is_file() or not os.access(sed, os.X_OK):
+            raise SystemExit(f'missing executable sed reference: {sed or "sed"}')
+        # Preserve the basename of a user-supplied gsed symlink.
+        refs['sed'] = str(Path(sed).absolute())
 
     if args.parallel_only:
         if not args.split or args.threads < 2 or not cand_dir:
@@ -620,6 +666,14 @@ def run_benchmark(args):
         workloads = build_workloads(refs, cand_dir, blood_dir, args.threads, corpus_files, args.split,
                                     flat_jq=args.flat_jq, everyday_awk=args.everyday_awk,
                                     grep_definitions=args.grep_definitions)
+        if cand_dir and 'sed' in selected and Path(refs['sed']).name == 'gsed':
+            # fsed selects its GNU dialect through argv[0]. Keep every script
+            # and flag identical and continue hashing the original candidate.
+            alias = root / 'gsed'
+            alias.symlink_to(cand_dir / FIRE_BIN_NAME['sed'])
+            for w in workloads:
+                if w['tool'] == 'sed':
+                    w['cand_cmd'][0] = str(alias)
         results = []
         rejected_grep = []
         for w in workloads:
@@ -670,6 +724,9 @@ def run_benchmark(args):
                 'eq_ref': eq_ref,
                 'ratio_vs_ref': ratio_ref,
             }
+            if w['tool'] == 'sed':
+                entry['args'] = w['ref_cmd'][1:]
+                entry['candidate_name'] = Path(w['cand_cmd'][0]).name if cand_dir else None
             if blood_dir:
                 entry.update({
                     'blood_samples_ms': samples['blood'],
@@ -743,6 +800,8 @@ def run_benchmark(args):
             report['supplement'] = 'everyday-awk'
         if args.grep_definitions:
             report['supplement'] = 'grep-definitions'
+        if 'sed' in selected:
+            report['reference_sha256'] = {'sed': sha256_file(Path(refs['sed']))}
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -754,12 +813,15 @@ def run_benchmark(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--candidate-dir', type=Path, help='Directory containing fdu, ffd, fgrep, fjq, fawk binaries')
+    parser.add_argument('--candidate-dir', type=Path, help='Directory containing the selected Fire binaries')
     parser.add_argument('--blood-dir', type=Path, help='Optional directory containing bdu, bfd, bgrep, bjq, bawk binaries')
     parser.add_argument('--reference-only', action='store_true', help='Run reference baselines & oracles only')
     parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
-    parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append', help='Restrict to specific tool(s)')
+    parser.add_argument('--only', choices=sorted(TOOL_ALIASES), action='append',
+                        help='Restrict to specific tool(s). Use --only sed to compare fsed with the host sed.')
+    parser.add_argument('--sed-reference', type=Path,
+                        help='Override the host sed with this executable. A gsed basename selects GNU mode for fsed.')
     supplement = parser.add_mutually_exclusive_group()
     supplement.add_argument('--grep-definitions', action='store_true', help='Only recursive source lookups with nonempty output')
     supplement.add_argument('--everyday-awk', action='store_true', help='Only six single-worker awk questions on a public split')
@@ -779,6 +841,11 @@ def main():
         parser.error('pass both --corpus-root and --split for public data')
     if args.reference_only and (args.candidate_dir or args.blood_dir):
         parser.error('--reference-only cannot be combined with a candidate or Blood')
+    if any(TOOL_ALIASES[t] == 'sed' for t in args.only or []):
+        if args.threads != 1 or args.parallel_only or args.blood_dir:
+            parser.error('sed requires --threads 1 and a host comparison without --parallel-only or --blood-dir')
+    elif args.sed_reference:
+        parser.error('--sed-reference requires --only sed')
     if args.flat_jq:
         if not args.split or args.threads != 1 or args.parallel_only or any(TOOL_ALIASES[t] != 'jq' for t in args.only or []):
             parser.error('--flat-jq needs a public split, --threads 1 and only jq')

@@ -1,6 +1,6 @@
 name: Regression tests
 
-# The compiler, the runtime and the five command line tools on x64 Linux, with qemu also ARM64 Linux.
+# The compiler, the runtime and the six command line tools on x64 Linux, with qemu also ARM64 Linux.
 # Share the macOS checks with downloads.yml. Build Windows tests once on Linux.
 on:
   pull_request:
@@ -15,6 +15,7 @@ on:
       - 'bench/os_mac_mock.h'
       - 'bench/os_win_mock.h'
       - 'tools/portable/**'
+      - 'tools/daytona_sed.py'
       - '.github/actions/fire-setup/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
@@ -35,6 +36,7 @@ on:
       - 'bench/os_mac_mock.h'
       - 'bench/os_win_mock.h'
       - 'tools/portable/**'
+      - 'tools/daytona_sed.py'
       - '.github/actions/fire-setup/**'
       - 'examples/tools/pure/**'
       - 'bench/check_*'
@@ -95,17 +97,18 @@ jobs:
           python -B bench/dropin/check_bench_normalized.py
           python -B bench/dropin/check_blood_dev.py
           python -B bench/test_mac_idle.py
-      - name: Build the five tools
+      - name: Build the six tools
         run: |
           mkdir -p .fire-build/tools
-          for tool in fdu ffd fgrep fjq fawk; do
+          for tool in fdu ffd fgrep fjq fawk fsed; do
             ./firec build --release --target linux-x64 "examples/tools/pure/$tool.fire" -o ".fire-build/tools/$tool"
           done
-      - name: Full audit including hbench, proof cache, the five differential suites and Lean
+      - name: Full audit including hbench, proof cache, the six differential suites and Lean
         run: |
           python -B bench/check_fdu_limits.py
+          python -I -B tools/daytona_sed.py --verify-candidate .fire-build/tools/fsed
           python -B bench/check_audit_policy.py --require-lean --os-targets linux
-      - name: The five tools on random input
+      - name: Random input checks
         run: |
           python -B bench/dropin/fuzz_walk.py .fire-build/tools/ffd .fire-build/tools/fdu
           python -B bench/dropin/fuzz_fgrep.py .fire-build/tools/fgrep
@@ -139,10 +142,10 @@ jobs:
         with:
           host: linux-x64
           scope: native
-      - name: Build and compare all five linux-x64-v3 tools against the host references
+      - name: Build and compare all six linux-x64-v3 tools against the host references
         run: |
           mkdir -p .fire-build/tools/v3
-          for tool in fdu ffd fgrep fjq fawk; do
+          for tool in fdu ffd fgrep fjq fawk fsed; do
             binary=".fire-build/tools/v3/$tool"
             ./firec build --release --target linux-x64-v3 "examples/tools/pure/$tool.fire" -o "$binary"
             python -B "bench/dropin/test_${tool}.py" "$binary"
@@ -167,6 +170,8 @@ jobs:
         run: sh examples/tools/build.sh
       - name: Check directory traversal and output against this macOS version
         run: python -B bench/dropin/test_fdu.py .fire-build/tools/fdu
+      - name: Check the stream editor against Apple sed
+        run: python -B bench/dropin/test_fsed.py .fire-build/tools/fsed
       - name: Check the compiled tools
         run: python -B bench/check_compiled_security.py --tools-dir .fire-build/tools
       - name: Run the macOS release checks
@@ -195,7 +200,7 @@ jobs:
           path: windows
       - run: python -B bench/check_os_win.py --run windows/runtime
       - run: python -B bench/check_os_fire.py --run-windows windows/os
-      - name: The five tools
+      - name: The six tools
         shell: python
         run: |
           import os, pathlib, shutil, subprocess, sys
@@ -203,3 +208,4 @@ jobs:
           shutil.unpack_archive(archive, 'kit')
           kit, = pathlib.Path('kit').iterdir()
           subprocess.run([sys.executable, '-I', 'tools/portable/smoke.py', kit], check=True)
+          subprocess.run([sys.executable, '-I', 'tools/daytona_sed.py', '--verify-candidate', kit / 'fsed.exe'], check=True)

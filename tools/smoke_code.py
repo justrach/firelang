@@ -17,6 +17,11 @@ def smoke(kit, work):
         assert (kit / 'bootstrap' / name).read_bytes() == (ROOT / 'bootstrap' / name).read_bytes(), name
     for name in ('fire.png', 'ring.svg', 'shell.svg'):
         assert (kit / 'docs/assets' / name).is_file(), name
+    source = Path('examples/tools/pure/fsed.fire')
+    assert (kit / source).read_bytes() == (ROOT / source).read_bytes(), source
+    edited = subprocess.run([kit / 'bin/fsed', '-n', '2s/red/blue/p'], cwd=work, timeout=10,
+                            input=b'first\nred\nlast\n', check=True, capture_output=True)
+    assert (edited.stdout, edited.stderr) == (b'blue\n', b'')
     subprocess.run([kit / 'firecode', '--demo-tools'], cwd=kit, timeout=90, check=True)
 
     def around(path, status=0):

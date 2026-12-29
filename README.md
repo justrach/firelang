@@ -7,7 +7,7 @@
   <a href="https://firelang.si/#examples"><strong>Try Fire in your browser</strong></a> ·
   <a href="#downloads">Downloads</a> ·
   <a href="#build-from-a-checkout">Quickstart</a> ·
-  <a href="#five-command-line-tools">CLI tools</a> ·
+  <a href="#command-line-tools">CLI tools</a> ·
   <a href="docs/language.md">Language guide</a>
 </p>
 
@@ -82,9 +82,9 @@ next(7, 8) = 0
 
 On Windows, use `.\firec.cmd` in place of `./fire`. For an additional check with Lean 4, see [the proof guide](docs/formal-compiler-proofs.md). You can run `./fire verify examples/ring.fire -o ring-proof` with the [pinned Lean toolchain](lean-toolchain) and Z3 installed.
 
-## Five command-line tools
+## Command-line tools
 
-The utilities are [standalone Fire programs](examples/tools/pure/). To build them from the checkout on macOS or Linux, run the following in the same shell.
+The utilities are [standalone Fire programs](examples/tools/pure/). The checkout includes [`fsed`](examples/tools/fsed.md) for stream editing. Release archives through 0.0.3.15 contain the original five tools. To build them from the checkout on macOS or Linux, run the following in the same shell.
 
 ```sh
 sh bootstrap/build.sh --seed
@@ -101,6 +101,7 @@ export PATH="$PWD/.fire-build/tools:$PATH"
 | `fdu` | Count disk usage in KiB | `fdu -sk examples` |
 | `fjq` | Select a value from JSON | `echo '{"slots":[6,7,0]}' \| fjq '.slots[-1]'` |
 | `fawk` | Sum a column | `printf 'oak,4\noak,7\n' \| fawk -F, '{ total += $2 } END { print total }'` |
+| [`fsed`](examples/tools/fsed.md) | Replace text in a stream | `printf 'oak,4\n' \| fsed 's/oak/elm/g'` |
 
 Each tool has its own [compatibility tests](bench/dropin/) against host utilities. Behavior can vary by platform, locale and reference version. See the [tool guide](examples/tools/README.md) for supported options and the [benchmark protocol](bench/dropin/README.md#normalized-benchmark-runner) for how we compare performance.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that the table of capabilities and foreign symbols in examples/tools/README.md is what `./firec --axioms`
-says about the five tools today (AGENTS.md rule 10). `--write` puts the current one there."""
+says about the six tools today (AGENTS.md rule 10). `--write` puts the current one there."""
 from pathlib import Path
 import re
 import subprocess
@@ -27,7 +27,7 @@ def row(tool):
 
 
 def main():
-    want = ''.join(f'   {line}\n' for line in HEAD + [row(tool) for tool in ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')])
+    want = ''.join(f'   {line}\n' for line in HEAD + [row(tool) for tool in ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk', 'fsed')])
     text = README.read_text()
     found = re.findall(r'(?m)^   \| CLI \|.*\n(?:   \|.*\n)+', text)
     assert len(found) == 1, 'the README has not one such table'
@@ -35,7 +35,7 @@ def main():
         README.write_text(text.replace(found[0], want))
     elif found[0] != want:
         sys.exit(f'FAIL: examples/tools/README.md is not up to date, run {sys.argv[0]} --write. It should say\n{want}')
-    print('PASS: the trust table of the five tools')
+    print('PASS: the trust table of the six tools')
 
 
 if __name__ == '__main__':

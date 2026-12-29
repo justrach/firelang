@@ -1,0 +1,3931 @@
+-- fsed: a streaming editor in checked Fire. All program, buffer and pattern
+-- references are byte offsets into the same arena. The driver owns its I/O.
+-- Arena layout in bytes (all offsets are relative to the arena).
+-- 0..255 holds scalar state. 256..479 holds the dynamic buffer descriptors.
+-- Regex compiler and match state, CLI scratch and file descriptors occupy
+-- the rest of the first 4096 bytes. Allocation grows from there. Descriptors
+-- are (start,length,capacity) triples. Input blocks are reused across reads.
+def none() : u64 := 18446744073709551615
+def add(a: u64, b: u64) : u64 := Bit.add(a, b)
+def sub(a: u64, b: u64) : u64 := Bit.sub(a, b)
+def mul(a: u64, b: u64) : u64 := Bit.mul(a, b)
+def has(n: u64, b: u64) : bool := Bit.and(n, b) != 0
+def lower(c: u64) : u64 := if c >= 65 && c <= 90 then add(c, 32) else c
+def upper(c: u64) : u64 := if c >= 97 && c <= 122 then sub(c, 32) else c
+def digit(c: u64) : bool := c >= 48 && c <= 57
+def space(c: u64) : bool := c = 32 || c >= 9 && c <= 13
+def min2(x: u64, y: u64) : u64 := if x < y then x else y
+def max2(x: u64, y: u64) : u64 := if x > y then x else y
+def g(m: MutBytes, i: u64) : u64 := if i < byteLen(m) then byteGet(m,i) else 0
+def p(m: MutBytes, i: u64, x: u64) : u64 := if i < byteLen(m) then byteSet(m, i, Bit.and(x,255)) else 0
+def r(m: MutBytes, i: u64) : u64 := if byteLen(m) >= 8 && i <= byteLen(m) - 8 then byteGet64(m, i) else 0
+def w(m: MutBytes, i: u64, x: u64) : u64 := if byteLen(m) >= 8 && i <= byteLen(m) - 8 then byteSet64(m, i, x) else 0
+def val(m: Bytes, i: u64) : u64 := if byteLen(m) >= 8 && i <= byteLen(m) - 8 then byteGet64(m,i) else 0
+def mark(m: ByteBuf, i: u64, v: u64) : ByteBuf :=
+  let x := w(byteBufMutBytes(m), i, v);
+  m
+partial def endZ(m: Bytes, off: u64) : u64 :=
+  if off >= byteLen(m) || byteGet(m,off) = 0 then off else endZ(m,off+1)
+
+-- Scalar slots and descriptors. Each descriptor holds data, length and capacity.
+def sHeap() : u64 := 0
+def sFlags() : u64 := 8
+def sErr() : u64 := 16
+def sLine() : u64 := 24
+def sLast() : u64 := 32
+def sTerm() : u64 := 40
+def sSub() : u64 := 48
+def sPrevRx() : u64 := 56
+def sSep() : u64 := 64
+def sWidth() : u64 := 72
+def sFile() : u64 := 80
+def sFirst() : u64 := 88
+def sBadPos() : u64 := 96
+def sExit() : u64 := 104
+def sHoldTerm() : u64 := 112
+def sReason() : u64 := 120
+def sPc() : u64 := 128
+def sMissing() : u64 := 136
+def sSuffix() : u64 := 144
+def sOut() : u64 := 152
+def pat() : u64 := 256
+def hold() : u64 := 288
+def tmp() : u64 := 320
+def output() : u64 := 352
+def queued() : u64 := 384
+
+def fault(m: MutBytes, code: u64) : u64 :=
+  let x := if r(m,sErr()) = 0 then w(m,sErr(),code) else 0;
+  0
+def alloc(m: MutBytes, n: u64) : u64 :=
+  let a := max2(4096,r(m,sHeap()));
+  if a > byteLen(m) || n > byteLen(m) - a then fault(m,4) else
+  let next := Bit.and(add(add(a,n),7),18446744073709551608);
+  let x := w(m,sHeap(),next);
+  a
+partial def sForward(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
+  if n = 0 then 0 else
+  if n >= 32 then
+    let a := w(m,dst,r(m,src));
+    let b := w(m,add(dst,8),r(m,add(src,8)));
+    let c := w(m,add(dst,16),r(m,add(src,16)));
+    let d := w(m,add(dst,24),r(m,add(src,24)));
+    sForward(m,add(dst,32),add(src,32),n-32)
+  else
+  if n >= 8 then
+    let x := w(m,dst,r(m,src));
+    sForward(m,add(dst,8),add(src,8),n-8)
+  else
+    let x := p(m,dst,g(m,src));
+    sForward(m,add(dst,1),add(src,1),n-1)
+partial def sBackward(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
+  if n = 0 then 0 else
+  if n >= 8 then
+    let x := w(m,add(dst,n-8),r(m,add(src,n-8)));
+    sBackward(m,dst,src,n-8)
+  else
+    let x := p(m,add(dst,n-1),g(m,add(src,n-1)));
+    sBackward(m,dst,src,n-1)
+def move(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
+  if n = 0 || dst = src then 0 else
+  if src > byteLen(m) || dst > byteLen(m) || n > byteLen(m) - src || n > byteLen(m) - dst then fault(m,4) else
+  if dst > src && dst < add(src,n) then sBackward(m,dst,src,n) else sForward(m,dst,src,n)
+partial def fill(m: MutBytes, dst: u64, n: u64, c: u64) : u64 :=
+  if n = 0 then 0 else
+  if n >= 8 then
+    let x := w(m,dst,mul(Bit.and(c,255),72340172838076673));
+    fill(m,add(dst,8),n-8,c)
+  else
+    let x := p(m,dst,c);
+    fill(m,add(dst,1),n-1,c)
+partial def sPut(m: MutBytes, dst: u64, b: Bytes, i: u64) : u64 :=
+  if i >= byteLen(b) then 0 else
+  if byteLen(b) - i >= 8 then
+    let x := w(m,add(dst,i),byteGet64(b,i));
+    sPut(m,dst,b,i+8)
+  else
+    let x := p(m,add(dst,i),byteGet(b,i));
+    sPut(m,dst,b,i+1)
+def putLit(m: MutBytes, dst: u64, b: Bytes) : u64 := sPut(m,dst,b,0)
+partial def same(m: MutBytes, a: u64, b: u64, n: u64) : bool :=
+  if n = 0 then true else
+  if n >= 8 then (if r(m,a) != r(m,b) then false else same(m,add(a,8),add(b,8),n-8)) else
+  -- Inside the arena compare the remaining low bytes in one operation.
+  -- At the allocation boundary even a masked word load would be too wide.
+  if byteLen(m) >= 8 && a <= byteLen(m)-8 && b <= byteLen(m)-8 then
+    Bit.and(Bit.xor(byteGet64(m,a),byteGet64(m,b)),sub(Bit.shl(1,mul(n,8)),1)) = 0
+  else
+  if g(m,a) != g(m,b) then false else same(m,add(a,1),add(b,1),n-1)
+-- Subtract one from each byte of the XOR. The first high bit that was
+-- clear before subtraction identifies the first matching byte.
+partial def sFindWord(m: MutBytes, i: u64, stop: u64, word: u64) : u64 :=
+  if i >= stop then stop else
+  if stop - i < 8 then
+    if g(m,i) = Bit.and(word,255) then i else sFindWord(m,i+1,stop,word)
+  else
+    let x := Bit.xor(r(m,i),word);
+    let bits := Bit.and(Bit.and(sub(x,72340172838076673),Bit.xor(x,none())),9259542123273814144);
+    if bits = 0 then sFindWord(m,i+8,stop,word) else add(i,Bit.shr(ctz(bits),3))
+def find(m: MutBytes, start: u64, stop: u64, c: u64) : u64 :=
+  sFindWord(m,start,stop,mul(Bit.and(c,255),72340172838076673))
+def bufPtr(m: MutBytes, d: u64) : u64 := r(m,d)
+def bufLen(m: MutBytes, d: u64) : u64 := r(m,add(d,8))
+def bufClear(m: MutBytes, d: u64) : u64 := w(m,add(d,8),0)
+def bufRoom(m: MutBytes, d: u64, need: u64) : u64 :=
+  let cap := r(m,add(d,16));
+  if need <= cap then r(m,d) else
+  let size := max2(64,max2(need,mul(cap,2)));
+  let a := alloc(m,size);
+  if a = 0 then 0 else
+  let cp := move(m,a,r(m,d),bufLen(m,d));
+  let x := w(m,add(d,16),size);
+  w(m,d,a)
+def bufPut(m: MutBytes, d: u64, c: u64) : u64 :=
+  let n := bufLen(m,d);
+  let a := bufRoom(m,d,add(n,1));
+  if a = 0 then 0 else
+  let x := p(m,add(a,n),c);
+  let y := w(m,add(d,8),add(n,1));
+  0
+def bufAdd(m: MutBytes, d: u64, src: u64, n: u64) : u64 :=
+  if n = 0 then 0 else
+  let k := bufLen(m,d);
+  if n > byteLen(m) || k > byteLen(m) - n then fault(m,4) else
+  let a := bufRoom(m,d,k+n);
+  if a = 0 then 0 else
+  let cp := move(m,add(a,k),src,n);
+  let y := w(m,add(d,8),k+n);
+  0
+def bufText(m: MutBytes, d: u64, b: Bytes) : u64 :=
+  let n := bufLen(m,d);
+  let z := add(n,byteLen(b));
+  let a := bufRoom(m,d,z);
+  if a = 0 then 0 else
+  let cp := putLit(m,add(a,n),b);
+  let y := w(m,add(d,8),z);
+  0
+def bufSet(m: MutBytes, d: u64, src: u64, n: u64) : u64 :=
+  let x := bufClear(m,d);
+  bufAdd(m,d,src,n)
+def sSwap(m: MutBytes, a: u64, b: u64) : u64 :=
+  let v := r(m,a);
+  let x := w(m,a,r(m,b));
+  w(m,b,v)
+def bufSwap(m: MutBytes, a: u64, b: u64) : u64 :=
+  let x := sSwap(m,a,b);
+  let y := sSwap(m,add(a,8),add(b,8));
+  let z := sSwap(m,add(a,16),add(b,16));
+  0
+partial def bufNum(m: MutBytes, d: u64, n: u64) : u64 :=
+  let x := if n >= 10 then bufNum(m,d,n / 10) else 0;
+  bufPut(m,d,add(48,n % 10))
+
+-- === os ===
+def scriptBuf() : u64 := 416
+def fileList() : u64 := 448
+def sDone() : u64 := 160
+def ioOpen(path: Bytes) : u64 uses [Io] :=
+  try Io.open(path,Io.O_RDONLY,0) catch Io.Missing then none() catch Io.Denied then none() catch Io.Invalid then none() catch Io.Failure then none()
+def ioRead(fd: u64, dst: MutBytes) : u64 uses [Io] :=
+  try Io.read(fd,dst) catch Io.Denied then none() catch Io.Invalid then none() catch Io.Failure then none()
+def ioClose(fd: u64) : u64 uses [Io] :=
+  if fd <= 2 || fd = none() then 0 else
+  try Io.close(fd) catch Io.Invalid then 1 catch Io.Failure then 1
+def ioWriteSome(fd: u64, b: Bytes) : u64 uses [Io] :=
+  try Io.write(fd,b) catch Io.Denied then 0 catch Io.Invalid then 0 catch Io.Failure then 0
+partial def ioWriteFrom(fd: u64, b: Bytes, i: u64) : u64 uses [Io] :=
+  if i >= byteLen(b) then 0 else
+  let n := ioWriteSome(fd,byteSlice(b,i,byteLen(b)));
+  if n = 0 || n > byteLen(b)-i then 4 else ioWriteFrom(fd,b,i+n)
+def ioWrite(fd: u64, b: Bytes) : u64 uses [Io] := ioWriteFrom(fd,b,0)
+
+-- === regex ===
+
+-- UTF-8, decoded a character at a time. Malformed bytes consume one byte,
+-- keeping the original byte above the scalar range for literal comparisons.
+def rcTrail(b: u64) : bool := Bit.and(b, 192) = 128
+
+def rcSize(m: MutBytes, i: u64, stop: u64) : u64 :=
+  if i >= stop then 1 else
+  let c := g(m, i);
+  if c < 194 || c > 244 || stop - i < 2 then 1 else
+  let d := g(m, add(i, 1));
+  if !rcTrail(d) then 1 else if c < 224 then 2 else
+  if stop - i < 3 || !rcTrail(g(m, add(i, 2))) then 1 else
+  if c < 240 then (if (c = 224 && d < 160) || (c = 237 && d > 159) then 1 else 3) else
+  if (c = 240 && d < 144) || (c = 244 && d > 143) || stop - i < 4 || !rcTrail(g(m, add(i, 3))) then 1 else 4
+
+def rcTail(c: u64, d: u64) : u64 := Bit.or(Bit.shl(c, 6), Bit.and(d, 63))
+
+def rcCode(m: MutBytes, i: u64, stop: u64) : u64 :=
+  if i >= stop then none() else
+  let c := g(m, i);
+  if c < 128 then c else
+  let n := rcSize(m, i, stop);
+  if n = 1 then add(1114112, c) else
+  let pair := rcTail(Bit.and(c, if n = 2 then 31 else if n = 3 then 15 else 7), g(m, add(i, 1)));
+  if n = 2 then pair else
+  let triple := rcTail(pair, g(m, add(i, 2)));
+  if n = 3 then triple else rcTail(triple, g(m, add(i, 3)))
+
+-- The compressed case and character tables are shared with fgrep. They
+-- can be regenerated by examples/tools/unicode_tables.py (LICENSE-UNICODE).
+partial def rcRead(t: Bytes, i: u64, acc: u64) : u64 :=
+  let b := if i < byteLen(t) then byteGet(t, i) else 0;
+  let d := if b >= 93 then b - 35 else if b >= 35 then b - 34 else 0;
+  if d >= 45 && i < byteLen(t) then rcRead(t, i + 1, mul(add(acc, d - 45), 45))
+  else Bit.or(Bit.shl(add(acc, d), 32), add(i, 1))
+
+partial def rcRangeTable(t: Bytes, i: u64, last: u64, c: u64) : bool :=
+  if i >= byteLen(t) then false else
+  let x := rcRead(t, i, 0);
+  let lo := add(last, Bit.shr(x, 32));
+  if c < lo then false else
+  let y := rcRead(t, Bit.and(x, 4294967295), 0);
+  let hi := add(lo, Bit.shr(y, 32));
+  if c <= hi then true else rcRangeTable(t, Bit.and(y, 4294967295), hi, c)
+
+partial def rcMap(t: Bytes, i: u64, last: u64, c: u64) : u64 :=
+  if i >= byteLen(t) then c else
+  let x := rcRead(t, i, 0);
+  let first := add(last, Bit.shr(x, 32));
+  if c < first then c else
+  let y := rcRead(t, Bit.and(x, 4294967295), 0);
+  let z := rcRead(t, Bit.and(y, 4294967295), 0);
+  let v := rcRead(t, Bit.and(z, 4294967295), 0);
+  let step := add(Bit.shr(z, 32), 1);
+  let hi := add(first, mul(Bit.shr(y, 32), step));
+  if c > hi then rcMap(t, Bit.and(v, 4294967295), hi, c) else
+  if step = 2 && has(sub(c, first), 1) then c else
+  let change := Bit.shr(v, 32);
+  if has(change, 1) then sub(c, Bit.shr(change, 1)) else add(c, Bit.shr(change, 1))
+
+def rcUpper(c: u64) : u64 :=
+  if c < 128 then upper(c) else
+  -- Unicode 15.1.0: toUpper
+  rcMap(lit("P*!!q#M8!P6$(!P6#!!T3$9#%$!!Y1$$#%%)#%%8#%%$#%#!!]2#!!W@%##%%!!%&!!%(!!%%!!S0&!!%#!!V-&!!TE%$#%%!!%'!!%%!!%&##%%!!%&!!%$!!Q8(!!%#!!'$!!%#!!'$!!%#!!'$)#%#!!R:$*#%%!!%#!!'$!!%&5#%&*#%+!!%%#!Yn@$!!%'&#%#!!Ym-#!!Ym'#!!Ym+#!!X2#!!X*$#!X($!!X!$!!X$#!!ysH&!!X(#!!ys@$!!X,$!!yr'#!!ys2$!!X0#!!X4#!!ys2#!!Yk7#!!ys,%!!X4$!!YkC#!!X8%!!X:*!!YjD%!!XB$!!ys0#!!XB&!!yr+#!!XB#!!R&##!X@#!!R*(!!XD-!!yq.#!!yq(RB!!RCN##%&!!%&$!TEP$!!PB#$!P@$2!P6#!!P4#*!P6#!!QI##!QG$!!QE#!!Q;&!!Q'#!!Q5#!!3$-#%#!!RH#!!R<#!!0#!!T*$!!S/%!!%%!!%P*A!P6#1!R<$2#%,<#%%(#%#!!A$P$#%P'G!Q)Pc,L!Q{A%$!Q{A`K'!3PR5!!UVN#!!UVL#!!UV:##!UV6#!!UV8#!!UV*#!!USC#!!ru3T2!!rx0&!!Rr93!!rz>Q;P?#%(!!Q?(P$#%#)!2+'!2-)!2+)!2+'!2.%#2+)!2+#!R/#%!RG##!S6##!TA##!SN##!T=%)!2+)!2+)!2+#!2$!!4-!!VT-'!!4/#!21#!2&!!00!!4VB!!P.D1!C'!!%bD;!P*y4P$!Q)$!!%&!!YmF#!!Ym@$$#%)!!%%!!%-P&#%+##%'!!%/G!VVI$!!VVI(!!VVI_]F8#%6/#%R#(#%&@#%-##%%&#%'!!%'##%#!!Q(%+#%.)#%'##%)!!%(##%?!!%c(!!y.?PD!va0Yi%;!P6k1I!PFR$E!PFR7,!PD$0!PD$(!PD$#!PDwKP'!QIPf)A!P6Yt5A!P6_f@C!P:"), 0, 128, c)
+
+def rcLower(c: u64) : u64 :=
+  if c < 128 then lower(c) else
+  -- Unicode 15.1.0: toLower
+  rcMap(lit("P58!P5$(!P5D9#$$!!WI$$#$%)#$%8#$$!!T4#$#$&!!X1###$$!!X)#!!$$#!X'#!!$%!!R9#!!WN#!!X##!!$$!!X'#!!X+$!!X3#!!X/#!!$&!!X3#!!X7$!!X9#$#$$!!XA#!!$$!!XA%!!$$!!XA#!!$$#!X?###$$!!XC#!!$&!!$*!!&#!!$$!!&#!!$$!!&#*#$%*#$%!!&###$$!!S1#!!Q9#5#$$!!TF$*#$*!!YmE#!!$$!!V.#!!Ym?%!!$$!!WA#!!R%#!!R)#&#$U6##$&!!$+!!T))!!PA$$!P?$!!QH$#!QF$2!P5$*!P5F!!2+-#$(!!QA%!!$$!!1#!!$%$!TF#1!R;#A!P5P&2#$,<#$$!!@#(#$%P$#$%G!Q(Pc,G!VVH$!!VVH(!!VVH`%PD!va/#'!2PRML!Q{B%$!Q{BV(P?#$,!!Vg7$P$#$,)!3+'!3-)!3+)!3+'!3.%#3+)!3;)!3+)!3+)!3+#!3##!R0#!!5.%!RH#!!5.#!3##!S7/#!3##!T!#!!1.#!TB##!T>#!!5U>!!Vc'&!!W[=#!!WV,)!!P-P#1!B6!!$b+;!P)xKP$!Q(P&!!$$!!Yk8#!!Rr:#!!YjE%$#$$!!Ym(#!!YkD#!!Ym.#!!Ym,$!!$%!!$+#!YnA#P&#$+##$'!!$__&8#$6/#$R#(#$&@#$-##$$!!rx1#&#$'!!$$!!yr(%##$&+#$$!!ys3#!!ysI#!!ysA#!!ys-#!!ys3$!!yq)#!!yr,#!!yq/#!!y-#)#$$!!Q)#!!ys1#!!rz?###$)!!$(##$?!!$ZOK;!P5k)I!PER$E!PER8,!PC$0!PC$(!PC$#!PCw2P'!QHPfIA!P5Yt5A!P5_f>C!P9"), 0, 128, c)
+
+def rcUAlpha(c: u64) : bool :=
+  -- Unicode 15.1.0: alpha
+  rcRangeTable(lit("L!-!'!(8$@$Y)'-1&*!$!PL!M&$#%%$!)!$$$!$5$PG$R%+R@$G%!)JJ/$!$#$#$!+<'%@,(P,$2'Q-$)')'1%!3P$0Q,1L,#'!(9%46:*,(9$'4K--&()P@$1$$'0%+$4$)%#%7$($!&%&)%#%#$!+!'#$&%--!'$$''#%7$($#$#$#'&'#%#'!*%$!*1.$$*$$$7$($#$&&*$$$#&!2%%+,%'$$)%#%7$($#$&&)%#%#,#'#$&%+$!3#$'&$$%&#$!$#&#&$&-'&&$$$&!)!1+3.$$$8$1&)$$$$+#$$%!%%%+3%$)$$$8$+$&&)$$$$+#)#$%%+$$/.$$$J%)$$$$$!(%*&%+-'$$$3&9$*$!%(+'$!$))+%#0P.(()!%+J#$!$&$9$!$4$$%&$!)!%+%%C!B+9)$E'4'1$EP9P+$!%0)PB%G$!(!%L$V3$%%($!$%%J$%%B$%%($!$%%0$P-$%%P7H13PJ%'&]D%2$;(P?&,*5.6/5/.$$$#/P(%41!'!&+I+)PM*L(P:-@$-'*0I%&.M';)+I='P3%5.+)+0!:#.$P'P($0$)&+IK%P.$,1P+,+&P%%**L%$L%$'$#&!(S-J/.U)%'%G%'%)$!$!$!$@%P)$($!&$$(&%%''.($$(Q=!0!3.Q.!'!%+$!&&)!$!$!$%$,%%(&'!4Jb&P(x1T%)%&#/G$!(!%P,*!38,($($($($($($($($AP%!Y6$<**&%&'PJ)$$PN$%(L$Q%4AP&1Z4RZ7P6Yz2P9P!%TM&=7P#()&Q8J*%Q.%P4(#$!$&;5$B;P(/P8$!-+;'&!$P!(D0>&P'$-2,)@$P+,/%+)8&P9$!$!;$%1%%.'%'%',($($L$/)QB(+)Tg-/8'P%SVHW'%Q1I(/&(-$.$&$!$#$#$Q3DW$5P4%P*K-Q=&$QN6+*;);.PM&'%'%'%$F-$;$4$#$0%/EQBP;P)TM>&P%P%A0?(L(?%E')$&MR8%+)E'E'I+P(/,$0$($#$,$0$($#P9UJ,7-);'$K$*P;'%!$M$#&!%8-8,@P74$#-7-;P<P,)#P6%$#()$$$>M>&>F)$=>P*-7-403Q7P=P-P'0P'0I++V.K$#&#PD>-!+7M3P$6>8,P:C+$&-P-,!0:*+)P'&+'%+D&!,P4$%,.$!F3$C%!)%P4($!$%$0$+*P-*+)%$)%#%7$($#$&&)%#%#&!)!((R8P6$$$%(+($AP6%#$!++RBP*%(<'EP3$!&!.+IP*%!*+P,<%/(+)(S(P-Q0P>8)%!%)$#$?$#%#%%0+P<)%P!%'$!$#>P'%+4P<(!5P=TI*$N$($!2+;?%7$/P?($#$M&!$#$$$!%#++)'$#$F$#$%$!*+UK8,2$J&$2+PL!PEd7Q/Q64S1P]=Q(2gF4'P|7[LSZI[>*@$+)PC$+)?5P$3%/+,6(4_0P4QIP?'P-*2P6#$!/#1RP1+k8M*Sb<%$($#$U62!@$%!1%+WEPU0Q2(.&**+'!Q{#PI$P;$#%!%#%%$-$!$($P5$%%)$($=$%$&$!&($V:%:$:$@$:$@$:$@$:$@$:$)%P&wH@)'SD($2%($#$&(P2D!Q9N-(%+'!V)?5M'+Y7='+`9($%$#$0$S2P1P8&!&!'+j7%$<$#$!%!$+$%$!$!)!'!$!$!$$$#$!%!$!$!$!$!$#$!%%$($%$%$!$+$2($$&$2]N;););P^*+fKeS0CQQ/)SK%Qv#1Ro$2]FPXG[#q8QcC(QR("), 0, 128, c)
+
+def rcUPunct(c: u64) : bool :=
+  -- Unicode 15.1.0: punct
+  rcRangeTable(lit("B+$+$%$&:!B!Y+%//(($!$PJ$K(!+!(#$!Q7!R')S?'L#%$$@1!$!%!%!P!#.1.&P.!4%Q/!+%+%3#$/$!P&,R<*%%&$;#6!%0=$%!L!*#))M+/$*'PB!3!&%2#-!PA!3!G+$#P3!3!K!P;!3!E#.$P2!3!*!=!$'PK!E,P7!3!L*'!P-!3!Q6#3!$!+(4+PF!L!P@!*'$#-#Q'!0&$!P(@-7P:%P,0$.Q%!$#2'PD#Q$!];A6+Q/!]F#P!#PD$I#A$QF#6/$%$!5+)1U>$'!&#R0!&CA#P6!7)%!C($'%0%,Q1!2!8FN#P0!.#+%P-!&&P4#P6)+:'!)!%$S5H1,XK!$$.$0$0$0#+!&>%P)$&$,&,$04B2B2#$%$#-!$$('$!$!$!'!.#'&(%$2L$'^B<,8PJP*u*%A$Q0T'''$*(Q9!1!QIP#$P!E;$PM/SC=1$%&:,((#($Q!%&!Q#!R01CE.!3@$Y?RZ9P4Yz7P+P-#U!$Q(&+$Q:)+8,#Q0#QD!D&&+P0%PB!,#33)$$!P$&F!.!PI!//3#QE%:$P;!$!?#3#'!Q-!1#QH$Uj-RV+[0!R$2W63QH!P!?)P'$4$%R/!$0-(='=,QC($(-&TD$'N&*P+;$.&!P%P!T$=G%QD!P&!X,!`:*:*J*PA&9'&!B!QE#%1%P!P.$'+**G$@$K!?#'-P8(;);)<%/(V2'VH@P$!PE$@+B5K)P1(QC)'5-!1!P/*.!Q.#.%P%$P@!'*0!$$$5P6#$'Q4!P5#PF#3!;(&&S<!&!'&-#$#Q,#%!T::Q0!$$?.P?#$!Q:!1'T;$RJ*P@#'%R5!$!PF#-*PF&$&Q&+UJ!$&74&#S?!$#PG!VG#P>0Q9P&0!i.&Pd2#h(2)0UuD#QI'P01'#8(aD<V/!$!Xo6#$&Q^7P!%8,Q;P2T6-H%S/8P:QC5/5/PK,:bA!<!B!<!B!<!B!<!B!<!P2^72&$0u!(;!VF!P3%2!YM%eI1Q6$$$6#a7P8PBP1X@#U#M'Q+/0%0$0$F-P$='='=EP.>0M'**#1'R6eH'2&.&Q>'Q&)-'!2-'P,++)I+?%#PDV://%.&**P!$(+/'****R-$P+Wlx-!AQ'QIT0pT2p`/%p`/"), 0, 128, c)
+
+def rcUBlank(c: u64) : bool :=
+  -- Unicode 15.1.0: blank
+  rcRangeTable(lit("Qs)!PX$($$PJ!P{K!"), 0, 128, c)
+
+def rcUCntrl(c: u64) : bool :=
+  -- Unicode 15.1.0: cntrl
+  rcRangeTable(lit("!AR|4#"), 0, 128, c)
+
+def rcUUpperOnly(c: u64) : bool :=
+  -- Unicode 15.1.0: upperOnly
+  rcRangeTable(lit("bJ$Ro!!'!&$%$%!&&)!&!&#%#$!-#(!PX{(;=;=;=!$#%!%#%%$)=;=#$%%)$(>#$%$&$!&(>;=;=;=;=;=;A:D:D:D:D:D!RX8;););"), 0, 128, c)
+
+def rcULowerOnly(c: u64) : bool :=
+  -- Unicode 15.1.0: lowerOnly
+  rcRangeTable(lit("L!2!G!PN!3!P9!0!1#1!&!P'!P&!5'>!%!$!%$%!$!%!(#$!%#$($#$!%$)&$!$)%;*#A&R1!8!B!PA!VK!I#Pd)!Pg2Q@$$$1$P%SE&$#$!RL!$!$!$!Q$!$!$#-!$!$#-#%#-$$#-!$!$#QB!0!3.Q6!&#&!>!'!'!%#+%Pb7!%!%(Q/!_a6#R.#P4*8!)!<!F!$!?$&$b.D$($/YQE(/&Pi=!%$$K$*iu@;=($3=;=%$!$($,=;=;=;=;=;=;=;=;==?:$'=:$'=:$'=:$'=:$'$!y!+$5)'TGP2"), 0, 128, c)
+
+def rcAlpha(c: u64) : bool :=
+  if c < 128 then (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+  else c <= 1114111 && rcUAlpha(c)
+
+def rcWord(c: u64) : bool := c = 95 || digit(c) || rcAlpha(c)
+def rcSpace(c: u64) : bool :=
+  if c < 128 then (c >= 9 && c <= 13) || c = 32 else c = 8232 || c = 8233 || rcUBlank(c)
+
+-- Class bits: alpha, digit, upper, lower, space, blank, punct, graph,
+-- print, cntrl, xdigit, and the BSD rune class. Alnum is alpha | digit.
+def rcNamed(mask: u64, c: u64) : bool :=
+  if c < 128 then
+    (has(mask, 1) && rcAlpha(c)) || (has(mask, 2) && digit(c)) ||
+    (has(mask, 4) && c >= 65 && c <= 90) || (has(mask, 8) && c >= 97 && c <= 122) ||
+    (has(mask, 16) && rcSpace(c)) || (has(mask, 32) && (c = 9 || c = 32)) ||
+    (has(mask, 64) && c >= 33 && c <= 126 && !rcAlpha(c) && !digit(c)) ||
+    (has(mask, 128) && c >= 33 && c <= 126) || (has(mask, 256) && c >= 32 && c <= 126) ||
+    (has(mask, 512) && (c < 32 || c = 127)) ||
+    (has(mask, 1024) && (digit(c) || (lower(c) >= 97 && lower(c) <= 102))) || has(mask, 2048)
+  else
+    (has(mask, 385) && rcUAlpha(c)) || (has(mask, 448) && rcUPunct(c)) ||
+    (has(mask, 4) && (rcLower(c) != c || rcUUpperOnly(c))) ||
+    (has(mask, 8) && (rcUpper(c) != c || rcULowerOnly(c))) ||
+    (has(mask, 16) && rcSpace(c)) || (has(mask, 288) && rcUBlank(c)) ||
+    (has(mask, 512) && rcUCntrl(c)) || (has(mask, 2048) && (rcUAlpha(c) || rcUPunct(c) || rcSpace(c) || rcUCntrl(c)))
+
+partial def rcNameAt(m: MutBytes, start: u64, t: Bytes, i: u64) : bool :=
+  if i >= byteLen(t) then true else
+  if g(m, add(start, i)) != byteGet(t, i) then false else rcNameAt(m, start, t, i + 1)
+
+def rcName(m: MutBytes, start: u64, n: u64, t: Bytes) : bool :=
+  n = byteLen(t) && rcNameAt(m, start, t, 0)
+
+def rcClass(m: MutBytes, start: u64, n: u64) : u64 :=
+  if rcName(m, start, n, lit("alpha")) then 1 else
+  if rcName(m, start, n, lit("digit")) then 2 else
+  if rcName(m, start, n, lit("alnum")) then 3 else
+  if rcName(m, start, n, lit("upper")) then 4 else
+  if rcName(m, start, n, lit("lower")) then 8 else
+  if rcName(m, start, n, lit("space")) then 16 else
+  if rcName(m, start, n, lit("blank")) then 32 else
+  if rcName(m, start, n, lit("punct")) then 64 else
+  if rcName(m, start, n, lit("graph")) then 128 else
+  if rcName(m, start, n, lit("print")) then 256 else
+  if rcName(m, start, n, lit("cntrl")) then 512 else
+  if rcName(m, start, n, lit("xdigit")) then 1024 else
+  if has(r(m, sFlags()), 256) then 0 else
+  if rcName(m, start, n, lit("rune")) then 2048 else
+  if rcName(m, start, n, lit("ideogram")) || rcName(m, start, n, lit("phonogram")) || rcName(m, start, n, lit("special")) then 4096 else 0
+
+-- BSD additionally accepts named single-character collating elements.
+-- The first entry is ASCII NUL and remaining names follow the code points in order.
+partial def rcNextName(t: Bytes, i: u64) : u64 :=
+  if i >= byteLen(t) || byteGet(t, i) = 32 then i else rcNextName(t, i + 1)
+
+partial def rcCollName(m: MutBytes, start: u64, n: u64, t: Bytes, i: u64, c: u64) : u64 :=
+  if i >= byteLen(t) then none() else
+  let stop := rcNextName(t, i);
+  if stop <= byteLen(t) && i <= stop && n = stop - i && rcName(m, start, n, byteSlice(t, i, stop)) then c
+  else rcCollName(m, start, n, t, add(stop, 1), add(c, 1))
+
+def rcCollating(m: MutBytes, start: u64, n: u64) : u64 :=
+  if has(r(m, sFlags()), 256) then none() else
+  if rcName(m, start, n, lit("newline")) then 10 else
+  if rcName(m, start, n, lit("tab")) then 9 else
+  if rcName(m, start, n, lit("backslash")) then 92 else
+  if rcName(m, start, n, lit("hyphen")) then 45 else
+  if rcName(m, start, n, lit("period")) then 46 else
+  if rcName(m, start, n, lit("alert")) then 7 else
+  if rcName(m, start, n, lit("backspace")) then 8 else
+  if rcName(m, start, n, lit("carriage-return")) then 13 else
+  if rcName(m, start, n, lit("form-feed")) then 12 else
+  if rcName(m, start, n, lit("vertical-tab")) then 11 else
+  rcCollName(m, start, n, lit("NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC IS4 IS3 IS2 IS1 space exclamation-mark quotation-mark number-sign dollar-sign percent-sign ampersand apostrophe left-parenthesis right-parenthesis asterisk plus-sign comma hyphen-minus full-stop slash zero one two three four five six seven eight nine colon semicolon less-than-sign equals-sign greater-than-sign question-mark commercial-at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z left-square-bracket reverse-solidus right-square-bracket circumflex-accent low-line grave-accent a b c d e f g h i j k l m n o p q r s t u v w x y z left-curly-bracket vertical-line right-curly-bracket tilde DEL"), 0, 0)
+
+partial def rcDelim(m: MutBytes, i: u64, stop: u64, mark: u64) : u64 :=
+  if i >= stop || stop - i < 2 then stop else
+  if g(m, i) = mark && g(m, add(i, 1)) = 93 then i else rcDelim(m, i + 1, stop, mark)
+
+-- The header holds the parser cursor, bitmap pointer, flags, negation
+-- bit, class mask and list of inclusive ranges. Characters and classes
+-- share one return value. The class tag is above all code points.
+def rcItem(m: MutBytes, h: u64, next: u64, c: u64) : u64 :=
+  let u := w(m, h, next);
+  c
+
+partial def rcSpecial(m: MutBytes, h: u64, start: u64, stop: u64, mark: u64) : u64 :=
+  let hi := rcDelim(m, start, stop, mark);
+  if hi = stop || hi <= start then none() else
+  let n := hi - start;
+  if mark = 58 then
+    let mask := rcClass(m, start, n);
+    if mask = 0 then none() else rcItem(m, h, add(hi, 2), add(2097152, mask))
+  else
+    let utf := has(r(m, add(h, 16)), 8);
+    let bytes := if utf then rcSize(m, start, hi) else 1;
+    let value := if bytes != n then rcCollating(m, start, n)
+                 else if utf then rcCode(m, start, hi) else g(m, start);
+    if value > 1114111 then none() else rcItem(m, h, add(hi, 2), if mark = 61 then add(4194304, value) else value)
+
+def rcHex(c: u64) : u64 :=
+  if digit(c) then sub(c, 48) else if lower(c) >= 97 && lower(c) <= 102 then sub(lower(c), 87) else 255
+
+partial def rcNumeric(m: MutBytes, h: u64, i: u64, stop: u64, base: u64, count: u64, v: u64) : u64 :=
+  if i >= stop || count = 0 then rcItem(m, h, i, Bit.and(v, 255)) else
+  let d := rcHex(g(m, i));
+  if d >= base then rcItem(m, h, i, Bit.and(v, 255))
+  else rcNumeric(m, h, i + 1, stop, base, count - 1, add(mul(v, base), d))
+
+def rcEscape(m: MutBytes, h: u64, i: u64, stop: u64, c: u64) : u64 :=
+  let next := add(i, 2);
+  let code := if c = 110 then 10 else if c = 116 then 9 else if c = 97 then 7 else if c = 102 then 12
+              else if c = 114 then 13 else if c = 118 then 11 else if c = 92 then 92 else none();
+  if code != none() then rcItem(m, h, next, code) else
+  let base := if c = 120 then 16 else if c = 100 then 10 else if c = 111 then 8 else 0;
+  if base != 0 then
+    if next < stop && rcHex(g(m, next)) < base then rcNumeric(m, h, next, stop, base, if base = 16 then 2 else 3, 0)
+    else rcItem(m, h, next, c)
+  else if c = 99 && next < stop then rcItem(m, h, add(next, 1), Bit.xor(upper(g(m, next)), 64))
+  else rcItem(m, h, add(i, 1), 92)
+
+def rcAtom(m: MutBytes, h: u64, i: u64, stop: u64) : u64 :=
+  if i >= stop then none() else
+  let c := g(m, i);
+  let d := if stop - i >= 2 then g(m, add(i, 1)) else 0;
+  if c = 91 && (d = 58 || d = 61 || d = 46) then rcSpecial(m, h, add(i, 2), stop, d) else
+  if c = 92 && Bit.and(r(m, sFlags()), 288) = 256 then rcEscape(m, h, i, stop, d) else
+  if c < 128 || !has(r(m, add(h, 16)), 8) then rcItem(m, h, add(i, 1), c) else
+  let cp := rcCode(m, i, stop);
+  if cp > 1114111 then none() else rcItem(m, h, add(i, rcSize(m, i, stop)), cp)
+
+-- GNU sed folds the endpoints of a case-insensitive range before
+-- comparing them. BSD sed forms the range first and then includes both cases.
+def rcCanonical(m: MutBytes, flags: u64, c: u64) : u64 :=
+  if !has(flags, 2) || !has(r(m, sFlags()), 256) then c else
+  if has(flags, 8) then rcUpper(c) else upper(c)
+
+def rcAddRange(m: MutBytes, h: u64, x: u64, y: u64) : u64 :=
+  let flags := r(m, add(h, 16));
+  let lo := rcCanonical(m, flags, x);
+  let hi := rcCanonical(m, flags, y);
+  if lo > hi then fault(m, 1) else
+  let item := alloc(m, 24);
+  if item = 0 then 0 else
+  let a := w(m, item, r(m, add(h, 40)));
+  let b := w(m, add(item, 8), lo);
+  let d := w(m, add(item, 16), hi);
+  w(m, add(h, 40), item)
+
+partial def rcItems(m: MutBytes, h: u64, i: u64, stop: u64, first: bool) : u64 :=
+  if i >= stop || r(m, sErr()) != 0 then fault(m, 1) else
+  let c := g(m, i);
+  if !first && c = 93 then rcItem(m, h, add(i, 1), h) else
+  if !first && c = 45 && g(m, add(i, 1)) != 93 then fault(m, 1) else
+  let lo := rcAtom(m, h, i, stop);
+  let j := r(m, h);
+  if lo = none() then fault(m, 1) else
+  if j < stop && g(m, j) = 45 && g(m, add(j, 1)) != 93 then
+    let hi := rcAtom(m, h, add(j, 1), stop);
+    if lo > 1114111 || hi > 1114111 then fault(m, 1) else
+    let a := rcAddRange(m, h, lo, hi);
+    rcItems(m, h, r(m, h), stop, false)
+  else
+    let u := if lo >= 2097152 && lo < 4194304 then
+               w(m, add(h, 32), Bit.or(r(m, add(h, 32)), sub(lo, 2097152)))
+             else
+               let v := Bit.and(lo, 2097151);
+               rcAddRange(m, h, v, v);
+    rcItems(m, h, j, stop, false)
+
+partial def rcRanges(m: MutBytes, item: u64, c: u64) : bool :=
+  if item = 0 then false else
+  if c >= r(m, add(item, 8)) && c <= r(m, add(item, 16)) then true else rcRanges(m, r(m, item), c)
+
+def rcMember(m: MutBytes, h: u64, c: u64) : bool :=
+  let flags := r(m, add(h, 16));
+  let neg := r(m, add(h, 24)) != 0;
+  if neg && has(flags, 4) && c = r(m, sSep()) then false else
+  let unicode := has(flags, 8);
+  let names := r(m, add(h, 32));
+  let ranges := r(m, add(h, 40));
+  let named := if has(flags, 2) && has(names, 12) then Bit.or(names, 12) else names;
+  let yes := ((c < 128 || unicode) && named != 0 && rcNamed(named, c)) ||
+             rcRanges(m, ranges, rcCanonical(m, flags, c)) ||
+             (has(flags, 2) && !has(r(m, sFlags()), 256) && (c < 128 || unicode) &&
+               (rcRanges(m, ranges, rcUpper(c)) || rcRanges(m, ranges, rcLower(c))));
+  if neg then !yes else yes
+
+def rcTest(m: MutBytes, h: u64, c: u64) : bool :=
+  if c < 256 then g(m, add(r(m, add(h, 8)), c)) != 0
+  else c <= 1114111 && rcMember(m, h, c)
+
+partial def rcBitmap(m: MutBytes, h: u64, dst: u64, c: u64) : u64 :=
+  if c >= 256 then h else
+  let u := p(m, add(dst, c), if rcMember(m, h, c) then 1 else 0);
+  rcBitmap(m, h, dst, c + 1)
+
+def rcCompile(m: MutBytes, start: u64, stop: u64, flags: u64) : u64 :=
+  if start >= stop then fault(m, 1) else
+  let h := alloc(m, 304);
+  if h = 0 then 0 else
+  let neg := g(m, start) = 94;
+  let a := w(m, add(h, 8), add(h, 48));
+  let b := w(m, add(h, 16), flags);
+  let d := w(m, add(h, 24), if neg then 1 else 0);
+  let e := w(m, add(h, 32), 0);
+  let f := w(m, add(h, 40), 0);
+  let ok := rcItems(m, h, if neg then start + 1 else start, stop, true);
+  if ok = 0 then 0 else rcBitmap(m, h, add(h, 48), 0)
+
+-- The parser builds reversed concatenations. Compiling from right to left gives
+-- every instruction its continuation immediately, including both arms of a choice.
+-- Handle: flags, groups, literal bytes and length, entry, backrefs, parse cursor,
+-- closed groups, instruction count, first mandatory byte (256 if none), source and length, direct entry,
+-- literal anchors (bit 1 start, bit 2 end), decoded pattern start, first-tag bytes.
+def rxStart(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1024, mul(k, 16))) else none()
+def rxEnd(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1032, mul(k, 16))) else none()
+def rxGroups(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 8))
+def rxLiteral(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 16))
+def rxLiteralLen(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 24))
+def rxSource(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 80))
+def rxSourceLen(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 88))
+def rxGnu(m: MutBytes) : bool := has(r(m, sFlags()), 256)
+def rxEnhanced(m: MutBytes) : bool := has(r(m, sFlags()), 16384)
+def rxExtensions(m: MutBytes) : bool := rxEnhanced(m) || (rxGnu(m) && !has(r(m, sFlags()), 32))
+def rxFold(c: u64, flags: u64) : u64 := if !has(flags, 2) then c else if has(flags, 8) then rcLower(c) else lower(c)
+def rxRune(m: MutBytes, i: u64, end: u64, flags: u64) : u64 :=
+  if has(flags, 8) && g(m, i) >= 128 then rcCode(m, i, end) else g(m, i)
+def rxWidth(m: MutBytes, i: u64, end: u64, flags: u64) : u64 :=
+  if has(flags, 8) && g(m, i) >= 128 then rcSize(m, i, end) else 1
+def rxWord(c: u64, flags: u64) : bool := (c < 128 || has(flags, 8)) && rcWord(c)
+def rxSpace(c: u64, flags: u64) : bool := (c < 128 || has(flags, 8)) && rcSpace(c)
+def rxBad(m: MutBytes, i: u64) : u64 :=
+  let a := w(m, sBadPos(), add(i, 1));
+  fault(m, 1)
+
+-- Atom: kind, operand, earlier atoms, minimum and maximum repetitions, first and last enclosed group.
+def rxNode(m: MutBytes, kind: u64, arg: u64, list: u64, id: u64) : u64 :=
+  let a := alloc(m, 56);
+  if a = 0 then 0 else
+  let b := w(m, a, kind);
+  let c := w(m, add(a, 8), arg);
+  let d := w(m, add(a, 16), list);
+  let e := w(m, add(a, 24), 1);
+  let f := w(m, add(a, 32), 1);
+  let h := w(m, add(a, 40), id);
+  let endId := w(m, add(a, 48), id);
+  a
+
+def rxDigit(c: u64) : u64 :=
+  if digit(c) then sub(c, 48) else if lower(c) >= 97 && lower(c) <= 102 then sub(lower(c), 87) else 256
+partial def rxNumber(m: MutBytes, rx: u64, i: u64, end: u64, base: u64, n: u64) : u64 :=
+  let c := if i < end then rxDigit(g(m, i)) else 256;
+  if c >= base then
+    let a := w(m, add(rx, 48), i);
+    n
+  else rxNumber(m, rx, add(i, 1), end, base, min2(32768, add(mul(n, base), c)))
+
+def rxQuant(m: MutBytes, rx: u64, a: u64, lo: u64, hi: u64, after: u64) : u64 :=
+  if a = 0 || lo > 32767 || (hi != none() && (lo > hi || hi > 32767)) then rxBad(m, after) else
+  let b := w(m, add(a, 24), lo);
+  let c := w(m, add(a, 32), hi);
+  w(m, add(rx, 48), after)
+def rxRange(m: MutBytes, rx: u64, a: u64, i: u64, end: u64, ere: bool) : u64 :=
+  let lo := rxNumber(m, rx, i, end, 10, 0);
+  let j := r(m, add(rx, 48));
+  let comma := j < end && g(m, j) = 44;
+  let hi := if !comma then lo else if add(j, 1) >= end || !digit(g(m, add(j, 1))) then
+    let b := w(m, add(rx, 48), add(j, 1));
+    none()
+  else rxNumber(m, rx, add(j, 1), end, 10, 0);
+  let e := r(m, add(rx, 48));
+  let stop := if ere then e else add(e, 1);
+  if (j = i && (!comma || !rxGnu(m))) || stop >= end || g(m, stop) != 125 || (!ere && g(m, e) != 92)
+  then rxBad(m, i) else rxQuant(m, rx, a, lo, hi, add(stop, 1))
+
+-- Groups and intervals use a backslash in BRE. GNU BRE also offers alternation,
+-- + and ?. BSD BRE instead treats those escaped punctuation marks as literals.
+def rxMeta(m: MutBytes, c: u64, slash: bool, ere: bool) : u64 :=
+  if !slash && (c = 42 || c = 46 || c = 91 || c = 94 || c = 36) then c else
+  if slash = ere then 0 else
+  if c = 40 || c = 41 || c = 123 then c else
+  if (ere || rxExtensions(m)) && (c = 43 || c = 63 || c = 124) then c else 0
+def rxBeforeClose(m: MutBytes, pos: u64, end: u64, depth: u64) : bool :=
+  if pos >= end then true else
+  if g(m, pos) != 92 || add(pos, 1) >= end then false else
+  let c := g(m, add(pos, 1));
+  (depth != 0 && c = 41) || (c = 124 && rxExtensions(m))
+def rxEscOp(m: MutBytes, c: u64) : u64 :=
+  if c = 119 then 4 else if c = 87 then 5 else if c = 115 then 6 else if c = 83 then 7 else
+  if c = 98 then 10 else if c = 66 then 11 else if c = 60 then 12 else if c = 62 then 13 else
+  if rxEnhanced(m) then (if c = 100 then 19 else if c = 68 then 20 else 0) else
+  if c = 96 then 14 else if c = 39 then 15 else 0
+def rxEscaped(m: MutBytes, rx: u64, c: u64, after: u64, end: u64) : u64 :=
+  if c = 110 then 10 else if c = 116 then 9 else if c = 114 then 13 else
+  let gnu := rxGnu(m);
+  if (gnu || rxEnhanced(m)) && c = 97 then 7 else if (gnu || rxEnhanced(m)) && c = 102 then 12 else if gnu && c = 118 then 11 else
+  if gnu && c = 99 then
+    let slash := g(m, after) = 92;
+    if after >= end || (slash && (add(after, 1) >= end || g(m, add(after, 1)) != 92)) then rxBad(m, after) else
+    let b := w(m, add(rx, 48), add(after, if slash then 2 else 1));
+    Bit.xor(upper(g(m, after)), 64)
+  else
+  let base := if c = 120 then 16 else if gnu && c = 111 then 8 else if gnu && c = 100 then 10 else 0;
+  if base = 0 || after >= end || rxDigit(g(m, after)) >= base then c else
+  Bit.and(rxNumber(m, rx, after, min2(end, add(after, if base = 16 then 2 else 3)), base, 0), 255)
+-- The script escape pass precedes regex parsing. In particular, a
+-- numeric escape can generate a metacharacter, and several byte escapes
+-- may encode one UTF-8 character. Bracket expressions keep their own
+-- escape rules, including named classes and collating elements.
+def rxBracketState(c: u64, d: u64, state: u64) : u64 :=
+  if state = 0 then (if c = 91 then 1 else 0) else
+  if state = 1 && c = 94 then 2 else
+  if state = 3 && c = 93 then 0 else
+  if state = 4 then 3 else
+  if state > 4 then (if c = state && d = 93 then 4 else state) else
+  if c = 91 && (d = 58 || d = 46 || d = 61) then d else 3
+partial def rxNormalize(m: MutBytes, rx: u64, i: u64, stop: u64, dst: u64, state: u64) : u64 :=
+  if i >= stop || r(m, sErr()) != 0 then dst else
+  let c := g(m, i);
+  let next := add(i, 1);
+  let d := if next < stop then g(m, next) else 0;
+  if c != 92 || state != 0 || next >= stop then
+    let put := p(m, dst, c);
+    rxNormalize(m, rx, next, stop, add(dst, 1), rxBracketState(c, d, state))
+  else
+  let after := add(next, 1);
+  let saved := w(m, add(rx, 48), after);
+  let code := rxEscaped(m, rx, d, after, stop);
+  let end := r(m, add(rx, 48));
+  if code = d && end = after then
+    let a := p(m, dst, 92);
+    let b := p(m, add(dst, 1), d);
+    rxNormalize(m, rx, after, stop, add(dst, 2), 0)
+  else if code = 0 && !rxGnu(m) then dst else
+    let put := p(m, dst, code);
+    rxNormalize(m, rx, end, stop, add(dst, 1), 0)
+
+def rxBsdBound(m: MutBytes, i: u64, end: u64) : u64 :=
+  if add(i, 6) > end || rxGnu(m) then 0 else
+  if g(m, i) != 91 || g(m, add(i, 1)) != 58 || g(m, add(i, 3)) != 58 || g(m, add(i, 4)) != 93 || g(m, add(i, 5)) != 93 then 0 else
+  let c := g(m, add(i, 2));
+  if c = 60 then 12 else if c = 62 then 13 else 0
+def rxAtom(m: MutBytes, rx: u64, list: u64, i: u64, end: u64, depth: u64, op: u64) : u64 :=
+  let flags := r(m, rx);
+  let ere := has(flags, 1);
+  let slash := g(m, i) = 92;
+  let at := if slash then add(i, 1) else i;
+  let c := rxRune(m, at, end, flags);
+  let after := add(at, rxWidth(m, at, end, flags));
+  let b := w(m, add(rx, 48), after);
+  if op = 91 then
+    let bound := rxBsdBound(m, after, end);
+    if bound != 0 then
+      let h := w(m, add(rx, 48), add(after, 6));
+      rxNode(m, bound, 0, list, 0)
+    else
+    let cl := rcCompile(m, after, end, flags);
+    if cl = 0 then rxBad(m, i) else
+    let h := w(m, add(rx, 48), r(m, cl));
+    rxNode(m, 3, cl, list, 0)
+  else if op = 46 then rxNode(m, 2, 0, list, 0)
+  else if op = 94 && (ere || list = 0) then rxNode(m, 8, 0, list, 0)
+  else if op = 36 && (ere || rxBeforeClose(m, after, end, depth)) then rxNode(m, 9, 0, list, 0)
+  else if slash && c >= 49 && c <= 57 && (!ere || rxGnu(m) || rxEnhanced(m)) then
+    let id := sub(c, 48);
+    if !has(r(m, add(rx, 56)), Bit.shl(1, id)) then rxBad(m, at) else
+    let h := w(m, add(rx, 40), 1);
+    rxNode(m, 16, id, list, 0)
+  else
+  let kind := if slash && rxExtensions(m) then rxEscOp(m, c) else 0;
+  if kind != 0 then rxNode(m, kind, 0, list, 0) else
+  rxNode(m, 1, rxFold(c, flags), list, 0)
+
+-- Darwin chooses the longest possible first iteration of a repeated
+-- group. If every arm has a fixed width, we can order the alternatives
+-- by width at compile time. GNU instead preserves textual order.
+partial def rxArmWidth(m: MutBytes, list: u64, n: u64) : u64 :=
+  if list = 0 then n else
+  let op := r(m, list);
+  let lo := r(m, add(list, 24));
+  if lo != r(m, add(list, 32)) || op = 16 then none() else
+  let factor := if op = 17 then
+    let arm := r(m, add(list, 8));
+    if r(m, add(arm, 16)) != 0 then none() else rxArmWidth(m, r(m, add(arm, 8)), 0)
+  else if op < 8 || op >= 19 then 1 else 0;
+  if factor = none() || factor > 131072 then none() else
+  rxArmWidth(m, r(m, add(list, 16)), add(n, mul(lo, factor)))
+
+partial def rxWidths(m: MutBytes, arm: u64) : bool :=
+  if arm = 0 then true else
+  let width := rxArmWidth(m, r(m, add(arm, 8)), 0);
+  if width = none() then false else
+  let a := w(m, add(arm, 40), width);
+  rxWidths(m, r(m, add(arm, 16)))
+
+partial def rxInsertArm(m: MutBytes, arm: u64, link: u64) : u64 :=
+  let next := r(m, link);
+  if next != 0 && r(m, add(next, 40)) <= r(m, add(arm, 40)) then rxInsertArm(m, arm, add(next, 16)) else
+  let a := w(m, add(arm, 16), next);
+  w(m, link, arm)
+partial def rxOrderArms(m: MutBytes, arm: u64, link: u64) : u64 :=
+  if arm = 0 then r(m, link) else
+  let next := r(m, add(arm, 16));
+  let a := rxInsertArm(m, arm, link);
+  rxOrderArms(m, next, link)
+-- Only the first structurally nullable alternative may supply an empty
+-- match in Darwin's regex dialect. Earlier alternatives may still fail
+-- an assertion at a particular position. Keep later consuming paths live.
+partial def rxNullable(m: MutBytes, list: u64) : bool :=
+  if list = 0 then true else
+  let op := r(m, list);
+  let arg := r(m, add(list, 8));
+  let prev := r(m, add(list, 16));
+  if op = 18 then (if rxNullable(m, arg) then true else if prev = 0 then false else rxNullable(m, prev)) else
+  if r(m, add(list, 24)) = 0 || (op >= 8 && op <= 15) || (op = 17 && rxNullable(m, arg)) then rxNullable(m, prev) else false
+partial def rxMarkEmpty(m: MutBytes, arm: u64, later: u64, id: u64) : u64 :=
+  if arm = 0 then 0 else
+  let prev := r(m, add(arm, 16));
+  if !rxNullable(m, r(m, add(arm, 8))) then rxMarkEmpty(m, prev, later, id) else
+  let mark := if later = 0 then 0 else w(m, add(later, 48), add(id, 1));
+  rxMarkEmpty(m, prev, arm, id)
+partial def rxOrdered(m: MutBytes, arm: u64, prev: u64) : bool :=
+  if arm = 0 then true else
+  let width := r(m, add(arm, 40));
+  if width < prev then false else rxOrdered(m, r(m, add(arm, 16)), width)
+def rxGroupArms(m: MutBytes, rx: u64, arms: u64, id: u64) : u64 :=
+  if rxGnu(m) || r(m, add(arms, 16)) = 0 then arms else
+  let mark := if id > 9 then 0 else rxMarkEmpty(m, arms, 0, id);
+  if id = 0 then arms else
+  if !rxWidths(m, arms) then
+    let track := w(m, add(rx, 120), 1);
+    arms
+  else if rxOrdered(m, arms, 0) then arms else
+  let a := w(m, 1472, 0);
+  rxOrderArms(m, arms, 1472)
+
+-- A list of alternatives stores the last arm first. A group owns that list.
+partial def rxRead(m: MutBytes, rx: u64, i: u64, end: u64, list: u64, alts: u64, depth: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  if i >= end then (if depth != 0 || (list = 0 && alts != 0 && !rxGnu(m)) then rxBad(m, end) else rxNode(m, 18, list, alts, 0)) else
+  let slash := g(m, i) = 92;
+  let at := if slash then add(i, 1) else i;
+  if at >= end then rxBad(m, i) else
+  let ere := has(r(m, rx), 1);
+  let op := rxMeta(m, g(m, at), slash, ere);
+  let next := add(at, 1);
+  if op = 40 then
+    if depth >= 256 then rxBad(m, i) else
+    let id := add(rxGroups(m, rx), 1);
+    let h := w(m, add(rx, 8), id);
+    let choices := rxRead(m, rx, next, end, 0, 0, add(depth, 1));
+    if choices = 0 then 0 else
+    let close := if id <= 9 then w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), Bit.shl(1, id))) else 0;
+    let node := rxNode(m, 17, rxGroupArms(m, rx, choices, id), list, id);
+    if node = 0 then 0 else
+    let last := w(m, add(node, 48), rxGroups(m, rx));
+    rxRead(m, rx, r(m, add(rx, 48)), end, node, alts, depth)
+  else if op = 41 && (depth != 0 || !ere || (rxGnu(m) && !has(r(m, sFlags()), 32))) then
+    if depth = 0 || (list = 0 && alts != 0 && !rxGnu(m)) then rxBad(m, i) else
+    let h := w(m, add(rx, 48), next);
+    rxNode(m, 18, list, alts, 0)
+  else if op = 124 then
+    if list = 0 && !rxGnu(m) then rxBad(m, i) else
+    let arm := rxNode(m, 18, list, alts, 0);
+    rxRead(m, rx, next, end, 0, arm, depth)
+  else if (op = 42 || op = 43 || op = 63 || (op = 123 && (!ere || (next < end && (digit(g(m, next)) || (rxGnu(m) && g(m, next) = 44)))))) &&
+          (ere || op = 123 || (list != 0 && r(m, list) != 8)) then
+    if list = 0 then rxBad(m, i) else
+    let bad := r(m, list) >= 8 && r(m, list) <= 15;
+    let repeated := r(m, add(list, 24)) != 1 || r(m, add(list, 32)) != 1;
+    if bad || (repeated && (!ere || !rxGnu(m))) then rxBad(m, i) else
+    let a := if repeated then
+      let prev := r(m, add(list, 16));
+      let cut := w(m, add(list, 16), 0);
+      let arm := rxNode(m, 18, list, 0, 0);
+      rxNode(m, 17, arm, prev, 0)
+    else list;
+    let j := if op = 123 then rxRange(m, rx, a, next, end, ere)
+             else rxQuant(m, rx, a, if op = 43 then 1 else 0, if op = 63 then 1 else none(), next);
+    rxRead(m, rx, j, end, a, alts, depth)
+  else
+  let a := rxAtom(m, rx, list, i, end, depth, op);
+  rxRead(m, rx, r(m, add(rx, 48)), end, a, alts, depth)
+
+-- Thompson instructions are [op, operand, next, visited]. A split prefers its
+-- next edge, using the operand for its lower-priority alternative.
+-- Ops 1..7 and 19..20 consume a character, 8..15 assert a position,
+-- 16 replays a capture, 17 saves a tag, 18 splits and 0 accepts.
+-- Op 21 excludes a second nullable path. Ops 22 and 23 finish optional
+-- or looping groups in GNU mode, preserving the prior capture on empty.
+-- Variable-width Darwin alternatives append the start and first tags to
+-- each instruction, used only when comparing threads at the same position.
+def rxInstr(m: MutBytes, rx: u64, op: u64, arg: u64, next: u64) : u64 :=
+  let n := r(m, add(rx, 64));
+  if n > 131072 then rxBad(m, r(m, add(rx, 48))) else
+  let tags := r(m, add(rx, 120));
+  let pc := alloc(m, if tags = 0 then 32 else add(40, tags));
+  if pc = 0 then 0 else
+  let a := w(m, pc, op);
+  let b := w(m, add(pc, 8), arg);
+  let c := w(m, add(pc, 16), next);
+  let d := w(m, add(pc, 24), 0);
+  let h := w(m, add(rx, 64), add(n, 1));
+  pc
+
+-- For a list of choices, built is the entry of the arms already emitted.
+-- For a concatenation, built counts copies of the current atom.
+partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else if node = 0 then next else
+  let op := r(m, node);
+  let arg := r(m, add(node, 8));
+  let prev := r(m, add(node, 16));
+  if op = 18 then
+    let require := r(m, add(node, 48));
+    let join := if require = 0 then next else rxInstr(m, rx, 21, mul(sub(require, 1), 16), next);
+    let arm := rxEmit(m, rx, arg, join, 0);
+    let both := if built = 0 then arm else rxInstr(m, rx, 18, built, arm);
+    if prev = 0 then both else rxEmit(m, rx, prev, next, both)
+  else
+  let least := r(m, add(node, 24));
+  let most := r(m, add(node, 32));
+  if built >= (if most = none() then max2(1, least) else most) then rxEmit(m, rx, prev, next, 0) else
+  let loop := most = none() && built = 0;
+  let after := if loop then rxInstr(m, rx, 18, next, 0) else next;
+  let part := if op != 17 then rxInstr(m, rx, op, arg, after) else
+    let id := r(m, add(node, 40));
+    if id = 0 || id > 9 then rxEmit(m, rx, arg, after, 0) else
+    -- Optional nullable copies must not erase a previous non-empty
+    -- capture. GNU expands longer finite option lists as plain copies.
+    let optional := most != none() && built < sub(most, least) && add(built, 1) < most;
+    let preserve := optional && (!rxGnu(m) || most = add(least, 1));
+    let resume := if loop && rxGnu(m) && rxNullable(m, arg) then rxInstr(m, rx, 23, mul(id, 16), after) else
+                  if preserve then rxInstr(m, rx, if rxGnu(m) then 22 else 21, mul(id, 16), after) else after;
+    let close := rxInstr(m, rx, 17, add(8, mul(id, 16)), resume);
+    let body := rxEmit(m, rx, arg, close, 0);
+    -- Darwin starts nested subcaptures afresh on every group iteration.
+    let clear := if rxGnu(m) then 0 else sub(min2(9, r(m, add(node, 48))), id);
+    let mark := if rxGnu(m) && least > 0 && most > 1 then 4096 else 0;
+    rxInstr(m, rx, 17, add(mark, add(mul(id, 16), mul(clear, 256))), body);
+  if r(m, sErr()) != 0 then 0 else
+  let patched := if loop then w(m, add(after, 16), part) else 0;
+  let head := if loop && least = 0 then after else
+              if most != none() && built < sub(most, least) then rxInstr(m, rx, 18, next, part) else part;
+  rxEmit(m, rx, node, head, add(built, 1))
+
+partial def rxPlain(m: MutBytes, i: u64, end: u64, ere: bool) : bool :=
+  if i >= end then true else
+  let c := g(m, i);
+  if c = 92 || rxMeta(m, c, false, ere) != 0 then false else rxPlain(m, add(i, 1), end, ere)
+partial def rxPrefix(m: MutBytes, pc: u64, flags: u64) : u64 :=
+  let op := r(m, pc);
+  if op = 17 then rxPrefix(m, r(m, add(pc, 16)), flags) else
+  if op = 14 || (op = 8 && !has(flags, 4)) then 257 else
+  if op = 15 || (op = 9 && !has(flags, 4) && rxGnu(m)) then 258 else
+  if op = 9 && !has(flags, 4) then 259 else
+  if op = 1 && !has(flags, 2) && r(m, add(pc, 8)) < 128 then r(m, add(pc, 8)) else 256
+
+def rxClass(m: MutBytes, cl: u64, c: u64, flags: u64) : bool :=
+  if c < 128 || !has(flags, 8) then g(m, add(r(m, add(cl, 8)), c)) != 0 else rcTest(m, cl, c)
+def rxTakes(m: MutBytes, op: u64, arg: u64, c: u64, flags: u64) : bool :=
+  if op = 1 then rxFold(c, flags) = arg else
+  if c > 1114111 then false else
+  if op = 2 then !has(flags, 4) || c != r(m, sSep()) else
+  if op = 3 then rxClass(m, arg, c, flags) else
+  if op = 4 then rxWord(c, flags) else if op = 5 then !rxWord(c, flags) else
+  if op = 19 then digit(c) else if op = 20 then !digit(c) else
+  if op = 6 then rxSpace(c, flags) else !rxSpace(c, flags)
+-- Mark programs with a single possible path at each input position.
+-- For an unbounded repetition, the next required rune must be disjoint
+-- from the repeated atom. The end of input is disjoint from every rune.
+-- Other splits (and all backreferences) use the full thread machine.
+def rxConsumes(op: u64) : bool := (op > 0 && op < 8) || op = 19 || op = 20
+partial def rxSkipTags(m: MutBytes, pc: u64) : u64 :=
+  if r(m, pc) = 17 then rxSkipTags(m, r(m, add(pc, 16))) else pc
+partial def rxDisjointBytes(m: MutBytes, a: u64, b: u64, flags: u64, i: u64) : bool :=
+  if i = 256 then true else
+  if rxTakes(m, r(m, a), r(m, add(a, 8)), i, flags) && rxTakes(m, r(m, b), r(m, add(b, 8)), i, flags) then false else
+  rxDisjointBytes(m, a, b, flags, add(i, 1))
+def rxDisjoint(m: MutBytes, a: u64, b: u64, flags: u64) : bool :=
+  let x := r(m, a);
+  let y := r(m, b);
+  if y = 0 || y = 15 then true else
+  if y = 9 && !has(flags, 4) then rxGnu(m) || r(m, rxSkipTags(m, r(m, add(b, 16)))) = 0 || !rxTakes(m, x, r(m, add(a, 8)), 0, flags) else
+  if !rxConsumes(y) then false else
+  if y = 1 && !has(flags, 2) then !rxTakes(m, x, r(m, add(a, 8)), r(m, add(b, 8)), flags) else
+  if x = 1 && !has(flags, 2) then !rxTakes(m, y, r(m, add(b, 8)), r(m, add(a, 8)), flags) else
+  !has(flags, 8) && rxDisjointBytes(m, a, b, flags, 0)
+partial def rxDeterministic(m: MutBytes, pc: u64, flags: u64) : bool :=
+  let op := r(m, pc);
+  if op = 0 then true else if op = 16 then false else
+  let next := r(m, add(pc, 16));
+  if op != 18 then rxDeterministic(m, next, flags) else
+  let after := r(m, add(pc, 8));
+  if !rxConsumes(r(m, next)) || r(m, add(next, 16)) != pc || !rxDisjoint(m, next, rxSkipTags(m, after), flags) then false else
+  rxDeterministic(m, after, flags)
+
+def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
+  let rx := alloc(m, 128);
+  if rx = 0 then 0 else
+  let a := fill(m, rx, 128, 0);
+  let b := w(m, rx, flags);
+  let src := w(m, add(rx, 80), source);
+  let len := w(m, add(rx, 88), sub(stop, source));
+  let escaped := find(m, source, stop, 92) < stop;
+  let start := if escaped then alloc(m, add(sub(stop, source), 1)) else source;
+  if start = 0 then 0 else
+  let end := if escaped then rxNormalize(m, rx, source, stop, start, 0) else stop;
+  if r(m, sErr()) != 0 then 0 else
+  if end = start && stop != source then rxBad(m, source) else
+  let normalized := w(m, add(rx, 112), start);
+  let begin := if start < end && !has(flags, 4) && g(m, start) = 94 then 1 else 0;
+  let finish := if start < end && !has(flags, 4) && g(m, sub(end, 1)) = 36 then 1 else 0;
+  let left := add(start, begin);
+  let right := sub(end, finish);
+  if end > start && !has(flags, 2) && rxPlain(m, left, right, has(flags, 1)) then
+    let anchored := w(m, add(rx, 104), add(begin, mul(finish, 2)));
+    let c := if begin = 0 && finish = 0 then w(m, add(rx, 16), start) else 0;
+    let d := w(m, add(rx, 24), sub(right, left));
+    rx
+  else
+  let tree := rxRead(m, rx, start, end, 0, 0, 0);
+  if tree = 0 || r(m, sErr()) != 0 then 0 else
+  let bytes := if r(m, add(rx, 120)) = 0 || r(m, add(rx, 40)) != 0 then 0 else mul(min2(9, rxGroups(m, rx)), 16);
+  let tagSize := w(m, add(rx, 120), bytes);
+  let accept := rxInstr(m, rx, 0, 0, 0);
+  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0);
+  if first = 0 || r(m, sErr()) != 0 then 0 else
+  let h := w(m, add(rx, 32), first);
+  let prefix := rxPrefix(m, first, flags);
+  let f := w(m, add(rx, 72), prefix);
+  let direct := if rxDeterministic(m, first, flags) then w(m, add(rx, 96), first) else 0;
+  rx
+
+-- A thread holds its pc, a backreference's end (or zero), the match start,
+-- the remaining empty steps for backreferences and any capture offsets.
+-- 1024..1184 holds the best answer and 1200..1344 its first-iteration
+-- priorities when needed. The running thread uses at most 1600..1920.
+-- The two frontiers and the stack of less preferred alternatives are reused.
+def rxFrame() : u64 := 1600
+def rxA() : u64 := 1504
+def rxB() : u64 := 1536
+def rxStack() : u64 := 1568
+partial def rxPrevious(m: MutBytes, at: u64, lo: u64, n: u64) : u64 :=
+  if at <= lo || n = 0 || !rcTrail(g(m, at)) then at else rxPrevious(m, sub(at, 1), lo, sub(n, 1))
+def rxAssert(m: MutBytes, op: u64, at: u64, flags: u64) : bool :=
+  let lo := r(m, 1408);
+  let hi := r(m, 1416);
+  if op = 8 then at = lo || (has(flags, 4) && g(m, sub(at, 1)) = r(m, sSep())) else
+  if op = 9 then at = hi || (!rxGnu(m) && g(m, at) = 0) || (has(flags, 4) && g(m, at) = r(m, sSep())) else
+  if op = 14 then at = lo else if op = 15 then at = hi else
+  let begin := r(m, 1464);
+  if !rxGnu(m) && (at = begin || at = hi) && (op = 10 || op = 11) then op = 10 else
+  let prev := if at > begin && has(flags, 8) then rxPrevious(m, sub(at, 1), begin, 3) else sub(at, 1);
+  let left := at > begin && rxWord(rxRune(m, prev, at, flags), flags);
+  let right := at < hi && rxWord(r(m, 1440), flags);
+  if op = 12 then !left && right else if op = 13 then left && !right else
+  if op = 10 then left != right else left = right
+
+partial def rxFoldedRef(m: MutBytes, a: u64, b: u64, i: u64, hi: u64, flags: u64) : u64 :=
+  if a >= b then i else
+  if i >= hi || rxFold(rxRune(m, a, b, flags), flags) != rxFold(rxRune(m, i, hi, flags), flags) then none() else
+  rxFoldedRef(m, add(a, rxWidth(m, a, b, flags)), b, add(i, rxWidth(m, i, hi, flags)), hi, flags)
+def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
+  let a := r(m, add(1616, mul(group, 16)));
+  let b := r(m, add(1624, mul(group, 16)));
+  let hi := r(m, 1416);
+  if a = none() || b = none() || b < a then none() else
+  if has(flags, 2) then rxFoldedRef(m, a, b, i, hi, flags) else
+  let n := sub(b, a);
+  if n <= sub(hi, i) && same(m, a, i, n) then add(i, n) else none()
+
+-- Darwin resolves variable-width alternatives by the leftmost group's
+-- first complete iteration. Retain those first tags alongside the latest
+-- capture offsets, even when a later repetition overwrites its capture.
+def rxTags(m: MutBytes) : u64 := add(1632, r(m, 1496))
+partial def rxBetter(m: MutBytes, a: u64, b: u64, n: u64) : bool :=
+  if n = 0 then false else
+  if r(m, a) != r(m, b) then false else
+  let x := r(m, add(a, 8));
+  let y := r(m, add(b, 8));
+  if x != y then x > y else rxBetter(m, add(a, 16), add(b, 16), sub(n, 16))
+
+def rxDominated(m: MutBytes, pc: u64, budget: u64) : bool :=
+  if budget != none() then budget = 0 else
+  let stamp := r(m, 1384);
+  let seen := r(m, add(pc, 24)) = stamp;
+  let n := r(m, 1496);
+  if seen && (n = 0 || r(m, 1616) != r(m, add(pc, 32)) || !rxBetter(m, rxTags(m), add(pc, 40), n)) then true else
+  let a := w(m, add(pc, 24), stamp);
+  let b := if n = 0 then 0 else
+    let save := w(m, add(pc, 32), r(m, 1616));
+    move(m, add(pc, 40), rxTags(m), n);
+  false
+
+def rxAnswer(m: MutBytes, start: u64, stop: u64) : u64 :=
+  let old := rxStart(m, 0);
+  let tagBytes := r(m, 1496);
+  if start > old || (start = old && (stop < rxEnd(m, 0) || (stop = rxEnd(m, 0) && !rxBetter(m, rxTags(m), 1200, tagBytes)))) then 0 else
+  let best := if tagBytes = 0 then 0 else move(m, 1200, rxTags(m), tagBytes);
+  let a := w(m, 1024, start);
+  let b := w(m, 1032, stop);
+  move(m, 1040, 1632, sub(sub(r(m, 1424), 32), tagBytes))
+
+def rxEnqueue(m: MutBytes, queue: u64, pc: u64, wait: u64, budget: u64) : u64 :=
+  let a := w(m, 1600, pc);
+  let b := w(m, 1608, wait);
+  let c := w(m, 1624, budget);
+  bufAdd(m, queue, rxFrame(), r(m, 1424))
+
+-- An optional group that matched empty still has its unconsumed
+-- bypass on the local fork stack. Keep the original captures without
+-- changing the branch priority at this input position.
+partial def rxRestore(m: MutBytes, target: u64, n: u64, arg: u64) : u64 :=
+  let size := r(m, 1424);
+  if n < size then 0 else
+  let top := sub(n, size);
+  let frame := add(bufPtr(m, rxStack()), top);
+  if r(m, frame) != target then rxRestore(m, target, top, arg) else
+  if r(m, add(add(frame, 16), arg)) = none() then 0 else move(m, 1632, add(frame, 32), sub(size, 32))
+
+-- A copied iteration of a required group expands its nested optional
+-- captures independently in the GNU matcher.
+partial def rxNestedCopy(m: MutBytes, arg: u64) : bool :=
+  if arg <= 16 then false else
+  if r(m, add(1608, arg)) = sub(none(), 1) then true else rxNestedCopy(m, sub(arg, 16))
+
+-- At a given instruction and position retain the earliest start. Among
+-- threads with that start prefer the first branch, unless Darwin's first
+-- iteration tags give a later thread higher priority.
+-- Backreferences need the individual capture histories. Bound empty paths
+-- there by the program size, restoring that allowance on every input step.
+partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 :=
+  if rxDominated(m, pc, budget) then 0 else
+  let op := r(m, pc);
+  let next := r(m, add(pc, 16));
+  let arg := r(m, add(pc, 8));
+  let flags := r(m, 1400);
+  if op = 0 then rxAnswer(m, r(m, 1616), at) else
+  if rxConsumes(op) then
+    if at >= r(m, 1416) || !rxTakes(m, op, arg, r(m, 1440), flags) then 0 else
+    rxEnqueue(m, out, next, 0, r(m, 1456))
+  else
+  let less := if budget = none() then budget else sub(budget, 1);
+  if op = 18 then
+    let saved := rxEnqueue(m, rxStack(), arg, 0, less);
+    if r(m, sErr()) != 0 then 0 else rxVisit(m, next, at, out, less)
+  else if op = 17 then
+    let dst := add(1616, Bit.and(arg, 255));
+    -- The low byte selects the capture offset. The next nibble is the
+    -- number of nested tags to clear on entry. A GNU required repeat
+    -- uses bit 12 to mark a copied iteration in the not-yet-closed end.
+    let cleared := if arg >= 4096 then
+        w(m, add(dst, 8), if r(m, dst) = none() then none() else sub(none(), 1))
+      else if arg < 256 then 0 else fill(m, add(dst, 16), mul(Bit.shr(arg, 8), 16), 255);
+    let tags := r(m, 1496);
+    let tag := add(dst, tags);
+    let save := if tags = 0 || r(m, tag) != none() then 0 else w(m, tag, at);
+    let b := w(m, dst, at);
+    rxVisit(m, next, at, out, less)
+  else if (op = 22 || op = 23) && at = r(m, add(1616, arg)) then
+    let target := if op = 23 then r(m, add(next, 8)) else next;
+    let restore := if rxNestedCopy(m, arg) then 0 else rxRestore(m, target, bufLen(m, rxStack()), arg);
+    rxVisit(m, target, at, out, less)
+  else if op = 22 || op = 23 then rxVisit(m, next, at, out, less)
+  else if op = 21 then
+    if at = r(m, add(1616, arg)) then 0 else rxVisit(m, next, at, out, less)
+  else if op = 16 then
+    let until := rxBack(m, arg, at, flags);
+    if until = none() then 0 else if until = at then rxVisit(m, next, at, out, less)
+    else rxEnqueue(m, out, next, until, r(m, 1456))
+  else if rxAssert(m, op, at, flags) then rxVisit(m, next, at, out, less) else 0
+
+partial def rxForks(m: MutBytes, at: u64, out: u64) : u64 :=
+  let n := bufLen(m, rxStack());
+  if n = 0 || r(m, sErr()) != 0 then 0 else
+  let size := r(m, 1424);
+  let top := sub(n, size);
+  let restored := move(m, rxFrame(), add(bufPtr(m, rxStack()), top), size);
+  let pop := w(m, add(rxStack(), 8), top);
+  let explored := rxVisit(m, r(m, 1600), at, out, r(m, 1624));
+  rxForks(m, at, out)
+partial def rxThreads(m: MutBytes, at: u64, ptr: u64, stop: u64, out: u64) : u64 :=
+  if ptr >= stop || r(m, sErr()) != 0 || r(m, add(ptr, 16)) > rxStart(m, 0) then 0 else
+  let size := r(m, 1424);
+  let loaded := move(m, rxFrame(), ptr, size);
+  let thread := if r(m, 1608) > at then bufAdd(m, out, ptr, size)
+                else rxVisit(m, r(m, 1600), at, out, r(m, 1456));
+  let forks := rxForks(m, at, out);
+  rxThreads(m, at, add(ptr, size), stop, out)
+
+partial def rxWave(m: MutBytes, rx: u64, from: u64, hi: u64, src: u64, dst: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let live := bufLen(m, src);
+  if live = 0 && rxStart(m, 0) != none() then 1 else
+  let prefix := r(m, add(rx, 72));
+  if live = 0 && prefix = 257 && from != r(m, 1408) then 0 else
+  let i := if live != 0 then from else if prefix < 256 then find(m, from, hi, prefix) else if prefix = 258 then hi else if prefix = 259 then find(m, from, hi, 0) else from;
+  if i > hi || (live = 0 && prefix < 256 && i = hi) then 0 else
+  let clear := bufClear(m, dst);
+  let stamp := w(m, 1384, add(r(m, 1384), 1));
+  let flags := r(m, 1400);
+  let c := if i = hi then 0 else rxRune(m, i, hi, flags);
+  let rune := w(m, 1440, c);
+  let ptr := bufPtr(m, src);
+  let old := rxThreads(m, i, ptr, add(ptr, live), dst);
+  let start := if rxStart(m, 0) != none() || (prefix < 256 && c != prefix) || (prefix = 257 && i != r(m, 1408)) then 0 else
+    let a := w(m, 1616, i);
+    let init := fill(m, 1632, sub(r(m, 1424), 32), 255);
+    let step := rxVisit(m, r(m, add(rx, 32)), i, dst, r(m, 1456));
+    rxForks(m, i, dst);
+  if i >= hi then (if rxStart(m, 0) = none() then 0 else 1) else
+  rxWave(m, rx, add(i, rxWidth(m, i, hi, flags)), hi, dst, src)
+
+def rxSpan(m: MutBytes, i: u64, end: u64) : u64 :=
+  let a := w(m, 1024, i);
+  let b := w(m, 1032, end);
+  1
+
+-- Darwin also accepts the end assertion immediately before an embedded
+-- NUL. Scan such candidates in order, then try the true end of the range.
+partial def rxSuffix(m: MutBytes, text: u64, n: u64, pos: u64, hi: u64) : u64 :=
+  let end := if rxGnu(m) then hi else find(m, pos, hi, 0);
+  let i := sub(end, n);
+  if same(m, i, text, n) then rxSpan(m, i, end) else
+  if end = hi then 0 else rxSuffix(m, text, n, add(end, 1), hi)
+
+def rxAnchored(m: MutBytes, rx: u64, anchors: u64, lo: u64, hi: u64, from: u64) : u64 :=
+  let n := rxLiteralLen(m, rx);
+  if n > sub(hi, from) then 0 else
+  let text := r(m, add(rx, 112));
+  if anchors = 2 then rxSuffix(m, text, n, add(from, n), hi) else
+  if from != lo then 0 else
+  let stop := add(lo, n);
+  if anchors = 3 && stop != hi && (rxGnu(m) || g(m, stop) != 0) then 0 else
+  if same(m, lo, add(text, 1), n) then rxSpan(m, lo, stop) else 0
+
+partial def rxLitSearch(m: MutBytes, text: u64, n: u64, at: u64, limit: u64) : u64 :=
+  let i := find(m, at, limit, g(m, text));
+  if i >= limit then 0 else
+  if n = 1 || same(m, i, text, n) then rxSpan(m, i, add(i, n)) else rxLitSearch(m, text, n, add(i, 1), limit)
+
+-- The deterministic executor never needs to copy a capture history.
+-- Reuse a bitmap directly over a byte run, decoding UTF-8 on demand.
+partial def rxBitmapRun(m: MutBytes, table: u64, i: u64, hi: u64, utf: bool) : u64 :=
+  if i >= hi then i else
+  let c := g(m, i);
+  if (utf && c >= 128) || g(m, add(table, c)) = 0 then i else
+  rxBitmapRun(m, table, add(i, 1), hi, utf)
+partial def rxRepeat(m: MutBytes, op: u64, arg: u64, i: u64, hi: u64, flags: u64) : u64 :=
+  if i >= hi then hi else
+  let pos := if op = 3 then rxBitmapRun(m, r(m, add(arg, 8)), i, hi, has(flags, 8)) else i;
+  if pos >= hi || !rxTakes(m, op, arg, rxRune(m, pos, hi, flags), flags) then pos else
+  rxRepeat(m, op, arg, add(pos, rxWidth(m, pos, hi, flags)), hi, flags)
+
+partial def rxDirect(m: MutBytes, pc: u64, i: u64, hi: u64, flags: u64) : u64 :=
+  let op := r(m, pc);
+  if op = 0 then w(m, 1032, i) else
+  let next := r(m, add(pc, 16));
+  let arg := r(m, add(pc, 8));
+  if op = 17 then
+    let saved := w(m, add(1024, Bit.and(arg, 255)), i);
+    rxDirect(m, next, i, hi, flags)
+  else if op = 18 then
+    let stop := rxRepeat(m, r(m, next), r(m, add(next, 8)), i, hi, flags);
+    rxDirect(m, arg, stop, hi, flags)
+  else if rxConsumes(op) then
+    if i >= hi || !rxTakes(m, op, arg, rxRune(m, i, hi, flags), flags) then i else
+    rxDirect(m, next, add(i, rxWidth(m, i, hi, flags)), hi, flags)
+  else
+    let rune := if op >= 10 && op <= 13 && i < hi then w(m, 1440, rxRune(m, i, hi, flags)) else 0;
+    if !rxAssert(m, op, i, flags) then i else rxDirect(m, next, i, hi, flags)
+
+-- Give a failing search a linear amount of speculative work. If matches
+-- at different starts overlap too much, resume at the next possible start
+-- using the Thompson machine, which shares their suffixes.
+partial def rxSearch(m: MutBytes, rx: u64, from: u64, hi: u64, budget: u64) : u64 :=
+  let first := r(m, add(rx, 96));
+  let prefix := r(m, add(rx, 72));
+  if prefix = 257 && from != r(m, 1408) then 0 else
+  let i := if prefix < 256 then find(m, from, hi, prefix) else if prefix = 258 then hi else if prefix = 259 then find(m, from, hi, 0) else from;
+  if i > hi || (i = hi && prefix < 256) then 0 else
+  let flags := r(m, 1400);
+  let stop := rxDirect(m, first, i, hi, flags);
+  if r(m, 1032) != none() then
+    let got := w(m, 1024, i);
+    1
+  else if i >= hi || prefix = 257 then 0 else
+  let spent := sub(stop, i);
+  let next := add(i, rxWidth(m, i, hi, flags));
+  if spent > budget then
+    let where := w(m, 1480, next);
+    2
+  else rxSearch(m, rx, next, hi, sub(budget, spent))
+
+def rxFind(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64) : u64 :=
+  if rx = 0 || from < lo || from > hi then 0 else
+  let groups := w(m, 1488, min2(9, rxGroups(m, rx)));
+  let anchors := r(m, add(rx, 104));
+  if anchors != 0 then rxAnchored(m, rx, anchors, lo, hi, from) else
+  let plain := rxLiteral(m, rx);
+  if plain != 0 then
+    let n := rxLiteralLen(m, rx);
+    if n > sub(hi, from) then 0 else rxLitSearch(m, plain, n, from, add(sub(hi, n), 1))
+  else
+  let a := w(m, 1024, none());
+  let f := w(m, 1400, r(m, rx));
+  let b := w(m, 1408, lo);
+  let e := w(m, 1416, hi);
+  let first := w(m, 1464, if rxGnu(m) then lo else from);
+  let cleared := w(m, 1032, none());
+  let attempt := if r(m, add(rx, 96)) = 0 then 3 else
+    -- A {0} repetition may compile away its enclosed capture tags.
+    let init := if groups = 0 then 0 else fill(m, 1040, mul(groups, 16), 255);
+    rxSearch(m, rx, from, hi, add(16, mul(2, sub(hi, from))));
+  if attempt <= 1 then attempt else
+  let tags := w(m, 1496, r(m, add(rx, 120)));
+  let sz := w(m, 1424, add(add(32, mul(16, groups)), tags));
+  let cap := w(m, 1456, if r(m, add(rx, 40)) = 0 then none() else add(r(m, add(rx, 64)), 1));
+  let stack := bufClear(m, rxStack());
+  let current := bufClear(m, rxA());
+  rxWave(m, rx, if attempt = 2 then r(m, 1480) else from, hi, rxA(), rxB())
+
+-- === debug ===
+
+-- GNU --debug. Trace records share stdout with normal printing, except
+-- during -i edits, when they must stay out of the file being rewritten.
+def dbgOut() : u64 := 3080
+def dbgDest(m: MutBytes) : u64 := if has(r(m, sFlags()), 128) then dbgOut() else output()
+def dbgDepth() : u64 := 3072
+def dbgByte(m: MutBytes, c: u64) : u64 := bufPut(m, dbgDest(m), c)
+def dbgText(m: MutBytes, b: Bytes) : u64 := bufText(m, dbgDest(m), b)
+def dbgNum(m: MutBytes, n: u64) : u64 := bufNum(m, dbgDest(m), n)
+def dbgZ(m: MutBytes, a: u64) : u64 := bufAdd(m, dbgDest(m), a, sub(find(m, a, byteLen(m), 0), a))
+
+partial def dbgRegisters(m: MutBytes, lo: u64, i: u64, groups: u64) : u64 :=
+  if i > groups then 0 else
+  let a := rxStart(m, i);
+  let b := rxEnd(m, i);
+  if a = none() || b = none() || a < lo || b < a then 0 else
+  let x := dbgText(m, lit("  regex["));
+  let y := dbgNum(m, i);
+  let z := dbgText(m, lit("] = "));
+  let l := dbgNum(m, sub(a, lo));
+  let s := dbgByte(m, 45);
+  let h := dbgNum(m, sub(b, lo));
+  let q := dbgText(m, lit(" '"));
+  let v := bufAdd(m, dbgDest(m), a, sub(b, a));
+  let e := dbgText(m, lit("'\n"));
+  dbgRegisters(m, lo, add(i, 1), groups)
+
+partial def dbgMatches(m: MutBytes, rx: u64, lo: u64) : u64 :=
+  let h := dbgText(m, lit("MATCHED REGEX REGISTERS\n"));
+  dbgRegisters(m, lo, 0, rxGroups(m, rx))
+
+-- GNU's trace promotes a plain char to int before octal formatting.
+-- Linux ARM64 uses unsigned char, unlike Darwin and Linux x86-64.
+def dbgEscape(c: u64) : u64 :=
+  if c = 7 then 97 else if c = 9 then 116 else if c = 10 then 110 else
+  if c = 11 then 118 else if c = 12 then 102 else if c = 13 then 114 else
+  if c = 92 then 92 else 0
+def dbgShow(m: MutBytes, c: u64, rx: bool) : u64 :=
+  if c >= 32 && c < 127 && c != 92 && (!rx || c != 47) then dbgByte(m, c) else
+  let escape := dbgByte(m, 92);
+  let name := if c = 47 then 47 else dbgEscape(c);
+  if name != 0 then dbgByte(m, name) else
+  let neg := c >= 128 && Io.target != 4;
+  let o := if neg then dbgText(m, lit("o37777777")) else dbgByte(m, 111);
+  let a := dbgByte(m, add(48, Bit.shr(if neg then add(c, 256) else c, 6)));
+  let b := dbgByte(m, add(48, Bit.and(Bit.shr(c, 3), 7)));
+  dbgByte(m, add(48, Bit.and(c, 7)))
+
+partial def dbgSpan(m: MutBytes, i: u64, end: u64) : u64 :=
+  if i >= end || r(m, sErr()) != 0 then 0 else
+  let x := dbgShow(m, g(m, i), false);
+  dbgSpan(m, add(i, 1), end)
+partial def dbgBuffer(m: MutBytes, desc: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let prefix := if desc = hold() then dbgText(m, lit("HOLD:    ")) else dbgText(m, lit("PATTERN: "));
+  let start := bufPtr(m, desc);
+  let contents := dbgSpan(m, start, add(start, bufLen(m, desc)));
+  dbgByte(m, 10)
+
+partial def dbgInput(m: MutBytes) : u64 :=
+  let a := dbgText(m, lit("INPUT:   '"));
+  let file := r(m, sFile());
+  let b := if file = 0 || g(m, file) = 45 && g(m, add(file, 1)) = 0 then dbgText(m, lit("STDIN")) else dbgZ(m, file);
+  let c := dbgText(m, lit("' line "));
+  let d := dbgNum(m, r(m, sLine()));
+  let e := dbgByte(m, 10);
+  dbgBuffer(m, pat())
+
+partial def dbgEnd(m: MutBytes) : u64 := dbgText(m, lit("END-OF-CYCLE:\n"))
+
+-- The parser retains the pattern without its delimiters. Render escaped
+-- bytes in their canonical spelling and quote regex backslashes literally.
+partial def dbgPattern(m: MutBytes, pos: u64, hi: u64) : u64 :=
+  if pos >= hi || r(m, sErr()) != 0 then 0 else
+  let c := g(m, pos);
+  if c != 92 || add(pos, 1) >= hi then
+    let literal := dbgShow(m, c, true);
+    dbgPattern(m, add(pos, 1), hi)
+  else
+  let sign := g(m, add(pos, 1));
+  let esc := subEscape(m, sign, add(pos, 2), hi, true);
+  let slash := if esc = 0 then dbgShow(m, 92, true) else 0;
+  let value := dbgShow(m, if esc = 0 then sign else Bit.and(esc, 255), true);
+  dbgPattern(m, add(pos, if esc = 0 then 2 else Bit.shr(esc, 8)), hi)
+
+partial def dbgRegex(m: MutBytes, rx: u64, address: bool) : u64 :=
+  let a := dbgByte(m, 47);
+  if rx = 0 then dbgByte(m, 47) else
+  let start := rxSource(m, rx);
+  let body := dbgPattern(m, start, add(start, rxSourceLen(m, rx)));
+  let b := dbgByte(m, 47);
+  let flags := r(m, rx);
+  let i := if address && has(flags, 2) then dbgByte(m, 73) else 0;
+  if address && has(flags, 4) then dbgByte(m, 77) else 0
+
+partial def dbgAddress(m: MutBytes, a: u64, op: u64) : u64 :=
+  if a = 0 then 0 else
+  let kind := r(m, a);
+  let v := r(m, add(a, 8));
+  if kind = 2 then dbgByte(m, 36) else
+  if kind = 3 then dbgRegex(m, v, true) else
+  if kind >= 5 && v = 0 then dbgText(m, lit("[ADDR-NULL]")) else
+  let sign := if kind = 5 then dbgByte(m, 43) else if kind = 6 then dbgByte(m, 126) else 0;
+  let base := dbgNum(m, if op = 114 && kind = 1 && v = 0 then 1 else v);
+  if kind != 4 then 0 else
+  let sep := dbgByte(m, 126);
+  dbgNum(m, r(m, add(a, 16)))
+
+-- Trace the source before literal spans are coalesced. A quoted literal
+-- ends a one-character case change just like a capture reference.
+def dbgCase(m: MutBytes, kind: u64) : u64 :=
+  let slash := dbgByte(m, 92);
+  dbgByte(m, if kind = 11 then 85 else if kind = 12 then 76 else if kind = 14 then 117 else if kind = 15 then 108 else 69)
+partial def dbgParts(m: MutBytes, i: u64, hi: u64, prev: u64, mode: u64, base: u64) : u64 :=
+  if i >= hi || r(m, sErr()) != 0 then 0 else
+  let switch := if mode != prev then dbgCase(m, mode) else 0;
+  let c := g(m, i);
+  let slash := c = 92 && add(i, 1) < hi;
+  let sign := if slash then g(m, add(i, 1)) else c;
+  let esc := if slash then subEscape(m, sign, add(i, 2), hi, true) else 0;
+  let value := if esc = 0 then sign else Bit.and(esc, 255);
+  let kind := if slash && esc = 0 then subKind(sign, r(m, sFlags())) else if c = 38 then 1 else 0;
+  let next := add(i, if esc != 0 then Bit.shr(esc, 8) else if slash then 2 else 1);
+  if kind > 10 then
+    dbgParts(m, next, hi, mode, kind, if kind = 14 || kind = 15 then base else kind)
+  else
+  let quote := if kind > 1 then dbgByte(m, 92) else 0;
+  let part := dbgByte(m, if kind = 1 then 38 else value);
+  let boundary := kind != 0 || slash && (esc = 0 || value = 38 || value = 92);
+  dbgParts(m, next, hi, mode, if boundary then base else mode, base)
+
+partial def dbgSub(m: MutBytes, ip: u64, text: u64, n: u64, count: u64) : u64 :=
+  let pattern := dbgRegex(m, r(m, add(ip, 72)), false);
+  let parts := r(m, add(ip, 120));
+  let replacement := if parts = 0 then bufAdd(m, dbgDest(m), text, n) else dbgParts(m, text, add(text, n), 13, 13, 13);
+  let slash := dbgByte(m, 47);
+  let flags := r(m, add(ip, 80));
+  let i := if has(flags, 16) then dbgByte(m, 105) else 0;
+  let multi := if has(flags, 32) then dbgByte(m, 109) else 0;
+  let glob := if has(flags, 1) then dbgByte(m, 103) else 0;
+  let e := if has(flags, 4) then dbgByte(m, 101) else 0;
+  let print := if has(flags, 10) then dbgByte(m, 112) else 0;
+  let nth := if count != none() then dbgNum(m, count) else 0;
+  if !has(flags, 64) then 0 else
+  let write := dbgByte(m, 119);
+  dbgZ(m, r(m, add(ip, 88)))
+
+partial def dbgMap(m: MutBytes, table: u64, wide: bool, i: u64, n: u64, dest: bool) : u64 :=
+  if i >= n then dbgByte(m, 47) else
+  if wide then
+    let a := add(add(table, mul(i, 32)), if dest then 16 else 0);
+    let x := bufAdd(m, dbgDest(m), r(m, a), r(m, add(a, 8)));
+    dbgMap(m, table, wide, add(i, 1), n, dest)
+  else
+  let c := g(m, add(table, i));
+  let x := if c != i then dbgByte(m, if dest then c else i) else 0;
+  dbgMap(m, table, wide, add(i, 1), n, dest)
+
+partial def dbgArgs(m: MutBytes, ip: u64, op: u64) : u64 :=
+  let text := r(m, add(ip, 48));
+  let n := r(m, add(ip, 56));
+  let count := r(m, add(ip, 64));
+  if op = 115 then dbgSub(m, ip, text, n, count) else
+  if op = 121 then
+    let slash := dbgByte(m, 47);
+    let src := dbgMap(m, text, count = 1, 0, n, false);
+    dbgMap(m, text, count = 1, 0, n, true)
+  else
+  if count != none() && (op = 113 || op = 81 || op = 108) then
+    let pad := dbgByte(m, 32);
+    dbgNum(m, count)
+  else
+  let append := op = 97 || op = 99 || op = 105;
+  let pad := if append then dbgByte(m, 92) else
+             if op = 101 || n > 0 && op != 58 && op != 87 && op != 119 then dbgByte(m, 32) else 0;
+  let body := bufAdd(m, dbgDest(m), text, n);
+  -- GNU replaces the trailing newline with NUL the first time e runs.
+  if op = 101 && n != 0 then dbgByte(m, if r(m, add(ip, 112)) = 0 then 10 else 0) else 0
+
+partial def dbgIndent(m: MutBytes, depth: u64) : u64 :=
+  if depth = 0 || r(m, sErr()) != 0 then 0 else
+  let pad := dbgText(m, lit("  "));
+  dbgIndent(m, sub(depth, 1))
+partial def dbgRender(m: MutBytes, ip: u64, op: u64, depth: u64) : u64 :=
+  let pad := dbgIndent(m, depth);
+  let a := r(m, add(ip, 16));
+  let b := r(m, add(ip, 24));
+  let first := dbgAddress(m, a, op);
+  let comma := if b != 0 then dbgByte(m, 44) else 0;
+  let second := dbgAddress(m, b, op);
+  let neg := if r(m, add(ip, 32)) != 0 then dbgByte(m, 33) else 0;
+  let space := if a != 0 then dbgByte(m, 32) else 0;
+  let c := dbgByte(m, op);
+  let args := dbgArgs(m, ip, op);
+  dbgByte(m, 10)
+
+-- GNU indents the static listing lexically, then tracks depth separately
+-- for the actual path executed by branches and cycle restarts.
+def dbgLevel(depth: u64, op: u64) : u64 :=
+  if op = 125 && depth > 0 then sub(depth, 1) else depth
+partial def dbgListing(m: MutBytes, ip: u64, depth: u64) : u64 :=
+  if ip = 0 || r(m, sErr()) != 0 then 0 else
+  let op := r(m, ip);
+  let level := dbgLevel(depth, op);
+  let line := dbgRender(m, ip, op, level);
+  dbgListing(m, r(m, add(ip, 8)), if op = 123 then add(level, 1) else level)
+partial def dbgProgram(m: MutBytes) : u64 :=
+  let a := w(m, dbgDepth(), 0);
+  let title := dbgText(m, lit("SED PROGRAM:\n"));
+  dbgListing(m, r(m, sFirst()), 1)
+
+partial def dbgCommand(m: MutBytes, ip: u64) : u64 :=
+  let op := r(m, ip);
+  let level := dbgLevel(r(m, dbgDepth()), op);
+  let a := w(m, dbgDepth(), if op = 123 then add(level, 1) else level);
+  let prefix := dbgText(m, lit("COMMAND: "));
+  dbgRender(m, ip, op, level)
+
+-- Branches target the instruction after a label or closing brace. Their
+-- traces include the destination marker even when execution skips it.
+partial def dbgJump(m: MutBytes, ip: u64) : u64 :=
+  let brace := r(m, ip) = 123;
+  let n := r(m, add(ip, 56));
+  if !brace && n = 0 then 0 else
+  let level := dbgLevel(r(m, dbgDepth()), if brace then 125 else 58);
+  let a := w(m, dbgDepth(), level);
+  let prefix := dbgText(m, lit("COMMAND: "));
+  let pad := dbgIndent(m, level);
+  let c := dbgByte(m, if brace then 125 else 58);
+  let text := if brace then 0 else bufAdd(m, dbgDest(m), r(m, add(ip, 48)), n);
+  dbgByte(m, 10)
+
+-- === sub ===
+
+-- Substitution. Decode the RHS once. A constant replacement stays a byte
+-- span. Otherwise +120 points to a list of spans, captures and case changes.
+-- Captures use offsets in the unmodified pattern until the last expansion.
+def subPrevious() : u64 := 2560
+
+def subDigit(c: u64) : u64 :=
+  if digit(c) then sub(c, 48) else if lower(c) >= 97 && lower(c) <= 102 then sub(lower(c), 87) else 16
+
+-- The top bytes say how many input bytes made the byte in the low eight.
+partial def subNumber(m: MutBytes, pos: u64, hi: u64, base: u64, left: u64, used: u64, x: u64) : u64 :=
+  let d := if pos < hi then subDigit(g(m, pos)) else 16;
+  if left = 0 || d >= base then (if used = 2 then 0 else add(Bit.shl(used, 8), Bit.and(x, 255))) else
+  subNumber(m, add(pos, 1), hi, base, sub(left, 1), add(used, 1), add(mul(x, base), d))
+
+def subEscape(m: MutBytes, c: u64, pos: u64, hi: u64, gnu: bool) : u64 :=
+  if c = 110 then 522 else if c = 114 then 525 else if c = 116 then 521 else
+  if c = 120 then subNumber(m, pos, hi, 16, 2, 2, 0) else
+  if !gnu then 0 else
+  if c = 97 then 519 else if c = 102 then 524 else if c = 118 then 523 else
+  if c = 100 then subNumber(m, pos, hi, 10, 3, 2, 0) else
+  if c = 111 then subNumber(m, pos, hi, 8, 3, 2, 0) else
+  if c != 99 then 0 else if pos >= hi then 604 else
+  if g(m, pos) != 92 then add(768, Bit.xor(upper(g(m, pos)), 64)) else
+  -- Control-backslash requires a doubled slash and yields byte 0x1c.
+  if add(pos, 1) < hi && g(m, add(pos, 1)) = 92 then add(1024, 28) else fault(m, 1)
+
+-- GNU numeric escapes stand for literal bytes, even when they spell a
+-- replacement operator. BSD expands hex escapes before interpreting '&'.
+partial def subDecode(m: MutBytes, pos: u64, hi: u64, dst: u64, gnu: bool) : u64 :=
+  if pos >= hi then dst else
+  let c := g(m, pos);
+  if c != 92 || add(pos, 1) >= hi then
+    let z := p(m, dst, c);
+    subDecode(m, add(pos, 1), hi, add(dst, 1), gnu)
+  else
+  let sign := g(m, add(pos, 1));
+  let esc := subEscape(m, sign, add(pos, 2), hi, gnu);
+  if esc = 0 then
+    -- BSD drops the backslash on unknown escapes before parsing groups.
+    let keep := gnu || sign = 38 || sign = 92 || (sign >= 49 && sign <= 57);
+    let a := if keep then p(m, dst, 92) else 0;
+    let next := if keep then add(dst, 1) else dst;
+    let b := p(m, next, sign);
+    subDecode(m, add(pos, 2), hi, add(next, 1), gnu)
+  else
+  let v := Bit.and(esc, 255);
+  if v = 0 && !gnu then dst else
+  let quoted := gnu && (v = 38 || v = 92);
+  let a := if quoted then p(m, dst, 92) else 0;
+  let dest := if quoted then add(dst, 1) else dst;
+  let b := p(m, dest, v);
+  subDecode(m, add(pos, Bit.shr(esc, 8)), hi, add(dest, 1), gnu)
+
+-- A link stores [next, kind, start, length]. 0 is a span and 1..10
+-- represent captures 0..9. The remaining kinds are case directives.
+def subLink(m: MutBytes, tail: u64, kind: u64, pos: u64, n: u64) : u64 :=
+  if n = 0 && kind = 0 then tail else
+  let q := alloc(m, 32);
+  if q = 0 then 0 else
+  let a := w(m, tail, q);
+  let b := w(m, q, 0);
+  let c := w(m, add(q, 8), kind);
+  let d := w(m, add(q, 16), pos);
+  let e := w(m, add(q, 24), n);
+  q
+
+def subKind(c: u64, modes: u64) : u64 :=
+  if digit(c) then sub(c, 47) else
+  if !has(modes, 256) || has(modes, 32) then 0 else
+  if c = 85 then 11 else if c = 76 then 12 else if c = 69 then 13 else
+  if c = 117 then 14 else if c = 108 then 15 else 0
+
+partial def subParts(m: MutBytes, ip: u64, pos: u64, hi: u64, first: u64, dst: u64, tail: u64, modes: u64) : u64 :=
+  if tail = 0 then 0 else
+  if pos >= hi then
+    let z := p(m, dst, 0);
+    if tail = add(ip, 120) && !has(modes, 4096) then
+      let a := w(m, add(ip, 48), first);
+      let b := w(m, add(ip, 56), sub(dst, first));
+      0
+    else subLink(m, tail, 0, first, sub(dst, first))
+  else
+  let c := g(m, pos);
+  let slash := c = 92 && add(pos, 1) < hi;
+  let afterSlash := if slash then g(m, add(pos, 1)) else c;
+  let escape := slash && (has(modes, 256) || afterSlash = 92 || afterSlash = 38 || digit(afterSlash));
+  let sign := if escape then afterSlash else c;
+  let kind := if escape then subKind(sign, modes) else if c = 38 then 1 else 0;
+  let next := add(pos, if escape then 2 else 1);
+  if kind = 0 then
+    let z := p(m, dst, sign);
+    subParts(m, ip, next, hi, first, add(dst, 1), tail, modes)
+  else
+  let at := subLink(m, tail, 0, first, sub(dst, first));
+  if at = 0 then 0 else
+  let after := subLink(m, at, kind, 0, 0);
+  subParts(m, ip, next, hi, dst, dst, after, modes)
+
+partial def subCheck(m: MutBytes, q: u64, groups: u64) : u64 :=
+  if q = 0 then 0 else
+  let kind := r(m, add(q, 8));
+  if kind >= 2 && kind <= 10 && sub(kind, 1) > groups then fault(m, 1) else
+  subCheck(m, r(m, q), groups)
+
+def subPrepare(m: MutBytes, ip: u64) : u64 :=
+  let src := r(m, add(ip, 48));
+  let n := r(m, add(ip, 56));
+  let end := add(src, n);
+  let init := w(m, add(ip, 120), 0);
+  if find(m, src, end, 92) = end && find(m, src, end, 38) = end then 0 else
+  let modes := r(m, sFlags());
+  let text := alloc(m, add(n, 1));
+  if text = 0 then 0 else
+  let hi := subDecode(m, src, end, text, has(modes, 256));
+  let last := subParts(m, ip, text, hi, text, text, add(ip, 120), modes);
+  let rx := r(m, add(ip, 72));
+  if rx = 0 || has(modes, 32) then 0 else subCheck(m, r(m, add(ip, 120)), rxGroups(m, rx))
+
+-- Find a nonempty literal without crossing the end of the record.
+partial def subFindLiteral(m: MutBytes, src: u64, hi: u64, needle: u64, n: u64) : u64 :=
+  if src >= hi || n = 0 || n > sub(hi, src) then hi else
+  if n = 1 then find(m, src, hi, g(m, needle)) else
+  let last := sub(n, 1);
+  let limit := sub(hi, last);
+  let hit := find(m, src, limit, g(m, needle));
+  if hit >= limit then hi else
+  if g(m, add(hit, last)) = g(m, add(needle, last)) && (n = 2 || same(m, add(hit, 1), add(needle, 1), sub(n, 2))) then hit else
+  subFindLiteral(m, add(hit, 1), hi, needle, n)
+
+def subCont(m: MutBytes, c: u64) : u64 := bufPut(m, tmp(), add(128, Bit.and(c, 63)))
+
+def subUtf(m: MutBytes, c: u64) : u64 :=
+  if c < 128 then bufPut(m, tmp(), c) else
+  let a := if c < 2048 then bufPut(m, tmp(), add(192, Bit.shr(c, 6))) else
+    let b := if c < 65536 then bufPut(m, tmp(), add(224, Bit.shr(c, 12))) else
+      let d := bufPut(m, tmp(), add(240, Bit.shr(c, 18)));
+      subCont(m, Bit.shr(c, 12));
+    subCont(m, Bit.shr(c, 6));
+  subCont(m, c)
+
+-- Mode low bits apply to the rest of the replacement. Bits 2..3
+-- override those bits on the next character. An empty capture forwards
+-- a one-shot directive to just the following piece. Bit 4 marks that case.
+partial def subSpan(m: MutBytes, src: u64, hi: u64, mode: u64, utf: bool) : u64 :=
+  if src >= hi then mode else
+  if mode = 0 then
+    let a := bufAdd(m, tmp(), src, sub(hi, src));
+    0
+  else
+  let how := if mode >= 4 then Bit.shr(mode, 2) else mode;
+  let c := g(m, src);
+  if c < 128 || !utf then
+    let a := bufPut(m, tmp(), if how = 1 then upper(c) else lower(c));
+    subSpan(m, add(src, 1), hi, Bit.and(mode, 3), utf)
+  else
+  let cp := rcCode(m, src, hi);
+  let a := if cp > 1114111 then bufPut(m, tmp(), c) else subUtf(m, if how = 1 then rcUpper(cp) else rcLower(cp));
+  subSpan(m, add(src, rcSize(m, src, hi)), hi, Bit.and(mode, 3), utf)
+
+partial def subExpand(m: MutBytes, q: u64, mode: u64, utf: bool) : u64 :=
+  if q = 0 then 0 else
+  let kind := r(m, add(q, 8));
+  let active := Bit.and(mode, 15);
+  let next :=
+    if kind = 0 then
+      let a := r(m, add(q, 16));
+      subSpan(m, a, add(a, r(m, add(q, 24))), active, utf)
+    else if kind <= 10 then
+      let k := sub(kind, 1);
+      -- An absent group can be legal with --posix or a reused regexp.
+      -- Matchers only write their own groups. Ignore stale capture slots.
+      let a := if k = 0 || k <= rxGroups(m, r(m, sPrevRx())) then rxStart(m, k) else none();
+      let b := rxEnd(m, k);
+      if a != none() && b > a then subSpan(m, a, b, active, utf)
+      else if mode >= 4 && mode < 16 then add(mode, 16) else Bit.and(mode, 3)
+    else if kind = 11 then 1 else if kind = 12 then 2 else if kind = 13 then 0 else
+      add(Bit.and(mode, 3), if kind = 14 then 4 else 8);
+  subExpand(m, r(m, q), next, utf)
+
+def subFinish(m: MutBytes, kept: u64, hi: u64, changed: bool) : u64 :=
+  if !changed || r(m, sErr()) != 0 then 0 else
+  let z := bufAdd(m, tmp(), kept, sub(hi, kept));
+  if r(m, sErr()) != 0 then 0 else
+  let a := bufSwap(m, pat(), tmp());
+  1
+
+-- With equal lengths the suffix following this match is unchanged.
+-- Search from the old end so replacement bytes never enter a later match.
+partial def subEdit(m: MutBytes, needle: u64, n: u64, repl: u64, src: u64, hi: u64, skip: u64, all: bool, changed: u64) : u64 :=
+  let hit := subFindLiteral(m, src, hi, needle, n);
+  if hit >= hi then changed else
+  let next := add(hit, n);
+  if skip != 0 then subEdit(m, needle, n, repl, next, hi, sub(skip, 1), all, changed) else
+  let a := if n = 1 then p(m, hit, g(m, repl)) else move(m, hit, repl, n);
+  if !all then 1 else subEdit(m, needle, n, repl, next, hi, 0, all, 1)
+
+partial def subLiteral(m: MutBytes, ip: u64, needle: u64, n: u64, src: u64, hi: u64, kept: u64, skip: u64, all: bool, changed: bool) : u64 :=
+  let hit := subFindLiteral(m, src, hi, needle, n);
+  if hit >= hi then subFinish(m, kept, hi, changed) else
+  let next := add(hit, n);
+  if skip != 0 then subLiteral(m, ip, needle, n, next, hi, kept, sub(skip, 1), all, changed) else
+  let a := bufAdd(m, tmp(), kept, sub(hit, kept));
+  let b := bufAdd(m, tmp(), r(m, add(ip, 48)), r(m, add(ip, 56)));
+  if !all || r(m, sErr()) != 0 then subFinish(m, next, hi, true) else
+  subLiteral(m, ip, needle, n, next, hi, next, 0, all, true)
+
+-- A nonempty match excludes the empty match at its right edge. After an
+-- empty match advance by a byte on GNU sed or a character on BSD sed.
+-- Keep the skipped bytes in the copy range. Count only eligible matches,
+-- including the final empty one.
+partial def subRegex(m: MutBytes, ip: u64, rx: u64, lo: u64, hi: u64, src: u64, prev: u64, kept: u64, skip: u64, all: bool, utf: bool, changed: bool) : u64 :=
+  if src > hi || rxFind(m, rx, lo, hi, src) = 0 then subFinish(m, kept, hi, changed) else
+  let hit := rxStart(m, 0);
+  let end := rxEnd(m, 0);
+  if hit < src || hit > end || end > hi then fault(m, 4) else
+  let trace := if prev = none() && has(r(m, sFlags()), 4096) then dbgMatches(m, rx, lo) else 0;
+  let next := if end > hit then end else
+    add(end, if utf && end < hi && !has(r(m, sFlags()), 256) then rcSize(m, end, hi) else 1);
+  if hit = end && hit = prev then subRegex(m, ip, rx, lo, hi, next, prev, kept, skip, all, utf, changed) else
+  if skip != 0 then subRegex(m, ip, rx, lo, hi, next, end, kept, sub(skip, 1), all, utf, changed) else
+  let a := bufAdd(m, tmp(), kept, sub(hit, kept));
+  let rhs := r(m, add(ip, 120));
+  let b := if rhs = 0 then bufAdd(m, tmp(), r(m, add(ip, 48)), r(m, add(ip, 56))) else subExpand(m, rhs, 0, utf);
+  if !all || r(m, sErr()) != 0 then subFinish(m, end, hi, true) else
+  subRegex(m, ip, rx, lo, hi, next, end, end, 0, all, utf, true)
+
+def substitute(m: MutBytes, ip: u64) : u64 :=
+  let given := r(m, add(ip, 72));
+  let rx := if given = 0 then r(m, sPrevRx()) else given;
+  if rx = 0 then fault(m, 1) else
+  let modes := r(m, sFlags());
+  let prev := w(m, sPrevRx(), rx);
+  let strict := !has(modes, 32) && (!has(modes, 256) || r(m, subPrevious()) != rx);
+  let check := if given = 0 && strict then subCheck(m, r(m, add(ip, 120)), rxGroups(m, rx)) else 0;
+  let memo := w(m, subPrevious(), rx);
+  if r(m, sErr()) != 0 then 0 else
+  let nth := r(m, add(ip, 64));
+  let skip := if nth = none() || nth = 0 then 0 else sub(nth, 1);
+  let all := has(r(m, add(ip, 80)), 1);
+  let lo := bufPtr(m, pat());
+  let hi := add(lo, bufLen(m, pat()));
+  let plain := rxLiteral(m, rx);
+  if plain != 0 && r(m, add(ip, 120)) = 0 && !has(modes, 4096) then
+    let n := rxLiteralLen(m, rx);
+    if n = r(m, add(ip, 56)) then subEdit(m, plain, n, r(m, add(ip, 48)), lo, hi, skip, all, 0) else
+    let clear := bufClear(m, tmp());
+    subLiteral(m, ip, plain, n, lo, hi, lo, skip, all, false)
+  else
+  let clear := bufClear(m, tmp());
+  subRegex(m, ip, rx, lo, hi, lo, none(), lo, skip, all, has(modes, 512), false)
+
+-- === parse ===
+-- Script compiler. Command records have a next pointer and optional branch
+-- target. A stack of opening braces and a label list live in these records
+-- until linking, so deeply nested scripts do not require a recursive parser.
+def psBase() : u64 := 2048
+def psStop() : u64 := 2056
+def psCursor() : u64 := 2064
+def psScratch() : u64 := 2072
+def psTop() : u64 := 2104
+def psTail() : u64 := 2112
+def psLabels() : u64 := 2120
+
+def psGNU(m: MutBytes) : bool := has(r(m, sFlags()), 256)
+def psPosix(m: MutBytes) : bool := has(r(m, sFlags()), 32)
+def psExtra(m: MutBytes) : bool := psGNU(m) && !psPosix(m)
+def psLoc(m: MutBytes) : u64 := r(m, psCursor())
+def psSet(m: MutBytes, i: u64) : u64 := w(m, psCursor(), i)
+def psChar(m: MutBytes, i: u64) : u64 := if i < r(m, psStop()) then g(m, i) else none()
+def psPeek(m: MutBytes) : u64 := psChar(m, psLoc(m))
+def psTake(m: MutBytes) : u64 :=
+  let c := psPeek(m);
+  let j := if c != none() then psSet(m, add(psLoc(m), 1)) else 0;
+  c
+
+-- The CLI records synthetic newlines between scripts as sorted byte
+-- offsets. Physical and inserted newlines have different continuation rules.
+partial def psContains(m: MutBytes, lo: u64, hi: u64, offset: u64) : bool :=
+  if lo >= hi then false else
+  let mid := add(lo, mul(sub(hi, lo) / 16, 8));
+  let v := r(m, mid);
+  if v = offset then true else
+  if v < offset then psContains(m, add(mid, 8), hi, offset) else psContains(m, lo, mid, offset)
+def psBoundary(m: MutBytes, list: u64, i: u64) : bool :=
+  let lo := bufPtr(m, list);
+  psContains(m, lo, add(lo, bufLen(m, list)), sub(i, r(m, psBase())))
+def psExprEnd(m: MutBytes, i: u64) : bool := psBoundary(m, 2128, i)
+def psFileEnd(m: MutBytes, i: u64) : bool := !psGNU(m) && psBoundary(m, 2160, i)
+
+def psFail(m: MutBytes, i: u64, code: u64) : u64 :=
+  let a := if r(m, sBadPos()) = 0 then w(m, sBadPos(), add(sub(i, r(m, psBase())), 1)) else 0;
+  fault(m, code)
+def psBad(m: MutBytes) : u64 := psFail(m, psLoc(m), 1)
+def psBlank(c: u64) : bool := c = 32 || c = 9
+partial def psSkip(m: MutBytes, i: u64, separators: bool) : u64 :=
+  let c := psChar(m, i);
+  let blank := if separators || !psGNU(m) then space(c) && c != 10 else psBlank(c);
+  if blank || (separators && (c = 10 || c = 59)) then psSkip(m, add(i, 1), separators)
+  else psSet(m, i)
+def psBlanks(m: MutBytes) : u64 := psSkip(m, psLoc(m), false)
+def psLineEnd(m: MutBytes) : u64 := find(m, psLoc(m), r(m, psStop()), 10)
+def psCheckEnd(m: MutBytes) : u64 :=
+  let i := psBlanks(m);
+  let c := psPeek(m);
+  if c = none() || c = 10 || c = 59 || (psGNU(m) && (c = 125 || c = 35)) then 0 else psBad(m)
+
+-- Saturate rather than wrap an address larger than the line counter.
+partial def psDigits(m: MutBytes, i: u64, n: u64) : u64 :=
+  let c := psChar(m, i);
+  if !digit(c) then
+    let j := psSet(m, i);
+    n
+  else
+  let v := if n > 1844674407370955161 || (n = 1844674407370955161 && c > 53) then none() else add(mul(n, 10), sub(c, 48));
+  psDigits(m, add(i, 1), v)
+def psNumber(m: MutBytes) : u64 := psDigits(m, psLoc(m), 0)
+def psHex(c: u64) : u64 :=
+  if digit(c) then sub(c, 48) else
+  let b := lower(c);
+  if b >= 97 && b <= 102 then sub(b, 87) else 256
+partial def psEscNum(m: MutBytes, radix: u64, left: u64, n: u64) : u64 :=
+  let d := psHex(psPeek(m));
+  if left = 0 || d >= radix then Bit.and(n, 255) else
+  let a := psTake(m);
+  psEscNum(m, radix, sub(left, 1), add(mul(n, radix), d))
+
+-- Decode a character after a backslash in appended text or a y list.
+-- An unknown escape in a BSD y command retains the backslash as well.
+def psEscaped(m: MutBytes, c: u64, transform: bool) : u64 :=
+  if transform || psGNU(m) then
+    if c = 110 then 10 else if c = 116 then 9 else if c = 114 then 13 else
+    if c = 120 && psHex(psPeek(m)) < 16 then psEscNum(m, 16, 2, 0) else
+    if !psGNU(m) then
+      let b := if c != 92 then bufPut(m, psScratch(), 92) else 0;
+      c
+    else if c = 97 then 7 else if c = 102 then 12 else if c = 118 then 11 else
+    if c = 100 && digit(psPeek(m)) then psEscNum(m, 10, 3, 0) else
+    if c = 111 && psHex(psPeek(m)) < 8 then psEscNum(m, 8, 3, 0) else
+    if c = 99 && psPeek(m) != none() then Bit.xor(upper(psTake(m)), 64) else c
+  else c
+
+def psSave(m: MutBytes, a: u64, n: u64) : u64 :=
+  let where := alloc(m, add(n, 1));
+  if where = 0 then 0 else
+  let b := move(m, where, a, n);
+  let z := p(m, add(where, n), 0);
+  where
+def psText(m: MutBytes, ip: u64, a: u64, n: u64) : u64 :=
+  let b := w(m, add(ip, 48), psSave(m, a, n));
+  w(m, add(ip, 56), n)
+def psSaveScratch(m: MutBytes) : u64 := psSave(m, bufPtr(m, psScratch()), bufLen(m, psScratch()))
+def psSetText(m: MutBytes, ip: u64) : u64 := psText(m, ip, bufPtr(m, psScratch()), bufLen(m, psScratch()))
+
+-- For a regular expression, ignore delimiters within a bracket expression,
+-- including its first ] and the ] ending a character class like [:space:].
+-- State 0 is outside, 1 just after [, 2 just after [^ and 3 inside.
+def psBracket(m: MutBytes, c: u64, state: u64) : u64 :=
+  if state = 0 then (if c = 91 then 1 else 0) else
+  if state = 1 && c = 94 then 2 else
+  if state = 3 && c = 93 then 0 else
+  let b := psPeek(m);
+  if state > 3 then
+    if c = state && b = 93 then
+      let x := bufPut(m, psScratch(), psTake(m));
+      3
+    else state
+  else if c = 91 && (b = 58 || b = 46 || b = 61) then b else 3
+
+-- kind 1 regex, 2 replacement, 3 transliteration. Keep replacement
+-- references and regex escapes intact for their respective compilers.
+partial def psScan(m: MutBytes, delim: u64, kind: u64, state: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let c := psTake(m);
+  if c = none() || c = 10 then psBad(m) else
+  if c = delim && state = 0 then 0 else
+  -- Inside a bracket expression the regex compiler owns the backslash.
+  if c = 92 && state = 0 then
+    let x := psTake(m);
+    if x = none() then psBad(m) else
+    let pos := sub(psLoc(m), 1);
+    if x = 10 && (if psGNU(m) then psExprEnd(m, pos) else kind != 2 || psFileEnd(m, pos)) then psBad(m) else
+    let raw := kind != 3 && x != 10 && (x != delim || (kind = 2 && (x = 38 || !psGNU(m))));
+    let a := if raw then bufPut(m, psScratch(), 92) else 0;
+    let v := if kind = 3 && x != delim && x != 10 then psEscaped(m, x, true) else x;
+    let b := bufPut(m, psScratch(), v);
+    psScan(m, delim, kind, 0)
+  else
+  let a := bufPut(m, psScratch(), c);
+  let next := if kind = 1 then psBracket(m, c, state) else state;
+  psScan(m, delim, kind, next)
+def psPart(m: MutBytes, delim: u64, kind: u64) : u64 :=
+  let a := bufClear(m, psScratch());
+  if delim = none() || delim = 10 || (delim = 92 && !psGNU(m)) then psBad(m) else
+  if delim >= 128 && has(r(m, sFlags()), 512) then psBad(m) else psScan(m, delim, kind, 0)
+
+def psCompile(m: MutBytes, a: u64, n: u64, flags: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  if n = 0 then (if flags != 0 && psGNU(m) then psBad(m) else 0) else
+  let f := r(m, sFlags());
+  let k := Bit.or(flags, Bit.or(if has(f, 2) then 1 else 0, if has(f, 512) then 8 else 0));
+  let v := rxCompile(m, a, add(a, n), k);
+  if v = 0 then psBad(m) else v
+partial def psRxFlags(m: MutBytes, flags: u64) : u64 :=
+  let a := if psGNU(m) then psBlanks(m) else 0;
+  let c := psPeek(m);
+  if (c = 73 && !psPosix(m)) || (c = 77 && psExtra(m)) then
+    let b := psTake(m);
+    psRxFlags(m, Bit.or(flags, if c = 73 then 2 else 4))
+  else flags
+
+def psAddrRec(m: MutBytes, kind: u64, n: u64, step: u64) : u64 :=
+  let q := alloc(m, 24);
+  if q = 0 then 0 else
+  let a := w(m, q, kind);
+  let b := w(m, add(q, 8), n);
+  let c := w(m, add(q, 16), step);
+  q
+partial def psAddress(m: MutBytes, second: bool) : u64 :=
+  let c := psPeek(m);
+  if c = 36 then
+    let j := psTake(m);
+    psAddrRec(m, 2, 0, 0)
+  else if c = 47 || c = 92 then
+    let j := psTake(m);
+    let d := if c = 47 then 47 else psTake(m);
+    let body := psPart(m, d, 1);
+    let flags := psRxFlags(m, 0);
+    let a := psSaveScratch(m);
+    let rx := psCompile(m, a, bufLen(m, psScratch()), flags);
+    psAddrRec(m, 3, rx, 0)
+  else if digit(c) then
+    let n := psNumber(m);
+    let i := psBlanks(m);
+    if psExtra(m) && psPeek(m) = 126 then
+      let j := psTake(m);
+      let k := psBlanks(m);
+      let step := psNumber(m);
+      psAddrRec(m, if step = 0 then 1 else 4, n, step)
+    else psAddrRec(m, 1, n, 0)
+  else if second && !psPosix(m) && (c = 43 || (c = 126 && psGNU(m))) then
+    let j := psTake(m);
+    let k := psBlanks(m);
+    psAddrRec(m, if c = 43 then 5 else 6, psNumber(m), 0)
+  else 0
+
+-- File names occupy the rest of a line, even when it contains a semicolon.
+def psFileArg(m: MutBytes, ip: u64, substituteFlag: bool) : u64 :=
+  if has(r(m, sFlags()), 64) then psBad(m) else
+  let i := psBlanks(m);
+  let a := psLoc(m);
+  let hi := psLineEnd(m);
+  if hi <= a then psBad(m) else
+  let j := psSet(m, hi);
+  if substituteFlag then w(m, add(ip, 88), psSave(m, a, sub(hi, a))) else psText(m, ip, a, sub(hi, a))
+
+partial def psSubFlags(m: MutBytes, ip: u64, bits: u64) : u64 :=
+  let i := psBlanks(m);
+  let c := psPeek(m);
+  let count := r(m, add(ip, 64));
+  if digit(c) then
+    if count != none() || (!psGNU(m) && (c = 48 || has(bits, 1))) then psBad(m) else
+    let n := psNumber(m);
+    if n = 0 then psBad(m) else
+    let a := w(m, add(ip, 64), n);
+    psSubFlags(m, ip, bits)
+  else if c = 119 then
+    let j := psTake(m);
+    let a := psFileArg(m, ip, true);
+    Bit.or(bits, 64)
+  else
+  let flag := if c = 103 then 1 else if c = 112 then (if has(bits, 4) then 8 else 2)
+              else if c = 101 && psExtra(m) then 4
+              else if (c = 105 || c = 73) && !psPosix(m) then 16
+              else if (c = 109 || c = 77) && psExtra(m) then 32 else 0;
+  if flag = 0 then
+    let a := psCheckEnd(m);
+    bits
+  else if flag = 1 && (has(bits, 1) || (!psGNU(m) && count != none())) then psBad(m)
+  else if c = 112 && psGNU(m) && has(bits, 10) then psBad(m)
+  else if flag = 4 && has(r(m, sFlags()), 64) then psBad(m)
+  else
+  let j := psTake(m);
+  psSubFlags(m, ip, Bit.or(bits, flag))
+
+def psSub(m: MutBytes, ip: u64) : u64 :=
+  let d := psTake(m);
+  let x := psPart(m, d, 1);
+  let a := psSaveScratch(m);
+  let n := bufLen(m, psScratch());
+  let y := psPart(m, d, 2);
+  let t := psSetText(m, ip);
+  let join := if psPeek(m) = 10 && psFileEnd(m, psLoc(m)) then psTake(m) else 0;
+  let flags := psSubFlags(m, ip, 0);
+  let f := w(m, add(ip, 80), flags);
+  let u := psCompile(m, a, n, Bit.and(Bit.shr(flags, 3), 6));
+  let v := w(m, add(ip, 72), u);
+  if r(m, sErr()) != 0 then 0 else subPrepare(m, ip)
+
+-- Transliteration uses one direct byte table unless the locale and the
+-- operands require a mapping of whole characters.
+partial def psIdentity(m: MutBytes, table: u64, i: u64) : u64 :=
+  if i >= 256 then 0 else
+  let a := p(m, add(table, i), i);
+  psIdentity(m, table, add(i, 1))
+-- GNU in a multibyte locale takes the first matching pair. Fill the
+-- byte table backwards in that case so repeated source characters agree.
+partial def psYBytes(m: MutBytes, table: u64, a: u64, b: u64, n: u64, first: bool) : u64 :=
+  if n = 0 then 0 else
+  let k := if first then sub(n, 1) else 0;
+  let x := p(m, add(table, g(m, add(a, k))), g(m, add(b, k)));
+  let step := if first then 0 else 1;
+  psYBytes(m, table, add(a, step), add(b, step), sub(n, 1), first)
+partial def psHigh(m: MutBytes, i: u64, e: u64) : bool :=
+  if i >= e then false else if g(m, i) >= 128 then true else psHigh(m, add(i, 1), e)
+def psTrail(c: u64) : bool := c >= 128 && c < 192
+def psWidth(m: MutBytes, i: u64, e: u64) : u64 :=
+  let c := g(m, i);
+  if c < 194 || c > 244 || add(i, 1) >= e || !psTrail(g(m, add(i, 1))) then 1 else
+  if c < 224 then 2 else
+  if add(i, 2) >= e || !psTrail(g(m, add(i, 2))) then 1 else
+  if c < 240 then 3 else
+  if add(i, 3) >= e || !psTrail(g(m, add(i, 3))) then 1 else 4
+partial def psYWide(m: MutBytes, table: u64, a: u64, ae: u64, b: u64, be: u64, n: u64) : u64 :=
+  if a = ae && b = be then n else
+  if a >= ae || b >= be then psBad(m) else
+  let x := psWidth(m, a, ae);
+  let y := psWidth(m, b, be);
+  let i := w(m, table, a);
+  let j := w(m, add(table, 8), x);
+  let k := w(m, add(table, 16), b);
+  let l := w(m, add(table, 24), y);
+  psYWide(m, add(table, 32), add(a, x), ae, add(b, y), be, add(n, 1))
+
+-- BSD has a direct byte map plus a character list. For repeated ASCII
+-- sources the last pair chooses which map to use. The byte map holds
+-- the last value, while the character list searches in script order.
+def psMapKind() : u64 := 2200
+partial def psBSDMappings(m: MutBytes, table: u64, n: u64) : u64 :=
+  if n = 0 then 0 else
+  let entry := add(table, mul(sub(n, 1), 32));
+  let c := g(m, r(m, entry));
+  if c >= 128 then psBSDMappings(m, table, sub(n, 1)) else
+  let slot := add(psMapKind(), c);
+  let prev := g(m, slot);
+  let width := r(m, add(entry, 24));
+  let x := if prev = 0 then p(m, slot, width)
+           else if prev = 1 || width = 1 then w(m, add(entry, 8), 0) else 0;
+  psBSDMappings(m, table, sub(n, 1))
+
+def psYLength(m: MutBytes, a: u64) : u64 :=
+  let n := bufLen(m, psScratch());
+  if psGNU(m) then n else sub(find(m, a, add(a, n), 0), a)
+def psY(m: MutBytes, ip: u64) : u64 :=
+  let d := psTake(m);
+  let x := psPart(m, d, 3);
+  let a := psSaveScratch(m);
+  let an := psYLength(m, a);
+  let y := psPart(m, d, 3);
+  let b := psSaveScratch(m);
+  let bn := psYLength(m, b);
+  let z := psCheckEnd(m);
+  if r(m, sErr()) != 0 then 0 else
+  let utf := has(r(m, sFlags()), 512);
+  -- The UTF-8 debug listing preserves source order and identity pairs.
+  if utf && (has(r(m, sFlags()), 4096) || psHigh(m, a, add(a, an)) || psHigh(m, b, add(b, bn))) then
+    let table := alloc(m, mul(an, 32));
+    if table = 0 then 0 else
+    let n := psYWide(m, table, a, add(a, an), b, add(b, bn), 0);
+    let clear := if psGNU(m) then 0 else fill(m, psMapKind(), 128, 0);
+    let pairs := if psGNU(m) then 0 else psBSDMappings(m, table, n);
+    let ta := w(m, add(ip, 48), table);
+    let tb := w(m, add(ip, 56), n);
+    w(m, add(ip, 64), 1)
+  else if an != bn then psBad(m) else
+  let table := alloc(m, 256);
+  if table = 0 then 0 else
+  let ta := w(m, add(ip, 48), table);
+  let tb := w(m, add(ip, 56), 256);
+  let id := psIdentity(m, table, 0);
+  psYBytes(m, table, a, b, an, utf && psGNU(m))
+
+-- The GNU parser defers decoding an escaped line until the command
+-- is complete. A pending backslash at EOF leaves the earlier text raw.
+partial def psUnfinished(m: MutBytes, i: u64) : bool :=
+  let c := psChar(m, i);
+  if c = none() || c = 10 then false else
+  if c != 92 then psUnfinished(m, add(i, 1)) else
+  let j := add(i, 1);
+  let d := psChar(m, j);
+  if d = none() || (d = 10 && psPosix(m) && psExprEnd(m, j)) then true else
+  psUnfinished(m, add(j, 1))
+
+-- BSD preserves an unterminated last text line of a script file. A line
+-- in a command-line expression instead has an implicit newline.
+partial def psReadText(m: MutBytes, execute: bool) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let i := psLoc(m);
+  let c := psTake(m);
+  if c = none() && r(m, 2184) != 0 then 0 else
+  if c = 10 && psFileEnd(m, i) then 0 else
+  if c = 10 || c = none() then (if execute then 0 else bufPut(m, psScratch(), 10)) else
+  if c = 92 then
+    let j := psLoc(m);
+    let d := psTake(m);
+    if (d = none() && r(m, 2184) != 0) || (d = 10 && psFileEnd(m, j)) then bufPut(m, psScratch(), 92) else
+    if d = none() || (d = 10 && !psGNU(m) && psExprEnd(m, j)) then
+      (if execute then 0 else bufPut(m, psScratch(), 10))
+    else
+    let x := if d = 10 then 10 else psEscaped(m, d, false);
+    let t := bufPut(m, psScratch(), x);
+    psReadText(m, execute)
+  else
+  let t := bufPut(m, psScratch(), c);
+  psReadText(m, execute)
+
+def psTextBody(m: MutBytes, execute: bool, first: bool) : u64 :=
+  let i := psLoc(m);
+  let hi := r(m, psStop());
+  let check := psGNU(m) && (psPosix(m) || (hi > i && g(m, sub(hi, 1)) = 92));
+  if check && psUnfinished(m, if first then add(i, 1) else i) then
+    if psPosix(m) then psBad(m) else
+    let a := psSet(m, hi);
+    let b := bufAdd(m, psScratch(), i, sub(sub(hi, i), 1));
+    if execute then 0 else bufPut(m, psScratch(), 10)
+  else psReadText(m, execute)
+
+def psAppend(m: MutBytes, ip: u64, execute: bool) : u64 :=
+  let a := psBlanks(m);
+  let c := psPeek(m);
+  if execute && has(r(m, sFlags()), 64) then psBad(m) else
+  if execute && (c = none() || c = 10) then 0 else
+  if !execute && c != 92 && (!psExtra(m) || c = none() || c = 10) then psBad(m) else
+  let slash := !execute && c = 92;
+  let x := if slash then psTake(m) else 0;
+  let y := if slash && !psGNU(m) then psBlanks(m) else 0;
+  let d := psPeek(m);
+  let end := d = none() || (d = 10 && psExprEnd(m, psLoc(m)) && !psExtra(m));
+  if slash && end then (if psPosix(m) then psBad(m) else psText(m, ip, psLoc(m), 0)) else
+  if slash && d != 10 && !psGNU(m) then psBad(m) else
+  let j := if slash && d = 10 then psTake(m) else 0;
+  let clear := bufClear(m, psScratch());
+  let t := psTextBody(m, execute, slash && d != 10);
+  psSetText(m, ip)
+
+-- GNU labels stop at the next token. In BSD sed the whole remainder of
+-- the line after the leading blanks belongs to the label.
+partial def psLabelEnd(m: MutBytes, i: u64) : u64 :=
+  let c := psChar(m, i);
+  if c = none() || c = 10 || c = 59 || c = 125 || c = 35 || psBlank(c) then i else psLabelEnd(m, add(i, 1))
+partial def psLookup(m: MutBytes, label: u64, a: u64, n: u64) : u64 :=
+  if label = 0 then 0 else
+  if r(m, add(label, 56)) = n && same(m, a, r(m, add(label, 48)), n) then label
+  else psLookup(m, r(m, add(label, 40)), a, n)
+def psLabel(m: MutBytes, ip: u64, define: bool) : u64 :=
+  let space := psBlanks(m);
+  let a := psLoc(m);
+  let hi := if psGNU(m) then psLabelEnd(m, a) else psLineEnd(m);
+  let n := sub(hi, a);
+  let i := psSet(m, hi);
+  let t := psText(m, ip, a, n);
+  if !define then 0 else
+  let head := r(m, psLabels());
+  if n = 0 || (!psGNU(m) && psLookup(m, head, a, n) != 0) then psBad(m) else
+  let link := w(m, add(ip, 40), head);
+  w(m, psLabels(), ip)
+def psBranch(c: u64) : bool := c = 98 || c = 116 || c = 84
+partial def psLink(m: MutBytes, ip: u64) : u64 :=
+  if ip = 0 || r(m, sErr()) != 0 then 0 else
+  let op := r(m, ip);
+  let n := r(m, add(ip, 56));
+  let target :=
+    if op = 123 then r(m, add(ip, 40)) else
+    if psBranch(op) && n > 0 then psLookup(m, r(m, psLabels()), r(m, add(ip, 48)), n) else 0;
+  let k := if target != 0 then w(m, add(ip, 40), r(m, add(target, 8)))
+           else if psBranch(op) && n > 0 then psFail(m, psLoc(m), if psGNU(m) then 4 else 1) else 0;
+  psLink(m, r(m, add(ip, 8)))
+
+def psBlock(m: MutBytes, ip: u64, open: bool) : u64 :=
+  let head := r(m, psTop());
+  if open then
+    let prev := w(m, add(ip, 40), head);
+    w(m, psTop(), ip)
+  else if head = 0 then psBad(m) else
+  let prev := w(m, psTop(), r(m, add(head, 40)));
+  let close := w(m, add(head, 40), ip);
+  psCheckEnd(m)
+
+-- The GNU v command compares version tokens in natural order. Leading
+-- zeros sort before ordinary numbers. Both components in 4.9 are one digit.
+partial def psVersionFits(m: MutBytes, i: u64, end: u64, k: u64) : bool :=
+  if i >= end then true else
+  if k >= 3 then false else
+  let want := g(m, i);
+  let have := if k = 0 then 52 else if k = 1 then 46 else 57;
+  if digit(have) && digit(want) && want != 48 && add(i, 1) < end && digit(g(m, add(i, 1))) then false else
+  if want != have then want < have else psVersionFits(m, add(i, 1), end, add(k, 1))
+def psVersion(m: MutBytes) : u64 :=
+  let a := psBlanks(m);
+  let start := psLoc(m);
+  let end := psLabelEnd(m, start);
+  if psVersionFits(m, start, end, 0) then psSet(m, end) else psBad(m)
+
+def psArgs(m: MutBytes, ip: u64, c: u64) : u64 :=
+  if c = 123 || c = 125 then psBlock(m, ip, c = 123) else
+  if c = 58 || psBranch(c) then psLabel(m, ip, c = 58) else
+  if c = 115 then psSub(m, ip) else
+  if c = 121 then psY(m, ip) else
+  if c = 97 || c = 105 || c = 99 || c = 101 then psAppend(m, ip, c = 101) else
+  if c = 114 || c = 82 || c = 119 || c = 87 then psFileArg(m, ip, false) else
+  if c = 113 || c = 81 || c = 108 || c = 76 then
+    let a := psBlanks(m);
+    let n := if psExtra(m) && digit(psPeek(m)) then psNumber(m) else none();
+    let v := w(m, add(ip, 64), n);
+    psCheckEnd(m)
+  else if c = 61 || c = 100 || c = 68 || c = 103 || c = 71 || c = 104 || c = 72 ||
+          c = 110 || c = 78 || c = 112 || c = 80 || c = 120 || c = 122 || c = 70 then psCheckEnd(m)
+  else psBad(m)
+
+def psRestricted(c: u64) : bool :=
+  c = 84 || c = 87 || c = 82 || c = 81 || c = 122 || c = 70 || c = 101 || c = 118 || c = 76
+def psAllowed(m: MutBytes, c: u64, a: u64, b: u64, neg: u64) : bool :=
+  if psRestricted(c) && !psExtra(m) then false else
+  if a != 0 && (c = 125 || c = 58 || c = 35) then false else
+  if b != 0 && (c = 113 || c = 81 || (c = 108 && psPosix(m)) || (!psExtra(m) && (c = 61 || c = 97 || c = 105 || c = 114))) then false else
+  if psGNU(m) && a != 0 && r(m, a) = 1 && r(m, add(a, 8)) = 0 then
+    psExtra(m) && ((b != 0 && r(m, b) = 3) || (b = 0 && c = 114 && neg = 0))
+  else true
+
+def psEmit(m: MutBytes, c: u64, a: u64, b: u64, neg: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  if !psAllowed(m, c, a, b, neg) then psBad(m) else
+  if c = 35 then psSet(m, psLineEnd(m)) else
+  if c = 118 then psVersion(m) else
+  let ip := alloc(m, 128);
+  if ip = 0 then 0 else
+  let zero := fill(m, ip, 128, 0);
+  let prev := r(m, psTail());
+  let link := w(m, if prev = 0 then sFirst() else add(prev, 8), ip);
+  let tail := w(m, psTail(), ip);
+  let op := w(m, ip, c);
+  let first := w(m, add(ip, 16), a);
+  let second := w(m, add(ip, 24), b);
+  let test := w(m, add(ip, 32), neg);
+  let num := w(m, add(ip, 64), none());
+  let active := if psGNU(m) && b != 0 && r(m, a) = 1 && r(m, add(a, 8)) = 0 then w(m, add(ip, 96), 1) else 0;
+  psArgs(m, ip, c)
+
+partial def psNegate(m: MutBytes, neg: u64) : u64 :=
+  let i := psBlanks(m);
+  if psPeek(m) != 33 then neg else
+  if neg != 0 && psGNU(m) then psBad(m) else
+  let j := psTake(m);
+  psNegate(m, 1)
+
+partial def psCommands(m: MutBytes) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let sep := psSkip(m, psLoc(m), true);
+  if psPeek(m) = none() then 0 else
+  let a := psAddress(m, false);
+  let i := psBlanks(m);
+  let range := a != 0 && psPeek(m) = 44;
+  let j := if range then psTake(m) else 0;
+  let k := psBlanks(m);
+  let b := if range then psAddress(m, true) else 0;
+  if range && b = 0 then psBad(m) else
+  let neg := psNegate(m, 0);
+  let c := psTake(m);
+  let op := psEmit(m, c, a, b, neg);
+  psCommands(m)
+
+def parseScript(m: MutBytes, start: u64, end: u64) : u64 :=
+  let a := w(m, psBase(), start);
+  let b := w(m, psStop(), end);
+  let i := psSet(m, start);
+  let f := w(m, sFirst(), 0);
+  let t := w(m, psTail(), 0);
+  let h := w(m, psTop(), 0);
+  let l := w(m, psLabels(), 0);
+  let quiet := if psChar(m, start) = 35 && psChar(m, add(start, 1)) = 110 then w(m, sFlags(), Bit.or(r(m, sFlags()), 1)) else 0;
+  let cmds := psCommands(m);
+  let links := if r(m, psTop()) != 0 then psBad(m) else psLink(m, r(m, sFirst()));
+  if r(m, sErr()) != 0 then 0 else r(m, sFirst())
+
+-- === engine ===
+-- Script execution. A cycle starts with one complete input record, which owns
+-- its terminator separately from its bytes. n, N and file or shell commands
+-- leave a continuation in sPc so that this interpreter needs no OS capability.
+
+def enGnu(m: MutBytes) : bool := has(r(m, sFlags()), 256)
+
+-- GNU sed supplies a missing separator just before the next output record.
+-- BSD sed writes each pattern with exactly its original termination state.
+partial def enPrefix(m: MutBytes) : u64 :=
+  if r(m, sMissing()) = 0 then 0 else
+  let clear := w(m, sMissing(), 0);
+  bufPut(m, output(), r(m, sSep()))
+
+partial def enEmit(m: MutBytes, a: u64, n: u64, term: u64) : u64 :=
+  let z := enPrefix(m);
+  let x := bufAdd(m, output(), a, n);
+  if term != 0 then bufPut(m, output(), r(m, sSep())) else
+  if enGnu(m) then w(m, sMissing(), 1) else 0
+
+partial def enPrint(m: MutBytes) : u64 :=
+  enEmit(m, bufPtr(m, pat()), bufLen(m, pat()), r(m, sTerm()))
+
+partial def enFinish(m: MutBytes) : u64 :=
+  if has(r(m, sFlags()), 1) then 0 else enPrint(m)
+
+partial def enPending(m: MutBytes) : u64 :=
+  -- An r event delays the entire queue until the driver can read the file
+  -- in command order. Even an empty GNU r triggers a separator.
+  if bufLen(m, queued()) = 0 && r(m, 3832) = 0 then 0 else
+  let z := enPrefix(m);
+  if r(m, 3832) != 0 then w(m, 3848, 1) else
+  let x := bufAdd(m, output(), bufPtr(m, queued()), bufLen(m, queued()));
+  bufClear(m, queued())
+
+-- State per two-address command: 0 idle, 1 in the range, 2 closed.
+-- A numeric starting line cannot reopen. A regex or periodic address can.
+partial def enResetRanges(m: MutBytes, ip: u64) : u64 :=
+  if ip = 0 then 0 else
+  let a := r(m, add(ip, 16));
+  let early := a != 0 && r(m, a) = 1 && r(m, add(a, 8)) = 0 && enGnu(m);
+  let clear := w(m, add(ip, 96), if early then 1 else 0);
+  let last := w(m, add(ip, 104), 0);
+  enResetRanges(m, r(m, add(ip, 8)))
+
+partial def enReset(m: MutBytes) : u64 :=
+  let h := bufClear(m, hold());
+  let k := w(m, sHoldTerm(), 1);
+  let u := w(m, sSub(), 0);
+  enResetRanges(m, r(m, sFirst()))
+
+partial def enRx(m: MutBytes, wanted: u64) : u64 :=
+  let rx := if wanted != 0 then wanted else r(m, sPrevRx());
+  if rx = 0 then fault(m, 1) else
+  let ulo := bufPtr(m, pat());
+  let memo := w(m, sPrevRx(), rx);
+  rxFind(m, rx, ulo, add(ulo, bufLen(m, pat())), ulo)
+
+partial def enOne(m: MutBytes, a: u64, line: u64) : u64 :=
+  let kind := r(m, a);
+  let n := r(m, add(a, 8));
+  if kind = 1 then (if line = n then 1 else 0) else
+  if kind = 2 then r(m, sLast()) else
+  if kind = 3 then enRx(m, n) else
+  let step := r(m, add(a, 16));
+  if line = n then 1 else
+  if line < n || step = 0 then 0 else
+  if sub(line, n) % step = 0 then 1 else 0
+
+-- Address selection result: 0 outside, 1 inside, 2 last selected line.
+-- The c command prints once, at the boundary of a selected range.
+partial def enClose(m: MutBytes, ip: u64, selected: bool) : u64 :=
+  let done := w(m, add(ip, 96), 2);
+  if selected then 2 else 0
+
+partial def enRange(m: MutBytes, ip: u64, a: u64, b: u64, line: u64) : u64 :=
+  let state := r(m, add(ip, 96));
+  let k := r(m, b);
+  let n := r(m, add(b, 8));
+  if state = 1 then
+    if k = 1 then (if line >= n then enClose(m, ip, line = n) else 1) else
+    if k = 5 || k = 6 then
+      let high := r(m, add(ip, 104));
+      -- BSD leaves a relative range on the following line. GNU closes
+      -- it on the first execution at or past its computed endpoint.
+      if enGnu(m) then (if line >= high then enClose(m, ip, true) else 1) else
+      if line > high then enClose(m, ip, false) else 1
+    else
+    if enOne(m, b, line) != 0 then enClose(m, ip, true) else 1
+  else
+  let first := r(m, add(a, 8));
+  let number := r(m, a) = 1;
+  let fires := if number && enGnu(m) then state = 0 && line >= first else enOne(m, a, line) != 0;
+  if !fires then 0 else
+  let begin := w(m, add(ip, 96), 1);
+  -- A regex endpoint is first tested on the following line.
+  if k = 3 then 1 else
+  if k = 1 then (if line >= n then enClose(m, ip, !number || line = first || line = n) else 1) else
+  if k = 5 || k = 6 then
+    if n = 0 then enClose(m, ip, true) else
+    let delta := if k = 6 then sub(n, line % n) else n;
+    let high := add(line, delta);
+    let saved := w(m, add(ip, 104), if high < line then none() else high);
+    1
+  else if enOne(m, b, line) != 0 then enClose(m, ip, true) else 1
+
+partial def enSelect(m: MutBytes, ip: u64, a: u64, op: u64) : u64 :=
+  let line := r(m, sLine());
+  let b := r(m, add(ip, 24));
+  if b != 0 then enRange(m, ip, a, b, line) else
+  if op = 114 && enGnu(m) && r(m, a) = 1 && r(m, add(a, 8)) = 0 then (if line = 1 then 1 else 0) else
+  enOne(m, a, line)
+
+partial def enText(m: MutBytes, ip: u64) : u64 :=
+  let pos := r(m, add(ip, 48));
+  let n := r(m, add(ip, 56));
+  if n = 0 then 0 else
+  if g(m, add(pos, sub(n, 1))) = 10 then enEmit(m, pos, sub(n, 1), 1) else
+  enEmit(m, pos, n, 0)
+
+partial def enSave(m: MutBytes, to: u64, src: u64, more: bool, t: u64, u: u64) : u64 :=
+  let resize := if more then bufPut(m, to, r(m, sSep())) else bufClear(m, to);
+  let save := bufAdd(m, to, bufPtr(m, src), bufLen(m, src));
+  if enGnu(m) then w(m, t, r(m, u)) else 0
+
+partial def enExchange(m: MutBytes) : u64 :=
+  let swap := bufSwap(m, pat(), hold());
+  if !enGnu(m) then 0 else
+  let a := r(m, sTerm());
+  let b := w(m, sTerm(), r(m, sHoldTerm()));
+  w(m, sHoldTerm(), a)
+
+partial def enPrintFirst(m: MutBytes) : u64 :=
+  let lo := bufPtr(m, pat());
+  let high := add(lo, bufLen(m, pat()));
+  let end := find(m, lo, high, r(m, sSep()));
+  enEmit(m, lo, sub(end, lo), if end < high then 1 else r(m, sTerm()))
+
+-- D discards the first part of a multiline pattern and restarts the script
+-- without reading input, changing the line number or flushing queued output.
+partial def enDeleteFirst(m: MutBytes) : u64 :=
+  let lo := bufPtr(m, pat());
+  let high := add(lo, bufLen(m, pat()));
+  let end := find(m, lo, high, r(m, sSep()));
+  if end = high then 0 else
+  let start := add(end, 1);
+  let x := bufSet(m, pat(), start, sub(high, start));
+  1
+
+-- Read contiguous source bytes and map them directly into the destination.
+-- The parser owns the separate 256-byte table. The source and destination
+-- must be disjoint or dst <= start, including in-place translation.
+partial def enMapLoop(m: MutBytes, table: u64, i: u64, n: u64, d: u64) : u64
+  requires table <= byteLen(m) && byteLen(m) - table >= 256
+  requires i <= byteLen(m) && byteLen(m) - i >= n
+  requires d <= byteLen(m) && byteLen(m) - d >= n
+:=
+  if n = 0 then 0 else
+  if n >= 8 then
+    let a0 := byteSet(m, d, byteGet(m, table + byteGet(m, i)));
+    let a1 := byteSet(m, d+1, byteGet(m, table + byteGet(m, i+1)));
+    let a2 := byteSet(m, d+2, byteGet(m, table + byteGet(m, i+2)));
+    let a3 := byteSet(m, d+3, byteGet(m, table + byteGet(m, i+3)));
+    let a4 := byteSet(m, d+4, byteGet(m, table + byteGet(m, i+4)));
+    let a5 := byteSet(m, d+5, byteGet(m, table + byteGet(m, i+5)));
+    let a6 := byteSet(m, d+6, byteGet(m, table + byteGet(m, i+6)));
+    let a7 := byteSet(m, d+7, byteGet(m, table + byteGet(m, i+7)));
+    enMapLoop(m, table, i+8, n-8, d+8)
+  else
+  let a := byteSet(m, d, byteGet(m, table + byteGet(m, i)));
+  enMapLoop(m, table, i+1, n-1, d+1)
+
+def enMapTo(m: MutBytes, table: u64, start: u64, end: u64, dst: u64) : u64 :=
+  if start >= end then 0 else
+  if table > byteLen(m) || byteLen(m) - table < 256 || end > byteLen(m) ||
+     dst > byteLen(m) || byteLen(m) - dst < end - start then fault(m, 4) else
+  enMapLoop(m, table, start, end-start, dst)
+
+def enBytes(m: MutBytes, table: u64, i: u64, end: u64) : u64 :=
+  enMapTo(m, table, i, end, i)
+
+partial def enLookup(m: MutBytes, table: u64, count: u64, i: u64, end: u64) : u64 :=
+  if count = 0 then 0 else
+  let n := r(m, add(table, 8));
+  if n != 0 && n <= sub(end, i) && same(m, r(m, table), i, n) then table else
+  enLookup(m, add(table, 32), sub(count, 1), i, end)
+
+partial def enChars(m: MutBytes, table: u64, count: u64, start: u64, i: u64, end: u64) : u64 :=
+  if i >= end then bufAdd(m, tmp(), start, sub(end, start)) else
+  let hit := enLookup(m, table, count, i, end);
+  if hit = 0 then enChars(m, table, count, start, add(i, 1), end) else
+  let prefix := bufAdd(m, tmp(), start, sub(i, start));
+  let text := bufAdd(m, tmp(), r(m, add(hit, 16)), r(m, add(hit, 24)));
+  let j := add(i, r(m, add(hit, 8)));
+  enChars(m, table, count, j, j, end)
+
+partial def enTranslate(m: MutBytes, ip: u64) : u64 :=
+  let lo := bufPtr(m, pat());
+  let stop := add(lo, bufLen(m, pat()));
+  let table := r(m, add(ip, 48));
+  if r(m, add(ip, 64)) != 1 then enBytes(m, table, lo, stop) else
+  let clear := bufClear(m, tmp());
+  let done := enChars(m, table, r(m, add(ip, 56)), lo, lo, stop);
+  bufSwap(m, pat(), tmp())
+
+-- l uses a backslash and a line break for wrapping, keeping each escape
+-- intact. BSD treats embedded line endings as separate lines to list.
+def enEscape(c: u64) : u64 :=
+  if c = 7 then 97 else if c = 8 then 98 else if c = 9 then 116 else
+  if c = 10 then 110 else if c = 11 then 118 else if c = 12 then 102 else
+  if c = 13 then 114 else if c = 92 then 92 else 0
+
+partial def enWrap(m: MutBytes, col: u64, n: u64, width: u64) : u64 :=
+  if width = 0 || add(col, n) < width then col else
+  let slash := bufPut(m, output(), 92);
+  let lf := bufPut(m, output(), r(m, sSep()));
+  0
+
+partial def enListByte(m: MutBytes, c: u64, size: u64) : u64 :=
+  if size = 1 then bufPut(m, output(), c) else
+  let slash := bufPut(m, output(), 92);
+  if size = 2 then bufPut(m, output(), enEscape(c)) else
+  let a := bufPut(m, output(), add(48, Bit.shr(c, 6)));
+  let b := bufPut(m, output(), add(48, Bit.and(Bit.shr(c, 3), 7)));
+  bufPut(m, output(), add(48, Bit.and(c, 7)))
+
+partial def enListEnd(m: MutBytes, col: u64, width: u64, gnu: bool) : u64 :=
+  let wrap := if gnu then 0 else enWrap(m, col, 1, width);
+  let dollar := bufPut(m, output(), 36);
+  bufPut(m, output(), r(m, sSep()))
+
+-- BSD l wraps whole characters by display width. Width 3 denotes a
+-- nonprintable character whose bytes need octal escapes. Expand the
+-- compressed sets once, on the first non-ASCII character in this mode.
+-- Generated with examples/tools/unicode_tables.py encode and Python 3.12
+-- unicodedata (UCD 15.0.0, LICENSE-UNICODE). Classify in order:
+-- Cc/Cf/Cn/Cs = 3, Mn/Me/Zl/Zp and U+1160..U+11FF = 0,
+-- East Asian Width W/F = 2, Mc = 0, all remaining characters = 1.
+partial def enSetWidths(m: MutBytes, base: u64, t: Bytes, i: u64, prev: u64, cells: u64) : u64 :=
+  if i >= byteLen(t) then 0 else
+  let x := rcRead(t, i, 0);
+  let start := add(prev, Bit.shr(x, 32));
+  let y := rcRead(t, Bit.and(x, 4294967295), 0);
+  let extra := Bit.shr(y, 32);
+  let set := fill(m, add(base, start), add(extra, 1), cells);
+  enSetWidths(m, base, t, Bit.and(y, 4294967295), add(start, extra), cells)
+
+def enWidthTable(m: MutBytes) : u64 :=
+  let table := r(m, 2816);
+  if table != 0 then table else
+  let base := alloc(m, 1114112);
+  if base = 0 then 0 else
+  let init := fill(m, base, 1114112, 1);
+  let table0 := enSetWidths(m, base, lit("^,Q7U((TIN$!$#$#$!P>,P&63!Q.(%'%#$%F!A<Q$,P0*,!;%$*$$$&N$P2)M9$BP,$$3$(-#@$P.!$(%#%$,!-#=!%$P.!$&'#%$&!A#&!.$P.!$)$$$$7#9'$$P.!$(%#%$*$-#A!P1&&$$%,!K&P-!$($$$%*#.#@$P.!$($$$%*#.#2!/%P-#$($$$%,!-#@$P<!''$!$)5#P3!%(/)Q+!%*.(P?#>!$!$!'#P'5$#(,$E,!Q-5:%'$$$%(&%0-$!-%S1R:VE$e$%?$@#A#P6A,!P#$$!Q>#E!Q?-'-SJ&P/+$>%!P&@P'&P%2I*/$A.P./P&5R4$$6'!)!%$S5P4[/#RBBPg-$R)!Q)A[1%Q4#^x1%$+C#PF#U%!&!'!:&'!PI#P(3=30!I)<.P!%P%/G!P9//!+#P#$P(!$$%#(#$!L&(#T.)$#YO9!`4131e?!T$!R1&u($$#(%K$'!RA#[D%W>#PF$P<,P'%QC$P+0L!%#-%P#,*!P3$G/3#P!!/$P&/+%$#Q%-)!%!R9-8%P-#$(%#%$,!-#%(&&S/3:!PG5T-(%*>#PH2Q3.Q.0TB0T7'$#%%$!$#R)(%(&!?+K($%+!,,P$1X#)$)PH7$/QC'&!$#$($!P8&$#$&VC%,#$!P&(&&Qm5!)0Ux?&P1(g0!$P+*%PG!Xo7#Q^<P!%8[%&&'+)%(A%R0$|!P+'P&+!1!9&$0n-($2%($#$&Q-!R<(W2!P3%Z0%f%(Q6(Wo`)T0"), 0, 128, 0);
+  let table2 := enSetWidths(m, base, lit("QRIQ'QYI#0#S-%&!%!Z=#8#P(-N!6!0!+#4#(#+!(!8!*#$!'!%!*!'#?!F!$!'$$!P3$;!1!c'#P)!'!b#;$PM/SC=-'K'2%PJ'Q,(L$Q%$PH/P#$I+Re%P6Yz2&P+j*>^0Tg-SXFW'%Q1b/+9D$4$%R1Q'QH(^V#%/#1RP1+k8M*Sb<%$($#$U62!@$%!1%+WEVp,!S9!S-!%+Q.$0M'**#1'R6B/*$P:$7/L'&/2&!&P;$!$S(%P30%$95!=#0!PLPIP&P:)!&$%$'%.#**T%-'!U0P#$+$S&Q9.&**P!$(+/'***l>eS0CQQ/)SK%Qv#1Ro$PgN[#q8QcC(QR("), 0, 128, 2);
+  let table3 := enSetWidths(m, base, lit("!A0!_J#)%*!$!7!WH!I#P(#&!P-)>%)29!S/!P&#P1#Q./P1#P'#2!?#$!.&B*P@!R=!+#%#9!*!$$'#,#%#')$%%!(#<#&!)%%#9!*!%!%!%#$!(%%#&$$('!$(4+&!,!&!9!*!%!(#-!&!&#$0'#/(*!&!+#%#9!*!%!(#,#%#&(&%%!(#5+%!)$&!'$%!$!%$%$&$/%($&!'#$'$/8&0!&!:!3#,!&!'(%!&#$#'#-(9!&!:!-!(#,!&!'(%'%!'#-!&-0!&!P)!&!)%3#=!&!5$;!,!$#*$$%)!$!+'-#&-P0%@F%!$!(!;!$!:#(!$!*!-#'AP>!G%J!G!2!0FS5!$&$#W4!'#*!$!'#L!'#D!'#*!$!'#2!P/!'#P9#C$='PL#)#^J$Q!(9*;*7-0!&!%-Q'#-'-'1!.'Q!(N&P<+B!/%/%$$M#(,P!%='.$P4#P7!@#.'-'1#BP%PC$P%!Q=)P2$2$P2(N#.)N&ZJ#)#I#)#+!$!$!$!B#P+!2!1#)!6#&!,!.&=&P'1%#>!0$D0D0R(%^D:.6x/#C!VE&P#!$&$#P.(%/;**!*!*!*!*!*!*!*!QGC=!Q!-SE;/%P6!PL#Q0&N!Q'!PJ-P%!^dN$P-*VD5S')S:&%!$!(9P1$-'P.)P<)/'Q=,A$PD!.%D!P-*1#-#Q09?+)#)#)**!*!P2%QG#-'Tg/-:%P'PO<R_3#Q3G*-(&=!(!$!%!%!QF1XK#P,($AM'P)!6!'%(!R#%S-$)#)#)#&$*!*.%#/!=!6!%!2#1CQD&&%P#$PN!0$$P#P$QI@$P'0?%G*A&N&A!H%1KR:#-'G%G%K)P*,/!2!*!%!.!2!*!%P7UL*9++9)!M!,P9)#$!P!!%$$#:!P>),P$6!%&D$>&$P4P.%7#P(!%&+!&!@#&%-(,(P6AJ%/*P,$@#>&=('-*PDP?P+P).P)(P$)-U9B!M!&#%P?N)M7=G?5:*PD%G*P4!(.<(-'P+!5)J*Q)!7,5!P%P2*!$!'!2!.'P1&-''!+#%#9!*!%!(!-#%#&#$'$&*#*$(R%Q%!(?P>)-R@P,#ICP;,-'04P0'-P*>#2%:S&P2Q+PI-+#$#+!%!A!%#/*-P:+#P$#.<P>)PI.P?(-T6,!P#!1+@$C#9!1P=*!%!P!$$!%!,)-')!%!H!%!)(-UI<(4!L$?PJ$0P(.d:Q-Q8!(,S3P];Q,.gH19P|&[NSZG[@(B!-%PG!-'A#)+P<+-!*!8&6_.Q$Q,PA%P/(4P4(,%/RP3)k:K,Sb:'!*!%!U80$>&#$/')WGPU.Q4&0$,(-#'Q^9P$#:*Q=P0T8+J#P@)Q96P<QA7-7-PM*<QNPK!P=!%#$#%#'!/!$!*!P7!'#+!*!?!'!(!$$*!V<#U9#_>0(!2h9B')SB*!4#*!%!(&P4B$Q7P#$1#-%%V&B2P0&$Y/M`7*!'!%!2!S4#3JPB%-%%a5P:P@P3S/'!>!%!$#$!-!'!$!$'$%$!$!$!&!%!$#$!$!$!$!$!%!$#'!*!'!'!$!-!4&&!(!4P(%TNP!%Q--2#2!2!H+RJP,@.P!%,(%/)R4eJ%4$0$Q@%Q('/%$0/%P.)-'K)A#%PBV<-1#0$,(P$!*)1%,(,(R/!P-F-fIeS2AQQ1'SM#Qv%/Ro&PgL[%q6QcE&QR*Vtk;T2pT0p`1#p`1#"), 0, 128, 3);
+  w(m, 2816, base)
+
+partial def enOctets(m: MutBytes, i: u64, n: u64) : u64 :=
+  if n = 0 then 0 else
+  let octal := enListByte(m, g(m, i), 4);
+  enOctets(m, add(i, 1), sub(n, 1))
+
+partial def enListMore(m: MutBytes, i: u64, end: u64, col: u64, width: u64, gnu: bool, wide: bool) : u64 :=
+  if i >= end then enListEnd(m, col, width, gnu) else
+  let c := g(m, i);
+  if c = 10 && !gnu then
+    let done := enListEnd(m, col, width, gnu);
+    enListMore(m, add(i, 1), end, 0, width, gnu, wide)
+  else
+  if wide && c >= 128 then
+    let n := rcSize(m, i, end);
+    let code := rcCode(m, i, end);
+    -- Darwin handles an invalid input byte as a single Latin-1 character.
+    let slot := if n = 1 then c else code;
+    let size := g(m, add(enWidthTable(m), slot));
+    let cells := if size = 3 then mul(n, 4) else size;
+    let here := enWrap(m, col, cells, width);
+    let shown := if size = 3 then enOctets(m, i, n) else bufAdd(m, output(), i, n);
+    enListMore(m, add(i, n), end, add(here, cells), width, gnu, wide)
+  else
+  let plain := c >= 32 && c < 127 && (!gnu || c != 92);
+  let n := if plain then 1 else if enEscape(c) != 0 then 2 else 4;
+  let here := enWrap(m, col, n, width);
+  let addByte := enListByte(m, c, n);
+  enListMore(m, add(i, 1), end, add(here, n), width, gnu, wide)
+
+partial def enList(m: MutBytes, ip: u64) : u64 :=
+  let pos := bufPtr(m, pat());
+  let n := r(m, add(ip, 64));
+  let gnu := enGnu(m);
+  let z := enPrefix(m);
+  enListMore(m, pos, add(pos, bufLen(m, pat())), 0, if n = none() then r(m, sWidth()) else n,
+             gnu, !gnu && has(r(m, sFlags()), 512))
+
+partial def enShow(m: MutBytes, op: u64) : u64 :=
+  let z := enPrefix(m);
+  let file := r(m, sFile());
+  let shown := if op = 61 then bufNum(m, output(), r(m, sLine())) else
+    bufAdd(m, output(), file, sub(find(m, file, byteLen(m), 0), file));
+  bufPut(m, output(), r(m, sSep()))
+
+-- Commands that neither change control flow nor suspend execution.
+partial def enAction(m: MutBytes, ip: u64, op: u64) : u64 :=
+  if op = 112 then enPrint(m) else
+  if op = 80 then enPrintFirst(m) else
+  if op = 104 || op = 72 then enSave(m, hold(), pat(), op = 72, sHoldTerm(), sTerm()) else
+  if op = 103 || op = 71 then enSave(m, pat(), hold(), op = 71, sTerm(), sHoldTerm()) else
+  if op = 120 then enExchange(m) else
+  if op = 121 then enTranslate(m, ip) else
+  if op = 97 then bufAdd(m, queued(), r(m, add(ip, 48)), r(m, add(ip, 56))) else
+  if op = 105 then enText(m, ip) else
+  if op = 108 then enList(m, ip) else
+  if op = 61 || op = 70 then enShow(m, op) else
+  if op = 122 then bufClear(m, pat()) else
+  if op = 76 then fault(m, 4) else
+  0
+
+partial def enSuspend(m: MutBytes, ip: u64, next: u64, op: u64) : u64 :=
+  let here := w(m, sReason(), ip);
+  let resume := w(m, sPc(), next);
+  op
+
+partial def enQuit(m: MutBytes, ip: u64, op: u64) : u64 :=
+  let n := r(m, add(ip, 64));
+  let status := w(m, sExit(), if n = none() then 0 else Bit.and(n, 255));
+  let printed := if op = 113 then enFinish(m) else 0;
+  let end := if op = 113 then enPrefix(m) else 0;
+  enSuspend(m, ip, 0, op)
+
+partial def enChange(m: MutBytes, ip: u64, selected: u64) : u64 :=
+  let single := r(m, add(ip, 24)) = 0;
+  let show := if enGnu(m) then selected != 1 else selected = 2 || r(m, sLast()) != 0;
+  let emit := if single || show then enText(m, ip) else 0;
+  0
+
+partial def enTrace(m: MutBytes, op: u64) : u64 :=
+  if op = 120 then
+    let trace := dbgBuffer(m, pat());
+    dbgBuffer(m, hold())
+  else
+  if op = 103 || op = 104 || op = 72 then dbgBuffer(m, hold()) else
+  if op = 71 || op = 121 || op = 122 then dbgBuffer(m, pat()) else 0
+
+partial def enJump(m: MutBytes, ip: u64, debug: bool) : u64 :=
+  let trace := if debug then dbgJump(m, ip) else 0;
+  r(m, add(ip, 40))
+
+partial def enExec(m: MutBytes, ip: u64) : u64 :=
+  if r(m, sErr()) != 0 then 0 else
+  let debug := has(r(m, sFlags()), 4096);
+  if ip = 0 then
+    let trace := if debug then dbgEnd(m) else 0;
+    let done := enFinish(m);
+    0
+  else
+  let op := r(m, ip);
+  let next := r(m, add(ip, 8));
+  let a := r(m, add(ip, 16));
+  let trace := if debug then dbgCommand(m, ip) else 0;
+  let selected := if a = 0 then 1 else enSelect(m, ip, a, op);
+  if (selected = 0) = (r(m, add(ip, 32)) = 0) then
+    enExec(m, if op = 123 then enJump(m, ip, debug) else next)
+  else
+  if op = 115 then
+    let hit := substitute(m, ip) != 0;
+    let changed := if hit then w(m, sSub(), 1) else 0;
+    let flags := if hit then r(m, add(ip, 80)) else 0;
+    let printed := if has(flags, 2) then enPrint(m) else 0;
+    if has(flags, 68) then enSuspend(m, ip, next, op) else
+    let after := if debug then dbgBuffer(m, pat()) else 0;
+    enExec(m, next)
+  else
+  if op = 100 || op = 99 then
+    let emit := if op = 99 then enChange(m, ip, selected) else 0;
+    let stop := if debug then dbgEnd(m) else 0;
+    0
+  else
+  if op = 68 then
+    if enDeleteFirst(m) = 0 then 0 else
+    let after := if debug then dbgBuffer(m, pat()) else 0;
+    enExec(m, r(m, sFirst()))
+  else
+  if op = 98 then enExec(m, enJump(m, ip, debug)) else
+  if op = 116 || op = 84 then
+    let changed := r(m, sSub()) != 0;
+    let reset := w(m, sSub(), 0);
+    enExec(m, if changed = (op = 116) then enJump(m, ip, debug) else next)
+  else
+  if op = 110 || op = 78 then
+    let shown := if op = 110 then enFinish(m) else 0;
+    enSuspend(m, ip, next, op)
+  else
+  if op = 113 || op = 81 then enQuit(m, ip, op) else
+  if op = 114 || op = 82 || op = 119 || op = 87 || op = 101 then enSuspend(m, ip, next, op) else
+  let applied := enAction(m, ip, op);
+  let after := if debug then enTrace(m, op) else 0;
+  enExec(m, next)
+
+partial def runCycle(m: MutBytes) : u64 := enExec(m, r(m, sPc()))
+
+-- === cli ===
+-- Command-line processing. Parse options once, reading -e and -f fragments
+-- in argument order. Defer the choice of a positional script until the last
+-- option, since GNU sed allows options between positional arguments.
+-- Offset lists shared with the parser, relative to scriptBuf.
+def cliBoundaries() : u64 := 2128
+def cliUnterminated() : u64 := 2160
+def cliEndsInFile() : u64 := 2184
+def cliExplicit() : u64 := 3456  -- previous source option (0, e or f)
+def cliNeed() : u64 := 3464
+def cliPositional() : u64 := 3472
+def cliOrdered() : u64 := 3480
+def cliStrictOrder() : u64 := 3488
+def cliAt(b: Bytes, i: u64) : u64 := if i < byteLen(b) then byteGet(b,i) else 0
+
+partial def cliEqual(b: Bytes, i: u64, key: Bytes, j: u64, n: u64) : bool :=
+  if j >= n then true else
+  if i >= byteLen(b) || j >= byteLen(key) || byteGet(b,i) != byteGet(key,j) then false else
+  cliEqual(b,i+1,key,j+1,n)
+def cliIs(b: Bytes, key: Bytes) : bool :=
+  byteLen(b) = byteLen(key) && cliEqual(b,0,key,0,byteLen(key))
+partial def cliBase(b: Bytes, stop: u64) : u64 :=
+  if stop = 0 then 0 else
+  let c := cliAt(b,stop-1);
+  if c = 47 || c = 92 then stop else cliBase(b,stop-1)
+partial def cliGNU() : bool uses [Cli] :=
+  if Io.target != 0 && Io.target != 3 then true else
+  if Cli.argc() = 0 then false else
+  let prog := Cli.arg(0);
+  let i := cliBase(byteBufBytes(prog),byteBufLen(prog));
+  let n := sub(byteBufLen(prog),i);
+  let yes := (n = 4 && cliEqual(byteBufBytes(prog),i,lit("gsed"),0,4)) ||
+             (n = 8 && cliEqual(byteBufBytes(prog),i,lit("gsed.exe"),0,8));
+  let d := byteBufDrop(prog);
+  yes
+partial def cliEnv(b: Bytes, i: u64, name: Bytes) : u64 :=
+  if i >= byteLen(b) then none() else
+  if cliEqual(b,i,name,0,byteLen(name)) then add(i,byteLen(name)) else
+  cliEnv(b,add(endZ(b,i),1),name)
+partial def cliUtf8(b: Bytes, i: u64) : bool :=
+  let c := lower(cliAt(b,i));
+  if c = 0 || c = 64 then false else
+  if c = 117 && lower(cliAt(b,add(i,1))) = 116 && lower(cliAt(b,add(i,2))) = 102 then
+    let sep := cliAt(b,add(i,3));
+    cliAt(b,add(i,if sep = 45 || sep = 95 then 4 else 3)) = 56
+  else cliUtf8(b,add(i,1))
+-- Darwin accepts "UTF-8" as LC_CTYPE, but setting every category to
+-- that name fails. C.UTF-8 and regional locales select UTF-8 normally.
+def cliMacUtf8(b: Bytes, i: u64, category: bool) : bool :=
+  if i >= byteLen(b) then false else
+  let regional := cliAt(b,add(i,2)) = 95;
+  let suffix := if regional then add(i,5) else if lower(cliAt(b,i)) = 99 then add(i,1) else i;
+  let sep := cliAt(b,suffix);
+  if sep = 0 then regional else
+  if suffix = i && !category then false else
+  if suffix != i && sep != 46 then false else
+  let code := if suffix = i then suffix else add(suffix,1);
+  lower(cliAt(b,code)) = 117 && lower(cliAt(b,add(code,1))) = 116 && lower(cliAt(b,add(code,2))) = 102 &&
+  cliAt(b,add(code,3)) = 45 && cliAt(b,add(code,4)) = 56 && cliAt(b,add(code,5)) = 0
+partial def cliDecimal(b: Bytes, i: u64, n: u64) : u64 :=
+  let c := cliAt(b,i);
+  if !digit(c) then n else
+  cliDecimal(b,add(i,1),min2(4294967295,add(mul(n,10),sub(c,48))))
+def cliInit(m: MutBytes, env: Bytes, gnu: bool) : u64 :=
+  let all := cliEnv(env,0,lit("LC_ALL="));
+  let lang := if cliAt(env,all) != 0 then all else cliEnv(env,0,lit("LC_CTYPE="));
+  let which := if cliAt(env,lang) != 0 then lang else cliEnv(env,0,lit("LANG="));
+  let utf := if Io.target = 0 || Io.target = 3 then cliMacUtf8(env,which,all != which && lang = which) else cliUtf8(env,which);
+  let strict := cliEnv(env,0,lit("POSIXLY_CORRECT=")) != none();
+  let saved := w(m,cliStrictOrder(),if strict then 1 else 0);
+  let cols := if gnu then 0 else cliDecimal(env,cliEnv(env,0,lit("COLUMNS=")),0);
+  let x := w(m,sWidth(),if gnu then 70 else if cols > 0 then cols else 60);
+  let y := w(m,sSep(),10);
+  let z := w(m,cliOrdered(),if !gnu || strict then 1 else 0);
+  w(m,sFlags(),Bit.or(if utf then 512 else 0,if gnu then 256 else 0))
+
+def cliSet(m: MutBytes, bits: u64) : u64 := w(m,sFlags(),Bit.or(r(m,sFlags()),bits))
+def cliEnableGNU(m: MutBytes) : u64 :=
+  if has(r(m,sFlags()),256) then 0 else
+  let x := w(m,cliOrdered(),r(m,cliStrictOrder()));
+  let y := w(m,sWidth(),70);
+  cliSet(m,256)
+def cliOperand(m: MutBytes, b: Bytes) : u64 :=
+  let x := if r(m,cliOrdered()) != 0 then w(m,cliPositional(),1) else 0;
+  let y := bufText(m,fileList(),b);
+  bufPut(m,fileList(),0)
+def cliInPlace(m: MutBytes, c: u64, suffix: Bytes) : u64 :=
+  let ptr := alloc(m,add(byteLen(suffix),1));
+  if ptr = 0 then 0 else
+  let x := putLit(m,ptr,suffix);
+  let y := p(m,add(ptr,byteLen(suffix)),0);
+  let z := w(m,sSuffix(),ptr);
+  let keep := Bit.and(r(m,sFlags()),Bit.xor(none(),8196));
+  w(m,sFlags(),Bit.or(keep,if c = 73 then 8320 else 132))
+-- Track synthetic separators so the parser can distinguish them from
+-- physical line continuations. BSD script files have physical line endings.
+def cliBoundary(m: MutBytes, d: u64, at: u64) : u64 :=
+  let n := bufLen(m,d);
+  let ptr := bufRoom(m,d,add(n,8));
+  if ptr = 0 then 0 else
+  let x := w(m,add(ptr,n),at);
+  w(m,add(d,8),add(n,8))
+def cliFragment(m: MutBytes, c: u64) : u64 :=
+  let prev := r(m,cliExplicit());
+  let n := bufLen(m,scriptBuf());
+  let file := prev = 102 && !has(r(m,sFlags()),256);
+  let x := if prev = 0 || file then 0 else cliBoundary(m,cliBoundaries(),n);
+  let nl := file && (n = 0 || g(m,sub(add(bufPtr(m,scriptBuf()),n),1)) = 10);
+  let y := if prev = 0 || nl then 0 else bufPut(m,scriptBuf(),10);
+  let z := w(m,cliExplicit(),c);
+  bufLen(m,scriptBuf())
+-- Apple sed reads script sources in lines of at most 2048 bytes. Make
+-- room once and copy forward only when a longer script needs splitting.
+partial def cliCopyLines(m: MutBytes, dst: u64, src: u64, stop: u64) : u64 :=
+  if src >= stop then dst else
+  let end := min2(stop,add(src,2048));
+  let lf := find(m,src,end,10);
+  let next := if lf = end then end else add(lf,1);
+  let count := sub(next,src);
+  let x := move(m,dst,src,count);
+  let split := next < stop && lf = end;
+  let y := if split then p(m,add(dst,count),10) else 0;
+  cliCopyLines(m,add(add(dst,count),if split then 1 else 0),next,stop)
+def cliMacLines(m: MutBytes, start: u64) : u64 :=
+  let n := bufLen(m,scriptBuf());
+  if n <= add(start,2048) then 0 else
+  let gap := Bit.shr(sub(n,start),11);
+  let a := bufRoom(m,scriptBuf(),add(n,gap));
+  if a = 0 then 0 else
+  let first := add(a,start);
+  let from := add(first,gap);
+  let x := move(m,from,first,sub(n,start));
+  let stop := cliCopyLines(m,first,from,add(add(a,n),gap));
+  w(m,add(scriptBuf(),8),sub(stop,a))
+def cliFragmentEnd(m: MutBytes, start: u64) : u64 :=
+  if has(r(m,sFlags()),256) then 0 else
+  let lines := cliMacLines(m,start);
+  let file := r(m,cliExplicit()) = 102;
+  let last := w(m,cliEndsInFile(),if file then 1 else 0);
+  let n := bufLen(m,scriptBuf());
+  let a := bufPtr(m,scriptBuf());
+  let end := if file && n > start && g(m,sub(add(a,n),1)) != 10 then cliBoundary(m,cliUnterminated(),n) else 0;
+  -- BSD recognizes #n at the start of each -e or -f source. GNU only
+  -- recognizes it at the beginning of the very first source.
+  let i := add(a,start);
+  if add(start,2) <= n && g(m,i) = 35 && g(m,add(i,1)) = 110 then cliSet(m,1) else 0
+
+-- Both editors read an open directory as an empty command source.
+-- Query file type only on the failed read path.
+def cliIsDirectory(fd: u64) : bool uses [Io] :=
+  let st := statNew();
+  let rc := try Io.fstat(fd,mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
+  rc = 0 && statKind(st) = 4
+partial def cliReadScript(m: ByteBuf, fd: u64) : ByteBuf uses [Io] :=
+  let n := val(byteBufBytes(m),add(scriptBuf(),8));
+  let a := bufRoom(byteBufMutBytes(m),scriptBuf(),add(n,16384));
+  let i := add(a,n);
+  if a = 0 || i > byteBufLen(m) || byteBufLen(m) - i < 16384 then mark(m,sErr(),4) else
+  let got := ioRead(fd,byteBufMut(m,i,i+16384));
+  if got = 0 then m else
+  if got > 16384 then (if cliIsDirectory(fd) then m else mark(m,sErr(),4)) else
+  cliReadScript(mark(m,add(scriptBuf(),8),add(n,got)),fd)
+partial def cliScriptFile(m: ByteBuf, file: Bytes) : ByteBuf uses [Io] :=
+  let fd := if cliIs(file,lit("-")) then Io.stdin else ioOpen(file);
+  if fd = none() then
+    let a := ioWrite(Io.stderr,lit("fsed: cannot read script "));
+    let b := ioWrite(Io.stderr,file);
+    let c := ioWrite(Io.stderr,lit("\n"));
+    mark(m,sErr(),if has(val(byteBufBytes(m),sFlags()),256) then 4 else 1)
+  else
+    let x := cliReadScript(m,fd);
+    let z := ioClose(fd);
+    x
+partial def cliWidth(arg: Bytes, i: u64) : u64 :=
+  let c := cliAt(arg,i);
+  if c = 32 || (c >= 9 && c <= 13) then cliWidth(arg,add(i,1)) else
+  cliDecimal(arg,if c = 43 then add(i,1) else i,0)
+partial def cliValue(m: ByteBuf, c: u64, arg: Bytes) : ByteBuf uses [Io] :=
+  let take := w(byteBufMutBytes(m),cliNeed(),0);
+  if c = 105 || c = 73 then
+    let x := cliInPlace(byteBufMutBytes(m),c,arg);
+    m
+  else if c = 108 then mark(m,sWidth(),cliWidth(arg,0)) else
+  let start := cliFragment(byteBufMutBytes(m),c);
+  let x := if c = 102 then cliScriptFile(m,arg) else
+    (let y := bufText(byteBufMutBytes(m),scriptBuf(),arg); m);
+  let z := cliFragmentEnd(byteBufMutBytes(x),start);
+  x
+
+-- Long options allow unambiguous prefixes, with optional suffix only for -i.
+def cliPrefix(b: Bytes, n: u64, key: Bytes) : bool :=
+  n != 0 && n <= byteLen(key) && cliEqual(b,2,key,0,n)
+def cliLongCode(b: Bytes, n: u64) : u64 :=
+  if cliPrefix(b,n,lit("quiet")) || (n >= 2 && cliPrefix(b,n,lit("silent"))) then 110 else
+  if cliPrefix(b,n,lit("expression")) then 101 else
+  if n >= 2 && cliPrefix(b,n,lit("file")) then 102 else
+  if n >= 2 && cliPrefix(b,n,lit("follow-symlinks")) then 257 else
+  if cliPrefix(b,n,lit("in-place")) then 105 else
+  if cliPrefix(b,n,lit("line-length")) then 108 else
+  if cliPrefix(b,n,lit("posix")) then 258 else
+  if cliPrefix(b,n,lit("regexp-extended")) then 69 else
+  if n >= 2 && cliPrefix(b,n,lit("separate")) then 115 else
+  if n >= 2 && cliPrefix(b,n,lit("sandbox")) then 259 else
+  if cliPrefix(b,n,lit("unbuffered")) then 117 else
+  if cliPrefix(b,n,lit("null-data")) then 122 else
+  if cliPrefix(b,n,lit("binary")) then 98 else
+  if cliPrefix(b,n,lit("debug")) then 260 else
+  if cliPrefix(b,n,lit("help")) then 261 else
+  if cliPrefix(b,n,lit("version")) then 262 else
+  if n = 3 && cliPrefix(b,n,lit("gnu")) then 263 else 0
+partial def cliNameEnd(b: Bytes, i: u64) : u64 :=
+  if i >= byteLen(b) || byteGet(b,i) = 61 then i else cliNameEnd(b,i+1)
+def cliSimple(m: MutBytes, c: u64) : u64 :=
+  if c = 110 then cliSet(m,1) else
+  if c = 69 || c = 114 then cliSet(m,2) else
+  if c = 117 || c = 108 then cliSet(m,16) else
+  if c = 97 && !has(r(m,sFlags()),256) then cliSet(m,2048) else
+  if c = 72 && !has(r(m,sFlags()),256) then cliSet(m,16384) else
+  if c = 115 || c = 122 || c = 98 then
+    let x := cliEnableGNU(m);
+    if c = 122 then (let y := w(m,sSep(),0); cliSet(m,8)) else
+    if c = 115 then cliSet(m,4) else 0
+  else if c = 257 then cliSet(m,1024) else
+  if c = 258 then cliSet(m,32) else
+  if c = 259 then cliSet(m,64) else
+  if c = 260 then cliSet(m,4096) else
+  if c = 263 then 0 else fault(m,1)
+def cliWants(c: u64, gnu: bool) : bool :=
+  c = 101 || c = 102 || c = 105 || (if gnu then c = 108 else c = 73)
+
+partial def cliHelp(fd: u64) : u64 uses [Io] :=
+  let a := ioWrite(fd,lit("Usage: fsed [OPTION]... [SCRIPT] [FILE]...\nRead standard input if no file is named. Use -e or -f for multiple scripts.\n"));
+  let b := ioWrite(fd,lit("  -n, --quiet, --silent       suppress default output\n  -e, --expression=SCRIPT     add editing commands\n  -f, --file=FILE             read commands from FILE (- for stdin)\n  -E, -r, --regexp-extended   use extended regular expressions\n"));
+  let c := ioWrite(fd,lit("  -i, --in-place[=SUFFIX]     edit files with an optional backup\n  -s, --separate              restart line numbers for every file\n  -z, --null-data             use NUL record separators\n  -l, --line-length=N         set the width for the l command\n"));
+  let d := ioWrite(fd,lit("  -u, --unbuffered            flush output after each cycle\n  -b, --binary                read and write bytes\n      --follow-symlinks       follow links during in-place edits\n      --sandbox               forbid shell commands and file access from scripts\n"));
+  let e := ioWrite(fd,lit("      --posix                 disable GNU extensions\n      --debug                 trace the script\n      --gnu                   select GNU syntax on macOS\n      --help, --version       show help or version\n"));
+  let f := if Io.target = 0 || Io.target = 3 then ioWrite(fd,lit("On macOS, use --gnu before GNU options. BSD mode also accepts -a, -H,\n-I SUFFIX and -i SUFFIX (use an empty suffix for no backup). BSD -l enables line buffering.\n")) else
+    if Io.target = 2 || Io.target = 5 then ioWrite(fd,lit("Windows does not support in-place edits or shell commands.\n")) else 0;
+  Bit.or(a,Bit.or(b,Bit.or(c,Bit.or(d,Bit.or(e,f)))))
+partial def cliLong(m: ByteBuf, b: Bytes) : ByteBuf uses [Io] :=
+  let i := cliNameEnd(b,2);
+  let c := cliLongCode(b,sub(i,2));
+  let gnu := cliEnableGNU(byteBufMutBytes(m));
+  if cliWants(c,true) then
+    if i < byteLen(b) then cliValue(m,c,byteSlice(b,i+1,byteLen(b))) else
+    if c = 105 then cliValue(m,c,lit("")) else mark(m,cliNeed(),c)
+  else if i < byteLen(b) || c = 0 then mark(m,sErr(),1) else
+  if c = 261 || c = 262 then
+    let rc := if c = 261 then cliHelp(Io.stdout) else ioWrite(Io.stdout,lit("fsed (Fire)\nGNU sed 4.9 compatibility target\n"));
+    mark(mark(m,sDone(),1),sErr(),rc)
+  else
+    let x := cliSimple(byteBufMutBytes(m),c);
+    m
+partial def cliShort(m: ByteBuf, b: Bytes, i: u64) : ByteBuf uses [Io] :=
+  if i >= byteLen(b) || val(byteBufBytes(m),sErr()) != 0 then m else
+  let c := byteGet(b,i);
+  let gnu := has(val(byteBufBytes(m),sFlags()),256);
+  if cliWants(c,gnu) then
+    if i + 1 < byteLen(b) then cliValue(m,c,byteSlice(b,i+1,byteLen(b))) else
+    if c = 105 && gnu then cliValue(m,c,lit("")) else mark(m,cliNeed(),c)
+  else
+    let x := cliSimple(byteBufMutBytes(m),c);
+    cliShort(m,b,i+1)
+partial def cliOne(m: ByteBuf, b: Bytes) : ByteBuf uses [Io] :=
+  let c := val(byteBufBytes(m),cliNeed());
+  if c != 0 then cliValue(m,c,b) else
+  if val(byteBufBytes(m),cliPositional()) != 0 || byteLen(b) < 2 || cliAt(b,0) != 45 then
+    let x := cliOperand(byteBufMutBytes(m),b);
+    m
+  else if cliAt(b,1) != 45 then cliShort(m,b,1) else
+  if byteLen(b) = 2 then mark(m,cliPositional(),1) else cliLong(m,b)
+partial def cliScan(m: ByteBuf, i: u64) : ByteBuf uses [Io,Cli] :=
+  if i >= Cli.argc() || val(byteBufBytes(m),sErr()) != 0 || val(byteBufBytes(m),sDone()) != 0 then m else
+  let arg := Cli.arg(i);
+  let x := cliOne(m,byteBufBytes(arg));
+  let d := byteBufDrop(arg);
+  cliScan(x,add(i,1))
+
+def cliFinish(m: MutBytes) : u64 :=
+  let flags := r(m,sFlags());
+  let n := bufLen(m,fileList());
+  let implicit := r(m,cliExplicit()) = 0;
+  if r(m,cliNeed()) != 0 || (implicit && n = 0 && has(flags,256)) then fault(m,1) else
+  let a := bufPtr(m,fileList());
+  let k := if implicit && n > 0 then add(sub(find(m,a,add(a,n),0),a),1) else 0;
+  if k > n then fault(m,4) else
+  if k = n && has(flags,128) then fault(m,if has(flags,256) then 4 else 1) else
+  let x := if k = 0 then 0 else bufAdd(m,scriptBuf(),a,k-1);
+  let split := if implicit && !has(flags,256) then cliMacLines(m,0) else 0;
+  let y := w(m,fileList(),add(a,k));
+  let z := w(m,add(fileList(),8),n-k);
+  let cap := w(m,add(fileList(),16),n-k);
+  let size := bufLen(m,scriptBuf());
+  let term := bufPut(m,scriptBuf(),0);
+  w(m,add(scriptBuf(),8),size)
+partial def cliArgs(m: ByteBuf) : ByteBuf uses [Io,Cli] :=
+  let env := byteBuf(0);
+  let n := Cli.environ(mutBuf(env));
+  let x := cliInit(byteBufMutBytes(m),byteBufBytes(env),cliGNU());
+  let d := byteBufDrop(env);
+  let a := cliScan(m,1);
+  if val(byteBufBytes(a),sDone()) != 0 then a else
+  let parsed := val(byteBufBytes(a),sErr()) = 0;
+  let f := if parsed then cliFinish(byteBufMutBytes(a)) else 0;
+  let err := val(byteBufBytes(a),sErr());
+  let help := if err = 1 then cliHelp(Io.stderr) else
+    if parsed && err = 4 && has(val(byteBufBytes(a),sFlags()),128) then ioWrite(Io.stderr,lit("fsed: no input files\n")) else 0;
+  a
+
+-- === inplace ===
+-- In-place editing. Build the replacement in a private directory beside
+-- the input. The original stays in place until the final rename. Commands
+-- receive NUL-delimited argument vectors, never interpolated shell text.
+def inPath() : u64 := 3104
+def inBackup() : u64 := 3136
+def inDir() : u64 := 3168
+def inTemp() : u64 := 3200
+def inLink() : u64 := 3232
+def inMode() : u64 := 3264
+def inDev() : u64 := 3296
+def inIno() : u64 := 3304
+def inPerms() : u64 := 3312
+def inOwner() : u64 := 3320
+def inSize() : u64 := 3328
+def inTime() : u64 := 3336
+def inNsec() : u64 := 3344
+def inLinkDev() : u64 := 3352
+def inLinkIno() : u64 := 3360
+
+def inError(m: ByteBuf) : ByteBuf :=
+  let e := val(byteBufBytes(m), sErr());
+  if e != 0 then m else
+  let code := if has(val(byteBufBytes(m), sFlags()), 256) then 4 else 1;
+  mark(m, sErr(), code)
+
+def inInputError(m: ByteBuf) : ByteBuf :=
+  let code := if has(val(byteBufBytes(m), sFlags()), 256) then 2 else 1;
+  mark(m, sErr(), code)
+
+-- A path from a script or argument must stay one positional argument.
+def inValidArg(m: Bytes, d: u64) : bool :=
+  let i := val(m, d);
+  let n := val(m, add(d, 8));
+  n > 0 && n <= 4095 && i < byteLen(m) && n <= sub(byteLen(m), i)
+
+def inArg(b: ByteBuf, m: Bytes, d: u64) : ByteBuf :=
+  if d = 0 then b else
+  let i := val(m, d);
+  let n := val(m, add(d, 8));
+  let j := add(i, n);
+  if n = 0 || i >= j || j > byteLen(m) || n > 4095 || byteBufLen(b) > 17592186040318 then b else
+  let a := if byteGet(m, i) = 45 then byteBufAppend(b, lit("./")) else b;
+  if byteBufLen(a) > 17592186040320 then a else
+  let v := byteBufAppend(a, m[i..j]);
+  if byteBufLen(v) >= 17592186044416 then v else byteBufPush(v, 0)
+
+def inRun(argv: Bytes, out: MutByteBuf, err: MutByteBuf) : u64 uses [Proc] :=
+  try Proc.run(argv, 1, out, err)
+  catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1
+
+def inExec(m: Bytes, tool: Bytes, d: u64, e: u64, out: MutByteBuf) : u64 uses [Proc] :=
+  if byteLen(tool) > 1024 || !inValidArg(m, d) || (e != 0 && !inValidArg(m, e)) then 1 else
+  let args := inArg(inArg(byteBufAppend(byteBuf(0), tool), m, d), m, e);
+  let err := byteBuf(0);
+  let rc := inRun(byteBufBytes(args), out, mutBuf(err));
+  let a := byteBufDrop(args);
+  let b := byteBufDrop(err);
+  rc
+
+def inCmd(m: Bytes, tool: Bytes, d: u64, e: u64) : u64 uses [Proc] :=
+  let out := byteBuf(0);
+  let status := inExec(m, tool, d, e, mutBuf(out));
+  let z := byteBufDrop(out);
+  status
+
+def inStat(m: Bytes, d: u64, flags: u64, out: MutStat) : u64 uses [Io] :=
+  let i := val(m, d);
+  let j := add(i, val(m, add(d, 8)));
+  if i >= j || j > byteLen(m) then 11 else
+  try Io.fstatat(Io.cwd, m[i..j], out, flags)
+  catch Io.Missing then 9 catch Io.Denied then 10 catch Io.Invalid then 11 catch Io.Failure then 12
+
+def inCreate(m: Bytes) : u64 uses [Io] :=
+  let i := val(m, inTemp());
+  let j := add(i, val(m, add(inTemp(), 8)));
+  if i >= j || j > byteLen(m) then none() else
+  try Io.open(m[i..j], Io.O_CREAT + Io.O_WRONLY + Io.O_EXCL + Io.O_NOFOLLOW, 384)
+  catch Io.Missing then none() catch Io.Denied then none() catch Io.Invalid then none() catch Io.Failure then none()
+
+def inClose(fd: u64) : u64 uses [Io] :=
+  try Io.close(fd) catch Io.Invalid then 1 catch Io.Failure then 1
+
+partial def inDirectory(m: MutBytes, i: u64, stop: u64) : u64 :=
+  if stop <= i || g(m, sub(stop, 1)) = 47 then stop else inDirectory(m, i, sub(stop, 1))
+
+def inInput(m: ByteBuf) : ByteBuf :=
+  let raw := val(byteBufBytes(m), sFile());
+  let stop := endZ(byteBufBytes(m), raw);
+  if raw >= stop || sub(stop, raw) > 4095 then
+    (if has(val(byteBufBytes(m), sFlags()), 1024) then inError(m) else inInputError(m))
+  else
+  let copied := bufSet(byteBufMutBytes(m), inPath(), raw, sub(stop, raw));
+  m
+
+-- F, --debug and the backup template use the spelling obtained by
+-- following only the final component. Keep ./, ../ and repeated slashes.
+-- readlink -n preserves every byte, including a trailing newline.
+def inRetarget(m: MutBytes, target: Bytes) : u64 :=
+  let n := byteLen(target);
+  if n = 0 || n > 4095 then fault(m, 4) else
+  let d := inPath();
+  let i := bufPtr(m, d);
+  let keep := if byteGet(target, 0) = 47 then 0 else sub(inDirectory(m, i, add(i, bufLen(m, d))), i);
+  if add(keep, n) > 4095 then fault(m, 4) else
+  let trim := w(m, add(d, 8), keep);
+  bufText(m, d, target)
+
+-- Check the original spelling still refers to this file and is within
+-- the host kernel's symlink traversal limit before opening any output.
+def inSameTarget(m: Bytes, dev: u64, ino: u64) : bool uses [Io] :=
+  let i := val(m, sFile());
+  let j := endZ(m, i);
+  if i >= j || j > byteLen(m) then false else
+  let st := statNew();
+  let rc := try Io.fstatat(Io.cwd, m[i..j], mutStat(st), 0)
+    catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1;
+  rc = 0 && statDev(st) = dev && statIno(st) = ino
+
+partial def inResolve(m: ByteBuf, depth: u64) : ByteBuf uses [Io, Proc] :=
+  if val(byteBufBytes(m), sErr()) != 0 then m else
+  let st := statNew();
+  if inStat(byteBufBytes(m), inPath(), Io.AT_SYMLINK_NOFOLLOW, mutStat(st)) != 0 then inError(m) else
+  if statKind(st) != 10 then
+    if depth != 0 && !inSameTarget(byteBufBytes(m), statDev(st), statIno(st)) then inInputError(m) else
+    let n := val(byteBufBytes(m), add(inPath(), 8));
+    let end := bufPut(byteBufMutBytes(m), inPath(), 0);
+    let size := w(byteBufMutBytes(m), add(inPath(), 8), n);
+    let path := val(byteBufBytes(m), inPath());
+    mark(m, sFile(), path)
+  else if depth >= 40 then inError(m) else
+  let out := byteBuf(0);
+  let rc := inExec(byteBufBytes(m), lit("/usr/bin/readlink\0-n\0"), inPath(), 0, mutBuf(out));
+  let change := if rc = 0 then inRetarget(byteBufMutBytes(m), byteBufBytes(out)) else 0;
+  let drop := byteBufDrop(out);
+  if rc != 0 then inError(m) else inResolve(m, add(depth, 1))
+
+def inFollowPath(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  inResolve(inInput(m), 0)
+
+-- GNU backup suffixes containing '*' are templates. Each '*' expands
+-- to the entire path. A plain suffix is appended to that path instead.
+partial def inExpand(m: MutBytes, off: u64, stop: u64) : u64 :=
+  if off >= stop then 0 else
+  if bufLen(m, inBackup()) > 4095 then fault(m, 4) else
+  let c := g(m, off);
+  let a := if c = 42 then bufAdd(m, inBackup(), bufPtr(m, inPath()), bufLen(m, inPath()))
+           else bufPut(m, inBackup(), c);
+  inExpand(m, add(off, 1), stop)
+
+partial def inNames(m: MutBytes) : u64 :=
+  let target := inPath();
+  let name := bufPtr(m, target);
+  let n := bufLen(m, target);
+  let suffix := r(m, sSuffix());
+  let end := if suffix = 0 then 0 else find(m, suffix, byteLen(m), 0);
+  let back := inBackup();
+  let b := bufClear(m, back);
+  let expanded := if end <= suffix then 0 else
+    if has(r(m, sFlags()), 256) && find(m, suffix, end, 42) < end then
+      inExpand(m, suffix, end)
+    else (
+      let q := bufAdd(m, back, name, n);
+      bufAdd(m, back, suffix, sub(end, suffix))
+    );
+  let plain := if bufLen(m, back) = n && same(m, name, bufPtr(m, back), n) then bufClear(m, back) else 0;
+  let slash := inDirectory(m, name, add(name, n));
+  let d := bufClear(m, inDir());
+  let pre := if g(m, name) = 47 then 0 else bufText(m, inDir(), lit("./"));
+  let dir := bufAdd(m, inDir(), name, sub(slash, name));
+  let tmpl := bufText(m, inDir(), lit(".fsed.XXXXXXXXXX"));
+  if n = 0 || n > 4095 || bufLen(m, back) > 4095 || bufLen(m, inDir()) > 4086 then fault(m, 4) else
+  -- Allocate all cleanup path storage before creating anything on disk.
+  let a := bufSet(m, inTemp(), bufPtr(m, inDir()), bufLen(m, inDir()));
+  let t := bufText(m, inTemp(), lit("/new"));
+  let h := bufSet(m, inLink(), bufPtr(m, inDir()), bufLen(m, inDir()));
+  bufText(m, inLink(), lit("/old"))
+
+def inPaths(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let follow := has(val(byteBufBytes(m), sFlags()), 1024);
+  let a := if follow then inFollowPath(m) else inInput(m);
+  if val(byteBufBytes(a), sErr()) != 0 then a else
+  let x := inNames(byteBufMutBytes(a));
+  a
+
+-- Refuse replacement if the name or its contents changed during the edit.
+def inSnapshot(m: ByteBuf) : ByteBuf uses [Io] :=
+  let link := statNew();
+  let file := statNew();
+  let flags := val(byteBufBytes(m), sFlags());
+  let replaceLink := has(flags, 256) && !has(flags, 1024);
+  if inStat(byteBufBytes(m), inPath(), Io.AT_SYMLINK_NOFOLLOW, mutStat(link)) != 0 then inInputError(m) else
+  if statKind(link) != 8 && !(replaceLink && statKind(link) = 10) then inError(m) else
+  if inStat(byteBufBytes(m), inPath(), 0, mutStat(file)) != 0 then inInputError(m) else
+  if statKind(file) != 8 then inError(m) else
+  let a := mark(m, inDev(), statDev(file));
+  let b := mark(a, inIno(), statIno(file));
+  let c := mark(b, inPerms(), Bit.and(statMode(file), 511));
+  let d := mark(c, inOwner(), statOwner(file));
+  let e := mark(d, inSize(), statSize(file));
+  let f := mark(e, inTime(), statMtime(file));
+  let h := mark(f, inNsec(), statMtimeNsec(file));
+  let i := mark(h, inLinkDev(), statDev(link));
+  mark(i, inLinkIno(), statIno(link))
+
+def inUnchanged(m: Bytes) : bool uses [Io] :=
+  let link := statNew();
+  let file := statNew();
+  if inStat(m, inPath(), Io.AT_SYMLINK_NOFOLLOW, mutStat(link)) != 0 then false else
+  if statDev(link) != val(m, inLinkDev()) || statIno(link) != val(m, inLinkIno()) then false else
+  if inStat(m, inPath(), 0, mutStat(file)) != 0 then false else
+  statDev(file) = val(m, inDev()) && statIno(file) = val(m, inIno()) &&
+  Bit.and(statMode(file), 511) = val(m, inPerms()) && statOwner(file) = val(m, inOwner()) &&
+  statSize(file) = val(m, inSize()) && statMtime(file) = val(m, inTime()) &&
+  statMtimeNsec(file) = val(m, inNsec())
+
+def inBackupOK(m: Bytes) : bool uses [Io] :=
+  if val(m, add(inBackup(), 8)) = 0 then true else
+  let st := statNew();
+  let e := inStat(m, inBackup(), Io.AT_SYMLINK_NOFOLLOW, mutStat(st));
+  e = 9 || (e = 0 && statKind(st) = 8 &&
+    (statDev(st) != val(m, inDev()) || statIno(st) != val(m, inIno())))
+
+partial def inPatchName(m: MutBytes, name: Bytes, i: u64, n: u64) : u64 :=
+  if i >= n || i >= byteLen(name) then 0 else
+  let c := byteGet(name, i);
+  if c = 0 || c = 47 || c = 46 then 1 else
+  let a := p(m, add(bufPtr(m, inDir()), i), c);
+  let b := p(m, add(bufPtr(m, inTemp()), i), c);
+  let h := p(m, add(bufPtr(m, inLink()), i), c);
+  inPatchName(m, name, add(i, 1), n)
+
+def inPrivate(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let out := byteBuf(0);
+  let rc := inExec(byteBufBytes(m), lit("/usr/bin/mktemp\0-d\0"), inDir(), 0, mutBuf(out));
+  let n := val(byteBufBytes(m), add(inDir(), 8));
+  let ok := if rc != 0 || n < 10 || byteBufLen(out) != add(n, 1) then 1 else
+    inPatchName(byteBufMutBytes(m), byteBufBytes(out), sub(n, 10), n);
+  let z := byteBufDrop(out);
+  if ok != 0 then inError(m) else
+  let fd := inCreate(byteBufBytes(m));
+  if fd != none() then mark(m, sOut(), fd) else
+  let a := inCmd(byteBufBytes(m), lit("/bin/rmdir\0"), inDir(), 0);
+  inError(m)
+
+def inBegin(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let a := inPaths(m);
+  if val(byteBufBytes(a), sErr()) != 0 then a else
+  let b := inSnapshot(a);
+  if val(byteBufBytes(b), sErr()) != 0 then b else
+  if !inBackupOK(byteBufBytes(b)) then inError(b) else inPrivate(b)
+
+-- Set ownership first. Retain read/write/execute bits without granting
+-- set-user-ID or set-group-ID privileges to newly generated contents.
+def inAttributes(m: MutBytes, owner: bool) : u64 :=
+  let d := inMode();
+  let c := bufClear(m, d);
+  if owner then
+    let who := r(m, inOwner());
+    let u := bufNum(m, d, Bit.and(who, 4294967295));
+    let sep := bufPut(m, d, 58);
+    bufNum(m, d, Bit.shr(who, 32))
+  else
+    let bits := r(m, inPerms());
+    let a := bufPut(m, d, 48);
+    let b := bufPut(m, d, add(48, Bit.and(Bit.shr(bits, 6), 7)));
+    let e := bufPut(m, d, add(48, Bit.and(Bit.shr(bits, 3), 7)));
+    bufPut(m, d, add(48, Bit.and(bits, 7)))
+
+def inPermissions(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let st := statNew();
+  if inStat(byteBufBytes(m), inTemp(), Io.AT_SYMLINK_NOFOLLOW, mutStat(st)) != 0 then inError(m) else
+  if statKind(st) != 8 || statNlink(st) != 1 then inError(m) else
+  let owner := if statOwner(st) = val(byteBufBytes(m), inOwner()) then 0 else
+    let a := inAttributes(byteBufMutBytes(m), true);
+    if val(byteBufBytes(m), sErr()) != 0 then 1 else
+    if Io.target = 0 || Io.target = 3 then inCmd(byteBufBytes(m), lit("/usr/sbin/chown\0"), inMode(), inTemp())
+    else inCmd(byteBufBytes(m), lit("/bin/chown\0"), inMode(), inTemp());
+  if owner != 0 then inError(m) else
+  let b := inAttributes(byteBufMutBytes(m), false);
+  if val(byteBufBytes(m), sErr()) != 0 then m else
+  if inCmd(byteBufBytes(m), lit("/bin/chmod\0"), inMode(), inTemp()) != 0 then inError(m) else m
+
+def inRename(m: Bytes, src: u64, dst: u64) : u64 uses [Proc] :=
+  if Io.target = 0 || Io.target = 3 then inCmd(m, lit("/bin/mv\0-fh\0"), src, dst)
+  else inCmd(m, lit("/bin/mv\0-fT\0"), src, dst)
+
+-- Stage a hard link so a failed backup never takes away the input.
+def inCommit(m: Bytes) : u64 uses [Io, Proc] :=
+  if !inUnchanged(m) then 1 else
+  if val(m, add(inBackup(), 8)) = 0 then inRename(m, inTemp(), inPath()) else
+  if !inBackupOK(m) then 1 else
+  if inCmd(m, lit("/bin/ln\0-P\0"), inPath(), inLink()) != 0 then 1 else
+  if inRename(m, inLink(), inBackup()) != 0 then 1 else
+  if !inUnchanged(m) then 1 else inRename(m, inTemp(), inPath())
+
+def inEnd(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let closed := inClose(val(byteBufBytes(m), sOut()));
+  let a := mark(m, sOut(), 1);
+  let b := if closed != 0 then inError(a) else
+           if val(byteBufBytes(a), sErr()) != 0 then a else inPermissions(a);
+  let rc := if val(byteBufBytes(b), sErr()) != 0 then 1 else inCommit(byteBufBytes(b));
+  let clean := if rc = 0 then 0 else inCmd(byteBufBytes(b), lit("/bin/rm\0-f\0"), inTemp(), inLink());
+  let done := inCmd(byteBufBytes(b), lit("/bin/rmdir\0"), inDir(), 0);
+  if rc != 0 || clean != 0 || done != 0 then inError(b) else b
+
+-- === fileops ===
+-- Each R input and each w/W/s-w output gets a descriptor shared by all
+-- commands naming that file. Reads and writes have independent positions.
+-- Entry words: next, name, writing, fd, missing separator, cursor, end,
+-- page, followed by the three words of the output buffer descriptor.
+def ioHead() : u64 := 3808
+def ioPage() : u64 := 3816
+def ioEvents() : u64 := 3824
+def ioSize() : u64 := 8192
+
+def ioFailure(m: ByteBuf) : ByteBuf :=
+  let code := if has(val(byteBufBytes(m),sFlags()),256) then 4 else 1;
+  let x := fault(byteBufMutBytes(m),code);
+  m
+
+def ioFileError(m: ByteBuf, name: u64, action: Bytes) : ByteBuf uses [Io] :=
+  let stop := endZ(byteBufBytes(m),name);
+  let intro := ioWrite(Io.stderr,action);
+  let path := if name < stop && stop <= byteBufLen(m) then ioWrite(Io.stderr,byteBufSlice(m,name,stop)) else 0;
+  let nl := ioWrite(Io.stderr,lit("\n"));
+  ioFailure(m)
+
+partial def ioNamed(b: Bytes, name: Bytes, i: u64) : bool :=
+  if byteLen(b) != byteLen(name) then false else
+  if i >= byteLen(b) then true else
+  if byteGet(b,i) != byteGet(name,i) then false else ioNamed(b,name,i+1)
+
+def ioOpenName(m: Bytes, name: u64, writing: bool) : u64 uses [Io] :=
+  let end := endZ(m,name);
+  if name >= end || end > byteLen(m) then none() else
+  let path := byteSlice(m,name,end);
+  let gnu := has(val(m,sFlags()),256) && !has(val(m,sFlags()),32);
+  if !writing then (if gnu && ioNamed(path,lit("/dev/stdin"),0) then 0 else ioOpen(path)) else
+  if gnu && ioNamed(path,lit("/dev/stdout"),0) then 1 else
+  if gnu && ioNamed(path,lit("/dev/stderr"),0) then 2 else
+  try Io.open(path,Io.O_CREAT + Io.O_WRONLY + Io.O_TRUNC,438)
+  catch Io.Missing then none() catch Io.Denied then none() catch Io.Invalid then none() catch Io.Failure then none()
+
+partial def ioLookup(m: MutBytes, entry: u64, name: u64, len: u64, writing: u64) : u64 :=
+  if entry = 0 then 0 else
+  if r(m,add(entry,16)) = writing && same(m,r(m,add(entry,8)),name,len) then entry
+  else ioLookup(m,r(m,entry),name,len,writing)
+
+def ioRegister(m: MutBytes, ip: u64, name: u64, writing: u64) : u64 :=
+  let len := add(sub(find(m,name,byteLen(m),0),name),1);
+  let found := ioLookup(m,r(m,ioHead()),name,len,writing);
+  if found != 0 then w(m,add(ip,112),found) else
+  let entry := alloc(m,88);
+  if entry = 0 then 0 else
+  let zero := fill(m,entry,88,0);
+  let next := w(m,entry,r(m,ioHead()));
+  let path := w(m,add(entry,8),name);
+  let kind := w(m,add(entry,16),writing);
+  let fd := w(m,add(entry,24),none());
+  let head := w(m,ioHead(),entry);
+  w(m,add(ip,112),entry)
+
+def ioStart(m: ByteBuf, entry: u64) : ByteBuf uses [Io] :=
+  let name := val(byteBufBytes(m),add(entry,8));
+  let writing := val(byteBufBytes(m),add(entry,16)) != 0;
+  let fd := ioOpenName(byteBufBytes(m),name,writing);
+  if fd = none() && writing then ioFileError(m,name,lit("fsed: cannot open for writing ")) else mark(m,add(entry,24),fd)
+
+-- Validate the complete script before opening any files in sandbox mode.
+-- Ordinary r reopens at every use. BSD -a defers truncation until a match.
+partial def ioDeclare(m: ByteBuf, ip: u64) : ByteBuf uses [Io] :=
+  if ip = 0 || val(byteBufBytes(m),sErr()) != 0 then m else
+  let op := val(byteBufBytes(m),ip);
+  let flags := val(byteBufBytes(m),sFlags());
+  let bits := val(byteBufBytes(m),add(ip,80));
+  let writing := op = 119 || op = 87 || (op = 115 && has(bits,64));
+  let next := val(byteBufBytes(m),add(ip,8));
+  if has(flags,64) && (writing || op = 114 || op = 82 || op = 101 || (op = 115 && has(bits,4))) then mark(m,sErr(),1) else
+  if !writing && op != 82 then ioDeclare(m,next) else
+  let name := val(byteBufBytes(m),add(ip,if op = 115 then 88 else 48));
+  let old := val(byteBufBytes(m),ioHead());
+  let z := ioRegister(byteBufMutBytes(m),ip,name,if writing then 1 else 0);
+  let entry := val(byteBufBytes(m),ioHead());
+  if entry = old || (writing && has(flags,2048)) then ioDeclare(m,next)
+  else ioDeclare(ioStart(m,entry),next)
+
+def ioPrepare(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let ip := val(byteBufBytes(m),sFirst());
+  ioDeclare(m,ip)
+
+def ioRewind(fd: u64) : u64 uses [Io] :=
+  try Io.seek(fd,0,0) catch Io.Invalid then none() catch Io.Failure then none()
+
+def ioFlushFile(m: ByteBuf, entry: u64, fd: u64) : ByteBuf uses [Io] :=
+  let pos := val(byteBufBytes(m),add(entry,64));
+  let n := val(byteBufBytes(m),add(entry,72));
+  if n = 0 then m else
+  if pos > byteBufLen(m) || n > byteBufLen(m)-pos then ioFailure(m) else
+  let name := val(byteBufBytes(m),add(entry,8));
+  let rc := ioWrite(fd,byteBufSlice(m,pos,pos+n));
+  let x := bufClear(byteBufMutBytes(m),add(entry,64));
+  if rc = 0 then m else ioFileError(m,name,lit("fsed: cannot write "))
+
+partial def ioVisit(m: ByteBuf, entry: u64, close: bool) : ByteBuf uses [Io] :=
+  if entry = 0 then m else
+  let next := val(byteBufBytes(m),entry);
+  let fd := val(byteBufBytes(m),add(entry,24));
+  if fd = none() then ioVisit(m,next,close) else
+  if close then
+    let a := ioFlushFile(m,entry,fd);
+    let failed := ioClose(fd);
+    ioVisit(if failed = 0 then a else ioFailure(a),next,close)
+  else if val(byteBufBytes(m),add(entry,16)) != 0 || ioRewind(fd) != 0 then ioVisit(m,next,close) else
+  ioVisit(mark(mark(m,add(entry,40),0),add(entry,48),0),next,close)
+
+def ioResetFiles(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let head := val(byteBufBytes(m),ioHead());
+  ioVisit(m,head,false)
+
+def ioDone(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let head := val(byteBufBytes(m),ioHead());
+  mark(ioVisit(m,head,true),ioHead(),0)
+
+-- Stream complete pages for r. For R retain the unread suffix at the
+-- descriptor, including across uses by different commands in the script.
+def ioGetPage(m: MutBytes, slot: u64) : u64 :=
+  let page := r(m,slot);
+  if page != 0 then page else w(m,slot,alloc(m,ioSize()))
+
+partial def ioReadPages(m: ByteBuf, fd: u64, entry: u64, name: u64) : ByteBuf uses [Io] :=
+  if fd = none() || val(byteBufBytes(m),sErr()) != 0 then m else
+  let pos := if entry = 0 then 0 else val(byteBufBytes(m),add(entry,40));
+  let stop := if entry = 0 then 0 else val(byteBufBytes(m),add(entry,48));
+  if pos = none() then m else
+  if pos < stop then
+    let sep := val(byteBufBytes(m),sSep());
+    let hit := find(byteBufMutBytes(m),pos,stop,sep);
+    let end := if hit < stop then add(hit,1) else stop;
+    let copy := bufAdd(byteBufMutBytes(m),queued(),pos,sub(end,pos));
+    let a := mark(m,add(entry,40),end);
+    if hit < stop then a else ioReadPages(a,fd,entry,name)
+  else
+  let page := ioGetPage(byteBufMutBytes(m),if entry = 0 then ioPage() else add(entry,56));
+  let n := if page != 0 && page <= byteBufLen(m) && ioSize() <= byteBufLen(m)-page then
+    ioRead(fd,byteBufMut(m,page,page+ioSize())) else 0;
+  if n = none() && has(val(byteBufBytes(m),sFlags()),256) then ioFileError(m,name,lit("fsed: read error on ")) else
+  if n = 0 || n = none() then (if entry = 0 then m else mark(m,add(entry,40),none())) else
+  if entry != 0 then ioReadPages(mark(mark(m,add(entry,40),page),add(entry,48),add(page,n)),fd,entry,name) else
+  let out := val(byteBufBytes(m),sOut());
+  if page > byteBufLen(m) || n > byteBufLen(m)-page then ioFailure(m) else
+  if ioWrite(out,byteBufSlice(m,page,page+n)) != 0 then ioFailure(m) else
+  ioReadPages(m,fd,0,name)
+
+def ioReadWhole(m: ByteBuf, name: u64) : ByteBuf uses [Io] :=
+  let fd := ioOpenName(byteBufBytes(m),name,false);
+  let a := ioReadPages(m,fd,0,name);
+  let z := ioClose(fd);
+  a
+
+-- r reads its file when the append queue drains, after any following
+-- commands that may have changed the file. Record the position among
+-- bytes already queued by a and R, retaining only the file name here.
+def ioEnqueue(m: MutBytes, name: u64) : u64 :=
+  let n := bufLen(m,ioEvents());
+  let end := add(n,16);
+  let events := bufRoom(m,ioEvents(),end);
+  if events = 0 then 0 else
+  let at := add(events,n);
+  let pos := w(m,at,bufLen(m,queued()));
+  let path := w(m,add(at,8),name);
+  w(m,add(ioEvents(),8),end)
+
+def ioSpan(m: Bytes, off: u64, n: u64) : u64 uses [Io] :=
+  if n = 0 then 0 else
+  if off > byteLen(m) || n > byteLen(m)-off then 4 else
+  ioWrite(val(m,sOut()),byteSlice(m,off,off+n))
+
+partial def ioDrain(m: ByteBuf, event: u64, end: u64, pos: u64) : ByteBuf uses [Io] :=
+  if val(byteBufBytes(m),sErr()) != 0 then m else
+  let next := if event = end then val(byteBufBytes(m),add(queued(),8)) else val(byteBufBytes(m),event);
+  let start := add(val(byteBufBytes(m),queued()),pos);
+  if ioSpan(byteBufBytes(m),start,sub(next,pos)) != 0 then ioFailure(m) else
+  if event = end then m else
+  let name := val(byteBufBytes(m),add(event,8));
+  ioDrain(ioReadWhole(m,name),add(event,16),end,next)
+
+-- enPending signals the driver via slot 3848. Send the current pattern
+-- before copying file pages directly, even on a final q or EOF.
+def ioPending(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let start := val(byteBufBytes(m),ioEvents());
+  let end := add(start,val(byteBufBytes(m),add(ioEvents(),8)));
+  let pos := val(byteBufBytes(m),output());
+  let len := val(byteBufBytes(m),add(output(),8));
+  let rc := ioSpan(byteBufBytes(m),pos,len);
+  let clear := bufClear(byteBufMutBytes(m),output());
+  let a := if rc = 0 then ioDrain(m,start,end,0) else ioFailure(m);
+  let x := bufClear(byteBufMutBytes(a),ioEvents());
+  let y := bufClear(byteBufMutBytes(a),queued());
+  mark(a,3848,0)
+
+def ioInsert(m: ByteBuf, ip: u64) : ByteBuf uses [Io] :=
+  let addr := val(byteBufBytes(m),add(ip,16));
+  let gnu := has(val(byteBufBytes(m),sFlags()),256);
+  let before := gnu && addr != 0 && val(byteBufBytes(m),addr) = 1 && val(byteBufBytes(m),add(addr,8)) = 0 && val(byteBufBytes(m),add(ip,24)) = 0;
+  let name := val(byteBufBytes(m),add(ip,48));
+  if before then ioReadWhole(m,name) else
+  let z := ioEnqueue(byteBufMutBytes(m),name);
+  m
+
+-- Unlike the pattern space, each w stream remembers its own missing
+-- separator. W ends at the first separator embedded by an N or G command.
+def ioRecord(m: MutBytes, entry: u64, first: bool) : u64 :=
+  let start := bufPtr(m,pat());
+  let end := add(start,bufLen(m,pat()));
+  let sep := r(m,sSep());
+  let stop := if first then find(m,start,end,sep) else end;
+  let term := stop < end || r(m,sTerm()) != 0 || !enGnu(m);
+  let line := add(entry,64);
+  let prefix := if r(m,add(entry,32)) != 0 then bufPut(m,line,sep) else 0;
+  let body := bufAdd(m,line,start,sub(stop,start));
+  let suffix := if term then bufPut(m,line,sep) else 0;
+  w(m,add(entry,32),if term then 0 else 1)
+
+def ioSave(m: ByteBuf, entry: u64, first: bool) : ByteBuf uses [Io] :=
+  if entry = 0 then ioFailure(m) else
+  let a := if val(byteBufBytes(m),add(entry,24)) = none() then ioStart(m,entry) else m;
+  if val(byteBufBytes(a),sErr()) != 0 then a else
+  let fd := val(byteBufBytes(a),add(entry,24));
+  let x := ioRecord(byteBufMutBytes(a),entry,first);
+  let n := val(byteBufBytes(a),add(entry,72));
+  let flags := val(byteBufBytes(a),sFlags());
+  if fd <= 2 || !has(flags,256) || has(flags,16) || n >= 4096 then ioFlushFile(a,entry,fd) else a
+
+-- Only e and a successful s///e request a shell. The complete command is
+-- one argument. File names from the other commands never reach this path.
+def ioRun(argv: Bytes, out: MutByteBuf, err: MutByteBuf) : u64 uses [Proc] :=
+  try Proc.run(argv,1,out,err)
+  catch Io.Missing then none() catch Io.Denied then none() catch Io.Invalid then none() catch Io.Failure then none()
+
+def ioShell(m: Bytes, pos: u64, n: u64, out: MutByteBuf) : u64 uses [Io, Proc] :=
+  if pos > byteLen(m) || n > byteLen(m)-pos || n > 17592186044300 then none() else
+  let cmd := byteSlice(m,pos,pos+n);
+  let end := endZ(cmd,0);
+  if end > byteLen(cmd) || end > 17592186044300 then none() else
+  let front := if Io.target = 2 || Io.target = 5 then lit("cmd.exe\0/D\0/C\0") else lit("/bin/sh\0-c\0");
+  if byteLen(front) > 80 then none() else
+  let args := byteBufPush(byteBufAppend(byteBufAppend(byteBuf(0),front),byteSlice(cmd,0,end)),0);
+  let err := byteBuf(0);
+  let rc := ioRun(byteBufBytes(args),out,mutBuf(err));
+  let msg := ioWrite(2,byteBufBytes(err));
+  let x := byteBufDrop(args);
+  let y := byteBufDrop(err);
+  rc
+
+def ioReceive(m: MutBytes, out: Bytes, text: bool, replace: bool) : u64 :=
+  if text then
+    let prefix := enPrefix(m);
+    bufText(m,output(),out)
+  else
+  let n := byteLen(out);
+  let len := if n != 0 && byteGet(out,n-1) = r(m,sSep()) then sub(n,1) else n;
+  if len > byteLen(out) then fault(m,4) else
+  let clear := bufClear(m,pat());
+  let body := bufText(m,pat(),byteSlice(out,0,len));
+  if replace then 0 else w(m,sTerm(),1)
+
+def ioExecute(m: ByteBuf, ip: u64, replace: bool) : ByteBuf uses [Io, Proc] :=
+  let text := !replace && val(byteBufBytes(m),add(ip,56)) != 0;
+  let pos := val(byteBufBytes(m),if text then add(ip,48) else pat());
+  let n := val(byteBufBytes(m),if text then add(ip,56) else add(pat(),8));
+  let out := byteBuf(0);
+  let rc := ioShell(byteBufBytes(m),pos,n,mutBuf(out));
+  let saved := if rc = none() then fault(byteBufMutBytes(m),4) else ioReceive(byteBufMutBytes(m),byteBufBytes(out),text,replace);
+  let x := byteBufDrop(out);
+  -- GNU's trace shows a NUL in place of the script newline once a
+  -- text command has run. Keep the script intact and remember the use.
+  if text && has(val(byteBufBytes(m),sFlags()),4096) then mark(m,add(ip,112),1) else m
+
+def ioFiles(m: ByteBuf, op: u64) : ByteBuf uses [Io, Proc] :=
+  if has(val(byteBufBytes(m),sFlags()),64) then mark(m,sErr(),1) else
+  let ip := val(byteBufBytes(m),sReason());
+  let entry := val(byteBufBytes(m),add(ip,112));
+  if op = 114 then ioInsert(m,ip) else
+  if op = 82 then
+    let fd := val(byteBufBytes(m),add(entry,24));
+    let name := val(byteBufBytes(m),add(entry,8));
+    ioReadPages(m,fd,entry,name)
+  else if op = 119 || op = 87 then ioSave(m,entry,op = 87) else
+  if op = 101 then ioExecute(m,ip,false) else
+  if op != 115 then mark(m,sErr(),1) else
+  let bits := val(byteBufBytes(m),add(ip,80));
+  let a := if has(bits,4) then ioExecute(m,ip,true) else m;
+  if val(byteBufBytes(a),sErr()) != 0 then a else
+  let printed := if has(bits,8) then enPrint(byteBufMutBytes(a)) else 0;
+  let b := if has(bits,64) then ioSave(a,entry,false) else a;
+  let trace := if has(val(byteBufBytes(b),sFlags()),4096) then dbgBuffer(byteBufMutBytes(b),pat()) else 0;
+  b
+
+-- === driver ===
+-- Input and output are batched. A record that crosses an input window
+-- suspends here, preserving its accumulated bytes, the script pc and (for N)
+-- the old pattern. Only a script using $ needs to wait for lookahead.
+def drPos() : u64 := 168
+def drHi() : u64 := 176
+def drEof() : u64 := 184
+def drResume() : u64 := 192
+def drStage() : u64 := 200
+def drSoft() : u64 := 208
+def drLastCheck() : u64 := 216
+def drFinal() : u64 := 224
+def drStop() : u64 := 232
+def drBase() : u64 := 240
+def drFast() : u64 := 248
+def drCount() : u64 := 3856
+def drBody() : u64 := 3864
+def drChunk() : u64 := 131072
+def drWait() : u64 := 1
+def drSend() : u64 := 2
+def drEnd() : u64 := 3
+
+partial def drNeedsLast(m: MutBytes, ip: u64) : u64 :=
+  if ip = 0 then 0 else
+  let a := r(m,add(ip,16));
+  let b := r(m,add(ip,24));
+  if (a != 0 && r(m,a) = 2) || (b != 0 && r(m,b) = 2) || (b != 0 && r(m,ip) = 99) then 1 else
+  drNeedsLast(m,r(m,add(ip,8)))
+
+-- Complete records can stay in the read window when the entire script
+-- is a filter. Address ranges and the last regex still belong to the VM.
+partial def drDeletes(m: MutBytes, ip: u64) : bool :=
+  if ip = 0 then true else r(m,ip) = 100 && drDeletes(m,r(m,add(ip,8)))
+partial def drLocal(m: MutBytes, ip: u64, grouped: bool) : bool :=
+  if ip = 0 then true else
+  let op := r(m,ip);
+  if grouped && op = 68 then false else
+  if op = 110 || op = 78 || op = 113 || op = 81 || op = 114 || op = 82 || op = 119 || op = 87 || op = 101 || op = 97 then false else
+  if op = 115 && has(r(m,add(ip,80)),68) then false else drLocal(m,r(m,add(ip,8)),grouped)
+
+-- A leading run of unconditional N instructions joins consecutive records
+-- with the input separator. If they fit, copy the whole slice once. Keep
+-- D restarts and the final incomplete group on the normal continuation path.
+partial def drGroup(m: MutBytes, ip: u64, count: u64) : u64 :=
+  if ip != 0 && r(m,ip) = 78 && r(m,add(ip,16)) = 0 && r(m,add(ip,32)) = 0 then
+    drGroup(m,r(m,add(ip,8)),add(count,1))
+  else
+  if !drLocal(m,ip,count > 1) then 0 else
+  let a := w(m,drBody(),ip);
+  w(m,drCount(),count)
+
+-- A span of complete records is one search if a global literal
+-- substitution cannot cross a separator. Never rescan replacement text.
+def drPlan(m: MutBytes, ip: u64) : u64 :=
+  let flags := r(m,sFlags());
+  if has(flags,16+4096) || r(m,drLastCheck()) != 0 then 0 else
+  let quiet := has(flags,1);
+  if ip = 0 then (if quiet then 0 else 1) else
+  let count := drGroup(m,ip,1);
+  if count = 0 then 0 else if count > 1 then 5 else
+  let op := r(m,ip);
+  let single := r(m,add(ip,8)) = 0;
+  if quiet && single && op = 112 then 3 else
+  if !quiet && drDeletes(m,ip) then 3 else
+  if quiet || !single || r(m,add(ip,16)) != 0 || r(m,add(ip,32)) != 0 then 5 else
+  let sep := r(m,sSep());
+  if op = 121 && r(m,add(ip,64)) != 1 && g(m,add(r(m,add(ip,48)),sep)) = sep then 4 else
+  if op != 115 then 5 else
+  let rx := r(m,add(ip,72));
+  if rx = 0 || r(m,add(ip,120)) != 0 || r(m,add(ip,80)) != 1 || r(m,add(ip,64)) != none() then 5 else
+  let a := rxLiteral(m,rx);
+  let n := rxLiteralLen(m,rx);
+  if a = 0 || n = 0 || find(m,a,add(a,n),sep) != add(a,n) then 5 else 2
+
+partial def drKeep(m: MutBytes, ip: u64) : bool :=
+  if ip = 0 then true else
+  let a := r(m,add(ip,16));
+  let op := r(m,ip);
+  let hit := a = 0 || enSelect(m,ip,a,op) != 0;
+  let yes := hit = (r(m,add(ip,32)) = 0);
+  if op = 112 then yes else !yes && drKeep(m,r(m,add(ip,8)))
+def drSpan(m: MutBytes, start: u64, end: u64) : u64 :=
+  if start >= end then 0 else
+  let z := enPrefix(m);
+  bufAdd(m,output(),start,sub(end,start))
+partial def drFilter(m: MutBytes, ip: u64, low: u64, pos: u64, stop: u64, sep: u64) : u64 :=
+  if pos >= stop || r(m,sErr()) != 0 then drSpan(m,low,pos) else
+  let end := find(m,pos,stop,sep);
+  let next := add(end,1);
+  let a := w(m,pat(),pos);
+  let b := w(m,add(pat(),8),sub(end,pos));
+  let c := w(m,sLine(),add(r(m,sLine()),1));
+  if drKeep(m,ip) then drFilter(m,ip,low,next,stop,sep) else
+  let x := drSpan(m,low,pos);
+  drFilter(m,ip,next,next,stop,sep)
+
+partial def drRecordEnd(m: MutBytes, pos: u64, stop: u64, sep: u64, count: u64) : u64 :=
+  let end := find(m,pos,stop,sep);
+  if count <= 1 || end >= stop then end else drRecordEnd(m,add(end,1),stop,sep,sub(count,1))
+
+-- No I/O suspensions or delayed output in this group. End the batch
+-- early if expansion fills the writer, and return the first unread byte.
+partial def drRecords(m: MutBytes, ip: u64, pos: u64, stop: u64, sep: u64) : u64 :=
+  if pos >= stop || r(m,sErr()) != 0 || bufLen(m,output()) >= 65536 then pos else
+  let count := r(m,drCount());
+  let end := drRecordEnd(m,pos,stop,sep,count);
+  if end >= stop then pos else
+  let a := bufSet(m,pat(),pos,sub(end,pos));
+  let b := w(m,sLine(),add(r(m,sLine()),count));
+  let c := w(m,sTerm(),1);
+  let d := w(m,sSub(),0);
+  let x := enExec(m,ip);
+  drRecords(m,ip,add(end,1),stop,sep)
+
+def drTranslate(m: MutBytes, ip: u64, pos: u64, stop: u64) : u64 :=
+  let k := bufLen(m,output());
+  let n := add(k,sub(stop,pos));
+  let dst := bufRoom(m,output(),n);
+  if dst = 0 then 0 else
+  let x := enMapTo(m,r(m,add(ip,48)),pos,stop,add(dst,k));
+  w(m,add(output(),8),n)
+
+partial def drReplace(m: MutBytes, pos: u64, hi: u64, key: u64, n: u64, text: u64, len: u64) : u64 :=
+  if pos >= hi || r(m,sErr()) != 0 then 0 else
+  let hit := subFindLiteral(m,pos,hi,key,n);
+  let x := bufAdd(m,output(),pos,sub(hit,pos));
+  if hit >= hi then 0 else
+  let y := bufAdd(m,output(),text,len);
+  drReplace(m,add(hit,n),hi,key,n,text,len)
+partial def drWhole(m: MutBytes, lo: u64, hi: u64, sep: u64) : u64 :=
+  if hi <= lo then lo else if g(m,hi-1) = sep then hi else drWhole(m,lo,hi-1,sep)
+def drBatch(m: MutBytes, pos: u64, hi: u64) : u64 :=
+  let stop := drWhole(m,pos,hi,r(m,sSep()));
+  if stop <= pos then 0 else
+  let ip := r(m,sFirst());
+  let mode := r(m,drFast());
+  if mode = 5 then
+    if r(m,drResume()) != 0 then 0 else
+    let next := drRecords(m,r(m,drBody()),pos,stop,r(m,sSep()));
+    if next <= pos then 0 else w(m,drPos(),next)
+  else
+  if mode = 3 then
+    -- enSelect reads and never resizes the borrowed pattern.
+    let old := bufPtr(m,pat());
+    let len := bufLen(m,pat());
+    let x := drFilter(m,ip,pos,pos,stop,r(m,sSep()));
+    let y := w(m,pat(),old);
+    let z := w(m,add(pat(),8),len);
+    w(m,drPos(),stop)
+  else
+  let prefix := enPrefix(m);
+  let rx := r(m,add(ip,72));
+  let n := rxLiteralLen(m,rx);
+  let len := r(m,add(ip,56));
+  let text := r(m,add(ip,48));
+  let x := if mode = 4 then drTranslate(m,ip,pos,stop) else
+    if mode = 1 then bufAdd(m,output(),pos,stop-pos) else
+    if len != n then drReplace(m,pos,stop,rxLiteral(m,rx),n,text,len) else
+    let edit := subEdit(m,rxLiteral(m,rx),n,text,pos,stop,0,true,0);
+    bufAdd(m,output(),pos,stop-pos);
+  w(m,drPos(),stop)
+
+def drInit(m: MutBytes) : u64 :=
+  let begin := bufPtr(m,scriptBuf());
+  let ip := parseScript(m,begin,add(begin,bufLen(m,scriptBuf())));
+  if r(m,sErr()) != 0 then 0 else
+  let z := w(m,drLastCheck(),drNeedsLast(m,ip));
+  let b := w(m,drBase(),alloc(m,drChunk()));
+  let q := w(m,drFast(),drPlan(m,ip));
+  let o := bufRoom(m,output(),drChunk());
+  let f := if bufLen(m,fileList()) = 0 then bufText(m,fileList(),lit("-")) else 0;
+  let end := bufPut(m,fileList(),0);
+  let h := w(m,sLine(),0);
+  let trace := if has(r(m,sFlags()),4096) then dbgProgram(m) else 0;
+  enReset(m)
+
+def drReset(m: MutBytes, last: bool) : u64 :=
+  let a := w(m,drPos(),0);
+  let b := w(m,drHi(),0);
+  let c := w(m,drEof(),0);
+  let d := w(m,drStage(),0);
+  let separate := has(r(m,sFlags()),4);
+  let e := w(m,drFinal(),if last || separate then 1 else 0);
+  let f := if has(r(m,sFlags()),128) then w(m,sMissing(),0) else 0;
+  if !separate then 0 else
+  let g1 := w(m,sLine(),0);
+  let h := w(m,drResume(),0);
+  enReset(m)
+
+def drBegin(m: MutBytes) : u64 :=
+  let op := r(m,drResume());
+  let q := if op = 78 then enPending(m) else 0;
+  let a := if op = 78 then bufPut(m,pat(),r(m,sSep())) else bufClear(m,pat());
+  w(m,drStage(),1)
+
+def drLine(m: MutBytes, last: bool) : u64 :=
+  let a := w(m,sLine(),add(1,r(m,sLine())));
+  let b := w(m,sLast(),if last then 1 else 0);
+  let c := w(m,sSub(),0);
+  let d := if r(m,drResume()) = 0 then w(m,sPc(),r(m,sFirst())) else 0;
+  let trace := if !has(r(m,sFlags()),4096) then 0 else
+    if r(m,drResume()) = 0 then dbgInput(m) else dbgBuffer(m,pat());
+  let e := w(m,drResume(),0);
+  w(m,drStage(),3)
+
+def drFinish(m: MutBytes) : u64 :=
+  let flags := r(m,sFlags());
+  let auton := r(m,drResume()) = 78 && r(m,drFinal()) != 0 && has(flags,256) && !has(flags,32);
+  if r(m,drFinal()) = 0 then drEnd() else
+  let trace := if r(m,drResume()) != 0 && has(flags,4096) then dbgEnd(m) else 0;
+  let f := if auton then enFinish(m) else 0;
+  let q := enPending(m);
+  let z := w(m,drResume(),0);
+  drEnd()
+
+def drStep(m: MutBytes) : u64 :=
+  let stage := r(m,drStage());
+  let pos := r(m,drPos());
+  let hi := r(m,drHi());
+  let eof := r(m,drEof()) != 0;
+  let more := pos < hi;
+  if stage = 2 then
+    if !more && !eof then drWait() else
+    let z := drLine(m,!more && r(m,drFinal()) != 0);
+    0
+  else
+  if !more then
+    if !eof then drWait() else
+    if stage = 0 then drFinish(m) else
+    -- BSD separates an unterminated line from a subsequent nonempty file.
+    let term := w(m,sTerm(),if !enGnu(m) && r(m,drFinal()) = 0 then 1 else 0);
+    let go := drLine(m,r(m,drFinal()) != 0);
+    0
+  else
+  if stage = 0 && r(m,drFast()) != 0 && drBatch(m,pos,hi) != 0 then 0 else
+  let start := if stage = 0 then drBegin(m) else 0;
+  let sep := r(m,sSep());
+  let stop := find(m,pos,hi,sep);
+  let copy := bufAdd(m,pat(),pos,sub(stop,pos));
+  let next := w(m,drPos(),if stop < hi then add(stop,1) else hi);
+  if stop = hi then drWait() else
+  let term := w(m,sTerm(),1);
+  let go := if next = hi && r(m,drLastCheck()) != 0 then w(m,drStage(),2) else drLine(m,false);
+  0
+
+partial def drPump(m: MutBytes) : u64 :=
+  if r(m,sErr()) != 0 then drEnd() else
+  if r(m,3848) != 0 then drSend() else
+  let n := add(bufLen(m,output()),bufLen(m,dbgOut()));
+  if n >= 65536 || (n != 0 && has(r(m,sFlags()),16)) then drSend() else
+  if r(m,drStage()) != 3 then
+    let why := drStep(m);
+    if why != 0 then why else drPump(m)
+  else
+  let op := runCycle(m);
+  if op = 0 || op = 110 || op = 78 then
+    let queue := if op = 78 then 0 else enPending(m);
+    let go := w(m,drResume(),op);
+    let a := w(m,drStage(),0);
+    drPump(m)
+  else
+  if op = 113 || op = 81 then
+    let q := if op = 113 then enPending(m) else bufClear(m,queued());
+    let halt := w(m,drStop(),1);
+    drEnd()
+  else op
+
+def drFlush(m: ByteBuf, d: u64, fd: u64) : ByteBuf uses [Io] :=
+  let a := val(byteBufBytes(m),d);
+  let n := val(byteBufBytes(m),add(d,8));
+  if n = 0 then m else
+  let rc := if a <= byteBufLen(m) && n <= byteBufLen(m)-a then ioWrite(fd,byteBufSlice(m,a,a+n)) else 4;
+  let b := bufClear(byteBufMutBytes(m),d);
+  if rc = 0 then m else mark(m,sErr(),4)
+def drWrite(m: ByteBuf) : ByteBuf uses [Io] :=
+  let q := drFlush(m,dbgOut(),Io.stdout);
+  drFlush(q,output(),val(byteBufBytes(q),sOut()))
+def drRead(m: ByteBuf, fd: u64) : ByteBuf uses [Io] :=
+  let base := val(byteBufBytes(m),drBase());
+  let cap := if has(val(byteBufBytes(m),sFlags()),16) then 1 else drChunk();
+  let n := if base <= byteBufLen(m) && cap <= byteBufLen(m)-base then ioRead(fd,byteBufMut(m,base,base+cap)) else none();
+  if n = none() then mark(m,sErr(),4) else
+  let a := mark(m,drPos(),base);
+  let b := mark(a,drHi(),add(base,n));
+  if n = 0 then mark(b,drEof(),1) else b
+partial def drDrive(m: ByteBuf, fd: u64) : ByteBuf uses [Io, Proc] :=
+  let why := drPump(byteBufMutBytes(m));
+  if why = drWait() then drDrive(drRead(m,fd),fd) else
+  let ready := if val(byteBufBytes(m),3848) != 0 then ioPending(m) else m;
+  let q := drWrite(ready);
+  if why = drEnd() || val(byteBufBytes(q),sErr()) != 0 then q else
+  if why = drSend() then drDrive(q,fd) else drDrive(ioFiles(q,why),fd)
+
+def drBadInput(m: ByteBuf) : ByteBuf uses [Io] :=
+  let path := val(byteBufBytes(m),sFile());
+  let stop := endZ(byteBufBytes(m),path);
+  let a := ioWrite(Io.stderr,lit("fsed: cannot open "));
+  let b := if path <= stop && stop <= byteBufLen(m) then ioWrite(Io.stderr,byteBufSlice(m,path,stop)) else 0;
+  let c := ioWrite(Io.stderr,lit("\n"));
+  mark(m,drSoft(),if has(val(byteBufBytes(m),sFlags()),256) then 2 else 1)
+
+def drFile(m: ByteBuf, from: u64, to: u64, stdin: bool, last: bool) : ByteBuf uses [Io, Proc] :=
+  let flags := val(byteBufBytes(m),sFlags());
+  let inplace := has(flags,128);
+  let a := mark(m,sFile(),from);
+  let b := if inplace then inBegin(a) else if !stdin && has(flags,1024) then inFollowPath(a) else a;
+  let err := val(byteBufBytes(b),sErr());
+  if err != 0 then (if err = 2 then drBadInput(mark(b,sErr(),0)) else b) else
+  let path := val(byteBufBytes(b),sFile());
+  let finish := if path = from then to else endZ(byteBufBytes(b),path);
+  let fd := if stdin && !inplace then Io.stdin else
+    if path <= finish && finish <= byteBufLen(b) then ioOpen(byteBufSlice(b,path,finish)) else none();
+  if fd = none() then
+    let bad := if inplace then inEnd(mark(b,sErr(),4)) else b;
+    drBadInput(bad)
+  else
+    let reset := drReset(byteBufMutBytes(b),last);
+    let h := if has(flags,4) then ioResetFiles(b) else b;
+    let q := drDrive(h,fd);
+    let close := ioClose(fd);
+    let z := if close = 0 then q else mark(q,sErr(),4);
+    if inplace then inEnd(z) else z
+
+-- Empty regular files do not have a last line. Do not consume a named
+-- pipe or stdin to discover whether it will produce data.
+partial def drFollowing(m: Bytes, i: u64, stop: u64) : bool uses [Io] :=
+  if i >= stop then false else
+  let j := endZ(m,i);
+  if i > j || i >= byteLen(m) || j > byteLen(m) then false else
+  if j = i+1 && byteGet(m,i) = 45 && has(val(m,sFlags()),256) then true else
+  let st := statNew();
+  let err := try Io.fstatat(Io.cwd,m[i..j],mutStat(st),0)
+    catch Io.Missing then 1 catch Io.Denied then 1 catch Io.Invalid then 1 catch Io.Failure then 1;
+  if err = 0 && (statKind(st) != 8 || statSize(st) != 0) then true else drFollowing(m,add(j,1),stop)
+
+partial def drFiles(m: ByteBuf, from: u64, stop: u64, implicit: bool) : ByteBuf uses [Io, Proc] :=
+  if from >= stop || val(byteBufBytes(m),sErr()) != 0 || val(byteBufBytes(m),drStop()) != 0 then m else
+  let to := endZ(byteBufBytes(m),from);
+  let dash := if from < byteBufLen(m) then byteBufGet(m,from) = 45 && to = from+1 else false;
+  let stdin := implicit || (dash && has(val(byteBufBytes(m),sFlags()),256));
+  let more := add(to,1);
+  let flags := val(byteBufBytes(m),sFlags());
+  let look := val(byteBufBytes(m),drLastCheck()) != 0 || !has(flags,256);
+  let last := more >= stop || (look && !has(flags,4) && !drFollowing(byteBufBytes(m),more,stop));
+  let b := drFile(m,from,to,stdin,last);
+  drFiles(b,more,stop,false)
+
+-- The Windows runtime does not expose process execution or rename.
+-- Diagnose those requests before opening any input or truncating w files.
+partial def drShell(m: MutBytes, ip: u64) : bool :=
+  if ip = 0 then false else
+  let op := r(m,ip);
+  if op = 101 || (op = 115 && has(r(m,add(ip,80)),4)) then true else drShell(m,r(m,add(ip,8)))
+
+def drStart(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
+  let implicit := val(byteBufBytes(m),add(fileList(),8)) = 0;
+  let init := drInit(byteBufMutBytes(m));
+  if val(byteBufBytes(m),sErr()) != 0 then
+    let bad := ioWrite(Io.stderr,lit("fsed: invalid script\n"));
+    m
+  else
+  let head := val(byteBufBytes(m),sFirst());
+  if (Io.target = 2 || Io.target = 5) && (has(val(byteBufBytes(m),sFlags()),128) ||
+    drShell(byteBufMutBytes(m),head)) then
+    let warn := ioWrite(Io.stderr,lit("fsed: -i and shell commands require a POSIX host\n"));
+    mark(m,sErr(),4)
+  else
+  let start := val(byteBufBytes(m),fileList());
+  let n := val(byteBufBytes(m),add(fileList(),8));
+  let a := ioPrepare(drWrite(m));
+  let b := drFiles(a,start,sub(add(start,n),1),implicit);
+  ioDone(b)
+
+partial def main() : u64 uses [Io, Cli, Proc] :=
+  let mem := byteBuf(268435456);
+  let a := mark(mem,sOut(),Io.stdout);
+  let m := cliArgs(a);
+  let b := if val(byteBufBytes(m),sDone()) != 0 || val(byteBufBytes(m),sErr()) != 0 then m else drStart(m);
+  let err := val(byteBufBytes(b),sErr());
+  let soft := val(byteBufBytes(b),drSoft());
+  let status := if err != 0 then err else if soft != 0 then soft else val(byteBufBytes(b),sExit());
+  let warn := if err = 4 && val(byteBufBytes(b),sDone()) = 0 && Io.target != 2 && Io.target != 5 then
+    ioWrite(Io.stderr,lit("fsed: I/O or resource limit error\n")) else 0;
+  let drop := byteBufDrop(b);
+  if status = 0 then 0 else Cli.exit(status)

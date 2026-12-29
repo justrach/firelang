@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build the five standalone pure-Fire drop-in CLI utilities directly via
+# Build the six standalone pure-Fire drop-in CLI utilities directly via
 # ./firec build --release, alongside fnav, on macOS arm64 or Linux (x64/arm64).
-# On Linux x64 the five also go to OUT/v3 for x86-64-v3: use those on a CPU with AVX2 and
+# On Linux x64 the six also go to OUT/v3 for x86-64-v3: use those on a CPU with AVX2 and
 # BMI2 (2013 and later), they scan faster; the plain ones run on every x64 CPU.
 # FIRE_TOOLS_V3=0 leaves them out.
 set -eu
@@ -39,10 +39,10 @@ link_tool() {
     mv -f "$work/$target_bin" "$out/$target_bin"
 }
 
-builds='fgrep ffd fdu fjq fawk'
+builds='fgrep ffd fdu fjq fawk fsed'
 if [ "$host" = 'Linux x86_64' ] && [ "${FIRE_TOOLS_V3:-1}" != 0 ]; then
     mkdir -p "$out/v3"
-    builds="$builds v3/fgrep v3/ffd v3/fdu v3/fjq v3/fawk"
+    builds="$builds v3/fgrep v3/ffd v3/fdu v3/fjq v3/fawk v3/fsed"
 fi
 build_tool() {
     case $1 in
@@ -91,4 +91,4 @@ else
     link_tool fnav "$work/fnav.o"
 fi
 
-echo "Built fgrep ffd fdu fjq fawk fnav in $out/"
+echo "Built fgrep ffd fdu fjq fawk fsed fnav in $out/"

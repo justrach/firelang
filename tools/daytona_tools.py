@@ -1,10 +1,10 @@
-"""Exercise the five native Fire utilities in disposable x64 Linux and Windows guests.
+"""Exercise the six native Fire utilities in disposable x64 Linux and Windows guests.
 
 Build with `sh tools/package_tools.sh dist/portable-tools` then run:
 uv run --no-project --python 3.13 --with 'daytona[v0-sdk]==2.12.0' python -I -B tools/daytona_tools.py
 
 Accepts --os windows or --os linux. Use DAYTONA_API_KEY or the hidden prompt.
-Only the five named binaries and these tiny synthetic inputs leave the host.
+Only the six named binaries and these tiny synthetic inputs leave the host.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -19,7 +19,7 @@ finally:
     sys.path.pop(0)
 
 RELEASE = native.ROOT / 'dist' / 'portable-tools'
-TOOLS = ('fgrep', 'ffd', 'fdu', 'fjq', 'fawk')
+TOOLS = ('fgrep', 'ffd', 'fdu', 'fjq', 'fawk', 'fsed')
 
 
 def inputs(system, _grid=False):
@@ -61,7 +61,7 @@ def exercise(box, system, files, _expected, record):
     if windows:
         run('setup', native.powershell('New-Item -ItemType Directory data; Copy-Item sample.csv data'))
     else:
-        run('setup', 'chmod 700 fgrep ffd fdu fjq fawk && mkdir data && cp sample.csv data/')
+        run('setup', 'chmod 700 ' + ' '.join(TOOLS) + ' && mkdir data && cp sample.csv data/')
     for name, args, want in (
         ('fgrep', '-n last sample.csv', '2:last,22'),
         ('ffd', '-F .csv data', 'data/sample.csv'),
@@ -74,6 +74,12 @@ def exercise(box, system, files, _expected, record):
         if run(name, command) != want:
             raise ValueError('output mismatch')
         record[name] = True
+    # Redirect bytes in cmd.exe so a PowerShell pipeline cannot convert LF to CRLF.
+    args = '-n 2s/last/end/p sample.csv >fsed.out 2>fsed.err'
+    run('fsed', f'cmd.exe /d /c ".\\fsed.exe {args}"' if windows else f'./fsed {args}')
+    native.verify_hashes(box, windows, cwd, ['fsed.out', 'fsed.err'],
+                         [sha256(b'end,22\n').hexdigest(), sha256(b'').hexdigest()])
+    record['fsed'] = True
 
 
 if __name__ == '__main__':

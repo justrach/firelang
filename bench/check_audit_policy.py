@@ -46,7 +46,8 @@ HBENCH = (
     '19_mt_blake3',
     '20_mt_binary_trees',
 )
-PURE_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
+BLOOD_CLIS = ('fdu', 'ffd', 'fgrep', 'fjq', 'fawk')
+PURE_CLIS = (*BLOOD_CLIS, 'fsed')
 BOOTSTRAP_LIMIT = 524288
 OS_TARGET_LIMIT = 400
 # Count headers and both shims as well, so moving code across files cannot buy space.
@@ -554,6 +555,7 @@ def dropin_ref(tool):
         'fgrep': ['/usr/bin/grep', 'grep'],
         'fjq': ['/usr/bin/jq', 'jq'],
         'fawk': ['/usr/bin/awk', 'awk'],
+        'fsed': ['/usr/bin/sed', 'sed'],
     }
     for cand in mapping[tool]:
         found = shutil.which(cand) if os.sep not in cand else (cand if Path(cand).is_file() else None)

@@ -1,0 +1,452 @@
+"""Differential sed tests. Compare the exact output, exit status and resulting files."""
+import argparse
+import os
+from pathlib import Path
+import random
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+if __package__:
+    from .pipe_run import run_with_input
+else:
+    from pipe_run import run_with_input
+
+
+LINES = b'alpha\nbeta\nSTART\nalpha 2\nEND\n\nSTART\nlast 810\nEND\nomega\n'
+WORDS = b'aa abb a\n\naaaa\nabc123\nABA-Aba\nword and two words\n123 40\nx/y-z\nno newline'
+
+
+def binary(name):
+    path = str(Path(name).absolute()) if Path(name).is_file() else shutil.which(name)
+    if not path or not os.access(path, os.X_OK):
+        raise SystemExit(f'no executable {name!r}')
+    return Path(path).absolute()
+
+
+def snapshot(root):
+    """Include extra backups, temporary files, link targets and permission changes."""
+    files = {}
+    for path in root.rglob('*'):
+        info = path.lstat()
+        if path.is_symlink():
+            value = os.readlink(path)
+        elif path.is_file():
+            value = path.read_bytes()
+        else:
+            value = None
+        files[str(path.relative_to(root))] = (info.st_mode, value)
+    return files
+
+
+def invoke(tool, args, data, work, files, links, locale):
+    work.mkdir()
+    for name, content in files.items():
+        path = work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        if name.endswith('.sh'):
+            path.chmod(0o751)
+    for name, target in links.items():
+        (work / name).symlink_to(target)
+    env = {'PATH': '/usr/bin:/bin', 'HOME': str(work), 'LC_ALL': locale, 'LANG': locale}
+    proc = run_with_input([str(tool), *args], input=data, cwd=work, env=env,
+                          capture_output=True, timeout=30)
+    return proc, snapshot(work)
+
+
+def byte_difference(a, b):
+    i = next((i for i, pair in enumerate(zip(a, b)) if pair[0] != pair[1]), min(len(a), len(b)))
+    return f'byte {i}, sed ({len(a)}) {a[i:i+70]!r}, candidate ({len(b)}) {b[i:i+70]!r}'
+
+
+def file_difference(expected, actual):
+    for name in sorted(expected.keys() | actual.keys()):
+        if name not in actual:
+            return f'missing file {name!r}'
+        if name not in expected:
+            return f'unexpected file {name!r}'
+        a, b = expected[name], actual[name]
+        if a[0] != b[0]:
+            return f'{name!r} mode sed {a[0]:o}, candidate {b[0]:o}'
+        if a[1] != b[1]:
+            if stat.S_ISREG(a[0]):
+                return f'{name!r} ' + byte_difference(a[1], b[1])
+            return f'{name!r} target sed {a[1]!r}, candidate {b[1]!r}'
+    return ''
+
+
+class Suite:
+    def __init__(self, candidate, reference, root, gnu, first):
+        self.candidate = candidate
+        self.reference = reference
+        self.root = root
+        self.gnu = gnu
+        self.first = first
+        self.total = self.failed = 0
+
+    def check(self, args, data=LINES, *, files=None, links=None, locale='C', status=0):
+        self.total += 1
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            where = f'{self.group} #{self.total} {args!r}, stdin {data[:90]!r}'
+            ref, expected = invoke(self.reference, args, data, Path(tmp) / 'ref', files or {}, links or {}, locale)
+            if ref.returncode < 0 or (ref.returncode != status if status is not None else ref.returncode == 0):
+                raise SystemExit(f'bad reference case {where}, exit {ref.returncode}, stderr {ref.stderr[:240]!r}')
+            try:
+                cand, actual = invoke(self.candidate, args, data, Path(tmp) / 'cand', files or {}, links or {}, locale)
+            except subprocess.TimeoutExpired:
+                raise SystemExit(f'candidate timed out on {where}') from None
+            differences = []
+            if cand.returncode != ref.returncode:
+                differences.append(f'exit sed {ref.returncode}, candidate {cand.returncode}')
+            if ref.stdout != cand.stdout:
+                differences.append('stdout ' + byte_difference(ref.stdout, cand.stdout))
+            if expected != actual:
+                differences.append(file_difference(expected, actual))
+            if differences:
+                self.failed += 1
+                if self.failed <= 30:
+                    print(f'DIFFERENT {where}\n  ' + '\n  '.join(differences) +
+                          f'\n  stderr sed {ref.stderr[:160]!r}, candidate {cand.stderr[:160]!r}', file=sys.stderr)
+                if self.first:
+                    raise SystemExit(1)
+
+
+def options(s):
+    for args in ([''], ['# just a comment'], ['#n\n2p'], ['-n', ''], ['-n', 'p'],
+                 ['-ne', 'p'], ['-u', 's/alpha/A/'], ['--', 'p'],
+                 ['-e', '1d', '-e', 's/a/A/g', '-e', '$p'], ['-e', '', '-e', 's/x/y/'],
+                 ['-nE', '/^(alpha|beta)$/p'], ['-rn', '/^(alpha|beta)$/p'],
+                 ['-n', '  2 , 5  ! p '], ['-n', '2p;# rest of the line\n$p']):
+        s.check(args)
+    scripts = {'edit.sed': b'# comment\ns/alpha/ALPHA/g\n2d\n', 'sub file': b'/START/,/END/s/[0-9]/#/g'}
+    for args in (['-f', 'edit.sed'], ['-n', '-f', 'edit.sed', '-e', '/ALPHA/p'],
+                 ['-e', '1d', '-f', 'sub file', '-e', '='], ['-f', 'edit.sed', '-f', 'sub file']):
+        s.check(args, files=scripts)
+    s.check(['-f', '-', 'records'], b'2,4p\n$d\n', files={'records': LINES})
+    s.check(['-e', '1,3{', '-e', 's/[ae]/X/g', '-e', '}'])
+    for expr in ('a\\', 'a\\\n'):
+        s.check(['-e', expr, '-e', 'p'], b'line\n')
+    if not s.gnu:
+        s.check(['-l', '2,4d'])
+        s.check(['-H', r's/a\+/Z/g'], WORDS)
+
+
+def addresses(s):
+    for address in ('1', '$', '2,4', '2,$', '4,2', '3,3', '12,20', '2,+0', '3,+2',
+                    '/^$/', '/^alpha/', '/ALPHA/I', '/START/,/END/', '/START/,/START/',
+                    '/START/,+1', '1,/alpha/', '3,/START/', '/alpha/,2', '/absent/,$',
+                    '/START/,/missing/', '/[[:digit:]]/', r'\|^alpha|', r'\#END#'):
+        for negate in ('', '!'):
+            s.check(['-n', address + negate + 'p'])
+    s.check(['-n', '1p;$p;='], b'one')
+    s.check(['-n', '1p;$p;='], b'')
+    s.check(['-n', r'\|x\|y|p'], b'x|y\nx/y\n')
+    s.check(['-n', '2,$!{\np\n=\n}'])
+    s.check(['-n', '1,5{\n/alpha/{\n=\ns//ok/p\n}\n}'])
+    s.check(['-n', '/START/,/END/{\n/END/b\np\n}'])
+    s.check(['-n', '/^alpha/s//item/p;/^item/p'])
+
+
+def edit(s):
+    for script in ('p', 'P', 'd', 'D', 'q', 'n', 'N', '2d;4q', '1!d', '1,3d;=',
+                   's/a/A/', 's/a/A/g', 's/a/A/2', 's/a/A/12', 's/a/A/p', 's/a/A/gp',
+                   's/a/A/Ig', 's#[a-z]#<&>#g', 's/[0-9]//g', 's|/|::|g',
+                   r's/x\/y/path/', r's#x/y#x\#y#', r's/a/\&/g', r's/a/\\/g',
+                   's/a/first\\\nsecond/', 'y/abc/XYZ/', 'y#abc#bca#', r'y/x\//A:/',
+                   '1a\\\nafter', '2i\\\nbefore', '2c\\\nchanged', '1,3c\\\nsection',
+                   '2,$c\\\nrest', '1a\\\nfirst\\\nsecond\n3d', '2a\\\nqueued\n2d'):
+        s.check([script], WORDS)
+    for script in ('s/a/&&/gp', 's/abc/ABC/p;s/ABC/DONE/p', '2p;2p', '2=', '2,4p;3q',
+                   'l', '1a\\\nafter', '2i\\\nbefore', '1,3c\\\nsection'):
+        s.check(['-n', script], WORDS)
+    s.check(['-n', 'l'], b'\a\b\t\r\v\f\\$\x01\x1b\x7f\n' + b'abcdefghijklmnopqrstuvwxyz' * 6 + b'\n')
+    s.check(['-n', 'l'], ('中' * 30 + '\n' + 'a\u0301' * 59 + '\n' + 'a' * 52 + '\u0080\n').encode(),
+            locale='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    s.check(['y/abc/bca/'], b'abcab\n\nabc')
+    s.check(['1a\\\nqueued\n1q'])
+    s.check(['1a\\\nqueued\n1N\nP'])
+    s.check(['2,4!c\\\nother'])
+
+
+def regex(s):
+    for script in (r's/\([a-z]*\)\([0-9][0-9]*\)/\2:\1/g', r's/\(a\)\1/X/g',
+                   r's/\([ab]\)\([ab]\)/\2\1/g', r's/[a-z]\{2,4\}/X/g',
+                   r's/a\{2\}/X/', r's/[0-9]\{1,\}/X/g', r's/./x/g', r's/[^a-z ]/X/g',
+                   r's/[-a]/X/g', r's/[]a]/X/g', r's/[^]]/X/g', r's/[[:space:]][[:space:]]*/_/g',
+                   r's/a*/X/g', r's/b*/X/g', r's/[^a]*/Y/g', r's/^/S/g', r's/$/E/g',
+                   r's/^$/empty/', r's/.*/<&>/g', r's/a*/X/2', 's/a/foo/;s//z/g'):
+        s.check([script], WORDS + b'] -\n')
+    for name in ('alpha', 'alnum', 'blank', 'cntrl', 'digit', 'graph', 'lower', 'print',
+                 'punct', 'space', 'upper', 'xdigit'):
+        s.check([f's/[[:{name}:]]/X/g'], bytes(range(1, 128)) + b'\n')
+    for script in (r's/(a|aa)/[\1]/g', r's/([a-z]+)([0-9]+)/\2-\1/g',
+                   r's/(a*)(a*)/\2-\1/g', r's/(ab)?b/<\1>/g', r's/^([a-z]+) ([a-z]+).*/\2:\1/',
+                   r's/([ab])+/\1/g', r's/(a|b){2,3}/Y/g', r's/^|$/_/g', r's/(ab|a)+/(&)/g',
+                   r's/([a-z]+|[0-9]+)/[\1]/g', r's/[^0-9]+/X/g', r's/(ab)?/X/g'):
+        s.check(['-E', script], WORDS)
+    s.check(['-E', r's/(a)(b)(c)(d)(e)(f)(g)(h)(i)/\9\8\7\6\5\4\3\2\1/'], b'abcdefghi\n')
+    for script in (r's/[\]/X/g', r's/[\/]/X/g'):
+        s.check([script], b'ab\\/x\n')
+    s.check(['-n', r'/^a/s//A/p;s/qq/z/;s//never/p'], WORDS)
+    # Bare UTF-8 selects byte matching on macOS, unlike en_US.UTF-8.
+    for loc in (('UTF-8', 'en_US.UTF-8') if sys.platform == 'darwin' else ('C.UTF-8',)):
+        s.check([r's/./X/g'], 'naïve 猫 café\n'.encode(), locale=loc)
+
+
+def flow(s):
+    for script in ('h;g', 'x', 'H;g', 'G', '1h;2g;3G', 'h;s/a/A/;x;G', '1!G;h;$!d',
+                   'N', 'N;P', 'N;P;D', '$!N;P;D', 'N;D', 'n;p', 'n;d',
+                   '1h;1!H;$!d;g', 'N;s/\\n/|/', 'N;y/\\n/:/', 'N;/alpha\\nbeta/p',
+                   '1b\ns/a/X/g', '2,4b end\ns/a/X/g\n:end\np',
+                   's/alpha/A/\nt hit\nb\n:hit\ns/A/changed/',
+                   ':join\n$!{\nN\nb join\n}\ns/\\n/:/g',
+                   ':loop\ns/aa/a/\nt loop', 's/a/A/\nt\ns/e/E/g'):
+        s.check([script], LINES + b'aaaaa\n')
+    for script in ('h;n;G;p', 'N;P;D', '$!N;P;D', 'N;=;p', 'p;n', '1!H;1h;${\ng\np\n}',
+                   's/a/A/\nt hit\nb\n:hit\nt fail\np\nb\n:fail\n='):
+        s.check(['-n', script], WORDS)
+    s.check(['-n', 'N;p'], b'alone\n')
+    s.check(['N'], b'alone')
+
+
+def files(s):
+    inputs = {'a': b'left\nfirst', 'empty': b'', 'other name': b'right\nlast\n', '-dash': b'--\n'}
+    for script in ('', '=', '$p', '2,3d', '1!p', '2N', 'N;P;D', '2q', '3,$s/i/I/g'):
+        s.check([script, 'a', 'empty', 'other name', 'empty'], b'', files=inputs)
+    s.check(['--', '2d', '-dash', 'a'], b'', files=inputs)
+    s.check(['s/i/I/g', 'a', '-', 'other name'], b'stdin\n', files={**inputs, '-': b'dash\n'})
+    s.check(['1r more'], files={'more': b'detail 1\ndetail 2\n'})
+    s.check(['1r more'], files={'more': b'no newline'})
+    s.check(['2r missing'])
+    s.check(['-n', '1r more\n2d\n3p'], files={'more': b'a\nb\n'})
+    s.check(['-n', '1w first\n$p'])
+    s.check(['w new file'])
+    s.check(['2,3w target'], files={'target': b'old content\n'})
+    s.check(['99w target'], files={'target': b'old content\n'})
+    s.check(['-n', 's/alpha/a/gw changed'], WORDS + b'\nalpha alpha')
+    s.check(['-n', '1w one\n2w two\n3w one'])
+    s.check(['-n', '1r more\n1a\\\ntext\n1p'], files={'more': b'first\n'})
+    if s.gnu:
+        s.check(['-s', '-n', '1p;$p', 'a', 'empty', 'other name'], b'', files=inputs)
+        s.check(['--separate', '=', 'a', 'other name'], b'', files=inputs)
+        s.check(['-n', 'F', 'a', 'other name'], b'', files=inputs)
+        s.check(['--follow-symlinks', 'F', 'link'], b'', files=inputs, links={'link': 'a'})
+        s.check(['R more'], files={'more': b'first\nsecond\nthird'})
+        s.check(['N;W first'])
+        s.check(['-n', 'p', '-', '-'], WORDS)
+    else:
+        s.check(['-a', '99w target'], files={'target': b'old content\n'})
+        s.check(['-a', '2w target'], files={'target': b'old content\n'})
+
+
+def inplace(s):
+    # Each invocation gets a fresh directory. Compare both the rewritten files
+    # and every backup, including the no-change and empty-file cases.
+    inputs = {'one.sh': b'alpha\nbeta\n', 'empty': b'', 'two words': b'alpha 2\nend'}
+    names = list(inputs)
+    bare = ['-i'] if s.gnu else ['-i', '']
+    backup = ['-i.orig'] if s.gnu else ['-i', '.orig']
+    for script in ('s/alpha/new/g', '2d', '$s/$/!/', 's/not-found/X/', '1,2c\\\nreplaced'):
+        s.check([*bare, script, *names], b'', files=inputs)
+        s.check([*backup, script, *names], b'', files=inputs)
+    s.check(['-n', *backup, '1p', *names], b'', files=inputs)
+    s.check([*backup, 's/alpha/NEW/', 'two words'], b'', files={**inputs, 'two words.orig': b'old\n'})
+    s.check([*backup, 's/broken/', *names], b'', files=inputs, status=None)
+    if s.gnu:
+        s.check(['--in-place=.bak', '1q', *names], b'', files=inputs)
+        s.check(['-ibackup-*', 's/a/A/g', 'one.sh'], b'', files=inputs)
+        s.check(['--follow-symlinks', '-i', 's/a/A/g', 'link'], b'', files=inputs, links={'link': 'one.sh'})
+        s.check(['-i', 's/a/A/g', 'link'], b'', files=inputs, links={'link': 'one.sh'})
+    else:
+        s.check(['-I', '.bak', '2,3d', *names], b'', files=inputs)
+        s.check(['-I', '', '$s/$/!/', *names], b'', files=inputs)
+        s.check(['-i.bak', 's/beta/B/', 'one.sh'], b'', files=inputs)
+
+
+def errors(s):
+    # sed and fsed identify themselves differently in diagnostics. stdout,
+    # status and files must still agree byte for byte, even on partial output.
+    s.check([], status=None if s.gnu else 0)
+    for args in (['-e'], ['-f'], ['--no-such-option'], ['-f', 'missing'], ['s/a/'],
+                 ['s'], ['s/a/b/u'], ['s/a/b/0'], ['s/a/b/gg'], [r's/a/\1/'],
+                 ['s/[a/b/'], ['s/x/y/w'], ['y/ab/z/'], ['y/a/b'], ['{'], ['}'],
+                 ['1,2,3d'], ['1,2q'], ['?'], ['//p'], ['s//b/'], ['b missing'],
+                 ['t missing'], ['-E', 's/(/X/'], ['1,/notclosed'], ['p', 'absent'],
+                 ['p', 'left', 'absent', 'right'], ['p', 'left', 'right', 'absent']):
+        s.check(args, files={'left': b'one\n', 'right': b'two\n'}, status=None)
+    if s.gnu:
+        for args in (['0p'], ['0,3d'], ['s/a/b/22g3'], ['--sandbox', 'w out'],
+                     ['--sandbox', 'r file'], ['--sandbox', 'e printf blocked'],
+                     ['--follow-symlinks', '-i', 'F', 'missing']):
+            s.check(args, status=None)
+    else:
+        for args in (['1~2p'], ['2,5='], ['s/a/b/2g'], ['s/a/b/g2'], ['-i', '', 's/x/y/']):
+            s.check(args, status=None)
+
+
+def stream(s):
+    for data in (b'', b'\n', b'\n\n', b'last', b'one\ntwo', b'one\ntwo\n',
+                 b'alpha\r\nbravo\r\nlast\r', b'left\x00right\nnext\n', b'a\xffb\nc\x80'):
+        for script in ('', 'p', 's/a/A/g', 's/$/!/', '$d'):
+            s.check([script], data)
+    for script in ('s/./X/g', 's/.*$/X/', 's/$/!/g', '/left$/p', '/^right/p', '/right/p'):
+        s.check([script], b'left\0right\nnext\n')
+    for script in ('y/abc/bca/', r'y/\n/:/'):
+        s.check([script], b'first\n' + b'abca' * 32767 + b'\nabc\nlast')
+    # Check boundaries on either side of common input and output chunk sizes.
+    for n in (4095, 4096, 4097, 65535, 65536, 65537, 131071, 131072, 131073, 1048579):
+        data = b'x' * (n - 3) + b'end\nmid\nafter end'
+        s.check(['s/end/<&>/g'], data)
+        s.check(['-n', '1h;3G;3p'], data)
+    # Exercise both sides of the complete-record batches. The final group
+    # is deliberately incomplete and the input crosses multiple reads.
+    for size in (131070, 131071, 131072):
+        data = b'a' * size + b'\nb\nc\n' + b'd\n' * 66000 + b'e\nf'
+        for script in (r'N;s/\n/:/;p', r'N;N;=;P', r'N;P;D',
+                       '2,65536p', '/^b/,/^e/!p'):
+            s.check(['-n', script, 'large'], b'', files={'large': data})
+        for args in (['s/aa/a/g'], ['s/aa/ba/g'], ['s/aa/aaa/g'], ['y/abd/bda/'],
+                     ['-e', '/^a/d', '-e', '/^d/d']):
+            s.check([*args, 'large'], b'', files={'large': data})
+        if s.gnu:
+            s.check(['-nz', r'N;N;s/\x00/:/g;p', 'records'], b'',
+                    files={'records': data.replace(b'\n', b'\0')})
+    rng = random.Random(20261229)
+    data = b''.join(b'%s [%06d] %s\t%s \n' % (
+        rng.choice([b'warn', b'info', b'crit', b'debug']), i,
+        rng.choice([b'/src/util.c', b'/srv/a b/index.html', b'file', b'notes.md']),
+        b'x' * rng.randrange(0, 160)) for i in range(12000))
+    s.check(['-nE', r'/^(warn|crit) /s/^([^ ]+) \[([0-9]+)\] ([^\t]+).*/\2 \1 \3/p'], data)
+    s.check(['-e', '/^debug/d', '-e', 's|/src/|/project/|g', '-e', 's/[[:space:]]*$//'], data)
+    s.check(['2q'], data)
+    s.check(['-n', '1p;$p', 'events'], b'', files={'events': data})
+
+
+def gnu_extensions(s):
+    # A replacement must never reuse captures from an earlier regex.
+    s.check(['-E', r's/(a)/a/;s/a/a/;s//\1/'], b'ab\n')
+    s.check(['--posix', '-E', r's/(a)/a/;s/a/\1/'], b'ab\n')
+    s.check(['--file=edits'], files={'edits': b'#n\n2p\n4p\n'})
+    s.check(['--line-length=8', '-n', 'l'], b'abc\t123\ndefghijklmno')
+    for args in (['--silent', '2p'], ['--quiet', '1,3p'], ['--expression=s/a/Z/g'],
+                 ['--regexp-extended', 's/(a|b)+/_/g'], ['--posix', 's/a/A/'],
+                 ['--unbuffered', '2d'], ['-b', 's/a/b/'], ['-s', '$p'], ['-n', '0,/alpha/p'],
+                 ['-n', '0~2p'], ['-n', '2~3p'], ['-n', '3,~4p'], ['-n', '3,+0p'],
+                 ['-n', '1~3,+1p'], ['-n', '0,/START/{p;}'], ['-n', '/alpha/Ip'],
+                 ['-n', '1,3{p;b;};='], ['-n', 's/a/A/;T skip;p;:skip'], ['z'], ['2z;3d'],
+                 ['2a after'], ['2i before'], ['2,5c changed'], ['-n', 'v 4.0;p'],
+                 ['-n', 'N;P;D'], ['--sandbox', 's/a/A/g']):
+        s.check(args)
+    for script in (r's/\<a\>/X/g', r's/\bword\b/X/g', r's/\w\+/W/g', r's/\s\+/ /g',
+                   r's/a\|b/&!/g', r's/.\+/X/g', r's/\([a-z]\+\) \([a-z]\+\)/\u\1:\U\2\E/g',
+                   r's/aba/\L&\E/Ig', r's/aa/\u&/', r's/AA/\l&/Ig', r's/a/\x41/g',
+                   r's/a/\n/g', r's/a/\t/g', r's/a/X/2g', r's/a/X/g2', r's/./X/3g',
+                   r'N;s/^/!/gm', r'N;s/$/!/gm', r'N;s/./_/gM', r'N;/^a/Mp'):
+        s.check([script], WORDS)
+    for args, code in ((['2q 23'], 23), (['2Q 17'], 17), (['-n', '1Q'], 0), (['$Q'], 0)):
+        s.check(args, status=code)
+    for args in (['-n', 'l 0'], ['-n', 'l 12'], ['-l', '8', '-n', 'l']):
+        s.check(args, b'\t0123456789\n' + b'abc' * 90 + b'\n')
+    for args in (['-z', 'p'], ['--null-data', 's/a/A/g'], ['-nz', '$p'], ['-z', 'N;P;D'],
+                 ['-z', '1h;2G'], ['-z', '1d;=']):
+        s.check(args, b'a\nb\0\0ab\0last record')
+    # Only constant printf commands, never commands derived from files.
+    s.check(['1e printf hello'], b'one\ntwo\n')
+    s.check(['e'], b'printf hello\nprintf world\n')
+    s.check(['s/^./printf replaced/e'], b'x\n')
+    s.check(['s/^./printf replaced/pe'], b'x\n')
+    s.check(['s/^./printf replaced/ep'], b'x\n')
+
+
+def debug(s):
+    # GNU prints the compiled program, command execution, register offsets,
+    # buffer contents and normal sed output on the same channel.
+    for args in ([''], ['-n', '2p'], ['s/a/X/g'], ['1,2!p;2d;3q'], ['2{p;=;};$d'],
+                 ['h;H;g;G;x;z'], ['s/a/A/;t hit;p;:hit;='], ['1b end;=;:end;p'],
+                 ['1c foo'], ['n;p'], ['N;P;D'], ['y|b/a|ead|'], ['s#a/b#x/y#2imgp'],
+                 ['-E', r's/(a)(b)?/\2&\1/g'], [r's/\(a\)/[\1]/gp'], [r'/a/I!s/x/\U&\E/'],
+                 ['-n', '0,/a/{1~2p;};1,+1!d'], ['s/a/A/w saved']):
+        s.check(['--debug', *args], b'ab\na/b\nb')
+    s.check(['--debug', '-n', r's/.*/<&>/'], b"q'\\\a\b\t\v\f\r\0\x02\x7f\x80\xff\n")
+    s.check(['--debug', 'y/bac/dff/;y/猫a/aé/'], '猫 café\n'.encode(),
+            locale='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    s.check(['--debug', '-z', 'N;P;D'], b'first\nline\0second\0third')
+    s.check(['--debug', '1,+0p;2,~0p'], b'a\nb\n')
+    s.check(['--debug', r's/a/\u\&literal \U&\E/g'], b'a\n')
+    s.check(['--debug', 'e printf hello'], b'one\ntwo\n')
+    s.check(['--debug', 's//X/'], b'text\n', status=None)
+    s.check(['--debug', 'p', 'one', 'two'], b'', files={'one': b'a\n', 'two': b'b\nc'})
+    s.check(['--debug', '-i.orig', 's/a/X/g', 'one'], b'', files={'one': b'a\nb'})
+    for name, links in (('link', {'link': 'one.sh'}), ('dir/link', {'dir/link': '../one.sh'}), ('one.sh', {})):
+        s.check(['--debug', '--follow-symlinks', '-i', 'F', name], b'',
+                files={'one.sh': b'alpha\nbeta\n', 'dir/other': b'unchanged\n'}, links=links)
+    s.check(['--debug', '--follow-symlinks', '-i', 'F', 'link'], b'',
+            files={'src': b'one\n', 'src\n': b'two\n'}, links={'link': 'src\n'})
+
+
+def generated(s):
+    rng = random.Random(98701)
+    commands = ['p', 'd', '=', 'h', 'H', 'g', 'G', 'x', 'n', 'N', 'P', 's/a/A/g', 's/ab//',
+                's/[[:digit:]]/num/2', 's/^/</', 's/$/>/', 'y/ab/ba/', 's/a*/#&/g']
+    addresses = ['', '1', '$', '2', '/a/', '/^$/', '/[0-9]/', '3,$', '2,5', '/a/,/b/', '1,/a/']
+    for _ in range(150):
+        data = b'\n'.join(rng.choice([b'', b'a', b'aaa', b'abc', b'bb', b'9x08', b'more words', b' b '])
+                          for _ in range(rng.randrange(1, 12))) + rng.choice([b'\n', b''])
+        script = []
+        for _ in range(rng.randrange(1, 6)):
+            cmd = rng.choice(commands)
+            addr = rng.choice(addresses[:7] if cmd == '=' else addresses)
+            script.append(addr + rng.choice(['', '', '!']) + cmd)
+        args = rng.choice([[], ['-n']]) + [';'.join(script)]
+        s.check(args, data)
+
+
+GNU_GROUPS = (gnu_extensions, debug)
+GROUPS = (options, addresses, edit, regex, flow, files, inplace, errors, stream, *GNU_GROUPS, generated)
+
+
+def run_suite(candidate, reference=None, gnu=False, only=None, first=False):
+    gnu = gnu or sys.platform != 'darwin'
+    if reference is None:
+        reference = binary('gsed' if gnu and sys.platform == 'darwin' else '/usr/bin/sed')
+    if gnu:
+        info = subprocess.run([str(reference), '--version'], capture_output=True, timeout=10)
+        if info.returncode or b'GNU sed' not in info.stdout:
+            raise SystemExit(f'{reference} is not GNU sed')
+    if not gnu and only and any(group.__name__ in only for group in GNU_GROUPS):
+        raise SystemExit('GNU cases require --gnu on macOS')
+    with tempfile.TemporaryDirectory(prefix='fire-sed-') as tmp:
+        root = Path(tmp)
+        executable = candidate
+        if gnu and sys.platform == 'darwin':
+            # Select the dialect via argv[0] while keeping the options identical.
+            executable = root / 'gsed'
+            executable.symlink_to(candidate)
+        s = Suite(executable, reference, root, gnu, first)
+        for group in GROUPS:
+            if (only and group.__name__ not in only) or (not gnu and group in GNU_GROUPS):
+                continue
+            s.group = group.__name__
+            group(s)
+        if s.failed:
+            raise SystemExit(f'test_fsed: {s.failed}/{s.total} differences for {candidate}')
+        print(f'test_fsed: {s.total}/{s.total} checks passed for {candidate}')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('candidate')
+    ap.add_argument('--reference', help='path to the host sed')
+    ap.add_argument('--gnu', action='store_true', help='compare the GNU dialect against gsed on macOS')
+    ap.add_argument('--only', action='append', choices=[f.__name__ for f in GROUPS])
+    ap.add_argument('--first', action='store_true', help='stop after the first difference')
+    args = ap.parse_args()
+    run_suite(binary(args.candidate), binary(args.reference) if args.reference else None,
+              args.gnu, args.only, args.first)
+
+
+if __name__ == '__main__':
+    main()

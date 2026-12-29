@@ -31,7 +31,8 @@ trap 'exit 1' HUP INT TERM
 mkdir "$work/bin" "$work/.fire-build" "$work/lib" "$work/harness" "$work/harness/lab" \
       "$work/bootstrap" "$work/examples" "$work/examples/tools" "$work/examples/tools/core" "$work/examples/tools/pure" "$work/examples/tools/nav" "$work/bench" "$work/runtime"
 cp .fire-build/code .fire-build/fire-deadline "$work/bin/"
-for name in fgrep ffd fdu fjq fawk fnav; do cp ".fire-build/tools/$name" "$work/bin/"; done
+pure_tools='fgrep ffd fdu fjq fawk fsed'
+for name in $pure_tools fnav; do cp ".fire-build/tools/$name" "$work/bin/"; done
 cp .fire-build/firec "$work/.fire-build/"
 export GOOS=darwin GOARCH=arm64
 CGO_ENABLED=0 GOWORK=off go build -trimpath -ldflags='-s -w' -o "$work/.fire-build/firepkg" bootstrap/packages.go
@@ -82,7 +83,7 @@ cp examples/broken.fire examples/queens.fire examples/ring.fire "$work/examples/
 cp examples/tools/sample.csv examples/tools/sample.json examples/tools/README.md examples/tools/LICENSE-UNICODE "$work/examples/tools/"
 for name in bytes grep awk jq tree; do cp "examples/tools/core/$name.fire" "$work/examples/tools/core/"; done
 cp examples/tools/core/tools_os.c "$work/examples/tools/core/"
-for name in fdu ffd fgrep fjq fawk; do cp "examples/tools/pure/$name.fire" "$work/examples/tools/pure/"; done
+for name in $pure_tools; do cp "examples/tools/pure/$name.fire" "$work/examples/tools/pure/"; done
 for name in fnav fault tree library use million; do cp "examples/tools/$name.fire" "$work/examples/tools/"; done
 for name in index query rank proof climb; do cp "examples/tools/nav/$name.fire" "$work/examples/tools/nav/"; done
 cp "$(pkg-config --variable=libdir libcjson)/../LICENSE" "$work/lib/cjson-LICENSE"

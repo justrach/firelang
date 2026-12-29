@@ -93,7 +93,7 @@ jobs:
           mkdir -p .fire-build/tools-check
           tar -xzf dist/utilities/fire-tools-*-macos-arm64.tar.gz -C .fire-build/tools-check
           kit=$(echo .fire-build/tools-check/fire-tools-*-macos-arm64)
-          for tool in fdu ffd fgrep fjq fawk; do
+          for tool in fdu ffd fgrep fjq fawk fsed; do
             python -B "bench/dropin/test_${tool}.py" "$kit/$tool"
           done
           python -B bench/dropin/test_realworld_fuzz.py --tools-dir "$kit" --quick
@@ -185,7 +185,7 @@ jobs:
         with:
           host: ${{ matrix.differential }}
           scope: references
-      - name: Compare the five packaged ARM64 tools against native references
+      - name: Compare the six packaged ARM64 tools against native references
         if: matrix.differential
         env:
           HOST: ${{ matrix.differential }}
@@ -195,7 +195,7 @@ jobs:
           native="fire-$version-$HOST"
           tar -xzf "downloads/$native.tar.gz" --strip-components=1 "$native/.fire-build"
           test -x .fire-build/firec
-          for tool in fdu ffd fgrep fjq fawk; do
+          for tool in fdu ffd fgrep fjq fawk fsed; do
             python -B "bench/dropin/test_${tool}.py" "kit/fire-tools-$version-$HOST/$tool"
           done
   publish:

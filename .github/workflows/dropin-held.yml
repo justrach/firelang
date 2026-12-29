@@ -66,10 +66,10 @@ jobs:
           sha256sum .fire-build/firec .fire-build/{tools,blood}/* > evidence/SHA256SUMS
           python -B - <<'PY' 2>&1 | tee evidence/audit.log
           from pathlib import Path
-          from bench.check_audit_policy import PURE_CLIS, Report, check_binary
+          from bench.check_audit_policy import BLOOD_CLIS, Report, check_binary
           report = Report()
           for kind in ('tools', 'unstripped'):
-              for tool in PURE_CLIS:
+              for tool in BLOOD_CLIS:
                   check_binary(report, Path('.fire-build') / kind / tool, f'{kind}/{tool}')
           if any(status != 'PASS' for _, status, _ in report.rows):
               raise SystemExit('binary audit did not pass')

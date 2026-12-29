@@ -64,7 +64,7 @@ for source in "$root"/harness/*.fire "$root/runtime/cache.c" "$root/runtime/http
 done
 build_tools() {
     [ "$bin" = "$root/.fire-build/code" ] || return 0
-    for tool in fgrep ffd fdu fjq fawk fnav; do
+    for tool in fgrep ffd fdu fjq fawk fsed fnav; do
         file=$FIRE_CODE_TOOLS/$tool
         for src in "$root"/examples/tools/*.fire "$root"/examples/tools/pure/*.fire "$root"/examples/tools/nav/*.fire "$root"/harness/base.fire "$root"/.fire-build/firec "$root"/examples/tools/build.sh; do
             if [ ! -x "$file" ] || [ "$src" -nt "$file" ]; then

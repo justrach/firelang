@@ -166,7 +166,7 @@ def tools(tmp, only=None):
                          'for live dev verification')
     fire = FIRE_TOOLS
     fire.mkdir(exist_ok=True)
-    for tool in audit.PURE_CLIS:
+    for tool in audit.BLOOD_CLIS:
         # Let the host settle after extraction during the longer suites.
         # Keep the fd tests with buffering deadlines ahead of that activity.
         if only in VERIFIED_SESSIONS and tool == 'fgrep':

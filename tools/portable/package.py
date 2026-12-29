@@ -1,4 +1,4 @@
-"""Cross-build the five standalone Fire tools into a fresh release directory."""
+"""Cross-build the standalone Fire tools into a fresh release directory."""
 import argparse
 import gzip
 import hashlib
@@ -12,7 +12,7 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-TOOLS = ('fgrep', 'ffd', 'fdu', 'fjq', 'fawk')
+TOOLS = ('fgrep', 'ffd', 'fdu', 'fjq', 'fawk', 'fsed')
 # linux-x64 runs on every x64 CPU; linux-x64-v3 needs AVX2 and BMI2 and scans faster.
 TARGETS = ('linux-x64', 'linux-x64-v3', 'linux-arm64', 'macos-x64', 'macos-arm64', 'windows-x64', 'windows-arm64')
 

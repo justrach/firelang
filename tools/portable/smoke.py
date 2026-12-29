@@ -9,7 +9,7 @@ import tempfile
 
 def check(kit, work):
     suffix = '.exe' if os.name == 'nt' else ''
-    names = {'fgrep', 'ffd', 'fdu', 'fjq', 'fawk'}
+    names = {'fgrep', 'ffd', 'fdu', 'fjq', 'fawk', 'fsed'}
     expected = {n + suffix for n in names} | {'LICENSE', 'VERSION'}
     if (kit / 'LICENSE-cJSON.txt').exists() or {p.name for p in kit.iterdir()} != expected | {'SHA256SUMS'}:
         raise AssertionError('unexpected kit contents')
@@ -18,10 +18,12 @@ def check(kit, work):
     if sorted(manifest) != sorted(f'{digest}  {name}' for name, digest in actual.items()):
         raise AssertionError('kit checksum mismatch')
 
-    def run(tool, *args, data=b'', output=b'', status=0):
+    def run(tool, *args, data=b'', output=b'', status=0, diagnostic=None):
         result = subprocess.run([kit / (tool + suffix), *args], input=data, cwd=work,
                                 capture_output=True, timeout=10)
-        if (result.returncode, result.stdout, bool(result.stderr)) != (status, output, status >= 2):
+        if diagnostic is None:
+            diagnostic = status >= 2
+        if (result.returncode, result.stdout, bool(result.stderr)) != (status, output, diagnostic):
             raise AssertionError((tool, args, result.returncode, result.stdout[:80], result.stderr[:80]))
 
     folder = work / 'test dir'
@@ -51,6 +53,10 @@ def check(kit, work):
     run('fjq', '-r', '.[].k', data=b'[{"k":"ok"},{}]', output=b'ok\nnull\n')
     run('fjq', '-c', '.a[1]', data=b'{"a":[0,{"b":2,"a":true}]}', output=b'{"b":2,"a":true}\n')
     run('fjq', '.', data=b'{"bad":}', status=5)
+    # Smoke-test the shared BSD/GNU subset, preserving CRLF and the missing final LF.
+    run('fsed', '-En', r's/^([a-z]),([0-9]+)/\2:\1/p', csv, output=b'17:a\r\n25:b')
+    run('fsed', '-n', '-e', '2,3p', data=b'one\ntwo\nthree\nfour\n', output=b'two\nthree\n')
+    run('fsed', 's/x/', data=b'x\n', status=1, diagnostic=True)
 
 
 if __name__ == '__main__':
@@ -59,4 +65,4 @@ if __name__ == '__main__':
     kit = parser.parse_args().kit.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         check(kit, Path(tmp))
-    print(f'{kit.name}: checksums and all five tools passed')
+    print(f'{kit.name}: checksums and all six tools passed')

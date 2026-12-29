@@ -1,10 +1,22 @@
 # Drop-In Conformance Suites & Normalized Benchmark
 
-Strict differential conformance test suites and a held-out, non-uniform, matched-concurrency benchmark runner for the pure-Fire CLI drop-in replacements (`fdu`, `ffd`, `fgrep`, `fjq`, `fawk`).
+Strict differential conformance test suites and a held-out, non-uniform, matched-concurrency benchmark runner for the pure-Fire CLI drop-in replacements (`fdu`, `ffd`, `fgrep`, `fjq`, `fawk`, `fsed`).
 
 ## Fire 0.0.3.13 measurements
 
 [See the macOS and Linux results](../../docs/measurements-0.0.3.13.md) for compiler `2f97e575`, including the four-worker search comparison, cases that ran slower, and cases that failed the byte comparison. The older tables below describe earlier commits and workloads.
+
+## Stream editor
+
+For [`fsed`](../../examples/tools/fsed.md), run the differential suite against the host sed or give it a GNU sed 4.9 executable named `gsed`. The additional single-worker measurements are opt-in. The default five Blood comparisons stay unchanged.
+
+```sh
+python3 -B bench/dropin/test_fsed.py .fire-build/tools/fsed
+python3 -B bench/dropin/test_fsed.py .fire-build/tools/fsed --gnu --reference /path/to/gsed
+python3 -B bench/dropin/bench_normalized.py --only sed --threads 1 --candidate-dir .fire-build/tools --corpus-root /path/to/corpora --split held --sed-reference /path/to/gsed --out sed.json
+```
+
+Omit `--sed-reference` for the host default. Each script gets a different public file. In GNU mode the harness invokes a temporary `gsed` symlink to the same candidate so the argument lists stay identical. The suite compares raw stdout, status, paths, file contents, modes and symlinks. It prints diagnostic samples on failure. It does not require diagnostic text to match.
 
 ## Conformance Suites
 
@@ -16,6 +28,7 @@ Each script takes a candidate binary path (or command name on `PATH`) on `argv[1
 | `test_ffd.py` | `fd` | `-H`/`--hidden`, `-I`/`--no-ignore`, `-t f\|d\|l`, `-e ext` (excluding `foo.jpg.bak`), `-F`, `-g`, `-i`/`-s`/smart-case, `-d N`, `-p`, `.gitignore` + negation, regex, exit codes |
 | `test_fgrep.py` | `/usr/bin/grep` | `-F` (1B/3B/12B/32B needles + >64 KiB lines), regex (`-E`/default), `-i`, `-v`, `-w`, `-x`, `-c`, `-l`, `-n`, `-o`, `-q`, `-m N`, `-A/-B/-C`, `-b`, `-r`, `-e`, `--`, multi-file prefixing, stdin `-`, exit codes `0`/`1`/`2` |
 | `test_fjq.py` | `/usr/bin/jq` | `-r`, `-c`, `-e`, `-s`, `-n`, `-S`, `null` on missing keys / out-of-range array indices (not exit 2), >2.5 MiB pretty mixed-key JSON, NDJSON streams, `\|`, `,`, `select`, `map`, `length`, `keys`, `type`, `has`, `{}`/`[]`, escapes & Unicode surrogates |
+| `test_fsed.py` | Apple sed or GNU sed 4.9 | Scripts, address ranges, substitution, regexes, in-place edits, hold space, branches, binary streams, errors and GNU extensions |
 | `test_fawk.py` | `/usr/bin/awk` | `-F` (char & regex), `-v var=val`, `-f progfile`, multi-file `NR`/`FNR`, `BEGIN`/`END`, pattern-action, `$0..$NF`, `NF`/`FS`/`OFS`, floats/negatives/string-to-0 coercion, associative arrays + `for (k in a)`, `if`/`else`/`while`/`for`, `print`/`printf`, `length`/`substr`/`split`/`sub`/`gsub` |
 
 ### Self-Checking Against Host Reference Tools
