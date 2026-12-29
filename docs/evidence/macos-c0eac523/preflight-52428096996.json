@@ -1,0 +1,354 @@
+{
+ "run": "https://github.com/justrach/firelang/actions/runs/52428096996",
+ "fire": "c0eac523e785420115c679cb0bbfe53945a8ab16",
+ "launched": false,
+ "attempts": [
+  {
+   "blood": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "4eac0212d0b2557491c59b531d209a8468caab31",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-29T02:09:39.001983+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "5678cc5f2708c146b98a8d15182b1afe800c10b195ee8bf9908d24ad16b85f1e",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "47f233d5a26121d0db582fb42aeb653441d74ad9f5ec86f92b37515de0b14d5c",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "8a50ea2925c78fc9cb8e053fc4d2ee51c0cc60e7c17ac921370a257b73ef46e8",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "98214b7071c1ecc23d7b425fe5c9df1394e97756f81afcea7e7da28da7dc00f7",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "0bd18aff9db298c831fe18116f8e674f6657d03145fa61d84b7c7a3ae3f5a5bb",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.26",
+     "platform": "macos-arm64",
+     "archive_sha256": "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028",
+     "sha256": "24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b",
+     "version": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "skipped": "Blood dev moved: built 4eac0212d0b2557491c59b531d209a8468caab31, live a1f15820595b9f605651c5efb4d9ad6eb8cb9c80"
+  },
+  {
+   "blood": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "a1f15820595b9f605651c5efb4d9ad6eb8cb9c80",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-29T02:13:05.011545+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "5678cc5f2708c146b98a8d15182b1afe800c10b195ee8bf9908d24ad16b85f1e",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "47f233d5a26121d0db582fb42aeb653441d74ad9f5ec86f92b37515de0b14d5c",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "8a50ea2925c78fc9cb8e053fc4d2ee51c0cc60e7c17ac921370a257b73ef46e8",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "98214b7071c1ecc23d7b425fe5c9df1394e97756f81afcea7e7da28da7dc00f7",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "0bd18aff9db298c831fe18116f8e674f6657d03145fa61d84b7c7a3ae3f5a5bb",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.26",
+     "platform": "macos-arm64",
+     "archive_sha256": "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028",
+     "sha256": "24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b",
+     "version": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "policy": {
+    "utc": "2026-12-29T02:16:19.783591+00:00",
+    "event": "policy",
+    "source": "iostat",
+    "interval": 5,
+    "samples": 6,
+    "attempts": 40,
+    "min_idle": 90,
+    "median_idle": 95,
+    "command": [
+     "/Library/Frameworks/Python.framework/Versions/3.13/bin/python",
+     "-uB",
+     "/Users/runner/work/firelang/firelang/bench/measure_macos.py",
+     "sample-primary",
+     "/Users/runner/work/_temp/prepare-tools-primary"
+    ]
+   },
+   "windows": [
+    [
+     1,
+     1,
+     1,
+     9,
+     0,
+     0
+    ],
+    [
+     0,
+     3,
+     15,
+     18,
+     32,
+     33
+    ],
+    [
+     43,
+     59,
+     41,
+     53,
+     42,
+     82
+    ],
+    [
+     54,
+     93,
+     99,
+     90,
+     99,
+     90
+    ]
+   ],
+   "last": {
+    "utc": "2026-12-29T02:18:22.909858+00:00",
+    "event": "stale",
+    "window": 4,
+    "reason": "Blood dev moved: built a1f15820595b9f605651c5efb4d9ad6eb8cb9c80, live 4ee1e3c0622e17b35dda735e5902a10709f5348f",
+    "exit": 76
+   },
+   "trace_sha256": "7b923f5ead067c26be45eee97e2508dfa4674f8b723c02df6ef46d6d624d0d54"
+  },
+  {
+   "blood": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "4ee1e3c0622e17b35dda735e5902a10709f5348f",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-29T02:18:41.926417+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "5678cc5f2708c146b98a8d15182b1afe800c10b195ee8bf9908d24ad16b85f1e",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "47f233d5a26121d0db582fb42aeb653441d74ad9f5ec86f92b37515de0b14d5c",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "8a50ea2925c78fc9cb8e053fc4d2ee51c0cc60e7c17ac921370a257b73ef46e8",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "98214b7071c1ecc23d7b425fe5c9df1394e97756f81afcea7e7da28da7dc00f7",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "0bd18aff9db298c831fe18116f8e674f6657d03145fa61d84b7c7a3ae3f5a5bb",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.26",
+     "platform": "macos-arm64",
+     "archive_sha256": "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028",
+     "sha256": "24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b",
+     "version": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "skipped": "Blood dev moved: built 4ee1e3c0622e17b35dda735e5902a10709f5348f, live 3242d24047027f89b4fa51ceeb885f0172b643a4"
+  },
+  {
+   "blood": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "3242d24047027f89b4fa51ceeb885f0172b643a4",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-29T02:22:13.622920+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "f0c4502e3d7a8ad7cdd96efdb71c68c850c8ef98bf82a7710453ac1b1e728ea2",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "47f233d5a26121d0db582fb42aeb653441d74ad9f5ec86f92b37515de0b14d5c",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "03e1e0aad508ffeb94041beab2248e6fe44c0eb643f2f047f2f3dea78fbd1547",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "c70f9e9dc86a5606271784a3bde58d2afc2e80a77795c15c4ff2364d412b23a5",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "e14a2d75050904cfa5ada6ca15f57b811fa31b66f1d8899e79afccf8d289d124",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.26",
+     "platform": "macos-arm64",
+     "archive_sha256": "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028",
+     "sha256": "24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b",
+     "version": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "skipped": "Blood dev moved: built 3242d24047027f89b4fa51ceeb885f0172b643a4, live a2362ca3b4b6f81a6be3a633f37b3d4a5a934b28"
+  }
+ ],
+ "host": [
+  "c0eac523e785420115c679cb0bbfe53945a8ab16",
+  "ProductName:\t\tmacOS",
+  "ProductVersion:\t\t26.7.3",
+  "BuildVersion:\t\t25G342",
+  "machdep.cpu.brand_string: Apple M1 (Virtual)",
+  "hw.ncpu: 3",
+  "hw.memsize: 7516192768",
+  "Python 3.13.17",
+  "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "Target: arm64-apple-darwin25.6.0",
+  "Thread model: posix",
+  "InstalledDir: /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin",
+  "Z3 version 4.15.4 - 64 bit",
+  "fd 10.5.2",
+  "ripgrep 16.0.0",
+  "",
+  "features:+pcre2",
+  "simd(compile):+NEON",
+  "simd(runtime):+NEON",
+  "",
+  "PCRE2 10.45 is available (JIT is available)",
+  "jq-1.7.1-apple",
+  "awk version 20200816",
+  "2286cc55d7e6204f62288c50c72fa477480acada70e0471fed7643dcd8d9e1ad  .fire-build/firec"
+ ],
+ "differential": [
+  "test_fdu: 3098/3098 checks passed for /Users/runner/work/firelang/firelang/.fire-build/tools/fdu",
+  "test_ffd: 6041/6041 checks passed for /Users/runner/work/firelang/firelang/.fire-build/tools/ffd",
+  "test_fgrep: 34429/34429 checks passed for /Users/runner/work/firelang/firelang/.fire-build/tools/fgrep, 34353 of them with several threads",
+  "test_fjq: 8 comparisons skipped due to host jq limitations",
+  "test_fjq: 87983/87983 checks passed for /Users/runner/work/firelang/firelang/.fire-build/tools/fjq",
+  "test_fawk: 1394/1394 checks passed for /Users/runner/work/firelang/firelang/.fire-build/tools/fawk"
+ ],
+ "source_sha256": {
+  "before-idle.txt": "75f031cb86f3b88767365378c5685058265212dab2e977d5b0061da41f9a2696",
+  "blood.json": "e6a5925d8a04444f2be678e07895c70bbec1a412f80f331e7a18828e267ff9b2",
+  "fawk.axioms": "0ccc64bc087843c1f8b25bfe07346d30019bb199c0dd6cf58f4ccd2d017bf349",
+  "fawk.symbols": "cf23ab49c74ceed653c593ff83c271619d645508ccf27156bedb4b91c78a0e4c",
+  "fdu.axioms": "1a7db227a8dbda54782d1bd9ff9bb9ce131d411a1f24e3df985498619b28ff9d",
+  "fdu.symbols": "86bb001bc0f37d9f137b7d9c8010de22c3275cb85621c2878eac187a0f4a6746",
+  "ffd.axioms": "efc23694e8db78bf556eaa9ca92610dc064f1a5f70f9ce4ea4f30f29b1fd0c3f",
+  "ffd.symbols": "6605caa0c34d86242daaf8c2a94188e2f15ed061cb012dee5a9245ea4bf20548",
+  "fgrep.axioms": "70f8517303771b6885e2780174e2aab7b1d6076df2b210a7acec9774f0d860f3",
+  "fgrep.symbols": "23fdb45ff44e23c16e42485ac3cc865b0b1c066bf9057df1c092a6b3f3734c49",
+  "fjq.axioms": "50dd8b74757ef76b47f0122ac6f52c439a64d3a0c23c1400507b15f1c2c8a043",
+  "fjq.symbols": "3fb044b6d447395942940f857a4abd651ed7d2139b6fdbd6d5a0d96e3b899cd1",
+  "host.txt": "9b7fb017e3fe7947ef08bf7522cdc6af810592b06be1c9b7cd1277f09ff2c459",
+  "manifest.json": "17a1b12ccec2492352d444d35632e2e5e164c0b73c2012a1d0b6a2ad965f8b02",
+  "stale-1/before-idle.txt": "11d0e5f7aefdf85ffaead514cc72587f7ada16d3fb5578001cbf4b8c78e1f9d9",
+  "stale-1/blood.json": "671d2f267e5fdf98ce8148a17e6c1206800b46cc478863ea0b6fdbe7d5f4eb15",
+  "stale-2/blood.json": "a2942ada3531e70fc2dc8b1888726da0c9525b0ff735652d9c0dd2656df61913",
+  "stale-2/primary.idle.jsonl": "7b923f5ead067c26be45eee97e2508dfa4674f8b723c02df6ef46d6d624d0d54",
+  "stale-3/before-idle.txt": "3598026af03206317c353da887f5b8a7b821be1f40dc540b8f30aceaca75b50e",
+  "stale-3/blood.json": "de66f9cc7c5a77b16af7bba39670b92080ccb30772fe1df6d670143fedcaff86",
+  "tools.log": "435421c801f4845a2370f239cbc938585a3436c31db242950e8405b8288956b9"
+ }
+}

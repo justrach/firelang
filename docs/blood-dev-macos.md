@@ -2,6 +2,22 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Apple Silicon source builds on Fire c0eac523
+
+The [macOS 15 run](https://github.com/justrach/firelang/actions/runs/52423034481) verified all five [Blood dev executables at 807f3844](https://github.com/anomalyco/blood/commit/807f38444ba8deef4e29935a552ee95e1afccbee) immediately before launch at 01:29 UTC on December 29. Fire matched 44 of 44 primary file queries and Blood matched 41. Both file finders matched all seven four-worker searches. Blood differed on `awk-csv-group`, `awk-count-key` and `awk-log-stats`. Both passed the separate fileless control.
+
+The virtual M1 had three logical CPUs. It passed the opening CPU check with a minimum of 95% idle and median of 97.5%. The closing window fell to 13% and 22.5%, below the required 90% and 95%. **All timings are excluded.** See the [host checks, inputs and idle trace](evidence/macos-c0eac523/results.json) and [Fire proof and symbol disclosures](evidence/macos-c0eac523/disclosures.txt).
+
+The [macOS 26 run](https://github.com/justrach/firelang/actions/runs/52428096996) never started timing. Three builds were already stale at completion. The second build was current when it finished, but the Mac failed all four opening CPU checks before `dev` moved again. The [build records and CPU samples](evidence/macos-c0eac523/preflight-52428096996.json) show which commits each check saw.
+
+Both hosts built Fire from the seed compiler. Each passed 132,945 differential checks across five tools. Eight additional comparisons were skipped because of limitations in the host version of `jq`.
+
+### How the new build works
+
+[Blood's release scripts](https://github.com/anomalyco/blood/blob/807f38444ba8deef4e29935a552ee95e1afccbee/tools/release-tarball-lib.sh#L151-L170) support reusing a staged database. The [Fire comparison workflow](https://github.com/justrach/firelang/commit/c0eac523) loads the standard library, packages and five apps together once. Each worker then compiles in a private copy of the workspace and database. A new checkout starts from scratch. The build still verifies the pinned seed, tool versions and signatures, and checks the live commit and all five executable hashes before timing.
+
+On an M3 Ultra running macOS 27, we built Blood `807f3844` twice with seed `v0.0.26` and two build workers. Each signed executable from the new method was byte-identical to its counterpart from an independent single-app workspace. The hosted Mac produced different hashes, so this equivalence check applies only to the local pair. See the [two build records](evidence/macos-c0eac523/m3-builds.json) and [reproduction steps](../bench/dropin/README.md#build-blood-from-source-on-apple-silicon-or-linux-x64).
+
 ## Fire ef67b964 on Apple Silicon
 
 On **macOS 27** and **macOS 15**, Fire matched all 44 primary file queries and Blood matched 41. Both file finders passed all seven four-worker searches. Neither Mac qualified for a speed ranking.
