@@ -20,7 +20,7 @@ enum { POOL_CAP = 131072 };
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/attr.h>
-#include <sys/vnode.h>
+enum { FIRE_VT_APFS = 25 }; /* Darwin vtagtype. Zig ships sys/attr.h without sys/vnode.h. */
 enum { FIRE_VREG = 1, FIRE_VDIR = 2, FIRE_VLNK = 5 }; /* documented fsobj_type_t values from getattrlist(2) */
 /* What getattrlistbulk gives for an entry of which it gives all that is asked for, after its size and the bits. */
 typedef struct __attribute__((packed)) {
@@ -322,7 +322,7 @@ static inline __attribute__((always_inline)) FireBuffer *dir_entries(uint64_t fd
             if (!bad) {
                 uint64_t kind = dir ? FIRE_DT_DIR : e.obj == FIRE_VREG ? FIRE_DT_REG : FIRE_DT_LNK;
                 int64_t size = dir ? (int64_t)e.of.dir.inside + 1 : e.of.file.size, alloc = dir ? e.of.dir.alloc : e.of.file.alloc;
-                if (dir && (e.tag != VT_APFS || (e.flags & SF_SYNTHETIC) || e.ino <= 2)) size = 0;
+                if (dir && (e.tag != FIRE_VT_APFS || (e.flags & SF_SYNTHETIC) || e.ino <= 2)) size = 0;
                 count += pack_rec(dst, (uint64_t[]){kind, kind << 12 | (e.access & 07777U), dir ? 0 : e.of.file.links, (uint64_t)e.dev, e.ino,
                     size > 0 ? (uint64_t)size : 0, alloc > 0 ? ((uint64_t)alloc + 511) / 512 : 0, (uint64_t)n}, 64, entry + at, (size_t)n);
             } else count += (uint64_t)pack_stat_rec(dst, fd, entry + at, (uint64_t)n);

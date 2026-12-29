@@ -4,7 +4,7 @@
    with an error, without an attribute, of a mount point or a firmlink. */
 #include <stdio.h>
 #include <sys/syscall.h>
-#include <sys/vnode.h>
+enum vtagtype { VT_CIFS = 23, VT_APFS = 25 };
 typedef struct { int32_t attr_dataoffset; uint32_t attr_length; } attrreference_t;
 typedef struct { uint32_t commonattr, volattr, dirattr, fileattr, forkattr; } attribute_set_t;
 struct attrlist { uint16_t bitmapcount, reserved; uint32_t commonattr, volattr, dirattr, fileattr, forkattr; };

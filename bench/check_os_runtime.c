@@ -29,6 +29,12 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#if __has_include(<sys/vnode.h>)
+#include <sys/vnode.h>
+_Static_assert(VT_APFS == 25, "Darwin APFS object tag must match the cross-build ABI");
+#endif
+#endif
 #include <unistd.h>
 
 _Static_assert(sizeof(FireStat) == 14 * sizeof(uint64_t), "FireStat layout must match compiler stack slots");

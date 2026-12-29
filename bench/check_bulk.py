@@ -47,8 +47,6 @@ def compile_fdu(work):
     compile_fire(work, 'fdu', source.replace(SWITCH, SWITCH.replace('isMac()', 'true')))
     (work / 'include/sys').mkdir(parents=True)
     shutil.copy(ROOT / 'bench/os_mac_mock.h', work / 'include/sys/attr.h')
-    # Darwin's enum vtagtype from <sys/vnode.h>, used by both the encoder and the runtime.
-    (work / 'include/sys/vnode.h').write_text('#pragma once\nenum vtagtype { VT_CIFS = 23, VT_APFS = 25 };\n')
 
 
 def link_program(work, name, exe):
