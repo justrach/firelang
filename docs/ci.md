@@ -38,7 +38,7 @@ python3 -B bench/check_bulk.py
 python3 -B bench/check_audit_policy.py --require-lean --os-targets linux
 ```
 
-The full audit runs the five differential suites, proof cache, hbench, Lean and trust checks. Building the tools first makes their binary and differential checks available. Review any reported skips or inconclusive proofs. The separate proof workflow checks Lean and source policy without building the tools.
+The full audit runs the six differential suites, proof cache, hbench, Lean and trust checks. Building the tools first makes their binary and differential checks available. Review any reported skips or inconclusive proofs. The separate proof workflow checks Lean and source policy without building the tools.
 
 The Linux runtime job also runs `check_bulk.py`. It simulates Darwin bulk directory reads, compares `fdu` with GNU `du` and checks that deliberately broken record handling changes the result. The script checks every mutation site before deciding whether the host can run the simulator.
 
@@ -83,7 +83,9 @@ The interval optimization formerly called `wordIntervals` uses `thFu`, `tB` and 
 
 ## Utility and release coverage
 
-The [regression workflow](../.github/workflows/regressions.yml) runs the five reference suites on baseline Linux x64 and in a separate Linux x64-v3 job. The [download workflow](../.github/workflows/downloads.yml) exercises the packaged tools on native Linux ARM64 and macOS ARM64. The Windows smoke jobs exercise x64 and ARM64 archives. The release workflow uses the notes in `docs/releases/v<VERSION>.md` and checks that the tested commit is still the head of `main` before publishing.
+The [regression workflow](../.github/workflows/regressions.yml) runs the six reference suites on baseline Linux x64 and in a separate Linux x64-v3 job. The [download workflow](../.github/workflows/downloads.yml) exercises the packaged tools on native Linux ARM64 and macOS ARM64. The Windows smoke jobs exercise x64 and ARM64 archives. The release workflow uses the notes in `docs/releases/v<VERSION>.md` and checks that the tested commit is still the head of `main` before publishing.
+
+The [stream editor workflow](../.github/workflows/fsed.yml) builds one Fire source for macOS ARM64, Linux x64 and Windows x64. It verifies the xPack archive digest, compares `fsed` with GNU and Apple sed, and records a single-worker measurement only after both suites pass. Use the `fsed-macos` artifact to check host load, command arguments, corpus hashes, proof mode, imported symbols and linked libraries. Accept timings only when `idle.jsonl` ends with a successful command and `quiet_before_and_after` is true. Linux and Windows exercise the same 13 fixtures as the [Daytona runner](../tools/daytona_sed.py) without needing a cloud key.
 
 For independent Linux timing, dispatch [the held-out comparison](../.github/workflows/dropin-held.yml) on `main`. It records benchmark results separately from the build and conformance jobs.
 

@@ -46,6 +46,8 @@ The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) descr
 
 ## Verify the build
 
+[See the cross-platform test results and the first Linux VM measurements](../../docs/evidence/fsed-c3d7d2dc/README.md).
+
 The [differential tests](../../bench/dropin/test_fsed.py) compare output bytes, exit status, file contents, permissions and link targets. The [benchmark instructions](../../bench/dropin/README.md#stream-editor) cover seven distinct public files. The [manual workflow](../../.github/workflows/fsed.yml) checks both references on macOS, measures on a quiet host and runs the cross-built programs on Linux and Windows.
 
 For private Daytona guests, cross-build on a bootstrapped host with Zig. The runner uses a hidden prompt or the local `DAYTONA_API_KEY` environment variable. It sends the selected binary and fixed test data, checks output hashes and exit codes, and requires confirmed guest destruction.

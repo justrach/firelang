@@ -2,6 +2,24 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire c3d7d2dc and Blood dev ea26a5e1
+
+On macOS 27, we built all five tools from [Blood dev ea26a5e1](https://github.com/anomalyco/blood/commit/ea26a5e16660c6da58dc2b3803fc2ce23dfb1186) and checked the live branch and executable hashes before running the held-out correctness checks. Fire matched all 44 primary queries. Blood differed on three awk queries. **We have no speed comparison for this pair.** Neither CPU observation window qualified for timing.
+
+| Tool pair | Workers | Fire matched host | Blood matched host |
+| --- | ---: | ---: | ---: |
+| `ffd` and `bfd` | 4 | 7/7 | 7/7 |
+| `fdu` and `bdu` | 1 | 3/3 | 3/3 |
+| `fgrep` and `bgrep` | 1 | 12/12 | 12/12 |
+| `fjq` and `bjq` | 1 | 11/11 | 11/11 |
+| `fawk` and `bawk` | 1 | 11/11 | 8/11 |
+
+The [66 untimed checks](evidence/macos-c3d7d2dc/correctness.json) include other worker counts and additional source and awk queries. Both four-worker grep programs differed on the two broad recursive searches. In a diagnostic repeat the same records appeared in a different order, even between two executions of the reference. The original comparisons remain failures. Only parallel file-finder output allows sorting. With one worker, `ffd` matched all seven file searches byte for byte and `bfd` differed on all seven. See the [compiler and linker disclosures](evidence/macos-c3d7d2dc/disclosures.txt).
+
+## Freshness checks on Fire 8247f17d
+
+The [macOS 15 run](https://github.com/justrach/firelang/actions/runs/52438115747) passed 132,950 host checks. Eight additional comparisons needed features missing from the host `jq`. All five Blood tools were rebuilt from source on each of [four attempts](evidence/macos-8247f17d/preflight-52438115747.json). The first two builds were already stale when compilation finished. The third became stale while waiting for an idle host. The fourth reached a quiet window, but `dev` moved from `d5efada2` to `ea26a5e1` before the first command could run. These attempts produced no timings.
+
 ## Directory probes on Fire 21190de1
 
 The [updated `ffd` walker](https://github.com/justrach/firelang/commit/3769f40e7567d65144432287a1d59497fc1f5805) checks exact names while classifying directory entries. Like [Blood's directory scan](https://github.com/anomalyco/blood/blob/7a9b9266f5f94bd7bc1d6673b16c8b03aa22ce1d/pkg/walk/raw_walk.blood#L216-L225), it distinguishes ignore files and repository markers from ordinary dotfiles. A `.gitignore` can still change how we handle its siblings. A `.gitignore2` alone no longer forces a second pass.

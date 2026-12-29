@@ -20,7 +20,7 @@ Omit `--sed-reference` for the host default. Each script gets a different public
 
 ## Conformance Suites
 
-Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]` and compares **stdout**, **stderr presence on errors**, and **exit code** byte-for-byte against the host reference tool with **zero custom flags** and **zero output-rewriting normalizers**. Recursive grep checks preserve the order of stdout even with four workers. The optional ripgrep candidate runs with `-j 1` to match the serial system grep.
+Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]`. The suites compare **raw stdout and exit status** against the reference with the same flags. Individual suites also check error diagnostics or file effects. Recursive grep checks preserve the order of stdout even with four workers. The optional ripgrep candidate runs with `-j 1` to match the serial system grep.
 
 | Script | Reference Tool | Key Covered Semantics |
 |---|---|---|
@@ -39,6 +39,7 @@ python3 -B bench/dropin/test_ffd.py "$(command -v fd)"
 python3 -B bench/dropin/test_fgrep.py /usr/bin/grep
 python3 -B bench/dropin/test_fjq.py /usr/bin/jq
 python3 -B bench/dropin/test_fawk.py /usr/bin/awk
+python3 -B bench/dropin/test_fsed.py /usr/bin/sed
 ```
 
 Notes:
