@@ -116,10 +116,15 @@ partial def same(m: MutBytes, a: u64, b: u64, n: u64) : bool :=
     Bit.and(Bit.xor(byteGet64(m,a),byteGet64(m,b)),sub(Bit.shl(1,mul(n,8)),1)) = 0
   else
   if g(m,a) != g(m,b) then false else same(m,add(a,1),add(b,1),n-1)
--- Subtract one from each byte of the XOR. The first high bit that was
--- clear before subtraction identifies the first matching byte.
+-- Check 64 bytes at a time, then whole words, then the last few bytes.
+-- In a word, the first high bit set by subtracting one in each XOR
+-- lane identifies the first matching byte.
 partial def sFindWord(m: MutBytes, i: u64, stop: u64, word: u64) : u64 :=
   if i >= stop then stop else
+  if stop - i >= 64 && byteLen(m) >= 64 && i <= byteLen(m) - 64 then
+    let mask := byteEqMask(m, i, Bit.and(word,255));
+    if mask != 0 then i + ctz(mask) else sFindWord(m,i+64,stop,word)
+  else
   if stop - i < 8 then
     if g(m,i) = Bit.and(word,255) then i else sFindWord(m,i+1,stop,word)
   else
@@ -672,6 +677,8 @@ def rxAtom(m: MutBytes, rx: u64, list: u64, i: u64, end: u64, depth: u64, op: u6
     -- The reference can replay an empty group. Its argument remains
     -- the group number. Keep the parse-time flag in the unused tag.
     let empty := has(r(m, add(rx, 56)), Bit.shl(1, add(16, id)));
+    -- Bits 33..41 record all reference targets, including nonempty ones.
+    let targets := w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), Bit.shl(1, add(32, id))));
     -- Collect the nullable groups actually referenced. Bit zero marks
     -- a reference even if it can never match empty.
     let h := w(m, add(rx, 40), Bit.or(r(m, add(rx, 40)), if empty then Bit.shl(1, id) else 1));
@@ -838,6 +845,8 @@ partial def rxRead(m: MutBytes, rx: u64, i: u64, end: u64, list: u64, alts: u64,
 -- 16 replays a capture, 17 saves a tag, 18 splits and 0 accepts.
 -- Op 21 excludes a second nullable path. Ops 22 and 23 finish optional
 -- or looping groups in GNU mode, preserving the prior capture on empty.
+-- Op 25 starts a finite list of optional copies. Op 24 restricts
+-- references to the captures that changed on an intermediate exit.
 -- Variable-width Darwin alternatives append the start and first tags to
 -- each instruction, used only when comparing threads at the same position.
 def rxInstr(m: MutBytes, rx: u64, op: u64, arg: u64, next: u64) : u64 :=
@@ -864,6 +873,45 @@ theorem sedRestoreSlot(id: u64, checkpoint: bool, copy: bool) :
     Bit.and(rxRestoreSlot(id, checkpoint, copy), 255) = mul(id, 16) &&
     has(rxRestoreSlot(id, checkpoint, copy), 256) = checkpoint &&
     has(rxRestoreSlot(id, checkpoint, copy), 512) = (checkpoint && copy) := by decide
+
+def rxBoundedFlag() : u64 := Bit.shl(1, 48)
+def rxBoundedSlot() : u64 := 1360
+
+def rxGroupRange(first: u64, last: u64) : u64 :=
+  if first = 0 || first > last || last > 9 then 0 else
+  sub(Bit.shl(1, add(last, 1)), Bit.shl(1, first))
+
+theorem sedGroupRange(first: u64, last: u64, id: u64) :
+  first > 0 && first <= last && last <= 9 && id <= 9 →
+    has(rxGroupRange(first, last), rxCaptureBit(id)) = (first <= id && id <= last) := by decide
+
+-- In a GNU bounded repeat with several optional copies, a later reference
+-- can replay the required prefix alone or the complete optional suffix.
+-- Partial suffixes can still produce captures for a replacement. Compile
+-- the optional copies as nested choices, with one shared intermediate
+-- exit. Keep nullable captures on their rollback path.
+def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies: u64, part: u64) : u64 :=
+  if copies < 2 || r(m, node) != 17 || !rxGnu(m) then rxInstr(m, rx, 18, next, part) else
+  let info := r(m, add(rx, 56));
+  let referenced := Bit.shr(info, 32);
+  let nullable := Bit.shr(info, 16);
+  let owner := r(m, add(node, 40));
+  let groups := rxGroupRange(owner, min2(9, r(m, add(node, 48))));
+  let targets := Bit.and(groups, Bit.and(referenced, Bit.xor(nullable, none())));
+  if targets = 0 || rxNullable(m, r(m, add(node, 8))) then rxInstr(m, rx, 18, next, part) else
+  -- Copies are emitted right to left. Later splits bypass to the
+  -- intermediate exit. The first skips all optional copies at once.
+  -- The next split (18) stores the shared exit (24) in its argument.
+  -- The exit's next instruction rejoins the rest of the expression.
+  let first := add(built, 1) = copies;
+  let skip := if built = 0 then
+    let mark := w(m, add(rx, 56), Bit.or(info, rxBoundedFlag()));
+    rxInstr(m, rx, 24, Bit.or(Bit.shl(owner, 16), targets), next)
+  else
+    let exit := r(m, add(next, 8));
+    if first then r(m, add(exit, 16)) else exit;
+  let take := if first then rxInstr(m, rx, 25, owner, part) else part;
+  rxInstr(m, rx, 18, skip, take)
 
 -- For a list of choices, built is the entry of the arms already emitted.
 -- For a concatenation, built counts copies of the current atom.
@@ -915,7 +963,9 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
   if r(m, sErr()) != 0 then 0 else
   let patched := if loop then w(m, add(after, 16), part) else 0;
   let head := if loop && least = 0 then after else
-              if most != none() && built < sub(most, least) then rxInstr(m, rx, 18, next, part) else part;
+              if most != none() && built < sub(most, least) then
+                rxBoundedFork(m, rx, node, next, built, sub(most, least), part)
+              else part;
   rxEmit(m, rx, node, head, add(built, 1), repeated)
 
 partial def rxPlain(m: MutBytes, i: u64, end: u64, ere: bool) : bool :=
@@ -1015,7 +1065,9 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
 -- A thread holds its pc, a backreference's end (or zero), the match start,
 -- the remaining empty steps for backreferences and any capture offsets.
 -- Bytes 1024..1183 hold the best answer and 1200..1343 its first-iteration
--- priorities when needed. The running thread uses at most 1600..2000.
+-- priorities when needed. The running thread uses at most 1600..2047.
+-- Slot 1360 points to a final reference mask and packed starting offsets
+-- for finite optional lists. Initial and retry frames permit every group.
 -- After the capture offsets, a thread may hold either Darwin priority tags
 -- or the GNU capture offsets at its last nonempty group close.
 -- For GNU backreferences, 1368 marks referenced groups reachable without
@@ -1048,6 +1100,17 @@ theorem sedReplayFlagFits(groups: u64) :
   groups <= 9 →
     add(rxFrame(), add(rxThreadBytes(groups, 0, 0), rxReplayBytes(0))) <= 1784 := by decide
 
+def rxBoundedBytes(groups: u64) : u64 := mul(8, add(1, Bit.shr(add(groups, 1), 1)))
+def rxBoundedOffset(owner: u64) : u64 := mul(8, Bit.shr(add(owner, 1), 1))
+
+theorem sedBoundedFrameFits(groups: u64) :
+  groups <= 9 →
+    add(rxFrame(), add(add(rxThreadBytes(groups, 0, mul(16, groups)), rxReplayBytes(groups)), rxBoundedBytes(groups))) <= 2048 := by decide
+
+theorem sedBoundedOffset(owner: u64, groups: u64) :
+  owner > 0 && owner <= groups && groups <= 9 →
+    rxBoundedOffset(owner) >= 8 && add(rxBoundedOffset(owner), 8) <= rxBoundedBytes(groups) := by decide
+
 def rxPair(start: u64, stop: u64) : u64 := Bit.or(start, Bit.shl(stop, 32))
 def rxPairStart(pair: u64) : u64 := Bit.and(pair, 4294967295)
 def rxPairEnd(pair: u64) : u64 := Bit.shr(pair, 32)
@@ -1058,6 +1121,28 @@ theorem sedReplayPair(start: u64, stop: u64) :
   start <= stop && stop <= 268435456 →
     rxPairStart(rxPair(start, stop)) = start &&
     rxPairEnd(rxPair(start, stop)) = stop && rxPair(start, stop) != none() := by decide
+
+def rxSaveBound(pair: u64, owner: u64, at: u64) : u64 :=
+  if has(owner, 1) then rxPair(at, rxPairEnd(pair)) else rxPair(rxPairStart(pair), at)
+def rxLoadBound(pair: u64, owner: u64) : u64 :=
+  if has(owner, 1) then rxPairStart(pair) else rxPairEnd(pair)
+
+theorem sedBoundedPair(pair: u64, owner: u64, at: u64) :
+  at <= 268435456 →
+    rxLoadBound(rxSaveBound(pair, owner, at), owner) = at &&
+    rxLoadBound(rxSaveBound(pair, owner, at), add(owner, 1)) = rxLoadBound(pair, add(owner, 1)) := by decide
+
+-- An alternative may have left a nested capture from the required
+-- prefix intact. Only nonempty captures opened since the first optional
+-- copy belong to the partial suffix.
+def rxPartialGroups(m: MutBytes, id: u64, targets: u64, start: u64, enabled: u64) : u64
+  decreases id
+:=
+  if id = 0 then enabled else
+  let bit := rxCaptureBit(id);
+  let pos := r(m, add(1616, mul(16, id)));
+  let keep := if has(targets, bit) && pos != none() && pos >= start then Bit.and(enabled, Bit.xor(bit, none())) else enabled;
+  rxPartialGroups(m, id - 1, targets, start, keep)
 
 partial def rxPrevious(m: MutBytes, at: u64, lo: u64, n: u64) : u64 :=
   if at <= lo || n = 0 || !rcTrail(g(m, at)) then at else rxPrevious(m, sub(at, 1), lo, sub(n, 1))
@@ -1112,6 +1197,8 @@ def rxNextRetry(m: MutBytes, at: u64) : u64 :=
 -- otherwise the word identifies the first retryable reference by byte
 -- position and visit number. Arena offsets fit in 32 bits.
 def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
+  let enabled := r(m, rxBoundedSlot());
+  if enabled != 0 && !has(r(m, enabled), rxCaptureBit(group)) then none() else
   let a := r(m, add(1616, mul(group, 16)));
   let b := r(m, add(1624, mul(group, 16)));
   let replay := rxReplay(m, a, b, i, flags);
@@ -1249,6 +1336,14 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
   if op = 18 then
     let saved := rxEnqueue(m, rxStack(), arg, 0, less);
     if r(m, sErr()) != 0 then 0 else rxVisit(m, next, at, out, less)
+  else if op = 24 || op = 25 then
+    let enabled := r(m, rxBoundedSlot());
+    if enabled = 0 then fault(m, 4) else
+    let owner := if op = 25 then arg else Bit.shr(arg, 16);
+    let dst := add(enabled, rxBoundedOffset(owner));
+    let state := if op = 25 then w(m, dst, rxSaveBound(r(m, dst), owner, at)) else
+      w(m, enabled, rxPartialGroups(m, r(m, 1488), arg, rxLoadBound(r(m, dst), owner), r(m, enabled)));
+    rxVisit(m, next, at, out, less)
   else if op = 17 then
     let dst := add(1616, Bit.and(arg, 255));
     -- The low byte selects the capture offset. The next nibble is the
@@ -1261,6 +1356,10 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     let tag := add(dst, tags);
     let save := if tags = 0 || r(m, tag) != none() then 0 else w(m, tag, at);
     let b := w(m, dst, at);
+    -- A fresh close supersedes an earlier, partial capture.
+    let enabled := r(m, rxBoundedSlot());
+    let allow := if enabled = 0 || !has(arg, 8) then 0 else
+      w(m, enabled, rxMarkClosed(r(m, enabled), Bit.shr(Bit.and(arg, 240), 4)));
     let raw := r(m, 1376);
     let n := r(m, 1448);
     let saveRaw := if raw = 0 || n = 0 then 0 else
@@ -1444,7 +1543,9 @@ def rxFindPart(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64, capture: bool)
   let refs := w(m, 1368, r(m, add(rx, 40)));
   let raw := w(m, 1376, if refs > 1 || (extra != 0 && refs != 0) then add(rxFrame(), len) else 0);
   let stored := if extra = 0 then 0 else groups;
-  let sz := w(m, 1424, if raw = 0 then len else add(len, rxReplayBytes(stored)));
+  let bytes := if raw = 0 then len else add(len, rxReplayBytes(stored));
+  let enabled := w(m, rxBoundedSlot(), if has(r(m, add(rx, 56)), rxBoundedFlag()) then add(rxFrame(), bytes) else 0);
+  let sz := w(m, 1424, if enabled = 0 then bytes else add(bytes, rxBoundedBytes(groups)));
   let cap := w(m, 1456, if refs = 0 then none() else add(r(m, add(rx, 64)), 1));
   let stack := bufClear(m, rxStack());
   let current := bufClear(m, rxA());
@@ -1849,16 +1950,36 @@ def subPrepare(m: MutBytes, ip: u64) : u64 :=
   let rx := r(m, add(ip, 72));
   if rx = 0 || has(modes, 32) then 0 else subCheck(m, r(m, add(ip, 120)), rxGroups(m, rx))
 
+-- The mask selects possible starts, including the last one in the
+-- block. A partial match does not rule out any overlapping starts.
+partial def subInterior(m: MutBytes, base: u64, mask: u64, key: u64, inner: u64) : u64 :=
+  if mask = 0 then none() else
+  let hit := add(base, ctz(mask));
+  if inner = 0 || same(m, add(hit, 1), add(key, 1), inner) then hit else
+  subInterior(m, base, Bit.and(mask, sub(mask, 1)), key, inner)
+
+-- The last byte of the needle can lie in a later block. Bound both
+-- loads by the end of the record. Leave a short tail to the word scan.
+partial def subEnds(m: MutBytes, i: u64, limit: u64, key: u64, last: u64, first: u64, final: u64) : u64 :=
+  if i >= limit then limit else
+  if limit - i < 64 || byteLen(m) < 64 || i > byteLen(m) - 64 || last > byteLen(m) - 64 - i then
+    let hit := find(m, i, limit, first);
+    if hit >= limit || (g(m, add(hit, last)) = final &&
+        (last = 1 || same(m, add(hit, 1), add(key, 1), sub(last, 1)))) then hit else
+    subEnds(m, add(hit, 1), limit, key, last, first, final)
+  else
+    let mask := Bit.and(byteEqMask(m, i, first), byteEqMask(m, i + last, final));
+    let hit := if mask = 0 then none() else subInterior(m, i, mask, key, sub(last, 1));
+    if hit < limit then hit else subEnds(m, i + 64, limit, key, last, first, final)
+
 -- Find a nonempty literal without crossing the end of the record.
-partial def subFindLiteral(m: MutBytes, src: u64, hi: u64, needle: u64, n: u64) : u64 :=
+def subFindLiteral(m: MutBytes, src: u64, hi: u64, needle: u64, n: u64) : u64 :=
   if src >= hi || n = 0 || n > sub(hi, src) then hi else
   if n = 1 then find(m, src, hi, g(m, needle)) else
   let last := sub(n, 1);
   let limit := sub(hi, last);
-  let hit := find(m, src, limit, g(m, needle));
-  if hit >= limit then hi else
-  if g(m, add(hit, last)) = g(m, add(needle, last)) && (n = 2 || same(m, add(hit, 1), add(needle, 1), sub(n, 2))) then hit else
-  subFindLiteral(m, add(hit, 1), hi, needle, n)
+  let hit := subEnds(m, src, limit, needle, last, g(m, needle), g(m, add(needle, last)));
+  if hit >= limit then hi else hit
 
 def subCont(m: MutBytes, c: u64) : u64 := bufPut(m, tmp(), add(128, Bit.and(c, 63)))
 

@@ -26,6 +26,12 @@ macOS defaults to Apple sed syntax. In Apple mode, `fsed` reads the system versi
 * Edit with `s`, `y`, `a`, `i`, `c`, `d`, `D` and `z`. Use capture references, occurrence numbers, global replacement, case conversion and GNU regular expression modifiers. Combine records with `n`, `N`, `h`, `H`, `g`, `G` and `x`.
 * Inspect output with `p`, `P`, `l`, `=` and `F`. Work with files using `r`, `R`, `w` and `W`. GNU mode handles `v`, `q` and `Q` with version or status arguments where applicable.
 
+In GNU mode a repeated group can expose different captures to the search pattern and to the replacement. For example, this script leaves `src/src/file` unchanged and shortens `src/lib/lib/file` to `src/lib/file`. The reference to group 2 in the pattern can use the second optional copy when both copies matched.
+
+```sh
+printf 'src/src/file\nsrc/lib/lib/file\n' | fsed --gnu -E 's#^(([^/]+/){0,2})\2#\1#'
+```
+
 ## Changing files and running commands
 
 Preview the output first. To keep a backup on macOS or Linux, run `fsed --gnu -i.bak 's/old/new/g' notes.txt`. Apple syntax takes a separate suffix, as in `fsed -i .bak 's/old/new/g' notes.txt`. GNU `--follow-symlinks` edits a link's target. Without that option a GNU edit replaces the link.
@@ -33,6 +39,8 @@ Preview the output first. To keep a backup on macOS or Linux, run `fsed --gnu -i
 Only use trusted scripts and data with GNU `e` or the `e` flag on a substitution. Those commands run shell input. GNU `--sandbox` rejects script commands that run programs or open additional files. It still accepts explicitly named input and script files and the command-line in-place option.
 
 The [Fire source](pure/fsed.fire) implements parsing, matching, execution and buffered I/O. Its 128 KiB input windows can split a record. The interpreter carries the pattern and instruction pointer into the next window. It batches complete records when script operations allow it. The working arena has a 256 MiB limit across live data, scripts and allocation history. File size can exceed this limit. An unusually large pattern, hold space or expression can exhaust it.
+
+For literal substitutions, `fsed` can test 64 possible starting positions at a time. It compares the first and last bytes, checks the bytes between them and uses a shorter scan at the end of each record. Overlapping candidates are checked in order. Replacement text is never searched again by the same substitution.
 
 The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) describes the checked Fire boundary. The OS shims and programs invoked through `Proc.run` are unproved. In-place edits use standard POSIX programs with separate arguments for paths, including `mktemp`, `ln`, `chmod`, `chown`, `mv`, `rm` and `rmdir`. Link resolution uses `readlink`. Only explicit shell commands use `/bin/sh`.
 

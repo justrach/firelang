@@ -313,6 +313,18 @@ def stream(s):
         data = b'x' * (n - 3) + b'end\nmid\nafter end'
         s.check(['s/end/<&>/g'], data)
         s.check(['-n', '1h;3G;3p'], data)
+    # Candidates straddle mask blocks and the last bytes of a read.
+    # Matching endpoints alone are insufficient. The second start can
+    # overlap the first, and replacement bytes must never be searched.
+    edges = (0, 1, 62, 63, 64, 65, 126, 127, 128, 131068, 131071, 131072)
+    spans = b''.join(b'x' * n + b'aaabaXaba\n' for n in edges) + b'aabaaaba'
+    for script in ('s/aba/aba!/g', 's/aba/XYZ/g', 's/aba//g', 's/aba/!/2',
+                   's/aa/AAA/g', 's/a/A/g'):
+        s.check([script], spans)
+    for gap in (62, 63, 64, 65, 127):
+        needle = 'a' + 'b' * gap + 'a'
+        data = (b'a' * 63 + needle.encode() + b'a' * 130 + b'\n') * 3
+        s.check(['s/' + needle + '/hit/g'], data)
     # Exercise both sides of the complete-record batches. The final group
     # is deliberately incomplete and the input crosses multiple reads.
     for size in (131070, 131071, 131072):
@@ -400,6 +412,25 @@ def gnu_extensions(s):
     s.check(['-E', r's/((a*)?b)*\2$/[&]/'], starts)
     s.check(['-E', r's/x((a*)?b)*\2/[&]/g'], b'xxb\nxa\nxaxba\nxxaba\n')
     s.check(['-n', '-E', r'/((^)b)*\2x/p'], b'x\nzx\nzxx\nbx\n')
+    # Check GNU references to nonempty groups at both ends of a finite
+    # interval. Intermediate copies can still supply replacement text.
+    extensions = b'report.csv.csv\narchive.tar.gz.gz\nindex.html\n'
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/(([.][^.]+){0,2})\2$/\1/'], extensions)
+    s.check([r's/\(\([.][^.]\+\)\{0,2\}\)\2$/\1/'], extensions)
+    paths = b'src/src/file\nsrc/lib/lib/file\nsrc/lib/gen/gen/file\nsrc/lib/file\n'
+    s.check(['-E', r's#^(([^/]+/){1,3})\2#\1#'], paths)
+    s.check(['-nE', r'\#^(([^/]+)/){1,3}\2/#p'], paths)
+    s.check(['-E', r's/^([a-z]){0,2}(\1|z)$/[\1:\2]/'], b'aa\nabb\naz\nz\nbaz\n')
+    s.check(['-E', r's/^([a-z]){0,2}([0-9])\2$/[\1:\2]/'], b'a11\nab22\n')
+    s.check(['-E', r's/^([a-z]){0,2}$/[\1]/'], b'a\nab\nabc\n')
+    s.check(['-E', r's/^(([a-z]){0,2}:)*\2$/[\1:\2]/'], b'a:a\nab:b\na:bc:c\nab:c:c\n')
+    s.check(['-E', r's/^()()()()()()()()([a-z]){0,3}\9$/[\9]/'], b'aa\nabb\nabcc\n')
+    # A skipped alternative keeps the preceding capture. The second case
+    # exercises the final packed slot alongside raw and replay histories.
+    s.check(['-E', r's/^(([ab])|c){1,4}\2$/[\1:\2]/'], b'aa\naca\nacca\nabcb\naccca\n')
+    s.check(['-E', r's/^((a*)?b)*\2()()()()()()([xy]){0,3}\9$/[\1:\2:\9]/'],
+            b'bbxyyy\nbxxyy\nbxx\nabaxyxx\nabbaxxyy\n')
     # A local bypass for a required copy restores the original offsets.
     s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], b'abab\nbabab\n')
     s.check(['-E', r's/((a*)?b)*(a*){1,2}\3/(&:\1:\2:\3)/g'], b'aba\nbababa\n')
