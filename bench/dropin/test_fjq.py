@@ -1506,12 +1506,27 @@ def check_stream(ref_jq, candidate, work, env):
     """--stream and --stream-errors: what jq gives before an error, and where it goes on after one."""
     passed = 0
 
+    # jq 1.7.1 checks the second byte of a bare "n" before its length.
+    # Make fresh and recycled allocations deterministic for both processes.
+    # This environment is local to correctness checks, never used for timing.
+    if sys.platform.startswith('linux'):
+        env = dict(env, MALLOC_PERTURB_='165', GLIBC_TUNABLES='glibc.malloc.tcache_count=0')
+    files = ('one.json', 'two.json')
+
     def agree(args, text):
         nonlocal passed
         ref, cand = (run_with_input([str(tool), *args], cwd=work, env=env, input=text, capture_output=True, timeout=60) for tool in (ref_jq, candidate))
         if not died(ref, cand, args) and (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
-            differ(f'stream: args={args!r} text={str(text)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
+            data = text if text is not None else {name: (work / name).read_bytes() for name in files}
+            differ(f'stream: args={args!r} input={str(data)[:2000]}\njq  ={str(ref)[-2000:]}\nhere={str(cand)[-2000:]}')
         passed += 1
+
+    # A one-byte token is not the "nu" prefix of null. Keep the original
+    # two-file failure alongside valid null and a truncated literal.
+    (work / files[1]).write_bytes(b'1\n')
+    for token in (b'n', b'nu', b'null'):
+        (work / files[0]).write_bytes(b'[]' + token + b'"k"\n')
+        agree(['--stream', '-nc', '[inputs]', *files], None)
 
     for text in STREAM_ERRORS:
         for args in STREAM_PROGRAMS:
@@ -1525,9 +1540,9 @@ def check_stream(ref_jq, candidate, work, env):
         option, args = rng.choice([('--stream', rng.choice(STREAM_PROGRAMS)), ('--stream-errors', rng.choice([a for a in STREAM_PROGRAMS if 'line' not in a[-1]]))])
         agree([option, *args], text.encode())
         if '-s' not in args or option == '--stream':
-            for name in ('one.json', 'two.json'):
+            for name in files:
                 (work / name).write_bytes(stream_text(rng).encode() + b'\n')
-            agree([option, *args, 'one.json', 'two.json'], None)
+            agree([option, *args, *files], None)
     # deeper than a text without --stream may be, and long ones where the error comes last
     agree(['--stream', '-c', '.'], b'[' * 2000 + b'1' + b']' * 2000)
     agree(['--stream', '-c', '.'], b'[' * 100000)

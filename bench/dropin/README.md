@@ -407,6 +407,10 @@ Passing `--blood-dir DIR` adds `bdu -j N`, `bfd -j N`, `bgrep --no-config -j N` 
 
 Every tool runs with `LC_ALL=C` unless `--locale C.UTF-8` is given, and so do the suites and the random searches above, except for the cases of `test_fgrep.py`, `fuzz_fgrep.py`, `test_fawk.py` and `fuzz_fawk.py` about characters. `fawk` has the output of GNU awk in both. `ffd` and `fjq` work on characters in every locale. `fgrep` works on characters if the name of the locale says UTF-8 (`en_US.UTF-8`, `C.utf8`), whether that locale is installed or not, and on bytes otherwise, also with a locale for Latin-1; GNU grep falls back to `C` if a locale is not installed. Its tables are those of Unicode 15.1, as in glibc 2.39. Bytes that are no character match nothing, and a line that has some is not printed without `-a`; the message that the file is binary takes its place, as with GNU grep. A range like `[а-я]` goes by code point, where GNU grep, depending on the locale, sorts otherwise or reports an invalid collation character. What else is known to differ stands at the top of `test_fgrep.py`.
 
+### Reproducing streaming JSON errors
+
+For a one-byte `n` token, [jq 1.7.1](https://github.com/jqlang/jq/blob/jq-1.7.1/src/jv_parse.c#L510-L525) can read a second byte before checking the token length. On Ubuntu the same two files produced two different diagnostics. The Linux stream tests set `MALLOC_PERTURB_=165` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=0` for **both** programs so glibc initializes recycled allocations too. The tests still compare the complete stdout, stderr and exit status. The timing harness uses its usual environment. Fire checks the token length first, as does [jq 1.8.1](https://github.com/jqlang/jq/blob/jq-1.8.1/src/jv_parse.c#L512-L527).
+
 ### Where `fjq` differs from jq 1.7.1
 
 - The paths of modules and of `-L` that are printed have no `.` and `..` in them, but symbolic links in them stay.
