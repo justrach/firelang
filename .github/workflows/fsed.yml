@@ -2,6 +2,10 @@ name: Stream editor compatibility and measurements
 on:
   workflow_dispatch:
     inputs:
+      macos_26:
+        description: Use Apple Silicon on macOS 26 instead of the macOS 15 release image
+        type: boolean
+        default: false
       compatibility_only:
         description: Check macOS, Linux and Windows compatibility without collecting timings
         type: boolean
@@ -12,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_26 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
