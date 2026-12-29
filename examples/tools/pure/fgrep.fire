@@ -10443,7 +10443,10 @@ partial def searchLines(a: MutBytes, io: ByteBuf, stop: u64, clean: u64) : ByteB
     let i2 := if hit then io else putPending(a, io, stop);
     let v := moveTo(a, stop, stop);
     i2
-  ) else if byteGet64(a, O_COUNT()) != 0 then (
+  -- With -v -o, matches can be printed only on context lines. Even
+  -- -C0 can emit group separators, so keep that on the grouping path.
+  ) else if byteGet64(a, O_COUNT()) != 0 ||
+            (byteGet64(a, O_ONLY()) != 0 && byteGet64(a, O_INVERT()) != 0 && byteGet64(a, O_HASCTX()) = 0) then (
     let u0 := byteSet64(a, F_DIRTY(), NONE());
     let u1 := byteSet64(a, F_CLEAN(), if checksLines(a) then clean else NONE());
     let n := countSelected(a, byteBufBytes(io), pos, stop);
@@ -12366,7 +12369,10 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let sel := if bref then all else trimAll(a, all, 0, 0);
   let v2 := byteSet64(a, R_SEL(), sel);
   let w5 := byteSet64(a, G_ECHO(), if refs && (!utf8 || byteGet64(a, O_ICASE()) = 0) && nNext(a, full) = 0 && nOp(a, full) = T_CAT() then echoOf(a, nX(a, full), nX(a, full), 0) else 0);
-  let show := (byteGet64(a, O_ONLY()) != 0 || byteGet64(a, O_COLOR()) != 0) && byteGet64(a, O_FIRST()) = 0 && byteGet64(a, O_COUNT()) = 0;
+  -- Only build the printing matchers when a displayed line can match.
+  let show := (byteGet64(a, O_ONLY()) != 0 || byteGet64(a, O_COLOR()) != 0)
+              && byteGet64(a, O_FIRST()) = 0 && byteGet64(a, O_COUNT()) = 0
+              && (byteGet64(a, O_INVERT()) = 0 || byteGet64(a, O_BEFORE()) != 0 || byteGet64(a, O_AFTER()) != 0);
   let v1 := byteSet64(a, G_SHOW(), if show then 1 else 0);
   -- with -w the printer checks the word boundaries of the matches itself
   let split := (show || look || bref) && word;

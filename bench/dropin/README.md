@@ -45,7 +45,8 @@ python3 -B bench/dropin/test_fsed.py /usr/bin/sed
 Notes:
 - **Emulators**: `test_fawk.py` gives a program that runs in an emulator more time, and `test_fgrep.py` leaves out one limit of its memory. They see an emulated program by the processor that it is for. Set `FIRE_EMULATED=1` where that does not show it, as for x64 programs that `qemu-x86_64 -cpu qemu64` runs on an x64 host.
 - **macOS `du -b`**: Stock `/usr/bin/du` lacks GNU `-b`. When `candidate` is `/usr/bin/du` itself and `gdu` is absent, `test_fdu.py` logs and skips `-b` cases while enforcing the strict Python GNU-`du -b` oracle (file and symlink `st_size`, nothing for directories, hard links once) for `fdu` and all other candidates.
-- **`fgrep` vs `rg`**: `fgrep` targets POSIX/GNU `grep` semantics (`/usr/bin/grep`). If `/opt/homebrew/bin/rg` is passed to `test_fgrep.py`, grep-only colliding flags (`-E` encoding vs ERE, `-r` replace vs recursive, zero-count `-c`, multi-file `<stdin>` prefix) are explicitly skipped and logged; `fdu`/`fgrep` candidates run 100% of cases with zero skips.
+- **Choosing the grep reference**. The suite uses the host `grep` for common flags and runs GNU-specific cases when GNU grep is available as the reference. It reports skipped cases, including flag conflicts when the candidate is `rg` (`-E`, `-r`, zero-count `-c` and multi-file input prefixes).
+- **Inverted matches**. Fire follows GNU grep for `-v -o`. Without context, selected lines have no matching substring to print. Fire can still return success when it selects a line. Apple grep and ripgrep can print the whole selected line here. With context, `fgrep` can print matches on neighboring lines.
 
 ### Real-World & Differential Fuzz Suite (`test_realworld_fuzz.py`)
 

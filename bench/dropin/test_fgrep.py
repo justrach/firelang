@@ -908,7 +908,7 @@ def check_left_input(ref_grep, candidate, work, env):
             cat.stdout.close()
             return done.returncode, done.stdout, messages(done.stderr), cat.wait(30)
     cases = [args.split() for args in (
-        '5', '-m1 5', '-m2 5', '-m3 -c 5', '-m1 -A2 5', '-m2 -C1 5', '-m1 -v 5', '-m2 -v 5', '-m5000 -v 5', '-m1 -n -o 5', '-m1 -b 5', '-m2 -v 7', '-m1 -z 5',
+        '5', '-m1 5', '-m2 5', '-m3 -c 5', '-m1 -A2 5', '-m2 -C1 5', '-m1 -v 5', '-m1 -v -o 5', '-m2 -v 5', '-m5000 -v 5', '-m1 -n -o 5', '-m1 -b 5', '-m2 -v 7', '-m1 -z 5',
         '-m1 k', '-m9000 k', '-m9001 k', '-m1 zz', '-m9 -A1 1999[89]', '-m300000 5', '-m0 5', '-m0 -L 5', '-m0 -c 5', '-c 5', '-c -v 5', '-a -m2 5', '-I 5', '-I -m1 5', '-q 5', '-l 5', '-L 5',
         '-q -m1 5', '-l -m2 5', '-l -v 5', '-L zz', '-q k', '-l k', '-L -m1 k', '-q 199999', '-l 98766', '-m1 5 - -', '-m2 -H 5 - in_few', '-l 5 - -', '-m1 -f in_open_end')]
     passed = 0
@@ -1054,6 +1054,11 @@ GNU_CASES = [
     ('-v -o, no line selected', ['-v', '-o', ''], EDGE_TEXT),
     ('-v -o -C 1', ['-v', '-o', '-n', '-b', '-C', '1', 'foo'], EDGE_TEXT),
     ('-v -o -c', ['-v', '-o', '-c', 'foo'], EDGE_TEXT),
+    *[('inverted output ' + ' '.join(args), ['-v', '-n', '-b', *args, 'aa'], b'aa\nb\naa aa\nc\n')
+      for args in (['-o'], ['-o', '-m1'], ['-o', '--color=always'], ['--color=always'],
+                   ['-o', '-A1'], ['-o', '-B1'], ['-o', '-C1'], ['-o', '-C0'], ['--color=always', '-C1'])],
+    ('-v -o zero records', ['-v', '-o', '-z', 'aa'], b'aa\0b\0aa\0c\0'),
+    ('-v -o binary', ['-v', '-o', 'aa'], b'aa\nb\0c\naa\n'),
     ('-o -A 1', ['-o', '-A', '1', 'foo'], EDGE_TEXT),
     ('-o -B 2', ['-o', '-B', '2', 'fx'], EDGE_TEXT),
     ('-o of an empty match', ['-o', '-n', 'q*'], EDGE_TEXT),
