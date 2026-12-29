@@ -513,7 +513,7 @@ def rcCompile(m: MutBytes, start: u64, stop: u64, flags: u64) : u64 :=
 -- Handle: flags, groups, literal bytes and length, entry, backrefs, parse cursor,
 -- closed groups, instruction count, first mandatory byte (256 if none), source and length, direct entry,
 -- literal anchors (bit 1 start, bit 2 end), decoded pattern start, first-tag
--- bytes, and the current GNU nullable group during instruction emission.
+-- bytes, current GNU nullable group during emission, capture checkpoint bytes.
 def rxStart(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1024, mul(k, 16))) else none()
 def rxEnd(m: MutBytes, k: u64) : u64 := if k = 0 || (k < 10 && k <= r(m, 1488)) then r(m, add(1032, mul(k, 16))) else none()
 def rxGroups(m: MutBytes, rx: u64) : u64 := r(m, add(rx, 8))
@@ -807,7 +807,7 @@ def rxInstr(m: MutBytes, rx: u64, op: u64, arg: u64, next: u64) : u64 :=
 
 -- For a list of choices, built is the entry of the arms already emitted.
 -- For a concatenation, built counts copies of the current atom.
-partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64) : u64 :=
+partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repeated: bool) : u64 :=
   if r(m, sErr()) != 0 then 0 else if node = 0 then next else
   let op := r(m, node);
   let arg := r(m, add(node, 8));
@@ -815,29 +815,36 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64) : u64
   if op = 18 then
     let require := r(m, add(node, 48));
     let join := if require = 0 then next else rxInstr(m, rx, 21, mul(sub(require, 1), 16), next);
-    let arm := rxEmit(m, rx, arg, join, 0);
+    let arm := rxEmit(m, rx, arg, join, 0, repeated);
     let both := if built = 0 then arm else rxInstr(m, rx, 18, built, arm);
-    if prev = 0 then both else rxEmit(m, rx, prev, next, both)
+    if prev = 0 then both else rxEmit(m, rx, prev, next, both, repeated)
   else
   let least := r(m, add(node, 24));
   let most := r(m, add(node, 32));
-  if built >= (if most = none() then max2(1, least) else most) then rxEmit(m, rx, prev, next, 0) else
+  if built >= (if most = none() then max2(1, least) else most) then rxEmit(m, rx, prev, next, 0, repeated) else
   let loop := most = none() && built = 0;
   let after := if loop then rxInstr(m, rx, 18, next, 0) else next;
   let part := if op != 17 then rxInstr(m, rx, op, arg, after) else
     let id := r(m, add(node, 40));
-    if id = 0 || id > 9 then rxEmit(m, rx, arg, after, 0) else
+    if id = 0 || id > 9 then rxEmit(m, rx, arg, after, 0, repeated) else
     -- Optional nullable copies must not erase a previous non-empty
     -- capture. GNU expands longer finite option lists as plain copies.
     let optional := most != none() && built < sub(most, least) && add(built, 1) < most;
     let preserve := optional && (!rxGnu(m) || most = add(least, 1));
     let nullable := loop && rxGnu(m) && rxNullable(m, arg);
+    -- Under a consuming GNU star, an empty optional subgroup can roll
+    -- back the enclosing captures, even after its fork stack is gone.
+    let checkpoint := repeated && (nullable || ((preserve || (least = 0 && most = 1)) && rxNullable(m, arg)));
+    let size := if checkpoint then w(m, add(rx, 136), mul(16, min2(9, rxGroups(m, rx)))) else 0;
+    -- The low byte addresses the group. Bit 8 enables capture rollback.
+    let slot := add(mul(id, 16), if checkpoint then 256 else 0);
     let outer := r(m, add(rx, 128));
     let enter := if nullable then w(m, add(rx, 128), id) else 0;
-    let resume := if nullable then rxInstr(m, rx, 23, mul(id, 16), after) else
-                  if preserve then rxInstr(m, rx, if rxGnu(m) then 22 else 21, mul(id, 16), after) else after;
+    let resume := if nullable then rxInstr(m, rx, 23, slot, after) else
+                  if preserve || checkpoint then rxInstr(m, rx, if rxGnu(m) then 22 else 21, slot, after) else after;
     let close := rxInstr(m, rx, 17, add(8, mul(id, 16)), resume);
-    let body := rxEmit(m, rx, arg, close, 0);
+    let star := loop && least = 0 && !nullable && rxGnu(m) && r(m, add(rx, 40)) = 0;
+    let body := rxEmit(m, rx, arg, close, 0, repeated || star);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
     let clear := if rxGnu(m) then 0 else sub(min2(9, r(m, add(node, 48))), id);
@@ -847,7 +854,7 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64) : u64
   let patched := if loop then w(m, add(after, 16), part) else 0;
   let head := if loop && least = 0 then after else
               if most != none() && built < sub(most, least) then rxInstr(m, rx, 18, next, part) else part;
-  rxEmit(m, rx, node, head, add(built, 1))
+  rxEmit(m, rx, node, head, add(built, 1), repeated)
 
 partial def rxPlain(m: MutBytes, i: u64, end: u64, ere: bool) : bool :=
   if i >= end then true else
@@ -901,9 +908,9 @@ partial def rxDeterministic(m: MutBytes, pc: u64, flags: u64) : bool :=
   rxDeterministic(m, after, flags)
 
 def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
-  let rx := alloc(m, 136);
+  let rx := alloc(m, 144);
   if rx = 0 then 0 else
-  let a := fill(m, rx, 136, 0);
+  let a := fill(m, rx, 144, 0);
   let b := w(m, rx, flags);
   let src := w(m, add(rx, 80), source);
   let len := w(m, add(rx, 88), sub(stop, source));
@@ -929,7 +936,7 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
   let bytes := if r(m, add(rx, 120)) = 0 || r(m, add(rx, 40)) != 0 then 0 else mul(min2(9, rxGroups(m, rx)), 16);
   let tagSize := w(m, add(rx, 120), bytes);
   let accept := rxInstr(m, rx, 0, 0, 0);
-  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0);
+  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0, false);
   if first = 0 || r(m, sErr()) != 0 then 0 else
   let h := w(m, add(rx, 32), first);
   let prefix := rxPrefix(m, first, flags);
@@ -941,6 +948,8 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
 -- the remaining empty steps for backreferences and any capture offsets.
 -- 1024..1184 holds the best answer and 1200..1344 its first-iteration
 -- priorities when needed. The running thread uses at most 1600..1920.
+-- After the capture offsets, a thread may hold either Darwin priority tags
+-- or the GNU capture offsets at its last nonempty group close.
 -- The two frontiers and the stack of less preferred alternatives are reused.
 def rxFrame() : u64 := 1600
 def rxA() : u64 := 1504
@@ -1013,7 +1022,7 @@ def rxAnswer(m: MutBytes, start: u64, stop: u64) : u64 :=
   let best := if tagBytes = 0 then 0 else move(m, 1200, rxTags(m), tagBytes);
   let a := w(m, 1024, start);
   let b := w(m, 1032, stop);
-  move(m, 1040, 1632, sub(sub(r(m, 1424), 32), tagBytes))
+  move(m, 1040, 1632, mul(16, r(m, 1488)))
 
 def rxEnqueue(m: MutBytes, queue: u64, pc: u64, wait: u64, budget: u64) : u64 :=
   let a := w(m, 1600, pc);
@@ -1070,10 +1079,18 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     let tag := add(dst, tags);
     let save := if tags = 0 || r(m, tag) != none() then 0 else w(m, tag, at);
     let b := w(m, dst, at);
+    let n := r(m, 1448);
+    let checkpoint := if n != 0 && has(arg, 8) && r(m, sub(dst, 8)) < at then
+      move(m, add(1632, n), 1632, n)
+    else 0;
     rxVisit(m, next, at, out, less)
-  else if (op = 22 || op = 23) && at = r(m, add(1616, arg)) then
+  else if (op = 22 || op = 23) && at = r(m, add(1616, Bit.and(arg, 255))) then
     let target := if op = 23 then r(m, add(next, 8)) else next;
-    let restore := if rxNestedCopy(m, arg) then 0 else rxRestore(m, target, bufLen(m, rxStack()), arg);
+    let slot := Bit.and(arg, 255);
+    let n := r(m, 1448);
+    let restore := if rxNestedCopy(m, slot) then 0 else
+      if arg >= 256 && r(m, add(add(1616, n), slot)) != none() then move(m, 1632, add(1632, n), n)
+      else rxRestore(m, target, bufLen(m, rxStack()), slot);
     rxVisit(m, target, at, out, less)
   else if op = 22 || op = 23 then rxVisit(m, next, at, out, less)
   else if op = 21 then
@@ -1228,7 +1245,8 @@ def rxFind(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64) : u64 :=
     rxSearch(m, rx, from, hi, add(16, mul(2, sub(hi, from))));
   if attempt <= 1 then attempt else
   let tags := w(m, 1496, r(m, add(rx, 120)));
-  let sz := w(m, 1424, add(add(32, mul(16, groups)), tags));
+  let extra := w(m, 1448, r(m, add(rx, 136)));
+  let sz := w(m, 1424, add(add(32, mul(16, groups)), add(tags, extra)));
   let cap := w(m, 1456, if r(m, add(rx, 40)) = 0 then none() else add(r(m, add(rx, 64)), 1));
   let stack := bufClear(m, rxStack());
   let current := bufClear(m, rxA());

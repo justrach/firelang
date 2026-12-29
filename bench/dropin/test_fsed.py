@@ -345,6 +345,17 @@ def gnu_extensions(s):
                           (r'(([ab]?)*|.){1,2}', b' b\n'),
                           (r'^((a?|[ab])?)*[ab]+.', b'abaa\n')):
         s.check(['-E', rf's/{pattern}/(&:\1:\2)/g'], data)
+    # A consuming outer star can restore earlier captures on an empty
+    # subgroup. Check byte positions as well as the replacement text.
+    for pattern, data in ((r'([ab](a*)+.|a+)*', b'aabb\nabbb\naabab\n'),
+                          (r'((a*)?b)*', b'abb!aabbb!bb\n'),
+                          (r'(.(a*)?)*', b'aabb\nxaa\n'),
+                          (r'(.(a*)?)+', b'aabb\nxaa\n'),
+                          (r'(.(a*))*', b'aabb\nxaa\n')):
+        s.check(['-E', rf's/{pattern}/(&:\1:\2)/g'], data)
+    s.check(['--debug', '-E', r's/([ab](a*)+.|a+)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
+    s.check([r's/\(.\(a*\)\+.\)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
+    s.check(['-E', r's/((((((((.)(a*)?)*))))))/(&:\1:\2:\9)/g'], b'aabb\nxaa\n')
     # A replacement must never reuse captures from an earlier regex.
     s.check(['-E', r's/(a)/a/;s/a/a/;s//\1/'], b'ab\n')
     s.check(['--posix', '-E', r's/(a)/a/;s/a/\1/'], b'ab\n')
