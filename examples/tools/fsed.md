@@ -40,7 +40,7 @@ The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) descr
 
 * Windows rejects in-place edits and shell commands before opening input or output files. Its Fire runtime lacks process execution and file replacement support. Windows I/O preserves bytes.
 * In-place editing checks file identity and ordinary permissions before replacement. It does not preserve extended attributes, ACLs or special mode bits. Use it in directories you control. A failed multi-file edit can leave previously completed files changed.
-* Some nested or ambiguous quantified groups choose different captures. In GNU mode, this includes patterns with backreferences inside the expression, such as `((a*)?b)*\2` on `aabb` with `-E`. Locale-dependent collation, malformed input and diagnostic wording can differ. `--version` identifies Fire.
+* Some nested or ambiguous quantified groups choose different captures. For example, in GNU mode `-E 's/((a*)?b)*\2/X/g'` changes `ab` to `aX` while GNU sed leaves `ab` unchanged. Locale-dependent collation, malformed input and diagnostic wording can differ. `--version` identifies Fire.
 * On macOS, quitting an in-place edit leaves later files untouched. Duplicate deferred writers share a descriptor. Explicit writes to `/dev/stdout` can interleave differently with ordinary output.
 * Final-line lookahead skips empty regular files. A trailing stdin or device is treated as a possible input without a blocking read.
 

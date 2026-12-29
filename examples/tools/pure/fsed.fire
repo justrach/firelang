@@ -667,7 +667,10 @@ def rxAtom(m: MutBytes, rx: u64, list: u64, i: u64, end: u64, depth: u64, op: u6
     let id := sub(c, 48);
     if !has(r(m, add(rx, 56)), Bit.shl(1, id)) then rxBad(m, at) else
     let h := w(m, add(rx, 40), 1);
-    rxNode(m, 16, id, list, 0)
+    -- The reference can replay an empty group. Its argument remains
+    -- the group number. Keep the parse-time flag in the unused tag.
+    let empty := has(r(m, add(rx, 56)), Bit.shl(1, add(16, id)));
+    rxNode(m, 16, id, list, if empty then 1 else 0)
   else
   let kind := if slash && rxExtensions(m) then rxEscOp(m, c) else 0;
   if kind != 0 then rxNode(m, kind, 0, list, 0) else
@@ -714,7 +717,8 @@ partial def rxNullable(m: MutBytes, list: u64) : bool :=
   let arg := r(m, add(list, 8));
   let prev := r(m, add(list, 16));
   if op = 18 then (if rxNullable(m, arg) then true else if prev = 0 then false else rxNullable(m, prev)) else
-  if r(m, add(list, 24)) = 0 || (op >= 8 && op <= 15) || (op = 17 && rxNullable(m, arg)) then rxNullable(m, prev) else false
+  if r(m, add(list, 24)) = 0 || (op >= 8 && op <= 15) ||
+     (op = 16 && r(m, add(list, 40)) != 0) || (op = 17 && rxNullable(m, arg)) then rxNullable(m, prev) else false
 partial def rxMarkEmpty(m: MutBytes, arm: u64, later: u64, id: u64) : u64 :=
   if arm = 0 then 0 else
   let prev := r(m, add(arm, 16));
@@ -752,7 +756,11 @@ partial def rxRead(m: MutBytes, rx: u64, i: u64, end: u64, list: u64, alts: u64,
     let h := w(m, add(rx, 8), id);
     let choices := rxRead(m, rx, next, end, 0, 0, add(depth, 1));
     if choices = 0 then 0 else
-    let close := if id <= 9 then w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), Bit.shl(1, id))) else 0;
+    -- Bits 1..9 mark closed groups. Bits 17..25 say which of those
+    -- groups can capture the empty string in a GNU expression.
+    let mark := if id <= 9 then Bit.shl(1, id) else 0;
+    let closed := if id <= 9 && rxGnu(m) && rxNullable(m, choices) then Bit.or(mark, Bit.shl(mark, 16)) else mark;
+    let close := if id <= 9 then w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), closed)) else 0;
     let node := rxNode(m, 17, rxGroupArms(m, rx, choices, id), list, id);
     if node = 0 then 0 else
     let last := w(m, add(node, 48), rxGroups(m, rx));
@@ -834,7 +842,11 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     let nullable := loop && rxGnu(m) && rxNullable(m, arg);
     -- Under a consuming GNU star, an empty optional subgroup can roll
     -- back the enclosing captures, even after its fork stack is gone.
-    let checkpoint := repeated && (nullable || ((preserve || (least = 0 && most = 1)) && rxNullable(m, arg)));
+    -- A required copy or nullable loop already has an explicit bypass
+    -- for backtracking. For backreferences add rollback only to ? copies.
+    let simple := least = 0 && most = 1;
+    let checkpoint := repeated && (if r(m, add(rx, 40)) != 0 then simple && rxNullable(m, arg)
+                                   else nullable || ((preserve || simple) && rxNullable(m, arg)));
     let size := if checkpoint then w(m, add(rx, 136), mul(16, min2(9, rxGroups(m, rx)))) else 0;
     -- The low byte addresses the group. Bit 8 enables capture rollback.
     let slot := add(mul(id, 16), if checkpoint then 256 else 0);
@@ -843,7 +855,7 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     let resume := if nullable then rxInstr(m, rx, 23, slot, after) else
                   if preserve || checkpoint then rxInstr(m, rx, if rxGnu(m) then 22 else 21, slot, after) else after;
     let close := rxInstr(m, rx, 17, add(8, mul(id, 16)), resume);
-    let star := loop && least = 0 && !nullable && rxGnu(m) && r(m, add(rx, 40)) = 0;
+    let star := loop && least = 0 && !nullable && rxGnu(m);
     let body := rxEmit(m, rx, arg, close, 0, repeated || star);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
@@ -947,14 +959,40 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
 -- A thread holds its pc, a backreference's end (or zero), the match start,
 -- the remaining empty steps for backreferences and any capture offsets.
 -- 1024..1184 holds the best answer and 1200..1344 its first-iteration
--- priorities when needed. The running thread uses at most 1600..1920.
+-- priorities when needed. The running thread uses at most 1600..2000.
 -- After the capture offsets, a thread may hold either Darwin priority tags
 -- or the GNU capture offsets at its last nonempty group close.
--- The two frontiers and the stack of less preferred alternatives are reused.
+-- When rollback and backreferences coexist, 1376 points just past that
+-- checkpoint at a replay-valid flag and one packed offset pair per group.
+-- 1392 holds the best answer's replay validity. The two frontiers and
+-- the stack of less preferred alternatives are reused.
 def rxFrame() : u64 := 1600
 def rxA() : u64 := 1504
 def rxB() : u64 := 1536
 def rxStack() : u64 := 1568
+
+def rxThreadBytes(groups: u64, tags: u64, extra: u64) : u64 :=
+  add(add(32, mul(16, groups)), add(tags, extra))
+
+def rxReplayBytes(groups: u64) : u64 := mul(8, add(groups, 1))
+
+-- A GNU checkpoint holds a second set of captures. The validity
+-- word and all original offsets still fit below the parser at 2048.
+theorem sedReplayFrameFits(groups: u64) :
+  groups <= 9 →
+    add(rxFrame(), add(rxThreadBytes(groups, 0, mul(16, groups)), rxReplayBytes(groups))) <= 2000 := by decide
+
+def rxPair(start: u64, stop: u64) : u64 := Bit.or(start, Bit.shl(stop, 32))
+def rxPairStart(pair: u64) : u64 := Bit.and(pair, 4294967295)
+def rxPairEnd(pair: u64) : u64 := Bit.shr(pair, 32)
+
+-- An end offset can equal the arena size. No valid pair can look
+-- like an unmatched group, which has all its bits set.
+theorem sedReplayPair(start: u64, stop: u64) :
+  start <= stop && stop <= 268435456 →
+    rxPairStart(rxPair(start, stop)) = start &&
+    rxPairEnd(rxPair(start, stop)) = stop && rxPair(start, stop) != none() := by decide
+
 partial def rxPrevious(m: MutBytes, at: u64, lo: u64, n: u64) : u64 :=
   if at <= lo || n = 0 || !rcTrail(g(m, at)) then at else rxPrevious(m, sub(at, 1), lo, sub(n, 1))
 def rxAssert(m: MutBytes, op: u64, at: u64, flags: u64) : bool :=
@@ -975,14 +1013,31 @@ partial def rxFoldedRef(m: MutBytes, a: u64, b: u64, i: u64, hi: u64, flags: u64
   if a >= b then i else
   if i >= hi || rxFold(rxRune(m, a, b, flags), flags) != rxFold(rxRune(m, i, hi, flags), flags) then none() else
   rxFoldedRef(m, add(a, rxWidth(m, a, b, flags)), b, add(i, rxWidth(m, i, hi, flags)), hi, flags)
-def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
-  let a := r(m, add(1616, mul(group, 16)));
-  let b := r(m, add(1624, mul(group, 16)));
+def rxReplay(m: MutBytes, a: u64, b: u64, i: u64, flags: u64) : u64 :=
   let hi := r(m, 1416);
   if a = none() || b = none() || b < a then none() else
   if has(flags, 2) then rxFoldedRef(m, a, b, i, hi, flags) else
   let n := sub(b, a);
   if n <= sub(hi, i) && same(m, a, i, n) then add(i, n) else none()
+
+-- GNU chooses a match span using the actual captures before replaying
+-- the path with empty-iteration rollback. A rolled-back backreference
+-- must still consume the same bytes. Keep both histories only where
+-- rollback and backreferences coexist. Arena offsets fit in 32 bits.
+def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
+  let a := r(m, add(1616, mul(group, 16)));
+  let b := r(m, add(1624, mul(group, 16)));
+  let replay := rxReplay(m, a, b, i, flags);
+  let raw := r(m, 1376);
+  if raw = 0 then replay else
+  let pair := r(m, add(raw, mul(group, 8)));
+  if pair = none() then none() else
+  let start := rxPairStart(pair);
+  let end := rxPairEnd(pair);
+  if a = start && b = end then replay else
+  let match := rxReplay(m, start, end, i, flags);
+  let reject := if match = replay then 0 else w(m, raw, 0);
+  match
 
 -- Darwin resolves variable-width alternatives by the leftmost group's
 -- first complete iteration. Retain those first tags alongside the latest
@@ -1018,7 +1073,13 @@ def rxDominated(m: MutBytes, pc: u64, at: u64, budget: u64) : bool :=
 def rxAnswer(m: MutBytes, start: u64, stop: u64) : u64 :=
   let old := rxStart(m, 0);
   let tagBytes := r(m, 1496);
-  if start > old || (start = old && (stop < rxEnd(m, 0) || (stop = rxEnd(m, 0) && !rxBetter(m, rxTags(m), 1200, tagBytes)))) then 0 else
+  let raw := r(m, 1376);
+  let valid := raw = 0 || r(m, raw) != 0;
+  -- A different history may validate the same leftmost-longest span.
+  -- A failed replay must not admit a shorter or later match.
+  let retry := raw != 0 && valid && r(m, 1392) = 0;
+  if start > old || (start = old && (stop < rxEnd(m, 0) || (stop = rxEnd(m, 0) && !retry && !rxBetter(m, rxTags(m), 1200, tagBytes)))) then 0 else
+  let status := if raw = 0 then 0 else w(m, 1392, if valid then 1 else 0);
   let best := if tagBytes = 0 then 0 else move(m, 1200, rxTags(m), tagBytes);
   let a := w(m, 1024, start);
   let b := w(m, 1032, stop);
@@ -1039,7 +1100,13 @@ partial def rxRestore(m: MutBytes, target: u64, n: u64, arg: u64) : u64 :=
   let top := sub(n, size);
   let frame := add(bufPtr(m, rxStack()), top);
   if r(m, frame) != target then rxRestore(m, target, top, arg) else
-  if r(m, add(add(frame, 16), arg)) = none() then 0 else move(m, 1632, add(frame, 32), sub(size, 32))
+  if r(m, add(add(frame, 16), arg)) = none() then 0 else
+  -- A local bypass restores both sets of offsets, unlike the checkpoint
+  -- rollback. It cannot undo a replay failure on this path.
+  let raw := r(m, 1376);
+  let rejected := raw != 0 && r(m, raw) = 0;
+  let restored := move(m, 1632, add(frame, 32), sub(size, 32));
+  if rejected then w(m, raw, 0) else 0
 
 -- A copied iteration of a required group expands its nested optional
 -- captures independently in the GNU matcher.
@@ -1079,6 +1146,10 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     let tag := add(dst, tags);
     let save := if tags = 0 || r(m, tag) != none() then 0 else w(m, tag, at);
     let b := w(m, dst, at);
+    let raw := r(m, 1376);
+    let saveRaw := if raw = 0 then 0 else
+      let pair := add(raw, Bit.shr(Bit.and(arg, 240), 1));
+      w(m, pair, if has(arg, 8) then rxPair(r(m, pair), at) else at);
     let n := r(m, 1448);
     let checkpoint := if n != 0 && has(arg, 8) && r(m, sub(dst, 8)) < at then
       move(m, add(1632, n), 1632, n)
@@ -1223,7 +1294,7 @@ partial def rxSearch(m: MutBytes, rx: u64, from: u64, hi: u64, budget: u64) : u6
     2
   else rxSearch(m, rx, next, hi, sub(budget, spent))
 
-def rxFind(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64) : u64 :=
+def rxFind(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64, capture: bool) : u64 :=
   if rx = 0 || from < lo || from > hi then 0 else
   let groups := w(m, 1488, min2(9, rxGroups(m, rx)));
   let anchors := r(m, add(rx, 104));
@@ -1246,11 +1317,15 @@ def rxFind(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64) : u64 :=
   if attempt <= 1 then attempt else
   let tags := w(m, 1496, r(m, add(rx, 120)));
   let extra := w(m, 1448, r(m, add(rx, 136)));
-  let sz := w(m, 1424, add(add(32, mul(16, groups)), add(tags, extra)));
+  let len := rxThreadBytes(groups, tags, extra);
+  let raw := w(m, 1376, if extra != 0 && r(m, add(rx, 40)) != 0 then add(rxFrame(), len) else 0);
+  let sz := w(m, 1424, if raw = 0 then len else add(len, rxReplayBytes(groups)));
   let cap := w(m, 1456, if r(m, add(rx, 40)) = 0 then none() else add(r(m, add(rx, 64)), 1));
   let stack := bufClear(m, rxStack());
   let current := bufClear(m, rxA());
-  rxWave(m, rx, if attempt = 2 then r(m, 1480) else from, hi, rxA(), rxB())
+  let found := rxWave(m, rx, if attempt = 2 then r(m, 1480) else from, hi, rxA(), rxB());
+  -- GNU addresses use just the span. Substitutions request registers.
+  if raw != 0 && capture && r(m, 1392) = 0 then 0 else found
 
 -- === debug ===
 
@@ -1698,7 +1773,7 @@ partial def subLiteral(m: MutBytes, ip: u64, needle: u64, n: u64, src: u64, hi: 
 -- Keep the skipped bytes in the copy range. Count only eligible matches,
 -- including the final empty one.
 partial def subRegex(m: MutBytes, ip: u64, rx: u64, lo: u64, hi: u64, src: u64, prev: u64, kept: u64, skip: u64, all: bool, utf: bool, changed: bool) : u64 :=
-  if src > hi || rxFind(m, rx, lo, hi, src) = 0 then subFinish(m, kept, hi, changed) else
+  if src > hi || rxFind(m, rx, lo, hi, src, true) = 0 then subFinish(m, kept, hi, changed) else
   let hit := rxStart(m, 0);
   let end := rxEnd(m, 0);
   if hit < src || hit > end || end > hi then fault(m, 4) else
@@ -2338,7 +2413,7 @@ partial def enRx(m: MutBytes, wanted: u64) : u64 :=
   if rx = 0 then fault(m, 1) else
   let ulo := bufPtr(m, pat());
   let memo := w(m, sPrevRx(), rx);
-  rxFind(m, rx, ulo, add(ulo, bufLen(m, pat())), ulo)
+  rxFind(m, rx, ulo, add(ulo, bufLen(m, pat())), ulo, false)
 
 partial def enOne(m: MutBytes, a: u64, line: u64) : u64 :=
   let kind := r(m, a);

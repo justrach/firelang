@@ -356,6 +356,26 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/([ab](a*)+.|a+)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
     s.check([r's/\(.\(a*\)\+.\)*/(&:\1:\2)/g'], b'aabb\nabbb\n')
     s.check(['-E', r's/((((((((.)(a*)?)*))))))/(&:\1:\2:\9)/g'], b'aabb\nxaa\n')
+    # GNU addresses only need a span. Substitutions must replay the
+    # chosen span even when the replacement contains no references.
+    data = b'aabb\nbb\naabbaa\n'
+    s.check(['-n', '-E', r'/^((a*)?b)*\2$/p'], data)
+    s.check(['-n', '-E', r'/^((a*)?b)*\2$/s//(&:\1:\2)/p'], data)
+    s.check(['-E', r's/((a*)?b)*\2/X/g'], data)
+    s.check(['--debug', '-E', r's/((a*)?b)*\2/(&:\1:\2)/g'], data)
+    s.check([r's/\(\(a*\)\?b\)*\2/(&:\1:\2)/g'], data)
+    s.check(['-E', r's/((a*)?b)*\2/(&:\1:\2)/gI'], b'aAbb\nbB\naABBaA\n')
+    s.check(['-E', r's/()()()()()()()((a*)?b)*\9\9/(&:\8:\9)/g'], data + b'aabbaaaa\n')
+    # A local bypass for a required copy restores the original offsets.
+    s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], b'abab\nbabab\n')
+    s.check(['-E', r's/((a*)?b)*(a*){1,2}\3/(&:\1:\2:\3)/g'], b'aba\nbababa\n')
+    # A backreference to an empty group is itself nullable. Its
+    # alternative can roll captures back, even if the match spans a line.
+    for initial in ('()', '(x?)', '(x*)', '(x+)'):
+        s.check(['-E', rf's/^{initial}(a(b|\1)?)*$/[\1][\2][\3]/'],
+                b'aba\naaba\nabaa\nabab\nxaba\nxaaba\nabax\n')
+    s.check(['-E', r's/^()(a(b|)?)*\1$/[\2][\3]/'], b'aba\n')
+    s.check(['-E', r's/^()(a(b|\1)?)*\1$/[\2][\3]/'], b'aba\n')
     # A replacement must never reuse captures from an earlier regex.
     s.check(['-E', r's/(a)/a/;s/a/a/;s//\1/'], b'ab\n')
     s.check(['--posix', '-E', r's/(a)/a/;s/a/\1/'], b'ab\n')
