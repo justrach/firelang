@@ -894,6 +894,17 @@ def check_parent_handoff(candidate, ref_fd, base, env):
             write(cursor / '.ignore', 'left/\n' if depth % 2 else 'right/\n')
             cursor /= 'next'
         write(cursor / 'bottom.txt')
+    # Both short and long single children appear among non-directory
+    # results. Their siblings must keep the correct prefix and rule list.
+    for root in chains:
+        cursor = cwd / root / 'single'
+        write(cursor / '.ignore', '*.skip\n')
+        for depth, width in enumerate((1, 175, 8, 17, 32)):
+            for name in ('first.txt', 'second.txt', 'discard.skip', 'other.bin'):
+                write(cursor / name)
+            cursor /= chr(97 + depth) * width
+        write(cursor / 'bottom.txt')
+        write(cursor / 'discard.skip')
     passed = 0
     for workers in ('-j1', '-j4', '-j8'):
         for options in ([], ['-I'], ['-L']):

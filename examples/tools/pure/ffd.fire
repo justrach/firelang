@@ -5009,6 +5009,9 @@ partial def pushAndCount(a: ByteBuf, q: u64, names: Bytes, i: u64, n: u64, new: 
 partial def pushChildren(a: ByteBuf, q: u64, names: Bytes, i: u64, dirs: u64) : ByteBuf :=
   let old := byteBufLen(a);
   let length := at(byteBufBytes(a), Bit.add(q, qLength()));
+  -- A single child is a continuation. Its exact size is known as
+  -- soon as pushAndCount reaches it. Let writeChild grow once there.
+  if dirs = 1 then pushAndCount(a, q, names, i, 0, Bit.shr(old, 3), length) else
   let fixed := Bit.mul(dirs, Bit.shl(Bit.add(childTrailer(0, length, 0), 1), 3));
   let extra := Bit.sub(byteLen(names), Bit.add(nHeader() + 8, Bit.shl(dirs, 3)));
   let room := Bit.add(fixed, if extra < fixed then extra else fixed);
@@ -5147,12 +5150,15 @@ partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic
   -- must lie at or below this cut. The box size can only move the cut
   -- further down, so neither search has to visit the retained half.
   let cut := if n = 0 then 0 else nthWaiting(byteBufBytes(a), top, Bit.sub(waiting, n), none());
-  let lowest := lowestWaiting(byteBufBytes(a), cut, at(byteBufBytes(a), aLow()), 0);
+  -- After keeping all but one, the cut already names the last
+  -- waiting record. The capacity check below still applies.
+  let low := at(byteBufBytes(a), aLow());
+  let lowest := if n = 1 && cut >= low then cut else lowestWaiting(byteBufBytes(a), cut, low, 0);
   let from := at(byteBufBytes(a), Bit.add(lowest, qBase()));
   let q := if lowest = 0 then 0 else nthWaiting(byteBufBytes(a), cut, 0, Bit.sub(Bit.add(from, size), mStack()));
   if q = 0 then put(a, aStuck(), 1) else
   -- Rules in between can't be moved. If they are all below, what comes after them can.
-  let list := highestList(byteBufBytes(a), q, from, 0);
+  let list := if q = lowest then at(byteBufBytes(a), Bit.add(q, qList())) else highestList(byteBufBytes(a), q, from, 0);
   let first := if list < bottom then bottom else if list >= from then from else listEnd(byteBufBytes(a), list);
   let end := recordEnd(byteBufBytes(a), q);
   let rules := Bit.sub(first, bottom);
