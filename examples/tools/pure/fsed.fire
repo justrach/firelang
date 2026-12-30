@@ -897,14 +897,56 @@ theorem sedGroupRange(first: u64, last: u64, id: u64) :
   first > 0 && first <= last && last <= 9 && id <= 9 →
     has(rxGroupRange(first, last), rxCaptureBit(id)) = (first <= id && id <= last) := by decide
 
--- A group with its own nested captures can carry a second history
--- across the close. So can a required prefix followed by optional
--- copies inside a consuming loop. Retain their rollback handling.
-def rxSeparateCopies(m: MutBytes, node: u64, repeated: bool, info: u64) : bool :=
+-- Scope bits describe enclosing GNU loops. Bit 0 requests the
+-- capture checkpoint used by a consuming star. Bit 1 distinguishes
+-- a positive lower bound, including all required prefix copies.
+def rxLoopScope(outer: u64, least: u64, nullable: bool) : u64 :=
+  Bit.or(outer, if least > 0 then 2 else if nullable then 0 else 1)
+
+theorem sedLoopScope(outer: u64, least: u64, nullable: bool) :
+  has(rxLoopScope(outer, least, nullable), 4) = has(outer, 4) &&
+  has(rxLoopScope(outer, least, nullable), 1) =
+    (has(outer, 1) || (least = 0 && !nullable)) &&
+  has(rxLoopScope(outer, least, nullable), 2) =
+    (has(outer, 2) || least > 0) := by decide
+
+-- In a later alternative, a higher-priority arm may reach this
+-- byte through a different iteration of the enclosing loop.
+def rxArmScope(outer: u64, later: bool) : u64 :=
+  if later && has(outer, 2) then Bit.or(outer, 4) else outer
+
+theorem sedArmScope(outer: u64, later: bool) :
+  Bit.and(rxArmScope(outer, later), 3) = Bit.and(outer, 3) &&
+  has(rxArmScope(outer, later), 4) = (has(outer, 4) || (later && has(outer, 2))) := by decide
+
+-- In a required loop, only compare single-arm copies where a
+-- nullable capture can close at its predecessor's position and
+-- copies are all required or all optional. Mixed copies keep
+-- their required-prefix rollback history.
+def rxCopyOrder(scope: u64, least: u64, most: u64, nullable: bool) : bool :=
+  if has(scope, 4) then false else
+  if has(scope, 2) then nullable && (least = most || least = 0) else
+  !has(scope, 1) || least = 0 || least = most
+
+theorem sedCopyOrder(scope: u64, least: u64, most: u64, nullable: bool) :
+  has(scope, 2) →
+    rxCopyOrder(scope, least, most, nullable) =
+      (!has(scope, 4) && nullable && (least = most || least = 0)) := by decide
+
+theorem sedStarCopyOrder(scope: u64, least: u64, most: u64, nullable: bool) :
+  !has(scope, 2) && !has(scope, 4) →
+    rxCopyOrder(scope, least, most, nullable) =
+      (!has(scope, 1) || least = 0 || least = most) := by decide
+
+def rxSeparateCopies(m: MutBytes, node: u64, repeated: u64, info: u64) : bool :=
   let least := r(m, add(node, 24));
   let most := r(m, add(node, 32));
-  most != none() && most > 1 && (least = 0 || least = most || !repeated) &&
-    r(m, add(node, 40)) = r(m, add(node, 48)) && !has(Bit.shr(info, 48), rxCaptureBit(r(m, add(node, 40))))
+  let id := r(m, add(node, 40));
+  if most = none() || most <= 1 || id != r(m, add(node, 48)) ||
+     has(Bit.shr(info, 48), rxCaptureBit(id)) then false else
+  let body := r(m, add(node, 8));
+  let empty := has(repeated, 2) && r(m, add(body, 16)) = 0 && rxNullable(m, body);
+  rxCopyOrder(repeated, least, most, empty)
 
 -- Bit 13 requests priority among closes for repeated copies. The low
 -- byte is still an offset in the current capture frame.
@@ -922,7 +964,7 @@ theorem sedCloseSlot(id: u64, separate: bool) :
 -- Partial suffixes can still produce captures for a replacement. Compile
 -- the optional copies as nested choices, with one shared intermediate
 -- exit. Nested nullable captures retain their own rollback paths.
-def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies: u64, part: u64, repeated: bool) : u64 :=
+def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies: u64, part: u64, repeated: u64) : u64 :=
   if copies < 2 || r(m, node) != 17 || !rxGnu(m) then rxInstr(m, rx, 18, next, part) else
   let info := r(m, add(rx, 56));
   let referenced := Bit.shr(info, 32);
@@ -951,7 +993,7 @@ def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies
 
 -- For a list of choices, built is the entry of the arms already emitted.
 -- For a concatenation, built counts copies of the current atom.
-partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repeated: bool) : u64 :=
+partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repeated: u64) : u64 :=
   if r(m, sErr()) != 0 then 0 else if node = 0 then next else
   let op := r(m, node);
   let arg := r(m, add(node, 8));
@@ -959,7 +1001,7 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
   if op = 18 then
     let require := r(m, add(node, 48));
     let join := if require = 0 then next else rxInstr(m, rx, 21, mul(sub(require, 1), 16), next);
-    let arm := rxEmit(m, rx, arg, join, 0, repeated);
+    let arm := rxEmit(m, rx, arg, join, 0, rxArmScope(repeated, prev != 0));
     let both := if built = 0 then arm else rxInstr(m, rx, 18, built, arm);
     if prev = 0 then both else rxEmit(m, rx, prev, next, both, repeated)
   else
@@ -984,7 +1026,7 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     -- already have their own bypass on the stack.
     let refs := r(m, add(rx, 40)) != 0;
     let simple := least = 0 && most = 1;
-    let checkpoint := repeated && ((!refs && nullable) || ((preserve || simple) && rxNullable(m, arg)));
+    let checkpoint := has(repeated, 1) && ((!refs && nullable) || ((preserve || simple) && rxNullable(m, arg)));
     let size := if checkpoint then w(m, add(rx, 136), mul(16, min2(9, rxGroups(m, rx)))) else 0;
     let slot := rxRestoreSlot(id, checkpoint, refs && preserve);
     let outer := r(m, add(rx, 128));
@@ -992,15 +1034,8 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     let resume := if nullable then rxInstr(m, rx, 23, slot, after) else
                   if preserve || checkpoint then rxInstr(m, rx, if rxGnu(m) then 22 else 21, slot, after) else after;
     let close := rxInstr(m, rx, 17, rxCloseSlot(id, separate), resume);
-    let star := loop && least = 0 && !nullable && rxGnu(m);
-    -- Copies in a repeated parent may reach the same close from
-    -- distinct parent iterations. Keep their individual histories.
-    let nested := if rxGnu(m) && most = none() && least > 0 then
-      rxGroupRange(add(id, 1), min2(9, r(m, add(node, 48))))
-    else 0;
-    let protect := if nested = 0 then 0 else
-      w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), Bit.shl(nested, 48)));
-    let body := rxEmit(m, rx, arg, close, 0, repeated || star);
+    let scope := if rxGnu(m) && most = none() then rxLoopScope(repeated, least, nullable) else repeated;
+    let body := rxEmit(m, rx, arg, close, 0, scope);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
     let clear := if rxGnu(m) then 0 else sub(min2(9, r(m, add(node, 48))), id);
@@ -1100,7 +1135,7 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
   let initial := if refs <= 1 then 0 else
     w(m, add(rx, 40), Bit.or(1, Bit.and(refs, rxInitialMask(m, tree, 0, 0))));
   let accept := rxInstr(m, rx, 0, 0, 0);
-  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0, false);
+  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0, 0);
   if first = 0 || r(m, sErr()) != 0 then 0 else
   let h := w(m, add(rx, 32), first);
   let prefix := rxPrefix(m, first, flags);

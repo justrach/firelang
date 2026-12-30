@@ -475,6 +475,28 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/((a*)?b)*\2.*/\1/'], b'abba\naabb\naabbaa\n')
     s.check(['-nE', r'/((x*)?y)*\2(.*)/s//(\2:&:\1:\3)/p'], replay)
     s.check(['-E', r's/()()()()()()()((x*)?y)*\9.*/(\8:&:\9)/g'], replay)
+    # A repeated capture inside a required outer loop can close at
+    # the same byte in two sibling copies. Only the first close can
+    # supply the reference. Replacement captures still follow the path.
+    codes = b':\nA:\nA:A\nAB:B\nABC:C\nABCD:CD\nA:BC:B\nAB:CD:D\nAB:XYZ:Z\n'
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/^(([A-Z]{0,2}){2}:)+\2$/[&:\1:\2]/'], codes)
+    s.check(['-nE', r'/^(([A-Z]{0,2}){2}:)+\2$/p'], codes)
+    s.check([r's/^\(\([A-Z]\{0,2\}\)\{2\}:\)\+\2$/[&:\1:\2]/'], codes)
+    s.check(['-E', r's/^(([A-Z]{0,2}){0,2}:){1,}\2$/[&:\1:\2]/'], codes)
+    s.check(['-E', r's/^(([A-Z]{0,2}){2}:){2,}\2$/[&:\1:\2]/'], codes)
+    s.check(['-E', r's/^()()()()()()()(([A-Z]{0,2}){2}:)+\9$/[&:\8:\9]/'], codes)
+    s.check(['-E', r's/^(([A-Z]{0,2}){2}:)+$/[&:\1:\2]/'], codes)
+    # Alternatives can reach the same position through another
+    # iteration. A variable suffix can absorb a different reference.
+    # Preserve separate histories in both cases.
+    s.check(['-E', r's/^ab?((b?|a){2}b?a){1,}\2/[&:\1:\2]/g'], b'aabab\n')
+    s.check(['-E', r's/a((b*|a){0,2}b?a)+\2$/[&:\1:\2]/g'], b'aabab\n')
+    s.check(['-E', r's/a*((ab?){2}.|b){1,}.?\2b$/[&:\1:\2]/g'], b'abaaab\n')
+    s.check(['-E', r's/^(b|([ab]?){2}b)+\2$/[&:\1:\2]/g'], b'baba\nbabba\nbabbba\n')
+    s.check(['-E', r's/^b*((b?|a){2}b?a)+\2a?$/[&:\1:\2]/g'], b'abab\nbabab\n')
+    s.check(['-E', r's/^(b(a?){2}|a)+\2$/[&:\1:\2]/g'], b'b\nba\nbab\nbaba\nbababa\n')
+    s.check(['-E', r's/^(a(a?){2}b)+\2b$/[&:\1:\2]/g'], b'abb\naabb\nababb\naaaabab\n')
     # Different iterations of a required outer repeat can close the
     # same nested capture at one offset. Preserve the earlier split.
     repeats = b'baba\nababa\nbabaa\nbbaba\nabbababa\n'
