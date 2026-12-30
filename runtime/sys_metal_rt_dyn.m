@@ -8,7 +8,6 @@
 enum { KIND, COUNT, KEYS, POINTS, STRIDE, SOURCE, SOURCE_OFF, FLAGS, HEAD, MAX_KEYS = 64, WORDS = HEAD + 2 * MAX_KEYS };
 enum { TRIANGLES = 1, INSTANCES, CURVES }; // from CURVES on, one kind per basis in the order of MTLCurveBasis
 enum { REFIT, REBUILD, BUILD };
-_Static_assert(sizeof(((FireUpdatable *)0)->head) == HEAD * 8, "words that an update must repeat");
 typedef MTLIndirectAccelerationStructureInstanceDescriptor Placed API_AVAILABLE(macos(26.0));
 typedef MTLIndirectAccelerationStructureMotionInstanceDescriptor Moving API_AVAILABLE(macos(26.0));
 
@@ -47,6 +46,7 @@ static int in_buffer(FireMetalCtx *c, uint64_t h, uint64_t off, uint64_t n, uint
 static uint64_t segment_points(const uint64_t *r) { return r[KIND] - CURVES == MTLCurveBasisLinear ? 2 : 4; }
 
 static int read_words(FireMetalCtx *c, uint64_t store, uint64_t off, uint64_t *r) API_AVAILABLE(macos(26.0)) {
+    _Static_assert(sizeof(((FireUpdatable *)0)->head) == HEAD * 8, "words that an update must repeat");
     memcpy(r, fire_sys_store_ptr(store, off, HEAD * 8, 0), HEAD * 8);
     if (r[KIND] < TRIANGLES || r[KIND] > CURVES + MTLCurveBasisBezier) return fail("Unknown acceleration structure kind");
     const int inst = r[KIND] == INSTANCES, curve = r[KIND] >= CURVES;

@@ -392,6 +392,13 @@ if [ "$kind" = program ] || [ "$kind" = tune ] || [ "$kind" = evolve ]; then
         esac
         set -- "$@" -framework Foundation -framework Metal -lobjc
     fi
+    if [ "$sys_metal" = yes ] || [ "$sys_img" = yes ] || [ "$maps" = yes ]; then
+        # Objective-C @available(...) checks lower to ___isPlatformVersionAtLeast in libclang_rt.osx.a.
+        clang_rt=$(/usr/bin/xcrun clang --print-file-name=libclang_rt.osx.a 2>/dev/null) || clang_rt=
+        case $clang_rt in
+            /*) if [ -f "$clang_rt" ]; then set -- "$@" "$clang_rt"; fi ;;
+        esac
+    fi
     failed=0
     for pid in $pids; do wait "$pid" || failed=1; done
     pids=

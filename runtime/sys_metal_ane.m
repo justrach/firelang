@@ -106,7 +106,7 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     int preload_cnt;
     FireAneBuf bufs[FIRE_METAL_MAX_BUFS];
     FireAneJob jobs[FIRE_ANE_MAX_JOBS];
-} FireAneState;
+} FireAneState API_AVAILABLE(macos(26.0));
 
 static int drain_job(FireAneJob *job) {
     if (!job || !job->seq || job->waited) return 1;
