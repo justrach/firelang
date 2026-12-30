@@ -425,6 +425,10 @@ def build_fixtures(root):
     (root / 'delimiter.pat').write_bytes(b'\0\n')
     (root / 'double.pat').write_bytes(b'\0\0\n')
     (root / 'cross.pat').write_bytes(b'a\0b\n')
+    (root / 'unequal.pat').write_bytes(b'a\0\nb\n')
+    (root / 'choices.pat').write_bytes(b'\0\na\n')
+    (root / 'directions.pat').write_bytes(b'a\0b\nb\0a\n')
+    (root / 'with_empty.pat').write_bytes(b'\0\n\n')
     (root / 'suffix.pat').write_bytes(b'a\0\n')
     (root / 'prefix.pat').write_bytes(b'\0b\n')
     # The separator ends a GNU grep read, or belongs to the unfinished
@@ -635,6 +639,18 @@ def block_cases():
     add(['-Fzxobn', '-f', 'delimiter.pat'], b'head\0\0\0\0tail\0')
     add(['-Fzv', '-f', 'cross.pat'], records)
     add(['-Fozb', '-f', 'cross.pat'], b'a\0b')
+    # The first selected match determines the record span. A later hit in
+    # that span keeps its line number but gets its own byte offset.
+    for flags in ('-Fozb', '-Fozn', '-Fzc', '-Fzom1'):
+        add([flags, '-f', 'choices.pat'], records)
+    add(['-Fizob', '-f', 'choices.pat'], b'A\0b')
+    for flags in ('-Fzxo', '-Fzv', '-Fzom1'):
+        add([flags, '-f', 'directions.pat'], records)
+    add(['-Fizob', '-f', 'directions.pat'], b'a\0B\0')
+    add(['-Fozb', '-f', 'directions.pat'], b'aa\0bb\0a\0b\0')
+    for flags in ('-Fzc', '-Fozn', '-Fzom1', '-Fzv'):
+        add([flags, '-f', 'with_empty.pat'], records)
+    add(['-Fozn', '-f', 'unequal.pat'], b'\0b\0\0')
     for name in ('cross0.nul', 'cross1.nul'):
         add(['-Fozb', '-f', 'cross.pat', name])
         add(['-Fzc', '-f', 'delimiter.pat', name])
@@ -968,6 +984,13 @@ def check_left_input(ref_grep, candidate, work, env):
         want, got = (left(binary, args, 'cross', 0, False) for binary in (ref_grep, candidate))
         if got != want:
             raise AssertionError(f'{args} on seekable input with NUL separators expected {want}, got {got}')
+        passed += 1
+    (work / 'in_choices').write_bytes(b'a\0b\0a\0b\0' * 3)
+    for flags in ('-Fzm1', '-Fzom1', '-Fzvm1', '-Fzcm1'):
+        args = [flags, '-f', 'directions.pat']
+        want, got = (left(binary, args, 'choices', 3, False) for binary in (ref_grep, candidate))
+        if got != want:
+            raise AssertionError(f'{args} on seekable input from byte 3 expected {want}, got {got}')
         passed += 1
     for args in cases:
         for name in files:

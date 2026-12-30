@@ -215,7 +215,8 @@ def G_PIECE() : u64 := 67424  -- the number of the piece
 def G_RIGEN() : u64 := 67472  -- piece of the remembered run of regional indicators in \X
 def G_RILO() : u64 := 67480
 def G_RIHI() : u64 := 67488
-def G_CROSS() : u64 := 67512 -- width of a fixed string containing the -z delimiter, or 0
+-- Common width for -Fz patterns with a NUL, NONE for an empty alternative under -o, or 0 to disable.
+def G_CROSS() : u64 := 67512
 def G_LITERAL() : u64 := 67504 -- byte width of a single fixed pattern for -o, or 0
 def G_OVERLAP() : u64 := 67496 -- bytes worth keeping from an unfinished line for a literal existence check, or 0
 def G_NOTES() : u64 := 67432  -- how many T_LOOKs there are, see notes
@@ -321,7 +322,9 @@ def P_WARN() : u64 := 67272  -- another thread tells what is wrong with the patt
 -- Section 2: byte kernels and checked accessors
 -- ============================================================================
 
-partial def byteFind(b: Bytes, i: u64, stop: u64, c: u64) : u64 :=
+def byteFind(b: Bytes, i: u64, stop: u64, c: u64) : u64
+  decreases Bit.sub(18446744073709551615, i)
+:=
   if i >= stop || i >= byteLen(b) then stop else
   if byteGet(b, i) = c then i else
   byteFind(b, i + 1, stop, c)
@@ -2569,6 +2572,15 @@ partial def linesDiffer(p: Bytes, first: u64, o: u64) : bool :=
   if o >= byteLen(p) then false else
   let stop := byteFind(p, o, byteLen(p), 10);
   if stop != Bit.add(o, first) || !sameBytes(p, 0, p, o, first) then true else linesDiffer(p, first, Bit.add(stop, 1))
+
+-- The first accepting position identifies the leftmost start only when
+-- every fixed string has the same nonzero byte width. Each ends in LF.
+def sameWidths(p: Bytes, width: u64, o: u64) : bool
+  decreases Bit.sub(18446744073709551615, o)
+:=
+  if o >= byteLen(p) then o = byteLen(p) else
+  let stop := byteFind(p, o, byteLen(p), 10);
+  stop < byteLen(p) && stop >= o && stop - o = width && sameWidths(p, width, stop + 1)
 
 partial def allPlain(p: Bytes, o: u64, kind: u64) : bool :=
   if o >= byteLen(p) || kind = 2 then true else
@@ -10519,6 +10531,7 @@ partial def crossingEnd(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
   dfaGo(a, b, M_SEL(), pos, look, startRow(a, M_SEL(), 2, 1))
 
 def crossingStart(b: Bytes, pos: u64, stop: u64, e: u64, width: u64) : u64 :=
+  if width = NONE() then pos else
   if stop > byteLen(b) || e > stop || e < width || e - width < pos then stop else lineStart(b, pos, e - width, 0)
 
 def crossingLimit(b: Bytes, stop: u64, e: u64) : u64 :=
@@ -10573,7 +10586,7 @@ partial def search(a: MutBytes, io: ByteBuf, stop: u64, clean: u64) : ByteBuf us
   if span != 0 then (
     -- GNU grep may skip an entire block of empty records if an empty
     -- record alone cannot match. Inverted selection still tests the raw bytes.
-    let empty := byteGet64(a, O_INVERT()) = 0 && (span > 1 || byteGet64(a, O_LINE()) != 0)
+    let empty := span != NONE() && byteGet64(a, O_INVERT()) = 0 && (span > 1 || byteGet64(a, O_LINE()) != 0)
                  && countByte(byteBufBytes(io), pos, stop, 0, 0) = stop - pos;
     let i2 := if empty then io else searchAcross(a, io, pos, stop, span);
     let v := if byteGet64(a, F_LEFT()) = 0 then byteSet64(a, F_STOP(), 1) else 0;
@@ -12454,7 +12467,8 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
               let u8 := invertSet(a, any);
               dropBit(a, any, byteGet64(a, O_EOL()))
             );
-  let several := linesDiffer(pats, byteFind(pats, 0, byteLen(pats), 10), 0) || (utf8 && fixed);
+  let first := byteFind(pats, 0, n, 10);
+  let several := linesDiffer(pats, first, 0) || (utf8 && fixed);
   let plain := !perl && several && allPlain(pats, 0, byteGet64(a, O_KIND())) && (!utf8 || fixedChars(a, pats, 0, byteGet64(a, O_ICASE()) != 0));
   let p0 := byteSet64(a, P_PLAIN(), if plain then 1 else 0);
   let p4 := byteSet64(a, P_WORDS(), 0);
@@ -12468,8 +12482,7 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let extra := byteSet64(a, G_OVERLAP(), if stream then n else 0);
   let crossing := fixed && !utf8 && byteGet64(a, O_EOL()) = 0 && byteGet64(a, O_HASCTX()) = 0
                   && byteGet64(a, O_WORD()) = 0 && byteGet64(a, O_WHOLE()) = 0
-                  && n > 1 && byteFind(pats, 0, n, 10) = n - 1 && byteFind(pats, 0, n, 0) < n;
-  let span := byteSet64(a, G_CROSS(), if crossing then Bit.sub(n, 1) else 0);
+                  && byteFind(pats, 0, n, 0) < n;
   let tree := if perl then readPerl(a, pats) else 0;
   let head := if perl then forAutomata(a, tree, 0, 0, 0, 0) else parseAll(a, pats, 0, 0, 0, 0);
   if byteGet64(a, P_ERR()) != 0 then 0 else
@@ -12576,6 +12589,12 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let w2 := addNode(a, M_SEL(), selStart, 0);
   let list := mg(a, M_SEL(), M_LIST());
   let acc := hasAccept(a, list, Bit.add(list, Bit.mul(mg(a, M_SEL(), M_LISTN()), 4)));
+  -- An empty fixed string selects every record at its start. With -o,
+  -- longer alternatives may still print the record terminator itself.
+  let width0 := if !crossing then 0
+                else if acc && byteGet64(a, O_LINE()) = 0 && byteGet64(a, O_ONLY()) != 0 then NONE()
+                else if first > 0 && first < n && sameWidths(pats, first, first + 1) then first else 0;
+  let span := byteSet64(a, G_CROSS(), width0);
   let w3 := byteSet64(a, L_MODE(), if acc && !bref then 1 else 4);
   capEnd
 

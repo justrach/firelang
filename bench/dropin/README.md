@@ -31,6 +31,13 @@ Each script takes a candidate binary path (or command name on `PATH`) on `argv[1
 | `test_fsed.py` | Apple sed or GNU sed 4.9 | Scripts, address ranges, substitution, regexes, in-place edits, hold space, branches, binary streams, errors and GNU extensions |
 | `test_fawk.py` | `/usr/bin/awk` | `-F` (char & regex), `-v var=val`, `-f progfile`, multi-file `NR`/`FNR`, `BEGIN`/`END`, pattern-action, `$0..$NF`, `NF`/`FS`/`OFS`, floats/negatives/string-to-0 coercion, associative arrays + `for (k in a)`, `if`/`else`/`while`/`for`, `print`/`printf`, `length`/`substr`/`split`/`sub`/`gsub` |
 
+The GNU grep tests include fixed strings that contain NUL bytes under `-Fz`.
+For patterns of equal byte length in the C locale, the first accepting
+position determines the start of a match, even when it spans records.
+The suite checks line numbers, byte offsets, the position left on seekable
+stdin after `-m1`, and empty alternatives with `-o`. Some mixed-length
+patterns and combinations with `-w` still differ from GNU grep.
+
 ### Self-Checking Against Host Reference Tools
 
 ```sh
