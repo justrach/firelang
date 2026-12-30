@@ -22,6 +22,9 @@ python3 -B bench/check_indexed_mem.py
 python3 -B bench/check_call_loop.py
 python3 -B bench/check_system_while.py
 python3 -B bench/check_system_export.py
+python3 -B bench/check_system_intrinsics.py
+python3 -B bench/check_system_symbols.py
+python3 -B bench/check_system_map.py
 python3 -B bench/check_loop_lowering.py
 python3 -B bench/check_neon_word.py
 python3 -B bench/check_frame_fold.py
@@ -73,4 +76,5 @@ python3 -B bench/check_failing_inputs.py
 python3 -B bench/check_run_time_checks.py
 python3 -B bench/check_bit_wrap.py
 python3 -B bench/check_hbench.py
+python3 -B bench/check_trust_table.py
 python3 -B bench/check_audit_policy.py --skip-gates --os-targets macos

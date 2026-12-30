@@ -124,6 +124,12 @@ jobs:
       - name: One billion row program against an exact version
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: python3 -B bench/check_1brc.py
+      - name: Trusted system intrinsics, symbols and function maps
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: |
+          python3 -B bench/check_system_intrinsics.py
+          python3 -B bench/check_system_symbols.py
+          python3 -B bench/check_system_map.py
       - name: Loop regressions
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: |

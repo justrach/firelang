@@ -43,6 +43,31 @@ def check_diagnostics(compiler):
                                      f'{result.returncode}, stderr {result.stderr!r}')
 
 
+def check_user_functions(compiler, work):
+    # A three-argument definition must take priority over the one- or
+    # two-argument primitive, including when the backend lowers the call.
+    def program(names):
+        declarations = ''.join(f'def {name}(x: u64, y: u64, z: u64) : u64 := z\n'
+                               for name in names)
+        calls = ''.join(f'if i = {i} then {name}(i, a, b) else\n'
+                        for i, name in enumerate(names))
+        return declarations + HEADER + calls + '0\n'
+
+    names = UNARY + BINARY
+    shadow = program(names)
+    control = program(['fn' + name[2:] for name in names])
+    subprocess.run([compiler, '--check'], input=shadow.encode(), check=True, timeout=20)
+    for mode in MODES:
+        for target in TARGETS:
+            # These objects export main alone. Renaming private functions
+            # must leave calls and argument placement unchanged.
+            ref = compile_obj(compiler, work, 'ordinary', control, target, [mode])[0]
+            got = compile_obj(compiler, work, 'shadow', shadow, target, [mode])[0]
+            if got.read_bytes() != ref.read_bytes():
+                raise AssertionError(f'{mode} {target}: user function shadowed by an intrinsic')
+    print(f'PASS: all {len(names)} user-defined names take priority')
+
+
 def bits(x):
     return struct.unpack('<Q', struct.pack('<d', x))[0]
 
@@ -142,6 +167,7 @@ def main():
     native = f'{host}-{arch}'
     check_diagnostics(compiler)
     with tempfile.TemporaryDirectory(prefix='fire-intrinsics-') as tmp:
+        check_user_functions(compiler, Path(tmp))
         for mode in MODES:
             objects = {t: compile_obj(compiler, Path(tmp), mode[2:], SOURCE, t, [mode])[0]
                        for t in TARGETS}
