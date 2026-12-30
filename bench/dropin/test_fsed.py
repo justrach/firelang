@@ -467,6 +467,28 @@ def gnu_extensions(s):
     s.check([r's/\(\(a*\)\{1,2\}b\)*\2/(&:\1:\2)/g'], bounds)
     s.check(['-nE', r'/^(($)X)?\2b/p'], b'b\nx\n')
     s.check(['-nE', r'/(^()X)?\2b/p'], b'ab\nx\n')
+    # A single required copy and its optional successor can close
+    # at the same byte. Only the required copy may supply a suffix
+    # to a backreference. Empty copies retain their rollback.
+    pair = b'aaba\naaaba\naabaa\naabaaba\nbaab\nbb\nbba\nbbb\n'
+    s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], pair)
+    s.check([r's/\(\(a*\)\{1,2\}b\)*\2/(&:\1:\2)/g'], pair)
+    s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/gI'], pair.upper())
+    s.check(['-nE', r'/((a*){1,2}b)*\2$/p'], pair)
+    fields = (b':\n::\nA:\nA:A\nAA:A\nAB:B\nAB:AB\nABC:BC\nAA:AA\n'
+              b'AB:CD:D\nAB:BC:BC\nAB:CD::\nABC:DEFG:FG\nAA:A-tail\nAB:B-tail\nAB:ABC:BC\n')
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/^(([A-Z]*){1,2}:)*\2$/[&:\1:\2]/'], fields)
+    s.check(['--debug', '-E', r's/^(([A-Z]{0,2}){1,2}:)*\2$/[&:\1:\2]/'], fields)
+    s.check(['-E', r's/^(([A-Z]*){1,2}:)*\2(.*)$/[&:\1:\2:\3]/'], fields)
+    s.check(['-E', r's/^()()()()()()()(([A-Z]*){1,2}:)*\9$/[&:\8:\9]/'], fields)
+    s.check(['-E', r's/^(([A-Z]*){1,2}::)*\2$/[&:\1:\2]/'], fields.replace(b':', b'::'))
+    # Ambiguous separators, an alternate arm, or a suffix that can
+    # change length may transfer bytes to a different iteration.
+    s.check(['-E', r's/(([ab]*){1,2}b)*\2/[&:\1:\2]/g'], b'baba\nbabab\n')
+    s.check(['-E', r's/((a*){1,2}b|a)*\2/[&:\1:\2]/g'], b'aaba\n')
+    s.check(['-E', r's/b*((a{0,2}){1,2}b[ab]*)*b?\2$/[&:\1:\2]/g'], b'baaba\n')
+    s.check(['-E', r's/b*((([1a]{0,2}){1,2}b[ac])*b)?a?\3$/[&:\1:\2]/g'], b'baabcba\n')
     # A suffix may absorb a change in the length of an empty reference.
     # Use the new captures only if the winning span is unchanged.
     replay = b'xxyyxx\nxxyyxxx\nxyyxxyy\nxyy\nyy\nxxyy\nyxy\n'

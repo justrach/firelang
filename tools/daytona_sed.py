@@ -34,6 +34,7 @@ FIXTURES = {
     'pairs.bin': b'red-red blue-blue\nnot-same\n',
     'paths.bin': b'us-node/us-cache\neu-us-node/us-cache\n',
     'overlap.bin': b'abbbb\n',
+    'copies.bin': b'aaba\naabaa\nbb\n',
     'null.bin': b'red\0red\nred\0red',
     'mixed.bin': b'red\r\nred red\nred',
     'long.bin': PREFIX + b'tail\nend\n',
@@ -47,6 +48,7 @@ FIXTURES = {
     'trailing.sed': rb's#^((eu-|us-|){2,3}node/)*\2(.*)$#\1\3#' + b'\n',
     'anchor.sed': rb's#^((^|eu-|us-){2,3}node/)*\2(.*)$#\1\3#' + b'\n',
     'overlap.sed': rb's/^((^|a|b){2,3}b)*\2(.*)$/[&:\1:\2:\3]/g' + b'\n',
+    'copies.sed': rb's/((a*){1,2}b)*\2/(&:\1:\2)/g' + b'\n',
     'hold.sed': rb'1h;2{N;G;s/\n/:/g;p;}' + b'\n',
     'printf.sed': b'1e printf literal\n',
 }
@@ -63,6 +65,7 @@ CASES = (
     ('trailing', '-E -f trailing.sed paths.bin', None, 0, b'us-node/us-cache\neu-us-node/cache\n'),
     ('anchor', '-E -f anchor.sed paths.bin', None, 0, b'us-node/us-cache\neu-us-node/cache\n'),
     ('overlap', '-E -f overlap.sed overlap.bin', None, 0, b'[abbbb:abb:b:b]\n'),
+    ('copies', '-E -f copies.sed copies.bin', None, 0, b'aaba\n(aabaa:aab:aa)\n(bb:bb:)\n'),
     ('hold', '-n -f hold.sed lines.bin', None, 0, b'two:three:one\n'),
     ('nuldata', '-z s/red/blue/g', 'null.bin', 0, b'blue\0blue\nblue\0blue'),
     ('unterminated', 's/red/blue/g mixed.bin', None, 0, b'blue\r\nblue blue\nblue'),

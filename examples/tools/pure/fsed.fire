@@ -1128,9 +1128,69 @@ def rxWatchAssertion(m: MutBytes, rx: u64, node: u64, next: u64, repeated: u64) 
     r(m, add(body, 16)) != 0 && rxNeedsChar(m, r(m, add(body, 8))) &&
     rxAssertionChoice(m, body, r(m, add(next, 8)), false)
 
+-- A consuming star may contain a required copy followed by one
+-- optional copy of the same nullable group. A consuming optional
+-- close competes with the required close, but an empty one may
+-- restore the preceding iteration. Bit 16 keeps that bypass alive.
+def rxPairClose(id: u64, optional: bool) : u64 :=
+  Bit.or(rxCloseSlot(id, true), if optional then 65536 else 0)
+
+def rxCompareClose(tag: u64, empty: bool) : bool :=
+  has(tag, 8192) && !(empty && has(tag, 65536))
+
+theorem sedPairClose(id: u64, optional: bool, empty: bool) :
+  id > 0 && id <= 9 →
+    Bit.and(rxPairClose(id, optional), 65535) = rxCloseSlot(id, true) &&
+    rxCompareClose(rxPairClose(id, optional), empty) = !(optional && empty) := by decide
+
+-- A variable prefix can reach the same closing byte through a
+-- different start of the enclosing iteration. Accept only a fixed
+-- number of characters, assertions, and empty capture markers.
+def rxPairPrefix(m: MutBytes, node: u64) : bool
+  decreases node
+:=
+  if node = 0 then true else
+  let prev := r(m, add(node, 16));
+  let op := r(m, node);
+  if prev >= node || r(m, add(node, 24)) != r(m, add(node, 32)) then false else
+  let arm := r(m, add(node, 8));
+  let marker := op = 17 && r(m, add(arm, 8)) = 0 && r(m, add(arm, 16)) = 0;
+  if !marker && !rxConsumes(op) && (op < 8 || op > 15) then false else rxPairPrefix(m, prev)
+
+-- Walk the single arm backwards through its fixed-width suffix.
+-- A competing arm or a variable suffix can shift the same input to
+-- an adjacent iteration. In that case keep all capture histories.
+def rxPairSeparator(m: MutBytes, node: u64, separator: u64) : u64
+  decreases node
+:=
+  if node = 0 then 0 else
+  let prev := r(m, add(node, 16));
+  let least := r(m, add(node, 24));
+  let most := r(m, add(node, 32));
+  if prev >= node then 0 else
+  if prev != 0 then
+    (if rxConsumes(r(m, node)) && least > 0 && most = least then rxPairSeparator(m, prev, node) else 0)
+  else if separator = 0 || r(m, node) != 17 || least != 1 || most != 2 then 0 else
+  let arm := r(m, add(node, 8));
+  let part := r(m, add(arm, 8));
+  if part = 0 || r(m, add(arm, 16)) != 0 || r(m, add(part, 16)) != 0 ||
+     !rxConsumes(r(m, part)) || r(m, add(part, 24)) != 0 then 0 else separator
+
+-- A separator cannot share any character with the repeated atom.
+-- Parser atoms and matching instructions store the opcode and
+-- operand in their first two words, so they use the same test.
+def rxDelimitedPair(m: MutBytes, arm: u64, flags: u64) : u64 :=
+  let separator := rxPairSeparator(m, arm, 0);
+  if separator = 0 then 0 else
+  let node := r(m, add(separator, 16));
+  let atom := r(m, add(r(m, add(node, 8)), 8));
+  if rxDisjoint(m, atom, separator, flags) then node else 0
+
+-- Pair is none() while scanning a single root arm, the eligible
+-- group node within its parent loop, and zero in every other scope.
 -- For a list of choices, built is the entry of the arms already emitted.
 -- For a concatenation, built counts copies of the current atom.
-partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repeated: u64, watching: bool) : u64 :=
+partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repeated: u64, watching: bool, pair: u64) : u64 :=
   if r(m, sErr()) != 0 then 0 else if node = 0 then next else
   let op := r(m, node);
   let arg := r(m, add(node, 8));
@@ -1138,21 +1198,21 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
   if op = 18 then
     let require := r(m, add(node, 48));
     let join := if require = 0 then next else rxInstr(m, rx, 21, mul(sub(require, 1), 16), next);
-    let arm := rxEmit(m, rx, arg, join, 0, rxArmScope(repeated, prev != 0), false);
+    let arm := rxEmit(m, rx, arg, join, 0, rxArmScope(repeated, prev != 0), false, pair);
     let both := if built = 0 then arm else rxInstr(m, rx, 18, built, arm);
-    if prev = 0 then both else rxEmit(m, rx, prev, next, both, repeated, false)
+    if prev = 0 then both else rxEmit(m, rx, prev, next, both, repeated, false, pair)
   else
   let least := r(m, add(node, 24));
   let most := r(m, add(node, 32));
-  if built >= (if most = none() then max2(1, least) else most) then rxEmit(m, rx, prev, next, 0, repeated, false) else
+  if built >= (if most = none() then max2(1, least) else most) then rxEmit(m, rx, prev, next, 0, repeated, false, pair) else
   let loop := most = none() && built = 0;
   let after := if loop then rxInstr(m, rx, 18, next, 0) else next;
   let observe := if built != 0 then watching else op = 17 && rxWatchAssertion(m, rx, node, next, repeated);
   let part := if op != 17 then rxInstr(m, rx, op, arg, after) else
     let id := r(m, add(node, 40));
-    if id = 0 || id > 9 then rxEmit(m, rx, arg, after, 0, repeated, false) else
+    if id = 0 || id > 9 then rxEmit(m, rx, arg, after, 0, repeated, false, 0) else
     let info := r(m, add(rx, 56));
-    let separate := rxGnu(m) && has(Bit.shr(info, 32), rxCaptureBit(id)) && rxSeparateCopies(m, node, repeated, info);
+    let separate := rxGnu(m) && has(Bit.shr(info, 32), rxCaptureBit(id)) && (pair = node || rxSeparateCopies(m, node, repeated, info));
     let track := if (!separate && !observe) || built != 0 then 0 else w(m, add(rx, 56), Bit.or(info, rxBoundedFlag()));
     -- Optional nullable copies must not erase a previous non-empty
     -- capture. GNU expands longer finite option lists as plain copies.
@@ -1173,10 +1233,13 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
                   if preserve || checkpoint then rxInstr(m, rx, if rxGnu(m) then 22 else 21, slot, after) else after;
     let early := separate && rxStarCopies(repeated, least) && r(m, add(arg, 16)) != 0 &&
                  r(m, add(arg, 8)) != 0 && rxEmptyChoice(m, arg, false);
-    let tag := if early || observe then rxHistoryTag(id, add(built, 1) = most, separate) else rxCloseSlot(id, separate);
+    let tag := if pair = node && separate then rxPairClose(id, optional) else
+               if early || observe then rxHistoryTag(id, add(built, 1) = most, separate) else rxCloseSlot(id, separate);
     let close := rxInstr(m, rx, 17, tag, resume);
     let scope := if rxGnu(m) && most = none() then rxLoopScope(repeated, least, nullable) else repeated;
-    let body := rxEmit(m, rx, arg, close, 0, scope, false);
+    let child := if pair != none() || !loop || scope != 1 || !refs || r(m, add(arg, 16)) != 0 || !rxPairPrefix(m, prev) then 0 else
+                 rxDelimitedPair(m, r(m, add(arg, 8)), r(m, rx));
+    let body := rxEmit(m, rx, arg, close, 0, scope, false, child);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
     let clear := if rxGnu(m) then 0 else sub(min2(9, r(m, add(node, 48))), id);
@@ -1188,7 +1251,7 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
               if most != none() && built < sub(most, least) then
                 rxBoundedFork(m, rx, node, next, built, sub(most, least), part, repeated)
               else part;
-  rxEmit(m, rx, node, head, add(built, 1), repeated, observe)
+  rxEmit(m, rx, node, head, add(built, 1), repeated, observe, pair)
 
 partial def rxPlain(m: MutBytes, i: u64, end: u64, ere: bool) : bool :=
   if i >= end then true else
@@ -1276,7 +1339,8 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
   let initial := if refs <= 1 then 0 else
     w(m, add(rx, 40), Bit.or(1, Bit.and(refs, rxInitialMask(m, tree, 0, 0))));
   let accept := rxInstr(m, rx, 0, 0, 0);
-  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0, 0, false);
+  let pair := if rxGnu(m) && refs != 0 && r(m, add(tree, 16)) = 0 then none() else 0;
+  let first := rxEmit(m, rx, rxGroupArms(m, rx, tree, 0), accept, 0, 0, false, pair);
   if first = 0 || r(m, sErr()) != 0 then 0 else
   let h := w(m, add(rx, 32), first);
   let prefix := rxPrefix(m, first, flags);
@@ -1668,7 +1732,7 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     -- The low byte selects the capture offset. The next nibble is the
     -- number of nested tags to clear on entry. A GNU required repeat
     -- uses bit 12 to mark a copied iteration in the not-yet-closed end.
-    -- A close can set bits 13..15, but never clears an opening tag.
+    -- A close can set bits 13..16, but never clears an opening tag.
     let cleared := if has(arg, 8) then 0 else if arg >= 4096 then
         w(m, add(dst, 8), if r(m, dst) = none() then none() else sub(none(), 1))
       else if arg < 256 then 0 else fill(m, add(dst, 16), mul(Bit.shr(arg, 8), 16), 255);
@@ -1681,7 +1745,8 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     let allow := if enabled = 0 || !has(arg, 8) then 0 else
       let id := Bit.shr(Bit.and(arg, 240), 4);
       let marked := if has(arg, 16384) then rxEarlyClose(m, pc, id, r(m, enabled), arg, r(m, sub(dst, 8)) = at)
-                    else if has(arg, 8192) then rxMayClose(m, pc, id, r(m, enabled)) else rxMarkClosed(r(m, enabled), id);
+                    else if rxCompareClose(arg, r(m, sub(dst, 8)) = at) then rxMayClose(m, pc, id, r(m, enabled))
+                    else rxMarkClosed(r(m, enabled), id);
       w(m, enabled, marked);
     let raw := r(m, 1376);
     let n := r(m, 1448);
