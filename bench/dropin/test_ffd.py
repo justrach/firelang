@@ -577,15 +577,49 @@ def check_empty_siblings(candidate, ref_fd, base, env):
         (2, ['-L', '-t', 'f', '^hit$']),
         (1, ['--show-errors', '-t', 'f', '^hit$']),
     ]
-    for count, opts in cases:
+
+    passed = 0
+
+    def compare(count, opts, status=0, error=False):
+        nonlocal passed
         args = ['-j4', '--max-buffer-time', '100000', '-0', *opts]
         ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
         sizes = [result.stdout.count(b'\0') for result in (ref, cand)]
-        if (ref.returncode or ref.stderr or sizes[0] != groups * count
+        if (ref.returncode != status or bool(ref.stderr) != error or sizes[0] != count
                 or (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
-            raise AssertionError(f'empty siblings {args!r}: expected {groups * count} records, '
+            raise AssertionError(f'empty siblings {args!r}: expected {count} records, '
                                  f'fd {sizes[0]}, ffd {sizes[1]}')
-    return len(cases)
+        passed += 1
+
+    for count, opts in cases:
+        compare(groups * count, opts)
+
+    # An open failure can also leave zero entries. Keep the diagnostic.
+    closed = place / 'parent-5/group-3/q'
+    mode = stat.S_IMODE(closed.stat().st_mode)
+    try:
+        closed.chmod(0)
+        if not os.access(closed, os.R_OK):
+            compare(groups, ['--show-errors', '-t', 'd', '^q$'], error=True)
+    finally:
+        closed.chmod(mode)
+
+    # One listing exceeds a 32 KiB APFS metadata batch. Interleave empty
+    # and populated directories without assuming where a batch will end.
+    wide = 'parent-3/group-1/wide'
+    (place / wide).mkdir()
+    for i in range(512):
+        child = place / wide / (f'item-{i:03}-' + 'x' * 44)
+        child.mkdir()
+        if i % 2:
+            write(child / ('visible.seq' if i % 4 == 1 else '.hidden.seq'))
+    compare(512, ['-t', 'd', '^item-'])
+    compare(128, ['-t', 'f', '-e', 'seq'])
+    compare(256, ['-H', '-t', 'f', '-e', 'seq'])
+    # Put the inner root first so -E also applies when visiting it from outside.
+    compare(256, ['-H', '-E', '.hidden.seq', '-t', 'f', 'seq$', './' + wide, '.'])
+    compare(0, ['--quiet', '-t', 'f', r'hidden\.seq$'], status=1)
+    return passed
 
 
 def check_small_siblings(candidate, ref_fd, base, env):

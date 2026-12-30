@@ -2235,7 +2235,9 @@ partial def askName(a: Bytes, e: u64, last: u64, q: u64, s: Bytes, from: u64, n:
   let slots := if n < 2 then 0 else ruleSlots(ends, starts);
   ask(a, e, last, q, s, Bit.or(from, Bit.shl(stop, 32)), slots, kind)
 
-partial def equalRange(a: Bytes, i: u64, b: Bytes, j: u64, n: u64) : bool :=
+def equalRange(a: Bytes, i: u64, b: Bytes, j: u64, n: u64) : bool
+  decreases n
+:=
   n = 0 || (byteAt(a, i) = byteAt(b, j) && equalRange(a, Bit.add(i, 1), b, Bit.add(j, 1), n - 1))
 
 -- What the list of record `q` says about the entry with the name s[from..from+n).
@@ -5344,7 +5346,12 @@ def dirHints(fd: u64, dst: MutByteBuf) : u64 uses [Dir] :=
 -- The normal listing remains authoritative. Match its names exactly in
 -- order before using a hint. A different order, partial record or error
 -- leaves the rest of the stack to the ordinary walk.
-partial def markEmpty(names: ByteBuf, i: u64, hints: Bytes, j: u64, dirs: u64) : ByteBuf :=
+def markEmpty(names: ByteBuf, i: u64, hints: Bytes, j: u64, dirs: u64) : ByteBuf
+  decreases Bit.sub(none(), i)
+:=
+  -- Parallel workers do not peek. Advance nDir only after a complete
+  -- batch. An incomplete or reordered batch never moves its cursor.
+  if j = byteLen(hints) then put(put(names, nDir(), i), nDirs(), dirs) else
   if dirs = 0 || byteLen(hints) < 72 || j > byteLen(hints) - 72 ||
      byteBufLen(names) < 16 || i > byteBufLen(names) - 16 || i % 8 != 0 || i > 2199023255551 then put(names, nDirs(), dirs) else
   let w := byteBufGet64(names, i / 8);
@@ -5382,21 +5389,48 @@ theorem hintCreditBound(left: u64, dirs: u64, pending: u64) :
 theorem twoMissesStop(left: u64, first: u64, second: u64) :
   hintCredit(hintCredit(left, first, first), second, second) = 0 := by decide
 
--- Keep the ordinary directory stream and its offset intact. One batch
--- is enough for a hint. Only try where several descents could be saved.
+-- A further batch costs another read on the same descriptor. Only try
+-- when the last batch paid for its read and more names remain.
+def moreHints(prev: u64, remaining: u64, i: u64, next: u64, end: u64) : bool :=
+  remaining > 0 && remaining < prev && next > i && next < end
+
+theorem hintProgress(prev: u64, remaining: u64, i: u64, next: u64, end: u64) :
+  moreHints(prev, remaining, i, next, end) →
+    prev > 1 && prev - remaining > 0 && remaining > 0 && next > i && next < end := by decide
+
+def hintBatches(names: ByteBuf, hints: ByteBuf, fd: u64, i: u64, dirs: u64) : ByteBuf uses [Dir]
+  decreases dirs
+:=
+  let count := dirHints(fd, mutBuf(hints));
+  let n1 := if count = 0 then names else markEmpty(names, i, byteBufBytes(hints), 0, dirs);
+  let next := at(byteBufBytes(n1), nDir());
+  let left := at(byteBufBytes(n1), nDirs());
+  if moreHints(dirs, left, i, next, byteBufLen(n1)) then hintBatches(n1, hints, fd, next, left) else
+  let d := byteBufDrop(hints);
+  if count = 0 && i = nHeader() + 8 then put(n1, nEmpty(), 0) else n1
+
+-- Keep the ordinary directory stream and its offset intact.
 partial def avoidEmpty(names: ByteBuf, fd: u64, bits: u64) : ByteBuf uses [Dir, Io] :=
   let dirs := at(byteBufBytes(names), nDirs());
   if !isMac() || at(byteBufBytes(names), nEmpty()) = 0 || !denseChildren(dirs, byteBufLen(names)) ||
      Bit.and(bits, bFollow() + bNotes() + bShallow() + bRare()) != 0 then names else
   let second := openDir(fd, lit("."), true);
   if second >= noFd() then put(names, nEmpty(), 0) else
-  let hints := byteBuf(0);
-  let r := dirHints(second, mutBuf(hints));
+  let start := nHeader() + 8;
+  let n1 := hintBatches(put(names, nDir(), start), byteBuf(0), second, start, dirs);
   let c := closeFd(second);
-  let n1 := if r = 0 then names else markEmpty(names, nHeader() + 8, byteBufBytes(hints), 0, dirs);
-  let d := byteBufDrop(hints);
-  let credit := if r = 0 then 0 else hintCredit(at(byteBufBytes(n1), nEmpty()), dirs, at(byteBufBytes(n1), nDirs()));
+  let credit := hintCredit(at(byteBufBytes(n1), nEmpty()), dirs, at(byteBufBytes(n1), nDirs()));
   put(n1, nEmpty(), credit)
+
+-- A failed open can also yield a zero count. Finish only when a
+-- successful listing left just the header and the sentinel. With
+-- overlapping roots, enter still has to process root exclusions.
+def nothingRead(state: u64, count: u64, size: u64, bits: u64) : bool :=
+  count = 0 && state >= 2 && size = nHeader() + 8 && !has(bits, bAround())
+
+theorem emptyListing(state: u64, count: u64, size: u64, bits: u64) :
+  nothingRead(state, count, size, bits) →
+    state > 1 && count != none() && count = 0 && size = 64 && Bit.and(bits, bAround()) = 0 := by decide
 
 -- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
 -- and take turns, so that they get along with as many as one thread does.
@@ -5487,6 +5521,11 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let k := if some then lock(c, hPrint()) else 0;
   let m := if some then sayUnread(byteBufBytes(a1), q, Bit.or(bits, bShowErrors())) else 0;
   let u := if some then unlock(c, hPrint()) else 0;
+  if nothingRead(state, n, byteBufLen(n1), bits) then
+    let a2 := popFinished(a1, q);
+    let done := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
+    work(c, cfg, a2, n1, out, dfa, none(), bits)
+  else
   -- Only ordinary listings can defer enter. Overlapping roots can
   -- change exclusion rules even when no new ignore files are present.
   -- A failed open also gives n = 0. Keep the descriptor retry below.
