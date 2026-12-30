@@ -76,7 +76,7 @@ static const char entry[] =
     "#ifdef _WIN32\n_setmode(0,_O_BINARY); _setmode(1,_O_BINARY);\n#endif\n"
     "return (int)f_main(argc,(W)argv);\n}\n";
 
-enum { LIMIT = 1048576, ARGS = 8 }; /* Same bounds as trusted system mode. */
+enum { LIMIT = 1048576, ARGS = 8 }; /* The seed reads only the compiler source. */
 static char source[LIMIT + 2], spelling[2 * LIMIT + 1];
 static char *cursor, *free_text, *token;
 static FILE *out;

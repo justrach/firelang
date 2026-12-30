@@ -13,8 +13,8 @@ CALL = re.compile(
 )
 FIELDS = {b'ce': 0, b'po': 0, b'eD': 13, b'eF': 15, **{f'e{i}'.encode(): i for i in range(1, 9)}}
 ACCESSORS = {
-    b'ce': b'def ce(a):=if a>=8388608 then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)',
-    b'put': b'def put(a,b):=if a=0||a>=8388608 then aC(0,"invalid arena write")else rtStore(rtRoot()+a*8,b)',
+    b'ce': b'def ce(a):=if a>=8388608&&a>=arL(a4())then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)',
+    b'put': b'def put(a,b):=if a=0||a>=8388608&&a>=arL(a4())then aC(0,"invalid arena write")else rtStore(rtRoot()+a*8,b)',
     b'Cl': b'def Cl(a):=put(a,0)',
     b'On': b'def On(a):=put(a,1)',
     b'po': b'def po(a):=ce(a)',
@@ -77,7 +77,8 @@ def expand(source):
             source = lowered
     # If the compiler ever rebinds the arena during a request, taking the
     # base address before evaluating a store's value could change its target.
-    if len(re.findall(rb'\brtSetRoot\s*\(', source)) != 1 or b'rtSetRoot(neB(67108864))' not in source:
+    roots = (b'rtSetRoot(neB(67108864))', b'rtSetRoot(neB(arL(s||x)*8))')
+    if len(re.findall(rb'\brtSetRoot\s*\(', source)) != 1 or not any(root in source for root in roots):
         raise ValueError('unexpected resident arena initialization')
     remaining = MAX_SOURCE - len(source)
 

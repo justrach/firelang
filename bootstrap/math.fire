@@ -1,0 +1,45 @@
+-- Trusted system intrinsics. Codes 1..4 are unary, the rest binary. Floats
+-- cross the Fire ABI as IEEE-754 bits. Both backends use these same codes.
+def mi(t):=
+  sK(t,1,"rtNot","rtSext32","rtI2F","rtF2I","rtAnd","rtOr")+
+  sK(t,7,"rtXor","rtShl","rtShr","rtSar","rtSlt","rtFAdd")+
+  sK(t,13,"rtFSub","rtFMul","rtFDiv","rtFLt","rtFLe","rtFEq")
+-- A user-defined function takes precedence. Call this only after resolution.
+def miV(t):=let m:=mi(t);if m=0 then aC(po(t),"unknown function")else m
+-- Scalar and register-allocated ARM64 expressions share instruction selection.
+def miA(m,a,b,d):=
+  let p:=a*32+b*65536;
+  if m=1 then eI(2854224864+a*65536+d)
+  else if m=2 then eI(2470476800+a*32+d)
+  else if m=3 then qA(2657222656+a*32,2657484800+d)
+  else if m=4 then qA(2657550336+a*32,2658664448+d)
+  else if m=11 then qA(3942645791+p,2594154464+d)else if m<11 then eI((if m=5 then 2315255808
+  else if m=6 then 2852126720
+  else if m=7 then 3388997632 else (m-8)*1024+2596282368)+p+d)
+  else qD(2657550336+a*32,2657550337+b*32,if m=12 then 509683712
+  else if m=13 then 509687808
+  else if m=14 then 509675520
+  else if m=15 then 509679616 else 509681664,(if m<16 then 2657484800
+  else if m=16 then 2594133984
+  else if m=17 then 2594146272 else 2594117600)+d)
+def miL(e,r):=
+  let m:=mi(e1(e));
+  if m=0 then 32 else let x:=e2(e);let a:=aB(x,r);
+  if a=32 then 32 else let b:=if m<5 then 0 else aB(e5(x),aU(r,a));
+  if b=32 then 32 else let u:=miA(m,a,b,r);r
+-- System word and IEEE-754 intrinsics. Move the bits in rax/rcx into xmm0/xmm1.
+-- Compare xmm1 to xmm0 so A/AE ignore unordered values. Equality also needs NP.
+def xFr(p,o,r):=let a:=bA(p,72);a3(15,o,r)
+def xMi(i,f):=
+  if i=1 then a3(72,247,208)
+  else if i=2 then a3(72,99,192)
+  else if i=3 then xFr(242,42,192)+xFr(102,126,192)
+  else if i=4 then xFr(102,110,192)+xFr(242,44,192)
+  else let a:=aJ(1,b6(e5(f)));if i<8 then a3(72,if i=5 then 33
+  else if i=6 then 9 else 49,200)else if i<11 then a3(72,211,if i=8 then 224
+  else if i=9 then 232 else 248)
+  else if i=11 then a3(72,57,200)+xSet(17,true)
+  else let b:=xFr(102,110,192)+xFr(102,110,201);if i<16 then a7(242)+a3(15,if i=12 then 88
+  else if i=13 then 92
+  else if i=14 then 89 else 94,193)+xFr(102,126,192)
+  else let c:=a7(102)+a3(15,46,200);if i<18 then xSet(i+3,false)else a3(15,155,194)+a3(15,148,192)+bA(32,208)+a3(15,182,192)

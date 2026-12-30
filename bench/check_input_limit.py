@@ -1,4 +1,4 @@
-"""Compile sources of exactly 1 MiB in every mode and through both drivers, and refuse one byte more.
+"""Compile 1 MiB of checked source and 8 MiB of trusted system source, and refuse one byte more.
 Expressions that are too deep for the passes of the compiler are refused as well."""
 from pathlib import Path
 import hashlib
@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / '.fire-build/firec'
 LIMIT = 1 << 20
+SYSTEM_LIMIT = 8 << 20
 MODES = ['', '--check', '--explain', '--reference', '--linux-x64', '--linux-arm64',
          '--windows-x64', '--windows-arm64', '--macos-x64', '--macos-arm64']
 FIRST = 'def first(x: u64) : u64 := x / 2\n'
@@ -60,6 +61,44 @@ def copies():
     for name, text in ('firec', f'head -c {whole + 1} '), ('bootstrap/build-cache.sh', f'-le {whole} ]'):
         if text not in (ROOT / name).read_text():
             raise SystemExit(f'FAIL: {name} does not contain {text!r}')
+
+
+def system_and_library_limits():
+    """Check that the compiler sees the final definition and emits the same object with or without padding."""
+    main = 'def main(a: u64, b: u64) : u64 := first(a)\n'
+    for mode in '--system', '--system-scalar', '--system entry', '--lib entry', '--lib-reference entry':
+        limit = SYSTEM_LIMIT if mode.startswith('--system') else LIMIT
+        small = run(COMPILER, *mode.split(), source=FIRST + main)
+        full = run(COMPILER, *mode.split(), source=padded(FIRST, main, limit))
+        expect(small, mode)
+        expect(full, f'{limit} bytes {mode}')
+        if not full.stdout or full.stdout != small.stdout:
+            raise SystemExit(f'FAIL: {mode} emitted a different or empty object at {limit} bytes')
+        # Exercise both the source-size check and the reader's 64 KiB allowance.
+        for extra in 1, (64 << 10) + 1:
+            over = padded(FIRST, main, limit + extra)
+            expect(run(COMPILER, *mode.split(), source=over), f'{limit + extra} bytes {mode}',
+                   f'source exceeds {limit >> 20} MiB')
+
+
+def arena_limits():
+    """Exercise the arena independently of the byte limits, with many small expression trees."""
+    def dense(n):
+        defs = ''.join(f'def f{i}(x:u64):u64:=x' + '+0' * 384 + '\n' for i in range(n))
+        return defs + f'def main(a:u64,b:u64):u64:=f{n - 1}(a)\n'
+
+    full = dense(1200)
+    assert len(full) < LIMIT
+    for mode in '--check', '--lib entry':
+        expect(run(COMPILER, *mode.split(), source=full), mode, 'compiler arena exhausted')
+    for mode in '--system', '--system-scalar', '--linux-x64-v3 --system entry':
+        built = run(COMPILER, *mode.split(), source=full)
+        expect(built, mode)
+        if not built.stdout:
+            raise SystemExit(f'FAIL: {mode} emitted an empty object')
+    over = dense(5000)
+    assert len(over) < SYSTEM_LIMIT
+    expect(run(COMPILER, '--system', source=over), 'system arena limit', 'compiler arena exhausted')
 
 
 def compiler():
@@ -155,12 +194,14 @@ def main():
     if (ROOT / 'std/std.fire').stat().st_size > 60000:
         raise SystemExit('FAIL: std/std.fire no longer fits into the 64 KiB behind a source')
     compiler()
+    system_and_library_limits()
+    arena_limits()
     with tempfile.TemporaryDirectory(prefix='input-limit-') as folder:
         drivers(Path(folder))
     with tempfile.TemporaryDirectory(prefix='input-limit-project-') as folder:
         project(Path(folder))
     depth()
-    print('PASS: sources of 1 MiB compile in every mode and through both drivers, and larger ones and too deep ones are refused')
+    print('PASS: 1 MiB checked and 8 MiB trusted system sources compile. Oversized and overly deep inputs are refused.')
 
 
 if __name__ == '__main__':
