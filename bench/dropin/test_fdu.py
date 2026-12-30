@@ -859,6 +859,41 @@ def resource_fork_fixture(root):
     return True
 
 
+def check_bulk_runs(candidate, ref_du, root, env):
+    """Mixed retained records cross several Darwin bulk reads, preserving their order."""
+    tree = root / 'runs'
+    tree.mkdir()
+    source = tree / 'base'
+    source.write_bytes(b'q' * 7777)
+    for i in range(850):
+        name = tree / (f'{i:04d}' + ('n' * (i * 43 % 89)))
+        if i % 11 < 4:
+            name.mkdir()
+            if i % 3 == 0:
+                (name / 'child').write_bytes(b'r' * (20 * i))
+            if i % 9 == 0:
+                os.link(source, name / 'linked')
+        elif i % 11 < 7:
+            os.link(source, name)
+        elif i % 11 == 7:
+            name.symlink_to('base')
+        else:
+            name.write_bytes(b'u' * (i ** 2 % 11117))
+    checks = 0
+    for flags in ([], ['-s'], ['-k'], ['-d', '1'], ['-a'], ['-ak'], ['-al'], ['-l'],
+                  ['-x'], ['-A'], ['-I', '00*'], ['-ac'], ['-I', 'base', '-a']):
+        args = [*flags, 'runs']
+        ref = run_tool(ref_du, args, root, env)
+        if ref.returncode or ref.stderr:
+            raise AssertionError(f'bulk runs {args}: Apple du failed with {ref.returncode}: {ref.stderr!r}')
+        got = run_tool(candidate, args, root, env)
+        if (got.returncode, got.stdout, got.stderr) != (ref.returncode, ref.stdout, ref.stderr):
+            raise AssertionError(f'bulk runs {args}: expected status {ref.returncode}, {len(ref.stdout)} bytes, '
+                                 f'got {got.returncode}, {len(got.stdout)} bytes, stderr {got.stderr!r}')
+        checks += 1
+    return checks
+
+
 def run_apple_apparent_cases(candidate, ref_du, root, env):
     """Apple -A rounds objects before summing them, including directory st_size."""
     tree = root / 'apparent'
@@ -1134,6 +1169,7 @@ def run_suite(candidate, bulk=False, mac_du=None):
             passed += run_bsd_denied_cases(candidate, ref_du, root, env)
             passed += run_bsd_unicode_cases(candidate, ref_du, root, env)
             passed += run_apple_apparent_cases(candidate, ref_du, root, env)
+            passed += check_bulk_runs(candidate, ref_du, root, env)
         for label, args, cwd in posix_cases:
             ref = run_tool(ref_du, args, cwd, env)
             if ref.returncode != 0 or ref.stderr:

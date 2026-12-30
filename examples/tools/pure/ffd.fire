@@ -5355,11 +5355,21 @@ partial def markEmpty(names: ByteBuf, i: u64, hints: Bytes, j: u64, dirs: u64) :
   let next := if empty then byteBufSet64(names, i / 8, Bit.or(w, leaf())) else names;
   markEmpty(next, nameNext(i, n), hints, nameNext(j + 56, n), if empty then dirs - 1 else dirs)
 
+-- The header and sentinel are fixed costs. Count only the packed entries
+-- when limiting the scan to 64 bytes per directory. Two empty children
+-- can already save more opens than the one needed for the count query.
+def denseChildren(dirs: u64, bytes: u64) : bool :=
+  dirs >= 2 && bytes <= Bit.add(nHeader() + 8, Bit.shl(dirs, 6))
+
+theorem hintBudget(dirs: u64, bytes: u64) :
+  dirs < 2199023255552 && bytes >= nHeader() + 8 →
+    denseChildren(dirs, bytes) = (dirs >= 2 && bytes - (nHeader() + 8) <= dirs * 64) := by decide
+
 -- Keep the ordinary directory stream and its offset intact. One batch
 -- is enough for a hint. Only try where several descents could be saved.
 partial def avoidEmpty(names: ByteBuf, fd: u64, bits: u64) : ByteBuf uses [Dir, Io] :=
   let dirs := at(byteBufBytes(names), nDirs());
-  if !isMac() || dirs < 4 || at(byteBufBytes(names), nEmpty()) = 0 || Bit.shl(dirs, 6) < byteBufLen(names) ||
+  if !isMac() || at(byteBufBytes(names), nEmpty()) = 0 || !denseChildren(dirs, byteBufLen(names)) ||
      Bit.and(bits, bFollow() + bNotes() + bShallow() + bRare()) != 0 then names else
   let second := openDir(fd, lit("."), true);
   if second >= noFd() then put(names, nEmpty(), 0) else

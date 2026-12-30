@@ -1207,6 +1207,22 @@ partial def sumBulk(arena: MutBytes, bulk: Bytes, i: u64, sum: u64, what: u64, d
               else entrySize(what, byteGet64(bulk, i), byteGet64(bulk, i + 40), 0);
   sumBulk(arena, bulk, next, if there then Bit.add(sum, size) else sum, what, dev, links)
 
+-- End of a run of consecutive records that must be retained verbatim.
+-- Without -x or patterns, a directory or a file that needs a link
+-- check can stay with its neighbours in one copy. When every record
+-- is needed (e.g. -a), this also keeps the whole batch in order.
+def keptEnd(bulk: Bytes, i: u64, links: u64, all: bool) : u64
+  requires i <= byteLen(bulk)
+  ensures result >= i && result <= byteLen(bulk)
+  decreases byteLen(bulk) - i
+:=
+  if i > 17592186044416 || i + 72 > byteLen(bulk) then i else
+  if !all && byteGet64(bulk, i) != 4 && byteGet64(bulk, i + 16) <= links then i else
+  let n := byteGet64(bulk, i + 56);
+  if n = 0 || n > 17592186044416 then i else
+  let next := i + Bit.and(n + 71, 18446744073709551608);
+  if next > byteLen(bulk) then i else keptEnd(bulk, next, links, all)
+
 -- scanList with Dir.readbulk: the same choices, from records that come with their metadata. `bulk` has
 -- the last batch, and `off` is the word where its next record is. Only patterns that need the whole path
 -- are left to the walk. Above the option bits is how many entries are still to come, plus 1, or 0 if
@@ -1263,8 +1279,10 @@ partial def scanBulk(arena: ByteBuf, bulk: ByteBuf, d: u64, start: u64, before: 
     let stop := Bit.shl(next, 3);
     let room := if byteBufLen(arena) < frameEnd && frameEnd <= 17592186044416 then byteBufGrow(arena, frameEnd) else arena;
     let at := byteBufLen(room) / 8;
-    let a := if stop < end || stop > len then room else markMount(append(room, byteBufSlice(bulk, off * 8, stop)), at, dev, bits);
-    scanBulk(a, bulk, d, next, sum, bits, dev, cfg, frameEnd)
+    let through := if Bit.and(bits, bOneFs() + bPatterns()) != 0 || stop < end || stop > len then stop
+                   else keptEnd(byteBufBytes(bulk), stop, links, Bit.and(bits, bRecords()) != 0);
+    let a := if stop < end || stop > len then room else markMount(append(room, byteBufSlice(bulk, off * 8, through)), at, dev, bits);
+    scanBulk(a, bulk, d, Bit.shr(through, 3), sum, bits, dev, cfg, frameEnd)
 
 -- The word after the record at word `rec` of the arena.
 def recordEnd(arena: Bytes, rec: u64) : u64

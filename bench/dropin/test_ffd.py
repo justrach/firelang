@@ -588,6 +588,45 @@ def check_empty_siblings(candidate, ref_fd, base, env):
     return len(cases)
 
 
+def check_small_siblings(candidate, ref_fd, base, env):
+    """Two or three child directories, some empty, with matches at either end."""
+    place = base / 'small-siblings'
+    per = 16
+    for i in range(per):
+        group = place / f'parent-{i}'
+        for side in ('a', 'z'):
+            for width in (2, 3):
+                folder = group / f'group-{side}-{width}'
+                write(folder / side / 'hit')
+                for sibling in ('k', 'middle-name')[:width-1]:
+                    (folder / sibling).mkdir()
+        for sibling in ('a', 'z'):
+            (group / 'empty-pair' / sibling).mkdir(parents=True)
+        write(group / 'busy-pair/a/.ignore', 'skip\n')
+        write(group / 'busy-pair/a/skip')
+        write(group / 'busy-pair/z/hit')
+
+    queries = [
+        (5, ['-t', 'f', '^(hit|skip)$']),
+        (6, ['-I', '-t', 'f', '^(hit|skip)$']),
+        (8, ['-t', 'd', '-t', 'e', '.']),
+        (14, ['-t', 'd', '--exact-depth', '3', '.']),
+        (5, ['-t', 'f', '-p', 'hit$']),
+        (5, ['--show-errors', 'hit$']),
+        (5, ['-L', 'hit$']),
+    ]
+    for count, opts in queries:
+        args = ['-j4', '--max-buffer-time', '100000', '-0', *opts]
+        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+        records = ref.stdout.count(b'\0')
+        if ref.returncode or ref.stderr or records != per * count:
+            raise AssertionError(f'bad small directory reference for {args!r}, expected {per * count} records, '
+                                 f'got {records}, exit {ref.returncode}, {ref.stderr!r}')
+        if (ref.returncode, ref.stdout, ref.stderr) != (cand.returncode, cand.stdout, cand.stderr):
+            raise AssertionError(f'small directory mismatch for {args!r}')
+    return len(queries)
+
+
 def check_worker_lines(candidate, ref_fd, base, env):
     """Exercise the aggregate and per-worker sorting thresholds with the same flags."""
     place = base / 'worker-lines'
@@ -1098,6 +1137,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed = check_sibling_rules(candidate, ref_fd, base, env)
     passed += check_extension_lists(candidate, ref_fd, base, env)
     passed += check_empty_siblings(candidate, ref_fd, base, env)
+    passed += check_small_siblings(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_batch_transitions(candidate, ref_fd, base, env)
