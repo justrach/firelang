@@ -51,19 +51,21 @@ def eN(e):=aA(e1(e))
 def eP(e):=po(e1(e))
 def neSo(d):=let a:=sys_Z3_mk_config();let b:=sys_Z3_mk_context(a);let c:=sys_Z3_del_config(a)+sys_Z3_set_error_handler(b,0);put(d,b)
 def solve(b):=let c:=if ce(154)=0 then neSo(154)else ce(154);let a:=sys_Z3_eval_smtlib2_string(c,b);if sys_strncmp(a,"unsat",5)=0&&byte(a,5)=10&&byte(a,6)=0 then 1 else if sys_strncmp(a,"sat",3)=0&&byte(a,3)=10&&byte(a,4)=0 then 2 else if sys_strncmp(a,"(error",6)=0 then aC(ce(153),"the solver could not read the query for this definition; that is a mistake in Fire, not in your program")else 0
--- The largest source in every mode. firec, fire, seed.c, build-cache.sh and
--- proofcache.c repeat the number, some with the library. The standard library, which the drivers put behind the mark #std (cell 330 is
--- the end of that line), does not count: it has 64 KiB of its own. The buffer has another 64 KiB, for names that
--- the parser makes up: at most 10,000 of 6 bytes for loops, and a few words.
-def inLi():=1048576
-def reSo(d,a,b):=if a>b then aC(a,"source exceeds 1 MiB")else let c:=sys_read(0,d+a,b+1-a);if c=0 then a else if c>b+1-a then aC(a,"cannot read input")else reSo(d,a+c,b)
+-- Checked sources have 1 MiB, as in firec, fire, build-cache.sh and proofcache.c.
+-- Trusted system sources have 8 MiB. The seed only reads the compiler itself.
+-- Drivers append the standard library to checked input after #std (cell 330
+-- holds the end of that line). Its 64 KiB are separate. Another 64 KiB hold
+-- names the parser makes up for loops (at most 10,000 of 6 bytes) and a few words.
+def inLi():=if a4()then 8388608 else 1048576
+def inEr(a):=aC(a,if a4()then "source exceeds 8 MiB"else "source exceeds 1 MiB")
+def reSo(d,a,b):=if a>b then inEr(a)else let c:=sys_read(0,d+a,b+1-a);if c=0 then a else if c>b+1-a then aC(a,"cannot read input")else reSo(d,a+c,b)
 def taId(a):=if a=0 then 6 else if qK(a,"--macos-arm64")=0 then 0 else if qK(a,"--linux-x64")=0 then 1 else if qK(a,"--linux-x64-v3")=0 then(let b:=On(9);1) else if qK(a,"--windows-x64")=0 then 2 else if qK(a,"--macos-x64")=0 then 3 else if qK(a,"--linux-arm64")=0 then 4 else if qK(a,"--windows-arm64")=0 then 5 else 6
 def aO():bool:=ce(5)>=1&&ce(5)<=3
 def b5():bool:=ce(5)=2||ce(5)=5
 def taM():bool:=ce(5)=0||ce(5)=3
 def taFi():bool:=ce(5)=0||ce(5)=1||ce(5)=4
 def paDe(a,d,e:bool,f:bool):=if a=0 then if e&&f then 0 else aC(0,"a package needs a definition and a theorem")else let b:=e1(a);let c:=lE(d);if ce(a)!=1&&ce(a)!=3||eF(a)!=0 then aC(po(b),"packages allow only pure total definitions, refinements and theorems")else if c=0||c+1>=e1(b)||src(po(b)+c)!=46||sys_memcmp(sC()+po(b),d,c)!=0 then aC(po(b),"expected a qualified declaration in the package namespace")else paDe(e7(a),d,e||ce(a)=1,f||ce(a)=3)
-def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then aC(0,"source exceeds 1 MiB")else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);let n:=if ce(8)=0 then 0 else if b=0 then Cl(163)+Cl(164)+Cl(165)else prCE();if b=2||b=5 then 0 else let k:=if b<2 then stOs(a)+foCA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let z:=if ce(8)=0 then 0 else prCE();let m:=if taM()then writeObject()else xWr();0
+def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then inEr(0)else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);let n:=if ce(8)=0 then 0 else if b=0 then Cl(163)+Cl(164)+Cl(165)else prCE();if b=2||b=5 then 0 else let k:=if b<2 then stOs(a)+foCA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let z:=if ce(8)=0 then 0 else prCE();let m:=if taM()then writeObject()else xWr();0
 def liNa(b,a):=let c:=byte(b,a);if a>127 then aC(0,"export name too long")else if a>0&&c=0 then let d:=neB(a+2);let e:=sB(d,0,95);let f:=sys_memcpy(d+1,b,a);put(258,d)else if leLe(c)||a>0&&digit(c)then liNa(b,a+1)else aC(0,"invalid export name")
 def coAr(a,c):=let b:=if a>=2 then rtLoad(c+8)else 0;if a>=2&&qK(b,"--incremental")=0 then(let i:=On(8);coAr(a-1,c+8))else let d:=a=3&&qK(b,"--lib")=0;let e:=a=3&&qK(b,"--lib-reference")=0;let f:=a=3&&qK(b,"--system")=0;let k:=if d||e||f then liNa(rtLoad(c+16),0)else 0;let g:=if a=3&&qK(b,"--package")=0 then put(6,rtLoad(c+16))else 0;let h:=if a=2&&qK(b,"--editor")=0 then On(7)else 0;let j:=if g!=0||h!=0 then 2 else if a=1||d then 0 else if f||a=2&&qK(b,"--system")=0 then 1 else if a=2&&qK(b,"--check")=0 then 2 else if a=2&&qK(b,"--system-scalar")=0 then 3 else if a=2&&qK(b,"--grid")=0 then 4 else if a=2&&qK(b,"--explain")=0 then 5 else if e||a=2&&qK(b,"--reference")=0 then 6 else aC(0,"expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");sys_exit(coIn(j))
 def main(a,b):=let e:=rtSetRoot(neB(67108864));let d:=if a>1 then rtLoad(b+8)else 0;let c:=taId(d);let f:=put(5,if c=6 then rtTarget()else c);if c=6 then coAr(a,b)else coAr(a-1,b+8)
