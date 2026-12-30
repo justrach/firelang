@@ -215,6 +215,7 @@ def G_PIECE() : u64 := 67424  -- the number of the piece
 def G_RIGEN() : u64 := 67472  -- piece of the remembered run of regional indicators in \X
 def G_RILO() : u64 := 67480
 def G_RIHI() : u64 := 67488
+def G_OVERLAP() : u64 := 67496 -- bytes worth keeping from an unfinished line for a literal existence check, or 0
 def G_NOTES() : u64 := 67432  -- how many T_LOOKs there are, see notes
 
 -- Whole run.
@@ -10655,6 +10656,25 @@ partial def lineCounts(a: MutBytes, io: ByteBuf, lo: u64, hi: u64) : ByteBuf
   let v := moveTo(a, le, le);
   if seek(a, byteBufBytes(io), lo, hi) then lineCounts(a, io, lo, hi) else io
 
+-- For -q/-l on regular files, a complete literal decides the answer even
+-- before a long line ends. The temporary newline is in the read padding.
+-- After a miss, keeping at least one pattern length covers every possible
+-- match that straddles the next read. NUL cannot belong to any match here.
+partial def literalTail(a: MutBytes, io: ByteBuf, pos: u64, stop: u64, overlap: u64) : ByteBuf
+  requires byteLen(a) >= AR()
+:=
+  if stop >= byteBufLen(io) || stop < overlap then io else
+  let u := byteSet(byteBufMutBytes(io), stop, 10);
+  let plan := planIfDue(a, byteBufBytes(io), pos, stop + 1);
+  if findMatch(a, byteBufBytes(io), pos, stop + 1) > stop then (
+    let v := moveTo(a, stop - overlap, stop - overlap);
+    io
+  ) else
+  let v := took(a, 1);
+  let w := byteSet64(a, G_USED(), 1);
+  let x := byteSet64(a, F_STOP(), 1);
+  io
+
 -- Take in the new bytes b[lo .. stop).
 partial def digest(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64) : ByteBuf uses [Atomic, Io]
   requires byteLen(a) >= AR() && len(c) >= 1024
@@ -10667,6 +10687,11 @@ partial def digest(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64) : B
     if byteGet64(a, F_STOP()) != 0 then i2 else
     -- a line that goes on is known to have NUL bytes as soon as they are there, or it could be as long as the file
     let pos := byteGet64(a, F_POS());
+    let overlap := byteGet64(a, G_OVERLAP());
+    if overlap != 0 && pos < stop && stop - pos > overlap && stop - pos >= 8192
+       && stop = byteGet64(a, F_FILL()) && stop < byteBufLen(i2) && byteGet64(a, F_FROM()) = 0
+       && byteGet64(a, F_WHOLE()) != 0 && byteGet64(a, W_PART()) = 0 && byteGet64(a, F_SEEK()) = 0
+       then literalTail(a, i2, pos, stop, overlap) else
     let z := byteFind(byteBufBytes(i2), if pos > lo then pos else lo, stop, 0);
     let u := zapNuls(byteBufMutBytes(i2), z, stop, byteGet64(a, O_EOL()));
     if z < stop && seek(a, byteBufBytes(i2), z, stop) then lineCounts(a, i2, z, stop) else i2
@@ -12330,6 +12355,12 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let p4 := byteSet64(a, P_WORDS(), 0);
   let p5 := (let x := byteSet64(a, G_BYTES(), 0); byteSet64(a, P_ODD(), if perl then 1 else 0));
   let p6 := byteSet64(a, G_PERL(), if perl then IS_PERL() else 0);
+  -- A plain literal without NUL matches independently of line and word boundaries.
+  -- The bytes of all patterns (including their separators) bound the longest
+  -- literal, even when it comes from a pattern file.
+  let stream := fixed && firstOnly(a) && !utf8 && byteGet64(a, O_LINE()) = 0 && byteGet64(a, O_WORD()) = 0
+                && byteFind(pats, 0, n, 0) = n;
+  let extra := byteSet64(a, G_OVERLAP(), if stream then n else 0);
   let tree := if perl then readPerl(a, pats) else 0;
   let head := if perl then forAutomata(a, tree, 0, 0, 0, 0) else parseAll(a, pats, 0, 0, 0, 0);
   if byteGet64(a, P_ERR()) != 0 then 0 else

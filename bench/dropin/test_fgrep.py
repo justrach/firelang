@@ -405,6 +405,17 @@ def build_fixtures(root):
     (small / 'tail').write_bytes(b'miss\nseen at EOF')
     (small / 'miss').write_bytes(b'no hit\n')
 
+    # Existence searches may start with a 64 KiB read. Split a literal at
+    # its last byte, split a near miss, then let an unfinished line grow
+    # beyond another complete read before the real match at EOF.
+    prefix = b'x' * (65536 - 5)
+    (root / 'cross').write_bytes(prefix + b'needle' + b'x' * 20000)
+    (root / 'partial').write_bytes(prefix + b'needlz' + b'x' * 520000 + b'needl')
+    (root / 'late').write_bytes(prefix + b'needlz' + b'x' * 520000 + b'needle')
+    (root / 'splitnul').write_bytes(prefix + b'xxne\0edle' + b'x' * 98000)
+    (root / 'beforenul').write_bytes(prefix + b'xxneedle' + b'x' * 98000 + b'\0')
+    (root / 'afternul').write_bytes(b'0\0' + prefix + b'needle' + b'x' * 98000)
+
     # Binary input: NUL bytes before, after and far from the matches.
     (root / 'nul_first.bin').write_bytes(b'\0\0head\nneedle one\nneedle two\n')
     (root / 'nul_last.bin').write_bytes(b'needle one\nplain\nneedle two\n' + b'x\0y needle\n')
@@ -1203,6 +1214,15 @@ def run_suite(candidate, random_cases, seed):
             ('-F 12B large', ['-F', 'needle_12_xy', 'large.txt'], None, False, False),
             ('-F 32B across >64KiB line', ['-F', 'needle_32_bytes_exact_match_0123', 'large.txt'], None, False, False),
             ('-F 32B unterminated final line', ['-F', 'final_no_eol_needle_32_bytes_exact', 'large.txt'], None, False, False),
+
+            *[(f'literal tail {args} {name}', [*args, name], None, False, True)
+              for name in ('cross', 'partial', 'late')
+              for args in (['-F', '-q', 'needle'], ['-F', '-l', '-e', 'absent', '-e', 'needle'],
+                           ['-F', '-L', 'needle'], ['-F', '-l', 'needle!'], ['-F', '-v', '-l', 'needle'],
+                           ['-F', '--binary', '-l', 'needle'], ['-F', '-w', '-l', 'needle'])],
+
+            *[(f'literal with NUL {name}', ['-F', '--binary', '-l', 'needle', name], None, False, True)
+              for name in ('splitnul', 'beforenul', 'afternul')],
 
             # Regex (default portable BRE/ERE subset + explicit -E ERE)
             ('regex default anchors & classes', [r'^item[0-9][0-9]* value[0-9][0-9]*$', 'sample.txt'], None, False, False),
