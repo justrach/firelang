@@ -526,6 +526,31 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/((a*)?b)*\2.*/\1/'], b'abba\naabb\naabbaa\n')
     s.check(['-nE', r'/((x*)?y)*\2(.*)/s//(\2:&:\1:\3)/p'], replay)
     s.check(['-E', r's/()()()()()()()((x*)?y)*\9.*/(\8:&:\9)/g'], replay)
+    # The preferred path closes a later optional capture empty.
+    # Its restored range can validate an earlier reference on the
+    # selected span. The shorter inputs lack that later close.
+    optional = (b'abbabb\nabbab\nabba\nabbba\nabbabbb\nabbabbbb\naabbaabb\n'
+                b'aaabbaaabb\nabbabbabb\nabbbabb\nbabbabb\nabbabba\nabbabbab\n')
+    for tail in ('(b*)', '(b+)', '(bb)?', '(b{0,2})', '(b*)$'):
+        s.check(['-E', rf's/((a*)?b)*\2{tail}/(&:\1:\2:\3)/g'], optional)
+    s.check([r's/\(\(a*\)\?b\)*\2\(b*\)/(&:\1:\2:\3)/g'], optional)
+    s.check(['--posix', '-E', r's/((a*)?b)*\2(b*)/(&:\1:\2:\3)/g'], optional)
+    s.check(['-nE', r'/((a*)?b)*\2(b*)/s//(&:\1:\2:\3)/p'], optional)
+    s.check(['--debug', '-E', r's/((a*)?b)*\2(b*)/(&:\1:\2:\3)/gI'], optional.upper())
+    s.check(['-zE', r's/((a*)?b)*\2(b*)/(&:\1:\2:\3)/g'], optional.replace(b'\n', b'\0'))
+    s.check(['-E', r's/()()()()()()()((a*)?b)*\9b*/(&:\8:\9)/g'], optional)
+    s.check(['-E', r's/^(([a-z]{0,4})?::)*\2(:*)$/[&:\1:\2:\3]/'],
+            b'foo::::foo::::\na::::a::\nx::::::x::::\nbar::::bar::::::\nabc::::xy::::\n')
+    s.check(['-E', r's/^(([^:]*)?:)*\2(:*)$/[&:\1:\2:\3]/'],
+            'ång::ång::\nΣ::Σ::\nΣ::Σ:\n'.encode(),
+            locale='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    # A shifted outer capture, a different branch or a position test
+    # can leave the same span without validating the earlier reference.
+    s.check(['-E', r's/(b(a*)?b?b)*\2b*b?/[&:\1:\2]/g'], b'abbbabbbabbb\n')
+    s.check(['-E', r's/((a|b|)?b|a)*.?\2b*(a*)/[&:\1:\2:\3]/g'], b'aabbaabb\n')
+    s.check(['-E', r's/((a*)?b)*\2(b+|$)/[&:\1:\2:\3]/g'], b'abbabb\n')
+    s.check(['-E', r's/((a*)?b)*\2\B(b*)/[&:\1:\2:\3]/g'], b'abbabbX\n')
+    s.check(['-E', r's/((a*)?b)*\2b.*/[&:\1:\2]/g'], b'abbbab\n')
     # In a consuming star, two mandatory copies can close at the
     # same offset before the optional tail. A later copy cannot
     # rescue a rejected reference, even with a variable suffix.

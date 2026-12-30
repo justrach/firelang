@@ -868,6 +868,11 @@ def rxInstr(m: MutBytes, rx: u64, op: u64, arg: u64, next: u64) : u64 :=
   -- before their corresponding groups are emitted.
   let suffix := if op != 16 || !rxGnu(m) || rxFixedSuffix(m, next) then 0 else
     w(m, add(rx, 56), Bit.or(r(m, add(rx, 56)), Bit.shl(rxCaptureBit(arg), 48)));
+  -- Bit 4 blocks range retries through a position test that can
+  -- change arms. A final anchor always sees the selected end.
+  let test := ((op = 8 && has(r(m, rx), 4)) || (op >= 9 && op <= 15)) &&
+              !((op = 9 || op = 15) && r(m, next) = 0);
+  let guard := if test && rxGnu(m) then w(m, rx, Bit.or(r(m, rx), 16)) else 0;
   let a := w(m, pc, op);
   let b := w(m, add(pc, 8), arg);
   let c := w(m, add(pc, 16), next);
@@ -1498,14 +1503,33 @@ def rxNextRetry(m: MutBytes, at: u64) : u64 :=
   let id := w(m, 1192, add(count, 1));
   rxPair(at, id)
 
+-- A later iteration may close an empty group and select the best
+-- span even though the restored capture no longer fits there. Its
+-- nonempty source range can instead validate an earlier reference
+-- to the same group. The start fits in 28 bits. Use the remaining
+-- nibble for the group, outside the range of ordinary byte offsets.
+def rxRangeKey(group: u64, a: u64, b: u64) : u64 :=
+  if a = 0 || a >= b || b > 268435456 then 0 else rxPair(Bit.or(a, Bit.shl(group, 28)), b)
+
+def rxRangeRetry(key: u64) : bool := rxPairStart(key) > 268435456
+
+theorem sedRangeKey(group: u64, a: u64, b: u64, visit: u64) :
+  group > 0 && group <= 9 && a > 0 && a < b && b <= 268435456 && visit > 0 && visit <= 4294967295 →
+    rxRangeRetry(rxRangeKey(group, a, b)) && !rxRangeRetry(rxPair(b, visit)) &&
+    rxRangeKey(group, a, b) != none() && rxRangeKey(group, b, b) = 0 &&
+    Bit.shr(rxPairStart(rxRangeKey(group, a, b)), 28) = group &&
+    Bit.and(rxPairStart(rxRangeKey(group, a, b)), 268435455) = a &&
+    rxPairEnd(rxRangeKey(group, a, b)) = b := by decide
+
 -- The first history with a repairable discrepancy can still exhaust
 -- its continuation. Keep any other eligible histories of that exact
 -- span up to the first valid fallback. A shared prefix can feed many
 -- suffix paths, so avoid recording the same key twice in a row.
+-- Only the preferred history can supply a range for an earlier retry.
 def rxChoice(m: MutBytes, raw: u64) : u64 :=
   let key := r(m, raw);
   let first := r(m, 1344);
-  if key = 0 || key = first then 0 else if first = 0 then w(m, 1344, key) else
+  if key = 0 || key = first || rxRangeRetry(key) then 0 else if first = 0 then w(m, 1344, key) else
   let n := bufLen(m, rxChoices());
   if n != 0 && r(m, add(bufPtr(m, rxChoices()), sub(n, 8))) = key then 0 else
   bufAdd(m, rxChoices(), raw, 8)
@@ -1550,12 +1574,21 @@ def rxCanResume(m: MutBytes, next: u64, i: u64, end: u64, flags: u64) : bool :=
   !rxConsumes(op) || rxSkipTags(m, r(m, add(atom, 16))) != next ||
     rxRepeat(m, op, r(m, add(atom, 8)), i, end, flags) = end
 
+-- The preceding capture must enclose the empty group and still
+-- consume input after it. A consuming prefix can shift the capture
+-- to another iteration without validating its original opening.
+def rxLeadingCapture(m: MutBytes, raw: u64, group: u64, start: u64, a: u64, i: u64) : bool :=
+  if group <= 1 then false else
+  let owner := sub(group, 1);
+  let pair := r(m, add(raw, mul(owner, 8)));
+  start < i && pair = rxPair(start, i) && r(m, add(1616, mul(owner, 16))) = a
+
 -- GNU chooses a match span using the actual captures before replaying
 -- the path with empty-iteration rollback. A suffix may absorb a change
 -- in reference length, but the whole match must still have the same end.
 -- The replay word is all ones until a mismatch. Zero rejects that history,
--- otherwise the word identifies the first retryable reference by byte
--- position and visit number. Arena offsets fit in 32 bits.
+-- otherwise the word identifies the first discrepancy by position and
+-- visit number or by the captured range behind an empty reference.
 def rxBack(m: MutBytes, arg: u64, i: u64, flags: u64, next: u64) : u64 :=
   let group := Bit.and(arg, 15);
   let enabled := r(m, rxBoundedSlot());
@@ -1581,16 +1614,25 @@ def rxBack(m: MutBytes, arg: u64, i: u64, flags: u64, next: u64) : u64 :=
   let match := rxReplay(m, start, end, i, flags);
   if match = replay then match else
   -- Only an empty reference may absorb bytes from its continuation.
-  -- On an anchored retry, require the first divergence to have
-  -- reached the selected span on the original pass.
+  -- A range retry needs a consuming step between the empty close
+  -- and the reference. A direct empty close has its local bypass.
   let trial := r(m, 1352);
   if trial != 0 && r(m, raw) = trial then (if match = i then replay else none()) else
   if r(m, raw) != none() then match else
   let key := if replay = none() || match != i then 0 else rxNextRetry(m, i);
   if trial = 0 then
-    let reject := w(m, raw, key);
+    let transfer := match = i && replay = none() && !has(flags, 16) &&
+                    rxLeadingCapture(m, raw, group, start, a, i);
+    let reject := w(m, raw, if transfer then rxRangeKey(group, a, b) else key);
     match
-  else if key = 0 || (key != trial && !rxEligible(m, key, bufPtr(m, rxChoices()), bufLen(m, rxChoices()))) then none() else
+  else if key = 0 then none() else
+  -- Keep the valid bypass unless its own capture replays over
+  -- exactly the source range on the preferred path.
+  let transfer := rxRangeRetry(trial) && r(m, 1392) != 0 &&
+                  rxLeadingCapture(m, raw, group, start, a, i) &&
+                  rxStart(m, sub(group, 1)) = start && rxEnd(m, sub(group, 1)) = i &&
+                  rxStart(m, group) = a && rxEnd(m, group) = b && trial = rxRangeKey(group, i, replay);
+  if !transfer && key != trial && !rxEligible(m, key, bufPtr(m, rxChoices()), bufLen(m, rxChoices())) then none() else
   if has(arg, 16) && rxEmptyFallback(r(m, 1392), rxStart(m, group), rxEnd(m, group)) &&
       !rxCanResume(m, next, i, replay, flags) then none() else
   -- Mark all eligible histories alike after their first correction.
@@ -1985,8 +2027,8 @@ def rxFindPart(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64, capture: bool)
   -- Keep the winning span and any valid fallback captures until a trial
   -- with the exact same start and end has succeeded.
   let key := if raw = 0 || !capture || found = 0 then 0 else r(m, 1344);
-  let check := if key = 0 || r(m, sErr()) != 0 ||
-      (rxPairStart(key) >= rxEnd(m, 0) && bufLen(m, rxChoices()) = 0) then 0 else
+  let blocked := if rxRangeRetry(key) then r(m, 1392) = 0 else rxPairStart(key) >= rxEnd(m, 0);
+  let check := if key = 0 || r(m, sErr()) != 0 || (blocked && bufLen(m, rxChoices()) = 0) then 0 else
     let trial := w(m, 1352, key);
     let again := w(m, 1192, 0);
     let start := w(m, 1616, rxStart(m, 0));
