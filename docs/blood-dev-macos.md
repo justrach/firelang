@@ -2,13 +2,19 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 3c6ef80c and d2e87c20 on Apple Silicon
+
+The [directory and stream editor report](evidence/macos-3c6ef80c/README.md) covers smaller APFS directory groups in `ffd`, contiguous record copies in `fdu` and repeated GNU sed captures. Fire matched 44 of 44 primary queries and Blood matched 41. Both tools matched all seven file searches at four workers. The M3 Ultra missed the opening CPU threshold, and the hosted Mac missed the closing threshold. Neither run establishes which tool was faster.
+
+The M3 Ultra built all five Blood tools from dev at `1147dfd9`, then rebuilt them from `5ef84b09`. Each pair of executables had identical SHA-256 hashes. The [second set of output checks](evidence/macos-3c6ef80c/fresh.json) includes the exact commands and hashes.
+
 ## Fire fadd78be and 188c76af on Apple Silicon
 
 The [December 30 report](evidence/macos-fadd78be/README.md) compares two builds against the same source-built Blood dev revision, `c816a996`. On each Mac, both file finders passed all seven four-worker searches. Fire matched all 44 primary queries and Blood matched 41. The M3 Ultra never reached a quiet opening window. The hosted M1 missed the closing CPU threshold. Neither result qualifies for a speed comparison.
 
 ## Fire 671eee0e on macOS 26
 
-The [hosted Mac report](evidence/macos-671eee0e/README.md) compares the current directory walkers with Blood dev at `511b4814`. Both file finders matched all seven searches at four workers. Fire matched all 44 primary queries and Blood matched 41. The closing CPU check failed, so there is no speed verdict for this build. The previous qualifying CPU comparison used an older implementation.
+The [hosted Mac report](evidence/macos-671eee0e/README.md) compares the earlier directory walkers with Blood dev at `511b4814`. Both file finders matched all seven searches at four workers. Fire matched all 44 primary queries and Blood matched 41. The closing CPU check failed, so there is no speed verdict for this build. The previous qualifying CPU comparison used an older implementation.
 
 ## Fire bad4a3e8 on macOS 26
 

@@ -59,19 +59,34 @@ class IdleTest(unittest.TestCase):
         self.assertEqual([e['idle_pct'] for e in events if 'idle_pct' in e], values)
         return status, start.call_count, events[-1]
 
-    def test_diagnostic_only_after_failed_preflight(self):
+    def test_diagnostic_only_after_failed_windows(self):
         with patch.object(mac_idle.sys, 'platform', 'darwin'), \
                 patch.object(mac_idle, 'mac_cpu_groups', return_value={'other': 12.5}) as snapshot:
             self.assertEqual(self.run_session([99] * 7, diagnose=True)[:2], (0, 1))
             self.assertEqual(self.run_session([30] * 6)[:2], (75, 0))
             snapshot.assert_not_called()
             self.assertEqual(self.run_session([50] * 3 + [99] * 3 + [0] * 4, diagnose=True)[:2], (75, 1))
+        self.assertEqual(snapshot.call_count, 2)
+        busy = [(self.events[i - 1]['phase'], e['phase'], e['window'], e['cpu_pct_per_core'])
+                for i, e in enumerate(self.events) if e['event'] == 'busy']
+        self.assertEqual(busy, [('before', 'before', 1, {'other': 12.5}),
+                                ('after', 'after', 1, {'other': 12.5})])
+        self.assertEqual(self.events[-1]['event'], 'summary')
+        self.assertFalse(self.events[-1]['quiet_before_and_after'])
+
+    def test_failed_postflight_diagnostic_preserves_failure(self):
+        with patch.object(mac_idle.sys, 'platform', 'darwin'), \
+                patch.object(mac_idle, 'mac_cpu_groups', return_value=None) as snapshot:
+            status, launches, end = self.run_session([99] * 4 + [20] * 3, 2, diagnose=True)
         snapshot.assert_called_once_with()
-        self.assertEqual([(e['window'], e['cpu_pct_per_core']) for e in self.events if e['event'] == 'busy'],
-                         [(1, {'other': 12.5})])
+        self.assertEqual((status, launches, end['exit'], end['quiet_before_and_after']), (2, 1, 2, False))
+        self.assertIsNone(self.events[-2]['cpu_pct_per_core'])
+        with patch.object(mac_idle.sys, 'platform', 'linux'), patch.object(mac_idle, 'mac_cpu_groups') as snapshot:
+            self.assertEqual(self.run_session([99] * 4 + [20] * 3, diagnose=True)[:2], (75, 1))
+            snapshot.assert_not_called()
 
     def test_diagnostic_never_reports_process_names(self):
-        rows = '  80.0 mdworker_shared\n27.2 mds\n 6.0 fseventsd\n 3.0 private name\n'
+        rows = '  80.0 mdworker_shared\n27.2 mds            \n 6.0 fseventsd      \n 3.0 private name\n'
         with patch.object(subprocess, 'check_output', return_value=rows) as ps:
             self.assertEqual(mac_idle.mac_cpu_groups(), {'indexing': 107.2, 'filesystem': 6.0, 'other': 3.0})
         self.assertEqual(ps.call_args.args[0], ['/bin/ps', '-A', '-o', 'pcpu=,ucomm='])

@@ -258,7 +258,7 @@ With `macos_source`, the hosted Mac prepares the corpus and Blood checkouts in a
 
 Direct source sessions record six five-second CPU idle readings in `prebuild.json` after the Fire checks and before resolving Blood’s branch. Compare these readings with the preflight log to see whether the host was already busy before compilation. The diagnostic runs once and has no effect on eligibility.
 
-After each rejected preflight, verified macOS sessions record a `busy` event with a snapshot of CPU usage grouped by service category. In this diagnostic, 100% means one core. Unrecognized processes contribute to `other`, and a missing snapshot is recorded as `null`. Only the six `iostat` readings determine whether a window passes.
+After each rejected opening or closing window, `--diagnose-load` records a `busy` event on macOS. The `phase` field distinguishes `before` from `after`. The snapshot groups CPU usage by service category, with 100% representing one core. Unrecognized processes contribute to `other`, and a missing snapshot is recorded as `null`. Only the six `iostat` readings determine whether a window passes. A failed closing window always disqualifies the session.
 
 The workflow checks all five Blood executable hashes and the live commit after each build and again immediately before timing. While waiting for a quiet Mac it repeats the same check between windows after every fourth failed 30-second window, as long as another window remains. This lets it discard an obsolete build early. A passing window still has to be followed by a successful launch check.
 

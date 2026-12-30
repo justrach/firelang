@@ -77,7 +77,7 @@ jobs:
           "${suite[@]}" --sed-reference xpack/bin/gsed --out evidence/xpack.json
           "${suite[@]}" --out evidence/apple.json
           SCRIPT
-          python -B bench/mac_idle.py --log evidence/idle.jsonl --min-idle 90 --median-idle 95 --attempts 10 -- bash "$RUNNER_TEMP/measure.sh"
+          python -B bench/mac_idle.py --log evidence/idle.jsonl --min-idle 90 --median-idle 95 --attempts 10 --diagnose-load -- bash "$RUNNER_TEMP/measure.sh"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

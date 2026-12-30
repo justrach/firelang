@@ -71,7 +71,8 @@ def mac_cpu_groups():
             value = float(value)
             if not math.isfinite(value) or value < 0:
                 return None
-            group = labels.get(name, 'other')
+            # Darwin ps pads the final ucomm column even with no heading.
+            group = labels.get(name.rstrip(), 'other')
             totals[group] = totals.get(group, 0.0) + value
         return {group: round(cpu, 1) for group, cpu in totals.items()} or None
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -88,23 +89,22 @@ def monitor(args, log):
         record(phase, idle_pct=value)
         return value
 
-    def window(phase):
+    def window(phase, number):
         values = [read(phase) for _ in range(args.samples)]
         ok = min(values) >= args.min_idle and median(values) >= args.median_idle
         record('window', phase=phase, minimum=min(values), median=median(values), passed=ok)
         print(f'{phase} idle percentages {values}, passed={ok}', file=sys.stderr)
+        # The snapshot follows all samples. It cannot change the decision.
+        if not ok and args.diagnose_load and sys.platform == 'darwin':
+            record('busy', phase=phase, window=number, cpu_pct_per_core=mac_cpu_groups())
         return ok
 
     record('policy', source='/proc/stat' if sys.platform == 'linux' else 'iostat',
            interval=args.interval, samples=args.samples, attempts=args.attempts,
            min_idle=args.min_idle, median_idle=args.median_idle, command=args.command)
     for attempt in range(1, args.attempts + 1):
-        if window('before'):
+        if window('before', attempt):
             break
-        # Only sample diagnostics after a rejected window, outside the
-        # idle observations. They never enter the eligibility decision.
-        if args.diagnose_load and sys.platform == 'darwin':
-            record('busy', window=attempt, cpu_pct_per_core=mac_cpu_groups())
         # The hosted Mac can spend twenty minutes waiting for a quiet window.
         # Check only between failed windows. A final idle failure stays final.
         if args.verify_blood_dev and attempt % 4 == 0 and attempt < args.attempts:
@@ -130,7 +130,7 @@ def monitor(args, log):
             read('overlap')
     finally:
         record('end', exit=child.wait())
-    post = window('after')
+    post = window('after', 1)
     record('summary', exit=child.returncode, quiet_before_and_after=post)
     return child.returncode or (0 if post else 75)
 
@@ -144,7 +144,7 @@ def main():
     parser.add_argument('--samples', type=int, default=6, help='Observations per idle window')
     parser.add_argument('--attempts', type=int, default=1, help='Maximum preflight windows')
     parser.add_argument('--diagnose-load', action='store_true',
-                        help='Record aggregate CPU categories after failed macOS preflights')
+                        help='Record aggregate CPU categories after failed macOS idle windows')
     parser.add_argument('--verify-blood-dev', type=Path, help='Recheck this Blood build every four failed preflight windows')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
