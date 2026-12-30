@@ -7,7 +7,7 @@
 #include <string.h>
 
 static _Thread_local char g_metal_err[2048] = "ok";
-static FireMetalCtx *g_ctxs[FIRE_METAL_MAX_CTXS];
+static FireMetalCtx *g_ctxs[FIRE_METAL_MAX_CTXS] API_AVAILABLE(macos(26.0));
 
 void fire_metal_set_err(const char *msg) {
     snprintf(g_metal_err, sizeof(g_metal_err), "%s", msg ? msg : "Metal error");

@@ -64,7 +64,7 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     uint64_t pending_sig;
     size_t scratch_off, scratch_sum; // taken from its scratch buffer, and by all builds
     NSMutableArray<id<MTLAllocation>> *retired; // released only after this command buffer has finished
-} FireRingSlot;
+} FireRingSlot API_AVAILABLE(macos(26.0));
 
 // What Metal.accelUpdate needs to know about a structure from Metal.accelBuild.
 typedef struct API_AVAILABLE(macos(26.0)) {
@@ -72,7 +72,7 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     uint64_t head[8];                           // the words that an update must repeat
     uint64_t holds[FIRE_METAL_MAX_ACCELS / 64]; // a bit for each structure that its instances show
     size_t build_scratch, refit_scratch;
-} FireUpdatable;
+} FireUpdatable API_AVAILABLE(macos(26.0));
 
 typedef struct API_AVAILABLE(macos(26.0)) {
     int used;
@@ -157,7 +157,7 @@ typedef struct API_AVAILABLE(macos(26.0)) {
     void *ane_state;
     void (*ane_cleanup)(void *ane_state, uint64_t buf_h);
     int (*ane_wait_gpu)(void *ctx_ptr, uint64_t job_h, int ordered);
-} FireMetalCtx;
+} FireMetalCtx API_AVAILABLE(macos(26.0));
 
 void fire_metal_set_err(const char *msg);
 void fire_metal_set_errf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
