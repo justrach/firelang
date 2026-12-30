@@ -840,9 +840,10 @@ partial def rxRead(m: MutBytes, rx: u64, i: u64, end: u64, list: u64, alts: u64,
   rxRead(m, rx, r(m, add(rx, 48)), end, a, alts, depth)
 
 -- A backreference followed by a variable-length continuation
--- can trade bytes with its continuation during replay. Keep the existing
--- capture history for these references. A fixed sequence of characters
--- and assertions has no choice of how many more characters to consume.
+-- can trade bytes with its continuation during replay. Preserve its
+-- capture history except for skippable copies in a consuming star
+-- handled by rxSeparateCopies. A fixed sequence of characters and
+-- assertions has no choice of how many more characters to consume.
 partial def rxFixedSuffix(m: MutBytes, pc: u64) : bool :=
   let op := r(m, pc);
   if op = 0 then true else if op <= 15 || op = 19 || op = 20 then rxFixedSuffix(m, r(m, add(pc, 16))) else false
@@ -938,15 +939,41 @@ theorem sedStarCopyOrder(scope: u64, least: u64, most: u64, nullable: bool) :
     rxCopyOrder(scope, least, most, nullable) =
       (!has(scope, 1) || least = 0 || least = most) := by decide
 
+-- A required assertion or backreference may fail at this byte.
+-- Only skip a whole arm when each atom permits zero repetitions.
+-- Concatenations link backwards in arena allocation order.
+def rxCanSkipArm(m: MutBytes, node: u64) : bool
+  decreases node
+:=
+  if node = 0 then true else
+  let prev := r(m, add(node, 16));
+  if prev >= node || r(m, add(node, 24)) != 0 then false else
+  rxCanSkipArm(m, prev)
+
+-- In a consuming star, two required copies already compete for
+-- the same closing position before the optional tail. With no
+-- required prefix, all copies can be skipped together. A single
+-- required copy needs its own rollback history on a local bypass.
+-- Keep the stricter rule inside a positive unbounded repeat.
+def rxStarCopies(scope: u64, least: u64) : bool :=
+  scope = 1 && (least = 0 || least > 1)
+
+theorem sedStarCopies(scope: u64, least: u64) :
+  scope < 8 →
+    rxStarCopies(scope, least) =
+      (has(scope, 1) && !has(scope, 2) && !has(scope, 4) && least != 1) := by decide
+
 def rxSeparateCopies(m: MutBytes, node: u64, repeated: u64, info: u64) : bool :=
   let least := r(m, add(node, 24));
   let most := r(m, add(node, 32));
   let id := r(m, add(node, 40));
-  if most = none() || most <= 1 || id != r(m, add(node, 48)) ||
-     has(Bit.shr(info, 48), rxCaptureBit(id)) then false else
+  if most = none() || most <= 1 || id != r(m, add(node, 48)) then false else
   let body := r(m, add(node, 8));
-  let empty := has(repeated, 2) && r(m, add(body, 16)) = 0 && rxNullable(m, body);
-  rxCopyOrder(repeated, least, most, empty)
+  let single := r(m, add(body, 16)) = 0;
+  let fixed := !has(Bit.shr(info, 48), rxCaptureBit(id));
+  let empty := fixed && has(repeated, 2) && single && rxNullable(m, body);
+  if fixed && rxCopyOrder(repeated, least, most, empty) then true else
+  single && rxStarCopies(repeated, least) && rxCanSkipArm(m, r(m, add(body, 8)))
 
 -- Bit 13 requests priority among closes for repeated copies. The low
 -- byte is still an offset in the current capture frame.

@@ -475,6 +475,22 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/((a*)?b)*\2.*/\1/'], b'abba\naabb\naabbaa\n')
     s.check(['-nE', r'/((x*)?y)*\2(.*)/s//(\2:&:\1:\3)/p'], replay)
     s.check(['-E', r's/()()()()()()()((x*)?y)*\9.*/(\8:&:\9)/g'], replay)
+    # In a consuming star, two mandatory copies can close at the
+    # same offset before the optional tail. A later copy cannot
+    # rescue a rejected reference, even with a variable suffix.
+    labels = b':\nA:\nA:A\nAB:B\nABC:C\nABCD:CD\nABCDE:E\nABCDEF:EF\nAB:CD:D\nAB:XYZ:Z\n'
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/^(([A-Z]{0,2}){2,3}:)*\2$/[&:\1:\2]/'], labels)
+    s.check(['-nE', r'/^(([A-Z]{0,2}){2,3}:)*\2$/p'], labels)
+    s.check([r's/^\(\([A-Z]\{0,2\}\)\{2,3\}:\)*\2$/[&:\1:\2]/'], labels)
+    s.check(['-E', r's/^(([A-Z]{0,2}){2,4}:)*\2$/[&:\1:\2]/'], labels)
+    for copies in ('{0,2}', '{2}', '{2,3}'):
+        s.check(['-E', rf's/^(([A-Z]{{0,2}}){copies}:)*\2(.*)$/[&:\1:\2:\3]/'], labels)
+    s.check(['-E', r's/^()()()()()()()(([A-Z]{0,2}){2,3}:)*\9$/[&:\8:\9]/'], labels)
+    # A conditionally empty arm cannot skip its assertion. A lone
+    # required copy can still restore a capture via a local bypass.
+    s.check(['-E', r's/^((^a?){0,2}a?b)*\2\2|ba/[&:\1:\2]/g'], b'bb\nbbb\nbba\n')
+    s.check(['-E', r's/((a*){1,2}b)*\2.*/[&:\1:\2]/g'], b'bb\nbba\nbbb\n')
     # A repeated capture inside a required outer loop can close at
     # the same byte in two sibling copies. Only the first close can
     # supply the reference. Replacement captures still follow the path.
