@@ -60,6 +60,8 @@ The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) descr
 
 ## Verify the build
 
+The [December 30 checks](../../docs/evidence/macos-fadd78be/README.md#stream-editor) cover GNU and Apple sed on macOS, GNU sed on Linux and a smaller Windows smoke suite. The Mac was too busy to report timings.
+
 [See the cross-platform test results and the first Linux VM measurements](../../docs/evidence/fsed-c3d7d2dc/README.md).
 
 The [differential tests](../../bench/dropin/test_fsed.py) compare output bytes, exit status, file contents, permissions and link targets. The [benchmark instructions](../../bench/dropin/README.md#stream-editor) cover seven distinct public files. The [manual workflow](../../.github/workflows/fsed.yml) checks both references on macOS, measures on a quiet host and runs the cross-built programs on Linux and Windows. The default macOS 15 image exercises the older Apple behavior. Select `macos_26` to exercise the newer one. Select `compatibility_only` to check all three systems without starting the timing session.

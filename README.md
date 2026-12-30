@@ -111,7 +111,7 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 [The first `fsed` report](docs/evidence/fsed-c3d7d2dc/README.md) compares seven stream edits with xPack GNU sed 4.9. It includes the slower cases and explains how host load affected the Linux VM measurements.
 
-On [macOS 26 with Blood dev at `511b4814`](docs/evidence/macos-671eee0e/README.md), Fire matched the reference on 44 of 44 primary queries and Blood on 41. Both file finders passed all seven four-worker searches. The Mac was too busy at the end to draw a speed conclusion.
+On [two Apple Silicon Macs with Blood dev at `c816a996`](docs/evidence/macos-fadd78be/README.md), Fire matched the reference on 44 of 44 primary queries and Blood on 41. Both file finders passed all seven four-worker searches. Neither Mac met the CPU idle requirements for reporting speed.
 
 The [previous quiet Mac comparison](docs/evidence/macos-bad4a3e8/README.md) favored Fire on four of five tool pairs with matching output. Four-worker `ffd` took 4.6% longer than `bfd`. That run predates the [APFS traversal changes](docs/native-cli-runtime.md).
 

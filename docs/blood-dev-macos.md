@@ -2,6 +2,10 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire fadd78be and 188c76af on Apple Silicon
+
+The [December 30 report](evidence/macos-fadd78be/README.md) compares two builds against the same source-built Blood dev revision, `c816a996`. On each Mac, both file finders passed all seven four-worker searches. Fire matched all 44 primary queries and Blood matched 41. The M3 Ultra never reached a quiet opening window. The hosted M1 missed the closing CPU threshold. Neither result qualifies for a speed comparison.
+
 ## Fire 671eee0e on macOS 26
 
 The [hosted Mac report](evidence/macos-671eee0e/README.md) compares the current directory walkers with Blood dev at `511b4814`. Both file finders matched all seven searches at four workers. Fire matched all 44 primary queries and Blood matched 41. The closing CPU check failed, so there is no speed verdict for this build. The previous qualifying CPU comparison used an older implementation.
