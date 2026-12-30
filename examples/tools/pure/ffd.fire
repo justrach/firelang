@@ -2660,12 +2660,14 @@ partial def extensionFits(cfg: Bytes, k: u64, count: u64, s: Bytes, i: u64, end:
   (count <= 1 || has(at(cfg, cEndMask()), endBucket(byteAt(s, Bit.sub(end, 1))))) &&
     matchesExtensionList(cfg, k, count, s, i, end)
 
-partial def sizeFits(cfg: Bytes, i: u64, end: u64, size: u64) : bool :=
-  if i >= end then true else
+def sizeFits(cfg: Bytes, i: u64, end: u64, size: u64) : bool
+  decreases Bit.sub(none(), i)
+:=
+  if i >= end then true else if end - i < 2 then false else
   let kind := at(cfg, i);
   let limit := at(cfg, Bit.add(i, 1));
   if (kind = 0 && size < limit) || (kind = 1 && size > limit) || (kind = 2 && size != limit) then false
-  else sizeFits(cfg, Bit.add(i, 2), end, size)
+  else sizeFits(cfg, i + 2, end, size)
 
 -- Only EOF proves emptiness. Hidden and ignored children count, and
 -- a read error or the first name other than . or .. ends the probe.
@@ -4042,6 +4044,21 @@ partial def fitsName(d: Bytes, cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u6
   else if at(cfg, cPatterns()) = 1 then run(d, names, from, end, at(d, dStarts()))
   else matches(d, cfg, names, from, end, 0)
 
+-- Before decideAll, two spare bits can cache a regular file's size
+-- decision. The ordinary entryWord replaces both after the lookup.
+def sizeChecked() : u64 := 134217728
+def sizePassed() : u64 := 268435456
+
+def sizeFlags(w: u64, kind: u64, ok: bool) : u64 :=
+  if Bit.and(w, 255) != 8 || kind != 8 then w else
+  Bit.or(w, if ok then sizeChecked() + sizePassed() else sizeChecked())
+
+theorem sizeTag(w: u64, kind: u64, ok: bool) :
+  w < leaf() →
+    Bit.and(sizeFlags(w, kind, ok), leaf() - 1) = w &&
+    has(sizeFlags(w, kind, ok), sizeChecked()) = (Bit.and(w, 255) = 8 && kind = 8) &&
+    has(sizeFlags(w, kind, ok), sizePassed()) = (Bit.and(w, 255) = 8 && kind = 8 && ok) := by decide
+
 -- Decide about the entries from names[i..] on. `back` is the size of the entry before that, plus
 -- 2^32 for each directory so far that is to be gone into. `bits` has leaf() or noLine() if that
 -- goes for all. The answer may also be where the entry is that needs a transition the DFA has yet
@@ -4074,6 +4091,8 @@ partial def decideAll(names: ByteBuf, cfg: Bytes, a: Bytes, q: u64, d: Bytes, i:
   if r > toFailure() then byteBufSet64(byteBufSet64(names, nAnswer(), i), nBack(), back) else
   let end := Bit.add(nameAt(i), n);
   let fits := if r != toMatch() || end > byteBufLen(names) || end < nameAt(i) then 0 else if Bit.and(bits, bStats()) = 0 then 1
+              else if has(w, sizeChecked()) then
+                (if has(w, sizePassed()) && !longEntry(a, q, byteBufBytes(names), i, bits) then 1 else 0)
               else statFits(cfg, openFd(a, q), byteBufSlice(names, nameAt(i), end), t, longEntry(a, q, byteBufBytes(names), i, bits));
   let f := if Bit.and(bits, bRare()) != 0 then rarely(cfg, a, q, byteBufBytes(names), i, t, fits, bits) else if r = toMatch() then 0 else noLine();
   if f = starved() then byteBufSet64(names, nAnswer(), lacking()) else
@@ -5343,6 +5362,54 @@ def dirHints(fd: u64, dst: MutByteBuf) : u64 uses [Dir] :=
   catch Io.Invalid then 0
   catch Io.Failure then 0
 
+-- Require the same name at the same cursor. If the directory changed or
+-- the second listing came back in a different order, stop taking hints.
+def sameHint(names: Bytes, i: u64, hints: Bytes, j: u64, n: u64) : bool :=
+  n > 0 && n < 65536 && i <= 2199023255551 && j <= 17592186044416 &&
+  i + 8 + n <= byteLen(names) && j + 64 + n <= byteLen(hints) &&
+  byteGet64(hints, j + 56) = n && equalRange(names, i + 8, hints, j + 64, n)
+
+-- Broad size searches can read file lengths together. Keep directory
+-- emptiness, symlinks and unclassified names on the usual lookup path.
+def markSizes(names: ByteBuf, i: u64, hints: Bytes, j: u64, cfg: Bytes) : ByteBuf
+  decreases Bit.sub(none(), i)
+:=
+  if j = byteLen(hints) then put(names, nDir(), i) else
+  if byteLen(hints) < 72 || j > byteLen(hints) - 72 || byteBufLen(names) < 16 ||
+     i > byteBufLen(names) - 16 || i % 8 != 0 || i > 2199023255551 then names else
+  let w := byteBufGet64(names, i / 8);
+  let n := nameLength(w);
+  if !sameHint(byteBufBytes(names), i, hints, j, n) then names else
+  let size := byteGet64(hints, j + 40);
+  let from := at(cfg, cSizeAt());
+  let ok := (size = 0 || !has(at(cfg, cTypes()), typeEmpty())) &&
+            sizeFits(cfg, from, Bit.add(from, Bit.shl(at(cfg, cSizes()), 1)), size);
+  let tag := sizeFlags(w, byteGet64(hints, j), ok);
+  markSizes(byteBufSet64(names, i / 8, tag), nameNext(i, n), hints, nameNext(j + 56, n), cfg)
+
+def sizeBatches(names: ByteBuf, hints: ByteBuf, fd: u64, i: u64, cfg: Bytes) : ByteBuf uses [Dir]
+  decreases Bit.sub(none(), i)
+:=
+  let count := dirHints(fd, mutBuf(hints));
+  let n1 := if count = 0 then names else markSizes(names, i, byteBufBytes(hints), 0, cfg);
+  let next := at(byteBufBytes(n1), nDir());
+  if next > i && next < byteBufLen(n1) then sizeBatches(n1, hints, fd, next, cfg) else
+  let d := byteBufDrop(hints);
+  n1
+
+-- Avoid a second open for small directories or selective searches.
+-- Only the name stream can decide which files are present.
+def withSizes(names: ByteBuf, cfg: Bytes, fd: u64, start: u64, n: u64, bits: u64) : ByteBuf uses [Io, Dir] :=
+  if !isMac() || n < 8 || n = none() || !has(Bit.shr(bits, typeShift()), typeFile()) ||
+     Bit.and(bits, bStats() + bFollow() + bMatch() + bExtensions() + bShallow()) != bStats() ||
+     at(cfg, cOwner()) != 0 || at(cfg, cTimes()) != 0 || has(at(cfg, cTypes()), typeExecutable()) then names else
+  let second := openDir(fd, lit("."), true);
+  if second >= noFd() then names else
+  let old := at(byteBufBytes(names), nDir());
+  let n1 := sizeBatches(put(names, nDir(), start), byteBuf(0), second, start, cfg);
+  let c := closeFd(second);
+  put(n1, nDir(), old)
+
 -- The normal listing remains authoritative. Match its names exactly in
 -- order before using a hint. A different order, partial record or error
 -- leaves the rest of the stack to the ordinary walk.
@@ -5356,8 +5423,7 @@ def markEmpty(names: ByteBuf, i: u64, hints: Bytes, j: u64, dirs: u64) : ByteBuf
      byteBufLen(names) < 16 || i > byteBufLen(names) - 16 || i % 8 != 0 || i > 2199023255551 then put(names, nDirs(), dirs) else
   let w := byteBufGet64(names, i / 8);
   let n := nameLength(w);
-  if n = 0 || byteGet64(hints, j + 56) != n || j + 64 + n > byteLen(hints) || i + 8 + n > byteBufLen(names) ||
-     !equalRange(byteBufBytes(names), i + 8, hints, j + 64, n) then put(names, nDirs(), dirs) else
+  if !sameHint(byteBufBytes(names), i, hints, j, n) then put(names, nDirs(), dirs) else
   let empty := skipDescent(w, byteGet64(hints, j), byteGet64(hints, j + 40));
   let next := if empty then byteBufSet64(names, i / 8, Bit.or(w, leaf())) else names;
   markEmpty(next, nameNext(i, n), hints, nameNext(j + 56, n), if empty then dirs - 1 else dirs)
@@ -5533,8 +5599,9 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
     work(c, cfg, a1, n1, out, dfa, 0, bits)
   else
   let a2 := enter(a1, cfg, byteBufBytes(n1), start, q, bits);
-  if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then work(c, cfg, a2, n1, out, dfa, start, bits)
-  else work(c, cfg, a2, n1, out, dfa, lacking(), bits)
+  if at(byteBufBytes(a2), aStarved()) != 0 && !has(bits, bFinal()) then work(c, cfg, a2, n1, out, dfa, lacking(), bits) else
+  let n2 := if has(bits, bStats()) then withSizes(n1, cfg, Bit.sub(state, 2), start, n, bits) else n1;
+  work(c, cfg, a2, n2, out, dfa, start, bits)
 
 -- After the join the coordinator owns the output again. Only the
 -- coordinator can read the clock. A worker leaves a byte count followed
@@ -5759,8 +5826,9 @@ partial def walk(cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: 
     let n := if state >= 2 then readNames(state - 2, mutBuf(n1)) else 0;
     let m := if n = none() then sayUnread(byteBufBytes(a1), q, bits) else 0;
     let a2 := enter(put(a1, Bit.add(q, qNames()), start), cfg, byteBufBytes(n1), start, q, bits);
-    if at(byteBufBytes(a2), aStarved()) = 0 || has(bits, bFinal()) then walk(cfg, a2, n1, out, dfa, start, q, bits)
-    else walk(cfg, a2, n1, out, dfa, lacking(), q, bits)
+    if at(byteBufBytes(a2), aStarved()) != 0 && !has(bits, bFinal()) then walk(cfg, a2, n1, out, dfa, lacking(), q, bits) else
+    let n2 := if has(bits, bStats()) then withSizes(n1, cfg, Bit.sub(state, 2), start, n, bits) else n1;
+    walk(cfg, a2, n2, out, dfa, start, q, bits)
   else if i < lacking() then
     let n1 := decideNames(names, cfg, byteBufBytes(arena), q, byteBufBytes(dfa), i, bits, false);
     let answer := at(byteBufBytes(n1), nAnswer());

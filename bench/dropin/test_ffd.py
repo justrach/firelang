@@ -543,6 +543,55 @@ def check_rule_transitions(candidate, ref_fd, base, env):
     return count
 
 
+def check_size_batches(candidate, ref_fd, base, env):
+    """Use no pattern or extension so only metadata, type and ignore rules filter entries."""
+    place = base / 'size-batches'
+    write(place / '.ignore', 'ignored\n')
+    sizes = (0, 1, 999, 1023, 1024, 1025)
+    for i in range(8):
+        folder = place / f'group-{i}' / ('nested/' * (i % 3))
+        for size in sizes:
+            write(folder / f's{size}', b'x' * size)
+        write(folder / 'ignored', b'')
+        write(folder / 'secret/.hidden', b'')
+        (folder / 'vacant').mkdir()
+        (folder / 'alias').symlink_to('s0')
+        (folder / 'dir-link').symlink_to('vacant')
+        (folder / 'broken').symlink_to('missing')
+
+    # Interleave all six sizes across several metadata batches. No
+    # assumption about which files the filesystem returns together.
+    wide = place / 'group-5/nested/nested'
+    repeats = 77
+    for i in range(repeats * len(sizes)):
+        name = f'item-{i:03}-' + 'w' * (7 + i * 17 % 67)
+        write(wide / name, b'x' * sizes[i % len(sizes)])
+    each = 8 + repeats
+    cases = [
+        (each, ['-S0b']),
+        (each, ['-t', 'f', '-S1ki']),
+        (each + 8, ['-t', 'e']),
+        (8, ['-t', 'e', '-t', 'd']),
+        (each + 8, ['-H', '-t', 'e', '-t', 'f']),
+        (each + 16, ['-H', '-I', '--size', '0b']),
+        (each * 4, ['-t', 'f', '-S+1b', '-S-1ki']),
+        (0, ['-t', 'f', '-t', 'e', '-S+1b']),
+        # The link to s0 has a two-byte target name. Its own size is
+        # distinct from the target's zero and from all regular files.
+        (8, ['-S2b']),
+        (each * 4 + 8, ['-S+1b', '-S-1ki']),
+    ]
+    for workers in ('-j1', '-j4'):
+        for count, opts in cases:
+            args = [workers, '--max-buffer-time', '100000', '-0', *opts]
+            ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+            if ref.returncode or ref.stderr or ref.stdout.count(b'\0') != count:
+                raise AssertionError(f'bad size reference for {args!r}, expected {count} records')
+            if (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr):
+                raise AssertionError(f'size batch mismatch for {args!r}')
+    return 2 * len(cases)
+
+
 def check_empty_siblings(candidate, ref_fd, base, env):
     """Skipping descent must keep directory output and every live child."""
     place = base / 'empty-siblings'
@@ -1212,6 +1261,7 @@ def check_rule_roots(candidate, ref_fd, base):
     env = make_env(home)
     passed = check_sibling_rules(candidate, ref_fd, base, env)
     passed += check_extension_lists(candidate, ref_fd, base, env)
+    passed += check_size_batches(candidate, ref_fd, base, env)
     passed += check_empty_siblings(candidate, ref_fd, base, env)
     passed += check_small_siblings(candidate, ref_fd, base, env)
     passed += check_single_descents(candidate, ref_fd, base, env)
