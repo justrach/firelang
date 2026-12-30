@@ -431,6 +431,31 @@ def gnu_extensions(s):
     s.check(['-E', r's/^(([ab])|c){1,4}\2$/[\1:\2]/'], b'aa\naca\nacca\nabcb\naccca\n')
     s.check(['-E', r's/^((a*)?b)*\2()()()()()()([xy]){0,3}\9$/[\1:\2:\9]/'],
             b'bbxyyy\nbxxyy\nbxx\nabaxyxx\nabbaxxyy\n')
+    # Several copies can close at the same byte. GNU can use only the
+    # first such close to validate a reference on the selected span.
+    initials = b'\na\naa\nabb\nabba\nccc\nz\naz\naaz\n'
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/^([[:alpha:]]?){0,2}\1$/[\1]/'], initials)
+    s.check([r's/^\([[:alpha:]]\?\)\{0,2\}\1$/[\1]/'], initials)
+    s.check(['-E', r's/^([ab]?){0,2}\1$|^z$/[\1]/'], initials)
+    # An empty initial reference can select an address without yielding
+    # a valid capture history for the substitution using that address.
+    s.check(['-nE', r'/^([ab]?){2}\1$/p'], initials)
+    s.check(['-E', r's/^([ab]?){2}\1$/[&:\1]/'], initials)
+    labels = b':\na:\na:a\nab:b\nabb:b\naa:aa\naaa:a\naaa:aa\naaaa:aa\nab:b:b\n'
+    s.check(['-E', r's/^(a{0,2}){2}:\1$/[\1]/'], labels)
+    s.check(['-E', r's/^([ab]+){0,2}:\1$/[\1]/'], labels)
+    s.check(['-E', r's/^(([ab]?){0,2}:)*\2$/[\1:\2]/'], labels)
+    s.check(['-E', r's/^()()()()()()()()([ab]?){0,3}:\9$/[\9]/'], labels)
+    # The search may visit a later start at the same byte.
+    s.check(['-E', r's/([ab]?){0,2}\1/[&:\1]/g'], b'aa bbb aaa zabb\nababa\n')
+    s.check(['-E', r's/^([ab]?){0,2}$/[\1]/'], initials)
+    # These outer captures also retain nested histories across copies.
+    s.check(['-E', r's/^(((a?)|b){0,2}b)+\2$/[&:\1]/g'], b'baba\nbabba\nbbbbb\n')
+    s.check(['-E', r's/^((a?){1,3}b|a)*\2$/[&:\1]/g'], b'aba\nbab\nabab\n')
+    # The length of a subsequent capture may vary during replay.
+    s.check(['-E', r's/^(b?a+){1,2}\1(.+)/[&:\1]/g'], b'aaaabbb\n')
+    s.check(['-E', r's/^b((a*){1,2}a){1,2}\2(a*)/[&:\1]/g'], b'baaa\n')
     # A local bypass for a required copy restores the original offsets.
     s.check(['-E', r's/((a*){1,2}b)*\2/(&:\1:\2)/g'], b'abab\nbabab\n')
     s.check(['-E', r's/((a*)?b)*(a*){1,2}\3/(&:\1:\2:\3)/g'], b'aba\nbababa\n')
@@ -450,6 +475,32 @@ def gnu_extensions(s):
     s.check(['--debug', '-E', r's/((a*)?b)*\2.*/\1/'], b'abba\naabb\naabbaa\n')
     s.check(['-nE', r'/((x*)?y)*\2(.*)/s//(\2:&:\1:\3)/p'], replay)
     s.check(['-E', r's/()()()()()()()((x*)?y)*\9.*/(\8:&:\9)/g'], replay)
+    # Different iterations of a required outer repeat can close the
+    # same nested capture at one offset. Preserve the earlier split.
+    repeats = b'baba\nababa\nbabaa\nbbaba\nabbababa\n'
+    for count in ('+', '{1,}'):
+        s.check(['-E', rf's/^((a?){{1,2}}b|a){count}\2$/[&:\1:\2]/g'], repeats)
+    s.check(['-E', r's/^((a*){1,3}b|a)+\2$/[&:\1:\2]/g'], repeats + b'baaba\nbaabaa\nabaaba\n')
+    s.check(['-E', r's/^((a|ab){0,2}b)+\2$/[&:\1:\2]/g'], b'ababba\n')
+    s.check(['-E', r's/^((a|ab){0,2}b){2,}\2$/[&:\1:\2]/g'], b'ababba\n')
+    # Several empty references can select the same match. If the
+    # preferred one leaves no room for its suffix, an earlier capture
+    # can still fit. The chosen start and end must not change.
+    forks = b'xyyxyyx\nxyyxyyyx\nyxyyxyyx\nxyyxxx\nxxyy\nxy\n'
+    for suffix in (r'(.+)', r'(.*)\2', r'(x|y)+'):
+        s.check(['-E', rf's/((x*)?y)*\2{suffix}/(&:\1:\2:\3)/g'], forks)
+    s.check([r's/\(\(x*\)\?y\)*\2\(.\+\)/(&:\1:\2:\3)/g'], forks)
+    s.check(['--debug', '-E', r's/((x*)?y)*\2(.+)/(&:\1:\2:\3)/g'], forks)
+    # Exercise growth and reuse of the retry list across lines.
+    long_tail = b'xyy' + b'x' * 32 + b'\nxyyxxxx\nxyyx\nxxyy\nxxyyxx\nxxyyxxx\n'
+    s.check(['-E', r's/((x*)?y)*x*\2(.+)/(&:\1:\2:\3)/g'], long_tail)
+    # A bypass that was valid before replay outranks later corrections.
+    # An unrelated history cannot become eligible just by fitting the span.
+    s.check(['-E', r's/((x*)?y?x)*\2(x+)/(&:\1:\2:\3)/g'],
+            b'xxxxxx\nxxxxxxx\nxxxxxxy\nxyxxxxx\n')
+    s.check(['-E', r's/(b(a{0,2})?)*a?\2(.?)\2/(&:\1:\2:\3)/g'],
+            b'bababa\nbabbaba\nbbbbb\nbaabaaba\n')
+    s.check(['-E', r's/b?((a?)?b)*.\2(aa)?/(&:\1:\2:\3)/g'], b'abbbaa\nbabbbaa\nabbbaab\n')
     # A retry ends on the original boundary. Word tests still see
     # the following character even though it lies outside the match.
     for assertion in (r'\b', r'\B'):

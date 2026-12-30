@@ -32,6 +32,12 @@ In GNU mode a repeated group can expose different captures to the search pattern
 printf 'src/src/file\nsrc/lib/lib/file\n' | fsed --gnu -E 's#^(([^/]+/){0,2})\2#\1#'
 ```
 
+A repeated capture may have several ways to match the same input. In GNU mode, `fsed` keeps the original match boundaries when it retries an empty backreference. For example, this command prints `xyy x yyx`. The first capture includes both `y` characters.
+
+```sh
+printf 'xyyxyyx\n' | fsed --gnu -E 's/((x*)?y)*\2(.+)/\1 \2 \3/'
+```
+
 ## Changing files and running commands
 
 Preview the output first. To keep a backup on macOS or Linux, run `fsed --gnu -i.bak 's/old/new/g' notes.txt`. Apple syntax takes a separate suffix, as in `fsed -i .bak 's/old/new/g' notes.txt`. GNU `--follow-symlinks` edits a link's target. Without that option a GNU edit replaces the link.
