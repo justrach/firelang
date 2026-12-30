@@ -215,6 +215,8 @@ def G_PIECE() : u64 := 67424  -- the number of the piece
 def G_RIGEN() : u64 := 67472  -- piece of the remembered run of regional indicators in \X
 def G_RILO() : u64 := 67480
 def G_RIHI() : u64 := 67488
+def G_CROSS() : u64 := 67512 -- width of a fixed string containing the -z delimiter, or 0
+def G_LITERAL() : u64 := 67504 -- byte width of a single fixed pattern for -o, or 0
 def G_OVERLAP() : u64 := 67496 -- bytes worth keeping from an unfinished line for a literal existence check, or 0
 def G_NOTES() : u64 := 67432  -- how many T_LOOKs there are, see notes
 
@@ -4965,7 +4967,8 @@ partial def fillEntry(a: MutBytes, m: u64, s: u64, c: u64) : u64
 :=
   let byte := g8(a, Bit.add(mg(a, m, M_REPS()), c));
   let kind := kindOf(a, byte);
-  let eol := kind = 2;
+  -- A literal NUL under -Fz consumes a byte like any other, even at a record boundary.
+  let eol := kind = 2 && byteGet64(a, G_CROSS()) = 0;
   let row := rowBytes(a, m);
   let id := if row = 0 then 0 else Bit.sub(s, mg(a, m, M_ROWLO())) / row;
   let e := Bit.add(mg(a, m, M_INFO()), Bit.mul(id, 16));
@@ -9170,6 +9173,22 @@ partial def putRegion(a: MutBytes, io: ByteBuf, pos: u64, stop: u64) : ByteBuf u
   let u := byteSet64(a, F_HITS(), Bit.add(byteGet64(a, F_HITS()), if pos < stop then 1 else 0));
   putSpan(a, io, pos, stop)
 
+-- An exact scan already proved every byte of a single fixed string.
+-- Emit the original span and restart after it, so overlapping candidates
+-- never cost a second search and -i preserves the input spelling.
+partial def literalRun(a: MutBytes, b: Bytes, p: u64, stop: u64, back: u64, width: u64, o: u64) : u64
+  requires byteLen(a) >= AR() && stop <= 17592186044416 && stop + 80 <= byteLen(b)
+        && back < 64 && width > 0 && width <= 4096 && o >= 131072
+:=
+  if p >= stop || o > 188416 then freeEnd(a, p, o) else
+  let hit := runScan(a, b, SCANS(), p + back, stop);
+  if hit >= stop || hit < p + back then freeEnd(a, stop, o) else
+  let s := hit - back;
+  if width > stop - s then freeEnd(a, s, o) else
+  let v := if width <= 8 then byteSet64(a, o, byteGet64(b, s)) else byteCopy(b, s, a, o, width);
+  let w := byteSet(a, o + width, byteGet64(a, O_EOL()));
+  literalRun(a, b, s + width, stop, back, width, o + width + 1)
+
 -- Print the matches of -o in the lines b[p .. stop).
 partial def freeMatches(a: MutBytes, io: ByteBuf, p: u64, stop: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
@@ -9182,10 +9201,13 @@ partial def freeMatches(a: MutBytes, io: ByteBuf, p: u64, stop: u64) : ByteBuf u
   if u >= 8388608 || cm > 130000 || stop + 80 > byteBufLen(i1) then i1 else
   let back := scanBack(a);
   let easy := !marked && !hasPrefix(a) && byteGet64(a, O_COLOR()) = 0;
-  let q := if marked then p else freeRun(a, byteBufBytes(i1), p, stop, u, cm, back, if easy then OUT_LO() + least(byteGet64(a, G_OUT()), OUT_CAP()) else 0);
+  let width := if marked || back >= 64 || Bit.sub(byteGet64(a, L_EXACT()), 1) >= 2 then 0 else byteGet64(a, G_LITERAL());
+  let o := if easy then OUT_LO() + least(byteGet64(a, G_OUT()), OUT_CAP()) else 0;
+  let q := if easy && back < 64 && width > 0 && width <= 4096 then literalRun(a, byteBufBytes(i1), p, stop, back, width, o)
+           else if marked || width > 0 then p else freeRun(a, byteBufBytes(i1), p, stop, u, cm, back, o);
   let s := if marked then nextStart(a, byteBufBytes(i1), q, stop - 1) else nextFree(a, byteBufBytes(i1), q, stop, u, cm, back);
   if s >= stop || s < q then i1 else
-  let e := dfaLong(a, byteBufBytes(i1), M_FWD(), s, stop, u, 0);
+  let e := if width != 0 then Bit.add(s, width) else dfaLong(a, byteBufBytes(i1), M_FWD(), s, stop, u, 0);
   if e <= s || e > stop then (
     let v := if marked then 0 else inVain(a, Bit.sub(byteGet64(a, X_POS()), s));
     freeMatches(a, i1, s + 1, stop)
@@ -10485,11 +10507,79 @@ partial def searchParts(a: MutBytes, io: ByteBuf, stop: u64, clean: u64) : ByteB
   if e >= stop || byteGet64(a, F_POS()) <= pos || byteGet64(a, F_STOP()) != 0 || byteGet64(a, G_HALT()) != 0 then i2 else
   searchParts(a, i2, stop, clean)
 
+-- When the fixed string includes a NUL, GNU grep selects from the beginning of
+-- the record containing the match through the first NUL *after* the match.
+-- A final match can end exactly at stop. The DFA reads one byte of lookahead
+-- to report a match, but that byte is never part of the matched text.
+partial def crossingEnd(a: MutBytes, b: Bytes, pos: u64, stop: u64) : u64
+  requires byteLen(a) >= AR()
+:=
+  if stop >= byteLen(b) then NONE() else
+  let look := if byteGet64(a, O_LINE()) != 0 then stop else stop + 1;
+  dfaGo(a, b, M_SEL(), pos, look, startRow(a, M_SEL(), 2, 1))
+
+def crossingStart(b: Bytes, pos: u64, stop: u64, e: u64, width: u64) : u64 :=
+  if stop > byteLen(b) || e > stop || e < width || e - width < pos then stop else lineStart(b, pos, e - width, 0)
+
+def crossingLimit(b: Bytes, stop: u64, e: u64) : u64 :=
+  let term := if e >= stop then stop else byteFind(b, e, stop, 0);
+  if term >= stop then stop else term + 1
+
+partial def searchAcross(a: MutBytes, io: ByteBuf, pos: u64, stop: u64, width: u64) : ByteBuf uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let left := byteGet64(a, F_LEFT());
+  if pos >= stop || stop >= byteBufLen(io) || left = 0 || byteGet64(a, G_HALT()) != 0 then io else
+  let e := crossingEnd(a, byteBufBytes(io), pos, stop);
+  let ls := crossingStart(byteBufBytes(io), pos, stop, e, width);
+  let end := crossingLimit(byteBufBytes(io), stop, e);
+  let invert := byteGet64(a, O_INVERT()) != 0;
+  let found := if invert then ls > pos else ls < stop;
+  if !found then searchAcross(a, io, end, stop, width) else
+  if byteGet64(a, O_FIRST()) != 0 then (
+    let v := took(a, 1);
+    let u := byteSet64(a, G_USED(), 1);
+    let w := byteSet64(a, F_STOP(), 1);
+    io
+  ) else
+  let i2 := if byteGet64(a, O_COUNT()) != 0 then (
+      let n := if invert then least(left, countByte(byteBufBytes(io), pos, ls, 0, 0)) else 1;
+      let v := took(a, n);
+      io
+    ) else if invert then putRegion(a, io, pos, ls) else (
+      let v := took(a, 1);
+      -- All -o hits in this span share its line number, even across a NUL.
+      let num := byteGet64(a, O_NUM()) != 0;
+      let line := if num then linesBefore(a, byteBufBytes(io), ls) else 0;
+      let mark := if num then byteSet64(a, F_LNPOS(), end) else 0;
+      -- A whole-record match excludes the final separator. Searching it
+      -- again would print an extra match between adjacent empty records.
+      let i3 := if byteGet64(a, O_ONLY()) = 0 || byteGet64(a, O_LINE()) != 0 then putLine(a, io, ls, Bit.sub(end, 1), 58) else (
+          let init := beginMatches(a, Bit.sub(end, ls));
+          let i4 := putMatches(a, io, ls, end, ls, ls, 58, ls);
+          if byteGet64(a, O_FLUSH()) != 0 then flushOut(a, i4) else i4
+        );
+      let inc := if num then byteSet64(a, F_LNO(), Bit.add(line, 1)) else 0;
+      i3
+    );
+  searchAcross(a, i2, end, stop, width)
+
 partial def search(a: MutBytes, io: ByteBuf, stop: u64, clean: u64) : ByteBuf uses [Io]
   requires byteLen(a) >= AR()
 :=
   let pos := byteGet64(a, F_POS());
   if pos >= stop || stop > byteBufLen(io) then io else
+  let span := byteGet64(a, G_CROSS());
+  if span != 0 then (
+    -- GNU grep may skip an entire block of empty records if an empty
+    -- record alone cannot match. Inverted selection still tests the raw bytes.
+    let empty := byteGet64(a, O_INVERT()) = 0 && (span > 1 || byteGet64(a, O_LINE()) != 0)
+                 && countByte(byteBufBytes(io), pos, stop, 0, 0) = stop - pos;
+    let i2 := if empty then io else searchAcross(a, io, pos, stop, span);
+    let v := if byteGet64(a, F_LEFT()) = 0 then byteSet64(a, F_STOP(), 1) else 0;
+    let w := moveTo(a, stop, stop);
+    i2
+  ) else
   let p := planIfDue(a, byteBufBytes(io), pos, stop);
   if byteGet64(a, L_WATCH()) = 0 then searchLines(a, io, stop, clean) else
   let i2 := searchParts(a, io, stop, clean);
@@ -10522,10 +10612,15 @@ partial def selectedEnd(a: MutBytes, b: Bytes, pos: u64, stop: u64, n: u64) : u6
 :=
   if n = 0 || pos >= stop || stop > byteLen(b) then pos else
   let eol := byteGet64(a, O_EOL());
-  let m := nextMatch(a, b, pos, stop);
-  let le := if m >= stop then stop else Bit.add(byteFind(b, m, stop, eol), 1);
+  -- Seekable stdin must resume after the same selection searchAcross
+  -- printed. A delimiter inside the match does not end that selection.
+  let width := byteGet64(a, G_CROSS());
+  let m := if width = 0 then nextMatch(a, b, pos, stop) else crossingEnd(a, b, pos, stop);
+  let le := if width != 0 then crossingLimit(b, stop, m)
+            else if m >= stop then stop else Bit.add(byteFind(b, m, stop, eol), 1);
   if byteGet64(a, O_INVERT()) = 0 then selectedEnd(a, b, le, stop, n - 1) else
-  let ls := if m >= stop then stop else lineStart(b, pos, m, eol);
+  let ls := if width != 0 then crossingStart(b, pos, stop, m, width)
+            else if m >= stop then stop else lineStart(b, pos, m, eol);
   if pos < ls then selectedEnd(a, b, Bit.add(byteFind(b, pos, ls, eol), 1), stop, n - 1) else
   selectedEnd(a, b, le, stop, n)
 
@@ -10550,8 +10645,10 @@ partial def endedIn(a: MutBytes, b: Bytes, pos: u64, stop: u64, n: u64) : u64
   let hi := least(stop, most);
   if hi > byteLen(b) || p >= hi then 0 else
   let eol := byteGet64(a, O_EOL());
-  let m := nextMatch(a, b, p, hi);
-  let ls := if m >= hi then hi else lineStart(b, p, m, eol);
+  let width := byteGet64(a, G_CROSS());
+  let m := if width = 0 then nextMatch(a, b, p, hi) else crossingEnd(a, b, p, hi);
+  let ls := if width != 0 then crossingStart(b, p, hi, m, width)
+            else if m >= hi then hi else lineStart(b, p, m, eol);
   if p > ls || ls > byteLen(b) || byteCount(b, p, ls, eol) < left then 0 else
   let v := byteSet64(a, F_LEFT(), 0);
   endsAt(a, selectedEnd(a, b, p, ls, left))
@@ -10797,7 +10894,7 @@ partial def inputBlocks(a: MutBytes, io: ByteBuf, c: Atomics, lo: u64, stop: u64
     io
   ) else
   let hi := Bit.add(lo, least(ask, stop - lo));
-  let z := byteFind(byteBufBytes(io), lo, hi, 0);
+  let z := if byteGet64(a, G_CROSS()) != 0 then hi else byteFind(byteBufBytes(io), lo, hi, 0);
   if z < hi then (
     let u := byteSet64(a, F_ASK(), 0);
     let i2 := foundNul(a, io, z, stop);
@@ -10826,6 +10923,14 @@ partial def inputChunk(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, lo: u64, s
     let from := Bit.sub(lo, byteGet64(a, F_SAVED()));
     let u := byteSet64(a, F_SAVED(), 0);
     inputBlocks(a, io, c, from, stop, ld(c, SH_CAP()), ask, false)
+  ) else
+  -- A fixed string containing the record separator may span records only
+  -- within a single logical read. Reuse the same block and carry model.
+  if byteGet64(a, G_CROSS()) != 0 && statFd(a, fd) = 8 then (
+    let i2 := awaitTurn(a, io, c);
+    let v := byteSet64(a, W_SHARE(), 0);
+    let room := ld(c, SH_CAP());
+    inputBlocks(a, i2, c, lo, stop, room, inputSpan(room, 0), false)
   ) else
   if stop <= lo || stop - lo < BLOCK() || byteGet64(a, F_SEEK()) != 0 || byteGet64(a, F_BIN()) != 0
      || (byteGet64(a, O_RECUR()) = 0 && ld(c, SH_COUNT()) < 2)
@@ -11020,7 +11125,7 @@ partial def searchFile(a: MutBytes, io: ByteBuf, c: Atomics, fd: u64, fill: u64,
 -- Does a file without a matching line leave no trace?
 def dropsMisses(a: MutBytes) : bool
   requires byteLen(a) >= AR()
-:= ignoresNuls(a) && byteGet64(a, O_HASCTX()) = 0 && byteGet64(a, O_COUNT()) = 0 && byteGet64(a, O_LIST()) != 2
+:= byteGet64(a, G_CROSS()) = 0 && ignoresNuls(a) && byteGet64(a, O_HASCTX()) = 0 && byteGet64(a, O_COUNT()) = 0 && byteGet64(a, O_LIST()) != 2
 
 -- End the last line of the whole file b[IO_LO .. stop) if it has no terminator; returns the new end.
 partial def endLine(a: MutBytes, b: MutBytes, stop: u64) : u64
@@ -11863,7 +11968,7 @@ def setSplit(a: MutBytes, never: bool, size: u64) : u64
   requires byteLen(a) >= AR()
 :=
   let all := byteGet64(a, O_FIRST()) = 0 && byteGet64(a, O_MAX()) = NONE();
-  byteSet64(a, W_SPLIT(), if never || byteGet64(a, W_SOLO()) != 0 || byteGet64(a, O_HASCTX()) != 0 then 0
+  byteSet64(a, W_SPLIT(), if never || byteGet64(a, W_SOLO()) != 0 || byteGet64(a, O_HASCTX()) != 0 || byteGet64(a, G_CROSS()) != 0 then 0
                           else if all && size >= HUGE() then 1 else SOON())
 
 -- May the search of the next file stop in the middle to hand out work?
@@ -12361,6 +12466,10 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let stream := fixed && firstOnly(a) && !utf8 && byteGet64(a, O_LINE()) = 0 && byteGet64(a, O_WORD()) = 0
                 && byteFind(pats, 0, n, 0) = n;
   let extra := byteSet64(a, G_OVERLAP(), if stream then n else 0);
+  let crossing := fixed && !utf8 && byteGet64(a, O_EOL()) = 0 && byteGet64(a, O_HASCTX()) = 0
+                  && byteGet64(a, O_WORD()) = 0 && byteGet64(a, O_WHOLE()) = 0
+                  && n > 1 && byteFind(pats, 0, n, 10) = n - 1 && byteFind(pats, 0, n, 0) < n;
+  let span := byteSet64(a, G_CROSS(), if crossing then Bit.sub(n, 1) else 0);
   let tree := if perl then readPerl(a, pats) else 0;
   let head := if perl then forAutomata(a, tree, 0, 0, 0, 0) else parseAll(a, pats, 0, 0, 0, 0);
   if byteGet64(a, P_ERR()) != 0 then 0 else
@@ -12444,6 +12553,12 @@ partial def build(a: MutBytes, pats: Bytes, mem: u64) : u64 uses [Io]
   let free := show && !two && !bref && (steady || !perl) && byteGet64(a, O_ONLY()) != 0 && byteGet64(a, O_INVERT()) = 0 && byteGet64(a, O_WORD()) = 0
               && byteGet64(a, O_WHOLE()) = 0 && mg(a, M_FWD(), M_CTX()) = 0;
   let u9 := byteSet64(a, G_FREE(), if free then 1 else 0);
+  -- Each pattern ends in a newline, including one given on the command line.
+  -- In a byte locale a folded literal has the same width as the original.
+  -- A NUL from -f could itself be the record separator under -z.
+  let literal := free && fixed && !utf8 && byteGet64(a, O_LINE()) = 0 && n > 1
+                 && byteFind(pats, 0, n, 10) = n - 1 && byteFind(pats, 0, n, 0) = n;
+  let width := byteSet64(a, G_LITERAL(), if literal then Bit.sub(n, 1) else 0);
   -- capture positions and back-tracking stack
   let groups := Bit.add(Bit.add(byteGet64(a, P_GBASE()), byteGet64(a, P_GROUP())), 1);
   let capEnd := Bit.add(m3, Bit.add(Bit.mul(groups, 16), if perl then Bit.add(Bit.mul(byteGet64(a, G_NMARK()), 8), Bit.mul(byteGet64(a, G_NOTES()), 56)) else 0));

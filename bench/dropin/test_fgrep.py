@@ -416,6 +416,22 @@ def build_fixtures(root):
     (root / 'beforenul').write_bytes(prefix + b'xxneedle' + b'x' * 98000 + b'\0')
     (root / 'afternul').write_bytes(b'0\0' + prefix + b'needle' + b'x' * 98000)
 
+    # Non-overlapping matches, different spellings under -i and enough
+    # output to flush while a line is still being searched.
+    spans = b''.join(b' ' * (i * 23 % 71) + b'ababa ABa abcdefghi ABCDEFGHI\n' for i in range(1800))
+    spans += b'abcdefghijklmnopQ abcdefghijklmnopq aba\n'
+    (root / 'spans').write_bytes(spans + b'aba' * 20000 + b'abcdefghi')
+    (root / 'spans.nul').write_bytes(spans.replace(b'\n', b'\0') + b'aba')
+    (root / 'delimiter.pat').write_bytes(b'\0\n')
+    (root / 'double.pat').write_bytes(b'\0\0\n')
+    (root / 'cross.pat').write_bytes(b'a\0b\n')
+    (root / 'suffix.pat').write_bytes(b'a\0\n')
+    (root / 'prefix.pat').write_bytes(b'\0b\n')
+    # The separator ends a GNU grep read, or belongs to the unfinished
+    # record carried into the next read.
+    for shift in (0, 1):
+        (root / f'cross{shift}.nul').write_bytes(bytes(filler(96 * 1024 - 2 + shift)) + b'a\0b\0')
+
     # Binary input: NUL bytes before, after and far from the matches.
     (root / 'nul_first.bin').write_bytes(b'\0\0head\nneedle one\nneedle two\n')
     (root / 'nul_last.bin').write_bytes(b'needle one\nplain\nneedle two\n' + b'x\0y needle\n')
@@ -601,6 +617,27 @@ def block_cases():
 
     def add(args, stdin_data=None):
         cases.append((' '.join(args), args, stdin_data, False, True))
+
+    # A literal NUL from -f can be both match text and a record separator.
+    add(['-F', '-o', '-z', '-b', 'aba', 'spans.nul'])
+    add(['-F', '-o', '-z', '-b', '-f', 'delimiter.pat', 'spans.nul'])
+    # Include empty records and an unterminated final record. A match can
+    # consume a separator, so -b and -n can advance at different rates.
+    records = b'\0a\0b\0\0z'
+    for flags in ('-Fozb', '-Fozn', '-Fzc', '-Fzom1'):
+        add([flags, '-f', 'delimiter.pat'], records)
+    add(['-Fozb', '-f', 'delimiter.pat'], b'')
+    add(['-Fozb', '-f', 'double.pat'], b'\0\0')
+    add(['-Fozb', '-f', 'double.pat'], records)
+    add(['-Fizob', '-f', 'suffix.pat'], records)
+    add(['-Fozb', '-f', 'prefix.pat'], records)
+    add(['-Fzxo', '-f', 'cross.pat'], records)
+    add(['-Fzxobn', '-f', 'delimiter.pat'], b'head\0\0\0\0tail\0')
+    add(['-Fzv', '-f', 'cross.pat'], records)
+    add(['-Fozb', '-f', 'cross.pat'], b'a\0b')
+    for name in ('cross0.nul', 'cross1.nul'):
+        add(['-Fozb', '-f', 'cross.pat', name])
+        add(['-Fzc', '-f', 'delimiter.pat', name])
 
     ranges = r'[a-z]+_[0-9]+\.[a-z]+[[:space:]]'
     for args in (['-c', 'needle'], ['-n', 'needle'], ['-c', '-v', 'needle'], ['-n', '-v', 'needle'], ['-b', '-o', 'needle'],
@@ -923,6 +960,15 @@ def check_left_input(ref_grep, candidate, work, env):
         '-m1 k', '-m9000 k', '-m9001 k', '-m1 zz', '-m9 -A1 1999[89]', '-m300000 5', '-m0 5', '-m0 -L 5', '-m0 -c 5', '-c 5', '-c -v 5', '-a -m2 5', '-I 5', '-I -m1 5', '-q 5', '-l 5', '-L 5',
         '-q -m1 5', '-l -m2 5', '-l -v 5', '-L zz', '-q k', '-l k', '-L -m1 k', '-q 199999', '-l 98766', '-m1 5 - -', '-m2 -H 5 - in_few', '-l 5 - -', '-m1 -f in_open_end')]
     passed = 0
+    # A literal can span several records. GNU grep resumes a seekable
+    # stream after the selected span, including when -v skips the match.
+    (work / 'in_cross').write_bytes(b'a\0b\0ok\0next\0a\0b\0last\0')
+    for flags in ('-Fzm1', '-Fzom1', '-Fzvm1', '-Fzvm2', '-Fzvcm1', '-Fzvom1'):
+        args = [flags, '-f', 'cross.pat']
+        want, got = (left(binary, args, 'cross', 0, False) for binary in (ref_grep, candidate))
+        if got != want:
+            raise AssertionError(f'{args} on seekable input with NUL separators expected {want}, got {got}')
+        passed += 1
     for args in cases:
         for name in files:
             for start, null in ((0, False), (3, False), (0, True)):
@@ -1223,6 +1269,11 @@ def run_suite(candidate, random_cases, seed):
 
             *[(f'literal with NUL {name}', ['-F', '--binary', '-l', 'needle', name], None, False, True)
               for name in ('splitnul', 'beforenul', 'afternul')],
+
+            *[(f'fixed spans {args}', ['-F', '-o', *args, 'spans'], None, False, True)
+              for args in (['a'], ['aba'], ['-i', 'aba'], ['-b', 'aba'], ['-n', '-H', 'aba'], ['abcdefghi'],
+                           ['-i', 'abcdefghi'], ['abcdefghijklmnopq'], ['-e', 'aba', '-e', 'abcdefghi'],
+                           ['-w', 'aba'])],
 
             # Regex (default portable BRE/ERE subset + explicit -E ERE)
             ('regex default anchors & classes', [r'^item[0-9][0-9]* value[0-9][0-9]*$', 'sample.txt'], None, False, False),
