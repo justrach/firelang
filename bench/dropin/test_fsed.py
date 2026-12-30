@@ -489,6 +489,35 @@ def gnu_extensions(s):
     s.check(['-E', r's/((a*){1,2}b|a)*\2/[&:\1:\2]/g'], b'aaba\n')
     s.check(['-E', r's/b*((a{0,2}){1,2}b[ab]*)*b?\2$/[&:\1:\2]/g'], b'baaba\n')
     s.check(['-E', r's/b*((([1a]{0,2}){1,2}b[ac])*b)?a?\3$/[&:\1:\2]/g'], b'baabcba\n')
+    # A raw empty capture may already have a valid path to the selected
+    # end. A longer replay must be able to resume its continuation.
+    rolled = b'abba\nabbaa\naabbaa\nabbba\nabb\nbb\nbba\naaba\nabaaba\n'
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/((a*){1,2}b)*\2(a*)/(&:\1:\2:\3)/g'], rolled)
+    s.check([r's/\(\(a*\)\{1,2\}b\)*\2\(a*\)/(&:\1:\2:\3)/g'], rolled)
+    s.check(['-E', r's/((a*){1,2}b)*\2(.*)/(&:\1:\2:\3)/gI'], rolled.upper())
+    s.check(['--debug', '-E', r's/((a*){1,2}b)*\2(.?)/(&:\1:\2:\3)/g'], rolled)
+    s.check(['-nE', r'/((a*){1,2}b)*\2(.*)/s//(&:\1:\2:\3)/p'], rolled)
+    s.check(['-zE', r's/((a*){1,2}b)*\2(a*)/(&:\1:\2:\3)/g'], rolled.replace(b'\n', b'\0'))
+    s.check(['-E', r's/()()()()()()()((a*){1,2}b)*\9a?/[&:\8:\9]/g'], rolled)
+    # A character loop can absorb a replay if it accepts the whole
+    # prefix. Returning only its first byte to the loop is insufficient.
+    fields = (b'ab::ab\nab::abbb\na::ab\nba::ba\nba::baa\nb::b\nab::aa\nbb::ab\n'
+              b'ab::abX\nbb::bb\nba::bba\nabab::abab\nab::abab\nab::aab\n')
+    for tail in ('a*b*', 'a*b*.*', 'a*(.*)', '[ab]*', '.*', 'b*a*', 'a?b*'):
+        s.check(['-E', rf's/^(([ab]*){{1,2}}:)*\2{tail}/[&:\1:\2]/'], fields)
+    # A grouped character loop may return to its split. A skippable
+    # group has no back edge even when its first atom repeats.
+    for tail in ('(a)*b*', '(a*)?.*'):
+        s.check(['-E', rf's/^(([ab]*){{1,2}}:)*\2{tail}/[&:\1:\2]/'], fields)
+    # Intervening and preceding variable terms can reach the same byte.
+    s.check(['-E', r's/((a*){1,2}b)*a*\2(a*)/(&:\1:\2:\3)/g'], b'abba\n')
+    s.check(['-E', r's/^b*(([ab]{0,2}){1,2}b)*\2(a?)/[&:\1:\2]/g'], b'babba\n')
+    s.check(['-E', r's/^(([^:]*){1,2}:)*\2(.*)/[&:\1:\2:\3]/'],
+            'ång::ång\nΣ::Σ\n'.encode(),
+            locale='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    # An earlier match with a nonempty capture remains eligible.
+    s.check(['-E', r's/((a*)?b)*\2(a*)/(&:\1:\2:\3)/g'], rolled)
     # A suffix may absorb a change in the length of an empty reference.
     # Use the new captures only if the winning span is unchanged.
     replay = b'xxyyxx\nxxyyxxx\nxyyxxyy\nxyy\nyy\nxxyy\nyxy\n'

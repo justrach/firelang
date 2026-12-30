@@ -1186,6 +1186,16 @@ def rxDelimitedPair(m: MutBytes, arm: u64, flags: u64) : u64 :=
   let atom := r(m, add(r(m, add(node, 8)), 8));
   if rxDisjoint(m, atom, separator, flags) then node else 0
 
+-- Bit 4 marks a reference immediately after the loop that owns
+-- the delimited pair. An intervening expression can move the
+-- reference to another byte, so keep all its original retries.
+def rxPairRef(group: u64) : u64 := Bit.or(group, 16)
+
+theorem sedPairRef(group: u64) :
+  group > 0 && group <= 9 →
+    !has(group, 16) && has(rxPairRef(group), 16) &&
+    Bit.and(rxPairRef(group), 15) = group && Bit.and(group, 15) = group := by decide
+
 -- Pair is none() while scanning a single root arm, the eligible
 -- group node within its parent loop, and zero in every other scope.
 -- For a list of choices, built is the entry of the arms already emitted.
@@ -1239,6 +1249,8 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     let scope := if rxGnu(m) && most = none() then rxLoopScope(repeated, least, nullable) else repeated;
     let child := if pair != none() || !loop || scope != 1 || !refs || r(m, add(arg, 16)) != 0 || !rxPairPrefix(m, prev) then 0 else
                  rxDelimitedPair(m, r(m, add(arg, 8)), r(m, rx));
+    let guard := if child = 0 || r(m, next) != 16 || r(m, add(next, 8)) != r(m, add(child, 40)) then 0 else
+                 w(m, add(next, 8), rxPairRef(r(m, add(child, 40))));
     let body := rxEmit(m, rx, arg, close, 0, scope, false, child);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
     -- Darwin starts nested subcaptures afresh on every group iteration.
@@ -1514,13 +1526,38 @@ theorem sedReplayValidity(key: u64, other: u64) :
     !rxReplayValid(key, other) && !rxReplayValid(key, 0) &&
     !rxReplayValid(0, 0) && !rxReplayValid(none(), none()) := by decide
 
+-- An unchanged path through an empty capture can already own
+-- the selected span. A longer replay may displace that path only
+-- if the continuation can start again at the new position.
+def rxEmptyFallback(valid: u64, a: u64, b: u64) : bool :=
+  valid != 0 && a != none() && a = b
+
+theorem sedEmptyFallback(valid: u64, start: u64, stop: u64) :
+  start <= stop && stop <= 268435456 →
+    rxEmptyFallback(valid, start, stop) = (valid != 0 && start = stop) &&
+    !rxEmptyFallback(valid, none(), none()) := by decide
+
+-- A loop split precedes its body in arena order. Skips and
+-- alternatives are emitted after their arms. A character loop,
+-- including capture tags, must return to its split over the whole
+-- replay. Keep ordinary retries for loops with a compound body.
+def rxCanResume(m: MutBytes, next: u64, i: u64, end: u64, flags: u64) : bool :=
+  if r(m, next) != 18 then false else
+  let body := r(m, add(next, 16));
+  if body <= next then false else
+  let atom := rxSkipTags(m, body);
+  let op := r(m, atom);
+  !rxConsumes(op) || rxSkipTags(m, r(m, add(atom, 16))) != next ||
+    rxRepeat(m, op, r(m, add(atom, 8)), i, end, flags) = end
+
 -- GNU chooses a match span using the actual captures before replaying
 -- the path with empty-iteration rollback. A suffix may absorb a change
 -- in reference length, but the whole match must still have the same end.
 -- The replay word is all ones until a mismatch. Zero rejects that history,
 -- otherwise the word identifies the first retryable reference by byte
 -- position and visit number. Arena offsets fit in 32 bits.
-def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
+def rxBack(m: MutBytes, arg: u64, i: u64, flags: u64, next: u64) : u64 :=
+  let group := Bit.and(arg, 15);
   let enabled := r(m, rxBoundedSlot());
   let blocked := enabled != 0 && !has(r(m, enabled), rxCaptureBit(group));
   let a := if blocked then none() else r(m, add(1616, mul(group, 16)));
@@ -1554,6 +1591,8 @@ def rxBack(m: MutBytes, group: u64, i: u64, flags: u64) : u64 :=
     let reject := w(m, raw, key);
     match
   else if key = 0 || (key != trial && !rxEligible(m, key, bufPtr(m, rxChoices()), bufLen(m, rxChoices()))) then none() else
+  if has(arg, 16) && rxEmptyFallback(r(m, 1392), rxStart(m, group), rxEnd(m, group)) &&
+      !rxCanResume(m, next, i, replay, flags) then none() else
   -- Mark all eligible histories alike after their first correction.
   let claimed := w(m, raw, trial);
   replay
@@ -1774,7 +1813,7 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
   else if op = 21 then
     if at = r(m, add(1616, arg)) then 0 else rxVisit(m, next, at, out, less)
   else if op = 16 then
-    let until := rxBack(m, arg, at, flags);
+    let until := rxBack(m, arg, at, flags, next);
     if until = none() then 0 else if until = at then rxVisit(m, next, at, out, less)
     else rxEnqueue(m, out, next, until, r(m, 1456))
   else if rxAssert(m, op, at, flags) then rxVisit(m, next, at, out, less) else 0
