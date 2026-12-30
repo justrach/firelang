@@ -627,6 +627,48 @@ def check_small_siblings(candidate, ref_fd, base, env):
     return len(queries)
 
 
+def check_single_descents(candidate, ref_fd, base, env):
+    """One empty sibling, then a lone child leading to dense and sparse listings."""
+    place = base / 'single-descents'
+    write(place / '.ignore', 'ignored/\n')
+    groups = 0
+    for i in range(8):
+        for width in (7, 8, 9):
+            parent = place / f'parent-{i}' / f'group-{width}'
+            (parent / 'alone' / ('e' * width)).mkdir(parents=True)
+            write(parent / 'secret' / ('s' * width) / '.hit.dat')
+            # Two successive listings each save exactly one descent.
+            (parent / 'pair/free').mkdir(parents=True)
+            (parent / 'pair/live/vacant').mkdir(parents=True)
+            only = parent / 'pair/live/next' / ('n' * width)
+            # Two one-letter directories and one file occupy 128 or
+            # 136 packed bytes, on opposite sides of the lookup limit.
+            for size in (88, 89):
+                folder = only / f'pack-{size}'
+                write(folder / ('x' * size))
+                (folder / 'a').mkdir()
+                for path in ('hit.dat', '.hit.dat', 'ignored/hit.dat'):
+                    write(folder / 'b' / path)
+            groups += 1
+
+    cases = [
+        (5, ['-t', 'd', '^(e+|free|vacant|a)$']),
+        (5, ['-t', 'd', '-t', 'e', '.']),
+        (2, ['-t', 'f', '-e', 'dat']),
+        (5, ['-H', '-t', 'f', '-e', 'dat']),
+        (7, ['-H', '-I', '-t', 'f', '-e', 'dat']),
+        (1, ['-p', r'pack-89/b/hit\.dat$']),
+    ]
+    for count, opts in cases:
+        args = ['-j4', '--max-buffer-time', '100000', '-0', *opts]
+        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+        if ref.returncode or ref.stderr or ref.stdout.count(b'\0') != count * groups:
+            raise AssertionError(f'bad single descent reference for {args!r}, expected {count * groups} records')
+        if (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr):
+            raise AssertionError(f'single descent mismatch for {args!r}')
+    return len(cases)
+
+
 def check_worker_lines(candidate, ref_fd, base, env):
     """Exercise the aggregate and per-worker sorting thresholds with the same flags."""
     place = base / 'worker-lines'
@@ -1138,6 +1180,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_extension_lists(candidate, ref_fd, base, env)
     passed += check_empty_siblings(candidate, ref_fd, base, env)
     passed += check_small_siblings(candidate, ref_fd, base, env)
+    passed += check_single_descents(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_batch_transitions(candidate, ref_fd, base, env)
