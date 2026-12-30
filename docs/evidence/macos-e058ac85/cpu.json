@@ -1,0 +1,2902 @@
+{
+ "fire": "e058ac854a76c1a3e5cf110a5927000f53892047",
+ "platform": "e058ac854a76c1a3e5cf110a5927000f53892047\nProductName:\t\tmacOS\nProductVersion:\t\t27.0\nBuildVersion:\t\t26A428\nmachdep.cpu.brand_string: Apple M3 Ultra\nhw.ncpu: 28\nhw.memsize: 274877906944\nPython 3.13.12\n",
+ "prebuild": {
+  "source": "iostat",
+  "interval": 5,
+  "idle_pct": [
+   49,
+   65,
+   40,
+   34,
+   64,
+   56
+  ],
+  "cpu_pct_per_core": {
+   "system": 3.2,
+   "other": 381.4,
+   "filesystem": 1.8,
+   "signing": 0.0,
+   "indexing": 0.0,
+   "runner": 0.2
+  }
+ },
+ "attempts": [
+  {
+   "build": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "f278cbd4e82f3c940173ffea1bd1775dd91753e8",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-30T06:09:34.380544+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "08cdb39e4dc0c9f81b22bd08aa80f57e65cfbaaf3c049728804004b93d51c844",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "5fe5b700e95f79e8c43ecd25c62e3e41f21401a363d4e6341f5e8cce77e31e98",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "3f87f8e6f3f1110f642e69c878e6732a1a2fa1c50e0a0572d4322d57e3b7cb3c",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "cae1bc684219b8dcb97eb7d859c2a64115b9dc66d353128c840101415af07c85",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "2b98b3aa8c15adba9fd9b1dade2a9ad5471a9e95558650551e4b3463496e087d",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.26",
+     "platform": "macos-arm64",
+     "archive_sha256": "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028",
+     "sha256": "24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b",
+     "version": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "idle": [
+    {
+     "utc": "2026-12-30T06:10:16.521123+00:00",
+     "event": "policy",
+     "source": "iostat",
+     "interval": 5,
+     "samples": 6,
+     "attempts": 40,
+     "min_idle": 90,
+     "median_idle": 95,
+     "command": [
+      "python3.13",
+      "-uB",
+      "bench/measure_macos.py",
+      "sample-complete",
+      "<private-directory>"
+     ]
+    },
+    {
+     "utc": "2026-12-30T06:10:21.533874+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:10:26.545423+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:10:31.557234+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:10:36.568589+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:10:41.577591+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:10:46.591223+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:10:46.591325+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 71,
+     "median": 75.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:10:46.621179+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 1,
+     "cpu_pct_per_core": {
+      "system": 5.5,
+      "other": 337.0,
+      "filesystem": 0.0,
+      "signing": 0.6,
+      "indexing": 0.0,
+      "runner": 1.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:10:51.633450+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:10:56.646937+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:11:01.657623+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:11:06.663726+00:00",
+     "event": "before",
+     "idle_pct": 33
+    },
+    {
+     "utc": "2026-12-30T06:11:11.678864+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:11:16.691808+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:11:16.691905+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 33,
+     "median": 77.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:11:16.722643+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 2,
+     "cpu_pct_per_core": {
+      "system": 4.3,
+      "other": 328.5,
+      "filesystem": 1.6,
+      "signing": 0.2,
+      "indexing": 0.1,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:11:21.732146+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:11:26.743424+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:11:31.754905+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:11:36.761763+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:11:41.770749+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:11:46.779645+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:11:46.779740+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 69,
+     "median": 72.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:11:46.810452+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 3,
+     "cpu_pct_per_core": {
+      "system": 5.4,
+      "other": 649.3,
+      "filesystem": 0.4,
+      "signing": 0.0,
+      "indexing": 0.8,
+      "runner": 8.8
+     }
+    },
+    {
+     "utc": "2026-12-30T06:11:51.823936+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:11:56.838598+00:00",
+     "event": "before",
+     "idle_pct": 23
+    },
+    {
+     "utc": "2026-12-30T06:12:01.864272+00:00",
+     "event": "before",
+     "idle_pct": 2
+    },
+    {
+     "utc": "2026-12-30T06:12:07.013494+00:00",
+     "event": "before",
+     "idle_pct": 0
+    },
+    {
+     "utc": "2026-12-30T06:12:12.037449+00:00",
+     "event": "before",
+     "idle_pct": 0
+    },
+    {
+     "utc": "2026-12-30T06:12:17.058342+00:00",
+     "event": "before",
+     "idle_pct": 0
+    },
+    {
+     "utc": "2026-12-30T06:12:17.060895+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 0,
+     "median": 1.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:12:17.112288+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 4,
+     "cpu_pct_per_core": {
+      "system": 3.9,
+      "other": 2085.9,
+      "filesystem": 4.5,
+      "signing": 6.6,
+      "indexing": 0.8,
+      "runner": 1.6
+     }
+    },
+    {
+     "utc": "2026-12-30T06:12:18.199506+00:00",
+     "event": "verified",
+     "window": 4,
+     "commit": "f278cbd4e82f3c940173ffea1bd1775dd91753e8"
+    },
+    {
+     "utc": "2026-12-30T06:12:23.211482+00:00",
+     "event": "before",
+     "idle_pct": 20
+    },
+    {
+     "utc": "2026-12-30T06:12:28.225075+00:00",
+     "event": "before",
+     "idle_pct": 44
+    },
+    {
+     "utc": "2026-12-30T06:12:33.237619+00:00",
+     "event": "before",
+     "idle_pct": 31
+    },
+    {
+     "utc": "2026-12-30T06:12:38.246441+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:12:43.259061+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:12:48.269737+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:12:48.269841+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 20,
+     "median": 56.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:12:48.300309+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 5,
+     "cpu_pct_per_core": {
+      "system": 5.5,
+      "other": 578.6,
+      "filesystem": 1.0,
+      "signing": 2.0,
+      "indexing": 0.0,
+      "runner": 2.7
+     }
+    },
+    {
+     "utc": "2026-12-30T06:12:53.311714+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:12:58.321737+00:00",
+     "event": "before",
+     "idle_pct": 46
+    },
+    {
+     "utc": "2026-12-30T06:13:03.328463+00:00",
+     "event": "before",
+     "idle_pct": 50
+    },
+    {
+     "utc": "2026-12-30T06:13:08.346706+00:00",
+     "event": "before",
+     "idle_pct": 20
+    },
+    {
+     "utc": "2026-12-30T06:13:13.358354+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:13:18.367957+00:00",
+     "event": "before",
+     "idle_pct": 2
+    },
+    {
+     "utc": "2026-12-30T06:13:18.368128+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 2,
+     "median": 48.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:13:18.410541+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 6,
+     "cpu_pct_per_core": {
+      "system": 7.0,
+      "other": 1429.8,
+      "filesystem": 26.8,
+      "signing": 20.8,
+      "indexing": 4.0,
+      "runner": 11.3
+     }
+    },
+    {
+     "utc": "2026-12-30T06:13:23.431794+00:00",
+     "event": "before",
+     "idle_pct": 41
+    },
+    {
+     "utc": "2026-12-30T06:13:28.445482+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:13:33.459357+00:00",
+     "event": "before",
+     "idle_pct": 65
+    },
+    {
+     "utc": "2026-12-30T06:13:38.467741+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:13:43.477198+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:13:48.488049+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:13:48.488166+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 41,
+     "median": 67.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:13:48.518427+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 7,
+     "cpu_pct_per_core": {
+      "system": 3.8,
+      "other": 503.1,
+      "filesystem": 0.5,
+      "signing": 0.6,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:13:53.525639+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:13:58.540785+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:14:03.547104+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:14:08.560752+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:14:13.572973+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:14:18.586239+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:14:18.586389+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 59,
+     "median": 73.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:14:18.622723+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 8,
+     "cpu_pct_per_core": {
+      "system": 4.3,
+      "other": 349.8,
+      "filesystem": 0.7,
+      "signing": 1.3,
+      "indexing": 122.2,
+      "runner": 0.2
+     }
+    },
+    {
+     "utc": "2026-12-30T06:14:19.403335+00:00",
+     "event": "verified",
+     "window": 8,
+     "commit": "f278cbd4e82f3c940173ffea1bd1775dd91753e8"
+    },
+    {
+     "utc": "2026-12-30T06:14:24.419528+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:14:29.432323+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:14:34.444978+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:14:39.459212+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:14:44.471797+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:14:49.478761+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:14:49.478872+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 73,
+     "median": 75.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:14:49.511381+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 9,
+     "cpu_pct_per_core": {
+      "system": 2.3,
+      "other": 555.3,
+      "filesystem": 0.5,
+      "signing": 2.0,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:14:54.523945+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:14:59.533822+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:15:04.545840+00:00",
+     "event": "before",
+     "idle_pct": 45
+    },
+    {
+     "utc": "2026-12-30T06:15:09.561991+00:00",
+     "event": "before",
+     "idle_pct": 23
+    },
+    {
+     "utc": "2026-12-30T06:15:14.581571+00:00",
+     "event": "before",
+     "idle_pct": 36
+    },
+    {
+     "utc": "2026-12-30T06:15:19.589552+00:00",
+     "event": "before",
+     "idle_pct": 42
+    },
+    {
+     "utc": "2026-12-30T06:15:19.589649+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 23,
+     "median": 43.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:15:19.622040+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 10,
+     "cpu_pct_per_core": {
+      "system": 8.7,
+      "other": 760.8,
+      "filesystem": 8.1,
+      "signing": 21.2,
+      "indexing": 1.6,
+      "runner": 0.8
+     }
+    },
+    {
+     "utc": "2026-12-30T06:15:24.629341+00:00",
+     "event": "before",
+     "idle_pct": 39
+    },
+    {
+     "utc": "2026-12-30T06:15:29.638430+00:00",
+     "event": "before",
+     "idle_pct": 34
+    },
+    {
+     "utc": "2026-12-30T06:15:34.655233+00:00",
+     "event": "before",
+     "idle_pct": 33
+    },
+    {
+     "utc": "2026-12-30T06:15:39.662459+00:00",
+     "event": "before",
+     "idle_pct": 27
+    },
+    {
+     "utc": "2026-12-30T06:15:44.668896+00:00",
+     "event": "before",
+     "idle_pct": 27
+    },
+    {
+     "utc": "2026-12-30T06:15:49.678963+00:00",
+     "event": "before",
+     "idle_pct": 22
+    },
+    {
+     "utc": "2026-12-30T06:15:49.679065+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 22,
+     "median": 30.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:15:49.724408+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 11,
+     "cpu_pct_per_core": {
+      "system": 16.7,
+      "other": 675.8,
+      "filesystem": 15.9,
+      "signing": 12.3,
+      "indexing": 4.0,
+      "runner": 0.2
+     }
+    },
+    {
+     "utc": "2026-12-30T06:15:54.733576+00:00",
+     "event": "before",
+     "idle_pct": 35
+    },
+    {
+     "utc": "2026-12-30T06:15:59.746235+00:00",
+     "event": "before",
+     "idle_pct": 39
+    },
+    {
+     "utc": "2026-12-30T06:16:04.760644+00:00",
+     "event": "before",
+     "idle_pct": 39
+    },
+    {
+     "utc": "2026-12-30T06:16:09.772230+00:00",
+     "event": "before",
+     "idle_pct": 45
+    },
+    {
+     "utc": "2026-12-30T06:16:14.781613+00:00",
+     "event": "before",
+     "idle_pct": 65
+    },
+    {
+     "utc": "2026-12-30T06:16:19.791833+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:16:19.792133+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 35,
+     "median": 42.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:16:19.836485+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 12,
+     "cpu_pct_per_core": {
+      "system": 5.2,
+      "other": 794.4,
+      "filesystem": 18.5,
+      "signing": 13.6,
+      "indexing": 3.0,
+      "runner": 0.4
+     }
+    },
+    {
+     "utc": "2026-12-30T06:16:20.601826+00:00",
+     "event": "stale",
+     "window": 12,
+     "reason": "Blood dev moved: built f278cbd4e82f3c940173ffea1bd1775dd91753e8, live 9613198f36a4ba2cc05d039bf3c8850a9cae1166",
+     "exit": 76
+    }
+   ]
+  },
+  {
+   "build": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-30T06:16:38.733088+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "4b8f388c5880325f7e3066f9c95c2a29321b5c093379d4794573a5a66de07272",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "67d5caac2b7be8ce28a935a202c2ec284e8f2715fd20bac8132bec0f7fff6c2e",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "68d3cc65791fa4c2584f9bebf36bb1c08fa9c091c99d8684f0d8e4e0fd610a6a",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "94e66ff468a632c49f72b777e4e9461f249e7df19f0ce9706f6bbb3c5cfd94cb",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "06d67a080e359d15fed7ab32662751be8c3936a42905077c688239fa653dc962",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.27",
+     "platform": "macos-arm64",
+     "archive_sha256": "cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a",
+     "sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+     "version": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "idle": [
+    {
+     "utc": "2026-12-30T06:17:28.293758+00:00",
+     "event": "policy",
+     "source": "iostat",
+     "interval": 5,
+     "samples": 6,
+     "attempts": 40,
+     "min_idle": 90,
+     "median_idle": 95,
+     "command": [
+      "python3.13",
+      "-uB",
+      "bench/measure_macos.py",
+      "sample-complete",
+      "<private-directory>"
+     ]
+    },
+    {
+     "utc": "2026-12-30T06:17:33.305703+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:17:38.315449+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:17:43.325971+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:17:48.333009+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:17:53.347181+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:17:58.360499+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:17:58.360593+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 67,
+     "median": 69.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:17:58.391784+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 1,
+     "cpu_pct_per_core": {
+      "system": 4.3,
+      "other": 351.9,
+      "filesystem": 0.1,
+      "signing": 3.6,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:18:03.398277+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:18:08.412595+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:18:13.423221+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:18:18.431902+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:18:23.441874+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:18:28.448188+00:00",
+     "event": "before",
+     "idle_pct": 84
+    },
+    {
+     "utc": "2026-12-30T06:18:28.448288+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 72,
+     "median": 77.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:18:28.479687+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 2,
+     "cpu_pct_per_core": {
+      "system": 4.3,
+      "other": 364.7,
+      "filesystem": 0.5,
+      "signing": 2.2,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:18:33.492208+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:18:38.506714+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:18:43.513254+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:18:48.524370+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:18:53.535253+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:18:58.546064+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:18:58.546322+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 69,
+     "median": 76.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:18:58.579475+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 3,
+     "cpu_pct_per_core": {
+      "system": 3.9,
+      "other": 318.9,
+      "filesystem": 0.2,
+      "signing": 1.0,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:19:03.594209+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:19:08.603398+00:00",
+     "event": "before",
+     "idle_pct": 36
+    },
+    {
+     "utc": "2026-12-30T06:19:13.615096+00:00",
+     "event": "before",
+     "idle_pct": 65
+    },
+    {
+     "utc": "2026-12-30T06:19:18.625735+00:00",
+     "event": "before",
+     "idle_pct": 64
+    },
+    {
+     "utc": "2026-12-30T06:19:23.637871+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:19:28.647192+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:19:28.647283+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 36,
+     "median": 66.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:19:28.686124+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 4,
+     "cpu_pct_per_core": {
+      "system": 4.2,
+      "other": 277.4,
+      "filesystem": 1.2,
+      "signing": 10.6,
+      "indexing": 138.1,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:19:29.381398+00:00",
+     "event": "verified",
+     "window": 4,
+     "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166"
+    },
+    {
+     "utc": "2026-12-30T06:19:34.391065+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:19:39.397218+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:19:44.412233+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:19:49.430499+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:19:54.450911+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:19:59.467674+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:19:59.467753+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 66,
+     "median": 77.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:19:59.498576+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 5,
+     "cpu_pct_per_core": {
+      "system": 6.4,
+      "other": 262.1,
+      "filesystem": 2.7,
+      "signing": 11.9,
+      "indexing": 0.4,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:20:04.511136+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:20:09.526027+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:20:14.531851+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:20:19.536644+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:20:24.546450+00:00",
+     "event": "before",
+     "idle_pct": 58
+    },
+    {
+     "utc": "2026-12-30T06:20:29.561038+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:20:29.561113+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 58,
+     "median": 67.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:20:29.591329+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 6,
+     "cpu_pct_per_core": {
+      "system": 4.6,
+      "other": 240.0,
+      "filesystem": 1.6,
+      "signing": 5.6,
+      "indexing": 0.2,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:20:34.601456+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:20:39.615947+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:20:44.626435+00:00",
+     "event": "before",
+     "idle_pct": 64
+    },
+    {
+     "utc": "2026-12-30T06:20:49.638414+00:00",
+     "event": "before",
+     "idle_pct": 53
+    },
+    {
+     "utc": "2026-12-30T06:20:54.647651+00:00",
+     "event": "before",
+     "idle_pct": 61
+    },
+    {
+     "utc": "2026-12-30T06:20:59.661383+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:20:59.661471+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 53,
+     "median": 62.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:20:59.695125+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 7,
+     "cpu_pct_per_core": {
+      "system": 7.4,
+      "other": 306.9,
+      "filesystem": 1.0,
+      "signing": 2.1,
+      "indexing": 0.2,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:21:04.712241+00:00",
+     "event": "before",
+     "idle_pct": 48
+    },
+    {
+     "utc": "2026-12-30T06:21:09.724296+00:00",
+     "event": "before",
+     "idle_pct": 46
+    },
+    {
+     "utc": "2026-12-30T06:21:14.731022+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:21:19.742735+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:21:24.756005+00:00",
+     "event": "before",
+     "idle_pct": 56
+    },
+    {
+     "utc": "2026-12-30T06:21:29.762966+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:21:29.763059+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 46,
+     "median": 59.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:21:29.795441+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 8,
+     "cpu_pct_per_core": {
+      "system": 4.2,
+      "other": 263.0,
+      "filesystem": 1.1,
+      "signing": 2.6,
+      "indexing": 0.2,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:21:30.377209+00:00",
+     "event": "verified",
+     "window": 8,
+     "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166"
+    },
+    {
+     "utc": "2026-12-30T06:21:35.392964+00:00",
+     "event": "before",
+     "idle_pct": 56
+    },
+    {
+     "utc": "2026-12-30T06:21:40.407349+00:00",
+     "event": "before",
+     "idle_pct": 54
+    },
+    {
+     "utc": "2026-12-30T06:21:45.414389+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:21:50.425199+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:21:55.439035+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:22:00.454683+00:00",
+     "event": "before",
+     "idle_pct": 57
+    },
+    {
+     "utc": "2026-12-30T06:22:00.454785+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 54,
+     "median": 59.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:22:00.486492+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 9,
+     "cpu_pct_per_core": {
+      "system": 13.1,
+      "other": 357.0,
+      "filesystem": 0.6,
+      "signing": 1.2,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:22:05.493360+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:22:10.501151+00:00",
+     "event": "before",
+     "idle_pct": 61
+    },
+    {
+     "utc": "2026-12-30T06:22:15.515370+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:22:20.525718+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:22:25.532056+00:00",
+     "event": "before",
+     "idle_pct": 55
+    },
+    {
+     "utc": "2026-12-30T06:22:30.547459+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:22:30.547561+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 55,
+     "median": 63.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:22:30.577931+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 10,
+     "cpu_pct_per_core": {
+      "system": 8.2,
+      "other": 297.2,
+      "filesystem": 3.2,
+      "signing": 2.0,
+      "indexing": 0.8,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:22:35.589882+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:22:40.598434+00:00",
+     "event": "before",
+     "idle_pct": 61
+    },
+    {
+     "utc": "2026-12-30T06:22:45.604876+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:22:50.616542+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:22:55.627392+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:23:00.640756+00:00",
+     "event": "before",
+     "idle_pct": 56
+    },
+    {
+     "utc": "2026-12-30T06:23:00.640844+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 56,
+     "median": 67.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:23:00.670525+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 11,
+     "cpu_pct_per_core": {
+      "system": 18.8,
+      "other": 366.8,
+      "filesystem": 4.5,
+      "signing": 5.4,
+      "indexing": 0.8,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:23:05.682271+00:00",
+     "event": "before",
+     "idle_pct": 41
+    },
+    {
+     "utc": "2026-12-30T06:23:10.692678+00:00",
+     "event": "before",
+     "idle_pct": 49
+    },
+    {
+     "utc": "2026-12-30T06:23:15.705596+00:00",
+     "event": "before",
+     "idle_pct": 55
+    },
+    {
+     "utc": "2026-12-30T06:23:20.718078+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:23:25.729138+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:23:30.742450+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:23:30.742563+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 41,
+     "median": 59.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:23:30.772908+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 12,
+     "cpu_pct_per_core": {
+      "system": 3.7,
+      "other": 364.9,
+      "filesystem": 1.9,
+      "signing": 4.3,
+      "indexing": 0.2,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:23:31.428220+00:00",
+     "event": "verified",
+     "window": 12,
+     "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166"
+    },
+    {
+     "utc": "2026-12-30T06:23:36.439927+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:23:41.450385+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:23:46.461958+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:23:51.474628+00:00",
+     "event": "before",
+     "idle_pct": 65
+    },
+    {
+     "utc": "2026-12-30T06:23:56.481423+00:00",
+     "event": "before",
+     "idle_pct": 61
+    },
+    {
+     "utc": "2026-12-30T06:24:01.492059+00:00",
+     "event": "before",
+     "idle_pct": 53
+    },
+    {
+     "utc": "2026-12-30T06:24:01.492197+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 53,
+     "median": 63.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:24:01.530430+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 13,
+     "cpu_pct_per_core": {
+      "system": 16.8,
+      "other": 357.0,
+      "filesystem": 1.7,
+      "signing": 2.2,
+      "indexing": 0.5,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:24:06.545769+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:24:11.557010+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:24:16.561583+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:24:21.570725+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:24:26.583475+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:24:31.593531+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:24:31.593640+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 62,
+     "median": 67.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:24:31.626831+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 14,
+     "cpu_pct_per_core": {
+      "system": 4.9,
+      "other": 362.1,
+      "filesystem": 12.1,
+      "signing": 9.8,
+      "indexing": 2.6,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:24:36.637204+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:24:41.650756+00:00",
+     "event": "before",
+     "idle_pct": 54
+    },
+    {
+     "utc": "2026-12-30T06:24:46.664191+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:24:51.679383+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:24:56.691278+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:25:01.702371+00:00",
+     "event": "before",
+     "idle_pct": 64
+    },
+    {
+     "utc": "2026-12-30T06:25:01.702468+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 54,
+     "median": 66.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:25:01.735932+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 15,
+     "cpu_pct_per_core": {
+      "system": 22.8,
+      "other": 362.8,
+      "filesystem": 7.5,
+      "signing": 9.3,
+      "indexing": 118.5,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:25:06.751679+00:00",
+     "event": "before",
+     "idle_pct": 27
+    },
+    {
+     "utc": "2026-12-30T06:25:11.766015+00:00",
+     "event": "before",
+     "idle_pct": 57
+    },
+    {
+     "utc": "2026-12-30T06:25:16.775120+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:25:21.780970+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:25:26.787632+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:25:31.792311+00:00",
+     "event": "before",
+     "idle_pct": 64
+    },
+    {
+     "utc": "2026-12-30T06:25:31.792415+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 27,
+     "median": 63.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:25:31.822367+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 16,
+     "cpu_pct_per_core": {
+      "system": 3.5,
+      "other": 306.1,
+      "filesystem": 1.1,
+      "signing": 3.6,
+      "indexing": 0.1,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:25:32.434030+00:00",
+     "event": "verified",
+     "window": 16,
+     "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166"
+    },
+    {
+     "utc": "2026-12-30T06:25:37.447317+00:00",
+     "event": "before",
+     "idle_pct": 56
+    },
+    {
+     "utc": "2026-12-30T06:25:42.452850+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:25:47.473566+00:00",
+     "event": "before",
+     "idle_pct": 85
+    },
+    {
+     "utc": "2026-12-30T06:25:52.485187+00:00",
+     "event": "before",
+     "idle_pct": 86
+    },
+    {
+     "utc": "2026-12-30T06:25:57.499593+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:26:02.511078+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:26:02.511176+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 56,
+     "median": 75.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:26:02.540415+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 17,
+     "cpu_pct_per_core": {
+      "system": 7.6,
+      "other": 260.6,
+      "filesystem": 20.8,
+      "signing": 1.9,
+      "indexing": 3.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:26:07.548804+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:26:12.562695+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:26:17.568040+00:00",
+     "event": "before",
+     "idle_pct": 59
+    },
+    {
+     "utc": "2026-12-30T06:26:22.580838+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:26:27.596003+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:26:32.604137+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:26:32.604314+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 59,
+     "median": 69.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:26:32.636420+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 18,
+     "cpu_pct_per_core": {
+      "system": 6.3,
+      "other": 253.6,
+      "filesystem": 6.9,
+      "signing": 3.6,
+      "indexing": 1.4,
+      "runner": 15.4
+     }
+    },
+    {
+     "utc": "2026-12-30T06:26:37.650359+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:26:42.662842+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:26:47.670996+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:26:52.682468+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:26:57.692985+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:27:02.705689+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:27:02.705788+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 62,
+     "median": 68.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:27:02.737892+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 19,
+     "cpu_pct_per_core": {
+      "system": 8.6,
+      "other": 272.9,
+      "filesystem": 14.1,
+      "signing": 6.4,
+      "indexing": 2.9,
+      "runner": 22.2
+     }
+    },
+    {
+     "utc": "2026-12-30T06:27:07.746833+00:00",
+     "event": "before",
+     "idle_pct": 29
+    },
+    {
+     "utc": "2026-12-30T06:27:12.762505+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:27:17.773800+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:27:22.784219+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:27:27.794451+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:27:32.801874+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:27:32.801976+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 29,
+     "median": 70.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:27:32.832261+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 20,
+     "cpu_pct_per_core": {
+      "system": 7.2,
+      "other": 253.9,
+      "filesystem": 21.9,
+      "signing": 2.2,
+      "indexing": 2.6,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:27:33.632359+00:00",
+     "event": "verified",
+     "window": 20,
+     "commit": "9613198f36a4ba2cc05d039bf3c8850a9cae1166"
+    },
+    {
+     "utc": "2026-12-30T06:27:38.638698+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:27:43.648633+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:27:48.661362+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:27:53.670252+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:27:58.679577+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:28:03.695949+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:28:03.696340+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 67,
+     "median": 71.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:28:03.739795+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 21,
+     "cpu_pct_per_core": {
+      "system": 7.3,
+      "other": 466.0,
+      "filesystem": 0.0,
+      "signing": 0.5,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:28:08.751889+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:28:13.763243+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:28:18.777767+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:28:23.789404+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:28:28.802667+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:28:33.816315+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:28:33.816422+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 68,
+     "median": 71.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:28:33.845990+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 22,
+     "cpu_pct_per_core": {
+      "system": 5.9,
+      "other": 409.3,
+      "filesystem": 2.5,
+      "signing": 1.7,
+      "indexing": 0.2,
+      "runner": 0.3
+     }
+    },
+    {
+     "utc": "2026-12-30T06:28:38.853608+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:28:43.865248+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:28:48.874579+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:28:53.883965+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:28:58.894672+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:29:03.906338+00:00",
+     "event": "before",
+     "idle_pct": 65
+    },
+    {
+     "utc": "2026-12-30T06:29:03.906462+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 65,
+     "median": 79.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:29:03.937787+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 23,
+     "cpu_pct_per_core": {
+      "system": 7.1,
+      "other": 573.3,
+      "filesystem": 1.0,
+      "signing": 2.3,
+      "indexing": 5.2,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:29:08.951596+00:00",
+     "event": "before",
+     "idle_pct": 45
+    },
+    {
+     "utc": "2026-12-30T06:29:13.966944+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:29:18.976835+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:29:23.996907+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:29:29.014588+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:29:34.033111+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:29:34.033496+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 45,
+     "median": 79.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:29:34.085973+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 24,
+     "cpu_pct_per_core": {
+      "system": 8.2,
+      "other": 497.1,
+      "filesystem": 0.6,
+      "signing": 1.0,
+      "indexing": 13.5,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:29:35.634158+00:00",
+     "event": "stale",
+     "window": 24,
+     "reason": "Blood dev moved: built 9613198f36a4ba2cc05d039bf3c8850a9cae1166, live 0809828872f8901326d445ee9eb6dc1626bc3041",
+     "exit": 76
+    }
+   ]
+  },
+  {
+   "build": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "0809828872f8901326d445ee9eb6dc1626bc3041",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-30T06:29:53.752280+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "4b8f388c5880325f7e3066f9c95c2a29321b5c093379d4794573a5a66de07272",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "67d5caac2b7be8ce28a935a202c2ec284e8f2715fd20bac8132bec0f7fff6c2e",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "68d3cc65791fa4c2584f9bebf36bb1c08fa9c091c99d8684f0d8e4e0fd610a6a",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "94e66ff468a632c49f72b777e4e9461f249e7df19f0ce9706f6bbb3c5cfd94cb",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "d60990e5bf5b5c285e1a5e4a87fc62bd390dd706ec94ca2d34b1e8195e1d3932",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.27",
+     "platform": "macos-arm64",
+     "archive_sha256": "cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a",
+     "sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+     "version": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "idle": [
+    {
+     "utc": "2026-12-30T06:30:38.521559+00:00",
+     "event": "policy",
+     "source": "iostat",
+     "interval": 5,
+     "samples": 6,
+     "attempts": 40,
+     "min_idle": 90,
+     "median_idle": 95,
+     "command": [
+      "python3.13",
+      "-uB",
+      "bench/measure_macos.py",
+      "sample-complete",
+      "<private-directory>"
+     ]
+    },
+    {
+     "utc": "2026-12-30T06:30:43.527974+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:30:48.549939+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:30:53.564324+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:30:58.583080+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:31:03.598199+00:00",
+     "event": "before",
+     "idle_pct": 60
+    },
+    {
+     "utc": "2026-12-30T06:31:08.616647+00:00",
+     "event": "before",
+     "idle_pct": 27
+    },
+    {
+     "utc": "2026-12-30T06:31:08.617985+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 27,
+     "median": 74.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:31:08.648920+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 1,
+     "cpu_pct_per_core": {
+      "system": 7.4,
+      "other": 463.7,
+      "filesystem": 228.5,
+      "signing": 1.1,
+      "indexing": 8.2,
+      "runner": 0.8
+     }
+    },
+    {
+     "utc": "2026-12-30T06:31:13.662101+00:00",
+     "event": "before",
+     "idle_pct": 68
+    },
+    {
+     "utc": "2026-12-30T06:31:18.678491+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:31:23.690073+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:31:28.701598+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:31:33.716672+00:00",
+     "event": "before",
+     "idle_pct": 69
+    },
+    {
+     "utc": "2026-12-30T06:31:38.730953+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:31:38.731199+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 66,
+     "median": 67.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:31:38.770381+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 2,
+     "cpu_pct_per_core": {
+      "system": 7.9,
+      "other": 340.2,
+      "filesystem": 3.3,
+      "signing": 2.2,
+      "indexing": 0.5,
+      "runner": 38.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:31:43.780203+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:31:48.792191+00:00",
+     "event": "before",
+     "idle_pct": 70
+    },
+    {
+     "utc": "2026-12-30T06:31:53.803591+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:31:58.815082+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:32:03.829770+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:32:08.851546+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:32:08.851757+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 63,
+     "median": 76.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:32:08.887079+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 3,
+     "cpu_pct_per_core": {
+      "system": 4.6,
+      "other": 320.4,
+      "filesystem": 1.4,
+      "signing": 3.3,
+      "indexing": 0.6,
+      "runner": 32.6
+     }
+    },
+    {
+     "utc": "2026-12-30T06:32:13.894869+00:00",
+     "event": "before",
+     "idle_pct": 63
+    },
+    {
+     "utc": "2026-12-30T06:32:18.908594+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:32:23.918631+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:32:28.936310+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:32:33.953369+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:32:38.969030+00:00",
+     "event": "before",
+     "idle_pct": 83
+    },
+    {
+     "utc": "2026-12-30T06:32:38.969357+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 63,
+     "median": 75.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:32:39.019535+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 4,
+     "cpu_pct_per_core": {
+      "system": 5.2,
+      "other": 283.2,
+      "filesystem": 0.1,
+      "signing": 0.2,
+      "indexing": 0.0,
+      "runner": 0.9
+     }
+    },
+    {
+     "utc": "2026-12-30T06:32:39.650791+00:00",
+     "event": "verified",
+     "window": 4,
+     "commit": "0809828872f8901326d445ee9eb6dc1626bc3041"
+    },
+    {
+     "utc": "2026-12-30T06:32:44.668783+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:32:49.683062+00:00",
+     "event": "before",
+     "idle_pct": 72
+    },
+    {
+     "utc": "2026-12-30T06:32:54.697986+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:32:59.709981+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:33:04.727656+00:00",
+     "event": "before",
+     "idle_pct": 53
+    },
+    {
+     "utc": "2026-12-30T06:33:09.739174+00:00",
+     "event": "before",
+     "idle_pct": 47
+    },
+    {
+     "utc": "2026-12-30T06:33:09.739438+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 47,
+     "median": 72.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:33:09.776672+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 5,
+     "cpu_pct_per_core": {
+      "system": 3.4,
+      "other": 496.5,
+      "filesystem": 0.3,
+      "signing": 1.5,
+      "indexing": 0.7,
+      "runner": 0.7
+     }
+    },
+    {
+     "utc": "2026-12-30T06:33:14.786785+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:33:19.796401+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:33:24.805489+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:33:29.817579+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:33:34.830624+00:00",
+     "event": "before",
+     "idle_pct": 73
+    },
+    {
+     "utc": "2026-12-30T06:33:39.845036+00:00",
+     "event": "before",
+     "idle_pct": 75
+    },
+    {
+     "utc": "2026-12-30T06:33:39.845242+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 73,
+     "median": 75.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:33:39.883533+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 6,
+     "cpu_pct_per_core": {
+      "system": 6.6,
+      "other": 364.3,
+      "filesystem": 1.8,
+      "signing": 5.4,
+      "indexing": 124.4,
+      "runner": 1.7
+     }
+    },
+    {
+     "utc": "2026-12-30T06:33:44.894388+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:33:49.910413+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:33:54.922115+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:33:59.939592+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:34:04.951634+00:00",
+     "event": "before",
+     "idle_pct": 74
+    },
+    {
+     "utc": "2026-12-30T06:34:09.968433+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:34:09.968616+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 66,
+     "median": 75.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:34:10.004892+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 7,
+     "cpu_pct_per_core": {
+      "system": 5.3,
+      "other": 452.9,
+      "filesystem": 0.2,
+      "signing": 0.0,
+      "indexing": 0.9,
+      "runner": 6.3
+     }
+    },
+    {
+     "utc": "2026-12-30T06:34:15.019230+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:34:20.029716+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:34:25.043453+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:34:30.063539+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:34:35.072217+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:34:40.094023+00:00",
+     "event": "before",
+     "idle_pct": 76
+    },
+    {
+     "utc": "2026-12-30T06:34:40.094200+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 76,
+     "median": 77.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:34:40.131461+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 8,
+     "cpu_pct_per_core": {
+      "system": 9.9,
+      "other": 501.3,
+      "filesystem": 42.7,
+      "signing": 3.9,
+      "indexing": 7.3,
+      "runner": 1.1
+     }
+    },
+    {
+     "utc": "2026-12-30T06:34:40.739589+00:00",
+     "event": "stale",
+     "window": 8,
+     "reason": "Blood dev moved: built 0809828872f8901326d445ee9eb6dc1626bc3041, live 7277dc83d6cf284f1531120dff617b02d31c125a",
+     "exit": 76
+    }
+   ]
+  },
+  {
+   "build": {
+    "repository": "https://github.com/anomalyco/blood.git",
+    "ref": "dev",
+    "commit": "7277dc83d6cf284f1531120dff617b02d31c125a",
+    "platform": "macos-arm64",
+    "resolved_at": "2026-12-30T06:34:59.524899+00:00",
+    "tools": {
+     "bfd": {
+      "version": "0.1.5",
+      "sha256": "4b8f388c5880325f7e3066f9c95c2a29321b5c093379d4794573a5a66de07272",
+      "app": "bfd",
+      "entry": "bfd.main"
+     },
+     "bdu": {
+      "version": "0.1.3",
+      "sha256": "67d5caac2b7be8ce28a935a202c2ec284e8f2715fd20bac8132bec0f7fff6c2e",
+      "app": "bdu",
+      "entry": "bdu.main"
+     },
+     "bgrep": {
+      "version": "0.1.9",
+      "sha256": "68d3cc65791fa4c2584f9bebf36bb1c08fa9c091c99d8684f0d8e4e0fd610a6a",
+      "app": "bgrep",
+      "entry": "bgrep.main"
+     },
+     "bjq": {
+      "version": "0.1.2",
+      "sha256": "94e66ff468a632c49f72b777e4e9461f249e7df19f0ce9706f6bbb3c5cfd94cb",
+      "app": "bjq",
+      "entry": "bjq.main"
+     },
+     "bawk": {
+      "version": "0.2.0",
+      "sha256": "d60990e5bf5b5c285e1a5e4a87fc62bd390dd706ec94ca2d34b1e8195e1d3932",
+      "app": "bawk2",
+      "entry": "bawk2.main"
+     }
+    },
+    "build_method": "macos-source",
+    "seed": {
+     "tag": "v0.0.27",
+     "platform": "macos-arm64",
+     "archive_sha256": "cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a",
+     "sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
+     "version": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
+    },
+    "shared_stage": [
+     "bfd",
+     "bdu",
+     "bgrep",
+     "bjq",
+     "bawk2"
+    ],
+    "build_jobs": 2
+   },
+   "idle": [
+    {
+     "utc": "2026-12-30T06:35:43.929304+00:00",
+     "event": "policy",
+     "source": "iostat",
+     "interval": 5,
+     "samples": 6,
+     "attempts": 40,
+     "min_idle": 90,
+     "median_idle": 95,
+     "command": [
+      "python3.13",
+      "-uB",
+      "bench/measure_macos.py",
+      "sample-complete",
+      "<private-directory>"
+     ]
+    },
+    {
+     "utc": "2026-12-30T06:35:48.941681+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:35:53.952022+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:35:58.968963+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:36:03.981888+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:36:08.996974+00:00",
+     "event": "before",
+     "idle_pct": 83
+    },
+    {
+     "utc": "2026-12-30T06:36:14.009246+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:36:14.009393+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 77,
+     "median": 81.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:36:14.045054+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 1,
+     "cpu_pct_per_core": {
+      "system": 6.1,
+      "other": 438.9,
+      "filesystem": 4.6,
+      "signing": 6.5,
+      "indexing": 0.6,
+      "runner": 0.4
+     }
+    },
+    {
+     "utc": "2026-12-30T06:36:19.054319+00:00",
+     "event": "before",
+     "idle_pct": 67
+    },
+    {
+     "utc": "2026-12-30T06:36:24.067423+00:00",
+     "event": "before",
+     "idle_pct": 66
+    },
+    {
+     "utc": "2026-12-30T06:36:29.086860+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:36:34.097512+00:00",
+     "event": "before",
+     "idle_pct": 79
+    },
+    {
+     "utc": "2026-12-30T06:36:39.115760+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:36:44.128731+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:36:44.128941+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 66,
+     "median": 79.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:36:44.166276+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 2,
+     "cpu_pct_per_core": {
+      "system": 10.5,
+      "other": 276.4,
+      "filesystem": 14.9,
+      "signing": 2.6,
+      "indexing": 1.5,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:36:49.174442+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:36:54.189253+00:00",
+     "event": "before",
+     "idle_pct": 78
+    },
+    {
+     "utc": "2026-12-30T06:36:59.200984+00:00",
+     "event": "before",
+     "idle_pct": 80
+    },
+    {
+     "utc": "2026-12-30T06:37:04.217626+00:00",
+     "event": "before",
+     "idle_pct": 62
+    },
+    {
+     "utc": "2026-12-30T06:37:09.230484+00:00",
+     "event": "before",
+     "idle_pct": 45
+    },
+    {
+     "utc": "2026-12-30T06:37:14.244567+00:00",
+     "event": "before",
+     "idle_pct": 82
+    },
+    {
+     "utc": "2026-12-30T06:37:14.244659+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 45,
+     "median": 77.5,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:37:14.276828+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 3,
+     "cpu_pct_per_core": {
+      "system": 6.8,
+      "other": 470.5,
+      "filesystem": 17.2,
+      "signing": 8.6,
+      "indexing": 1.1,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:37:19.284835+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:37:24.295331+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:37:29.308877+00:00",
+     "event": "before",
+     "idle_pct": 71
+    },
+    {
+     "utc": "2026-12-30T06:37:34.328054+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:37:39.344390+00:00",
+     "event": "before",
+     "idle_pct": 77
+    },
+    {
+     "utc": "2026-12-30T06:37:44.355170+00:00",
+     "event": "before",
+     "idle_pct": 81
+    },
+    {
+     "utc": "2026-12-30T06:37:44.355371+00:00",
+     "event": "window",
+     "phase": "before",
+     "minimum": 71,
+     "median": 74.0,
+     "passed": false
+    },
+    {
+     "utc": "2026-12-30T06:37:44.395941+00:00",
+     "event": "busy",
+     "phase": "before",
+     "window": 4,
+     "cpu_pct_per_core": {
+      "system": 4.3,
+      "other": 252.0,
+      "filesystem": 0.0,
+      "signing": 0.2,
+      "indexing": 0.0,
+      "runner": 0.0
+     }
+    },
+    {
+     "utc": "2026-12-30T06:37:45.063894+00:00",
+     "event": "stale",
+     "window": 4,
+     "reason": "Blood dev moved: built 7277dc83d6cf284f1531120dff617b02d31c125a, live 55c7f0d52dcfdd9e3c2bd3b41ad52633f2f80717",
+     "exit": 76
+    }
+   ]
+  }
+ ]
+}
