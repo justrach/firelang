@@ -81,6 +81,26 @@ def system_and_library_limits():
                    f'source exceeds {limit >> 20} MiB')
 
 
+def arena_limits():
+    """Exercise the arena independently of the byte limits, with many small expression trees."""
+    def dense(n):
+        defs = ''.join(f'def f{i}(x:u64):u64:=x' + '+0' * 384 + '\n' for i in range(n))
+        return defs + f'def main(a:u64,b:u64):u64:=f{n - 1}(a)\n'
+
+    full = dense(1200)
+    assert len(full) < LIMIT
+    for mode in '--check', '--lib entry':
+        expect(run(COMPILER, *mode.split(), source=full), mode, 'compiler arena exhausted')
+    for mode in '--system', '--system-scalar', '--linux-x64-v3 --system entry':
+        built = run(COMPILER, *mode.split(), source=full)
+        expect(built, mode)
+        if not built.stdout:
+            raise SystemExit(f'FAIL: {mode} emitted an empty object')
+    over = dense(5000)
+    assert len(over) < SYSTEM_LIMIT
+    expect(run(COMPILER, '--system', source=over), 'system arena limit', 'compiler arena exhausted')
+
+
 def compiler():
     full, over = (padded(FIRST, LAST, LIMIT + extra) for extra in (0, 1))
     for mode in MODES:
@@ -175,6 +195,7 @@ def main():
         raise SystemExit('FAIL: std/std.fire no longer fits into the 64 KiB behind a source')
     compiler()
     system_and_library_limits()
+    arena_limits()
     with tempfile.TemporaryDirectory(prefix='input-limit-') as folder:
         drivers(Path(folder))
     with tempfile.TemporaryDirectory(prefix='input-limit-project-') as folder:

@@ -16,7 +16,10 @@ def pNL():=let g:=sB(rtRoot()+320,0,10);sys_write(2,rtRoot()+320,1)
 def Cn(a,b):=if ce(7)=0||ce(357)!=0 then 0 else let c:=say("fire-proof ");let d:=Ct(eP(a));let e:=say(" ");let f:=say(b);pNL()
 def neB(b):=let a:=sys_calloc(1,b);if a=0 then aC(0,"out of memory")else a
 -- ce(n) reads arena cell n. Comments and docs write cell(n).
-def ce(a):=if a>=8388608 then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)
+-- The low 2^23 cells exist in every mode. Test that range first so reading
+-- the mode in cell 4 never recurses into the high-index check.
+def arL(s:bool):=if s then 33554432 else 8388608
+def ce(a):=if a>=8388608&&a>=arL(a4())then aC(0,"invalid arena read")else rtLoad(rtRoot()+a*8)
 -- e2(a) is entry 2 of the record a, the first child of an expression. They are read so often that these names save 5 KB.
 def e2(a):=ce(a+2)
 def e3(a):=ce(a+3)
@@ -28,11 +31,11 @@ def e7(a):=ce(a+7)
 def e8(a):=ce(a+8)
 def eD(a):=ce(a+13)
 def eF(a):=ce(a+15)
-def put(a,b):=if a=0||a>=8388608 then aC(0,"invalid arena write")else rtStore(rtRoot()+a*8,b)
+def put(a,b):=if a=0||a>=8388608&&a>=arL(a4())then aC(0,"invalid arena write")else rtStore(rtRoot()+a*8,b)
 -- Clear a cell, or set it to 1.
 def Cl(a):=put(a,0)
 def On(a):=put(a,1)
-def aL(b):=let a:=ce(1);if b>8380000-a then aC(0,"compiler arena exhausted")else let c:=put(1,a+b);a
+def aL(b):=let a:=ce(1);if b>arL(a4())-8608-a then aC(0,"compiler arena exhausted")else let c:=put(1,a+b);a
 def sC():=ce(2)
 def size():=ce(3)
 def a4():bool:=ce(4)=1||ce(4)=3
@@ -59,7 +62,9 @@ def solve(b):=let c:=if ce(154)=0 then neSo(154)else ce(154);let a:=sys_Z3_eval_
 def inLi():=if a4()then 8388608 else 1048576
 def inEr(a):=aC(a,if a4()then "source exceeds 8 MiB"else "source exceeds 1 MiB")
 def reSo(d,a,b):=if a>b then inEr(a)else let c:=sys_read(0,d+a,b+1-a);if c=0 then a else if c>b+1-a then aC(a,"cannot read input")else reSo(d,a+c,b)
-def taId(a):=if a=0 then 6 else if qK(a,"--macos-arm64")=0 then 0 else if qK(a,"--linux-x64")=0 then 1 else if qK(a,"--linux-x64-v3")=0 then(let b:=On(9);1) else if qK(a,"--windows-x64")=0 then 2 else if qK(a,"--macos-x64")=0 then 3 else if qK(a,"--linux-arm64")=0 then 4 else if qK(a,"--windows-arm64")=0 then 5 else 6
+-- F compares an optional command-line flag against a literal.
+def F(a,b):bool:=a!=0&&qK(a,b)=0
+def taId(a):=if F(a,"--macos-arm64") then 0 else if F(a,"--linux-x64") then 1 else if F(a,"--linux-x64-v3") then 7 else if F(a,"--windows-x64") then 2 else if F(a,"--macos-x64") then 3 else if F(a,"--linux-arm64") then 4 else if F(a,"--windows-arm64") then 5 else 6
 def aO():bool:=ce(5)>=1&&ce(5)<=3
 def b5():bool:=ce(5)=2||ce(5)=5
 def taM():bool:=ce(5)=0||ce(5)=3
@@ -67,5 +72,12 @@ def taFi():bool:=ce(5)=0||ce(5)=1||ce(5)=4
 def paDe(a,d,e:bool,f:bool):=if a=0 then if e&&f then 0 else aC(0,"a package needs a definition and a theorem")else let b:=e1(a);let c:=lE(d);if ce(a)!=1&&ce(a)!=3||eF(a)!=0 then aC(po(b),"packages allow only pure total definitions, refinements and theorems")else if c=0||c+1>=e1(b)||src(po(b)+c)!=46||sys_memcmp(sC()+po(b),d,c)!=0 then aC(po(b),"expected a qualified declaration in the package namespace")else paDe(e7(a),d,e||ce(a)=1,f||ce(a)=3)
 def coIn(b):=let e:=jA(1,1024,4,b);let c:=inLi();let d:=put(2,neB(c+131072));let f:=put(3,reSo(d,0,c+65536));let q:=parseAll();let r:=if size()>c&&(ce(330)=0||ce(330)>c+5)then inEr(0)else 0;let g:=if ce(6)=0 then 0 else paDe(q,ce(6),false,false);let a:=typeAll(q);let i:=if ce(8)=0 then 0 else prCS();let j:=if a4()then 0 else proveAll(a);let n:=if ce(8)=0 then 0 else if b=0 then Cl(163)+Cl(164)+Cl(165)else prCE();if b=2||b=5 then 0 else let k:=if b<2 then stOs(a)+foCA(a)else 0;let l:=if b=4 then grEx(a)else if aO()then xGenerate(a)else generate(a);let z:=if ce(8)=0 then 0 else prCE();let m:=if taM()then writeObject()else xWr();0
 def liNa(b,a):=let c:=byte(b,a);if a>127 then aC(0,"export name too long")else if a>0&&c=0 then let d:=neB(a+2);let e:=sB(d,0,95);let f:=sys_memcpy(d+1,b,a);put(258,d)else if leLe(c)||a>0&&digit(c)then liNa(b,a+1)else aC(0,"invalid export name")
-def coAr(a,c):=let b:=if a>=2 then rtLoad(c+8)else 0;if a>=2&&qK(b,"--incremental")=0 then(let i:=On(8);coAr(a-1,c+8))else let d:=a=3&&qK(b,"--lib")=0;let e:=a=3&&qK(b,"--lib-reference")=0;let f:=a=3&&qK(b,"--system")=0;let k:=if d||e||f then liNa(rtLoad(c+16),0)else 0;let g:=if a=3&&qK(b,"--package")=0 then put(6,rtLoad(c+16))else 0;let h:=if a=2&&qK(b,"--editor")=0 then On(7)else 0;let j:=if g!=0||h!=0 then 2 else if a=1||d then 0 else if f||a=2&&qK(b,"--system")=0 then 1 else if a=2&&qK(b,"--check")=0 then 2 else if a=2&&qK(b,"--system-scalar")=0 then 3 else if a=2&&qK(b,"--grid")=0 then 4 else if a=2&&qK(b,"--explain")=0 then 5 else if e||a=2&&qK(b,"--reference")=0 then 6 else aC(0,"expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");sys_exit(coIn(j))
-def main(a,b):=let e:=rtSetRoot(neB(67108864));let d:=if a>1 then rtLoad(b+8)else 0;let c:=taId(d);let f:=put(5,if c=6 then rtTarget()else c);if c=6 then coAr(a,b)else coAr(a-1,b+8)
+-- Parse the target and incremental flags before choosing the arena size.
+-- Target 7 denotes linux-x64-v3, recorded as target 1 with cell 9 set.
+def coAr(a,c,t,i):=
+let b:=if a>=2 then rtLoad(c+8)else 0;if F(b,"--incremental")then coAr(a-1,c+8,t,1)else
+let s:=F(b,"--system")&&a<=3;let x:=a=2&&F(b,"--system-scalar");
+let r:=rtSetRoot(neB(arL(s||x)*8));let v:=put(5,t%6)+jB(8,i,t/7);
+let d:=a=3&&F(b,"--lib");let e:=a=3&&F(b,"--lib-reference");let k:=if d||e||a=3&&s then liNa(rtLoad(c+16),0)else 0;let g:=if a=3&&F(b,"--package")then put(6,rtLoad(c+16))else 0;let h:=if a=2&&F(b,"--editor")then On(7)else 0;
+let j:=if g!=0||h!=0 then 2 else if a=1||d then 0 else if s then 1 else if a=2&&F(b,"--check")then 2 else if x then 3 else if a=2&&F(b,"--grid")then 4 else if a=2&&F(b,"--explain")then 5 else if e||a=2&&F(b,"--reference")then 6 else aC(0,"expected --check, --editor, --explain, --reference, --lib, --lib-reference, --system, --system-scalar, or no arguments");sys_exit(coIn(j))
+def main(a,b):=let t:=if a>1 then taId(rtLoad(b+8))else 6;if t=6 then coAr(a,b,rtTarget(),0)else coAr(a-1,b+8,t,0)
