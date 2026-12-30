@@ -513,3 +513,20 @@ node examples/wasm.mjs ring.wasm              # checks wrapping and invalid inpu
 Both `./firec wasm` and `./fire wasm` use the Python checker, Z3 and [a direct Wasm emitter](../wasm.py), not LLVM or the native bootstrap. The ring module is 67 bytes with no imports or linear memory. For a literal power-of-two divisor the Wasm emitter uses a bit mask; otherwise it uses the checker's proved compare/reset or conditional subtraction when available instead of `%`. Modules declaring `Console.Write` import `fire.printWord(i64) -> void`; `--ts` supplies it via `console.log` with unsigned decimal formatting. Each total function is exported by name. `u64` uses `i64` (JavaScript `BigInt`, decode unsigned results with `BigInt.asUintN(64, value)`); `bool` uses `i32` 0 or 1. Invalid booleans and failed preconditions trap. Theorems and `#eval` are checked but not run by the module. No `nat`, `partial`, parallel maps, system code or WASI yet.
 
 Ordinary Fire is statically typed and checks arithmetic, call requirements and stated postconditions at compile time. These are not typed effects or a proof of the compiler itself. The six [standalone utilities](../examples/tools/README.md) use checked Fire. Their C11 runtime shims are outside the proofs. They use `runtime/heap.c`, `runtime/float.c` and either `runtime/os.c` or `runtime/os_win.c` on Windows. The source navigator `fnav` and the self-hosted compiler use the **trusted `--system` profile with unchecked memory and foreign calls**. See [SECURITY.md](../SECURITY.md).
+
+### ARM64 system function map
+
+Set `FIRE_SYSTEM_MAP=1` on the native compiler to request function ranges for
+trusted ARM64 builds. For example, after bootstrapping, run
+
+```sh
+FIRE_SYSTEM_MAP=1 .fire-build/firec --system < program.fire > program.o 2> program.map
+```
+
+On success, each `fire-map START END NAME` line gives a half-open byte range
+relative to the start of the emitted text. Inlined functions with no body
+of their own have no record. Account for relocation before looking up a
+linked address. Keep the map together with its matching object. On failure
+the same stream carries diagnostics and any partial map must be discarded.
+This setting does not change the object, enable verification, or add source
+line information. Checked output and x64 builds are unaffected.
