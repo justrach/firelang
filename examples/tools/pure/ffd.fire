@@ -5194,9 +5194,9 @@ def callWord(c: Atomics, k: u64) : u64 uses [Atomic] requires len(c) >= 2097152 
 def call(c: Atomics, p: u64, what: u64) : u64 uses [Atomic] :=
   if p >= len(c) then 0 else if atomicSwap(c, p, what) = 3 then atomicWake(c, p) else 0
 
--- Lay out the lowest `n` of the waiting directories as the gift of worker `me`, or as many as fit.
+-- Lay out the lowest `n` waiting directories in the reserved box `p`, or as many as fit.
 -- Count it before publishing it, since another worker can take it at once.
-partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
+partial def give(c: Atomics, a: ByteBuf, p: u64, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
   let top := topRecord(byteBufBytes(a));
   let bottom := at(byteBufBytes(a), aBottom());
   let waiting := at(byteBufBytes(a), aWaiting());
@@ -5218,8 +5218,7 @@ partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic
   let end := recordEnd(byteBufBytes(a), q);
   let rules := Bit.sub(first, bottom);
   let words := Bit.add(rules, Bit.sub(end, from));
-  if Bit.add(words, mStack()) > size then give(c, a, me, n / 2) else
-  let p := boxOf(c, me);
+  if Bit.add(words, mStack()) > size then give(c, a, p, n / 2) else
   let to := Bit.add(p, mStack());
   let w1 := storeWords(c, byteBufBytes(a), bottom, first, to);
   let w2 := storeWords(c, byteBufBytes(a), from, end, Bit.add(to, rules));
@@ -5233,14 +5232,16 @@ partial def give(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic
   let s := storeAt(c, Bit.add(p, mGift()), 1);
   put(a1, aLow(), end)
 
--- Reserve one worker before splitting the stack. Otherwise every busy worker
--- can copy a gift for the same idle peer. Picking clears its bit, so it must
--- get a call even if the gift did not fit or somebody else already took it.
-partial def offer(c: Atomics, a: ByteBuf, me: u64, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
+-- Put the gift where the idle worker looks first. Only the worker that
+-- cleared its idle bit can send to this box until the call. A peer may
+-- still be taking an earlier gift, so write only to an empty box. Always
+-- call the worker, even if the box was busy or the gift did not fit.
+partial def offer(c: Atomics, a: ByteBuf, n: u64) : ByteBuf uses [Atomic] requires len(c) >= 2097152 :=
   let who := pickIdle(c, 0);
   if who = none() then a else
-  let a1 := give(c, a, me, n);
-  let w := call(c, callWord(c, who), 1);
+  let p := boxOf(c, who);
+  let a1 := if loadAt(c, Bit.add(p, mGift())) = 0 then give(c, a, p, n) else a;
+  let w := call(c, Bit.add(p, callOffset(who)), 1);
   a1
 
 -- Wait for a call. Most waits are for the first gift and for the end, and take longer than any number of
@@ -5655,7 +5656,7 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let me := at(byteBufBytes(out), oMe());
   -- A spare stack is useful only to a worker that needs one. Keep everything
   -- local while everybody is occupied, then split with the first idle peer.
-  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 || loadAt(c, Bit.add(boxOf(c, me), mGift())) != 0 then arena else offer(c, arena, me, waiting / 2);
+  let a0 := if waiting < 2 || atomicLoad(c, hIdle()) = 0 || at(byteBufBytes(arena), aStuck()) != 0 then arena else offer(c, arena, waiting / 2);
   let l := if has(bits, bShallow()) then Bit.add(lock(c, hTurn()), allClosed(c)) else 0;
   let a1 := openShared(c, add(a0, aWaiting(), none()), cfg, q, bits, me);
   let state := at(byteBufBytes(a1), q);
