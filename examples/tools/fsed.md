@@ -32,6 +32,12 @@ In GNU mode a repeated group can expose different captures to the search pattern
 printf 'src/src/file\nsrc/lib/lib/file\n' | fsed --gnu -E 's#^(([^/]+/){0,2})\2#\1#'
 ```
 
+A start anchor can also match an empty prefix, but only at the beginning of the line. This GNU script leaves `us-node/us-cache` unchanged and shortens `eu-us-node/us-cache` to `eu-us-node/cache`.
+
+```sh
+printf 'us-node/us-cache\neu-us-node/us-cache\n' | fsed --gnu -E 's#^((^|eu-|us-){2,3}node/)*\2(.*)$#\1\3#'
+```
+
 A repeated capture may have several ways to match the same input. In GNU mode, `fsed` keeps the original match boundaries when it retries an empty backreference. For example, this command prints `xyy x yyx`. The first capture includes both `y` characters.
 
 ```sh
