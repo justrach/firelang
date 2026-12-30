@@ -973,7 +973,12 @@ def rxSeparateCopies(m: MutBytes, node: u64, repeated: u64, info: u64) : bool :=
   let fixed := !has(Bit.shr(info, 48), rxCaptureBit(id));
   let empty := fixed && has(repeated, 2) && single && rxNullable(m, body);
   if fixed && rxCopyOrder(repeated, least, most, empty) then true else
-  single && rxStarCopies(repeated, least) && rxCanSkipArm(m, r(m, add(body, 8)))
+  if !rxStarCopies(repeated, least) then false else
+  let last := r(m, add(body, 8));
+  if single then rxCanSkipArm(m, last) else
+  -- The arms link backwards. A final empty arm after consuming
+  -- alternatives is a greedy choice with an unconditional bypass.
+  last = 0 && !rxNullable(m, r(m, add(body, 16)))
 
 -- Bit 13 requests priority among closes for repeated copies. The low
 -- byte is still an offset in the current capture frame.
@@ -986,11 +991,22 @@ theorem sedCloseSlot(id: u64, separate: bool) :
     has(rxCloseSlot(id, separate), 8) &&
     has(rxCloseSlot(id, separate), 8192) = separate := by decide
 
+-- A consuming star can reach the same byte through different
+-- iterations. After a required prefix, an explicit empty alternative
+-- can close an intermediate copy that still supplies the reference.
+-- Preserve its exit even when a later copy has lower close priority.
+def rxShareExit(scope: u64, least: u64, alternatives: u64) : bool :=
+  scope != 1 || least = 0 || alternatives = 0
+
+theorem sedCopyExits(scope: u64, least: u64, alternatives: u64) :
+  scope < 8 && rxStarCopies(scope, least) →
+    !rxShareExit(scope, least, alternatives) = (least > 1 && alternatives != 0) := by decide
+
 -- In a GNU bounded repeat with several optional copies, a later reference
--- can replay the required prefix alone or the complete optional suffix.
--- Partial suffixes can still produce captures for a replacement. Compile
--- the optional copies as nested choices, with one shared intermediate
--- exit. Nested nullable captures retain their own rollback paths.
+-- can usually replay the required prefix alone or the complete optional
+-- suffix. Compile those optional copies with a shared intermediate exit.
+-- Partial suffixes can still produce captures for a replacement. Nested
+-- nullable captures retain their own rollback paths.
 def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies: u64, part: u64, repeated: u64) : u64 :=
   if copies < 2 || r(m, node) != 17 || !rxGnu(m) then rxInstr(m, rx, 18, next, part) else
   let info := r(m, add(rx, 56));
@@ -999,7 +1015,8 @@ def rxBoundedFork(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, copies
   let groups := rxGroupRange(owner, min2(9, r(m, add(node, 48))));
   if !has(groups, referenced) then rxInstr(m, rx, 18, next, part) else
   let separate := rxSeparateCopies(m, node, repeated, info);
-  let direct := if separate then rxCaptureBit(owner) else 0;
+  let alternatives := r(m, add(r(m, add(node, 8)), 16));
+  let direct := if separate && rxShareExit(repeated, r(m, add(node, 24)), alternatives) then rxCaptureBit(owner) else 0;
   let nonempty := if separate || rxNullable(m, r(m, add(node, 8))) then 0 else
     Bit.and(groups, Bit.xor(Bit.shr(info, 16), none()));
   let targets := Bit.and(referenced, Bit.or(direct, nonempty));

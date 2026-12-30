@@ -491,6 +491,29 @@ def gnu_extensions(s):
     # required copy can still restore a capture via a local bypass.
     s.check(['-E', r's/^((^a?){0,2}a?b)*\2\2|ba/[&:\1:\2]/g'], b'bb\nbbb\nbba\n')
     s.check(['-E', r's/((a*){1,2}b)*\2.*/[&:\1:\2]/g'], b'bb\nbba\nbbb\n')
+    # The final empty alternative can skip a region prefix. Two copies
+    # may close at the same byte. Only the first close can supply the
+    # reference, even when the file name can absorb the remaining bytes.
+    paths = (b'node/\nus-node/us-\nus-eu-node/eu-\neu-us-node/us-\neu-eu-us-node/us-\n'
+             b'us-node/us-cache\nus-eu-node/eu-cache\nus-eu-node/us-log\neu-node/us-eu-node/eu-\n')
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's#^((eu-|us-|){2,3}node/)*\2$#[\1|\2]#'], paths)
+    s.check([r's#^\(\(eu-\|us-\|\)\{2,3\}node/\)*\2$#[\1|\2]#'], paths)
+    s.check(['-nE', r'\#^((eu-|us-|){2,3}node/)*\2$#p'], paths)
+    for copies in ('{0,2}', '{2}', '{2,3}'):
+        s.check(['-E', rf's#^((eu-|us-|){copies}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+    s.check(['--debug', '-E', r's#^(([a-z]{2}-|){2,3}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+    s.check(['-E', r's#^()()()()()()()((eu-|us-|){2,3}node/)*\9$#[\8|\9]#'], paths)
+    # A lone required copy keeps its rollback path. An alternative
+    # that consumes bytes cannot act as an unconditional bypass.
+    s.check(['-E', r's#^((eu-|us-|){1,2}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+    s.check(['-E', r's#^((eu-|us-){2,3}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+    for body in ('a|ab|', 'a|ab'):
+        s.check(['-E', rf's/^(({body}){{0,2}}a?b)*\2\2|ba/[&:\1:\2]/g'], b'bb\nbba\nab\nba\naaba\n')
+    # An optional next character can transfer bytes between iterations.
+    # The outer capture on baaba is baab, including the initial b.
+    for body in ('a|b|', '[ab]|'):
+        s.check(['-E', rf's/(({body}){{2,4}}b?b)*\2$/[&:\1:\2]/g'], b'baaba\nbaab\nabba\n')
     # A repeated capture inside a required outer loop can close at
     # the same byte in two sibling copies. Only the first close can
     # supply the reference. Replacement captures still follow the path.

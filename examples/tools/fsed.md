@@ -38,6 +38,12 @@ A repeated capture may have several ways to match the same input. In GNU mode, `
 printf 'xyyxyyx\n' | fsed --gnu -E 's/((x*)?y)*\2(.+)/\1 \2 \3/'
 ```
 
+A final empty alternative can match without consuming a prefix. In this GNU example, the backreference asks for the last captured region again after the slash. The first path stays unchanged. The second becomes `eu-us-node/cache`.
+
+```sh
+printf 'us-node/us-cache\neu-us-node/us-cache\n' | fsed --gnu -E 's#^((eu-|us-|){2,3}node/)*\2(.*)$#\1\3#'
+```
+
 ## Changing files and running commands
 
 Preview the output first. To keep a backup on macOS or Linux, run `fsed --gnu -i.bak 's/old/new/g' notes.txt`. Apple syntax takes a separate suffix, as in `fsed -i .bak 's/old/new/g' notes.txt`. GNU `--follow-symlinks` edits a link's target. Without that option a GNU edit replaces the link.
@@ -60,7 +66,7 @@ The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) descr
 
 ## Verify the build
 
-The [December 30 checks](../../docs/evidence/macos-fadd78be/README.md#stream-editor) cover GNU and Apple sed on macOS, GNU sed on Linux and a smaller Windows smoke suite. The Mac was too busy to report timings.
+The [December 30 checks](../../docs/evidence/macos-e058ac85/changes.md#stream-editor-workflow) cover GNU and Apple sed on macOS, GNU sed on Linux and a smaller Windows smoke suite. They predate the change to final empty alternatives.
 
 [See the cross-platform test results and the first Linux VM measurements](../../docs/evidence/fsed-c3d7d2dc/README.md).
 
