@@ -3961,15 +3961,20 @@ partial def rarely(cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u64, t: u64, f
 -- noLine(), and the size of the entry before it.
 def entryWord(t: u64, n: u64, flags: u64, back: u64) : u64 := Bit.or(Bit.or(t, Bit.shl(n, 8)), Bit.or(flags, Bit.shl(back, 32)))
 
--- The upper field cannot affect either lower field, even when a
--- larger offset is passed in and only its low 32 bits are retained.
+-- The type is the low byte. Only an oversized type can overlap
+-- the low 16 bits of the length. The back link affects neither.
 theorem entryWordsKeepTheirParts(t: u64, n: u64, back: u64) :
-  t < 256 && n < 65536 →
-    Bit.and(entryWord(t, n, leaf(), back), 255) = t && nameLength(entryWord(t, n, leaf(), back)) = n := by decide
+  Bit.and(entryWord(t, n, leaf(), back), 255) = Bit.and(t, 255) &&
+  nameLength(entryWord(t, n, leaf(), back)) = Bit.and(Bit.or(n, Bit.shr(t, 8)), 65535) := by decide
 
+-- For any inputs, the only possible overlap with the flags and
+-- back link is from oversized type or length fields. For an 8-bit
+-- type and a 16-bit length, both overlap terms are zero.
 theorem hiddenEntriesKeepTheirParts(t: u64, n: u64, back: u64) :
-  t < 256 && n < 65536 && back < 65536 →
-    Bit.shr(entryWord(t, n, noLine(), back), 32) = back && Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) = noLine() := by decide
+  Bit.shr(entryWord(t, n, noLine(), back), 32) =
+    Bit.or(Bit.and(back, 4294967295), Bit.shr(Bit.or(t, Bit.shl(n, 8)), 32)) &&
+  Bit.and(entryWord(t, n, noLine(), back), leaf() + noLine()) =
+    Bit.or(noLine(), Bit.and(Bit.or(t, Bit.shl(n, 8)), leaf())) := by decide
 
 -- Project any entry onto its low 24 bits. With an 8-bit type, a
 -- 16-bit length and flags above bit 23 this is exactly the raw header,
@@ -3978,14 +3983,19 @@ theorem probeKeepsRawHeader(t: u64, n: u64, back: u64, flags: u64) :
   Bit.and(entryWord(t, n, flags, back), 16777215) =
     Bit.or(entryWord(Bit.and(t, 16777215), Bit.and(n, 65535), 0, 0), Bit.and(flags, 16777215)) := by decide
 
+-- For a byte type and a 16-bit length these reduce to leaf() + t,
+-- an unchanged slow-entry mask and the exact length. Bit 17 of
+-- an oversized length lands in bit 25, the noLine flag.
 theorem flagsLeaveTheRestAlone(t: u64, n: u64, back: u64) :
-  t < 256 && n < 65536 && back < 65536 →
-    Bit.and(entryWord(t, n, leaf() + elsewhere(), back), leaf() + 255) = leaf() + t &&
-    Bit.and(entryWord(t, n, leaf() + elsewhere(), back), slowEntry()) = Bit.and(entryWord(t, n, leaf(), back), slowEntry()) &&
-    nameLength(entryWord(t, n, leaf() + elsewhere(), back)) = n && lostLink(entryWord(10, n, 0, back)) && !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
+  Bit.and(entryWord(t, n, leaf() + elsewhere(), back), leaf() + 255) = leaf() + Bit.and(t, 255) &&
+  Bit.and(entryWord(t, n, leaf() + elsewhere(), back), slowEntry()) = Bit.and(entryWord(t, n, leaf(), back), slowEntry()) &&
+  nameLength(entryWord(t, n, leaf() + elsewhere(), back)) = Bit.and(Bit.or(n, Bit.shr(t, 8)), 65535) &&
+  lostLink(entryWord(10, n, 0, back)) = (Bit.and(n, 131072) = 0) &&
+  !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
 
 theorem onlySlowLinksAreLost(n: u64, back: u64) :
-  n < 65536 && back < 65536 → lostLink(entryWord(10, n, 0, back)) && !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
+  lostLink(entryWord(10, n, 0, back)) = (Bit.and(n, 131072) = 0) &&
+  !lostLink(entryWord(10, n, noLine() + leaf(), back)) := by decide
 
 -- At the end nAnswer() is decided() plus where the last entry is, which has `size` bytes, and
 -- nDirs() how many directories there are to go into.
