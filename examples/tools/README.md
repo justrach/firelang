@@ -130,6 +130,11 @@ Try `ffd -j 4 -e fire -e lean -t f .` to find both Fire and Lean sources. With s
 extensions, `ffd` uses the last byte of each name to rule out impossible matches.
 A possible match still goes through the full extension check, including Unicode case folding.
 
+On Unix, `ffd` reads automatically discovered ignore rules only from regular
+files or links to them. A named pipe called `.ignore` cannot stall a search or
+lose data to it. To supply rules through a pipe, pass it explicitly, for example
+`printf '%s\n' '*.tmp' | ffd --ignore-file /dev/stdin`.
+
 Use `ffd -t d -t e .` for empty directories. Even a hidden file, an ignored path or a
 dangling symlink makes a directory nonempty. The probe can stop at the first real entry.
 For broad `ffd -t e` searches on APFS, a matching directory listing can already
@@ -226,7 +231,7 @@ Keep the four tool implementations and their trust boundaries distinct:
    | CLI | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
    |---|---|---|---|---|
    | `fdu` | `checked` / `verified` | `Io, Cli, Dir, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
-   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 38 (33 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 39 (34 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
    | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |

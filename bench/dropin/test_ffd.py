@@ -491,6 +491,86 @@ def check_sibling_rules(candidate, ref_fd, base, env):
     return 3
 
 
+def check_linked_excludes(candidate, ref_fd, base, env):
+    """Running out of descriptors at .git must not lose the worktree's excludes."""
+    admin = base / 'admin'
+    write(admin / 'worktrees/w/commondir', '../..\n')
+    write(admin / 'info/exclude', 'skip\n')
+    root = level = base / 'linked'
+    for _ in range(18):
+        write(level / '.git', f'gitdir: {admin}/worktrees/w\n')
+        write(level / 'keep')
+        write(level / 'skip')
+        level /= 'd'
+
+    def few_files():
+        resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16))
+
+    for limit in (None, few_files):
+        args = ['-j1', '--max-buffer-time', '100000', '-tf', '--show-errors']
+        ref, cand = (subprocess.run([str(tool), *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                    preexec_fn=limit, capture_output=True, timeout=30) for tool in (ref_fd, candidate))
+        if (ref.returncode or ref.stderr or ref.stdout.count(b'keep\n') != 18 or b'skip' in ref.stdout
+                or (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+            raise AssertionError(f'linked excludes (limited={bool(limit)}): {ref!r} vs {cand!r}')
+    return 2
+
+
+def check_discovered_rules(candidate, ref_fd, base):
+    """Keep regular rules through links and leave automatically discovered pipes alone."""
+    parent = base / 'discovered-rules'
+    home, repo = parent / 'home', parent / 'repo'
+    env = make_env(home)
+    (repo / '.git/info').mkdir(parents=True)
+    (home / 'fd').mkdir(parents=True)
+    (home / 'git').mkdir()
+    write(parent / 'rules', 'drop.txt\n')
+    (repo / '.gitignore').symlink_to('../rules')
+    write(repo / 'keep.txt')
+    for i in range(6):
+        write(repo / str(i) / 'drop.txt')
+    for workers in ('-j1', '-j4'):
+        args = [workers, '-t', 'f']
+        for tool in (ref_fd, candidate):
+            got = run_tool(tool, args, repo, env)
+            if (got.returncode, got.stdout, got.stderr) != (0, b'keep.txt\n', b''):
+                raise AssertionError(f'linked ignore rules {tool} {args!r}: {got!r}')
+
+    passed = 2
+    if version_of(ref_fd) >= (10, 5, 2):
+        write(home / 'rules', 'extra.txt\n')
+        write(repo / 'extra.txt')
+        for key in ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'):
+            for tool in (ref_fd, candidate):
+                got = subprocess.run([str(tool), '-j1', '-t', 'f'], cwd=repo, env={**env, key: '/dev/stdin'},
+                                     input=b'[core]\nexcludesFile = ~/rules\n', capture_output=True, timeout=5)
+                if (got.returncode, got.stdout, got.stderr) != (0, b'keep.txt\n', b''):
+                    raise AssertionError(f'explicit {key} {tool}: {got!r}')
+            passed += 1
+        (repo / 'extra.txt').unlink()
+
+    # fd 10.5.2 waits for a writer. This liveness check applies to ffd alone.
+    # Leave a pattern in one pipe so a nonblocking open followed by a read
+    # would hide keep.txt. The descriptor check must leave the bytes intact.
+    pipe = repo / '.fdignore'
+    for path in (pipe, parent / '.ignore', repo / '.git/info/exclude',
+                 home / 'fd/ignore', home / 'git/ignore', home / '.gitconfig'):
+        os.mkfifo(path)
+    for i in range(6):
+        (repo / str(i) / '.ignore').symlink_to('../.fdignore')
+    with os.fdopen(os.open(pipe, os.O_RDONLY | os.O_NONBLOCK), 'rb', buffering=0) as reader:
+        pattern = b'keep.txt\n'
+        pipe.write_bytes(pattern)
+        for workers in ('-j1', '-j4'):
+            got = subprocess.run([str(candidate), workers, '-t', 'f'], cwd=repo, env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            if (got.returncode, got.stdout, got.stderr) != (0, b'keep.txt\n', b''):
+                raise AssertionError(f'discovered pipe {workers}: {got!r}')
+        if reader.read(len(pattern)) != pattern:
+            raise AssertionError('a discovered pipe was read as an ignore file')
+    return passed + 2
+
+
 def check_rule_transitions(candidate, ref_fd, base, env):
     """Local rules after ordinary names and similarly sized dotfiles. All outputs fit the sort buffer."""
     place = base / 'local-rules'
@@ -1311,6 +1391,9 @@ def check_rule_roots(candidate, ref_fd, base):
     home.mkdir()
     env = make_env(home)
     passed = check_sibling_rules(candidate, ref_fd, base, env)
+    with tempfile.TemporaryDirectory(dir=base) as scratch:
+        passed += check_linked_excludes(candidate, ref_fd, Path(scratch), env)
+        passed += check_discovered_rules(candidate, ref_fd, Path(scratch))
     passed += check_extension_lists(candidate, ref_fd, base, env)
     passed += check_size_batches(candidate, ref_fd, base, env)
     passed += check_empty_siblings(candidate, ref_fd, base, env)

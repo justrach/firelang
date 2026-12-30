@@ -140,12 +140,14 @@ partial def usage(a: Bytes, b: Bytes, c: Bytes) : u64 uses [Cli, Io] :=
 -- descriptors gives, and 13 stands for a path that is too long.
 def noFd() : u64 := 4294967296
 
-def openRead(at: u64, path: Bytes) : u64 uses [Io] :=
-  try Io.openat(at, path, Io.O_RDONLY, 0)
+def openReadFlags(at: u64, path: Bytes, flags: u64) : u64 uses [Io] :=
+  try Io.openat(at, path, flags, 0)
   catch Io.Missing then 4294967296 + 9
   catch Io.Denied then 4294967296 + 10
   catch Io.Invalid then 4294967296 + 11
   catch Io.Failure then 4294967296 + 12
+
+def openRead(at: u64, path: Bytes) : u64 uses [Io] := openReadFlags(at, path, Io.O_RDONLY)
 
 def closeFd(fd: u64) : u64 uses [Io] :=
   try Io.close(fd)
@@ -2130,8 +2132,6 @@ partial def loadOpened(a: ByteBuf, fd: u64) : ByteBuf uses [Io] :=
   let c := closeFd(fd);
   addBlock(a, byteBufBytes(text))
 
-partial def loadFile(a: ByteBuf, path: Bytes) : ByteBuf uses [Io] := loadOpened(a, openRead(Io.cwd, path))
-
 -- Matching.
 
 def tokenFits(a: Bytes, block: u64, t: u64, c: u64) : bool :=
@@ -2342,6 +2342,21 @@ def typeOf(mode: u64) : u64 := Bit.and(Bit.shr(mode, 12), 15)
 theorem modesGiveTypes(perm: u64) :
   perm < 4096 → typeOf(32768 + perm) = 8 && typeOf(16384 + perm) = 4 && typeOf(40960 + perm) = 10 := by decide
 
+-- An automatically discovered rule file may be a pipe. Open without
+-- waiting for a writer, then check the actual descriptor before reading.
+-- A symlink to a regular file still works. Explicit --ignore-file sources
+-- keep openRead so that they can supply patterns through stdin.
+def openDiscovered(dir: u64, path: Bytes) : u64 uses [Io] :=
+  let fd := openReadFlags(dir, path, Io.O_RDONLY + Io.O_NONBLOCK);
+  if fd >= noFd() then fd else
+  let st := statNew();
+  let e := try Io.fstat(fd, mutStat(st)) catch Io.Invalid then 11 catch Io.Failure then 12;
+  if e = 0 && typeOf(statMode(st)) = 8 then fd else
+  let c := closeFd(fd);
+  noFd()
+
+partial def loadFile(a: ByteBuf, path: Bytes) : ByteBuf uses [Io] := loadOpened(a, openDiscovered(Io.cwd, path))
+
 -- The type of what is at `path`, or of what a link there leads to, or 0.
 partial def kindAt(path: Bytes) : u64 uses [Io] :=
   let st := statNew();
@@ -2368,7 +2383,7 @@ partial def exists(cfg: Bytes, prefix: Bytes, name: Bytes) : bool uses [Io] :=
 -- The walk already has the containing directory open. Ancestor rules and
 -- linked worktree paths still start at the working directory.
 partial def loadNamed(a: ByteBuf, cfg: Bytes, prefix: Bytes, dir: u64, name: Bytes, class: u64) : ByteBuf uses [Io] :=
-  let a1 := if dir != Io.cwd then loadOpened(a, openRead(dir, name)) else
+  let a1 := if dir != Io.cwd then loadOpened(a, openDiscovered(dir, name)) else
     let p := pathTo(cfg, prefix, name);
     loadFile(a, byteBufBytes(p));
   let block := at(byteBufBytes(a1), aBlock());
@@ -2376,7 +2391,7 @@ partial def loadNamed(a: ByteBuf, cfg: Bytes, prefix: Bytes, dir: u64, name: Byt
 
 -- The first line of a file after `head`, or nothing, or a NUL if there was no descriptor for it.
 partial def firstLine(path: Bytes, head: Bytes) : ByteBuf uses [Io] :=
-  let fd := openRead(Io.cwd, path);
+  let fd := openDiscovered(Io.cwd, path);
   if fd = noFd() + 12 then push(byteBuf(0), 0) else
   if fd >= noFd() then byteBuf(0) else
   let text := readAll(fd, byteBuf(0));
@@ -2391,10 +2406,13 @@ partial def firstLine(path: Bytes, head: Bytes) : ByteBuf uses [Io] :=
 partial def loadLinkedExclude(a: ByteBuf, cfg: Bytes, prefix: Bytes) : ByteBuf uses [Io] :=
   let p := pathTo(cfg, prefix, lit(".git"));
   let dir := push(firstLine(byteBufBytes(p), lit("gitdir: ")), 47);
+  -- A NUL here asks the walker to release descriptors and retry.
+  -- Passing it on to openat would turn it into an invalid path.
+  if byteAt(byteBufBytes(dir), 0) = 0 then put(a, aStarved(), 1) else
   let d := pathTo(cfg, byteBufBytes(dir), lit("commondir"));
   let common := firstLine(byteBufBytes(d), lit(""));
   if byteBufLen(common) = 0 then a
-  else if byteAt(byteBufBytes(dir), 0) = 0 || byteAt(byteBufBytes(common), 0) = 0 then put(a, aStarved(), 1) else
+  else if byteAt(byteBufBytes(common), 0) = 0 then put(a, aStarved(), 1) else
   let base := if byteAt(byteBufBytes(common), 0) = 46 then append(byteBuf(0), byteBufBytes(dir)) else byteBuf(0);
   let repository := append(base, byteBufBytes(common));
   loadNamed(a, cfg, byteBufBytes(repository), Io.cwd, lit("/info/exclude"), kGitExclude())
@@ -6844,8 +6862,8 @@ partial def excludesFile(s: Bytes, i: u64, home: Bytes) : ByteBuf :=
   if end <= from then excludesFile(s, next, home)
   else configPath(byteBuf(0), s, from, end, home)
 
-partial def excludesFileOf(path: Bytes, home: Bytes) : ByteBuf uses [Io] :=
-  let fd := if byteLen(path) = 0 then noFd() else openRead(Io.cwd, path);
+partial def excludesFileOf(path: Bytes, home: Bytes, explicit: bool) : ByteBuf uses [Io] :=
+  let fd := if byteLen(path) = 0 then noFd() else if explicit then openRead(Io.cwd, path) else openDiscovered(Io.cwd, path);
   if fd >= noFd() then byteBuf(0) else
   let s := readAll(fd, byteBuf(0));
   let c := closeFd(fd);
@@ -6861,7 +6879,9 @@ partial def gitExcludes(env: Bytes, step: u64) : ByteBuf uses [Io] :=
     else if step = 1 then (if byteBufLen(home) = 0 then byteBuf(0) else joined(byteBufBytes(home), lit("/.gitconfig")))
     else if step = 2 then (if byteBufLen(config) = 0 then byteBuf(0) else joined(byteBufBytes(config), lit("git/config")))
     else if byteBufLen(system) > 0 then joined(byteBufBytes(system), lit("")) else append(byteBuf(0), lit("/etc/gitconfig"));
-  let f := excludesFileOf(byteBufBytes(path), byteBufBytes(home));
+  -- GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM may name an input stream.
+  let explicit := step = 0 || (step = 3 && byteBufLen(system) > 0);
+  let f := excludesFileOf(byteBufBytes(path), byteBufBytes(home), explicit);
   if byteBufLen(f) > 0 then f
   else if step < 3 then
     let d := byteBufDrop(f);
@@ -6900,7 +6920,7 @@ partial def sharedRules(a: ByteBuf, cfg: Bytes) : ByteBuf uses [Cli, Io] :=
   let env := if has(bits, bNoIgnore()) then byteBuf(0) else environment();
   let config := configDir(byteBufBytes(env));
   let fdFile := joined(byteBufBytes(config), lit("fd/ignore"));
-  let a3 := if has(bits, bNoIgnore()) || has(bits, bNoGlobal()) || byteBufLen(config) = 0 then a2 else addExplicit(a2, openRead(Io.cwd, byteBufBytes(fdFile)));
+  let a3 := if has(bits, bNoIgnore()) || has(bits, bNoGlobal()) || byteBufLen(config) = 0 then a2 else addExplicit(a2, openDiscovered(Io.cwd, byteBufBytes(fdFile)));
   let a4 := addIgnoreFiles(a3, cfg, 0);
   if has(bits, bNoIgnore()) || has(bits, bNoVcs()) then a4 else
   let gitFile := gitExcludes(byteBufBytes(env), 0);
