@@ -43,7 +43,7 @@ Try removing `% n`. Fire can no longer prove the promise. With eight slots, `nex
 > **Rebuild affected programs with [Fire 0.0.3.14](docs/releases/v0.0.3.14.md) or later.** Fire 0.0.3.13 can silently miscount zero bits on ARM64 and Linux x64-v3 when the count also controls when the loop stops. Recompile the affected objects and relink the program. [See the example and affected targets](https://github.com/justrach/firelang/issues/192).
 
 - **To write Fire programs**, choose the native kit for your OS and CPU. It includes the compiler and Z3. Keep the hidden `.fire-build` directory when extracting it. You’ll also need a system linker, or Zig on Windows.
-- **To use the five utilities**, choose a tools archive. On Linux x64, choose the baseline build unless your CPU supports x86-64-v3.
+- **To use the standalone utilities**, choose a tools archive. On Linux x64, choose the baseline build unless your CPU supports x86-64-v3.
 - **To try the coding agent on Apple Silicon**, choose the executables archive with `firecode`.
 
 Check the archive against `SHA256SUMS`, then follow the [local installation guide](docs/native.md#install-a-local-native-kit). Once `fire` is on your path, start a project with these commands.
@@ -111,11 +111,9 @@ On Apple Silicon with macOS 26 or later, try [counting matching lines with Metal
 
 [The first `fsed` report](docs/evidence/fsed-c3d7d2dc/README.md) compares seven stream edits with xPack GNU sed 4.9. It includes the slower cases and explains how host load affected the Linux VM measurements.
 
-In the [December 29 Apple Silicon comparison](docs/blood-dev-macos.md#fire-47b42524-on-macos-15), Fire matched the host on 44 of 44 primary queries and Blood dev matched 41. Both file finders passed all seven four-worker searches. The hosted Mac missed the closing idle requirement by one percentage point, so there’s no speed verdict from this run.
+On [macOS 26 with Blood dev at `511b4814`](docs/evidence/macos-671eee0e/README.md), Fire matched the reference on 44 of 44 primary queries and Blood on 41. Both file finders passed all seven four-worker searches. The Mac was too busy at the end to draw a speed conclusion.
 
-On [macOS 15 with Fire `c0eac523`](docs/blood-dev-macos.md#apple-silicon-source-builds-on-fire-c0eac523), Fire matched all 44 file queries and Blood dev matched 41. Both file finders passed all seven four-worker searches. The Mac was busy at the end, so we excluded the timings. On macOS 26, Blood dev changed before a quiet run could start.
-
-On a [hosted Apple M1 with one worker](docs/blood-dev-macos.md#single-worker-results-on-the-merged-compiler), Fire matched all 44 file queries and pinned Blood `889a66e2` matched 34. Fire was faster on **29 of those 34**. Blood’s output differed from the host on all seven file searches, so this run gives no speed comparison for `ffd`.
+The [previous quiet Mac comparison](docs/evidence/macos-bad4a3e8/README.md) favored Fire on four of five tool pairs with matching output. Four-worker `ffd` took 4.6% longer than `bfd`. That run predates the [APFS traversal changes](docs/native-cli-runtime.md).
 
 On an M3 Ultra, all five utilities packaged with Fire 0.0.3.13 led their primary comparisons with the pinned stable Blood releases. With four workers, `ffd` won 31 of 56 searches against `bfd` and led by about **0.9%** overall. `bfd` led on the comparable single-worker searches and in a separate four-worker UTF-8 test on one tree. [See every comparison, including slower runs and output differences](docs/measurements-0.0.3.13.md).
 

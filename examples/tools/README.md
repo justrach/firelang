@@ -68,7 +68,7 @@ On a POSIX host, compare two or more **extracted** kits of the same architecture
 
 ## Native Fire build and command reference
 
-Build all six standalone pure-Fire drop-in CLIs (`fgrep`, `ffd`, `fdu`, `fjq`, `fawk`, `fsed`) plus `fnav` on Apple Silicon (with macOS Command Line Tools) or Linux (`x86_64` / `aarch64`) using the bootstrapped compiler (zero `tools_os.c`, zero `--lib`, zero `--system` for the five CLIs, no external JSON C library). From the repository root:
+On Apple Silicon with the macOS Command Line Tools or on Linux (`x86_64` or `aarch64`), use the bootstrapped compiler to build the six utilities and the source navigator. Run these commands from the repository root.
 
 ```sh
 ./examples/tools/build.sh
@@ -94,7 +94,7 @@ FIRE_LINUX_ARCH=aarch64 ./examples/tools/build_linux.sh  # or FIRE_LINUX_ARCH=x8
 
 Both build scripts compile the six checked Fire programs in `examples/tools/pure/` with `./firec build --release`. The generic C shims are `runtime/os.c`, `runtime/heap.c` and `runtime/float.c`. Native Windows builds use `runtime/os_win.c` in place of `runtime/os.c`. These C files are outside the proof boundary.
 
-`examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the six utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds only the five utilities for Linux. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
+`examples/tools/build.sh` also builds `fnav` in `--system` mode. On x64 Linux it puts a second build of each of the six utilities in `$out/v3` for CPUs with AVX2 and BMI2. Set `FIRE_TOOLS_V3=0` to omit that build. `examples/tools/build_linux.sh` cross-builds all six utilities for Linux and omits `fnav`. The native script serializes proof checks in CI and accepts `FIRE_TOOLS_JOBS` to control local concurrency.
 
 Run these commands from the repository root. The first command counts physical lines in each full C shim, including comments and code for other platforms. The stripped compiler sources must stay under 524,288 bytes. The seed build compares the stage 2 and stage 3 compiler objects.
 
