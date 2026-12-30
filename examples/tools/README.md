@@ -235,7 +235,7 @@ Keep the four tool implementations and their trust boundaries distinct:
    | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
    | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
-   | `fsed` | `checked` / `verified` | `Io, Cli, Proc` | 17 (17 `runtime/os.c`) | `none` |
+   | `fsed` | `checked` / `verified` | `Io, Cli, Proc` | 20 (20 `runtime/os.c`) | `none` |
 
    The [CI audit](../../docs/ci.md) checks for unexpected runtime symbols and library dependencies. A verified function still relies on its imported C functions.
 

@@ -6,7 +6,7 @@ uv run --no-project --python 3.13 --with 'daytona[v0-sdk]==2.12.0' python -I -B 
 Append --os linux or --os windows for a single target. The native runner owns
 authentication, isolation, expiry, cleanup and .fire-build/fsed/daytona.json.
 Only the selected binary and the fixed fixtures below are uploaded per guest.
-The Windows build must reject shell execution and in-place edits safely.
+The Windows build uses cmd.exe for explicit shell commands and must reject -i.
 To check the fixtures offline without the SDK or credentials, run:
 python3.13 -I -B tools/daytona_sed.py --verify-reference /path/to/gsed
 python3.13 -I -B tools/daytona_sed.py --verify-candidate .fire-build/tools/fsed
@@ -76,17 +76,63 @@ CASES = (
 )
 
 
+# Windows-specific cmd.exe expectations. Keep command strings out of the
+# verifier shell, including the sentinel that detects unintended execution.
+WINDOWS_FIXTURES = {
+    'guard.bin': b'unchanged\n',
+    'commands.bin': b'echo first\necho second\n',
+    'commandnul.bin': b'echo wrong>guard.bin\0ignored\n',
+    'invalid.bin': b'echo wrong>guard.bin\xff\n',
+    'nultext.sed': b'1e echo wrong>guard.bin\0ignored\n',
+    'nulsubst.sed': b's/fixed/echo wrong>guard.bin\0ignored/e\n',
+    'commandempty.bin': b'\n',
+    'commandlong.bin': PREFIX + b'tail\r\nend\r\n',
+    'echo.sed': b'1e echo literal\n',
+    'replace.sed': b's/fixed/echo changed/e\n',
+    'unmatched.sed': b's/missing/echo wrong>guard.bin/e\n',
+    'blocked.sed': b's/fixed/echo wrong>guard.bin/e\n',
+    'blockedtext.sed': b'1e echo wrong>guard.bin\n',
+    'exited.sed': b'1e echo kept&exit /b 7\n',
+    'stderr.sed': b'1e echo hidden>&2\n',
+    'piped.sed': b'1e echo piped|findstr /x piped\n',
+    'large.sed': b's/fixed/type commandlong.bin/e\n',
+}
+WINDOWS_CASES = (
+    ('shell', '-n -f echo.sed shell.bin', None, 0, b'literal\r\n'),
+    ('command', 'e commands.bin', None, 0, b'first\r\nsecond\r\n'),
+    ('replace', '-f replace.sed shell.bin', None, 0, b'changed\r\n'),
+    ('unmatched', '-f unmatched.sed shell.bin', None, 0, b'fixed\n'),
+    ('blocked', '--sandbox -f blocked.sed shell.bin', None, 1, b''),
+    ('blockedtext', '--sandbox -n -f blockedtext.sed shell.bin', None, 1, b''),
+    ('commandnul', 'e commandnul.bin', None, 4, b''),
+    ('invalid', 'e invalid.bin', None, 4, b''),
+    ('nultext', '-n -f nultext.sed shell.bin', None, 4, b''),
+    ('nulsubst', '-f nulsubst.sed shell.bin', None, 4, b''),
+    ('commandempty', 'e commandempty.bin', None, 0, b'\n'),
+    ('exited', '-n -f exited.sed shell.bin', None, 0, b'kept\r\n'),
+    ('stderr', '-n -f stderr.sed shell.bin', None, 0, b''),
+    ('piped', '-n -f piped.sed shell.bin', None, 0, b'piped\r\n'),
+    ('large', '-f large.sed shell.bin', None, 0, WINDOWS_FIXTURES['commandlong.bin']),
+    ('inplace', '-i.bak s/red/blue/g edit.bin', None, 4, b''),
+)
+
+
+def fixtures(windows):
+    return {**FIXTURES, **WINDOWS_FIXTURES} if windows else FIXTURES
+
+
 def cases(windows):
-    # The Windows runtime cannot launch argv-based processes. Require a
-    # script or I/O error there, never success or an abnormal termination.
-    code = (1, 4) if windows else 0
+    if windows:
+        return CASES + WINDOWS_CASES
     return CASES + (
-        ('shell', '-n -f printf.sed shell.bin', None, code, b'' if windows else b'literal'),
-        ('inplace', '-i.bak s/red/blue/g edit.bin', None, code, b''),
+        ('shell', '-n -f printf.sed shell.bin', None, 0, b'literal'),
+        ('inplace', '-i.bak s/red/blue/g edit.bin', None, 0, b''),
     )
 
 
 def expected_files(name, windows):
+    if windows and name in ('unmatched', 'blocked', 'blockedtext', 'commandnul', 'invalid', 'nultext', 'nulsubst'):
+        return {'guard.bin': WINDOWS_FIXTURES['guard.bin']}
     if name in ('shell', 'sandbox'):
         return {'shell.bin': FIXTURES['shell.bin']}
     if name == 'inplace':
@@ -106,7 +152,8 @@ def verify_local(path, reference):
         if not version.endswith(b'(GNU sed) 4.9'):
             raise ValueError('expected GNU sed 4.9')
     with tempfile.TemporaryDirectory() as directory:
-        for name, data in FIXTURES.items():
+        files = fixtures(windows)
+        for name, data in files.items():
             (Path(directory) / name).write_bytes(data)
         if sys.platform == 'darwin' and not reference:
             alias = Path(directory) / 'gsed'
@@ -115,10 +162,11 @@ def verify_local(path, reference):
         checks = cases(windows)
         for name, args, source, code, stdout in checks:
             result = subprocess.run([exe, *args.split()], cwd=directory, env=env, timeout=10,
-                                    input=FIXTURES[source] if source else b'', capture_output=True)
-            allowed = code if isinstance(code, tuple) else (code,)
-            if result.returncode not in allowed or result.stdout != stdout:
+                                    input=files[source] if source else b'', capture_output=True)
+            if result.returncode != code or result.stdout != stdout:
                 raise ValueError(f'{label} output mismatch for {name} (exit {result.returncode})')
+            if windows and name == 'stderr' and result.stderr != b'hidden\r\n':
+                raise ValueError('shell stderr mismatch')
             if windows and name == 'inplace' and (Path(directory) / 'edit.bin.bak').exists():
                 raise ValueError('unexpected backup on Windows')
             for filename, content in expected_files(name, windows).items():
@@ -132,13 +180,15 @@ def inputs(system, _grid=False):
     path = BUILD / f'{system}-x64' / binary
     if path.resolve() != path or not path.is_file() or not path.stat().st_size:
         raise ValueError('invalid fsed build input')
-    return {**FIXTURES, binary: path.read_bytes()}, cases(system == 'windows')
+    windows = system == 'windows'
+    return {**fixtures(windows), binary: path.read_bytes()}, cases(windows)
 
 
 def exercise(box, system, files, expected, record):
     windows = system == 'windows'
     binary = 'fsed.exe' if windows else 'fsed'
-    record.update(binary_sha256=sha256(files[binary]).hexdigest(), reference='GNU sed 4.9', cases={})
+    record.update(binary_sha256=sha256(files[binary]).hexdigest(), cases={},
+                  reference='GNU sed 4.9 + Windows cmd.exe fixtures' if windows else 'GNU sed 4.9')
     cwd = native.stage_files(box, system, files, record, 'lines.bin')
     if not windows:
         record['stage'] = 'setup'
@@ -151,13 +201,14 @@ def exercise(box, system, files, expected, record):
         tail = f'{args}{redirect} >{name}.out 2>{name}.err'
         command = f'cmd.exe /d /c ".\\fsed.exe {tail}"' if windows else f'LC_ALL=C ./fsed {tail}'
         result = box.process.exec(command, cwd=cwd, timeout=20)
-        allowed = code if isinstance(code, tuple) else (code,)
-        if result.exit_code not in allowed:
+        if result.exit_code != code:
             record.update(exit_code=int(result.exit_code), expected_exit=code)
             raise ValueError('unexpected exit code')
         record['stage'] = 'verify ' + name
         digest = sha256(stdout).hexdigest()
         outputs = {path: sha256(data).hexdigest() for path, data in expected_files(name, windows).items()}
+        if windows and name == 'stderr':
+            outputs[name + '.err'] = sha256(b'hidden\r\n').hexdigest()
         native.verify_hashes(box, windows, cwd, [name + '.out', *outputs], [digest, *outputs.values()])
         if windows and name == 'inplace':
             probe = native.powershell("if (Test-Path -LiteralPath 'edit.bin.bak') {exit 1}")
@@ -166,7 +217,7 @@ def exercise(box, system, files, expected, record):
         row = record['cases'][name] = dict(exit=result.exit_code, stdout_bytes=len(stdout), stdout_sha256=digest)
         if outputs:
             row['files_sha256'] = outputs
-        if windows and name in ('shell', 'inplace'):
+        if windows and name == 'inplace':
             row['unsupported_rejected'] = True
 
 

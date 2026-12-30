@@ -3756,7 +3756,7 @@ partial def cliHelp(fd: u64) : u64 uses [Io] :=
   let d := ioWrite(fd,lit("  -u, --unbuffered            flush output after each cycle\n  -b, --binary                read and write bytes\n      --follow-symlinks       follow links during in-place edits\n      --sandbox               forbid shell commands and file access from scripts\n"));
   let e := ioWrite(fd,lit("      --posix                 disable GNU extensions\n      --debug                 trace the script\n      --gnu                   select GNU syntax on macOS\n      --help, --version       show help or version\n"));
   let f := if Io.target = 0 || Io.target = 3 then ioWrite(fd,lit("On macOS, use --gnu before GNU options. BSD mode also accepts -a, -H,\n-I SUFFIX and -i SUFFIX (use an empty suffix for no backup). BSD -l enables line buffering.\n")) else
-    if Io.target = 2 || Io.target = 5 then ioWrite(fd,lit("Windows does not support in-place edits or shell commands.\n")) else 0;
+    if Io.target = 2 || Io.target = 5 then ioWrite(fd,lit("Windows uses cmd.exe for shell commands and does not support in-place edits.\n")) else 0;
   Bit.or(a,Bit.or(b,Bit.or(c,Bit.or(d,Bit.or(e,f)))))
 partial def cliLong(m: ByteBuf, b: Bytes) : ByteBuf uses [Io] :=
   let i := cliNameEnd(b,2);
@@ -4404,7 +4404,7 @@ def ioShell(m: Bytes, pos: u64, n: u64, out: MutByteBuf) : u64 uses [Io, Proc] :
   let cmd := byteSlice(m,pos,pos+n);
   let end := endZ(cmd,0);
   if end > byteLen(cmd) || end > 17592186044300 then none() else
-  let front := if Io.target = 2 || Io.target = 5 then lit("cmd.exe\0/D\0/C\0") else lit("/bin/sh\0-c\0");
+  let front := lit("/bin/sh\0-c\0");
   if byteLen(front) > 80 then none() else
   let args := byteBufPush(byteBufAppend(byteBufAppend(byteBuf(0),front),byteSlice(cmd,0,end)),0);
   let err := byteBuf(0);
@@ -4413,6 +4413,32 @@ def ioShell(m: Bytes, pos: u64, n: u64, out: MutByteBuf) : u64 uses [Io, Proc] :
   let x := byteBufDrop(args);
   let y := byteBufDrop(err);
   rc
+
+-- Windows supports explicit shell commands through a binary pipe. Reject
+-- embedded NULs before opening it so a prefix can never run by itself.
+def ioWinPipe(m: Bytes, pos: u64, n: u64) : u64 uses [Proc] :=
+  if pos > byteLen(m) || n > byteLen(m)-pos || n > 268435456 then none() else
+  let cmd := byteSlice(m,pos,pos+n);
+  if endZ(cmd,0) != n then none() else
+  let arg := byteBufPush(byteBufAppend(byteBuf(0),cmd),0);
+  let pipe := try Proc.popen(byteBufBytes(arg),0) catch Io.Invalid then none() catch Io.Failure then none();
+  let drop := byteBufDrop(arg);
+  pipe
+
+-- The low half is the readable descriptor. Keep the full handle for pclose.
+-- Bound captured output by the arena size even if the command never stops.
+partial def ioPipeRead(m: MutBytes, fd: u64, out: ByteBuf) : ByteBuf uses [Io] :=
+  let old := byteBufLen(out);
+  if old > 268435456-8192 then (let fail := fault(m,4); out) else
+  let b := byteBufGrow(out,old+8192);
+  if byteBufLen(b) < old+8192 then (let fail := fault(m,4); b) else
+  let got := ioRead(fd,byteBufMut(b,old,old+8192));
+  if got > 8192 then (let fail := fault(m,4); b) else
+  let read := byteBufTrunc(b,old+got);
+  if got = 0 then read else ioPipeRead(m,fd,read)
+
+def ioPipeClose(pipe: u64) : u64 uses [Proc] :=
+  try Proc.pclose(pipe) catch Io.Invalid then none() catch Io.Failure then none()
 
 def ioReceive(m: MutBytes, out: Bytes, text: bool, replace: bool) : u64 :=
   if text then
@@ -4430,9 +4456,15 @@ def ioExecute(m: ByteBuf, ip: u64, replace: bool) : ByteBuf uses [Io, Proc] :=
   let text := !replace && val(byteBufBytes(m),add(ip,56)) != 0;
   let pos := val(byteBufBytes(m),if text then add(ip,48) else pat());
   let n := val(byteBufBytes(m),if text then add(ip,56) else add(pat(),8));
-  let out := byteBuf(0);
-  let rc := ioShell(byteBufBytes(m),pos,n,mutBuf(out));
-  let saved := if rc = none() then fault(byteBufMutBytes(m),4) else ioReceive(byteBufMutBytes(m),byteBufBytes(out),text,replace);
+  let win := Io.target = 2 || Io.target = 5;
+  let pipe := if win && n != 0 then ioWinPipe(byteBufBytes(m),pos,n) else none();
+  let out := if pipe = none() then byteBuf(0) else ioPipeRead(byteBufMutBytes(m),Bit.and(pipe,4294967295),byteBuf(0));
+  -- Always reap an opened pipe, even on read failure. As with GNU sed, a
+  -- nonzero command exit still contributes its stdout to the pattern.
+  let rc := if !win then ioShell(byteBufBytes(m),pos,n,mutBuf(out)) else
+            if n = 0 then 0 else if pipe = none() then none() else ioPipeClose(pipe);
+  let saved := if rc = none() || val(byteBufBytes(m),sErr()) != 0 then fault(byteBufMutBytes(m),4) else
+               ioReceive(byteBufMutBytes(m),byteBufBytes(out),text,replace);
   let x := byteBufDrop(out);
   -- GNU's trace shows a NUL in place of the script newline once a
   -- text command has run. Keep the script intact and remember the use.
@@ -4805,13 +4837,6 @@ partial def drFiles(m: ByteBuf, from: u64, stop: u64, implicit: bool) : ByteBuf 
   let b := drFile(m,from,to,stdin,last);
   drFiles(b,more,stop,false)
 
--- The Windows runtime does not expose process execution or rename.
--- Diagnose those requests before opening any input or truncating w files.
-partial def drShell(m: MutBytes, ip: u64) : bool :=
-  if ip = 0 then false else
-  let op := r(m,ip);
-  if op = 101 || (op = 115 && has(r(m,add(ip,80)),4)) then true else drShell(m,r(m,add(ip,8)))
-
 def drStart(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
   let implicit := val(byteBufBytes(m),add(fileList(),8)) = 0;
   let init := drInit(byteBufMutBytes(m));
@@ -4819,10 +4844,9 @@ def drStart(m: ByteBuf) : ByteBuf uses [Io, Proc] :=
     let bad := ioWrite(Io.stderr,lit("fsed: invalid script\n"));
     m
   else
-  let head := val(byteBufBytes(m),sFirst());
-  if (Io.target = 2 || Io.target = 5) && (has(val(byteBufBytes(m),sFlags()),128) ||
-    drShell(byteBufMutBytes(m),head)) then
-    let warn := ioWrite(Io.stderr,lit("fsed: -i and shell commands require a POSIX host\n"));
+  -- Refuse -i before opening input or truncating any w files on Windows.
+  if (Io.target = 2 || Io.target = 5) && has(val(byteBufBytes(m),sFlags()),128) then
+    let warn := ioWrite(Io.stderr,lit("fsed: -i requires a POSIX host\n"));
     mark(m,sErr(),4)
   else
   let start := val(byteBufBytes(m),fileList());

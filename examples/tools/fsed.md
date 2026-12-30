@@ -60,11 +60,12 @@ The [Fire source](pure/fsed.fire) implements parsing, matching, execution and bu
 
 For literal substitutions, `fsed` can test 64 possible starting positions at a time. It compares the first and last bytes, checks the bytes between them and uses a shorter scan at the end of each record. Overlapping candidates are checked in order. Replacement text is never searched again by the same substitution.
 
-The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) describes the checked Fire boundary. The OS shims and programs invoked through `Proc.run` are unproved. In-place edits use standard POSIX programs with separate arguments for paths, including `mktemp`, `ln`, `chmod`, `chown`, `mv`, `rm` and `rmdir`. Link resolution uses `readlink`. Only explicit shell commands use `/bin/sh`.
+The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) describes the checked Fire boundary. The OS shims and programs invoked through `Proc.run` or `Proc.popen` are unproved. In-place edits use standard POSIX programs with separate arguments for paths, including `mktemp`, `ln`, `chmod`, `chown`, `mv`, `rm` and `rmdir`. Link resolution uses `readlink`. Explicit shell commands use `/bin/sh` on macOS and Linux.
 
 ## Compatibility limits
 
-* Windows rejects in-place edits and shell commands before opening input or output files. Its Fire runtime lacks process execution and file replacement support. Windows I/O preserves bytes.
+* On Windows, GNU `e` and `s///e` use the Windows command interpreter (`cmd.exe`). Use UTF-8 commands without embedded NULs. The shell inherits stdin and stderr. Its stdout is read as bytes, even if the command exits with a nonzero status. A literal `e command` writes those bytes unchanged. Pattern evaluation removes one final record separator, so with LF records a preceding CR stays in the pattern.
+* Windows rejects `-i` before opening input or output files. Its runtime lacks file replacement support.
 * In-place editing checks file identity and ordinary permissions before replacement. It does not preserve extended attributes, ACLs or special mode bits. Use it in directories you control. A failed multi-file edit can leave previously completed files changed.
 * Some nested or ambiguous quantified groups choose different captures. For example, with `-E 's/((a*)?b)*\2b*ab*/(&:\1:\2)/g'` on `abbabba`, GNU mode produces `(abbabba:b:a)` and GNU sed produces `(abbabba:abb:a)`. Locale-dependent collation, malformed input and diagnostic wording can differ. `--version` identifies Fire.
 * On macOS, quitting an in-place edit leaves later files untouched. Duplicate deferred writers share a descriptor. Explicit writes to `/dev/stdout` can interleave differently with ordinary output.
@@ -72,7 +73,7 @@ The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) descr
 
 ## Verify the build
 
-The [December 30 checks](../../docs/evidence/macos-88a2fbc3/README.md) cover GNU and Apple sed on macOS, GNU sed on Linux and a smaller Windows smoke suite. They predate the change to leading and interior empty alternatives.
+The [December 30 checks](../../docs/evidence/macos-88a2fbc3/README.md) cover GNU and Apple sed on macOS, GNU sed on Linux and a smaller Windows smoke suite. They predate the changes to leading and interior empty alternatives and Windows shell support.
 
 [See the cross-platform test results and the first Linux VM measurements](../../docs/evidence/fsed-c3d7d2dc/README.md).
 
