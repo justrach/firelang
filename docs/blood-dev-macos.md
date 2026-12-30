@@ -2,6 +2,12 @@
 
 The main comparisons use an M3 Ultra with 28 logical CPUs and macOS 27.0. An earlier [hosted Mac](#hosted-mac-with-blood-dev-at-632b1b66) ran a smaller comparison on macOS 26. Each run identifies its exact Fire and Blood builds. Results can change with either project or the load on the Mac.
 
+## Fire 88a2fbc3 on macOS 15
+
+The [December 30 comparison](evidence/macos-88a2fbc3/README.md) used all five tools built from Blood dev at `55bb07d2`. Fire led in disk usage, text search, JSON and awk on comparable outputs. At four workers, file search matched all seven reference results and took 5.8% longer than Blood. The virtual M1 had three logical CPUs and passed both idle checks.
+
+The M3 Ultra checked a newer Blood build at `d2dadbdd` without timing. On both Macs Fire matched 44/44 primary queries and Blood matched 41/44. Two additional broad recursive grep queries failed on output order for both tools. The [stream editor checks](evidence/macos-88a2fbc3/sed/README.md) cover GNU and Apple compatibility separately.
+
 ## Fire 3c6ef80c and d2e87c20 on Apple Silicon
 
 The [directory and stream editor report](evidence/macos-3c6ef80c/README.md) covers smaller APFS directory groups in `ffd`, contiguous record copies in `fdu` and repeated GNU sed captures. Fire matched 44 of 44 primary queries and Blood matched 41. Both tools matched all seven file searches at four workers. The M3 Ultra missed the opening CPU threshold, and the hosted Mac missed the closing threshold. Neither run establishes which tool was faster.

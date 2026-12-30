@@ -1,0 +1,412 @@
+{
+ "xpack": {
+  "report_sha256": "3d055f38400e65eab2485ca4cf081894461f5ac256f3121c50794e9b873173e5",
+  "executable": {
+   "sed": "22bec9b789d123ee03279ec9a408c0ff464412b4f382f836d44cebbbb93aec81"
+  },
+  "reference": {
+   "sed": "deed978df5c5145f231ce6b8ca735e0f5d67b18972df6355637d196a04f2b4b5"
+  },
+  "cases": [
+   {
+    "name": "sed-literal",
+    "args": [
+     "s|\"name\":|\"module\":|g",
+     "versions.ndjson"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "aa41f349cf1398f804c42e797a40a1c7483d9dd0aef05e1f6f478df562018aa5",
+      "bytes": 39060265,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "aa41f349cf1398f804c42e797a40a1c7483d9dd0aef05e1f6f478df562018aa5",
+      "bytes": 39060265,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-range",
+    "args": [
+     "-n",
+     "2501,12500p",
+     "source.txt"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "ec15e96a33e24de18993e1673f72a02df94631d65f98ee33b3f993ea6557d7b8",
+      "bytes": 360295,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "ec15e96a33e24de18993e1673f72a02df94631d65f98ee33b3f993ea6557d7b8",
+      "bytes": 360295,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-delete",
+    "args": [
+     "-e",
+     "/\"tarball\"/d",
+     "-e",
+     "/\"integrity\"/d",
+     "pretty.json"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "17db793a36472023c89f21c2fe5ccba2c758c2180a0028bcd5b9a8e9e7941bee",
+      "bytes": 21190057,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "17db793a36472023c89f21c2fe5ccba2c758c2180a0028bcd5b9a8e9e7941bee",
+      "bytes": 21190057,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-captures",
+    "args": [
+     "-E",
+     "s/^([^,]*),([^,]*),([^,]*),/\\3,\\2,\\1,/",
+     "table.csv"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "4dd8f5fca6d77010b8493ae442136704a33a0e11a73c4239d36d947945770ddd",
+      "bytes": 31053850,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "4dd8f5fca6d77010b8493ae442136704a33a0e11a73c4239d36d947945770ddd",
+      "bytes": 31053850,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-translate",
+    "args": [
+     "y/ABCDEFGHIJKLMNOPQRSTUVWXYZ/abcdefghijklmnopqrstuvwxyz/",
+     "packages.tsv"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "3cb5b6f7b22e686a6aea1a98bc7ea66825bc8ac425afa5771d5ddbd96a1bfcd0",
+      "bytes": 6109272,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "3cb5b6f7b22e686a6aea1a98bc7ea66825bc8ac425afa5771d5ddbd96a1bfcd0",
+      "bytes": 6109272,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-hold-branch",
+    "args": [
+     "-n",
+     "-e",
+     "/^Package: /h",
+     "-e",
+     "/^Section: /!b",
+     "-e",
+     "H;x;p",
+     "packages.txt"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "5f29d1c1fb7efdd1eca7be33d217fc2b582d323e7f358b0ea23f692e70cd007c",
+      "bytes": 3031587,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "5f29d1c1fb7efdd1eca7be33d217fc2b582d323e7f358b0ea23f692e70cd007c",
+      "bytes": 3031587,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-multiline",
+    "args": [
+     "-n",
+     "N;s/\\n/ /;p",
+     "packages.ndjson"
+    ],
+    "candidate_name": "gsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "f9d60079b6eb15abbd39b60bff0be8d510c76f206b8f6fdb9bb67564fdef8f28",
+      "bytes": 10412110,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "f9d60079b6eb15abbd39b60bff0be8d510c76f206b8f6fdb9bb67564fdef8f28",
+      "bytes": 10412110,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   }
+  ]
+ },
+ "apple": {
+  "report_sha256": "ecf1a48c3ee52be7d2ebb8b23d5ef497c722dde6cea57c147f4d6200f0621b44",
+  "executable": {
+   "sed": "22bec9b789d123ee03279ec9a408c0ff464412b4f382f836d44cebbbb93aec81"
+  },
+  "reference": {
+   "sed": "f097369c624d359c4d7d7d1307a4b67b44412fd4bffea4989a4ae5fed40990e3"
+  },
+  "cases": [
+   {
+    "name": "sed-literal",
+    "args": [
+     "s|\"name\":|\"module\":|g",
+     "versions.ndjson"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "aa41f349cf1398f804c42e797a40a1c7483d9dd0aef05e1f6f478df562018aa5",
+      "bytes": 39060265,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "aa41f349cf1398f804c42e797a40a1c7483d9dd0aef05e1f6f478df562018aa5",
+      "bytes": 39060265,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-range",
+    "args": [
+     "-n",
+     "2501,12500p",
+     "source.txt"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "ec15e96a33e24de18993e1673f72a02df94631d65f98ee33b3f993ea6557d7b8",
+      "bytes": 360295,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "ec15e96a33e24de18993e1673f72a02df94631d65f98ee33b3f993ea6557d7b8",
+      "bytes": 360295,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-delete",
+    "args": [
+     "-e",
+     "/\"tarball\"/d",
+     "-e",
+     "/\"integrity\"/d",
+     "pretty.json"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "17db793a36472023c89f21c2fe5ccba2c758c2180a0028bcd5b9a8e9e7941bee",
+      "bytes": 21190057,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "17db793a36472023c89f21c2fe5ccba2c758c2180a0028bcd5b9a8e9e7941bee",
+      "bytes": 21190057,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-captures",
+    "args": [
+     "-E",
+     "s/^([^,]*),([^,]*),([^,]*),/\\3,\\2,\\1,/",
+     "table.csv"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "4dd8f5fca6d77010b8493ae442136704a33a0e11a73c4239d36d947945770ddd",
+      "bytes": 31053850,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "4dd8f5fca6d77010b8493ae442136704a33a0e11a73c4239d36d947945770ddd",
+      "bytes": 31053850,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-translate",
+    "args": [
+     "y/ABCDEFGHIJKLMNOPQRSTUVWXYZ/abcdefghijklmnopqrstuvwxyz/",
+     "packages.tsv"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "3cb5b6f7b22e686a6aea1a98bc7ea66825bc8ac425afa5771d5ddbd96a1bfcd0",
+      "bytes": 6109272,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "3cb5b6f7b22e686a6aea1a98bc7ea66825bc8ac425afa5771d5ddbd96a1bfcd0",
+      "bytes": 6109272,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-hold-branch",
+    "args": [
+     "-n",
+     "-e",
+     "/^Package: /h",
+     "-e",
+     "/^Section: /!b",
+     "-e",
+     "H;x;p",
+     "packages.txt"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "5f29d1c1fb7efdd1eca7be33d217fc2b582d323e7f358b0ea23f692e70cd007c",
+      "bytes": 3031587,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "5f29d1c1fb7efdd1eca7be33d217fc2b582d323e7f358b0ea23f692e70cd007c",
+      "bytes": 3031587,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   },
+   {
+    "name": "sed-multiline",
+    "args": [
+     "-n",
+     "N;s/\\n/ /;p",
+     "packages.ndjson"
+    ],
+    "candidate_name": "fsed",
+    "expected_exit": 0,
+    "norm": "bytes",
+    "status": {
+     "ref": {
+      "exit": 0,
+      "sha256": "f9d60079b6eb15abbd39b60bff0be8d510c76f206b8f6fdb9bb67564fdef8f28",
+      "bytes": 10412110,
+      "stderr": ""
+     },
+     "cand": {
+      "exit": 0,
+      "sha256": "f9d60079b6eb15abbd39b60bff0be8d510c76f206b8f6fdb9bb67564fdef8f28",
+      "bytes": 10412110,
+      "stderr": ""
+     }
+    },
+    "failed": {},
+    "eq_ref": true
+   }
+  ]
+ }
+}
