@@ -551,6 +551,29 @@ def gnu_extensions(s):
     s.check(['-E', r's/((a*)?b)*\2(b+|$)/[&:\1:\2:\3]/g'], b'abbabb\n')
     s.check(['-E', r's/((a*)?b)*\2\B(b*)/[&:\1:\2:\3]/g'], b'abbabbX\n')
     s.check(['-E', r's/((a*)?b)*\2b.*/[&:\1:\2]/g'], b'abbbab\n')
+    # The restored reference itself fits. It can still use a character
+    # required by the next term. Retain the earlier capture as well.
+    continuation = (b'abbabba\nabbabbabb\nabbabbabbabb\nabba\nabbabb\nabbba\n'
+                    b'abbbabbba\nabbabbba\nabbabbbabb\naabbaabbaa\n'
+                    b'aabbaabbaabb\nabbabbX\nabbabbababa\nbb\nab\n')
+    for mode in ([], ['--posix']):
+        s.check([*mode, '-E', r's/((a*)?b)*\2b*ab*/(&:\1:\2)/g'], continuation)
+    s.check([r's/\(\(a*\)\?b\)*\2b*ab*/(&:\1:\2)/g'], continuation)
+    s.check(['-E', r's/((a*)?b)*\2(b*)a(b*)/[&:\1:\2:\3:\4]/g'], continuation)
+    s.check(['-E', r's/((a?)?b)*\2b{0,3}(a+)/[&:\1:\2:\3]/g'], continuation)
+    s.check(['-E', r's/((a|)?b)*\2b*(a|aa)/[&:\1:\2:\3]/g'], continuation)
+    s.check(['-nE', r'/((a*)?b)*\2(b*ab*)/s//[&:\1:\2:\3]/p'], continuation)
+    s.check(['--debug', '-E', r's/((a*)?b)*\2(b*ab*)/[&:\1:\2:\3]/gI'], continuation.upper())
+    s.check(['-zE', r's/((a*)?b)*\2b*ab*/[&:\1:\2]/g'], continuation.replace(b'\n', b'\0'))
+    s.check(['-E', r's/()()()()()()()((a*)?b)*\9b*a+/[&:\8:\9]/g'], continuation)
+    s.check(['-E', r's/^(([^:]*)?:)*\2(:*)([^:]+):*$/[&:\1:\2:\3:\4]/'],
+            'ång::ång::ång\nΣ::Σ::Σ::\nΣ::Σ:\nx:::x::x:\n'.encode(),
+            locale='en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8')
+    # A successful positional retry still wins. Multiple references
+    # cannot be identified from the visit number alone.
+    s.check(['-E', r's/((a*)?b)*\2(.*)/[&:\1:\2:\3]/g'], continuation)
+    s.check(['-E', r's/((a*)?b)*\2b*(a+)/[&:\1:\2:\3]/g'], b'abbabbaa\n')
+    s.check(['-E', r's/((a*)?b)*\2(.+)\2/[&:\1:\2:\3]/g'], b'abba\nabbb\nbb\nbaba\n')
     # In a consuming star, two mandatory copies can close at the
     # same offset before the optional tail. A later copy cannot
     # rescue a rejected reference, even with a variable suffix.
