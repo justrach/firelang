@@ -851,6 +851,41 @@ def check_worker_lines(candidate, ref_fd, base, env):
     return passed
 
 
+def check_serial_output_blocks(candidate, ref_fd, base, env):
+    """A directory can interrupt a batch even after a previous block was flushed."""
+    place = base / 'serial-output'
+    root = 'block-' + 'p' * 114
+    count = 0
+    # A 121-byte prefix selects the longer copy loop. Keep most names
+    # short, crossing its 31-byte limit and descending among siblings.
+    for i in range(1400):
+        name = f'{i:04d}-row'
+        if i % 43 == 14:
+            write(place / root / name / 'child')
+            count += 2
+        else:
+            if i % 97 in (0, 1):
+                name = name.ljust(31 + i % 97, 'x')
+            if i % 149 == 2:
+                name += '\nmore'
+            write(place / root / name)
+            count += 1
+
+    # Even the limited search exceeds two 64 KiB blocks. Compare the
+    # serial traversal order exactly, including every NUL and child.
+    cases = [('0', []), ('0', ['--max-results', '1100']), ('100000', [])]
+    for delay, limit in cases:
+        args = ['-j1', '-0', '--max-buffer-time', delay, *limit, '.', root]
+        ref, cand = (run_tool(tool, args, place, env) for tool in (ref_fd, candidate))
+        expected = 1100 if limit else count
+        if (ref.returncode or ref.stderr or ref.stdout.count(b'\0') != expected
+                or not ref.stdout.endswith(b'\0') or len(ref.stdout) <= 2 * 65536):
+            raise AssertionError(f'invalid serial output reference for {args!r}')
+        if (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr):
+            raise AssertionError(f'serial output mismatch for {args!r}, expected {expected} records')
+    return len(cases)
+
+
 def check_initial_transitions(candidate, ref_fd, base, env):
     """A first byte can settle one name while another needs more input."""
     place = base / 'first-step'
@@ -1266,6 +1301,7 @@ def check_rule_roots(candidate, ref_fd, base):
     passed += check_small_siblings(candidate, ref_fd, base, env)
     passed += check_single_descents(candidate, ref_fd, base, env)
     passed += check_worker_lines(candidate, ref_fd, base, env)
+    passed += check_serial_output_blocks(candidate, ref_fd, base, env)
     passed += check_initial_transitions(candidate, ref_fd, base, env)
     passed += check_batch_transitions(candidate, ref_fd, base, env)
     passed += check_full_path_prefixes(candidate, ref_fd, base, env)
