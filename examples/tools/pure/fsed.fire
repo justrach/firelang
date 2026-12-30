@@ -963,6 +963,26 @@ theorem sedStarCopies(scope: u64, least: u64) :
     rxStarCopies(scope, least) =
       (has(scope, 1) && !has(scope, 2) && !has(scope, 4) && least != 1) := by decide
 
+-- A mandatory consuming atom rules out an empty match. Assertions
+-- and references are not guaranteed to consume a character.
+def rxNeedsChar(m: MutBytes, node: u64) : bool
+  decreases node
+:=
+  if node = 0 then false else
+  let prev := r(m, add(node, 16));
+  if rxConsumes(r(m, node)) && r(m, add(node, 24)) != 0 then true else
+  if prev >= node then false else rxNeedsChar(m, prev)
+
+-- Look for exactly one unconditional bypass in the alternatives.
+def rxEmptyChoice(m: MutBytes, arm: u64, seen: bool) : bool
+  decreases arm
+:=
+  if arm = 0 then seen else
+  let part := r(m, add(arm, 8));
+  let prev := r(m, add(arm, 16));
+  if prev >= arm || (if part = 0 then seen else !rxNeedsChar(m, part)) then false else
+  rxEmptyChoice(m, prev, seen || part = 0)
+
 def rxSeparateCopies(m: MutBytes, node: u64, repeated: u64, info: u64) : bool :=
   let least := r(m, add(node, 24));
   let most := r(m, add(node, 32));
@@ -976,9 +996,9 @@ def rxSeparateCopies(m: MutBytes, node: u64, repeated: u64, info: u64) : bool :=
   if !rxStarCopies(repeated, least) then false else
   let last := r(m, add(body, 8));
   if single then rxCanSkipArm(m, last) else
-  -- The arms link backwards. A final empty arm after consuming
-  -- alternatives is a greedy choice with an unconditional bypass.
-  last = 0 && !rxNullable(m, r(m, add(body, 16)))
+  -- The arms link backwards. Keep the existing check for a final
+  -- empty arm. An earlier empty arm must be the only possible bypass.
+  if last = 0 then !rxNullable(m, r(m, add(body, 16))) else rxEmptyChoice(m, body, false)
 
 -- Bit 13 requests priority among closes for repeated copies. The low
 -- byte is still an offset in the current capture frame.
@@ -990,6 +1010,17 @@ theorem sedCloseSlot(id: u64, separate: bool) :
     Bit.and(rxCloseSlot(id, separate), 255) = add(mul(id, 16), 8) &&
     has(rxCloseSlot(id, separate), 8) &&
     has(rxCloseSlot(id, separate), 8192) = separate := by decide
+
+-- Bit 14 marks a close with an earlier empty alternative. Bit 15
+-- starts a new finite repeat, so previous iterations cannot leak in.
+def rxEarlyTag(id: u64, first: bool) : u64 :=
+  Bit.or(rxCloseSlot(id, true), if first then 49152 else 16384)
+
+theorem sedEarlyTag(id: u64, first: bool) :
+  id > 0 && id <= 9 →
+    Bit.and(rxEarlyTag(id, first), 16383) = rxCloseSlot(id, true) &&
+    has(rxEarlyTag(id, first), 16384) &&
+    has(rxEarlyTag(id, first), 32768) = first := by decide
 
 -- A consuming star can reach the same byte through different
 -- iterations. After a required prefix, an explicit empty alternative
@@ -1077,7 +1108,10 @@ partial def rxEmit(m: MutBytes, rx: u64, node: u64, next: u64, built: u64, repea
     let enter := if nullable then w(m, add(rx, 128), id) else 0;
     let resume := if nullable then rxInstr(m, rx, 23, slot, after) else
                   if preserve || checkpoint then rxInstr(m, rx, if rxGnu(m) then 22 else 21, slot, after) else after;
-    let close := rxInstr(m, rx, 17, rxCloseSlot(id, separate), resume);
+    let early := separate && rxStarCopies(repeated, least) && r(m, add(arg, 16)) != 0 &&
+                 r(m, add(arg, 8)) != 0 && rxEmptyChoice(m, arg, false);
+    let tag := if early then rxEarlyTag(id, add(built, 1) = most) else rxCloseSlot(id, separate);
+    let close := rxInstr(m, rx, 17, tag, resume);
     let scope := if rxGnu(m) && most = none() then rxLoopScope(repeated, least, nullable) else repeated;
     let body := rxEmit(m, rx, arg, close, 0, scope);
     let leave := if nullable then w(m, add(rx, 128), outer) else 0;
@@ -1195,6 +1229,7 @@ def rxCompile(m: MutBytes, source: u64, stop: u64, flags: u64) : u64 :=
 -- The running thread uses at most 1600..2047.
 -- Slot 1360 points to a final reference mask and packed starting offsets
 -- for finite optional lists. Initial and retry frames permit every group.
+-- Bits 17..25 of the mask track copies before the first empty bypass.
 -- After the capture offsets, a thread may hold either Darwin priority tags
 -- or the GNU capture offsets at its last nonempty group close.
 -- For GNU backreferences, 1368 marks referenced groups reachable without
@@ -1514,6 +1549,28 @@ def rxMayClose(m: MutBytes, pc: u64, id: u64, mask: u64) : u64 :=
   let b := w(m, add(place, 8), pc);
   rxMarkClosed(mask, id)
 
+def rxBeforeEmpty(id: u64) : u64 := Bit.shl(rxCaptureBit(id), 16)
+
+def rxCloseHistory(mask: u64, id: u64, fresh: bool) : u64 :=
+  let bit := rxBeforeEmpty(id);
+  if fresh then Bit.or(mask, bit) else Bit.and(mask, Bit.xor(bit, none()))
+
+theorem sedCloseHistory(mask: u64, id: u64, probe: u64, fresh: bool) :
+  id > 0 && id <= 9 && probe > 0 && probe <= 9 →
+    Bit.and(rxCloseHistory(mask, id, fresh), 65535) = Bit.and(mask, 65535) &&
+    has(rxCloseHistory(mask, id, fresh), rxBeforeEmpty(probe)) =
+      (if id = probe then fresh else has(mask, rxBeforeEmpty(probe))) := by decide
+
+-- An early empty arm can put a later copy first in the queue. Every
+-- subsequent close on this path is also reachable one copy earlier
+-- by removing that empty choice. These leaf groups cannot change
+-- nested captures. Block only the reference, retaining the original
+-- branch order and the capture offsets for replacements.
+def rxEarlyClose(m: MutBytes, pc: u64, id: u64, mask: u64, arg: u64, empty: bool) : u64 :=
+  let fresh := has(arg, 32768) || has(mask, rxBeforeEmpty(id));
+  let active := if fresh then rxMayClose(m, pc, id, mask) else rxShadowed(mask, id);
+  rxCloseHistory(active, id, fresh && !empty)
+
 -- At a given instruction and position retain the earliest start. Among
 -- threads with that start prefer the first branch, unless Darwin's first
 -- iteration tags give a later thread higher priority.
@@ -1547,7 +1604,7 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     -- The low byte selects the capture offset. The next nibble is the
     -- number of nested tags to clear on entry. A GNU required repeat
     -- uses bit 12 to mark a copied iteration in the not-yet-closed end.
-    -- A close can set bit 13, but never clears an opening tag.
+    -- A close can set bits 13..15, but never clears an opening tag.
     let cleared := if has(arg, 8) then 0 else if arg >= 4096 then
         w(m, add(dst, 8), if r(m, dst) = none() then none() else sub(none(), 1))
       else if arg < 256 then 0 else fill(m, add(dst, 16), mul(Bit.shr(arg, 8), 16), 255);
@@ -1559,7 +1616,9 @@ partial def rxVisit(m: MutBytes, pc: u64, at: u64, out: u64, budget: u64) : u64 
     let enabled := r(m, rxBoundedSlot());
     let allow := if enabled = 0 || !has(arg, 8) then 0 else
       let id := Bit.shr(Bit.and(arg, 240), 4);
-      w(m, enabled, if has(arg, 8192) then rxMayClose(m, pc, id, r(m, enabled)) else rxMarkClosed(r(m, enabled), id));
+      let marked := if has(arg, 16384) then rxEarlyClose(m, pc, id, r(m, enabled), arg, r(m, sub(dst, 8)) = at)
+                    else if has(arg, 8192) then rxMayClose(m, pc, id, r(m, enabled)) else rxMarkClosed(r(m, enabled), id);
+      w(m, enabled, marked);
     let raw := r(m, 1376);
     let n := r(m, 1448);
     let saveRaw := if raw = 0 || n = 0 then 0 else

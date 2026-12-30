@@ -32,6 +32,7 @@ FIXTURES = {
     'colors.bin': b'red red\ngreen red\n',
     'fields.bin': b'abc=12\nred=789\nnone\n',
     'pairs.bin': b'red-red blue-blue\nnot-same\n',
+    'paths.bin': b'us-node/us-cache\neu-us-node/us-cache\n',
     'null.bin': b'red\0red\nred\0red',
     'mixed.bin': b'red\r\nred red\nred',
     'long.bin': PREFIX + b'tail\nend\n',
@@ -40,6 +41,9 @@ FIXTURES = {
     # Keep shell metacharacters in script files on both platforms.
     'fields.sed': rb's/^([a-z]+)=([0-9]+)/\2:\1/' + b'\n',
     'pairs.sed': rb's/\([a-z][a-z]*\)-\1/dup:\1/g' + b'\n',
+    'leading.sed': rb's#^((|eu-|us-){2,3}node/)*\2(.*)$#\1\3#' + b'\n',
+    'middle.sed': rb's#^((eu-||us-){2,3}node/)*\2(.*)$#\1\3#' + b'\n',
+    'trailing.sed': rb's#^((eu-|us-|){2,3}node/)*\2(.*)$#\1\3#' + b'\n',
     'hold.sed': rb'1h;2{N;G;s/\n/:/g;p;}' + b'\n',
     'printf.sed': b'1e printf literal\n',
 }
@@ -50,6 +54,10 @@ CASES = (
     ('range', '-n 2,3p lines.bin', None, 0, b'two\nthree\n'),
     ('ere', '-E -f fields.sed fields.bin', None, 0, b'12:abc\n789:red\nnone\n'),
     ('backrefs', '-f pairs.sed pairs.bin', None, 0, b'dup:red dup:blue\nnot-same\n'),
+    # In each case the first path must stay intact and the second must change.
+    ('leading', '-E -f leading.sed paths.bin', None, 0, b'us-node/us-cache\neu-us-node/cache\n'),
+    ('middle', '-E -f middle.sed paths.bin', None, 0, b'us-node/us-cache\neu-us-node/cache\n'),
+    ('trailing', '-E -f trailing.sed paths.bin', None, 0, b'us-node/us-cache\neu-us-node/cache\n'),
     ('hold', '-n -f hold.sed lines.bin', None, 0, b'two:three:one\n'),
     ('nuldata', '-z s/red/blue/g', 'null.bin', 0, b'blue\0blue\nblue\0blue'),
     ('unterminated', 's/red/blue/g mixed.bin', None, 0, b'blue\r\nblue blue\nblue'),

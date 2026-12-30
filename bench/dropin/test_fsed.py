@@ -514,6 +514,20 @@ def gnu_extensions(s):
     # The outer capture on baaba is baab, including the initial b.
     for body in ('a|b|', '[ab]|'):
         s.check(['-E', rf's/(({body}){{2,4}}b?b)*\2$/[&:\1:\2]/g'], b'baaba\nbaab\nabba\n')
+    # A leading or interior empty branch lets a later copy close first.
+    # The earlier copy can reach the same position by skipping that branch.
+    for prefixes in ('|eu-|us-', 'eu-||us-'):
+        for copies in ('{0,2}', '{2}', '{2,3}'):
+            s.check(['-E', rf's#^(({prefixes}){copies}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+        s.check(['-nE', rf'\#^(({prefixes}){{2,3}}node/)*\2$#p'], paths)
+    s.check(['--posix', '-E', r's#^((|eu-|us-){2,3}node/)*\2$#[\1|\2]#'], paths)
+    s.check([r's#^\(\(\|eu-\|us-\)\{2,3\}node/\)*\2$#[\1|\2]#'], paths)
+    s.check(['--debug', '-E', r's#^((|eu-|us-){2,3}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
+    s.check(['-E', r's#^()()()()()()()((|eu-|us-){2,3}node/)*\9$#[\8|\9]#'], paths)
+    # Reset history on a new iteration. A single required copy keeps
+    # its existing rollback path.
+    s.check(['-E', r's/^((|a){3,4}b)*b?\2\2/[&:\1:\2]/g'], b'ab\naab\nabb\naaaab\nbabba\n')
+    s.check(['-E', r's#^((|eu-|us-){1,2}node/)*\2(.*)$#[\1|\2|\3]#'], paths)
     # A repeated capture inside a required outer loop can close at
     # the same byte in two sibling copies. Only the first close can
     # supply the reference. Replacement captures still follow the path.
