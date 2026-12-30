@@ -132,6 +132,9 @@ A possible match still goes through the full extension check, including Unicode 
 
 Use `ffd -t d -t e .` for empty directories. Even a hidden file, an ignored path or a
 dangling symlink makes a directory nonempty. The probe can stop at the first real entry.
+For broad `ffd -t e` searches on APFS, a matching directory listing can already
+give a positive child count. Fire skips the emptiness probe in that case and
+still visits the children. Empty or unknown counts keep the normal probe.
 
 These checks adapt the ideas behind Blood’s [extension filter](https://github.com/anomalyco/blood/blob/652909f082c77bcf3859f00bf0e8a61b37a5a82a/apps/bfd/walk.blood#L888-L940)
 and [empty directory probe](https://github.com/anomalyco/blood/blob/652909f082c77bcf3859f00bf0e8a61b37a5a82a/apps/bfd/par_walk.blood#L487-L507) in checked Fire.
@@ -223,7 +226,7 @@ Keep the four tool implementations and their trust boundaries distinct:
    | CLI | Mode / Proof | Capabilities | `external_symbols` | `non_standard_symbols` |
    |---|---|---|---|---|
    | `fdu` | `checked` / `verified` | `Io, Cli, Dir, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
-   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 37 (32 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
+   | `ffd` | `checked` / `verified` | `Io, Cli, Dir, Clock, Atomic, Proc` | 38 (33 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fgrep` | `checked` / `verified` | `Io, Dir, Cli, Atomic` | 28 (23 `runtime/os.c`, 5 `runtime/heap.c`) | `none` |
    | `fjq` | `checked` / `verified` | `Io, Cli` | 23 (19 `runtime/os.c`, 4 `runtime/float.c`) | `none` |
    | `fawk` | `checked` / `verified` | `Io, Proc, Cli` | 26 (22 `runtime/os.c`, 4 `runtime/float.c`) | `none` |

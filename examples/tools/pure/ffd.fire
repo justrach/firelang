@@ -4044,7 +4044,7 @@ partial def fitsName(d: Bytes, cfg: Bytes, a: Bytes, q: u64, names: Bytes, i: u6
   else if at(cfg, cPatterns()) = 1 then run(d, names, from, end, at(d, dStarts()))
   else matches(d, cfg, names, from, end, 0)
 
--- Before decideAll, two spare bits can cache a regular file's size
+-- Before decideAll, two spare bits can cache a size or emptiness
 -- decision. The ordinary entryWord replaces both after the lookup.
 def sizeChecked() : u64 := 134217728
 def sizePassed() : u64 := 268435456
@@ -5369,8 +5369,23 @@ def sameHint(names: Bytes, i: u64, hints: Bytes, j: u64, n: u64) : bool :=
   i + 8 + n <= byteLen(names) && j + 64 + n <= byteLen(hints) &&
   byteGet64(hints, j + 56) = n && equalRange(names, i + 8, hints, j + 64, n)
 
--- Broad size searches can read file lengths together. Keep directory
--- emptiness, symlinks and unclassified names on the usual lookup path.
+-- Directory hints encode a known child count plus one. A nonzero
+-- count rules out a match for -t e, but we must still visit the children.
+-- Unknown and empty counts need the ordinary open and EOF checks.
+def rejectNonempty(w: u64, kind: u64, hint: u64, types: u64) : u64 :=
+  if Bit.and(w, 255) = 4 && kind = 4 && hint > 1 && has(types, typeEmpty()) then
+    Bit.or(w, sizeChecked())
+  else w
+
+theorem directorySizeTag(w: u64, k: u64, n: u64, t: u64) :
+  w < leaf() →
+    Bit.and(rejectNonempty(w, k, n, t), leaf() - 1) = w &&
+    !has(rejectNonempty(w, k, n, t), sizePassed()) &&
+    has(rejectNonempty(w, k, n, t), sizeChecked()) =
+      (Bit.and(w, 255) = 4 && k = 4 && n >= 2 && has(t, typeEmpty())) := by decide
+
+-- Broad size searches can read file lengths together. Keep symlinks
+-- and unclassified names on the usual lookup path.
 def markSizes(names: ByteBuf, i: u64, hints: Bytes, j: u64, cfg: Bytes) : ByteBuf
   decreases Bit.sub(none(), i)
 :=
@@ -5382,9 +5397,11 @@ def markSizes(names: ByteBuf, i: u64, hints: Bytes, j: u64, cfg: Bytes) : ByteBu
   if !sameHint(byteBufBytes(names), i, hints, j, n) then names else
   let size := byteGet64(hints, j + 40);
   let from := at(cfg, cSizeAt());
-  let ok := (size = 0 || !has(at(cfg, cTypes()), typeEmpty())) &&
+  let types := at(cfg, cTypes());
+  let kind := byteGet64(hints, j);
+  let ok := (size = 0 || !has(types, typeEmpty())) &&
             sizeFits(cfg, from, Bit.add(from, Bit.shl(at(cfg, cSizes()), 1)), size);
-  let tag := sizeFlags(w, byteGet64(hints, j), ok);
+  let tag := if kind = 4 then rejectNonempty(w, kind, size, types) else sizeFlags(w, kind, ok);
   markSizes(byteBufSet64(names, i / 8, tag), nameNext(i, n), hints, nameNext(j + 56, n), cfg)
 
 def sizeBatches(names: ByteBuf, hints: ByteBuf, fd: u64, i: u64, cfg: Bytes) : ByteBuf uses [Dir]

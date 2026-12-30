@@ -668,6 +668,22 @@ def check_empty_siblings(candidate, ref_fd, base, env):
     # Put the inner root first so -E also applies when visiting it from outside.
     compare(256, ['-H', '-E', '.hidden.seq', '-t', 'f', 'seq$', './' + wide, '.'])
     compare(0, ['--quiet', '-t', 'f', r'hidden\.seq$'], status=1)
+    # A nonempty directory cannot match -t e. Its descendants still
+    # can, even when the other entry is hidden or the search prunes hits.
+    root = ['--search-path', './' + wide]
+    compare(256, ['-te', *root])
+    for i in range(1, 512, 4):
+        child = place / wide / (f'item-{i:03}-' + 'x' * 44)
+        if i % 8 == 1:
+            write(child / 'zero', b'')
+        else:
+            (child / 'vacant').mkdir()
+    compare(384, ['-te', *root])
+    compare(384, ['-te', '-H', '--prune', *root])
+    compare(256, ['-te', '-d1', *root])
+    compare(128, ['-te', '--min-depth', '2', *root])
+    compare(320, ['-td', '-te', *root])
+    compare(64, ['-tf', '-te', *root])
     return passed
 
 
