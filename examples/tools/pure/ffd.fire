@@ -256,7 +256,7 @@ def ownerGroup() : u64 := 4
 def ownerNotGroup() : u64 := 8
 def cUser() : u64 := 40
 def cGroup() : u64 := 41
-def cEndMask() : u64 := 44     -- possible final bytes for repeated -e options
+def cEndMask() : u64 := 44     -- possible final bytes for -e options
 def cStrings() : u64 := 512    -- byte offset of the tagged strings from the command line
 
 def actEach() : u64 := 1       -- run a command for each
@@ -2741,12 +2741,16 @@ partial def statFits(cfg: Bytes, dir: u64, path: Bytes, t: u64, long: bool) : u6
   if sizes = 0 && times = 0 && !has(types, typeEmpty()) && at(cfg, cOwner()) = 0 then 1 else
   let follow := has(at(cfg, cBits()), bFollow());
   let target := statNew();
-  let e1 := if long then 11 else if t = 4 && times = 0 && at(cfg, cOwner()) = 0 then 0 else statAt(dir, path, mutStat(target), true);
+  -- Owner and time filters use the link itself without -L. A size
+  -- filter also needs to know whether the target is a regular file.
+  let linkOnly := t = 10 && !follow && sizes = 0;
+  let e1 := if long then 11 else if linkOnly || (t = 4 && times = 0 && at(cfg, cOwner()) = 0) then 0
+            else statAt(dir, path, mutStat(target), true);
   -- Only for a link that is not followed, or leads nowhere, is there more to ask.
   let same := e1 = 0 && (follow || (t != 10 && t != 0));
   let own := statNew();
   let e2 := if long then 11 else if same then 0 else statAt(dir, path, mutStat(own), false);
-  let mode := if e1 = 0 then statMode(target) else 0;
+  let mode := if sizes != 0 && e1 = 0 then statMode(target) else 0;
   let size := if same then statSize(target) else statSize(own);
   let time := if same then statMtime(target) else statMtime(own);
   let empty := if !has(types, typeEmpty()) then 1 else if t != 4 then (if t = 8 && e2 = 0 && size = 0 then 1 else 0)
@@ -5533,6 +5537,39 @@ theorem emptyListing(state: u64, count: u64, size: u64, bits: u64) :
   nothingRead(state, count, size, bits) →
     state > 1 && count != none() && count = 0 && size = 64 && Bit.and(bits, bAround()) = 0 := by decide
 
+-- A directory can matter even if its name cannot match. Unknown types
+-- also need a closer look, regardless of the extension filter.
+def worthLooking(t: u64, kinds: u64, ending: bool) : bool :=
+  t = 0 || t = 4 || (ending && Bit.and(Bit.shr(kinds, Bit.and(t, 15)), 1) != 0)
+
+theorem rejectedLeaf(t: u64, kinds: u64, ending: bool) :
+  !worthLooking(t, kinds, ending) →
+    t != 0 && t != 4 && (!ending || Bit.and(kinds, Bit.shl(1, Bit.and(t, 15))) = 0) := by decide
+
+-- Rule out a listing without writing entry headers. Only a complete
+-- scan can do so. Stop at a possible result, child or rule file.
+def noCandidates(names: Bytes, i: u64, kinds: u64, ends: u64, probe: bool) : bool
+  decreases Bit.sub(none(), i)
+:=
+  if i = byteLen(names) then true else
+  if byteLen(names) < 16 || i > byteLen(names) - 16 then false else
+  let w := byteGet64(names, i);
+  let t := Bit.and(w, 255);
+  let n := nameLength(w);
+  if n = 0 || n > byteLen(names) - i - 8 || (probe && byteGet(names, i + 8) = 46) then false else
+  let ending := ends = none() || has(ends, endBucket(byteGet(names, i + n + 7)));
+  if worthLooking(t, kinds, ending) then false else
+  let next := nameNext(i, n);
+  next > i && noCandidates(names, next, kinds, ends, probe)
+
+-- Keep the common unfiltered search on the ordinary one-pass path.
+def excludedListing(cfg: Bytes, names: Bytes, bits: u64) : bool :=
+  if Bit.and(bits, bRare() + bFollow() + bAround()) != 0 then false else
+  let kinds := Bit.shr(bits, typeShift());
+  let ends := if has(bits, bExtensions()) then at(cfg, cEndMask()) else none();
+  if has(kinds, typeFile()) && ends = none() then false else
+  noCandidates(names, nHeader() + 8, kinds, ends, Bit.and(bits, bRules() + bNoIgnore()) = bRules())
+
 -- One step of a worker, with `i` as in `walk`. When descriptors are scarce, the workers keep none
 -- and take turns, so that they get along with as many as one thread does.
 partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: ByteBuf, dfa: ByteBuf, i: u64, bits: u64) : u64 uses [Atomic, Io, Dir]
@@ -5622,7 +5659,8 @@ partial def work(c: Atomics, cfg: Bytes, arena: ByteBuf, names: ByteBuf, out: By
   let k := if some then lock(c, hPrint()) else 0;
   let m := if some then sayUnread(byteBufBytes(a1), q, Bit.or(bits, bShowErrors())) else 0;
   let u := if some then unlock(c, hPrint()) else 0;
-  if nothingRead(state, n, byteBufLen(n1), bits) then
+  if nothingRead(state, n, byteBufLen(n1), bits) ||
+     (n > 0 && n != none() && excludedListing(cfg, byteBufBytes(n1), bits)) then
     let a2 := popFinished(a1, q);
     let done := if has(bits, bShallow()) then unlock(c, hTurn()) else 0;
     work(c, cfg, a2, n1, out, dfa, none(), bits)

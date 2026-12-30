@@ -659,6 +659,11 @@ def check_size_batches(candidate, ref_fd, base, env):
         # The link to s0 has a two-byte target name. Its own size is
         # distinct from the target's zero and from all regular files.
         (8, ['-S2b']),
+        # A file link, directory link and broken link per group. Owner
+        # and time use the link itself. Size still checks the target.
+        (24, ['-tl', '--changed-within=1d']),
+        (24, ['-tl', '--owner', str(os.getuid())]),
+        (8, ['-tl', '--changed-within=1d', '-S2b']),
         (each * 4 + 8, ['-S+1b', '-S-1ki']),
     ]
     for workers in ('-j1', '-j4'):
@@ -1130,8 +1135,17 @@ def check_extension_lists(candidate, ref_fd, base, env):
         write(tree / name)
     write(tree / '.ignore', 'ignored.c\n')
     write_odd(tree / os.fsdecode(b'odd.\xff'))
+    # Siblings with no matching file may still have a matching descendant.
+    # Include leaves where only case folding or a symlink can supply a hit.
+    for i in range(9):
+        child = tree / f'branch-{i}'
+        write(child / 'mismatch.txt')
+        if i % 3 == 1:
+            write(child / 'below' / 'leaf.K')
+        elif i % 3 == 2:
+            (child / 'link.K').symlink_to('mismatch.txt')
     count = 0
-    for suffixes in (('C', 'h'), ('tar.gz', 'longextension'), ('k', 'S'),
+    for suffixes in (('k',), ('C', 'h'), ('tar.gz', 'longextension'), ('k', 'S'),
                      ('K', 'ſ'), ('Z', '0', '?'), ('.', 'c', 'c')):
         flags = [part for suffix in suffixes for part in ('-e', suffix)]
         for options in ([], ['-H', '-L', '-t', 'f']):
@@ -1142,6 +1156,13 @@ def check_extension_lists(candidate, ref_fd, base, env):
                         (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
                     raise AssertionError(f'extensions {args!r}: expected {ref!r}, got {cand!r}')
                 count += 1
+    for flags in (['-tl'], ['-tl', '-ek'], ['-td', '-d1'], ['-H', '-I', '-ek']):
+        args = ['-j4', '--max-buffer-time', '100000', '-0', *flags]
+        ref, cand = (run_tool(tool, args, tree, env) for tool in (ref_fd, candidate))
+        if (ref.returncode or not ref.stdout or
+                (cand.returncode, cand.stdout, cand.stderr) != (ref.returncode, ref.stdout, ref.stderr)):
+            raise AssertionError(f'leaf filter {args!r}: expected {ref!r}, got {cand!r}')
+        count += 1
     return count
 
 
