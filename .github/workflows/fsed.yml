@@ -69,15 +69,21 @@ jobs:
         if: ${{ !inputs.compatibility_only }}
         shell: bash
         run: |
-          python -B bench/dropin/bench_corpora.py fetch --root "$RUNNER_TEMP/sed" --splits held
-          cp "$RUNNER_TEMP/sed/held/manifest.json" evidence/
+          # As in measure_macos.py, keep bulk extraction outside the
+          # runner workspace until the closing CPU check has finished.
+          temp_root=$(getconf DARWIN_USER_TEMP_DIR)
+          [[ "$temp_root" = /* && -d "$temp_root" ]]
+          work=$(mktemp -d "${temp_root%/}/fire-sed.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          python -B bench/dropin/bench_corpora.py fetch --root "$work" --splits held
+          cp "$work/held/manifest.json" evidence/
           cat > "$RUNNER_TEMP/measure.sh" <<'SCRIPT'
           set -eu
-          suite=(python -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --only sed --locale C --threads 1 --rounds 6 --warmups 2 --split held --corpus-root "$RUNNER_TEMP/sed")
+          suite=(python -B bench/dropin/bench_normalized.py --candidate-dir .fire-build/tools --only sed --locale C --threads 1 --rounds 6 --warmups 2 --split held --corpus-root "$1")
           "${suite[@]}" --sed-reference xpack/bin/gsed --out evidence/xpack.json
           "${suite[@]}" --out evidence/apple.json
           SCRIPT
-          python -B bench/mac_idle.py --log evidence/idle.jsonl --min-idle 90 --median-idle 95 --attempts 10 --diagnose-load -- bash "$RUNNER_TEMP/measure.sh"
+          python -B bench/mac_idle.py --log evidence/idle.jsonl --min-idle 90 --median-idle 95 --attempts 10 --diagnose-load -- bash "$RUNNER_TEMP/measure.sh" "$work"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
