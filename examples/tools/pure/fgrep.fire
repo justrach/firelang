@@ -10664,7 +10664,7 @@ partial def literalTail(a: MutBytes, io: ByteBuf, pos: u64, stop: u64, overlap: 
   requires byteLen(a) >= AR()
 :=
   if stop >= byteBufLen(io) || stop < overlap then io else
-  let u := byteSet(byteBufMutBytes(io), stop, 10);
+  let u := p8(byteBufMutBytes(io), stop, 10);
   let plan := planIfDue(a, byteBufBytes(io), pos, stop + 1);
   if findMatch(a, byteBufBytes(io), pos, stop + 1) > stop then (
     let v := moveTo(a, stop - overlap, stop - overlap);
