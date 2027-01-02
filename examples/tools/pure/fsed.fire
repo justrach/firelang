@@ -4636,8 +4636,6 @@ partial def drRecordEnd(m: MutBytes, pos: u64, stop: u64, sep: u64, count: u64) 
   let end := find(m,pos,stop,sep);
   if count <= 1 || end >= stop then end else drRecordEnd(m,add(end,1),stop,sep,sub(count,1))
 
--- No I/O suspensions or delayed output in this group. End the batch
--- early if expansion fills the writer, and return the first unread byte.
 -- Passes over the records before the next one that holds a key.
 def drPass(m: MutBytes, pos: u64, stop: u64, sep: u64) : u64 :=
   let hit := drSeek(m,0,pos,stop,sep);
@@ -4648,6 +4646,8 @@ def drPass(m: MutBytes, pos: u64, stop: u64, sep: u64) : u64 :=
   let b := if r(m,drIdle()) = 1 then drSpan(m,pos,at) else 0;
   at
 
+-- No I/O suspensions or delayed output in this group. End the batch
+-- early if expansion fills the writer, and return the first unread byte.
 partial def drRecords(m: MutBytes, ip: u64, start: u64, stop: u64, sep: u64, keys: bool) : u64 :=
   if start >= stop || r(m,sErr()) != 0 || bufLen(m,output()) >= 65536 then start else
   let pos := if keys then drPass(m,start,stop,sep) else start;
@@ -4663,12 +4663,72 @@ partial def drRecords(m: MutBytes, ip: u64, start: u64, stop: u64, sep: u64, key
   let x := enExec(m,ip);
   drRecords(m,ip,add(end,1),stop,sep,keys)
 
+-- A translation that moves every byte of one range below 128 step the same
+-- amount, as a change of case does, can go eight bytes at a time.
+def drShift() : u64 := 3912    -- 1 if the plan below holds, 2 if it only flips bit 32
+def drShiftLo() : u64 := 3920  -- added to a byte, sets its high bit from the range on
+def drShiftHi() : u64 := 3928  -- the same from behind the range on
+def drShiftBy() : u64 := 3936  -- the amount, modulo 128
+
+-- The first byte from c on that the table changes, or 256.
+partial def drChanged(m: MutBytes, table: u64, c: u64) : u64 :=
+  if c >= 256 || g(m,add(table,c)) != c then c else drChanged(m,table,c+1)
+-- The end of the run of bytes from c on that the table moves step `step`.
+partial def drRunEnd(m: MutBytes, table: u64, c: u64, step: u64) : u64 :=
+  if c >= 128 || g(m,add(table,c)) >= 128 || g(m,add(table,c)) = c || Bit.and(sub(g(m,add(table,c)),c),127) != step then c else
+  drRunEnd(m,table,c+1,step)
+def drPlanShift(m: MutBytes, table: u64) : u64 :=
+  let lo := drChanged(m,table,0);
+  if lo >= 128 then 0 else
+  let step := Bit.and(sub(g(m,add(table,lo)),lo),127);
+  let hi := drRunEnd(m,table,lo,step);
+  if hi <= lo || hi - lo < 4 || drChanged(m,table,hi) != 256 then 0 else
+  let a := w(m,drShiftLo(),mul(sub(128,lo),72340172838076673));
+  let b := w(m,drShiftHi(),mul(sub(128,hi),72340172838076673));
+  let c := w(m,drShiftBy(),mul(step,72340172838076673));
+  w(m,drShift(),if Bit.shr(lo,5) = Bit.shr(hi-1,5) && step = (if Bit.and(lo,32) = 0 then 32 else 96) then 2 else 1)
+
+partial def drShiftLoop(m: MutBytes, i: u64, n: u64, d: u64, lo: u64, hi: u64, step: u64) : u64
+  requires i <= byteLen(m) && byteLen(m) - i >= n
+  requires d <= byteLen(m) && byteLen(m) - d >= n
+:=
+  if n < 8 then n else
+  let x := byteGet64(m,i);
+  let low := Bit.and(x,9187201950435737471);
+  let tops := Bit.and(Bit.xor(Bit.add(low,lo),Bit.add(low,hi)),Bit.and(Bit.xor(x,18446744073709551615),9259542123273814144));
+  let sel := Bit.sub(Bit.shl(tops,1),Bit.shr(tops,7));
+  let y := Bit.and(Bit.add(low,step),9187201950435737471);
+  let s := byteSet64(m,d,Bit.xor(x,Bit.and(Bit.xor(x,y),sel)));
+  drShiftLoop(m,i+8,n-8,d+8,lo,hi,step)
+
+-- The same when the amount only flips bit 32 of every byte in the range,
+-- which is what a change between upper and lower case does.
+partial def drFlipLoop(m: MutBytes, i: u64, n: u64, d: u64, lo: u64, hi: u64) : u64
+  requires i <= byteLen(m) && byteLen(m) - i >= n
+  requires d <= byteLen(m) && byteLen(m) - d >= n
+:=
+  if n < 16 then n else
+  let x0 := byteGet64(m,i+0);
+  let l0 := Bit.and(x0,9187201950435737471);
+  let t0 := Bit.and(Bit.and(Bit.xor(Bit.add(l0,lo),Bit.add(l0,hi)),Bit.xor(x0,9259542123273814144)),9259542123273814144);
+  let s0 := byteSet64(m,d+0,Bit.xor(x0,Bit.shr(t0,2)));
+  let x8 := byteGet64(m,i+8);
+  let l8 := Bit.and(x8,9187201950435737471);
+  let t8 := Bit.and(Bit.and(Bit.xor(Bit.add(l8,lo),Bit.add(l8,hi)),Bit.xor(x8,9259542123273814144)),9259542123273814144);
+  let s8 := byteSet64(m,d+8,Bit.xor(x8,Bit.shr(t8,2)));
+  drFlipLoop(m,i+16,n-16,d+16,lo,hi)
+
 def drTranslate(m: MutBytes, ip: u64, pos: u64, stop: u64) : u64 :=
   let k := bufLen(m,output());
   let n := add(k,sub(stop,pos));
   let dst := bufRoom(m,output(),n);
   if dst = 0 then 0 else
-  let x := enMapTo(m,r(m,add(ip,48)),pos,stop,add(dst,k));
+  let size := sub(stop,pos);
+  let at := add(dst,k);
+  let left := if r(m,drShift()) != 0 && pos <= byteLen(m) && size <= byteLen(m) - pos && at <= byteLen(m) && size <= byteLen(m) - at
+    then (if r(m,drShift()) = 2 then drFlipLoop(m,pos,size,at,r(m,drShiftLo()),r(m,drShiftHi())) else drShiftLoop(m,pos,size,at,r(m,drShiftLo()),r(m,drShiftHi()),r(m,drShiftBy()))) else size;
+  let done := sub(size,left);
+  let x := enMapTo(m,r(m,add(ip,48)),add(pos,done),stop,add(at,done));
   w(m,add(output(),8),n)
 
 partial def drReplace(m: MutBytes, pos: u64, hi: u64, key: u64, n: u64, text: u64, len: u64) : u64 :=
@@ -4678,12 +4738,13 @@ partial def drReplace(m: MutBytes, pos: u64, hi: u64, key: u64, n: u64, text: u6
   if hit >= hi then 0 else
   let y := bufAdd(m,output(),text,len);
   drReplace(m,add(hit,n),hi,key,n,text,len)
+
 -- Keys. A record that holds none of up to eight literal texts cannot be
 -- selected by a filter, or changed by a script. Each key is 24 bytes: the
 -- text, its length, and 1 if it has to start the record.
 def drKeys() : u64 := 3872     -- number of keys, 0 if there is no such plan
 def drKeyAt() : u64 := 3880    -- the table
-def drIdle() : u64 := 3968     -- 1 if a record without a key is printed, 0 if it is dropped
+def drIdle() : u64 := 3968     -- 1 if a record without a key is printed, 2 if it is dropped
 def drHits() : u64 := 3888     -- records with a key in this batch
 def drRest() : u64 := 3896     -- batches to run without looking for keys
 def drPause() : u64 := 3904    -- how many that will be the next time
@@ -4913,6 +4974,7 @@ def drInit(m: MutBytes) : u64 :=
   let b := w(m,drBase(),alloc(m,drChunk()));
   let q := w(m,drFast(),drPlan(m,ip));
   let k := drPlanKeys(m,ip,r(m,drFast()));
+  let sh := if r(m,drFast()) = 4 then drPlanShift(m,r(m,add(ip,48))) else 0;
   let o := bufRoom(m,output(),drChunk());
   let f := if bufLen(m,fileList()) = 0 then bufText(m,fileList(),lit("-")) else 0;
   let end := bufPut(m,fileList(),0);
@@ -5051,9 +5113,17 @@ def drDrops(m: MutBytes) : bool :=
   let ip := r(m,sFirst());
   r(m,drFast()) = 6 && ((r(m,ip) = 112) = (r(m,add(ip,32)) = 0))
 
+def drStarts(b: Bytes, i: u64, stop: u64, t: Bytes, k: u64) : bool
+  decreases byteLen(t) - min2(k,byteLen(t))
+:=
+  if k >= byteLen(t) then true else
+  if i >= stop || i >= byteLen(b) || byteGet(b,i) != byteGet(t,k) then false else drStarts(b,i+1,stop,t,k+1)
+
 -- Only a regular file that this process opened can be left unread: nobody
--- else sees its offset, and a pipe keeps its reader.
-def drRegular(fd: u64) : bool uses [Io] :=
+-- else sees its offset, and a pipe keeps its reader. Names below /dev and
+-- /proc can stand for a descriptor that others share.
+def drRegular(fd: u64, b: Bytes, from: u64, to: u64) : bool uses [Io] :=
+  if drStarts(b,from,to,lit("/dev/"),0) || drStarts(b,from,to,lit("/proc/"),0) then false else
   let st := statNew();
   let err := try Io.fstat(fd,mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
   err = 0 && statKind(st) = 8
@@ -5074,7 +5144,7 @@ def drFile(m: ByteBuf, from: u64, to: u64, stdin: bool, last: bool) : ByteBuf us
     drBadInput(bad)
   else
     let reset := drReset(byteBufMutBytes(b),last);
-    let drops := last && !stdin && !inplace && drDrops(byteBufMutBytes(b)) && drRegular(fd);
+    let drops := last && !stdin && !inplace && drDrops(byteBufMutBytes(b)) && drRegular(fd,byteBufBytes(b),path,finish);
     let cut := w(byteBufMutBytes(b),drCut(),if drops then 1 else 0);
     let h := if has(flags,4) then ioResetFiles(b) else b;
     let q := drDrive(h,fd);
