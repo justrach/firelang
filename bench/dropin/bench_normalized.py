@@ -27,6 +27,15 @@ TOOL_ALIASES = {
 }
 FIRE_BIN_NAME = {'du': 'fdu', 'fd': 'ffd', 'grep': 'fgrep', 'jq': 'fjq', 'awk': 'fawk', 'sed': 'fsed'}
 BLOOD_BIN_NAME = {'du': 'bdu', 'fd': 'bfd', 'grep': 'bgrep', 'jq': 'bjq', 'awk': 'bawk'}
+WINDOWS = os.name == 'nt'
+
+
+def executable(directory, name):
+    """The program called `name` in `directory`; Windows builds end in .exe."""
+    path = directory / name
+    if WINDOWS and (directory / (name + '.exe')).is_file():
+        return directory / (name + '.exe')
+    return path
 
 
 def sha256_bytes(data):
@@ -45,7 +54,7 @@ def inspect_blood_tools(blood_dir, selected):
     info = {}
     for tool in sorted(selected):
         name = BLOOD_BIN_NAME[tool]
-        exe = (blood_dir / name).resolve()
+        exe = executable(blood_dir, name).resolve()
         if not exe.is_file() or not os.access(exe, os.X_OK):
             raise SystemExit(f'missing executable Blood binary: {exe}')
         proc = subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=10)
@@ -72,6 +81,10 @@ def find_ref_tools():
         'jq': ['/usr/bin/jq', 'jq'],
         'awk': ['/usr/bin/awk', 'awk'],
     }
+    if WINDOWS:
+        # Windows has no system du, grep or awk. Take every reference from PATH, in that order.
+        candidates = {key: [key] for key in candidates}
+        candidates['awk'] = ['gawk', 'awk']
     for key, opts in candidates.items():
         for opt in opts:
             found = shutil.which(opt)
@@ -80,6 +93,9 @@ def find_ref_tools():
                 break
     if platform.system() == 'Linux':                # GNU, so it has -b
         refs.setdefault('gdu', refs['du'])
+    if WINDOWS and 'du' in refs and 'gdu' not in refs:
+        if b'GNU coreutils' in subprocess.run([refs['du'], '--version'], capture_output=True).stdout:
+            refs['gdu'] = refs['du']
     for req in ('du', 'fd', 'rg', 'grep', 'jq', 'awk'):
         if req not in refs:
             raise SystemExit(f'missing required host reference tool: {req}')
@@ -115,6 +131,27 @@ def apparent_du_b_oracle(cwd, paths):
 
 
 def make_env(home, language='C'):
+    if WINDOWS:
+        # Windows processes need SystemRoot. MSYS2's GNU tools read LC_ALL and find their
+        # shell on PATH.
+        system = os.environ.get('SystemRoot', r'C:\Windows')
+        tools = [str(Path(found).parent) for found in (shutil.which('gawk'),) if found]
+        return {
+            'SystemRoot': system,
+            'windir': system,
+            'PATH': os.pathsep.join([*tools, os.path.join(system, 'System32'), system]),
+            'HOME': str(home),
+            'USERPROFILE': str(home),
+            'APPDATA': str(home),
+            'LOCALAPPDATA': str(home),
+            'TEMP': str(home),
+            'TMP': str(home),
+            'XDG_CONFIG_HOME': str(home),
+            'RIPGREP_CONFIG_PATH': os.devnull,
+            'LC_ALL': language,
+            'LANG': language,
+            'NO_COLOR': '1',
+        }
     return {
         'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
         'HOME': str(home),
@@ -236,7 +273,7 @@ def generate_corpora(work, seed, quick):
     repo_a.mkdir()
     repo_b.mkdir()
     (repo_a / '.git').mkdir()
-    (repo_a / '.gitignore').write_text('*.o\n*.tmp\ntarget/\n!keep.tmp\n')
+    (repo_a / '.gitignore').write_text('*.o\n*.tmp\ntarget/\n!keep.tmp\n', newline='\n')
     (repo_a / 'keep.tmp').write_bytes(b'k' * 17)
     (repo_a / 'drop.tmp').write_bytes(b'd' * 513)
     (repo_a / '.env.local').write_bytes(b'SECRET=1\n')
@@ -315,8 +352,8 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
             'name': name,
             'ref_cmd': ref_cmd,
             'time_ref': tool != 'du' or threads == 1,
-            'cand_cmd': ([str(cand_dir / FIRE_BIN_NAME[tool]), *cand_cmd[1:]] if cand_dir else None),
-            'blood_cmd': ([str(blood_dir / BLOOD_BIN_NAME[tool]), *blood_cmd[1:]] if (blood_dir and blood_cmd) else None),
+            'cand_cmd': ([str(executable(cand_dir, FIRE_BIN_NAME[tool])), *cand_cmd[1:]] if cand_dir else None),
+            'blood_cmd': ([str(executable(blood_dir, BLOOD_BIN_NAME[tool])), *blood_cmd[1:]] if (blood_dir and blood_cmd) else None),
             'cwd': cwd,
             'norm': 'sorted-lines' if tool == 'fd' and threads > 1 else 'bytes',
             'note': note,
@@ -487,9 +524,18 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
     return cases
 
 
+def launch_args(cmd):
+    """The command line for subprocess. MSYS2 and Cygwin programs parse it by their own rules and
+    expand unquoted wildcards and braces, so quote every argument for them."""
+    if WINDOWS and any((Path(cmd[0]).parent / dll).is_file() for dll in ('msys-2.0.dll', 'cygwin1.dll')):
+        return ' '.join('"' + str(arg).replace('\\', '\\\\').replace('"', '\\"') + '"' for arg in cmd)
+    return cmd
+
+
 def time_cmd(cmd, cwd, env):
+    argv = launch_args(cmd)
     start = perf_counter_ns()
-    proc = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    proc = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     elapsed_ms = (perf_counter_ns() - start) / 1e6
     return proc, elapsed_ms
 
@@ -627,7 +673,7 @@ def run_benchmark(args):
     candidate_nlink = {}
     if cand_dir:
         for tool in sorted(selected):
-            exe = cand_dir / FIRE_BIN_NAME[tool]
+            exe = executable(cand_dir, FIRE_BIN_NAME[tool])
             if not exe.is_file() or not os.access(exe, os.X_OK):
                 raise SystemExit(f'missing executable candidate: {exe}')
             candidate_nlink[tool] = exe.stat().st_nlink
@@ -670,7 +716,7 @@ def run_benchmark(args):
             # fsed selects its GNU dialect through argv[0]. Keep every script
             # and flag identical and continue hashing the original candidate.
             alias = root / 'gsed'
-            alias.symlink_to(cand_dir / FIRE_BIN_NAME['sed'])
+            alias.symlink_to(executable(cand_dir, FIRE_BIN_NAME['sed']))
             for w in workloads:
                 if w['tool'] == 'sed':
                     w['cand_cmd'][0] = str(alias)
@@ -787,7 +833,7 @@ def run_benchmark(args):
             'corpus': meta,
             'references': refs,
             'candidate_dir': str(cand_dir) if cand_dir else None,
-            'candidate_sha256': {t: sha256_file(cand_dir / FIRE_BIN_NAME[t])
+            'candidate_sha256': {t: sha256_file(executable(cand_dir, FIRE_BIN_NAME[t]))
                                  for t in sorted(selected)} if cand_dir else None,
             'candidate_nlink': candidate_nlink if cand_dir else None,
             'blood_dir': str(blood_dir) if blood_dir else None,
@@ -804,7 +850,7 @@ def run_benchmark(args):
             report['reference_sha256'] = {'sed': sha256_file(Path(refs['sed']))}
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+            args.out.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8', newline='\n')
             print(f'Wrote report: {args.out}')
         failures = sum(bool(r['failed']) for r in results)
         if failures:

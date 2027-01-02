@@ -244,6 +244,10 @@ If a parallel recursive grep row fails on stdout alone, the runner follows up af
 
 On rejected rows, `lf_vs_preflight_ref` compares the stdout in each `status`, `repeat` and `serial` result with the original parallel reference. `identical` means exact bytes. `order-only` means the bytes differ but every LF-terminated line appears the same number of times and any unterminated suffix is identical. `different` means the line content, counts or suffix differ. This check runs after all workloads and retains no raw stdout in the report. Even an order-only difference rejects the row and discards all timings.
 
+### Running on Windows
+
+`bench_corpora.py fetch` and `bench_normalized.py` also run on Windows. Put `fd`, `rg`, `jq` and the `usr\bin` directory of MSYS2 (`gawk`, `du`, `grep`) on `PATH`, and build the candidates as `.exe` files. The runner passes `LC_ALL` to every program and quotes arguments for MSYS2 programs. The comparison is the same as elsewhere, so differences in line endings, path separators and disk usage accounting fail a workload. The `test_*.py` suites and `bench_corpora.py run` still need Unix.
+
 ### Recording CPU activity on macOS
 
 Choose the minimum and median CPU idle thresholds before the session. For example, this command requires a 90% minimum and a 95% median in a 30-second window before launching the runner. It checks those thresholds again after the runner exits.

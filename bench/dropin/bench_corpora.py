@@ -105,7 +105,7 @@ def slice_lines(src, dst, skip, size):
 def packages_table(src, dst):
     """Debian control stanzas -> TSV: name, version, section, installed KiB, bytes, description."""
     keep = ('Package', 'Version', 'Section', 'Installed-Size', 'Size', 'Description')
-    with open(src, encoding='utf-8') as fh, open(dst, 'w', encoding='utf-8') as out:
+    with open(src, encoding='utf-8') as fh, open(dst, 'w', encoding='utf-8', newline='\n') as out:
         row = {}
         for line in fh:
             if line == '\n':
@@ -123,8 +123,8 @@ def packages_records(src, lines, array):
     with open(src, encoding='utf-8') as fh:
         rows = [json.dumps({k: int(v) if v.isdigit() and k in ('installed', 'size') else v for k, v in zip(names, line.rstrip('\n').split('\t'))},
                            ensure_ascii=False, separators=(',', ':')) for line in fh]
-    lines.write_text(''.join(row + '\n' for row in rows), encoding='utf-8')
-    array.write_text('[' + ','.join(rows) + ']\n', encoding='utf-8')
+    lines.write_text(''.join(row + '\n' for row in rows), encoding='utf-8', newline='\n')
+    array.write_text('[' + ','.join(rows) + ']\n', encoding='utf-8', newline='\n')
 
 
 def access_log(dst, seed, rows):
@@ -134,7 +134,7 @@ def access_log(dst, seed, rows):
              '/api/v3/search', '/images/2026/11/photo_0001.jpg', '/login', '/a', '/docs/guide/getting-started/']
     agents = ['curl/8.5.0', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36', 'Googlebot/2.1', '-',
               'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/17.1 Safari/605.1.15']
-    with open(dst, 'w', encoding='utf-8') as out:
+    with open(dst, 'w', encoding='utf-8', newline='\n') as out:
         for n in range(rows):
             q = ''.join(f'&{rng.choice("abcdeqrstz")}={rng.getrandbits(rng.choice((4, 16, 40)))}'
                         for _ in range(rng.choice((0, 0, 1, 2, 5))))
@@ -148,7 +148,8 @@ def access_log(dst, seed, rows):
 
 def concat_sources(tree, dst, suffixes, limit):
     with open(dst, 'wb') as out:
-        for path in sorted(p for p in Path(tree).rglob('*') if p.suffix in suffixes):
+        # WindowsPath sorts without regard to case; keep the order of POSIX paths.
+        for path in sorted((p for p in Path(tree).rglob('*') if p.suffix in suffixes), key=lambda p: p.parts):
             if limit <= 0:
                 return
             if path.is_file() and not path.is_symlink():
@@ -162,7 +163,7 @@ def concat_sources(tree, dst, suffixes, limit):
 
 def split_registry(srcs, dst):
     """One package version per line, exactly as the registry describes it."""
-    with open(dst, 'w', encoding='utf-8') as out:
+    with open(dst, 'w', encoding='utf-8', newline='\n') as out:
         for src in srcs:
             with open(src, encoding='utf-8') as fh:
                 for v in json.load(fh)['versions'].values():
@@ -172,7 +173,19 @@ def split_registry(srcs, dst):
 def extract(archive, dst):
     dst.mkdir()
     with tarfile.open(archive) as tar:
-        tar.extractall(dst, filter='tar')
+        if os.name != 'nt':
+            tar.extractall(dst, filter='tar')
+            return
+        # tarfile makes Windows symlinks before their targets exist and keeps '/' in them,
+        # which gives links that cannot be followed. Make them last, in the native form.
+        members = tar.getmembers()
+        links = [tarfile.tar_filter(m, str(dst)) for m in members if m.issym()]
+        tar.extractall(dst, [m for m in members if not m.issym()], filter='tar')
+        for m in links:
+            link = os.path.join(dst, *m.name.split('/'))
+            target = m.linkname.replace('/', '\\')
+            os.makedirs(os.path.dirname(link), exist_ok=True)
+            os.symlink(target, link, target_is_directory=os.path.isdir(os.path.join(os.path.dirname(link), target)))
 
 
 def fetch(args):
@@ -204,7 +217,7 @@ def finish(split, root, manifest):
     manifest['files'] = {p.name: dict(bytes=p.stat().st_size, sha256=sha256_file(p))
                          for p in sorted(root.iterdir()) if p.is_file()}
     manifest['tree_files'] = sum(len(f) for _, _, f in os.walk(root / 'tree'))
-    (root / 'manifest.json').write_text(json.dumps(manifest, indent=1) + '\n')
+    (root / 'manifest.json').write_text(json.dumps(manifest, indent=1) + '\n', newline='\n')
     print(f'{split}: ready, {manifest["tree_files"]} files in tree')
 
 
@@ -239,7 +252,7 @@ def build(split, root, dl):
     with open(root / 'crates.ndjson', 'wb') as out:
         for c in crates:
             out.write((dl / c).read_bytes())
-    with open(dl / doc, encoding='utf-8') as fh, open(root / 'pretty.json', 'w', encoding='utf-8') as out:
+    with open(dl / doc, encoding='utf-8') as fh, open(root / 'pretty.json', 'w', encoding='utf-8', newline='\n') as out:
         json.dump(json.load(fh), out, indent=2, ensure_ascii=False)
         out.write('\n')
     shutil.copy(dl / doc, root / 'compact.json')
