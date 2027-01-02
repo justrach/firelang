@@ -1756,6 +1756,54 @@ def check_shapes(agree):
     return passed
 
 
+def check_bulk(agree):
+    """Indented output around the sizes that are copied at once, many records in order, and long arrays of records."""
+    rng = random.Random(20270103)
+    passed = 0
+
+    def one(label, args, text):
+        nonlocal passed
+        agree(label, args, text.encode() if isinstance(text, str) else text)
+        passed += 1
+
+    docs = []
+    for n in [*range(0, 70, 3), 13, 14, 15, 16, 29, 30, 31, 32, 61, 62, 63, 64, 65, 125, 126, 127, 128, 129, 200, 5000]:
+        t = 'k' * n
+        docs.append('{"%s":["%s",1,{"z%s":"%s","e":{},"f":[]}],"q":"%s"}' % (t, t, t, t, t))
+        docs.append('{"%s\\u007f":"%s\\u007f","%s":[1.50,"%s\\n",true,null]}' % (t, t, t, t))
+        docs.append('["%s\x7f","%s",{"%s":"%s"}]' % (t, t, t, t))
+    deep = '{"leaf":"%s"}' % ('d' * 80)
+    for i in range(20):
+        deep = '[%s,%d]' % (deep, i) if i % 2 else '{"n%d":%s,"m":"%s"}' % (i, deep, 'm' * (i * 5))
+    docs.append(deep)
+    docs.append('["%s"]' % ('w' * 150000))
+    text = '\n'.join(docs) + '\n'
+    for flags in ([], ['--tab'], ['--indent', '1'], ['--indent', '3'], ['--indent', '7'], ['-S'], ['--seq']):
+        one('indented output', [*flags, '.'], text)
+        one('indented output of a new value', [*flags, '{wrapped: [., 1]}'], text)
+
+    kinds = [lambda: rng.randrange(100000), lambda: rng.randrange(40), lambda: rng.random() * 1000, lambda: -rng.randrange(5000),
+             lambda: 'shared/' + rng.choice(['libs', 'utils', 'x11', 'python']) + str(rng.randrange(60)),
+             lambda: ''.join(rng.choice('abcdefgh') for _ in range(rng.randrange(20))),
+             lambda: rng.choice([None, True, False, rng.randrange(100), 's%d' % rng.randrange(100)])]
+    for kind in kinds:
+        values = json.dumps([kind() for _ in range(3000)])
+        for program in ('sort', 'unique', 'to_entries | sort_by(.value) | map(.key)', 'to_entries | group_by(.value) | map(map(.key))',
+                        'to_entries | sort_by(.value, (.key % 7)) | map(.key)', 'to_entries | unique_by(.value) | map(.key)'):
+            one('sorting many', ['-c', program], values)
+
+    records = [{'id': i, 'name': 'n' * (i % 45), 'group': 'g%d' % (i * 7 % 23), 'size': rng.randrange(10000), 'tags': ['t'] * (i % 3),
+                'inner': {'x': i % 5, 'y': 'z' * (i % 20)}} for i in range(20000)]
+    mixed = records[:5000] + [3, 'text', [1], {'inner': {'x': 1}}, {'name': {'deep': 1}}, None, {'n\\u0061me': 'esc'}] + records[5000:9000]
+    for program in ('map(.name)', 'group_by(.group) | map({g: .[0].group, n: length})', 'sort_by(.size) | map(.id)', '.[] | select(.size > 9000) | .name',
+                    'map(.inner.x)', 'map(select(.id % 1000 == 0) | {name, tags})', '[.[] | .inner]', 'map(.name?) | length'):
+        one('long array of records', ['-c', program], json.dumps(records))
+    for program in ('map(.name?)', 'map(.inner?.x?)', '[.[] | objects | .id]', 'map(.name? | length?)'):
+        one('long mixed array', ['-c', program], json.dumps(mixed).replace('\\\\u0061', '\\u0061'))
+    one('many documents', ['-sc', 'map(.group) | unique'], '\n'.join(json.dumps(r) for r in records))
+    return passed
+
+
 # Paths that go on from a value that is not part of the input: an error, which `?` does not cover.
 ELSEWHERE = ['try path([1]|.[]?) catch .', 'try path(1|.[]?) catch .', '[path(1|.[]?)]', 'try path(null|.[]?) catch .', 'try path(1|.a?) catch .', 'try path([1]|.a?) catch .',
             'try path([1]|.[0]?) catch .', 'try path({}|.[]?|empty) catch .', 'try path([1]|first(.[]?)) catch .', '[1]|try path(.[0] as $x|$x|.[]?) catch .', '[1]|path((1|.[]?)?)',
@@ -2201,6 +2249,7 @@ def run_suite(candidate):
         passed += check_module_facts(ref_jq, candidate, work, env)
         passed += check_search_paths(ref_jq, candidate, work, env)
         passed += check_shapes(agree)
+        passed += check_bulk(agree)
         passed += check_walks(agree)
         passed += check_elsewhere(agree)
         passed += check_whole_numbers(agree)

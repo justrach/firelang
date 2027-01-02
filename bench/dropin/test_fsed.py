@@ -782,8 +782,60 @@ def generated(s):
         s.check(args, data)
 
 
+def stretches(s):
+    # Long inputs in which few records matter, so that whole stretches of
+    # records pass together. They cross several reads.
+    rng = random.Random(20270103)
+    lines = []
+    for i in range(9000):
+        roll = rng.randrange(100)
+        body = b'plain words ' * rng.randrange(1, 6)
+        if roll == 0:
+            body = b'Name: item%d' % i
+        elif roll == 1:
+            body = b'Version: %d' % i
+        elif roll == 2:
+            body += b'needle in the middle'
+        elif roll == 3:
+            body += b'not a Name: here'
+        lines.append(body)
+    data = b'\n'.join(lines) + b'\n'
+    files = {'long': data, 'cut': data[:-1], 'empty': b''}
+    for span in ('1', '2', '1,2', '2,3', '100,101', '100,102', '3000,7000', '500,400', '8999,9500', '20000'):
+        s.check(['-n', span + 'p', 'long'], b'', files=files)
+        s.check([span + 'd', 'long'], b'', files=files)
+    for args in (['-n', '4000,6000!p'], ['4000,6000!d'], ['-n', '77p']):
+        s.check([*args, 'cut', 'long'], b'', files=files)
+        s.check(args, data)
+    s.check(['-n', '5,9p', 'long', 'empty'], b'', files=files)
+    s.check(['-n', '5,9p', 'long', 'absent'], b'', files=files, status=None)
+    for args in (['-n', '/needle/p'], ['-n', '/^Name: /p'], ['/needle/d'], ['/^Name: /d;/needle/d'],
+                 ['-n', '/^Name: /h\n/^Version: /!b\nH\nx\np'], ['-n', '/needle/=\n/^Name: /=\n/^Version: /p'],
+                 ['s/needle/pin/g\n/^Version: /d'], ['-n', '/^Name: /{\n=\np\n}'],
+                 ['s/needle/pin/\nt done\n/^Name: /d\n:done'], ['/^Name: /!{\n/needle/d\n}'],
+                 ['-n', '/needle/!d\np'], ['/needle/s//thread/']):
+        s.check([*args, 'long'], b'', files=files)
+        s.check(args, data)
+    s.check(['/needle/d', 'cut', 'long'], b'', files=files)
+    s.check(['s/needle/pin/', 'cut', 'long'], b'', files=files)
+    # Dense stretches between sparse ones.
+    mixed = data[:150000] + b'needle\n' * 30000 + data
+    s.check(['/needle/d'], mixed)
+    s.check(['-n', '/needle/='], mixed)
+    every = bytes(c for c in range(256) if c not in (0, 10)) * 700 + b'\n'
+    lower, upper = 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    for a, b in ((lower, upper), (upper, lower), ('0123456789', 'abcdefghij'), ('abcd', 'wxyz'),
+                 ('<=>?@', 'ABCDE'), ('mnop', 'MNOP'), ('pqrs', '0123'), ('abc', 'xyz')):
+        s.check([f'y/{a}/{b}/'], every)
+    if s.gnu:
+        s.check(['-n', 's/needle/pin/\nT\np', 'long'], b'', files=files)
+        s.check(['-s', '-n', '10,20p', 'long', 'cut'], b'', files=files)
+        s.check(['-nz', '10,20p'], data.replace(b'\n', b'\0'))
+        s.check(['-z', '/needle/d'], data.replace(b'\n', b'\0'))
+
+
 GNU_GROUPS = (gnu_extensions, debug)
-GROUPS = (options, addresses, edit, regex, flow, files, inplace, errors, stream, *GNU_GROUPS, generated)
+GROUPS = (options, addresses, edit, regex, flow, files, inplace, errors, stream, stretches, *GNU_GROUPS, generated)
 
 
 def run_suite(candidate, reference=None, gnu=False, only=None, first=False):
