@@ -3959,12 +3959,12 @@ partial def textPut(m: MutBytes, k: u64, t: u64, e: u64) : u64
   else if kind != rCat() then e
   else textPut(m, k, ld(m, k, Bit.add(t, 8)), textPut(m, k, ld(m, k, Bit.add(t, 16)), e))
 
--- Adds text s to the block b. More than four texts, or an empty one, make the count 5: then the block is of no use.
+-- Adds text s to the block b. More than four texts, an empty one or a very long one make the count 5: then the block is of no use.
 partial def altAdd(m: MutBytes, k: u64, b: u64, s: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let n := ld(m, k, b);
-  if n >= 4 || spanLen(s) = 0 then st(m, k, b, 5) else
+  if n >= 4 || spanLen(s) = 0 || spanLen(s) > 4096 then st(m, k, b, 5) else
   let at := Bit.add(Bit.add(b, altAt()), Bit.shl(n, 6));
   let o1 := rarest(m, k, s, 0, 0, 0, never());
   let o2 := rarest(m, k, s, 0, o1, 0, o1);
@@ -4031,46 +4031,46 @@ partial def altSkip2(m: MutBytes, k: u64, b: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if p >= e then e else
-      let a0 := Bit.and(Bit.add(b, 64), k);
-      let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
-      let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
-      let a1 := Bit.and(Bit.add(b, 128), k);
-      let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
-      let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
-      if Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)) = 0 then altSkip2(m, k, b, Bit.add(p, 64), e) else p
+  let a0 := Bit.and(Bit.add(b, 64), k);
+  let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
+  let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
+  let a1 := Bit.and(Bit.add(b, 128), k);
+  let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
+  let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
+  if Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)) = 0 then altSkip2(m, k, b, Bit.add(p, 64), e) else p
 
 partial def altSkip3(m: MutBytes, k: u64, b: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if p >= e then e else
-      let a0 := Bit.and(Bit.add(b, 64), k);
-      let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
-      let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
-      let a1 := Bit.and(Bit.add(b, 128), k);
-      let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
-      let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
-      let a2 := Bit.and(Bit.add(b, 192), k);
-      let x2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2)), k), Bit.and(byteGet64(m, a2 + 8), 255));
-      let y2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2 + 16)), k), Bit.and(byteGet64(m, a2 + 24), 255));
-      if Bit.or(Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)), Bit.and(x2, y2)) = 0 then altSkip3(m, k, b, Bit.add(p, 64), e) else p
+  let a0 := Bit.and(Bit.add(b, 64), k);
+  let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
+  let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
+  let a1 := Bit.and(Bit.add(b, 128), k);
+  let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
+  let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
+  let a2 := Bit.and(Bit.add(b, 192), k);
+  let x2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2)), k), Bit.and(byteGet64(m, a2 + 8), 255));
+  let y2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2 + 16)), k), Bit.and(byteGet64(m, a2 + 24), 255));
+  if Bit.or(Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)), Bit.and(x2, y2)) = 0 then altSkip3(m, k, b, Bit.add(p, 64), e) else p
 
 partial def altSkip4(m: MutBytes, k: u64, b: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   if p >= e then e else
-      let a0 := Bit.and(Bit.add(b, 64), k);
-      let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
-      let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
-      let a1 := Bit.and(Bit.add(b, 128), k);
-      let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
-      let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
-      let a2 := Bit.and(Bit.add(b, 192), k);
-      let x2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2)), k), Bit.and(byteGet64(m, a2 + 8), 255));
-      let y2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2 + 16)), k), Bit.and(byteGet64(m, a2 + 24), 255));
-      let a3 := Bit.and(Bit.add(b, 256), k);
-      let x3 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a3)), k), Bit.and(byteGet64(m, a3 + 8), 255));
-      let y3 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a3 + 16)), k), Bit.and(byteGet64(m, a3 + 24), 255));
-      if Bit.or(Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)), Bit.or(Bit.and(x2, y2), Bit.and(x3, y3))) = 0 then altSkip4(m, k, b, Bit.add(p, 64), e) else p
+  let a0 := Bit.and(Bit.add(b, 64), k);
+  let x0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0)), k), Bit.and(byteGet64(m, a0 + 8), 255));
+  let y0 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a0 + 16)), k), Bit.and(byteGet64(m, a0 + 24), 255));
+  let a1 := Bit.and(Bit.add(b, 128), k);
+  let x1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1)), k), Bit.and(byteGet64(m, a1 + 8), 255));
+  let y1 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a1 + 16)), k), Bit.and(byteGet64(m, a1 + 24), 255));
+  let a2 := Bit.and(Bit.add(b, 192), k);
+  let x2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2)), k), Bit.and(byteGet64(m, a2 + 8), 255));
+  let y2 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a2 + 16)), k), Bit.and(byteGet64(m, a2 + 24), 255));
+  let a3 := Bit.and(Bit.add(b, 256), k);
+  let x3 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a3)), k), Bit.and(byteGet64(m, a3 + 8), 255));
+  let y3 := byteEqMask(m, Bit.and(Bit.add(p, byteGet64(m, a3 + 16)), k), Bit.and(byteGet64(m, a3 + 24), 255));
+  if Bit.or(Bit.or(Bit.and(x0, y0), Bit.and(x1, y1)), Bit.or(Bit.and(x2, y2), Bit.and(x3, y3))) = 0 then altSkip4(m, k, b, Bit.add(p, 64), e) else p
 
 partial def altSkip(m: MutBytes, k: u64, b: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
@@ -4258,8 +4258,7 @@ partial def afterMiss(m: MutBytes, k: u64, re: u64, base: u64, from: u64, stop: 
   let t := ld(m, k, Bit.add(start, Bit.shl(byteGet(m, Bit.and(from, k)), 3)));
   skipFailed(m, k, re, p, stop, t)
 
--- Leftmost-longest match of re at or after p in a text starting at base. Returns its start,
--- also left in sMatchLo with the end in sMatchHi, or 0 when there is none.
+-- rxFind by the automaton or the literal of re.
 partial def dfaFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -4288,8 +4287,9 @@ partial def dfaFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u
       let q3 := byteSet64(m, sMatchLo(), from);
       dfaFind(m, k, re, base, never(), e)
 
--- dfaFind without an automaton for anchored runs and alternatives of texts. These stay outside of dfaFind and dfaTest,
--- which the compiler keeps in registers.
+-- Leftmost-longest match of re at or after p in a text starting at base. Returns its start,
+-- also left in sMatchLo with the end in sMatchHi, or 0 when there is none. Anchored runs and alternatives of texts
+-- need no automaton. They stay outside of dfaFind and dfaTest, which the compiler keeps in registers.
 partial def rxFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
@@ -4612,6 +4612,9 @@ partial def widen(m: MutBytes, k: u64, re: u64) : u64
   let s3 := st(m, k, Bit.add(re, rxKind()), 0);
   let t5 := st(m, k, Bit.add(re, rxRun()), 0);
   let t6 := st(m, k, Bit.add(re, rxAlts()), 0);
+  -- What was prepared for substitutions is for `bytes` now, which swapBack does not look at.
+  let t7 := st(m, k, Bit.add(re, rxSaved()), 0);
+  let t8 := st(m, k, Bit.add(bytes, rxSaved()), 0);
   wide
 
 def sWides() : u64 := 4368 -- regexes that need `widen` once there is a byte from 128 on
@@ -8559,7 +8562,7 @@ partial def sampleCost(m: MutBytes, k: u64, at: u64, p: u64, e: u64, sum: u64) :
   requires okMem(byteLen(m), k)
 := if Bit.add(p, 64) > e then sum else sampleCost(m, k, at, Bit.add(p, 64), e, needsCost(m, k, p, at, never(), sum))
 
--- Decides whether records can be skipped without running the rules:-- Decides whether records can be skipped without running the rules: all rules need something,
+-- Decides whether records can be skipped without running the rules: all rules need something,
 -- nobody counts records or reads them by other means, and the END rules do not look at the last one.
 -- The instructions of the rules begin at `top` and those of the functions at `funcs`.
 partial def planSkip(m: MutBytes, k: u64, top: u64, funcs: u64) : u64
