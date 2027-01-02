@@ -3120,7 +3120,8 @@ def rxCutN() : u64 := 328
 def rxWordFrom() : u64 := 336 -- first group of characters of words
 def rxOfBytes() : u64 := 344  -- the automaton over bytes
 def rxRun() : u64 := 352      -- for a run of bytes of the set rxFirst that is anchored: 1 at the start of the text, 2 at its
-                              -- end, 3 at either; plus 4 if the run is one byte long. 0 for anything else
+                              -- end, 3 at either; plus 4 if the run is one byte long. For a match up to or from the text
+                              -- rxLit, see cutKind: 8, 16 or 32. 0 for anything else
 def rxAlts() : u64 := 360     -- the block of up to four texts of which one is every match, or 0
 def rxSaved() : u64 := 368    -- what swapSetup prepared for this regex last, or 0
 def rxSize() : u64 := 384
@@ -3909,11 +3910,72 @@ partial def runAheadWide(m: MutBytes, k: u64, re: u64, p: u64, e: u64) : u64
   if z = 0 then runAheadWide(m, k, re, Bit.add(p, 64), e)
   else if Bit.add(p, ctz(z)) < e then Bit.add(p, ctz(z)) else e
 
+-- Cuts. `^.*x` and `.*x` match from the start up to the end of the last x, `x.*` and `x.*$` from the first x to the end.
+-- Whether t is ".*".
+partial def anyRun(m: MutBytes, k: u64, t: u64) : bool
+  requires okMem(byteLen(m), k)
+:=
+  if ld(m, k, t) != rStar() then false else
+  let item := ld(m, k, Bit.add(t, 8));
+  if ld(m, k, item) != rSet() then false else
+  let s := ld(m, k, Bit.add(item, 8));
+  Bit.and(Bit.and(ld(m, k, s), ld(m, k, Bit.add(s, 8))), Bit.and(ld(m, k, Bit.add(s, 16)), ld(m, k, Bit.add(s, 24)))) = never()
+
+partial def asserts(m: MutBytes, k: u64, t: u64, what: u64) : bool
+  requires okMem(byteLen(m), k)
+:= ld(m, k, t) = rAssert() && ld(m, k, Bit.add(t, 8)) = what
+
+-- The left part of a sequence of n more bytes, or 0 if those are not bytes.
+partial def beforeText(m: MutBytes, k: u64, t: u64, n: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if n = 0 then t
+  else if ld(m, k, t) != rCat() || ld(m, k, ld(m, k, Bit.add(t, 16))) != rByte() then 0
+  else beforeText(m, k, ld(m, k, Bit.add(t, 8)), n - 1)
+
+-- rxRun for tree t whose literal has n bytes: 8 for `^.*x`, 16 for `.*x`, 32 for `x.*` with or without "$", else 0.
+partial def cutKind(m: MutBytes, k: u64, t: u64, n: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if n = 0 || n > 64 || ld(m, k, t) != rCat() then 0 else
+  let left := beforeText(m, k, t, n);
+  if left != 0 then
+    if anyRun(m, k, left) then 16
+    else if ld(m, k, left) = rCat() && asserts(m, k, ld(m, k, Bit.add(left, 8)), asStart()) && anyRun(m, k, ld(m, k, Bit.add(left, 16))) then 8
+    else 0
+  else
+  let u := if asserts(m, k, ld(m, k, Bit.add(t, 16)), asEnd()) then ld(m, k, Bit.add(t, 8)) else t;
+  if ld(m, k, u) = rCat() && anyRun(m, k, ld(m, k, Bit.add(u, 16))) && textSize(m, k, ld(m, k, Bit.add(u, 8)), 0) = n then 32 else 0
+
+-- The last place in [p, e) of the n bytes at s, or never(). q is where to look next.
+partial def lastText(m: MutBytes, k: u64, s: u64, n: u64, p: u64, q: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  if q < p then never()
+  else if byteGet(m, Bit.and(q, k)) = byteGet(m, Bit.and(s, k)) && (n = 1 || diffWords(m, k, q, s, n) = 0) then q
+  else if q = p then never() else lastText(m, k, s, n, p, Bit.sub(q, 1))
+
+partial def cutFind(m: MutBytes, k: u64, re: u64, how: u64, base: u64, p: u64, e: u64) : u64
+  requires okMem(byteLen(m), k)
+:=
+  let s := byteGet64(m, Bit.and(Bit.add(re, rxLit()), k));
+  let n := spanLen(s);
+  if p > e || Bit.sub(e, p) < n || (how = 8 && p != base) then (let q0 := byteSet64(m, sMatchLo(), 0); 0) else
+  let at := if how = 32 then seekFor(m, k, re, p, e) else lastText(m, k, spanOff(s), n, p, Bit.sub(e, n));
+  if at = never() then (let q1 := byteSet64(m, sMatchLo(), 0); 0) else
+  let lo := if how = 32 then at else p;
+  let q2 := byteSet64(m, sMatchLo(), lo);
+  let q3 := byteSet64(m, sMatchHi(), if how = 32 then e else Bit.add(at, n));
+  -- More input could hold a later one.
+  let q4 := byteSet64(m, sTouched(), 1);
+  lo
+
 -- rxFind for an anchored run. A run at the start that reaches the end is the one at the end too.
 partial def runFind(m: MutBytes, k: u64, re: u64, base: u64, p: u64, e: u64) : u64
   requires okMem(byteLen(m), k)
 :=
   let how := byteGet64(m, Bit.and(Bit.add(re, rxRun()), k));
+  if how >= 8 then cutFind(m, k, re, how, base, p, e) else
   let table := byteGet64(m, Bit.and(Bit.add(re, rxFirst()), k));
   let one := Bit.and(how, 4) != 0;
   let head := if Bit.and(how, 1) = 0 || p != base || p >= e then p
@@ -4311,6 +4373,9 @@ partial def anyTest(m: MutBytes, k: u64, re: u64, s: u64, at: u64) : u64
 :=
   let b := byteGet64(m, Bit.and(Bit.add(re, rxAlts()), k));
   if b != 0 then (if altSeek(m, k, b, spanOff(s), Bit.add(spanOff(s), spanLen(s)), 0) = never() then 0 else 1)
+  else if byteGet64(m, Bit.and(Bit.add(re, rxRun()), k)) >= 16 then 1 -- the text that seekFor found is all it takes
+  else if byteGet64(m, Bit.and(Bit.add(re, rxRun()), k)) = 8 then
+    (if seekFor(m, k, re, spanOff(s), Bit.add(spanOff(s), spanLen(s))) = never() then 0 else 1)
   else if Bit.and(byteGet64(m, Bit.and(Bit.add(re, rxRun()), k)), 2) != 0 then
     (if runFind(m, k, re, spanOff(s), spanOff(s), Bit.add(spanOff(s), spanLen(s))) = 0 then 0 else 1)
   else dfaTest(m, k, re, s, at)
@@ -4362,7 +4427,8 @@ partial def rxMake(m: MutBytes, k: u64, tree: u64, count: u64, n: u64) : u64
   let s7 := setEdges(m, k, re, table, 0, 0, 0);
   let s8 := st(m, k, Bit.add(re, rxKind()), itemKind(m, k, tree));
   let s6 := st(m, k, re, Bit.or(Bit.or(ld(m, k, re), if plain then 1 else 0), if hasAssert(m, k, re, 0) then 2 else byteGet64(m, sLitLead())));
-  let t0 := if Bit.and(ld(m, k, re), 6) = 2 then st(m, k, Bit.add(re, rxRun()), runKind(m, k, tree)) else 0;
+  let run := if Bit.and(ld(m, k, re), 6) = 2 then runKind(m, k, tree) else 0;
+  let t0 := st(m, k, Bit.add(re, rxRun()), if run != 0 || Bit.and(ld(m, k, re), 5) != 0 then run else cutKind(m, k, tree, spanLen(need)));
   let t1 := if Bit.and(ld(m, k, re), 7) = 0 && ld(m, k, tree) = rAlt() then
       (let b := altNew(m, k); let t2 := altWalk(m, k, b, tree, 0); st(m, k, Bit.add(re, rxAlts()), altDone(m, k, b))) else 0;
   re
