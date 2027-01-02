@@ -2949,13 +2949,14 @@ partial def tapeLines(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, step: u64,
     tapeLines(m, o + 8, end + 2, stop, d, step, blank, 0)
   else tapeLines(m, o + 8, end, stop, d, step, blank, 1)
 
--- `tapeEmit`, by way of `tapeLines` where that fits.
+-- `tapeEmit`, by way of `tapeLines` where that fits, also behind a long text.
 partial def emitCells(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, mode: u64, p: u64, q: u64) : u64
   requires byteLen(m) >= 65536 :=
   let step := byteGet64(m, 640);
   if step = 0 || step > 8 || d > 24 || (mode != 0 && mode != 2) || o > byteLen(m) - 65536 || w > byteLen(m) - 65536 then tapeEmit(m, o, w, stop, d, mode, p, q) else
-  if mode = 2 && o >= 8 && rd(m, o - 8) >= 9223372036854775808 then tapeEmit(m, o, w, stop, d, mode, p, q) else
-  let a := tapeLines(m, o, w, stop, d, step, byteGet64(m, 648), if mode = 2 then 1 else 0);
+  let key := mode = 2 && o >= 8 && rd(m, o - 8) >= 9223372036854775808;
+  let z := if key then byteSet64(m, w, 8250) else 0;
+  let a := tapeLines(m, o, if key then w + 2 else w, stop, d, step, byteGet64(m, 648), if mode = 2 && !key then 1 else 0);
   let next := byteGet64(m, 584);
   if next >= stop then (let b := byteSet64(m, 616, 0); 1) else
   let x := rd(m, next);
@@ -2964,6 +2965,7 @@ partial def emitCells(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, mode: u64,
   let to := byteGet64(m, 592);
   let ind := byteGet64(m, 608);
   if ind > 24 || n <= 62 || (k != 0 && k != 1 && k != 3 && k != 5) then tapeEmit(m, next, to, stop, ind, 0, 0, 0) else
+  if to > byteGet64(m, 80) then tapeEmit(m, next, to, stop, ind, 0, 0, 0) else
   -- a long text: copy it and come back
   let from := if k <= 1 then Bit.sub(cellAt(x), 1) else cellAt(x);
   let lim := Bit.add(Bit.add(cellAt(x), n), if k <= 1 then 1 else 0);
@@ -2971,8 +2973,11 @@ partial def emitCells(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, mode: u64,
   let most := if to >= room then from else Bit.add(from, Bit.and(minu(Bit.sub(lim, from), room - to), 18446744073709551552));
   let rest := copyRows(m, from, most, to);
   let out := Bit.add(to, Bit.sub(rest, from));
-  if rest >= lim then emitCells(m, Bit.add(next, 8), Bit.add(to, Bit.sub(lim, from)), stop, ind, 2, 0, 0)
-  else tapeEmit(m, Bit.add(next, 8), out, stop, ind, 1, rest, lim)
+  let left := sub(lim, rest);
+  if left = 0 then emitCells(m, Bit.add(next, 8), out, stop, ind, 2, 0, 0) else
+  if rest < most || left >= 64 || rest > byteLen(m) - 64 || Bit.shl(byteEqMask(m, rest, 127), 64 - left) != 0 then tapeEmit(m, Bit.add(next, 8), out, stop, ind, 1, rest, lim) else
+  let tail := copyOver(m, rest, out, left);
+  emitCells(m, Bit.add(next, 8), Bit.add(out, left), stop, ind, 2, 0, 0)
 
 partial def setStep(m: MutBytes, f: u64) : u64
   requires byteLen(m) >= 65536 :=
