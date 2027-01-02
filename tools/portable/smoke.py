@@ -48,6 +48,11 @@ def check(kit, work):
     run('fgrep', '-E', 'a,[0-9]+', csv, output=b'a,17\r\n')
     run('fgrep', '-c', 'x', csv, output=b'0\n', status=1)
     run('fgrep', 'x', 'missing', status=2)
+    # A directory operand, and the working directory that -r implies.
+    run('fgrep', '-r', '-F', 'ignored', 'test dir', output=b'test dir/vendor/file:ignored\n')
+    run('fgrep', '-r', '-l', '-F', 'ignored', output=b'test dir/vendor/file\n')
+    run('fgrep', '-j', '4', '-r', '-c', '-F', 'ignored', 'test dir/vendor/', output=b'test dir/vendor/file:1\n')
+    run('fgrep', '-d', 'skip', 'x', 'test dir', status=1)
     run('fawk', '-F,', '{s+=$2} END {print s}', csv, output=b'42\n')
     run('fawk', '{print $1}', '-', data=b'\ta 1\r\n b 2', output=b'a\nb\n')
     run('fjq', '-r', '.[].k', data=b'[{"k":"ok"},{}]', output=b'ok\nnull\n')
