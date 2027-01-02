@@ -2334,6 +2334,82 @@ partial def sortRecs(m: MutBytes, a: u64, n: u64, tmp: u64) : u64
   let z := copyRecs(m, a, mid, tmp);
   mergeRecs(m, tmp, add(tmp, Bit.mul(h, 24)), mid, add(a, Bit.mul(n, 24)), a)
 
+-- Radix sort of many records, from the highest bits that differ down. The counts
+-- of the 256 buckets are at `t`, and `tmp` has room for all records. Equal records
+-- keep their order.
+partial def diffBits(m: MutBytes, r: u64, stop: u64, w: u64, acc: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if r >= stop || r > byteLen(m) - 8 then acc else
+  diffBits(m, r + 24, stop, w, Bit.or(acc, Bit.xor(byteGet64(m, r), w)))
+
+partial def topBit(x: u64, i: u64) : u64 := if x < 2 || i >= 63 then i else topBit(Bit.shr(x, 1), i + 1)
+
+partial def countDigits(m: MutBytes, r: u64, stop: u64, t: u64, shift: u64) : u64
+  requires byteLen(m) >= 65536 && t <= byteLen(m) - 2048 && shift < 64 :=
+  if r >= stop || r > byteLen(m) - 8 then 0 else
+  let at := t + 8 * Bit.and(Bit.shr(byteGet64(m, r), shift), 255);
+  let z := byteSet64(m, at, Bit.add(byteGet64(m, at), 24));
+  countDigits(m, r + 24, stop, t, shift)
+
+-- Turns the counts into places from `to` on.
+partial def placeDigits(m: MutBytes, t: u64, i: u64, to: u64) : u64
+  requires byteLen(m) >= 65536 && t <= byteLen(m) - 2048 :=
+  if i >= 256 then 0 else
+  let n := byteGet64(m, t + 8 * i);
+  let a := byteSet64(m, t + 8 * i, to);
+  placeDigits(m, t, i + 1, Bit.add(to, n))
+
+partial def scatterRecs(m: MutBytes, r: u64, stop: u64, t: u64, shift: u64) : u64
+  requires byteLen(m) >= 65536 && t <= byteLen(m) - 2048 && shift < 64 :=
+  if r >= stop || r > byteLen(m) - 24 then 0 else
+  let w := byteGet64(m, r);
+  let at := t + 8 * Bit.and(Bit.shr(w, shift), 255);
+  let to := byteGet64(m, at);
+  if to > byteLen(m) - 24 then 0 else
+  let a := byteSet64(m, to, w);
+  let b := byteSet64(m, to + 8, byteGet64(m, r + 8));
+  let c := byteSet64(m, to + 16, byteGet64(m, r + 16));
+  let d := byteSet64(m, at, to + 24);
+  scatterRecs(m, r + 24, stop, t, shift)
+
+-- End of the records from r on whose words agree with w from bit `shift` up.
+partial def bucketEnd(m: MutBytes, r: u64, stop: u64, w: u64, shift: u64) : u64
+  requires byteLen(m) >= 65536 && shift < 64 :=
+  if r >= stop || r > byteLen(m) - 8 then r else
+  if Bit.shr(byteGet64(m, r), shift) != w then r else bucketEnd(m, r + 24, stop, w, shift)
+
+partial def sortBuckets(m: MutBytes, r: u64, stop: u64, tmp: u64, t: u64, shift: u64) : u64
+  requires byteLen(m) >= 65536 && shift < 64 :=
+  if r >= stop then 0 else
+  let end := bucketEnd(m, add(r, 24), stop, Bit.shr(rd(m, r), shift), shift);
+  let n := sub(end, r) / 24;
+  let z := if n <= 1 then 0 else sortMany(m, r, n, tmp, t);
+  sortBuckets(m, end, stop, tmp, t, shift)
+
+partial def sortMany(m: MutBytes, a: u64, n: u64, tmp: u64, t: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if n < 256 || t = 0 || t > byteLen(m) - 2048 then sortRecs(m, a, n, tmp) else
+  let stop := add(a, Bit.mul(n, 24));
+  let bits := diffBits(m, a, stop, rd(m, a), 0);
+  if bits = 0 then 0 else
+  let top := topBit(bits, 0);
+  let shift := if top > 7 then minu(top - 7, 56) else 0;
+  let z := fill64(m, t, 256, 0);
+  let c := countDigits(m, a, stop, t, shift);
+  let p := placeDigits(m, t, 0, tmp);
+  let s := scatterRecs(m, a, stop, t, shift);
+  let b := copyOver(m, tmp, a, Bit.mul(n, 24));
+  if Bit.and(bits, sub(Bit.shl(1, shift), 1)) = 0 then 0 else sortBuckets(m, a, stop, tmp, t, shift)
+
+-- `sortRecs`, or the radix sort if there are many records and room for its counts.
+partial def sortAny(m: MutBytes, a: u64, n: u64, tmp: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let heap := get(m, 48);
+  if n < 256 || full(m) || add(heap, 8192) > get(m, 576) then sortRecs(m, a, n, tmp) else
+  let t := alloc(m, 2048);
+  let z := sortMany(m, a, n, tmp, t);
+  set(m, 48, heap)
+
 -- Next record in [r, stop) that has the same word as the one after it. Those passed
 -- are marked as different from the one before.
 partial def nextTie(m: MutBytes, r: u64, stop: u64) : u64
@@ -2385,7 +2461,7 @@ partial def sortWordwise(m: MutBytes, mode: u64, r: u64, stop: u64, skip: u64, i
     let a := if n > 1 && skip = 0 then pickColumn(m, r, stop, i) else 0;
     let b := set(m, 1672, 0);
     if !allWords(m, r, stop, skip, 0) then 1 else
-    let c := if get(m, 1672) = 0 then 0 else sortRecs(m, r, sub(stop, r) / 24, tmp);
+    let c := if get(m, 1672) = 0 then 0 else sortAny(m, r, sub(stop, r) / 24, tmp);
     sortWordwise(m, 1, r, stop, skip, i, n, tmp)
   else
   let at := nextTie(m, r, stop);
@@ -2799,6 +2875,110 @@ partial def tapeEmit(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, mode: u64, 
   let g := byteSet64(m, 632, q);
   tapeEmit(m, o, w, stop, d, 9, p, if mode = 11 || mode = 13 then 2 else 1)
 
+-- The same as `tapeEmit` from mode 0 on, for indented output, with a whole cell and
+-- what follows it in one round. `step` is H_PSTEP and `blank` H_PBLANK. It stops
+-- before a cell that it leaves to `tapeEmit`, in mode 0, or at the end. `after` is
+-- 1 when the separator behind the cell before o is still to be written.
+partial def tapeLines(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, step: u64, blank: u64, after: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  if o > byteLen(m) - 65536 || w > byteLen(m) - 65536 || d > 1024 || step > 16 then 0 else
+  if after = 1 then
+    if o >= stop then
+      let a := byteSet64(m, 584, o);
+      let b := byteSet64(m, 592, w);
+      let c := byteSet64(m, 608, d);
+      0
+    else
+    let close := Bit.and(Bit.shr(byteGet64(m, o), 60), 7) = 7;
+    let z := byteSet64(m, w, if close then 10 else 2604);
+    let ind := if close then Bit.and(Bit.sub(d, step), 2047) else d;
+    let at := if close then w + 1 else w + 2;
+    let i0 := byteSet64(m, at, blank);
+    let i1 := byteSet64(m, at + 8, blank);
+    let i2 := if ind <= 16 then 0 else (let y := byteSet64(m, at + 16, blank); byteSet64(m, at + 24, blank));
+    tapeLines(m, o, at + ind, stop, ind, step, blank, 0)
+  else
+  let x := byteGet64(m, o);
+  let k := Bit.and(Bit.shr(x, 60), 7);
+  let s := Bit.and(x, 4294967295);
+  let n := Bit.and(Bit.shr(x, 32), 268435455);
+  let p := if k <= 1 then Bit.sub(s, 1) else s;
+  let len := if k <= 1 then n + 2 else n;
+  if w > byteGet64(m, 80) || d > 24 || k = 2 || k = 4 || p > byteLen(m) - 65536 then
+    let a := byteSet64(m, 584, o);
+    let b := byteSet64(m, 592, w);
+    let c := byteSet64(m, 608, d);
+    0
+  else if k = 6 then
+    let c := byteGet64(m, o + 8);
+    let b := if Bit.and(x, 4294967296) != 0 then 123 else 91;
+    if c = o + 16 then
+      let z := byteSet64(m, w, Bit.add(b, Bit.shl(b + 2, 8)));
+      tapeLines(m, o + 24, w + 2, stop, d, step, blank, 1)
+    else
+    let z := byteSet64(m, w, b + 2560);
+    let i0 := byteSet64(m, w + 2, blank);
+    let i1 := byteSet64(m, w + 10, blank);
+    let i2 := if d + step <= 16 then 0 else (let y := byteSet64(m, w + 18, blank); byteSet64(m, w + 26, blank));
+    tapeLines(m, o + 16, w + 2 + d + step, stop, d + step, step, blank, 0)
+  else if k = 7 then
+    let z := byteSet64(m, w, byteGet(m, p));
+    tapeLines(m, o + 8, w + 1, stop, d, step, blank, 1)
+  else if len > 64 then
+    let a := byteSet64(m, 584, o);
+    let b := byteSet64(m, 592, w);
+    let c := byteSet64(m, 608, d);
+    0
+  else
+  let dels := byteEqMask(m, p, 127);
+  if dels != 0 && (len = 64 || Bit.shl(dels, Bit.and(Bit.sub(64, len), 63)) != 0) then
+    let a := byteSet64(m, 584, o);
+    let b := byteSet64(m, 592, w);
+    let c := byteSet64(m, 608, d);
+    0
+  else
+  let c0 := byteSet64(m, w, byteGet64(m, p));
+  let c1 := byteSet64(m, w + 8, byteGet64(m, p + 8));
+  let c2 := if len <= 16 then 0 else (let y := byteSet64(m, w + 16, byteGet64(m, p + 16)); byteSet64(m, w + 24, byteGet64(m, p + 24)));
+  let c3 := if len <= 32 then 0 else
+    (let y := byteSet64(m, w + 32, byteGet64(m, p + 32)); let y1 := byteSet64(m, w + 40, byteGet64(m, p + 40));
+     let y2 := byteSet64(m, w + 48, byteGet64(m, p + 48)); byteSet64(m, w + 56, byteGet64(m, p + 56)));
+  let end := w + Bit.and(len, 127);
+  if x >= 9223372036854775808 then
+    let z := byteSet64(m, end, 8250);
+    tapeLines(m, o + 8, end + 2, stop, d, step, blank, 0)
+  else tapeLines(m, o + 8, end, stop, d, step, blank, 1)
+
+-- `tapeEmit`, by way of `tapeLines` where that fits, also behind a long text.
+partial def emitCells(m: MutBytes, o: u64, w: u64, stop: u64, d: u64, mode: u64, p: u64, q: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let step := byteGet64(m, 640);
+  if step = 0 || step > 8 || d > 24 || (mode != 0 && mode != 2) || o > byteLen(m) - 65536 || w > byteLen(m) - 65536 then tapeEmit(m, o, w, stop, d, mode, p, q) else
+  let key := mode = 2 && o >= 8 && rd(m, o - 8) >= 9223372036854775808;
+  let z := if key then byteSet64(m, w, 8250) else 0;
+  let a := tapeLines(m, o, if key then w + 2 else w, stop, d, step, byteGet64(m, 648), if mode = 2 && !key then 1 else 0);
+  let next := byteGet64(m, 584);
+  if next >= stop then (let b := byteSet64(m, 616, 0); 1) else
+  let x := rd(m, next);
+  let k := cellKind(x);
+  let n := cellLen(x);
+  let to := byteGet64(m, 592);
+  let ind := byteGet64(m, 608);
+  if ind > 24 || n <= 62 || (k != 0 && k != 1 && k != 3 && k != 5) then tapeEmit(m, next, to, stop, ind, 0, 0, 0) else
+  if to > byteGet64(m, 80) then tapeEmit(m, next, to, stop, ind, 0, 0, 0) else
+  -- a long text: copy it and come back
+  let from := if k <= 1 then Bit.sub(cellAt(x), 1) else cellAt(x);
+  let lim := Bit.add(Bit.add(cellAt(x), n), if k <= 1 then 1 else 0);
+  let room := Bit.add(byteGet64(m, 80), 2048);
+  let most := if to >= room then from else Bit.add(from, Bit.and(minu(Bit.sub(lim, from), room - to), 18446744073709551552));
+  let rest := copyRows(m, from, most, to);
+  let out := Bit.add(to, Bit.sub(rest, from));
+  let left := sub(lim, rest);
+  if left = 0 then emitCells(m, Bit.add(next, 8), out, stop, ind, 2, 0, 0) else
+  if rest < most || left >= 64 || rest > byteLen(m) - 64 || Bit.shl(byteEqMask(m, rest, 127), 64 - left) != 0 then tapeEmit(m, Bit.add(next, 8), out, stop, ind, 1, rest, lim) else
+  let tail := copyOver(m, rest, out, left);
+  emitCells(m, Bit.add(next, 8), Bit.add(out, left), stop, ind, 2, 0, 0)
+
 partial def setStep(m: MutBytes, f: u64) : u64
   requires byteLen(m) >= 65536 :=
   let w := Bit.and(f, 15);
@@ -2820,7 +3000,7 @@ partial def cellDepth(m: MutBytes, o: u64, stop: u64, n: u64, most: u64) : u64
 partial def putCells(m: MutBytes, o: u64, w: u64, d: u64, mode: u64, f: u64) : u64
   requires byteLen(m) >= 65536 :=
   let stop := get(m, 600);
-  let code := tapeEmit(m, o, w, stop, d, mode, 0, 0);
+  let code := emitCells(m, o, w, stop, d, mode, 0, 0);
   let next := get(m, 584);
   let to := get(m, 592);
   if code = 1 then (if next < stop || get(m, 616) = 1 then NONE() else to) else
@@ -10684,19 +10864,51 @@ partial def prune(m: MutBytes, d: u64, from: u64, stop: u64, before: u64, i: u64
   let g := wr(m, e, last);
   prune(m, d, next, stop, add(e, 8), Bit.add(i, 1), n)
 
+-- `prune` for the elements [o, stop) of an array that are all used alike, by the place
+-- `one` with the table t. `i` counts them.
+partial def pruneEach(m: MutBytes, d: u64, one: u64, t: u64, o: u64, stop: u64, to: u64, i: u64) : u64
+  requires byteLen(m) >= 131072 && stop <= byteLen(m) - 65536 && t <= byteLen(m) - 65536 :=
+  if o >= stop || o > byteLen(m) - 65536 || to > byteLen(m) - 65536 then to else
+  let w := byteGet64(m, o);
+  if Bit.and(w, 8070450536542896128) != 6917529031936049152 then prune(m, d, o, stop, to, i, 0) else
+  let close := byteGet64(m, o + 8);
+  if close > stop then prune(m, d, o, stop, to, i, 0) else
+  let last := byteGet64(m, close);
+  let a := byteSet64(m, to, w);
+  let next := takeFields(m, t, o + 16, close, to + 16, 0);
+  let got := byteGet64(m, 488);
+  let e := if next >= close then got else prune(m, one, next, close, got, 0, 0);
+  let b := byteSet64(m, to + 8, e);
+  let c := wr(m, e, last);
+  pruneEach(m, d, one, t, close + 8, stop, Bit.add(e, 8), Bit.add(i, 1))
+
+-- `prune` for the documents or elements that `gather` has read.
+partial def pruneAll(m: MutBytes, d: u64, from: u64, stop: u64, to: u64, i: u64) : u64
+  requires byteLen(m) >= 65536 :=
+  let one := if rd(m, add(d, 96)) = 1 && Bit.and(rd(m, d), D_SOME()) = 0 then rd(m, add(d, 16)) else 0;
+  let t := if one = 0 || Bit.and(rd(m, one), D_ALL()) != 0 || Bit.and(rd(m, one), D_SOME()) != 0 then 0 else rd(m, add(one, 96));
+  if t > 1 && byteLen(m) >= 131072 && stop <= byteLen(m) - 65536 && t <= byteLen(m) - 65536 then pruneEach(m, d, one, t, from, stop, to, i)
+  else prune(m, d, from, stop, to, i, endNumber(m, d, from, stop, i))
+
 -- Copies the text of the cells [o, stop) to t and points them there. Strings
 -- keep their quotes and containers their brackets, which are printed from there.
+-- Up to 32 bytes after the text may be overwritten.
 partial def takeText(m: MutBytes, o: u64, stop: u64, t: u64) : u64
   requires byteLen(m) >= 65536 :=
   if o >= stop || o > byteLen(m) - 32 then t else
   let w := byteGet64(m, o);
-  let k := cellKind(w);
+  let k := Bit.and(Bit.shr(w, 60), 7);
   let quote := if k <= 2 then 1 else 0;
-  let n := if k >= 6 then 1 else add(cellLen(w), Bit.mul(quote, 2));
-  let from := sub(cellAt(w), quote);
-  let a := if n <= 8 && from <= byteLen(m) - 8 && t <= byteLen(m) - 8 then byteSet64(m, t, byteGet64(m, from)) else copyOver(m, from, t, n);
-  let b := byteSet64(m, o, Bit.or(Bit.and(w, 18446744069414584320), add(t, quote)));
-  takeText(m, if k = 6 then o + 16 else o + 8, stop, add(t, n))
+  let n := if k >= 6 then 1 else Bit.and(Bit.shr(w, 32), 268435455) + 2 * quote;
+  let from := Bit.sub(Bit.and(w, 4294967295), quote);
+  let a := if n <= 32 && from <= byteLen(m) - 32 && t <= byteLen(m) - 32 then
+      (let x0 := byteGet64(m, from); let x1 := byteGet64(m, from + 8);
+       let x2 := byteGet64(m, from + 16); let x3 := byteGet64(m, from + 24);
+       let y0 := byteSet64(m, t, x0); let y1 := byteSet64(m, t + 8, x1);
+       let y2 := byteSet64(m, t + 16, x2); byteSet64(m, t + 24, x3))
+    else copyOver(m, from, t, n);
+  let b := byteSet64(m, o, Bit.or(Bit.and(w, 18446744069414584320), Bit.add(t, quote)));
+  takeText(m, if k = 6 then o + 16 else o + 8, stop, Bit.add(t, n))
 
 -- Input. A window of the arena holds text that has been read but not consumed;
 -- values of the current record stay in it, on the tape after it. A program that
@@ -11150,7 +11362,7 @@ partial def gather(m: MutBytes) : u64
   if add(add(lim, sub(next, start)), 64) > get(m, 576) then (let y := set(m, 1680, state); let z := set(m, 56, add(sub(next, start), 65536)); 3) else
   let d := set(m, 48, align8(lim));
   let place := get(m, 1504);
-  let end := prune(m, place, first, lim, tape, arrLen(m, list), endNumber(m, place, first, lim, arrLen(m, list)));
+  let end := pruneAll(m, place, first, lim, tape, arrLen(m, list));
   -- the separators do not stay in the text
   let l := set(m, 1640, 1);
   let e := set(m, 48, align8(add(takeText(m, tape, end, end), 8)));
@@ -13170,7 +13382,7 @@ partial def emitMore(m: MutBytes) : u64
   let to := byteGet64(m, 632);
   let rows := if mode != 1 || start > OUT_FULL() || to < from then 0 else Bit.and(minu(to - from, Bit.sub(Bit.add(OUT_FULL(), 4096), start)), 18446744073709551552);
   let rest := if rows = 0 then from else copyRows(m, from, Bit.add(from, rows), start);
-  let code := tapeEmit(m, byteGet64(m, 584), Bit.add(start, Bit.sub(rest, from)), stop, byteGet64(m, 608), mode, rest, to);
+  let code := emitCells(m, byteGet64(m, 584), Bit.add(start, Bit.sub(rest, from)), stop, byteGet64(m, 608), mode, rest, to);
   let o := byteGet64(m, 592);
   let a := byteSet64(m, 72, o);
   let cell := byteGet64(m, 584);

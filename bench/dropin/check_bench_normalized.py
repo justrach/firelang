@@ -116,7 +116,9 @@ class ComparisonTest(unittest.TestCase):
         base = ['bench', '--candidate-dir', 'fire']
         with patch.object(bench, 'run_benchmark') as run, patch.object(sys, 'stderr', io.StringIO()):
             for extra in (['--only', 'sed', '--threads', '4'], ['--only', 'sed', '--parallel-only'],
-                          ['--only', 'fsed', '--blood-dir', 'blood'], ['--sed-reference', 'gsed']):
+                          ['--only', 'fsed', '--blood-dir', 'blood'], ['--sed-reference', 'gsed'],
+                          ['--only', 'sed', '--blood-dir', 'blood', '--sed-reference', '/usr/bin/sed'],
+                          ['--only', 'sed', '--only', 'awk', '--blood-dir', 'blood', '--sed-reference', 'gsed']):
                 with patch.object(sys, 'argv', base + extra), self.assertRaises(SystemExit):
                     bench.main()
             run.assert_not_called()
@@ -168,6 +170,45 @@ class ComparisonTest(unittest.TestCase):
                 self.assertEqual(row['cand_samples_ms'], [1.0])
                 self.assertEqual(row['ref_samples_ms'], [1.0])
                 self.assertNotIn('blood_samples_ms', row)
+
+    def test_sed_blood_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'dev').mkdir()
+            (root / 'dev/manifest.json').write_text('{}')
+            for name in ('sed', 'fsed', 'bsed'):
+                (root / name).write_bytes(name.encode())
+                (root / name).chmod(0o755)
+            ref = root / 'gsed'
+            ref.symlink_to(root / 'sed')
+            calls = []
+
+            def invoke(cmd, cwd, env):
+                calls.append((Path(cmd[0]).name, cmd[1:]))
+                return subprocess.CompletedProcess(cmd, 0, b'line\n', b''), 1.0
+
+            report = root / 'report.json'
+            argv = ['bench', '--only', 'sed', '--candidate-dir', directory, '--blood-dir', directory,
+                    '--sed-reference', str(ref), '--split', 'dev', '--corpus-root', directory,
+                    '--rounds', '1', '--warmups', '0', '--out', str(report)]
+            version = subprocess.CompletedProcess([], 0, 'bsed 0.1.0', '')
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', io.StringIO()), \
+                    patch.object(subprocess, 'run', return_value=version), \
+                    patch.object(bench, 'time_cmd', invoke):
+                bench.main()
+            data = json.loads(report.read_text())
+            self.assertEqual(data['blood_binaries']['bsed']['sha256'], bench.sha256_bytes(b'bsed'))
+            self.assertEqual(len(data['results']), 7)
+            for i, row in enumerate(data['results']):
+                self.assertEqual(calls[6*i:6*i+6], [(n, row['args']) for n in ('gsed', 'gsed', 'bsed')] * 2)
+                self.assertEqual(row['blood_samples_ms'], [1.0])
+        row = bench.build_workloads({'sed': 'gsed'}, Path('fire'), Path('blood'), 1, split='dev')[0]
+        good = subprocess.CompletedProcess([], 0, b'one\n', b'')
+        bad = subprocess.CompletedProcess([], 0, b'two\n', b'')
+        with patch.object(bench, 'time_cmd', side_effect=[(good, 1.0), (good, 1.0), (bad, 1.0)]):
+            samples, _, failures, _ = bench.measure(row, '.', {}, 0, 2)
+        self.assertEqual(set(failures), {'blood'})
+        self.assertFalse(any(samples.values()))
 
     def test_sed_parity_rejection(self):
         row = bench.build_workloads({'sed': 'sed'}, Path('fire'), None, 1)[0]

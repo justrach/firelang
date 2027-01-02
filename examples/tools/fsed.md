@@ -58,7 +58,13 @@ Only use trusted scripts and data with GNU `e` or the `e` flag on a substitution
 
 The [Fire source](pure/fsed.fire) implements parsing, matching, execution and buffered I/O. Its 128 KiB input windows can split a record. The interpreter carries the pattern and instruction pointer into the next window. It batches complete records when script operations allow it. The working arena has a 256 MiB limit across live data, scripts and allocation history. File size can exceed this limit. An unusually large pattern, hold space or expression can exhaust it.
 
-For literal substitutions, `fsed` can test 64 possible starting positions at a time. It compares the first and last bytes, checks the bytes between them and uses a shorter scan at the end of each record. Overlapping candidates are checked in order. Replacement text is never searched again by the same substitution.
+For literal substitutions and addresses, `fsed` can test 64 possible starting positions at a time. It compares the first and last bytes, ignores positions past the end of the record and checks the bytes between them. Overlapping candidates are checked in order. Replacement text is never searched again by the same substitution.
+
+Some scripts let `fsed` pass whole stretches of records at once:
+
+* A single `p` or `d` with a line number or a numeric range handles each stretch up to the next boundary together. When nothing after that boundary can be printed and the input is the last named regular file, the rest of that file stays unread. Standard input, pipes, in-place edits and names below `/dev/` and `/proc/` are still read to the end.
+* When only records holding one of up to eight literal texts can be affected, `fsed` searches the window for those texts and runs the script on the matching records alone. If matches are frequent, it goes back to handling every record for a while.
+* A `y` command that shifts one range of ASCII bytes by a constant amount, such as a change of case, translates eight bytes at a time.
 
 The [trust table](README.md#trust-and-axiom-transparency-agentsmd-rule-10) describes the checked Fire boundary. The OS shims and programs invoked through `Proc.run` or `Proc.popen` are unproved. In-place edits use standard POSIX programs with separate arguments for paths, including `mktemp`, `ln`, `chmod`, `chown`, `mv`, `rm` and `rmdir`. Link resolution uses `readlink`. Explicit shell commands use `/bin/sh` on macOS and Linux.
 

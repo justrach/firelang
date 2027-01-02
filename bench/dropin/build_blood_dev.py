@@ -25,6 +25,8 @@ REPO = 'https://github.com/anomalyco/blood.git'
 TARGETS = {('Darwin', 'arm64'): ('macos-arm64', 'macos-arm64'),
            ('Linux', 'x86_64'): ('linux-x64', 'linux-x86_64')}
 TOOLS = ('bfd', 'bdu', 'bgrep', 'bjq', 'bawk')
+# Built only on request, so default builds and their receipts stay the same.
+OPTIONAL_TOOLS = ('bsed',)
 STALE_BEFORE_LAUNCH = 76
 
 
@@ -89,7 +91,7 @@ def verify_dev(out, only=None, *, announce=True):
 def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage=False, cleanup=None):
     if shared_stage and (not macos_source or only is not None):
         raise SystemExit('--shared-stage requires all five tools with --macos-source')
-    if only is not None and only not in TOOLS:
+    if only is not None and only not in TOOLS + OPTIONAL_TOOLS:
         raise SystemExit('expected a known Blood tool')
     if not 1 <= jobs <= len(TOOLS):
         raise SystemExit(f'expected 1 to {len(TOOLS)} build jobs')
@@ -274,7 +276,8 @@ def build(out, ref='dev', only=None, jobs=1, *, macos_source=False, shared_stage
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path, help='directory for binaries and provenance.json')
-    parser.add_argument('--only', choices=TOOLS, help='build or check only the named CLI')
+    parser.add_argument('--only', choices=TOOLS + OPTIONAL_TOOLS,
+                        help='build or check only the named CLI (bsed is built only this way)')
     parser.add_argument('--macos-source', action='store_true',
                         help='build local Apple Silicon executables without packaging release archives')
     parser.add_argument('--shared-stage', action='store_true',

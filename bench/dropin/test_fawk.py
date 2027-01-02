@@ -40,6 +40,36 @@ HEADS = b'\n'.join([b'', b'a', b'ab', b'abe', b'cd', b'cde', b'cdee', b'xab', b'
 SPLITS = b'\n'.join(b','.join(b'ab 1:2\t'[i % 3:i % 5 + 2] + b'x' * (i * n % 23) for i in range(n)) for n in (3, 3, 2, 5, 0, 1, 8, 9, 7, 2, 17, 4, 40, 40, 3, 100, 6, 2, 2, 1)) + b'\n,,,\n  \n , \n'
 
 
+# Patterns that fawk matches without an automaton: runs at an end of the text, one of a few texts, and all up to or
+# from a text.
+DIRECT = [r'^[ \t]+', r'[ \t]+$', r'^[ \t]+|[ \t]+$', r'a$|^a', '^a', 'a+$', '^[ace]+', r'^.+',
+          '(server|client|protocol)', 'ab|abc', 'abc|ab', 'server|serv|x|longertext', 'one|two|three|four|five',
+          r'^.*\/', r'.*\/', r'\/.*', r'\/.*$', r'^.*::', r'::.*', r'(^.*)::', r'.*::*']
+DIRECT_TEXT = b'\n'.join([b'', b' ', b'   ', b'a', b'aaa', b'  ab  ', b'\tace/x/y\t ', b'server client', b'abc ab', b'serv servers',
+                          b'xlongertextx', b'one::two::three', b'/', b'::', b'four five protocol']
+                         + [b' ' * n + b'client/abc::' + b'q' * n + b' ' * n for n in (7, 8, 63, 64, 65, 101, 130, 300)]) + b'\n'
+DIRECT_RARE = b''.join(b'line %d of plain filler text %s\n' % (i, [b'quokka', b'zebra', b'yak', b'wombat'][i % 4] if i % 211 < 4 else b'here')
+                       for i in range(20000))
+
+
+def direct_cases():
+    for p in DIRECT:
+        yield (f'direct match {p}', ['{ m = match($0, /%s/); l = RLENGTH; x = $0; n = sub(/%s/, "#", x); y = $0; k = gsub(/%s/, "<>", y); '
+                                     'z = $0; j = gsub(/%s/, "[&]", z); print ($0 ~ /%s/), m, l, n, x, k, y, j, z }' % ((p,) * 5), '-'], DIRECT_TEXT)
+        yield (f'direct replacement {p}', ['{ sub(/%s/, ""); gsub(/%s/, "0123456789"); print }' % (p, p), '-'], DIRECT_TEXT)
+    for label, program in [
+        ('two replacements in turn', '{ sub(/^[ \\t]+/, ""); sub(/[ \\t]+$/, ""); print "[" $0 "]" }'),
+        ('replacements of all kinds in turn', '{ r = NR % 2 ? "u" : "v"; sub(/a/, r); gsub(/[0-9a-c]+/, "#"); gsub(/b/, "B"); gsub(/x/, "<&>"); '
+                                              'sub(/^[ \\t]+/, r); gsub(/server|client/, "s"); print }'),
+        ('replacements in fields', '{ sub(/^a+/, "", $1); sub(/b+$/, "!", $1); gsub(/a|b/, "-", $2); print $1 "|" $2 }'),
+    ]:
+        yield label, [program, '-'], DIRECT_TEXT
+    for p in ('/(quokka|zebra|yak)/', '/quokka|wombat/', '/zebra/ || /yak/', '/(quokka|zebra)/ || /wombat/'):
+        yield f'records with one of {p}', [p + ' { n++ } END { print n }', '-'], DIRECT_RARE
+        yield f'records with one of {p}, printed', [p, '-'], DIRECT_RARE
+    yield 'replacements in rare records', ['{ gsub(/quokka|yak/, "Q"); print }', '-'], DIRECT_RARE
+
+
 def resolve_bin(arg):
     path = Path(arg)
     if path.exists() or os.sep in arg:
@@ -948,6 +978,10 @@ def characters(candidate, ref_awk, gnu, work, env):
     for size in (65535, 65536, 524287, 524288, 1048575, 1048576, 1048577):
         yield f'the first character after {size} bytes', ok(candidate, ['{ n += length; if (/^.日$/) k = NR } END { print n, k, NR }'], b'xxxxxxx\n' * (size // 8) + b'x' * (size % 8) + 'é日\n'.encode(), utf8,
                                                                 b'%d %s %d\n' % (size // 8 * 7 + size % 8 + 2, b'%d' % (size // 8 + 1) if size % 8 == 0 else b'', size // 8 + 1))
+    # Substitutions that took turns on ASCII go on when the first other character arrives.
+    later = b'aab\n' * 200000 + 'ééb\naab\n'.encode()
+    yield 'substitutions in turn after the first character', ok(candidate, ['{ sub(/^[^b]/, "X"); sub(/q/, ""); if (NR > 200000) print }'], later, utf8, 'Xéb\nXab\n'.encode())
+    yield 'global substitutions in turn after the first character', ok(candidate, ['{ n += gsub(/[^b]/, "X"); sub(/q/, ""); if (NR > 200000) print } END { print n }'], later, utf8, b'XXb\nXXb\n400004\n')
     # The character is in what is left of one piece of the input, and the next piece is ASCII.
     yield 'long records that start with a character', ok(candidate, ['{ print length, toupper(substr($0, 1, 2)), index($0, "y"), /^.x+y$/ }'], ('é' + 'x' * 99999 + 'y\n').encode() * 12, utf8, ('100001 ÉX 100001 1\n' * 12).encode())
     for flags in (['-b'], ['-vx=é', '-b'], ['--characters-as-bytes'], ['-bF', 'é']):
@@ -1678,6 +1712,7 @@ NR % 40 == 26 { print "a" getline line line }''', 'file1.txt', 'half.txt', 'file
         # Powers and trigonometry are computed in fawk itself.
         maths = 'BEGIN { for (i = -9; i <= 9; i++) print 2 ^ i, i ^ 3, (i / 4) ^ 5, sin(i / 2), cos(i / 2), atan2(i, 3), exp(i), log(i + 10) }'
         cases.append(('maths', [maths], None))
+        cases.extend(direct_cases())
 
         # Cases that an awk some host still ships gets wrong, too slowly, or not at all: the output is written
         # down here. GNU awk has none of these faults, so where it is the host's awk it has to agree.

@@ -139,6 +139,14 @@ tar czf "$4/$2-$3-$target.tar.gz" "$2"
         self.assertEqual(set(p.name for p in self.out.iterdir()), {'bawk', 'provenance.json'})
         self.assertEqual(info['tools']['bawk']['sha256'], hashlib.sha256((self.out / 'bawk').read_bytes()).hexdigest())
 
+    def test_optional_bsed_only(self):
+        self.build(self.sha, only='bsed')
+        self.verify('bsed')
+        with self.assertRaisesRegex(SystemExit, 'bfd: missing'):
+            self.verify()
+        info = json.loads((self.out / 'provenance.json').read_text())
+        self.assertEqual(set(info['tools']), {'bsed'})
+
     def test_current_then_pinned(self):
         (self.release / 'lib.sh').write_text('version_of() { echo 1.2.4; }\n')
         current = self.snapshot()
