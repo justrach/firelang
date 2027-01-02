@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import bench_corpora
 import bench_normalized as bench
 import fetch_blood
 
@@ -423,6 +424,50 @@ class ComparisonTest(unittest.TestCase):
         samples, failed = self.compare([good, (0, b'b\na\n'), good] * 2, jobs=4)
         self.assertFalse(failed)
         self.assertEqual(samples, {'ref': [1.0], 'cand': [1.0], 'blood': [1.0]})
+
+
+class WindowsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        windows = patch.object(bench, 'WINDOWS', True)
+        windows.start()
+        self.addCleanup(windows.stop)
+
+    def test_executables(self):
+        (self.root / 'fdu.exe').write_bytes(b'')
+        self.assertEqual(bench.executable(self.root, 'fdu'), self.root / 'fdu.exe')
+        self.assertEqual(bench.executable(self.root, 'ffd'), self.root / 'ffd')
+
+    def test_environment(self):
+        env = bench.make_env(self.root)
+        self.assertEqual((env['LC_ALL'], env['LANG'], env['USERPROFILE']), ('C', 'C', str(self.root)))
+        self.assertIn('SystemRoot', env)
+
+    def test_msys_quoting(self):
+        cmd = [str(self.root / 'gawk.exe'), '{ print "a\\b" }', '*.txt', '']
+        self.assertIs(bench.launch_args(cmd), cmd)
+        (self.root / 'msys-2.0.dll').write_bytes(b'')
+        line = bench.launch_args(cmd)
+        self.assertTrue(line.endswith(' "{ print \\"a\\\\b\\" }" "*.txt" ""'), line)
+
+    def test_corpus_text_keeps_lf(self):
+        bench_corpora.access_log(self.root / 'log', 1, 5)
+        (self.root / 'packages').write_bytes(b'Package: a\nSize: 3\n\n')
+        bench_corpora.packages_table(self.root / 'packages', self.root / 'table')
+        bench_corpora.packages_records(self.root / 'table', self.root / 'lines', self.root / 'array')
+        for name in ('log', 'table', 'lines', 'array'):
+            data = (self.root / name).read_bytes()
+            self.assertTrue(data.endswith(b'\n') and b'\r' not in data, name)
+
+    def test_corpus_order(self):
+        tree = self.root / 'tree'
+        tree.mkdir()
+        for name in ('b.c', 'A.c', 'c.c'):
+            (tree / name).write_bytes(name.encode())
+        bench_corpora.concat_sources(tree, self.root / 'all', {'.c'}, 100)
+        self.assertEqual((self.root / 'all').read_bytes(), b'A.c\nb.c\nc.c\n')
 
 
 if __name__ == '__main__':

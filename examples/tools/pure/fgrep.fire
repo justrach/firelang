@@ -12148,6 +12148,22 @@ partial def leaveInput(a: MutBytes, io: ByteBuf, fd: u64) : ByteBuf uses [Io]
 -- Reading standard input, a pipe or a device uses it up, so workers do that in the order of the output.
 partial def shared(name: Bytes) : bool := byteLen(name) > 5 && sameBytes(name, 0, lit("/dev/"), 0, 5)
 
+-- Open an operand on Windows, which may be a directory. There a plain open of a directory fails: it is denied, or
+-- missing if the name ends in a separator. Such a directory opens with O_DIRECTORY, and with a dot behind that separator.
+def openWindows(a: MutBytes, path: Bytes, flags: u64) : u64 uses [Io]
+  requires byteLen(a) >= AR()
+:=
+  let fd := openAt(a, Io.cwd, path, flags);
+  let e := byteGet64(a, F_ERR());
+  let n := byteLen(path);
+  let last := if n = 0 then 0 else byteGet(path, n - 1);
+  let ends := last = 47 || last = 92;
+  if e != 10 && !(e = 9 && ends) then fd else
+  let name := if ends then push(subBuf(path, 0, n), 46) else subBuf(path, 0, n);
+  let dir := openAt(a, Io.cwd, byteBufBytes(name), Io.O_DIRECTORY + Io.O_CLOEXEC);
+  let d := byteBufDrop(name);
+  if byteGet64(a, F_ERR()) = 0 then dir else setErr(a, e)
+
 -- One command-line operand; an empty name with `implied` stands for the working directory of -r.
 partial def operand(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, name: Bytes, implied: bool) : ByteBuf uses [Atomic, Io, Dir]
   requires byteLen(a) >= AR() && len(c) >= 1024
@@ -12162,7 +12178,9 @@ partial def operand(a: MutBytes, io: ByteBuf, c: Atomics, log: Bytes, name: Byte
                else if label < byteLen(log) then recBytes(log, label) else app(byteBuf(0), lit("(standard input)"));
   let named := setName(a, 0, byteBufBytes(shown));
   let block := if byteGet64(a, O_DEVS()) = 1 then Io.O_NONBLOCK else 0;
-  let fd := if std then 0 else openAt(a, Io.cwd, byteBufBytes(shown), Io.O_RDONLY + Io.O_CLOEXEC + block);
+  let fd := if std then 0
+            else if Io.target = 2 || Io.target = 5 then openWindows(a, byteBufBytes(shown), Io.O_RDONLY + Io.O_CLOEXEC + block)
+            else openAt(a, Io.cwd, byteBufBytes(shown), Io.O_RDONLY + Io.O_CLOEXEC + block);
   let d := byteBufDrop(shown);
   let e1 := if std && byteGet64(a, G_NOIN()) != 0 then setErr(a, 15) else 0;
   if byteGet64(a, F_ERR()) != 0 then failFile(a, i1) else
