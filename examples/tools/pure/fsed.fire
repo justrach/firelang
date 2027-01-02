@@ -63,21 +63,26 @@ def alloc(m: MutBytes, n: u64) : u64 :=
   let next := Bit.and(add(add(a,n),7),18446744073709551608);
   let x := w(m,sHeap(),next);
   a
-partial def sForward(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
+-- `move` has checked both spans. The last word of a copy may overlap the
+-- one before it when the spans are apart.
+partial def sForward(m: MutBytes, dst: u64, src: u64, n: u64, apart: bool) : u64
+  requires dst <= byteLen(m) && n <= byteLen(m) - dst && src <= byteLen(m) && n <= byteLen(m) - src
+:=
   if n = 0 then 0 else
   if n >= 32 then
-    let a := w(m,dst,r(m,src));
-    let b := w(m,add(dst,8),r(m,add(src,8)));
-    let c := w(m,add(dst,16),r(m,add(src,16)));
-    let d := w(m,add(dst,24),r(m,add(src,24)));
-    sForward(m,add(dst,32),add(src,32),n-32)
+    let a := byteSet64(m,dst,byteGet64(m,src));
+    let b := byteSet64(m,dst+8,byteGet64(m,src+8));
+    let c := byteSet64(m,dst+16,byteGet64(m,src+16));
+    let d := byteSet64(m,dst+24,byteGet64(m,src+24));
+    sForward(m,dst+32,src+32,n-32,apart)
   else
   if n >= 8 then
-    let x := w(m,dst,r(m,src));
-    sForward(m,add(dst,8),add(src,8),n-8)
+    let x := byteSet64(m,dst,byteGet64(m,src));
+    if n > 8 && n < 16 && apart then byteSet64(m,dst+(n-8),byteGet64(m,src+(n-8))) else
+    sForward(m,dst+8,src+8,n-8,apart)
   else
-    let x := p(m,dst,g(m,src));
-    sForward(m,add(dst,1),add(src,1),n-1)
+    let x := byteSet(m,dst,byteGet(m,src));
+    sForward(m,dst+1,src+1,n-1,apart)
 partial def sBackward(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
   if n = 0 then 0 else
   if n >= 8 then
@@ -89,7 +94,7 @@ partial def sBackward(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
 def move(m: MutBytes, dst: u64, src: u64, n: u64) : u64 :=
   if n = 0 || dst = src then 0 else
   if src > byteLen(m) || dst > byteLen(m) || n > byteLen(m) - src || n > byteLen(m) - dst then fault(m,4) else
-  if dst > src && dst < add(src,n) then sBackward(m,dst,src,n) else sForward(m,dst,src,n)
+  if dst > src && dst < add(src,n) then sBackward(m,dst,src,n) else sForward(m,dst,src,n,dst > src || src - dst >= n)
 partial def fill(m: MutBytes, dst: u64, n: u64, c: u64) : u64 :=
   if n = 0 then 0 else
   if n >= 8 then
@@ -121,9 +126,11 @@ partial def same(m: MutBytes, a: u64, b: u64, n: u64) : bool :=
 -- lane identifies the first matching byte.
 partial def sFindWord(m: MutBytes, i: u64, stop: u64, word: u64) : u64 :=
   if i >= stop then stop else
-  if stop - i >= 64 && byteLen(m) >= 64 && i <= byteLen(m) - 64 then
+  if byteLen(m) >= 64 && i <= byteLen(m) - 64 then
+    -- Bits past `stop` do not count.
     let mask := byteEqMask(m, i, Bit.and(word,255));
-    if mask != 0 then i + ctz(mask) else sFindWord(m,i+64,stop,word)
+    if mask = 0 then (if stop - i <= 64 then stop else sFindWord(m,i+64,stop,word)) else
+    if ctz(mask) < stop - i then i + ctz(mask) else stop
   else
   if stop - i < 8 then
     if g(m,i) = Bit.and(word,255) then i else sFindWord(m,i+1,stop,word)
@@ -1967,10 +1974,9 @@ def rxAnchored(m: MutBytes, rx: u64, anchors: u64, lo: u64, hi: u64, from: u64) 
   if anchors = 3 && stop != hi && (rxGnu(m) || g(m, stop) != 0) then 0 else
   if same(m, lo, add(text, 1), n) then rxSpan(m, lo, stop) else 0
 
-partial def rxLitSearch(m: MutBytes, text: u64, n: u64, at: u64, limit: u64) : u64 :=
-  let i := find(m, at, limit, g(m, text));
-  if i >= limit then 0 else
-  if n = 1 || same(m, i, text, n) then rxSpan(m, i, add(i, n)) else rxLitSearch(m, text, n, add(i, 1), limit)
+def rxLitSearch(m: MutBytes, text: u64, n: u64, at: u64, hi: u64) : u64 :=
+  let i := subFindLiteral(m, at, hi, text, n);
+  if i >= hi then 0 else rxSpan(m, i, add(i, n))
 
 -- The deterministic executor never needs to copy a capture history.
 -- Reuse a bitmap directly over a byte run, decoding UTF-8 on demand.
@@ -2033,7 +2039,7 @@ def rxFindPart(m: MutBytes, rx: u64, lo: u64, hi: u64, from: u64, capture: bool)
   let plain := rxLiteral(m, rx);
   if plain != 0 then
     let n := rxLiteralLen(m, rx);
-    if n > sub(hi, from) then 0 else rxLitSearch(m, plain, n, from, add(sub(hi, n), 1))
+    if n > sub(hi, from) then 0 else rxLitSearch(m, plain, n, from, hi)
   else
   let a := w(m, 1024, none());
   let f := w(m, 1400, r(m, rx));
@@ -2468,19 +2474,20 @@ partial def subInterior(m: MutBytes, base: u64, mask: u64, key: u64, inner: u64)
   if inner = 0 || same(m, add(hit, 1), add(key, 1), inner) then hit else
   subInterior(m, base, Bit.and(mask, sub(mask, 1)), key, inner)
 
--- The last byte of the needle can lie in a later block. Bound both
--- loads by the end of the record. Leave a short tail to the word scan.
+-- The last byte of the needle can lie in a later block. Starts past the
+-- limit are masked off. Leave the end of the arena to the word scan.
 partial def subEnds(m: MutBytes, i: u64, limit: u64, key: u64, last: u64, first: u64, final: u64) : u64 :=
   if i >= limit then limit else
-  if limit - i < 64 || byteLen(m) < 64 || i > byteLen(m) - 64 || last > byteLen(m) - 64 - i then
+  if byteLen(m) < 64 || i > byteLen(m) - 64 || last > byteLen(m) - 64 - i then
     let hit := find(m, i, limit, first);
     if hit >= limit || (g(m, add(hit, last)) = final &&
         (last = 1 || same(m, add(hit, 1), add(key, 1), sub(last, 1)))) then hit else
     subEnds(m, add(hit, 1), limit, key, last, first, final)
   else
-    let mask := Bit.and(byteEqMask(m, i, first), byteEqMask(m, i + last, final));
+    let both := Bit.and(byteEqMask(m, i, first), byteEqMask(m, i + last, final));
+    let mask := if limit - i >= 64 then both else Bit.and(both, sub(Bit.shl(1, limit - i), 1));
     let hit := if mask = 0 then none() else subInterior(m, i, mask, key, sub(last, 1));
-    if hit < limit then hit else subEnds(m, i + 64, limit, key, last, first, final)
+    if hit < limit then hit else if limit - i <= 64 then limit else subEnds(m, i + 64, limit, key, last, first, final)
 
 -- Find a nonempty literal without crossing the end of the record.
 def subFindLiteral(m: MutBytes, src: u64, hi: u64, needle: u64, n: u64) : u64 :=
@@ -4631,8 +4638,21 @@ partial def drRecordEnd(m: MutBytes, pos: u64, stop: u64, sep: u64, count: u64) 
 
 -- No I/O suspensions or delayed output in this group. End the batch
 -- early if expansion fills the writer, and return the first unread byte.
-partial def drRecords(m: MutBytes, ip: u64, pos: u64, stop: u64, sep: u64) : u64 :=
-  if pos >= stop || r(m,sErr()) != 0 || bufLen(m,output()) >= 65536 then pos else
+-- Passes over the records before the next one that holds a key.
+def drPass(m: MutBytes, pos: u64, stop: u64, sep: u64) : u64 :=
+  let hit := drSeek(m,0,pos,stop,sep);
+  if hit <= pos then pos else
+  let at := if hit >= stop then stop else drLineStart(m,pos,hit,sep);
+  if at <= pos then pos else
+  let a := w(m,sLine(),add(r(m,sLine()),drCountLines(m,pos,at,sep)));
+  let b := if r(m,drIdle()) = 1 then drSpan(m,pos,at) else 0;
+  at
+
+partial def drRecords(m: MutBytes, ip: u64, start: u64, stop: u64, sep: u64, keys: bool) : u64 :=
+  if start >= stop || r(m,sErr()) != 0 || bufLen(m,output()) >= 65536 then start else
+  let pos := if keys then drPass(m,start,stop,sep) else start;
+  if pos >= stop || r(m,sErr()) != 0 then pos else
+  let h := if keys then w(m,drHits(),add(r(m,drHits()),1)) else 0;
   let count := r(m,drCount());
   let end := drRecordEnd(m,pos,stop,sep,count);
   if end >= stop then pos else
@@ -4641,7 +4661,7 @@ partial def drRecords(m: MutBytes, ip: u64, pos: u64, stop: u64, sep: u64) : u64
   let c := w(m,sTerm(),1);
   let d := w(m,sSub(),0);
   let x := enExec(m,ip);
-  drRecords(m,ip,add(end,1),stop,sep)
+  drRecords(m,ip,add(end,1),stop,sep,keys)
 
 def drTranslate(m: MutBytes, ip: u64, pos: u64, stop: u64) : u64 :=
   let k := bufLen(m,output());
@@ -4658,6 +4678,192 @@ partial def drReplace(m: MutBytes, pos: u64, hi: u64, key: u64, n: u64, text: u6
   if hit >= hi then 0 else
   let y := bufAdd(m,output(),text,len);
   drReplace(m,add(hit,n),hi,key,n,text,len)
+-- Keys. A record that holds none of up to eight literal texts cannot be
+-- selected by a filter, or changed by a script. Each key is 24 bytes: the
+-- text, its length, and 1 if it has to start the record.
+def drKeys() : u64 := 3872     -- number of keys, 0 if there is no such plan
+def drKeyAt() : u64 := 3880    -- the table
+def drIdle() : u64 := 3968     -- 1 if a record without a key is printed, 0 if it is dropped
+def drHits() : u64 := 3888     -- records with a key in this batch
+def drRest() : u64 := 3896     -- batches to run without looking for keys
+def drPause() : u64 := 3904    -- how many that will be the next time
+def drLastLine() : u64 := 3984 -- after this line a numeric filter selects nothing more, or 0
+def drCut() : u64 := 3992      -- 1 if the rest of this input may stay unread
+
+-- Adds the key of regex rx. False if rx is no literal inside one record.
+def drAddKey(m: MutBytes, rx: u64) : bool :=
+  if rx = 0 || has(r(m,rx),4) then false else
+  let anchors := r(m,add(rx,104));
+  let text := if anchors = 1 then add(r(m,add(rx,112)),1) else rxLiteral(m,rx);
+  let n := rxLiteralLen(m,rx);
+  let count := r(m,drKeys());
+  let sep := r(m,sSep());
+  if text = 0 || n = 0 || count >= 8 || find(m,text,add(text,n),sep) != add(text,n) then false else
+  let at := add(r(m,drKeyAt()),mul(count,24));
+  let a := w(m,at,text);
+  let b := w(m,add(at,8),n);
+  let c := w(m,add(at,16),anchors);
+  let d := w(m,drKeys(),add(count,1));
+  true
+
+-- The regex of a command with one plain regex address, or 0.
+def drAddrRx(m: MutBytes, ip: u64) : u64 :=
+  let a := r(m,add(ip,16));
+  if a = 0 || r(m,a) != 3 || r(m,add(ip,24)) != 0 then 0 else r(m,add(a,8))
+
+-- Whether no command depends on the regex used before it.
+partial def drOwnRx(m: MutBytes, ip: u64) : bool :=
+  if ip = 0 then true else
+  let a := r(m,add(ip,16));
+  let b := r(m,add(ip,24));
+  if (a != 0 && r(m,a) = 3 && r(m,add(a,8)) = 0) || (b != 0 && r(m,b) = 3 && r(m,add(b,8)) = 0) then false else
+  if r(m,ip) = 115 && r(m,add(ip,72)) = 0 then false else drOwnRx(m,r(m,add(ip,8)))
+
+-- Follows the commands that a record without any key runs. 1 if it is
+-- printed unchanged at the end, 2 if it is dropped, 0 if something else happens.
+partial def drIdlePath(m: MutBytes, ip: u64, steps: u64) : u64 :=
+  if ip = 0 then (if has(r(m,sFlags()),1) then 2 else 1) else
+  if steps > 64 then 0 else
+  let op := r(m,ip);
+  let next := r(m,add(ip,8));
+  let a := r(m,add(ip,16));
+  let neg := r(m,add(ip,32)) != 0;
+  if a != 0 && !drAddKey(m,drAddrRx(m,ip)) then 0 else
+  if a != 0 && !neg then drIdlePath(m,if op = 123 then r(m,add(ip,40)) else next,steps+1) else
+  if op = 115 then (if drAddKey(m,r(m,add(ip,72))) then drIdlePath(m,next,steps+1) else 0) else
+  if op = 100 || op = 68 then 2 else
+  if op = 98 || op = 84 then drIdlePath(m,r(m,add(ip,40)),steps+1) else
+  if op = 116 || op = 123 || op = 125 || op = 58 then drIdlePath(m,next,steps+1) else 0
+
+-- The start of the record that holds position i, not before lo.
+partial def drLineStart(m: MutBytes, lo: u64, i: u64, sep: u64) : u64 :=
+  if i <= lo then lo else
+  if i - lo >= 64 && i >= 64 && i <= byteLen(m) then
+    let mask := byteEqMask(m,i-64,sep);
+    if mask = 0 then drLineStart(m,lo,i-64,sep) else
+    sub(i,drHigh(mask,0))
+  else if g(m,i-1) = sep then i else drLineStart(m,lo,i-1,sep)
+
+-- The number of zero bits above the highest set bit of x.
+partial def drHigh(x: u64, n: u64) : u64 :=
+  if x >= 9223372036854775808 || n >= 63 then n else
+  if x < 72057594037927936 then drHigh(Bit.shl(x,8),add(n,8)) else drHigh(Bit.shl(x,1),add(n,1))
+
+-- The first record start in [pos, stop) whose record begins with the text, or stop.
+partial def drSeekHead(m: MutBytes, pos: u64, stop: u64, text: u64, n: u64, sep: u64) : u64 :=
+  if pos >= stop || n > stop - pos then stop else
+  if g(m,pos) = g(m,text) && same(m,pos,text,n) then pos else
+  let hit := subFindLiteral(m,pos,stop,text,n);
+  if hit >= stop then stop else
+  if hit > pos && g(m,hit-1) = sep then hit else
+  let end := find(m,hit,stop,sep);
+  if end >= stop then stop else drSeekHead(m,add(end,1),stop,text,n,sep)
+
+-- The first place of a key from the i-th on in [pos, best), or best.
+partial def drSeek(m: MutBytes, i: u64, pos: u64, best: u64, sep: u64) : u64 :=
+  if i >= r(m,drKeys()) || best <= pos then best else
+  let at := add(r(m,drKeyAt()),mul(i,24));
+  let text := r(m,at);
+  let n := r(m,add(at,8));
+  -- A later key only matters if it lies before the record found so far.
+  let lim := if best > pos && g(m,best-1) = sep then best else drLineStart(m,pos,best,sep);
+  let hit := if r(m,add(at,16)) = 1 then drSeekHead(m,pos,lim,text,n,sep) else subFindLiteral(m,pos,lim,text,n);
+  drSeek(m,i+1,pos,hit,sep)
+
+def drCountLines(m: MutBytes, lo: u64, hi: u64, sep: u64) : u64 :=
+  if lo <= hi && hi <= byteLen(m) then byteCount(m,lo,hi,sep) else 0
+
+-- The place after `count` records from pos on, or stop if there are fewer.
+partial def drSkipLines(m: MutBytes, pos: u64, stop: u64, sep: u64, count: u64) : u64 :=
+  if count = 0 then pos else
+  if pos >= stop then stop else
+  if count > 64 && stop - pos >= 4096 && pos <= byteLen(m) && 4096 <= byteLen(m) - pos then
+    let c := byteCount(m,pos,pos+4096,sep);
+    if c < count then drSkipLines(m,pos+4096,stop,sep,count-c) else
+    let end := drRecordEnd(m,pos,stop,sep,count);
+    if end >= stop then stop else end+1
+  else
+  let end := drRecordEnd(m,pos,stop,sep,count);
+  if end >= stop then stop else end+1
+
+-- A filter with one numeric address or range. enSelect decides about the
+-- first record of each stretch; the records up to the next boundary follow it.
+partial def drNumbers(m: MutBytes, ip: u64, pos: u64, stop: u64, sep: u64) : u64 :=
+  if pos >= stop || r(m,sErr()) != 0 then 0 else
+  let a := r(m,add(ip,16));
+  let b := r(m,add(ip,24));
+  let line := add(r(m,sLine()),1);
+  let c := w(m,sLine(),line);
+  let was := r(m,add(ip,96));
+  let keep := drKeep(m,ip);
+  let first := r(m,add(a,8));
+  let final := if b = 0 then first else r(m,add(b,8));
+  -- The next line on which the answer can change. A line that opens or
+  -- closes a range, and a single selected line, stand alone. Inside a range
+  -- enRange closes it on the final line, so that line is left to it.
+  let now := r(m,add(ip,96));
+  let bound := if line < first then first else if line = first || was != now then add(line,1) else
+    if now = 1 && line < final then final else if now = 1 then add(line,1) else 0;
+  let end := if bound = 0 then stop else drSkipLines(m,pos,stop,sep,sub(bound,line));
+  let lines := drCountLines(m,pos,end,sep);
+  let d := w(m,sLine(),add(sub(line,1),lines));
+  let x := if keep then drSpan(m,pos,end) else 0;
+  drNumbers(m,ip,end,stop,sep)
+
+-- The last line that the numeric filter ip can select, or 0 if ip is none.
+def drNumeric(m: MutBytes, ip: u64) : u64 :=
+  let a := r(m,add(ip,16));
+  let b := r(m,add(ip,24));
+  if r(m,add(ip,8)) != 0 || a = 0 || r(m,a) != 1 || r(m,add(a,8)) = 0 || r(m,add(a,8)) > 1099511627776 then 0 else
+  if b = 0 then r(m,add(a,8)) else
+  if r(m,b) != 1 || r(m,add(b,8)) > 1099511627776 then 0 else max2(r(m,add(a,8)),r(m,add(b,8)))
+
+-- A filter whose commands each have one literal address. Records without
+-- a key pass or fall together.
+partial def drKeyed(m: MutBytes, ip: u64, low: u64, pos: u64, stop: u64, sep: u64) : u64 :=
+  if pos >= stop || r(m,sErr()) != 0 then drSpan(m,low,pos) else
+  let idle := r(m,drIdle()) = 1;
+  let hit := drSeek(m,0,pos,stop,sep);
+  let at := if hit >= stop then stop else drLineStart(m,pos,hit,sep);
+  let y := if idle then 0 else drSpan(m,low,pos);
+  let from := if idle then low else at;
+  if at >= stop then drSpan(m,from,stop) else
+  let end := find(m,hit,stop,sep);
+  let next := add(end,1);
+  let a := w(m,pat(),at);
+  let b := w(m,add(pat(),8),sub(end,at));
+  let c := w(m,drHits(),add(r(m,drHits()),1));
+  if drKeep(m,ip) then drKeyed(m,ip,from,next,stop,sep) else
+  let x := drSpan(m,from,at);
+  drKeyed(m,ip,next,next,stop,sep)
+
+-- Looking for keys pays only if most records have none. After a batch with
+-- more than one such record in 256 bytes, leave it for a while.
+def drUseKeys(m: MutBytes) : bool :=
+  let rest := r(m,drRest());
+  if r(m,drKeys()) = 0 then false else
+  if rest = 0 then (let a := w(m,drHits(),0); true) else (let a := w(m,drRest(),rest-1); false)
+def drJudgeKeys(m: MutBytes, bytes: u64) : u64 :=
+  if mul(r(m,drHits()),256) <= bytes then w(m,drPause(),0) else
+  let n := min2(64,add(mul(r(m,drPause()),2),1));
+  let a := w(m,drPause(),n);
+  w(m,drRest(),n)
+
+def drPlanKeys(m: MutBytes, ip: u64, mode: u64) : u64 :=
+  if (mode != 3 && mode != 5) || r(m,drCount()) != 1 then 0 else
+  let num := if mode = 3 then drNumeric(m,ip) else 0;
+  if num != 0 then
+    let a := w(m,drLastLine(),num);
+    w(m,drFast(),6)
+  else
+  if !drOwnRx(m,ip) then 0 else
+  let t := w(m,drKeyAt(),alloc(m,192));
+  if r(m,drKeyAt()) = 0 then 0 else
+  let idle := drIdlePath(m,ip,0);
+  if idle = 0 || r(m,drKeys()) = 0 then w(m,drKeys(),0) else
+  let a := w(m,drIdle(),idle);
+  if mode = 3 then w(m,drFast(),7) else 0
+
 partial def drWhole(m: MutBytes, lo: u64, hi: u64, sep: u64) : u64 :=
   if hi <= lo then lo else if g(m,hi-1) = sep then hi else drWhole(m,lo,hi-1,sep)
 def drBatch(m: MutBytes, pos: u64, hi: u64) : u64 :=
@@ -4667,14 +4873,22 @@ def drBatch(m: MutBytes, pos: u64, hi: u64) : u64 :=
   let mode := r(m,drFast());
   if mode = 5 then
     if r(m,drResume()) != 0 then 0 else
-    let next := drRecords(m,r(m,drBody()),pos,stop,r(m,sSep()));
+    let keys := drUseKeys(m);
+    let next := drRecords(m,r(m,drBody()),pos,stop,r(m,sSep()),keys);
+    let j := if keys then drJudgeKeys(m,sub(next,pos)) else 0;
     if next <= pos then 0 else w(m,drPos(),next)
   else
-  if mode = 3 then
+  if mode = 6 then
+    let x := drNumbers(m,ip,pos,stop,r(m,sSep()));
+    w(m,drPos(),stop)
+  else
+  if mode = 3 || mode = 7 then
     -- enSelect reads and never resizes the borrowed pattern.
     let old := bufPtr(m,pat());
     let len := bufLen(m,pat());
-    let x := drFilter(m,ip,pos,pos,stop,r(m,sSep()));
+    let keys := mode = 7 && drUseKeys(m);
+    let x := if keys then drKeyed(m,ip,pos,pos,stop,r(m,sSep())) else drFilter(m,ip,pos,pos,stop,r(m,sSep()));
+    let j := if keys then drJudgeKeys(m,stop-pos) else 0;
     let y := w(m,pat(),old);
     let z := w(m,add(pat(),8),len);
     w(m,drPos(),stop)
@@ -4698,6 +4912,7 @@ def drInit(m: MutBytes) : u64 :=
   let z := w(m,drLastCheck(),drNeedsLast(m,ip));
   let b := w(m,drBase(),alloc(m,drChunk()));
   let q := w(m,drFast(),drPlan(m,ip));
+  let k := drPlanKeys(m,ip,r(m,drFast()));
   let o := bufRoom(m,output(),drChunk());
   let f := if bufLen(m,fileList()) = 0 then bufText(m,fileList(),lit("-")) else 0;
   let end := bufPut(m,fileList(),0);
@@ -4755,6 +4970,7 @@ def drStep(m: MutBytes) : u64 :=
     let z := drLine(m,!more && r(m,drFinal()) != 0);
     0
   else
+  if stage = 0 && r(m,drCut()) != 0 && r(m,sLine()) >= r(m,drLastLine()) then drFinish(m) else
   if !more then
     if !eof then drWait() else
     if stage = 0 then drFinish(m) else
@@ -4830,6 +5046,18 @@ def drBadInput(m: ByteBuf) : ByteBuf uses [Io] :=
   let c := ioWrite(Io.stderr,lit("\n"));
   mark(m,drSoft(),if has(val(byteBufBytes(m),sFlags()),256) then 2 else 1)
 
+-- Whether nothing after the last line of a numeric filter is printed.
+def drDrops(m: MutBytes) : bool :=
+  let ip := r(m,sFirst());
+  r(m,drFast()) = 6 && ((r(m,ip) = 112) = (r(m,add(ip,32)) = 0))
+
+-- Only a regular file that this process opened can be left unread: nobody
+-- else sees its offset, and a pipe keeps its reader.
+def drRegular(fd: u64) : bool uses [Io] :=
+  let st := statNew();
+  let err := try Io.fstat(fd,mutStat(st)) catch Io.Invalid then 1 catch Io.Failure then 1;
+  err = 0 && statKind(st) = 8
+
 def drFile(m: ByteBuf, from: u64, to: u64, stdin: bool, last: bool) : ByteBuf uses [Io, Proc] :=
   let flags := val(byteBufBytes(m),sFlags());
   let inplace := has(flags,128);
@@ -4846,6 +5074,8 @@ def drFile(m: ByteBuf, from: u64, to: u64, stdin: bool, last: bool) : ByteBuf us
     drBadInput(bad)
   else
     let reset := drReset(byteBufMutBytes(b),last);
+    let drops := last && !stdin && !inplace && drDrops(byteBufMutBytes(b)) && drRegular(fd);
+    let cut := w(byteBufMutBytes(b),drCut(),if drops then 1 else 0);
     let h := if has(flags,4) then ioResetFiles(b) else b;
     let q := drDrive(h,fd);
     let close := ioClose(fd);
