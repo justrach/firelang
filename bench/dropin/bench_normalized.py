@@ -26,7 +26,7 @@ TOOL_ALIASES = {
     'sed': 'sed', 'fsed': 'sed',
 }
 FIRE_BIN_NAME = {'du': 'fdu', 'fd': 'ffd', 'grep': 'fgrep', 'jq': 'fjq', 'awk': 'fawk', 'sed': 'fsed'}
-BLOOD_BIN_NAME = {'du': 'bdu', 'fd': 'bfd', 'grep': 'bgrep', 'jq': 'bjq', 'awk': 'bawk'}
+BLOOD_BIN_NAME = {'du': 'bdu', 'fd': 'bfd', 'grep': 'bgrep', 'jq': 'bjq', 'awk': 'bawk', 'sed': 'bsed'}
 
 
 def sha256_bytes(data):
@@ -367,7 +367,7 @@ def build_workloads(refs, cand_dir, blood_dir, threads, corpus_files=None, split
     if 'sed' in refs:
         source = f'public corpus ({split})' if split else 'generated fixtures'
         for name, args in sed_programs(split):
-            add('sed', f'sed-{name}', [refs['sed'], *args], ['fsed', *args], None,
+            add('sed', f'sed-{name}', [refs['sed'], *args], ['fsed', *args], ['bsed', *args],
                 '.', note=f'{source}, single worker, cold process, filesystem cache uncontrolled')
         if len(refs) == 1:
             return cases
@@ -814,7 +814,7 @@ def run_benchmark(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate-dir', type=Path, help='Directory containing the selected Fire binaries')
-    parser.add_argument('--blood-dir', type=Path, help='Optional directory containing bdu, bfd, bgrep, bjq, bawk binaries')
+    parser.add_argument('--blood-dir', type=Path, help='Optional directory containing bdu, bfd, bgrep, bjq, bawk binaries, or bsed for --only sed')
     parser.add_argument('--reference-only', action='store_true', help='Run reference baselines & oracles only')
     parser.add_argument('--corpus-root', type=Path, help='Directory prepared by bench_corpora.py fetch')
     parser.add_argument('--split', choices=('dev', 'held'), help='Use the development or held-out public corpus')
@@ -842,8 +842,12 @@ def main():
     if args.reference_only and (args.candidate_dir or args.blood_dir):
         parser.error('--reference-only cannot be combined with a candidate or Blood')
     if any(TOOL_ALIASES[t] == 'sed' for t in args.only or []):
-        if args.threads != 1 or args.parallel_only or args.blood_dir:
-            parser.error('sed requires --threads 1 and a host comparison without --parallel-only or --blood-dir')
+        if args.threads != 1 or args.parallel_only:
+            parser.error('sed requires --threads 1 and a host comparison without --parallel-only')
+        # bsed follows GNU sed, so both sides must run in that dialect.
+        if args.blood_dir and ({TOOL_ALIASES[t] for t in args.only} != {'sed'}
+                               or not args.sed_reference or args.sed_reference.name != 'gsed'):
+            parser.error('--blood-dir with sed requires only --only sed and --sed-reference PATH/gsed')
     elif args.sed_reference:
         parser.error('--sed-reference requires --only sed')
     if args.flat_jq:

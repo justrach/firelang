@@ -18,6 +18,13 @@ python3 -B bench/dropin/bench_normalized.py --only sed --threads 1 --candidate-d
 
 Omit `--sed-reference` for the host default. Each script gets a different public file. In GNU mode the harness invokes a temporary `gsed` symlink to the same candidate so the argument lists stay identical. The suite compares raw stdout, status, paths, file contents, modes and symlinks. It prints diagnostic samples on failure. It does not require diagnostic text to match.
 
+To add Blood's `bsed`, which follows GNU sed, build it on its own and compare all three programs in GNU mode. Every program receives the same arguments, and the usual byte and exit checks apply. Keep these results separate from the default five comparisons.
+
+```sh
+python3 -B bench/dropin/build_blood_dev.py .fire-build/bsed --only bsed --macos-source
+python3 -B bench/dropin/bench_normalized.py --only sed --threads 1 --candidate-dir .fire-build/tools --blood-dir .fire-build/bsed --corpus-root /path/to/corpora --split held --sed-reference /path/to/gsed --out bsed.json
+```
+
 ## Conformance Suites
 
 Each script takes a candidate binary path (or command name on `PATH`) on `argv[1]`. The suites compare **raw stdout and exit status** against the reference with the same flags. Individual suites also check error diagnostics or file effects. Recursive grep checks preserve the order of stdout even with four workers. The optional ripgrep candidate runs with `-j 1` to match the serial system grep.
